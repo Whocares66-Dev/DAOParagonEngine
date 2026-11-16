@@ -36,6 +36,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00458B10,Renderer::FrameBufferEffects::Startup,changed,True,False,b5-1113-031724-28440,3.2,7.7
 0x00458E50,Renderer::RegisterSharedTarget,changed,False,True,b5-1113-034922-28440,0.88,5.8
 0x004591C0,Renderer::SetLowEndHardwareMode,changed,True,False,b4-1112-215814-10424,1.85,6.7
+0x0045C8E0,Renderer::EclipseUmbraCommander::command,same,False,,b9-1115-155630-7880,0.41,1.0
 0x0045D2F0,Renderer::BindTargetToFilter,changed,True,False,b5-1113-034922-28440,2.24,6.8
 0x0045D7B0,Renderer::FBICopyBackbufferToTarget::Execute,changed,False,True,b3-1113-032431-28440,1.04,4.0
 0x0045D890,Renderer::FBIRunSemantic::Execute,changed,False,False,b5-1113-034922-28440,2.87,6.0
@@ -474,6 +475,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005D1290,IAreaLayout::Load,changed,True,,b11-1115-111740-49640,2.23,4.6
 0x005D1E00,IAreaLayout::RoomAt,same,False,,b11-1115-111740-49640,3.41,5.8
 0x005D2150,CRoom::StartDarknessFade,changed,True,,b9-1115-114335-49640,2.03,4.6
+0x005D2210,CRoom::SetSeen,changed,False,,b9-1115-155630-7880,0.36,1.3
 0x005D22E0,CRoom::CanSeeRoom,changed,False,,b9-1115-114335-49640,0.18,0.7
 0x005D2360,CRoom::Show,changed,False,,b9-1115-114335-49640,0.24,0.7
 0x005D2DF0,CRoom::UpdateDarkness,changed,True,True,b3-1112-233836-10424,2.61,12.5
@@ -1250,6 +1252,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006688A0,ScriptCommand::LOGTRACE,changed,True,,b10-1115-052601-49640,1.6,3.7
 0x00668A20,ScriptCommand::GetObjectProperty,same,False,,b4-1115-011044-44076,5.61,7.8
 0x00668DB0,ScriptCommand::CHECKLINEOFSIGHTOBJECT,changed,True,,b2-1115-100137-49640,2.37,3.4
+0x00668F30,ScriptCommand::TOSTRING,changed,True,,b6-1115-154959-7880,1.94,4.5
+0x006692A0,ScriptCommand::CHARTOINT,changed,False,,b6-1115-154959-7880,0.7,1.1
 0x00669370,ScriptCommand::GETNAMESTRREF,changed,False,,b4-1115-063754-49640,1.0,2.4
 0x006693E0,ScriptCommand::SETTAG,changed,True,,b6-1114-214048-44076,2.37,3.7
 0x00669550,ScriptCommand::CREATEOBJECT,changed,True,,b4-1114-222010-44076,2.92,4.8
@@ -1365,6 +1369,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00672200,ScriptCommand::APPLYEFFECTONPARTY,changed,True,,b4-1115-135507-7880,2.06,3.0
 0x00672AC0,ScriptCommand::GETPARTYPOOLLIST,changed,True,,b5-1115-122614-40452,1.25,2.3
 0x00672BA0,ScriptCommand::GETPARTYLIST,changed,True,,b5-1115-122614-40452,1.08,1.9
+0x00672EA0,ScriptCommand::SPLITSTRING,changed,False,,b6-1115-154959-7880,0.34,0.9
 0x00673030,ScriptCommand::CLEARTHREATTABLE,changed,False,,b10-1115-135454-7880,0.42,0.8
 0x00673080,ScriptCommand::GETABILITYLIST,changed,False,,b10-1115-135454-7880,0.61,1.1
 0x00673280,ScriptCommand::COMMANDMOVETOMULTILOCATIONS,changed,False,,b5-1115-061314-49640,0.71,2.1
@@ -1414,6 +1419,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0067C980,CCArea::SuspendForCutscene,changed,False,,b5-1115-053605-49640,0.67,2.3
 0x0067CAD0,CCArea::ResumeAfterCutscene,changed,False,,b5-1115-053605-49640,0.63,2.8
 0x0067CD00,CCArea::FindObjectIndexByX,changed,True,,b11-1115-062743-49640,1.02,3.3
+0x0067CDD0,CCArea::FindNearestNamedEntry,changed,True,,b11-1115-152322-7880,1.15,3.2
 0x0067CFA0,CCArea::IsSegmentClearExceptMover,changed,False,,b10-1115-060013-49640,0.75,2.8
 0x0067DCB0,CCArea::GetReverbPresetAtPoint,changed,False,,b2-1115-135546-7880,0.53,1.5
 0x0067E420,KDCreatureBranch::GetNodeMasks,changed,True,False,b4-1112-151136-22880,10.0,24.3
@@ -1453,8 +1459,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0068C190,CCArea::RegisterDoorBetweenRooms,changed,False,,b5-1115-150349-7880,0.46,1.4
 0x0068CC30,GameModeDialog::IsParticipant,changed,True,,b11-1115-062743-49640,2.57,6.7
 0x0068CEE0,GameModeDialogData::Create,changed,False,,b9-1115-122620-40452,1.0,1.9
+0x0068CFA0,GetHeroCreature,changed,False,,b11-1115-152322-7880,4.43,1.5
 0x0068D260,ConversationData::HandleMessage_SelectResponseMessage,same,False,,b3-1115-103231-49640,0.28,0.8
+0x0068D270,GameModeDialog::GetCameraPartner,changed,False,,b11-1115-152322-7880,4.27,1.2
+0x0068D4B0,GameModeDialog::PlaceDialogueCamera,changed,True,,b11-1115-152322-7880,4.69,10.2
 0x0068D840,Conversation::GetLine,same,False,,b3-1115-103231-49640,0.17,0.6
+0x0068DDD0,GameModeDialog::Update,changed,False,,b11-1115-152322-7880,1.98,2.9
 0x0068F420,GameModeDialog::ResetConversationState,changed,False,,b3-1115-103231-49640,0.77,1.9
 0x0068F6B0,GameModeDialog::DeactivateHostiles,changed,True,,b3-1115-112943-49640,1.45,3.7
 0x0068F7A0,GameModeDialog::ReactivateHostiles,changed,True,,b1-1115-083101-49640,1.47,2.9
@@ -1592,6 +1602,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069B830,CCObject::RemoveInnateType2Effects,failed,False,True,b1-1114-115750-26000,1.98,4.1
 0x0069BA70,CCObject::SetObjectInteractive,same,False,,by-hand-1114,0.0,0.0
 0x0069BAC0,CScriptEvent::CScriptEvent,changed,False,,b1-1115-050543-49640,0.23,1.0
+0x0069C0F0,CScriptEvent::GetResource,changed,False,,b1-1115-153503-7880,0.43,0.9
 0x0069CF90,ScriptBackend::ForScript_SetEventResource,changed,True,,by-hand-1114,0.0,0.0
 0x0069D200,CCPlayer::CreateParty,changed,True,True,b2-1114-112250-26000,0.97,2.4
 0x0069D2B0,CCPlayer::ResetPlayTime,changed,False,,b7-1114-150831-32464,0.29,1.2
@@ -2319,7 +2330,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0073D320,CCObject::StepCommands,changed,True,,b5-1114-152009-32464,2.56,5.3
 0x0073D4D0,CCObject::AddSubAction,changed,True,True,b2-1114-110310-26000,1.97,4.3
 0x0073D540,RandomSymmetric,changed,True,,b2-1114-150824-32464,0.78,2.3
+0x0073D570,CCArea::CreatureContactTest,changed,True,,b8-1115-152605-7880,1.9,2.2
 0x0073D6E0,MovementPath::HasPathSearch,changed,False,,b1-1114-122057-26884,0.66,2.2
+0x0073D780,CCArea::IsSegmentClearOfCreatures,changed,True,,b8-1115-152605-7880,3.22,7.6
 0x0073DE20,CCArea::GetGridHeightAt,changed,False,,b10-1115-060013-49640,0.48,1.2
 0x0073DE70,CCArea::IsLocationSafe,changed,False,,b10-1115-060013-49640,1.01,2.7
 0x0073DF70,CCArea::FanSearch,changed,True,,b2-1115-070405-49640,8.18,8.3
@@ -2945,6 +2958,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007C1390,GUI::GUIPaperdoll::CommandApplyMorph::Execute,changed,True,False,b3-1113-124808-18144,6.02,19.8
 0x007C1FF0,ScriptBackend::ForScript_StopSoundObject,changed,False,,b4-1115-145111-7880,0.52,1.4
 0x007C2090,CCSoundObject::SetActive,changed,False,True,b6-1112-211527-10424,2.37,3.4
+0x007C20F0,ScriptBackend::ForScript_PlaySoundObject,changed,False,,b1-1115-153503-7880,0.54,1.4
 0x007C2150,CCSoundObject::AIUpdate,cannot,False,True,b6-1112-211527-10424,2.26,2.8
 0x007C2190,CCSoundObject::SetActive,changed,False,,b10-1115-100835-49640,0.42,1.3
 0x007C21C0,CCSoundObject::ReadFields,changed,False,True,b4-1113-002253-46964,2.03,9.8
@@ -2974,6 +2988,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007C4D20,IsObjectOnScreen,changed,True,False,b1-1112-204903-10424,17.43,20.3
 0x007C52C0,TargetIterator::StepSortedTarget,same,False,,by-hand-1114,0.0,0.0
 0x007C57E0,MapPathSearch::PopLowestCost,changed,False,True,b2-1112-214109-10424,1.5,3.5
+0x007C6F00,MapPathSearch::Initialize,changed,False,True,b8-1115-152605-7880,1.27,3.0
 0x007C9580,MapExploredGrid::Init,changed,False,,b5-1115-153711-7880,0.56,1.6
 0x007C9620,MapExploredGrid::SetBits,changed,False,,b5-1115-153711-7880,0.3,0.7
 0x007C9640,MapExploredGrid::OrBits,changed,False,,b5-1115-153711-7880,0.2,0.5
@@ -3255,6 +3270,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A25AD0,Renderer::PerspectiveCamera::BuildProjection,changed,False,True,b4-1113-024945-28440,0.71,2.8
 0x00A262D0,Renderer::PerspectiveCamera::UnprojectScreenPoint,changed,False,False,b4-1113-021828-40724,1.05,3.8
 0x00A285D0,CRoom::SeesRoom,changed,False,,b11-1114-230958-44076,0.63,2.0
+0x00A2C700,SoundOcclusionCache::Query,changed,True,,b1-1115-153503-7880,2.15,5.1
 0x00A2CC40,CRules::GetString,same,False,,by-hand-1114,0.0,0.0
 0x00A2CD70,CRules::GetGlobalFloat,changed,False,True,b3-1114-100225-26000,0.8,1.7
 0x00A2D010,ScriptArray::ElementType,changed,True,,b9-1115-102019-49640,1.0,2.1
@@ -3426,6 +3442,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A5CB10,AnimBase::UnavailableLevels,same,False,,b1-1115-113511-49640,0.26,1.1
 0x00A5D5D0,AnimBase::LodLevelFromBand,changed,True,,b1-1115-113511-49640,2.12,5.0
 0x00A5D730,AnimBase::SetTintColor,changed,True,,b4-1114-214119-44076,1.09,3.3
+0x00A5DA60,AnimBase::PlayVoice,changed,True,,b1-1115-153503-7880,6.02,13.9
 0x00A5E940,AnimBase::IsAnimationLooping,changed,True,,b3-1115-083127-49640,4.48,9.1
 0x00A5F9C0,AnimBase::PlayCurrentAnimation,changed,False,,b9-1115-001113-44076,1.02,3.0
 0x00A5FCC0,AnimBase::SetCurrentAnimation,changed,False,,b9-1115-001113-44076,0.37,1.2

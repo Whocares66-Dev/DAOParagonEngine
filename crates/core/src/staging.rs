@@ -814,7 +814,7 @@ mod tests {
     /// a float, and the offset stays the zeros written at 0x0068D50B (the `JZ` at 0x0068D543 jumps past `EyesLocal`): the
     /// camera is the feet plus that, swung.
     #[test]
-    fn with_no_partner_each_lane_of_the_facing_is_scaled_by_the_double_and_the_eyes_unread() {
+    fn with_no_partner_each_lane_of_the_facing_is_scaled_by_the_double_and_the_offset_is_zero() {
         let facing = Vec3::new(0.0, 0.6, 0.8);
         let at = Vec3::new(2.0, 3.0, 1.0);
         let (with_eyes, _) = dialogue_shot(at, facing, Some(Vec3::new(0.3, 0.2, 1.7)), None);
