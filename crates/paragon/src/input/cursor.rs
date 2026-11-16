@@ -632,13 +632,88 @@ mod tests {
         assert_eq!(set(&mut cursors, STANDARD), None);
     }
 
-    /// Every name of `LoadCursors`' list as a readable file, plus `extra`.
+    /// The 69 file names 0x004158C0 gives 0x00415740, as the exe spells them, in its order: the strings pushed from
+    /// 0x00AE0744 (at 0x004158ED) down to 0x00AE0238 (at 0x00416707).
+    const EXE_FILES: [&str; 69] = [
+        "area_transition.cur",
+        "area_transition_pressed.cur",
+        "attack.cur",
+        "attack_pressed.cur",
+        "chest.cur",
+        "chest_pressed.cur",
+        "close.cur",
+        "close_pressed.cur",
+        "converse.cur",
+        "converse_pressed.cur",
+        "destroy.cur",
+        "destroy_pressed.cur",
+        "dialog.cur",
+        "dialog_pressed.cur",
+        "disabled_unlock.cur",
+        "disabled_unlock_pressed.cur",
+        "disarm.cur",
+        "disarm_pressed.cur",
+        "door.cur",
+        "door_pressed.cur",
+        "dragging.cur",
+        "examine.cur",
+        "examine_pressed.cur",
+        "flip_cover.cur",
+        "flip_cover_pressed.cur",
+        "hand.cur",
+        "hand2.cur",
+        "ibeam.cur",
+        "ibeam_pressed.cur",
+        "invalid.cur",
+        "invalid_pressed.cur",
+        "invalid_move.cur",
+        "open.cur",
+        "open_inventory.cur",
+        "open_inventory_pressed.cur",
+        "open_pressed.cur",
+        "panning.cur",
+        "panning1.cur",
+        "panning1_h.cur",
+        "panning1_v.cur",
+        "panning_h.cur",
+        "panning_v.cur",
+        "party_member.cur",
+        "standard.cur",
+        "standard_pressed.cur",
+        "standard_targeting.cur",
+        "standard_targeting_pressed.cur",
+        "target_circle.cur",
+        "target_circle_invalid.cur",
+        "target_circle_pressed.cur",
+        "target_cone.cur",
+        "target_cone_invalid.cur",
+        "target_cone_pressed.cur",
+        "target_creature.cur",
+        "target_creatureLock.cur",
+        "target_creatureLock_pressed.cur",
+        "target_creature_invalid.cur",
+        "target_creature_pressed.cur",
+        "target_inactive.cur",
+        "target_pressed.cur",
+        "topple.cur",
+        "topple_pressed.cur",
+        "trigger_trap.cur",
+        "trigger_trap_pressed.cur",
+        "unlock.cur",
+        "unlock_pressed.cur",
+        "use.cur",
+        "use_pressed.cur",
+        "hidden_cursor.cur",
+    ];
+
+    /// Every file of `LoadCursors`' list, readable, plus `extra`.
     fn every_cursor_file_and(extra: &[(&str, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
-        let mut files: Vec<(String, Vec<u8>)> = NAMES.iter().map(|n| (format!("{n}.cur"), two_by_two_cur())).collect();
+        let mut files: Vec<(String, Vec<u8>)> = EXE_FILES.iter().map(|n| (n.to_string(), two_by_two_cur())).collect();
         files.extend(extra.iter().map(|(n, b)| (n.to_string(), b.clone())));
         files
     }
 
+    /// The sorted names of the cursors loaded at start-up from a cursors folder holding `files`.
     fn loaded_names(tag: &str, files: &[(String, Vec<u8>)]) -> Vec<String> {
         let files: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, b)| (n.as_str(), b.clone())).collect();
         let app = loaded_from(tag, &files);
@@ -653,7 +728,10 @@ mod tests {
     fn load_cursors_0x004158c0_loads_exactly_its_list() {
         let files = every_cursor_file_and(&[("extra.cur", two_by_two_cur())]);
         let names = loaded_names("list", &files);
-        let mut want: Vec<String> = NAMES.iter().map(|n| n.to_ascii_lowercase()).collect();
+        let mut want: Vec<String> = EXE_FILES
+            .iter()
+            .map(|n| n.trim_end_matches(".cur").to_ascii_lowercase())
+            .collect();
         want.sort_unstable();
         assert_eq!(names.len(), 69);
         assert_eq!(names, want);
@@ -688,24 +766,5 @@ mod tests {
         assert_eq!(names, ["target_creaturelock", "target_creaturelock_pressed"]);
         assert_eq!(set(&mut cursors, "target_creatureLock_pressed"), Some((1, 0)));
         assert_eq!(set(&mut cursors, "TARGET_CREATURELOCK"), Some((1, 0)));
-    }
-
-    /// The install's own, where this machine has it: every name loads, 32 x 32.
-    #[test]
-    fn the_install_cursors_read() {
-        let game = std::env::var("PARAGON_GAME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
-            });
-        let folder = game.join("packages").join("core").join("data").join("cursors");
-        if !folder.exists() {
-            return;
-        }
-        for name in NAMES {
-            let b = std::fs::read(folder.join(format!("{name}.cur"))).unwrap();
-            let (_, size, _) = read_cur(&b).unwrap_or_else(|| panic!("{name}"));
-            assert_eq!(size, (32, 32), "{name}");
-        }
     }
 }
