@@ -1103,4 +1103,98 @@ mod tests {
         let half = (std::f64::consts::PI as f32 as f64 * DEGREES_PER_RADIAN) as f32;
         assert_eq!(Quat::from_xyzw(0.0, 0.0, 1.0, 0.0).yaw(), -half);
     }
+
+    /// `Quaternion::Pitch` 0x004EE370 as the exe computes it, from the turned +y (`GetYAxis` 0x004CBD30): y*y and x*x each
+    /// stored as a float (0x004EE3CF, 0x004EE3DD), their sum (0x004EE3E5) and its root (0x004EE3F2) too, atan2 of the double
+    /// z and that root rounded to a float (0x004EE403), times the double at 0x00AF0E50 rounded again (0x004EE411).
+    fn exe_pitch(q: Quat) -> f32 {
+        let axis = q.y_axis();
+        let yy = axis.y * axis.y;
+        let xx = axis.x * axis.x;
+        let root = f64::from(yy + xx).sqrt() as f32;
+        let radians = f64::from(axis.z).atan2(f64::from(root)) as f32;
+        (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+    }
+
+    /// 0x004EE370: the identity's +y is (0, 1, 0), so its pitch is atan2(0, 1), none.
+    #[test]
+    fn the_identity_has_no_pitch() {
+        assert_eq!(Quat::IDENTITY.pitch(), 0.0);
+    }
+
+    /// 0x004EE370: a turn about +x alone inside a quarter turn is its own pitch in degrees, +y tilting up toward +z positive.
+    #[test]
+    fn a_turn_about_x_alone_is_its_pitch() {
+        for a in [30.0_f32, -30.0, 60.0, -75.0, 89.0] {
+            let q = Quat::from_rotation_x(degrees_to_radians(a));
+            assert!((q.pitch() - a).abs() < 1e-3, "{a}: {}", q.pitch());
+        }
+    }
+
+    /// 0x004EE370: a turn about +z alone keeps +y in the xy plane, so it has no pitch.
+    #[test]
+    fn a_turn_about_z_alone_has_no_pitch() {
+        for a in [90.0_f32, -45.0, 150.0, -179.0] {
+            let q = Quat::from_rotation_z(degrees_to_radians(a));
+            assert!(q.pitch().abs() < 1e-4, "{a}: {}", q.pitch());
+        }
+    }
+
+    /// 0x004EE370 does not normalize: it reads the elevation of `GetYAxis`'s (0x004CBD30) axis as given. (1, 0, 0, 1) turns
+    /// +y to (0, -1, 2), atan2(2, 1), not the 90 degrees of its unit form.
+    #[test]
+    fn the_pitch_is_the_elevation_of_the_y_axis_of_the_quaternion_as_given() {
+        let raw = Quat::from_xyzw(1.0, 0.0, 0.0, 1.0);
+        assert_eq!(raw.y_axis(), Vec3::new(0.0, -1.0, 2.0));
+        let radians = 2.0f64.atan2(1.0) as f32;
+        assert_eq!(raw.pitch(), (f64::from(radians) * DEGREES_PER_RADIAN) as f32);
+        assert!((raw.normalize().pitch() - 90.0).abs() < 1e-3);
+        for q in [
+            Quat::from_xyzw(0.3, -0.2, 0.5, 0.78),
+            Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44),
+        ] {
+            let axis = q.y_axis();
+            let expected = f64::from(axis.z).atan2(f64::from(axis.x).hypot(f64::from(axis.y))) * DEGREES_PER_RADIAN;
+            assert!((f64::from(q.pitch()) - expected).abs() < 1e-3, "{q:?}");
+        }
+    }
+
+    /// 0x004EE370: each square, their sum and its root are floats, the atan2 rounded to a float, then times
+    /// [`DEGREES_PER_RADIAN`] rounded again.
+    #[test]
+    fn the_pitch_rounds_the_squares_the_sum_the_root_the_atan2_and_the_degrees() {
+        for q in [
+            Quat::from_xyzw(0.3, -0.2, 0.5, 0.78).normalize(),
+            Quat::from_xyzw(0.1, 0.7, -0.3, 0.2).normalize(),
+            Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44),
+            Quat::from_yaw_pitch_roll(33.3, -12.7, 81.9),
+            Quat::from_yaw_pitch_roll(-140.0, 47.1, -5.5),
+        ] {
+            assert_eq!(q.pitch(), exe_pitch(q), "{q:?}");
+        }
+    }
+
+    /// 0x004EE370: the root under the atan2 is never negative, so the pitch stays within a quarter turn either way; a turn
+    /// about +x past it reads as its supplement.
+    #[test]
+    fn the_pitch_stays_within_a_quarter_turn() {
+        let q = Quat::from_rotation_x(degrees_to_radians(120.0));
+        assert!((q.pitch() - 60.0).abs() < 1e-3, "{}", q.pitch());
+        let q = Quat::from_rotation_x(degrees_to_radians(-150.0));
+        assert!((q.pitch() + 30.0).abs() < 1e-3, "{}", q.pitch());
+        for (yaw, pitch, roll) in [(10.0, 170.0, 20.0), (-80.0, -100.0, 45.0)] {
+            let p = Quat::from_yaw_pitch_roll(yaw, pitch, roll).pitch();
+            assert!((-90.0..=90.0).contains(&p), "{yaw} {pitch} {roll}: {p}");
+        }
+    }
+
+    /// 0x004EE370 reads the elevation of the turned +y, so a yaw before it and a roll after it (`FromYawPitchRoll`
+    /// 0x004EE200) leave it: the pitch inside a quarter turn comes back.
+    #[test]
+    fn a_yaw_before_and_a_roll_after_leave_the_pitch() {
+        for (yaw, pitch, roll) in [(30.0, 20.0, 10.0), (-150.0, -60.0, 75.0), (100.0, 85.0, -120.0)] {
+            let q = Quat::from_yaw_pitch_roll(yaw, pitch, roll);
+            assert!((q.pitch() - pitch).abs() < 1e-2, "{yaw} {pitch} {roll}: {}", q.pitch());
+        }
+    }
 }
