@@ -260,16 +260,78 @@ impl Instance {
     }
 }
 
-/// An AFBE action's effect this frame (0x007D4500): its parameters at this frame's time, and whether its actor enables it.
+/// An AFBE action's effect this frame (0x007D4500): its parameters as its file gives them, its curves at this frame's time,
+/// its own time, and whether its actor enables it.
 #[derive(Clone, Debug, Default)]
 pub struct CutEffect {
     pub actor: usize,
     pub action: usize,
     pub effect: String,
     pub enabled: bool,
-    pub floats: Vec<(String, f32)>,
-    /// A vector parameter's element.
-    pub vectors: Vec<(String, usize, f32)>,
+    /// tLocal: the cut's time less the action's start.
+    pub time: f32,
+    /// The action's parameter list (field 0x1592), in the file's order.
+    pub parameters: Vec<CutParameter>,
+    /// Each of the action's curves at this frame (`Action::EvalCurve` 0x007D30B0, the curve at start + tLocal), by number.
+    pub curves: Vec<f32>,
+}
+
+/// One element of an AFBE action's parameter list, as the constructor 0x007DBB60 reads it: its name (0x1593), its value
+/// (0x1594), the curve that moves it (0x1595, none for the byte 0xFF) and, for a vector, its element (0x1596).
+#[derive(Clone, Debug, Default)]
+pub struct CutParameter {
+    pub name: String,
+    pub value: f32,
+    pub curve: Option<usize>,
+    pub element: Option<usize>,
+}
+
+/// A vector parameter's curve slot the file did not fill: the map's new value is all zero (`ParameterSet` 0x007D99B0 built
+/// from six zero dwords, 0x007DBCC7), so its curve byte is 0, not none, and `Update` evaluates curve 0 for it.
+const UNLISTED_ELEMENT_CURVE: Option<usize> = Some(0);
+
+/// `ActionFrameBufferEffect::Update` 0x007D4500 on its effect's values, as its constructor 0x007DBB60 sorted the parameters:
+/// - A parameter naming a float of the effect (kind 3, 0x007DBE11) is set each frame, in the file's order, to its curve
+///   at the frame where it has one, else its value (0x007D45B7 to 0x007D466A, SetValue 0x0045ED90).
+/// - Parameters naming a vector (kind 4, 0x007DBE1A) whose element is below 4 (0x007DBE4F) are gathered by name: each
+///   puts its value at its element and its curve in that element's slot; an element none lists is 0 with curve 0
+///   ([`UNLISTED_ELEMENT_CURVE`]). Each frame the vector is written whole (0x007D4770): its values, and for each slot with
+///   a curve, the curve's value put at the element the curve's number names (0x007D471D), not at the slot's.
+/// - Any other name, or a vector's element of 4 or more, is not kept.
+/// - Then the effect's `Time` is the action's own time (0x007D4782 to 0x007D47AA).
+fn action_frame_buffer_effect_update(instance: &mut Instance, effect: &CutEffect) {
+    let curve = |c: usize| effect.curves.get(c).copied().unwrap_or(0.0);
+    for p in &effect.parameters {
+        if instance.float_at(&p.name).is_some() {
+            instance.set_value(&p.name, p.curve.map_or(p.value, curve));
+        }
+    }
+    let mut vectors: Vec<(usize, [f32; 4], [Option<usize>; 4])> = Vec::new();
+    for p in &effect.parameters {
+        let Some(element) = p.element.filter(|e| *e < 4) else {
+            continue;
+        };
+        let Some(at) = instance.program.vectors.iter().position(|(n, _)| *n == p.name) else {
+            continue;
+        };
+        let set = match vectors.iter().position(|(v, ..)| *v == at) {
+            Some(k) => &mut vectors[k],
+            None => {
+                vectors.push((at, [0.0; 4], [UNLISTED_ELEMENT_CURVE; 4]));
+                vectors.last_mut().expect("pushed")
+            }
+        };
+        set.1[element] = p.value;
+        set.2[element] = p.curve;
+    }
+    for (at, values, curves) in vectors {
+        let mut out = values;
+        for c in curves.into_iter().flatten().filter(|c| *c < 4) {
+            out[c] = curve(c);
+        }
+        instance.vectors[at] = out;
+    }
+    instance.set_value("Time", effect.time);
 }
 
 /// `FrameBufferEffects::BlendValuesFrom` 0x00456EE0: each effect of the list, in order, eases its floats over `t` from the
@@ -816,7 +878,8 @@ impl<F: EffectFiles> FrameEffects<F> {
     }
 
     /// A cut's live AFBE actions (0x007D4500): each its own instance in the last list, added on its first live frame, every
-    /// parameter set each frame, enabled by its actor, removed once no longer live (0x007D47DB).
+    /// parameter set each frame (`action_frame_buffer_effect_update`), enabled by its actor, removed once no longer live
+    /// (0x007D47DB).
     pub fn set_cut_effects(&mut self, effects: &[CutEffect]) {
         self.last
             .retain(|i| !matches!(i.owner, Owner::Cut(a, x) if !effects.iter().any(|e| e.actor == a && e.action == x)));
@@ -829,17 +892,7 @@ impl<F: EffectFiles> FrameEffects<F> {
             }
             if let Some(at) = self.last.iter().position(|i| i.owner == owner) {
                 self.set_enabled((List::Last, at), effect.enabled);
-                let instance = &mut self.last[at];
-                for (name, value) in &effect.floats {
-                    instance.set_value(name, *value);
-                }
-                for (name, element, value) in &effect.vectors {
-                    if let Some(at) = instance.program.vectors.iter().position(|(n, _)| n == name)
-                        && *element < 4
-                    {
-                        instance.vectors[at][*element] = *value;
-                    }
-                }
+                action_frame_buffer_effect_update(&mut self.last[at], effect);
             }
         }
     }
@@ -2366,8 +2419,13 @@ mod tests {
             action: 2,
             effect: "da_dof".to_owned(),
             enabled: true,
-            floats: vec![("Value".to_owned(), 0.5)],
-            vectors: Vec::new(),
+            parameters: vec![CutParameter {
+                name: "Value".to_owned(),
+                value: 0.5,
+                curve: None,
+                element: None,
+            }],
+            ..CutEffect::default()
         };
         effects.set_cut_effects(std::slice::from_ref(&live));
         assert_eq!(effects.last.len(), 1);
@@ -2378,6 +2436,209 @@ mod tests {
         assert!(!effects.last[0].enabled);
         effects.set_cut_effects(&[]);
         assert!(effects.last.is_empty());
+    }
+
+    /// An AFBE's effect: the floats Amount, Other and Time, and the vector Tint at 9s.
+    fn cut_library() -> Effects {
+        let mut effects = Effects::default();
+        let program = Program {
+            floats: ["Amount", "Other", "Time"]
+                .map(|name| FloatResource {
+                    name: name.to_owned(),
+                    value: 1.0,
+                })
+                .to_vec(),
+            vectors: vec![("Tint".to_owned(), [9.0; 4])],
+            ..Arc::unwrap_or_clone(named("da_cut", 5, 0, true))
+        };
+        effects.library.insert("da_cut".to_owned(), Some(Arc::new(program)));
+        effects
+    }
+
+    fn parameter(name: &str, value: f32, curve: Option<usize>, element: Option<usize>) -> CutParameter {
+        CutParameter {
+            name: name.to_owned(),
+            value,
+            curve,
+            element,
+        }
+    }
+
+    fn cut(parameters: Vec<CutParameter>, curves: Vec<f32>, time: f32) -> CutEffect {
+        CutEffect {
+            actor: 0,
+            action: 0,
+            effect: "da_cut".to_owned(),
+            enabled: true,
+            time,
+            parameters,
+            curves,
+        }
+    }
+
+    fn tint(effects: &Effects) -> [f32; 4] {
+        effects.last[0].vectors[0]
+    }
+
+    /// Add 0x00457400 at 0x007D4525: each action's own instance in the last list, added once.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_adds_each_actions_instance_once() {
+        let mut e = cut_library();
+        let a = cut(Vec::new(), Vec::new(), 0.0);
+        let b = CutEffect { action: 1, ..a.clone() };
+        e.set_cut_effects(&[a.clone(), b.clone()]);
+        e.set_cut_effects(&[a, b]);
+        assert_eq!(e.last.len(), 2);
+        assert!(e.last.iter().any(|i| i.owner == Owner::Cut(0, 0)));
+        assert!(e.last.iter().any(|i| i.owner == Owner::Cut(0, 1)));
+    }
+
+    /// SetEnabled 0x0045FA10 every update with the actor's master-or-camera test (0x007D4536).
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_enables_by_its_actor() {
+        let mut e = cut_library();
+        let on = cut(Vec::new(), Vec::new(), 0.0);
+        e.set_cut_effects(std::slice::from_ref(&on));
+        assert!(e.last[0].enabled);
+        e.set_cut_effects(&[CutEffect {
+            enabled: false,
+            ..on.clone()
+        }]);
+        assert!(!e.last[0].enabled);
+        e.set_cut_effects(&[on]);
+        assert!(e.last[0].enabled);
+    }
+
+    /// A float key: its curve at the frame where it has one, else its value; SetValue, so at once and a ramp stopped.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_sets_a_float_to_its_curve_or_value() {
+        let mut e = cut_library();
+        let params = vec![
+            parameter("Amount", 3.0, Some(1), None),
+            parameter("Other", 2.0, None, None),
+        ];
+        e.set_cut_effects(&[cut(params.clone(), vec![5.0, 7.0], 0.0)]);
+        assert_eq!(e.last[0].get("Amount"), 7.0);
+        assert_eq!(e.last[0].get("Other"), 2.0);
+        let at = e.last[0].float_at("Other").expect("other");
+        e.last[0].floats[at].ramp = Some(ramp(0.0, 2.0, 1.0));
+        e.set_cut_effects(&[cut(params, vec![5.0, 40.0], 0.0)]);
+        assert_eq!(e.last[0].get("Amount"), 40.0);
+        assert!(e.last[0].floats[at].ramp.is_none());
+        assert_eq!(e.last[0].floats[at].value, 2.0);
+    }
+
+    /// The float keys run in the file's order: the later of two with one name stands.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_applies_floats_in_file_order() {
+        let mut e = cut_library();
+        let params = vec![
+            parameter("Amount", 1.5, None, None),
+            parameter("Amount", 2.5, None, None),
+        ];
+        e.set_cut_effects(&[cut(params, Vec::new(), 0.0)]);
+        assert_eq!(e.last[0].get("Amount"), 2.5);
+    }
+
+    /// The effect's resource decides (kind 3 at 0x007DBE11, kind 4 at 0x007DBE1A): a float with an element is still a
+    /// float, a vector named takes its element, and a name the effect lacks sets nothing.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_sorts_by_the_effects_resource() {
+        let mut e = cut_library();
+        let params = vec![
+            parameter("Amount", 3.0, None, Some(0)),
+            parameter("Missing", 8.0, None, Some(0)),
+            parameter("Tint", 1.0, None, Some(0)),
+            parameter("Tint", 2.0, None, Some(1)),
+            parameter("Tint", 3.0, None, Some(2)),
+            parameter("Tint", 4.0, None, Some(3)),
+        ];
+        e.set_cut_effects(&[cut(params, Vec::new(), 0.0)]);
+        assert_eq!(e.last[0].get("Amount"), 3.0);
+        assert_eq!(e.last[0].get("Other"), 1.0);
+        assert_eq!(tint(&e), [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    /// The vector is written whole (0x007D4770): an element no parameter lists is 0, not the effect's own value.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_writes_the_vector_whole() {
+        let mut e = cut_library();
+        let params = vec![parameter("Tint", 4.0, None, Some(1))];
+        e.set_cut_effects(&[cut(params, vec![6.0], 0.0)]);
+        let v = tint(&e);
+        assert_eq!(v[1], 4.0);
+        assert_eq!(v[2], 0.0);
+        assert_eq!(v[3], 0.0);
+    }
+
+    /// A slot's curve is put at the element the curve's number names (0x007D471D): element 3 holding curve 1 moves
+    /// element 1, and element 3 keeps its value.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_puts_a_curve_at_its_numbers_element() {
+        let mut e = cut_library();
+        let params = vec![
+            parameter("Tint", 1.0, None, Some(0)),
+            parameter("Tint", 2.0, None, Some(1)),
+            parameter("Tint", 3.0, None, Some(2)),
+            parameter("Tint", 4.0, Some(1), Some(3)),
+        ];
+        e.set_cut_effects(&[cut(params, vec![10.0, 20.0], 0.0)]);
+        assert_eq!(tint(&e), [1.0, 20.0, 3.0, 4.0]);
+    }
+
+    /// An unlisted slot's curve is 0 (the all-zero value, 0x007DBCC7): curve 0's value lands on element 0, over the
+    /// value listed for it.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_an_unlisted_slot_evaluates_curve_0() {
+        let mut e = cut_library();
+        let params = vec![
+            parameter("Tint", 1.0, None, Some(0)),
+            parameter("Tint", 2.0, None, Some(1)),
+        ];
+        e.set_cut_effects(&[cut(params, vec![6.0], 0.0)]);
+        assert_eq!(tint(&e), [6.0, 2.0, 0.0, 0.0]);
+    }
+
+    /// An element of 4 or more is not kept (0x007DBE4F): a vector with no other element is not written.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_drops_an_element_past_3() {
+        let mut e = cut_library();
+        let params = vec![parameter("Tint", 5.0, None, Some(4))];
+        e.set_cut_effects(&[cut(params, vec![6.0], 0.0)]);
+        assert_eq!(tint(&e), [9.0; 4]);
+    }
+
+    /// After the parameters the effect's Time is the action's own time (0x007D4782-0x007D47AA), a parameter naming it
+    /// or not; an effect without a float Time has its runtime time set.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_sets_time_to_the_actions_time() {
+        let mut e = cut_library();
+        e.set_cut_effects(&[cut(Vec::new(), Vec::new(), 2.5)]);
+        assert_eq!(e.last[0].get("Time"), 2.5);
+        e.set_cut_effects(&[cut(vec![parameter("Time", 9.0, None, None)], Vec::new(), 3.0)]);
+        assert_eq!(e.last[0].get("Time"), 3.0);
+        let mut plain = Effects::default();
+        plain
+            .library
+            .insert("da_cut".to_owned(), Some(named("da_cut", 5, 0, true)));
+        plain.set_cut_effects(&[cut(Vec::new(), Vec::new(), 1.25)]);
+        assert_eq!(plain.last[0].time, 1.25);
+    }
+
+    /// At tLocal = stop - start the action is no longer live and its effect leaves the list (0x007D47DB); a later live
+    /// update adds it again.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_leaves_the_list_at_its_stop() {
+        use crate::cutscene::player::frame_effect_live;
+        assert!(frame_effect_live(1.0, 3.0, 2.5));
+        assert!(!frame_effect_live(1.0, 3.0, 3.0));
+        let mut e = cut_library();
+        let a = cut(Vec::new(), Vec::new(), 0.0);
+        e.set_cut_effects(std::slice::from_ref(&a));
+        e.set_cut_effects(&[]);
+        assert!(e.last.is_empty());
+        e.set_cut_effects(&[a]);
+        assert_eq!(e.last.len(), 1);
     }
 
     /// `GameModeDialog::Leave` 0x006910D0 takes the dialogue's own da_dof (+0x2CC) out of the screen's effects
@@ -2393,8 +2654,7 @@ mod tests {
             action: 2,
             effect: "da_dof".to_owned(),
             enabled: true,
-            floats: Vec::new(),
-            vectors: Vec::new(),
+            ..CutEffect::default()
         };
         effects.set_cut_effects(std::slice::from_ref(&cut));
         effects.set_dialogue(Some(&[("focus".to_owned(), 2.0)]));

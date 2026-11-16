@@ -1188,34 +1188,32 @@ impl Playing {
             for (action_at, x) in actor.actions.iter().enumerate() {
                 // A frame buffer effect (AFBE) runs from its start to before its stop: the step updates each action
                 // at its exact stop, where tLocal = stop - start removes it (0x007D47AF-0x007D47E0, 0x007D8B00).
-                // Every live action has its own instance (0x007D4525): each parameter its curve at the cut's time
-                // or its base, the one named Time the action's own time (SetFloat 0x0045ED90, unclamped; a vector's
-                // element by the curve's number). Enabled while its actor is the cut's master or the active camera
-                // (actor +0x24, player +0x1D8; 0x007D4536).
+                // Every live action has its own instance (0x007D4525), its values set by core's `set_cut_effects`
+                // from the parameters, the curves at the cut's time and the action's own time. Enabled while its actor
+                // is the cut's master or the active camera (actor +0x24, player +0x1D8; 0x007D4536).
                 // The effect is in force only while the action is live, so there is no registration to take back as
                 // ActionFrameBufferEffect::Reset (0x007D4800) does from the exe's effect list.
                 if x.kind_type != FRAME_BUFFER_EFFECT || !rules::player::frame_effect_live(x.start, x.stop, t) {
                     continue;
                 }
-                let mut effect = paragon_core::frame_effects::lists::CutEffect {
+                frame_effects.push(paragon_core::frame_effects::lists::CutEffect {
                     actor: actor_at,
                     action: action_at,
                     effect: x.effect.clone(),
                     enabled: actor.master || camera_id == Some(actor.id),
-                    ..default()
-                };
-                for p in &x.parameters {
-                    let v = if p.name == "Time" {
-                        t - x.start
-                    } else {
-                        p.curve.map_or(p.value, |curve| sample(x, curve, t))
-                    };
-                    match p.vector {
-                        Some(element) => effect.vectors.push((p.name.clone(), element, v)),
-                        None => effect.floats.push((p.name.clone(), v)),
-                    }
-                }
-                frame_effects.push(effect);
+                    time: t - x.start,
+                    parameters: x
+                        .parameters
+                        .iter()
+                        .map(|p| paragon_core::frame_effects::lists::CutParameter {
+                            name: p.name.clone(),
+                            value: p.value,
+                            curve: p.curve,
+                            element: p.vector,
+                        })
+                        .collect(),
+                    curves: (0..x.curves.len()).map(|c| sample(x, c, t)).collect(),
+                });
             }
         }
         self.frame_effects = frame_effects;
