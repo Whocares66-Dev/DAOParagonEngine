@@ -1316,6 +1316,74 @@ pub fn chr_path(players: &std::path::Path, folder: &str, hero_name: Option<&str>
     Some(players.join(folder).join(format!("{name}.chr")))
 }
 
+/// The scene `CharGenSaveInfo` shows while it writes and closes after: 0x24 (`PUSH 0x24` at 0x00737228 and 0x007373FB),
+/// Saving, the `savescreen` movie (DAOLib dev/GUI.md, the scene table).
+pub const SAVE_INFO_SCENE: i32 = 0x24;
+
+/// One step of [`handle_message_char_gen_save_info_message`], in order, for the host to carry out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveInfoStep {
+    /// The scene shown (the GUI system's slot +0x34, `ShowScene`, at 0x0073722A): [`SAVE_INFO_SCENE`].
+    ShowScene(i32),
+    /// The creation screen's paperdoll writes the hero's pictures (`GameModeCharGen::RefreshPaperdoll` 0x00719490 at
+    /// 0x00737249: where the GUI system's screen 1 is there with its byte +0xBC set, its paperdoll's
+    /// `UpdateCharacterPortrait` 0x007B2AF0, [`crate::interface::paperdoll::update_character_portrait`]).
+    RefreshPaperdoll,
+    /// The screen's paperdoll (+0x110) writes the character file to this path (`GUIPaperdoll::WriteCharFile` 0x007BE490
+    /// at 0x0073739F, [`CharData::for_writing`]); none where the hero's name cannot be a file's ([`chr_path`]), for which
+    /// the writer's `fopen` fails.
+    WriteCharFile(Option<std::path::PathBuf>),
+    /// The scene closed (the GUI system's slot +0x38 at 0x007373FD): [`SAVE_INFO_SCENE`].
+    CloseScene(i32),
+}
+
+/// `GUI::GUICharGen::HandleMessage_CharGenSaveInfoMessage` (0x007371C0), which the review page's Save button sends
+/// (DAOLib dev/CHARGEN.md): the hero written as a character file. Nothing is done unless the mode controller has its
+/// character-creation mode (slot 0xB of its modes, `[[controller+0x58]+0x2C]`, the `JZ` at 0x00737217: `chargen_mode`).
+/// With it, in order:
+/// - the Saving scene is shown;
+/// - the hero's folder is named and made (`SaveGame::CreateCharacterFolder` 0x00645FC0 at 0x0073723E,
+///   [`crate::panels::saves::create_character_folder`] with `folder`, `players`, `new_folder_name` and
+///   `create_directory`), and only where it was made (`JZ` at 0x00737245) the paperdoll writes the hero's pictures;
+/// - the file's path is made, made folder or not: the PLAYERS alias (0x00ADFBE8 through `Aliases::Find` 0x004CA8D0), the
+///   save's folder (+0x18, 0x00737305), `\` (0x00ADEBDC), the name of the party's hero (`CCParty::GetHero` 0x0062F390,
+///   `GetCreatureById` 0x005D58C0, its name's text at +0xD4, 0x0073726E to 0x0073727B) or [`UNNAMED_HERO`] where the
+///   hero is no creature (0x00B04D58, the `JZ` at 0x0073726C), and `.chr` (0x00B1B258): [`chr_path`]. The paperdoll
+///   writes the file there;
+/// - the Saving scene is closed.
+///
+/// The message is handled whatever was done (`MOV AL,1` at 0x0073742A, the gate's jump landing on it), so the steps
+/// are the whole answer.
+///
+/// Left: the app with no save-game object (+0x14C null, the `JZ` at 0x0073723A) skips the folder's making and then
+/// reads the folder's name through the null (`ADD ESI,0x18` at 0x00737305); the client is made with its `SaveGame`
+/// and the message comes from a creation screen inside a game, so the game cannot reach it (as for
+/// [`crate::interface::paperdoll::update_character_portrait`]).
+pub fn handle_message_char_gen_save_info_message(
+    world: &crate::World,
+    chargen_mode: bool,
+    folder: &mut Option<String>,
+    players: &std::path::Path,
+    new_folder_name: impl FnOnce() -> String,
+    create_directory: impl FnOnce(&std::path::Path) -> bool,
+) -> Vec<SaveInfoStep> {
+    if !chargen_mode {
+        return Vec::new();
+    }
+    let mut steps = vec![SaveInfoStep::ShowScene(SAVE_INFO_SCENE)];
+    if crate::panels::saves::create_character_folder(folder, players, new_folder_name, create_directory) {
+        steps.push(SaveInfoStep::RefreshPaperdoll);
+    }
+    let hero_name = world
+        .get(world.hero())
+        .filter(|c| c.kind == crate::world::ObjectType::Creature)
+        .map(|c| c.strings.get("name").map_or("", String::as_str));
+    let path = chr_path(players, folder.as_deref().unwrap_or_default(), hero_name);
+    steps.push(SaveInfoStep::WriteCharFile(path));
+    steps.push(SaveInfoStep::CloseScene(SAVE_INFO_SCENE));
+    steps
+}
+
 /// `CCPlayer::ResetForCharGen` (0x0069E120), which the creation screen's `CharGenResetCreature` runs (0x00738410, the call at
 /// 0x0073848E) as its first scene starts: the play time back to 0 (`ResetPlayTime` 0x0069D2B0, the call at 0x0069E124), the
 /// hero deleted where there is one (its deleting destructor, slot 0, at 0x0069E14B; none skips it, 0x0069E141), the pool and
@@ -2696,6 +2764,160 @@ mod tests {
         );
         assert_eq!(chr_path(dir, "Hero", None), Some(dir.join("Hero").join("Hero.chr")));
         assert_eq!(chr_path(dir, "Hero", Some("../x")), None);
+    }
+
+    /// A world whose party's hero is a creature of that name.
+    fn world_with_named_hero(name: &str) -> crate::World {
+        let (mut world, hero) = world_with_hero(1);
+        world.get_mut(hero).unwrap().strings.insert("name".into(), name.into());
+        world
+    }
+
+    /// `CharGenSaveInfo` (0x007371C0) run on `world` for a game whose hero folder is `folder`, the folder's making
+    /// answering `made`: the steps, the folder after, and the directories asked for.
+    fn save_info(
+        world: &crate::World,
+        chargen_mode: bool,
+        folder: Option<&str>,
+        made: bool,
+    ) -> (Vec<SaveInfoStep>, Option<String>, Vec<std::path::PathBuf>) {
+        let mut folder = folder.map(str::to_owned);
+        let mut asked = Vec::new();
+        let steps = handle_message_char_gen_save_info_message(
+            world,
+            chargen_mode,
+            &mut folder,
+            std::path::Path::new("players"),
+            || "Fresh".to_owned(),
+            |path| {
+                asked.push(path.to_path_buf());
+                made
+            },
+        );
+        (steps, folder, asked)
+    }
+
+    /// The path of the `WriteCharFile` step among `steps`.
+    fn char_file(steps: &[SaveInfoStep]) -> Option<std::path::PathBuf> {
+        steps.iter().find_map(|s| match s {
+            SaveInfoStep::WriteCharFile(path) => path.clone(),
+            _ => None,
+        })
+    }
+
+    /// 0x007371C0: with no character-creation mode (the controller's slot 0xB null, `JZ` at 0x00737217) the jump passes
+    /// everything: no scene, no folder named or made, no file.
+    #[test]
+    fn handle_message_char_gen_save_info_message_0x00737217_does_nothing_without_the_creation_mode() {
+        let world = world_with_named_hero("Ana");
+        let (steps, folder, asked) = save_info(&world, false, None, true);
+        assert!(steps.is_empty());
+        assert_eq!(folder, None);
+        assert!(asked.is_empty());
+    }
+
+    /// 0x007371C0: scene 0x24 is shown before anything else (slot +0x34 at 0x0073722A) and closed after everything
+    /// (slot +0x38 at 0x007373FD).
+    #[test]
+    fn handle_message_char_gen_save_info_message_0x0073722a_shows_the_saving_scene_first_and_closes_it_last() {
+        let world = world_with_named_hero("Ana");
+        let (steps, ..) = save_info(&world, true, Some("Ana"), true);
+        assert_eq!(SAVE_INFO_SCENE, 0x24);
+        assert_eq!(steps.first(), Some(&SaveInfoStep::ShowScene(0x24)));
+        assert_eq!(steps.last(), Some(&SaveInfoStep::CloseScene(0x24)));
+    }
+
+    /// 0x007371C0 through `CreateCharacterFolder` (0x00645FC0 at 0x0073723E): a game with no hero folder takes the new
+    /// name, one that has its folder keeps it, and `<players><folder>` is what is made, once.
+    #[test]
+    fn handle_message_char_gen_save_info_message_0x0073723e_names_and_makes_the_heros_folder() {
+        let world = world_with_named_hero("Ana");
+        let players = std::path::Path::new("players");
+        let (_, folder, asked) = save_info(&world, true, None, true);
+        assert_eq!(folder.as_deref(), Some("Fresh"));
+        assert_eq!(asked, [players.join("Fresh")]);
+        let (_, folder, asked) = save_info(&world, true, Some("Kept"), true);
+        assert_eq!(folder.as_deref(), Some("Kept"));
+        assert_eq!(asked, [players.join("Kept")]);
+    }
+
+    /// 0x007371C0: with the folder made (`JZ` at 0x00737245 not taken) the paperdoll refreshes its pictures
+    /// (`RefreshPaperdoll` 0x00719490 at 0x00737249), once.
+    #[test]
+    fn handle_message_char_gen_save_info_message_0x00737249_refreshes_the_paperdoll_where_the_folder_was_made() {
+        let world = world_with_named_hero("Ana");
+        let (steps, ..) = save_info(&world, true, Some("Ana"), true);
+        let refreshes = steps.iter().filter(|s| **s == SaveInfoStep::RefreshPaperdoll).count();
+        assert_eq!(refreshes, 1);
+    }
+
+    /// 0x007371C0: with the folder not made (`JZ` at 0x00737245 taken) the pictures are skipped, and the file is
+    /// written and the scene closed all the same (0x0073724E on has no test of the making).
+    #[test]
+    fn handle_message_char_gen_save_info_message_0x00737245_skips_only_the_pictures_where_the_folder_was_not_made() {
+        let world = world_with_named_hero("Ana");
+        let players = std::path::Path::new("players");
+        let (steps, ..) = save_info(&world, true, Some("Ana"), false);
+        assert_eq!(
+            steps,
+            [
+                SaveInfoStep::ShowScene(0x24),
+                SaveInfoStep::WriteCharFile(Some(players.join("Ana").join("Ana.chr"))),
+                SaveInfoStep::CloseScene(0x24),
+            ]
+        );
+    }
+
+    /// 0x007371C0: the file is `<players><folder>\<hero's name>.chr` (0x007372D0 to 0x0073738B), the folder the save's,
+    /// not the hero's name; a folder named in this call is the one the path has.
+    #[test]
+    fn handle_message_char_gen_save_info_message_0x0073739f_writes_the_file_named_by_the_hero_in_the_saves_folder() {
+        let world = world_with_named_hero("Ana Maria");
+        let players = std::path::Path::new("players");
+        let (steps, ..) = save_info(&world, true, Some("AnaMaria1"), true);
+        assert_eq!(char_file(&steps), Some(players.join("AnaMaria1").join("Ana Maria.chr")));
+        let (steps, ..) = save_info(&world, true, None, true);
+        assert_eq!(char_file(&steps), Some(players.join("Fresh").join("Ana Maria.chr")));
+    }
+
+    /// 0x007371C0: where the party's hero is no creature (`GetCreatureById` null, `JZ` at 0x0073726C) the file is named
+    /// "Hero" (0x00B04D58).
+    #[test]
+    fn handle_message_char_gen_save_info_message_0x0073726c_names_the_file_hero_without_a_hero_creature() {
+        let (mut world, hero) = world_with_hero(1);
+        world.destroy(hero);
+        assert!(world.get(world.hero()).is_none(), "the party's hero is no object");
+        let (steps, ..) = save_info(&world, true, Some("Kept"), true);
+        let players = std::path::Path::new("players");
+        assert_eq!(char_file(&steps), Some(players.join("Kept").join("Hero.chr")));
+    }
+
+    /// 0x007371C0: a hero creature's name is used as it is (0x0073726E to 0x0073727B, no test of its length): an empty
+    /// one gives `.chr` alone, not "Hero".
+    #[test]
+    fn handle_message_char_gen_save_info_message_0x0073727b_an_empty_name_is_not_replaced() {
+        let world = world_with_named_hero("");
+        let (steps, ..) = save_info(&world, true, Some("Kept"), true);
+        let players = std::path::Path::new("players");
+        assert_eq!(char_file(&steps), Some(players.join("Kept").join(".chr")));
+    }
+
+    /// 0x007371C0, the whole order: the scene shown (0x0073722A), the pictures (0x00737249), the file (0x0073739F), the
+    /// scene closed (0x007373FD).
+    #[test]
+    fn handle_message_char_gen_save_info_message_0x007371c0_runs_its_steps_in_the_exes_order() {
+        let world = world_with_named_hero("Ana");
+        let players = std::path::Path::new("players");
+        let (steps, ..) = save_info(&world, true, Some("Ana"), true);
+        assert_eq!(
+            steps,
+            [
+                SaveInfoStep::ShowScene(0x24),
+                SaveInfoStep::RefreshPaperdoll,
+                SaveInfoStep::WriteCharFile(Some(players.join("Ana").join("Ana.chr"))),
+                SaveInfoStep::CloseScene(0x24),
+            ]
+        );
     }
 
     /// `HasSavedPlayerMorph` (0x007FEF20): with no hero record in the save (`GetPlayerCharCharStruct` 0x00643420 null,

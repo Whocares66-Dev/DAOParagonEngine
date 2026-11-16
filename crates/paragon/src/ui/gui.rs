@@ -3659,14 +3659,17 @@ pub(crate) struct CharGenState {
     loaded: Vec<paragon_core::panels::appearance::Edit>,
     /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
     head_made: Option<(f32, Vec<(u8, f32)>)>,
-    /// Creation's end has asked for the hero's pictures (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at 0x007FCD02)
-    /// and they are not written yet: the portraits' studio, which has the paper creature's picture, writes them
+    /// Creation's end has asked for the hero's pictures (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at 0x007FCD02),
+    /// or the review page's Save has (through `RefreshPaperdoll` 0x00719490 at 0x00737249), and they are not written yet: the portraits' studio, which has the paper creature's picture, writes them
     /// (portrait.rs's `update_character_portrait`).
     pub(crate) character_portrait_due: bool,
     /// Creation's end has asked for the hero's stats file (`GUI::WriteHeroStatsXml` 0x007B8ED0 at 0x007FCD0D), which goes
     /// in the hero's folder beside the pictures: written once those have named the folder (portrait.rs's
     /// `write_hero_stats_xml`).
     pub(crate) hero_stats_due: bool,
+    /// The review page's Save has come (`CharGenSaveInfo`, 0x007371C0) and is not answered yet: the portraits' studio,
+    /// which has the game's hero folder and the paperdoll's pictures, answers it (portrait.rs's `char_gen_save_info`).
+    pub(crate) save_info_due: bool,
 }
 
 /// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
@@ -4305,6 +4308,10 @@ fn chargen_message(
             state.character_portrait_due |= portrait_due;
             state.hero_stats_due |= stats_due;
         }
+        // `CharGenSaveInfo` (0x007371C0, core's `handle_message_char_gen_save_info_message`), the review page's Save: the
+        // hero's folder and pictures are the studio's to make (portrait.rs's `char_gen_save_info`, which has the game's
+        // hero folder), so the message is kept for it. Handled whatever comes of it (`MOV AL,1` at 0x0073742A).
+        "GUICharGen.CharGenSaveInfo" => state.save_info_due = true,
         // `CharGenGoBack` (GameModeCharGen, 0x007192A0, core's `handle_message_char_gen_go_back_message`): `CharGen.GoBack` on
         // the creation movie, if it is up; handled either way.
         "GameModeCharGen.CharGenGoBack" | "CharGenGoBackMessage" => {

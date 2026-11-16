@@ -157,13 +157,81 @@ impl Plugin for PortraitPlugin {
             .init_resource::<crate::save::savewrite::HeroFolder>()
             .add_systems(
                 Update,
-                (read_rig, ask, make, update_character_portrait, write_hero_stats_xml).chain(),
+                (
+                    read_rig,
+                    ask,
+                    make,
+                    char_gen_save_info,
+                    update_character_portrait,
+                    write_hero_stats_xml,
+                )
+                    .chain(),
             )
             .add_systems(Update, script_messages);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(compiling)
                 .add_systems(Render, count_compiling.in_set(RenderSystems::Cleanup));
+        }
+    }
+}
+
+/// `GUICharGen::HandleMessage_CharGenSaveInfoMessage` (0x007371C0, core's
+/// [`paragon_core::chargen::handle_message_char_gen_save_info_message`]) where the review page's Save has come
+/// (`CharGenState::save_info_due`): the steps carried out with the game's hero folder
+/// ([`crate::save::savewrite::HeroFolder`]) in Paragon's own characters folder. The mode controller has its creation
+/// mode while the game is in it. The Saving scene is shown and closed within the one call, so it goes straight to its
+/// Outro (saving.rs: the scene's hide plays it and the movie closes itself), and only where its movie is played. The
+/// paperdoll's pictures are [`update_character_portrait`]'s, which runs next.
+///
+/// Not done: the character file itself. `GUIPaperdoll::WriteCharFile` (0x007BE490) makes a GFF4 `CHAR` file with the
+/// head's recipe, and Paragon has no GFF4 writer nor the recipe whole (core's `CharData::for_writing`), so the step
+/// only says where the file would go.
+fn char_gen_save_info(
+    mut chargen: ResMut<crate::ui::gui::CharGenState>,
+    world: Res<crate::scripting::ScriptWorld>,
+    mut folder: ResMut<crate::save::savewrite::HeroFolder>,
+    mut saving: Option<ResMut<crate::save::saving::Saving>>,
+) {
+    use paragon_core::chargen::SaveInfoStep;
+    if !std::mem::take(&mut chargen.save_info_due) {
+        return;
+    }
+    let players = daolib_sys::save::own_characters_dir();
+    let w = &world.0;
+    let hero_name = w
+        .get(w.hero())
+        .and_then(|h| h.strings.get("name").cloned())
+        .unwrap_or_default();
+    let steps = paragon_core::chargen::handle_message_char_gen_save_info_message(
+        w,
+        w.interface.game_mode == paragon_core::GameMode::CharGen,
+        &mut folder.0,
+        &players,
+        || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
+        |path| {
+            std::fs::create_dir_all(path)
+                .map_err(|e| warn!("character file: {}: {e}", path.display()))
+                .is_ok()
+        },
+    );
+    for step in steps {
+        match step {
+            SaveInfoStep::ShowScene(_) => {
+                if let Some(saving) = saving.as_mut().filter(|s| s.movie) {
+                    saving.scene_up = true;
+                }
+            }
+            SaveInfoStep::RefreshPaperdoll => chargen.character_portrait_due = true,
+            SaveInfoStep::WriteCharFile(path) => match path {
+                Some(path) => info!("character file: {} is not written (no GFF4 writer)", path.display()),
+                None => warn!("character file: the hero's name cannot name a file"),
+            },
+            SaveInfoStep::CloseScene(_) => {
+                if let Some(saving) = saving.as_mut().filter(|s| s.movie) {
+                    saving.outro = true;
+                }
+            }
         }
     }
 }
