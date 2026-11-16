@@ -3,7 +3,7 @@
 //! emitters are born on (`BindEmittersToPhysics` 0x0054DD80).
 
 use crate::creature::model_parts::{CrustHook, PhysicsPart};
-use crate::render::material::ATTRIBUTE_VFX_FRAME;
+use crate::render::material::{ATTRIBUTE_VFX_BINORMAL, ATTRIBUTE_VFX_FRAME};
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
 use crate::render::vfx::emitter::EmitterSim;
@@ -1141,7 +1141,7 @@ pub(crate) fn spawn_effect(
         }
         for copy in 0..counts[i] {
             let material = material.clone();
-            let mesh = meshes.add(empty_mesh());
+            let mesh = meshes.add(emitter_mesh());
             let mut drawn = commands.spawn((
                 Name::new(format!("particles {}", item.name)),
                 Mesh3d(mesh.clone()),
@@ -1251,6 +1251,12 @@ fn empty_mesh() -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; 4])
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; 4])
         .with_inserted_indices(Indices::U32(vec![0, 1, 2, 2, 3, 0]))
+}
+
+/// An emitter's quads' mesh: [`empty_mesh`] with the binormal its fill writes (the 68-byte vertex's,
+/// `SetParticleVertexTangent` 0x005506B0).
+fn emitter_mesh() -> Mesh {
+    empty_mesh().with_inserted_attribute(ATTRIBUTE_VFX_BINORMAL, vec![[0.0f32, 1.0, 0.0]; 4])
 }
 
 #[cfg(test)]

@@ -131,10 +131,10 @@ pub fn prepare_age_map(keys: &mut [AgeKey]) {
     }
 }
 
-/// A particle's axes A and B (+0x40, +0x50), as its birth and its steps left them (`InitOrientation` 0x0057C520,
-/// `UpdateOrientation` 0x0057C7B0).
-fn axes_of(p: &Particle) -> (Vec3, Vec3) {
-    (p.axes.a, p.axes.b)
+/// A particle's axes A and B (+0x40, +0x50) and their normal (+0x60), as its birth and its steps left them
+/// (`InitOrientation` 0x0057C520, `UpdateOrientation` 0x0057C7B0).
+fn axes_of(p: &Particle) -> (Vec3, Vec3, Vec3) {
+    (p.axes.a, p.axes.b, p.axes.normal)
 }
 
 /// A vertex of the engine's 32-byte particle vertex: place, TEXCOORD0 (u, v, frame, alternate), colour.
@@ -145,14 +145,17 @@ pub struct Corner {
     pub colour: Colour,
 }
 
-/// A quad of the fill: its four corners, and the two vectors its facing is made from where it is drawn (the 68-byte
-/// vertex's normal and tangent, whose contents in the exe aren't read): a sprite's axes A and B, a ribbon's half-width
-/// and its joint's velocity.
+/// A quad of the fill: its four corners, and its axes. A sprite's are the particle's own, as the 68-byte fill
+/// (0x00550D80, 0x00551990) hands them to `SetParticleVertexTangent` (0x005506B0), which copies them raw into each of
+/// the four vertices: `across` axis A (+0x40) the TANGENT (+0x38), `along` axis B (+0x50) the BINORMAL (+0x2C), and
+/// `normal` the particle's normal (+0x60) the NORMAL (+0x20). A ribbon's (the 32-byte vertex alone, 0x00585234, which
+/// carries none) are its half-width and its joint's velocity, and no normal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quad {
     pub corners: [Corner; 4],
     pub across: Vec3,
     pub along: Vec3,
+    pub normal: Option<Vec3>,
 }
 
 /// An emitter's quads (the fill, 0x00550860): each particle's colour and two scales from the age map times the live
@@ -251,7 +254,8 @@ pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents
 /// A sprite emitter's quads (0x00550860).
 ///
 /// A material with tangents takes the 68-byte fill (0x00550D80): no object's scale, TEXCOORD0.w 1.0 (0x00550EEE), and each
-/// vertex the particle's raw axes: TANGENT axis A (+0x40), BINORMAL axis B (+0x50), NORMAL the facing (+0x60).
+/// vertex the particle's raw axes (`SetParticleVertexTangent` 0x005506B0): TANGENT axis A (+0x40), BINORMAL axis B
+/// (+0x50), NORMAL the particle's normal (+0x60), as stored, neither made unit nor made from the others.
 pub fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, scale: f32, opacity: f32, tangents: bool) -> Vec<Quad> {
     let live = &sim.live;
     sim.particles
@@ -264,7 +268,7 @@ pub fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, scale: f32, opacity: f3
             // The object's scale twice, as read (0x00550B0A), for the 32-byte fill alone.
             let object = if tangents { 1.0 } else { scale * scale };
             let (sa, sb) = (sa * live.scale_x * p.size * object, sb * live.scale_y * p.size * object);
-            let (axis_a, axis_b) = axes_of(p);
+            let (axis_a, axis_b, normal) = axes_of(p);
             let (a, b) = (axis_a * sa, axis_b * sb);
             let pc = p.position;
             let alternate = if tangents { 1.0 } else { 0.0 };
@@ -282,6 +286,7 @@ pub fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, scale: f32, opacity: f3
                 ],
                 across: axis_a,
                 along: axis_b,
+                normal: Some(normal),
             }
         })
         .collect()
@@ -349,6 +354,7 @@ pub fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opaci
             corners: [v0, v1, corner(at - w, 0.0, u1, colour), corner(at + w, 1.0, u1, colour)],
             across,
             along: c.velocity,
+            normal: None,
         });
         k = (k + 1) % d.max(1);
     }
@@ -1318,16 +1324,35 @@ mod tests {
         }
     }
 
-    /// 0x00550D80 hands each vertex the particle's raw axes A (+0x40) and B (+0x50), unscaled (SetParticleVertexTangent
-    /// 0x005506B0).
+    /// 0x00550D80 hands each vertex the particle's raw axes A (+0x40) and B (+0x50), unscaled by the half-sizes, as its
+    /// TANGENT and BINORMAL (SetParticleVertexTangent 0x005506B0, 0x00550734-0x00550777).
     #[test]
     fn a_tangent_quad_carries_the_particles_raw_axes() {
         let emitter = sized(3.0, 4.0);
         let mut sim = one_at(&emitter, Vec3::ZERO);
-        sim.particles[0].axes.a = Vec3::Y;
-        sim.particles[0].axes.b = Vec3::Z;
+        sim.particles[0].axes.a = Vec3::new(0.0, 2.0, 0.0);
+        sim.particles[0].axes.b = Vec3::new(1.0, 0.0, 3.0);
         let q = sprite_quads(&sim, &emitter, 2.0, 1.0, true)[0];
-        assert_eq!((q.across, q.along), (Vec3::Y, Vec3::Z));
+        assert_eq!(
+            (q.across, q.along),
+            (Vec3::new(0.0, 2.0, 0.0), Vec3::new(1.0, 0.0, 3.0))
+        );
+    }
+
+    /// 0x00550D80 hands each vertex the particle's normal (+0x60) as its NORMAL, as stored (SetParticleVertexTangent
+    /// 0x005506B0, 0x0055070F-0x00550731): not made unit, not A x B, and a zero one stays zero.
+    #[test]
+    fn a_tangent_quad_carries_the_particles_stored_normal() {
+        let emitter = sized(1.0, 1.0);
+        let mut sim = one_at(&emitter, Vec3::ZERO);
+        sim.particles[0].axes.a = Vec3::X;
+        sim.particles[0].axes.b = Vec3::Y;
+        sim.particles[0].axes.normal = Vec3::new(0.0, 0.0, -5.0);
+        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
+        assert_eq!(q.normal, Some(Vec3::new(0.0, 0.0, -5.0)));
+        sim.particles[0].axes.normal = Vec3::ZERO;
+        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
+        assert_eq!(q.normal, Some(Vec3::ZERO));
     }
 
     /// 0x00550D80's box: the splats' box grown by each granted place (`MAXPS`, `MINPS` at 0x005512B6, 0x005512D6), padded

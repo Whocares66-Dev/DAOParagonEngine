@@ -13,8 +13,8 @@
 // clear's 0.705 with each draw. The scene's depth test stands for the shader's texkill against the distance target
 // (b5: `smpSceneDepth * g_fFocalPlane - v5.w < 0`), the main pass's depth buffer read as it stands.
 //
-// The particle's normal, tangent and binormal are the 68-byte vertex's (0x005506B0): its facing (+0x60), axis A
-// (+0x40) and axis B (+0x50), the binormal made here from the first two and the tangent's w (vfx.rs).
+// The particle's normal, tangent and binormal are the 68-byte vertex's (0x005506B0), each as stored: its normal
+// (+0x60), axis A (+0x40) and axis B (+0x50) (vfx emitter fill.rs).
 
 struct MaskView {
     clip_from_world: mat4x4<f32>,
@@ -58,6 +58,7 @@ struct Vertex {
     @location(3) colour: vec4<f32>,
     @location(4) normal: vec3<f32>,
     @location(5) tangent: vec4<f32>,
+    @location(6) binormal: vec3<f32>,
 };
 
 struct VertexOutput {
@@ -104,7 +105,7 @@ fn vertex_colour(vertex: Vertex) -> vec4<f32> {
 
 @if(!DISTORTION_GEOM)
 fn vertex_binormal(vertex: Vertex) -> vec3<f32> {
-    return cross(vertex.tangent.xyz, vertex.normal) * vertex.tangent.w;
+    return vertex.binormal;
 }
 
 @vertex

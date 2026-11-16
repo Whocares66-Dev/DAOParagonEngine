@@ -1374,6 +1374,14 @@ pub const ATTRIBUTE_VFX_FRAME: bevy::mesh::MeshVertexAttribute = bevy::mesh::Mes
     bevy::render::render_resource::VertexFormat::Float32x2,
 );
 
+/// A particle vertex's BINORMAL: the 68-byte vertex's +0x2C, the particle's axis B as `SetParticleVertexTangent`
+/// (0x005506B0) copies it (vfx emitter fill.rs, `shaders/dao_distortion.wesl`).
+pub const ATTRIBUTE_VFX_BINORMAL: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Vfx_Binormal",
+    988_540_932,
+    bevy::render::render_resource::VertexFormat::Float32x3,
+);
+
 /// The uniform block of [`DaoVfx`], laid out as `shaders/dao_vfx.wesl`'s `DaoVfx`.
 #[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
 pub struct DaoVfxParams {

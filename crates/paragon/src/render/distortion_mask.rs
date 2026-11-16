@@ -251,6 +251,7 @@ impl SpecializedMeshPipeline for MaskPipeline {
                 Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
                 Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
                 Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
+                crate::render::material::ATTRIBUTE_VFX_BINORMAL.at_shader_location(6),
             ])?
         };
         Ok(RenderPipelineDescriptor {

@@ -4,7 +4,7 @@
 //! (`render::dynamic_mesh`), as the game fills its particle pool's one buffer each frame (#400).
 
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::material::ATTRIBUTE_VFX_FRAME;
+use crate::render::material::{ATTRIBUTE_VFX_BINORMAL, ATTRIBUTE_VFX_FRAME};
 use crate::render::vfx::emitter::EmitterSim;
 use crate::vector::{ToCore, ToGlam};
 use bevy::camera::primitives::Aabb;
@@ -12,7 +12,6 @@ use bevy::mesh::Indices;
 use bevy::prelude::*;
 use paragon_core::emitter::blueprint::Emitter;
 use paragon_core::emitter::fill as rules;
-use paragon_core::emitter::sim::is_ribbon;
 
 /// The particle pools' budget, each frame (`ParticleVertexPool` 0x00562500, 0x00562560, 0x00562570): core's, as a resource.
 #[derive(Resource, Default)]
@@ -38,9 +37,10 @@ const UNUSED_POSITION: [f32; 3] = [0.0; 3];
 const UNUSED_UV: [f32; 2] = [0.0; 2];
 const UNUSED_FRAME: [f32; 2] = [0.0; 2];
 const UNUSED_COLOUR: [f32; 4] = [0.0; 4];
-/// Its facing and its u's way are a new emitter's mesh's (start.rs `empty_mesh`).
+/// Its normal, tangent and binormal are a new emitter's mesh's (start.rs `emitter_mesh`).
 const UNUSED_NORMAL: [f32; 3] = [0.0, 0.0, 1.0];
 const UNUSED_TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const UNUSED_BINORMAL: [f32; 3] = [0.0, 1.0, 0.0];
 
 /// The triangles of `quads` quads, each over its own four corners.
 fn quad_indices(quads: usize) -> Vec<u32> {
@@ -60,24 +60,18 @@ fn room_for(filled: usize, held: usize) -> usize {
     }
 }
 
-/// A quad's facing and its u's way, for the distortion's vertex (the 68-byte vertex's normal and tangent; their contents
-/// in the exe aren't read): a sprite's from its axes A and B, the binormal's sign in the tangent's w (the vertex shader
-/// makes the binormal from the normal, the tangent and that sign); a ribbon's from its half-width and its joint's velocity.
-fn facing(quad: &rules::Quad, ribbon: bool) -> (Vec3, Vec4) {
+/// A quad's normal, tangent and binormal, for the distortion's vertex. A sprite's are the 68-byte vertex's as
+/// `SetParticleVertexTangent` (0x005506B0) writes them: the particle's normal, axis A and axis B, raw (core's quad). A
+/// ribbon's (whose 32-byte vertex has none) are made from its half-width and its joint's velocity.
+fn facing(quad: &rules::Quad) -> (Vec3, Vec4, Vec3) {
     let (across, along) = (quad.across.glam(), quad.along.glam());
-    if ribbon {
-        // Across is u, along v; the facing their cross.
-        let tangent = across.normalize_or(Vec3::X);
-        let normal = tangent.cross(along).normalize_or(Vec3::Z);
-        return (normal, tangent.extend(1.0));
+    if let Some(normal) = quad.normal {
+        return (normal.glam(), across.extend(1.0), along);
     }
-    let normal = across.cross(along).normalize_or(Vec3::Z);
-    let sign = if across.cross(normal).dot(along) < 0.0 {
-        -1.0
-    } else {
-        1.0
-    };
-    (normal, across.extend(sign))
+    // Across is u, along v; the facing their cross.
+    let tangent = across.normalize_or(Vec3::X);
+    let normal = tangent.cross(along).normalize_or(Vec3::Z);
+    (normal, tangent.extend(1.0), tangent.cross(normal))
 }
 
 /// An emitter's quads (the fill, 0x00550860) written into its mesh, the quads it holds past them collapsed. Returns the
@@ -109,7 +103,6 @@ pub(crate) fn fill(
         linked,
         &mut budget.0,
     )?;
-    let ribbon = is_ribbon(emitter);
     let n = quads.len();
     let room = room_for(n, held);
     let vertices = room * CORNERS;
@@ -119,9 +112,13 @@ pub(crate) fn fill(
         Vec::with_capacity(vertices),
         Vec::with_capacity(vertices),
     );
-    let (mut normals, mut tangents) = (Vec::with_capacity(vertices), Vec::with_capacity(vertices));
+    let (mut normals, mut tangents, mut binormals) = (
+        Vec::with_capacity(vertices),
+        Vec::with_capacity(vertices),
+        Vec::with_capacity(vertices),
+    );
     for quad in quads {
-        let (normal, tangent) = facing(&quad, ribbon);
+        let (normal, tangent, binormal) = facing(&quad);
         for v in quad.corners {
             let [u, across, frame, alternate] = v.texcoord;
             positions.push(v.at.to_array());
@@ -130,6 +127,7 @@ pub(crate) fn fill(
             colours.push(v.colour);
             normals.push(normal.to_array());
             tangents.push(tangent.to_array());
+            binormals.push(binormal.to_array());
         }
     }
     let bounds = bounds_of(&positions)?;
@@ -139,6 +137,7 @@ pub(crate) fn fill(
     colours.resize(vertices, UNUSED_COLOUR);
     normals.resize(vertices, UNUSED_NORMAL);
     tangents.resize(vertices, UNUSED_TANGENT);
+    binormals.resize(vertices, UNUSED_BINORMAL);
     // The triangles stay while the mesh holds the same quads: given only when it is given more.
     let indices = (room != held).then(|| Indices::U32(quad_indices(room)));
     writes.write(
@@ -151,6 +150,7 @@ pub(crate) fn fill(
             (Mesh::ATTRIBUTE_COLOR, colours.into()),
             (Mesh::ATTRIBUTE_NORMAL, normals.into()),
             (Mesh::ATTRIBUTE_TANGENT, tangents.into()),
+            (ATTRIBUTE_VFX_BINORMAL, binormals.into()),
         ],
         indices,
     );
@@ -233,6 +233,7 @@ mod tests {
         colours: Vec<[f32; 4]>,
         normals: Vec<[f32; 3]>,
         tangents: Vec<[f32; 4]>,
+        binormals: Vec<[f32; 3]>,
         indices: Vec<u32>,
     }
 
@@ -297,6 +298,7 @@ mod tests {
                 Some(VertexAttributeValues::Float32x4(v)) => v.clone(),
                 _ => panic!("no tangents"),
             },
+            binormals: read3(ATTRIBUTE_VFX_BINORMAL),
             indices: match mesh.indices() {
                 Some(Indices::U32(v)) => v.clone(),
                 _ => panic!("no indices"),
@@ -314,6 +316,7 @@ mod tests {
             self.colours.truncate(corners);
             self.normals.truncate(corners);
             self.tangents.truncate(corners);
+            self.binormals.truncate(corners);
             self.indices.truncate(quads * QUAD_TRIANGLES.len());
         }
     }
@@ -333,6 +336,7 @@ mod tests {
                 .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![UNUSED_COLOUR; 4])
                 .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![UNUSED_NORMAL; 4])
                 .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![UNUSED_TANGENT; 4])
+                .with_inserted_attribute(ATTRIBUTE_VFX_BINORMAL, vec![UNUSED_BINORMAL; 4])
                 .with_inserted_indices(Indices::U32(quad_indices(1))),
         );
         let mut in_place = Vec::new();
@@ -503,22 +507,44 @@ mod tests {
         assert_eq!(filled.frames, [[3.0, 1.0]; 4]);
     }
 
-    /// FillQuadsTangentVertex 0x00551990, 0x00551D21-0x00551D3C: each vertex carries the particle's axis A as its tangent
-    /// and its facing (A x B) as its normal, the binormal B made from them in the shader.
-    #[test]
-    fn fill_quads_tangent_vertex_carries_the_particles_axes() {
-        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+    /// A tangent fill of one particle with axes A, B and normal as given, its half-sizes 3 and 4.
+    fn axes_fill(a: Vec3, b: Vec3, normal: Vec3) -> Filled {
+        let emitter = physics_emitter([1.0; 4], 3.0, 4.0);
         let mut p = particle(Vec3::ZERO, 1.0, 0.0);
         p.axes = paragon_core::particle_orientation::Axes {
-            a: Vec3::Y.core(),
-            b: Vec3::Z.core(),
-            normal: Vec3::Y.cross(Vec3::Z).core(),
+            a: a.core(),
+            b: b.core(),
+            normal: normal.core(),
         };
-        let filled = tangent_fill(&emitter, vec![p], 1.0, 1.0).unwrap();
+        tangent_fill(&emitter, vec![p], 1.0, 1.0).unwrap()
+    }
+
+    /// SetParticleVertexTangent 0x005506B0 (0x0055070F-0x00550731): each of the four vertices' NORMAL is the particle's
+    /// normal (+0x60) as stored, not made unit and not A x B, the fill handing the same one to all four calls.
+    #[test]
+    fn set_particle_vertex_tangent_writes_the_particles_normal_as_stored() {
+        let filled = axes_fill(Vec3::X, Vec3::Y, Vec3::new(0.0, 0.0, -5.0));
+        assert_eq!(filled.normals, [[0.0, 0.0, -5.0]; 4]);
+        let filled = axes_fill(Vec3::X, Vec3::Y, Vec3::ZERO);
+        assert_eq!(filled.normals, [[0.0; 3]; 4], "a zero normal stays zero");
+    }
+
+    /// SetParticleVertexTangent 0x005506B0 (0x00550734-0x00550756): each vertex's BINORMAL is axis B (+0x50) as stored,
+    /// not rebuilt from the normal and tangent, nor scaled by the half-size.
+    #[test]
+    fn set_particle_vertex_tangent_writes_axis_b_as_the_binormal() {
+        let filled = axes_fill(Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 3.0, 0.0), Vec3::Z);
+        assert_eq!(filled.binormals, [[1.0, 3.0, 0.0]; 4]);
+    }
+
+    /// SetParticleVertexTangent 0x005506B0 (0x00550759-0x00550777): each vertex's TANGENT is axis A (+0x40) as stored,
+    /// not scaled by the half-size the corners take.
+    #[test]
+    fn set_particle_vertex_tangent_writes_axis_a_as_the_tangent() {
+        let filled = axes_fill(Vec3::new(0.0, 2.0, 0.0), Vec3::Z, Vec3::X);
         for t in filled.tangents {
-            assert_eq!(t[..3], [0.0, 1.0, 0.0]);
+            assert_eq!(t[..3], [0.0, 2.0, 0.0]);
         }
-        assert_eq!(filled.normals, [[1.0, 0.0, 0.0]; 4]);
     }
 
     /// FillQuadsStandardVertex 0x00551450: no particles (GetParticleCount 0, 0x0055146F), nothing filled.
