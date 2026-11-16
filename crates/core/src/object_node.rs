@@ -8,8 +8,9 @@
 //! counterpart of a dynamic actor's `GetGlobalPose` (0x0081DD10, slot 8) is `PxRigidActor::getGlobalPose`, of the node's
 //! pose-changed byte (+0x160, set by `FetchResults` 0x00822E20 for each actor that moved) `PxActiveTransform` of
 //! `PxScene::getActiveActors` after `fetchResults`, and of the kinematic `SetGlobalPose` (0x0081E860, slot 0xC)
-//! `PxRigidDynamic::setKinematicTarget` while the scene steps (`moveGlobalPose`) and `PxRigidActor::setGlobalPose`
-//! otherwise.
+//! `PxRigidDynamic::setKinematicTarget` in a scene that is stepped (`MoveActorGlobalPose` 0x0082C480, the scene's byte
+//! +0xAC set when it is made, 0x0082DB26) and `PxRigidActor::setGlobalPose` in one that never is
+//! (`SetActorGlobalPose` 0x0082C580), as Paragon's.
 //!
 //! And the value an emitter node's material is given from its object's user parameters
 //! (`ObjectNodeEmitter::SetUserParameters`, 0x005413E0).
