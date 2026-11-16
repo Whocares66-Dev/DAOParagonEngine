@@ -346,9 +346,8 @@ pub struct CreatureData {
     pub regions: Vec<u32>,
     /// The ability headers collapsed in its skills' list (`MinimizedAbilityHeaderList` +0x70C, the save's
     /// SavegameCreatureMinimizedSkillHeaderList 16471, read at 0x006BF309 and written at 0x006B2C72), each header a
-    /// `short` cell: [`handle_message_hide_ability_header_message`](crate::gui::chains::handle_message_hide_ability_header_message)
-    /// (0x006B75B0) adds one, and
-    /// [`handle_message_show_ability_header_message`](crate::gui::chains::handle_message_show_ability_header_message) takes it out.
+    /// `short` cell: `HandleMessage_HideAbilityHeaderMessage` (0x006B75B0) adds one, and
+    /// `HandleMessage_ShowAbilityHeaderMessage` (0x006B0980) takes it out.
     pub minimized_skill_headers: Vec<i16>,
     /// The same for every other ability type (`MinimizedAbilityHeaderList` +0x728, the save's 16472).
     pub minimized_talent_headers: Vec<i16>,

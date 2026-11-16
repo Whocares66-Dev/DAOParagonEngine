@@ -346,7 +346,7 @@ impl AttackState {
         } else if let Some(range) = ranged {
             // Within the stop distance, and with a line of sight (0x0067C750): the shot's ray, eye to eye, over the
             // level's collision. In the band without one the stop distance is cut by 1 m an update and the walk goes
-            // on; once a cut would bring it to both spaces the walk is given up as an arrival ([`crate::game::combat::attack::sight_cut`]):
+            // on; once a cut would bring it to both spaces the walk is given up as an arrival:
             // the move update 0x007A9130, called by sub-action 15 (0x007AA200) with flags 7, overwrites its -6 with 1 when
             // the flags' bit 4 is set (0x007A973E, 0x007A9746 `test byte [ebp+0x14], 4`, 0x007A976E), so the approach
             // answers 1 and the attack goes on to its turn and its shot step, which tests the sight again (below).

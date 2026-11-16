@@ -295,7 +295,7 @@ pub fn conjure_first_run(
     Ok(true)
 }
 
-/// The frame the flight PREDICTIONS ([`Flight::seconds_to`], [`Flight::speed_at`]) step at, 60 Hz. The engine steps by its
+/// The frame the flight PREDICTIONS ([`Flight::seconds_to`]) step at, 60 Hz. The engine steps by its
 /// own frame's `dt` (`CProjectile::UpdateFlying`, 0x007E9170), and Paragon's ability projectiles do too (scripting.rs,
 /// [`Flight::step`] with the frame's dt); a prediction is a frame's quantum off.
 const FLIGHT_STEP: f32 = 1.0 / 60.0;
@@ -378,15 +378,6 @@ impl Flight {
     pub fn step(&self, speed: f32, dt: f32) -> f32 {
         let raw = (f64::from(speed.abs()) + f64::from(self.acceleration) * f64::from(dt)) as f32;
         raw.max(self.min).min(self.top)
-    }
-
-    /// The speed after `t` seconds of frames (the launch frame's `InitialSpeed` before the first).
-    pub fn speed_at(&self, t: f32) -> f32 {
-        let mut v = self.initial;
-        for _ in 0..(t.max(0.0) / FLIGHT_STEP) as usize {
-            v = self.step(v, FLIGHT_STEP);
-        }
-        v
     }
 
     /// The seconds the projectile takes to fly `distance` metres, frame by frame: it arrives on the frame whose step
@@ -1790,24 +1781,6 @@ mod tests {
         assert!((conjure_seconds(1.2, Some(0.8), 2, 0.5) - 1.7).abs() < 1e-6);
         assert!((conjure_seconds(1.2, Some(0.8), 0, 0.5) - 1.7).abs() < 1e-6);
         assert_eq!(conjure_seconds(1.2, None, 0, 0.0), 0.0);
-    }
-
-    #[test]
-    fn flight_speeds_up_to_its_top() {
-        let flight = Flight::read(&Rows, 137).unwrap();
-        // Frame by frame (60 Hz): the floor lifts 5 to 15 on the first frame, then 10 m/s² on top: 15t + 5t² = 10 is
-        // 0.5616 s, to a frame's quantum.
-        assert!((flight.seconds_to(10.0) - 0.56155).abs() < 0.02);
-        // 2.5 m: 0.158 s, not the 0.37 s of a start at 5 m/s.
-        assert!((flight.seconds_to(2.5) - 0.15831).abs() < 0.02);
-        // Top speed (40) at 2.5 s after 68.75 m; 40 m more at 40 m/s.
-        assert!((flight.seconds_to(108.75) - 3.5).abs() < 0.03);
-        // The launch frame's speed is InitialSpeed; the first frame after it is the floor's 15 (+ 10 dt).
-        assert_eq!(flight.speed_at(0.0), 5.0);
-        assert!((flight.speed_at(1.0 / 60.0) - 15.0).abs() < 1e-3);
-        assert!((flight.speed_at(1.0) - 25.0).abs() < 0.4);
-        assert_eq!(flight.speed_at(10.0), 40.0);
-        assert!(Flight::read(&Rows, 0).is_none());
     }
 
     #[test]

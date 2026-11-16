@@ -457,13 +457,6 @@ pub struct Shot {
     pub hook: Option<u32>,
 }
 
-impl Shot {
-    /// The arrow's own key among the shooter's (arrows.rs): its launch time.
-    pub fn key(&self) -> u32 {
-        self.key
-    }
-}
-
 /// The aim point of an arrow at a target (`CProjectile::GetTargetHookNode` 0x007E6F00 through `GetDestination` 0x007E7120,
 /// [`crate::game::cast::get_target_hook_node`]): the target's crust node of the arrow's own hook (`hook`, +0x4A8, 0x007E6F38; none
 /// is the 0 the arrow was made with, 0x007E8522) as the host last posed it, else its CrustHook1, which the arrow's hook then

@@ -31,35 +31,6 @@ pub fn pick_target_hook(result: i32, roll: impl FnOnce() -> u32) -> u32 {
     table[roll() as usize % table.len()]
 }
 
-/// A projectile as the manager's passes see it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Managed {
-    pub id: u32,
-    /// `+0x444`: 0 not yet loaded, 1 flying, 2 finished.
-    pub phase: u32,
-    /// `+0x441`: the projectile is stuck in its target.
-    pub stuck: bool,
-    /// `+0x4C0`: the target's id (-1, `OBJECT_INVALID`, for a place).
-    pub target: u32,
-}
-
-/// `CProjectileManager::RemoveProjectilesStuckInTarget` (0x00679A00): the projectiles that are stuck in `target`, which go
-/// with it.
-pub fn remove_projectiles_stuck_in_target(projectiles: &[Managed], target: u32) -> Vec<u32> {
-    projectiles
-        .iter()
-        .filter(|p| p.stuck && p.target == target)
-        .map(|p| p.id)
-        .collect()
-}
-
-/// `CProjectileManager::RemoveProjectile` (0x00679B90): an id leaves the active list; its projectile is destroyed unless the id
-/// is still in the loading set, when `StartProjectile` (0x00679B10) destroys it as it finishes loading, finding the id gone from
-/// the active list. True where the projectile is to be destroyed now.
-pub fn remove_destroys_now(loading: bool) -> bool {
-    !loading
-}
-
 /// `CProjectileManager::StartProjectile` (0x00679B10), at the end of a projectile's load (`ProjectileInitTask::Execute`
 /// 0x00679BE0 takes the id out of the loading set, lets go the cache entry and calls it; the load on a worker thread
 /// is `ProjectileLoadTask::Execute` 0x00679720, which Paragon has no use for): whether it starts (its id is still
@@ -111,58 +82,5 @@ mod tests {
         assert_eq!(pick_target_hook(4, || 1), 6);
         assert_eq!(pick_target_hook(4, || 8), 5);
         assert_eq!(pick_target_hook(4, || 9), 6);
-    }
-
-    #[test]
-    fn only_the_arrows_stuck_in_a_target_go_with_it() {
-        // 0x00679A00: stuck (+0x441) and that target (+0x4C0), not one loose beside it nor one stuck in another.
-        let all = [
-            Managed {
-                id: 1,
-                phase: 1,
-                stuck: true,
-                target: 9,
-            },
-            Managed {
-                id: 2,
-                phase: 1,
-                stuck: false,
-                target: 9,
-            },
-            Managed {
-                id: 3,
-                phase: 1,
-                stuck: true,
-                target: 8,
-            },
-        ];
-        assert_eq!(remove_projectiles_stuck_in_target(&all, 9), [1]);
-    }
-
-    #[test]
-    fn a_projectile_not_loading_is_destroyed_at_its_removal() {
-        // 0x00679BB0: not in the loading set (+0x2C), so on to the deleting destructor at 0x00679BD4.
-        assert!(remove_destroys_now(false));
-    }
-
-    #[test]
-    fn a_projectile_still_loading_is_not_destroyed_at_its_removal() {
-        // 0x00679BB0 JNZ: in the loading set, RemoveProjectile returns without destroying it.
-        assert!(!remove_destroys_now(true));
-    }
-
-    #[test]
-    fn a_projectile_removed_while_loading_never_starts() {
-        // 0x00679B9B takes the id out of the active list first, so StartProjectile (0x00679B10) finds it inactive at the end
-        // of its load and destroys it: no hook is chosen, not even a cast record's own, and no dice are rolled.
-        assert!(!remove_destroys_now(true));
-        assert_eq!(
-            start_hook(false, true, Some(5), || panic!("an inactive projectile rolls no hook")),
-            None
-        );
-        assert_eq!(
-            start_hook(false, true, None, || panic!("an inactive projectile rolls no hook")),
-            None
-        );
     }
 }

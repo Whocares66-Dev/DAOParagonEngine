@@ -5,9 +5,6 @@
 //!   [`request_stop`] (`RequestStop` 0x00A63AC0) and the tail of the controller's update ([`update_tail`], 0x00A644E0): in
 //!   state 3 or 4 the speed is 0 at the next update, with no ramp, and `FollowPath` is not called; state 3 leaves when the
 //!   animation controller's mode is out of start, stop and turn.
-//! - **The root motion's hold** ([`RootHold`], `RootMotion` +0x3C..+0x6A of the animation object at +0x80): `Start`
-//!   (0x00A65BD0) on every successful play of a clip other than the looping one already playing, held only for a clip with
-//!   a gob track; `Reset` (0x00A65CF0) at its callers; EndShared clears the three ease flags and nothing else.
 //! - **The loaded shot** ([`LoadedShots`], the creature's projectile queue at +0x158 and the look-at's byte +0x0E): set at
 //!   the animation event "Projectile Load" (0x006B6F60), cleared at the launch (0x006AFA40) and at the command's end
 //!   (`ReleaseLookAtAndProjectiles` 0x00745D70), which lets go the first half of what is queued.
@@ -65,7 +62,7 @@ pub fn end_controller<N>(
 
 /// What the controller's update (`MovementController::Update` 0x00A644E0) does about its state before the animation
 /// controller runs: in state 3 or 4 it turns toward the stored facing and writes the current speed 0 at once (0x00A64565..67),
-/// and neither `StepPosition` (driven) nor `FollowPath` runs; in states 1 and 2 it steps (the eased speed, [`crate::ai::movement::eased_speed`]).
+/// and neither `StepPosition` (driven) nor `FollowPath` runs; in states 1 and 2 it steps (the eased speed, `UpdateSpeed` 0x00A635D0).
 pub fn steps_along_path(state: i32) -> bool {
     !matches!(state, 3 | 4)
 }
@@ -93,64 +90,6 @@ pub fn update_tail(state: i32, anim_controller: bool, mode: u32) -> i32 {
 /// 0.999999 means the turn goes on) and no gob clip is held by the animation controller's base (+0xC0).
 pub fn turn_done(angle_between: f32, holds_gob_clip: bool) -> bool {
     angle_between < 0.999_999 && !holds_gob_clip
-}
-
-/// The root motion's hold: the clip it places a creature by, the clock and the three ease flags of a placement. Time and
-/// end time are milliseconds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RootHold {
-    /// +0x40: the clip held; false when none or when the clip has no gob track.
-    pub clip: bool,
-    /// +0x3C.
-    pub time_ms: i32,
-    /// +0x64.
-    pub end_ms: i32,
-    /// +0x68: ease the position toward the target (set by `SetRootMotionTargetPosition`).
-    pub ease_position: bool,
-    /// +0x69: ease the yaw (set by `SetRootMotionTargetYaw`).
-    pub ease_yaw: bool,
-    /// +0x6A: run the update with no clip held (a melee swing's lunge, `DisableControllerCollision`).
-    pub lunge: bool,
-}
-
-impl RootHold {
-    /// `RootMotion::Start` (0x00A65BD0): the clock to 0 and the clip held if it has a gob track (replacing the one held, or
-    /// clearing it); the target and the flags are not touched.
-    pub fn start(&mut self, has_gob: bool) {
-        self.time_ms = 0;
-        self.clip = has_gob;
-    }
-
-    /// `RootMotion::Reset` (0x00A65CF0), which `CCCreature::ResetRootMotion` (0x006A2150) runs on the animation's root motion (its
-    /// callers: 0x006B6F52, 0x006AABC1, 0x006BFC91): a no-op when no clip is held (so it does not clear the flags then); else the clock,
-    /// the clip, the end time and the three flags cleared.
-    pub fn reset(&mut self) {
-        if self.clip {
-            *self = Self::default();
-        }
-    }
-
-    /// EndShared's `animation +0xE8..+0xEA = 0` (0x00746AE8 region): the flags only; the held clip, the target and the end
-    /// time stay, so a clip's own root motion keeps playing.
-    pub fn end_shared(&mut self) {
-        self.ease_position = false;
-        self.ease_yaw = false;
-        self.lunge = false;
-    }
-
-    /// Whether `RootMotion::Update` produces an output: a clip held, or the lunge flag.
-    pub fn runs(&self) -> bool {
-        self.clip || self.lunge
-    }
-
-    /// What `CCCreature::Play` (0x006AA7E0) does to the hold: `AnimBase::PlayAnimationById` runs `Start` only if the play
-    /// succeeded (a failed play leaves the old clip held), and `PlayCurrentAnimation` (0x00A5F9C0) returns before it when the
-    /// clip is a loop already playing and unchanged.
-    pub fn played(&mut self, succeeded: bool, same_loop_already_playing: bool, has_gob: bool) {
-        if succeeded && !same_loop_already_playing {
-            self.start(has_gob);
-        }
-    }
 }
 
 /// The loaded shot of a shooter: its queue of projectiles made at "Projectile Load" and not yet launched (the object's list at
@@ -302,153 +241,6 @@ mod tests {
         assert!(turn_done(0.5, false));
         assert!(!turn_done(0.5, true));
         assert!(!turn_done(1.0, false));
-    }
-
-    /// `RootMotion::Start` (0x00A65BD0, +0x40 = 0 at 0x00A65BFB when `AnimClip::HasGobAnim` 0x00A38F20 says no): a clip
-    /// without a gob track lets go the clip held and holds none, so the root motion runs no more.
-    #[test]
-    fn root_motion_start_0x00a65bd0_holds_no_clip_without_a_gob_track() {
-        let mut h = RootHold {
-            clip: true,
-            time_ms: 400,
-            ..Default::default()
-        };
-        h.start(false);
-        assert!(!h.clip);
-        assert_eq!(h.time_ms, 0);
-        assert!(!h.runs());
-    }
-
-    /// RootMotion::Start/Reset (0x00A65BD0, 0x00A65CF0) and the play that calls Start (0x00A5E670, 0x00A5F9C0).
-    #[test]
-    fn root_motion_start_replaces_the_clip_and_reset_is_a_no_op_without_one() {
-        let mut h = RootHold {
-            ease_position: true,
-            ease_yaw: true,
-            lunge: true,
-            end_ms: 300,
-            ..Default::default()
-        };
-        // Reset with no clip held does not clear the flags.
-        h.reset();
-        assert!(h.ease_position && h.lunge && h.end_ms == 300);
-        // A pose with a gob track holds it; the flags and target survive Start.
-        h.played(true, false, true);
-        assert!(h.clip && h.ease_yaw && h.end_ms == 300);
-        // A pose without one clears the held clip (the replaced clip's root motion is over).
-        h.time_ms = 500;
-        h.played(true, false, false);
-        assert!(!h.clip && h.time_ms == 0);
-        // A failed play leaves the old clip held; the same loop already playing does not restart.
-        h.played(true, false, true);
-        h.time_ms = 700;
-        h.played(false, false, false);
-        assert!(h.clip && h.time_ms == 700);
-        h.played(true, true, false);
-        assert!(h.clip && h.time_ms == 700);
-        // Reset with a clip clears all.
-        h.reset();
-        assert_eq!(h, RootHold::default());
-    }
-
-    /// `AnimBase::PlayCurrentAnimation` (0x00A5F9C0): `RootMotion::Start` (0x00A65BD0, the call at 0x00A5FAB7) runs only after
-    /// a play that succeeds (the test at 0x00A5FA72). The early return for a looping animation already playing (0x00A5FA21)
-    /// skips Start even when the play would succeed. Both keep the held clip, its clock and its end time.
-    #[test]
-    fn play_current_animation_0x00a5f9c0_starts_root_motion_only_on_a_successful_play() {
-        let held = RootHold {
-            clip: true,
-            time_ms: 700,
-            end_ms: 300,
-            ..Default::default()
-        };
-        let mut h = held;
-        h.played(false, false, false);
-        assert_eq!(h, held, "a failed play keeps the old clip held");
-        h.played(true, true, false);
-        assert_eq!(h, held, "the loop already playing is not started again");
-        h.played(true, false, false);
-        assert_eq!(
-            (h.clip, h.time_ms, h.end_ms),
-            (false, 0, 300),
-            "a successful play starts the hold over"
-        );
-    }
-
-    /// `CCCreature::ResetRootMotion` (0x006A2150) of a creature with no animation, or an animation whose root motion holds
-    /// nothing (the JZ at 0x006A215D, then 0x00A65CF5): nothing is reset and nothing is made.
-    #[test]
-    fn reset_root_motion_0x006a2150_of_nothing_held_leaves_it_empty() {
-        let mut h = RootHold::default();
-        h.reset();
-        assert_eq!(h, RootHold::default());
-    }
-
-    /// `CCCreature::ResetRootMotion` (0x006A2150) -> `RootMotion::Reset` (0x00A65CF0) of a root motion holding a clip (+0x40):
-    /// the clock (+0x3C), the clip, the end time (+0x64) and the three flags (+0x68, +0x69, +0x6A) all to 0.
-    #[test]
-    fn reset_root_motion_0x006a2150_clears_a_held_clip_with_its_clock_end_and_flags() {
-        let mut h = RootHold {
-            clip: true,
-            time_ms: 250,
-            end_ms: 400,
-            ease_position: true,
-            ease_yaw: true,
-            lunge: true,
-        };
-        h.reset();
-        assert_eq!(h, RootHold::default());
-        assert!(!h.runs(), "nothing left to run");
-    }
-
-    /// `CCCreature::ResetRootMotion` (0x006A2150) -> `RootMotion::Reset` (0x00A65CF0) of a root motion holding no clip: the
-    /// return at 0x00A65CF5 leaves the clock, the end time and every flag, so a lunge runs on.
-    #[test]
-    fn reset_root_motion_0x006a2150_without_a_clip_leaves_the_flags_and_times() {
-        let held = RootHold {
-            clip: false,
-            time_ms: 250,
-            end_ms: 400,
-            ease_position: true,
-            ease_yaw: false,
-            lunge: true,
-        };
-        let mut h = held;
-        h.reset();
-        assert_eq!(h, held);
-        assert!(h.runs(), "the lunge still runs");
-    }
-
-    /// EndShared clears the three flags and keeps the clip: the knockdown's fall goes on.
-    #[test]
-    fn end_shared_clears_the_ease_flags_and_keeps_the_clip() {
-        let mut h = RootHold {
-            clip: true,
-            time_ms: 400,
-            end_ms: 900,
-            ease_position: true,
-            ease_yaw: true,
-            lunge: true,
-        };
-        h.end_shared();
-        assert_eq!(
-            h,
-            RootHold {
-                clip: true,
-                time_ms: 400,
-                end_ms: 900,
-                ..Default::default()
-            }
-        );
-        assert!(h.runs());
-        // No clip: only the lunge flag runs the update.
-        let mut l = RootHold {
-            lunge: true,
-            ..Default::default()
-        };
-        assert!(l.runs());
-        l.end_shared();
-        assert!(!l.runs());
     }
 
     /// 0x00745D70: the release pops the first half rounded up (1 of 1, 1 of 2, 2 of 3, 2 of 4, 3 of 5), 0 of 0.

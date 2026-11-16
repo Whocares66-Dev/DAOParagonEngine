@@ -67,8 +67,6 @@ pub const DEATHS: [i32; 2] = [DIE, DEAD];
 pub const DIE: i32 = 250;
 pub const DEAD: i32 = 3;
 
-/// The deathblow's rows: table 102 `syncdeathanimations`, whose rows give the attacker's clip (CastAnim) and the target's (React).
-pub const TABLE_SYNC_DEATH: i32 = 102;
 /// The attacker's animation where no row of table 102 fits (anim_base 107, Attack v1).
 pub const DEATHBLOW_DEFAULT_CAST: i32 = 107;
 

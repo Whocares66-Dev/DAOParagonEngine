@@ -46,8 +46,6 @@ use crate::world::game::Data;
 
 /// crafting_recipes (m2da_base's id, the movie's `_2DA.TABLE_CRAFTING_RECIPES`).
 pub const TABLE_RECIPES: i32 = 144;
-/// crafting_recipe_types, the screen's group headers.
-pub const TABLE_RECIPE_TYPES: i32 = 145;
 /// script.ldf's EVENT_TYPE_CRAFT_ITEM.
 pub const EVENT_CRAFT_ITEM: i32 = 102;
 /// bitm_base's row of a crafting recipe item.

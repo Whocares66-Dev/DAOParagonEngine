@@ -544,19 +544,7 @@ const MISS_SCATTER_LEAST: f32 = 0.2;
 /// How far out a miss's destination is put (the double 1000.0 at 0x00AEBC00, multiplied at 0x007E794A): the flight's own longest.
 const MISS_DISTANCE: f32 = LONGEST_FLIGHT;
 
-/// Where a missed arrow flies (`CProjectile::ScatterMissAim` 0x007E76D0, called once at the release for a result of 3 alone;
-/// DAOLib dev/COMBAT.md:177): `p` is the arrow's place, `a` the usual aim (the crust hook, else the feet), `angle_degrees` the
-/// rand() % 180 and `unit` the rand() / 32767 the exe draws. With dn the unit direction p to a (`Vector3::Normalized` 0x00451A30,
-/// (1, 0, 0) within a millimetre, the guard at 0x007E773A, again for the offset's start after 0x007E7774), the offset starts across it, level: normalize(-dn x Z), Z x dn, (1, 0,
-/// 0) for a vertical dn; it is turned about -dn by -angle (`FromAxisAngle` 0x004CBC40 at 0x007E77F1, the degrees by the double at
-/// 0x00AF14C0; `RotateVector` 0x004CB6D0, the standard rotation), the same as about dn by +angle; its length is `unit` x
-/// min(|d| / 10, 1), at least 0.2 m (0x007E78E9). The destination is p + normalize(a + offset - p) x 1000 (0x007E7941): a fixed
-/// point, never re-aimed.
-pub fn miss_destination(p: Vec3, a: Vec3, angle_degrees: f32, unit: f32) -> Vec3 {
-    p + miss_way(p, a, angle_degrees, unit) * MISS_DISTANCE
-}
-
-/// The unit way from `p` to a miss's destination ([`miss_destination`]), normalize(a + offset - p) (0x007E7941), which the
+/// The unit way from `p` to a miss's destination, normalize(a + offset - p) (0x007E7941), which the
 /// model is also turned along (0x007E798D to 0x007E79BC).
 fn miss_way(p: Vec3, a: Vec3, angle_degrees: f32, unit: f32) -> Vec3 {
     let d = a - p;
@@ -583,7 +571,7 @@ const RAND_MAX: f32 = 32767.0;
 /// `CProjectile::ScatterMissAim` (0x007E76D0), run within `Launch` (0x007E822A) for an attack of result 3, on `arrow` not yet
 /// launched, `a` the usual aim (`GetDestination` 0x007E76E4): its draws, the turn `rand() % 180` (the call at 0x007E77BA)
 /// and then the size `rand() / 32767` (the call at 0x007E78B7), both the C runtime's `rand` (0x008E6A8E), into
-/// [`miss_destination`], which it answers (+0x4E0, 0x007E7985). The model is turned along the way there,
+/// the miss's destination, which it answers (+0x4E0, 0x007E7985). The model is turned along the way there,
 /// `FromYawPitchRoll(ToAngle, Elevation, 0)` (`SetModelRotation` 0x007E79BC, after the launch's own turn), and the launch
 /// takes its velocity from that turn ([`Flying::update`]). For an arrow not held ([`Flying::held_in`]), `GetLaunchRotation`
 /// (0x007E7F20, 0x007E8205) has run first toward `a`: a ballistic `flight` whose arc cannot reach it marks the arrow for
@@ -753,14 +741,6 @@ pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
     ranged_spaces(f, attacker, target) + MELEE_REACH
 }
 
-/// The range a creature's attack shoots from, where it has a ranged weapon (`HasRangedWeapon` 0x006A2AD0: a humanoid
-/// whose main hand holds a staff, a bow or a crossbow) and the approach is sub-action 15 (`0x007AA200`, DAOLib
-/// dev/TURN_BASED.md, "An approach: its two kinds"), as `Commands::AttackStart` (0x00742FD0) reads it; none where it attacks
-/// in melee (sub-action 4, the ring).
-pub fn ranged_range(f: &Functions<'_>, attacker: u32) -> Option<f32> {
-    f.ranged_attack_range(attacker)
-}
-
 /// `CCCreature::HasRangedWeapon` (0x006A2AD0), as the attack's end (0x00746B30) and the turn to the target (0x007A69E0) ask it.
 pub fn has_ranged_weapon(f: &Functions<'_>, creature: u32) -> bool {
     f.has_ranged_weapon(creature)
@@ -819,11 +799,6 @@ pub fn ranged_projectile(f: &Functions<'_>, attacker: u32) -> Option<i32> {
     f.weapon_projectile(attacker)
 }
 
-/// The effect row attached to a ranged attack's projectile: the ammunition item's `ITEM_CRUST` local, 0 for none.
-pub fn ranged_projectile_crust(f: &Functions<'_>, attacker: u32) -> i32 {
-    f.weapon_projectile_crust(attacker)
-}
-
 /// The prj_base row an ability launches: the weapon's (as an attack's) where its `Flags` bit 0 is set, else its own.
 pub fn ability_projectile(f: &Functions<'_>, caster: u32, ability: &crate::game::combat::ability::AbilityRow) -> i32 {
     f.ability_projectile(caster, ability)
@@ -844,14 +819,6 @@ pub(crate) fn space_of_target(f: &Functions<'_>, object: u32) -> f32 {
         Some(o) if o.kind == crate::world::ObjectType::Creature => per_space(f, object),
         _ => 0.0,
     }
-}
-
-/// What a ranged approach does on an update that finds the walker within its stop distance `stop` but without a
-/// line of sight where one is needed (the move update `0x007A9130`, DAOLib dev/TURN_BASED.md "An approach"; Attack.cpp
-/// `RangedWalk`): the stop distance is cut by 1 m and the walk goes on (`Some(1.0)`), until a cut would bring it to
-/// both personal spaces `spaces`, when the walk is given up as though arrived and no shot follows (`None`).
-pub fn sight_cut(stop: f32, spaces: f32) -> Option<f32> {
-    (stop - 1.0 > spaces).then_some(1.0)
 }
 
 /// One run of a ranged attack's approach as the exe runs it (sub-action 15, 0x007AA200 and the move update 0x007A9130; DAOLib
@@ -2579,74 +2546,6 @@ mod tests {
         assert_eq!(stop, None);
     }
 
-    /// `CProjectile::ScatterMissAim` (0x007E76D0): the offset starts at Z x dn (normalize(-dn x Z)), level and to the left of the
-    /// shot, and turns about dn by +angle (about -dn by -angle, 0x007E77F1), so a quarter turn lifts it; an aim straight above
-    /// starts it along +x (`Vector3::Normalized`'s (1, 0, 0) for a vertical dn, 0x007E773A).
-    #[test]
-    fn scatter_miss_aim_turns_its_offset_from_z_cross_the_aim() {
-        /// Fixture: where the shot leaves from.
-        const P: Vec3 = Vec3::new(0.0, 0.0, 0.0);
-        /// Fixture: an aim 10 m along +x, where the offset is full size.
-        const A: Vec3 = Vec3::new(10.0, 0.0, 0.0);
-        /// Fixture: an aim 10 m straight above.
-        const ABOVE: Vec3 = Vec3::new(0.0, 0.0, 10.0);
-        /// Fixture: the rand() / 32767 that gives the full 1 m offset at 10 m.
-        const FULL: f32 = 1.0;
-        /// Fixture: rand() % 180 of no turn.
-        const NO_TURN: f32 = 0.0;
-        /// Fixture: rand() % 180 of a quarter turn.
-        const QUARTER_TURN: f32 = 90.0;
-        /// Fixture: how near 0 a component the turn leaves out comes, after the 1000 m stretch.
-        const NEAR_ZERO: f32 = 1e-2;
-        let Vec3 { x: _, y, z } = miss_destination(P, A, NO_TURN, FULL);
-        assert!(y > 0.0 && z.abs() < NEAR_ZERO, "{y} {z}");
-        let Vec3 { x: _, y, z } = miss_destination(P, A, QUARTER_TURN, FULL);
-        assert!(z > 0.0 && y.abs() < NEAR_ZERO, "{y} {z}");
-        let above = miss_destination(P, ABOVE, NO_TURN, FULL);
-        assert!(above.x > 0.0 && above.y.abs() < NEAR_ZERO, "{above:?}");
-    }
-
-    /// A miss's scatter at the aim: where the line from the origin to `dest` crosses the plane through `a` (on +x) across the
-    /// shot, which holds the scattered aim (the offset is at right angles to the shot), less `a`.
-    fn passes_from(dest: Vec3, a: Vec3) -> f32 {
-        (dest * (a.x / dest.x)).distance(a)
-    }
-
-    /// `ScatterMissAim` (0x007E76D0) draws the C runtime's rand() twice, the turn % 180 (0x007E77BA) and then the size / 32767
-    /// (0x007E78B7), and no other stream.
-    #[test]
-    fn scatter_miss_aim_0x007e76d0_draws_the_crt_rand_twice_turn_then_size() {
-        let (p, a) = (Vec3::new(0.0, 0.0, 1.0), Vec3::new(6.0, 3.0, 1.5));
-        let mut random = crate::random::Randoms::default();
-        let mut arrow = Flying::new(p);
-        let dest = scatter_miss_aim(&mut random, &mut arrow, Some(&ARROW), a);
-        let mut by_hand = crate::random::Randoms::default();
-        let turn = (by_hand.crt_rand() % 180) as f32;
-        let size = by_hand.crt_rand() as f32 / 32767.0;
-        assert_eq!(dest, miss_destination(p, a, turn, size));
-        assert_eq!(random.crt_rand(), by_hand.crt_rand());
-        let mut fresh = crate::random::Randoms::default();
-        assert_eq!((random.unit(), random.next_word()), (fresh.unit(), fresh.next_word()));
-    }
-
-    /// The offset's length is the size draw x min(|aim - p| / 10, 1), at least 0.2 m (0x007E785D to 0x007E78ED).
-    #[test]
-    fn scatter_miss_aim_0x007e76d0_scatters_by_the_size_up_to_10_m_and_at_least_0_2() {
-        let p = Vec3::ZERO;
-        // Sizes: full at 10 m, capped past it, in proportion nearer, and floored at 0.2 m.
-        for (x, unit, want) in [
-            (10.0, 1.0, 1.0),
-            (40.0, 0.5, 0.5),
-            (5.0, 1.0, 0.5),
-            (2.0, 0.5, MISS_SCATTER_LEAST),
-            (10.0, 0.0, MISS_SCATTER_LEAST),
-        ] {
-            let a = Vec3::new(x, 0.0, 0.0);
-            let off = passes_from(miss_destination(p, a, 30.0, unit), a);
-            assert!((off - want).abs() < 2e-3, "{x} m, {unit}: {off}");
-        }
-    }
-
     /// The model is turned along the way to the destination (`SetModelRotation` 0x007E79BC, FromYawPitchRoll of ToAngle and
     /// Elevation) and the launch takes its velocity from that turn: a ballistic row's miss leaves straight along the way, not on
     /// its arc.
@@ -2734,43 +2633,6 @@ mod tests {
             arrow.flown
         );
         assert!(!arrow.unreachable());
-    }
-
-    #[test]
-    fn a_miss_flies_straight_past_the_target_and_is_removed_at_1000_m() {
-        let p = Vec3::new(0.0, 0.0, 1.0);
-        let a = Vec3::new(10.0, 0.0, 1.0);
-        let dest = miss_destination(p, a, 90.0, 0.5);
-        let length = dest.distance(p);
-        assert!((length - 1000.0).abs() < 0.01);
-        // At 10 m the offset is 0.5 m: the line passes the aim within 0.5 m but not through it.
-        let along = (a.x - p.x) / (dest.x - p.x);
-        let off = (p + (dest - p) * along).distance(a);
-        assert!((off - 0.5).abs() < 0.01, "{off}");
-        // It flies on to the fixed point with no wall in the way: never stopped, arrived only at that point, 1000 m out.
-        let mut arrow = launched(p, &ARROW, dest);
-        let mut stops = 0;
-        let mut done = false;
-        for _ in 0..40 {
-            let (stop, arrived) = arrow.update(&ARROW, 1.0, dest, 1.6, 1, 2, &mut || 0, &mut |_, _, _| None);
-            stops += usize::from(stop.is_some());
-            if arrived {
-                done = true;
-                break;
-            }
-        }
-        assert!(done && stops == 0 && arrow.flown >= 1000.0 - 0.01);
-        // A wall behind the target stops it; the swing is not made BLOCKED by it (the host leaves a miss alone: result 3 stays).
-        let mut arrow = launched(p, &ARROW, dest);
-        arrow.flown = 5.0;
-        let (stop, _) = arrow.update(&ARROW, 1.0, dest, 1.6, 1, 2, &mut || 0, &mut |_, _, _| {
-            Some((Vec3::new(20.0, 0.0, 1.0), Struck::Wall { surface: Some(5) }))
-        });
-        assert!(stop.is_some());
-        let mut miss = swing_of(RESULT_MISS);
-        // block_arrow is not applied to a miss by the host; and if it were, a miss stays a miss.
-        block_arrow(&mut miss);
-        assert_eq!(miss.hands[0].result, RESULT_MISS);
     }
 
     #[test]
@@ -4503,22 +4365,6 @@ mod tests {
         f.data = Some(&Appearances);
         // A human against a giant spider: 0.35 + 0.7 + 1.2.
         assert!((reach(&f, attacker, target) - 2.25).abs() < 1e-6);
-    }
-
-    /// Without a sight the stop distance is cut by a metre an update, down to both spaces, and then given up.
-    #[test]
-    fn a_ranged_walk_without_sight_cuts_its_stop_distance_then_gives_up() {
-        // 30 m of range, spaces 0.7: 29 cuts of 1 m (29, 28, ... 1.7), the next would reach 0.7.
-        let (mut stop, mut cuts) = (30.0, 0);
-        while let Some(cut) = sight_cut(stop, 0.7) {
-            stop -= cut;
-            cuts += 1;
-        }
-        assert_eq!(cuts, 29);
-        assert!(stop - 1.0 <= 0.7);
-        let (mut world, _, attacker, target) = fight(1, 0);
-        let f = crate::world::game::human_spaces(&mut world);
-        assert!((ranged_spaces(&f, attacker, target) - 0.7).abs() < 1e-6);
     }
 
     #[test]
@@ -6320,8 +6166,8 @@ mod combat_tests {
         game::{
             combat::{
                 attack::{
-                    APPEARANCE_RADIUS, FAILED, TURN_DISABLED, TurnRun, attack_end, per_space_of, ranged_range,
-                    swing_run_failure, turn_toward_run,
+                    APPEARANCE_RADIUS, FAILED, TURN_DISABLED, TurnRun, attack_end, per_space_of, swing_run_failure,
+                    turn_toward_run,
                 },
                 melee_ring::melee_ring_spot,
             },
@@ -6386,33 +6232,6 @@ mod combat_tests {
             w.get_mut(c).unwrap().equipped.insert(0, item);
         }
         c
-    }
-
-    fn range(w: &mut World, data: Option<&dyn Data>, c: u32) -> Option<f32> {
-        let mut f = Functions::new(w);
-        f.data = data;
-        ranged_range(&f, c)
-    }
-
-    /// `CCCreature::HasRangedWeapon` (0x006A2AD0) as `Commands::AttackStart` asks it (0x0074304B): a humanoid (0x006A2ADE) with a
-    /// main-hand item (0x006A2AF6) of Type 6 (0x006A2B26) or 5 (0x006A2B37) is ranged; a beast holding a bow, a sword's wielder, an
-    /// empty hand and a world with no tables (`g_rules` null, 0x006A2B04) are not. The range is the bow's `Range`, 65505 where it
-    /// has none (0x0074305D, the float at 0x00B07ECC; 0x0074307E with the item), capped at 60.
-    #[test]
-    fn has_ranged_weapon_is_a_humanoid_with_a_bow_or_staff() {
-        let (mut w, area) = world();
-        let bow = armed(&mut w, area, 1, Some(10));
-        let beast = armed(&mut w, area, 2, Some(10));
-        let bare = armed(&mut w, area, 1, Some(11));
-        let staff = armed(&mut w, area, 1, Some(12));
-        let sword = armed(&mut w, area, 1, Some(13));
-        let empty = armed(&mut w, area, 1, None);
-        let got: Vec<Option<f32>> = [bow, beast, bare, staff, sword, empty]
-            .iter()
-            .map(|&c| range(&mut w, Some(&PLAIN), c))
-            .collect();
-        assert_eq!(got, [Some(45.0), None, Some(60.0), Some(60.0), None, None]);
-        assert_eq!(range(&mut w, None, bow), None);
     }
 
     /// `has_ranged_weapon` of `c` over `data`.
@@ -6782,22 +6601,6 @@ mod combat_tests {
         assert_eq!(ranged(&mut w, bow), Some(45.0));
         assert_eq!(ranged(&mut w, sword), None);
         assert_eq!(ranged(&mut w, bare), None);
-    }
-
-    /// `Commands::AttackStart` (0x00742FD0): the approach is chosen once (0x00743057), and the choice is what sub-action 0x32
-    /// keeps in its int 1 (0x0074323B) for `AttackPrepare`: a bow put away under the command leaves the ranged approach and
-    /// its range, a bow taken up leaves the melee one.
-    #[test]
-    fn attack_start_0x00742fd0_chooses_the_approach_once() {
-        let (mut w, area) = world();
-        let me = armed(&mut w, area, 1, Some(10));
-        let foe = armed(&mut w, area, 5, None);
-        let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
-        let bow = w.get_mut(me).unwrap().equipped.remove(&0).unwrap();
-        assert_eq!((state.ranged, range(&mut w, Some(&KIT), me)), (Some(45.0), None));
-        let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
-        w.get_mut(me).unwrap().equipped.insert(0, bow);
-        assert_eq!((state.ranged, range(&mut w, Some(&KIT), me)), (None, Some(45.0)));
     }
 
     /// `Commands::AttackStart` (0x00742FD0): the ranged approach's float 0 is the bow's `Range` (`CRules::GetFloat` at
