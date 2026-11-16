@@ -182,6 +182,16 @@ impl Observers {
     /// 0x0051AAE4), the id cut toward zero (the FPU's rounding set to chop, 0x0051AA2F) and the delay made a float
     /// (0x0051AAD3); the others are passed over. Answers the ids added, in order, and so that the batch is emptied after
     /// (its size set to 0, 0x0051AB33); a batch holding no whole triple answers none and is left as it is (0x0051A936).
+    ///
+    /// Not ported: only the low dword of the cut id is kept (0x0051AA42), so an id below 0 or past 0xFFFFFFFF would
+    /// wrap; the ids are the movie's own count of its callbacks, none of which is either, and the id stays an `i64`
+    /// as every observer's is here. The id's and the delay's types are not looked at (the double at +8 is read whatever
+    /// the value is, 0x0051AA20 and 0x0051AACB), so one that is no number would be read from bytes that are not a
+    /// number's: the movie's id is always a number, and a triple without one is passed over here; a delay that is no
+    /// number (the movie's undefined `a_fUpdateDelay`) is none (`delay_of`). The scratch vector the array is copied
+    /// into (+0xC4, resized at 0x0051A948, filled through the view's slot +0x40 at 0x0051A9C3) and its bounds checks
+    /// with their default value (0x00C313D0) are how the exe reads the array, which here is the slice; the view's
+    /// reference released after each use (slot +0x4) is Rust's ownership.
     fn process_add_token_observer_batch(&mut self, batch: &[Value]) -> Option<Vec<i64>> {
         if batch.len() < 3 {
             return None;
