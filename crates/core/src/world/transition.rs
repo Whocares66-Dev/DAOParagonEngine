@@ -427,25 +427,32 @@ pub const POST_CAMPAIGN_POSITION_HASHES: [u32; 3] = [0xCF96_218C, 0xD68D_10CD, 0
 pub const POST_CAMPAIGN_ORIENTATION_HASHES: [u32; 3] = [0x256D_749B, 0x3C76_45DA, 0x175B_1619];
 
 /// `GameModeLoading::Worker` (0x006C6520), state 5: the place and the turn (the saved quaternion) the hero's record is
-/// written with where they are not the hero's own. A post-campaign save (`save_kind` [`SAVE_KIND_POST_CAMPAIGN`], `CMP
-/// dword ptr [ESI + 0xc], 0x3` at 0x006C66E2) puts the hero (`CCParty::GetHero` 0x006C6708) at the place
+/// written with (`CCPlayer::WriteToSave` 0x0069D450, the hero's record through its slot 0x54) where they are not the hero's
+/// own. A post-campaign save (`save_kind` [`SAVE_KIND_POST_CAMPAIGN`], `CMP dword ptr [ESI + 0xc], 0x3` at 0x006C66E2) moves
+/// the hero (`CCParty::GetHero` 0x006C6708) for the write: `CCObject::SetPosition(place, 0)` (0x006C67D7) to the place
 /// [`POST_CAMPAIGN_ENTRY_TABLE`] gives at its row [`POST_CAMPAIGN_ENTRY_ROW`] (the float getter, slot +0x24, which leaves a 0
-/// where the cell is not there: `FLDZ` at 0x006C6781 and 0x006C67DC), turned the way the table gives, writes the player
-/// (`CCPlayer::WriteToSave` 0x0069D450, the hero's record through its slot 0x54) and puts it back (0x006C684F, 0x006C6830), so
-/// only the record has the table's place. `data` is the install's tables, none where the install has no such table (`JZ` at
-/// 0x006C677B: the record is the hero's own). None: the hero's own place and turn.
+/// where the cell is not there: `FLDZ` at 0x006C6781 and 0x006C67DC) and `CCObject::SetOrientation` (0x006C6830) to the
+/// vector the table gives; then, the record written (0x006C6841), back to the place (0x006C684F) and the vector (0x006C685E)
+/// it had. Each `SetPosition` is the engine's whole one (`Functions::set_position`: no snap in the loading mode,
+/// which the worker runs in; the areas of effect the hero carries taken along; the hero's regions refreshed, an EXIT and
+/// then an ENTER queued where it stands in one), so the world is left as it was but for the events queued, which the
+/// save's event queue (state 7, 0x006C6943) is written with. `f`'s data is the install's tables, none where the install has
+/// no such table (`JZ` at 0x006C677B: the hero is not moved and the record is the hero's own). None: the hero's own place
+/// and turn.
 ///
-/// Left: the test of a player (the app's +0xD0, `JZ` at 0x006C66DC) and of a party (0x006C66F9), which a game in play has.
+/// Left: the test of a player (the app's +0xD0, `JZ` at 0x006C66DC) and of a party (0x006C66F9), which a game in play has,
+/// and the post-campaign save that finds no hero creature (`JZ` at 0x006C6719), which writes no player at all: the party
+/// of a game in play has its hero.
 pub fn game_mode_loading_worker_hero_place(
-    world: &World,
+    f: &mut crate::Functions<'_>,
     save_kind: i32,
-    data: Option<&dyn crate::Data>,
 ) -> Option<([f32; 3], [f32; 4])> {
     if save_kind != SAVE_KIND_POST_CAMPAIGN {
         return None;
     }
-    let data = data?;
-    let mut hero = world.get(world.hero())?.clone();
+    let data = f.data?;
+    let hero = f.world.hero();
+    let (place, turn) = f.world.get(hero).map(|h| (h.position, h.orientation))?;
     let cells = |hashes: [u32; 3]| {
         let [x, y, z] = hashes.map(|hash| {
             data.m2da_float_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW)
@@ -453,9 +460,22 @@ pub fn game_mode_loading_worker_hero_place(
         });
         Vec3::new(x, y, z)
     };
-    hero.position = cells(POST_CAMPAIGN_POSITION_HASHES);
-    hero.orientation = cells(POST_CAMPAIGN_ORIENTATION_HASHES);
-    Some((hero.position.to_array(), hero.saved_rotation().to_array()))
+    let table_place = cells(POST_CAMPAIGN_POSITION_HASHES);
+    let table_turn = cells(POST_CAMPAIGN_ORIENTATION_HASHES);
+    f.set_position(hero, table_place, false); // CALL 0x00695540 at 0x006C67D7
+    if let Some(h) = f.world.get_mut(hero) {
+        h.orientation = table_turn; // CALL 0x00694CE0 at 0x006C6830
+    }
+    // `CCPlayer::WriteToSave` (CALL at 0x006C6841): the record's place and quaternion, read while the hero stands there.
+    let written = f
+        .world
+        .get(hero)
+        .map(|h| (h.position.to_array(), h.saved_rotation().to_array()));
+    f.set_position(hero, place, false); // CALL 0x00695540 at 0x006C684F
+    if let Some(h) = f.world.get_mut(hero) {
+        h.orientation = turn; // CALL 0x00694CE0 at 0x006C685E
+    }
+    written
 }
 
 #[cfg(test)]
@@ -938,14 +958,56 @@ mod tests {
         cells
     }
 
-    /// A world whose hero stands at (1, 2, 0) facing `facing`.
+    /// A world in the loading mode (the worker's) whose hero stands in an area at (1, 2, 0) facing `facing`.
     fn hero_world(facing: Vec3) -> World {
-        let mut w = World::default();
+        let (mut w, _) = crate::test_support::world();
+        w.interface.game_mode = crate::GameMode::Loading;
         let hero = w.hero();
         let h = w.get_mut(hero).unwrap();
         h.position = Vec3::new(1.0, 2.0, 0.0);
         h.orientation = facing;
         w
+    }
+
+    /// The worker's state 5 for a save of `kind`, over `cells` as the install's tables.
+    fn hero_place(w: &mut World, kind: i32, cells: Option<&Floats>) -> Option<([f32; 3], [f32; 4])> {
+        let mut f = crate::Functions::new(w);
+        f.data = cells.map(|c| c as &dyn crate::Data);
+        game_mode_loading_worker_hero_place(&mut f, kind)
+    }
+
+    /// [`hero_world`] with the hero active and alive, and a trigger over (-1..1, -1..1) the hero is listed in.
+    fn hero_on_plate(at: Vec3) -> (World, u32) {
+        use crate::math::Vec2;
+        let mut w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        w.get_mut(trigger).unwrap().script = "plate".into();
+        w.triggers = vec![(
+            trigger,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
+        crate::test_support::set_health(&mut w, hero, 10.0);
+        let h = w.get_mut(hero).unwrap();
+        h.active = true;
+        h.position = at;
+        h.creature.regions.push(trigger);
+        (w, trigger)
+    }
+
+    /// The kinds of the events waiting in the queue for `to`, in the queue's order.
+    fn waiting(w: &World, to: u32) -> Vec<i32> {
+        w.pending_events()
+            .into_iter()
+            .filter(|e| e.0 == to)
+            .map(|e| e.1.event.kind)
+            .collect()
     }
 
     /// The quaternion a hero facing `facing` is saved with.
@@ -958,10 +1020,10 @@ mod tests {
     /// three orientation columns give.
     #[test]
     fn game_mode_loading_worker_0x006c66e2_a_post_campaign_save_writes_the_tables_place() {
-        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+        let mut w = hero_world(Vec3::new(1.0, 0.0, 0.0));
         let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
         let (position, orientation) =
-            game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).expect("the table's place");
+            hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).expect("the table's place");
         assert_eq!(position, [10.0, 20.0, 3.0]);
         assert_eq!(orientation, saved_turn(Vec3::new(0.0, 1.0, 0.0)));
         assert_ne!(
@@ -974,14 +1036,13 @@ mod tests {
     /// 0x006C6781, 0x006C67DC: each cell starts at 0 (`FLDZ`), and the getter writes only a cell that is there.
     #[test]
     fn game_mode_loading_worker_0x006c6781_a_missing_cell_is_zero() {
-        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+        let mut w = hero_world(Vec3::new(1.0, 0.0, 0.0));
         let mut cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
         cells.0.remove(&POST_CAMPAIGN_POSITION_HASHES[1]);
         cells.0.remove(&POST_CAMPAIGN_POSITION_HASHES[2]);
-        let (position, _) = game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
+        let (position, _) = hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
         assert_eq!(position, [10.0, 0.0, 0.0]);
-        let (position, orientation) =
-            game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, Some(&Floats::default())).unwrap();
+        let (position, orientation) = hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&Floats::default())).unwrap();
         assert_eq!(position, [0.0, 0.0, 0.0]);
         assert_eq!(orientation, saved_turn(Vec3::ZERO));
     }
@@ -989,36 +1050,79 @@ mod tests {
     /// 0x006C684F, 0x006C685E: the hero is put back after the record is written; it keeps its own place and turn.
     #[test]
     fn game_mode_loading_worker_0x006c684f_the_hero_keeps_its_own_place() {
-        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+        let mut w = hero_world(Vec3::new(1.0, 0.0, 0.0));
         let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
-        game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
+        hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
         let hero = w.get(w.hero()).unwrap();
         assert_eq!(hero.position, Vec3::new(1.0, 2.0, 0.0));
         assert_eq!(hero.orientation, Vec3::new(1.0, 0.0, 0.0));
     }
 
-    /// 0x006C66E6: a save of another kind (manual, auto, quick) writes the hero's own place, whatever the table holds.
+    /// 0x006C67D7, 0x006C684F: each move is `CCObject::SetPosition(place, 0)`, whose `OnPositionChanged` (0x006B5EF0) refreshes the
+    /// hero's regions (0x006B610A): out of the trigger it stood in (EXIT) and into it again (ENTER), listed in it as before.
     #[test]
-    fn game_mode_loading_worker_0x006c66e6_another_kind_writes_the_heros_own_place() {
-        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+    fn game_mode_loading_worker_0x006c67d7_the_move_and_the_move_back_refresh_the_heros_regions() {
+        use crate::combat::aoe::{ENTER, EXIT};
+        let (mut w, trigger) = hero_on_plate(Vec3::new(0.5, 0.0, 0.0));
         let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
-        for kind in [0, 1, 2] {
-            assert_eq!(
-                game_mode_loading_worker_hero_place(&w, kind, Some(&cells)),
-                None,
-                "kind {kind}"
-            );
-        }
+        let (position, _) = hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
+        assert_eq!(position, [10.0, 20.0, 3.0]);
+        assert_eq!(waiting(&w, trigger), [EXIT, ENTER]);
+        let hero = w.get(w.hero()).unwrap();
+        assert_eq!(hero.creature.regions, [trigger]);
+        assert_eq!(hero.position, Vec3::new(0.5, 0.0, 0.0));
     }
 
-    /// 0x006C677B: with no table a post-campaign save writes the hero's own place.
+    /// 0x0069555E: a hero already at the table's place is not moved (`SetPosition` with no force returns for an equal
+    /// place), so its regions are not refreshed, a stale one included, and nothing is queued; the record still has the table's turn.
+    #[test]
+    fn game_mode_loading_worker_0x0069555e_a_hero_at_the_tables_place_queues_nothing() {
+        let (mut w, trigger) = hero_on_plate(Vec3::new(10.0, 20.0, 3.0));
+        let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
+        let (position, orientation) = hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
+        assert_eq!(position, [10.0, 20.0, 3.0]);
+        assert_eq!(orientation, saved_turn(Vec3::new(0.0, 1.0, 0.0)));
+        assert!(waiting(&w, trigger).is_empty());
+        let hero = w.get(w.hero()).unwrap();
+        assert_eq!(hero.creature.regions, [trigger]);
+        assert_eq!(hero.orientation, Vec3::new(1.0, 0.0, 0.0));
+    }
+
+    /// States 2 to 7 in order (0x006C664B, 0x006C6841, 0x006C6943): the module's entry is written before state 5's move and the
+    /// event queue after it, so once the state has run the entry's creature stands at its own place and the move's events
+    /// wait in the queue the save is written with (`World::pending_events`, `AIMaster::WriteEventQueue` 0x0064A9D0).
+    #[test]
+    fn game_mode_loading_worker_0x006c6943_the_moves_events_wait_for_the_event_queues_write() {
+        let (mut w, trigger) = hero_on_plate(Vec3::new(0.5, 0.0, 0.0));
+        let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
+        hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
+        let hero = w.hero();
+        let to: Vec<u32> = w.pending_events().into_iter().map(|e| e.0).collect();
+        assert_eq!(to, [trigger, trigger]);
+        assert!(w.pending_events().iter().all(|e| e.1.event.target == hero));
+        assert_eq!(w.get(hero).unwrap().position, Vec3::new(0.5, 0.0, 0.0));
+    }
+
+    /// 0x006C66E6: a save of another kind (manual, auto, quick) writes the hero's own place, whatever the table holds, moves
+    /// no one and queues nothing.
+    #[test]
+    fn game_mode_loading_worker_0x006c66e6_another_kind_writes_the_heros_own_place() {
+        let (mut w, trigger) = hero_on_plate(Vec3::new(0.5, 0.0, 0.0));
+        let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
+        for kind in [crate::screens::SAVE_KIND_MANUAL, 1, crate::screens::SAVE_KIND_QUICK] {
+            assert_eq!(hero_place(&mut w, kind, Some(&cells)), None, "kind {kind}");
+        }
+        assert!(waiting(&w, trigger).is_empty());
+        assert_eq!(w.get(w.hero()).unwrap().position, Vec3::new(0.5, 0.0, 0.0));
+    }
+
+    /// 0x006C677B: with no table a post-campaign save writes the hero's own place, and the hero is not moved.
     #[test]
     fn game_mode_loading_worker_0x006c677b_no_table_writes_the_heros_own_place() {
-        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
-        assert_eq!(
-            game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, None),
-            None
-        );
+        let (mut w, trigger) = hero_on_plate(Vec3::new(0.5, 0.0, 0.0));
+        assert_eq!(hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, None), None);
+        assert!(waiting(&w, trigger).is_empty());
+        assert_eq!(w.get(w.hero()).unwrap().position, Vec3::new(0.5, 0.0, 0.0));
     }
 }
 

@@ -1147,14 +1147,6 @@ pub fn capture_of_kind(
             }
         }
     }
-    // The worker's state 5 (`GameModeLoading::Worker` 0x006C6520): a post-campaign save writes the hero's record at the
-    // table's place, the hero itself left where it stands.
-    if let Some((position, orientation)) =
-        paragon_core::transition::game_mode_loading_worker_hero_place(world, save_kind, data)
-    {
-        save.hero.position = position;
-        save.hero.orientation = orientation;
-    }
     Ok(save)
 }
 
@@ -1453,6 +1445,42 @@ pub fn capture_any(
     Ok((save, base))
 }
 
+/// The running game as the loading mode's worker saves it (`GameModeLoading::Worker` 0x006C6520): [`capture_any`], with the
+/// hero's record at the place and turn the worker's state 5 writes it with
+/// (`paragon_core::transition::game_mode_loading_worker_hero_place`: a post-campaign save's are the table's). The state's
+/// move of the hero there and back is made first: it leaves the world as it was but for the events it queues, which the
+/// engine's later state 7 writes too, and what the states before it write (the module's entry, the areas, the party) is
+/// of the hero where it stands, as it does again by then.
+pub fn capture_saving(
+    world: &mut bevy::ecs::world::World,
+    save_kind: i32,
+) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
+    let place = worker_hero_place(world, save_kind);
+    let (mut save, base) = capture_any(world, save_kind)?;
+    if let Some((position, orientation)) = place {
+        save.hero.position = position;
+        save.hero.orientation = orientation;
+    }
+    Ok((save, base))
+}
+
+/// The worker's state 5 over the app's script world, with the install's tables; none without an install (no table).
+fn worker_hero_place(world: &mut bevy::ecs::world::World, save_kind: i32) -> Option<([f32; 3], [f32; 4])> {
+    use crate::scripting::{ScriptCache, ScriptWorld};
+    use bevy::prelude::Mut;
+    if !world.contains_resource::<ScriptWorld>() || !world.contains_resource::<ScriptCache>() {
+        return None;
+    }
+    world.resource_scope(|world, mut script: Mut<ScriptWorld>| {
+        world.resource_scope(|world, mut cache: Mut<ScriptCache>| {
+            let install = world.get_resource::<crate::world::level::Install>()?;
+            crate::scripting::with_functions(&mut script, &install.0, &mut cache, None, |f| {
+                paragon_core::transition::game_mode_loading_worker_hero_place(f, save_kind)
+            })
+        })
+    })
+}
+
 /// [`split_abilities`] over every creature of a save, by the install's abi_base.
 pub fn split_save_abilities(save: &mut Save, install: &daolib_sys::Index) {
     let areas = save.areas.iter_mut().flat_map(|a| a.creatures.iter_mut());
@@ -1492,7 +1520,7 @@ pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Path
 /// The running game saved under `name` as a save of the proxy's kind `save_kind`, whatever the mode ([`capture_any`]); its
 /// path.
 pub fn save_game_any(world: &mut bevy::ecs::world::World, name: &str, save_kind: i32) -> Result<PathBuf, String> {
-    let (save, _) = capture_any(world, save_kind)?;
+    let (save, _) = capture_saving(world, save_kind)?;
     write_named(&save, name)
 }
 

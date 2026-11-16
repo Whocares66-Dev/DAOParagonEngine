@@ -508,11 +508,11 @@ fn loaded_base(world: &World) -> Option<String> {
 /// The running game saved as Paragon's own save of the original's format, into [`daolib_sys::save::own_characters_dir`]:
 /// the engine's slot folder for the stem `file` ([`slot_folder_of`]: `Slot_<n>`, `AutoSave_<n>`, `QuickSave_<n>`), written
 /// over if it is there, with its `.das.met`. Laid over the `.das` the game was loaded from if it was one of that format;
-/// else over core's blank. `save_kind`: the proxy's kind of the save, whatever the mode (`capture_any`).
+/// else over core's blank. `save_kind`: the proxy's kind of the save, whatever the mode (`capture_saving`).
 pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Result<Made, String> {
     let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
     world.init_resource::<HeroFolder>();
-    let (mut save, _) = crate::save::capture::capture_any(world, save_kind)?;
+    let (mut save, _) = crate::save::capture::capture_saving(world, save_kind)?;
     let base = loaded_base(world);
     let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
     with_current_module(world, &mut save);
