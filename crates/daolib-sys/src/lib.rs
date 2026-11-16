@@ -9313,3 +9313,186 @@ mod room_anim_tree_tests {
         assert!(RoomAnimTree::parse(b"<MaterialObject Name=\"x\"/>").is_err());
     }
 }
+
+#[cfg(test)]
+mod select_technique_tests {
+    //! `MaterialLogicBlock::SelectTechnique` (0x005073C0), the walk [`Materials::semantics`] and [`Materials::pass_loaded`]
+    //! choose a semantic's technique by (core's `mat::Select`), on a shader model 3 device. Each test writes its own
+    //! materials.erf of one definition under the temporary directory; none reads the install.
+    use super::Materials;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Fixture: the definition each archive holds, and its one semantic.
+    const DEFINITION: &str = "M.mat";
+    const SEMANTIC: &str = "S";
+    /// Fixture: the shader of a technique whose passes do not load (`ValidatePasses` 0x00506E40 false).
+    const GONE: &str = "gone";
+    /// Fixture: the shader of a technique whose passes load.
+    const THERE: &str = "there";
+
+    /// A version 2.0 archive of one file (DAOLib dao/core/Erf.cpp: "ERF V2.0" as UTF-16, the count at 16, entries of 72
+    /// bytes from 32: the name as 32 UTF-16 units, where the bytes start, how many).
+    fn archive(name: &str, bytes: &[u8]) -> Vec<u8> {
+        let utf16 = |text: &str, units: usize| {
+            let mut out: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            out.resize(units * 2, 0);
+            out
+        };
+        let mut out = utf16("ERF V2.0", 8);
+        out.extend(1u32.to_le_bytes());
+        out.extend([0u8; 12]);
+        out.extend(utf16(name, 32));
+        out.extend(104u32.to_le_bytes());
+        out.extend(u32::try_from(bytes.len()).expect("a small file").to_le_bytes());
+        assert_eq!(out.len(), 104);
+        out.extend(bytes);
+        out
+    }
+
+    /// The technique the semantic of a definition whose tree is `logic` draws with at `detail`, and whether the semantic
+    /// is valid; "" for no technique. A shader named [`GONE`] is not found, every other is.
+    fn chosen(logic: &str, detail: i32) -> (String, bool) {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let game: PathBuf = std::env::temp_dir().join(format!(
+            "paragon_select_technique_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let data = game.join("packages").join("core").join("data");
+        std::fs::create_dir_all(&data).expect("a temporary directory");
+        let xml = format!(r#"<Material Name="M"><Semantic Name="{SEMANTIC}">{logic}</Semantic></Material>"#);
+        std::fs::write(
+            data.join("materials.erf"),
+            archive(&format!("{DEFINITION}.xml").to_ascii_lowercase(), xml.as_bytes()),
+        )
+        .expect("the archive written");
+        let found = {
+            let materials = Materials::open(&game).expect("the archive opened");
+            materials.set_detail(detail);
+            let exists = |resource: &str| !resource.starts_with(GONE);
+            let semantics = materials
+                .semantics(DEFINITION, Some(&exists))
+                .unwrap_or_else(|e| panic!("{logic}: {e:?}"));
+            assert_eq!(semantics.len(), 1, "{logic}");
+            assert_eq!(semantics[0].name, SEMANTIC);
+            (semantics[0].technique.clone(), semantics[0].valid)
+        };
+        let _ = std::fs::remove_dir_all(&game);
+        found
+    }
+
+    /// A technique called `name` of one pass whose two shaders are `shader`'s.
+    fn technique(name: &str, shader: &str) -> String {
+        format!(
+            r#"<Technique Name="{name}"><Pass Name="P" VertexShader="{shader}.vsh" PixelShader="{shader}.psh" State="a.sta"/></Technique>"#
+        )
+    }
+
+    /// A block with the test `test` ("" for none) holding the technique `name`, whose passes load.
+    fn leaf(test: &str, name: &str) -> String {
+        leaf_of(test, name, THERE)
+    }
+
+    /// [`leaf`] with the technique's shaders named `shader`.
+    fn leaf_of(test: &str, name: &str, shader: &str) -> String {
+        let test = if test.is_empty() {
+            String::new()
+        } else {
+            format!("<LogicTest {test}/>")
+        };
+        format!("<Logic>{test}{}</Logic>", technique(name, shader))
+    }
+
+    /// A block whose tests fail gives nothing and the blocks inside it are not walked (0x005073D0): a shader model 2
+    /// block fails on the shader model 3 device above detail 0 (`TestsPass` 0x00507280), with the block inside that
+    /// would have given a technique; at detail 0 the same tree gives it.
+    #[test]
+    fn select_technique_0x005073c0_a_block_whose_tests_fail_gives_nothing_with_its_blocks() {
+        let tree = format!(r#"<Logic><LogicTest ShaderModel="2"/>{}</Logic>"#, leaf("", "inner"));
+        assert_eq!(chosen(&tree, 3), (String::new(), false));
+        assert_eq!(chosen(&tree, 0), ("inner".to_owned(), true));
+    }
+
+    /// A block whose tests pass gives its own technique when its passes load (0x005073EC), with a test or with none.
+    #[test]
+    fn select_technique_0x005073c0_a_block_gives_its_technique_when_its_passes_load() {
+        assert_eq!(chosen(&leaf(r#"ShaderModel="3""#, "own"), 3), ("own".to_owned(), true));
+        assert_eq!(chosen(&leaf("", "own"), 3), ("own".to_owned(), true));
+    }
+
+    /// A block whose technique's passes do not load gives nothing (0x005073E0 to 0x005073E9), and the semantic is left
+    /// without a technique.
+    #[test]
+    fn select_technique_0x005073c0_a_technique_whose_passes_do_not_load_gives_nothing() {
+        assert_eq!(chosen(&leaf_of("", "own", GONE), 3), (String::new(), false));
+        assert_eq!(
+            chosen(&leaf_of(r#"ShaderModel="3""#, "own", GONE), 3),
+            (String::new(), false)
+        );
+    }
+
+    /// A block with no technique gives the first technique the blocks inside it give, in the file's order; one whose
+    /// tests fail and one whose passes do not load do not stop the ones after them (0x00507437 to 0x00507440).
+    #[test]
+    fn select_technique_0x005073c0_the_first_inner_block_that_gives_a_technique_is_taken() {
+        let tree = format!(
+            "<Logic>{}{}{}{}</Logic>",
+            leaf(r#"ShaderModel="2""#, "fails"),
+            leaf_of("", "unloaded", GONE),
+            leaf("", "first"),
+            leaf("", "second"),
+        );
+        assert_eq!(chosen(&tree, 3), ("first".to_owned(), true));
+    }
+
+    /// The walk goes into a block inside a block (the call to itself at 0x00507432): the inner one's technique comes
+    /// back through both, ahead of a later block of the root; an inner block none of whose own gives one hands on to
+    /// the root's next.
+    #[test]
+    fn select_technique_0x005073c0_an_inner_blocks_inner_block_is_walked() {
+        let tree = format!(
+            r#"<Logic><Logic><LogicTest ShaderModel="3"/>{}{}</Logic>{}</Logic>"#,
+            leaf_of("", "unloaded", GONE),
+            leaf("", "deep"),
+            leaf("", "later"),
+        );
+        assert_eq!(chosen(&tree, 3), ("deep".to_owned(), true));
+        let tree = format!(
+            "<Logic><Logic>{}{}</Logic>{}</Logic>",
+            leaf_of("", "unloaded", GONE),
+            leaf(r#"ShaderModel="2""#, "fails"),
+            leaf("", "later"),
+        );
+        assert_eq!(chosen(&tree, 3), ("later".to_owned(), true));
+    }
+
+    /// A block with no technique, none of whose inner blocks gives one, gives nothing (0x00507442 to 0x00507446), and
+    /// the semantic it is the tree of is not valid.
+    #[test]
+    fn select_technique_0x005073c0_no_inner_block_giving_one_gives_nothing() {
+        let tree = format!(
+            "<Logic>{}{}</Logic>",
+            leaf(r#"ShaderModel="2""#, "fails"),
+            leaf_of("", "unloaded", GONE),
+        );
+        assert_eq!(chosen(&tree, 3), (String::new(), false));
+    }
+
+    /// The blocks are taken by `TestsPass` 0x00507280 at the graphics detail: of blocks for HIGH, MEDIUM, LOW and shader
+    /// model 2 in that order, detail 3 takes the first, 2 the MEDIUM one (HIGH is admitted at 3 alone), 1 the LOW one,
+    /// and 0, where every detail test and shader model 3 test fails, the shader model 2 one.
+    #[test]
+    fn select_technique_0x005073c0_the_detail_level_picks_the_first_block_it_admits() {
+        let tree = format!(
+            "<Logic>{}{}{}{}</Logic>",
+            leaf(r#"ShaderModel="3" Detail="HIGH""#, "high"),
+            leaf(r#"ShaderModel="3" Detail="MEDIUM""#, "medium"),
+            leaf(r#"ShaderModel="3" Detail="LOW""#, "low"),
+            leaf(r#"ShaderModel="2""#, "sm2"),
+        );
+        for (detail, wanted) in [(3, "high"), (2, "medium"), (1, "low"), (0, "sm2")] {
+            assert_eq!(chosen(&tree, detail), (wanted.to_owned(), true), "detail {detail}");
+        }
+    }
+}
