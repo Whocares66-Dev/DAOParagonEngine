@@ -3408,7 +3408,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007DBAE0,EC::Cutscene::Actor::ActionChangeVisibility::~ActionChangeVisibility,same,False,,b4-1115-203631-7880,0.27,0.6
 0x007DC0D0,EC::Cutscene::Actor::ActionSpeakLine::ActionSpeakLine,changed,True,,b7-1115-214153-7880,3.44,7.7
 0x007DC450,EC::Cutscene::Actor::ActionJumpToCamera::ActionJumpToCamera,changed,False,,b8-1115-223539-7880,0.64,2.0
-0x007DC720,EC::Cutscene::Actor::ActionJumpToPlace::Update,changed,True,,b8-1115-223539-7880,2.65,6.2
 0x007DC890,EC::Cutscene::Actor::Action::GetGroundDelta,changed,True,,b7-1115-214153-7880,1.21,2.9
 0x007DCF20,EC::Cutscene::Actor::ActionPlayMovie::ActionPlayMovie,changed,True,,b7-1115-214153-7880,1.23,3.1
 0x007DD0D0,EC::Cutscene::Actor::ActionAutoAdjustHeight::ActionAutoAdjustHeight,same,False,,b7-1115-214153-7880,2.21,5.0
