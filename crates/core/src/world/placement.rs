@@ -217,17 +217,17 @@ pub fn segment_clear_of_creatures(
 ///   from the line overlapping the segment's x range (0x0073DD57-0x0073DDCD). A line only touching the circle is not met.
 fn segment_meets_disc(from: Vec2, to: Vec2, centre: Vec2, reach: f32) -> bool {
     let length = from.distance(to);
-    if !(from.distance(centre) <= reach + length) {
+    if from.distance(centre) > reach + length {
         return false;
     }
     let (x_min, x_max) = if from.x <= to.x { (from.x, to.x) } else { (to.x, from.x) };
     let (y_min, y_max) = if from.y <= to.y { (from.y, to.y) } else { (to.y, from.y) };
     let run = to.x - from.x;
     if run == 0.0 {
-        if !(y_min < centre.y) {
+        if centre.y <= y_min {
             return Vec2::new(x_min, y_min).distance(centre) <= reach;
         }
-        if !(y_max > centre.y) {
+        if centre.y >= y_max {
             return Vec2::new(x_max, y_max).distance(centre) <= reach;
         }
         return x_min - reach <= centre.x && centre.x <= reach + x_max;
@@ -238,7 +238,7 @@ fn segment_meets_disc(from: Vec2, to: Vec2, centre: Vec2, reach: f32) -> bool {
     let cos = (1.0 / (1.0 + slope * slope)).sqrt();
     let line_y = intercept + slope * centre.x;
     let off = cos * (centre.y - line_y).abs();
-    if !(off < reach) {
+    if off >= reach {
         return false;
     }
     let side = if centre.y < line_y { -1.0 } else { 1.0 };
