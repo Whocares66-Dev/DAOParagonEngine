@@ -8595,7 +8595,7 @@ mod gff4_has_field_tests {
     /// A GFF4 field's type flag: the field holds a struct (DAOLib dao/core/Gff4.h `kStruct`).
     const STRUCT: u32 = 0x4000;
     /// A GFF4 field's type: an unsigned 32-bit number (`Element::U32`).
-    const U32: u32 = super::Element::U32 as u32;
+    pub(super) const U32: u32 = super::Element::U32 as u32;
 
     pub(super) type Field = (u32, u32, u32);
 
@@ -8907,6 +8907,65 @@ mod gff4_struct_list_element_tests {
         let f = sample();
         let root = f.root().expect("the top struct");
         assert!(root.list(ABSENT).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod gff4_root_ref_tests {
+    //! `Gff4::File::GetRootRef` (0x004DAAA0): the root is the file's own, at offset 0 of its data, typed by the label of
+    //! template 0.
+    use super::Gff4;
+    use super::gff4_has_field_tests::{Field, U32, file};
+
+    /// The data block as little-endian 32-bit numbers.
+    fn data(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    /// The root's struct type is template 0's label (`GetTemplateViewRef(0)` at 0x004DAAAD, `GetLabel` at 0x004DAAB6),
+    /// whatever that label is and wherever a template named ROOT sits.
+    #[test]
+    fn the_root_is_labelled_by_template_zero() {
+        let fields: &[Field] = &[(100, U32, 0)];
+        let first =
+            Gff4::parse(&file(&[(b"ROOT", 4, fields), (b"OTHR", 4, fields)], &data(&[1]))).expect("a GFF4 file");
+        assert_eq!(first.root().expect("the root").label(), "ROOT");
+        let swapped =
+            Gff4::parse(&file(&[(b"OTHR", 4, fields), (b"ROOT", 4, fields)], &data(&[1]))).expect("a GFF4 file");
+        assert_eq!(swapped.root().expect("the root").label(), "OTHR");
+    }
+
+    /// `GetLabel` (0x004D51D0) reads the template's own label, which a template with no fields still has: the view's
+    /// first-field pointer (0x004D9D2B) plays no part.
+    #[test]
+    fn a_root_template_with_no_fields_keeps_its_label() {
+        let none: &[Field] = &[];
+        let gff = Gff4::parse(&file(&[(b"PSAV", 4, none)], &data(&[0]))).expect("a GFF4 file");
+        let root = gff.root().expect("the root");
+        assert_eq!(root.label(), "PSAV");
+        assert_eq!(root.int(100), None);
+    }
+
+    /// The root's offset is 0 (0x004DAAC6): its fields are read from the start of the data block, each at its own
+    /// offset from there.
+    #[test]
+    fn the_root_starts_at_the_start_of_the_data() {
+        let fields: &[Field] = &[(100, U32, 0), (101, U32, 4)];
+        let gff = Gff4::parse(&file(&[(b"ROOT", 8, fields)], &data(&[9, 5]))).expect("a GFF4 file");
+        let root = gff.root().expect("the root");
+        assert_eq!(root.int(100), Some(9));
+        assert_eq!(root.int(101), Some(5));
+    }
+
+    /// The root names the file it was taken from (this+0x30 stored at 0x004DAAC4): two files of the same layout give roots
+    /// that each read their own data.
+    #[test]
+    fn the_root_reads_its_own_file() {
+        let fields: &[Field] = &[(100, U32, 0)];
+        let a = Gff4::parse(&file(&[(b"ROOT", 4, fields)], &data(&[3]))).expect("a GFF4 file");
+        let b = Gff4::parse(&file(&[(b"ROOT", 4, fields)], &data(&[8]))).expect("a GFF4 file");
+        assert_eq!(a.root().expect("a's root").int(100), Some(3));
+        assert_eq!(b.root().expect("b's root").int(100), Some(8));
     }
 }
 
