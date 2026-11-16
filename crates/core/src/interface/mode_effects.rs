@@ -1613,6 +1613,26 @@ mod tests {
         }
     }
 
+    /// `GameModePartyPicker::Enter` 0x0076CF40: +0x98 cleared (0x0076D022), +0xD4 zeroed (0x0076D15A), +0xA0 set (0x0076D160)
+    /// and +0xA1 cleared (0x0076D167), whatever an earlier visit left: the new wait runs from 0.
+    #[test]
+    fn game_mode_party_picker_enter_0x0076cf40_resets_to_opening_with_the_wait_at_zero() {
+        let entered = PartyPickerPhase::entered();
+        assert!(entered.opening && !entered.closing && !entered.finished);
+        assert_eq!(entered.waited, 0.0);
+        let mut last = PartyPickerPhase {
+            closing: true,
+            waited: 1.5,
+            ..PartyPickerPhase::default()
+        };
+        assert_eq!(last.update(1.0, false), PickerStep::Close);
+        assert!(last.finished);
+        let mut again = PartyPickerPhase::entered();
+        assert_eq!(again, entered);
+        assert_eq!(again.update(1.0, false), PickerStep::Wait);
+        assert_eq!(again.waited, 1.0);
+    }
+
     /// `GameModePartyPicker::Update` 0x0076C720, opening (+0xA0): dt added to +0xD4 (0x0076C795), Wait while the cover is not
     /// ready and the sum is below 2 s (0x00B1D0E4); the flag stays.
     #[test]

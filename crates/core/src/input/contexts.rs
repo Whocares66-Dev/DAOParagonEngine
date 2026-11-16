@@ -655,6 +655,17 @@ mod tests {
         }
     }
 
+    /// `GameModePartyPicker::Enter` (0x0076CF40): `InputModes::Activate` (0x00890CA0 at 0x0076CF9C) of the group named
+    /// "GameModePartyPicker" (0x00B12F6C).
+    #[test]
+    fn game_mode_party_picker_enter_0x0076cf40_activates_the_pickers_group() {
+        assert_eq!(
+            mode_group(GameMode::PartyPicker, false),
+            Some(Group::GameModePartyPicker)
+        );
+        assert_eq!(Group::GameModePartyPicker.name(), "GameModePartyPicker");
+    }
+
     /// `GameModePregame::Enter` (0x0064CB50): `InputModes::Activate` (0x00890CA0 at 0x0064CBDA) of the group named
     /// "GameModePregame" (0x00B06C18), with or without a level-up byte.
     #[test]

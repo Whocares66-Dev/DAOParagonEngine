@@ -1050,6 +1050,31 @@ mod tests {
         assert!(!t.fade_complete);
     }
 
+    /// `GameModePartyPicker::Enter` 0x0076CF40 shows the cover (CALL 0x0076D156) and sets the opening (+0xA0, 0x0076D160) with
+    /// the wait at 0 (0x0076D15A); it hides nothing, so the opening waits on the cover's own byte: not ready, Wait; once the
+    /// cover's FadeComplete has come, Open.
+    #[test]
+    fn game_mode_party_picker_enter_0x0076cf40_puts_the_cover_up_and_waits_on_it() {
+        use crate::mode_effects::{PartyPickerPhase, PickerStep};
+        let mut t = Tree::default();
+        gui_fade_to_black_loading_on_show(&mut t);
+        t.picker_phase = PartyPickerPhase::entered();
+        assert!(t.up(Screen::FadeToBlackLoading));
+        assert_eq!(t.picker_phase.update(0.5, t.fade_complete), PickerStep::Wait);
+        assert!(t.up(Screen::FadeToBlackLoading));
+        assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
+        assert_eq!(t.picker_phase.update(0.25, t.fade_complete), PickerStep::Open);
+    }
+
+    /// `GameModePartyPicker::Enter` 0x0076CF40: the entry under the cursor (+0x9C) is cleared (0x0076D028) and every chosen
+    /// slot (+0x124) set to -1 (0x0076D0B1): a picker made anew holds no choice and nothing under the pointer.
+    #[test]
+    fn game_mode_party_picker_enter_0x0076cf40_starts_with_no_choice_and_nothing_under_the_pointer() {
+        let view = PickerView::default();
+        assert!(view.chosen.is_empty());
+        assert!(view.over.is_none());
+    }
+
     /// `FadeCompleteMessage`'s handler (0x007281B0) sets the cover's byte; another of the cover's messages is not taken.
     #[test]
     fn fade_complete_0x007281b0_sets_the_covers_byte() {
