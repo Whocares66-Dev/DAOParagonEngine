@@ -1472,7 +1472,7 @@ mod tests {
         assert_eq!(node_flags_after(0x5 | NODE_HIDDEN, true), (0x5 | NODE_HIDDEN, false));
         assert_eq!(node_flags_after(0x5 | NODE_HIDDEN, false), (0x5, true));
         assert_eq!(node_flags_after(0x5, false), (0x5, false));
-        assert_eq!(node_flags_after(u32::MAX, false), (u32::MAX & !NODE_HIDDEN, true));
+        assert_eq!(node_flags_after(u32::MAX, false), (!NODE_HIDDEN, true));
     }
 
     /// 0x005489D0..0x005489E9: with 1 and 2 as they were, a change of 0x4000 syncs only the proxy.

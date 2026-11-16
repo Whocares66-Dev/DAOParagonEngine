@@ -106,12 +106,12 @@ pub(crate) fn remote_materials(
                     dependents.as_slice(),
                 )
             {
-                lay(&mut *laid, owner, effect);
+                lay(&mut laid, owner, effect);
             }
             if let Some(key) = e.key
                 && let Some(effect) = apply_remote_material(&list, choose(key, true))
             {
-                lay(&mut *laid, c.owner, effect);
+                lay(&mut laid, c.owner, effect);
             }
         }
         // Its removal's selection (0x007A0150: flag clear) chooses among the others from a baseline of 0.
@@ -120,7 +120,7 @@ pub(crate) fn remote_materials(
             if let Some(key) = e.key
                 && let Some(effect) = apply_remote_material(&list, choose(key, false))
             {
-                lay(&mut *laid, c.owner, effect);
+                lay(&mut laid, c.owner, effect);
             }
         }
     }
