@@ -3437,6 +3437,140 @@ mod tests {
         assert_eq!(t.last_ring(), Screen::Options);
     }
 
+    /// `DragonAgeGUISystem::DragonAgeGUISystem` 0x00613B40: `SelectedBookPage` (+0x138) is made from -1 (0x00613B99).
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_selected_book_page_starts_at_none() {
+        assert_eq!(Tree::default().get("GUI.SelectedBookPage").as_deref(), Some("-1"));
+    }
+
+    /// 0x00613BCD: `MinimapOpen` (+0x148) is made from a byte of 1.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_minimap_starts_open() {
+        assert_eq!(Tree::default().get("GUI.MinimapOpen").as_deref(), Some("1"));
+    }
+
+    /// 0x00613BEA: `SelectedChar` (+0x15C) is made from -1, no creature picked: the screens read the controlled one.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_selected_char_starts_as_the_controlled_creature() {
+        let mut t = Tree::default();
+        assert_eq!(t.selected_char, None);
+        t.on_selection_changed(5);
+        assert_eq!(t.selected_char, None);
+    }
+
+    /// 0x00613BFF-0x00613C13: `TooltipText` (+0x16C) is made from an empty string.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_tooltip_text_starts_empty() {
+        assert_eq!(Tree::default().get("GUI.TooltipText").as_deref(), Some(""));
+    }
+
+    /// `Dragging` (+0x194, 0x00613C34), `ShowRawFormattingTags` (+0x238, 0x00613D16), `QuickbarXMax` (+0x258, 0x00613D3E) and
+    /// `ShowBookBack` (+0x268, 0x00613D52) are made clear.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_switches_and_quickbar_max_start_clear() {
+        let t = Tree::default();
+        for path in [
+            "GUI.Dragging",
+            "GUI.ShowRawFormattingTags",
+            "GUI.QuickbarXMax",
+            "GUI.ShowBookBack",
+        ] {
+            assert_eq!(t.get(path).as_deref(), Some("0"), "{path}");
+        }
+    }
+
+    /// 0x00613C99: the ring's last (+0x1D0) starts at 8, the inventory's scene.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_the_rings_last_starts_at_the_inventory() {
+        let t = Tree::default();
+        assert_eq!(t.last_ring(), Screen::Inventory);
+        assert_eq!(super::super::scenes::def(t.last_ring()).id, 8);
+    }
+
+    /// 0x0061652F-0x006166F6: the ring (+0x1D4) is scenes 0, 8, 9, 0xF, 0x11, 0x14, in that order.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_the_ring_is_its_six_scenes_in_order() {
+        let ids: Vec<i32> = CYCLE.iter().map(|s| super::super::scenes::def(*s).id).collect();
+        assert_eq!(ids, [0, 8, 9, 0xF, 0x11, 0x14]);
+    }
+
+    /// 0x00613CB8: the full-screen stack (+0x1E4) starts empty.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_no_screen_starts_up() {
+        let t = Tree::default();
+        assert!(!t.any_screen());
+        assert_eq!(t.top(), Screen::None);
+    }
+
+    /// 0x00613CD0: no follower is asked for (+0x1F4 = -1), so the first default selection is the controlled creature.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_no_follower_is_asked_for() {
+        let mut t = Tree::default();
+        assert_eq!(t.gui_follower, None);
+        t.select_default_character(None);
+        assert_eq!(t.selected_char, None);
+    }
+
+    /// 0x00613CD6: the main interface starts shown (+0x1F8 = 1), so the first toggle hides it.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_the_main_interface_starts_shown() {
+        let mut t = Tree::default();
+        assert_eq!(t.toggle_main_interface(), HudCall::Hide);
+    }
+
+    /// 0x00613CDD and 0x00613CE4: no box waits or is up (+0x1F9, +0x1FA).
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_no_box_starts_up() {
+        let t = Tree::default();
+        assert!(!t.popup && !t.popup_gui);
+        let mut ui = crate::interface::Interface::default();
+        t.report_screens(&mut ui);
+        assert!(!ui.popup_up);
+    }
+
+    /// 0x00614C0C (resize to 0x20) and the fill loop to 0x00614C74: [`crate::interface::GUI_HIGHLIGHTS`] slots, each a fresh
+    /// `HighlightInfo`: off, its argument 0; no slot past them.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_makes_its_highlight_slots_cleared() {
+        let t = Tree::default();
+        assert_eq!(t.gui_highlights.len(), crate::interface::GUI_HIGHLIGHTS);
+        for n in 0..crate::interface::GUI_HIGHLIGHTS {
+            assert_eq!(t.get(&format!("GUI.GuiHighlights.{n}.Highlight")).as_deref(), Some("0"));
+            assert_eq!(
+                t.get(&format!("GUI.GuiHighlights.{n}.HighlightArg")).as_deref(),
+                Some("0")
+            );
+        }
+        let past = crate::interface::GUI_HIGHLIGHTS;
+        assert_eq!(t.get(&format!("GUI.GuiHighlights.{past}.Highlight")), None);
+    }
+
+    /// The AddScene calls (0x005240D0) file each scene under its id: 0 (0x00614C9F), 8 (0x00615047), 9 (0x006150B9), 0xF
+    /// (0x0061519D), 0x11 (0x0061520F), 0x14 (0x006152B9), 0x15, 0x1B, 0x1F, 0x20, 0x3A, 0x3E.
+    #[test]
+    fn dragon_age_gui_system_0x00613b40_files_each_scene_under_its_id() {
+        let id = |s| super::super::scenes::def(s).id;
+        assert_eq!(id(Screen::CharacterRecord), 0);
+        assert_eq!(id(Screen::Inventory), 8);
+        assert_eq!(id(Screen::Journal), 9);
+        assert_eq!(id(Screen::SpellsTalents), 0xA);
+        assert_eq!(id(Screen::Skills), 0xD);
+        assert_eq!(id(Screen::Map), 0xF);
+        assert_eq!(id(Screen::WorldMap), 0x10);
+        assert_eq!(id(Screen::Options), 0x11);
+        assert_eq!(id(Screen::MainMenu), 0x14);
+        assert_eq!(id(Screen::SaveLoad), 0x15);
+        assert_eq!(id(Screen::Chanters), 0x16);
+        assert_eq!(id(Screen::Tactics), 0x17);
+        assert_eq!(id(Screen::PartyPicker), 0x1B);
+        assert_eq!(id(Screen::FadeMap), 0x1F);
+        assert_eq!(id(Screen::Store), 0x20);
+        assert_eq!(id(Screen::Crafting), 0x26);
+        assert_eq!(id(Screen::LevelUp), 0x2E);
+        assert_eq!(id(Screen::ItemExamine), 0x3A);
+        assert_eq!(id(Screen::Credits), 0x3E);
+    }
+
     /// `ShowOnlyFullScreen` 0x00611740 (0x00611755-0x00611765): every screen of the stack is popped before the show, the base
     /// and those pushed over it; none stays up beneath the new one.
     #[test]
