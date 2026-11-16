@@ -2169,6 +2169,20 @@ mod tests {
         assert_eq!(load_state(true, false), STATE_FAILED);
     }
 
+    /// `CutscenePlayer::CutscenePlayer` 0x007E2A70 (a cut held in a conversation, `MakeLineCutscene` 0x007F0960) hands its
+    /// struct to `Load` 0x007E1910 at once (0x007E2D4D): no size or header test, so its state is [`load_state`]'s alone, a
+    /// load wherever the area allows, though the same bytes on their own would fail [`cutscene_player`]'s test.
+    #[test]
+    fn cutscene_player_0x007e2a70_a_struct_cut_is_loaded_with_no_header_test() {
+        assert_eq!(
+            cutscene_player(Some(cut_bytes(b"GFF V4.0", 0x1C).as_slice())),
+            STATE_FAILED
+        );
+        assert_eq!(load_state(false, false), STATE_LOADED);
+        assert_eq!(load_state(true, true), STATE_LOADED);
+        assert_eq!(load_state(true, false), STATE_FAILED, "Load's own failure still stands");
+    }
+
     /// 0x007E278F: a new player is in state 2, neither loaded (0), playing, failed nor ending.
     #[test]
     fn cutscene_player_0x007e26e0_starts_in_state_2() {
