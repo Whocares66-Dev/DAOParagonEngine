@@ -3468,7 +3468,7 @@ pub fn spawn_level(
                     ChildOf(room_entity),
                 ))
                 .id();
-            // Not ported: for a scale other than 1 the game's world bounding sphere (GetWorldBoundingSphere 0x00545540)
+            // For a scale other than 1 the game's world bounding sphere (core's `get_world_bounding_sphere`, 0x00545540)
             // takes the stored box, already scaled by SetUniformScale (0x00545330), through the scale again, so its centre
             // is scaled twice and its radius once (an exe fault, read only by culling); Bevy's culling is its own.
             let placed_matrix = room_matrix

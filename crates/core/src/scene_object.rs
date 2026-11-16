@@ -16,6 +16,7 @@
 //!   node's world translation and by minus the object's place; none gives zeros.
 //! - `Object::SetUniformScale` (0x00545330): a scale other than the one held is kept, and the object's box is made again
 //!   as its model's box times that scale.
+//! - `Object::GetWorldBoundingSphere` (0x00545540): the sphere about its box placed in the world, or the one it holds.
 
 use crate::math::Vec3;
 /// The object's flag 1: shown (SCENE.md; 0x00543B40's proxy and the node flag read it).
@@ -380,6 +381,101 @@ pub fn get_world_bounding_box_corners(
         [lo.x, hi.y, lo.z],
     ]
     .map(|[x, y, z]| matrix.multiply_vector4([x, y, z, 1.0]))
+}
+
+/// The object's flag 0x40: its world bounding sphere is the one it holds, never one made from its box (the
+/// `TEST CL, 0x40` at 0x0054556D in `GetWorldBoundingSphere` 0x00545540).
+pub const SPHERE_FROM_HELD: u32 = 0x40;
+/// The object's flag 0x10000: a world bounding sphere made from its box is held, and [`SPHERE_HELD`] set
+/// (`GetWorldBoundingSphere` 0x00545540, the `TEST ..., 0x10000` at 0x0054576C). The flag a prop-class mesh gives its
+/// object (light_choice's `prop`).
+pub const KEEPS_SPHERE: u32 = 0x1_0000;
+/// The object's flag 0x20000: the sphere it holds was made (the `PUSH 0x20000` at 0x00545785). With [`KEEPS_SPHERE`]
+/// the held one is answered from then on (the mask 0x30000 at 0x0054557C).
+pub const SPHERE_HELD: u32 = 0x2_0000;
+/// A box whose diagonal's square is at most this has no sphere: the double at 0x00AE7D58, compared at 0x005455C8.
+pub const LEAST_BOX_DIAGONAL_SQUARED: f64 = 0.0001;
+
+/// The world bounding sphere an object holds: the object's +0x2AC (centre, four floats) and +0x2BC (radius), zeros as
+/// `Object::Object` 0x0054F990 makes them (0x0054FD0B to 0x0054FD23).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HeldSphere {
+    pub centre: crate::light::Vec4,
+    pub radius: f32,
+}
+
+/// `GraphicsStructures::Object::GetWorldBoundingSphere` (0x00545540; the second base's `adjustor{4}` 0x0054F960 jumps to
+/// it): the object's sphere in the world, its centre and radius, or None for the exe's false. `flags` is the object's
+/// flag word (`GetFlags`, slot 0xA4, 0x00545569), `held` its held sphere, `placement` its place (+0xFC), turn (+0x11C)
+/// and scale (+0x58), `least`/`greatest` the box it holds (+0x13C and +0x14C), and `tracked` the place its node at +0xE4
+/// writes through that node's slot +0x74 (0x0054560E), None where the object has no such node.
+///
+/// - With [`SPHERE_FROM_HELD`], or both [`KEEPS_SPHERE`] and [`SPHERE_HELD`], the held sphere is answered: its centre
+///   over its w (`NormalizeW` 0x004D4650, 0x00545800) and its radius (0x00545811).
+/// - Else a box whose diagonal's square (`SUBPS` at 0x0054559C, the squares summed and stored as a float) is at most
+///   [`LEAST_BOX_DIAGONAL_SQUARED`] answers None (0x005455D5); a NaN one goes on.
+/// - The centre is the box's middle (least plus half the size, 0x00545660 to 0x005456AC) through the matrix of the
+///   turn, a pivot and the scale on all three axes (`FromQuaternionTranslationScale` 0x004D3E30, `MultiplyVector4`
+///   0x004D3730, `NormalizedW` 0x00452EF0). The pivot is `tracked` where the object has [`FLAG_0X100`] and the node
+///   (0x005455F8, 0x00545602), else the place. The box is not rotated about its middle but about the pivot, and as
+///   `SetUniformScale` 0x00545330 holds a box already scaled, a scale other than 1 scales its offset twice.
+/// - The radius is half the diagonal (`FastSqrt` 0x0052CFF0, the double 0.5 at 0x00AE70F8), not scaled. With the flag
+///   and the node it is instead the distance from the place to the centre (`DistanceSquared` 0x0045B080) where that
+///   distance's square is above a quarter of the diagonal's (the double at 0x00AE7FE8, the compare at 0x0054571D); an
+///   unordered compare keeps half the diagonal.
+/// - With [`KEEPS_SPHERE`] the sphere made is held, w 1 (0x00545793 to 0x005457C1), and [`SPHERE_HELD`] set
+///   (`SetFlagBits`, slot 0x9C, 0x005457C7), so the next asking answers it whatever the box then is.
+///
+/// `FastSqrt`'s `RSQRTSS` and Newton step are the processor's estimate; the exact root is taken. The roots are of
+/// squares, so its 0 at 0 or less is the exact root's.
+pub fn get_world_bounding_sphere(
+    flags: &mut ObjectFlags,
+    held: &mut HeldSphere,
+    placement: &ObjectPlacement,
+    least: Vec3,
+    greatest: Vec3,
+    tracked: Option<Vec3>,
+) -> Option<(Vec3, f32)> {
+    let word = flags.get_flags();
+    if word & SPHERE_FROM_HELD != 0 || word & (KEEPS_SPHERE | SPHERE_HELD) == KEEPS_SPHERE | SPHERE_HELD {
+        let [x, y, z, _] = crate::light::normalize_w(held.centre);
+        return Some((Vec3::new(x, y, z), held.radius));
+    }
+    let diagonal_squared = greatest.distance_squared(least);
+    if f64::from(diagonal_squared) <= LEAST_BOX_DIAGONAL_SQUARED {
+        return None;
+    }
+    let [px, py, pz, _] = placement.place;
+    let place = Vec3::new(px, py, pz);
+    let tracked = tracked.filter(|_| word & FLAG_0X100 != 0);
+    let scale = placement.scale;
+    let matrix = crate::math::Mat4::from_quaternion_translation_scale(
+        placement.orientation,
+        tracked.unwrap_or(place),
+        Vec3::new(scale, scale, scale),
+    );
+    let middle = least + (greatest - least) * 0.5;
+    let centre = matrix.transform_point(middle);
+    let half_diagonal = diagonal_squared.sqrt() * 0.5;
+    let radius = match tracked {
+        None => half_diagonal,
+        Some(_) => {
+            let distance_squared = place.distance_squared(centre);
+            if ((f64::from(diagonal_squared) * 0.25) as f32) < distance_squared {
+                distance_squared.sqrt()
+            } else {
+                half_diagonal
+            }
+        }
+    };
+    if word & KEEPS_SPHERE != 0 {
+        *held = HeldSphere {
+            centre: [centre.x, centre.y, centre.z, 1.0],
+            radius,
+        };
+        flags.set_flag_bits(SPHERE_HELD);
+    }
+    Some((centre, radius))
 }
 
 /// The three bytes `Object::UpdateTransforms` (0x00548ED0) reads to tell whether the object's node tree is to be made
@@ -766,6 +862,188 @@ mod tests {
     const LEAST: Vec3 = Vec3::new(-1.0, -2.0, -3.0);
     /// Fixture: a box's greatest corner.
     const GREATEST: Vec3 = Vec3::new(4.0, 5.0, 6.0);
+
+    /// Fixture: an object at `place` with the turn and scale given; the last place and turn are its own.
+    fn placed(place: Vec3, orientation: Quat, scale: f32) -> ObjectPlacement {
+        let place = [place.x, place.y, place.z, 1.0];
+        ObjectPlacement {
+            place,
+            last_place: place,
+            orientation,
+            last_orientation: orientation,
+            scale,
+        }
+    }
+
+    /// Fixture: a box two long on x from the origin: its middle (1, 0, 0), half its diagonal 1.
+    const BAR: (Vec3, Vec3) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0));
+
+    /// Fixture: the sphere of an object with the flags given, a fresh held sphere, and none tracked.
+    fn sphere_of(word: u32, at: &ObjectPlacement, (least, greatest): (Vec3, Vec3)) -> Option<(Vec3, f32)> {
+        let mut flags = ObjectFlags(word);
+        let mut held = HeldSphere::default();
+        get_world_bounding_sphere(&mut flags, &mut held, at, least, greatest, None)
+    }
+
+    /// 0x0054556D, 0x00545800, 0x00545811: with flag 0x40 the held sphere is answered, its centre over its w (a w of 0
+    /// leaves it), whatever the box: even one too small for a sphere of its own.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_answers_the_held_sphere_under_flag_0x40() {
+        let at = placed(Vec3::new(100.0, 0.0, 0.0), Quat::IDENTITY, 1.0);
+        for (centre, want) in [
+            ([2.0, 4.0, 6.0, 2.0], Vec3::new(1.0, 2.0, 3.0)),
+            ([2.0, 4.0, 6.0, 0.0], Vec3::new(2.0, 4.0, 6.0)),
+        ] {
+            let mut flags = ObjectFlags(SPHERE_FROM_HELD);
+            let mut held = HeldSphere { centre, radius: 7.0 };
+            let got = get_world_bounding_sphere(&mut flags, &mut held, &at, Vec3::ZERO, Vec3::ZERO, None);
+            assert_eq!(got, Some((want, 7.0)));
+            assert_eq!(flags, ObjectFlags(SPHERE_FROM_HELD), "nothing is set");
+        }
+    }
+
+    /// 0x0054557C: the held sphere is answered with both 0x10000 and 0x20000; either alone makes it from the box.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_answers_the_held_sphere_only_with_both_flags() {
+        let at = placed(Vec3::ZERO, Quat::IDENTITY, 1.0);
+        let stored = HeldSphere {
+            centre: [5.0, 5.0, 5.0, 1.0],
+            radius: 9.0,
+        };
+        let ask = |word| {
+            let mut flags = ObjectFlags(word);
+            let mut held = stored;
+            get_world_bounding_sphere(&mut flags, &mut held, &at, BAR.0, BAR.1, None)
+        };
+        assert_eq!(ask(KEEPS_SPHERE | SPHERE_HELD), Some((Vec3::new(5.0, 5.0, 5.0), 9.0)));
+        assert_eq!(ask(KEEPS_SPHERE), Some((Vec3::new(1.0, 0.0, 0.0), 1.0)));
+        assert_eq!(ask(SPHERE_HELD), Some((Vec3::new(1.0, 0.0, 0.0), 1.0)));
+    }
+
+    /// 0x005455C8: a box whose diagonal's square is at most 0.0001 (0x00AE7D58) has no sphere; one just over has.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_has_no_sphere_for_a_box_of_diagonal_at_most_the_least() {
+        let at = placed(Vec3::ZERO, Quat::IDENTITY, 1.0);
+        assert_eq!(sphere_of(0, &at, (Vec3::ZERO, Vec3::ZERO)), None);
+        let side = (LEAST_BOX_DIAGONAL_SQUARED as f32).sqrt();
+        assert!(f64::from(side * side) <= LEAST_BOX_DIAGONAL_SQUARED);
+        assert_eq!(sphere_of(0, &at, (Vec3::ZERO, Vec3::new(side, 0.0, 0.0))), None);
+        let over = side * 1.01;
+        let (centre, radius) = sphere_of(0, &at, (Vec3::ZERO, Vec3::new(over, 0.0, 0.0))).expect("a sphere just over");
+        assert_eq!(centre, Vec3::new(over * 0.5, 0.0, 0.0));
+        assert!((radius - over * 0.5).abs() < 1e-6, "half the diagonal: {radius}");
+    }
+
+    /// 0x004D3E30, 0x004D3730, 0x00452EF0: the box's middle is turned about the place, not about itself, then moved by
+    /// it. A half turn about z puts the middle (1, 0, 0) at (-1, 0, 0) from the place.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_turns_the_middle_about_the_place() {
+        let at = placed(Vec3::new(10.0, 0.0, 0.0), Quat::from_xyzw(0.0, 0.0, 1.0, 0.0), 1.0);
+        assert_eq!(sphere_of(0, &at, BAR), Some((Vec3::new(9.0, 0.0, 0.0), 1.0)));
+    }
+
+    /// 0x00545630, 0x00545750: the scale moves the middle out from the place (three times as far), but the radius is
+    /// half the box's diagonal unscaled.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_scales_the_centre_but_not_the_radius() {
+        let at = placed(Vec3::ZERO, Quat::IDENTITY, 3.0);
+        assert_eq!(sphere_of(0, &at, BAR), Some((Vec3::new(3.0, 0.0, 0.0), 1.0)));
+    }
+
+    /// 0x005455F8, 0x0054560E: with flag 0x100 and a tracked node the box is placed about the node's place; the radius
+    /// reaches from the object's place to the centre when that is farther than half the diagonal.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_places_the_box_at_the_tracked_node() {
+        let at = placed(Vec3::ZERO, Quat::IDENTITY, 1.0);
+        let mut flags = ObjectFlags(FLAG_0X100);
+        let mut held = HeldSphere::default();
+        let got = get_world_bounding_sphere(
+            &mut flags,
+            &mut held,
+            &at,
+            BAR.0,
+            BAR.1,
+            Some(Vec3::new(0.0, 10.0, 0.0)),
+        );
+        assert_eq!(got, Some((Vec3::new(1.0, 10.0, 0.0), 101.0f32.sqrt())));
+    }
+
+    /// 0x0054571D (the 0.25 at 0x00AE7FE8): the distance from the place is the radius only when its square is above a
+    /// quarter of the diagonal's; at it or below, half the diagonal. The box (0..4 on x) has a diagonal squared of 16.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_takes_the_distance_only_past_half_the_diagonal() {
+        let at = placed(Vec3::ZERO, Quat::IDENTITY, 1.0);
+        let wide = (Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0));
+        let radius = |node: f32| {
+            let mut flags = ObjectFlags(FLAG_0X100);
+            let mut held = HeldSphere::default();
+            get_world_bounding_sphere(
+                &mut flags,
+                &mut held,
+                &at,
+                wide.0,
+                wide.1,
+                Some(Vec3::new(node, 0.0, 0.0)),
+            )
+            .expect("a sphere")
+            .1
+        };
+        // Centres at -1, -2 and -2.5 from the place.
+        assert_eq!(radius(-3.0), 2.0, "below: half the diagonal");
+        assert_eq!(radius(-4.0), 2.0, "equal: half the diagonal");
+        assert_eq!(radius(-4.5), 2.5, "above: the distance");
+    }
+
+    /// 0x005455F8, 0x00545602, 0x005456C0: the flag without a node, or a node without the flag, is the plain sphere.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_needs_both_the_flag_and_the_node() {
+        let at = placed(Vec3::new(0.0, 5.0, 0.0), Quat::IDENTITY, 1.0);
+        let plain = Some((Vec3::new(1.0, 5.0, 0.0), 1.0));
+        for (word, node) in [(FLAG_0X100, None), (0, Some(Vec3::new(0.0, 50.0, 0.0)))] {
+            let mut flags = ObjectFlags(word);
+            let mut held = HeldSphere::default();
+            assert_eq!(
+                get_world_bounding_sphere(&mut flags, &mut held, &at, BAR.0, BAR.1, node),
+                plain
+            );
+        }
+    }
+
+    /// 0x00545793 to 0x005457C7: with flag 0x10000 the sphere made is held, w 1, and 0x20000 set; the next asking
+    /// answers it though the box and place have changed.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_holds_the_sphere_it_makes_under_flag_0x10000() {
+        let mut flags = ObjectFlags(KEEPS_SPHERE);
+        let mut held = HeldSphere::default();
+        let first = placed(Vec3::new(0.0, 0.0, 3.0), Quat::IDENTITY, 1.0);
+        let made = get_world_bounding_sphere(&mut flags, &mut held, &first, BAR.0, BAR.1, None);
+        assert_eq!(made, Some((Vec3::new(1.0, 0.0, 3.0), 1.0)));
+        assert_eq!(
+            held,
+            HeldSphere {
+                centre: [1.0, 0.0, 3.0, 1.0],
+                radius: 1.0
+            }
+        );
+        assert_eq!(flags, ObjectFlags(KEEPS_SPHERE | SPHERE_HELD));
+        let moved = placed(Vec3::new(50.0, 0.0, 0.0), Quat::IDENTITY, 1.0);
+        let again = get_world_bounding_sphere(&mut flags, &mut held, &moved, LEAST, GREATEST, None);
+        assert_eq!(again, made);
+    }
+
+    /// 0x0054576C: without flag 0x10000 nothing is held nor flagged, and each asking follows the box as it is.
+    #[test]
+    fn get_world_bounding_sphere_0x00545540_holds_nothing_without_flag_0x10000() {
+        let mut flags = ObjectFlags(0);
+        let mut held = HeldSphere::default();
+        let at = placed(Vec3::ZERO, Quat::IDENTITY, 1.0);
+        let first = get_world_bounding_sphere(&mut flags, &mut held, &at, BAR.0, BAR.1, None);
+        assert_eq!(first, Some((Vec3::new(1.0, 0.0, 0.0), 1.0)));
+        assert_eq!((flags, held), (ObjectFlags(0), HeldSphere::default()));
+        let wide = Vec3::new(4.0, 0.0, 0.0);
+        let second = get_world_bounding_sphere(&mut flags, &mut held, &at, Vec3::ZERO, wide, None);
+        assert_eq!(second, Some((Vec3::new(2.0, 0.0, 0.0), 2.0)));
+    }
 
     /// 0x00543010: by out-parameter, X/Y/Z the greatest and x/y/z the least: 0 (X,Y,Z), 1 (X,y,Z), 2 (x,y,Z), 3 (x,Y,Z),
     /// 4 (X,Y,z), 5 (X,y,z), 6 (x,y,z), 7 (x,Y,z); unplaced, each is the box's own point with w 1.
