@@ -879,4 +879,96 @@ mod tests {
         assert!(!lunge.stop_animation(&Names, TURN_NAME));
         assert!(lunge.runs());
     }
+
+    /// A clip whose rotation track has its first key `first` and its last `last` (none: no rotation track), and that keeps
+    /// the time it was last asked at.
+    struct Keys {
+        length: f32,
+        first: Quat,
+        last: Option<Quat>,
+        asked: std::cell::Cell<Option<f32>>,
+    }
+
+    impl GobClip for Keys {
+        fn length(&self) -> f32 {
+            self.length
+        }
+        fn translation_at(&self, _: f32) -> Option<Vec3> {
+            None
+        }
+        fn rotation_at(&self, seconds: f32) -> Option<Quat> {
+            self.asked.set(Some(seconds));
+            let last = self.last?;
+            Some(if seconds >= self.length { last } else { self.first })
+        }
+    }
+
+    fn keys(first: Quat, last: Option<Quat>) -> Keys {
+        Keys {
+            length: LENGTH,
+            first,
+            last,
+            asked: std::cell::Cell::new(None),
+        }
+    }
+
+    fn yawed(degrees: f32) -> Quat {
+        Quat::from_yaw_pitch_roll(degrees, 0.0, 0.0)
+    }
+
+    /// `AnimClip::HasGobYaw` (0x00A394F0, the `JZ` at 0x00A39521): with no rotation track, `GetGobRotation` (0x00A38F70)
+    /// answers false and so does `HasGobYaw`.
+    #[test]
+    fn has_gob_yaw_0x00a394f0_is_false_without_a_rotation_track() {
+        assert!(!has_gob_yaw(&keys(yawed(90.0), None)));
+    }
+
+    /// `AnimClip::HasGobYaw` (0x00A394F0, `GetLengthMs` 0x00A38ED0 handed to `GetGobRotation` at 0x00A3951A): the rotation is
+    /// sampled at the clip's length in whole milliseconds, so a turn keyed only at the end decides it; a length with a
+    /// fraction of a millisecond is sampled at the whole milliseconds under it.
+    #[test]
+    fn has_gob_yaw_0x00a394f0_samples_the_rotation_at_the_length_in_whole_ms() {
+        let end_turn = keys(Quat::IDENTITY, Some(yawed(90.0)));
+        assert!(has_gob_yaw(&end_turn));
+        assert_eq!(end_turn.asked.get(), Some(ms_seconds(length_ms(&end_turn))));
+
+        let ragged = Keys {
+            length: 1.0006,
+            ..keys(Quat::IDENTITY, Some(yawed(90.0)))
+        };
+        assert_eq!(length_ms(&ragged), 1000);
+        has_gob_yaw(&ragged);
+        assert_eq!(ragged.asked.get(), Some(ms_seconds(1000)));
+    }
+
+    /// `AnimClip::HasGobYaw` (0x00A394F0, `FABS` at 0x00A3952D, `FCOMP` against [`super::super::GOB_YAW_EPSILON`] at
+    /// 0x00A3953A): a yaw above the epsilon in absolute value is a turn, either way.
+    #[test]
+    fn has_gob_yaw_0x00a394f0_is_true_for_a_turn_either_way() {
+        for degrees in [90.0, -90.0, 0.5, -0.5] {
+            assert!(has_gob_yaw(&keys(Quat::IDENTITY, Some(yawed(degrees)))), "{degrees}");
+        }
+    }
+
+    /// `AnimClip::HasGobYaw` (0x00A394F0, `TEST AH, 0x41` / `JNZ` at 0x00A39542): a rotation with no yaw (the identity, a pitch
+    /// alone, a roll alone) is no turn.
+    #[test]
+    fn has_gob_yaw_0x00a394f0_is_false_for_a_rotation_with_no_yaw() {
+        for last in [
+            Quat::IDENTITY,
+            Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0),
+            Quat::from_yaw_pitch_roll(0.0, 0.0, 30.0),
+        ] {
+            assert!(!has_gob_yaw(&keys(Quat::IDENTITY, Some(last))), "{last:?}");
+        }
+    }
+
+    /// `AnimClip::HasGobYaw` (0x00A394F0, `Quaternion::Yaw` at 0x00A39528 of the rotation `GetGobRotation` wrote): the yaw is
+    /// the end rotation's own, with no first key taken off: a clip turned 90 from its first key to its last turns, and one
+    /// that ends at no yaw does not, whatever its first key.
+    #[test]
+    fn has_gob_yaw_0x00a394f0_takes_no_first_key_off() {
+        assert!(has_gob_yaw(&keys(yawed(90.0), Some(yawed(90.0)))));
+        assert!(!has_gob_yaw(&keys(yawed(90.0), Some(Quat::IDENTITY))));
+    }
 }
