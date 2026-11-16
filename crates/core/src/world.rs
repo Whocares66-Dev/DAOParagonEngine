@@ -2908,20 +2908,9 @@ impl World {
     /// new game: `GameModeLoadingData`, DAOLib dev/LOAD_EVENTS.md "A request's kind"), which is also the state the mode
     /// runs in; forced, as the host's loads enter it.
     pub fn begin_loading(&mut self, kind: i32) {
-        // Every kind a host load begins with runs no fade (`LoadKind::begins_fade`), so nothing is due here.
+        // Every kind a host load begins with runs no fade (`LoadKind::begins_fade`), so nothing is due here; the kind's case
+        // begins the loading state.
         self.set_load_kind(kind);
-        // `GameModeLoadingState::Begin` (0x006C50B0) sets the state's active byte, which `IsFinished` (0x006C51E0) answers by, and
-        // clears its fields (not the interruptible byte, +0xC4: the mode's enter clears it, and a new game's `NewSave` phase
-        // sets it, [`LoadPhase::NewSave`]; the host's loads are none of the new game's).
-        // `Begin` returns at once, changing nothing, where the active byte is already set (0x006C50B9), so a second begin
-        // during a load keeps its fields.
-        if !self.interface.loading.active {
-            self.interface.loading = crate::interface::mode_effects::LoadingFlags {
-                active: true,
-                ..Default::default()
-            };
-            self.interface.loading_error = 0; // the state's +0, among the fields `Begin` clears
-        }
         // The host's load is made at once, whatever the mode, and what waited on a cut goes with it; the engine's request for
         // 9 would wait for a cut's end on the stack like any other (`Self::switch_mode`), which no host load here does.
         self.interface.mode_requests.clear();
@@ -2934,8 +2923,11 @@ impl World {
     /// `GameModeLoading::SetLoadKind` (0x006C63F0): the kind kept (`GameModeLoadingData` +0, the store at 0x006C63F8), and of its
     /// case what the rules hold: whether it called `UseWorldMapAsScreen` (0x006C6060; the kinds 4, 5 and 7, CALLs 0x006C647A,
     /// 0x006C64AC and 0x006C64CF) or set a screen of its own (2, 3 and 8), kept as [`crate::Interface::loading_world_map_asked`]
-    /// for the host's load screen; the area load steps' kind (6) and the kinds no case takes leave it. The state's begin
-    /// (`GameModeLoadingState::Begin` 0x006C50B0) is [`Self::begin_loading`]'s, the screens the host's.
+    /// for the host's load screen; the area load steps' kind (6) and the kinds no case takes leave it. Every case but 0, 1 and
+    /// 6 begins the loading state (`GameModeLoadingState::Begin` 0x006C50B0, [`Self::game_mode_loading_state_begin`]); the
+    /// screens (`SetScreen` 0x006C5FE0) are the host's, and so is each routine's first phase, which the kinds 2, 3, 4, 5
+    /// and 8 set to 1 in the state (+0x64 `SetDword_0x64` 0x00537F80, +0x70 0x0089AFA0, +0x6C 0x0089AF90): the host runs
+    /// the routines' phases.
     ///
     /// Answers whether the case ran `GameModeLoading::BeginFade` (0x006C60F0, the CALL at 0x006C64C4, [`crate::LoadKind::begins_fade`]),
     /// whose camera work is [`crate::camera::Camera::begin_fade`], which the host calls: the explore controller
@@ -2966,7 +2958,19 @@ impl World {
             return true;
         }
         self.interface.loading_world_map_asked = LoadKind::uses_world_map_as_screen(kind);
+        self.game_mode_loading_state_begin();
         false
+    }
+
+    /// `GameModeLoadingState::Begin` (0x006C50B0): the state's active byte (+4) set, which `IsFinished` (0x006C51E0) answers
+    /// by, and its fields cleared, of which the error code (+0) is a rule's here. It returns at once, changing nothing, where
+    /// the active byte is already set (0x006C50B9), so a begin during a load keeps its fields. The interruptible and LOD bytes
+    /// are the mode's (`GameModeLoading` +0xC4, +0xC7), not the state's: the mode's enter clears them.
+    fn game_mode_loading_state_begin(&mut self) {
+        if !self.interface.loading.active {
+            self.interface.loading.active = true; // MOV byte ptr [ESI + 0x4], 0x1 at 0x006C50EC
+            self.interface.loading_error = 0; // MOV dword ptr [ESI], EBX at 0x006C50C3
+        }
     }
 
     /// `GameModeLoading::FailLoad` (0x006C5A60): a load failed with `code` (the game load's, the area list swap's and the
@@ -5669,6 +5673,107 @@ mod tests {
             w.set_load_kind(kind);
             assert_eq!(w.interface.loading_kind, kind);
             assert_eq!(w.interface.loading.is_finished(), ends, "kind {kind}");
+        }
+    }
+
+    /// The kinds whose case begins the loading state (`GameModeLoadingState::Begin` 0x006C50B0, the CALLs at 0x006C6418,
+    /// 0x006C643F, 0x006C6466, 0x006C6498 and 0x006C64DA): 2, 3, 4, 5, 7 and 8.
+    const BEGINNING_KINDS: [crate::LoadKind; 6] = [
+        crate::LoadKind::GameLoad,
+        crate::LoadKind::Save,
+        crate::LoadKind::AreaListSwap,
+        crate::LoadKind::LightLoading,
+        crate::LoadKind::AreaTransition,
+        crate::LoadKind::NewGame,
+    ];
+
+    /// `SetLoadKind` (0x006C63F0) stores the kind (0x006C63F8) before its switch, whatever case takes it or none.
+    #[test]
+    fn set_load_kind_0x006c63f0_stores_every_kind() {
+        for kind in -1..=12 {
+            let mut w = World::default();
+            w.set_load_kind(kind);
+            assert_eq!(w.interface.loading_kind, kind);
+        }
+    }
+
+    /// `SetLoadKind` (0x006C63F0): the kinds 2, 3, 4, 5, 7 and 8 begin the loading state themselves (0x006C50B0): from a
+    /// finished load, its active byte set (0x006C50EC) and its error code cleared (0x006C50C3).
+    #[test]
+    fn set_load_kind_0x006c63f0_begins_the_state_for_the_kinds_2_to_5_7_and_8() {
+        for kind in BEGINNING_KINDS {
+            let mut w = World::default();
+            w.interface.loading_error = FAIL_CHARACTER;
+            assert!(w.interface.loading.is_finished());
+            w.set_load_kind(kind as i32);
+            assert!(!w.interface.loading.is_finished(), "{kind:?}");
+            assert_eq!(w.interface.loading_error, 0, "{kind:?}");
+        }
+    }
+
+    /// `SetLoadKind` (0x006C63F0) during a load: `Begin` (0x006C50B0) returns at once where the active byte is set
+    /// (0x006C50B9), so the state's error code is kept.
+    #[test]
+    fn set_load_kind_0x006c63f0_a_begin_during_a_load_keeps_its_fields() {
+        for kind in BEGINNING_KINDS {
+            let mut w = loading(2);
+            w.interface.loading_error = FAIL_CHARACTER;
+            w.set_load_kind(kind as i32);
+            assert!(w.interface.loading.active, "{kind:?}");
+            assert_eq!(w.interface.loading_error, FAIL_CHARACTER, "{kind:?}");
+        }
+    }
+
+    /// `SetLoadKind` (0x006C63F0): the kind 6's case is `BeginFade` (0x006C64C4) alone: no begin, so a finished load stays
+    /// finished, and no `UseWorldMapAsScreen`, so the screen choice the kind before made stays.
+    #[test]
+    fn set_load_kind_0x006c63f0_the_kind_6_only_begins_the_fade() {
+        let area_load_steps = crate::LoadKind::AreaLoadSteps as i32;
+        let mut w = World::default();
+        w.interface.loading_error = FAIL_CHARACTER;
+        assert!(w.set_load_kind(area_load_steps));
+        assert!(w.interface.loading.is_finished());
+        assert_eq!(w.interface.loading_error, FAIL_CHARACTER);
+        for (before, asked) in [
+            (crate::LoadKind::LightLoading, true),
+            (crate::LoadKind::GameLoad, false),
+        ] {
+            let mut w = World::default();
+            w.set_load_kind(before as i32);
+            assert!(w.set_load_kind(area_load_steps));
+            assert_eq!(w.interface.loading_world_map_asked, asked, "{before:?}");
+        }
+    }
+
+    /// `SetLoadKind` (0x006C63F0) asks `UseWorldMapAsScreen` (0x006C6060) for the kinds 4, 5 and 7 (0x006C647A,
+    /// 0x006C64AC, 0x006C64CF); the kinds 2, 3 and 8 set a screen of their own instead.
+    #[test]
+    fn set_load_kind_0x006c63f0_asks_the_world_map_for_the_kinds_4_5_and_7() {
+        for kind in BEGINNING_KINDS {
+            let mut w = World::default();
+            w.interface.loading_world_map_asked = !matches!(
+                kind,
+                crate::LoadKind::AreaListSwap | crate::LoadKind::LightLoading | crate::LoadKind::AreaTransition
+            );
+            w.set_load_kind(kind as i32);
+            let asked = matches!(
+                kind,
+                crate::LoadKind::AreaListSwap | crate::LoadKind::LightLoading | crate::LoadKind::AreaTransition
+            );
+            assert_eq!(w.interface.loading_world_map_asked, asked, "{kind:?}");
+        }
+    }
+
+    /// `SetLoadKind` (0x006C63F0): a kind above 8 takes no case (the `JA` at 0x006C6405): no begin, no fade, and the
+    /// screen choice is left.
+    #[test]
+    fn set_load_kind_0x006c63f0_a_kind_above_8_changes_nothing_but_the_kind() {
+        for (kind, asked) in [(9, true), (100, false)] {
+            let mut w = World::default();
+            w.interface.loading_world_map_asked = asked;
+            assert!(!w.set_load_kind(kind));
+            assert!(w.interface.loading.is_finished(), "kind {kind}");
+            assert_eq!(w.interface.loading_world_map_asked, asked, "kind {kind}");
         }
     }
 
