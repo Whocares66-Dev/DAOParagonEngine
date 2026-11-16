@@ -394,6 +394,17 @@ impl Voice {
     fn held_by_body(&self) -> impl Iterator<Item = VoiceId> + '_ {
         self.feet.iter().chain(&self.foley).flatten().chain(&self.body).copied()
     }
+
+    /// `SoundEmitter::SetReverbPresetName` (0x005B76B0) on both the creature's emitters, the body's (CALL 0x006AA787 on +0x870)
+    /// and the weapon's (CALL 0x006AA796 on +0x8D0): every sound each holds now is given the name
+    /// (`SoundEventInstance::SetReverbPresetName` 0x005B69A0, CALL 0x005B76F5), and the body's keeps it (0x005B7704), whether
+    /// or not it holds any. The weapon's kept name is not held: nothing reads it.
+    pub(crate) fn set_reverb_preset_name(&mut self, mixer: &mut Mixer, name: &str) {
+        for v in self.held_by_body().chain(self.weapon.iter().copied()) {
+            mixer.set_reverb_preset_name(v, name);
+        }
+        name.clone_into(&mut self.body_reverb_preset);
+    }
 }
 
 #[derive(Resource, Default)]
@@ -643,11 +654,8 @@ fn update_sound_emitters(
                 .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
             body.truncate(),
         );
-        for v in state.held_by_body().chain(state.weapon.iter().copied()) {
-            mixer.set_reverb_preset_name(v, preset);
-        }
-        // The emitter keeps the name (0x005B7704), which a sound-set line's voice takes from the body's (0x0069FF3F).
-        state.body_reverb_preset = preset.to_owned();
+        // The body's emitter keeps the name, which a sound-set line's voice takes from it (0x0069FF3F).
+        state.set_reverb_preset_name(&mut mixer, preset);
     }
 }
 
@@ -1319,6 +1327,70 @@ mod tests {
         let voices = &app.world().resource::<Voices>().0;
         assert!(voices[&a].body.is_empty() && voices[&a].weapon.is_empty());
         assert_eq!(voices[&b].body, vec![other]);
+    }
+
+    /// `SoundEmitter::SetReverbPresetName` (0x005B76B0, CALL 0x005B76F5): every sound the emitters hold is given the name, the
+    /// body's movement slots and the weapon's sounds with the body's own; another creature's sounds are not.
+    #[test]
+    fn set_reverb_preset_name_gives_every_held_sound_the_name() {
+        let mut mixer = test_mixer();
+        let [body, weapon, foot, foley, other] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
+        let mut voice = Voice::default();
+        voice.body.push(body);
+        voice.weapon.push(weapon);
+        voice.feet[0].push(foot);
+        voice.foley[1].push(foley);
+        voice.set_reverb_preset_name(&mut mixer, "cave");
+        for v in [body, weapon, foot, foley] {
+            assert_eq!(mixer.place_and_preset(v).expect("alive").1, "cave", "{v}");
+        }
+        assert_eq!(mixer.place_and_preset(other).expect("alive").1, "");
+    }
+
+    /// 0x005B7704: the body's emitter keeps the name after handing it out, the one a sound-set line's voice is given
+    /// (0x0069FF3F); a creature whose emitter was never given one has an empty name, and a later name replaces the kept one.
+    #[test]
+    fn set_reverb_preset_name_keeps_the_name_on_the_body_emitter() {
+        let mut mixer = test_mixer();
+        let mut app = App::new();
+        let (a, b) = (app.world_mut().spawn_empty().id(), app.world_mut().spawn_empty().id());
+        let mut voices = Voices::default();
+        voices.0.entry(b).or_default();
+        let mine = voices.0.entry(a).or_default();
+        mine.body.push(test_voice(&mut mixer, Vec3::ZERO));
+        mine.set_reverb_preset_name(&mut mixer, "cave");
+        assert_eq!(voices.body_reverb_preset(a), "cave");
+        assert_eq!(voices.body_reverb_preset(b), "");
+        voices.0.get_mut(&a).unwrap().set_reverb_preset_name(&mut mixer, "hall");
+        assert_eq!(voices.body_reverb_preset(a), "hall");
+    }
+
+    /// 0x005B76D1 skips the loop when the emitter holds nothing, but the name is still kept (0x005B7704).
+    #[test]
+    fn set_reverb_preset_name_keeps_the_name_on_an_empty_emitter() {
+        let mut mixer = test_mixer();
+        let mut app = App::new();
+        let a = app.world_mut().spawn_empty().id();
+        let mut voices = Voices::default();
+        voices
+            .0
+            .entry(a)
+            .or_default()
+            .set_reverb_preset_name(&mut mixer, "cave");
+        assert_eq!(voices.body_reverb_preset(a), "cave");
+    }
+
+    /// The name is handed out when it is given, not after: a sound the emitter takes on later keeps its own
+    /// (`SoundEmitter::AttachInstance` 0x005B9520 copies the place, not the name), while the emitter's kept name stands.
+    #[test]
+    fn set_reverb_preset_name_does_not_reach_a_sound_held_later() {
+        let mut mixer = test_mixer();
+        let mut voice = Voice::default();
+        voice.set_reverb_preset_name(&mut mixer, "cave");
+        let later = test_voice(&mut mixer, Vec3::ZERO);
+        voice.body.push(later);
+        assert_eq!(mixer.place_and_preset(later).expect("alive").1, "");
+        assert_eq!(voice.body_reverb_preset, "cave");
     }
 
     /// The world, mixer and area `update_sound_emitters` runs over: an area holding a creature of apr_base row 1 at (10, 20, 0),
