@@ -19,7 +19,6 @@ const ACTIVE_CAMERA: u8 = ActionKind::MakeActiveCamera as u8;
 const CAMERA_FOV: u8 = ActionKind::CameraFov as u8;
 const POSITION: u8 = ActionKind::MoveSpline as u8;
 const ORIENTATION: u8 = ActionKind::Rotate as u8;
-const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
 const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
 const JUMP_TO_CAMERA: u8 = ActionKind::JumpToCamera as u8;
 const HEADTRACKING: u8 = ActionKind::Headtracking as u8;
@@ -194,13 +193,12 @@ pub struct ActorState {
     pub head_applied: HashMap<usize, f32>,
 }
 
-/// The player's own state the actions set: the active camera (+0x1D8), the line whose subtitle shows, the SetFog whose fog
-/// is on the atmosphere's override (its actor and action; the host has the fog's values), and the conversation's offset
-/// (+0x80) as the cut leaves it.
+/// The player's own state the actions set: the active camera (+0x1D8), the SetFog whose fog is on the atmosphere's override
+/// (its actor and action; the host has the fog's values), and the conversation's offset (+0x80) as the cut leaves it. The
+/// subtitle is a line's first run's, not the step's ([`super::action_speak_line_update`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerState {
     pub camera_id: Option<u32>,
-    pub subtitle: Option<u32>,
     pub fog: Option<(usize, usize)>,
     pub offset: Vec3,
 }
@@ -359,9 +357,9 @@ pub fn jump_to_place_pose(
 /// a live action or not), the live ones (start - 1e-4 <= t <= stop + 1e-4) updated with their local time (slot 1), and
 /// one last crossing to 0x7FFFFFFF after the list (0x007DA314). `play_all` is the step's flag: clear (a seek), it leaves
 /// out the actions that answer true to slot 0x18 (the flag's nonzero test at 0x007DA3DF, the slot's call at 0x007DA40F,
-/// [`super::skips_when_seeking`]). Only the actions that set an actor's place, turn, look, camera, subtitle, visibility
-/// or weapons are updated here: sounds, voices, movies and faces are begun by the host, and an animation's clips are the
-/// host's. `positions` are every actor's place as the step has it (for a camera target).
+/// [`super::skips_when_seeking`]). Only the actions that set an actor's place, turn, look, camera, visibility or weapons
+/// are updated here: sounds, voices and their subtitles, movies and faces are begun by the host, and an animation's clips
+/// are the host's. `positions` are every actor's place as the step has it (for a camera target).
 pub fn advance(
     ctx: &Ctx,
     a: usize,
@@ -786,7 +784,6 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
                 .and_then(|id| ctx.actors.iter().position(|a| a.id == id));
             player.camera_id = super::make_active_camera(current, &ids, x.actor).map(|i| ctx.actors[i].id);
         }
-        SPEAK_LINE => player.subtitle = (x.text != u32::MAX).then_some(x.text),
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
         CHANGE_VISIBILITY => {
             state.hidden = !x.visible;
@@ -1719,7 +1716,8 @@ mod tests {
         assert_eq!(super::super::find_actor_by_id(&ids, 9), None);
     }
 
-    /// 0x007D11E8, 0x007D44C0, 0x007D1210 and the speak line's subtitle: the player's and the actor's plain marks.
+    /// 0x007D11E8, 0x007D44C0, 0x007D1210: the player's and the actor's plain marks. A line among them sets no subtitle: that
+    /// is its first run's (`ActionSpeakLine::Update` 0x007CF840), begun by the host.
     #[test]
     fn the_instant_actions_set_their_marks() {
         let mut camera = action(ActionKind::MakeActiveCamera, 5, 0.0, 0.0);
@@ -1740,7 +1738,6 @@ mod tests {
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         run(&actors, &host, 0.0, &mut state, &mut player);
         assert_eq!(player.camera_id, Some(9));
-        assert_eq!(player.subtitle, Some(321));
         assert_eq!(player.fog, Some((0, 4)));
         assert!(state.hidden);
         assert_eq!(state.weapons, Some((true, false)));

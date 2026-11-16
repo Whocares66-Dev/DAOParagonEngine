@@ -926,6 +926,8 @@ impl Playing {
                 }
                 Started::Line(a, n) => {
                     let x = &self.cut.actors[a].actions[n];
+                    // The line's first run hands its text to the cutscene's GUI (SetSubtitle, CALL 0x007CFA94).
+                    self.subtitle = rules::action_speak_line_update(x.text);
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips the
                     // project load, the event and the face.
                     if x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game {
@@ -1144,7 +1146,6 @@ impl Playing {
         };
         let mut player = step::PlayerState {
             camera_id: self.camera_id,
-            subtitle: self.subtitle,
             fog: self.fog_action,
             offset: self.offset.core(),
         };
@@ -1169,7 +1170,6 @@ impl Playing {
             }
         }
         self.camera_id = player.camera_id;
-        self.subtitle = player.subtitle;
         // A pose the step emptied (its clip has no length, 0x007D624C) is no longer played.
         for acted in &mut self.actors {
             if std::mem::take(&mut acted.state.pose_emptied) {

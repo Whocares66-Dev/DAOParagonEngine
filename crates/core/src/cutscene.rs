@@ -158,6 +158,14 @@ pub fn speak_line_starts(local: f32, dt: f32, seeking: bool) -> bool {
     f64::from(local) < 0.001 && local - dt <= 0.0 && !seeking
 }
 
+/// `EC::Cutscene::Actor::ActionSpeakLine::Update` (0x007CF840): the subtitle a line's first run ([`speak_line_starts`]) hands
+/// the cutscene's GUI (`GameModeCutscene::SetSubtitle` 0x00691FF0, CALL at 0x007CFA94), the line's string reference; a line
+/// with none hands the empty text, which shows nothing in place of the line before. Only that run sets it: a line run later,
+/// or one whose start a seek passed over, leaves the subtitle as it was.
+pub fn action_speak_line_update(text: u32) -> Option<u32> {
+    (text != u32::MAX).then_some(text)
+}
+
 /// Whether `ActionAnimateFace::Update` (0x007CE9A0) begins its face at one run: the same first-run window as
 /// [`speak_line_starts`], tested by the same three branches (`local` against the double at 0x00B23130 at 0x007CE9B3, `local - dt`
 /// against zero at 0x007CE9C8, the player's seeking byte +0x118 at 0x007CE9DA). A run outside it takes the seek path, which acts
@@ -3134,6 +3142,13 @@ mod cutscene_tests {
 
     /// ActionSpeakLine::Update 0x007CF840 (0x007CF877..0x007CF8B1): the voice starts only at a run within 0.001 s of the action's
     /// start that follows one at or before it, and not while the cut seeks.
+    #[test]
+    fn action_speak_line_update_0x007cf840_gives_the_subtitle_the_lines_text() {
+        assert_eq!(action_speak_line_update(321), Some(321));
+        // No string reference: the empty text, which shows nothing in place of the line before.
+        assert_eq!(action_speak_line_update(u32::MAX), None);
+    }
+
     #[test]
     fn action_speak_line_update_starts_the_voice_only_at_its_first_moment() {
         assert!(speak_line_starts(0.0, 0.033, false), "the run at the action's start");

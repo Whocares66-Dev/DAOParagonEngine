@@ -1004,6 +1004,40 @@ mod tests {
         assert_eq!(on_time, [Started::Sound(0, 0, 0.0), Started::Line(0, 1)]);
     }
 
+    /// `ActionSpeakLine::Update` (0x007CF840): +0x48, set at 0x007CF8C5 by the first run in the window, ends every later run
+    /// at 0x007CF8BB: the line is begun once, even by a second run still inside its window.
+    #[test]
+    fn action_speak_line_update_0x007cf840_begins_a_line_once() {
+        let actors = [actor(vec![action(ActionKind::SpeakLine, 1.0, 5.0)])];
+        let mut started = HashSet::new();
+        assert_eq!(
+            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            [Started::Line(0, 0)]
+        );
+        assert!(starts(&actors, &[1.0], 0.9, 1.0, false, &mut started).is_empty());
+        assert!(starts(&actors, &[1.0005], 1.0, 1.0005, false, &mut started).is_empty());
+    }
+
+    /// `ActionSpeakLine::Update` (0x007CF840): a line whose first run is past its window (0x007CF887, 0x007CF89B) takes the
+    /// path at 0x007CFB50, which neither begins the voice nor sets the subtitle: no `Started::Line`, so the subtitle is untouched.
+    #[test]
+    fn action_speak_line_update_0x007cf840_a_line_first_run_late_neither_sounds_nor_shows() {
+        let actors = [actor(vec![action(ActionKind::SpeakLine, 1.0, 5.0)])];
+        let mut started = HashSet::new();
+        assert!(starts(&actors, &[2.0], 2.0, 2.0, false, &mut started).is_empty());
+        assert!(starts(&actors, &[1.5, 3.0], 0.0, 3.0, false, &mut started).is_empty());
+        assert!(started.is_empty());
+    }
+
+    /// `ActionSpeakLine::Update` (0x007CF840): a begun line's voice holds the speaking count (+0xE8, ADD at 0x007CFA05) until
+    /// it is over (0x007CFC07), so a PlayUntilVo cut at its end is not finished while it speaks (`IsFinished` 0x007CD290).
+    #[test]
+    fn action_speak_line_update_0x007cf840_a_speaking_line_holds_a_play_until_vo_cut() {
+        assert!(!is_finished(true, true, true), "the line still speaks");
+        assert!(is_finished(true, true, false), "its voice is over");
+        assert!(is_finished(true, false, true), "a cut not waiting on its voice");
+    }
+
     /// `ActionPlayMovie::Update` (0x007CE740): the first run in its window starts the movie (0x007CE795, 0x007CE7AA), a run at
     /// or past its length stops it (0x007CE85E); a line's cut plays none.
     #[test]
