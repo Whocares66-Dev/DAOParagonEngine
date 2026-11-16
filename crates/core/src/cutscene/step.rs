@@ -3707,7 +3707,12 @@ mod tests {
 
     /// One Rotate action's update at the cut's 1 over a [`Curves`] host (curve c reads 100 c + 1), from `before`.
     fn rotate_from(before: ActorState) -> ActorState {
-        let actors = [actor(7, vec![action(ActionKind::Rotate, 10, 0.0, 4.0)])];
+        update_from(ActionKind::Rotate, before)
+    }
+
+    /// One action of `kind`'s update at the cut's 1 over a [`Curves`] host (curve c reads 100 c + 1), from `before`.
+    fn update_from(kind: ActionKind, before: ActorState) -> ActorState {
+        let actors = [actor(7, vec![action(kind, 10, 0.0, 4.0)])];
         let ctx = Ctx {
             actors: &actors,
             stage: (Vec3::ZERO, Quat::IDENTITY),
@@ -3753,6 +3758,38 @@ mod tests {
         });
         assert_eq!(state.position, Some(place));
         assert_eq!(rotate_from(ActorState::default()).position, None);
+    }
+
+    /// `ActionCameraFOV::Update` (0x007D3500): `FSTP [EAX+0x64]` (0x007D3515) stores curve 0 as the field of view over
+    /// whatever it was, with no blend: an actor at 90 is at curve 0's 1 after the update.
+    #[test]
+    fn action_camera_fov_update_0x007d3500_replaces_the_field_of_view() {
+        let state = update_from(
+            ActionKind::CameraFov,
+            ActorState {
+                fov: Some(90.0),
+                ..ActorState::default()
+            },
+        );
+        assert_eq!(state.fov, Some(1.0));
+    }
+
+    /// 0x007D3500: the field of view is the one store; the place and turn are left as they stood.
+    #[test]
+    fn action_camera_fov_update_0x007d3500_leaves_the_place_and_turn() {
+        let place = Vec3::new(3.0, 4.0, 5.0);
+        let turn = Quat::from_rotation_z(0.5);
+        let state = update_from(
+            ActionKind::CameraFov,
+            ActorState {
+                position: Some(place),
+                orientation: Some(turn),
+                ..ActorState::default()
+            },
+        );
+        assert_eq!((state.position, state.orientation), (Some(place), Some(turn)));
+        let fresh = update_from(ActionKind::CameraFov, ActorState::default());
+        assert_eq!((fresh.position, fresh.orientation), (None, None));
     }
 
     /// The stage is the left operand: stage x local, not local x stage.
