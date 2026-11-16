@@ -878,6 +878,78 @@ mod tests {
         assert!(!set_mouse_over(&world, c, flagged));
     }
 
+    /// `GameModeExplore::SetHoverObject` (0x0070C040), the id the same as the hover (`CMP EBX, EAX / JZ` at 0x0070C04F):
+    /// nothing is called and nothing stored, so what is marked stays as it was.
+    #[test]
+    fn game_mode_explore_set_hover_object_0x0070c040_same_id_changes_nothing() {
+        let mut world = World::default();
+        let (c, bag) = creature_with_bag(&mut world, 1);
+        let other = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let before: Vec<bool> = [c, bag, other]
+            .iter()
+            .map(|&id| set_mouse_over(&world, c, id))
+            .collect();
+        let after: Vec<bool> = [c, bag, other]
+            .iter()
+            .map(|&id| set_mouse_over(&world, c, id))
+            .collect();
+        assert_eq!(before, after);
+        assert_eq!(after, vec![true, true, false]);
+    }
+
+    /// 0x0070C07D: the old hover's slot 0x1B4 with 0. Once the hover moves on, the old object (and a creature's flagged
+    /// bag, 0x0069FFF0) is no longer marked and its glow falls to 0.
+    #[test]
+    fn game_mode_explore_set_hover_object_0x0070c040_unmarks_the_old_hover() {
+        let mut world = World::default();
+        let (old, bag) = creature_with_bag(&mut world, 1);
+        let new = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        assert!(set_mouse_over(&world, old, old) && set_mouse_over(&world, old, bag));
+        assert!(!set_mouse_over(&world, new, old));
+        assert!(!set_mouse_over(&world, new, bag));
+        let o = world.get(old).unwrap();
+        assert_eq!(
+            update_glow(o, true, true, marks(set_mouse_over(&world, new, old))),
+            GlowLevel::None
+        );
+    }
+
+    /// 0x0070C08F: the new hover's slot 0x1B4 with 1. The new object (and a creature's flagged bag) is marked and lit at 1.
+    #[test]
+    fn game_mode_explore_set_hover_object_0x0070c040_marks_the_new_hover() {
+        let mut world = World::default();
+        let old = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let (new, bag) = creature_with_bag(&mut world, 1);
+        assert!(!set_mouse_over(&world, old, new) && !set_mouse_over(&world, old, bag));
+        assert!(set_mouse_over(&world, new, new));
+        assert!(set_mouse_over(&world, new, bag));
+        let n = world.get(new).unwrap();
+        assert_eq!(
+            update_glow(n, true, true, marks(set_mouse_over(&world, new, new))),
+            GlowLevel::Lit
+        );
+    }
+
+    /// `GetObjectById` (0x005D5BE0) answering null (`TEST ESI/EDI` at 0x0070C06F and 0x0070C083): a hover of -1 (`Leave`'s
+    /// `SetHoverObject(-1)`) or of an object since destroyed marks no object.
+    #[test]
+    fn game_mode_explore_set_hover_object_0x0070c040_a_hover_with_no_object_marks_nothing() {
+        let mut world = World::default();
+        let (c, bag) = creature_with_bag(&mut world, 1);
+        let p = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        for id in [c, bag, p] {
+            assert!(
+                !set_mouse_over(&world, crate::vm::value::OBJECT_INVALID, id),
+                "object {id}"
+            );
+        }
+        let gone = world.add(ObjectType::Creature, "g", "g", 0, Vec3::ZERO);
+        let _ = world.destroy(gone);
+        for id in [c, bag, p] {
+            assert!(!set_mouse_over(&world, gone, id), "object {id}");
+        }
+    }
+
     fn placeable(world: &mut World, trapped: bool) -> u32 {
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         if trapped {
