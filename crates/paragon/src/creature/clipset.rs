@@ -36,10 +36,7 @@ pub const DONE_BLEND: Duration = Duration::from_nanos(333_333_333);
 /// anim_base's row 1, the pause.
 pub const PAUSE_ROW: i32 = 1;
 
-/// The current animation id the movement controller records for its own clips (its cycles, starts and stops): 0, the
-/// movement tree, which `MovementAnimController::OnEnterMotionMode` (at 0x00A6A90E) and `PlayTransition` (0x00A6A417,
-/// 0x00A6A64E, 0x00A6A744) pass to `AnimBase::SetCurrentAnimation`.
-pub const MOVEMENT_ANIMATION: i32 = 0;
+pub use paragon_core::movement::transition::MOVEMENT_ANIMATION;
 
 /// What a clip hands to when it is done: a node, its row where known, whether it loops.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -192,20 +189,30 @@ impl ClipSet {
         self.play(player, MOVEMENT_ANIMATION, node, blend)
     }
 
-    /// `MovementAnimController::EnterIdle` (0x00A6ABF0): where the current animation is the movement tree (+0x13C 0, the test
-    /// before the call at 0x00A6AC81), the pause (row 1) is played and made the next animation too (+0x140 = 1, 0x00A6ACA8,
-    /// whatever the play's own `SetCurrentAnimation` read for it); any other animation the creature plays is left as it is.
+    /// `MovementAnimController::EnterIdle` (0x00A6ABF0) on the clip set, as core's
+    /// [`enter_idle`](paragon_core::movement::transition::enter_idle) rules: where the current animation is the movement
+    /// tree (+0x13C 0, the test before the call at 0x00A6AC81), the pause (row 1, `pause` its clip) is played over `blend`
+    /// (the tree's, +0x50) and made the next animation too (+0x140 = 1, 0x00A6ACA8, whatever the play's own
+    /// `SetCurrentAnimation` read for it); any other animation the creature plays is left as it is.
+    ///
+    /// Left:
+    /// - the null lean controller (+0x14, 0x00A6AC1B): the lean is a field of core's movement controller, always there;
+    ///   its reset (0x00A6AC1D) is the controller's (`MovementController::hard_stop`, the walk's idle and stopping frames);
+    /// - the empty clip and tree names, the speed 1 and the start 0 handed to `SetCurrentAnimation` (0x00A6AC32 on): a play
+    ///   here starts the row's clip from its start at speed 1 ([`play`](Self::play));
+    /// - the tree's weight to 0 over the blend (slot 0x88 at 0x00A6ACD5) and `DeactivateWhenFaded` (0x00A69DF0): the clip
+    ///   set weighs clips, not trees. The movement tree's clip is the main one, which the pause's play fades out over the
+    ///   same blend; over another animation the tree's clip was faded by that animation's play. The tree's weights are
+    ///   zeroed by core's `MovementController::set_move_weights`.
     pub fn enter_idle<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
         pause: AnimationNodeIndex,
         blend: Duration,
     ) -> Option<&'p mut ActiveAnimation> {
-        if self.row != MOVEMENT_ANIMATION {
-            return None;
-        }
-        let active = self.play(player, PAUSE_ROW, pause, blend);
-        self.next_animation = Some(PAUSE_ROW);
+        let idle = paragon_core::movement::transition::enter_idle(self.row)?;
+        let active = self.play(player, idle.row, pause, blend);
+        self.next_animation = Some(idle.next);
         Some(active)
     }
 

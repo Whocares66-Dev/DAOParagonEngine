@@ -143,6 +143,37 @@ pub fn play_transition(current: i32, next: i32, next_weight: f32) -> Handover {
     }
 }
 
+/// The current animation id the movement controller records for its own clips (its cycles, starts and stops): 0, the
+/// movement tree, which `MovementAnimController::OnEnterMotionMode` (at 0x00A6A90E) and `PlayTransition` (0x00A6A417,
+/// 0x00A6A64E, 0x00A6A744) pass to `AnimBase::SetCurrentAnimation`, and which `EnterIdle` tests for (0x00A6AC25).
+pub const MOVEMENT_ANIMATION: i32 = 0;
+
+/// What `EnterIdle` does to the animation base over the movement tree ([`enter_idle`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdlePause {
+    /// The row made the current animation and played over the tree's blend (+0x50): the `PUSH 0x1` at 0x00A6AC7F, the
+    /// pause.
+    pub row: i32,
+    /// The row stored as the next animation (AnimBase +0x140) once the play is done (0x00A6ACA8).
+    pub next: i32,
+}
+
+/// `MovementAnimController::EnterIdle` (0x00A6ABF0) on the animation base: where the current animation (`current`, AnimBase
+/// +0x13C) is the movement tree's row 0 (0x00A6AC25), the pause (row 1) is played by `AnimBase::SetCurrentAnimation`
+/// (0x00A5FCC0 at 0x00A6AC81) at speed 1 from its start over the tree's blend (+0x50), and then stored as the next
+/// animation too (+0x140, 0x00A6ACA8), whatever the play itself made the next one. Any other current animation (a scripted
+/// one, a cast: the `JNZ` at 0x00A6AC2C) is left with its previous and next: none.
+///
+/// The rest of the function is the controller's and the tree's: the lean reset (`LeanController::Reset` 0x00A6E200 at
+/// 0x00A6AC1D, `MovementController::hard_stop` and the app's idle frames), the tree's weight to 0 over the blend (slot
+/// 0x88 at 0x00A6ACD5) and `DeactivateWhenFaded` (0x00A69DF0, `MovementController::set_move_weights`).
+pub fn enter_idle(current: i32) -> Option<IdlePause> {
+    (current == MOVEMENT_ANIMATION).then_some(IdlePause {
+        row: crate::performing::PAUSE_ROW,
+        next: crate::performing::PAUSE_ROW,
+    })
+}
+
 /// The standing turn's least angle for a clip, degrees (`EnterTurnInPlace` 0x00A6AFF0, the literal 30.0).
 pub const TURN_CLIP_ANGLE: f32 = 30.0;
 
@@ -472,6 +503,30 @@ mod tests {
         assert_eq!(play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, 0.5), once);
         assert_eq!(play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, f32::NAN), once);
         assert_eq!(play_transition(FIXTURE_ONE_SHOT_ROW, 0, 0.0), once);
+    }
+
+    /// `EnterIdle` (0x00A6ABF0) over the movement tree (+0x13C 0, 0x00A6AC25) plays row 1, the pause (the `PUSH 0x1` at
+    /// 0x00A6AC7F into `SetCurrentAnimation` at 0x00A6AC81).
+    #[test]
+    fn enter_idle_0x00a6abf0_plays_the_pause_over_the_movement_tree() {
+        let idle = enter_idle(MOVEMENT_ANIMATION).expect("the pause is played over the movement tree");
+        assert_eq!(idle.row, 1);
+        assert_eq!(idle.row, crate::performing::PAUSE_ROW);
+    }
+
+    /// 0x00A6ACA8: after the play the next animation (+0x140) is stored as 1, the pause.
+    #[test]
+    fn enter_idle_0x00a6abf0_makes_the_pause_the_next_animation() {
+        assert_eq!(enter_idle(MOVEMENT_ANIMATION).map(|idle| idle.next), Some(1));
+    }
+
+    /// 0x00A6AC2C: with any current animation but row 0 (the pause itself, a scripted one-shot, a row below 0) the `JNZ`
+    /// skips the play and the store of the next animation.
+    #[test]
+    fn enter_idle_0x00a6abf0_leaves_another_animation_playing() {
+        for current in [FIXTURE_LOOP_ROW, FIXTURE_ONE_SHOT_ROW, -1, i32::MAX] {
+            assert_eq!(enter_idle(current), None, "{current}");
+        }
     }
 
     /// The first `SetCurrentAnimation` (0x00A6A417) sets the animation left to 0 at 2.5 (0x00A5FBA9); the tail's set over the
