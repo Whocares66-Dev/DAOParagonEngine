@@ -1162,6 +1162,43 @@ mod tests {
         assert_eq!(float.get_value(), 6.0);
     }
 
+    /// GetValue 0x0045EDB0 with no ramp running (+0x54 clear, 0x0045EDB4) reads the float's own value (+0x2C).
+    #[test]
+    fn get_value_0x0045edb0_reads_the_value_with_no_ramp() {
+        let float = Float { value: 3.5, ramp: None };
+        assert_eq!(float.get_value(), 3.5);
+    }
+
+    /// GetValue 0x0045EDB0 with a ramp running reads the ramp's current value (+0x44, 0x0045EDB6): its start as begun
+    /// (FloatRamp::Begin 0x0045E0C0 at 0x0045E0ED), then from + (to - from) * time / duration as it advances (0x0045F0F6).
+    #[test]
+    fn get_value_0x0045edb0_reads_the_ramps_current_value_while_it_runs() {
+        let mut float = Float {
+            value: 10.0,
+            ramp: Some(ramp(2.0, 4.0, 0.0)),
+        };
+        assert_eq!(float.get_value(), 2.0);
+        assert!(float.ramp.as_mut().expect("ramp").advance(1.0));
+        assert_eq!(float.get_value(), 4.0);
+        assert!(float.ramp.as_mut().expect("ramp").advance(1.0));
+        assert_eq!(float.get_value(), 6.0);
+    }
+
+    /// The ramp's end clears its running byte (0x0045F0E0), after which GetValue 0x0045EDB0 reads the float's own value
+    /// (+0x2C), not the ramp's last (to - from) * 1 + from.
+    #[test]
+    fn get_value_0x0045edb0_reads_the_value_once_the_ramp_ends() {
+        let mut float = Float {
+            value: 0.7,
+            ramp: Some(ramp(0.1, 1.0, 0.0)),
+        };
+        if !float.ramp.as_mut().expect("ramp").advance(2.0) {
+            float.ramp = None;
+        }
+        assert!(float.ramp.is_none());
+        assert_eq!(float.get_value(), 0.7);
+    }
+
     /// The time is held at the duration (0x0045F0B7): a dt past the end does not overshoot, and the ramp ends.
     #[test]
     fn a_ramp_holds_its_time_at_the_duration() {
