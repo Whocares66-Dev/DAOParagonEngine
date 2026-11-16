@@ -1114,6 +1114,62 @@ pub fn slider_base_of(name: &str) -> &'static str {
     }
 }
 
+/// The eye shape slider's id: its value is the editor's +0x220 (+0x1F8 + 4 * 0xA), read at 0x00808CC7.
+pub const EYE_SHAPE_SLIDER: u8 = 0xA;
+/// The nose shape slider's id: its value is the editor's +0x270 (+0x1F8 + 4 * 0x1E), read at 0x00809734.
+pub const NOSE_SHAPE_SLIDER: u8 = 0x1E;
+
+/// The weight a slider's value puts on one side's target (`SetSliderTargetWeight` 0x00807F10, 0x00807F38 to 0x00807F71):
+/// the positive side takes the value, or 0 where it is below 0; the negative side takes the value negated, or 0 where it is
+/// above 0.
+pub fn slider_side_weight(value: f32, positive: bool) -> f32 {
+    match positive {
+        true if value < 0.0 => 0.0,
+        true => value,
+        false if value > 0.0 => 0.0,
+        false => -value,
+    }
+}
+
+/// `GUI::GUIPaperdoll::ApplySliderValues` (0x00808510): the slider targets' weights, in the order to set them through
+/// `SetSliderTargetWeight` (0x00807F10, keep false: the mesh's base target, [`slider_base_of`], takes back the target's old
+/// weight and loses the new one, [`slider_base_weight`]). `value` is the value a slider stands at (+0x1F8 + 4 * id), none
+/// for one the editor does not hold.
+///
+/// First every slider target, eye shape and nose shape is set to 0: the preset's own targets with the sliders' taken out
+/// (`KeepNonSliderTargets` 0x0080AB30, kept at +0x1E8 and copied back with keep, 0x0080855F), with the shapes zeroed as
+/// 0x00808C21 and 0x008096D0 do. Then each slider of [`PAIRS`] puts its value on its two sides ([`slider_side_weight`]), and
+/// the eye and nose shape values, cut toward zero (`FISTP` under a truncating control word, 0x00808CE3, 0x00809750), pick
+/// shape n - 1 of [`EYE_SHAPES`] (face and lashes) and [`NOSE_SHAPES`] with its weight; 0 picks none.
+pub fn apply_slider_values(race_gender: u8, value: impl Fn(u8) -> Option<f32>) -> Vec<(&'static str, f32)> {
+    let shapes = &EYE_SHAPES[usize::from(race_gender.min(5))];
+    let noses = NOSE_SHAPES[usize::from(race_gender.min(5))];
+    let mut writes = Vec::new();
+    for (_, negative, positive) in &PAIRS {
+        writes.extend(negative.iter().chain(positive.iter()).map(|name| (*name, 0.0)));
+    }
+    for (face, lashes, _) in shapes {
+        writes.push((*face, 0.0));
+        writes.push((*lashes, 0.0));
+    }
+    writes.extend(noses.iter().map(|(face, _)| (*face, 0.0)));
+    for (id, negative, positive) in &PAIRS {
+        let Some(w) = value(*id) else { continue };
+        writes.extend(negative.iter().map(|name| (*name, slider_side_weight(w, false))));
+        writes.extend(positive.iter().map(|name| (*name, slider_side_weight(w, true))));
+    }
+    let shape = value(EYE_SHAPE_SLIDER).unwrap_or(0.0).trunc() as usize;
+    if let Some((face, lashes, w)) = shape.checked_sub(1).and_then(|i| shapes.get(i)) {
+        writes.push((*face, *w));
+        writes.push((*lashes, *w));
+    }
+    let nose = value(NOSE_SHAPE_SLIDER).unwrap_or(0.0).trunc() as usize;
+    if let Some((face, w)) = nose.checked_sub(1).and_then(|i| noses.get(i)) {
+        writes.push((*face, *w));
+    }
+    writes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1467,6 +1523,169 @@ mod tests {
         // The first target set again: its old weight comes back to the base before the new one goes.
         let again = AGAIN_WEIGHT;
         assert_eq!(slider_base_weight(base, first, again), -(again + second));
+    }
+
+    /// The models a run of slider writes leaves, from `start`, each write as `SetSliderTargetWeight` 0x00807F10 makes it
+    /// with keep false: the base takes back the target's old weight and loses the new one, then the target is set.
+    fn run_writes(start: &[(&str, f32)], writes: &[(&str, f32)]) -> Vec<(String, f32)> {
+        let mut models: Vec<(String, f32)> = start.iter().map(|(n, w)| ((*n).to_owned(), *w)).collect();
+        let get = |m: &Vec<(String, f32)>, name: &str| m.iter().find(|(n, _)| n == name).map_or(0.0, |(_, w)| *w);
+        let set = |m: &mut Vec<(String, f32)>, name: &str, w: f32| match m.iter_mut().find(|(n, _)| n == name) {
+            Some(e) => e.1 = w,
+            None => m.push((name.to_owned(), w)),
+        };
+        for (name, w) in writes {
+            let base = slider_base_of(name);
+            let (old, held) = (get(&models, name), get(&models, base));
+            set(&mut models, base, slider_base_weight(held, old, *w));
+            set(&mut models, name, *w);
+        }
+        models
+    }
+
+    /// The weight a run of writes leaves on `name`.
+    fn weight_of(models: &[(String, f32)], name: &str) -> f32 {
+        models.iter().find(|(n, _)| n == name).map_or(0.0, |(_, w)| *w)
+    }
+
+    /// The writes 0x00808510 makes for a human man (race and gender 0) with the given values, none for every other slider.
+    fn applied(values: &[(u8, f32)]) -> Vec<(String, f32)> {
+        applied_for(0, &[], values)
+    }
+
+    fn applied_for(rg: u8, start: &[(&str, f32)], values: &[(u8, f32)]) -> Vec<(String, f32)> {
+        let writes = apply_slider_values(rg, |id| values.iter().find(|(i, _)| *i == id).map(|(_, v)| *v));
+        run_writes(start, &writes)
+    }
+
+    /// `SetSliderTargetWeight` 0x00807F10 (0x00807F38 to 0x00807F71): a positive value goes onto the positive side and the
+    /// negative side takes 0; slider 0's positive side is UH_MTH_14a_0, its negative UH_MTH_05a_0 (0x00808564, 0x008085AE).
+    #[test]
+    fn apply_slider_values_puts_a_positive_value_on_the_positive_side() {
+        assert_eq!(slider_side_weight(0.5, true), 0.5);
+        assert_eq!(slider_side_weight(0.5, false), 0.0);
+        let m = applied(&[(0, 0.5)]);
+        assert_eq!(weight_of(&m, "UH_MTH_14a_0"), 0.5);
+        assert_eq!(weight_of(&m, "UH_MTH_05a_0"), 0.0);
+    }
+
+    /// A negative value goes, made positive, onto the negative side; the positive side takes 0.
+    #[test]
+    fn apply_slider_values_puts_a_negative_value_made_positive_on_the_negative_side() {
+        assert_eq!(slider_side_weight(-0.5, false), 0.5);
+        assert_eq!(slider_side_weight(-0.5, true), 0.0);
+        let m = applied(&[(0, -0.5)]);
+        assert_eq!(weight_of(&m, "UH_MTH_05a_0"), 0.5);
+        assert_eq!(weight_of(&m, "UH_MTH_14a_0"), 0.0);
+    }
+
+    /// The sliders 0x00808510 reads, by their offsets into the values (4 * id): 0 to 6, 0xB to 0x1D and 0x1F to 0x21, the
+    /// cheek's 0xD (0x00808EBA) and 0xF (0x00808F6C) with a positive side alone; each moves its PAIRS targets.
+    #[test]
+    fn apply_slider_values_reads_each_slider_by_its_id() {
+        let ids: Vec<u8> = PAIRS.iter().map(|(id, _, _)| *id).collect();
+        let want: Vec<u8> = (0..=6).chain(0xB..=0x1D).chain(0x1F..=0x21).collect();
+        assert_eq!(ids, want);
+        let only_positive: Vec<(u8, &[&str])> = PAIRS
+            .iter()
+            .filter(|(_, n, _)| n.is_empty())
+            .map(|(id, _, p)| (*id, *p))
+            .collect();
+        assert_eq!(
+            only_positive,
+            vec![(0xD, &["UH_CHK_07a_0"][..]), (0xF, &["UH_CHK_04a_0"][..])]
+        );
+        let values: Vec<(u8, f32)> = PAIRS.iter().map(|(id, _, _)| (*id, f32::from(*id) + 1.0)).collect();
+        let m = applied(&values);
+        for (id, negative, positive) in &PAIRS {
+            for name in *positive {
+                assert_eq!(weight_of(&m, name), f32::from(*id) + 1.0, "{name}");
+            }
+            for name in *negative {
+                assert_eq!(weight_of(&m, name), 0.0, "{name}");
+            }
+        }
+    }
+
+    /// The eye sliders (4 to 6) move the face's, the eyes' and the lashes' target alike, each against its own mesh's base
+    /// (mesh 0, 1, 2 at 0x00808774 to 0x00808837).
+    #[test]
+    fn apply_slider_values_moves_the_eye_sliders_on_all_three_meshes() {
+        let m = applied(&[(4, 0.5)]);
+        for name in ["UHM_EYE_08a_0", "UEM_EYE_08a_0", "ULM_EYE_08a_0"] {
+            assert_eq!(weight_of(&m, name), 0.5, "{name}");
+        }
+        for base in ["UH_UHM_BASa_0", "UH_UEM_BASa_0", "UH_ULM_BASa_0"] {
+            assert_eq!(weight_of(&m, base), -0.5, "{base}");
+        }
+    }
+
+    /// Each target set lowers its mesh's base by its weight, the base having taken its old weight back first: the base ends
+    /// at its start, plus the old weights of the targets set, less their new ones.
+    #[test]
+    fn apply_slider_values_keeps_the_base_at_minus_the_targets_set() {
+        let start = [("UH_UHM_BASa_0", 1.0), ("UH_MTH_05a_0", 0.75)];
+        let m = applied_for(0, &start, &[(0, 0.25), (1, -0.5)]);
+        assert_eq!(weight_of(&m, "UH_MTH_14a_0"), 0.25);
+        assert_eq!(weight_of(&m, "UH_MTH_08a_0"), 0.5);
+        assert_eq!(weight_of(&m, "UH_UHM_BASa_0"), 1.0 + 0.75 - 0.25 - 0.5);
+    }
+
+    /// Every eye shape is set to 0 (0x00808C21), then the value n picks shape n - 1's face and lashes targets with its
+    /// weight (0x00808D3F).
+    #[test]
+    fn apply_slider_values_sets_the_chosen_eye_shape() {
+        let [first, second, ..] = EYE_SHAPES[0];
+        let start = [(first.0, 0.5), (first.1, 0.5)];
+        let m = applied_for(0, &start, &[(EYE_SHAPE_SLIDER, 2.0)]);
+        assert_eq!(weight_of(&m, first.0), 0.0);
+        assert_eq!(weight_of(&m, first.1), 0.0);
+        assert_eq!(weight_of(&m, second.0), second.2);
+        assert_eq!(weight_of(&m, second.1), second.2);
+    }
+
+    /// Every nose shape of the race and gender (`GetNoseShapeCount` 0x007FE610) is set to 0 (0x008096D0), then the value n
+    /// picks shape n - 1 with its weight (0x00809792).
+    #[test]
+    fn apply_slider_values_sets_the_chosen_nose_shape() {
+        let noses = NOSE_SHAPES[1];
+        assert_eq!(noses.len(), get_nose_shape_count(1));
+        let start = [(noses[0].0, 0.5)];
+        let m = applied_for(1, &start, &[(NOSE_SHAPE_SLIDER, 3.0)]);
+        assert_eq!(weight_of(&m, noses[0].0), 0.0);
+        assert_eq!(weight_of(&m, noses[2].0), noses[2].1);
+    }
+
+    /// The shape values are cut toward zero, not rounded (`FISTP` under a truncating control word, 0x00808CE3): 1.9 picks
+    /// the first shape, 0.9 none.
+    #[test]
+    fn apply_slider_values_cuts_the_shape_values() {
+        let first = EYE_SHAPES[0][0];
+        let m = applied(&[(EYE_SHAPE_SLIDER, 1.9)]);
+        assert_eq!(weight_of(&m, first.0), first.2);
+        assert_eq!(weight_of(&m, EYE_SHAPES[0][1].0), 0.0);
+        let m = applied(&[(EYE_SHAPE_SLIDER, 0.9), (NOSE_SHAPE_SLIDER, 0.9)]);
+        for (face, lashes, _) in &EYE_SHAPES[0] {
+            assert_eq!(weight_of(&m, face), 0.0);
+            assert_eq!(weight_of(&m, lashes), 0.0);
+        }
+        for (face, _) in NOSE_SHAPES[0] {
+            assert_eq!(weight_of(&m, face), 0.0);
+        }
+    }
+
+    /// With keep, the recipe starts from the preset's own targets, the sliders' taken out (`KeepNonSliderTargets`
+    /// 0x0080AB30): a preset holding a slider target composes the same head as one that never held it.
+    #[test]
+    fn apply_slider_values_takes_the_presets_slider_targets_out() {
+        let held = [("UH_UHM_BASa_0", -0.3), ("UH_MTH_14a_0", 0.3)];
+        let values = [(0, -0.5), (EYE_SHAPE_SLIDER, 1.0)];
+        let from_held = applied_for(0, &held, &values);
+        let from_clean = applied_for(0, &[], &values);
+        for (name, w) in &from_clean {
+            assert_eq!(weight_of(&from_held, name), *w, "{name}");
+        }
+        assert_eq!(weight_of(&from_held, "UH_MTH_14a_0"), 0.0);
     }
 
     /// A morph config's lists as daolib-sys's `MorphConfig` keeps them: by kind, the race and gender for the lists kept per

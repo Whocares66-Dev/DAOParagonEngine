@@ -174,40 +174,10 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
         }
     };
     let entry = |kind: &str, at: f32| entry_of(config.list(kind, rg), at);
-    // The sliders' own targets out (0x0080AB30), then weighed from the values (0x00808510), each through
-    // SetSliderTargetWeight (0x00807F10), which keeps the mesh's base target at minus the sum of the targets.
-    let shapes = &EYE_SHAPES[usize::from(rg.min(5))];
-    let noses = NOSE_SHAPES[usize::from(rg.min(5))];
-    for (_, negative, positive) in &PAIRS {
-        for name in negative.iter().chain(positive.iter()) {
-            slider_target(&mut p, name, 0.0);
-        }
-    }
-    for (face, lashes, _) in shapes {
-        slider_target(&mut p, face, 0.0);
-        slider_target(&mut p, lashes, 0.0);
-    }
-    for (face, _) in noses {
-        slider_target(&mut p, face, 0.0);
-    }
-    for (id, negative, positive) in &PAIRS {
-        let Some(w) = stored(*id) else { continue };
-        for name in *negative {
-            slider_target(&mut p, name, (-w).max(0.0));
-        }
-        for name in *positive {
-            slider_target(&mut p, name, w.max(0.0));
-        }
-    }
-    // The shape indices are the stored floats truncated toward zero (FISTP under a truncating control word, 0x00808CE3, 0x0080974C).
-    let shape = stored(0xA).unwrap_or(0.0).trunc() as usize;
-    if let Some((face, lashes, w)) = shape.checked_sub(1).and_then(|i| shapes.get(i)) {
-        slider_target(&mut p, face, *w);
-        slider_target(&mut p, lashes, *w);
-    }
-    let nose = stored(0x1E).unwrap_or(0.0).trunc() as usize;
-    if let Some((face, w)) = nose.checked_sub(1).and_then(|i| noses.get(i)) {
-        slider_target(&mut p, face, *w);
+    // The sliders' own targets out (0x0080AB30), then weighed from the values (core's apply_slider_values, 0x00808510),
+    // each through SetSliderTargetWeight (0x00807F10), which keeps the mesh's base target at minus the sum of the targets.
+    for (name, w) in apply_slider_values(rg, &stored) {
+        slider_target(&mut p, name, w);
     }
     // The list sliders the movie moved, by their setters (DAOLib dev/CHARGEN.md, "Choices and colours").
     let face = "FaceM1";
