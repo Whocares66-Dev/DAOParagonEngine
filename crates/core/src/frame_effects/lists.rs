@@ -2498,6 +2498,82 @@ mod tests {
         );
     }
 
+    /// `instance` with its program's minlod set to `min_lod`.
+    fn at_min_lod(mut instance: Instance, min_lod: i32) -> Instance {
+        instance.program = Arc::new(Program {
+            min_lod,
+            ..(*instance.program).clone()
+        });
+        instance
+    }
+
+    /// Run 0x004600B0 passes no event to an effect whose byte is clear (0x004600B3): at the frame's start its time and
+    /// its ramp hold, and at EndFrame it draws nothing; the enabled one beside it does both.
+    #[test]
+    fn run_0x004600b0_a_disabled_effect_gets_no_event() {
+        let mut effects = Effects::default();
+        let mut off = holding(6.0);
+        off.floats[0].ramp = Some(ramp(2.0, 4.0, 1.0));
+        off.enabled = false;
+        effects.first.push(off);
+        effects.area.push(copying("on", false));
+        let mut disabled = copying("off", false);
+        disabled.enabled = false;
+        effects.area.push(disabled);
+        effects.begin_frame(1.0, false);
+        assert_eq!(effects.first[0].time, 0.0);
+        assert_eq!(effects.first[0].floats[0].ramp.expect("ramp").elapsed, 1.0);
+        assert_eq!((effects.area[0].time, effects.area[1].time), (1.0, 0.0));
+        assert_eq!(ran(&effects.plan()), ["on"]);
+    }
+
+    /// A minlod above the detail setting (the signed JG at 0x004600C5) gets no event: no time, no drawing, and switching
+    /// it on (the Start) leaves its time.
+    #[test]
+    fn run_0x004600b0_a_minlod_above_the_detail_gets_no_event() {
+        let mut effects = Effects::default();
+        let detail = effects.detail();
+        effects.area.push(at_min_lod(copying("high", false), detail + 1));
+        effects.begin_frame(1.0, false);
+        assert_eq!(effects.area[0].time, 0.0);
+        assert!(ran(&effects.plan()).is_empty());
+        effects.area[0].time = FIXTURE_TIME;
+        effects.set_enabled((List::Area, 0), false);
+        effects.set_enabled((List::Area, 0), true);
+        assert_eq!(effects.area[0].time, FIXTURE_TIME);
+    }
+
+    /// A minlod equal to the detail setting passes (JG not taken on equal, 0x004600C5): its time advances and it draws,
+    /// and the Start zeroes its time.
+    #[test]
+    fn run_0x004600b0_a_minlod_equal_to_the_detail_runs() {
+        let mut effects = Effects::default();
+        let detail = effects.detail();
+        effects.area.push(at_min_lod(copying("equal", false), detail));
+        effects.begin_frame(1.0, false);
+        assert_eq!(effects.area[0].time, 1.0);
+        assert_eq!(ran(&effects.plan()), ["equal"]);
+        effects.set_enabled((List::Area, 0), false);
+        effects.set_enabled((List::Area, 0), true);
+        assert_eq!(effects.area[0].time, 0.0);
+    }
+
+    /// An effect that runs has the event broadcast to its resources (0x004600CF), then its groups (0x00460105): the
+    /// frame's start moves its effect_time and its ramp by the frame's seconds, and EndFrame draws its steps.
+    #[test]
+    fn run_0x004600b0_an_effect_that_runs_gets_the_event_at_its_resources_and_stages() {
+        let mut effects = Effects::default();
+        let mut i = holding(6.0);
+        i.floats[0].ramp = Some(ramp(2.0, 4.0, 0.0));
+        effects.first.push(i);
+        effects.area.push(copying("drawn", false));
+        effects.begin_frame(0.5, false);
+        assert_eq!(effects.first[0].time, 0.5);
+        assert_eq!(effects.first[0].floats[0].ramp.expect("ramp").elapsed, 0.5);
+        assert_eq!(effects.area[0].time, 0.5);
+        assert_eq!(ran(&effects.plan()), ["drawn"]);
+    }
+
     /// The effects are run front to back (the index from 0 at 0x00456C5B up to the count at 0x00456C87), in the list's
     /// order and not by name; TriggerEvent 0x00456E70 draws the first, the area's, then the last list.
     #[test]
