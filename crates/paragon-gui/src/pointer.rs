@@ -6,7 +6,7 @@
 //! - `MouseOverInterface` 0x00511420: [`Pointer::over_interface`].
 //! - `GuiMovie::SendMouseMove` 0x00518860: [`mouse_move_target`].
 //! - `SendMouseMoves` 0x00515680: [`Pointer::send_mouse_moves`], with `GuiMovie::SyncButtons` 0x00518BD0: [`sync_buttons`].
-//! - `StopMovie` 0x00511940 and `GuiMovie::FinishSceneFromGame` 0x00518CD0: [`finish_scene`].
+//! - `StopMovie` 0x00511940: [`stop_movie`], with `GuiMovie::FinishSceneFromGame` 0x00518CD0: [`finish_scene`].
 //! - `DeliverAllTokens` 0x00511CA0, `GuiMovie::DeliverTokens` 0x00519B00 and `MovieRecord::Step` 0x0051ADA0: [`runs_in_load`].
 //! - `HasViewportChanged` 0x00523A80: [`ViewportCache::changed`], with the cache's start from `GUISystem::GUISystem`
 //!   0x00524240: [`ViewportCache::gui_system`].
@@ -220,6 +220,40 @@ pub fn finish_scene(held_mask: u8) -> (Vec<ButtonCall>, (i32, i32)) {
         sync_buttons(held_mask, [false; 3]),
         mouse_move_target((0, 0), false, STATE_SHOWN),
     )
+}
+
+/// A call `ScaleformManager::StopMovie` 0x00511940 makes on the movie it stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopCall {
+    /// The release of a held button at this point (`GuiMovie::MouseUp` 0x00518A50, from `SyncButtons` 0x00518BD0).
+    Up { button: u8, at: (i32, i32) },
+    /// A mouse move to this point (`SendMouseMove` 0x00518860, from `FinishSceneFromGame` 0x00518CD0).
+    Move((i32, i32)),
+    /// `_root.FinishSceneFromGame`, with no argument, invoked on the movie.
+    Invoke,
+    /// The movie's state is set to `STATE_FINISHED` (0x00518D06).
+    Finished,
+}
+
+/// `GUI::ScaleformManager::StopMovie` 0x00511940: the calls it makes, in its order. `found` is whether `FindMovie`
+/// 0x00511730 answered a movie for the name; with none nothing is done (0x00511952). `at` is the pointer in the viewport,
+/// `MouseToViewport` 0x00510850's answer (0x00511959), `OUTSIDE` too.
+///
+/// On a movie found: each held button is released at `at` (`SyncButtons` with all three up, 0x0051196E: the point's
+/// address is the PUSH EDX at 0x00511965), then `FinishSceneFromGame` (0x00511975): the move off the movie, the invoke and
+/// the state set to finished ([`finish_scene`]).
+pub fn stop_movie(found: bool, held_mask: u8, at: (i32, i32)) -> Vec<StopCall> {
+    if !found {
+        return Vec::new();
+    }
+    let (ups, leave) = finish_scene(held_mask);
+    ups.into_iter()
+        .filter_map(|call| match call {
+            ButtonCall::Up(button) => Some(StopCall::Up { button, at }),
+            ButtonCall::Down(_) => None,
+        })
+        .chain([StopCall::Move(leave), StopCall::Invoke, StopCall::Finished])
+        .collect()
 }
 
 /// A call `ScaleformManager::HideMovie` 0x00511990 makes on the movie it hides.
@@ -539,6 +573,82 @@ pub fn gui_scene_on_notified(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `StopMovie` 0x00511940 with no movie found: the branch at 0x00511952 skips everything, whatever is held and wherever
+    /// the pointer is.
+    #[test]
+    fn stop_movie_does_nothing_without_a_movie() {
+        assert!(stop_movie(false, 0, (5, 6)).is_empty());
+        assert!(stop_movie(false, 0x11 | 0x22 | 0x44, (5, 6)).is_empty());
+        assert!(stop_movie(false, 0x01, OUTSIDE).is_empty());
+    }
+
+    /// 0x00511940 releases every held button, plain or double-clicked, and presses none (`SyncButtons` with all three up,
+    /// the PUSH 0s at 0x00511966-0x0051196A), in `SyncButtons`' order: left 0, middle 2, right 1. A button not held gets no call.
+    #[test]
+    fn stop_movie_releases_every_held_button_and_presses_none() {
+        let ups = |mask| {
+            stop_movie(true, mask, (5, 6))
+                .into_iter()
+                .filter_map(|c| match c {
+                    StopCall::Up { button, .. } => Some(button),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ups(0x01 | 0x02 | 0x04), vec![0, 2, 1]);
+        assert_eq!(ups(0x10 | 0x20 | 0x40), vec![0, 2, 1]);
+        assert_eq!(ups(0x01 | 0x20), vec![0, 1]);
+        assert_eq!(ups(0x04), vec![2]);
+        assert_eq!(ups(0), Vec::<u8>::new());
+    }
+
+    /// 0x00511940 releases the buttons at the pointer in the viewport (`MouseToViewport` 0x00510850 at 0x00511959, its
+    /// point given at 0x00511965), not at the origin: inside, the raw point less the viewport's corner; outside, `OUTSIDE`.
+    #[test]
+    fn stop_movie_releases_at_the_pointer_in_the_viewport() {
+        let view = Viewport {
+            enabled: true,
+            left: 100,
+            top: 10,
+            width: 800,
+            height: 600,
+        };
+        let inside = mouse_to_viewport((150, 60), Some(view));
+        assert_eq!(
+            stop_movie(true, 0x01, inside)[0],
+            StopCall::Up {
+                button: 0,
+                at: (50, 50)
+            }
+        );
+        let outside = mouse_to_viewport((99, 60), Some(view));
+        assert_eq!(
+            stop_movie(true, 0x02, outside)[0],
+            StopCall::Up { button: 1, at: OUTSIDE }
+        );
+    }
+
+    /// 0x00511940: the releases (0x0051196E) come before `FinishSceneFromGame` (0x00511975), whose move to `OFF_SCREEN`
+    /// (0x00518CE7) comes before the invoke, and the state set to finished (0x00518D06) is last. With nothing held the
+    /// scene is finished all the same.
+    #[test]
+    fn stop_movie_releases_then_finishes_the_scene() {
+        assert_eq!(
+            stop_movie(true, 0x01 | 0x40, (7, 8)),
+            vec![
+                StopCall::Up { button: 0, at: (7, 8) },
+                StopCall::Up { button: 2, at: (7, 8) },
+                StopCall::Move(OFF_SCREEN),
+                StopCall::Invoke,
+                StopCall::Finished,
+            ]
+        );
+        assert_eq!(
+            stop_movie(true, 0, (7, 8)),
+            vec![StopCall::Move(OFF_SCREEN), StopCall::Invoke, StopCall::Finished]
+        );
+    }
 
     /// `RemoveUnshownMovies` 0x00515320: a movie destroyed after it took a press is no longer the capture, nor in the hit
     /// list, so the next press goes to the movie in front alone and the pointer over the world is not over the interface

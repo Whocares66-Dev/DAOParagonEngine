@@ -42,7 +42,7 @@ use paragon_gui::gfx;
 use paragon_gui::keys::{self, RawKey};
 use paragon_gui::layers::{Layer, Layers};
 use paragon_gui::player::{Device, ExternalValue, Gui, Host, InitValue, Reply};
-use paragon_gui::pointer::{self, ButtonCall, Call, HideCall, MovieInfo, Pointer, Viewport, ViewportCache};
+use paragon_gui::pointer::{self, ButtonCall, Call, HideCall, MovieInfo, Pointer, StopCall, Viewport, ViewportCache};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
@@ -2940,7 +2940,7 @@ fn drive(
                 if movie.name == top.movie() {
                     t.finished = true;
                     drop(t);
-                    stop_movie(movie);
+                    stop_movie(movie, at);
                 } else if !names_have(&movie_names, top.movie()) {
                     // The screen's movie is not among those played: nothing to tell.
                     t.finished = true;
@@ -2951,11 +2951,11 @@ fn drive(
         // it): the world map's `FinishScene` sends `WorldMapClosed`, which ends the travel (0x00700610).
         {
             let mut t = tree.0.lock().unwrap();
-            if let Some(at) = t.finishing.iter().position(|s| s.movie() == movie.name) {
-                t.finishing.remove(at);
+            if let Some(place) = t.finishing.iter().position(|s| s.movie() == movie.name) {
+                t.finishing.remove(place);
                 if !t.screen_open(&movie.name) {
                     drop(t);
-                    stop_movie(movie);
+                    stop_movie(movie, at);
                 }
             }
         }
@@ -3001,7 +3001,7 @@ fn drive(
         if !open || switched {
             if movie.gui.is_some() || movie.started {
                 if movie.started && !movie.finished {
-                    stop_movie(movie);
+                    stop_movie(movie, at);
                 }
                 movie.finished = false;
                 movie.gui = None;
@@ -3352,7 +3352,7 @@ fn drive(
             gui.invoke(&call.object, &call.method, &args);
         }
         if stopped {
-            stop_movie(movie);
+            stop_movie(movie, at);
         }
         let Some(gui) = movie.gui.as_mut() else { continue };
         // The external drag's calls into the movies: Tooltips follows the pointer (`Tooltips.StartDragging(x, y)` after a move
@@ -3602,7 +3602,7 @@ fn drive(
         let names: Vec<&str> = loaded.iter().map(|i| movies.0[*i].name.as_str()).collect();
         let (found, _handled) = paragon_core::views::handle_message_stop_movie_message(&stop.movie, &names);
         match found {
-            Some(at) => stop_movie(&mut movies.0[loaded[at]]),
+            Some(place) => stop_movie(&mut movies.0[loaded[place]], at),
             None => debug!("gui: no movie {} to stop", stop.movie),
         }
     }
@@ -5597,23 +5597,33 @@ fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool; 3], id: u8
     (*held, *double) = pointer::after_mouse_up(*held, *double);
 }
 
-/// `StopMovie` 0x00511940 on a movie: the buttons it holds are released at the pointer, then `FinishSceneFromGame` 0x00518CD0
-/// lets the rollovers go (a move to the off-screen point), invokes `_root.FinishSceneFromGame` and marks the movie finished (its
-/// state 1: the manager's moves let it go from then on).
-fn stop_movie(movie: &mut Movie) {
+/// `StopMovie` 0x00511940 on a movie: applies the calls [`pointer::stop_movie`] gives, in its order. `at` is the pointer in
+/// the viewport (`MouseToViewport` 0x00510850's answer); a movie with no player is not found, and nothing is done.
+fn stop_movie(movie: &mut Movie, at: (i32, i32)) {
     let mask = pointer::held_mask(movie.held, movie.double);
-    let (ups, leave) = pointer::finish_scene(mask);
-    let Some(gui) = movie.gui.as_mut() else { return };
-    for call in ups {
-        if let ButtonCall::Up(id) = call {
-            button_up(gui, &mut movie.held, &mut movie.double, id, 0.0, 0.0);
+    for call in pointer::stop_movie(movie.gui.is_some(), mask, at) {
+        match (call, movie.gui.as_mut()) {
+            (StopCall::Up { button, at }, Some(gui)) => {
+                button_up(
+                    gui,
+                    &mut movie.held,
+                    &mut movie.double,
+                    button,
+                    f64::from(at.0),
+                    f64::from(at.1),
+                );
+            }
+            (StopCall::Move(to), Some(gui)) => {
+                gui.mouse_move(f64::from(to.0), f64::from(to.1));
+            }
+            (StopCall::Invoke, Some(gui)) => {
+                gui.invoke("_root", "FinishSceneFromGame", &[]);
+            }
+            // State 1 is `finished`, which the manager's moves read as the off-screen point.
+            (StopCall::Finished, _) => movie.finished = true,
+            (StopCall::Up { .. } | StopCall::Move(_) | StopCall::Invoke, None) => {}
         }
     }
-    // The move off the movie comes before the invoke (0x00518CE7), and the state 1 set after it (0x00518D06) is `finished`, which
-    // the manager's moves read as the off-screen point.
-    gui.mouse_move(f64::from(leave.0), f64::from(leave.1));
-    gui.invoke("_root", "FinishSceneFromGame", &[]);
-    movie.finished = true;
 }
 
 /// The language of the keyboard layout in use (`GetKeyboardLayout(0)`'s low word, 0x009D655F): 0 where there is none to ask.
