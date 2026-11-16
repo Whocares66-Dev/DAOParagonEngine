@@ -1996,6 +1996,10 @@ mod tests {
         w.party_state.selection = vec![OBJECT_INVALID];
         assert!(!death_resurrect(&mut w));
         assert!(w.pending_events().is_empty());
+        // An id that is no creature's is none (`GetCreatureById` 0x005D58C0 at 0x005D5CC6).
+        w.party_state.selection = vec![w.module()];
+        assert!(!death_resurrect(&mut w));
+        assert!(w.pending_events().is_empty());
     }
 
     /// The handler is GameModeDead's: in any other mode the message queues nothing.
