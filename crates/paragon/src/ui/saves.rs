@@ -348,9 +348,14 @@ fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -
     out
 }
 
-/// The name of the creature being played, as the world holds it.
-fn hero_name(world: &ScriptWorld) -> String {
-    paragon_core::panels::saves::hero_folder(&hero_raw_name(world))
+/// The creature being played as `ChooseHero` (0x006CBF10) reads it: its folder (the engine's folder name made from its
+/// name) and its own name.
+fn party_hero(world: &ScriptWorld) -> paragon_core::views::PartyHero {
+    let name = hero_raw_name(world);
+    paragon_core::views::PartyHero {
+        folder: paragon_core::panels::saves::hero_folder(&name),
+        name,
+    }
 }
 
 /// The creature's name as typed, which a save's sidecar keeps and the engine's folder name is made from.
@@ -406,7 +411,7 @@ pub fn choose_hero_and_refresh_saves(
     let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
     let class_id = hero_class_id(t);
     t.saves
-        .choose_hero_and_refresh_saves(playing.then(|| hero_name(world)), |saves| {
+        .choose_hero_and_refresh_saves(playing.then(|| party_hero(world)), |saves| {
             list_saves(saves, class_id, world.0.play_time(), install, talks); // RefreshSaves 0x006D1160
         });
 }
@@ -535,7 +540,7 @@ pub fn message(
             // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): ChooseHero takes its folder name.
             let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
             let class_id = hero_class_id(t);
-            t.saves.set_mode(mode, playing.then(|| hero_name(world)), |saves| {
+            t.saves.set_mode(mode, playing.then(|| party_hero(world)), |saves| {
                 list_saves(saves, class_id, world.0.play_time(), install, talks); // RefreshSaves 0x006D1160
             });
         }
@@ -640,7 +645,7 @@ pub fn message(
             let load = paragon_core::screens::handle_message_resume_game_message(
                 &world.0,
                 &mut t.saves,
-                playing.then(|| hero_name(world)),
+                playing.then(|| party_hero(world)),
                 |saves| list_saves(saves, class_id, world.0.play_time(), install, talks), // RefreshSaves 0x006D1160
                 last_played,
                 loadable, // CanOpenForRead 0x006CB910

@@ -392,7 +392,7 @@ pub fn resume_game_allowed(world: &World, mode: i32) -> bool {
 pub fn handle_message_resume_game_message(
     world: &World,
     saves: &mut crate::views::SaveView,
-    party_hero: Option<String>,
+    party_hero: Option<crate::views::PartyHero>,
     refresh_saves: impl FnOnce(&mut crate::views::SaveView),
     last_played: impl FnOnce() -> Option<String>,
     can_open_for_read: impl Fn(&str) -> bool,
@@ -1121,7 +1121,10 @@ mod tests {
         let load = handle_message_resume_game_message(
             w,
             view,
-            party_hero.map(str::to_owned),
+            party_hero.map(|folder| crate::views::PartyHero {
+                folder: folder.into(),
+                name: folder.into(),
+            }),
             |s| {
                 listed_for = Some(s.hero.clone());
                 s.files = listed.iter().map(|l| save_listed(l)).collect();

@@ -432,6 +432,21 @@ pub struct SaveView {
     /// `SaveLoadProxy::SaveLoadProxy` 0x006D2230, false at first, 0x006D23C9): an item of a hero imported in character
     /// creation could not be made from its template (`ItemLocation::LoadItemList` 0x007626C0, the call at 0x00762880).
     pub import_item_issues: bool,
+    /// `SaveLoad.CurrentHero` (+0xBC) where `ChooseHero` (0x006CBF10) gave it the party's hero's own name (`Set` through
+    /// slot 0x54 at 0x006CC016); none where it holds a listed hero's Name, which [`SaveView::current_hero`] finds by the
+    /// folder chosen.
+    pub hero_name: Option<String>,
+}
+
+/// The party's hero as `SaveLoadProxy::ChooseHero` (0x006CBF10) reads it, where the party (`CClientExoApp::GetParty`
+/// 0x005D57C0, the test at 0x006CBFD9) and its hero object (`GetObjectById` 0x005D5BE0, the test at 0x006CBFF2) exist.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PartyHero {
+    /// CurrentHeroDir's value: the client's save game's character folder (`g_clientExoApp` +0x14C, its string at +0x18,
+    /// 0x006CC032).
+    pub folder: String,
+    /// CurrentHero's value: the hero object's name (its LocString at +0xD4, `LocString::GetText` at 0x006CC001).
+    pub name: String,
 }
 
 impl SaveView {
@@ -459,7 +474,7 @@ impl SaveView {
     /// Not carried: the mode attribute's notice to its observers (slot +0x24 at 0x006D1A6E) is the movie's reading of
     /// `SaveLoad.Mode`, which the tree reads from `mode` itself; the three reads of the attribute (0x006D1A72,
     /// 0x006D1A7E, 0x006D1A9D) all return the value just stored and are one match here.
-    pub fn set_mode(&mut self, mode: i32, party_hero: Option<String>, refresh_saves: impl FnOnce(&mut SaveView)) {
+    pub fn set_mode(&mut self, mode: i32, party_hero: Option<PartyHero>, refresh_saves: impl FnOnce(&mut SaveView)) {
         use crate::panels::saves::{ModeEffect, mode_effect};
         self.mode = mode;
         match mode_effect(self.mode) {
@@ -498,6 +513,7 @@ impl SaveView {
     /// tests at 0x006D07DB and 0x006D07E9 have already left for an empty list.
     pub fn reset_for_pregame(&mut self) {
         self.hero.clear();
+        self.hero_name = None;
         if let Some(first) = self.heroes.first() {
             self.hero.clone_from(&first.folder);
         }
@@ -506,8 +522,12 @@ impl SaveView {
     /// `SaveLoad.CurrentHero` (`SaveLoadProxy` +0xBC): the Name of the listed hero whose folder is the one chosen, as
     /// `ResetForPregame` (0x006D0720) and `ChooseHero` (0x006CBF10) copy the first entry's Name attribute (HeroInfo +0x70,
     /// its string at +0x7C, `wstring::operator=` at 0x006D0824) beside its folder (+0x98 into CurrentHeroDir at
-    /// 0x006D086F); the folder itself where no listed hero has it.
+    /// 0x006D086F); the folder itself where no listed hero has it. Where `ChooseHero` gave it the party's hero's own name
+    /// ([`SaveView::hero_name`]), that name.
     pub fn current_hero(&self) -> &str {
+        if let Some(name) = &self.hero_name {
+            return name;
+        }
         self.heroes
             .iter()
             .find(|h| h.folder == self.hero)
@@ -515,14 +535,21 @@ impl SaveView {
     }
 
     /// `SaveLoadProxy::ChooseHero` (0x006CBF10), the first call of `ChooseHeroAndRefreshSaves` (0x006D15D0), on the hero list
-    /// as it stands (it is not made again): the list's first hero where there is one (0x006CBF35; an empty list leaves the
-    /// one chosen before), then `party_hero` over it, the party's hero's folder where the party and its hero object exist
-    /// (0x006CBFD9, 0x006CBFF2). The hero list is left as it is.
-    pub fn choose_hero(&mut self, party_hero: Option<String>) {
-        if let Some(hero) = party_hero {
-            self.hero = hero;
-        } else if let Some(first) = self.heroes.first() {
+    /// as it stands (it is not made again):
+    /// - the list's first hero where there is one (0x006CBF35): its Name into CurrentHero (0x006CBF74) and its folder into
+    ///   CurrentHeroDir (+0x98, 0x006CBFCA); an empty list leaves both as chosen before;
+    /// - then, where the party and its hero object exist (0x006CBFD9, 0x006CBFF2), `party_hero` over it: the hero object's
+    ///   name into CurrentHero (0x006CC016) and the save game's folder into CurrentHeroDir (0x006CC036).
+    ///
+    /// The hero list is left as it is.
+    pub fn choose_hero(&mut self, party_hero: Option<PartyHero>) {
+        if let Some(first) = self.heroes.first() {
             self.hero.clone_from(&first.folder);
+            self.hero_name = None;
+        }
+        if let Some(party) = party_hero {
+            self.hero = party.folder;
+            self.hero_name = Some(party.name);
         }
     }
 
@@ -532,7 +559,7 @@ impl SaveView {
     /// `RefreshHeroes` 0x006CFB60) and the mode is not touched.
     pub fn choose_hero_and_refresh_saves(
         &mut self,
-        party_hero: Option<String>,
+        party_hero: Option<PartyHero>,
         refresh_saves: impl FnOnce(&mut SaveView),
     ) {
         self.choose_hero(party_hero);
@@ -575,6 +602,8 @@ impl SaveView {
         self.set_flag_0x170(false);
         if let Some(h) = self.heroes.get(hero) {
             self.hero = h.folder.clone();
+            // CurrentHero takes the entry's Name (0x006D18B4), not a name `ChooseHero` gave it.
+            self.hero_name = None;
         }
         if refresh {
             refresh_saves(self);
@@ -2474,7 +2503,21 @@ mod tests {
             files: vec![SaveEntry::default(), SaveEntry::default()],
             open_slot: 3,
             import_item_issues: true,
+            hero_name: None,
         }
+    }
+
+    /// The party's hero kept in `folder`, its own name `name`.
+    fn party_named(folder: &str, name: &str) -> PartyHero {
+        PartyHero {
+            folder: folder.into(),
+            name: name.into(),
+        }
+    }
+
+    /// The party's hero kept in `folder`, named as its folder.
+    fn party(folder: &str) -> PartyHero {
+        party_named(folder, folder)
     }
 
     /// `SaveLoadProxy::SetMode` 0x006D1A50 on `v` with no party, counting the runs of the refresh it is handed (0x006D1A91)
@@ -2532,7 +2575,7 @@ mod tests {
         for mode in [MODE_SAVE, MODE_LOAD] {
             let mut v = open_save_load(MODE_NONE);
             let mut seen = Vec::new();
-            v.set_mode(mode, Some("Aeducan".into()), |s| seen.push(s.hero.clone()));
+            v.set_mode(mode, Some(party("Aeducan")), |s| seen.push(s.hero.clone()));
             assert_eq!(seen, ["Aeducan"]);
             assert_eq!(v.hero, "Aeducan");
 
@@ -2555,7 +2598,7 @@ mod tests {
             let mut v = open_save_load(MODE_LOAD);
             v.hero = "Mahariel".into();
             let mut runs = 0;
-            v.set_mode(mode, Some("Aeducan".into()), |_| runs += 1);
+            v.set_mode(mode, Some(party("Aeducan")), |_| runs += 1);
             assert_eq!(runs, 0);
             assert_eq!(v.hero, "Mahariel");
         }
@@ -2703,7 +2746,7 @@ mod tests {
         v.hero = "Tabris".into();
         v.choose_hero_and_refresh_saves(None, |_| {});
         assert_eq!(v.hero, "Surana", "the list's first");
-        v.choose_hero_and_refresh_saves(Some("Aeducan".into()), |_| {});
+        v.choose_hero_and_refresh_saves(Some(party("Aeducan")), |_| {});
         assert_eq!(v.hero, "Aeducan", "the party's hero over the list's first");
         v.heroes.clear();
         v.choose_hero_and_refresh_saves(None, |_| {});
@@ -2718,7 +2761,7 @@ mod tests {
         let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
         v.choose_hero_and_refresh_saves(None, |_| runs += 1);
         assert_eq!(runs, 1, "the hero chosen is the one already current");
-        v.choose_hero_and_refresh_saves(Some("Tabris".into()), |_| runs += 1);
+        v.choose_hero_and_refresh_saves(Some(party("Tabris")), |_| runs += 1);
         assert_eq!(runs, 2);
         v.heroes.clear();
         v.choose_hero_and_refresh_saves(None, |_| runs += 1);
@@ -2736,30 +2779,114 @@ mod tests {
             seen.push(s.hero.clone());
             s.files.clear();
         });
-        v.choose_hero_and_refresh_saves(Some("Mahariel".into()), |s| seen.push(s.hero.clone()));
+        v.choose_hero_and_refresh_saves(Some(party("Mahariel")), |s| seen.push(s.hero.clone()));
         assert_eq!(seen, ["Surana", "Mahariel"]);
         assert!(v.files.is_empty(), "the refresh acts on the view itself");
     }
 
-    /// `ChooseHero` 0x006CBF10 out of play: the list's first hero becomes the current one (0x006CBF35).
+    /// `ChooseHero` 0x006CBF10 out of play: the list's first hero becomes the current one (0x006CBF35), its Name into
+    /// CurrentHero (0x006CBF74) and its folder into CurrentHeroDir (0x006CBFCA).
     #[test]
     fn choose_hero_0x006cbf10_takes_the_lists_first_out_of_play() {
-        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
-        v.hero = "Tabris".into();
+        let mut v = SaveView {
+            hero: "Tabris".into(),
+            heroes: vec![
+                listed("Lyna: the Dalish", "Lyna_ the Dalish"),
+                listed("Tabris", "Tabris"),
+            ],
+            ..Default::default()
+        };
         v.choose_hero(None);
-        assert_eq!(v.hero, "Surana");
+        assert_eq!(v.hero, "Lyna_ the Dalish", "CurrentHeroDir");
+        assert_eq!(v.current_hero(), "Lyna: the Dalish", "CurrentHero");
     }
 
-    /// `ChooseHero` 0x006CBF10 with an empty list and no game: the hero chosen before stays (the list's size test skips the
-    /// choice), unlike `ResetForPregame`, which empties it.
+    /// `ChooseHero` 0x006CBF10 with an empty list and no game: both CurrentHero and CurrentHeroDir stay as chosen before
+    /// (0x006CBF27 and 0x006CBF35 jump to 0x006CBFCC, 0x006CBFD9 leaves), unlike `ResetForPregame`, which empties them.
     #[test]
     fn choose_hero_0x006cbf10_an_empty_list_keeps_the_hero_chosen_before() {
         let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
         v.heroes.clear();
         v.choose_hero(None);
         assert_eq!(v.hero, "Surana");
+        assert_eq!(v.current_hero(), "Surana");
+        // A name the party's hero gave CurrentHero stays too.
+        v.choose_hero(Some(party_named("Lyna_ the Dalish", "Lyna: the Dalish")));
+        v.choose_hero(None);
+        assert_eq!(v.hero, "Lyna_ the Dalish");
+        assert_eq!(v.current_hero(), "Lyna: the Dalish");
         v.reset_for_pregame();
         assert_eq!(v.hero, "");
+        assert_eq!(v.current_hero(), "");
+    }
+
+    /// In play (0x006CBFD9, 0x006CBFF2) CurrentHero is the hero object's own name (0x006CC016), not the folder and not the
+    /// Name a listed hero of that folder has.
+    #[test]
+    fn choose_hero_0x006cbf10_current_hero_is_the_party_heros_own_name() {
+        let mut v = SaveView {
+            heroes: vec![listed("Surana", "Surana")],
+            ..Default::default()
+        };
+        v.choose_hero(Some(party_named("Lyna_ the Dalish", "Lyna: the Dalish")));
+        assert_eq!(v.hero, "Lyna_ the Dalish");
+        assert_eq!(
+            v.current_hero(),
+            "Lyna: the Dalish",
+            "unlisted: its own name, not the folder"
+        );
+        v.heroes.push(listed("Old name", "Lyna_ the Dalish"));
+        v.choose_hero(Some(party_named("Lyna_ the Dalish", "Lyna: the Dalish")));
+        assert_eq!(
+            v.current_hero(),
+            "Lyna: the Dalish",
+            "listed: its own name, not the list's"
+        );
+    }
+
+    /// The list's first, taken again out of play (0x006CBF74), puts its Name over a name the party's hero gave CurrentHero.
+    #[test]
+    fn choose_hero_0x006cbf10_out_of_play_the_lists_name_replaces_the_party_heros() {
+        let mut v = SaveView {
+            heroes: vec![listed("Surana", "Surana")],
+            ..Default::default()
+        };
+        v.choose_hero(Some(party_named("Tabris_", "Tabris!")));
+        assert_eq!(v.current_hero(), "Tabris!");
+        v.choose_hero(None);
+        assert_eq!(v.hero, "Surana");
+        assert_eq!(v.current_hero(), "Surana");
+    }
+
+    /// `ImportHeroFromSave` (0x006D1850) writes the listed entry's Name into CurrentHero (0x006D18B4) over a name
+    /// `ChooseHero`'s party step gave it.
+    #[test]
+    fn choose_hero_0x006cbf10_then_an_import_takes_the_listed_name() {
+        let mut v = SaveView {
+            heroes: vec![
+                listed("Surana", "Surana"),
+                listed("Lyna: the Dalish", "Lyna_ the Dalish"),
+            ],
+            ..Default::default()
+        };
+        v.choose_hero(Some(party_named("Tabris_", "Tabris!")));
+        assert!(!v.import_hero_from_save(1, 0, false, |_| {}, |_| None));
+        assert_eq!(v.hero, "Lyna_ the Dalish");
+        assert_eq!(v.current_hero(), "Lyna: the Dalish");
+    }
+
+    /// ChooseHero only reads the hero list (no `RefreshHeroes`, no write to +0x150's entries): in and out of play the list
+    /// is the same after, in the same order.
+    #[test]
+    fn choose_hero_0x006cbf10_leaves_the_hero_list() {
+        let mut v = SaveView {
+            heroes: vec![listed("Tabris", "Tabris"), listed("Surana", "Surana")],
+            ..Default::default()
+        };
+        v.choose_hero(None);
+        v.choose_hero(Some(party_named("Aeducan", "Aeducan")));
+        let list: Vec<(&str, &str)> = v.heroes.iter().map(|h| (h.name.as_str(), h.folder.as_str())).collect();
+        assert_eq!(list, [("Tabris", "Tabris"), ("Surana", "Surana")]);
     }
 
     /// A listed hero of `name` (HeroInfo +0x70) kept in `folder` (+0x98).
@@ -2998,12 +3125,12 @@ mod tests {
     #[test]
     fn choose_hero_0x006cbf10_the_party_hero_is_chosen_in_play() {
         let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
-        v.choose_hero(Some("Tabris".into()));
+        v.choose_hero(Some(party("Tabris")));
         assert_eq!(v.hero, "Tabris");
-        v.choose_hero(Some("Aeducan".into()));
+        v.choose_hero(Some(party("Aeducan")));
         assert_eq!(v.hero, "Aeducan");
         v.heroes.clear();
-        v.choose_hero(Some("Mahariel".into()));
+        v.choose_hero(Some(party("Mahariel")));
         assert_eq!(v.hero, "Mahariel");
     }
 
