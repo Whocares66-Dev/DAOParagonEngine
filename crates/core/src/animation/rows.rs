@@ -40,16 +40,18 @@ pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
 }
 
 /// `GdaTables::GetAnimName` (0x005CB720): the row's `AnimName` as `LoadAnimNames` (0x005CB4F0) files it by the row's ID,
-/// trimmed of [`ANIM_NAME_TRIM`] at both ends, with the found flag (0x005CB767) as `Some`: every row of the table with an
-/// `AnimName` cell is filed, an empty one too (`M2DA::GetStringByIndices` 0x004EC250 refuses only a column past the row's
-/// fields), so an empty name is `Some("")`. `None` where the row or its cell is missing (0x005CB75B). A name of only spaces
-/// and tabs, where the exe's `substr` throws, is taken as empty.
+/// trimmed of [`ANIM_NAME_TRIM`] at both ends (0x005CB5C2), with the found flag (0x005CB767) as `Some`. `None` where no
+/// name is filed under the row (0x005CB75B): a row the table lacks, or one whose `AnimName` is empty or only spaces and
+/// tabs. So a found name is never empty.
+///
+/// Left: on such a name the exe's trim throws (`ECString::Trim` 0x004C3310, its `substr` past the text's end) before the
+/// row is filed (0x005CB5DA) and before the loaded flag is set (0x005CB655), so every ask would throw again: no shipped
+/// Animations row has one, and here the row is only not found. The load on first ask (0x005CB731) with its empty answer
+/// where the table is missing (0x005CB73A), and the null rules (0x005CB741): the cell is read through [`Data`] each
+/// time, and the install always has the table.
 pub fn get_anim_name(data: &dyn Data, row: i32) -> Option<String> {
-    data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "").map(|name| {
-        crate::ec_string::trim(&name, &ANIM_NAME_TRIM)
-            .unwrap_or_default()
-            .to_owned()
-    })
+    let name = data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "")?;
+    crate::ec_string::trim(&name, &ANIM_NAME_TRIM).map(str::to_owned)
 }
 
 /// `GdaTables::LoadAnimNames` (0x005CB4F0), the name side: each row's `AnimName` trimmed of [`ANIM_NAME_TRIM`] at both
@@ -136,7 +138,7 @@ mod tests {
                 (1, "Replacement", 140) => Some(150),
                 (TABLE_ANIMATIONS, "State", 260) => Some(-1),
                 (1, "State", 140) => Some(1),
-                (TABLE_ANIMATIONS, "Type", 100 | 254) => Some(1),
+                (TABLE_ANIMATIONS, "Type", 100 | 250 | 252 | 254) => Some(crate::animation::ANIM_TYPE_LOOPS),
                 _ => None,
             }
         }
@@ -241,11 +243,25 @@ mod tests {
         assert_eq!(get_anim_name(&Rows, 253).as_deref(), Some("\ndie\n"));
     }
 
-    /// Every AnimName cell `GetStringByIndices` (0x004EC250) reads is filed (0x005CB5DA): an empty one is found, empty.
+    /// The trim (0x005CB5C2) comes before the row is filed (0x005CB5DA) and throws on a name that is empty or only spaces
+    /// and tabs: no name is filed under such a row, so it is not found, and a found name is never empty.
     #[test]
-    fn get_anim_name_0x005cb720_an_empty_name_is_still_found() {
-        assert_eq!(get_anim_name(&Rows, 254).as_deref(), Some(""));
-        assert_eq!(name_or_empty(&Rows, 254), "");
+    fn get_anim_name_0x005cb720_an_empty_or_blank_name_is_not_found() {
+        assert_eq!(get_anim_name(&Rows, 254), None, "empty");
+        assert_eq!(get_anim_name(&Rows, 252), None, "only spaces and tabs");
+        for row in [250, 251, 253] {
+            assert!(get_anim_name(&Rows, row).is_some_and(|name| !name.is_empty()));
+        }
+    }
+
+    /// 0x005CB73A: a row not found answers the empty string, which `GetAnimNameOrEmpty` (0x005CB810) passes on.
+    #[test]
+    fn get_anim_name_0x005cb720_a_row_not_found_answers_the_empty_string() {
+        for row in [9999, 100, 140, 252, 254] {
+            assert_eq!(get_anim_name(&Rows, row), None);
+            assert_eq!(name_or_empty(&Rows, row), "");
+        }
+        assert_eq!(name_or_empty(&Rows, 251), get_anim_name(&Rows, 251).unwrap());
     }
 
     /// 0x005CB75B to 0x005CB73A: a row the table lacks, one with no AnimName, or a name only worksheet 1 has is not found.
@@ -257,15 +273,22 @@ mod tests {
     }
 
     /// `AnimBase::IsAnimationLooping` (0x00A5E966) with a model: an unfound row does not loop, though its Type has
-    /// [`crate::animation::ANIM_TYPE_LOOPS`] or its node loops; a found row with an empty name goes on to the node, then the Type
-    /// bit (0x00A5E9AA).
+    /// [`crate::animation::ANIM_TYPE_LOOPS`] or its node loops, a row with an empty or blank name among them; a found row
+    /// goes on to the node (0x00A5E998), then the Type bit (0x00A5E9AA).
     #[test]
     fn get_anim_name_0x005cb720_its_found_flag_decides_is_animation_looping() {
         use crate::animation::is_animation_looping;
-        assert!(!is_animation_looping(&Rows, 100, Some(None)));
-        assert!(!is_animation_looping(&Rows, 100, Some(Some(true))));
-        assert!(is_animation_looping(&Rows, 254, Some(None)));
-        assert!(!is_animation_looping(&Rows, 254, Some(Some(false))));
+        for row in [100, 252, 254] {
+            assert!(!is_animation_looping(&Rows, row, Some(None)));
+            assert!(!is_animation_looping(&Rows, row, Some(Some(true))));
+        }
+        assert!(is_animation_looping(&Rows, 250, Some(None)));
+        assert!(!is_animation_looping(&Rows, 250, Some(Some(false))));
+        assert!(
+            is_animation_looping(&Rows, 251, Some(Some(true))),
+            "no Type bit, the node loops"
+        );
+        assert!(!is_animation_looping(&Rows, 251, Some(None)));
         assert!(
             is_animation_looping(&Rows, 100, None),
             "no model asks only the Type bit"
