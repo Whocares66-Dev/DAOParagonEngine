@@ -3305,6 +3305,59 @@ fn drive_frame_effects(
 mod tests {
     use super::*;
 
+    /// A main-hand (slot 3) weapon with a sheathed node and, where `drawn_node`, a drawn one, in a world of its own.
+    fn wielded_world(slot: i32, drawn_node: bool) -> (World, crate::world::level::Wielded) {
+        let mut world = World::new();
+        let holder = world.spawn_empty().id();
+        let sheathed = world.spawn_empty().id();
+        let drawn = drawn_node.then(|| (world.spawn_empty().id(), Transform::from_xyz(0.0, 1.0, 0.0)));
+        let w = crate::world::level::Wielded {
+            holder,
+            slot,
+            sheathed: (sheathed, Transform::from_xyz(0.0, 2.0, 0.0)),
+            drawn,
+        };
+        (world, w)
+    }
+
+    fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
+        world.get::<ChildOf>(entity).map(ChildOf::parent)
+    }
+
+    /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0): a base item whose row has no cell in the column (GetInt false, the JZ at
+    /// 0x007CFE30) attaches nothing: a weapon with no drawn node, asked drawn, stays on the node it hangs from.
+    #[test]
+    fn action_draw_weapon_attach_slot_0x007cfdb0_leaves_a_weapon_with_no_cell_where_it_hangs() {
+        let (mut world, w) = wielded_world(3, false);
+        attach_slot(&mut world.commands(), &w, false);
+        world.flush();
+        assert_eq!(parent_of(&world, w.holder), Some(w.sheathed.0));
+        attach_slot(&mut world.commands(), &w, true);
+        world.flush();
+        assert_eq!(
+            parent_of(&world, w.holder),
+            Some(w.sheathed.0),
+            "no drawn cell: not moved"
+        );
+        let (mut world, w) = wielded_world(3, true);
+        attach_slot(&mut world.commands(), &w, true);
+        world.flush();
+        assert_eq!(parent_of(&world, w.holder), w.drawn.map(|(n, _)| n));
+        assert_eq!(world.get::<Transform>(w.holder), w.drawn.map(|(_, at)| at).as_ref());
+    }
+
+    /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0) is handed the appearance slot (MOVZX EDX, BL at 0x007CFE56), not a hand:
+    /// slot 3's weapon follows the main hand's ask and slot 4's the off hand's.
+    #[test]
+    fn action_draw_weapon_attach_slot_0x007cfdb0_takes_the_ask_of_the_weapons_slot() {
+        let (_, main) = wielded_world(crate::world::level::MAIN_HAND_SLOT, true);
+        let (_, off) = wielded_world(4, true);
+        for ask in [(true, false), (false, true), (true, true), (false, false)] {
+            assert_eq!(main.of_hands(ask), ask.0, "{ask:?}");
+            assert_eq!(off.of_hands(ask), ask.1, "{ask:?}");
+        }
+    }
+
     /// A cut's clip sounds are heard as `ActionPlayAnimation::Update` (0x007DB400) has them: only for an actor that drives an
     /// area's creature (`DispatchMappedCreatureAnimationSounds` 0x007CE560), only from an update with an animation action live,
     /// never on a clip's first update (`AddAnimation` 0x007CDF30 fires none; the later `SetAnimationTime` 0x007CE1B0 does), and

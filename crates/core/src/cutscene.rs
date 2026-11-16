@@ -3142,6 +3142,20 @@ mod cutscene_tests {
 
     /// ActionSpeakLine::Update 0x007CF840 (0x007CF877..0x007CF8B1): the voice starts only at a run within 0.001 s of the action's
     /// start that follows one at or before it, and not while the cut seeks.
+    /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0) reads table 6 at the column its caller passes (GetInt at 0x007CFE29):
+    /// `Update` (0x007D1210) and `Reset` (0x007D1260) pass slot 3's 0x48859B70 drawn or 0x7083F7D4 sheathed, slot 4's
+    /// 0x9CC4A4AF or 0xA4C2C80B; the four are distinct, so neither hand nor state reads another's node.
+    #[test]
+    fn action_draw_weapon_attach_slot_0x007cfdb0_reads_the_column_of_its_hand_and_state() {
+        let columns = [
+            weapon_node_column(true, true),
+            weapon_node_column(true, false),
+            weapon_node_column(false, true),
+            weapon_node_column(false, false),
+        ];
+        assert_eq!(columns, [0x4885_9B70, 0x7083_F7D4, 0x9CC4_A4AF, 0xA4C2_C80B]);
+    }
+
     #[test]
     fn action_speak_line_update_0x007cf840_gives_the_subtitle_the_lines_text() {
         assert_eq!(action_speak_line_update(321), Some(321));
