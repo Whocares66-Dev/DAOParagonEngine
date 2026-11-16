@@ -918,6 +918,102 @@ mod tests {
         assert!(!p.over_interface(true));
     }
 
+    /// `DispatchMouseDown` 0x00512340: with no front, an empty drag list and no capture, the press goes nowhere (0x0051238A) and
+    /// there is still no capture.
+    #[test]
+    fn dispatch_mouse_down_0x00512340_with_nothing_held_or_under_goes_nowhere() {
+        let mut p = pointer_over(vec![]);
+        assert!(p.mouse_down_targets(false).is_empty());
+        assert_eq!(p.capture, None);
+    }
+
+    /// `DispatchMouseDown` 0x00512340: outside the viewport (`MouseToViewport` 0x00510850 answers `OUTSIDE`, 0x005123AA) the press
+    /// goes to no movie, not even the front, the drag list or the capture, and the capture is left as it was.
+    #[test]
+    fn dispatch_mouse_down_0x00512340_outside_the_viewport_goes_nowhere_and_keeps_the_capture() {
+        let view = Viewport {
+            enabled: true,
+            left: 0,
+            top: 0,
+            width: 100,
+            height: 100,
+        };
+        assert_eq!(mouse_to_viewport((50, 150), Some(view)), OUTSIDE);
+        let mut p = pointer_over(vec![0]);
+        p.drag = vec![1];
+        p.capture = Some(2);
+        assert!(p.mouse_down_targets(true).is_empty());
+        assert_eq!(p.capture, Some(2));
+    }
+
+    /// `DispatchMouseDown` 0x00512340: the front (the hit list's last) is pressed first (0x005123C6) and becomes the capture
+    /// (0x00512469).
+    #[test]
+    fn dispatch_mouse_down_0x00512340_presses_the_front_first_and_makes_it_the_capture() {
+        let mut p = pointer_over(vec![0, 2]);
+        assert_eq!(p.mouse_down_targets(false), vec![2]);
+        assert_eq!(p.capture, Some(2));
+    }
+
+    /// `DispatchMouseDown` 0x00512340: after the front, each drag-list movie in the list's order (0x0051243C), the front skipped
+    /// where it is on the list (0x00512408).
+    #[test]
+    fn dispatch_mouse_down_0x00512340_presses_the_drag_list_in_order_but_the_front() {
+        let mut p = pointer_over(vec![1]);
+        p.drag = vec![2, 1, 0];
+        assert_eq!(p.mouse_down_targets(false), vec![1, 2, 0]);
+    }
+
+    /// `DispatchMouseDown` 0x00512340: the capture is pressed last when it is not the front (0x0051245F), not at all when it is
+    /// (0x00512452), and a second time when it is on the drag list as well.
+    #[test]
+    fn dispatch_mouse_down_0x00512340_presses_the_capture_last_unless_it_is_the_front() {
+        let mut p = pointer_over(vec![0]);
+        p.drag = vec![1];
+        p.capture = Some(2);
+        assert_eq!(p.mouse_down_targets(false), vec![0, 1, 2]);
+        // The front is now the capture: pressed once.
+        assert_eq!(p.mouse_down_targets(false), vec![0, 1]);
+        let mut p = pointer_over(vec![0]);
+        p.drag = vec![1];
+        p.capture = Some(1);
+        assert_eq!(p.mouse_down_targets(false), vec![0, 1, 1]);
+    }
+
+    /// `DispatchMouseDown` 0x00512340: with no front, the drag list and then the capture are pressed and the capture is kept
+    /// (0x00512467 skips the store).
+    #[test]
+    fn dispatch_mouse_down_0x00512340_without_a_front_keeps_the_capture() {
+        let mut p = pointer_over(vec![]);
+        p.drag = vec![0];
+        p.capture = Some(2);
+        assert_eq!(p.mouse_down_targets(false), vec![0, 2]);
+        assert_eq!(p.capture, Some(2));
+        let mut p = pointer_over(vec![]);
+        p.capture = Some(1);
+        assert_eq!(p.mouse_down_targets(false), vec![1]);
+        assert_eq!(p.capture, Some(1));
+    }
+
+    /// The capture a press makes is what the next events see: the release (`DispatchMouseUp` 0x00512480) reaches the pressed movie
+    /// after the pointer has left it, and a press on another movie goes to it, then to the old capture, and takes the capture.
+    #[test]
+    fn dispatch_mouse_down_0x00512340_capture_is_seen_by_the_next_release_and_press() {
+        let shown = MovieInfo {
+            flags: 0,
+            state: STATE_SHOWN,
+        };
+        let movies = [shown; 3];
+        let mut p = pointer_over(vec![1]);
+        assert_eq!(p.mouse_down_targets(false), vec![1]);
+        // A button still down keeps the capture through the frame's moves (0x00515960).
+        p.send_mouse_moves((30, 30), vec![], &movies, [true, false, false]);
+        assert_eq!(p.mouse_up_targets(false), vec![1]);
+        p.send_mouse_moves((30, 30), vec![2], &movies, [true, false, false]);
+        assert_eq!(p.mouse_down_targets(false), vec![2, 1]);
+        assert_eq!(p.capture, Some(2));
+    }
+
     /// `GuiMovieSet::LayerLess` (0x00510900) orders the set by layer: the book's backing (2) under the inventory's pages (3),
     /// which multiply with it, and the navbar (4) over them, so a click on it is the navbar's; the tooltips (8) over all.
     #[test]
