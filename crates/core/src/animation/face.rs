@@ -411,6 +411,11 @@ impl FacePose {
     /// argument stops the voice attached to a playing face (0x0084EE21) and lets it go (+0x10 = 0, 0x0084EE26), which the
     /// app does: a voice is a sound of the audio's side. Whether a playing face was stopped is returned (AL, 0x0084EE2D),
     /// so whether a voice attached to it is let go.
+    ///
+    /// Left: the record's third vector (+0x48 to +0x20, the scale, 0x0084EDF1 to 0x0084EE06) is not kept, the node dropping
+    /// the scale it is handed ([`HandedBone`]); `BoneArray::s_default` (0x00C13888, 0x0084ECE1) stands for a record past the
+    /// array's end, which the loop's own bound (0x0084ECB1) never lets through; and the instance's own stop
+    /// (`FxActorInstance::StopAnim`, 0x0084EC62) is the app's, which takes the creature's face away.
     pub fn stop_animation(&mut self, playing: bool, rest: bool) -> bool {
         self.rest_pending = rest;
         if !playing {
@@ -967,6 +972,18 @@ mod tests {
         pose.update(1.5, false);
         assert!(!pose.stop_animation(false, false));
         assert_eq!(pose.fade_since(), Some(1.0));
+    }
+
+    /// `StopAnimation` 0x0084EC40 answers true for a playing face it stopped (AL = 1 at 0x0084EE2D), whichever its first
+    /// argument, and false for one not playing (AL = 0 at 0x0084EE33).
+    #[test]
+    fn stop_animation_0x0084ec40_answers_whether_a_playing_face_was_stopped() {
+        for rest in [false, true] {
+            let (mut pose, ..) = handed_at(1.0);
+            assert!(pose.stop_animation(true, rest));
+            let (mut pose, ..) = handed_at(1.0);
+            assert!(!pose.stop_animation(false, rest));
+        }
     }
 
     /// `PlayAnimation` 0x0084EEF0 stops the player first (`StopAnimation(0, 1)`, slot 0x1C at 0x0084EF23): a playing face
