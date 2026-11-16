@@ -2277,20 +2277,22 @@ impl CameraShake {
 /// compares the float distance against unrounded (0x0086A6DB); 0.05 as a float is a hair above it.
 pub const PIXEL_ASPECT_BAND: f64 = 0.05;
 
-/// `UpdateAspectCorrection` (0x0086A500): the factor for the display's registry mode of `display` pixels (w, h) under a
-/// back buffer of `back`. 1.0 windowed, with `DisableAspectRatioCorrection` set, or when the ratio's distance from 1 is at
-/// most [`PIXEL_ASPECT_BAND`] (kept only when strictly over it, a NaN not). Else (display w / back w) / (display h / back
-/// h); on a display turned 90 or 270 degrees (`rotated`, a `dmDisplayOrientation` of 1 or 3) the heights' quotient over
-/// the widths' instead (0x0086A5C0). A display of no mode (0 pixels, `EnumDisplaySettingsW` failing or lacking its sizes)
-/// gives 1.0.
+/// `UpdateAspectCorrection` (0x0086A500): the factor for the primary display's registry mode of `display` pixels (w, h)
+/// under a back buffer of `back`. 1.0 windowed, with `DisableAspectRatioCorrection` set, or when the ratio's distance from
+/// 1 is at most [`PIXEL_ASPECT_BAND`] (kept only when strictly over it, a NaN not). Else (display w / back w) / (display
+/// h / back h). A display of no mode (0 pixels, `EnumDisplaySettingsW` failing or lacking its sizes) gives 1.0.
+///
+/// Not ported: the inverted quotient at 0x0086A5C0. With `DM_DISPLAYORIENTATION` set the exe reads the word at the
+/// `DEVMODEW`'s +0x4C (0x0086A5B0), which for a display is the low half of `dmPosition.x`, not `dmDisplayOrientation`
+/// (+0x54), and inverts when it is neither 0 nor 2. The mode asked for is the primary display's (a null device name,
+/// 0x0086A561), whose desktop position is always (0, 0): the word is 0 and the branch is never taken, however the display
+/// is turned.
 #[cfg_attr(not(test), allow(dead_code))] // for a stretched fullscreen mode, which Paragon does not offer
-pub fn pixel_aspect(display: (u32, u32), back: (u32, u32), fullscreen: bool, disabled: bool, rotated: bool) -> f32 {
+pub fn pixel_aspect(display: (u32, u32), back: (u32, u32), fullscreen: bool, disabled: bool) -> f32 {
     if !fullscreen || disabled || display.0 == 0 || display.1 == 0 || back.0 == 0 || back.1 == 0 {
         return 1.0;
     }
-    let across = display.0 as f32 / back.0 as f32;
-    let down = display.1 as f32 / back.1 as f32;
-    let ratio = if rotated { down / across } else { across / down };
+    let ratio = (display.0 as f32 / back.0 as f32) / (display.1 as f32 / back.1 as f32);
     if f64::from((1.0 - ratio).abs()) > PIXEL_ASPECT_BAND {
         ratio
     } else {
@@ -10443,52 +10445,41 @@ mod tests {
     /// 0x0086A548: windowed, the factor is 1.0 however the display would stretch.
     #[test]
     fn a_windowed_game_has_no_pixel_aspect() {
-        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), false, false, false), 1.0);
-        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), false, false, true), 1.0);
+        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), false, false), 1.0);
     }
 
     /// 0x0086A52B: `DisableAspectRatioCorrection` set, the factor is 1.0 even fullscreen on a stretching display.
     #[test]
     fn disabling_the_correction_gives_no_pixel_aspect() {
-        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), true, true, false), 1.0);
-        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), true, true, true), 1.0);
+        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), true, true), 1.0);
     }
 
     /// 0x0086A579-0x0086A593: no display mode (the enumeration failing or lacking its sizes) leaves the factor 1.0.
     #[test]
     fn no_display_mode_gives_no_pixel_aspect() {
-        assert_eq!(pixel_aspect((0, 0), (1024, 768), true, false, false), 1.0);
-        assert_eq!(pixel_aspect((0, 0), (1024, 768), true, false, true), 1.0);
+        assert_eq!(pixel_aspect((0, 0), (1024, 768), true, false), 1.0);
     }
 
-    /// 0x0086A613: fullscreen on an unturned display, (display w / back w) / (display h / back h).
+    /// 0x0086A613-0x0086A6BB: fullscreen, (display w / back w) / (display h / back h), in floats. A display taller than
+    /// wide is divided the same way: the inverted quotient at 0x0086A5C0 is never taken on the primary display.
     #[test]
     fn the_pixel_aspect_is_the_displays_over_the_back_buffers() {
-        let stretched = pixel_aspect((1920, 1080), (1024, 768), true, false, false);
+        let stretched = pixel_aspect((1920, 1080), (1024, 768), true, false);
         assert_eq!(stretched, (1920.0_f32 / 1024.0) / (1080.0_f32 / 768.0));
         assert!((stretched - (16.0 / 9.0) / (4.0 / 3.0)).abs() < 1e-4);
-        // The native mode: no stretch.
-        assert_eq!(pixel_aspect((1920, 1080), (1920, 1080), true, false, false), 1.0);
+        let upright = pixel_aspect((1080, 1920), (768, 1024), true, false);
+        assert_eq!(upright, (1080.0_f32 / 768.0) / (1920.0_f32 / 1024.0));
     }
 
-    /// 0x0086A5C0: on a display turned 90 or 270 degrees the heights' quotient over the widths', the inverse of the unturned.
-    #[test]
-    fn a_turned_display_inverts_the_pixel_aspect() {
-        let turned = pixel_aspect((1080, 1920), (768, 1024), true, false, true);
-        assert_eq!(turned, (1920.0_f32 / 1024.0) / (1080.0_f32 / 768.0));
-        let unturned = pixel_aspect((1080, 1920), (768, 1024), true, false, false);
-        assert_eq!(unturned, (1080.0_f32 / 768.0) / (1920.0_f32 / 1024.0));
-        assert_ne!(turned, unturned);
-    }
-
-    /// 0x0086A6E3: a ratio at most [`PIXEL_ASPECT_BAND`] from 1 gives 1.0, whichever orientation.
+    /// 0x0086A6E3: a ratio at most [`PIXEL_ASPECT_BAND`] from 1 gives 1.0, on either side of 1 and at the native mode.
     #[test]
     fn a_ratio_within_the_band_gives_no_pixel_aspect() {
         // 1280x1024 (1.25) against 1200x1000 (1.2): 1.0417, within the band.
-        assert_eq!(pixel_aspect((1280, 1024), (1200, 1000), true, false, false), 1.0);
-        assert_eq!(pixel_aspect((1024, 1280), (1000, 1200), true, false, true), 1.0);
+        assert_eq!(pixel_aspect((1280, 1024), (1200, 1000), true, false), 1.0);
         // 0.96 below 1, within the band too.
-        assert_eq!(pixel_aspect((960, 1000), (1000, 1000), true, false, false), 1.0);
+        assert_eq!(pixel_aspect((960, 1000), (1000, 1000), true, false), 1.0);
+        // The native mode: no stretch.
+        assert_eq!(pixel_aspect((1920, 1080), (1920, 1080), true, false), 1.0);
     }
 
     /// 0x0086A6DB: the band is the double 0.05 (0x00AF70B0), the ratio kept only strictly over it: a ratio of 0.95 as a float
@@ -10497,16 +10488,16 @@ mod tests {
     fn the_band_is_the_double_at_0x00af70b0_kept_only_strictly_over() {
         assert_eq!(PIXEL_ASPECT_BAND, 0.05);
         assert!(f64::from(1.0 - 0.95_f32) > PIXEL_ASPECT_BAND);
-        assert_eq!(pixel_aspect((950, 1000), (1000, 1000), true, false, false), 0.95);
+        assert_eq!(pixel_aspect((950, 1000), (1000, 1000), true, false), 0.95);
         // 0.951 is under it.
-        assert_eq!(pixel_aspect((951, 1000), (1000, 1000), true, false, false), 1.0);
+        assert_eq!(pixel_aspect((951, 1000), (1000, 1000), true, false), 1.0);
     }
 
     /// 0x0086A6C7: ratios on either side of 1 are kept alike once out of the band.
     #[test]
     fn ratios_below_and_above_one_are_both_kept() {
-        assert_eq!(pixel_aspect((1000, 1000), (1000, 1250), true, false, false), 1.25);
-        assert_eq!(pixel_aspect((1000, 1250), (1000, 1000), true, false, false), 0.8);
+        assert_eq!(pixel_aspect((1000, 1000), (1000, 1250), true, false), 1.25);
+        assert_eq!(pixel_aspect((1000, 1250), (1000, 1000), true, false), 0.8);
     }
 
     /// A camera at the eased zoom `zoom`, its field of view set by `UpdateFieldOfView` (0x0076F120).
