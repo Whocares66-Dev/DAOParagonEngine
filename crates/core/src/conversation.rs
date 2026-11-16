@@ -2670,6 +2670,84 @@ mod tests {
         assert!(!m.update(false, &mut timers));
         assert_eq!(timers, [0.0, 0.0], "a new stop resets again");
     }
+
+    fn saved_entry(owner: u32, speaker: u32, conversation: &str, line_text: u32) -> BarkEntry {
+        BarkEntry {
+            owner,
+            speaker,
+            conversation: conversation.into(),
+            line_text,
+            timer: 3.0,
+            pending: true,
+            revert_animation: true,
+            started: 5.0,
+        }
+    }
+
+    /// `WriteToSave` (0x006FE900): the list [`SAVE_AMBIENT_LIST`] is sized to the entry count (0x006FE962) and one element is
+    /// written per entry (0x006FE9B3).
+    #[test]
+    fn write_to_save_0x006fe900_writes_one_element_per_entry() {
+        let entries = [
+            saved_entry(1, 11, "a", 100),
+            saved_entry(2, 12, "b", 200),
+            saved_entry(3, 13, "c", 300),
+        ];
+        let saved = write_barks(&entries);
+        assert_eq!(saved.len(), 3);
+        let owners: Vec<u32> = saved.iter().map(|s| s.owner).collect();
+        assert_eq!(owners, [1, 2, 3], "each entry once");
+    }
+
+    /// `WriteToSave` (0x006FE900): [`SAVE_AMBIENT_OWNER`] is the entry's owner, +0 (0x006FE9B8).
+    #[test]
+    fn write_to_save_0x006fe900_writes_the_owner() {
+        let saved = write_barks(&[saved_entry(42, 7, "talk", 9)]);
+        assert_eq!(saved[0].owner, 42);
+    }
+
+    /// `WriteToSave` (0x006FE900): [`SAVE_AMBIENT_SPEAKER`] is the entry's speaker, +4 (0x006FE9CA), the -1 of an entry
+    /// never armed included.
+    #[test]
+    fn write_to_save_0x006fe900_writes_the_speaker_even_unset() {
+        let saved = write_barks(&[
+            saved_entry(1, 7, "talk", 9),
+            saved_entry(2, crate::OBJECT_INVALID, "talk", 9),
+        ]);
+        assert_eq!(saved[0].speaker, 7);
+        assert_eq!(saved[1].speaker, crate::OBJECT_INVALID);
+    }
+
+    /// `WriteToSave` (0x006FE900): [`SAVE_AMBIENT_CONVERSATION`] is the name of the entry's conversation (0x006FE9E4).
+    #[test]
+    fn write_to_save_0x006fe900_writes_the_conversations_name() {
+        let saved = write_barks(&[saved_entry(1, 2, "den_guard_bark", 9)]);
+        assert_eq!(saved[0].conversation, "den_guard_bark");
+    }
+
+    /// `WriteToSave` (0x006FE900): [`SAVE_AMBIENT_LINE`] is the text strref of the line the conversation is at when saved
+    /// (its +0x38 through `GetLineLocString` 0x007F00F0), not the one it opened on.
+    #[test]
+    fn write_to_save_0x006fe900_writes_the_current_lines_text() {
+        let mut e = saved_entry(1, 2, "talk", 100);
+        e.line_text = 250; // the bark advanced to a later line
+        let saved = write_barks(&[e]);
+        assert_eq!(saved[0].line_text, 250);
+    }
+
+    /// `WriteToSave` (0x006FE900): with no entries the list is sized to 0 and nothing is written (0x006FE969).
+    #[test]
+    fn write_to_save_0x006fe900_with_no_entries_writes_an_empty_list() {
+        assert!(write_barks(&[]).is_empty());
+    }
+
+    /// `WriteToSave` (0x006FE900) feeds `ReadFromSave` (0x006FED90) and `Update` (0x006FF570): a bark saved is reopened with
+    /// its owner, speaker, conversation's resource and line; the timer and flags are not saved.
+    #[test]
+    fn write_to_save_0x006fe900_is_what_a_load_restarts() {
+        let saved = write_barks(&[saved_entry(4, 5, "smith", 321)]);
+        assert_eq!(restored_start(&saved[0]), (4, 5, Some("smith.dlg".to_string()), 321));
+    }
 }
 
 /// Contracts of the dialogue mode, through core's public API (the exe's address in each name).
