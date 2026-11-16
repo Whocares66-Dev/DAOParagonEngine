@@ -3828,6 +3828,51 @@ mod tests {
         assert_eq!(state.extended.len(), 2, "made once");
     }
 
+    /// `AddExtendedGad` (0x007D81E0, push_back CALL 0x007D6F50): the record goes on the end of the extended list; the entries
+    /// already there stay as they were, in their order.
+    #[test]
+    fn add_extended_gad_0x007d81e0_appends_after_the_entries_there() {
+        let host = ending(Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
+        let entry = |z: f32, weight: Option<f32>, future: bool| Extended {
+            position: Vec3::new(0.0, 0.0, z),
+            orientation: Quat::from_rotation_y(z),
+            weight,
+            future,
+        };
+        let earlier = [entry(5.0, Some(0.5), false), entry(6.0, Some(0.25), true)];
+        let mut state = ActorState {
+            extended: earlier.to_vec(),
+            ..Default::default()
+        };
+        end_step(&host, false, false, 2.0, &mut state);
+        assert_eq!(state.extended.len(), 3);
+        for (kept, was) in state.extended.iter().zip(&earlier) {
+            assert_eq!(kept.position, was.position);
+            assert_eq!(kept.orientation, was.orientation);
+            assert_eq!(kept.weight, was.weight);
+            assert_eq!(kept.future, was.future);
+        }
+        assert!(
+            near(state.extended[2].position, Vec3::new(1.0, 0.0, 0.0)),
+            "the new one last"
+        );
+    }
+
+    /// 0x007D81EB..0x007D8233: the record holds what it is handed, as it is: the weight, the position's three floats, the
+    /// orientation's four (not normalised) and the ApplyFutureGads byte, all in the one record.
+    #[test]
+    fn add_extended_gad_0x007d81e0_stores_the_values_as_given() {
+        let stored = Quat::from_xyzw(0.1, 0.2, 0.6, 0.9);
+        let host = ending(Vec3::new(1.0, 2.0, 3.0), stored);
+        let mut state = ActorState::default();
+        end_step(&host, true, true, 2.0, &mut state);
+        let record = state.extended[0];
+        assert_eq!(record.weight, Some(40.0 / WEIGHT_SCALE));
+        assert!(near(record.position, Vec3::new(1.0, 2.0, 3.0)), "{record:?}");
+        assert_eq!(record.orientation, stored, "not normalised");
+        assert!(record.future);
+    }
+
     /// 0x007D8187..0x007D818B: the record's weight (+0x0) is the one its caller passes, stored as it is; the caller's
     /// weight is curve 0 over [`WEIGHT_SCALE`], and AddBlendGad neither clamps nor rescales it further.
     #[test]
