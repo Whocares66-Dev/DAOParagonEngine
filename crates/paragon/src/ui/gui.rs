@@ -6699,8 +6699,8 @@ mod tests {
     }
 
     /// 0x00717420 registers the message to GUIBookback's class (0x00C082EC): the book backing takes it, since the handler
-    /// returns 1 (0x0071714B). The handler 0x00717120 touches only scene 0x3B: the contents, ShowBlack and the front scene
-    /// (0x3C) stay as they were.
+    /// returns 1 (0x0071714B). The handler 0x00717120 closes only scene 0x3B, whose close (`GUIBookback::Close` 0x00717090)
+    /// puts ShowContents to 0 (0x007170BB): ShowBlack and the front scene (0x3C) stay as they were.
     #[test]
     fn register_handler_hide_book_back_message_0x00717420_is_taken_and_touches_nothing_else() {
         let world = ScriptWorld::default();
@@ -6717,7 +6717,7 @@ mod tests {
                 "the book backing takes the message"
             );
             let expected = BookBack {
-                show_contents,
+                show_contents: false,
                 show_black,
                 front_up,
                 back_up: false,

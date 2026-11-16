@@ -984,9 +984,10 @@ impl BookBack {
     }
 
     /// `HideBookBackMessage` (0x00717120): hides scene 0x3B unless `GetShowBookBack` (0x00610B50) is true, as it is while a
-    /// book screen is up; the hide runs the scene's close ([`Self::close`]).
+    /// book screen is up; the hide (`DragonAgeGUISystem::CloseScene` 0x00606650) runs the scene's close ([`Self::close`])
+    /// only on a scene that is shown (+0xBC, 0x00606665), so a back already down keeps its contents as they were.
     pub fn hide_book_back(&mut self, show_book_back: bool) {
-        if !show_book_back {
+        if !show_book_back && self.back_up {
             self.close();
         }
     }
@@ -3366,30 +3367,44 @@ mod tests {
     }
 
     /// `HideBookBackMessage` (0x00717120): `GetShowBookBack` (slot 0x68, 0x00717130) false, so scene 0x3B is hidden (slot
-    /// 0x38 with 0x3B, 0x00717147), whether or not it was up, and only it: the contents, ShowBlack and the front stay.
+    /// 0x38 with 0x3B, 0x00717147). A shown scene is closed (`CloseScene` 0x00606650 into `GUIBookback::Close` 0x00717090),
+    /// which puts ShowContents to 0 too (0x007170BB); ShowBlack and the front stay.
     #[test]
     fn hide_book_back_message_0x00717120_hides_the_back_when_show_book_back_is_clear() {
-        for (show_contents, show_black, front_up, back_up) in [
-            (false, false, false, true),
-            (true, true, true, true),
-            (true, false, true, false),
-        ] {
+        for (show_contents, show_black, front_up) in [(false, false, false), (true, true, true), (true, false, true)] {
             let mut b = BookBack {
                 show_contents,
                 show_black,
                 front_up,
-                back_up,
+                back_up: true,
             };
             b.hide_book_back(false);
             assert_eq!(
                 b,
                 BookBack {
-                    show_contents,
+                    show_contents: false,
                     show_black,
                     front_up,
                     back_up: false
                 }
             );
+        }
+    }
+
+    /// The hide of a back that is not shown runs no close (`CloseScene` 0x00606650 tests +0xBC and +0xBD, 0x00606665 to
+    /// 0x00606675): `GUIBookback::Close` (0x00717090) is not reached and ShowContents stays as it was.
+    #[test]
+    fn close_0x00717090_is_not_run_by_the_hide_of_a_back_already_down() {
+        for show_contents in [false, true] {
+            let down = BookBack {
+                show_contents,
+                show_black: true,
+                front_up: true,
+                back_up: false,
+            };
+            let mut b = down;
+            b.hide_book_back(false);
+            assert_eq!(b, down);
         }
     }
 
