@@ -632,6 +632,39 @@ mod tests {
         assert_eq!((stretched.to.y, stretched.to.z), (plain.to.y, plain.to.z));
     }
 
+    /// `GetAspectCorrection` (0x00A25AA0) on the area camera (+0x148 set): the factor is the driver's as
+    /// `UpdateAspectCorrection` (0x0086A500) left it, unchanged: 1.0 in a window (the resource's start), and the
+    /// stretched mode's display over back-buffer ratio otherwise, which the pick's x is then widened by.
+    #[test]
+    fn get_aspect_correction_on_the_area_camera_is_the_drivers_factor() {
+        assert_eq!(PixelAspect::default().0, 1.0);
+        let windowed = paragon_core::camera::pixel_aspect((1920, 1080), (1024, 768), false, false);
+        assert_eq!(windowed, PixelAspect::default().0);
+        let stretched = PixelAspect(paragon_core::camera::pixel_aspect(
+            (1000, 1000),
+            (1000, 1250),
+            true,
+            false,
+        ));
+        assert_eq!(stretched.0, 1.25);
+        let corner = Vec2::new(800.0, 0.0);
+        let plain = unprojected(corner, PixelAspect::default().0, PICK_PLANES);
+        let wide = unprojected(corner, stretched.0, PICK_PLANES);
+        assert!((wide.from.x - plain.from.x * 1.25).abs() < 1e-5);
+        assert_eq!(wide.from.y, plain.from.y);
+    }
+
+    /// `GetAspectCorrection` (JZ at 0x00A25AA8, FLD1 at 0x00A25AC3): a camera with the flag clear has a factor of exactly
+    /// 1, so its projection is that of its aspect alone, whatever the driver holds: m00 is the cotangent over the aspect.
+    #[test]
+    fn get_aspect_correction_without_the_flag_is_one() {
+        let cot = 1.0 / (BUILT_FOV * 0.5).tan();
+        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
+        assert_eq!(built(m, 0, 0), cot / BUILT_ASPECT);
+        let x = unprojected(Vec2::new(800.0, 0.0), 1.0, PICK_PLANES).from.x;
+        assert!((x - BUILT_NEAR * pick_half() * SCREEN.x / SCREEN.y).abs() < 1e-5);
+    }
+
     /// `SceneCamera::ScreenPointToRay` (0x00537870) hands the pixel to `UnprojectScreenPoint` as given: the picture's
     /// centre lies on the camera's axis, at minus the near and minus the far plane.
     #[test]
