@@ -1470,12 +1470,24 @@ pub fn client_listed(world: &World, o: u32) -> bool {
 ///   while `ClientAIMaster::Update` 0x0064A2D0 runs `UpdateFade` every frame before it (0x0064A44C, then slot 0x160 at
 ///   0x0064A463): a throttled creature's fade moves only on the frames of its full update, by that frame's milliseconds
 ///   (in a pause `UpdateObjectsPaused` 0x0064A100 applies every frame, 0x0064A19C). Here it moves every frame.
-/// - The stored fade has other writers through `SetFade`, the corpse's decay (`UpdateCorpseDecay` 0x006BC670), the camera's
-///   near fade (`CameraRig::SetObjectFade` 0x006C2520) and the dialogue mode (0x0068D810, 0x0068DDD0), so in the exe a
-///   visibility fade starts from whatever they last applied, and the near fade from the visibility's. Here each keeps its
-///   own alpha (`CorpseDecay::fade`, the host's near fade) and this answers the visibility's alone.
+/// - The stored fade has other writers through `SetFade`: the camera's near fade (`CameraRig::SetObjectFade` 0x006C2520),
+///   which writes this alpha too ([`set_fade`]), and the corpse's decay (`UpdateCorpseDecay` 0x006BC670) and the dialogue
+///   mode (0x0068D810, 0x0068DDD0), so in the exe a visibility fade starts from whatever they last applied. Here the
+///   corpse's decay keeps its own alpha (`CorpseDecay::fade`) and this answers the visibility's and the near fade's.
 pub fn scene_alpha(world: &World, o: u32) -> f32 {
     world.get(o).map_or(1.0, |c| c.scene.alpha)
+}
+
+/// `CCObject::SetFade` (0x00695060): the alpha stored as the object's fade (+0x190, `FSTP [ECX + 0x190]`), which
+/// [`scene_alpha`] then answers ([`Scene`]'s alpha is the stored and the applied fade both) and the next step of a
+/// hide's or a show's fade goes on from (`UpdateFade` 0x00695A90). The camera's near fade writes through it
+/// (`CameraRig::SetObjectFade` 0x006C2520, [`crate::camera::near_fade::set_object_fade`]). The flag stored with it
+/// (+0x1A4) is not modelled. The fade's state and target are not touched (the function writes those two fields alone).
+pub fn set_fade(world: &mut World, o: u32, alpha: f32) {
+    if let Some(c) = world.get_mut(o) {
+        c.scene.alpha = alpha;
+    }
+    world.track_visible(o);
 }
 
 /// What an object's model is drawn at: its fade alpha times the alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale`

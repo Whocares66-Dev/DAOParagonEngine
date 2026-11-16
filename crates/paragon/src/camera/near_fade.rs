@@ -7,16 +7,16 @@
 //! Creatures flag a creature's body capsules carry (DAOLib dev/COLLISION.md section 1, dev/COMBAT.md), and each
 //! shape's object is given a target of 0.05 (0x00C038E8). Each object's alpha (its +0x194, the last given its model)
 //! then moves toward its target at 5 a second (0x00C038EC) and is written to the object (+0x190, 0x00695060), whose
-//! model takes it as its opacity (0x00695080 -> the model's slot 8); an object back at 1 leaves the list. The step is
+//! model takes it as its opacity (0x00695080 -> the model's slot 8); an object back at 1 leaves the list. That alpha
+//! is the script world's object's own fade, the one a hide's and a show's fade move (core's
+//! `camera::near_fade::get_object_fade` and `set_object_fade`), so nothing is drawn here. The step is
 //! the rig's: `CameraRig::Update` 0x006C4C60 passes `FadeNearbyObjects` its dt capped at the manager's step (0.15 s),
 //! the game-mode controller's, which a pause does not stop (the frame's clock, as the explore camera's), so the fade goes
-//! on in a pause. Inferred: only creatures are met (a placeable's .phy shapes carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting/death.rs's `fade_part`):
-//! mml_fOpacityMultiplier on the character materials, blended.
+//! on in a pause. Inferred: only creatures are met (a placeable's .phy shapes carry the Placeables flag, not Creatures). Drawn with the object's fade
+//! (scripting/scene_model.rs: mml_fOpacityMultiplier on the character materials, blended), in the next frame's update,
+//! as the exe's object applies its stored fade in its own update after the camera's (`CCObject::ApplyFade` 0x00695080).
 
-use super::Scene;
 use crate::creature::body_shapes::{BodyShapes, body_shapes};
-use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
-use crate::render::render_path::PathMaterials;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -90,17 +90,18 @@ pub fn overlap_sphere<'a, O>(
 /// 0.25 m of the camera faded to 0.05, the rest back to 1, at 5 a second. Here: the game mode, the rig's step (the
 /// frame's, capped at the manager's, as `CameraRig::Update` 0x006C4C60 passes it), the sphere's query over the posed
 /// bodies about the camera's eye (none while the camera is off or no level stands, as `World::OverlapSphere`
-/// 0x00648C00 meets nothing with no scene), and each alpha drawn on the creature's materials.
+/// 0x00648C00 meets nothing with no scene), and each alpha read off and written to the creature's object in the script
+/// world (`CameraRig::GetObjectFade` 0x006C2550, `SetObjectFade` 0x006C2520; an entity with no object reads 1 and is
+/// written nowhere, as an id with no object).
 ///
-/// Left: a creature that is gone or whose corpse is fading (scripting/death.rs's `fade_corpses`, which takes its
-/// materials) is let go of before the pass and is not met by the sphere; in the exe the two share the object's one
-/// fade (core's doc).
+/// Left: a corpse's fade is still its own alpha (core's `CorpseDecay::fade`, drawn by scripting/death.rs's
+/// `fade_corpses`, which takes the materials): while it runs the object's fade written here is not drawn.
 pub(super) fn fade_near(
     mut commands: Commands,
     time: Res<Time<Real>>,
     game: Res<crate::camera::GameCamera>,
     install: Res<crate::world::level::Install>,
-    scene: Scene,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
     mut near: ResMut<NearFade>,
     mut read: Local<HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>>,
     objects: Query<&crate::scripting::ScriptObject>,
@@ -110,25 +111,7 @@ pub(super) fn fade_near(
     children: Query<&Children>,
     parts: Query<&crate::creature::model_parts::PhysicsPart>,
     names: Query<&Name>,
-    mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
-    mut assets: FadeAssets,
 ) {
-    let world = &scene.world.0;
-    let decaying = |entity: Entity| {
-        objects.get(entity).ok().is_none_or(|o| {
-            world.get(o.0).is_none() || paragon_core::game::combat::decay::corpse_fade(world, o.0).is_some()
-        })
-    };
-    // A corpse's own fade (scripting/death.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
-    let gone: Vec<Entity> = near.alphas.keys().copied().filter(|&entity| decaying(entity)).collect();
-    for entity in gone {
-        for part in children.iter_descendants(entity) {
-            if meshes.get(part).is_ok_and(|(_, f)| f.is_some()) {
-                commands.entity(part).try_remove::<CameraFaded>();
-            }
-        }
-        near.alphas.remove(&entity);
-    }
     // A figure with no parts is given none, so it is not looked at again.
     for (figure, _, shapes) in &figures {
         if shapes.is_none() {
@@ -138,9 +121,11 @@ pub(super) fn fade_near(
     }
     let eye = game.eye_and_focus().map(|(eye, _)| eye);
     let dt = time.delta_secs().min(MANAGER_STEP);
+    // Each held object's new fade, written to the world after the pass: an object is stepped once a pass.
+    let mut written: Vec<(u32, f32)> = Vec::new();
     near.fade_nearby_objects(
         dt,
-        world.interface.game_mode,
+        world.0.interface.game_mode,
         |hits, radius, mask| {
             let (Some(eye), Ok(root)) = (eye, roots.single()) else {
                 return;
@@ -150,9 +135,6 @@ pub(super) fn fade_near(
             for (_, of, shapes) in &figures {
                 let entity = of.0;
                 let Some(shapes) = shapes else { continue };
-                if decaying(entity) {
-                    continue;
-                }
                 for (node, local, shape) in &shapes.0 {
                     if let Ok(g) = globals.get(*node) {
                         bodies.push((entity, shape, to_level * g.affine() * *local));
@@ -161,16 +143,23 @@ pub(super) fn fade_near(
             }
             overlap_sphere(hits, bodies, eye, radius, mask);
         },
-        |entity, was, alpha| {
-            if alpha != was || alpha == 1.0 {
-                for part in children.iter_descendants(entity) {
-                    if let Ok((mut materials, faded)) = meshes.get_mut(part) {
-                        assets.set(&mut commands, part, &mut materials, faded, alpha, FadeMode::Model);
-                    }
-                }
+        |entity| {
+            objects
+                .get(entity)
+                .map_or(1.0, |o| paragon_core::camera::near_fade::get_object_fade(&world.0, o.0))
+        },
+        |entity, alpha| {
+            if let Ok(o) = objects.get(entity) {
+                written.push((o.0, alpha));
             }
         },
     );
+    for (object, alpha) in written {
+        // The world is marked changed only where a fade moved.
+        if paragon_core::camera::near_fade::get_object_fade(&world.0, object) != alpha {
+            paragon_core::camera::near_fade::set_object_fade(&mut world.0, object, alpha);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -183,59 +172,59 @@ mod tests {
         Entity::from_raw_u32(index).unwrap()
     }
 
-    /// A list holding the objects given, each with its (alpha, target).
-    fn holding(held: &[(u32, (f32, f32))]) -> NearFade {
+    /// A list holding the objects given, each with its target.
+    fn holding(held: &[(u32, f32)]) -> NearFade {
         let mut near = NearFade::default();
-        for &(index, pair) in held {
-            near.alphas.insert(object(index), pair);
+        for &(index, target) in held {
+            near.targets.insert(object(index), target);
         }
         near
     }
 
     #[test]
-    fn a_held_object_is_given_the_target_and_keeps_its_alpha() {
-        let mut near = holding(&[(3, (0.5, 1.0))]);
+    fn a_held_object_is_given_the_target() {
+        let mut near = holding(&[(3, 1.0)]);
         near.set_near_fade_target(0.25, Some(object(3)));
-        assert_eq!(near.alphas[&object(3)], (0.5, 0.25));
-        assert_eq!(near.alphas.len(), 1);
+        assert_eq!(near.targets[&object(3)], 0.25);
+        assert_eq!(near.targets.len(), 1);
     }
 
     #[test]
-    fn an_object_not_held_is_added_with_the_target_at_alpha_one() {
+    fn an_object_not_held_is_added_with_the_target() {
         let mut near = NearFade::default();
         assert!(!near.is_faded_object(object(3)));
         near.set_near_fade_target(0.25, Some(object(3)));
         assert!(near.is_faded_object(object(3)));
-        assert_eq!(near.alphas[&object(3)], (1.0, 0.25));
+        assert_eq!(near.targets[&object(3)], 0.25);
     }
 
     #[test]
     fn a_target_for_one_object_leaves_the_others() {
-        let mut near = holding(&[(3, (0.5, 1.0)), (4, (0.75, 0.5))]);
+        let mut near = holding(&[(3, 1.0), (4, 0.5)]);
         near.set_near_fade_target(0.25, Some(object(3)));
-        assert_eq!(near.alphas[&object(4)], (0.75, 0.5));
+        assert_eq!(near.targets[&object(4)], 0.5);
         near.set_near_fade_target(0.125, Some(object(9)));
-        assert_eq!(near.alphas[&object(3)], (0.5, 0.25));
-        assert_eq!(near.alphas[&object(4)], (0.75, 0.5));
+        assert_eq!(near.targets[&object(3)], 0.25);
+        assert_eq!(near.targets[&object(4)], 0.5);
     }
 
     #[test]
     fn with_no_object_every_held_object_is_given_the_target() {
-        let mut near = holding(&[(3, (0.5, 0.25)), (4, (0.75, 0.5)), (5, (1.0, 1.0))]);
+        let mut near = holding(&[(3, 0.25), (4, 0.5), (5, 1.0)]);
         near.set_near_fade_target(0.125, None);
-        assert_eq!(near.alphas[&object(3)], (0.5, 0.125));
-        assert_eq!(near.alphas[&object(4)], (0.75, 0.125));
-        assert_eq!(near.alphas[&object(5)], (1.0, 0.125));
+        assert_eq!(near.targets[&object(3)], 0.125);
+        assert_eq!(near.targets[&object(4)], 0.125);
+        assert_eq!(near.targets[&object(5)], 0.125);
     }
 
     #[test]
     fn with_no_object_none_is_added() {
         let mut near = NearFade::default();
         near.set_near_fade_target(0.125, None);
-        assert!(near.alphas.is_empty());
-        let mut near = holding(&[(3, (0.5, 0.25)), (4, (0.75, 0.5))]);
+        assert!(near.targets.is_empty());
+        let mut near = holding(&[(3, 0.25), (4, 0.5)]);
         near.set_near_fade_target(0.125, None);
-        assert_eq!(near.alphas.len(), 2);
+        assert_eq!(near.targets.len(), 2);
         assert!(near.is_faded_object(object(3)) && near.is_faded_object(object(4)));
     }
 
@@ -243,13 +232,13 @@ mod tests {
     /// (0x006C41F8), so only an object no longer touching is left heading back to 1.
     #[test]
     fn the_reset_then_the_near_target_leaves_only_the_touching_object_fading() {
-        let mut near = holding(&[(3, (0.5, NEAR_ALPHA)), (4, (0.75, NEAR_ALPHA))]);
+        let mut near = holding(&[(3, NEAR_ALPHA), (4, NEAR_ALPHA)]);
         near.set_near_fade_target(1.0, None);
         near.set_near_fade_target(NEAR_ALPHA, Some(object(4)));
         near.set_near_fade_target(NEAR_ALPHA, Some(object(5)));
-        assert_eq!(near.alphas[&object(3)], (0.5, 1.0));
-        assert_eq!(near.alphas[&object(4)], (0.75, NEAR_ALPHA));
-        assert_eq!(near.alphas[&object(5)], (1.0, NEAR_ALPHA));
+        assert_eq!(near.targets[&object(3)], 1.0);
+        assert_eq!(near.targets[&object(4)], NEAR_ALPHA);
+        assert_eq!(near.targets[&object(5)], NEAR_ALPHA);
     }
 
     /// A body shape of the kind given under the groups given: radius 0.4, a capsule's cylinder 2 long, a box's
@@ -346,9 +335,9 @@ mod tests {
         for hit in hits {
             near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
         }
-        assert_eq!(near.alphas.len(), 2);
-        assert_eq!(near.alphas[&object(4)], (1.0, NEAR_ALPHA));
-        assert_eq!(near.alphas[&object(5)], (1.0, NEAR_ALPHA));
+        assert_eq!(near.targets.len(), 2);
+        assert_eq!(near.targets[&object(4)], NEAR_ALPHA);
+        assert_eq!(near.targets[&object(5)], NEAR_ALPHA);
     }
 
     /// The list is cleared before the query (0x0082EA49) and the answer is whether it holds any hit
@@ -405,7 +394,7 @@ mod tests {
         }
         assert!(near.is_faded_object(object(1)));
         assert!(!near.is_faded_object(object(2)) && !near.is_faded_object(object(3)));
-        assert_eq!(near.alphas[&object(1)], (1.0, NEAR_ALPHA));
+        assert_eq!(near.targets[&object(1)], NEAR_ALPHA);
     }
 
     /// With no current scene (0x00648B30 returning 0) the call returns at once (JZ 0x00648C2B): nothing is queried and
@@ -413,15 +402,15 @@ mod tests {
     /// to 1 and none is added.
     #[test]
     fn with_no_scene_nothing_is_met_and_every_held_object_heads_back_to_one() {
-        let mut near = holding(&[(3, (0.5, NEAR_ALPHA)), (4, (NEAR_ALPHA, NEAR_ALPHA))]);
+        let mut near = holding(&[(3, NEAR_ALPHA), (4, NEAR_ALPHA)]);
         near.set_near_fade_target(1.0, None);
         let hits: Vec<u32> = Vec::new();
         for hit in hits {
             near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
         }
-        assert_eq!(near.alphas.len(), 2);
-        assert_eq!(near.alphas[&object(3)], (0.5, 1.0));
-        assert_eq!(near.alphas[&object(4)], (NEAR_ALPHA, 1.0));
+        assert_eq!(near.targets.len(), 2);
+        assert_eq!(near.targets[&object(3)], 1.0);
+        assert_eq!(near.targets[&object(4)], 1.0);
     }
 
     /// The wrapper returns nothing (RET 0x10, the query's bool dropped): the caller's targets come from the list alone,
@@ -444,8 +433,8 @@ mod tests {
         for hit in hits.drain(..) {
             near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
         }
-        assert_eq!(near.alphas.len(), 1);
-        assert_eq!(near.alphas[&object(6)], (1.0, NEAR_ALPHA));
+        assert_eq!(near.targets.len(), 1);
+        assert_eq!(near.targets[&object(6)], NEAR_ALPHA);
         let away = Affine3A::from_translation(Vec3::new(0.0, 5.0, 0.0));
         let met = overlap_sphere(&mut hits, [(7, &sphere, away)], Vec3::ZERO, NEAR_RADIUS, BODY_MASK);
         assert!(!met && hits.is_empty());
@@ -470,9 +459,9 @@ mod geometry_tests {
         let mut near = NearFade::default();
         let creature = Entity::from_raw_u32(CREATURE).unwrap();
         assert!(!near.is_faded_object(creature));
-        near.alphas.insert(creature, (1.0, NEAR_ALPHA));
+        near.targets.insert(creature, NEAR_ALPHA);
         assert!(near.is_faded_object(creature));
-        near.alphas.remove(&creature);
+        near.targets.remove(&creature);
         assert!(!near.is_faded_object(creature));
     }
 
