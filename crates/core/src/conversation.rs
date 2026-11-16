@@ -2428,6 +2428,50 @@ mod tests {
         assert_eq!(next, None);
     }
 
+    /// `LineChildren` (0x007EF610) hands `Advance` (0x007F1910) the children in the file's order (0x007EF652): of two that
+    /// hold, the one listed first is taken, whatever their indices.
+    #[test]
+    fn line_children_0x007ef610_the_first_listed_child_that_holds_is_taken() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let lines = vec![Some(npc(&[3])), Some(npc(&[])), Some(npc(&[])), Some(reply(&[2, 1]))];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            0,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(3),
+            false,
+        );
+        assert_eq!(next, Some(2));
+    }
+
+    /// `LineChildren` (0x007EF610): a child is an index into the conversation's lines, so two lines may name the same child,
+    /// and each leads to it.
+    #[test]
+    fn line_children_0x007ef610_children_are_indices_shared_between_lines() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let lines = vec![Some(npc(&[1, 2])), Some(reply(&[3])), Some(reply(&[3])), Some(npc(&[]))];
+        for r in [1, 2] {
+            let next = advance(
+                &mut world,
+                &mut scripts,
+                0,
+                &lines,
+                &mut HashSet::new(),
+                0,
+                0,
+                Some(r),
+                false,
+            );
+            assert_eq!(next, Some(3), "reply {r}");
+        }
+    }
+
     /// Scripts whose every plot flag gives one answer, and which record each GetPlotFlag asked: plot, flag, owner.
     struct Asked {
         answer: bool,
