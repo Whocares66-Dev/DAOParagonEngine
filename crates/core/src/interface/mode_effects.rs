@@ -1748,24 +1748,53 @@ mod tests {
         assert!(!PartyPickerPhase::mouse_over_is_unavailable(1) && !PartyPickerPhase::mouse_over_is_unavailable(2));
     }
 
-    /// `GameModes::DistanceToFocus2D` (0x007C4A10) answers `Distance2D` (CALL 0x0067A000 at 0x007C4A4C) to the rig's
-    /// focus: height does not count, and a sum of squares past a float's range is infinite as it is stored (0x0067A033);
-    /// 0 with no rig (0x007C4A19).
+    /// `GameModes::DistanceToFocus2D` (0x007C4A10): with no rig (any of the three null tests, JZ 0x007C4A58) it answers the
+    /// 0 it loaded first (FLDZ 0x007C4A19), however far the position is.
     #[test]
-    fn distance_to_focus_2d_is_distance_2d_to_the_focus() {
+    fn distance_to_focus_2d_is_zero_with_no_rig() {
+        assert_eq!(distance_to_focus_2d(Vec3::new(3e19, 0.0, 0.0), None), 0.0);
+        assert_eq!(distance_to_focus_2d(Vec3::new(30.0, -40.0, 7.0), None), 0.0);
+    }
+
+    /// `GameModes::DistanceToFocus2D` (0x007C4A10) answers `Distance2D` (CALL 0x0067A000 at 0x007C4A4C) to the rig's focus
+    /// (vtable slot +0x30, 0x007C4A45): x and y alone, the heights change nothing.
+    #[test]
+    fn distance_to_focus_2d_is_the_distance_in_the_plane_to_the_focus() {
         assert_eq!(
             distance_to_focus_2d(Vec3::new(1.0, 2.0, 50.0), Some(Vec3::new(-2.0, -2.0, -7.0))),
+            5.0
+        );
+        assert_eq!(
+            distance_to_focus_2d(Vec3::new(1.0, 2.0, 0.0), Some(Vec3::new(-2.0, -2.0, 0.0))),
             5.0
         );
         assert_eq!(
             distance_to_focus_2d(Vec3::new(2.0, 3.0, 0.0), Some(Vec3::new(2.0, 3.0, 100.0))),
             0.0
         );
+    }
+
+    /// `Distance2D` stores the sum of squares as a float before its root (0x0067A033), so a sum past a float's range comes
+    /// back infinite from `GameModes::DistanceToFocus2D` (0x007C4A10, FSTP float 0x007C4A51), though each difference is finite.
+    #[test]
+    fn distance_to_focus_2d_is_infinite_past_a_floats_range() {
         assert_eq!(
             distance_to_focus_2d(Vec3::new(3e19, 0.0, 0.0), Some(Vec3::ZERO)),
             f32::INFINITY
         );
-        assert_eq!(distance_to_focus_2d(Vec3::new(3e19, 0.0, 0.0), None), 0.0);
+        assert_eq!(
+            distance_to_focus_2d(Vec3::new(2f32.powi(63), 0.0, 0.0), Some(Vec3::ZERO)),
+            2f32.powi(63)
+        );
+    }
+
+    /// `GameModes::DistanceToFocus2D` (0x007C4A10): `Distance2D` squares each difference, so swapping the position and the
+    /// focus gives the same distance.
+    #[test]
+    fn distance_to_focus_2d_is_the_same_either_way_round() {
+        let (a, b) = (Vec3::new(4.0, -1.0, 3.0), Vec3::new(-2.0, 7.0, -9.0));
+        assert_eq!(distance_to_focus_2d(a, Some(b)), 10.0);
+        assert_eq!(distance_to_focus_2d(b, Some(a)), 10.0);
     }
 
     /// `GameModeLoading::IsFinished` 0x006C51E0: the state's active byte set (CMP 0x006C51E8, SETZ 0x006C51EB) answers false.
