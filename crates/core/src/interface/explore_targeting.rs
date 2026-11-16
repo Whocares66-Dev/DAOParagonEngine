@@ -225,11 +225,22 @@ pub enum Pointed {
     Ground { walkable: bool },
 }
 
+/// `GameModeExplore::AimRecordValid` (0x0070F030): the pick's record (+0xD0) is good for the aim. Ground the cursor may
+/// walk to (record type 1 with +0x18 set) is good when `target_type` has the ground bit; an object (type 2) when
+/// [`valid_target`] takes it; anything else, or no record, is not. A portrait's creature (`portrait`) stands for the
+/// cursor object, not the record, so it is never the record's object.
+pub fn aim_record_valid(w: &World, target_type: i32, pointed: Pointed, portrait: Option<u32>) -> bool {
+    match pointed {
+        Pointed::Ground { walkable: true } => target_type & crate::combat::ability::TARGET_GROUND != 0,
+        Pointed::Object(id) if portrait != Some(id) => valid_target(w, id, target_type),
+        _ => false,
+    }
+}
+
 /// The cursor's name while aiming (0x0070F600, 0x0070F7F0-0x007100E6), the pointer not over the interface: the shape's
-/// own where the record is good (a cone's the creature's when there is a cursor object), `target_creatureLock` where only
-/// the cursor object is, else the shape's `_invalid`; `_pressed` put on while the select button is held (input 0x4A
-/// `Pre_PerformAbility`, button 0xC at 0x006E6773). The record is good over walkable ground for an ability with the
-/// ground bit, and over an object [`valid_target`] takes that is not the portrait's (`portrait`).
+/// own where the record is good ([`aim_record_valid`]; a cone's the creature's when there is a cursor object),
+/// `target_creatureLock` where only the cursor object is, else the shape's `_invalid`; `_pressed` put on while the
+/// select button is held (input 0x4A `Pre_PerformAbility`, button 0xC at 0x006E6773).
 pub fn aim_cursor_name(
     w: &World,
     shape: AimShape,
@@ -238,11 +249,7 @@ pub fn aim_cursor_name(
     portrait: Option<u32>,
     pressed: bool,
 ) -> String {
-    let record = match pointed {
-        Pointed::Ground { walkable: true } => target_type & crate::combat::ability::TARGET_GROUND != 0,
-        Pointed::Object(id) if portrait != Some(id) => valid_target(w, id, target_type),
-        _ => false,
-    };
+    let record = aim_record_valid(w, target_type, pointed, portrait);
     let object = match pointed {
         Pointed::Object(id) => Some(id),
         _ => None,
@@ -604,4 +611,81 @@ mod tests {
 
     /// Fixture: where the test's placeable stands.
     const PLACEABLE_AT: Vec3 = Vec3::new(2.0, 0.0, 0.0);
+
+    const WALKABLE: Pointed = Pointed::Ground { walkable: true };
+
+    /// 0x0070F04D-0x0070F054: walkable ground is good for an ability with the ground bit, alone or among others.
+    #[test]
+    fn aim_record_valid_walkable_ground_is_good_with_the_ground_bit() {
+        let w = World::default();
+        let ground = crate::combat::ability::TARGET_GROUND;
+        assert!(aim_record_valid(&w, ground, WALKABLE, None));
+        assert!(aim_record_valid(&w, ground | TARGET_HOSTILE, WALKABLE, None));
+    }
+
+    /// 0x0070F051: only bit 5 is read; every other bit set leaves walkable ground bad.
+    #[test]
+    fn aim_record_valid_walkable_ground_is_bad_without_the_ground_bit() {
+        let w = World::default();
+        let ground = crate::combat::ability::TARGET_GROUND;
+        assert!(!aim_record_valid(&w, 0, WALKABLE, None));
+        assert!(!aim_record_valid(&w, !ground, WALKABLE, None));
+    }
+
+    /// 0x0070F04B: ground the cursor may not walk to (+0x18 clear) falls to the type-2 test and is bad, ground bit or not.
+    #[test]
+    fn aim_record_valid_unwalkable_ground_is_never_good() {
+        let w = World::default();
+        let ground = crate::combat::ability::TARGET_GROUND;
+        let unwalkable = Pointed::Ground { walkable: false };
+        assert!(!aim_record_valid(&w, ground, unwalkable, None));
+        assert!(!aim_record_valid(&w, -1, unwalkable, None));
+    }
+
+    /// 0x0070F05F-0x0070F076: an object record is good exactly when `ValidTarget` takes it for the target type.
+    #[test]
+    fn aim_record_valid_an_object_is_good_as_valid_target_takes_it() {
+        let (w, p) = with_placeable();
+        assert!(aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), None));
+        assert!(!aim_record_valid(&w, TARGET_HOSTILE, Pointed::Object(p), None));
+        for t in [0, TARGET_PLACEABLE, TARGET_HOSTILE, TARGET_FRIENDLY | TARGET_PLACEABLE] {
+            assert_eq!(
+                aim_record_valid(&w, t, Pointed::Object(p), None),
+                valid_target(&w, p, t),
+                "{t:#x}"
+            );
+        }
+    }
+
+    /// 0x0070F05A: an object record goes to `ValidTarget` alone; the ground bit does not make a refused object good.
+    #[test]
+    fn aim_record_valid_an_object_ignores_the_ground_bit() {
+        let (w, p) = with_placeable();
+        let ground = crate::combat::ability::TARGET_GROUND;
+        assert!(!aim_record_valid(&w, ground, Pointed::Object(p), None));
+    }
+
+    /// 0x0070F069: an object record whose id finds no object (`GetObjectById` none) is refused by `ValidTarget`.
+    #[test]
+    fn aim_record_valid_an_object_not_in_the_world_is_bad() {
+        let w = World::default();
+        assert!(!aim_record_valid(&w, -1, Pointed::Object(OBJECT_INVALID), None));
+    }
+
+    /// 0x0070F039, 0x0070F040: no record, or a record of type 0 (the pick met nothing), is bad whatever the target type.
+    #[test]
+    fn aim_record_valid_nothing_is_bad() {
+        let w = World::default();
+        assert!(!aim_record_valid(&w, -1, Pointed::Nothing, None));
+        assert!(!aim_record_valid(&w, 0, Pointed::Nothing, None));
+    }
+
+    /// 0x0070F600 calls 0x0070F030: a portrait's creature is the cursor object, not the record, so the record over it is
+    /// bad though `ValidTarget` takes it; another object stays judged.
+    #[test]
+    fn aim_record_valid_a_portraits_creature_is_not_the_record() {
+        let (w, p) = with_placeable();
+        assert!(!aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), Some(p)));
+        assert!(aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), Some(p + 1)));
+    }
 }

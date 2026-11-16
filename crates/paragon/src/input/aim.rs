@@ -81,6 +81,8 @@ const APPEARANCES: i32 = 2;
 const PERSISTENT: i32 = 96;
 const RANGES: i32 = 134;
 
+/// TargetType's ground bit (0x0070F030 tests it at 0x0070F051); the rule reading it is core's.
+#[cfg(test)]
 const TARGET_GROUND: i32 = 0x20;
 
 /// `UseType` 2: a mode, switched on and off.
@@ -579,14 +581,9 @@ impl PickPoint<'_> {
         }
     }
 
-    /// The pick's record good for the aim (0x0070F030): walkable ground with the ground bit, or an object taken. A
-    /// portrait's creature stands for the cursor object, not the record.
+    /// The pick's record good for the aim (core's `aim_record_valid`, 0x0070F030).
     pub(crate) fn record_valid(&self, w: &paragon_core::World, aim: &Aim, portrait: Option<u32>) -> bool {
-        match *self.under {
-            UnderCursor::Ground { walkable: true, .. } => aim.target_type & TARGET_GROUND != 0,
-            UnderCursor::Object(id) if portrait != Some(id) => valid_target(w, id, aim.target_type),
-            _ => false,
-        }
+        paragon_core::targeting_rules::aim_record_valid(w, aim.target_type, pointed(&self.under), portrait)
     }
 
     /// The cursor object (+0xCC), a portrait's creature among them.
@@ -781,13 +778,17 @@ pub fn cursor_name(
     portrait: Option<u32>,
     pressed: bool,
 ) -> String {
+    paragon_core::targeting_rules::aim_cursor_name(w, aim.shape, aim.target_type, pointed(under), portrait, pressed)
+}
+
+/// What the pick answered, as core's aim rules read it.
+fn pointed(under: &UnderCursor) -> paragon_core::targeting_rules::Pointed {
     use paragon_core::targeting_rules::Pointed;
-    let pointed = match *under {
+    match *under {
         UnderCursor::Nothing => Pointed::Nothing,
         UnderCursor::Object(id) => Pointed::Object(id),
         UnderCursor::Ground { walkable, .. } => Pointed::Ground { walkable },
-    };
-    paragon_core::targeting_rules::aim_cursor_name(w, aim.shape, aim.target_type, pointed, portrait, pressed)
+    }
 }
 
 #[cfg(test)]
