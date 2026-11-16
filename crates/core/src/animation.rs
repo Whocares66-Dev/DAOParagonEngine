@@ -701,6 +701,107 @@ mod tests {
         assert_eq!(event_time_ms([(5, 0.0)], 5), Some(0));
         assert_eq!(event_time_ms([(5, 0.0004)], 5), Some(0));
     }
+
+    /// Fixture: sounds kept under the clip "walk" and one under "idle".
+    fn kept_sounds() -> Vec<(std::sync::Arc<str>, u32)> {
+        let (walk, idle): (std::sync::Arc<str>, std::sync::Arc<str>) = ("walk".into(), "idle".into());
+        vec![(walk.clone(), 1), (idle, 2), (walk, 3)]
+    }
+
+    /// Fixture: a tree set of these names, in order.
+    fn tree_set(names: &[&str]) -> trees::TreeSet {
+        let mut s = trees::TreeSet::default();
+        for n in names {
+            s.add(n);
+        }
+        s
+    }
+
+    /// `GetNodeLengthByName` (0x00A5EE50), read by `ReleaseClipAttachments` (0x00A603C0): the seconds times 1000.0
+    /// (0x00AEBC00, FMUL at 0x00A5EEA0) truncated (0x00A5EEA6): 1.5 s stops, 0.9 ms is 0 and stops nothing, 1 ms stops.
+    #[test]
+    fn get_node_length_by_name_0x00a5ee50_is_the_seconds_in_whole_milliseconds() {
+        use crate::audio::release_clip_attachments;
+        assert_eq!(release_clip_attachments(&mut kept_sounds(), "walk", 1.5), vec![1, 3]);
+        assert!(release_clip_attachments(&mut kept_sounds(), "walk", 0.0009).is_empty());
+        assert_eq!(release_clip_attachments(&mut kept_sounds(), "walk", 0.001), vec![1, 3]);
+    }
+
+    /// 0x00A5EEA0: the float's seconds times 1000.0 in double are exact, then truncated: a length one float step under
+    /// 1 ms is 0 ms, not rounded up to 1.
+    #[test]
+    fn get_node_length_by_name_0x00a5ee50_truncates_the_exact_product() {
+        let under_one_ms = f32::from_bits(0.001f32.to_bits() - 1);
+        assert!(f64::from(under_one_ms) * 1000.0 < 1.0);
+        assert!(crate::audio::release_clip_attachments(&mut kept_sounds(), "walk", under_one_ms).is_empty());
+    }
+
+    /// 0x00A5EE86, 0x00A5EEC0: no tree has the clip, the empty name asks every tree, none answers, and the -1.0 s
+    /// (`NO_CLIP_LENGTH`) is -1000 ms (`MISSING_NODE_MS`).
+    #[test]
+    fn get_node_length_by_name_0x00a5ee50_no_tree_with_the_clip_is_missing_node_ms() {
+        let s = tree_set(&["a", "b"]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let answer = s.ask("", |t| {
+            asked.borrow_mut().push(t.to_owned());
+            None::<f32>
+        });
+        assert_eq!(*asked.borrow(), ["a", "b"]);
+        let seconds = trees::model_animation_tree_get_clip_length(answer);
+        assert_eq!(seconds, trees::NO_CLIP_LENGTH);
+        assert_eq!((f64::from(seconds) * 1000.0) as i32, crate::cast::MISSING_NODE_MS);
+        // ReleaseClipAttachments' JLE at 0x00A6043F: -1000 ms stops nothing.
+        assert!(crate::audio::release_clip_attachments(&mut kept_sounds(), "walk", seconds).is_empty());
+    }
+
+    /// 0x00A5E730, 0x00A5EE97: the length is the first tree's, in the list's order, that has the clip; a later tree with
+    /// it is not asked.
+    #[test]
+    fn get_node_length_by_name_0x00a5ee50_takes_the_first_tree_with_the_clip() {
+        let mut s = tree_set(&["a", "b", "c"]);
+        let clips = [("b", 2.0f32), ("c", 3.0)];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let length = |t: &str| {
+            asked.borrow_mut().push(t.to_owned());
+            clips.iter().find(|c| c.0 == t).map(|c| c.1)
+        };
+        assert_eq!(s.ask("", length), Some(2.0));
+        assert_eq!(*asked.borrow(), ["a", "b"]);
+        s.move_tree("c", 0);
+        asked.borrow_mut().clear();
+        let length = |t: &str| {
+            asked.borrow_mut().push(t.to_owned());
+            clips.iter().find(|c| c.0 == t).map(|c| c.1)
+        };
+        assert_eq!(s.ask("", length), Some(3.0));
+        assert_eq!(*asked.borrow(), ["c"]);
+    }
+
+    /// `GetNodeLengthById` (0x00A5F7A0, the CALL at 0x00A5F800): no node of its own and an AnimName gives
+    /// `GetNodeLengthByName`'s -1000 ms for a clip no tree has; no AnimName never asks it, 0.
+    #[test]
+    fn get_node_length_by_name_0x00a5ee50_through_get_node_length_by_id() {
+        assert_eq!(get_node_length_by_id(ROW, None, true), crate::cast::MISSING_NODE_MS);
+        assert_eq!(crate::cast::MISSING_NODE_MS, -1000);
+        assert_eq!(get_node_length_by_id(ROW, None, false), 0);
+    }
+
+    /// `ReleaseClipAttachments` (0x00A603C0, JLE at 0x00A6043F) over this length: 0 ms or less drops the clip's sounds
+    /// unstopped, the others' kept; 1 ms or more stops them in the order kept.
+    #[test]
+    fn get_node_length_by_name_0x00a5ee50_through_release_clip_attachments() {
+        for seconds in [0.0, -0.0005, trees::NO_CLIP_LENGTH] {
+            let mut attached = kept_sounds();
+            assert!(crate::audio::release_clip_attachments(&mut attached, "walk", seconds).is_empty());
+            assert_eq!(attached, kept_sounds()[1..2]);
+        }
+        let mut attached = kept_sounds();
+        assert_eq!(
+            crate::audio::release_clip_attachments(&mut attached, "walk", 2.0),
+            vec![1, 3]
+        );
+        assert_eq!(attached, kept_sounds()[1..2]);
+    }
 }
 
 /// Contracts of a creature's animation play, through core's public API (the exe's address in each name): `CCObject::Play`
