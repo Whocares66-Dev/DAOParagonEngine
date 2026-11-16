@@ -1619,6 +1619,105 @@ mod tests {
         assert!(!effects.first[0].enabled);
     }
 
+    /// ReleaseRequirements 0x0045FAE0: a requirement no other dependent has enabled is switched off (0x0045FB9D).
+    #[test]
+    fn release_requirements_0x0045fae0_switches_off_an_unneeded_requirement() {
+        let mut effects = Effects::default();
+        effects
+            .area
+            .push(Instance::new(requiring("a", &["needed"]), Owner::Game));
+        effects
+            .area
+            .push(Instance::new(requiring("b", &["needed"]), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("needed", 0, 0, false), Owner::Game));
+        effects.area[0].enabled = false;
+        effects.area[1].enabled = false;
+        effects.release_requirements((List::Area, 0));
+        assert!(!effects.first[0].enabled);
+    }
+
+    /// Another dependent enabled holds the requirement on (the OR at 0x0045FB89, the skip at 0x0045FB97), whichever list
+    /// it sits in.
+    #[test]
+    fn release_requirements_0x0045fae0_keeps_a_requirement_another_enabled_dependent_needs() {
+        let mut effects = Effects::default();
+        effects
+            .area
+            .push(Instance::new(requiring("a", &["needed"]), Owner::Game));
+        effects
+            .last
+            .push(Instance::new(requiring("b", &["needed"]), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("needed", 0, 0, false), Owner::Game));
+        effects.area[0].enabled = false;
+        effects.release_requirements((List::Area, 0));
+        assert!(effects.first[0].enabled);
+    }
+
+    /// The releasing effect is skipped in its requirement's dependents (0x0045FB87): its own byte, still set, holds
+    /// nothing on.
+    #[test]
+    fn release_requirements_0x0045fae0_does_not_count_the_releasing_effect() {
+        let mut effects = Effects::default();
+        effects
+            .area
+            .push(Instance::new(requiring("a", &["needed"]), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("needed", 0, 0, false), Owner::Game));
+        assert!(effects.area[0].enabled);
+        effects.release_requirements((List::Area, 0));
+        assert!(!effects.first[0].enabled);
+        assert!(effects.area[0].enabled, "its own byte is not touched");
+    }
+
+    /// Each requirement released is given UpdateDependencies(2) (0x0045FBA6) after SetEnabled(false), whether it was on
+    /// or not: a chain is released to its base, through a link already off too.
+    #[test]
+    fn release_requirements_0x0045fae0_carries_down_a_chain_through_a_link_already_off() {
+        for mid_on in [true, false] {
+            let mut effects = Effects::default();
+            effects.area.push(Instance::new(requiring("a", &["mid"]), Owner::Game));
+            effects
+                .first
+                .push(Instance::new(requiring("mid", &["base"]), Owner::Game));
+            effects
+                .first
+                .push(Instance::new(named("base", 0, 0, false), Owner::Game));
+            effects.area[0].enabled = false;
+            effects.first[0].enabled = mid_on;
+            effects.release_requirements((List::Area, 0));
+            assert!(!effects.first[0].enabled);
+            assert!(!effects.first[1].enabled, "mid on: {mid_on}");
+        }
+    }
+
+    /// Each requirement is weighed on its own (the loop over +0x74, 0x0045FBB2): one another dependent holds stays on,
+    /// the other is released.
+    #[test]
+    fn release_requirements_0x0045fae0_weighs_each_requirement_alone() {
+        let mut effects = Effects::default();
+        effects
+            .area
+            .push(Instance::new(requiring("a", &["shared", "own"]), Owner::Game));
+        effects
+            .area
+            .push(Instance::new(requiring("b", &["shared"]), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("shared", 0, 0, false), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("own", 0, 0, false), Owner::Game));
+        effects.area[0].enabled = false;
+        effects.release_requirements((List::Area, 0));
+        assert!(effects.first[0].enabled);
+        assert!(!effects.first[1].enabled);
+    }
+
     /// `minlod` above the detail is skipped (0x004600B9), and with the frame effects off only an available effect runs
     /// (0x00456C70): da_colorfade alone in the game's files.
     #[test]
