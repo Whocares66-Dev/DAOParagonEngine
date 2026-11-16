@@ -212,20 +212,15 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00509FB0,Graphics::MaterialEffectParamTemp::Build,changed,True,False,b5-1113-103051-30288,3.15,8.9
 0x0050F0B0,Graphics::MaterialArtVector4f::GetType,cannot,False,False,b2-1113-141332-18144,1.32,2.8
 0x005111B0,GUI::ScaleformManager::ResizeView,changed,True,,b7-1115-224136-7880,1.72,3.9
-0x00511420,GUI::ScaleformManager::MouseOverInterface,changed,False,,b3-1116-034513-38920,0.3,1.1
 0x00511940,GUI::ScaleformManager::StopMovie,changed,True,,b5-1115-203459-7880,2.59,5.0
 0x00511990,GUI::ScaleformManager::HideMovie,changed,True,False,b4-1113-114857-18144,3.23,12.6
 0x005119F0,GUI::ScaleformManager::PlayOutro,changed,True,False,b6-1113-110440-18144,2.15,6.5
 0x00511A50,GUI::ScaleformManager::HandleMessage_StopMovieMessage,changed,True,False,b4-1113-114857-18144,2.86,10.6
-0x00512340,GUI::ScaleformManager::DispatchMouseDown,changed,False,,b3-1116-034513-38920,0.38,1.3
-0x00512480,GUI::ScaleformManager::DispatchMouseUp,changed,False,,b3-1116-034513-38920,0.34,1.0
 0x00514940,GUI::ScaleformManager::CreateMovieView,changed,True,True,b2-1112-155009-33992,3.22,12.8
 0x00515560,GUI::ScaleformManager::MoviesUnderPoint,changed,True,,b3-1116-041038-38920,1.33,2.9
-0x00515680,GUI::ScaleformManager::SendMouseMoves,changed,False,,b3-1116-034513-38920,0.61,2.2
 0x005159A0,GUI::ScaleformManager::StartDragging,changed,False,,b5-1115-203459-7880,0.42,0.9
 0x00515A70,GUI::ScaleformManager::LoadAtlasDescriptors,changed,True,True,b4-1113-004741-46964,2.67,6.5
 0x00516760,GUI::ScaleformManager::Update,changed,False,,b7-1116-010849-38920,0.89,2.3
-0x00518860,GuiMovie::SendMouseMove,changed,False,,b3-1116-034513-38920,0.28,0.9
 0x005191E0,GuiMovie::HasTokenObserverWithID,changed,False,,b9-1116-041032-38920,0.27,0.9
 0x00519230,GuiMovie::DeleteTokenObserversByID,cannot,False,,b9-1116-041032-38920,1.05,2.5
 0x00519340,GuiMovie::HasTokenObserver,changed,True,True,b6-1113-005748-46964,0.73,7.0
@@ -3849,6 +3844,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007FDD00,GUI::GUIPaperdoll::GetMorphSliderScales,changed,False,,b7-1116-033601-38920,0.6,2.0
 0x007FE330,GUI::GUIPaperdoll::GetEyeShapeTargets,changed,False,,b7-1116-033601-38920,0.47,1.4
 0x007FE610,GUI::GUIPaperdoll::GetNoseShapeCount,changed,False,,b7-1116-033601-38920,0.3,0.8
+0x007FE650,GUI::GUIPaperdoll::GetNoseShapeTarget,changed,False,,b11-1116-043218-38920,0.44,1.4
 0x007FE900,GUI::GUIPaperdoll::GetPortraitLookUpDown,changed,False,True,b6-1113-121204-18144,0.75,3.5
 0x007FE920,GUI::GUIPaperdoll::GetPortraitTurnLeftRight,changed,False,True,b6-1113-121204-18144,0.45,4.7
 0x007FE940,GUI::GUIPaperdoll::GetPortraitCameraDistance,changed,False,True,b6-1113-121204-18144,0.45,4.6
@@ -3856,6 +3852,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007FE980,GUI::GUIPaperdoll::GetPortraitMoveUpDown,changed,False,True,b6-1113-130027-18144,0.56,5.6
 0x007FE9A0,GUI::GUIPaperdoll::GetPortraitBackground,changed,False,False,b5-1113-004659-46964,3.07,5.1
 0x007FE9C0,GUI::GUIPaperdoll::GetPortraitExpression,changed,False,True,b6-1113-130027-18144,0.39,2.9
+0x007FE9E0,GUI::GUIPaperdoll::SliderValueFromWeight,changed,False,,b11-1116-043218-38920,0.7,2.2
+0x007FEBB0,GUI::GUIPaperdoll::SliderWeightFromValue,changed,False,,b11-1116-043218-38920,0.26,0.8
 0x007FEC70,GUI::GUIPaperdoll::TattooEntry::TattooEntry,changed,False,True,b4-1112-201614-10424,0.58,2.1
 0x007FEED0,GUI::GUIPaperdoll::ClearPlayerCharMorph,changed,False,,b3-1115-172105-7880,0.3,1.0
 0x007FF310,GUI::GUIPaperdoll::SetPortraitLookUpDown,changed,False,True,b6-1113-130027-18144,1.06,6.9
@@ -3874,6 +3872,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00802260,GUI::CharGenMorphConfig::StartElementCallback,changed,True,True,b2-1113-013544-46964,1.19,4.8
 0x00802290,GUI::CharGenMorphConfig::Load,changed,True,True,b2-1113-013544-46964,3.01,7.7
 0x00802AB0,GUI::GUIPaperdoll::SetMorphMaterialVector,cannot,False,False,b4-1113-110947-18144,1.52,3.0
+0x00802BF0,GUI::GUIPaperdoll::QueueMorphUpdate,changed,False,,b11-1116-043218-38920,0.41,1.0
 0x00802CD0,GUI::CharGenMorphConfig::CharGenMorphConfig,changed,True,True,b2-1113-013544-46964,0.7,2.0
 0x00802E60,GUI::ComposeMorphTask::Execute,changed,True,False,b6-1113-031341-28440,2.4,5.7
 0x00803000,GUI::GUIPaperdoll::CommitHeadMorph,changed,True,False,b6-1113-021730-40724,4.51,9.8
@@ -3881,6 +3880,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x008042D0,GUI::CharGenMorphConfig::Get,failed,True,False,b2-1113-013544-46964,2.49,10.0
 0x00804390,GUI::GUIPaperdoll::BuildTattooList,changed,False,True,b4-1112-201614-10424,1.93,3.9
 0x00804F60,GUI::GUIPaperdoll::SetTattooColor,changed,True,True,b4-1113-110947-18144,1.46,6.1
+0x00805F20,GUI::GUIPaperdoll::ReadSlidersFromRecipe,changed,True,,b11-1116-043218-38920,8.56,12.8
 0x00808040,GUI::GUIPaperdoll::ResetMorphEditor,changed,True,,b1-1116-035943-38920,5.29,9.3
 0x00808510,GUI::GUIPaperdoll::ApplySliderValues,changed,True,,b1-1116-035943-38920,3.72,6.8
 0x00809980,GUI::GUIPaperdoll::BuildMorphRecipe,changed,True,,b1-1116-035943-38920,3.56,6.8

@@ -362,6 +362,21 @@ class Rules(unittest.TestCase):
             port.batch_check(d, {}, os.path.join(d, "log"), [], "base")
         self.assertEqual(linted, ["paragon-core", "paragon --features remote"])
 
+    def test_a_batch_that_touches_the_interface_crate_has_it_linted(self):
+        linted = []
+
+        def cargo(*args, cwd=None, env=None):
+            if args[0] == "clippy":
+                linted.append(args[args.index("-p") + 1])
+            return 0, ""
+
+        diff = "diff --git a/crates/paragon-gui/src/pointer.rs b/crates/paragon-gui/src/pointer.rs\n+a\n"
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
+                port, cargo=cargo, sh=lambda *a, cwd=None: (0, "" if "lint.py" in " ".join(a) or "rules.py" in " ".join(a) else diff),
+                run_tests=lambda wt, env, tests: []):
+            port.batch_check(d, {}, os.path.join(d, "log"), [], "base")
+        self.assertEqual(linted, ["paragon-core", "paragon-gui"])
+
     def test_the_files_of_a_diff(self):
         self.assertEqual(port.files_of("diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"), ["crates/core/src/x.rs"])
 

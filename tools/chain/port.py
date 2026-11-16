@@ -554,6 +554,7 @@ def owners(wt, done, why):
 # from about 3.6 minutes to 6 and more and the run from about 65 functions an hour to 45, so they stay the train's
 # until that folder is one binary. The bindings' suite reads the install and stays the batch's own tests.
 APP = "crates/paragon/"  # the app's folder: a batch that touches it has the app linted at its check
+GUI = "crates/paragon-gui/"  # the interface crate: linted where touched, as the app (a warning there failed train 043437)
 CHECKED = {"crates/core/": ("paragon-core", ("--lib",), True),
            "crates/daolib-sys/": ("daolib-sys", ("--lib", "--tests"), False)}
 
@@ -621,6 +622,8 @@ def batch_check(wt, env, log, tests, since):
     # tests stay the train's.
     if any(f.startswith(APP) for f in touched):
         packages.append("paragon")
+    if any(f.startswith(GUI) for f in touched):
+        packages.append("paragon-gui")
     diff = sh("git", "diff", since, "HEAD", cwd=wt)[1]
     with open(log + ".diff", "w", encoding="utf-8") as f:
         f.write(diff)
