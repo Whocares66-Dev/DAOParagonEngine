@@ -3729,6 +3729,113 @@ mod tests {
         assert_eq!(w.interface.world_map.maps[&map].player, camp);
     }
 
+    /// Two maps, `wm_a` of the pins `p_camp` (area "camp_area") and `p_lot` (area "lot_area"), and `wm_b` of `p_b`, with no
+    /// player pin and no route: the world, the maps, and `wm_a`'s pins.
+    fn saved_maps() -> (World, (u32, u32), (u32, u32)) {
+        let mut w = World::default();
+        w.add_world_maps(vec![
+            fixture_map(
+                "wm_a",
+                vec![fixture_pin("p_camp", "camp_area"), fixture_pin("p_lot", "lot_area")],
+            ),
+            fixture_map("wm_b", vec![fixture_pin("p_b", "b_area")]),
+        ]);
+        let wm = &mut w.interface.world_map;
+        let (a, b) = (wm.map_tagged("wm_a").unwrap(), wm.map_tagged("wm_b").unwrap());
+        let pins = (wm.maps[&a].pins[0], wm.maps[&a].pins[1]);
+        for m in wm.maps.values_mut() {
+            m.player = OBJECT_INVALID;
+            m.before.clear();
+            m.after.clear();
+        }
+        (w, (a, b), pins)
+    }
+
+    /// The saved state of the map of tag `tag` among `world_map_routes`.
+    fn saved(w: &World, tag: &str) -> MapRoute {
+        let all = w.world_map_routes();
+        let mut of_tag = all.into_iter().filter(|r| r.0 == tag);
+        let route = of_tag.next().expect("the map is saved");
+        assert!(of_tag.next().is_none(), "the map is saved once");
+        route
+    }
+
+    /// `MapObject::SaveToStruct` 0x007C61B0 saves each map's tag (+0xA8, field 0x4190 at 0x007C6386): every map, once.
+    #[test]
+    fn save_to_struct_0x007c61b0_saves_each_maps_tag() {
+        let (w, ..) = saved_maps();
+        let mut tags: Vec<_> = w.world_map_routes().into_iter().map(|r| r.0).collect();
+        tags.sort();
+        assert_eq!(tags, ["wm_a", "wm_b"]);
+    }
+
+    /// 0x007C61B0 saves the player pin's area string (the pin's +0x158, field 0x4191 at 0x007C63AF), not its tag.
+    #[test]
+    fn save_to_struct_0x007c61b0_saves_the_player_pins_area() {
+        let (mut w, (a, _), (camp, lot)) = saved_maps();
+        w.interface.world_map.maps.get_mut(&a).unwrap().player = lot;
+        assert_eq!(saved(&w, "wm_a").1, "lot_area");
+        w.interface.world_map.maps.get_mut(&a).unwrap().player = camp;
+        assert_eq!(saved(&w, "wm_a").1, "camp_area");
+    }
+
+    /// 0x007C61B0 with no player pin (null at 0x007C6396) writes no field 0x4191: the saved player location is empty.
+    #[test]
+    fn save_to_struct_0x007c61b0_saves_no_player_location_without_a_player_pin() {
+        let (w, ..) = saved_maps();
+        assert_eq!(saved(&w, "wm_a").1, "");
+        assert_eq!(saved(&w, "wm_b").1, "");
+    }
+
+    /// 0x007C61B0 saves the route's points before the encounter (+0xFC) in their order in list 0x419C, each its x (0x419A)
+    /// and y (0x419B) (`MapTravelPoint::WriteToSave` 0x007C5790).
+    #[test]
+    fn save_to_struct_0x007c61b0_saves_the_points_before_in_order() {
+        let (mut w, (a, _), _) = saved_maps();
+        let before = vec![(3.0, 4.0), (1.0, 2.0), (5.5, 6.5)];
+        w.interface.world_map.maps.get_mut(&a).unwrap().before = before.clone();
+        let route = saved(&w, "wm_a");
+        assert_eq!((route.2, route.3), (before, vec![]));
+    }
+
+    /// 0x007C61B0 saves the route's points after the encounter (+0x118) in their order in list 0x419D, as x and y.
+    #[test]
+    fn save_to_struct_0x007c61b0_saves_the_points_after_in_order() {
+        let (mut w, (a, _), _) = saved_maps();
+        let after = vec![(9.0, 8.0), (7.0, 6.0)];
+        w.interface.world_map.maps.get_mut(&a).unwrap().after = after.clone();
+        let route = saved(&w, "wm_a");
+        assert_eq!((route.2, route.3), (vec![], after));
+    }
+
+    /// 0x007C61B0 saves a route of no points as empty lists (`ResizeList` with 0, 0x007C6291 and 0x007C631C), the map
+    /// saved all the same.
+    #[test]
+    fn save_to_struct_0x007c61b0_saves_an_empty_route_as_empty_lists() {
+        let (w, ..) = saved_maps();
+        assert_eq!(saved(&w, "wm_b"), ("wm_b".to_owned(), String::new(), vec![], vec![]));
+    }
+
+    /// The loader `MapObject::LoadFromSave` 0x007C7DD0 reads what 0x007C61B0 writes: the player pin, saved by its area,
+    /// comes back the first pin of that area (0x007C5D60), and both routes come back as they were.
+    #[test]
+    fn save_to_struct_0x007c61b0_what_it_saves_loads_back() {
+        let (mut w, (a, _), (_, lot)) = saved_maps();
+        let m = w.interface.world_map.maps.get_mut(&a).unwrap();
+        (m.player, m.before, m.after) = (lot, vec![(1.0, 2.0)], vec![(3.0, 4.0)]);
+        let routes = w.world_map_routes();
+        let (mut fresh, ..) = saved_maps();
+        fresh.restore_world_map_routes(&routes);
+        let wm = &fresh.interface.world_map;
+        let m = &wm.maps[&wm.map_tagged("wm_a").unwrap()];
+        assert_eq!(wm.pins[&m.player].def.tag, "p_lot");
+        assert_eq!(
+            (m.before.clone(), m.after.clone()),
+            (vec![(1.0, 2.0)], vec![(3.0, 4.0)])
+        );
+        assert_eq!(fresh.world_map_routes(), routes);
+    }
+
     #[test]
     fn the_maps_swap_only_when_both_are_set() {
         let (mut w, map, ..) = world();
