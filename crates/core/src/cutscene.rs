@@ -3175,6 +3175,50 @@ mod tests {
         assert_eq!((keep.min, keep.max), before);
     }
 
+    /// `GetExtendedGadOrientation` (0x007D3A90): with no extended entries the answer is the identity (`UnitW`, 0x007D3A99),
+    /// the loop never entered (0x007D3AC4).
+    #[test]
+    fn get_extended_gad_orientation_of_no_entries_is_the_identity() {
+        assert_eq!(get_extended_gad_orientation(&[]), Quat::IDENTITY);
+    }
+
+    /// `GetExtendedGadOrientation` (0x007D3A90): only an entry that is direct (word below 0) and sets ApplyFutureGads (+0x20)
+    /// is multiplied in (0x007D3B65..0x007D3B74); one without the flag, or a blend one of any weight, even 0, is skipped.
+    #[test]
+    fn get_extended_gad_orientation_takes_only_direct_entries_with_apply_future_gads() {
+        let entry = |weight: Option<f32>, future: bool| Extended {
+            position: Vec3::ZERO,
+            orientation: Quat::from_rotation_z(0.5),
+            weight,
+            future,
+        };
+        assert_eq!(
+            get_extended_gad_orientation(&[entry(None, true)]),
+            Quat::from_rotation_z(0.5)
+        );
+        assert_eq!(get_extended_gad_orientation(&[entry(None, false)]), Quat::IDENTITY);
+        assert_eq!(get_extended_gad_orientation(&[entry(Some(0.0), true)]), Quat::IDENTITY);
+        assert_eq!(get_extended_gad_orientation(&[entry(Some(1.0), true)]), Quat::IDENTITY);
+    }
+
+    /// `GetExtendedGadOrientation` (0x007D3A90): in list order, each entry goes on the left of the product,
+    /// `Multiply(out, entry, product)` (0x007D3B80), so the later entry's turn is applied after the earlier one's.
+    #[test]
+    fn get_extended_gad_orientation_puts_each_later_entry_on_the_left() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let entry = |orientation: Quat| Extended {
+            position: Vec3::ZERO,
+            orientation,
+            weight: None,
+            future: true,
+        };
+        let (about_z, about_x) = (Quat::from_rotation_z(quarter), Quat::from_rotation_x(quarter));
+        let product = get_extended_gad_orientation(&[entry(about_z), entry(about_x)]);
+        assert_eq!(product, about_x * about_z);
+        // +x turned a quarter about z is +y; then a quarter about x takes +y to +z.
+        assert!(near(product.rotate(Vec3::X), Vec3::Z), "{:?}", product.rotate(Vec3::X));
+    }
+
     /// `Stage::GetBounds` (0x007D2170): no places and no cameras is no bounds (0x007D21AD).
     #[test]
     fn stage_bounds_none_without_points() {
