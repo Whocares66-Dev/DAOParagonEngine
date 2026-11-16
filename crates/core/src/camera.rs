@@ -1199,7 +1199,8 @@ impl Camera {
     /// The pivot's height ramps with it over the same time (`FloatRamp::Begin` 0x0045E0C0 at +0x190): from the camera's
     /// height (+0x2C), or with an ease running from the ramp's value (+0x19C), toward the camera's height as it eases (the
     /// creature's height `BeginFocusEase` gives the ramp's end, its slot +0x1B0, is overwritten by each step before use).
-    /// With an ease running and the new creature beyond 15 m, the ease and its ramp stop; with none, nothing starts.
+    /// With an ease running and the new creature beyond 15 m, the ease and its ramp stop; with none, nothing starts and
+    /// nothing is written.
     /// The tactical view leaves a running ease and its ramp going (0x007709CE).
     pub fn target_switched(&mut self, from: Vec3, live: Vec3) {
         if self.is_tactical_view() {
@@ -1225,7 +1226,8 @@ impl Camera {
             let running = self.easing.is_some();
             // With an ease running it starts from the eased place (+0x160), not the old creature (0x007707D0).
             let from = self.eased_at.filter(|_| running).unwrap_or(from);
-            let d = (from - live).length();
+            // `Vector4f::Distance` (0x004519D0, the calls at 0x00770820 and 0x00770907): x, y and z.
+            let d = from.distance(live);
             if d <= FOCUS_EASE_MAX_DISTANCE {
                 // Worked on the x87 stack (0x0077087F..0x00770885) and stored as a float once (0x007708A1).
                 let wide = (1.0 - f64::from(d) / f64::from(FOCUS_EASE_MAX_DISTANCE)) * f64::from(FOCUS_EASE_SECONDS);
@@ -1237,7 +1239,9 @@ impl Camera {
                 let start = if running { self.ramped } else { self.height };
                 self.height_ramp = Some((start, 0.0, length));
                 self.ramped = start;
-            } else {
+            } else if running {
+                // Only a running ease is stopped, its ramp with it (+0x188, +0x1AC, 0x00770841..0x00770867); with none
+                // the far creature leaves at 0x007709A1 with nothing written, a ramp still going included.
                 self.easing = None;
                 self.height_ramp = None;
             }
@@ -3039,13 +3043,15 @@ mod tests {
     }
 
     /// `BeginFocusEase` 0x007707D0 with an ease running and the new creature over 15 m from its place: the ease and its
-    /// ramp stop (0x00770841..0x00770874), the ease's place left as it was; the old creature being near changes nothing.
+    /// ramp stop (0x00770841..0x00770874), the ease's place and the ramp's value (+0x19C) left as they were; the old
+    /// creature being near changes nothing.
     #[test]
     fn begin_focus_ease_0x007707d0_running_and_far_stops_the_ease() {
         let mut cam = easing_at(Vec3::ZERO);
         cam.target_switched(Vec3::new(19.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0));
         assert_eq!((cam.easing, cam.height_ramp), (None, None));
         assert_eq!(cam.eased_at, Some(Vec3::ZERO));
+        assert_eq!(cam.ramped, 0.9);
     }
 
     /// `BeginFocusEase` 0x007707D0, no ease running and the new creature over 15 m away (0x00770924): nothing starts and
@@ -3060,6 +3066,32 @@ mod tests {
         cam.target_switched(Vec3::ZERO, Vec3::new(16.0, 0.0, 0.0));
         assert_eq!((cam.easing, cam.eased_at, cam.height_ramp), (None, None, None));
         assert_eq!(cam.ramped, 0.9);
+        // A ramp still going with no ease (+0x1AC set, +0x188 clear) is not stopped: the exit at 0x007709A1 writes nothing.
+        let mut cam = Camera {
+            easing: None,
+            ..easing_at(Vec3::new(1.0, 1.0, 1.0))
+        };
+        cam.target_switched(Vec3::ZERO, Vec3::new(16.0, 0.0, 0.0));
+        assert_eq!(cam.easing, None);
+        assert_eq!(cam.eased_at, Some(Vec3::new(1.0, 1.0, 1.0)));
+        assert_eq!((cam.height_ramp, cam.ramped), (Some((2.0, 0.1, 0.5)), 0.9));
+    }
+
+    /// `BeginFocusEase` 0x007707D0 measures with `Vector4f::Distance` (0x004519D0, the calls at 0x00770820 and
+    /// 0x00770907): x, y and z. A creature 5 m straight up eases 0.4 s; one 12 m along and 12 m up is past 15 m, though
+    /// 12 m on the ground, and begins nothing; with an ease running the height counts from its place as well.
+    #[test]
+    fn begin_focus_ease_0x007707d0_distance_counts_height() {
+        let mut cam = Camera::default();
+        cam.target_switched(Vec3::ZERO, Vec3::new(0.0, 0.0, 5.0));
+        let length = cam.easing.unwrap().2;
+        assert!((length - 0.4).abs() < 1e-6, "{length}");
+        let mut cam = Camera::default();
+        cam.target_switched(Vec3::ZERO, Vec3::new(12.0, 0.0, 12.0));
+        assert_eq!((cam.easing, cam.height_ramp), (None, None));
+        let mut cam = easing_at(Vec3::new(0.0, 0.0, -12.0));
+        cam.target_switched(Vec3::ZERO, Vec3::new(12.0, 0.0, 0.0));
+        assert_eq!((cam.easing, cam.height_ramp), (None, None));
     }
 
     /// `BeginFocusEase` 0x007707D0 twice before the ease's first step: the second starts from where the first began, the
