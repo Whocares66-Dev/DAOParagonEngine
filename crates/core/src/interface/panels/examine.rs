@@ -60,16 +60,73 @@ mod tests {
         assert_eq!(tree.get("GUIItemExamine.CheckRequirements"), Some("0".into()));
     }
 
-    /// The constructor gives only the starting values: the show (0x00720010) writes the three, and they read back as
-    /// written.
+    /// The message's token (+4) is written to `ItemToken` (+0xC0, slot 0x54 at 0x0072002B) and reads back as written.
     #[test]
-    fn gui_item_examine_0x00720460_written_attributes_read_as_written() {
+    fn handle_message_show_item_examine_message_0x00720010_writes_the_item_token() {
         let mut tree = Tree::default();
-        show(&mut tree, "17 1 1");
+        show(&mut tree, "17 0 0");
         assert_eq!(tree.get("GUIItemExamine.ItemToken"), Some("17".into()));
+    }
+
+    /// The message's byte +0x20 is written to `RightSide` (+0xE8, 0x00720041): set is 1, clear is 0.
+    #[test]
+    fn handle_message_show_item_examine_message_0x00720010_writes_right_side() {
+        let mut tree = Tree::default();
+        show(&mut tree, "17 1 0");
         assert_eq!(tree.get("GUIItemExamine.RightSide"), Some("1".into()));
+        show(&mut tree, "17 0 0");
+        assert_eq!(tree.get("GUIItemExamine.RightSide"), Some("0".into()));
+    }
+
+    /// The message's byte +0x21 is written to `CheckRequirements` (+0xF8, 0x00720057), apart from `RightSide`.
+    #[test]
+    fn handle_message_show_item_examine_message_0x00720010_writes_check_requirements() {
+        let mut tree = Tree::default();
+        show(&mut tree, "17 0 1");
         assert_eq!(tree.get("GUIItemExamine.CheckRequirements"), Some("1".into()));
-        assert!(tree.up(Screen::ItemExamine));
+        assert_eq!(tree.get("GUIItemExamine.RightSide"), Some("0".into()));
+        show(&mut tree, "17 1 0");
+        assert_eq!(tree.get("GUIItemExamine.CheckRequirements"), Some("0".into()));
+        assert_eq!(tree.get("GUIItemExamine.RightSide"), Some("1".into()));
+    }
+
+    /// `ShowAndPushScene(0x3A)` (0x0072006D) pushes the scene over the one up without popping it: the inventory stays the
+    /// base, and ItemExamine is on top.
+    #[test]
+    fn handle_message_show_item_examine_message_0x00720010_pushes_over_the_screen_up() {
+        let mut tree = Tree::default();
+        tree.show_screen(Screen::Inventory);
+        show(&mut tree, "17 1 1");
+        assert_eq!(tree.screen, Screen::Inventory);
+        assert!(tree.up(Screen::Inventory));
+        assert_eq!(tree.top(), Screen::ItemExamine);
+        assert_eq!(tree.pushed, vec![Screen::ItemExamine]);
+    }
+
+    /// `ShowAndPushScene` keeps the ring's last menu (+0x1D0) only for a scene in the ring (+0x1D4); ItemExamine is not,
+    /// so the last menu stays the one shown before.
+    #[test]
+    fn handle_message_show_item_examine_message_0x00720010_leaves_the_rings_last_menu() {
+        assert!(!crate::interface::tree::CYCLE.contains(&Screen::ItemExamine));
+        let mut tree = Tree::default();
+        tree.show_screen(Screen::Journal);
+        tree.remember_ring(Screen::Journal);
+        show(&mut tree, "17 0 0");
+        assert_eq!(tree.last_ring(), Screen::Journal);
+    }
+
+    /// A second show while the scene is up writes the new values; the scene stays over the same screen.
+    #[test]
+    fn handle_message_show_item_examine_message_0x00720010_a_second_show_rewrites_the_values() {
+        let mut tree = Tree::default();
+        tree.show_screen(Screen::Inventory);
+        show(&mut tree, "17 1 1");
+        show(&mut tree, "23 0 0");
+        assert_eq!(tree.get("GUIItemExamine.ItemToken"), Some("23".into()));
+        assert_eq!(tree.get("GUIItemExamine.RightSide"), Some("0".into()));
+        assert_eq!(tree.get("GUIItemExamine.CheckRequirements"), Some("0".into()));
+        assert_eq!(tree.screen, Screen::Inventory);
+        assert_eq!(tree.top(), Screen::ItemExamine);
     }
 
     /// A show with no token writes nothing: the constructor's values stay.
