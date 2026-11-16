@@ -350,8 +350,8 @@ impl Tree {
         true
     }
 
-    /// The book's show and hide on `GUIBookback`'s switches: going up or going away it starts with its contents hidden
-    /// (OnShow 0x007169D0, `SetShowBookBack(false)` 0x0060B1CD, Close 0x00717090), until its frame 2 asks for them
+    /// The book's show and hide on `GUIBookback`'s switches: going away, or going up on a back not shown, it starts with
+    /// its contents hidden (`SetShowBookBack(false)` 0x0060B1CD, OnShow 0x007169D0, Close 0x00717090), until its frame 2 asks for them
     /// ([`Self::book_message`]). The world map serving as the loading screen (`GameModeLoading::UseWorldMapAsScreen`
     /// 0x006C60D5) turns the black backing on, its close (0x0072EF61) off. `was_up` and `was_map` are the book's and the
     /// world map's state at the last call, kept by the caller.
@@ -360,9 +360,13 @@ impl Tree {
         let up = t.book_up();
         if up != *was_up {
             *was_up = up;
-            t.bookback.show_contents = false;
-            // `SetShowBookBack` (0x0060B1A0): the book's scenes shown with the screen, closed when it goes.
+            // `SetShowBookBack` (0x0060B1A0): the book's scenes shown with the screen, its contents hidden when it goes.
             if up {
+                // OnShow (0x007169D0) hides the contents only on a back not yet shown (+0xBC, JNZ 0x007169DA);
+                // `SetShowBookBack(true)` itself leaves them (JNZ 0x0060B1BC).
+                if !t.bookback.back_up {
+                    t.bookback.show_contents = false;
+                }
                 t.bookback.book_shown();
             } else {
                 t.bookback.book_hidden();
@@ -550,6 +554,64 @@ mod tests {
         assert!(t.book_message("GUIBookback.HideBookBack", 0));
         assert!(!t.bookback.back_up);
         assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+    }
+
+    /// `SetShowBookBack` (0x0060B1A0) sets the ShowBookBack attribute to `show` (slot +0x54 at 0x0060B1B8): the movie
+    /// reads 1 once the book comes up and 0 once it goes.
+    #[test]
+    fn set_show_book_back_0x0060b1a0_sets_the_attribute() {
+        let mut t = book_tree();
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("1"));
+        t.screen = Screen::None;
+        t.book_scene(&mut was_up, &mut was_map);
+        assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("0"));
+        // Cleared, the outro's HideBookBack (0x00717120) now closes the back.
+        assert!(t.bookback.back_up);
+        t.book_message("HideBookBack", 0);
+        assert!(!t.bookback.back_up);
+    }
+
+    /// `SetShowBookBack(false)` gives scene 0x3B `SetShowContents(false)` (0x0060B1D1): the contents go, while ShowBlack
+    /// and both book scenes stay as they were.
+    #[test]
+    fn set_show_book_back_0x0060b1a0_false_hides_only_the_contents() {
+        let mut t = book_tree();
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        t.book_message("ShowBookContents", 0);
+        t.book_message("ShowBookFront", 0);
+        t.bookback.show_black = true;
+        t.screen = Screen::None;
+        t.book_scene(&mut was_up, &mut was_map);
+        assert_eq!(
+            t.bookback,
+            BookBack {
+                show_contents: false,
+                show_black: true,
+                front_up: true,
+                back_up: true,
+            }
+        );
+        assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+    }
+
+    /// `SetShowBookBack(true)` jumps past SetShowContents (JNZ 0x0060B1BC), and the back's OnShow (0x007169D0) does nothing
+    /// on a back still shown: the book coming back up during its outro keeps the contents as they are.
+    #[test]
+    fn set_show_book_back_0x0060b1a0_true_leaves_the_contents() {
+        let mut t = book_tree();
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        t.screen = Screen::None;
+        t.book_scene(&mut was_up, &mut was_map);
+        assert!(t.bookback.back_up, "the outro has not hidden the back yet");
+        t.book_message("ShowBookContents", 0);
+        t.screen = Screen::Skills;
+        t.book_scene(&mut was_up, &mut was_map);
+        assert!(t.bookback.show_contents);
+        assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("1"));
     }
 
     /// The contents hidden by a show come back only on `ShowBookContents` (0x00716A40) after it: shown, the book's

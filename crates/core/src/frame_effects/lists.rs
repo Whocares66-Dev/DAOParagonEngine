@@ -1137,6 +1137,28 @@ mod tests {
         assert_eq!(e.book_state, BLUR_OFF);
     }
 
+    /// `SetShowBookBack` (0x0060B1A0) ends in `SetBlurState(!show)` (SETZ 0x0060B1DB, JMP 0x0064C420): the book coming up
+    /// fades the blur in (mode 0, enabled, FadeDirection 0), its going fades it out from the time now (mode 1).
+    #[test]
+    fn set_show_book_back_0x0060b1a0_blur_mode_is_not_show() {
+        let mut e = book_effects();
+        let (mut was_up, mut was_back) = (false, false);
+        e.book_blur(true, &mut was_up, true, &mut was_back);
+        assert_eq!(e.book_state, 0);
+        assert!(e.last[0].enabled);
+        assert_eq!(e.last[0].get("FadeDirection"), 0.0);
+        e.begin_frame(0.5, false);
+        e.book_blur(false, &mut was_up, true, &mut was_back);
+        assert_eq!(e.book_state, 1);
+        assert!(e.last[0].enabled, "a fade out, not off");
+        assert_eq!(e.last[0].get("FadeDirection"), 1.0);
+        assert_eq!(e.last[0].get("FadeOutStart"), e.last[0].time);
+        // Up again: mode 0 fades it back in.
+        e.book_blur(true, &mut was_up, true, &mut was_back);
+        assert_eq!(e.book_state, 0);
+        assert_eq!(e.last[0].get("FadeDirection"), 0.0);
+    }
+
     /// While a book screen is up the back is held (no close): the blur keeps its fade-in state.
     #[test]
     fn close_0x00717090_none_while_the_book_is_up_keeps_the_blur() {
