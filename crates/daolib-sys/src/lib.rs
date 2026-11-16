@@ -8955,6 +8955,99 @@ mod conversation_get_line_active_key_tag_tests {
 }
 
 #[cfg(test)]
+mod conversation_get_line_speaker_tag_tests {
+    //! `Conversation::GetLineSpeakerTag` (0x007F03D0): a line's speaker tag is its field 0x2FAA string as written, the
+    //! empty string where it has none.
+    use super::Conversation;
+    use super::conversation_end_plot_guid_tests::{Field, file, text};
+
+    /// A line's speaker tag (`PUSH 0x2faa` at 0x007F03F0).
+    const SPEAKER: u32 = 0x2FAA;
+    /// The root's list of lines (DAOLib dao/core/Conversation.h `kLineList`).
+    const LINE_LIST: u32 = 12002;
+    /// A GFF4 field's flags: a list, a struct, and a reference whose slot is an offset into the data (DAOLib dao/core/Gff4.h
+    /// `kList`, `kStruct`, `kReference`).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const REFERENCE: u32 = 0x2000;
+    /// A GFF4 field's type: a string, its slot an offset into the data (DAOLib dao/core/Gff4.h `Type::String`).
+    const STRING: u32 = 14;
+    /// The line template's index in the files these tests write.
+    const NTRY: u32 = 1;
+
+    /// A conversation of lines whose speaker slots hold the given offsets into the data, followed by `strings`; with
+    /// `field` false the line template has no speaker field.
+    fn with_slots(slots: &[u32], strings: &[u8], field: bool) -> Conversation {
+        let root: &[Field] = &[(LINE_LIST, NTRY | ((LIST | STRUCT | REFERENCE) << 16), 0)];
+        let with_speaker: &[Field] = &[(SPEAKER, STRING, 0)];
+        let line: &[Field] = if field { with_speaker } else { &[] };
+        let n = slots.len() as u32;
+        let lines_at = 8 + 4 * n;
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(n.to_le_bytes());
+        for i in 0..n {
+            data.extend((lines_at + 4 * i).to_le_bytes());
+        }
+        for s in slots {
+            data.extend(s.to_le_bytes());
+        }
+        data.extend(strings);
+        Conversation::parse(&file(&[(b"ROOT", 4, root), (b"NTRY", 4, line)], &data)).expect("a conversation")
+    }
+
+    /// A conversation of lines with the given speaker tags.
+    fn with_speakers(tags: &[&str]) -> Conversation {
+        let n = tags.len() as u32;
+        let mut at = 8 + 8 * n;
+        let mut slots = Vec::new();
+        let mut strings = Vec::new();
+        for tag in tags {
+            let t = text(tag);
+            slots.push(at);
+            at += t.len() as u32;
+            strings.extend(t);
+        }
+        with_slots(&slots, &strings, true)
+    }
+
+    /// Each line's speaker tag.
+    fn speakers(c: &Conversation) -> Vec<String> {
+        c.lines
+            .iter()
+            .map(|l| l.as_ref().expect("a line").speaker.clone())
+            .collect()
+    }
+
+    /// The tag is the field's string as written (ReadStringPtr 0x00456370 at 0x007F0410): nothing resolved, case kept.
+    #[test]
+    fn get_line_speaker_tag_0x007f03d0_is_the_fields_string_as_written() {
+        let c = with_speakers(&["OWNER", "PLAYER", "Guard_01"]);
+        assert_eq!(speakers(&c), ["OWNER", "PLAYER", "Guard_01"]);
+    }
+
+    /// A line without the field has the empty tag (the out pointer starts at 0x00ADEF14, 0x007F03E1).
+    #[test]
+    fn get_line_speaker_tag_0x007f03d0_a_line_without_the_field_has_the_empty_tag() {
+        let c = with_slots(&[0, 0], &[], false);
+        assert_eq!(speakers(&c), ["", ""]);
+    }
+
+    /// A reference of -1 is the empty tag (ReadStringPtrAt 0x00456140: `CMP EAX,-0x1` at 0x0045614B gives 0x00ADEF14).
+    #[test]
+    fn get_line_speaker_tag_0x007f03d0_a_reference_of_minus_one_is_the_empty_tag() {
+        let c = with_slots(&[u32::MAX], &[], true);
+        assert_eq!(speakers(&c), [""]);
+    }
+
+    /// Each line has its own tag (GetLine 0x0068D840 at 0x007F03E9 on the line's index).
+    #[test]
+    fn get_line_speaker_tag_0x007f03d0_each_line_has_its_own_tag() {
+        let c = with_speakers(&["a", "", "b"]);
+        assert_eq!(speakers(&c), ["a", "", "b"]);
+    }
+}
+
+#[cfg(test)]
 mod conversation_get_line_active_value_tag_tests {
     //! `Conversation::GetLineActiveValueTag` (0x007EFF80): a line's switch `index` has as its value the dword of field 0x2F47
     //! of entry `index` of its ConversationLineActive list, 0 where the entry has no such field.
