@@ -129,6 +129,44 @@ pub fn creature_can_glow(
         || o.state.get("combat_state").copied().unwrap_or(0) != 0
 }
 
+/// `GameModeExplore::UpdateHoverObject` (0x0070D170), from the explore (and combat) mode's update: the object
+/// `SetHoverObject` (0x0070C040) is handed, [`set_mouse_over`]'s `hovered`, for `cursor` the object under the cursor (the
+/// mode's +0xCC) and `over_gui` the interface's slot 0x11C (the pointer over it).
+///
+/// While a target is selected (`g_selectedTarget` 0x00C06794 not -1, `selected`) it returns at once (0x0070D17A), the hover
+/// left at what `SelectTarget` (0x0070D154) gave it: the selected target. Else, where the cursor object is a creature
+/// (`GetCreatureById` 0x005D58C0) and the pointer is not over the interface: the creature (its own id, +0x4, at
+/// 0x0070D224, or the cursor id at 0x0070D238: the same) when its shown-in-room byte (+0x23C, [`Object::shown_in_room`])
+/// is set, its +0x70 holder's slot 0x6C (`CCObject::IsActive` 0x00699FA0, [`Object::is_active`]) answers true, and it is
+/// alive (slot 0x1D0, `IsDead`) or has a lootable body bag (`HasLootableBodyBag` 0x006AB100, [`crate::lootable_body_bag`]);
+/// else none (0x0070D29A), the placeable test not reached. Its interactive byte (+0x42C) is not asked. Where it is no
+/// creature, or the pointer is over the interface: a placeable (`GetPlaceableById` 0x005D5B40) with the pointer not over
+/// the interface, +0x23C set, active, and its interactive byte (+0x42C, [`interactive`]) set, as [`can_glow`]; else none.
+pub fn update_hover_object(
+    world: &crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    selected: Option<u32>,
+    cursor: Option<u32>,
+    over_gui: bool,
+) -> Option<u32> {
+    if selected.is_some() {
+        return selected;
+    }
+    let id = cursor?;
+    let o = world.get(id)?;
+    if over_gui {
+        return None;
+    }
+    match o.kind {
+        crate::world::ObjectType::Creature => (o.shown_in_room
+            && o.is_active()
+            && (!world.creature_dead(id) || crate::lootable_body_bag(world, data, id).is_some()))
+        .then_some(id),
+        crate::world::ObjectType::Placeable => can_glow(o, o.shown_in_room).then_some(id),
+        _ => None,
+    }
+}
+
 /// The level `CCObject::UpdateGlow` (0x006965E0) hands the object's slot 0x1B8, which draws it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlowLevel {
@@ -376,6 +414,153 @@ mod tests {
         assert!(!creature_can_glow(&w, None, c), "no state controller");
         w.get_mut(bag).unwrap().inventory.clear();
         assert!(!creature_can_glow(&w, Some(&BagTables), c), "an empty bag");
+    }
+
+    /// A world for `UpdateHoverObject` (0x0070D170): a living creature and a placeable, each shown in its room (+0x23C),
+    /// active and interactive (+0x42C), outside combat.
+    fn hover_world() -> (World, u32, u32) {
+        let (mut w, c) = glow_world();
+        w.interface.game_mode = crate::GameMode::Explore;
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        for id in [c, p] {
+            let o = w.get_mut(id).unwrap();
+            o.shown_in_room = true;
+            o.active = true;
+            o.state.insert("interactive", 1);
+        }
+        (w, c, p)
+    }
+
+    /// 0x0070D170-0x0070D17A: while `g_selectedTarget` (0x00C06794) is not -1 it returns at once, the hover left at the
+    /// selected target, whatever is under the cursor or the pointer over the interface.
+    #[test]
+    fn update_hover_object_0x0070d170_returns_at_once_while_a_target_is_selected() {
+        let (w, c, p) = hover_world();
+        assert_eq!(update_hover_object(&w, None, Some(c), Some(p), false), Some(c));
+        assert_eq!(update_hover_object(&w, None, Some(c), None, true), Some(c));
+        assert_eq!(update_hover_object(&w, None, Some(p), Some(c), false), Some(p));
+    }
+
+    /// 0x0070D24A-0x0070D24C: no creature and no placeable by the cursor id (none, or one gone) gives `SetHoverObject(-1)`.
+    #[test]
+    fn update_hover_object_0x0070d170_no_cursor_object_hovers_none() {
+        let (w, _, _) = hover_world();
+        assert_eq!(update_hover_object(&w, None, None, None, false), None);
+        assert_eq!(update_hover_object(&w, None, None, Some(9999), false), None);
+    }
+
+    /// 0x0070D1CB-0x0070D241: a living creature, shown (+0x23C) and active (slot 0x6C), the pointer not over the interface,
+    /// is the hover.
+    #[test]
+    fn update_hover_object_0x0070d170_a_shown_active_living_creature_is_the_hover() {
+        let (w, c, _) = hover_world();
+        assert_eq!(update_hover_object(&w, None, None, Some(c), false), Some(c));
+    }
+
+    /// 0x0070D1EA-0x0070D22F: a dead creature (slot 0x1D0) is the hover, its own id, with a lootable body bag
+    /// (`HasLootableBodyBag` 0x006AB100); without one the hover is none (0x0070D203).
+    #[test]
+    fn update_hover_object_0x0070d170_a_corpse_is_the_hover_by_its_lootable_body_bag() {
+        let (mut w, c, _) = hover_world();
+        w.set_dead_for_test(c, true);
+        assert_eq!(
+            update_hover_object(&w, Some(&BagTables), None, Some(c), false),
+            None,
+            "no bag"
+        );
+        let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+        w.get_mut(bag).unwrap().inventory.push(item);
+        w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        assert_eq!(
+            update_hover_object(&w, Some(&BagTables), None, Some(c), false),
+            Some(c),
+            "the corpse, not its bag"
+        );
+        assert_eq!(
+            update_hover_object(&w, None, None, Some(c), false),
+            None,
+            "no state controller: no action"
+        );
+        w.get_mut(bag).unwrap().inventory.clear();
+        assert_eq!(
+            update_hover_object(&w, Some(&BagTables), None, Some(c), false),
+            None,
+            "an empty bag"
+        );
+    }
+
+    /// 0x0070D1D1, 0x0070D1E4: a creature not shown in its room (+0x23C) or not active gives none.
+    #[test]
+    fn update_hover_object_0x0070d170_a_hidden_or_inactive_creature_hovers_none() {
+        let (mut w, c, _) = hover_world();
+        w.get_mut(c).unwrap().shown_in_room = false;
+        assert_eq!(update_hover_object(&w, None, None, Some(c), false), None, "not shown");
+        w.get_mut(c).unwrap().shown_in_room = true;
+        w.get_mut(c).unwrap().active = false;
+        assert_eq!(update_hover_object(&w, None, None, Some(c), false), None, "not active");
+        w.get_mut(c).unwrap().active = true;
+        w.get_mut(c).unwrap().deactivating = true;
+        assert_eq!(
+            update_hover_object(&w, None, None, Some(c), false),
+            None,
+            "a deactivation pending"
+        );
+    }
+
+    /// The creature path (0x0070D1CB-0x0070D241) reads no +0x42C: a creature made not interactive is still the hover.
+    #[test]
+    fn update_hover_object_0x0070d170_a_creatures_interactive_byte_is_not_asked() {
+        let (mut w, c, _) = hover_world();
+        w.get_mut(c).unwrap().state.insert("interactive", 0);
+        assert_eq!(update_hover_object(&w, None, None, Some(c), false), Some(c));
+    }
+
+    /// 0x0070D1C9, 0x0070D266: with the pointer over the interface (its slot 0x11C) neither a creature nor a placeable is
+    /// the hover.
+    #[test]
+    fn update_hover_object_0x0070d170_over_the_interface_hovers_none() {
+        let (w, c, p) = hover_world();
+        assert_eq!(update_hover_object(&w, None, None, Some(c), true), None);
+        assert_eq!(update_hover_object(&w, None, None, Some(p), true), None);
+    }
+
+    /// 0x0070D268-0x0070D291: a placeable shown (+0x23C), active and interactive (+0x42C) is the hover.
+    #[test]
+    fn update_hover_object_0x0070d170_a_shown_active_interactive_placeable_is_the_hover() {
+        let (w, _, p) = hover_world();
+        assert_eq!(update_hover_object(&w, None, None, Some(p), false), Some(p));
+    }
+
+    /// 0x0070D26E, 0x0070D27D, 0x0070D286: a placeable not shown, not active or not interactive gives none.
+    #[test]
+    fn update_hover_object_0x0070d170_a_placeable_failing_a_test_hovers_none() {
+        let (mut w, _, p) = hover_world();
+        w.get_mut(p).unwrap().shown_in_room = false;
+        assert_eq!(update_hover_object(&w, None, None, Some(p), false), None, "not shown");
+        w.get_mut(p).unwrap().shown_in_room = true;
+        w.get_mut(p).unwrap().active = false;
+        assert_eq!(update_hover_object(&w, None, None, Some(p), false), None, "not active");
+        w.get_mut(p).unwrap().active = true;
+        w.get_mut(p).unwrap().state.insert("interactive", 0);
+        assert_eq!(
+            update_hover_object(&w, None, None, Some(p), false),
+            None,
+            "not interactive"
+        );
+    }
+
+    /// 0x0070D24C: an object neither a creature nor a placeable (an item, a trigger) gives none.
+    #[test]
+    fn update_hover_object_0x0070d170_any_other_kind_hovers_none() {
+        let (mut w, _, _) = hover_world();
+        for kind in [ObjectType::Item, ObjectType::Trigger] {
+            let id = w.add(kind, "x", "x", w.module(), Vec3::ZERO);
+            let o = w.get_mut(id).unwrap();
+            o.shown_in_room = true;
+            o.active = true;
+            assert_eq!(update_hover_object(&w, None, None, Some(id), false), None, "{kind:?}");
+        }
     }
 
     /// 0x006AD227-0x006AD233: the controlled creature (`IsControlled` 0x006A7D30) glows in combat mode with nothing else.

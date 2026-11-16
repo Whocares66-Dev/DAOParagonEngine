@@ -109,40 +109,29 @@ fn highlight_key(
     }
 }
 
-/// 0x0070D170 (`UpdateHoverObject`; `UpdateHighlightedObject` 0x0070D6E0, from the update at 0x00713071, moves the explore
-/// mode's +0x6F0 to the cursor object (+0xCC): the old one's slot 0x1AC with 0, the new one's with 1, here the `hover` below):
-/// the object under the cursor that glows for it. The explore mode's update marks it (0x0070F600 →
-/// 0x0070C040), so it is marked only in the explore and combat modes (GameModeCombat inherits it): in a conversation or a
-/// cutscene nothing under the cursor glows.
+/// 0x0070D170 (`UpdateHoverObject`, [`paragon_core::use_rules::update_hover_object`]; `UpdateHighlightedObject` 0x0070D6E0,
+/// from the update at 0x00713071, moves the explore mode's +0x6F0 to the cursor object (+0xCC): the old one's slot 0x1AC
+/// with 0, the new one's with 1, here the `hover` below): the object under the cursor that glows for it. The explore
+/// mode's update marks it (0x0070F600 → 0x0070C040), so it is marked only in the explore and combat modes (GameModeCombat
+/// inherits it): in a conversation or a cutscene nothing under the cursor glows.
 fn hover(
     under: Res<UnderCursor>,
     over: Res<crate::ui::hud::PointerOverGui>,
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    shown: Query<(&ScriptObject, &Visibility)>,
     selected: Res<crate::input::target_cycle::SelectedTarget>,
     mut glow: ResMut<ObjectGlow>,
 ) {
     let w = &world.0;
-    let drawn = |id: u32| shown.iter().any(|(o, v)| o.0 == id && *v != Visibility::Hidden);
-    // `UpdateHoverObject` returns at once while `g_selectedTarget` is not -1 (0x0070D170: `CMP [0x00C06794], -1 / JNZ` to the
-    // return), the hover being what `SelectTarget` set (`SetHoverObject(id)`, 0x0070D154): the selected target.
-    let selected = selected.0.filter(|_| w.interface.game_mode.is_explore_or_combat());
-    let now = if selected.is_some() {
-        selected
-    } else {
-        match *under {
-            UnderCursor::Object(id) if w.interface.game_mode.is_explore_or_combat() && !over.over && drawn(id) => {
-                w.get(id).and_then(|o| match o.kind {
-                    paragon_core::ObjectType::Creature => (!w.creature_dead(id)
-                        || crate::scripting::install_data::lootable_body_bag(w, &install.0, id).is_some())
-                    .then_some(id),
-                    paragon_core::ObjectType::Placeable => interactive(o).then_some(id),
-                    _ => None,
-                })
-            }
+    let now = if w.interface.game_mode.is_explore_or_combat() {
+        let cursor = match *under {
+            UnderCursor::Object(id) => Some(id),
             _ => None,
-        }
+        };
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        paragon_core::use_rules::update_hover_object(w, Some(&data), selected.0, cursor, over.over)
+    } else {
+        None
     };
     if glow.hover != now {
         glow.hover = now;
