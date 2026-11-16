@@ -138,16 +138,44 @@ pub const MAX_OCTAVES: usize = 100;
 /// The octaves of a type 2 noise of frequency `freq` (0x00A3C597..0x00A3C5E8): trunc(log2(1 / (0.01 f))) + 1, at least
 /// [`MIN_OCTAVES`] and at most [`MAX_OCTAVES`]. The reciprocal, its log and the log of 2 (the double 2.0 at 0x00AE7108) are each
 /// stored as a float (0x00A3C59F, 0x00A3C5AC, 0x00A3C5C3) and the quotient of the two logs is taken unrounded.
+/// The truncation is [`ftol`]'s: a frequency of 0 (an infinite quotient) or under 0 (the log of a negative, not a number)
+/// gives the lowest int, one more than which is still under 3, so [`MIN_OCTAVES`].
 pub fn octave_count(freq: f32) -> usize {
     let reciprocal = (1.0 / (DT * f64::from(freq))) as f32;
     let log = f64::from(reciprocal).ln() as f32;
     let log2 = 2.0f64.ln() as f32;
-    let octaves = (f64::from(log) / f64::from(log2)) as i64 + 1;
-    octaves.clamp(MIN_OCTAVES as i64, MAX_OCTAVES as i64) as usize
+    let octaves = ftol(f64::from(log) / f64::from(log2)).wrapping_add(1);
+    octaves.clamp(MIN_OCTAVES as i32, MAX_OCTAVES as i32) as usize
+}
+
+/// `_ftol2_sse` (0x008E34F0) as this function calls it: the double truncated to an int by CVTTSD2SI (0x008E3505), which
+/// gives the lowest int (0x80000000) for what no int holds: past either end, infinite, or not a number.
+fn ftol(value: f64) -> i32 {
+    if value > -2_147_483_649.0 && value < 2_147_483_648.0 {
+        value as i32
+    } else {
+        i32::MIN
+    }
+}
+
+/// The samples on each side of one that a correlated type 0 noise of frequency `freq` is filtered over
+/// (0x00A3C674..0x00A3C698): trunc(1 / (0.01 f)), at least 1. The product and the reciprocal stay on the x87 stack. A
+/// frequency of 0, under 0, or so small that the reciprocal is past an int truncates to less than 1 ([`ftol`]), so 1.
+pub fn correlated_half_width(freq: f32) -> usize {
+    ftol(1.0 / (f64::from(freq) * DT)).max(1) as usize
 }
 
 /// `CutsceneShake_MakeNoise` (0x00A3C530): the noise of a shake before the curves, for `n` samples of a run of `duration`
-/// seconds, ramped in and out. None for a type the engine makes none of.
+/// seconds, ramped in and out: n = trunc(duration / 0.01) + 1 (0x00A3C543..0x00A3C553).
+///
+/// None for a type other than 0, 1 or 2. The engine fills nothing for one (0x00A3C591 jumps past every generator): it
+/// ramps and returns the table as the allocator gave it, heap garbage that no reading of the code defines, so no table is
+/// made here and the shake does nothing.
+///
+/// Not ported, being the engine's memory and calling convention and not the rule: the allocation's size saturated on
+/// overflow (0x00A3C560..0x00A3C568, counts past 2^30 that no cut's duration in hundredths of a second reaches), the free of
+/// the correlated source (0x00A3C6CF), the ramp loops unrolled by four (0x00A3C704, 0x00A3C848: the same test and factor
+/// as their one-at-a-time tails), and the count and table written through out-parameters (0x00A3C988).
 pub fn noise(
     duration: f32,
     seed: u32,
@@ -164,7 +192,7 @@ pub fn noise(
         0 => {
             rand.srand(seed);
             if correlated {
-                let m = ((1.0 / (f64::from(freq) * DT)) as usize).max(1);
+                let m = correlated_half_width(freq);
                 let source = white(&mut rand, n + 2 * m);
                 filtered(n, m, &source)
             } else {
@@ -610,12 +638,36 @@ mod tests {
         assert_eq!(octave_count(1e-30), MAX_OCTAVES);
     }
 
-    /// 0x00A3C591: a type other than 0, 1 or 2 has no noise.
+    /// 0x00A3C5CF, 0x008E3505: a frequency of 0 has an infinite quotient and one under 0 the log of a negative; CVTTSD2SI
+    /// gives the lowest int for both, one more than which is still under 3.
     #[test]
-    fn make_noise_0x00a3c530_another_type_has_no_noise() {
-        for kind in [3, 4, 255] {
-            assert_eq!(noise(1.0, 1, 10.0, kind, false, 0.5, 0.2, 0.2), None);
-        }
+    fn make_noise_0x00a3c530_the_octave_count_of_no_frequency_is_three() {
+        assert_eq!(octave_count(0.0), MIN_OCTAVES);
+        assert_eq!(octave_count(-1.0), MIN_OCTAVES);
+    }
+
+    /// 0x00A3C674..0x00A3C698: m = trunc(1 / (0.01 f)), at least 1. At 50 Hz the reciprocal is 2.00000004, so 2; at 100 Hz
+    /// and past it, 1.
+    #[test]
+    fn make_noise_0x00a3c530_the_correlated_half_width_is_the_period_in_samples() {
+        assert_eq!(correlated_half_width(1.0), 100);
+        assert_eq!(correlated_half_width(3.0), 33);
+        assert_eq!(correlated_half_width(50.0), 2);
+        assert_eq!(correlated_half_width(100.0), 1);
+        assert_eq!(correlated_half_width(1000.0), 1);
+    }
+
+    /// 0x00A3C682, 0x008E3505: a reciprocal no int holds (frequency 0, or 1e-12's 1e14) truncates to the lowest int, and a
+    /// frequency under 0 to less than 1: m is 1, and the noise is the 100 Hz one.
+    #[test]
+    fn make_noise_0x00a3c530_the_correlated_half_width_of_no_frequency_is_one() {
+        assert_eq!(correlated_half_width(0.0), 1);
+        assert_eq!(correlated_half_width(1e-12), 1);
+        assert_eq!(correlated_half_width(-5.0), 1);
+        assert_eq!(
+            noise(1.0, 5, 0.0, 0, true, 0.0, 0.0, 0.0),
+            noise(1.0, 5, 100.0, 0, true, 0.0, 0.0, 0.0)
+        );
     }
 
     /// 0x00A3C6F5..0x00A3C816: sample k is multiplied by float(k x 0.01) / rampIn while k x 0.01 (the double) is under rampIn.
@@ -648,6 +700,22 @@ mod tests {
         }
         assert_eq!(table[100], 0.0, "the last sample is at the run's end");
         assert_eq!(table[39], white[39]);
+    }
+
+    /// 0x00A3C7FA..0x00A3C816, 0x00A3C977: a ramp longer than the run stops at the table's end: every sample is ramped, and
+    /// no more. Three samples (0.025 s) under ramps of half a second.
+    #[test]
+    fn make_noise_0x00a3c530_a_ramp_longer_than_the_run_stops_at_the_tables_end() {
+        let white = crt_white(8, 3);
+        let ramped_in = noise(0.025, 8, 10.0, 0, false, 0.0, 0.5, 0.0).expect("white");
+        let ramped_out = noise(0.025, 8, 10.0, 0, false, 0.0, 0.0, 0.5).expect("white");
+        assert_eq!((ramped_in.len(), ramped_out.len()), (3, 3));
+        for k in 0..3 {
+            let at = (k as f64 * DT) as f32;
+            assert_eq!(ramped_in[k], at / 0.5 * white[k], "in, sample {k}");
+            let out = ((f64::from(0.025f32) - f64::from(at)) / 0.5) as f32;
+            assert_eq!(ramped_out[k], out * white[k], "out, sample {k}");
+        }
     }
 
     /// The ramp in is applied first, then the ramp out: a sample under both carries both factors, each rounded as stored.
