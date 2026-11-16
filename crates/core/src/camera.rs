@@ -639,6 +639,10 @@ pub struct Camera {
     pub zoom: f32,
     pub setting: f32,
     pub zoom_speed: f32,
+    /// The rig holds no orbit record in this update's base step: a switch of mode released it (`ClearBehaviours`
+    /// 0x006C4410) and [`Camera::apply_orbit`] has started it anew for this update. `SetZoom` (0x006C2BF0) then writes the
+    /// rig's zoom itself, which [`Camera::zoom_frame`] does and clears this.
+    pub orbit_new: bool,
     /// A script's zoom pending (SetZoomLevel; the controller's +0x50, -9999 none).
     pub zoom_pending: Option<f32>,
     /// The view flag (+0x90, `IsTacticalView` 0x0076EF10): the eased zoom was under `CLOSE_VIEW_ZOOM` at the last switch.
@@ -822,6 +826,7 @@ impl Default for Camera {
             zoom: 1.0,
             setting: 1.0,
             zoom_speed: 0.0,
+            orbit_new: false,
             zoom_pending: None,
             tactical_view: false,
             pitch_kept: None,
@@ -1062,9 +1067,22 @@ impl Camera {
         let was = self.zoom;
         // `UpdateCollisionMode` (the CALL at 0x0077151E) reads the eased zoom before the rig's update eases it this frame
         // (`CameraRig::UpdateOrbit`, from `CameraRig::Update` 0x006C4C60 after the controller's).
+        self.set_zoom();
         self.update_collision_mode();
         ease_zoom(&mut self.zoom, &mut self.zoom_speed, self.setting, dt);
         self.update_pitch_blocked(was, blocked, dt);
+    }
+
+    /// `CameraRig::SetZoom` (0x006C2BF0), the base update's hand-over of the setting (0x007EEB70): with the orbit's record
+    /// held it is the record's wanted zoom (+0x88), which [`ease_zoom`] goes toward and here is the setting itself; with
+    /// no record (the first explore update after a switch of mode, [`Camera::orbit_new`]) it is the rig's zoom (+0x24)
+    /// written straight, and the orbit `ApplyOrbit` then starts takes that as its wanted zoom with its speed at 0
+    /// (`StartOrbit` 0x006C4790, 0x006C4934), so nothing is eased.
+    fn set_zoom(&mut self) {
+        if std::mem::take(&mut self.orbit_new) {
+            self.zoom = self.setting;
+            self.zoom_speed = 0.0;
+        }
     }
 
     /// The setting changed by `change`: `CameraControllerExplore::OnZoomChanged` (0x0076FAA0), then the base's (`ClampZoom`
@@ -1127,10 +1145,11 @@ impl Camera {
     /// One flag stands for both records: outside this function they are displaced only in other modes (the dialogue's, the
     /// cutscene's, the party picker's, the fly camera's and the paperdoll's `SetPosition` 0x006C45F0, `SetOrientation`
     /// 0x006C4EC0, `StartLookAt` 0x006C4A00 and `SetCutscenePlayer` 0x006C4AF0), and the switch back clears both.
-    /// Not ported: the record's wanted zoom (+0x88) started at the rig's zoom (+0x24, 0x006C4934). In the exe that zoom is
-    /// the setting's by then, without an ease: the switch zeroed it (`ClearBehaviours` 0x006C4410) and the same update's
-    /// base step wrote it straight (`SetZoom` 0x006C2BF0 with no orbit, 0x006C2C0E). Those two are not ported, so here the
-    /// zoom after a switch still eases from where it stood, but for a conversation's end ([`Camera::snap_zoom`]). The
+    /// The zoom at the start: the switch zeroed the rig's zoom with its records (`ClearBehaviours` 0x006C4410), the entered
+    /// mode's `RetargetCamera` (0x0070BDF0) put it on the setting (`SyncZoomToScene` 0x007EE980: `SetZoom` 0x006C2BF0 with
+    /// no orbit, 0x006C2C0E), and the same update's base step writes it straight again before this start, whose record
+    /// takes it as its wanted zoom (+0x88, 0x006C4934). Here the zoom is put on the setting, for the view's switch that
+    /// reads it first, and [`Camera::orbit_new`] has [`Camera::zoom_frame`] write the frame's setting straight. The
     /// record's pivot and radii (+0x10, +0x30, +0x40, +0x48, +0x50) and the rig's far radius (+0x4C) are the placing's own
     /// each frame ([`Camera::get_orbit_radius`]); the trail's yaw (+0x1C, 0x006C49EE) is the one [`Camera::yaw`]; the
     /// removal with no focus (0x006C47B2) is never asked, the focus (+0x70) always being passed.
@@ -1141,7 +1160,9 @@ impl Camera {
         self.far_pitch = self.pitch;
         self.yaw_speed = 0.0;
         self.pitch_speed = 0.0;
+        self.zoom = self.setting;
         self.zoom_speed = 0.0;
+        self.orbit_new = true;
         *rig_orbit = true;
     }
 
@@ -5290,6 +5311,68 @@ mod tests {
         spun.orbit_frame(1.0, 0.0, FRAME);
         assert_eq!(spun.yaw, rest.yaw);
         assert_eq!(spun.yaw_speed, rest.yaw_speed);
+    }
+
+    /// A switch of mode puts the zoom on the setting: `ClearBehaviours` (0x006C4410, from `SwitchMode` 0x00641D30) releases
+    /// the orbit's record and zeroes the rig's zoom, and the first explore update's `SetZoom` (0x006C2BF0, from the base
+    /// update 0x007EEB70), finding no orbit, writes the rig's zoom itself. A player who zoomed out just before a cutscene
+    /// comes back to the camera already at the setting, not easing on from where the zoom stood.
+    #[test]
+    fn set_zoom_0x006c2bf0_after_a_mode_switch_the_zoom_is_on_the_setting_at_once() {
+        let mut game = Camera {
+            zoom: 0.9,
+            setting: 0.6,
+            zoom_speed: 1.5,
+            ..Camera::default()
+        };
+        // `SwitchMode` cleared the rig's records.
+        let mut rig_orbit = false;
+        game.apply_orbit(&mut rig_orbit);
+        game.zoom_frame(NO_INPUT, None, FRAME);
+        assert_eq!(game.zoom, 0.6);
+        assert_eq!(game.zoom_speed, 0.0);
+    }
+
+    /// `SetZoom` (0x006C2BF0) in the first explore update after a switch: the base update (0x007EEB70) runs before
+    /// `ApplyOrbit` (0x0076EFA0) starts the orbit, so the setting as that frame's wheel notch left it is written straight
+    /// too, and the orbit starts with it as its wanted zoom (`StartOrbit` 0x006C4790, the record's +0x88 from the rig's
+    /// +0x24): nothing is left to ease.
+    #[test]
+    fn set_zoom_0x006c2bf0_a_notch_in_the_first_update_after_a_switch_is_not_eased() {
+        let mut game = Camera {
+            zoom: 0.9,
+            setting: 0.9,
+            ..Camera::default()
+        };
+        let mut rig_orbit = false;
+        game.apply_orbit(&mut rig_orbit);
+        let notch = ZoomInput {
+            notches: -1.0,
+            sensitivity: 2.0,
+            dialogue: false,
+        };
+        game.zoom_frame(notch, None, FRAME);
+        assert_eq!(game.zoom, game.setting);
+        assert!(game.setting < 0.9);
+        assert_eq!(game.zoom_speed, 0.0);
+    }
+
+    /// `SetZoom` (0x006C2BF0) with the orbit held writes the record's wanted zoom (+0x88) alone: the rig's zoom eases to
+    /// it (`UpdateOrbit` 0x006C2C20), in the update after the one that started the orbit as in every later one.
+    #[test]
+    fn set_zoom_0x006c2bf0_with_the_orbit_held_the_zoom_eases() {
+        let mut game = Camera {
+            zoom: 0.9,
+            setting: 0.9,
+            ..Camera::default()
+        };
+        let mut rig_orbit = false;
+        game.apply_orbit(&mut rig_orbit);
+        game.zoom_frame(NO_INPUT, None, FRAME);
+        game.setting = 0.6;
+        game.apply_orbit(&mut rig_orbit);
+        game.zoom_frame(NO_INPUT, None, FRAME);
+        assert!(game.zoom < 0.9 && game.zoom > 0.6, "{}", game.zoom);
     }
 
     /// `IsTacticalView` (0x0076EF10): the view flag (+0x90) set is tactical, clear is not.
