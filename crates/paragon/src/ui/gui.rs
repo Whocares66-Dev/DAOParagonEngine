@@ -4227,9 +4227,10 @@ fn screen_message(
                 return true;
             }
             match asked {
-                // The screen up is hidden (its `FinishScene` first, as a hide does).
+                // The full-screen stack hidden by the hide's own handler (0x0060B2E0): the mode finished, every screen
+                // popped, the top told first (its `FinishScene`).
                 Some(_) if hides => {
-                    tree.closing = true;
+                    tree.handle_message_hide_full_screen_gui_message(&mut world.0.interface, true);
                 }
                 Some(screen) => {
                     tree.show_screen(screen);
@@ -5355,16 +5356,15 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
                 paragon_core::close_container(f, container)
             });
         }
-        // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0) first finishes character creation's mode, the level-up's
-        // (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3; the hero's folder stands made, as the save writer
-        // makes it as it first saves, savewrite.rs), so the controller's next update leaves it; the GUI mode's finish is the
-        // screens' going (`screen_pause`).
-        if message == "GUI.HideFullScreenGUI" {
-            world.0.interface.finish_chargen(true);
-        }
-        // The screen is told it is closing (its `FinishScene`, where a level-up sends its end) before it is taken away.
         let mut tree = tree.0.lock().unwrap();
-        if tree.any_screen() {
+        // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0, core's `handle_message_hide_full_screen_gui_message`)
+        // finishes character creation's mode, the level-up's (the hero's folder stands made, as the save writer makes it as
+        // it first saves, savewrite.rs), then pops every full-screen screen; the GUI mode's finish is the screens' going
+        // (`screen_pause`). The top is told it is closing (its `FinishScene`, where a level-up sends its end) before it is
+        // taken away.
+        if message == "GUI.HideFullScreenGUI" {
+            tree.handle_message_hide_full_screen_gui_message(&mut world.0.interface, true);
+        } else if tree.any_screen() {
             tree.closing = true;
         }
     } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {

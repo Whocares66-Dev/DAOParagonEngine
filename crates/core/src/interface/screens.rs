@@ -293,6 +293,38 @@ impl Tree {
         }
     }
 
+    /// `DragonAgeGUISystem::PopAllFullScreens` (0x0060F240): [`Self::pop_full_screen`] until the full-screen stack (+0x1E4) is
+    /// empty, the top first. The top is closed through `closing` (its `FinishScene`, then its pop); those under it are taken
+    /// off at once, each told by its movie as it goes (`finishing`), the one just under the top first. The top stays the
+    /// stack's one screen until its pop.
+    pub fn pop_all_full_screens(&mut self) {
+        let top = self.top();
+        if top == Screen::None {
+            return;
+        }
+        if self.pushed.pop().is_some() {
+            let under = self.pushed.drain(..).rev().chain(std::iter::once(self.screen));
+            self.finishing.extend(under.filter(|s| *s != Screen::None));
+            self.screen = top;
+        }
+        self.closing = true;
+    }
+
+    /// `DragonAgeGUISystem::HandleMessage_HideFullScreenGUIMessage` (0x0060B2E0): the mode is finished first
+    /// (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3: character creation's by
+    /// [`Interface::finish_chargen`], `character_folder` its folder made; the GUI mode's is its leave once no screen is
+    /// left), then every full-screen screen popped (the GUI's slot 0x40, [`Self::pop_all_full_screens`], 0x0060B2EF). The
+    /// message is always handled (`MOV AL, 1` at 0x0060B2F1).
+    pub fn handle_message_hide_full_screen_gui_message(
+        &mut self,
+        interface: &mut Interface,
+        character_folder: bool,
+    ) -> bool {
+        interface.finish_chargen(character_folder);
+        self.pop_all_full_screens();
+        true
+    }
+
     /// GameModeGUI's leave (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte
     /// +0x95: the enter sets it (0x0071880C), and GameModeLoading clears it (0x006C60A8, in 0x006C6060) when the world map
     /// serves as the loading screen (loading kinds 4, 5 and 7), so a travel's map stays up (DAOLib dev/GUI.md, c9091d3).
@@ -1879,5 +1911,102 @@ mod tests {
         assert!(t.saves.files.is_empty());
         assert_eq!(t.saves.open_slot, crate::views::SaveView::CLEARED_SLOT);
         assert_eq!(t.saves.hero, "Surana");
+    }
+
+    /// A tree with `screen` up and `pushed` over it.
+    fn stacked(screen: Screen, pushed: &[Screen]) -> Tree {
+        Tree {
+            front_end: 2,
+            screen,
+            pushed: pushed.to_vec(),
+            ..Tree::default()
+        }
+    }
+
+    /// `HideFullScreenGUIMessage` (0x0060B2E0) pops every full-screen screen (`PopAllFullScreens` 0x0060F240, the CALL at
+    /// 0x0060B2EF): the top is closed through its `FinishScene`, and those under it go at once, each told as it goes, the
+    /// one just under the top first.
+    #[test]
+    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_pops_every_screen() {
+        let mut world = World::default();
+        let mut t = stacked(Screen::Inventory, &[Screen::Journal, Screen::MainMenu]);
+        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        assert!(t.closing, "the top is told it is closing");
+        assert_eq!(t.top(), Screen::MainMenu);
+        assert_eq!(t.finishing, [Screen::Journal, Screen::Inventory]);
+        assert!(!t.up(Screen::Journal) && !t.up(Screen::Inventory));
+    }
+
+    /// The top's own pop, once its `FinishScene` is told (`PopFullScreen` 0x0060F1E0), leaves the stack empty: nothing under
+    /// it shows again.
+    #[test]
+    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_leaves_nothing_after_the_tops_pop() {
+        let mut world = World::default();
+        let mut t = stacked(Screen::Inventory, &[Screen::MainMenu]);
+        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        t.pop_full_screen();
+        assert!(!t.any_screen());
+        assert_eq!(t.top(), Screen::None);
+    }
+
+    /// One screen up: it is closed through its `FinishScene`, and nothing else is told to finish.
+    #[test]
+    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_closes_a_lone_screen() {
+        let mut world = World::default();
+        let mut t = stacked(Screen::Journal, &[]);
+        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        assert!(t.closing);
+        assert_eq!(t.top(), Screen::Journal);
+        assert!(t.finishing.is_empty());
+    }
+
+    /// No full-screen screen up (`PopAllFullScreens`' empty test, 0x0060F253): nothing is popped or told to close.
+    #[test]
+    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_with_no_screen_closes_nothing() {
+        let mut world = World::default();
+        let mut t = stacked(Screen::None, &[]);
+        assert!(t.handle_message_hide_full_screen_gui_message(&mut world.interface, true));
+        assert!(!t.closing);
+        assert!(t.finishing.is_empty());
+        assert!(!t.any_screen());
+    }
+
+    /// The mode is finished first (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3): in character creation
+    /// with the hero's folder made, the controller's next update leaves creation for the base mode.
+    #[test]
+    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_finishes_character_creation() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Explore, true);
+        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.tick(0.0);
+        assert_eq!(world.interface.game_mode, GameMode::CharGen);
+        let mut t = stacked(Screen::LevelUp, &[]);
+        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        assert!(!world.interface.chargen.is_interruptible());
+        world.tick(0.0);
+        assert_eq!(world.interface.game_mode, GameMode::Explore);
+    }
+
+    /// Outside character creation the hide finishes no creation: explore stays explore.
+    #[test]
+    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_outside_creation_finishes_no_mode() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Explore, true);
+        world.tick(0.0);
+        let mut t = stacked(Screen::Inventory, &[]);
+        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        world.tick(0.0);
+        assert_eq!(world.interface.game_mode, GameMode::Explore);
+    }
+
+    /// The message is always handled (`MOV AL, 1` at 0x0060B2F1), screens up or none, in any mode.
+    #[test]
+    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_is_always_handled() {
+        let mut world = World::default();
+        for (screen, pushed) in [(Screen::None, vec![]), (Screen::Inventory, vec![Screen::MainMenu])] {
+            let mut t = stacked(screen, &pushed);
+            assert!(t.handle_message_hide_full_screen_gui_message(&mut world.interface, true));
+            assert!(t.handle_message_hide_full_screen_gui_message(&mut world.interface, false));
+        }
     }
 }
