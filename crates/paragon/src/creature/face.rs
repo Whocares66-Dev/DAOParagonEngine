@@ -155,7 +155,12 @@ fn instance_playing(creature: &EntityWorldMut) -> bool {
 /// voice attached to a face still playing (+0x10) is stopped (`SoundEventInstance::Stop` at 0x0084EE21): a cut's face, or
 /// another slot's voice, played over a voice's face silences that voice. A face of the same slot was stopped by its new
 /// line's `Speak` already ([`begin`]), its voice with it. With no `face` (its set has no such animation: `PlayAnim` fails,
-/// 0x0084F02D) the stop and the level still stand, and the player's face is left stopped.
+/// 0x0084F02D, which leaves the instance in state 2) the stop and the level still stand, and the player's face is left
+/// stopped: so for a cut's face ([`named`]) and for a line's (`begin`).
+///
+/// Left: the empty names (0x0084EF2C, 0x0084EF39), which no caller passes (`PlayVoice` tests both at 0x00A5DC5B and
+/// 0x00A5DC69, `ActionAnimateFace::Update` at 0x007CE9E6 and 0x007CE9F0); a player with no actor instance (0x0084EF72),
+/// a figure with no [`FaceRig`], which [`with_player`] does nothing for.
 pub fn play_animation(creature: &mut EntityWorldMut, face: Option<FacePlay>, level: i32) {
     let playing = instance_playing(creature);
     let slot = creature.get::<FacePlay>().and_then(|p| p.slot);
@@ -391,7 +396,14 @@ fn begin(
             .find(|(_, o, figure)| o.0 == speaker && rigs.contains(figure.entity()))
             .and_then(|(entity, ..)| {
                 let set = set_of(&install.0, line)?;
-                let anim = set.find(line)?;
+                let Some(anim) = set.find(line) else {
+                    // The set loaded (slot 0x20 at 0x00A5DCA0), so the player's `PlayAnimation` runs (0x00A5DCD4): it stops
+                    // the face the player has, then its `PlayAnim` fails and the voice starts at once.
+                    commands.entity(entity).queue_silenced(|mut creature: EntityWorldMut| {
+                        play_animation(&mut creature, None, VOICE_LEVEL)
+                    });
+                    return None;
+                };
                 Some((entity, set, anim))
             });
         // faceSync is set in play: `EclipseGame` +0x254, the frame rate only the `capturemovie` option sets, is 0 (0x0068E8D2).
