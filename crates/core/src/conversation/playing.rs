@@ -2986,4 +2986,60 @@ mod tests {
         assert!(playing.ambient);
         assert_eq!(playing.replies, [4]);
     }
+
+    /// `Conversation::Conversation` (0x007F1850): the other party (+0x2C) is none (-1 at 0x007F18A0) until `Open` writes it.
+    #[test]
+    fn conversation_0x007f1850_a_new_conversation_has_no_other_party() {
+        let playing = Playing::new(9, "owner", "c", 0, HashSet::new(), false);
+        assert_eq!(playing.other, crate::OBJECT_INVALID);
+    }
+
+    /// `Conversation::Conversation` (0x007F1850): the player participant (+0x30) is none (-1 at 0x007F18A3) until the start
+    /// line sets it.
+    #[test]
+    fn conversation_0x007f1850_a_new_conversation_has_no_player() {
+        let playing = Playing::new(9, "owner", "c", 0, HashSet::new(), false);
+        assert_eq!(playing.player, crate::OBJECT_INVALID);
+    }
+
+    /// `Conversation::Conversation` (0x007F1850): dialogue mode is not begun (+0x34 = 0 at 0x007F18A6).
+    #[test]
+    fn conversation_0x007f1850_a_new_conversation_has_not_begun() {
+        let playing = Playing::new(9, "owner", "c", 0, HashSet::new(), false);
+        assert!(!playing.begun);
+        assert!(!playing.begin_due);
+    }
+
+    /// `Conversation::Conversation` (0x007F1850): not ambient (+0x35 = 0 at 0x007F18A9), a slideshow's neither.
+    #[test]
+    fn conversation_0x007f1850_a_new_conversation_is_not_ambient() {
+        for slideshow in [false, true] {
+            let playing = Playing::new(9, "owner", "c", 0, HashSet::new(), slideshow);
+            assert!(!playing.ambient);
+        }
+    }
+
+    /// `Conversation::Conversation` (0x007F1850): the participants vector (+0x70) is built empty (0x007F18D1).
+    #[test]
+    fn conversation_0x007f1850_a_new_conversation_has_no_participants() {
+        let playing = Playing::new(9, "owner", "c", 0, HashSet::new(), false);
+        assert!(playing.participants.ids().is_empty());
+    }
+
+    /// `Conversation::Conversation` (0x007F1850): the camera offset (+0x80..+0x88) is zero (0x007F18D6-0x007F18E6).
+    #[test]
+    fn conversation_0x007f1850_a_new_conversation_has_a_zero_camera_offset() {
+        let playing = Playing::new(9, "owner", "c", 0, HashSet::new(), false);
+        assert_eq!(playing.camera_offset, Vec3::ZERO);
+    }
+
+    /// `Conversation::Conversation` (0x007F1850): the used-lines vector (+0x60) is built empty (0x007F18C3); the lines spoken
+    /// once are only those the caller hands over.
+    #[test]
+    fn conversation_0x007f1850_a_new_conversation_has_spoken_no_once_lines_of_its_own() {
+        let fresh = Playing::new(9, "owner", "c", 0, HashSet::new(), false);
+        assert!(fresh.once.is_empty());
+        let carried = Playing::new(9, "owner", "c", 0, HashSet::from([3]), false);
+        assert_eq!(carried.once, HashSet::from([3]));
+    }
 }
