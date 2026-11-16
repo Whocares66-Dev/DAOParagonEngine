@@ -9044,6 +9044,105 @@ mod script_command_tests {
         assert!(locals.floats.is_changed("SET"));
     }
 
+    /// SetLocalString (SETLOCALSTRING 0x00656750 into ForScript_SetLocalString 0x00703E30, create 0 and flag 1) run by a
+    /// script on the hero, with the locals declared first.
+    fn set_local_string(world: &mut World, name: &str, value: &str) {
+        let hero = world.hero();
+        let ops = vec![
+            Op::Const(text(value)),
+            Op::Const(text(name)),
+            Op::Const(Value::Object(hero)),
+            Op::Action {
+                command: SET_LOCAL_STRING,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = hero;
+        let mut functions = Functions::new(world);
+        functions.data = Some(&Declared);
+        machine.run(&script, &mut functions).unwrap();
+    }
+
+    /// ForScript_SetLocalString (0x00703E30): a string set on a name the string table holds replaces its value
+    /// (`std::wstring::operator=` at 0x00703E50 on the record's +0xC).
+    #[test]
+    fn for_script_set_local_string_0x00703e30_replaces_a_held_value() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world
+            .get_mut(hero)
+            .unwrap()
+            .locals
+            .strings
+            .declare("S".into(), "old".into());
+        set_local_string(&mut world, "S", "new");
+        assert_eq!(
+            world.get(hero).unwrap().locals.strings.get("S").map(String::as_str),
+            Some("new")
+        );
+    }
+
+    /// ForScript_SetLocalString (0x00703E30) with create 0, as SETLOCALSTRING passes it: a name the string table lacks
+    /// is not made and nothing is written (`JZ` at 0x00703E46).
+    #[test]
+    fn for_script_set_local_string_0x00703e30_makes_nothing_with_create_0() {
+        let mut world = World::default();
+        let hero = world.hero();
+        set_local_string(&mut world, "MISSING", "x");
+        let strings = &world.get(hero).unwrap().locals.strings;
+        assert!(!strings.contains_key("MISSING"));
+        assert!(!strings.is_changed("MISSING"));
+    }
+
+    /// ForScript_SetLocalString (0x00703E30): a non-zero flag sets the record's changed byte (`MOV byte [ESI+0x10], 1`
+    /// at 0x00703E5C); SETLOCALSTRING passes 1, so a script's set marks a declared variable changed.
+    #[test]
+    fn for_script_set_local_string_0x00703e30_flag_1_sets_the_changed_byte() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world
+            .get_mut(hero)
+            .unwrap()
+            .locals
+            .strings
+            .declare("S".into(), String::new());
+        assert!(!world.get(hero).unwrap().locals.strings.is_changed("S"));
+        set_local_string(&mut world, "S", "x");
+        assert!(world.get(hero).unwrap().locals.strings.is_changed("S"));
+    }
+
+    /// ForScript_SetLocalString (0x00703E30) with create 1 and flag 0, as the VarTable reader (0x00704240) calls it for
+    /// a template: a missing name is made with the value, and the changed byte is left as it was (`JZ` at 0x00703E5A):
+    /// clear stays clear, set stays set.
+    #[test]
+    fn for_script_set_local_string_0x00703e30_create_1_flag_0_makes_the_name_unchanged() {
+        let mut locals = crate::world::Locals::default();
+        locals.strings.insert("SET".into(), "a".into());
+        locals.strings.set_local("NEW".into(), "b".into(), false);
+        locals.strings.set_local("SET".into(), "c".into(), false);
+        assert_eq!(locals.strings.get("NEW").map(String::as_str), Some("b"));
+        assert_eq!(locals.strings.get("SET").map(String::as_str), Some("c"));
+        assert!(!locals.strings.is_changed("NEW"));
+        assert!(locals.strings.is_changed("SET"));
+    }
+
+    /// ForScript_SetLocalString (0x00703E30) looks in the string table alone (`PUSH 0x3` at 0x00703E3A): a name declared
+    /// only as an int is missing for the string set, which writes nothing, the int untouched.
+    #[test]
+    fn for_script_set_local_string_0x00703e30_reads_the_string_table_alone() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().locals.ints.declare("N".into(), 3);
+        set_local_string(&mut world, "N", "x");
+        let locals = &world.get(hero).unwrap().locals;
+        assert!(!locals.strings.contains_key("N"));
+        assert_eq!(locals.ints.get("N"), Some(&3));
+        assert!(!locals.ints.is_changed("N"));
+    }
+
     /// Runs `SetLocalObject(object, name, value)` by `caller` under a host whose locals are declared first, then
     /// `GetLocalObject(object, name)`: what the read answers.
     fn set_then_get_local_object(world: &mut World, object: u32, name: &str, value: u32) -> Vec<Value> {
