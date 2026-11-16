@@ -463,6 +463,9 @@ impl Parts {
     /// already, 0x006CA1AA, when it hands nothing on); either way the next part's target is this one's times the conjugate of
     /// where this one is. Answers what is left of the target after the three (the exe's local quaternion that `ApplyPart` updates
     /// in place, 0x006CAA41 `LEA EAX, [ESP + 0x10]`), which `Aim::finish_apply` tests.
+    /// Not ported: `ApplyDegreeTuning` (0x007F5FB0, the call at 0x006CA9C0) rebuilds the parts' settings from their copies in
+    /// degrees only with the byte 0x00C39099 set, which nothing in the game sets; the global enable byte 0x00C03944 (0x006CA9A3)
+    /// is 1 in the data and written by nothing. The mode 0 exit (0x006CA996) is the callers', who hold the mode.
     pub fn apply(&mut self, target: Quat, dt: f32) -> Quat {
         let on = self.switches.in_use();
         let mut rest = target;
@@ -760,11 +763,11 @@ pub enum Mode {
 const RESET_TO_NEUTRAL_DT: f32 = 9999.0;
 /// The `LookAt::Apply` tail's bound on the leftover rotation's x (the double 0x00B10B98: 0.0001, as [`WRITE_THRESHOLD`]); the
 /// float x is compared with it in double (0x006CAA68).
-pub const RETURN_DONE_ABOVE: f64 = 0.0001;
+const RETURN_DONE_ABOVE: f64 = 0.0001;
 /// The lower bound on the leftover rotation's w (the double 0x00AFF3D0: 0.9999), compared in double (0x006CAA9A).
-pub const RETURN_DONE_W_MIN: f64 = 0.9999;
+const RETURN_DONE_W_MIN: f64 = 0.9999;
 /// The upper bound on the leftover rotation's w (the double 0x00B10B90: 1.0001), compared in double (0x006CAA8D).
-pub const RETURN_DONE_W_MAX: f64 = 1.0001;
+const RETURN_DONE_W_MAX: f64 = 1.0001;
 
 /// The limit of the aim's yaw and pitch in degrees (the floats at 0x00B10B8C and 0x00B00618: -90 and 90).
 pub const AIM_LIMIT_DEGREES: f32 = 90.0;
@@ -960,7 +963,8 @@ impl Aim {
     /// one, not an absolute value, and the only component of the three xyz that is tested) and its w over 0.9999 and under 1.0001
     /// (0x006CAA9A, 0x006CAA8D; the doubles at 0x00AFF3D0, 0x00B10B90, 0x00B10B98), the mode is 0, off: the parts stay where that
     /// `Apply` left them until the look-at is resumed. A NaN in either leaves the mode as it is (the unordered compare exits,
-    /// 0x006CAA8D's JP, and 0x006CAA75's JNZ on C3).
+    /// 0x006CAA8D's JP, and 0x006CAA75's JNZ on C3). The x compare is made three times on the same two registers (0x006CAA6E,
+    /// 0x006CAA77, 0x006CAA80): one test.
     pub fn finish_apply(&mut self, rest: Quat) {
         let (x, w) = (f64::from(rest.x), f64::from(rest.w));
         if self.mode == Mode::Returning && x < RETURN_DONE_ABOVE && RETURN_DONE_W_MIN < w && w < RETURN_DONE_W_MAX {
@@ -2911,9 +2915,9 @@ mod look_at_tests {
 
     use super::tests::{EYE_TARGET, placed_at};
     use crate::animation::look_at::{
-        AIM_LIMIT_DEGREES, Aim, AimInfo, Globals, Mode, ModelPose, PartConfig, Parts, attack_slot, clamp_degrees,
-        eyes_of, model_eye_placement, model_eye_rotation, model_level_at_most_2_or_null, object_eye_placement, pick,
-        yaw_pitch,
+        AIM_LIMIT_DEGREES, Aim, AimInfo, Globals, Mode, ModelPose, PartConfig, Parts, RETURN_DONE_ABOVE,
+        RETURN_DONE_W_MAX, RETURN_DONE_W_MIN, Which, attack_slot, clamp_degrees, eyes_of, model_eye_placement,
+        model_eye_rotation, model_level_at_most_2_or_null, object_eye_placement, pick, yaw_pitch,
     };
 
     fn pose(ids: &[i32]) -> ModelPose {
