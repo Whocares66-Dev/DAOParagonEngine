@@ -98,18 +98,25 @@ pub(crate) fn open_step(
         warn!("party picker: PARTYPICKER_INIT: {err}");
     }
     let w = &world.0;
-    let (chosen, locked) = paragon_core::screens::picker_start(w);
+    // `BuildEntries` (0x0076C170, core's `build_entries`), which `Update` (0x0076C720) runs after PARTYPICKER_INIT: the
+    // entries, the slots and the locks; none where the module's picker table is missing.
+    let built =
+        crate::ui::picker_stage::build_entries(&install.0, w, &w.interface.party_picker_table).unwrap_or_default();
     let order = picker_order(&install.0, &w.interface.party_picker_table);
     info!(
-        "party picker: open (status {}), chosen {chosen:?}, locked {locked:?}, offered {:?}",
+        "party picker: open (status {}), chosen {:?}, locked {:?}, entries {:?}, offered {:?}",
         w.interface.party_picker,
+        built.chosen,
+        built.locked,
+        built.entries.iter().map(|e| e.creature).collect::<Vec<_>>(),
         paragon_core::screens::picker_offered(w, &order)
     );
     let mut t = tree.0.lock().unwrap();
     t.show_screen(Screen::PartyPicker);
     t.picker = Some(PickerView {
-        chosen,
-        locked,
+        chosen: built.chosen,
+        locked: built.locked,
+        entries: built.entries,
         order,
         ..PickerView::default()
     });

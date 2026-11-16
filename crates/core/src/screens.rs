@@ -102,18 +102,40 @@ pub fn picker_state(world: &World, chosen: &[u32], locked: &[u32], who: u32) -> 
     }
 }
 
-/// Who is chosen as the picker opens, in slot order (the hero first, then the party's followers up to four in all), and who
-/// is locked (the hero and every follower in state LOCKEDACTIVE).
+/// The creatures the picker's stage makes entries for (`GameModePartyPicker::BuildEntries` 0x0076C170): the party's pool
+/// (+0x244) in its order, but a summoned creature (its `IsSummonedCreature` byte, +0x604+0xC, tested at 0x0076C2A9).
+pub fn picker_pool(world: &World) -> Vec<u32> {
+    use crate::creature_update::IS_SUMMONED_CREATURE;
+    crate::party::pool(world)
+        .into_iter()
+        .filter(|&o| {
+            !world
+                .get(o)
+                .is_some_and(|c| c.state.get(IS_SUMMONED_CREATURE).is_some_and(|&s| s != 0))
+        })
+        .collect()
+}
+
+/// Who is chosen as the picker opens, in slot order, and who is locked: the second pass of `BuildEntries` (0x0076C479 to
+/// 0x0076C5DE) over the entries ([`picker_pool`], in the pool's order). An entry in follower state LOCKEDACTIVE (7) or the
+/// leader's (the hero byte, `GetPartyLeader`) goes in the locked list once (`IndexOf` 0x00768B80, `push_back` where it is
+/// -1, 0x0076C530); one in state ACTIVE (1), 7 or the leader's takes the next of the four slots while fewer than four are
+/// taken (`CMP AX, 0x4` at 0x0076C574). The state is `ForScript_GetFollowerState`'s (0x00632810 at 0x0076C2C8).
+///
+/// Left: a fifth pick. The exe counts it (+0xA2 at 0x0076C5CE) without a slot, so its entry stays chosen and the count
+/// stays above four until two are let go; here it is no chosen. The active party is four at most (the hero and three).
 pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
-    let hero = world.hero();
-    let mut chosen = vec![hero];
-    let mut locked = vec![hero];
-    for o in crate::party::members_in_order(world) {
-        if o != hero && chosen.len() < PICKER_MOST && matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE) {
-            chosen.push(o);
-        }
-        if o != hero && follower_state(world, o) == LOCKED_ACTIVE {
+    let leader = crate::party::leader(world);
+    let mut chosen = Vec::new();
+    let mut locked = Vec::new();
+    for o in picker_pool(world) {
+        let state = crate::party::follower_state(world, o);
+        let hero = o == leader;
+        if (state == LOCKED_ACTIVE || hero) && !locked.contains(&o) {
             locked.push(o);
+        }
+        if (matches!(state, ACTIVE | LOCKED_ACTIVE) || hero) && chosen.len() < PICKER_MOST {
+            chosen.push(o);
         }
     }
     (chosen, locked)
@@ -1406,5 +1428,86 @@ mod tests {
         let shut = load_game_message(&w, 0, -1, 2);
         assert!(!shut.click, "0x006D1E8D: the gate shut skips the click");
         assert_eq!(shut.ask, LoadGameAsk::Nothing);
+    }
+
+    /// `BuildEntries` 0x0076C4F6 to 0x0076C537: an entry in state LOCKEDACTIVE or the leader's goes in the locked list, once
+    /// (`IndexOf` -1 at 0x0076C530): a leader in state 7 is listed once.
+    #[test]
+    fn build_entries_0x0076c170_locks_state_7_and_the_leader_once() {
+        let mut w = World::default();
+        let hero = w.hero();
+        crate::party::set_follower_state(&mut w, hero, LOCKED_ACTIVE);
+        let alistair = follower(&mut w, "alistair", LOCKED_ACTIVE);
+        follower(&mut w, "morrigan", ACTIVE);
+        let (_, locked) = picker_start(&w);
+        assert_eq!(locked, [hero, alistair]);
+    }
+
+    /// 0x0076C55A to 0x0076C5CE: entries in state ACTIVE, LOCKEDACTIVE or the leader's take the slots in the pool's order,
+    /// not the active party's (a leader moved to the head of the party takes its pool place).
+    #[test]
+    fn build_entries_0x0076c170_slots_follow_the_pools_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = follower(&mut w, "alistair", ACTIVE);
+        let b = follower(&mut w, "morrigan", LOCKED_ACTIVE);
+        follower(&mut w, "leliana", AVAILABLE);
+        let d = follower(&mut w, "sten", ACTIVE);
+        crate::party::for_script_set_party_leader(&mut w, d);
+        let (chosen, locked) = picker_start(&w);
+        assert_eq!(chosen, [hero, a, b, d]);
+        assert_eq!(locked, [b, d]);
+    }
+
+    /// 0x0076C55A to 0x0076C56B: an entry in state AVAILABLE, UNAVAILABLE or SUSPENDED, not the leader's, is neither chosen
+    /// nor locked.
+    #[test]
+    fn build_entries_0x0076c170_leaves_states_2_3_and_5_alone() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let mut out = Vec::new();
+        for (tag, state) in [
+            ("leliana", AVAILABLE),
+            ("jowan", crate::party::UNAVAILABLE),
+            ("sten", crate::party::SUSPENDED),
+        ] {
+            out.push(follower(&mut w, tag, state));
+        }
+        let (chosen, locked) = picker_start(&w);
+        assert_eq!(chosen, [hero]);
+        assert_eq!(locked, [hero]);
+        for o in out {
+            assert!(!chosen.contains(&o) && !locked.contains(&o));
+        }
+    }
+
+    /// `ForScript_GetFollowerState` (0x00632810 at 0x0076C2C8): the hero with no stored state is ACTIVE, so it takes a slot
+    /// though another creature leads, and is not locked.
+    #[test]
+    fn build_entries_0x0076c170_the_hero_with_no_state_is_active() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = follower(&mut w, "alistair", ACTIVE);
+        crate::party::for_script_set_party_leader(&mut w, a);
+        if let Some(h) = w.get_mut(hero) {
+            h.state.remove("follower_state");
+        }
+        let (chosen, locked) = picker_start(&w);
+        assert!(chosen.contains(&hero));
+        assert_eq!(locked, [a]);
+    }
+
+    /// 0x0076C2A9: a summoned pool creature is no entry, so it takes no slot and no lock whatever its state.
+    #[test]
+    fn build_entries_0x0076c170_a_summoned_creature_takes_no_slot() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let summoned = follower(&mut w, "summon", LOCKED_ACTIVE);
+        w.get_mut(summoned)
+            .unwrap()
+            .state
+            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+        assert_eq!(picker_pool(&w), [hero]);
+        assert_eq!(picker_start(&w), (vec![hero], vec![hero]));
     }
 }

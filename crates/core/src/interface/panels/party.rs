@@ -17,6 +17,8 @@ pub struct PickerView {
     pub names: std::collections::HashMap<u32, (String, String, Option<String>, i32)>,
     /// The `partypicker` 2DA's tags in its ID order: the entries' order (paragon-core's `picker_offered`).
     pub order: Vec<String>,
+    /// The stage's entries ([`build_entries`], the mode's +0x88): one for each creature the stage shows.
+    pub entries: Vec<PickerStageEntry>,
     /// The stage's camera (the mode's rig, +0x58): placed by the stage (picker_stage.rs) and panned by the movie's
     /// PanCameraLeft and PanCameraRight ([`handle_message_pan_camera_left_message`]).
     pub rig: Rig,
@@ -187,6 +189,105 @@ where
         remove_animation: read(ENTRY_REMOVE_ANIMATION_COLUMN),
         add_sound: read(ENTRY_ADD_SOUND_COLUMN),
         remove_sound: read(ENTRY_REMOVE_SOUND_COLUMN),
+    })
+}
+
+/// The picker table's ID column (0x66FBC936, pushed at 0x0076C38B), read into the entry's sort key (+0xC).
+pub const STAGE_KEY_COLUMN: u32 = 0x66FB_C936;
+/// The Stature column (0xF495CE71, pushed at 0x0076C39F), read into the entry's +0x28.
+pub const STAGE_STATURE_COLUMN: u32 = 0xF495_CE71;
+/// The BlendTree column (0x70F463FA, pushed at 0x0076C3B3), the string handed to `CCCreature::ApplyAnimationTree`.
+pub const STAGE_BLEND_TREE_COLUMN: u32 = 0x70F4_63FA;
+/// The VFX column (0x9512145E, pushed at 0x0076C3C7), read into the entry's effect row (+0x2C).
+pub const STAGE_VFX_COLUMN: u32 = 0x9512_145E;
+/// The stature an entry has where no row of the table reads one: the `MOV [ESP + 0x2C], 0x1` at 0x0076C2F6 (medium).
+pub const STAGE_DEFAULT_STATURE: i32 = 1;
+
+/// A stage entry as `GameModePartyPicker::BuildEntries` (0x0076C170) makes it (`PartyPickerEntry::PartyPickerEntry`
+/// 0x00765390): the pool creature (+0x0), whether it is the party's leader (the hero byte +0x10), its sort key (+0xC), its
+/// stature (+0x28), the blend tree its clone is given (`ApplyAnimationTree` at 0x0076C3FB) and its effect row (+0x2C, 0 for
+/// none). Its state (+0x8, the follower state as built) is [`crate::screens::picker_state`]'s, its slot (+0x24) its place in
+/// the chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickerStageEntry {
+    pub creature: u32,
+    pub hero: bool,
+    pub key: i32,
+    pub stature: i32,
+    pub blend_tree: String,
+    pub vfx: i32,
+}
+
+/// What `BuildEntries` (0x0076C170) leaves on the mode: its entries (+0x88, in the pool's order), the four slots (+0x124) in
+/// order and the locked list (+0x190).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BuiltEntries {
+    pub entries: Vec<PickerStageEntry>,
+    pub chosen: Vec<u32>,
+    pub locked: Vec<u32>,
+}
+
+/// `GameModePartyPicker::BuildEntries` (0x0076C170): nothing where no table has the module's picker table's name (`table`,
+/// the world's `party_picker_table`, `CCModule::GetPartyPicker` 0x0062EE20, `GdaStore::FindTableByName` 0x004E0590, the `JZ`
+/// at 0x0076C235). Else an entry for each creature of the party's pool in its order but a summoned one
+/// ([`crate::screens::picker_pool`], the `IsSummonedCreature` byte +0x610 at 0x0076C2A9), the leader's marked the hero's
+/// (`GetPartyLeader` +0x1E8 compared at 0x0076C2DC). Its key starts at [`crate::STAGE_NO_ROW_KEY`], its stature at
+/// [`STAGE_DEFAULT_STATURE`], its blend tree empty and its effect row 0; the table's rows are walked by index (`find`'s tags,
+/// each row's Tag string as slot +0x40 writes it, none where it writes nothing) and the first whose Tag is the creature's
+/// (+0xB8) as a wide string, so in its case (`std::operator==` 0x004C0DE0), gives the four (the ints by slot +0x48, the
+/// blend tree by slot +0x40, `find`'s `int` and `text` of row index and column hash). Each row's Tag is read into a string
+/// made empty for it (0x0076C326), so a row whose read writes nothing is compared as the empty string; a read that writes
+/// nothing leaves its field as it was. The slots and the locks are then [`crate::screens::picker_start`]'s (0x0076C479 to
+/// 0x0076C5DE).
+///
+/// Left: the clone each entry is given (`CreateStageClone` 0x007662A0 at 0x0076C3E9, [`create_stage_clone`]) and its blend
+/// tree (`ApplyAnimationTree` 0x006B5B30), which the host makes from the entry; and `RefreshCreatureAttributes` (0x0071E300
+/// at 0x0076C2BC), whose mirror Paragon reads from the properties as it asks ([`crate::world::properties::refresh_creature_attribute`]).
+pub fn build_entries<I, S>(
+    world: &World,
+    table: &str,
+    find: impl FnOnce(&str) -> Option<(Vec<Option<String>>, I, S)>,
+) -> Option<BuiltEntries>
+where
+    I: Fn(usize, u32) -> Option<i32>,
+    S: Fn(usize, u32) -> Option<String>,
+{
+    let (tags, int, text) = find(table)?;
+    let leader = crate::party::leader(world);
+    let entries = crate::screens::picker_pool(world)
+        .into_iter()
+        .map(|creature| {
+            let tag = world.get(creature).map_or("", |c| c.tag.as_str());
+            let mut entry = PickerStageEntry {
+                creature,
+                hero: creature == leader,
+                key: crate::STAGE_NO_ROW_KEY,
+                stature: STAGE_DEFAULT_STATURE,
+                blend_tree: String::new(),
+                vfx: 0,
+            };
+            if let Some(row) = tags.iter().position(|t| t.as_deref().unwrap_or("") == tag) {
+                if let Some(key) = int(row, STAGE_KEY_COLUMN) {
+                    entry.key = key;
+                }
+                if let Some(stature) = int(row, STAGE_STATURE_COLUMN) {
+                    entry.stature = stature;
+                }
+                if let Some(tree) = text(row, STAGE_BLEND_TREE_COLUMN) {
+                    entry.blend_tree = tree;
+                }
+                if let Some(vfx) = int(row, STAGE_VFX_COLUMN) {
+                    entry.vfx = vfx;
+                }
+            }
+            entry
+        })
+        .collect();
+    let (chosen, locked) = crate::screens::picker_start(world);
+    Some(BuiltEntries {
+        entries,
+        chosen,
+        locked,
     })
 }
 
@@ -1759,5 +1860,241 @@ mod tests {
         assert!(previous.is_none());
         assert_eq!(frame.0, ["da_bloom"]);
         assert_eq!(frame.1, Some("cc_camp"));
+    }
+
+    /// A stage table of the tests: each row's Tag, its ID, Stature and VFX, and its BlendTree (none for a cell that is not
+    /// there).
+    type StageRows = Vec<(Option<&'static str>, [Option<i32>; 3], Option<&'static str>)>;
+
+    /// What `build_entries` makes of `world` over the table `table` of `tables`, none where none of them has the name.
+    fn built_from(world: &World, table: &str, tables: &[(&str, &StageRows)]) -> Option<BuiltEntries> {
+        build_entries(world, table, |name| {
+            let rows: &StageRows = tables.iter().find(|t| t.0 == name)?.1;
+            let tags: Vec<Option<String>> = rows.iter().map(|r| r.0.map(str::to_owned)).collect();
+            let int = move |row: usize, column: u32| {
+                let at = [STAGE_KEY_COLUMN, STAGE_STATURE_COLUMN, STAGE_VFX_COLUMN]
+                    .iter()
+                    .position(|&c| c == column)?;
+                rows.get(row)?.1[at]
+            };
+            let text = move |row: usize, column: u32| {
+                if column != STAGE_BLEND_TREE_COLUMN {
+                    return None;
+                }
+                rows.get(row)?.2.map(str::to_owned)
+            };
+            Some((tags, int, text))
+        })
+    }
+
+    /// The entries over the world's own picker table, `rows`.
+    fn built(world: &World, rows: &StageRows) -> BuiltEntries {
+        let name = world.interface.party_picker_table.clone();
+        built_from(world, &name, &[(name.as_str(), rows)]).unwrap()
+    }
+
+    fn member(world: &mut World, tag: &str, state: i32) -> u32 {
+        let area = world.module();
+        let o = world.add(crate::world::ObjectType::Creature, tag, tag, area, Vec3::ZERO);
+        crate::party::set_follower_state(world, o, state);
+        o
+    }
+
+    fn entry_of(built: &BuiltEntries, creature: u32) -> PickerStageEntry {
+        built.entries.iter().find(|e| e.creature == creature).cloned().unwrap()
+    }
+
+    /// 0x0076C235: where no table has the module's picker table's name, nothing is built, not even the slots and the locks.
+    #[test]
+    fn build_entries_0x0076c170_builds_nothing_without_the_named_table() {
+        let mut w = World::default();
+        member(&mut w, "alistair", crate::party::LOCKED_ACTIVE);
+        let rows: StageRows = vec![(Some("alistair"), [Some(1), Some(2), Some(3)], Some("pp_alistair"))];
+        assert_eq!(
+            built_from(&w, &w.interface.party_picker_table.clone(), &[("other", &rows)]),
+            None
+        );
+    }
+
+    /// 0x0076C208 and 0x0076C22C: the table is the one the module names (`GetPartyPicker` 0x0062EE20), found by that name.
+    #[test]
+    fn build_entries_0x0076c170_reads_the_table_the_module_names() {
+        let mut w = World::default();
+        let alistair = member(&mut w, "alistair", crate::party::ACTIVE);
+        let stock: StageRows = vec![(Some("alistair"), [Some(9), None, None], None)];
+        let other: StageRows = vec![(Some("alistair"), [Some(5), None, None], None)];
+        let tables = [
+            (crate::world::area::DEFAULT_PARTY_PICKER_NAME, &stock),
+            ("my_table", &other),
+        ];
+        let table = w.interface.party_picker_table.clone();
+        assert_eq!(entry_of(&built_from(&w, &table, &tables).unwrap(), alistair).key, 9);
+        w.interface.party_picker_table = "my_table".into();
+        let table = w.interface.party_picker_table.clone();
+        assert_eq!(entry_of(&built_from(&w, &table, &tables).unwrap(), alistair).key, 5);
+    }
+
+    /// The loop 0x0076C261 to 0x0076C473: one entry for each creature of the pool (+0x244), in the pool's order, whatever
+    /// its follower state and whether or not the table has a row of it.
+    #[test]
+    fn build_entries_0x0076c170_makes_an_entry_for_each_pool_creature_in_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let b = member(&mut w, "leliana", crate::party::AVAILABLE);
+        let c = member(&mut w, "jowan", crate::party::UNAVAILABLE);
+        let rows: StageRows = vec![(Some("leliana"), [Some(1), None, None], None)];
+        let creatures: Vec<u32> = built(&w, &rows).entries.iter().map(|e| e.creature).collect();
+        assert_eq!(creatures, crate::party::pool(&w));
+        assert_eq!(creatures, [hero, a, b, c]);
+    }
+
+    /// 0x0076C2A9: a pool creature whose `IsSummonedCreature` byte is set gets no entry, and so neither a slot nor a lock.
+    #[test]
+    fn build_entries_0x0076c170_skips_a_summoned_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let summoned = member(&mut w, "summon", crate::party::LOCKED_ACTIVE);
+        w.get_mut(summoned)
+            .unwrap()
+            .state
+            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+        let b = built(&w, &Vec::new());
+        assert_eq!(b.entries.iter().map(|e| e.creature).collect::<Vec<_>>(), [hero]);
+        assert!(!b.chosen.contains(&summoned));
+        assert!(!b.locked.contains(&summoned));
+    }
+
+    /// 0x0076C2DC: the entry marked the hero's is the party leader's (`GetPartyLeader` +0x1E8), not the player's hero.
+    #[test]
+    fn build_entries_0x0076c170_marks_the_leaders_entry_the_heros() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        assert!(entry_of(&built(&w, &Vec::new()), hero).hero);
+        crate::party::for_script_set_party_leader(&mut w, a);
+        let b = built(&w, &Vec::new());
+        assert!(entry_of(&b, a).hero);
+        assert!(!entry_of(&b, hero).hero);
+    }
+
+    /// 0x0076C2EE, 0x0076C2F6, 0x0076C2FE and 0x0076C314: with no row of its tag the entry keeps key 0x7FFFFFFF, stature 1,
+    /// the empty blend tree and VFX 0, not row 0's.
+    #[test]
+    fn build_entries_0x0076c170_an_entry_with_no_row_keeps_the_defaults() {
+        let mut w = World::default();
+        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let rows: StageRows = vec![(Some("player"), [Some(0), Some(2), Some(3042)], Some("pp_player"))];
+        let e = entry_of(&built(&w, &rows), a);
+        assert_eq!(e.key, crate::STAGE_NO_ROW_KEY);
+        assert_eq!(e.stature, STAGE_DEFAULT_STATURE);
+        assert_eq!(e.blend_tree, "");
+        assert_eq!(e.vfx, 0);
+    }
+
+    /// 0x0076C381 to 0x0076C3CF: the first row by index whose Tag is the creature's gives its ID, Stature, BlendTree and VFX;
+    /// a later row of the same tag is never read.
+    #[test]
+    fn build_entries_0x0076c170_the_first_matching_row_gives_all_four() {
+        let mut w = World::default();
+        let a = member(&mut w, "morrigan", crate::party::ACTIVE);
+        let rows: StageRows = vec![
+            (Some("alistair"), [Some(1), Some(0), Some(0)], Some("pp_alistair")),
+            (Some("morrigan"), [Some(4), Some(2), Some(3042)], Some("pp_morrigan")),
+            (Some("morrigan"), [Some(8), Some(0), Some(7)], Some("pp_other")),
+        ];
+        let e = entry_of(&built(&w, &rows), a);
+        assert_eq!(
+            (e.key, e.stature, e.blend_tree.as_str(), e.vfx),
+            (4, 2, "pp_morrigan", 3042)
+        );
+    }
+
+    /// `std::operator==` (0x004C0DE0 at 0x0076C355): the tags are compared as wide strings, in their case.
+    #[test]
+    fn build_entries_0x0076c170_matches_the_tag_in_its_case() {
+        let mut w = World::default();
+        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let rows: StageRows = vec![(Some("Alistair"), [Some(3), Some(2), Some(5)], Some("pp_alistair"))];
+        let e = entry_of(&built(&w, &rows), a);
+        assert_eq!(e.key, crate::STAGE_NO_ROW_KEY);
+        assert_eq!(e.blend_tree, "");
+    }
+
+    /// 0x0076C326: each row's Tag is read into a string made empty for it, so a row whose read writes nothing is the empty
+    /// string: no match for a tagged creature, and a match for one with the empty tag.
+    #[test]
+    fn build_entries_0x0076c170_a_row_with_no_tag_is_the_empty_string() {
+        let mut w = World::default();
+        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let untagged = member(&mut w, "", crate::party::AVAILABLE);
+        let rows: StageRows = vec![
+            (Some("alistair"), [Some(1), None, None], None),
+            (None, [Some(6), None, None], None),
+            (Some("x"), [Some(2), None, None], None),
+        ];
+        let b = built(&w, &rows);
+        assert_eq!(entry_of(&b, a).key, 1);
+        assert_eq!(entry_of(&b, untagged).key, 6);
+    }
+
+    /// 0x0076C381 to 0x0076C3CF: each read writes its own field, so a read that writes nothing leaves that field's default.
+    #[test]
+    fn build_entries_0x0076c170_a_failed_read_keeps_the_fields_default() {
+        let mut w = World::default();
+        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let rows: StageRows = vec![(Some("alistair"), [Some(4), None, None], None)];
+        let e = entry_of(&built(&w, &rows), a);
+        assert_eq!(
+            (e.key, e.stature, e.blend_tree.as_str(), e.vfx),
+            (4, STAGE_DEFAULT_STATURE, "", 0)
+        );
+    }
+
+    /// The slots and locks `build_entries` leaves are `picker_start`'s (0x0076C479 to 0x0076C5DE) over the same entries.
+    #[test]
+    fn build_entries_0x0076c170_leaves_picker_starts_slots_and_locks() {
+        let mut w = World::default();
+        member(&mut w, "alistair", crate::party::LOCKED_ACTIVE);
+        member(&mut w, "morrigan", crate::party::ACTIVE);
+        member(&mut w, "leliana", crate::party::AVAILABLE);
+        let b = built(&w, &Vec::new());
+        assert_eq!((b.chosen, b.locked), crate::screens::picker_start(&w));
+    }
+
+    /// The entries feed the stage's sort and placement (`SortAndPlaceEntries` 0x0076AE90): the row's ID is the key the
+    /// entries are sorted by, its Stature the mark list taken, a creature with no row last.
+    #[test]
+    fn build_entries_0x0076c170_keys_and_statures_order_and_place_the_stage() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let m = member(&mut w, "morrigan", crate::party::AVAILABLE);
+        let rows: StageRows = vec![
+            (Some("alistair"), [Some(2), Some(2), None], None),
+            (Some("morrigan"), [Some(1), Some(0), None], None),
+        ];
+        let b = built(&w, &rows);
+        let mut entries: Vec<StageEntry> = b
+            .entries
+            .iter()
+            .map(|e| StageEntry {
+                creature: e.creature,
+                key: e.key,
+                tag: w.get(e.creature).unwrap().tag.clone(),
+                stature: i64::from(e.stature),
+            })
+            .collect();
+        let marks = StageMarks {
+            short: vec![StageMark {
+                tag: "char_short".into(),
+                place: Vec3::new(1.0, 0.0, 0.0),
+                facing: Vec3::ZERO,
+            }],
+            ..StageMarks::default()
+        };
+        let placed = sort_and_place_entries(&mut entries, &marks);
+        assert_eq!(entries.iter().map(|e| e.creature).collect::<Vec<_>>(), [m, a, hero]);
+        assert_eq!(placed[0].0, Vec3::new(1.0, 0.0, 0.0));
     }
 }

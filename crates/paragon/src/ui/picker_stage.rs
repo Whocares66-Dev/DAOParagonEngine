@@ -121,9 +121,9 @@ impl Plugin for PickerStagePlugin {
     }
 }
 
-/// A row of the `partypicker` table (158) for a creature: the row whose Tag is the creature's tag, else the first row's (the
-/// player's). Its animations and sounds are not [`row`]'s to read: [`entry_row`] (`ReadEntryRows` 0x00767830, the module's
-/// table) reads them, and they are 0 until it has.
+/// What a clone's poses read of its entry: the blend tree and effect row `BuildEntries` (0x0076C170, core's `build_entries`)
+/// gave it, and the animations and sounds [`entry_row`] (`ReadEntryRows` 0x00767830, the module's table) reads, 0 until it
+/// has.
 #[derive(Clone, Debug, Default)]
 struct Row {
     /// BlendTree: the `pp_<name>.anb` holding animations 673 to 676 (none for the player's row).
@@ -134,10 +134,6 @@ struct Row {
     /// AddSound and RemoveSound: the entry's +0x1C and +0x20 (soundset entries 47 SS_YES and 54 SS_CUSS).
     add_sound: i32,
     remove_sound: i32,
-    /// ID: the entry's sort key (0x0076C170), `STAGE_NO_ROW_KEY` where no row has the creature's tag.
-    id: i32,
-    /// Stature (default 1).
-    stature: i64,
     /// VFX: the entry's effect row (+0x2C; only Morrigan's 3042 and Wynne's 3043, the crust rows `fxc_mor_gui_c` and
     /// `fxc_wyn_gui_c`), 0 for none.
     vfx: i32,
@@ -173,43 +169,41 @@ fn entry_row(
     })
 }
 
-fn row(install: &daolib_sys::Index, tag: &str) -> Row {
-    let of = |r: i32| {
-        let cell = |c: &str| install.worksheet_cell(158, r, c).ok();
-        let number = |c: &str| cell(c).and_then(|c| c.number());
-        Some(Row {
-            blend_tree: cell("BlendTree")
-                .and_then(|c| c.text().map(str::to_owned))
-                .unwrap_or_default(),
-            id: number("ID").map_or(paragon_core::STAGE_NO_ROW_KEY, |n| n as i32),
-            stature: number("Stature").map_or(1, |s| s as i64),
-            vfx: number("VFX").unwrap_or(0.0) as i32,
-            ..Row::default()
-        })
-        .zip(cell("Tag").and_then(|c| c.text().map(str::to_owned)))
-    };
-    let mut first = None;
-    for r in 0..64 {
-        let Some((row, row_tag)) = of(r) else { break };
-        if r == 0 {
-            first = Some(row.clone());
-        }
-        if row_tag.eq_ignore_ascii_case(tag) {
-            return row;
-        }
-    }
-    // No row of the creature's: row 0's blend tree, but the entry's key stays unset (0x0076C170 reads the ID only from a
-    // matching row).
-    let none = Row {
-        id: paragon_core::STAGE_NO_ROW_KEY,
-        ..Row::default()
-    };
-    first
-        .map(|f| Row {
-            id: paragon_core::STAGE_NO_ROW_KEY,
-            ..f
-        })
-        .unwrap_or(Row { stature: 1, ..none })
+/// The stage's entries as `BuildEntries` (0x0076C170, core's `build_entries`) makes them, from the module's picker table
+/// (`table`, found by name; none where there is no such table): its rows by index, each row's Tag, and a cell's int (the
+/// number the table's getter, slot +0x48, writes) or string (slot +0x40), a cell of neither kind a read that writes nothing.
+pub(crate) fn build_entries(
+    install: &daolib_sys::Index,
+    world: &paragon_core::World,
+    table: &str,
+) -> Option<paragon_core::panels::party::BuiltEntries> {
+    paragon_core::panels::party::build_entries(world, table, |name| {
+        let worksheet = crate::scripting::install_data::worksheet_named(install, name)?;
+        let ids = install.worksheet_rows(worksheet).unwrap_or_default();
+        let tags = ids
+            .iter()
+            .map(|&id| {
+                install
+                    .worksheet_cell_hashed(worksheet, id, paragon_core::panels::party::ENTRY_TAG_COLUMN)
+                    .ok()
+                    .and_then(|c| c.text().map(str::to_owned))
+            })
+            .collect();
+        let int_ids = ids.clone();
+        let int = move |index: usize, column: u32| {
+            let cell = install
+                .worksheet_cell_hashed(worksheet, *int_ids.get(index)?, column)
+                .ok()?;
+            cell.number().map(|n| n as i32)
+        };
+        let text = move |index: usize, column: u32| {
+            let cell = install
+                .worksheet_cell_hashed(worksheet, *ids.get(index)?, column)
+                .ok()?;
+            cell.text().map(str::to_owned)
+        };
+        Some((tags, int, text))
+    })
 }
 
 /// The clones made when the picker opens (the pool's creatures: the hero, the chosen, the offered) and destroyed when it
@@ -258,39 +252,27 @@ fn clones(
         let layout = area.map_or_else(|| "oth999d".to_owned(), |a| a.layout);
         commands.run_system_cached_with(crate::world::level::spawn_stage_set, (root, layout, OFFSET));
     }
-    // The pool's every creature, the hero first: the build (0x0076C170) makes a clone for each of party+0x244's creatures
-    // (skipping only one whose +0x610 byte is set) and marks the hero's entry (+0x10); the camera (0x007672C0) is placed from
-    // that entry's clone, and the stage has a `char_player` mark for it. So the hero stands on the stage with the followers.
-    let ids: Vec<u32> = {
+    // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the pool but
+    // a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that entry's clone.
+    let built = {
         let t = tree.0.lock().unwrap();
-        let picker = t.picker.as_ref().unwrap();
-        let mut ids = vec![world.0.hero()];
-        let offered = paragon_core::screens::picker_offered(&world.0, &picker.order);
-        for o in picker.chosen.iter().copied().chain(offered) {
-            if o != paragon_core::screens::PICKER_FREE && !ids.contains(&o) {
-                ids.push(o);
-            }
-        }
-        ids
+        t.picker.as_ref().unwrap().entries.clone()
     };
+    let heroes: Vec<u32> = built.iter().filter(|e| e.hero).map(|e| e.creature).collect();
     // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y axis), for
     // core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
     use paragon_core::panels::party::{StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries};
-    let mut entries: Vec<StageEntry> = ids
-        .into_iter()
-        .map(|id| {
-            let tag = world
+    let mut entries: Vec<StageEntry> = built
+        .iter()
+        .map(|entry| StageEntry {
+            creature: entry.creature,
+            key: entry.key,
+            tag: world
                 .0
-                .get(id)
+                .get(entry.creature)
                 .filter(|o| o.kind == paragon_core::ObjectType::Creature)
-                .map_or_else(String::new, |o| o.tag.clone());
-            let row = world.0.get(id).map(|o| row(&install.0, &o.tag.to_ascii_lowercase()));
-            StageEntry {
-                creature: id,
-                key: row.as_ref().map_or(paragon_core::STAGE_NO_ROW_KEY, |r| r.id),
-                tag,
-                stature: row.map_or(1, |r| r.stature),
-            }
+                .map_or_else(String::new, |o| o.tag.clone()),
+            stature: i64::from(entry.stature),
         })
         .collect();
     stage.made = true;
@@ -310,7 +292,8 @@ fn clones(
         // reads the hero's vector.
         let (at, forward) = (at.glam(), forward.glam());
         let yaw = f32::atan2(-forward.x, forward.y);
-        if id == world.0.hero() {
+        // The first hero entry's (0x00767385), in the sorted order.
+        if stage.hero.is_none() && heroes.contains(&id) {
             stage.hero = Some((at, forward));
         }
         // The source's looks (the hero's own head for the hero: the load runs with the source's player byte, 0x007663DA)
@@ -566,14 +549,22 @@ fn animate(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut commands: Commands,
 ) {
-    let (chosen, locked) = {
+    let (chosen, locked, entries) = {
         let t = tree.0.lock().unwrap();
         let Some(picker) = t.picker.as_ref() else { return };
-        (picker.chosen.clone(), picker.locked.clone())
+        (picker.chosen.clone(), picker.locked.clone(), picker.entries.clone())
     };
     for (figure, PickerClone(id), look, rest) in &figures {
         let Some(object) = world.0.get(*id) else { continue };
-        let mut row = row(&install.0, &object.tag);
+        // The entry's blend tree (`ApplyAnimationTree` at 0x0076C3FB) and effect row, as `BuildEntries` read them.
+        let mut row = entries
+            .iter()
+            .find(|e| e.creature == *id)
+            .map_or_else(Row::default, |e| Row {
+                blend_tree: e.blend_tree.clone(),
+                vfx: e.vfx,
+                ..Row::default()
+            });
         // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is (none where the id is
         // no creature, `GetCreatureById` at 0x00767989) in the module's table.
         let tag = (object.kind == paragon_core::ObjectType::Creature).then_some(object.tag.as_str());
