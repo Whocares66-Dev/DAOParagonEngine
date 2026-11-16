@@ -367,6 +367,16 @@ pub fn perform_ability_on_target_under_cursor_message(
     }))
 }
 
+/// `GameModeExplore::HandleMessage_PerformAbilityOnPlayerMessage` (0x00711940): the party member `id` (a portrait's) the aim
+/// picks, which the host then uses (`UseAbility` 0x00711680, the zero vector its point) or delivers with its position
+/// (`DeliverTargetEvent` 0x0070D8D0, then `EndTargeting`). `target_type` is the aim's (`GetAimTargetType` 0x0070ABE0), none
+/// with no aim up: the reset aim has neither ability (+0x40) nor request (+0x54), so nothing is done (0x00711981,
+/// 0x007119C6). Picked where `ValidTarget` (0x0070D550, [`valid_target`]) takes it, which an id that finds no object it
+/// does not (0x00711977).
+pub fn perform_ability_on_player_message(w: &World, target_type: Option<i32>, id: u32) -> Option<u32> {
+    target_type.filter(|t| valid_target(w, id, *t)).map(|_| id)
+}
+
 /// Where `UpdateAim` (0x00710F80) puts the aim's mark (`g_aimRing` 0x00C0679C): its visual-effect row, its centre
 /// (0x00C35F80) and, a cone's, its direction (0x00C35F90).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1470,6 +1480,48 @@ mod tests {
                 Some(CursorPick::Point(far))
             );
         }
+    }
+
+    /// 0x00711970 to 0x007119AF: a member ValidTarget takes for the ability's target type is picked, its own id, for the
+    /// host's UseAbility.
+    #[test]
+    fn perform_ability_on_player_message_0x00711940_picks_a_taken_member() {
+        let (w, _, a, _) = click_world();
+        assert_eq!(
+            perform_ability_on_player_message(&w, Some(TARGET_PLACEABLE), a),
+            Some(a)
+        );
+    }
+
+    /// 0x007119BF to 0x007119E4: a script's request is judged by its own mask (GetAimTargetType's +0x54 with no ability) and
+    /// picks the member alike, for the host's DeliverTargetEvent with its position.
+    #[test]
+    fn perform_ability_on_player_message_0x00711940_a_scripts_request_picks_by_its_mask() {
+        let (w, _, a, _) = click_world();
+        let request = TARGET_PLACEABLE | TARGET_HOSTILE;
+        assert_eq!(perform_ability_on_player_message(&w, Some(request), a), Some(a));
+        assert_eq!(perform_ability_on_player_message(&w, Some(TARGET_FRIENDLY), a), None);
+    }
+
+    /// JZ 0x007119E9 at 0x00711977: a member ValidTarget refuses is not picked.
+    #[test]
+    fn perform_ability_on_player_message_0x00711940_a_refused_member_is_not_picked() {
+        let (w, _, a, _) = click_world();
+        assert_eq!(perform_ability_on_player_message(&w, Some(TARGET_HOSTILE), a), None);
+    }
+
+    /// 0x0071195B then 0x00711970: an id GetObjectById does not find is refused by ValidTarget, whatever bits are set.
+    #[test]
+    fn perform_ability_on_player_message_0x00711940_an_id_with_no_object_is_not_picked() {
+        let (w, _, _, _) = click_world();
+        assert_eq!(perform_ability_on_player_message(&w, Some(-1), 9999), None);
+    }
+
+    /// 0x00711981 and 0x007119C6: with no aim up (no ability, no request) nothing is picked, though the object is there.
+    #[test]
+    fn perform_ability_on_player_message_0x00711940_picks_nothing_with_no_aim_up() {
+        let (w, _, a, _) = click_world();
+        assert_eq!(perform_ability_on_player_message(&w, None, a), None);
     }
 
     /// 0x00711802: nothing under the cursor (no portrait, no cursor object taken, no pick record) picks nothing.

@@ -8,10 +8,10 @@
 //!   - on the caster when `TargetType` is 1, or input 0x2F `ForceSelfTarget` is held and the self bit is set, or it is a
 //!     mode (`UseType` 2) the caster has switched on (0x0071A1A0);
 //!   - else on the selected target (`g_selectedTarget` 0x00C06794, which only the target-cycling messages set,
-//!     0x0070D030) when there is one, if [`valid_target`] takes it; there is one and it is not taken: the aim begins;
+//!     0x0070D030) when there is one, if [`valid_target`](paragon_core::targeting_rules::valid_target) takes it; there is one and it is not taken: the aim begins;
 //!   - else, where `AutoTarget` is set, on the caster's attack target (`GameModeExplore::AttackTarget` 0x0070B980: the
 //!     combat data's +4, none for a dead caster; by a creature's id, `AttackTargetById` 0x0070C970, which the mode's update
-//!     asks for the cursor's marker, 0x007130C8) if [`valid_target`] takes it;
+//!     asks for the cursor's marker, 0x007130C8) if [`valid_target`](paragon_core::targeting_rules::valid_target) takes it;
 //!   - else the aim begins (`GameModeExplore::BeginTargeting` 0x0070BA30). The aim (`g_abilityTargeting` 0x00C35F60)
 //!     keeps the ability (+0x40), its `AbilityType` (+0x44), the item (+0x48), its `TargetType` (+0x4C) and the caster
 //!     (+0x50), and the mode's cursor is chosen again at once (slot 0x70 with 0, 0x0070F600). The shape
@@ -24,10 +24,10 @@
 //! - **What is under the cursor** is judged two ways, as the cursor, the input context (`GameModeExplore` slot 30,
 //!   0x00710120: `TargetingModeOverValidTarget`, `...OverInvalidTarget`, `...OverGUI`) and the mark all judge it: the
 //!   pick's record (+0xD0, 0x0070F030) is good when it is ground the cursor may walk to and `TargetType` has the ground
-//!   bit 0x20, or an object [`valid_target`] takes; the cursor object (+0xCC, 0x0070F090) when [`valid_target`] takes it.
+//!   bit 0x20, or an object [`valid_target`](paragon_core::targeting_rules::valid_target) takes; the cursor object (+0xCC, 0x0070F090) when [`valid_target`](paragon_core::targeting_rules::valid_target) takes it.
 //! - **The click** (`PerformAbilityOnTargetUnderCursorMessage` 0x007116C0, the select button's release, 0x006E67B9, bound
 //!   in the valid-target context alone): a portrait's creature (`GUITargetedPlayer` 0x00C35FF0) is used on if
-//!   [`valid_target`] takes it, else nothing; otherwise the cursor object if taken; otherwise, wherever the pick met
+//!   [`valid_target`](paragon_core::targeting_rules::valid_target) takes it, else nothing; otherwise the cursor object if taken; otherwise, wherever the pick met
 //!   something, at its point with no target, the target not judged (the command's own test, `target_valid`, refuses a
 //!   point to an ability without the ground bit), a cone's point brought within its range (ranges.gda `PrimaryRange`)
 //!   of the caster. Nothing under the cursor at all: the aim stays.
@@ -71,7 +71,6 @@ use crate::scripting::ScriptWorld;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::OBJECT_INVALID;
-use paragon_core::targeting_rules::valid_target;
 use paragon_core::targeting_rules::{CursorPick, Order, on_caster, order_off_caster};
 
 /// abi_* (Abilities), ranges.gda and vfx_persistent: their worksheets (m2da_base).
@@ -459,8 +458,10 @@ pub fn perform_on_object(
     targeting: &mut AbilityTargeting,
     object: u32,
 ) {
-    let Some(aim) = targeting.aim.clone() else { return };
-    if world.0.get(object).is_none() || !valid_target(&world.0, object, aim.target_type) {
+    let aim = targeting.aim.clone();
+    let target_type = aim.as_ref().map(|a| a.target_type);
+    let Some(aim) = aim else { return };
+    if paragon_core::targeting_rules::perform_ability_on_player_message(&world.0, target_type, object).is_none() {
         return;
     }
     pick_for_aim(world, install, cache, talks, targeting, &aim, object, None);
