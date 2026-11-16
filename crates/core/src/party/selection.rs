@@ -464,15 +464,23 @@ pub fn select_adjacent_character(world: &World, in_camp: bool, from: u32, next: 
 /// record's scene (scene 0) shown, [`CHAR_RECORD_OPENED`] delivered at once to the module, created by it, object 0 the
 /// creature selected; with the record not shown, none.
 pub fn char_record_opened(world: &World, record_up: bool, selected: u32) -> Option<crate::vm::events::EventData> {
-    if !record_up {
-        return None;
-    }
+    record_up.then(|| gui_character_record_on_show(world, Some(selected)))
+}
+
+/// `GUI::GUICharacterRecord::OnShow` (0x0073C1D0): the module's event as the record shows. The creature is the GUI
+/// system's selected one (+0x15C, read at 0x0073C204): `selected_char`, the screens' creature where one was picked apart
+/// from the controlled one, else the controlled creature. [`CHAR_RECORD_OPENED`] (0x0073C2AD) goes to the module at once,
+/// created by it, object 0 that creature (`SetObject(0, …)` 0x0073C2B7, `DeliverNow` 0x0073C2D1): the same event the
+/// arrows send with the record up ([`char_record_opened`]). The rest of the show (the paperdoll made anew, refreshed with
+/// the creature, bound to the movie, mode 0) is the app's paperdoll (ui/paperdoll.rs, ui/stage.rs).
+pub fn gui_character_record_on_show(world: &World, selected_char: Option<u32>) -> crate::vm::events::EventData {
+    let selected = selected_char.unwrap_or_else(|| super::controlled(world));
     let module = world.module();
     let mut event = crate::vm::events::EventData::new(CHAR_RECORD_OPENED);
     event.creator = module;
     event.target = module;
     event.objects = vec![selected];
-    Some(event)
+    event
 }
 
 /// The party picker's stage (the app's ui/picker_stage.rs): whether an event at `at` seconds was passed as a clip's time went from `before` to `after` (a looping clip's wrapping past its
@@ -1986,6 +1994,51 @@ mod tests {
         assert_eq!((event.creator, event.target), (w.module(), w.module()));
         assert_eq!(event.objects, vec![a]);
         assert!(char_record_opened(&w, false, a).is_none());
+    }
+
+    /// `GUICharacterRecord::OnShow` (0x0073C2AD-0x0073C2D1): the show tells the module at once with event 0x5F
+    /// (`EVENT_TYPE_CHAR_RECORD_OPENED`), created by the module and delivered to it.
+    #[test]
+    fn gui_character_record_on_show_0x0073c1d0_tells_the_module_its_own_event_0x5f() {
+        let (w, _, a, _) = party_of_three();
+        let event = gui_character_record_on_show(&w, Some(a));
+        assert_eq!(event.kind, CHAR_RECORD_OPENED);
+        assert_eq!(event.kind, 0x5F);
+        assert_ne!(w.module(), crate::OBJECT_INVALID);
+        assert_eq!(event.creator, w.module(), "created by the module");
+        assert_eq!(event.target, w.module(), "delivered to the module");
+    }
+
+    /// 0x0073C204, 0x0073C2B7: object 0 is the GUI system's selected creature (+0x15C), the one the screens picked, not the
+    /// controlled one, and it is the event's only object.
+    #[test]
+    fn gui_character_record_on_show_0x0073c1d0_object_0_is_the_selected_creature() {
+        let (w, hero, a, b) = party_of_three();
+        assert_eq!(super::super::controlled(&w), hero);
+        assert_eq!(gui_character_record_on_show(&w, Some(a)).objects, vec![a]);
+        assert_eq!(gui_character_record_on_show(&w, Some(b)).objects, vec![b]);
+    }
+
+    /// With nobody picked apart from the controlled creature, +0x15C is the controlled creature, and so is object 0.
+    #[test]
+    fn gui_character_record_on_show_0x0073c1d0_with_nobody_picked_object_0_is_the_controlled() {
+        let (mut w, hero, a, _) = party_of_three();
+        assert_eq!(gui_character_record_on_show(&w, None).objects, vec![hero]);
+        super::super::set_selection(&mut w, a, false);
+        assert_eq!(super::super::controlled(&w), a);
+        assert_eq!(gui_character_record_on_show(&w, None).objects, vec![a]);
+    }
+
+    /// The record's show (0x0073C2AD) and the arrows with the record up (0x0060F07D) send the same event.
+    #[test]
+    fn gui_character_record_on_show_0x0073c1d0_is_the_event_the_arrows_send_with_the_record_up() {
+        let (w, _, a, _) = party_of_three();
+        let shown = gui_character_record_on_show(&w, Some(a));
+        let stepped = char_record_opened(&w, true, a).unwrap();
+        assert_eq!(
+            (shown.kind, shown.creator, shown.target, shown.objects),
+            (stepped.kind, stepped.creator, stepped.target, stepped.objects)
+        );
     }
 
     #[test]
