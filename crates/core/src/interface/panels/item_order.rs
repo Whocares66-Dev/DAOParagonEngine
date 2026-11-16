@@ -204,6 +204,37 @@ mod tests {
         assert_eq!(ids(&listed(items, 0)), [4, 3, 2, 5, 1]);
     }
 
+    // Two entries go through the insertion sort, which moves the second before the first exactly when
+    // `EntryOrder(second, first)` answers true: the pair's order out of `sorted` is that one answer.
+
+    /// Within one subgroup the dearer comes first: a cheaper `a` answers false (0x007F8477), a dearer true.
+    #[test]
+    fn by_type_within_a_subgroup_the_dearer_first() {
+        assert_eq!(ids(&sorted(vec![item(1, 7, 3, ""), item(2, 7, 9, "")], 0)), [2, 1]);
+        assert_eq!(ids(&sorted(vec![item(1, 7, 9, ""), item(2, 7, 3, "")], 0)), [1, 2]);
+    }
+
+    /// Two alike answer true both ways (0x007F847A falls to BL = 1), so the sort swaps them.
+    #[test]
+    fn by_type_two_alike_answer_true_and_swap() {
+        assert_eq!(ids(&sorted(vec![item(1, 7, 5, ""), item(2, 7, 5, "")], 0)), [2, 1]);
+        assert_eq!(ids(&sorted(vec![item(1, 0, 0, ""), item(2, 0, 0, "")], 0)), [2, 1]);
+    }
+
+    /// `a`'s subgroup the lower: true, unless it is 0, which answers false (0x007F8485).
+    #[test]
+    fn by_type_a_lower_subgroup_comes_first_unless_it_is_none() {
+        assert_eq!(ids(&sorted(vec![item(1, 9, 0, ""), item(2, 5, 50, "")], 0)), [2, 1]);
+        assert_eq!(ids(&sorted(vec![item(1, 9, 0, ""), item(2, 0, 50, "")], 0)), [1, 2]);
+    }
+
+    /// `a`'s subgroup the higher: true only when `b` has none (0x007F8490).
+    #[test]
+    fn by_type_a_higher_subgroup_comes_first_only_over_none() {
+        assert_eq!(ids(&sorted(vec![item(1, 5, 0, ""), item(2, 9, 50, "")], 0)), [1, 2]);
+        assert_eq!(ids(&sorted(vec![item(1, 0, 50, ""), item(2, 9, 0, "")], 0)), [2, 1]);
+    }
+
     #[test]
     fn newest_first_is_the_locations_order_reversed() {
         let items = vec![item(1, 0, 5, "b"), item(2, 0, 5, "a"), item(3, 0, 5, "c")];
