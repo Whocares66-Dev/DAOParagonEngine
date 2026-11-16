@@ -980,8 +980,9 @@ pub fn creature_kind(w: &paragon_core::World, install: &daolib_sys::Index, targe
 /// never deselects). Under 4 pixels it is a click (hud.rs `pick`). The outline is GraphicsStructures::SelectionBox, an
 /// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle (the GUI system keeps it at +0xDC, made by its constructor 0x00524240
 /// with the arguments 255, 204, 0, 255 and given out by `GUISystem::GetSelectionBox` 0x00524650). The rule is the core's
-/// `DragSelect::update_drag_select` (`UpdateDragSelect` 0x00712450). Inferred (#169): the colour's channel order; the gate
-/// at slot 0x40 of [[app+0x114]+0x60] not ported.
+/// `DragSelect::update_drag_select` (`UpdateDragSelect` 0x00712450). Inferred (#169): the colour's channel order. The gate
+/// at slot 0x40 of the camera controller ([[app+0x114]+0x60], 0x0071248A) is not ported: the explore controller's answers
+/// true, and `drag_box` runs in the explore and combat modes alone.
 #[derive(Resource, Default)]
 pub struct DragBox {
     /// The box select's state, its points in the window's pixels as `AxisPair(CursorPosition)` gives them.

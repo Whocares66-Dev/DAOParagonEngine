@@ -164,7 +164,9 @@ impl DragSelect {
     ///
     /// Left: the null selection box (0x00712470), the GUI system's constructor 0x00524240 always making it; the null party
     /// (0x007125E1), which [`set_selection_list`] meets as ids with no creature; the moved flag 0x00C35E76
-    /// (0x007126B4-0x007126DF), set but never read to any end.
+    /// (0x007126B4-0x007126DF), set but never read to any end; the gate that only hides the box (0x0071248A-0x00712497:
+    /// the camera controller's slot 0x40 false in a mode that is not combat), the explore controller's slot answering
+    /// true and the caller running this in the explore and combat modes alone.
     pub fn update_drag_select(
         &mut self,
         world: &mut World,
