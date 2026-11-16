@@ -2232,4 +2232,37 @@ mod tests {
         assert_eq!(alerts.list.len(), 1);
         assert_eq!(alerts.list[0].kind, ALERT_TACTICS_SLOT);
     }
+
+    /// `Notifications::Notifications` 0x00629520: `Alerts` (+0x68) is built from an empty vector (0x00629595).
+    #[test]
+    fn notifications_0x00629520_alerts_start_empty() {
+        let alerts = Alerts::default();
+        assert!(alerts.list.is_empty());
+        assert!(get(&[], &alerts, &["Alerts", "0", "Type"]).is_none());
+    }
+
+    /// `Notifications::Notifications` 0x00629520: `UberAlerts` (+0x84) is built from an empty vector (0x006295BF).
+    #[test]
+    fn notifications_0x00629520_uber_alerts_start_empty() {
+        let alerts = Alerts::default();
+        assert!(alerts.uber.is_empty());
+        assert_eq!(get(&[], &alerts, &["UberAlerts"]).as_deref(), Some("0|0"));
+    }
+
+    /// `Notifications::Notifications` 0x00629520: the level-up vector (+0x58) is built with no element (0x00629577).
+    #[test]
+    fn notifications_0x00629520_no_level_up_mark() {
+        assert!(Alerts::default().level_up.is_empty());
+    }
+
+    /// `Notifications::Notifications` 0x00629520: neither list has told its observers anything, so each digest starts at 0;
+    /// the first notice moves `Alerts`' digest alone.
+    #[test]
+    fn notifications_0x00629520_nothing_notified() {
+        let mut alerts = Alerts::default();
+        assert_eq!((alerts.notified, alerts.uber_notified), (0, 0));
+        assert_eq!(get(&[], &alerts, &["Alerts"]).as_deref(), Some("0|"));
+        alerts.add_approval_change(7, "Alistair".into(), 5);
+        assert_eq!((alerts.notified, alerts.uber_notified), (1, 0));
+    }
 }
