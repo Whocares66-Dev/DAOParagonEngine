@@ -3087,6 +3087,24 @@ fn update(
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
     };
+    // A cut with a movie of its own plays the movie in its place and ends with no step (state 2, 0x007E421A-0x007E427E).
+    if rules::update_cut_movie(&playing.cut.movie, &mut playing.clock, &mut world.0.interface) {
+        info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);
+        if playing.line.is_none()
+            && let Some(done) = cutscenes.playing.take()
+        {
+            finish(
+                &mut commands,
+                done,
+                &mut world,
+                &install.0,
+                &mut cache,
+                talks.as_deref(),
+                shown.0.is_some(),
+            );
+        }
+        return;
+    }
     let was_ended = playing.clock.ended;
     let sought = playing.step(time.delta_secs());
     if sought {

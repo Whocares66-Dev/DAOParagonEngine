@@ -4382,6 +4382,12 @@ pub struct Cutscene {
     /// reads it into the player's +0x11B, whether its clips' events are fired (core's `cutscene::load_fires_clip_events`).
     /// `parse` and `of_line` take it from the file by its label, through the generic reader ([`Gff4`]).
     pub clip_events: Option<u8>,
+    /// The cut's field 5008 (0x1390): a movie of its own, the name without its extension, empty for none.
+    /// `CutscenePlayer::Load` (0x007E1910) reads it into the player's +0x124 (PUSH 0x1390 at 0x007E1955, empty where unwritten:
+    /// the default `DAT_00ADEF14`); `CutscenePlayer::Update` (0x007E3D30) plays it in place of the cut (core's
+    /// `cutscene::update_cut_movie`). `parse` and `of_line` take it from the file by its label, through the generic reader
+    /// ([`Gff4`]).
+    pub movie: String,
     /// CutsceneHenchmanActions (5051): actions added to the henchman's actor, read as an actor's are.
     pub henchman_actions: Vec<CutsceneAction>,
     /// The player's LOD position by time (CutsceneLodCurves: x, y and z in the origin's frame; none, or not three, for a
@@ -4627,6 +4633,8 @@ impl CutsceneCurve {
 
 /// The label of the cut's field `CutscenePlayer::Load` reads into the player's +0x11B (PUSH 0x1394 at 0x007E20A6).
 const CUTSCENE_CLIP_EVENTS: u32 = 5012;
+/// The label of the cut's own movie, which `CutscenePlayer::Load` reads into the player's +0x124 (PUSH 0x1390 at 0x007E1955).
+const CUTSCENE_MOVIE: u32 = 5008;
 /// The label of a conversation's list of lines (0x2EE2, `Conversation::GetLine` 0x0068D840).
 const CONVERSATION_LINES: u32 = 12002;
 /// The label of a line's own cut struct (0x2FB3, `Conversation::GetLineCut` 0x007EFCC0).
@@ -4641,10 +4649,13 @@ impl Cutscene {
         }
         let mut out = Self::of(raw);
         unsafe { ffi::dl_cutscene_free(raw) };
-        out.clip_events = Gff4::parse(bytes)
-            .ok()
-            .and_then(|file| file.root()?.int(CUTSCENE_CLIP_EVENTS))
+        let file = Gff4::parse(bytes).ok();
+        let root = file.as_ref().and_then(|file| file.root());
+        out.clip_events = root
+            .as_ref()
+            .and_then(|root| root.int(CUTSCENE_CLIP_EVENTS))
             .map(|byte| byte as u8);
+        out.movie = root.and_then(|root| root.string(CUTSCENE_MOVIE)).unwrap_or_default();
         Ok(out)
     }
 
@@ -4663,16 +4674,18 @@ impl Cutscene {
             unsafe { ffi::dl_cutscene_free(cut) };
             // The line's cut where the engine finds it: the line of that index in the conversation's list
             // (`Conversation::GetLine` 0x0068D840), its cut struct (`Conversation::GetLineCut` 0x007EFCC0).
-            out.clip_events = Gff4::parse(conversation)
-                .ok()
-                .and_then(|file| {
-                    file.root()?
-                        .list(CONVERSATION_LINES)
-                        .get(line as usize)?
-                        .child(CONVERSATION_LINE_CUT)?
-                        .int(CUTSCENE_CLIP_EVENTS)
-                })
+            let file = Gff4::parse(conversation).ok();
+            let cut = file.as_ref().and_then(|file| {
+                file.root()?
+                    .list(CONVERSATION_LINES)
+                    .get(line as usize)?
+                    .child(CONVERSATION_LINE_CUT)
+            });
+            out.clip_events = cut
+                .as_ref()
+                .and_then(|cut| cut.int(CUTSCENE_CLIP_EVENTS))
                 .map(|byte| byte as u8);
+            out.movie = cut.and_then(|cut| cut.string(CUTSCENE_MOVIE)).unwrap_or_default();
             Ok(out)
         };
         unsafe { ffi::dl_conversation_free(raw) };
@@ -4736,6 +4749,7 @@ impl Cutscene {
             light_occlusion: unsafe { ffi::dl_cutscene_light_occlusion(raw) } != 0,
             // Read from the file by the callers (`parse`, `of_line`).
             clip_events: None,
+            movie: String::new(),
             // The shim keeps the list as the actor one past the last.
             henchman_actions: (0..unsafe { ffi::dl_cutscene_henchman_action_count(raw) })
                 .filter_map(|n| cutscene_action(raw, unsafe { ffi::dl_cutscene_actor_count(raw) }, n))
