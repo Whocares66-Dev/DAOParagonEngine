@@ -183,7 +183,6 @@ pub const LEAST_BOX_PAD: f32 = 0.05;
 /// of those particles' age-map half-sizes (the larger of its two, times the object's scale once in the 32-byte fills and
 /// not at all in the 68-byte ones), at least [`LEAST_BOX_PAD`]. With no particles a fill does nothing (its count, vtable
 /// +0x9C, is 0), and a ribbon's fill (`ObjectNodeEmitterSpriteLinked::FillQuads` 0x005850E0) leaves no box.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents: bool, granted: usize) {
     if sim.particles.is_empty() || is_ribbon(emitter) {
         return;
@@ -198,7 +197,7 @@ pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents
         // The larger half-size, A kept only when B is under it, and the pad raised to it when it is not under the pad,
         // as each fill compares them (`TEST AH, 0x5` / `JNP` at 0x00550CBC: an unordered NaN is not under it and is taken).
         let larger = if sb < sa { sa } else { sb };
-        if !(larger < pad) {
+        if larger.partial_cmp(&pad) != Some(std::cmp::Ordering::Less) {
             pad = larger;
         }
         bounds = bounds.grown(p.position);
