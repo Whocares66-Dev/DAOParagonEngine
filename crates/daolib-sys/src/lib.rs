@@ -8036,6 +8036,89 @@ mod sample_rotation_keys_tests {
 }
 
 #[cfg(test)]
+mod sample_vector_keys_tests {
+    //! `AnimClip::SampleVectorKeys` (0x00A38DE0), as a cut's travel samples its position keys
+    //! ([`super::CutsceneAction::travel_at`]): keys of (time, x, y, z).
+    use super::CutsceneAction;
+
+    /// The position sampled at `time` from keys of (time, position), the action starting at 0.
+    fn sample(keys: &[(f32, [f32; 3])], time: f32) -> [f32; 3] {
+        let action = CutsceneAction {
+            gad_positions: keys.iter().flat_map(|(t, p)| std::iter::once(*t).chain(*p)).collect(),
+            ..Default::default()
+        };
+        action.travel_at(time).0.expect("position keys sample")
+    }
+
+    fn assert_near(got: [f32; 3], want: [f32; 3], what: &str) {
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-5, "{what}: {got:?} is not {want:?}");
+        }
+    }
+
+    /// 0x00A38DFA: a first key later than the time answers the first key's value, unblended.
+    #[test]
+    fn a_time_before_the_first_key_answers_the_first_key() {
+        let keys = [(2.0, [1.0, 2.0, 3.0]), (4.0, [5.0, 6.0, 7.0])];
+        assert_near(sample(&keys, 1.0), [1.0, 2.0, 3.0], "before the first");
+        assert_near(sample(&keys, -5.0), [1.0, 2.0, 3.0], "well before the first");
+    }
+
+    /// 0x00A38DFF: one key answers itself before, on and after its time.
+    #[test]
+    fn a_single_key_answers_itself_at_any_time() {
+        let keys = [(1.0, [4.0, -2.0, 0.5])];
+        for time in [0.0, 1.0, 3.0] {
+            assert_near(sample(&keys, time), [4.0, -2.0, 0.5], &format!("time {time}"));
+        }
+    }
+
+    /// 0x00A38E18 to 0x00A38E3E: no key after the time leaves the walk on the last key, whose value is answered.
+    #[test]
+    fn a_time_at_or_after_the_last_key_answers_the_last_key() {
+        let keys = [(0.0, [0.0, 0.0, 0.0]), (1.0, [1.0, 0.0, 0.0]), (2.0, [3.0, 4.0, 5.0])];
+        assert_near(sample(&keys, 2.0), [3.0, 4.0, 5.0], "on the last");
+        assert_near(sample(&keys, 7.0), [3.0, 4.0, 5.0], "after the last");
+    }
+
+    /// `InterpolateVectorKeys` (0x00A38C60): ((t1 - time) v0 + (time - t0) v1) / (t1 - t0), each axis on its own.
+    #[test]
+    fn a_time_between_keys_blends_in_a_straight_line() {
+        let keys = [(2.0, [0.0, 10.0, -4.0]), (6.0, [8.0, 2.0, 4.0])];
+        assert_near(sample(&keys, 3.0), [2.0, 8.0, -2.0], "a quarter of the way");
+        assert_near(sample(&keys, 4.0), [4.0, 6.0, 0.0], "half the way");
+    }
+
+    /// 0x00A38E1E: the later key is the first strictly after the time, so a time on a key answers that key.
+    #[test]
+    fn a_time_on_a_key_answers_that_key() {
+        let keys = [(0.0, [1.0, 1.0, 1.0]), (1.0, [2.0, 3.0, 4.0]), (2.0, [9.0, 9.0, 9.0])];
+        assert_near(sample(&keys, 0.0), [1.0, 1.0, 1.0], "on the first");
+        assert_near(sample(&keys, 1.0), [2.0, 3.0, 4.0], "on an inner key");
+    }
+
+    /// 0x00A38C60 has no dot test (unlike `InterpolateRotationKeys` 0x00A38BF0): opposite keys blend through the origin.
+    #[test]
+    fn opposite_keys_blend_through_the_origin_unflipped() {
+        let keys = [(0.0, [1.0, 2.0, 3.0]), (1.0, [-1.0, -2.0, -3.0])];
+        assert_near(sample(&keys, 0.5), [0.0, 0.0, 0.0], "halfway");
+        assert_near(sample(&keys, 0.75), [-0.5, -1.0, -1.5], "three quarters");
+    }
+
+    /// `ApplyGadStep` (0x007D92E0) samples at the time into the clip: the cut's clock less the action's start.
+    #[test]
+    fn the_keys_are_sampled_at_the_time_since_the_action_started() {
+        let action = CutsceneAction {
+            start: 10.0,
+            gad_positions: vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 4.0, 6.0],
+            ..Default::default()
+        };
+        assert_near(action.travel_at(10.5).0.unwrap(), [1.0, 2.0, 3.0], "half a second in");
+        assert_near(action.travel_at(9.0).0.unwrap(), [0.0, 0.0, 0.0], "before the start");
+    }
+}
+
+#[cfg(test)]
 mod grid_clearance_tests {
     use super::{DEFAULT_CLEARANCE, get_clearance};
 
