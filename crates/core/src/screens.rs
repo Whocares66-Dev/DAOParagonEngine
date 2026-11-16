@@ -1228,15 +1228,88 @@ mod tests {
         assert_eq!(load, None);
     }
 
-    /// `find_resume_path` alone (0x006CC92F, 0x006CC93D): an empty list gives no path where the last game played fails.
+    /// A view of the chosen hero `hero` whose listed saves load as `loads`, newest first.
+    fn listed(hero: &str, loads: &[&str]) -> crate::views::SaveView {
+        crate::views::SaveView {
+            hero: hero.into(),
+            files: loads
+                .iter()
+                .map(|l| crate::views::SaveEntry {
+                    load: (*l).into(),
+                    hero: hero.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// `find_resume_path` run with the last game played `last` and the files that open `opens`: the path given and every
+    /// path the file test (`CanOpenForRead` 0x006CB910) was asked about, in order.
+    fn find(view: &crate::views::SaveView, last: Option<&str>, opens: &[&str]) -> (Option<String>, Vec<String>) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let path = find_resume_path(
+            view,
+            || last.map(str::to_owned),
+            |p| {
+                asked.borrow_mut().push(p.to_owned());
+                opens.contains(&p)
+            },
+        );
+        (path, asked.into_inner())
+    }
+
+    /// 0x006CC90E, JNZ 0x006CC917: the last game played opening is given, and the list is not consulted, though its head
+    /// opens too.
+    #[test]
+    fn find_resume_path_0x006cc8c0_the_last_game_played_that_opens_wins_without_testing_the_list() {
+        let view = listed("a", &["a/1", "a/2"]);
+        let (path, asked) = find(&view, Some("a/2"), &["a/1", "a/2"]);
+        assert_eq!(path.as_deref(), Some("a/2"));
+        assert_eq!(asked, ["a/2"]);
+    }
+
+    /// 0x006CC8F8-0x006CC917 read no hero: the last game played is given whatever character's it is.
+    #[test]
+    fn find_resume_path_0x006cc8c0_takes_the_last_game_played_of_another_character() {
+        let view = listed("a", &["a/1"]);
+        let (path, _) = find(&view, Some("b/7"), &["a/1", "b/7"]);
+        assert_eq!(path.as_deref(), Some("b/7"));
+    }
+
+    /// 0x006CC9DF: no last game played, or one that does not open, gives the list's head where it opens.
+    #[test]
+    fn find_resume_path_0x006cc8c0_falls_back_to_the_head_that_opens() {
+        let view = listed("a", &["a/1", "a/2"]);
+        let (path, asked) = find(&view, None, &["a/1", "a/2"]);
+        assert_eq!(path.as_deref(), Some("a/1"));
+        assert_eq!(asked, ["a/1"]);
+        let (path, asked) = find(&view, Some("gone"), &["a/1", "a/2"]);
+        assert_eq!(path.as_deref(), Some("a/1"));
+        assert_eq!(asked, ["gone", "a/1"]);
+    }
+
+    /// 0x006CC9DF's result is returned: the head not opening gives nothing, and no later save is tried though it opens.
+    #[test]
+    fn find_resume_path_0x006cc8c0_tries_only_the_head() {
+        let view = listed("a", &["a/1", "a/2"]);
+        let (path, asked) = find(&view, Some("gone"), &["a/2"]);
+        assert_eq!(path, None);
+        assert_eq!(asked, ["gone", "a/1"]);
+    }
+
+    /// 0x006CC92F, 0x006CC93D: an empty list gives nothing where the last game played fails, testing no other file; the
+    /// last game played that opens is still given.
     #[test]
     fn find_resume_path_0x006cc8c0_gives_none_for_an_empty_list() {
         let view = crate::views::SaveView::default();
-        assert_eq!(find_resume_path(&view, || Some("gone".into()), |_| false), None);
-        assert_eq!(
-            find_resume_path(&view, || Some("x".into()), |p| p == "x").as_deref(),
-            Some("x")
-        );
+        let (path, asked) = find(&view, Some("gone"), &[]);
+        assert_eq!(path, None);
+        assert_eq!(asked, ["gone"]);
+        let (path, asked) = find(&view, None, &[]);
+        assert_eq!(path, None);
+        assert!(asked.is_empty());
+        assert_eq!(find(&view, Some("x"), &["x"]).0.as_deref(), Some("x"));
     }
 
     /// A load is carried out only inside the kind's slots and with the controller's gate open, with the click and the hero
