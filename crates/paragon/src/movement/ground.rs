@@ -1904,6 +1904,77 @@ mod tests {
         assert!(!g.views(&w, a, b), "1101 lists 1400, which has no bit");
     }
 
+    /// `IRoomLayout::BuildVisibilityMasks` 0x00A28FC0 with no layout (0x00A28FC3 to 0x00A29097) writes -1 over both
+    /// halves: a terrain chunk, the layout chunk and a level with no room list see every room and are seen by every one.
+    #[test]
+    fn build_visibility_masks_with_no_layout_sets_every_bit_on_both_halves() {
+        use paragon_core::RoomMask;
+        let chunks = scene_of(true, &[(65546, &[]), (65547, &[])]);
+        assert_eq!(chunks.own_of(65546), RoomMask::ALL);
+        assert_eq!(chunks.seen_from(65546), RoomMask::ALL);
+        let rooms = scene_of(false, &[(1101, &[]), (1103, &[])]);
+        let chunk = paragon_core::room_rules::LAYOUT_CHUNK;
+        assert_eq!(rooms.own_of(chunk), RoomMask::ALL);
+        assert_eq!(rooms.seen_from(chunk), RoomMask::ALL);
+        let none = scene_of(false, &[]);
+        assert_eq!(none.own_of(1101), RoomMask::ALL);
+        assert_eq!(none.seen_from(1101), RoomMask::ALL);
+    }
+
+    /// 0x00A2902B-0x00A29030: the own half (+0x278) is `RoomMask::SetOwn` of the room's index, its one bit; a room the
+    /// layout gives no index (SetOwn of -1) has none.
+    #[test]
+    fn build_visibility_masks_own_half_is_the_rooms_bit_alone() {
+        use paragon_core::RoomMask;
+        let g = interior(&[1325, 1101], &[(1325, &[1101]), (1101, &[1325])]);
+        assert_eq!(
+            g.own_of(1325),
+            RoomMask::from_index(0),
+            "a listed room adds nothing to the own half"
+        );
+        assert_eq!(g.own_of(1101), RoomMask::from_index(1));
+        assert_eq!(g.own_of(1400), RoomMask::default());
+    }
+
+    /// SetOwn writes the own bit into the seen half (+0x288) too, before the list is walked: a room with an empty list,
+    /// or none at all (the loop is skipped for a count of 0, 0x00A29037), sees itself alone.
+    #[test]
+    fn build_visibility_masks_seen_half_starts_as_the_own_bit() {
+        use paragon_core::RoomMask;
+        let g = interior(&[1101, 1200], &[(1101, &[])]);
+        assert_eq!(g.seen_from(1101), RoomMask::from_index(0), "an empty list");
+        assert_eq!(g.seen_from(1200), RoomMask::from_index(1), "no list");
+        assert_eq!(g.seen_from(1400), RoomMask::default(), "no index, nothing listed");
+    }
+
+    /// Each listed id is looked up in the layout (slot +0x10, 0x00A2904E) and its `RoomMask::FromIndex` bit ORed into
+    /// the seen half (0x00A2906E-0x00A29083); an id the layout does not hold (null, 0x00A29052) is skipped and the walk
+    /// goes on to the entries after it.
+    #[test]
+    fn build_visibility_masks_ors_the_bit_of_each_listed_room_the_layout_holds() {
+        use paragon_core::RoomMask;
+        let g = interior(
+            &[1101, 1103, 1325],
+            &[(1101, &[1400, 1325, 1500, 1103]), (1103, &[]), (1325, &[])],
+        );
+        let all_three = RoomMask(RoomMask::from_index(0).0 | RoomMask::from_index(1).0 | RoomMask::from_index(2).0);
+        assert_eq!(g.seen_from(1101), all_three);
+    }
+
+    /// The seen half holds the own bit and the listed rooms' bits and nothing else: a room not on the list is not seen,
+    /// though it lists the viewer (the masks are one-way).
+    #[test]
+    fn build_visibility_masks_sees_no_room_off_the_list() {
+        use paragon_core::RoomMask;
+        let g = interior(&[1101, 1103, 1325], &[(1101, &[1325]), (1103, &[1101]), (1325, &[])]);
+        assert_eq!(
+            g.seen_from(1101),
+            RoomMask(RoomMask::from_index(0).0 | RoomMask::from_index(2).0)
+        );
+        assert!(!g.seen_from(1101).intersects(g.own_of(1103)));
+        assert!(g.seen_from(1103).intersects(g.own_of(1101)));
+    }
+
     /// From `at` to `to` as a walker gets there: by the ray at `to` (`None`), or by its controller (`Some`), stepped 0.1 m
     /// a frame from where its feet are, as walk.rs steps it, at most as many frames as the way needs and five more.
     fn walk_to(ground: &Ground, at: [f32; 3], to: [f32; 2], capsule: Option<paragon_core::Controller>) -> [f32; 3] {
