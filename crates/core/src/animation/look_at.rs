@@ -1371,6 +1371,21 @@ mod tests {
         assert!((yaw + 10.0).abs() < 0.1, "{yaw}");
     }
 
+    /// `GameModeExplore::UpdateCamera` (0x0070B6C0) with no rig (`this+0x58` null, the JZ at 0x0070B6EE) does not call
+    /// `UpdateLookAtOffset`, and with no view that offset is zero, whatever the creature faces or the tactical view.
+    #[test]
+    fn update_camera_0x0070b6c0_with_no_rig_gives_no_look_offset() {
+        for facing in [
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(0.6, -0.8, 0.0),
+        ] {
+            for tactical in [false, true] {
+                assert_eq!(controlled_look_offset(None, facing, false, tactical), (0.0, 0.0));
+            }
+        }
+    }
+
     /// The offset is in degrees and aims only with no target.
     #[test]
     fn the_look_at_offset_is_in_degrees_and_rests_without_a_target() {

@@ -10663,4 +10663,45 @@ mod camera_tests {
         assert_eq!(cam.pan, Vec2::new(FOCUS.x - LIVE.x, FOCUS.y - LIVE.y));
         assert_eq!(cam.focus, Some(FOCUS));
     }
+
+    /// `GameModeExplore::UpdateCamera` (0x0070B6C0) publishes the controller's focus x and y as the camera's pivot (its
+    /// `GetFocus`, vtable +0x30, at 0x0070B779 and 0x0070B7A8), read after the controller's update: the creature's place
+    /// with the pan, not the creature's place alone.
+    #[test]
+    fn update_camera_0x0070b6c0_publishes_the_controllers_focus_as_the_pivot() {
+        use crate::camera::Camera;
+        let live = Vec3::new(1.0, 2.0, 0.0);
+        let mut cam = Camera {
+            pan: Vec2::new(3.0, -4.0),
+            ..Camera::default()
+        };
+        let focus = cam.update_focus(live, 1.0 / 60.0);
+        assert_eq!((focus.x, focus.y), (4.0, -2.0));
+        // What GetFocus hands on afterwards is that very focus.
+        let kept = cam.focus.unwrap();
+        assert_eq!((kept.x, kept.y), (focus.x, focus.y));
+    }
+
+    /// `GameModeExplore::UpdateCamera` (0x0070B6C0) runs the controller's update before the rig's (`CameraRig::Update`
+    /// 0x006C4C60 at 0x0070B6FB). So the rig orbits the pivot the controller set this frame, and the camera position it then
+    /// publishes (rig +0x70, +0x74) moves with that pivot.
+    #[test]
+    fn update_camera_0x0070b6c0_the_rig_orbits_this_frames_pivot() {
+        use crate::camera::Camera;
+        const RADIUS: f32 = 5.0;
+        const DT: f32 = 1.0 / 60.0;
+        let mut a = Camera::default();
+        let mut b = Camera::default();
+        let pivot_a = a.update_focus(Vec3::new(0.0, 0.0, 0.0), DT);
+        let pivot_b = b.update_focus(Vec3::new(10.0, -6.0, 0.0), DT);
+        let eye_a = a.update_orbit(pivot_a, RADIUS, DT);
+        let eye_b = b.update_orbit(pivot_b, RADIUS, DT);
+        let moved = eye_b - eye_a;
+        assert!(
+            (moved.x - 10.0).abs() < 1e-4 && (moved.y + 6.0).abs() < 1e-4,
+            "{moved:?}"
+        );
+        let off = eye_a - pivot_a;
+        assert!((off.x * off.x + off.y * off.y).sqrt() <= RADIUS + 1e-4);
+    }
 }

@@ -1214,6 +1214,22 @@ mod framing_tests {
         assert!((camera_orientation(FRAC_PI_2).abs() - 180.0).abs() < 1e-3);
     }
 
+    /// `GameModeExplore::UpdateCamera` (0x0070B6C0, at 0x0070B750) publishes `Quaternion::Yaw` (0x004EE310) of the rig's
+    /// orientation, in degrees. The rig turns +y onto the way the camera looks, from the camera to the pivot. The icon's turn is that
+    /// quaternion's yaw for every yaw of the explore camera.
+    #[test]
+    fn update_camera_0x0070b6c0_the_orientation_is_the_rigs_quaternion_yaw() {
+        use crate::math::Quat;
+        for yaw in [-3.0_f32, -FRAC_PI_2, -0.5, 0.0, 0.7, 2.0, 3.0] {
+            // The turn about z that puts +y on (-cos yaw, -sin yaw), the way from the camera to the pivot.
+            let rig = Quat::from_rotation_z(yaw + FRAC_PI_2);
+            let want = rig.yaw();
+            let got = camera_orientation(yaw);
+            let diff = (got - want).rem_euclid(360.0);
+            assert!(diff.min(360.0 - diff) < 1e-2, "{yaw}: {got} {want}");
+        }
+    }
+
     /// The rim's arrow heading is worked out on the map's pixels, where y runs down the picture: a creature below the pivot on
     /// the picture (south) points down, 180 degrees, and one to the right 90.
     #[test]

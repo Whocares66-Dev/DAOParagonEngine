@@ -329,6 +329,21 @@ mod tests {
     use super::GameMode;
     use crate::math::Vec3;
 
+    /// The explore camera controller's update (its vtable +0x1C, 0x0070B6E7) is called by `GameModeExplore::UpdateCamera`
+    /// (0x0070B6C0), which combat inherits. Every other mode has `GameMode::UpdateCamera` (0x006942C0), which updates the rig
+    /// alone, so the explore camera runs in explore and combat only.
+    #[test]
+    fn update_camera_0x0070b6c0_runs_the_explore_controller_in_explore_and_combat_only() {
+        for n in -1..=12 {
+            let mode = GameMode::try_from(n).unwrap();
+            assert_eq!(
+                mode.is_explore_or_combat(),
+                matches!(mode, GameMode::Explore | GameMode::Combat),
+                "{mode:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_mode_goes_to_its_number_and_back() {
         for (n, mode) in (-1..=12).zip(GameMode::ALL) {
