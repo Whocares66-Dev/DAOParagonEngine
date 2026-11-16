@@ -901,9 +901,6 @@ pub struct PaperEffects(pub Vec<i64>);
 #[derive(Component)]
 pub(crate) struct PaperEffectsStarted;
 
-/// The time the paperdoll's copied effects' emitters are presimulated (the 2.0f given slot 0x88 at 0x007B8CCF).
-const PAPERDOLL_PRESIMULATE: f32 = 2.0;
-
 /// Starts the effects the paperdoll's figure wears, once, each held on the figure (`DuplicateAttachedEffects` copies
 /// them to the figure as they play on the hero). The copies' emitters born on the owner's physics shapes
 /// (attachment 1) are hidden (the second loop of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`); the other emitters
@@ -977,7 +974,8 @@ pub(crate) fn start_paperdoll_effects(
                 items[sim.item]
                     .emitter
                     .as_ref()
-                    .is_some_and(|e| e.attachment.is_some_and(|a| a.kind == 1))
+                    .map(|e| paragon_core::paper_emitter(e.attachment.map(|a| a.kind)))
+                    == Some(paragon_core::PaperEmitter::Hidden)
             });
             for sim in hidden {
                 commands.entity(sim.mesh_entity).despawn();
@@ -985,8 +983,11 @@ pub(crate) fn start_paperdoll_effects(
             effect.emitters = kept;
             effect.bones = hook_bones(&effect.asset, &owner_hooks, &physics.parents, &physics.names);
             effect.held = true;
+            // The copy's model is given flags 0x3020 (slot 0x9C at 0x007B8BD2): PauseAnimate among them, so it plays on
+            // the real clock whatever its row says.
+            effect.object_flags = paragon_core::paper_copy_flags(effect.object_flags);
             // Each emitter not born on the owner's physics shapes starts presimulated for 2 s (0x007B8CCF: slot 0x88(1, 2.0)).
-            effect.presimulate = PAPERDOLL_PRESIMULATE;
+            effect.presimulate = paragon_core::PAPER_PRESIMULATE;
             if effect.asset.phases[DURATION].is_some() {
                 effect.phase = DURATION;
             }
@@ -1197,6 +1198,7 @@ pub(crate) fn spawn_effect(
         scale,
         opacity: 1.0,
         cut_away: false,
+        object_flags: 0,
         lights,
         vfx_meshes,
         emitters,

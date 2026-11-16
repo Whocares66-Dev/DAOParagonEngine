@@ -95,6 +95,9 @@ pub struct VisualEffect {
     pub(crate) opacity: f32,
     /// A room model whose owner has Object flag bit 8 (`RoomEffect::cut_away`): the area's cutoff is its emitters' opacity.
     pub(crate) cut_away: bool,
+    /// The flag bits set on its model object beyond its row's PauseAnimate: [`paragon_core::PAPER_COPY_FLAGS`] on a copy
+    /// on the paperdoll's figure (`CopyEquipmentToPaperCreature` 0x007B8BD2), else none.
+    pub(crate) object_flags: u32,
     pub(crate) lights: Vec<LightSim>,
     /// Its VFX mesh nodes' drawings, each copy's, whose colour its clips drive ([`drive_material_colour`]).
     pub(crate) vfx_meshes: Vec<VfxMeshNode>,
@@ -157,6 +160,7 @@ impl VisualEffect {
             scale: 1.0,
             opacity: 1.0,
             cut_away: false,
+            object_flags: 0,
             lights: Vec::new(),
             vfx_meshes: Vec::new(),
             shapes: Vec::new(),
@@ -393,8 +397,11 @@ pub(crate) fn advance_effects(
             end(&mut commands, entity);
             continue;
         }
-        // The real clock's for a PauseAnimate row (object flag 0x2000, 0x007EA9CA; 0x005502D0), else the game's.
-        let step = object_delta(&time, &real, effect.asset.row.pause_animate);
+        // The real clock's for a PauseAnimate row (object flag 0x2000, 0x007EA9CA; 0x005502D0) or a model given the flag
+        // (the paperdoll's copies, 0x007B8BD2), else the game's.
+        let real_clock =
+            effect.asset.row.pause_animate || effect.object_flags & paragon_core::scene_object::PAUSE_ANIMATE != 0;
+        let step = object_delta(&time, &real, real_clock);
         effect.step = step;
         if effect.phase >= DONE {
             end(&mut commands, entity);
@@ -666,6 +673,7 @@ mod tests {
             scale: 1.0,
             opacity: 1.0,
             cut_away: false,
+            object_flags: 0,
             lights: Vec::new(),
             vfx_meshes: Vec::new(),
             shapes: Vec::new(),
@@ -1006,6 +1014,7 @@ mod tests {
             scale: 1.0,
             opacity: 1.0,
             cut_away: false,
+            object_flags: 0,
             lights: Vec::new(),
             vfx_meshes: Vec::new(),
             shapes: Vec::new(),

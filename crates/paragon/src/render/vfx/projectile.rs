@@ -300,6 +300,7 @@ mod tests {
                 scale: 1.0,
                 opacity: 1.0,
                 cut_away: false,
+                object_flags: 0,
                 lights: Vec::new(),
                 vfx_meshes: Vec::new(),
                 shapes: Vec::new(),
