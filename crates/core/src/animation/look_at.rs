@@ -681,7 +681,15 @@ pub fn object_eye_placement(
 /// with no aim (`GetModelEyePlacement` 0x006CA450, the call at 0x007D07D9, `aimInfo` 0). Where the model gives none
 /// (0x007D07E3), it gives the actor's own `position` (`Actor::GetPosition` 0x007CDD30, 0x007D07F3) and `orientation`
 /// (`Actor::GetOrientation` 0x007CDEA0, 0x007D0809), whole and not just the yaw of its facing, and no turn for the offset
-/// (`Vector4f::UnitW` 0x004CC020, 0x007D082B).
+/// (`Vector4f::UnitW` 0x004CC020, 0x007D082B). `RealignOrientation` (0x007D0850) takes all three for the actor itself;
+/// `ActionHeadtracking::Update` (0x007D0D00, the call at 0x007D0E13) asks only the place, of the actor looked at, and reads no
+/// more of the answer.
+///
+/// Left: `resetFirst` (0x007D07B4, `ReleaseModelHandle` 0x007D0750), which `RealignOrientation` passes with the actor's +0x161 set.
+/// It resets the engine's model (`ResetModel` 0x007CE410), releases the handle's references and clears +0x162
+/// (`Realign::applied`). The host keeps no model handle: the pose is read new from the script world at each call. The cleared
+/// +0x162 is read only by `RealignOrientation` with +0x161 clear, and the host makes that call once after a step's times, so the
+/// next read follows the next `Step`'s own clear (0x007DD532).
 pub fn get_model_placement(
     pose: Option<&ModelPose>,
     parts: Option<&Parts>,
@@ -4050,6 +4058,30 @@ mod look_at_tests {
         assert_ne!(got.up, Some(Quat::IDENTITY));
         let six = get_model_placement(Some(&eye_pose(6)), Some(&parts), place, turn);
         assert_eq!(six.up, Some(Quat::IDENTITY));
+    }
+
+    /// Actor::GetModelPlacement 0x007D07A0: asked the place alone, as ActionHeadtracking::Update asks of the actor looked at (the
+    /// call at 0x007D0E13, rotation and third null), it gives the same place: the model's eye hook, else the actor's own
+    /// position (0x007D07F3), whatever the look-at's parts and the actor's orientation.
+    #[test]
+    fn actor_get_model_placement_0x007d07a0_the_place_alone_is_the_same_place() {
+        let (place, turn) = actor_at();
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+        parts.head.update(1.0, Quat::from_yaw_pitch_roll(20.0, 5.0, 0.0));
+        for p in [Some(eye_pose(5)), Some(eye_pose(6)), Some(pose(&[2])), None] {
+            let whole = get_model_placement(p.as_ref(), Some(&parts), place, turn).position;
+            assert_eq!(get_model_placement(p.as_ref(), None, place, turn).position, whole);
+            assert_eq!(
+                get_model_placement(p.as_ref(), None, place, Quat::IDENTITY).position,
+                whole
+            );
+        }
+        let hooked = get_model_placement(Some(&eye_pose(5)), None, place, turn).position;
+        assert_eq!(hooked, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(
+            get_model_placement(Some(&pose(&[2])), None, place, turn).position,
+            place
+        );
     }
 
     /// LookAt::GetModelEyePlacement 0x006CA450: the offset is no turn only where the body part is on in the set in use (+0xA, or

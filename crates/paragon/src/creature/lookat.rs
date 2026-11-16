@@ -564,14 +564,20 @@ pub(crate) fn look_at(
         .unwrap_or_default()
         .into_iter()
         .map(|(entity, track, target)| {
-            // The target actor's eyes: its model's (the creature's, in the script world), else above its place.
+            // The target actor's eyes (`GetModelPlacement` 0x007D07A0 on the target, the CALL at 0x007D0E13, its place alone):
+            // its model's (the creature's, in the script world), else the actor's own place. An actor that is no creature of
+            // the script world has no posed model here: above its place.
             let eyes = target.and_then(|t| {
-                let at = bones.get(t).map(|b| b.translation).ok()?;
+                let at = bones.get(t).ok()?;
                 let object = creatures.get(t).ok().and_then(|(o, _)| o.map(|o| o.0));
+                let Some(o) = object.and_then(|o| world.0.get(o)) else {
+                    return Some(at.translation + Vec3::Z * NO_MODEL_EYES);
+                };
+                let pose = ModelPose::of(&o.creature);
                 Some(
-                    object
-                        .and_then(|o| eyes_of(&world.0, o, None))
-                        .map_or(at + Vec3::Z * NO_MODEL_EYES, ToGlam::glam),
+                    get_model_placement(Some(&pose), None, at.translation.core(), at.rotation.core())
+                        .position
+                        .glam(),
                 )
             });
             (entity, (track, eyes))
