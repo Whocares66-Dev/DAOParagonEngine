@@ -304,4 +304,114 @@ mod tests {
         );
         assert_eq!(look.fog_now(&FogOverride(None)), area);
     }
+
+    /// An app with the area's fog and the atmosphere's override as the render path keeps them, no device: the asset stores
+    /// `update_sky` writes to are plain, empty resources.
+    fn atmosphere() -> App {
+        let mut app = App::new();
+        app.insert_resource(AreaLook {
+            fog: Some((Vec3::X, AREA_INTENSITY, AREA_CAP)),
+            ..Default::default()
+        })
+        .init_resource::<FogOverride>()
+        .add_message::<SetFogOverride>()
+        .insert_resource(Assets::<DaoStatic>::default())
+        .insert_resource(Assets::<crate::render::material::DaoTerrain>::default())
+        .insert_resource(Assets::<crate::render::material::DaoVista>::default())
+        .insert_resource(Assets::<crate::render::material::DaoTree>::default())
+        .insert_resource(Assets::<crate::render::material::DaoCharacter>::default())
+        .insert_resource(Assets::<crate::render::material::DaoSky>::default())
+        .add_systems(Update, update_sky);
+        app
+    }
+
+    /// Asks for an override (or none, the null) and lets the atmosphere take it.
+    fn ask(app: &mut App, record: Option<FogRecord>) {
+        app.world_mut().write_message(SetFogOverride(record));
+        app.update();
+    }
+
+    /// The fog in force once the atmosphere has taken what was asked.
+    fn fog_in_force(app: &App) -> Option<(Vec3, f32, f32)> {
+        app.world()
+            .resource::<AreaLook>()
+            .fog_now(app.world().resource::<FogOverride>())
+    }
+
+    fn record() -> FogRecord {
+        FogRecord {
+            colour: Vec3::Y,
+            intensity: RECORD_INTENSITY,
+            cap: RECORD_CAP,
+            zenith: RECORD_ZENITH,
+        }
+    }
+
+    /// 0x005389BE: a record sets the flag, and the atmosphere's fog is the record's, not the area's.
+    #[test]
+    fn a_record_turns_the_override_on_over_the_areas_fog() {
+        let mut app = atmosphere();
+        assert_eq!(fog_in_force(&app), Some((Vec3::X, AREA_INTENSITY, AREA_CAP)));
+        ask(&mut app, Some(record()));
+        assert!(app.world().resource::<FogOverride>().0.is_some(), "the flag is set");
+        assert_eq!(fog_in_force(&app), Some((Vec3::Y, RECORD_INTENSITY, RECORD_CAP)));
+    }
+
+    /// 0x005389C5..0x005389E4: the record's colour, intensity, cap and zenith are what the override holds, each as given.
+    #[test]
+    fn the_override_keeps_the_records_colour_intensity_cap_and_zenith() {
+        let mut app = atmosphere();
+        let given = FogRecord {
+            colour: Vec3::new(0.1, 0.2, 0.3),
+            intensity: 4.0,
+            cap: 0.6,
+            zenith: 45.0,
+        };
+        ask(&mut app, Some(given));
+        assert_eq!(app.world().resource::<FogOverride>().0, Some(given));
+        assert_eq!(fog_in_force(&app), Some((given.colour, 4.0, 0.6)));
+    }
+
+    /// Every field is written on each call: a second record replaces the first whole, none of the first's left.
+    #[test]
+    fn a_later_record_replaces_the_earlier_whole() {
+        let mut app = atmosphere();
+        ask(&mut app, Some(record()));
+        let later = FogRecord {
+            colour: Vec3::Z,
+            intensity: 1.0,
+            cap: 0.5,
+            zenith: 10.0,
+        };
+        ask(&mut app, Some(later));
+        assert_eq!(app.world().resource::<FogOverride>().0, Some(later));
+        assert_eq!(fog_in_force(&app), Some((Vec3::Z, 1.0, 0.5)));
+    }
+
+    /// 0x005389B8: null clears the flag, and the area's own fog is in force again.
+    #[test]
+    fn null_clears_the_override_and_the_areas_fog_shows_again() {
+        let mut app = atmosphere();
+        ask(&mut app, Some(record()));
+        ask(&mut app, None);
+        assert_eq!(app.world().resource::<FogOverride>().0, None, "the flag is clear");
+        assert_eq!(fog_in_force(&app), Some((Vec3::X, AREA_INTENSITY, AREA_CAP)));
+    }
+
+    /// After a null, a record puts the override on again with its own values: the one before the null does not show.
+    #[test]
+    fn a_record_after_null_turns_the_override_on_with_its_own_values() {
+        let mut app = atmosphere();
+        ask(&mut app, Some(record()));
+        ask(&mut app, None);
+        let next = FogRecord {
+            colour: Vec3::ONE,
+            intensity: 3.0,
+            cap: 0.2,
+            zenith: 60.0,
+        };
+        ask(&mut app, Some(next));
+        assert_eq!(app.world().resource::<FogOverride>().0, Some(next));
+        assert_eq!(fog_in_force(&app), Some((Vec3::ONE, 3.0, 0.2)));
+    }
 }
