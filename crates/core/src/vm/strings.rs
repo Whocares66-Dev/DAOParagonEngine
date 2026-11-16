@@ -977,7 +977,8 @@ mod tests {
         }
     }
 
-    /// The string's cell is replaced by one int, the string's first UTF-16 unit; the units after it are not read.
+    /// The string's cell is replaced by one int, the string's first UTF-16 unit: `MOVZX EAX, word ptr [EAX]` at
+    /// 0x0066931A loads the one word at the buffer's start, so "AB" answers 'A'.
     #[test]
     fn char_to_int_answers_the_first_unit() {
         assert_eq!(char_to_int_stack("A"), [Value::Int(9), Value::Int(65)]);
