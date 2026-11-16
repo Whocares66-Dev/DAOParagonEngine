@@ -3707,6 +3707,25 @@ mod tests {
         assert_eq!(l.ints.get("INT"), Some(&1));
     }
 
+    /// ForScript_SetLocalEvent (0x00703F80): a variable already holding an event takes the given one over it
+    /// (CScriptEvent::operator= at 0x00703FF6), its kind and its arrays alike; the name still holds one event.
+    #[test]
+    fn for_script_set_local_event_0x00703f80_a_held_event_is_replaced() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        world
+            .get_mut(c)
+            .unwrap()
+            .locals
+            .events
+            .insert("E".to_owned(), stored_event(7, 1));
+        set_local_event(&mut world, c, "E", stored_event(8, 2), Some(&LocalsDeclared));
+        let events = &world.get(c).unwrap().locals.events;
+        assert_eq!(events.get("E"), Some(&stored_event(8, 2)));
+        assert_eq!(events.len(), 1);
+    }
+
     /// SetLocalEvent (0x00657380): an id GetGameObjectById does not find (`JZ` at 0x00657444) stores nothing and the
     /// script goes on.
     #[test]
