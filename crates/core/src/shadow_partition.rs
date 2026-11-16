@@ -885,4 +885,49 @@ mod tests {
         maps.set_enabled(false);
         assert_eq!(maps.maps(), None);
     }
+
+    /// The near map's blur at a level, the maps on.
+    fn near_blurred_at(level: i32) -> Option<bool> {
+        let mut maps = ShadowMaps::at_start(&Default::default());
+        maps.set_graphics_detail_level(level);
+        maps.set_enabled(true);
+        maps.maps().map(|m| m.near_blurred)
+    }
+
+    /// BlurPartition 0x004518E0: at detail 2 and 3 (`CMP [0x00BF22C8], 0x2`, `JL` at 0x004518E7) the near map is blurred.
+    #[test]
+    fn blur_partition_0x004518e0_blurs_the_near_map_from_detail_2() {
+        assert_eq!(near_blurred_at(NEAR_BLUR_FROM), Some(true));
+        assert_eq!(near_blurred_at(crate::shadow_maps::DETAIL_MOST), Some(true));
+    }
+
+    /// BlurPartition 0x004518E0: below detail 2 the `JL` at 0x004518E7 returns, and the near map is left as drawn.
+    #[test]
+    fn blur_partition_0x004518e0_leaves_the_near_map_below_detail_2() {
+        assert_eq!(near_blurred_at(NEAR_BLUR_FROM - 1), Some(false));
+    }
+
+    /// BlurPartition 0x004518E0: any partition but 0 returns at 0x004518EE, so the maps carry the near map's blur alone and
+    /// no far one (the pattern below names every field: a far blur added to `Maps` fails it).
+    #[test]
+    fn blur_partition_0x004518e0_blurs_partition_0_alone() {
+        let Some(Maps { size: _, near_blurred }) = ({
+            let mut maps = ShadowMaps::at_start(&Default::default());
+            maps.set_graphics_detail_level(crate::shadow_maps::DETAIL_MOST);
+            maps.maps()
+        }) else {
+            panic!("the maps are on at detail 3");
+        };
+        assert!(near_blurred);
+    }
+
+    /// BlurPartition 0x004518E0: with the flag clear (`TEST [0x00C1E7E4], 0x3` at 0x004518F0) nothing is blurred: at
+    /// detail 3 with the maps switched off there is no near map to blur.
+    #[test]
+    fn blur_partition_0x004518e0_blurs_nothing_with_the_maps_off() {
+        let mut maps = ShadowMaps::at_start(&Default::default());
+        maps.set_graphics_detail_level(crate::shadow_maps::DETAIL_MOST);
+        maps.set_enabled(false);
+        assert_eq!(maps.maps(), None);
+    }
 }
