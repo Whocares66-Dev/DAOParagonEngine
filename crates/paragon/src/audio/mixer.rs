@@ -1234,38 +1234,96 @@ mod tests {
         assert_eq!((m.voices[&a].spec.gain, m.voices[&a].spec.pitch), (1.0, 0.0));
     }
 
-    // SetCategoryPaused 0x005B7540: 0x005B7583 no backend does nothing; 0x005B75A7 ambient, 0x005B75B7 vfxamb_combat and
-    // 0x005B75BB a name starting VO reach the manager's instances (0x005B75C9, 0x005B75DE, 0x005B75EC, 0x005B75FB, 0x005B760D
-    // walk the list; 0x005B763C picks the instances of the name; 0x005B7645 pauses or resumes; 0x005B7669 ends the walk); the
-    // backend's category is always asked.
+    // SetCategoryPaused 0x005B7540, 0x005B7684: the backend's category is paused whatever the name, one the instance walk
+    // never reaches (footsteps is neither ambient, vfxamb_combat nor VO…, 0x005B75BB) included.
     #[test]
-    fn a_category_pause_holds_the_instances_it_reaches_and_the_backends_category() {
+    fn set_category_paused_0x005b7540_holds_the_backends_category_for_any_name() {
         let mut m = test_mixer();
-        // 0x005B75C9 and 0x005B75DE: no instances to walk.
-        m.set_category_paused("ambient", true);
-        m.set_category_paused("ambient", false);
-        let ambient = test_voice(&mut m, "ambient");
-        let other = test_voice(&mut m, "voambient");
         let steps = test_voice(&mut m, "footsteps");
-        // 0x005B75A7 and 0x005B763C: the instances of that category only; 0x005B7645: paused.
-        m.set_category_paused("ambient", true);
-        assert!(m.is_held(ambient) && !m.is_held(other) && !m.is_held(steps));
-        // 0x005B75B7 and 0x005B75BB: vfxamb_combat and names with VO at their start reach instances.
-        m.set_category_paused("VOambient", true);
-        assert!(m.is_held(other));
-        // The backend is always asked: footsteps reaches no instance, but the category is held (it holds voices begun later).
         m.set_category_paused("footsteps", true);
         assert!(m.is_held(steps));
-        // 0x005B7645: resumed.
-        m.set_category_paused("ambient", false);
-        m.set_category_paused("VOambient", false);
+    }
+
+    // 0x005B7684: the category itself is held (the backend's), so a voice of it begun after the pause is held too, until resumed.
+    #[test]
+    fn set_category_paused_0x005b7540_holds_voices_begun_after_the_pause() {
+        let mut m = test_mixer();
+        m.set_category_paused("footsteps", true);
+        let later = test_voice(&mut m, "footsteps");
+        assert!(m.is_held(later));
         m.set_category_paused("footsteps", false);
-        assert!(!m.is_held(ambient) && !m.is_held(other));
-        assert!(m.paused_categories.is_empty());
-        // 0x005B7583: with no backend nothing is done.
+        assert!(!m.is_held(later));
+    }
+
+    // 0x005B75A7 ambient, 0x005B75B7 vfxamb_combat and 0x005B75BB a name with VO at its start: the instances of that category
+    // (0x005B763C) are paused (0x005B6670) in the same call, and resumed (0x005B6690) by the call that lets it go. The callers'
+    // names: the party picker's (0x0076CFD5, 0x0076D00B) and the pause's speech (0x005D687B..0x005D68E3).
+    #[test]
+    fn set_category_paused_0x005b7540_holds_the_walked_names_instances_at_once() {
+        let mut m = test_mixer();
+        let names = paragon_core::audio::PARTY_PICKER_CATEGORIES
+            .iter()
+            .chain(paragon_core::audio::PAUSE_SPEECH_CATEGORIES.iter());
+        for name in names {
+            let v = test_voice(&mut m, &name.to_ascii_lowercase());
+            m.set_category_paused(name, true);
+            assert!(m.is_held(v), "{name}: held by the call");
+            m.set_category_paused(name, false);
+            assert!(!m.is_held(v), "{name}: let go by the call");
+        }
+    }
+
+    // 0x005B763C: an instance whose category is another name is not touched; the backend's category holds its children
+    // (vfxamb_combat under vfxambient, `parent_category`), not its siblings or its parent.
+    #[test]
+    fn set_category_paused_0x005b7540_holds_the_named_category_and_its_children_only() {
+        let mut m = test_mixer();
+        let ambient = test_voice(&mut m, "ambient");
+        let speech = test_voice(&mut m, "voambient");
+        let steps = test_voice(&mut m, "footsteps");
+        m.set_category_paused("ambient", true);
+        assert!(m.is_held(ambient) && !m.is_held(speech) && !m.is_held(steps));
+        let parent = test_voice(&mut m, "vfxambient");
+        let child = test_voice(&mut m, "vfxamb_combat");
+        m.set_category_paused("vfxambient", true);
+        assert!(
+            m.is_held(parent) && m.is_held(child),
+            "the parent's pause holds its child"
+        );
+        m.set_category_paused("vfxambient", false);
+        m.set_category_paused("vfxamb_combat", true);
+        assert!(
+            m.is_held(child) && !m.is_held(parent),
+            "the child's pause does not hold its parent"
+        );
+    }
+
+    // 0x005B7583: with no backend (+0x90 null; here the mixer off) nothing is paused.
+    #[test]
+    fn set_category_paused_0x005b7540_with_no_backend_does_nothing() {
+        let mut m = test_mixer();
+        let ambient = test_voice(&mut m, "ambient");
         m.off = true;
         m.set_category_paused("ambient", true);
-        assert!(!m.is_held(ambient) && m.paused_categories.is_empty());
+        assert!(!m.is_held(ambient));
+        assert!(m.paused_categories.is_empty());
+    }
+
+    // 0x005B7684 with false, and 0x005B6690 for the walked names: a voice held since before the call sounds again, and the
+    // other categories held stay held.
+    #[test]
+    fn set_category_paused_0x005b7540_resuming_lets_the_held_voices_go() {
+        let mut m = test_mixer();
+        let ambient = test_voice(&mut m, "ambient");
+        let steps = test_voice(&mut m, "footsteps");
+        m.set_category_paused("ambient", true);
+        m.set_category_paused("footsteps", true);
+        m.set_category_paused("ambient", false);
+        assert!(!m.is_held(ambient));
+        assert!(m.is_held(steps), "another category's pause stands");
+        m.set_category_paused("footsteps", false);
+        assert!(!m.is_held(steps));
+        assert!(m.paused_categories.is_empty());
     }
 
     // OnStart 0x005B9170 pauses each category of its #pause: orders; OnStop 0x005B9250 resumes them and clears the list.
