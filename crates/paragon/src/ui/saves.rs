@@ -389,14 +389,14 @@ fn hero_raw_name(world: &ScriptWorld) -> String {
 /// Which character [`refresh`] chooses once the hero list is made again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choose {
-    /// The one chosen before stays (`RefreshHeroesMessage` 0x006D0890).
+    /// The one chosen before stays (the list made again after a save is deleted).
     Keep,
     /// `SaveLoadProxy::ResetForPregame` (0x006D0720), as the start menu coming up does (`GameModePregame::Enter` 0x0064CB50):
     /// the choice emptied, then the list's first hero where there is one ([`paragon_core::views::SaveView::reset_for_pregame`]).
     ResetForPregame,
 }
 
-/// The lists made again (`RefreshHeroesMessage`, 0x006D0890 → 0x006CFB60, and the saves of the character chosen, 0x006D1160),
+/// The lists made again (the heroes, `RefreshHeroes(0)` 0x006CFB60, and the saves of the character chosen, 0x006D1160),
 /// the character chosen as `choose` says.
 pub fn refresh(
     tree: &crate::ui::gui::SharedTree,
@@ -455,6 +455,26 @@ fn hero_class_id(t: &paragon_core::gui_tree::Tree) -> i32 {
         .find(|m| m.id == t.hero)
         .and_then(|m| m.attributes.get(&paragon_core::CURRENT_CLASS))
         .map_or(0, |a| a.1 as i32)
+}
+
+/// `SaveLoadProxy::HandleMessage_RefreshHeroesMessage` (0x006D0890): the hero list made again, every character's
+/// (`RefreshHeroes(0)` 0x006CFB60, [`heroes`] with no module), and no more: `ClearHeroList` (0x006CE9D0) empties the list
+/// alone, so the hero chosen and the saves' list stay as they were (no `RefreshSaves` 0x006D1160). The message is handled
+/// (`MOV AL, 1` at 0x006D0897).
+fn handle_message_refresh_heroes_message(
+    tree: &crate::ui::gui::SharedTree,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+) -> bool {
+    let heroes = heroes(install, talks, None);
+    heroes_refreshed(&mut tree.0.lock().unwrap(), heroes)
+}
+
+/// The tree after 0x006D0890's `RefreshHeroes(0)`: the hero list emptied (`ClearHeroList` 0x006CE9D0) and made of
+/// `heroes` alone; nothing else touched. True: the message is handled (`MOV AL, 1` at 0x006D0897).
+fn heroes_refreshed(t: &mut paragon_core::gui_tree::Tree, heroes: Vec<HeroEntry>) -> bool {
+    t.saves.heroes = heroes;
+    true
 }
 
 /// `SaveLoadProxy::HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): the hero list made again for the import
@@ -564,7 +584,9 @@ pub fn message(
                 list_saves(saves, class_id, world.0.play_time(), install, talks); // RefreshSaves 0x006D1160
             });
         }
-        "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks, Choose::Keep),
+        "SaveLoad.RefreshHeroes" => {
+            handle_message_refresh_heroes_message(tree, install, talks);
+        }
         "SaveLoad.RefreshHeroesForImport" => {
             handle_message_refresh_heroes_for_import_message(tree, world, install, talks)
         }
@@ -1038,6 +1060,75 @@ mod tests {
         assert!(!tree.chargen_import);
         assert_eq!(tree.saves.hero, "Lyna");
         assert_eq!(tree.saves.files.len(), 1);
+    }
+
+    /// A tree with a hero chosen, its saves listed and two heroes in the list.
+    fn listed_tree() -> paragon_core::gui_tree::Tree {
+        let mut tree = paragon_core::gui_tree::Tree::default();
+        tree.saves.mode = 2;
+        tree.saves.hero = "Lyna".into();
+        tree.saves.files.push(SaveEntry {
+            name: "Before the tower".into(),
+            ..Default::default()
+        });
+        for name in ["Lyna", "Aedan"] {
+            tree.saves.heroes.push(HeroEntry {
+                name: name.into(),
+                folder: name.into(),
+                ..Default::default()
+            });
+        }
+        tree
+    }
+
+    fn hero(name: &str) -> HeroEntry {
+        HeroEntry {
+            name: name.into(),
+            folder: name.into(),
+            ..Default::default()
+        }
+    }
+
+    /// 0x006D0890 → `RefreshHeroes(0)`: `ClearHeroList` (0x006CE9D0) empties the list before it is made again, so it holds
+    /// the characters found now alone, in the order made; a character no longer found is gone.
+    #[test]
+    fn refresh_heroes_replaces_the_whole_hero_list() {
+        let mut tree = listed_tree();
+        heroes_refreshed(&mut tree, vec![hero("Leliana"), hero("Lyna")]);
+        assert_eq!(
+            tree.saves.heroes.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+            ["Leliana", "Lyna"]
+        );
+        heroes_refreshed(&mut tree, Vec::new());
+        assert!(tree.saves.heroes.is_empty());
+    }
+
+    /// 0x006D0890 writes nothing but the hero list: the hero chosen stays, even where it is no longer in the list.
+    #[test]
+    fn refresh_heroes_keeps_the_hero_chosen() {
+        let mut tree = listed_tree();
+        heroes_refreshed(&mut tree, vec![hero("Aedan")]);
+        assert_eq!(tree.saves.hero, "Lyna");
+        assert_eq!(tree.saves.mode, 2);
+    }
+
+    /// 0x006D0890 calls no `RefreshSaves` (0x006D1160): the saves' list stays as it was listed.
+    #[test]
+    fn refresh_heroes_leaves_the_saves_list_alone() {
+        let mut tree = listed_tree();
+        heroes_refreshed(&mut tree, vec![hero("Lyna")]);
+        assert_eq!(
+            tree.saves.files.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["Before the tower"]
+        );
+    }
+
+    /// 0x006D0890 answers the message handled (`MOV AL, 1` at 0x006D0897), whether or not a hero is found.
+    #[test]
+    fn refresh_heroes_is_handled() {
+        let mut tree = listed_tree();
+        assert!(heroes_refreshed(&mut tree, Vec::new()));
+        assert!(heroes_refreshed(&mut tree, vec![hero("Lyna")]));
     }
 
     /// `GUIInventory::Close` zeroes the screen's tab (+0x1F4, 0x007318C1).
