@@ -165,8 +165,8 @@ impl FadeAssets<'_> {
 /// The state a pass is drawn under with the fade at `alpha` (none: a model's, ended). The pass's own state at the end.
 /// While faded, the mode's state, and one that draws nothing where core's [`render`] says the instance's passes are not
 /// drawn (`MaterialObjectInstance::Render` 0x004F5840 at an opacity of exactly 0). The fade's override is applied
-/// whenever the mesh is faded.
-fn faded_state(state: Draw, alpha: Option<f32>, mode: FadeMode) -> Draw {
+/// whenever the mesh is faded. A corpse's fade (scripting/death.rs `fade_part`) takes its state here too.
+pub(crate) fn faded_state(state: Draw, alpha: Option<f32>, mode: FadeMode) -> Draw {
     match alpha {
         None => state,
         Some(alpha) if render(true, Some(alpha)) => state.faded(mode),

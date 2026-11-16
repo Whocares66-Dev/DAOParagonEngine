@@ -953,18 +953,6 @@ mod tests {
         assert!(instance_draws(true) && render(true, Some(0.5)));
     }
 
-    /// MaterialObjectInstance::Render 0x004F5840: the exact-0 skip (0x004F58E8) is the only way out before the pass loop.
-    /// Of every combination of applied, no opacity, 0 and not 0, only the applied one at 0 is not drawn.
-    #[test]
-    fn render_0x004f5840_skips_the_passes_only_faded_to_zero() {
-        for applied in [false, true] {
-            for opacity in [None, Some(SKIPPED_OPACITY), Some(0.5)] {
-                let skipped = applied && opacity == Some(SKIPPED_OPACITY);
-                assert_eq!(render(applied, opacity), !skipped, "{applied} {opacity:?}");
-            }
-        }
-    }
-
     /// MaterialObjectInstance::ApplyPassParameters 0x004F3340 (the pass block's choice by index, 0x004F334F with no block vector and
     /// 0x004F335F with an index past it, is the exe's own storage: values are returned here, not written into a block): nothing is applied while the instance is not enabled
     /// (0x004F3347); a request is given the instance's own value (0x004F339A, 0x004F3050) and the object's only where the

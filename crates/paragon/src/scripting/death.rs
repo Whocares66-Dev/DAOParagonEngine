@@ -65,7 +65,7 @@ pub(crate) fn fade_part(
     alpha: f32,
     characters: &mut Assets<crate::render::material::DaoCharacter>,
 ) {
-    use crate::render::material_fade::ENDED_MULTIPLIER;
+    use crate::render::material_fade::{ENDED_MULTIPLIER, faded_state};
     use crate::render::render_path::Vanilla;
     use paragon_core::material_instance::{ModelOpacity, apply_model_opacity};
     let own = match fading {
@@ -87,7 +87,11 @@ pub(crate) fn fade_part(
         && let Some(mut m) = characters.get_mut(handle)
     {
         (m.params.misc.x, m.state) = match apply_model_opacity(alpha) {
-            ModelOpacity::Faded(alpha) => (alpha, own.faded(crate::render::state::FadeMode::Model)),
+            // At exactly 0 (the fade's end) the passes are not drawn (`MaterialObjectInstance::Render` 0x004F5840).
+            ModelOpacity::Faded(alpha) => (
+                alpha,
+                faded_state(own, Some(alpha), crate::render::state::FadeMode::Model),
+            ),
             ModelOpacity::Ended => (ENDED_MULTIPLIER, own),
         };
     }
@@ -510,17 +514,23 @@ mod tests {
         );
     }
 
-    /// Below 0 is 0 (0x00A612D3-0x00A612E0).
+    /// Below 0 is 0 (0x00A612D3-0x00A612E0), and a faded instance at exactly 0 draws none of its passes
+    /// (`MaterialObjectInstance::Render` 0x004F5840, 0x004F58DD to 0x004F58EA): neither colour nor depth is written, at
+    /// the fade's own 0 as well. Just above 0 the part is drawn, blended under mode 4.
     #[test]
-    fn a_corpse_part_below_zero_is_drawn_at_zero() {
+    fn a_corpse_part_at_zero_or_below_draws_nothing() {
         let mut world = world();
         let material = material(&mut world, 1.0);
         let part = part(&mut world, Vanilla::Character(material));
-        fade(&mut world, part, -1.0);
-        assert_eq!(
-            drawn(&world, part),
-            (MODEL_OPACITY_FLOOR, pass().faded(FadeMode::Model))
-        );
+        for alpha in [-1.0, 0.0] {
+            fade(&mut world, part, alpha);
+            let (opacity, state) = drawn(&world, part);
+            assert_eq!(opacity, MODEL_OPACITY_FLOOR);
+            assert_eq!(state, pass().faded(FadeMode::Model).skipped());
+            assert!(!state.depth_write && state.color_write_mask == 0);
+        }
+        fade(&mut world, part, 0.01);
+        assert_eq!(drawn(&world, part), (0.01, pass().faded(FadeMode::Model)));
     }
 
     /// 1 or more ends it (End 0x004F3200): multiplier 1 and the pass's own state, unblended, whether faded before or not.
