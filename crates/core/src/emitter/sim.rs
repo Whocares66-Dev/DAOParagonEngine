@@ -509,13 +509,16 @@ pub fn is_mesh_emitter(emitter: &Emitter) -> bool {
 /// A particle's place in its life, for its age map.
 pub fn life_share(p: &Particle) -> f32 {
     // `GetPercentLifeElapsed` (0x0053F380): 0 for an inverse life of exactly -1 (never ages out, tested first, 0x0053F391), then
-    // 1 for an age below 0; else the age's share, whatever the inverse life's sign.
+    // 1 for an age below 0; else the age's share, whatever the inverse life's sign, held at 1 from 1 up. A share
+    // that is not a number (a NaN age, or 0 age by an infinite inverse life) is not held: it compares unordered
+    // (`TEST AH, 0x41; JP` at 0x0053F3A9) and is returned as it is.
     if p.inv_life == -1.0 {
         0.0
     } else if p.age < 0.0 {
         1.0
     } else {
-        (p.age * p.inv_life).min(1.0)
+        let share = p.age * p.inv_life;
+        if share >= 1.0 { 1.0 } else { share }
     }
 }
 
@@ -1346,5 +1349,79 @@ mod tests {
         }
         assert_eq!(aged(true, true, 0.25), (0.5, 6));
         assert_eq!(aged(false, false, 0.25), (0.5, 6));
+    }
+
+    /// A particle at rest at the origin, at `age` with the inverse life `inv_life`.
+    fn aged_particle(age: f32, inv_life: f32) -> Particle {
+        Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age,
+            inv_life,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: crate::particle_orientation::WORLD_AXES,
+        }
+    }
+
+    /// GetPercentLifeElapsed 0x0053F380: an inverse life of exactly -1 gives 0 before the age is looked at
+    /// (0x0053F387, JNP at 0x0053F391), so a negative age or one long past gives 0 too.
+    #[test]
+    fn get_percent_life_elapsed_an_inverse_life_of_minus_1_gives_0() {
+        for age in [0.0, 0.5, 5.0, 1000.0, -0.5, f32::NAN] {
+            assert_eq!(life_share(&aged_particle(age, -1.0)), 0.0, "age {age}");
+        }
+    }
+
+    /// GetPercentLifeElapsed 0x0053F380: an age below 0 gives 1 (JZ at 0x0053F39B to FLD1), whatever the inverse life.
+    #[test]
+    fn get_percent_life_elapsed_a_negative_age_gives_1() {
+        for inv_life in [0.5, 0.0, -0.5, f32::INFINITY, f32::NAN] {
+            assert_eq!(
+                life_share(&aged_particle(-0.25, inv_life)),
+                1.0,
+                "inverse life {inv_life}"
+            );
+        }
+        assert_eq!(life_share(&aged_particle(-0.0, 0.5)), 0.0, "-0 is not below 0");
+    }
+
+    /// GetPercentLifeElapsed 0x0053F380: an age of 0 or more gives age x inverse life while that is below 1
+    /// (FMUL at 0x0053F3A0, JP at 0x0053F3AC), a negative share from a negative inverse life included.
+    #[test]
+    fn get_percent_life_elapsed_a_share_below_1_is_age_times_inverse_life() {
+        assert_eq!(life_share(&aged_particle(0.25, 2.0)), 0.5);
+        assert_eq!(life_share(&aged_particle(0.0, 2.0)), 0.0);
+        assert_eq!(life_share(&aged_particle(3.0, 0.0)), 0.0);
+        assert_eq!(life_share(&aged_particle(2.0, -0.5)), -1.0);
+        assert_eq!(life_share(&aged_particle(4.0, -2.0)), -8.0);
+    }
+
+    /// GetPercentLifeElapsed 0x0053F380: a share of 1 or more gives exactly 1 (0x0053F3AE).
+    #[test]
+    fn get_percent_life_elapsed_a_share_of_1_or_more_gives_1() {
+        assert_eq!(life_share(&aged_particle(2.0, 0.5)), 1.0);
+        assert_eq!(life_share(&aged_particle(3.0, 0.5)), 1.0);
+        assert_eq!(life_share(&aged_particle(1.0, f32::INFINITY)), 1.0);
+    }
+
+    /// GetPercentLifeElapsed 0x0053F380: a share that is not a number compares unordered at 0x0053F3A9 and is
+    /// returned as it is (JP at 0x0053F3AC), not held at 1.
+    #[test]
+    fn get_percent_life_elapsed_a_nan_share_is_returned_as_nan() {
+        assert!(life_share(&aged_particle(0.0, f32::INFINITY)).is_nan(), "0 x infinity");
+        assert!(life_share(&aged_particle(f32::NAN, 0.5)).is_nan(), "a NaN age");
+    }
+
+    /// GetPercentLifeElapsed 0x0053F380: a NaN inverse life is not the -1 sentinel (unordered, the JNP at 0x0053F391
+    /// is not taken): a negative age gives 1, any other age a NaN share.
+    #[test]
+    fn get_percent_life_elapsed_a_nan_inverse_life_is_not_the_sentinel() {
+        assert_eq!(life_share(&aged_particle(-0.25, f32::NAN)), 1.0);
+        assert!(life_share(&aged_particle(0.0, f32::NAN)).is_nan());
+        assert!(life_share(&aged_particle(0.5, f32::NAN)).is_nan());
     }
 }
