@@ -197,7 +197,9 @@ pub fn impact_armour_label(data: &dyn Data, target: &Object) -> Option<String> {
 /// the row cannot be read; an empty label or "INVALID" is "Unknown"), trimmed of spaces and tabs (0x00ADEE0C), found in
 /// `sound_weapon_hits` by name (the table's column hash ignores case: "Hollow_wood" is "Hollow_Wood"). The empty/INVALID
 /// test is on the untrimmed label (0x005BCB34); the trim (`ECString::Trim`) follows, so a label of only spaces or tabs
-/// makes the exe's `substr` throw: nothing plays.
+/// makes the exe's `substr` throw: nothing plays. A negative row reads nothing (`CRules::GetStringByRowId` 0x005B6BA0,
+/// the `JL` at 0x005B6BBC). The cell is the event as the table holds it, not trimmed (0x005BCC3E hands it straight to
+/// `ForScript_PlaySound` at 0x005BCC53), and an empty one plays nothing (0x005BC7F0 returns at once on a length of 0).
 pub fn wall_impact(data: &dyn Data, material: Option<i32>, surface: i32) -> Option<String> {
     let material = material.filter(|m| *m >= 0)?;
     let label = data.m2da_string(BY_FILE, "Label", surface, "sound_geometry_mat_types")?;
@@ -206,7 +208,8 @@ pub fn wall_impact(data: &dyn Data, material: Option<i32>, surface: i32) -> Opti
     } else {
         trim(&label, &SPACE_AND_TAB)?
     };
-    cell_text(data, "sound_weapon_hits", material, column)
+    data.m2da_string(BY_FILE, column, material, "sound_weapon_hits")
+        .filter(|event| !event.is_empty())
 }
 
 /// The impact a thing of `material` (a row of sound_weapon_hits and sound_item_materials) makes on `target`, the event
@@ -881,20 +884,96 @@ mod tests {
         assert_eq!(wall_impact(&t, Some(2), 4).as_deref(), Some("bolt/wood"));
     }
 
-    /// 0x005BCAB0: the surface's label names the column; empty or INVALID is "Unknown"; a label of only blanks plays
-    /// nothing; no material or no surface row plays nothing.
+    /// `PlayWeaponHitSound` (0x005BCAB0): the cell of sound_weapon_hits at the material's row under the surface's Label.
     #[test]
-    fn a_wall_impact_is_the_projectiles_material_under_the_surfaces_label() {
-        let t = tables()
-            .text("sound_geometry_mat_types", 5, "Label", " Armor-Chain\t")
-            .text("sound_geometry_mat_types", 6, "Label", "INVALID")
-            .text("sound_geometry_mat_types", 7, "Label", " \t");
-        assert_eq!(wall_impact(&t, Some(1), 5).as_deref(), Some("hits/sword/chain"));
-        assert_eq!(wall_impact(&t, Some(1), 6).as_deref(), Some("hits/sword/unknown"));
-        assert_eq!(wall_impact(&t, Some(1), 7), None);
+    fn play_weapon_hit_sound_plays_the_hits_cell_at_the_material_under_the_surfaces_label() {
+        let t = Cells::default()
+            .text("sound_geometry_mat_types", 3, "Label", "Stone")
+            .text("sound_weapon_hits", 2, "Stone", "bolt/stone")
+            .text("sound_weapon_hits", 2, "Wood", "bolt/wood")
+            .text("sound_weapon_hits", 1, "Stone", "arrow/stone");
+        assert_eq!(wall_impact(&t, Some(2), 3).as_deref(), Some("bolt/stone"));
+    }
+
+    /// 0x005BCB2A: a surface whose Label cannot be read plays nothing, though the hits table has an Unknown column.
+    #[test]
+    fn play_weapon_hit_sound_plays_nothing_when_the_surface_label_cannot_be_read() {
+        let t = tables();
         assert_eq!(wall_impact(&t, Some(1), 99), None);
-        assert_eq!(wall_impact(&t, None, 5), None);
+    }
+
+    /// 0x005BCB30: an empty Label is the "Unknown" column.
+    #[test]
+    fn play_weapon_hit_sound_an_empty_label_is_unknown() {
+        let t = tables().text("sound_geometry_mat_types", 6, "Label", "");
+        assert_eq!(wall_impact(&t, Some(1), 6).as_deref(), Some("hits/sword/unknown"));
+    }
+
+    /// 0x005BCB5E: a Label equal to "INVALID" is the "Unknown" column; the test is exact and before the trim, so a padded
+    /// INVALID is trimmed into the column "INVALID" itself.
+    #[test]
+    fn play_weapon_hit_sound_an_invalid_label_is_unknown_only_when_exact() {
+        let t = tables()
+            .text("sound_geometry_mat_types", 6, "Label", INVALID_LABEL)
+            .text("sound_geometry_mat_types", 7, "Label", " INVALID ")
+            .text("sound_weapon_hits", 1, INVALID_LABEL, "hits/sword/invalid");
+        assert_eq!(wall_impact(&t, Some(1), 6).as_deref(), Some("hits/sword/unknown"));
+        assert_eq!(wall_impact(&t, Some(1), 7).as_deref(), Some("hits/sword/invalid"));
+    }
+
+    /// 0x005BCBCC: any other Label is cut of spaces and tabs at both ends before it names the column.
+    #[test]
+    fn play_weapon_hit_sound_trims_spaces_and_tabs_from_the_label() {
+        let t = tables().text("sound_geometry_mat_types", 5, "Label", " \tArmor-Chain\t ");
+        assert_eq!(wall_impact(&t, Some(1), 5).as_deref(), Some("hits/sword/chain"));
+    }
+
+    /// 0x005BCBCC: a Label of only spaces and tabs makes the trim throw: nothing plays, not even Unknown.
+    #[test]
+    fn play_weapon_hit_sound_a_blank_label_plays_nothing() {
+        let t = tables().text("sound_geometry_mat_types", 7, "Label", " \t ");
+        assert_eq!(wall_impact(&t, Some(1), 7), None);
+    }
+
+    /// 0x005BCBE1: the column is lowercased into its hash, so the Label's case does not matter.
+    #[test]
+    fn play_weapon_hit_sound_finds_the_column_whatever_its_case() {
+        let t = tables().text("sound_geometry_mat_types", 12, "Label", "ARMOR-chain");
+        assert_eq!(wall_impact(&t, Some(1), 12).as_deref(), Some("hits/sword/chain"));
+    }
+
+    /// 0x005B6BBC, 0x005BCC49: a negative row, a row the table lacks or a cell it lacks plays nothing.
+    #[test]
+    fn play_weapon_hit_sound_plays_nothing_for_a_row_or_cell_the_hits_table_lacks() {
+        let t = tables()
+            .text("sound_geometry_mat_types", 5, "Label", "Armor-Chain")
+            .text("sound_geometry_mat_types", 8, "Label", "Stone")
+            .text("sound_weapon_hits", -1, "Armor-Chain", "hits/negative");
         assert_eq!(wall_impact(&t, Some(-1), 5), None);
+        assert_eq!(wall_impact(&t, Some(40), 5), None);
+        assert_eq!(wall_impact(&t, Some(1), 8), None);
+    }
+
+    /// 0x005BCC53: the event is played as the table holds it, not trimmed.
+    #[test]
+    fn play_weapon_hit_sound_plays_the_cell_untrimmed() {
+        let t = tables().text("sound_geometry_mat_types", 8, "Label", "Stone").text(
+            "sound_weapon_hits",
+            1,
+            "Stone",
+            " hits/sword/stone\t",
+        );
+        assert_eq!(wall_impact(&t, Some(1), 8).as_deref(), Some(" hits/sword/stone\t"));
+    }
+
+    /// 0x005BC7F0 returns at once on an empty path: an empty cell plays nothing.
+    #[test]
+    fn play_weapon_hit_sound_an_empty_cell_plays_nothing() {
+        let t =
+            tables()
+                .text("sound_geometry_mat_types", 8, "Label", "Stone")
+                .text("sound_weapon_hits", 1, "Stone", "");
+        assert_eq!(wall_impact(&t, Some(1), 8), None);
     }
 
     #[test]
