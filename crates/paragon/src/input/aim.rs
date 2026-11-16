@@ -1098,8 +1098,10 @@ mod tests {
     /// answer alike, so an aim begun in explore is still targeting mode once the mode is combat.
     #[test]
     fn is_in_targeting_mode_0x0070b4e0_is_one_answer_for_explore_and_combat() {
-        let mut interface = paragon_core::Interface::default();
-        interface.game_mode = paragon_core::GameMode::Explore;
+        let mut interface = paragon_core::Interface {
+            game_mode: paragon_core::GameMode::Explore,
+            ..Default::default()
+        };
         let mut targeting = AbilityTargeting::default();
         begin_targeting_from(
             &mut interface,
