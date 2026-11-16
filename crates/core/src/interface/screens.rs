@@ -2,7 +2,7 @@
 //! screens' hide and pop, the book's and the drag's messages, the credits' and the save screen's. The app's ui/gui.rs keeps
 //! the movies, the Ruffle host and the systems, and runs what a message needs of the install and the scripts.
 
-use super::mode_effects::CreditEntry;
+use super::mode_effects::{BASE_CREDITS_ENTRY, CreditEntry, credits_file_name};
 use super::tree::{Hud, Screen, Tree};
 use super::{GameMode, Interface, scenes};
 
@@ -485,7 +485,44 @@ impl Tree {
         }
         true
     }
+
+    /// `GameModePregame::Enter` (0x0064CB50) on the tree, the start menu shown: the scene the pregame data holds (+0x84) is
+    /// pushed when it is not -1 (`CMP -1` at 0x0064CCCF, `ShowAndPushScene` 0x00610CE0 at 0x0064CCD7), and taken, so the menu
+    /// shown again pushes nothing. The data's scene is the credits' (62) or -1 and no other: `ReturnToStartMenu` (0x005DD310,
+    /// [`crate::World::return_to_start_menu`]) and a failed load ([`crate::World::fail_load`]) are all that make the data, and a
+    /// tree no enter was filed on holds 0, which is none too. The credits are shown with the base game's file
+    /// (`ReturnToStartMenu` names them `dao`, 0x00AEB428; [`credits_file_name`] with the options' `language`). Answers the
+    /// theme the enter sets, [`PREGAME_THEME`] (`SetTheme` 0x005BB510 with false at 0x0064CC91), for the host's music.
+    ///
+    /// The rest of the enter is where its state is: the base enter, the box of the data (+0x88, `ShowPopup` at 0x0064CCC4)
+    /// and the cleared requests in `World::switch_taken`; the input group in [`crate::input::contexts::mode_group`];
+    /// `ResetForPregame` (0x006D0720 at 0x0064CC20) in [`crate::views::SaveView::reset_for_pregame`]; `[Movies] FirstRun`
+    /// cleared and saved (0x0064CCE2) in the options' `end_first_run`; the start menu's
+    /// scene shown (the GUI system's slot 0x78, `ShowStartMenu` 0x00610820, at 0x0064CC0F) is the tree's `front_end` 0.
+    ///
+    /// Left: the module's unload (`UnloadModule` 0x005D6A50 at 0x0064CB9F), the host's start over, which makes the script
+    /// world again from the install's files; `ShowStartMenuContents` cleared (the bool at +0x8C, slot 0x54 with 0 at
+    /// 0x0064CB88), which `GameModePregame::Update` (0x0064CD20) sets again once the core rim files are loaded: nothing
+    /// loads under Paragon's menu, so the tree answers it 1 at once; the movie player stopped (`g_graphics` slot 0xC0, its
+    /// slot 0x18 at 0x0064CC3C): `GameModeMovie::Finish` (0x006DC040) stops it before the menu's mode is asked for, and the
+    /// host's menu waits on `movie_playing`; and the player's slot 0x30 with 1 (0x0064CC57; 0 at the leave, 0x0064CFAD),
+    /// a flag of the exe's movie player that Paragon's video has not.
+    pub fn game_mode_pregame_enter(&mut self, language: &str) -> &'static str {
+        let credits = scenes::def(Screen::Credits).id;
+        if std::mem::replace(&mut self.pregame_scene, NO_PREGAME_SCENE) == credits {
+            self.credits_name = credits_file_name(BASE_CREDITS_ENTRY, language); // 0x0064CD70
+            self.pushed.push(Screen::Credits); // CALL 0x00610CE0 at 0x0064CCD7
+        }
+        PREGAME_THEME
+    }
 }
+
+/// The pregame data's scene for none (`CMP EAX, -0x1` at 0x0064CCCF; `ReturnToStartMenu` 0x005DD310 files it without
+/// credits).
+pub const NO_PREGAME_SCENE: i32 = -1;
+
+/// The theme `GameModePregame::Enter` (0x0064CB50) sets: the string at 0x00B06C0C, `SetTheme` with false at 0x0064CC91.
+pub const PREGAME_THEME: &str = "music/_menu";
 
 #[cfg(test)]
 mod tests {
@@ -502,6 +539,86 @@ mod tests {
         };
         assert!(t.book_up());
         t
+    }
+
+    /// `GameModePregame::Enter` (0x0064CB50) pushes the data's scene when it is not -1 (`CMP -1` at 0x0064CCCF,
+    /// `ShowAndPushScene` at 0x0064CCD7): `ReturnToStartMenu(TRUE)`'s scene, the credits', is up over the start menu with
+    /// the base game's credits file.
+    #[test]
+    fn game_mode_pregame_enter_0x0064cb50_pushes_the_credits_the_data_holds() {
+        let mut w = World::default();
+        w.return_to_start_menu(true);
+        assert_eq!(w.interface.pregame_scene, scenes::def(Screen::Credits).id);
+        let mut t = Tree {
+            pregame_scene: w.interface.pregame_scene,
+            ..Tree::default()
+        };
+        t.game_mode_pregame_enter("en-us");
+        assert_eq!(t.pushed, [Screen::Credits]);
+        assert!(t.up(Screen::Credits));
+        assert_eq!(t.credits_name, "dao_en-us.cre");
+        assert_eq!(t.credits_name, credits_file_name(BASE_CREDITS_ENTRY, "en-us"));
+    }
+
+    /// `GameModePregame::Enter` (0x0064CB50) with the data's scene -1 pushes nothing (`JZ` at 0x0064CCD2):
+    /// `ReturnToStartMenu(FALSE)`'s start menu is alone, and no credits file is named.
+    #[test]
+    fn game_mode_pregame_enter_0x0064cb50_pushes_nothing_for_minus_one() {
+        let mut w = World::default();
+        w.return_to_start_menu(false);
+        assert_eq!(w.interface.pregame_scene, NO_PREGAME_SCENE);
+        let mut t = Tree {
+            pregame_scene: w.interface.pregame_scene,
+            ..Tree::default()
+        };
+        t.game_mode_pregame_enter("en-us");
+        assert!(t.pushed.is_empty());
+        assert!(!t.up(Screen::Credits));
+        assert!(t.credits_name.is_empty());
+        // A tree no request was filed on pushes none either.
+        let mut t = Tree::default();
+        t.game_mode_pregame_enter("en-us");
+        assert!(t.pushed.is_empty());
+    }
+
+    /// `GameModePregame::Enter` (0x0064CB50) pushes the scene of the data the enter took (+0x84, 0x0064CCC9): the menu shown
+    /// again with no new request pushes nothing, and a new request with credits pushes them again.
+    #[test]
+    fn game_mode_pregame_enter_0x0064cb50_pushes_the_data_scene_once() {
+        let credits = scenes::def(Screen::Credits).id;
+        let mut t = Tree {
+            pregame_scene: credits,
+            ..Tree::default()
+        };
+        t.game_mode_pregame_enter("en-us");
+        t.pushed.clear(); // the credits closed
+        t.game_mode_pregame_enter("en-us");
+        assert!(t.pushed.is_empty(), "the data's scene was taken");
+        t.pregame_scene = credits;
+        t.game_mode_pregame_enter("en-us");
+        assert_eq!(t.pushed, [Screen::Credits]);
+    }
+
+    /// `GameModePregame::Enter` (0x0064CB50) sets the theme `music/_menu` (the string at 0x00B06C0C, `SetTheme` at
+    /// 0x0064CC91) before it looks at the data's scene: with the credits or without.
+    #[test]
+    fn game_mode_pregame_enter_0x0064cb50_sets_the_menu_theme() {
+        for scene in [NO_PREGAME_SCENE, scenes::def(Screen::Credits).id] {
+            let mut t = Tree {
+                pregame_scene: scene,
+                ..Tree::default()
+            };
+            assert_eq!(t.game_mode_pregame_enter("en-us"), "music/_menu");
+        }
+        assert_eq!(PREGAME_THEME, "music/_menu");
+        // `MusicController::SetTheme` (0x005BB510) takes the name: project `music`, group `_menu`.
+        assert_eq!(
+            crate::audio::set_theme(None, PREGAME_THEME),
+            crate::audio::SetTheme::Taken {
+                project: "music".into(),
+                group: "_menu".into(),
+            }
+        );
     }
 
     /// `GUIBookback::OnShow` (0x007169D0) on a back scene not yet shown (+0xBC clear) runs the base show
