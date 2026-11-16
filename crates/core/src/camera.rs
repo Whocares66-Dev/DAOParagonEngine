@@ -19,8 +19,9 @@ pub mod near_fade;
 
 use crate::input::bindings::NO_CURSOR_POINT;
 use crate::math::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
+use crate::math::ease::{sine_ease, sine_ease_vector};
 use crate::math::{Vec2, Vec3, legacy};
-use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
+use std::f32::consts::FRAC_1_SQRT_2;
 
 /// `g_closeDistance` (0x00C0E010): the orbit's radius at the close end, metres, which `CameraControllerExplore::Update`
 /// (0x007714B0, 0x007714D0..0x007714D6) writes into the controller's +0x1C every frame.
@@ -151,14 +152,6 @@ const TARGET_HEIGHT_SNAP: f32 = 1e-6;
 
 /// The roofs' fade over this long (seconds) when the cutoff's test changes.
 pub const ROOF_FADE: f32 = 0.2;
-
-fn lerp3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
-    a + (b - a) * t
-}
-/// The eases' sine curve at `s` in [0, 1] (`SineEaseVector` 0x0076EE60, `SineFade` 0x005CC4D0): (1 + sin(pi s - pi/2)) / 2.
-fn sine_ease(s: f32) -> f32 {
-    (1.0 + (PI * s - FRAC_PI_2).sin()) * 0.5
-}
 
 /// The camera's flat forward: from the pivot away from the camera, the horizontal direction it looks along (the yaw is the
 /// way from the pivot to the camera).
@@ -1389,7 +1382,7 @@ impl Camera {
         };
         let done = (done + dt).min(length);
         let s = done / length;
-        self.ramped = from + (self.height - from) * sine_ease(s);
+        self.ramped = sine_ease(from, self.height, s);
         self.height_ramp = (s < 1.0).then_some((from, done, length));
         self.ramped
     }
@@ -1491,7 +1484,7 @@ impl Camera {
             let done = done + dt;
             let s = (done / length).min(1.0);
             self.easing = (s < 1.0).then_some((from, done, length));
-            lerp3(from, live, sine_ease(s))
+            sine_ease_vector(from, live, s)
         });
         self.eased_at = eased;
         eased.filter(|_| self.easing.is_some())
@@ -2135,7 +2128,7 @@ impl RoofFade {
         if self.length > 0.0 && self.time < self.length {
             self.time = (self.time + dt).min(self.length);
             let t = self.time / self.length;
-            self.value = crate::math::ease::sine_ease(self.from, self.to, t);
+            self.value = sine_ease(self.from, self.to, t);
         }
     }
 
@@ -2538,6 +2531,7 @@ mod tests {
     /// Fixture: the tolerance of an ease's length.
     const EPSILON: f32 = 1e-5;
     use super::*;
+    use std::f32::consts::PI;
 
     /// `GetRoofCutoffHeight` 0x0076FD30 (0x0076FD54): in a level of rooms EnvAreaCutoffHeight 0, 1 and 2 take the
     /// table's 3, 4 and 5.5 m.
