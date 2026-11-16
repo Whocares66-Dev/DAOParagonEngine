@@ -544,18 +544,30 @@ fn deliver_event(
             .map(|o| o.commands.iter().map(|c| c.id).collect::<Vec<u64>>())
             .unwrap_or_default()
     });
-    let name = event_script(world, data, target, kind, queued.script.as_deref());
-    // An area's handler (`CCArea::EventHandler` 0x0067F180) runs the area's script straight away (`RunAreaEventScript` 0x0067D6D0, the
-    // CALL at 0x0067F1B4): no switched-off test and, after it, no listeners told, which only `CCObject`'s delivery does.
-    let area = world
-        .get(target)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Area);
-    let gate = !area && gated(world, target, kind); // CALL 0x00698633 in 0x006985F0
+    // An area's handler (`CCArea::EventHandler` 0x0067F180) runs the area's own script straight away (`RunAreaEventScript`
+    // 0x0067D6D0 passes the area's +0x38C to `CCArea::RunEventScript` 0x0067BFB0), and the module's (`CCModule::EventHandler`
+    // 0x005FF850) the module's own (`CCModule::RunEventScripts` 0x005FEB00 passes its +0x1F8 to `RunEventScript`
+    // 0x005FE840): engineevents.gda is not asked and the event's own script is passed over, there is no switched-off test, the
+    // event's target is left as it came, and no listeners are told after. Only `CCObject`'s delivery does those.
+    // The add-ins' scripts the module runs after its own (0x005FEB00's loop over +0x26C) are not run: add-ins last (the
+    // ledger's note for 0x005FEB00).
+    let own_script_alone = world.get(target).is_some_and(|o| {
+        matches!(
+            o.kind,
+            crate::world::ObjectType::Area | crate::world::ObjectType::Module
+        )
+    });
+    let name = if own_script_alone {
+        world.get(target).map(|o| o.script.clone()).unwrap_or_default()
+    } else {
+        event_script(world, data, target, kind, queued.script.as_deref())
+    };
+    let gate = !own_script_alone && gated(world, target, kind); // CALL 0x00698633 in 0x006985F0
     if gate || name.is_empty() {
         return;
     }
     let mut event = queued.event;
-    if event.target == crate::scripting::value::OBJECT_INVALID {
+    if !own_script_alone && event.target == crate::scripting::value::OBJECT_INVALID {
         event.target = target;
     }
     run_logged(world, scripts, data, done, &name, target, event);
@@ -564,7 +576,7 @@ fn deliver_event(
     {
         o.commands.retain(|c| kept.contains(&c.id));
     }
-    if !area {
+    if !own_script_alone {
         tell_listeners(world, scripts, data, done, target, kind); // CALL 0x006986B8 in 0x006985F0
     }
 }
@@ -805,6 +817,78 @@ mod tests {
             [(area, KIND)],
             "the area's script, though the type is switched off on it, and no listener"
         );
+    }
+
+    /// An event delivered to an area or to the module runs the receiver's own script and nothing else decides it:
+    /// `CCArea::EventHandler` (0x0067F180) calls `RunAreaEventScript` (0x0067D6D0), which passes the area's own script
+    /// (+0x38C) to `CCArea::RunEventScript` (0x0067BFB0); `CCModule::EventHandler` (0x005FF850) calls `RunEventScripts`
+    /// (0x005FEB00), which passes the module's (+0x1F8) to `CCModule::RunEventScript` (0x005FE840). Neither asks
+    /// engineevents.gda, reads the event's own script, tests the receiver's switched-off types, fills in the event's
+    /// target or tells a listener: the script sees `GetEventTarget` as the event was made, OBJECT_INVALID here.
+    #[test]
+    fn an_area_and_the_module_run_their_own_script_alone_and_see_the_event_as_queued() {
+        use crate::scripting::commands::{GET_CURRENT_EVENT, GET_EVENT_TARGET, PRINT_OBJECT};
+        /// Fixture: an event type the scripts do not otherwise send.
+        const KIND: i32 = 100;
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let listener = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+        world.get_mut(listener).unwrap().script = "heard".into();
+        for receiver in [area, module] {
+            world.get_mut(receiver).unwrap().script = "own".into();
+            world.get_mut(receiver).unwrap().disabled_events.insert(KIND);
+            world.listen(receiver, listener, KIND);
+        }
+        let mut scripts = scripts_named(&["rules", "named", "heard"]);
+        // The receiver's own script prints its current event's target.
+        let own = Script::assemble(
+            "own",
+            vec![
+                Op::Const(crate::scripting::value::Value::Int(0)),
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_TARGET,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        scripts.0.insert("own".to_owned(), Arc::new(own));
+        let table: &dyn crate::world::game::Data = &EngineEvents(KIND, "rules");
+        let as_queued = format!("{:x}", crate::scripting::value::OBJECT_INVALID);
+        for receiver in [area, module] {
+            // From the queue, the event carrying a script of its own (DelayEvent's scriptname).
+            assert!(world.add_event_delta_time(receiver, 0, 0, EventData::new(KIND), Some("named".to_owned())));
+            let done = dispatch(&mut world, &mut scripts, Some(table));
+            let ran: Vec<(&str, u32, i32)> = done.ran.iter().map(|r| (r.0.as_str(), r.1, r.2)).collect();
+            assert_eq!(ran, [("own", receiver, KIND)], "queued");
+            assert_eq!(
+                done.log,
+                std::slice::from_ref(&as_queued),
+                "the target is not filled in"
+            );
+            // And run at once.
+            let mut done = Dispatched::default();
+            run_event_now(
+                &mut world,
+                &mut scripts,
+                Some(table),
+                &mut done,
+                receiver,
+                EventData::new(KIND),
+            );
+            let ran: Vec<(&str, u32, i32)> = done.ran.iter().map(|r| (r.0.as_str(), r.1, r.2)).collect();
+            assert_eq!(ran, [("own", receiver, KIND)], "at once");
+            assert_eq!(done.log, std::slice::from_ref(&as_queued));
+        }
     }
 
     /// `CCArea::RemoveObject` (0x0068B050): the controlled creature's removal also makes the area not current (`SetCurrent(false)`,

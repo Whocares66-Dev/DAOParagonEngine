@@ -198,7 +198,17 @@ impl<'a> Functions<'a> {
 
     /// [`Self::run_on_object`] with the event's own script (`own`, the wstring at the event's +0x2C), which
     /// `RunEventScript` (0x00698960) runs where engineevents.gda names none and before the object's own.
+    ///
+    /// An area or the module is no `CCObject`: an event run at once on one reaches `CCArea::EventHandler` (0x0067F180) or
+    /// `CCModule::EventHandler` (0x005FF850), which run the receiver's own script whatever engineevents.gda or the event
+    /// names, with no gate, no target set and no listeners ([`Self::hand_on`]).
     fn run_on_object_with(&mut self, object: u32, e: EventData, own: Option<&str>) -> Result<(), String> {
+        if let Some(receiver) = self.world.get(object)
+            && matches!(receiver.kind, ObjectType::Area | ObjectType::Module)
+        {
+            let name = receiver.script.clone();
+            return self.hand_on(object, e, &name);
+        }
         let name = crate::scripting::events::event_script(self.world, self.data, object, e.kind, own);
         self.deliver(object, e, &name)
     }
@@ -6123,6 +6133,33 @@ mod tests {
                     "the creature's listener is told after the failed script: {log:?}"
                 );
             }
+        }
+    }
+
+    /// An event the engine runs at once on the module (`CCModule::EventHandler` 0x005FF850, `RunEventScripts`
+    /// 0x005FEB00) or on an area (`CCArea::EventHandler` 0x0067F180, `RunAreaEventScript` 0x0067D6D0) runs the
+    /// receiver's own script though the type is switched off on it, leaves the event's target as it was made, and tells
+    /// no listener.
+    #[test]
+    fn an_event_run_at_once_on_an_area_or_the_module_runs_its_own_script_alone() {
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let listener = world.add(ObjectType::Creature, "l", "l", module, Vec3::ZERO);
+        world.get_mut(listener).unwrap().script = "l_core".into();
+        let mut scripts = table(&["own_core", "l_core"]);
+        for receiver in [area, module] {
+            world.get_mut(receiver).unwrap().script = "own_core".into();
+            world.get_mut(receiver).unwrap().disabled_events.insert(1001);
+            world.listen(receiver, listener, 1001);
+            let mut functions = Functions::new(&mut world);
+            functions.scripts = Some(&mut scripts);
+            functions.run_on_object(receiver, EventData::new(1001)).unwrap();
+            // The printer's two lines: the type and the script, then the event's creator, none.
+            assert_eq!(
+                functions.log,
+                ["1001own_core".to_owned(), format!("{OBJECT_INVALID:x}")]
+            );
         }
     }
 
