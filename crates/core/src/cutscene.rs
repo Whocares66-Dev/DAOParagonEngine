@@ -2375,8 +2375,8 @@ pub fn camera_target_turn(own_local: Vec3, target_local: Vec3, turn_local: Quat)
     Quat::from_yaw_pitch_roll(way.to_angle(), way.elevation(), turn_local.roll())
 }
 
-/// A height the exe's `GetHeight` (0x007CE5E0) answers for an actor with no appearance, and what the look-at lifts count from
-/// (the double at 0x00AF7EF0).
+/// What the look-at lifts count an actor's height from (the double at 0x00AF7EF0): the same 1.75 `GetHeight` (0x007CE5E0)
+/// answers for an actor with no appearance record ([`DEFAULT_HEIGHT`], a float of its own).
 pub const LOOK_AT_HEIGHT: f32 = 1.75;
 
 /// An actor's height with no appearance record (the float at 0x00B0F44C, loaded by `GetHeight` at 0x007CE5ED).
@@ -2841,6 +2841,27 @@ mod cutscene_tests {
         };
         assert!((apply_look_at_height(1, &[place(None)]) - 0.5).abs() < 1e-6);
         assert!((apply_look_at_height(1, &[place(Some(2.25))]) - 1.0).abs() < 1e-6);
+    }
+
+    /// ApplyLookAtPitch 0x007DE220 scales the camera's height over its A place by the A actor's GetHeight over 1.75: an actor
+    /// with no record scales it by one, so the camera rises by A's ground delta alone; one with a record of 3.5 doubles it.
+    #[test]
+    fn get_height_0x007ce5e0_an_actor_with_no_record_leaves_the_pitch_cameras_height_unscaled() {
+        use crate::cutscene::{PitchPlaces, apply_look_at_pitch, get_height};
+        use crate::math::{Quat, Vec3};
+        let places = |record| PitchPlaces {
+            height_a: get_height(record),
+            ground_delta_a: 0.25,
+            ground_delta_b: 0.0,
+            height_b: get_height(None),
+            place_a: Vec3::new(0.0, 0.0, 1.0),
+            place_b: Vec3::new(0.0, 4.0, 1.0),
+        };
+        let at = Vec3::new(0.0, 0.0, 3.0);
+        let (bare, _) = apply_look_at_pitch(at, Quat::IDENTITY, &places(None));
+        assert!((bare.z - 3.25).abs() < 1e-6);
+        let (tall, _) = apply_look_at_pitch(at, Quat::IDENTITY, &places(Some(3.5)));
+        assert!((tall.z - 5.25).abs() < 1e-6);
     }
 
     /// FindActorJumpedToPlaceAt 0x007D0360: of the actors with a JumpToPlace (25) action of the tag begun by the time, the one whose

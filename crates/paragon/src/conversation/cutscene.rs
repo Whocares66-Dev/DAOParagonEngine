@@ -1406,7 +1406,7 @@ impl StageView<'_> {
     ) -> (Vec3, Quat) {
         let height_of = |tag: &str| {
             self.jumped_to(tag, time)
-                .map(|a| self.heights.get(a).copied().unwrap_or(DEFAULT_HEIGHT))
+                .map(|a| rules::get_height(self.heights.get(a).copied()))
         };
         match camera.looking_at_type {
             2 => {
