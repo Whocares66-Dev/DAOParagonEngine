@@ -1225,6 +1225,22 @@ const NEW_GAME_TIMER_MS: f64 = date_time_ms(
 /// 1,000) before setting the offsets.
 const TIMER_US_PER_MS: i64 = 1000;
 
+/// The microseconds in a second by which `WorldTimer::Advance` (0x00A35A10) turns the timer's total seconds into its running
+/// total: the double at 0x00AEBC00 (1,000) taken twice (0x00A35A38..0x00A35A40).
+const TIMER_US_PER_SECOND: f64 = 1_000_000.0;
+
+/// `EC::WorldTimer::Advance` (0x00A35A10): the running total (+0x28) set from the timer's total seconds (`GetTotalSeconds`
+/// 0x004CB250, the +0x18 that `Update` 0x00A358F0 has just added the frame to), in whole microseconds, truncated
+/// (`__ftol2` 0x008E3526). The total seconds are `seconds`: the host's clock, which steps the frame as `Update` does
+/// (capped and scaled, paragon's `frame::world_clock`) and stands while the timer is frozen ([`World::tick`]).
+///
+/// Left: the total before the advance kept at +0x30 (0x00A35A27), which only the timer's own frame delta reads, the host's
+/// here; and the fixed step of 1,000,000 / +0x24 microseconds when the byte +0x20 is set (0x00A35A50), which the
+/// constructor clears (0x00A35F6F) and nothing sets.
+pub fn world_timer_advance(seconds: f64) -> i64 {
+    (seconds * TIMER_US_PER_SECOND) as i64
+}
+
 /// The milliseconds from `then` to `now` as `EC::WorldTimer::SubtractTimes` (0x00A35ED0) answers them to
 /// `ObjectTimer::Update` (0x006FA1D0), as world-timer (day, ms of day) pairs. None where `now` is earlier
 /// (`CompareTimes` 0x00A35BE0 answering -1: SubtractTimes returns -2 and writes nothing). Otherwise the day and the
@@ -4063,7 +4079,8 @@ impl World {
     /// `WorldTimer::SetWorldTime` (0x00A35A80): the offsets are the given time less the running total; a frozen timer's kept
     /// reading is the given time too.
     fn set_timer(&mut self, day: i32, time_ms: i32) {
-        self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - self.now * 1000.0;
+        let total_ms = world_timer_advance(self.now) / TIMER_US_PER_MS;
+        self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - total_ms as f64;
         if self.timer_frozen.is_some() {
             self.timer_frozen = Some((day, time_ms));
         }
@@ -4075,9 +4092,12 @@ impl World {
         self.timer_frozen.unwrap_or_else(|| self.timer_after(0.0))
     }
 
-    /// The world timer `seconds` from now: what an event due then is saved with.
+    /// The world timer `seconds` from now: what an event due then is saved with. The running total there is
+    /// [`world_timer_advance`]'s whole microseconds, of which `WorldTime` (0x00A35AF0) takes the whole milliseconds
+    /// (`__alldiv` by 1,000 at 0x00A35B25).
     pub fn timer_after(&self, seconds: f64) -> (i32, i32) {
-        let total = (self.timer_offset_ms + (self.now + seconds) * 1000.0).round() as i64;
+        let total_ms = world_timer_advance(self.now + seconds) / TIMER_US_PER_MS;
+        let total = self.timer_offset_ms as i64 + total_ms;
         (total.div_euclid(DAY_MS) as i32, total.rem_euclid(DAY_MS) as i32)
     }
 
@@ -9303,6 +9323,63 @@ mod tests {
         };
         w.set_clocks(450_300, 1_000_000, 0.0);
         w
+    }
+
+    /// `Advance` (0x00A35A10): the running total is the total seconds times 1,000 twice (0x00AEBC00 at 0x00A35A38..0x00A35A40),
+    /// in whole microseconds.
+    #[test]
+    fn world_timer_advance_0x00a35a10_counts_the_seconds_in_microseconds() {
+        assert_eq!(world_timer_advance(0.0), 0);
+        assert_eq!(world_timer_advance(2.0), 2 * TIMER_US_PER_SECOND as i64);
+        assert_eq!(world_timer_advance(0.5), 500_000);
+        assert_eq!(world_timer_advance(102.5), 102_500_000);
+    }
+
+    /// `__ftol2` (0x008E3526) truncates: a total a hair below a whole microsecond gives the one below, never the next.
+    #[test]
+    fn world_timer_advance_0x00a35a10_drops_a_fraction_of_a_microsecond() {
+        let just_under_a_second = 1.0 - 2f64.powi(-30);
+        assert_eq!(world_timer_advance(just_under_a_second), 999_999);
+        assert_eq!(world_timer_advance(0.000_001_5), 1);
+    }
+
+    /// `WorldTime` (0x00A35AF0) takes the total's whole milliseconds (`__alldiv` by 1,000 at 0x00A35B25): a clock just under
+    /// a millisecond past reads the millisecond it is in, not the next.
+    #[test]
+    fn world_timer_advance_0x00a35a10_is_read_in_whole_milliseconds() {
+        let mut w = timed_world();
+        // 2^-10 s, 0.9765625 ms past the set time.
+        w.tick(100.0 + 2f64.powi(-10));
+        assert_eq!(w.world_timer(), (450_300, 1_000_000));
+        w.tick(101.0 + 2f64.powi(-10));
+        assert_eq!(w.world_timer(), (450_300, 1_001_000));
+    }
+
+    /// `SetWorldTime` (0x00A35A80) sets the offsets against the same whole milliseconds of the total: set at a fraction of a
+    /// millisecond, the timer reads the time given and runs on from it.
+    #[test]
+    fn world_timer_advance_0x00a35a10_sets_a_time_against_its_whole_milliseconds() {
+        let mut w = timed_world();
+        w.tick(100.0 + 2f64.powi(-10));
+        w.set_clocks(450_300, 5, 0.0);
+        assert_eq!(w.world_timer(), (450_300, 5));
+        w.tick(100.5 + 2f64.powi(-10));
+        assert_eq!(w.world_timer(), (450_300, 505));
+    }
+
+    /// A frozen timer's `Update` (0x00A358F0) adds nothing (0x00A358F6), so `Advance` leaves the total: while the world is
+    /// held the clock that feeds it stands, and let go the timer goes on from the same total.
+    #[test]
+    fn world_timer_advance_0x00a35a10_stands_while_the_timer_is_frozen() {
+        let mut w = timed_world();
+        w.set_held(true);
+        w.tick(250.0);
+        assert_eq!(w.now, 100.0);
+        assert_eq!(world_timer_advance(w.now), 100 * TIMER_US_PER_SECOND as i64);
+        w.set_held(false);
+        w.tick(251.0);
+        assert_eq!(w.now, 101.0);
+        assert_eq!(w.world_timer(), (450_300, 1_001_000));
     }
 
     /// `SetWorldClocksStopped` (0x005D5540) asked for the state the clocks are in does nothing (0x005D5548 JZ 0x005D55F2):
