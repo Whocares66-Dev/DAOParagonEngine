@@ -335,7 +335,7 @@ pub(crate) fn place(
         return;
     }
     let dt = time.delta_secs();
-    game.ease_height(tall, dt);
+    game.update_target_height(tall, dt);
     // The pivot's height: the switch's ramp while it runs, else the camera's (`GetPivotOffset` 0x0076F640).
     game.step_height_ramp(dt);
     // `SyncZoomToScene` (0x0076FD70) gives the controller its level's kind (+0x9D, `IsCurrentAreaRoomLevel`).

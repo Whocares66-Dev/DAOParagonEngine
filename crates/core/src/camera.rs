@@ -138,6 +138,13 @@ pub const PARTY_EASE: f32 = 0.33;
 /// `EaseTacticalHeight`'s least gap (the `1e-06` at 0x00B1D930, compared at 0x007701BC): a party height nearer its goal
 /// than this is put on it.
 pub const PARTY_SNAP: f32 = 1e-6;
+/// `UpdateTargetHeight`'s `s_targetHeightEaseSeconds` (the float at 0x00C11C30, loaded at 0x007EEAE3): the time the
+/// pivot's height closes its gap to the creature's over, seconds. The value is the explore camera's first reading's
+/// (commit 813ce14e, its constants read in the exe), whose step is this function's; no listing prints the data.
+const TARGET_HEIGHT_EASE_SECONDS: f32 = 0.15;
+/// `UpdateTargetHeight`'s least gap (the `1e-06` at 0x00B24554, compared at 0x007EEB0C): a pivot height nearer the
+/// creature's than this is put on it.
+const TARGET_HEIGHT_SNAP: f32 = 1e-6;
 
 /// The roofs' fade over this long (seconds) when the cutoff's test changes.
 pub const ROOF_FADE: f32 = 0.2;
@@ -1267,10 +1274,23 @@ impl Camera {
         }
     }
 
-    /// The pivot's height eased toward the creature's (0x007EEA70's), `tall`.
-    pub fn ease_height(&mut self, tall: f32, dt: f32) {
-        let d = tall - self.height;
-        self.height += d.signum() * (d.abs() * dt / 0.15).min(d.abs());
+    /// `CameraControllerBase::UpdateTargetHeight` (0x007EEA70): the pivot's height (+0x2C) eased toward the followed
+    /// creature's, `tall` (its slot +0x1B0, `CCCreature::GetHeight`, asked whether it is on the follow list +0x34:
+    /// [`crate::creature_get_height`]). A gap under [`TARGET_HEIGHT_SNAP`] is closed at once (0x007EEB1A); a wider one by
+    /// the gap over [`TARGET_HEIGHT_EASE_SECONDS`] times the frame, the whole gap at most (0x007EEB2C), down where the
+    /// height is over the creature's (the -1.0 at 0x00AF0E48) and up otherwise.
+    ///
+    /// Left: the target of 0 with no creature (`FindCreature` 0x007EE810 null, the FLDZ of 0x007EEA73), since the one
+    /// caller, `Update` (0x007EEB70), runs in explore and combat, where the target is the controlled creature
+    /// (`RetargetCamera` 0x0070BDF0); and the ease time's floor of 1e-6 (0x007EEAE9), which the constant is over.
+    pub fn update_target_height(&mut self, tall: f32, dt: f32) {
+        let d = (tall - self.height).abs();
+        if d < TARGET_HEIGHT_SNAP {
+            self.height = tall;
+            return;
+        }
+        let step = (d / TARGET_HEIGHT_EASE_SECONDS * dt).min(d);
+        self.height += if self.height > tall { -step } else { step };
     }
 
     /// #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0), the view not reset
@@ -7487,8 +7507,63 @@ mod tests {
     fn camera_controller_base_0x007ee9b0_eases_the_pivot_height_up_from_0() {
         let mut cam = Camera::default();
         assert_eq!(cam.height, 0.0);
-        cam.ease_height(1.75, 1.0 / 60.0);
+        cam.update_target_height(1.75, 1.0 / 60.0);
         assert!(cam.height > 0.0 && cam.height < 1.75, "{}", cam.height);
+    }
+
+    /// A camera whose pivot height is `height`, after one `UpdateTargetHeight` toward `tall` over `dt`.
+    fn target_height_after(height: f32, tall: f32, dt: f32) -> f32 {
+        let mut cam = Camera {
+            height,
+            ..Camera::default()
+        };
+        cam.update_target_height(tall, dt);
+        cam.height
+    }
+
+    /// 0x007EEB0C, 0x007EEB1A: a height nearer the creature's than the 1e-6 at 0x00B24554 is put on it, from under it
+    /// and from over it, where the ease's step alone would leave it short.
+    #[test]
+    fn update_target_height_0x007eea70_snaps_a_gap_under_the_epsilon_to_the_creatures_height() {
+        let under = 1.75 - TARGET_HEIGHT_SNAP / 2.0;
+        let over = 1.75 + TARGET_HEIGHT_SNAP / 2.0;
+        assert!(under < 1.75 && over > 1.75);
+        assert_eq!(target_height_after(under, 1.75, 0.001), 1.75);
+        assert_eq!(target_height_after(over, 1.75, 0.001), 1.75);
+    }
+
+    /// 0x007EEB04, 0x007EEB28, 0x007EEB5E: a height under the creature's rises by the gap over the ease seconds
+    /// (0x00C11C30) times the frame.
+    #[test]
+    fn update_target_height_0x007eea70_rises_by_the_gap_over_the_ease_seconds_times_the_frame() {
+        assert_eq!(TARGET_HEIGHT_EASE_SECONDS, 0.15);
+        let dt = 1.0 / 60.0;
+        let step = 1.75 / TARGET_HEIGHT_EASE_SECONDS * dt;
+        assert_eq!(target_height_after(0.0, 1.75, dt), step);
+    }
+
+    /// 0x007EEB42, 0x007EEB4F: a height over the creature's falls by the same step, the step times -1.0.
+    #[test]
+    fn update_target_height_0x007eea70_falls_by_the_same_step_where_the_height_is_over_the_creatures() {
+        let dt = 1.0 / 60.0;
+        let step = 1.75 / TARGET_HEIGHT_EASE_SECONDS * dt;
+        assert_eq!(target_height_after(2.0, 0.25, dt), 2.0 - step);
+    }
+
+    /// 0x007EEB2C: the step is the whole gap at most, so a frame longer than the ease seconds lands the height on the
+    /// creature's and not past it, rising or falling.
+    #[test]
+    fn update_target_height_0x007eea70_steps_the_whole_gap_at_most() {
+        assert_eq!(target_height_after(0.0, 1.75, 1.0), 1.75);
+        assert_eq!(target_height_after(2.0, 0.25, 1.0), 0.25);
+    }
+
+    /// 0x007EEB15: only a gap under the epsilon is snapped. A gap of the epsilon itself is eased, a short frame
+    /// leaving the height between where it was and the creature's.
+    #[test]
+    fn update_target_height_0x007eea70_eases_a_gap_of_the_epsilon_itself() {
+        let h = target_height_after(0.0, TARGET_HEIGHT_SNAP, 1.0 / 60.0);
+        assert!(h > 0.0 && h < TARGET_HEIGHT_SNAP, "{h}");
     }
 
     /// `OnZoomChanged` (0x0076FAA0): in the tactical view (+0x90) with the scene's flag (+0x26) up, a setting under the
