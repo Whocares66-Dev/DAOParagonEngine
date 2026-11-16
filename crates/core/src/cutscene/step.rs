@@ -3349,6 +3349,40 @@ mod tests {
         assert!(state.blend.is_empty());
     }
 
+    /// `PUSH 0x0` at 0x007D8437 and 0x007D844D (storeBase 0): nothing sets the pose afresh, so a second crossing's list
+    /// moves the actor on from where the first left it, and no action's applied travel is recorded.
+    #[test]
+    fn apply_blend_gads_0x007d8240_adds_on_from_the_last_crossing() {
+        let host = Travel {
+            weight: 0.0,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+        };
+        let actors = [actor(7, vec![])];
+        let bound = (Vec3::new(4.0, 5.0, 6.0), Quat::IDENTITY);
+        let q = Quat::from_rotation_z(0.25);
+        let mut state = ActorState::default();
+        for _ in 0..2 {
+            state.blend = vec![(1.0, Vec3::new(1.0, 0.0, 0.0), q)];
+            with_ctx(&actors, &host, (Vec3::ZERO, Quat::IDENTITY), Some(bound), |ctx| {
+                cross_twenty(ctx, 0, &mut state)
+            });
+        }
+        assert!(
+            state.position.is_some_and(|p| near(p, Vec3::new(6.0, 5.0, 6.0))),
+            "{:?}",
+            state.position
+        );
+        assert!(
+            state
+                .orientation
+                .is_some_and(|o| same_turn(o, Quat::from_rotation_z(0.5))),
+            "{:?}",
+            state.orientation
+        );
+        assert!(state.applied.is_empty());
+    }
+
     /// `f` over a context of the one actor in `actors`, over `host`, on the stage `stage`, the actor bound standing at
     /// `bound` (none for an unbound one).
     fn with_ctx(

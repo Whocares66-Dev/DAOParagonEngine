@@ -949,7 +949,7 @@ pub const BLEND_WEIGHT_MIN: f64 = 1e-6;
 pub fn apply_blend_gads(mut placed: Option<&mut Placed>, stage_turn: Quat, blend: &mut Vec<(f32, Vec3, Quat)>) -> bool {
     let list = std::mem::take(blend);
     let total = list.iter().fold(0.0f32, |sum, b| b.0 + sum);
-    if f64::from(total) <= BLEND_WEIGHT_MIN || list.is_empty() {
+    if f64::from(total) <= BLEND_WEIGHT_MIN {
         return false;
     }
     for (w, position, orientation) in list {
@@ -1714,6 +1714,25 @@ mod tests {
             "{:?}",
             placed.position
         );
+    }
+
+    /// 0x007D82FF..0x007D830C: the sum is stored as a float after each weight (`FSTP float`), in list order from 0. Two
+    /// weights of 1 after 16777216 each round away, so the first entry's share is exactly 1; a sum kept wider would be
+    /// 16777218 and the share less.
+    #[test]
+    fn apply_blend_gads_0x007d8240_sums_the_weights_in_order_as_a_float() {
+        let big = 16_777_216.0;
+        let mut placed = Placed {
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+        };
+        let mut blend = vec![
+            (big, Vec3::new(big, 0.0, 0.0), Quat::IDENTITY),
+            (1.0, Vec3::ZERO, Quat::IDENTITY),
+            (1.0, Vec3::ZERO, Quat::IDENTITY),
+        ];
+        assert!(apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend));
+        assert!((placed.position.x - big).abs() < 0.5, "{:?}", placed.position);
     }
 
     /// FDIV at 0x007D83C2: each entry's share is its weight over the sum, so a lone entry of any weight applies whole and
