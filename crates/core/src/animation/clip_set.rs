@@ -198,6 +198,19 @@ pub fn set_weight(tween: &mut WeightTween, weight: f32, blend: Duration) -> bool
     tween.weight() != 0.0 && weight == 0.0
 }
 
+/// `Animation::ModelAnimationTree::SetWeightCurve` (0x00813860): `entry` is the tween of the node's entry that `FindNode`
+/// (slot 0x70, 0x00813720) found, or none where the tree has no such node (-1, the JZ at 0x00813877), and then nothing is
+/// set and the answer is false. Otherwise the tween takes the curve from now (`SetCurve` 0x00815110, the CALL at
+/// 0x008138C3, [`WeightTween::set_curve`]), one minus its weight where `fade_in`, and the answer is true.
+///
+/// Not ported, for shipped play reaches none of them: an index past the tree's entries, which sets the array's default
+/// entry instead (0x008138B2, 0x00C31A1C; the tree builds one entry per node), and a null entry (0x008138A2).
+pub fn set_weight_curve(entry: Option<&mut WeightTween>, points: [(f32, f32); 4], fade_in: bool) -> bool {
+    let Some(tween) = entry else { return false };
+    tween.set_curve(points, fade_in);
+    true
+}
+
 /// The seconds a frame's step must exceed for `Update`'s curve search to run at all: the float at 0x00C12420
 /// (`Animation::WeightTween::Update::s_curveSearchThreshold`, bytes 89 88 08 3D, 1/30).
 pub const CURVE_SEARCH_THRESHOLD: f32 = f32::from_bits(0x3D08_8889);
@@ -557,5 +570,77 @@ mod tests {
         assert!(!set_weight(&mut down, 0.5, Duration::from_secs(1)));
         let mut up = WeightTween::at(0.5);
         assert!(!set_weight(&mut up, 1.0, Duration::from_secs(1)));
+    }
+
+    /// A fade-out curve: full weight to a quarter of a second, nothing from half a second.
+    const FADE: [(f32, f32); 4] = [(0.0, 1.0), (0.25, 1.0), (0.5, 0.0), (1.0, 0.0)];
+
+    /// A tree's nodes, each with its entry's tween, as `FindNode` (0x00813720) searches them.
+    fn nodes() -> Vec<(&'static str, WeightTween)> {
+        vec![("idle", WeightTween::at(0.4)), ("walk", WeightTween::at(0.6))]
+    }
+
+    fn find<'a>(nodes: &'a mut [(&'static str, WeightTween)], name: &str) -> Option<&'a mut WeightTween> {
+        nodes.iter_mut().find(|n| n.0 == name).map(|n| &mut n.1)
+    }
+
+    /// 0x00813877, 0x008138AC: a node the tree lacks answers false and no tween is touched.
+    #[test]
+    fn set_weight_curve_0x00813860_a_node_the_tree_lacks_is_false() {
+        let mut tree = nodes();
+        assert!(!set_weight_curve(find(&mut tree, "run"), FADE, false));
+        assert!(!set_weight_curve(find(&mut tree, "run"), FADE, true));
+        assert_eq!(tree, nodes());
+    }
+
+    /// 0x008138C3, 0x008138C9: a node the tree has is put on the curve, the others left, and the answer is true.
+    #[test]
+    fn set_weight_curve_0x00813860_a_node_the_tree_has_takes_the_curve() {
+        let mut tree = nodes();
+        assert!(set_weight_curve(find(&mut tree, "walk"), FADE, false));
+        assert_eq!(tree[0], nodes()[0], "the other node is untouched");
+        let walk = &mut tree[1].1;
+        assert_eq!(walk.update(2.0), 0.0, "the curve's last weight");
+        let mut curved = WeightTween::at(0.6);
+        curved.set_curve(FADE, false);
+        assert_eq!(tree[1].1, {
+            curved.update(2.0);
+            curved
+        });
+    }
+
+    /// 0x008138C1 and 0x00815129: the fade-in byte makes the weight one minus the curve's, so the two tweens of a crossfade on
+    /// one curve always total 1, and end at the last point's weight and one minus it.
+    #[test]
+    fn set_weight_curve_0x00813860_fade_in_is_one_minus_the_curve() {
+        let (mut out, mut inc) = (WeightTween::at(1.0), WeightTween::at(0.0));
+        assert!(set_weight_curve(Some(&mut out), FADE, false));
+        assert!(set_weight_curve(Some(&mut inc), FADE, true));
+        for _ in 0..8 {
+            let total = out.update(0.1) + inc.update(0.1);
+            assert!((total - 1.0).abs() < 1e-5, "{total}");
+        }
+        assert_eq!((out.update(1.0), inc.update(1.0)), (0.0, 1.0));
+        assert_eq!((out.update(1.0), inc.update(1.0)), (0.0, 1.0), "held after the end");
+    }
+
+    /// 0x0081511A, 0x0081511D, 0x00815120: the curve starts now, at no time gone, whatever the tween did before; its weight
+    /// stays until time passes, and a fade under way does not carry on.
+    #[test]
+    fn set_weight_curve_0x00813860_the_curve_starts_from_now() {
+        let mut t = WeightTween::at(0.0);
+        t.set_linear_rate(1.0, 1.0);
+        assert!((t.update(0.25) - 0.25).abs() < EPSILON);
+        assert!(set_weight_curve(Some(&mut t), FADE, false));
+        assert_eq!(t.weight(), 0.25, "the weight it had");
+        // A first step of no more than the search threshold gives the curve's weight at its start.
+        assert_eq!(t.update(0.01), 1.0);
+        assert_eq!(t.update(0.01), 1.0, "the line toward 1 at rate 1 is gone");
+        let mut eased = WeightTween::at(0.5);
+        eased.set_eased(0.0, 1.0);
+        eased.update(0.1);
+        assert!(set_weight_curve(Some(&mut eased), FADE, true));
+        assert_eq!(eased.update(0.01), 0.0, "one minus the start's 1");
+        assert_eq!(eased.update(1.0), 1.0, "one minus the end's 0");
     }
 }
