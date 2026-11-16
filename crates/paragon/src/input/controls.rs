@@ -979,16 +979,13 @@ pub fn creature_kind(w: &paragon_core::World, install: &daolib_sys::Index, targe
 /// the selection and control goes to its first member in the party's order; an empty one keeps the selection (a box
 /// never deselects). Under 4 pixels it is a click (hud.rs `pick`). The outline is GraphicsStructures::SelectionBox, an
 /// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle (the GUI system keeps it at +0xDC, made by its constructor 0x00524240
-/// with the arguments 255, 204, 0, 255 and given out by `GUISystem::GetSelectionBox` 0x00524650). The list is the core's `rebuild_drag_selection`
-/// (`RebuildDragSelection` 0x007121E0); the 4 pixels across begin it as the core's `begin_drag_select` (`BeginDragSelect`
-/// 0x0070BDB0: the dragging flag set), its corners the core's `drag_select_corners`. Inferred (#169): the colour's channel order; the gate at slot
-/// 0x40 of [[app+0x114]+0x60] not ported.
+/// with the arguments 255, 204, 0, 255 and given out by `GUISystem::GetSelectionBox` 0x00524650). The rule is the core's
+/// `DragSelect::update_drag_select` (`UpdateDragSelect` 0x00712450). Inferred (#169): the colour's channel order; the gate
+/// at slot 0x40 of [[app+0x114]+0x60] not ported.
 #[derive(Resource, Default)]
 pub struct DragBox {
-    /// The drag's start, in the window's pixels as `AxisPair(CursorPosition)` gives them (`s_dragSelectStart`, 0x00C36010).
-    from: Option<IVec2>,
-    on: bool,
-    taken: Vec<u32>,
+    /// The box select's state, its points in the window's pixels as `AxisPair(CursorPosition)` gives them.
+    select: paragon_core::DragSelect,
     /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's until
     /// the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
     interface_hold: bool,
@@ -1000,12 +997,12 @@ impl DragBox {
     /// The members inside the box while the drag lasts (the list 0x00712450 keeps at 0x00C36018 and marks with each
     /// creature's +0x430 through 0x0070C900, for the glow: glow.rs).
     pub fn inside(&self) -> &[u32] {
-        if self.on { &self.taken } else { &[] }
+        self.select.inside()
     }
 
     /// A box being dragged (the dragging flag 0x00C35E75): the input's `DragSelectMode` (contexts.rs).
     pub fn dragging(&self) -> bool {
-        self.on
+        self.select.dragging()
     }
 }
 
@@ -1047,7 +1044,7 @@ pub(crate) fn drag_box(
     // The drag is the explore mode's update (0x00712450, from 0x00712F90), and its leave hides the box (0x0071160B: the box's
     // visible byte +0x78 cleared): in another mode no press begins one.
     if !world.0.interface.game_mode.is_explore_or_combat() {
-        if drag.from.is_some() {
+        if drag.select.has_start() {
             *drag = DragBox::default();
             if let Ok((_, mut shown)) = outline.single_mut() {
                 *shown = Visibility::Hidden;
@@ -1059,7 +1056,7 @@ pub(crate) fn drag_box(
     // 0x00712450 reads it for the start, the test and the corners). It is read whether or not the pointer is in the window: the
     // exe has no test of it (0x00712677, corners always from AxisPair), so a drag goes on past the window's edge.
     let (x, y) = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
-    let cursor = Some(IVec2::new(x, y));
+    let cursor = [x, y];
     // The interface takes a press in the frame's Update, after this system (#253): the hold that press began is not the game's
     // input, so the mode never sees `DragSelect` down for it (the exe's GUI context), and a drag begun under it ends.
     if gui.took_press(buttons.select) {
@@ -1072,71 +1069,42 @@ pub(crate) fn drag_box(
         drag.interface_hold = false;
     }
     held &= !drag.interface_hold;
-    if drag.interface_hold && drag.from.is_some() {
-        let hold = drag.interface_hold;
-        *drag = DragBox {
-            interface_hold: hold,
-            ..DragBox::default()
-        };
-        if let Ok((_, mut shown)) = outline.single_mut() {
-            *shown = Visibility::Hidden;
-        }
+    // The start is taken on the first frame the input is down with no start, with no press-edge test. The targeting
+    // contexts bind no drag while an ability is aimed (0x00710120), and the interface's own press is not the game's input:
+    // neither begins a hold.
+    let aimed = aiming.is_in_targeting_mode();
+    held &= drag.select.has_start() || (!gui.0 && !aimed);
+    // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
+    let inclusive = inputs.is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
+    let camera = cameras.iter().find(|(c, _)| c.is_active);
+    // The creature's origin projected to the window's whole physical pixel, as the exe's test takes it (0x007123B4, all
+    // ints); none behind the camera.
+    let project = |m: u32| {
+        let (camera, eye) = camera?;
+        let (_, place) = creatures.iter().find(|(o, _)| o.0 == m)?;
+        let p = camera.world_to_viewport(eye, place.translation()).ok()?;
+        Some(pointer.pixel(p).as_ivec2().to_array())
+    };
+    let was_dragging = drag.select.dragging();
+    let shown = drag
+        .select
+        .update_drag_select(&mut world.0, held, cursor, inclusive, project);
+    // A drag's release is the box's, not a click (hud.rs).
+    drag.ended = was_dragging && !drag.select.dragging();
+    let Ok((mut node, mut visibility)) = outline.single_mut() else {
         return;
-    }
-    // The start is taken on the first frame the input is down with no start (the no-start sentinel, 0x00712521..0x00712536 ->
-    // AxisPair(0x2B)), with no press-edge test. The targeting contexts bind no drag while an ability is aimed, and the
-    // interface's own press is not the game's input.
-    let aimed = aiming.is_in_targeting_mode(); // the targeting contexts 0x00710120 chooses
-    if held && drag.from.is_none() && !gui.0 && !aimed {
-        drag.from = cursor;
-    }
-    let Some(from) = drag.from else { return };
-    if let Some(at) = cursor
-        && held
-    {
-        // `BeginDragSelect` (0x0070BDB0) from 0x00712594: the dragging flag, held until the release.
-        drag.on |= paragon_core::begin_drag_select(from.to_array(), at.to_array());
-        if drag.on {
-            // The box's corners (0x007126F2), ints; the outline and the projection take the window's logical pixels.
-            let ([lx, ly], [hx, hy]) = paragon_core::drag_select_corners(from.to_array(), at.to_array());
+    };
+    match shown {
+        Some(([lx, ly], [hx, hy])) => {
+            // The outline takes the window's logical pixels.
             let (low, high) = (pointer.logical(lx, ly), pointer.logical(hx, hy));
-            let w = &world.0;
-            let mut taken: Vec<u32> = Vec::new();
-            if let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) {
-                // The creature's origin projected to the window's whole physical pixel, as the exe's test takes it
-                // (0x007123B4, all ints); none behind the camera.
-                let project = |m: u32| {
-                    let (_, place) = creatures.iter().find(|(o, _)| o.0 == m)?;
-                    let p = camera.world_to_viewport(eye, place.translation()).ok()?;
-                    Some(pointer.pixel(p).as_ivec2().to_array())
-                };
-                // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
-                let inclusive = inputs.is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
-                taken = paragon_core::rebuild_drag_selection(w, from.to_array(), at.to_array(), project, inclusive);
-            }
-            drag.taken = taken;
-            if let Ok((mut node, mut shown)) = outline.single_mut() {
-                node.left = Val::Px(low.x);
-                node.top = Val::Px(low.y);
-                node.width = Val::Px(high.x - low.x);
-                node.height = Val::Px(high.y - low.y);
-                *shown = Visibility::Visible;
-            }
+            node.left = Val::Px(low.x);
+            node.top = Val::Px(low.y);
+            node.width = Val::Px(high.x - low.x);
+            node.height = Val::Px(high.y - low.y);
+            *visibility = Visibility::Visible;
         }
-        return;
-    }
-    // Released (or the pointer left the window).
-    if drag.on {
-        drag.ended = true;
-        // `CCParty::SetSelection(list, clearFirst)` (0x00635630): the whole selection replaced, control its first; an empty
-        // list changes nothing, and no ON_SELECT is raised.
-        let taken = std::mem::take(&mut drag.taken);
-        paragon_core::set_selection_list(&mut world.0, &taken, true);
-    }
-    drag.from = None;
-    drag.on = false;
-    if let Ok((_, mut shown)) = outline.single_mut() {
-        *shown = Visibility::Hidden;
+        None => *visibility = Visibility::Hidden,
     }
 }
 
