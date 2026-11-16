@@ -205,7 +205,13 @@ pub struct ActorState {
     pub head_applied: HashMap<usize, f32>,
     /// The look's steps taken since the host last applied them, in order: each the seconds `LookAt::Apply` is handed (the
     /// CALL at 0x007D0E9A, its dt the cut's frame length). The look-at of a bound actor turns by these alone (its own update
-    /// is off, +0x16C clear): no step, no turn. The host drains them.
+    /// is off, +0x16C clear): no step, no turn. The host drains them each frame, turned by or not: an `Apply` of a look-at
+    /// that is off does nothing (0x006CA996).
+    ///
+    /// Left: 0x007D0E68, the step made the rest of the time (`t` less the applied time) where the player's +0x118 is set and
+    /// +0x11E clear: both bytes are written by the player's constructors alone, as 0 (0x007E2844, 0x007E285E;
+    /// [`super::wants_substeps`]). 0x007D0DCF, the target's counter +0x164 raised and `GetModelPlacement`'s reset passed, with
+    /// the player's +0x11E set: the same byte, never set.
     pub head_steps: Vec<f32>,
 }
 

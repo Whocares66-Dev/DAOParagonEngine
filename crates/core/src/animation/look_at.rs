@@ -1029,6 +1029,20 @@ impl Aim {
         }
     }
 
+    /// `LookAt::Apply` (0x006CA990) once for each of `steps`, its length the dt, in order: the look steps a cut's head tracking
+    /// takes in one update (`ActionHeadtracking::Update` 0x007D0D00, the CALL at 0x007D0E9A in its loop), or a creature's one
+    /// of a frame. Each makes the aim, turns the parts and tests the return's end; an `Apply` of a look-at that is off (mode
+    /// 0, the test at 0x006CA996) does nothing, so none follows a step that ended it.
+    pub fn apply_steps(&mut self, parts: &mut Parts, steps: &[f32]) {
+        for &dt in steps {
+            if self.mode == Mode::Off {
+                break;
+            }
+            let rest = parts.apply(self.recompute_target_rotation(), dt);
+            self.finish_apply(rest);
+        }
+    }
+
     /// `Enable` (0x006CAB00, from `ResumeLookAt` 0x006A0040 and `ResetToNeutral`): a look-at not in mode 1 goes to mode 1 with the aim
     /// dirty, one `Apply` with a dt of 0 follows (0x006CAB24), and the three parts' turns are forgotten (the timers at +0x24, +0x68,
     /// +0xAC to -1.0: 0x006CAB29 to 0x006CAB3A). In mode 1 already it does nothing.
@@ -2339,6 +2353,100 @@ mod tests {
 
     fn parts(has_clips: [bool; 3]) -> Parts {
         Parts::new(PartConfig::shipped(), has_clips.map(|h| h.then_some(6.0)))
+    }
+
+    /// `ActionHeadtracking::Update` (0x007D0D00): each look step is one `LookAt::Apply` of its length (CALL 0x007D0E9A), one
+    /// after another; with no step there is no `Apply` and nothing turns.
+    #[test]
+    fn action_headtracking_0x007d0d00_applies_each_step_in_turn_and_none_without_one() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_target_position(Some(Vec3::new(3.0, 4.0, 1.0)));
+        let (mut by_hand, mut hand_parts) = (aim, parts([true; 3]));
+        for dt in [0.25, 0.25] {
+            let rotation = by_hand.recompute_target_rotation();
+            let rest = hand_parts.apply(rotation, dt);
+            by_hand.finish_apply(rest);
+        }
+        let mut stepped = parts([true; 3]);
+        aim.apply_steps(&mut stepped, &[0.25, 0.25]);
+        assert_eq!(stepped, hand_parts);
+        assert_ne!(stepped, parts([true; 3]), "the steps turned it");
+        let before = (aim, stepped);
+        aim.apply_steps(&mut stepped, &[]);
+        assert_eq!((aim, stepped), before, "no step, no turn");
+    }
+
+    /// `LookAt::Apply` does nothing for a look-at that is off (mode 0, the test at 0x006CA996): the steps
+    /// `ActionHeadtracking::Update` (0x007D0D00) hands one turn nothing, and a returning look-at that a step ends in off takes
+    /// none of the steps after it.
+    #[test]
+    fn action_headtracking_0x007d0d00_steps_of_a_look_at_that_is_off_turn_nothing() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_target_position(Some(Vec3::new(3.0, 4.0, 1.0)));
+        let mut turned = parts([true; 3]);
+        aim.apply_steps(&mut turned, &[0.25]);
+        aim.mode = Mode::Off;
+        let before = (aim, turned);
+        aim.apply_steps(&mut turned, &[0.25, 0.25]);
+        assert_eq!((aim, turned), before);
+        // Returning at neutral: the first step ends it in off (0x006CAA59), the second does nothing.
+        let mut returning = Aim {
+            mode: Mode::Returning,
+            ..Aim::default()
+        };
+        let (mut one, mut one_parts) = (returning, parts([true; 3]));
+        one.apply_steps(&mut one_parts, &[0.25]);
+        assert_eq!(one.mode, Mode::Off);
+        let mut two_parts = parts([true; 3]);
+        returning.apply_steps(&mut two_parts, &[0.25, 0.25]);
+        assert_eq!((returning, two_parts), (one, one_parts));
+    }
+
+    /// `ActionHeadtracking::Update` (0x007D0D00) on its first update with no target: `SetNeutralOffset(0, 0)` (CALL 0x007D0D6D)
+    /// and `SetTargetPosition(0, 0)` (CALL 0x007D0D76) leave a look-at that had an offset and a target aimed at the neutral
+    /// itself, with no target.
+    #[test]
+    fn action_headtracking_0x007d0d00_no_target_clears_the_neutral_offset_and_the_target() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_neutral_offset(30.0, 10.0);
+        aim.set_target_position(Some(Vec3::new(3.0, 4.0, 1.0)));
+        aim.set_neutral_offset(0.0, 0.0);
+        aim.set_target_position(None);
+        assert!(!aim.is_aimed());
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            Quat::from_yaw_pitch_roll(0.0, 0.0, 0.0)
+        );
+    }
+
+    /// `ActionHeadtracking::Update` (0x007D0D00) aims the look-at each update: with a target at the place alone of the target
+    /// actor's placement (`GetModelPlacement` CALL 0x007D0E13, `SetTargetPosition(1, pos)` CALL 0x007D0E27), with none at no
+    /// target (the two zeroes pushed at 0x007D0E21), so toward the neutral.
+    #[test]
+    fn action_headtracking_0x007d0d00_aims_at_the_targets_place_or_at_none() {
+        let place = Vec3::new(3.0, 4.0, 1.0);
+        let eyes = get_model_placement(None, None, place, Quat::from_yaw_pitch_roll(50.0, 0.0, 0.0)).position;
+        assert_eq!(eyes, place);
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        let neutral = aim.recompute_target_rotation();
+        aim.set_target_position(Some(eyes));
+        assert!(aim.is_aimed());
+        assert_ne!(aim.recompute_target_rotation(), neutral, "turned to the target");
+        aim.set_target_position(None);
+        assert!(!aim.is_aimed());
+        assert_eq!(aim.recompute_target_rotation(), neutral);
     }
 
     fn angle_of(q: Quat) -> f32 {

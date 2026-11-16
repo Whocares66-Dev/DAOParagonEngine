@@ -591,6 +591,14 @@ pub(crate) fn look_at(
         })
         .collect();
     for (of, mut look, lods) in &mut figures {
+        // The steps the cut's head tracking took for the creature since the last frame (`LookAt::Apply` CALL 0x007D0E9A, core's
+        // `ActorState::head_steps`), taken whatever becomes of the look-at below: an `Apply` of a look-at that is off does
+        // nothing (0x006CA996), so a step it does not turn by is gone, not kept for a later frame.
+        let cut_steps = cutscenes
+            .as_mut()
+            .and_then(|c| c.bypass_change_detection().playing.as_mut())
+            .map(|p| p.take_head_steps(of.0))
+            .unwrap_or_default();
         // Its owner's own update runs it (`update_by_owner`).
         if look.by_owner {
             continue;
@@ -828,8 +836,8 @@ pub(crate) fn look_at(
         // A near owner's update ends, whatever its mode, in the multiplier's draw and `SetTargetPosition` (0x006CB1AB to
         // 0x006CB2FC, core's `Glance::acquire`); a bound creature's look-at is not updated (+0x16C clear, 0x006CADB4).
         let mut tail = false;
-        // The cut's look steps for a bound creature (0x007D0E9A), applied in place of the frame's time.
-        let mut steps: Option<Vec<f32>> = None;
+        // A bound creature's look-at is applied by the cut's look steps (0x007D0E9A), not for the frame's time.
+        let mut stepped = false;
         let mut keep_target = false;
         let target: Option<paragon_core::math::Vec3> = if step == LookStep::Hold {
             hold = true;
@@ -851,19 +859,19 @@ pub(crate) fn look_at(
             // target, toward neutral. It turns by the steps the cut's update took (`LookAt::Apply` CALL 0x007D0E9A, each
             // a frame of the cut's), not by the frame's time: with none taken it holds where it is, the creature's own
             // update being off.
-            let taken = cutscenes
-                .as_mut()
-                .and_then(|c| c.bypass_change_detection().playing.as_mut())
-                .map(|p| p.take_head_steps(entity))
-                .unwrap_or_default();
-            hold = taken.is_empty();
-            steps = Some(taken);
+            stepped = true;
+            hold = cut_steps.is_empty();
             match acting.then(|| tracks.get(&entity)).flatten() {
                 Some(&(track, eyes)) => {
                     if look.track != Some(track.start) {
                         look.track = Some(track.start);
                         look.glance.multiplier = track.speed;
                         look.parts.set_turn_speed_multiplier(track.speed);
+                        // Its first update with no target: the neutral itself, no offset (`SetNeutralOffset(0, 0)`, CALL
+                        // 0x007D0D6D).
+                        if eyes.is_none() {
+                            look.aim.set_neutral_offset(0.0, 0.0);
+                        }
                     }
                     eyes.core()
                 }
@@ -932,16 +940,13 @@ pub(crate) fn look_at(
             if !tail && !keep_target {
                 look.aim.set_target_position(target);
             }
-            for dt in steps.unwrap_or_else(|| vec![dt]) {
-                let rotation = look.aim.recompute_target_rotation();
-                let rest = look.parts.apply(rotation, dt);
-                // Returning ends in off once what the parts left of the aim is neutral (`Apply`'s tail 0x006CAA59): it stays off
-                // until resumed, and an `Apply` in mode 0 does nothing (0x006CA996).
-                look.aim.finish_apply(rest);
-                if look.aim.mode == Mode::Off {
-                    look.on = false;
-                    break;
-                }
+            let frame = [dt];
+            let steps: &[f32] = if stepped { &cut_steps } else { &frame };
+            look.aim.apply_steps(&mut look.parts, steps);
+            // Returning ends in off once what the parts left of the aim is neutral (`Apply`'s tail 0x006CAA59): it stays off
+            // until resumed.
+            if look.aim.mode == Mode::Off {
+                look.on = false;
             }
         }
         look.write(&mut bones);
