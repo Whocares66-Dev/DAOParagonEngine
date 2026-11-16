@@ -10,8 +10,8 @@
 use crate::scripting::install_data::InstallData;
 use daolib_sys::{CreatureInt, CreatureText, Index, Look, LookItem, Morph, Resolved};
 use paragon_core::animation::character::{
-    build_appearance_model_takes_head, build_appearance_model_takes_player_morph, get_model_kind, hero_preset,
-    load_slot_tints,
+    apply_heraldry, build_appearance_model_takes_head, build_appearance_model_takes_player_morph, get_model_kind,
+    hero_preset, load_slot_tints,
 };
 use paragon_core::model_node::{LodUndrawn, model_file_for_level};
 
@@ -62,7 +62,8 @@ pub struct WeaponPart {
     /// Its tint file, as a body part's: its slot's (EquipWeaponModel 0x006A6940, through LoadSlotTints).
     pub tint: Option<String>,
     /// The heraldry's texture on it: the HeraldryFile of its item's heraldry row, none for a row with none, which
-    /// leaves the material's own (ApplyHeraldry 0x006A1290, the map set by 0x00A675D0 on a weapon's every material).
+    /// leaves the material's own (core's `apply_heraldry`, ApplyHeraldry 0x006A1290; the map set by 0x00A675D0 on a
+    /// weapon's every material).
     pub heraldry: Option<String>,
 }
 
@@ -309,9 +310,6 @@ pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Op
     })
 }
 
-/// m2da_base's number of the heraldry table.
-const HERALDRY: i32 = 99;
-
 /// A text cell of a merged table, none where it is empty.
 fn text_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<String> {
     install
@@ -390,9 +388,10 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
                 drawn: weapon.drawn.to_ascii_lowercase(),
                 slot: weapon.slot,
                 tint: tint_of(weapon.material, weapon.tint_override),
-                heraldry: (weapon.heraldry > 0)
-                    .then(|| text_cell(install, HERALDRY, weapon.heraldry, "HeraldryFile"))
-                    .flatten(),
+                // The slot's heraldry byte: the item's low byte (`SetSlotFromItem` 0x00748DA0).
+                heraldry: apply_heraldry(weapon.heraldry as u8, |table, row| {
+                    text_cell(install, table, row, "HeraldryFile")
+                }),
             });
         }
     }

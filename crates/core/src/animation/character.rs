@@ -710,6 +710,18 @@ pub fn load_slot_tints(material: i32, tint_override: i32, file: impl Fn(i32, i32
     load_tint_override(tint_override, &file).or_else(|| load_material_type_tint(material, &file))
 }
 
+/// m2da_base's number of the heraldry table (pushed at 0x006A12E1 for `GdaStore::FindTable`).
+pub const HERALDRY: i32 = 99;
+
+/// `AnimBaseWield::ApplyHeraldry` (0x006A1290): the heraldry texture a loaded weapon's materials take as
+/// `mml_tHeraldryMap`, `file` being the heraldry table's HeraldryFile cell (column hash 0x34312823, 0x006A12FF) for a row.
+/// The row is the slot's heraldry byte, whatever it is (MOVZX at 0x006A12FA: no row is skipped, 0 among them); none where
+/// the cell is empty, which `SetWeaponHeraldryMap` (0x00A675D0) leaves undone (its name's length tested at 0x00A6760E), so
+/// the material keeps its own map.
+pub fn apply_heraldry(heraldry: u8, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
+    file(HERALDRY, i32::from(heraldry)).filter(|f| !f.is_empty())
+}
+
 /// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation
 /// stump, its texture a gore cap and a bloodied band) is loaded with every humanoid head, and the
 /// engine hides its NeckM1..NeckM9 nodes after each head build (0x006A6B90: flag 0x400 on each
@@ -803,6 +815,52 @@ pub fn tint_slot(part: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// A heraldry table whose rows 0 to 9 name `h<row>`, row 7 an empty cell, and other tables nothing.
+    fn heraldry_files(table: i32, row: i32) -> Option<String> {
+        match (table, row) {
+            (HERALDRY, 7) => Some(String::new()),
+            (HERALDRY, 0..=9) => Some(format!("h{row}")),
+            _ => None,
+        }
+    }
+
+    /// 0x006A12E1: the file is read from table 99, the heraldry table, and from no other.
+    #[test]
+    fn apply_heraldry_0x006a1290_reads_the_heraldry_table() {
+        assert_eq!(HERALDRY, 99);
+        let read = std::cell::RefCell::new(Vec::new());
+        let file = apply_heraldry(3, |table, row| {
+            read.borrow_mut().push((table, row));
+            heraldry_files(table, row)
+        });
+        assert_eq!(file.as_deref(), Some("h3"));
+        assert_eq!(read.into_inner(), vec![(HERALDRY, 3)]);
+    }
+
+    /// 0x006A12FA: the slot's byte is the row as it stands, row 0 read as any other.
+    #[test]
+    fn apply_heraldry_0x006a1290_reads_row_zero() {
+        assert_eq!(apply_heraldry(0, heraldry_files).as_deref(), Some("h0"));
+        assert_eq!(apply_heraldry(9, heraldry_files).as_deref(), Some("h9"));
+    }
+
+    /// 0x006A12FA (MOVZX of the argument's byte): the low byte of a heraldry past a byte picks the row, as the app passes it.
+    #[test]
+    fn apply_heraldry_0x006a1290_takes_the_low_byte() {
+        assert_eq!(apply_heraldry(0x105_i32 as u8, heraldry_files).as_deref(), Some("h5"));
+        assert_eq!(
+            apply_heraldry(-1_i32 as u8, |t, r| (r == 0xFF).then(|| format!("{t}:{r}"))).as_deref(),
+            Some("99:255")
+        );
+    }
+
+    /// 0x00A6760E: a row whose cell is empty, or a row the table lacks, sets no map, leaving the material's own.
+    #[test]
+    fn apply_heraldry_0x006a1290_an_empty_cell_sets_no_map() {
+        assert_eq!(apply_heraldry(7, heraldry_files), None);
+        assert_eq!(apply_heraldry(200, heraldry_files), None);
+    }
 
     /// A quarter turn about +Z, which takes +Y to -X.
     fn quarter_z() -> crate::math::Quat {
