@@ -344,6 +344,43 @@ mod tests {
         assert!(!enter(&mut up, GameMode::Explore));
     }
 
+    /// `EnableObjectGlowMessage`'s handler (0x0070D6A0) sets the key's byte 0x00C3525C (0x0070D6A0: `MOV byte ptr
+    /// [0x00C3525C], 1`), and nothing but the disable message or the leave clears it: it stays set over later frames.
+    #[test]
+    fn handle_message_enable_object_glow_message_0x0070d6a0_sets_the_keys_byte() {
+        let mut app = app(GameMode::Explore, false);
+        assert!(!app.world().resource::<ObjectGlow>().key);
+        app.world_mut()
+            .write_message(crate::input::KeyMessage::ObjectGlow(true));
+        app.update();
+        assert!(app.world().resource::<ObjectGlow>().key);
+        app.update();
+        assert!(app.world().resource::<ObjectGlow>().key, "the byte stays set");
+        app.world_mut()
+            .write_message(crate::input::KeyMessage::ObjectGlow(false));
+        app.update();
+        assert!(!app.world().resource::<ObjectGlow>().key, "0x0070D6C0 clears it");
+    }
+
+    /// The handler's `RefreshObjectGlow` (0x0070D2B0, called at 0x0070D6A7) runs `UpdateGlow` with the byte set: a
+    /// placeable that can glow, its rooms in view, goes from black to level 1, while a detected trap stays level 2.
+    #[test]
+    fn handle_message_enable_object_glow_message_0x0070d6a0_refresh_lights_the_area() {
+        let (w, here, _) = placeables(false);
+        let mut glow = ObjectGlow::default();
+        assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
+        glow.key = true;
+        assert_eq!(
+            drawn(&w, &glow, here, false),
+            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+        );
+        let (trapped, trap, _) = placeables(true);
+        assert_eq!(
+            drawn(&trapped, &glow, trap, false),
+            paragon_core::use_rules::PLACEABLE_GLOW_TRAPPED
+        );
+    }
+
     /// Leaving the explore mode puts every glow out: the key held through a conversation lights nothing and is not still
     /// held when the mode comes back (`GameModeExplore::Leave` 0x00711480: `ClearAllGlow`, `SetHoverObject(-1)`, the
     /// `DisableObjectGlowMessage`'s handler).
