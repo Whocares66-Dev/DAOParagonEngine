@@ -221,17 +221,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005159A0,GUI::ScaleformManager::StartDragging,changed,False,,b5-1115-203459-7880,0.42,0.9
 0x00515A70,GUI::ScaleformManager::LoadAtlasDescriptors,changed,True,True,b4-1113-004741-46964,2.67,6.5
 0x00516760,GUI::ScaleformManager::Update,changed,False,,b7-1116-010849-38920,0.89,2.3
-0x005191E0,GuiMovie::HasTokenObserverWithID,changed,False,,b9-1116-041032-38920,0.27,0.9
-0x00519230,GuiMovie::DeleteTokenObserversByID,cannot,False,,b9-1116-041032-38920,1.05,2.5
 0x00519340,GuiMovie::HasTokenObserver,changed,True,True,b6-1113-005748-46964,0.73,7.0
 0x00519AA0,GuiMovie::QueueTokenValue,changed,True,True,b1-1113-005838-46964,0.73,4.7
 0x00519B00,GuiMovie::DeliverTokens,changed,False,,b3-1116-041038-38920,0.47,1.7
 0x0051A040,GuiMovie::GuiMovie,changed,True,False,b1-1113-132805-18144,2.53,10.0
-0x0051A2F0,GuiMovie::Reset,cannot,False,,b9-1116-041032-38920,1.1,1.9
 0x0051A3C0,GuiMovie::AddTokenObserver,changed,True,True,b6-1113-005748-46964,1.0,3.7
-0x0051A4A0,GuiMovie::AddTokenObserverWithID,changed,False,,b9-1116-041032-38920,0.54,1.5
 0x0051A5D0,GuiMovie::BindRenderTargetImage,changed,True,False,b6-1113-005748-46964,3.17,9.2
-0x0051A8B0,GuiMovie::ProcessAddTokenObserverBatch,changed,True,,b9-1116-041032-38920,1.89,3.9
 0x0051AB70,GuiMovie::RemoveTokenObserver,changed,True,False,b6-1113-005748-46964,1.8,8.3
 0x0051B370,CCModule::ForScript_GetName,changed,False,,b11-1115-135655-7880,0.16,0.7
 0x0051B3A0,GuiFSCommand::Warning,cannot,False,False,b4-1113-114857-18144,0.93,1.8
@@ -2367,6 +2362,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006FF190,CAmbientDialogManager::Arm,changed,True,,b7-1115-194547-7880,3.31,6.2
 0x006FF570,CAmbientDialogManager::Update,changed,True,,b7-1115-194547-7880,3.4,6.7
 0x006FF8E0,CAmbientDialogManager::Clear,changed,True,,b2-1115-205552-7880,3.29,7.0
+0x006FF9E0,CAmbientDialogManager::StartAmbient,changed,True,,b10-1116-043213-38920,1.91,3.7
 0x006FFAA0,CAmbientDialogManager::RequestLine,changed,False,,b2-1115-205552-7880,0.67,1.9
 0x006FFB00,ScriptBackend::ForScript_SetWorldMapGuiStatus,changed,False,,b5-1115-114226-49640,0.4,1.0
 0x006FFB20,WorldMap::IsTravelInProgress,changed,False,,b5-1115-114226-49640,0.23,0.7
@@ -3395,6 +3391,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007B7A60,GUI::GUIPaperdoll::CharData::CharData,changed,True,False,b5-1112-183826-48028,4.85,9.0
 0x007B8900,GUI::GUIPaperdoll::HandleMessage_CharGenAssignAbilityMessage,changed,False,True,b5-1112-183826-48028,1.89,2.6
 0x007B8950,GUI::CopyEquipmentToPaperCreature,changed,True,,b3-1116-041038-38920,3.65,7.8
+0x007B8ED0,GUI::WriteHeroStatsXml,changed,True,,b2-1116-040850-38920,16.64,25.4
+0x007BA7F0,GUI::GUIPaperdoll::ReadCharFile,changed,True,,b2-1116-040850-38920,2.73,4.1
 0x007BB090,GUI::GUIPaperdoll::HandleMessage_LoadSeededCharactersMessage,changed,True,False,b5-1112-190750-48028,6.46,13.3
 0x007BB3A0,GUI::GUIPaperdoll::HandleMessage_UpdatePaperDollFromSeededCharacterMessage,changed,True,True,b5-1112-190750-48028,3.64,6.0
 0x007BB890,GUI::GUIPaperdoll::Setup,changed,False,,b6-1116-040046-38920,0.67,1.7
@@ -3403,6 +3401,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007BD030,GUI::GUIPaperdoll::RegisterTokens,changed,False,True,b1-1113-141207-18144,2.08,7.4
 0x007BE490,GUI::GUIPaperdoll::WriteCharFile,changed,True,False,b5-1112-190750-48028,4.2,4.3
 0x007BFE10,GUI::GUIPaperdoll::GUIPaperdoll,changed,True,,b6-1116-040046-38920,4.0,6.8
+0x007C0190,GUI::GUIPaperdoll::UpdateCharGenScreenshot,changed,True,,b2-1116-040850-38920,8.43,12.6
 0x007C11D0,GUI::GUIPaperdoll::CommandCreateMorph::Execute,changed,True,False,b4-1113-110947-18144,4.24,13.3
 0x007C1390,GUI::GUIPaperdoll::CommandApplyMorph::Execute,changed,True,False,b3-1113-124808-18144,6.02,19.8
 0x007C1550,SyncAlign::SyncAlign,changed,False,,b8-1115-162118-7880,0.22,0.8
@@ -3660,9 +3659,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007E0D20,CutscenePlayer::AddActor,changed,False,,b7-1116-024715-38920,0.25,0.9
 0x007E10A0,CutscenePlayer::Teardown,changed,True,,b8-1115-230339-7880,6.12,10.9
 0x007E1910,CutscenePlayer::Load,changed,True,,b7-1116-024715-38920,5.74,9.0
+0x007E2D70,CutscenePlayer::SortActors,changed,False,,b10-1116-043213-38920,0.43,1.3
 0x007E30B0,CutscenePlayer::BindObjectToActor,changed,True,,b10-1116-001451-38920,2.9,5.2
 0x007E3390,CutscenePlayer::BindObjectIdToActorByTag,changed,True,,b9-1115-094312-49640,7.96,13.0
+0x007E33C0,EC::Cutscene::Actor::ApplyFollowerAniHack,changed,True,,b10-1116-043213-38920,2.81,5.5
 0x007E36B0,EC::Cutscene::Actor::Bind,changed,True,,b10-1116-001451-38920,8.27,14.1
+0x007E3D30,CutscenePlayer::Update,changed,True,,b10-1116-043213-38920,7.01,12.0
 0x007E4720,CCAreaOfEffectObject::SetCreatorId,same,False,,b7-1114-230532-44076,0.11,0.5
 0x007E4730,CCAreaOfEffectObject::CornerFromLocal,changed,False,,b7-1114-230532-44076,0.23,1.3
 0x007E4810,CCAreaOfEffectObject::ContainsPoint,changed,False,,b7-1114-230532-44076,0.37,1.6
@@ -3855,7 +3857,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007FE9E0,GUI::GUIPaperdoll::SliderValueFromWeight,changed,False,,b11-1116-043218-38920,0.7,2.2
 0x007FEBB0,GUI::GUIPaperdoll::SliderWeightFromValue,changed,False,,b11-1116-043218-38920,0.26,0.8
 0x007FEC70,GUI::GUIPaperdoll::TattooEntry::TattooEntry,changed,False,True,b4-1112-201614-10424,0.58,2.1
+0x007FECF0,GUI::GUIPaperdoll::SavePortraitSettingsToPlayerChar,changed,False,,b2-1116-040850-38920,1.02,2.2
 0x007FEED0,GUI::GUIPaperdoll::ClearPlayerCharMorph,changed,False,,b3-1115-172105-7880,0.3,1.0
+0x007FEF20,GUI::HasSavedPlayerMorph,changed,False,,b2-1116-040850-38920,0.46,1.2
 0x007FF310,GUI::GUIPaperdoll::SetPortraitLookUpDown,changed,False,True,b6-1113-130027-18144,1.06,6.9
 0x007FF350,GUI::GUIPaperdoll::SetPortraitTurnLeftRight,changed,False,True,b6-1113-130027-18144,0.51,3.9
 0x007FF390,GUI::GUIPaperdoll::SetPortraitCameraDistance,changed,False,True,b6-1113-130027-18144,0.52,3.7

@@ -745,14 +745,15 @@ pub fn read_back(rg: u8, models: &[(String, f32)]) -> Vec<(u8, f32)> {
 /// binds its config (daolib-sys's `MorphConfig::list`) to the race and gender; a kind the config has no list of is empty.
 pub type Lists<'a> = dyn Fn(&str) -> &'a [String] + 'a;
 
-/// What a head preset's composed morph gives the sliders' first values: its parts and tints by slot, and its FaceM1 node's
-/// textures and vectors (empty where the preset has no such node).
+/// What a head preset's composed morph gives the sliders' first values: its parts and tints by slot, its FaceM1 node's
+/// textures and vectors, and its HairM1 node's vectors (each empty where the preset has no such node).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PresetHead<'a> {
     pub parts: &'a [String],
     pub tints: &'a [String],
     pub face_textures: &'a [(String, String)],
     pub face_vectors: &'a [(String, Vec<[f32; 4]>)],
+    pub hair_vectors: &'a [(String, Vec<[f32; 4]>)],
 }
 
 /// `GetPortraitExpressionMax` (0x007FDC90) returns this constant.
@@ -928,13 +929,47 @@ pub fn sliders(
     out
 }
 
-/// A list slider's first value: the head preset's where it says it, as 0x00805F20 reads them back (an entry's place in its
-/// list), else the game's first value (a tattoo's intensity 1) or 0. The portrait sliders' (0x32 to 0x39) are the paper
+/// The value above which `ReadSlidersFromRecipe` (0x00805F20) takes a material component as set: the float 1e-6 at
+/// 0x00B24D80, compared for the tattoo's component (0x00806FA4), the eyebrows (0x00807288) and the stubble (0x0080736B).
+pub const RECIPE_COMPONENT_SET: f32 = 1e-6;
+
+/// The value the eyebrows read back as where none of their components is set (the float -1.0 at 0x00AE2E00 stored at
+/// 0x008071EA): no eyebrows.
+pub const NO_EYEBROWS: f32 = -1.0;
+
+/// The make-up's and the tattoo's intensity where the recipe has no such component (`FLD1` stored at 0x00806335,
+/// 0x00807144, 0x008078CB and 0x008079DA before the component is looked for).
+pub const RECIPE_INTENSITY_DEFAULT: f32 = 1.0;
+
+/// A list slider's first value, as `GUI::GUIPaperdoll::ReadSlidersFromRecipe` (0x00805F20) reads it back from the head
+/// preset's recipe; with no preset, as the editor's reset leaves it. The portrait sliders' (0x32 to 0x39) are the paper
 /// creature's portrait record's, given by the caller (`portrait::paper_default`).
+///
+/// - A colour is its tint's place in its config list (`GetListIndex` 0x007FFB70: 0 where it is not listed): the skin's
+///   tint 0 in `skin_colors` (0x008077F0), the lips' 1 in `lip_makeup_colors` (0x0080796E), the eyes' 2 in `eyes_colors`
+///   (0x008062B4), the hair's 3 in `hair_colors` (0x008076B3), the eye shadow's 4 in `eyes_makeup_colors` (0x008062F3),
+///   the blush's 5 in `skin_colors` too (the list at config +0x1A0 again, 0x0080785C), the tattoo's 6 in `tattoo_colors`
+///   (0x008070D5) and the eyebrows' 10 in `brow_stubble_colors` (0x008073BE).
+/// - The skin is FaceM1's `mml_tDiffuse` texture's place in `skins` (0x00807787), 0 with no such texture; the beard part 3's
+///   place in the hero's `beards` (0x00807647).
+/// - The hair is the first of the hero's `hairs` whose name is part 2 and whose cut is the one HairM1's
+///   `g_vFacialHairWeights` says: 1 more than the first of its components 4 to 7 above 0 (0x008074C7), 0 for none
+///   (0x00807500 to 0x00807633); 0 where none is both.
+/// - The make-up's intensities are FaceM1's `mml_vTintMaskColours` components 0 lips (0x00807A18), 1 eye shadow
+///   (0x0080636F) and 2 blush (0x00807909), each [`RECIPE_INTENSITY_DEFAULT`] where the recipe has none.
+/// - The eyebrows are the first of FaceM1's `g_vFacialHairWeights` components 0 to 3 above [`RECIPE_COMPONENT_SET`],
+///   [`NO_EYEBROWS`] for none (0x008071F4 to 0x008072C0); the stubble its components 4 to 7 above it as bits 0 to 3
+///   (0x008072D0 to 0x008073B0).
+/// - The tattoo, where FaceM1 has an `mml_tTattooMask` texture (0x00806ED3): the component is the first of
+///   `mml_vTattooParameters`' 0 to 3 above [`RECIPE_COMPONENT_SET`], 0 for none (0x00806E9B); the value the last entry of
+///   the hero's tattoo list with that mask and component (the walk at 0x00806FE0 goes on past a match), 0 for none. Its
+///   intensity is that component of `mml_vTattooParameters` (0x00807185), [`RECIPE_INTENSITY_DEFAULT`] where there is none.
+///
+/// Names are matched without case or extension, as the composed preset gives them.
 fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[TattooEntry]) -> f32 {
-    // An entry's place in a list, by its name without case or extension.
+    let bare = |n: &str| n.rsplit_once('.').map_or(n, |(b, _)| b).to_ascii_lowercase();
+    // An entry's place in a list.
     let place = |kind: &str, name: &str| -> f32 {
-        let bare = |n: &str| n.rsplit_once('.').map_or(n, |(b, _)| b).to_ascii_lowercase();
         let name = bare(name);
         lists(kind)
             .iter()
@@ -944,62 +979,69 @@ fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[Ta
     let tint = |slot: usize| preset.and_then(|m| m.tints.get(slot)).map_or("", String::as_str);
     let part = |slot: usize| preset.and_then(|m| m.parts.get(slot)).map_or("", String::as_str);
     let textures = preset.map_or(&[][..], |m| m.face_textures);
-    let vectors = preset.map_or(&[][..], |m| m.face_vectors);
-    // A component of one of FaceM1's vector parameters, the vectors laid end to end.
-    let component = |parameter: &str, at: usize| -> f32 {
+    let texture = |parameter: &str| {
+        textures
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(parameter))
+            .map(|(_, t)| t.as_str())
+    };
+    // A component of one of a node's vector parameters, the vectors laid end to end (`FindMorphMaterialParam` 0x007FF760:
+    // none where the recipe has no such component).
+    let component_of = |vectors: &[(String, Vec<[f32; 4]>)], parameter: &str, at: usize| -> Option<f32> {
         vectors
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(parameter))
             .and_then(|(_, v)| v.get(at / 4).map(|v| v[at % 4]))
-            .unwrap_or(0.0)
+    };
+    let face = |parameter: &str, at: usize| component_of(preset.map_or(&[][..], |m| m.face_vectors), parameter, at);
+    let hair = |parameter: &str, at: usize| component_of(preset.map_or(&[][..], |m| m.hair_vectors), parameter, at);
+    let set = |v: Option<f32>| v.is_some_and(|v| v > RECIPE_COMPONENT_SET);
+    // The tattoo's component: with a mask texture, the first of 0 to 3 set; else, or with none set, 0.
+    let tattoo_component = || {
+        texture(TATTOO_MASK)
+            .and_then(|_| (0..4).find(|c| set(face(TATTOO_PARAMETERS, *c))))
+            .unwrap_or(0)
     };
     match id {
-        0x2C => textures
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case("mml_tDiffuse"))
-            .map_or(0.0, |(_, t)| place("skins", t)),
+        0x2C => texture("mml_tDiffuse").map_or(0.0, |t| place("skins", t)),
         0x2D => place("skin_colors", tint(0)),
         0x30 => place("lip_makeup_colors", tint(1)),
         7 => place("eyes_colors", tint(2)),
         0x2B => place("hair_colors", tint(3)),
         8 => place("eyes_makeup_colors", tint(4)),
-        0x2E => place("blush_makeup_colors", tint(5)),
+        0x2E => place("skin_colors", tint(5)),
         0x27 => place("brow_stubble_colors", tint(10)),
-        0x29 => place("hairs", part(2)),
-        0x2A => place("beards", part(3)),
-        // The make-up's intensities: mml_vTintMaskColours' components 0 lips, 1 eye shadow, 2 blush.
-        0x31 => component("mml_vTintMaskColours", 0),
-        9 => component("mml_vTintMaskColours", 1),
-        0x2F => component("mml_vTintMaskColours", 2),
-        // The eyebrows: the one of g_vFacialHairWeights' components 0 to 3 that is set, -1 for none; the stubble: its
-        // components 4 to 7 as bits 0 to 3.
-        0x25 => (0..4)
-            .find(|c| component("g_vFacialHairWeights", *c) > 0.5)
-            .map_or(-1.0, |c| c as f32),
-        0x26 => (0..4)
-            .filter(|b| component("g_vFacialHairWeights", 4 + b) > 0.5)
-            .map(|b| (1 << b) as f32)
-            .fold(0.0, |a, b| a + b),
-        0x23 => place("tattoo_colors", tint(6)),
-        // The tattoo's place in the hero's list: FaceM1's `mml_tTattooMask` texture and the first of
-        // `mml_vTattooParameters`' components 0 to 3 above 1e-6, matched against the list's mask and component (0x00805F20;
-        // 0 where none matches).
-        0x22 => {
-            let bare = |n: &str| n.rsplit_once('.').map_or(n, |(b, _)| b).to_ascii_lowercase();
-            let mask = textures
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(TATTOO_MASK))
-                .map(|(_, t)| bare(t))
-                .unwrap_or_default();
-            let comp = (0..4).find(|c| component(TATTOO_PARAMETERS, *c) > 1e-6);
-            comp.and_then(|c| {
-                tattoos
-                    .iter()
-                    .position(|e| !mask.is_empty() && bare(&e.mask) == mask && e.component == c as i32)
-            })
-            .map_or(0.0, |p| p as f32)
+        0x29 => {
+            let cut = (0..4)
+                .find(|c| hair("g_vFacialHairWeights", 4 + c).is_some_and(|v| v > 0.0))
+                .map_or(0, |c| c + 1);
+            let name = bare(part(2));
+            let cuts = lists("hair_cuts");
+            let cut_of = |i: usize| cuts.get(i).and_then(|c| c.parse::<usize>().ok()).unwrap_or(0);
+            (0..lists("hairs").len())
+                .find(|&i| bare(&lists("hairs")[i]) == name && cut_of(i) == cut)
+                .map_or(0.0, |p| p as f32)
         }
-        0x24 => 1.0,
+        0x2A => place("beards", part(3)),
+        0x31 => face("mml_vTintMaskColours", 0).unwrap_or(RECIPE_INTENSITY_DEFAULT),
+        9 => face("mml_vTintMaskColours", 1).unwrap_or(RECIPE_INTENSITY_DEFAULT),
+        0x2F => face("mml_vTintMaskColours", 2).unwrap_or(RECIPE_INTENSITY_DEFAULT),
+        0x25 => (0..4)
+            .find(|c| set(face("g_vFacialHairWeights", *c)))
+            .map_or(NO_EYEBROWS, |c| c as f32),
+        0x26 => (0..4)
+            .filter(|b| set(face("g_vFacialHairWeights", 4 + b)))
+            .fold(0u32, |bits, b| bits | 1 << b) as f32,
+        0x23 => place("tattoo_colors", tint(6)),
+        0x22 => texture(TATTOO_MASK).map_or(0.0, |mask| {
+            let mask = bare(mask);
+            let c = tattoo_component() as i32;
+            tattoos
+                .iter()
+                .rposition(|e| bare(&e.mask) == mask && e.component == c)
+                .map_or(0.0, |p| p as f32)
+        }),
+        0x24 => face(TATTOO_PARAMETERS, tattoo_component()).unwrap_or(RECIPE_INTENSITY_DEFAULT),
         _ => 0.0,
     }
 }
@@ -3577,5 +3619,276 @@ mod tests {
         written.insert(value_path(1), "0.3".to_string());
         written.insert(value_path(0), "-0.4".to_string());
         assert_eq!(moved(&sliders, &written), vec![(0, -0.4), (4, 0.3)]);
+    }
+
+    /// A config for the read-back: each list's entries named by a prefix and their place, the hairs `h_a`, `h_b`, `h_a`,
+    /// `h_a` of cuts 0, 0, 2, 3, and the tattoos `t` twice.
+    fn recipe_config() -> Config {
+        let names = |p: &str, n: usize| (0..n).map(|i| format!("{p}{i}")).collect::<Vec<_>>();
+        let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut lists = Vec::new();
+        for rg in 0..6u8 {
+            lists.push(("heads".to_owned(), Some(rg), names("p", 1)));
+            lists.push(("hairs".to_owned(), Some(rg), strings(&["h_a", "h_b", "h_a", "h_a"])));
+            lists.push(("hair_cuts".to_owned(), Some(rg), strings(&["0", "0", "2", "3"])));
+            lists.push(("beards".to_owned(), Some(rg), names("b", 3)));
+        }
+        for (kind, prefix, n) in [
+            ("hair_colors", "hc", 3),
+            ("skin_colors", "s", 6),
+            ("eyes_colors", "y", 6),
+            ("eyes_makeup_colors", "m", 6),
+            ("blush_makeup_colors", "c", 6),
+            ("lip_makeup_colors", "l", 6),
+            ("brow_stubble_colors", "bs", 8),
+            ("tattoo_colors", "tc", 4),
+            ("skins", "k", 3),
+        ] {
+            lists.push((kind.to_owned(), None, names(prefix, n)));
+        }
+        lists.push(("tattoos".to_owned(), None, strings(&["t", "t"])));
+        Config { lists }
+    }
+
+    /// The sliders' first values (`stored`) read back from a preset's recipe by `sliders` (0x00805F20).
+    struct Read(Vec<Slider>);
+
+    impl Read {
+        fn of(race: i32, gender: i32, background: i32, head: &PresetHead) -> Self {
+            let c = recipe_config();
+            let label = |id: u32| id.to_string();
+            Read(sliders(
+                &c.lists(race_gender(race, gender)),
+                race,
+                gender,
+                background,
+                Some(head),
+                &[],
+                0.0,
+                &label,
+            ))
+        }
+
+        fn get(&self, id: u8) -> Option<f32> {
+            self.0.iter().find(|s| s.id == id).map(|s| s.stored)
+        }
+    }
+
+    fn read_recipe(race: i32, gender: i32, background: i32, head: &PresetHead) -> impl Fn(u8) -> Option<f32> + use<> {
+        let read = Read::of(race, gender, background, head);
+        move |id| read.get(id)
+    }
+
+    fn vectors(name: &str, v: &[[f32; 4]]) -> Vec<(String, Vec<[f32; 4]>)> {
+        vec![(name.to_owned(), v.to_vec())]
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00805F20, 0x00805F6F on): a pair slider reads back as its positive target's weight less
+    /// its negative one's, the targets found without case (`FindMorphTarget` 0x007FF570), an absent one 0; Cheek Shallow /
+    /// Full (0xD) has only its positive target.
+    #[test]
+    fn read_sliders_from_recipe_pairs() {
+        let models = vec![
+            ("uh_mth_14A_0".to_owned(), 0.5),
+            ("UH_MTH_05a_0".to_owned(), 0.2),
+            ("UH_CHK_07a_0".to_owned(), 0.4),
+            ("UH_NOS_02a_0".to_owned(), 0.3),
+        ];
+        let read = read_back(0, &models);
+        let of = |id: u8| read.iter().find(|(i, _)| *i == id).map(|(_, w)| *w);
+        assert!(near(of(0).unwrap(), 0.3));
+        assert!(near(of(0xD).unwrap(), 0.4));
+        assert!(near(of(0x1D).unwrap(), -0.3));
+        assert_eq!(of(0x21), Some(0.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00806CE4): the nose shape is 1 + the first of the race and gender's shapes whose face
+    /// target weighs more than 0.001, 0 for none; 0.001 itself is not more.
+    #[test]
+    fn read_sliders_from_recipe_nose_shape() {
+        let nose = |models: &[(&str, f32)]| {
+            let models: Vec<(String, f32)> = models.iter().map(|(n, w)| ((*n).to_owned(), *w)).collect();
+            read_back(0, &models)
+                .into_iter()
+                .find(|(id, _)| *id == 0x1E)
+                .map(|(_, v)| v)
+        };
+        assert_eq!(nose(&[]), Some(0.0));
+        assert_eq!(nose(&[("UH_CHM_01a_0", 0.5)]), Some(3.0));
+        assert_eq!(nose(&[("UH_CHM_04a_0", 0.001), ("UH_CHM_06a_0", 0.002)]), Some(6.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00805F20): each colour is its tint's place in its list (`GetListIndex` 0x007FFB70), the
+    /// blush's (tint 5) in `skin_colors` (config +0x1A0, 0x0080785C) as the skin's; a tint not in the list reads 0.
+    #[test]
+    fn read_sliders_from_recipe_colours() {
+        let tints: Vec<String> = ["s2", "l3", "y4", "hc1", "m5", "s4", "tc2", "", "", "", "bs6"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let head = PresetHead {
+            tints: &tints,
+            ..Default::default()
+        };
+        let read = read_recipe(3, 2, 5, &head);
+        assert_eq!(read(0x2D), Some(2.0));
+        assert_eq!(read(0x30), Some(3.0));
+        assert_eq!(read(7), Some(4.0));
+        assert_eq!(read(0x2B), Some(1.0));
+        assert_eq!(read(8), Some(5.0));
+        assert_eq!(read(0x2E), Some(4.0));
+        assert_eq!(read(0x23), Some(2.0));
+        assert_eq!(read(0x27), Some(6.0));
+        // A blush tint from `blush_makeup_colors` is not in `skin_colors`.
+        let mut tints = tints;
+        tints[5] = "c1".to_owned();
+        let head = PresetHead {
+            tints: &tints,
+            ..Default::default()
+        };
+        assert_eq!(read_recipe(3, 2, 5, &head)(0x2E), Some(0.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00807785, 0x00807647): the skin is FaceM1's `mml_tDiffuse` texture's place in `skins`, 0
+    /// with no such texture; the beard is part 3's place in the hero's `beards`.
+    #[test]
+    fn read_sliders_from_recipe_skin_and_beard() {
+        let textures = vec![("mml_tDiffuse".to_owned(), "k2".to_owned())];
+        let parts: Vec<String> = ["", "", "", "b2"].iter().map(|s| (*s).to_owned()).collect();
+        let head = PresetHead {
+            parts: &parts,
+            face_textures: &textures,
+            ..Default::default()
+        };
+        let read = read_recipe(3, 1, 5, &head);
+        assert_eq!(read(0x2C), Some(2.0));
+        assert_eq!(read(0x2A), Some(2.0));
+        assert_eq!(read_recipe(3, 1, 5, &PresetHead::default())(0x2C), Some(0.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x008074C7 to 0x00807633): the hair is the first of the hero's hairs whose name is part 2
+    /// and whose cut is 1 + the first of HairM1's `g_vFacialHairWeights` components 4 to 7 above 0 (0 for none); 0 where
+    /// none is both.
+    #[test]
+    fn read_sliders_from_recipe_hair_takes_its_cut() {
+        let hair = |name: &str, weights: &[[f32; 4]]| {
+            let parts: Vec<String> = ["", "", name].iter().map(|s| (*s).to_owned()).collect();
+            let hair = vectors("g_vFacialHairWeights", weights);
+            let head = PresetHead {
+                parts: &parts,
+                hair_vectors: &hair,
+                ..Default::default()
+            };
+            read_recipe(3, 1, 5, &head)(0x29)
+        };
+        assert_eq!(hair("h_a", &[]), Some(0.0));
+        assert_eq!(hair("h_a", &[[0.0; 4], [0.0, 0.0, 0.4, 0.0]]), Some(3.0));
+        assert_eq!(hair("h_a", &[[0.0; 4], [0.0, 0.1, 0.4, 0.0]]), Some(2.0));
+        assert_eq!(hair("h_b", &[]), Some(1.0));
+        assert_eq!(hair("h_b", &[[0.0; 4], [0.0, 0.0, 0.4, 0.0]]), Some(0.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00807A18, 0x0080636F, 0x00807909): the make-up's intensities are FaceM1's
+    /// `mml_vTintMaskColours` components 0 lips, 1 eye shadow and 2 blush, each [`RECIPE_INTENSITY_DEFAULT`] where the
+    /// recipe has none.
+    #[test]
+    fn read_sliders_from_recipe_make_up_intensities() {
+        let face = vectors("mml_vTintMaskColours", &[[0.2, 0.3, 0.4, 0.0]]);
+        let head = PresetHead {
+            face_vectors: &face,
+            ..Default::default()
+        };
+        let read = read_recipe(3, 2, 5, &head);
+        assert_eq!(read(0x31), Some(0.2));
+        assert_eq!(read(9), Some(0.3));
+        assert_eq!(read(0x2F), Some(0.4));
+        let read = read_recipe(3, 2, 5, &PresetHead::default());
+        for id in [0x31, 9, 0x2F] {
+            assert_eq!(read(id), Some(RECIPE_INTENSITY_DEFAULT), "slider {id:#x}");
+        }
+    }
+
+    /// `ReadSlidersFromRecipe` (0x008071F4 to 0x008072C0): the eyebrows are the first of FaceM1's `g_vFacialHairWeights`
+    /// components 0 to 3 above [`RECIPE_COMPONENT_SET`], [`NO_EYEBROWS`] for none.
+    #[test]
+    fn read_sliders_from_recipe_eyebrows() {
+        let brows = |w: [f32; 4]| {
+            let face = vectors("g_vFacialHairWeights", &[w]);
+            let head = PresetHead {
+                face_vectors: &face,
+                ..Default::default()
+            };
+            read_recipe(3, 1, 5, &head)(0x25)
+        };
+        assert_eq!(brows([0.0, 1e-5, 0.9, 0.0]), Some(1.0));
+        assert_eq!(brows([0.0, RECIPE_COMPONENT_SET, 0.0, 0.2]), Some(3.0));
+        assert_eq!(brows([0.0; 4]), Some(NO_EYEBROWS));
+        assert_eq!(read_recipe(3, 1, 5, &PresetHead::default())(0x25), Some(NO_EYEBROWS));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x008072D0 to 0x008073B0): the stubble is FaceM1's `g_vFacialHairWeights` components 4 to 7
+    /// above [`RECIPE_COMPONENT_SET`] as bits 0 to 3.
+    #[test]
+    fn read_sliders_from_recipe_stubble_bits() {
+        let face = vectors(
+            "g_vFacialHairWeights",
+            &[[1.0; 4], [0.2, RECIPE_COMPONENT_SET, 1e-5, 0.0]],
+        );
+        let head = PresetHead {
+            face_vectors: &face,
+            ..Default::default()
+        };
+        assert_eq!(read_recipe(3, 1, 5, &head)(0x26), Some(5.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00806ED3 to 0x008070B4): with an `mml_tTattooMask` texture the tattoo is the last entry
+    /// of the hero's list with that mask and the first of `mml_vTattooParameters`' components 0 to 3 above
+    /// [`RECIPE_COMPONENT_SET`] (0 for none); with no texture, 0. A dwarf of background 4 takes the config's `t` twice.
+    #[test]
+    fn read_sliders_from_recipe_tattoo() {
+        let tattoo = |race: i32, background: i32, mask: Option<&str>, params: &[[f32; 4]]| {
+            let textures: Vec<(String, String)> = mask
+                .map(|m| (TATTOO_MASK.to_owned(), m.to_owned()))
+                .into_iter()
+                .collect();
+            let face = vectors(TATTOO_PARAMETERS, params);
+            let head = PresetHead {
+                face_textures: &textures,
+                face_vectors: &face,
+                ..Default::default()
+            };
+            read_recipe(race, 1, background, &head)(0x22)
+        };
+        // A human's list: 0 none, 1 to 4 H01's components 0 to 3, 5 to 8 H02's.
+        assert_eq!(tattoo(3, 5, Some("UH_PCT_H02_0T"), &[[0.0, 0.7, 0.0, 0.0]]), Some(6.0));
+        assert_eq!(tattoo(3, 5, Some("UH_PCT_H01_0T"), &[[0.0; 4]]), Some(1.0));
+        assert_eq!(tattoo(3, 5, None, &[[0.0, 0.7, 0.0, 0.0]]), Some(0.0));
+        assert_eq!(tattoo(3, 5, Some("UH_XXX_0T"), &[[0.7, 0.0, 0.0, 0.0]]), Some(0.0));
+        // The dwarf's: 1 to 4 `t`, 5 to 8 `t` again; the last match.
+        assert_eq!(tattoo(1, 4, Some("t"), &[[0.0, 0.7, 0.0, 0.0]]), Some(6.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00807185): the tattoo's intensity is the chosen component of `mml_vTattooParameters`
+    /// (component 0 with no mask texture), [`RECIPE_INTENSITY_DEFAULT`] where the recipe has none.
+    #[test]
+    fn read_sliders_from_recipe_tattoo_intensity() {
+        let intensity = |mask: bool, params: &[[f32; 4]]| {
+            let textures: Vec<(String, String)> = if mask {
+                vec![(TATTOO_MASK.to_owned(), "UH_PCT_H01_0T".to_owned())]
+            } else {
+                vec![]
+            };
+            let face = vectors(TATTOO_PARAMETERS, params);
+            let head = PresetHead {
+                face_textures: &textures,
+                face_vectors: &face,
+                ..Default::default()
+            };
+            read_recipe(3, 1, 5, &head)(0x24)
+        };
+        assert_eq!(intensity(true, &[[0.3, 0.0, 0.6, 0.0]]), Some(0.3));
+        assert_eq!(intensity(true, &[[0.0, 0.0, 0.6, 0.0]]), Some(0.6));
+        assert_eq!(intensity(false, &[[0.3, 0.0, 0.6, 0.0]]), Some(0.3));
+        assert_eq!(intensity(true, &[]), Some(RECIPE_INTENSITY_DEFAULT));
     }
 }

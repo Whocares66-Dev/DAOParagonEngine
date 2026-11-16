@@ -52,18 +52,21 @@ pub fn lists<'a>(config: &'a MorphConfig, rg: u8) -> impl Fn(&str) -> &'a [Strin
     move |kind| config.list(kind, rg)
 }
 
-/// A composed preset as core's rules read it: its parts, tints and FaceM1's textures and vectors.
+/// A composed preset as core's rules read it: its parts, tints, FaceM1's textures and vectors and HairM1's vectors.
 pub fn preset_head(m: &Morph) -> PresetHead<'_> {
-    let face = m
-        .parameters
-        .iter()
-        .find(|(n, _)| n.eq_ignore_ascii_case("FaceM1"))
-        .map(|(_, p)| p);
+    let node = |name: &str| {
+        m.parameters
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, p)| p)
+    };
+    let face = node("FaceM1");
     PresetHead {
         parts: &m.parts,
         tints: &m.tints,
         face_textures: face.map_or(&[], |p| p.textures.as_slice()),
         face_vectors: face.map_or(&[], |p| p.vectors.as_slice()),
+        hair_vectors: node("HairM1").map_or(&[], |p| p.vectors.as_slice()),
     }
 }
 
