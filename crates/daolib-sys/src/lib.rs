@@ -8862,6 +8862,24 @@ mod conversation_get_line_active_key_tag_tests {
         assert_eq!(switches(&c), [vec![(String::new(), 1), (String::new(), 3)]]);
     }
 
+    /// An entry whose tag slot holds -1 has the empty string too (ReadStringPtrAt 0x00456140: `CMP EAX,-0x1` at 0x0045614B
+    /// gives 0x00ADEF14), and is still an entry with its value.
+    #[test]
+    fn get_line_active_key_tag_0x007efef0_a_tag_reference_of_minus_one_is_the_empty_tag() {
+        let root: &[Field] = &[(LINE_LIST, NTRY | ((LIST | STRUCT | REFERENCE) << 16), 0)];
+        let line: &[Field] = &[(LINE_ACTIVE, SWCH | ((LIST | STRUCT) << 16), 0)];
+        let switch: &[Field] = &[(SWITCH_TAG, STRING, 0), (SWITCH_VALUE, S32, 4)];
+        // The root's list at 4 (one line, its struct at 12), the line's list at 16 (one switch: tag slot, value).
+        let words: [u32; 7] = [4, 1, 12, 16, 1, u32::MAX, 2];
+        let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let c = Conversation::parse(&file(
+            &[(b"ROOT", 4, root), (b"NTRY", 4, line), (b"SWCH", 8, switch)],
+            &data,
+        ))
+        .expect("a conversation");
+        assert_eq!(switches(&c), [vec![(String::new(), 2)]]);
+    }
+
     /// Tag `index` is entry `index`'s (GetStructElement at 0x007EFF40), so it goes with that entry's value.
     #[test]
     fn get_line_active_key_tag_0x007efef0_each_entry_has_its_own_tag() {
