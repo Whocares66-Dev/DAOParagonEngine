@@ -2833,18 +2833,19 @@ fn drive(
         movies.0.iter().map(|m| !m.hid && t.screen_open(&m.name)).collect()
     };
     // `MoviesUnderPoint` 0x00515560: the movies whose view has a visible shape at the point, in the list's order.
-    let under: Vec<usize> = match cursor {
-        Some((x, y)) => movies
+    let mut under: Vec<usize> = Vec::new();
+    if cursor.is_some() {
+        let with_view: Vec<bool> = movies
             .0
-            .iter_mut()
+            .iter()
             .enumerate()
-            .filter_map(|(i, m)| {
-                let gui = m.gui.as_mut().filter(|g| active[i] && g.is_ready())?;
-                gui.hit_test(x as i32, y as i32).then_some(i) // the view's HitTest, CALL at 0x00515621
-            })
-            .collect(),
-        None => Vec::new(),
-    };
+            .map(|(i, m)| active[i] && m.gui.as_ref().is_some_and(|g| g.is_ready()))
+            .collect();
+        // The view's HitTest (CALL at 0x00515621): the bridge's `daoHit` is the visible-shapes kind.
+        paragon_core::gui_rules::movies_under_point(at, &with_view, &mut under, |i, (x, y), _kind| {
+            movies.0[i].gui.as_mut().is_some_and(|g| g.hit_test(x, y))
+        });
+    }
     // `Input::IsDown` of the three mouse inputs (0x36 left, 0x37 middle, 0x38 right).
     let [remote_left, remote_right, remote_middle] = remote.down;
     let buttons = [

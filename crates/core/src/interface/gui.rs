@@ -670,6 +670,28 @@ pub fn targeted_player(value: i64) -> Option<u32> {
         .flatten()
 }
 
+/// The kind of hit test `MoviesUnderPoint` asks of a movie's view: 3, `GFxMovie::HitTest_ShapesNoInvisible`, a visible
+/// shape at the point (the PUSH at 0x00515603).
+pub const MOVIES_UNDER_POINT_HIT_TEST: u32 = 3;
+
+/// `GUI::ScaleformManager::MoviesUnderPoint` 0x00515560: the movies of the manager's set (+0x70, walked in its order by
+/// `DefaultSet::Begin` 0x006AD480 and `Next` 0x006AD4D0) that are active (the record's byte +0x28, 0x005155D7) and whose
+/// view, asked `HitTest(x, y, MOVIES_UNDER_POINT_HIT_TEST)` (slot +0xA4, 0x00515621), has a shape at `point`, appended to
+/// `out` (0x0051564C) in that order; `out` is not emptied first. `active[i]` is whether movie `i` is active and has a view;
+/// an inactive one is not asked. `hit_test` is the view's answer for movie `i` at the point, given as the exe's ints.
+pub fn movies_under_point(
+    point: (i32, i32),
+    active: &[bool],
+    out: &mut Vec<usize>,
+    mut hit_test: impl FnMut(usize, (i32, i32), u32) -> bool,
+) {
+    for (i, _) in active.iter().enumerate().filter(|(_, a)| **a) {
+        if hit_test(i, point, MOVIES_UNDER_POINT_HIT_TEST) {
+            out.push(i);
+        }
+    }
+}
+
 /// The rows of the screens that went and that came between `was` and `now`, which becomes `was`.
 pub fn edges(was: &mut [bool], now: &[bool]) -> (Vec<usize>, Vec<usize>) {
     let (mut gone, mut came) = (Vec::new(), Vec::new());
@@ -688,6 +710,78 @@ pub fn edges(was: &mut [bool], now: &[bool]) -> (Vec<usize>, Vec<usize>) {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// `MoviesUnderPoint` 0x00515560: an active movie whose view hits at the point is appended (0x0051564C).
+    #[test]
+    fn movies_under_point_answers_an_active_movie_that_hits() {
+        let mut out = Vec::new();
+        movies_under_point((10, 20), &[true], &mut out, |_, _, _| true);
+        assert_eq!(out, vec![0]);
+    }
+
+    /// An inactive movie (+0x28 clear, the JZ at 0x005155E6) is neither asked nor answered.
+    #[test]
+    fn movies_under_point_never_asks_an_inactive_movie() {
+        let mut out = Vec::new();
+        let mut asked = Vec::new();
+        movies_under_point((10, 20), &[false, true, false], &mut out, |i, _, _| {
+            asked.push(i);
+            true
+        });
+        assert_eq!(asked, vec![1]);
+        assert_eq!(out, vec![1]);
+    }
+
+    /// An active movie whose view misses the point is left out (0x0051563F).
+    #[test]
+    fn movies_under_point_leaves_out_an_active_movie_that_misses() {
+        let mut out = Vec::new();
+        movies_under_point((10, 20), &[true, true, true], &mut out, |i, _, _| i != 1);
+        assert_eq!(out, vec![0, 2]);
+    }
+
+    /// One walk of the set (Begin 0x005155A4, Next 0x00515659): each movie is asked once, in the set's order.
+    #[test]
+    fn movies_under_point_asks_each_movie_once_in_order() {
+        let mut out = Vec::new();
+        let mut asked = Vec::new();
+        movies_under_point((0, 0), &[true; 4], &mut out, |i, _, _| {
+            asked.push(i);
+            true
+        });
+        assert_eq!(asked, vec![0, 1, 2, 3]);
+        assert_eq!(out, vec![0, 1, 2, 3]);
+    }
+
+    /// The view is asked at the point as given (0x005155F4-0x00515610), for visible shapes (the PUSH 0x3 at 0x00515603).
+    #[test]
+    fn movies_under_point_asks_at_the_point_for_visible_shapes() {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        movies_under_point((-5, 37), &[true, true], &mut out, |i, p, kind| {
+            seen.push((i, p, kind));
+            false
+        });
+        assert_eq!(
+            seen,
+            vec![
+                (0, (-5, 37), MOVIES_UNDER_POINT_HIT_TEST),
+                (1, (-5, 37), MOVIES_UNDER_POINT_HIT_TEST)
+            ]
+        );
+        assert_eq!(MOVIES_UNDER_POINT_HIT_TEST, 3);
+        assert!(out.is_empty());
+    }
+
+    /// The answer is appended to, never cleared (push_back only); with no movie it is left as it was (0x005155AF).
+    #[test]
+    fn movies_under_point_appends_and_with_no_movie_adds_nothing() {
+        let mut out = vec![7];
+        movies_under_point((1, 1), &[], &mut out, |_, _, _| true);
+        assert_eq!(out, vec![7]);
+        movies_under_point((1, 1), &[false, true], &mut out, |_, _, _| true);
+        assert_eq!(out, vec![7, 1]);
+    }
 
     /// `PickUnderCursor` (0x0070EC46-0x0070EC88): the one selected member is passed over only while the camera is not the
     /// tactical one (`IsTacticalCamera` 0x0076EF50) and nothing is aimed (the targeting attribute at 0, 0x0070EC81); with
