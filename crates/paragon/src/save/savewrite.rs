@@ -123,9 +123,10 @@ pub struct Target<'a> {
     pub characters: Option<&'a Path>,
     /// A slot that exists is written over (only with `characters`: a save over its own slot, an autosave over the oldest).
     pub replace: bool,
-    /// The game's hero folder name, once it has one (the character folder of the save it was loaded from, or of the first
-    /// save written); none: a new game's, which gets an unused one ([`make_new_hero_folder_name`]). `SaveGame::CreateSlotFolder`
-    /// 0x006460E0 makes one at 0x0064611C only while the name's length field (+0x2C) is zero.
+    /// The game's hero folder name, which a write into `characters` needs (the character folder of the save it was
+    /// loaded from, or the unused one [`paragon_core::panels::saves::create_slot_folder`] gave a new game:
+    /// `SaveGame::CreateSlotFolder` 0x006460E0 makes one at 0x0064611C only while the name's length field (+0x2C) is
+    /// zero); none with no `characters`.
     pub hero_folder: Option<&'a str>,
 }
 
@@ -172,11 +173,12 @@ pub fn write_slot(
     };
     let (saves, character) = match (target.characters, &base_das) {
         (Some(root), _) => {
-            // 0x00646115 (0x006460E0): a name the game has is kept; none, an unused one is made (0x0064611C).
-            let character = match target.hero_folder {
-                Some(name) => name.to_owned(),
-                None => make_new_hero_folder_name(root, &meta.character),
-            };
+            // The hero folder is named before the slot's folder is made (`SaveGame::CreateSlotFolder` 0x006460E0, the
+            // caller's `create_slot_folder`): the write names none itself.
+            let character = target
+                .hero_folder
+                .ok_or("a write into a characters folder needs the hero folder's name")?
+                .to_owned();
             (root.join(&character).join("Saves"), character)
         }
         (None, Some(das)) => {
@@ -796,6 +798,32 @@ mod tests {
                 hero_folder: Some("TestHero"),
             },
         )
+    }
+
+    /// `SaveGame::CreateSlotFolder` 0x006460E0 names the hero folder (0x0064612D) before the slot's folder is made
+    /// (0x0064616A): a write into a characters folder names none itself, and one given no name is refused with nothing made.
+    #[test]
+    fn create_slot_folder_0x006460e0_a_write_into_a_characters_folder_names_no_hero_folder() {
+        let dir = scratch("unnamed");
+        let written = write_slot(
+            hero_save(),
+            None,
+            Some("Slot_1"),
+            "Name",
+            &|_| false,
+            Meta {
+                character: "Test Hero".into(),
+                ..Default::default()
+            },
+            &Target {
+                characters: Some(&dir),
+                replace: true,
+                hero_folder: None,
+            },
+        );
+        assert!(written.is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `SaveGame::Write` (0x00646280): where the slot folder cannot be made (`CreateSlotFolder` false, 0x0064634F) nothing
