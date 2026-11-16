@@ -697,38 +697,36 @@ mod tests {
     }
 
     /// 0x0073F230: the overlap's flat distance is y² + x² summed whole and rounded once to a float (0x0073F545), against
-    /// the radius squared rounded to a float (0x0073F504): where the per-square float sum would be on the disc but the
-    /// once-rounded one is past it, the creature is taken out.
+    /// the radius squared rounded to a float (0x0073F504). Where that distance and the sum of the squares each rounded to
+    /// a float differ, a disc whose radius squared is the lesser of the two tells them apart: the creature is kept (the
+    /// walker on its rim) when the once-rounded distance is the lesser, taken out when it is the greater.
     #[test]
     fn creatures_in_the_way_0x0073f230_the_flat_distance_is_rounded_once() {
         let at = Vec3::ZERO;
         let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
         let wide = |v: f32| f64::from(v);
         // Behind the walker (only the overlap test), about 0.2 m away, the probe well off its disc.
-        let mut found = None;
+        let y = -0.17f32;
         let mut x = 0.1f32;
-        'search: for _ in 0..100_000 {
+        let mut found = None;
+        for _ in 0..100_000 {
             x = f32::from_bits(x.to_bits() + 1);
-            let y = -0.17f32;
-            let narrow = x * x + y * y;
+            let each = x * x + y * y;
             let whole = (wide(y) * wide(y) + wide(x) * wide(x)) as f32;
-            if whole <= narrow {
+            if whole == each {
                 continue;
             }
-            // A radius whose float square is the per-square sum.
-            let mut r = narrow.sqrt();
-            for _ in 0..4 {
-                for c in [r, f32::from_bits(r.to_bits() + 1), f32::from_bits(r.to_bits() - 1)] {
-                    if c * c == narrow {
-                        found = Some((Vec3::new(x, y, 0.0), c));
-                        break 'search;
-                    }
-                }
-                r = f32::from_bits(r.to_bits() + 2);
+            // A radius whose float square is the lesser of the two.
+            let lesser = whole.min(each);
+            let r = lesser.sqrt();
+            if r * r == lesser {
+                found = Some((Vec3::new(x, y, 0.0), r, whole == lesser));
+                break;
             }
         }
-        let (b, r) = found.expect("a flat distance whose two roundings differ about a float square");
-        assert!(in_the_way(at, 0.21, p, &[disc(5, b, r)]).is_empty());
+        let (b, r, kept) = found.expect("a flat distance whose two roundings differ about a float square");
+        let list = in_the_way(at, 0.21, p, &[disc(5, b, r)]);
+        assert_eq!(list, if kept { vec![5] } else { Vec::new() });
     }
 
     #[test]
