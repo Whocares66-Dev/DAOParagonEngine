@@ -41,8 +41,9 @@ pub enum PaperEmitter {
 /// One emitter of a copy on the figure, by its emit type (the emitter's +0x414, the `CMP dword ptr [ESI + 0x414], 0x1` at
 /// 0x007B8C7A; the word `ComputeSpawnCount` 0x0053EC80 reads at 0x0053EC9D): a burst emitter
 /// ([`crate::scene_object::BURST_EMIT_TYPE`], one that spawns only when an event arms it) is hidden, any other is
-/// presimulated [`PAPER_PRESIMULATE`] seconds (0x007B8C7A-0x007B8CCF). What the emitter is born on (its attachment) is
-/// not read.
+/// presimulated [`PAPER_PRESIMULATE`] seconds (0x007B8C7A-0x007B8CCF). The emit type alone decides:
+/// the compare at 0x007B8C7A is the loop's only test of the emitter, so one born on the owner's shapes is treated as any
+/// other of its type.
 pub fn paper_emitter(emit_type: u32) -> PaperEmitter {
     if emit_type == crate::scene_object::BURST_EMIT_TYPE {
         PaperEmitter::Hidden
