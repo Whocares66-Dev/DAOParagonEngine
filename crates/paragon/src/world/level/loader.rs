@@ -1,0 +1,191 @@
+//! The loader of a level's spawn and its cache: each model, mesh file and chunk read once.
+
+use crate::render::material::{DefaultTextures, static_mesh::DaoStatic};
+use crate::render::render_path::AreaLook;
+use crate::render::state::Sampler;
+use crate::world::level::lights::{LevelLamp, LevelProbe};
+use crate::world::level::material_object::{MaterialObject, StaticKey};
+use crate::world::level::mesh::build_chunk;
+use crate::world::level::pictures::{Pending, put_pictures};
+use crate::world::level::prepared::Prepared;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use daolib_sys::{Index, Materials, Model};
+use std::sync::Arc;
+
+/// What a level's spawn reads more than once: each model, mesh chunk, material and texture once.
+#[derive(Default)]
+pub(super) struct Cache {
+    pub(super) models: HashMap<String, Option<Arc<Model>>>,
+    meshes: HashMap<String, Option<Arc<daolib_sys::Mesh>>>,
+    /// The probes' reflection cubes by file, as cube images.
+    pub(super) cubes: HashMap<String, Option<Handle<Image>>>,
+    /// A chunk's mesh and its box in its node's space.
+    pub(super) chunks: HashMap<(String, String), Option<(Handle<Mesh>, Vec3, Vec3)>>,
+    pub(super) objects: HashMap<String, Option<Arc<MaterialObject>>>,
+    pub(super) standard: HashMap<String, Handle<StandardMaterial>>,
+    /// By material object, lightmap atlas, ambient and probe cube: the material of every part drawn so; its lightmap place,
+    /// lamps and probe's irradiance are the part's own row (`StaticInstance`).
+    pub(super) statics: HashMap<StaticKey, Handle<DaoStatic>>,
+    pub(super) terrains: HashMap<String, Handle<crate::render::material::terrain::DaoTerrain>>,
+    pub(super) skies: HashMap<String, Handle<crate::render::material::sky::DaoSky>>,
+    pub(super) clouds: HashMap<String, Handle<crate::render::material::sky::DaoClouds>>,
+    pub(super) vistas: HashMap<String, Handle<crate::render::material::terrain::DaoVista>>,
+    pub(super) distortions: HashMap<String, Handle<crate::render::material::distortion::DaoDistortion>>,
+    pub(super) waters: HashMap<String, Handle<crate::render::material::water::DaoWater>>,
+    pub(super) flows: HashMap<String, Handle<crate::render::material::water::DaoFlowingWater>>,
+    pub(super) lavas: HashMap<String, Handle<crate::render::material::water::DaoLava>>,
+    /// A skinned chunk's mesh with its weights as Char2.vsh takes them (`Loader::two_bone`), by the mesh it is made from.
+    pub(super) two_bone: HashMap<AssetId<Mesh>, Handle<Mesh>>,
+    /// A mesh with its second UV set made the model-space x and y of its vertices (`Loader::gore_coordinates`), by the mesh it is made from.
+    pub(super) gore_coordinates: HashMap<AssetId<Mesh>, Handle<Mesh>>,
+    /// Chunks drawn without a skin, their joints taken off (`Loader::unskinned`).
+    pub(super) unskinned: HashMap<AssetId<Mesh>, Handle<Mesh>>,
+    pub(super) images: HashMap<(String, bool, Sampler), Option<Handle<Image>>>,
+    pub(super) definitions: HashMap<String, usize>,
+    /// How many material objects of the level each of the game's pixel shaders draws.
+    pub(super) pixel_shaders: HashMap<String, usize>,
+    pub(super) missing: Vec<String>,
+    /// A face's, hair's or eye's bake (its picture as stored) by what it is baked from and its look: the figures of an area
+    /// that share a head and its colours share their bakes (issue #93).
+    pub(super) bakes: HashMap<String, Handle<Image>>,
+    /// The creatures' files made ready on the pool ahead of their drawing ([`Loader::prepare_creatures`]).
+    pub(super) prepared: Prepared,
+}
+
+/// A model, mesh file or chunk's mesh as read on the main thread or made ready on the pool, its error as text.
+pub(super) type Made<T> = Result<T, String>;
+
+/// A model file (`<key>.mmh`) read and parsed.
+pub(super) fn read_model(install: &Index, key: &str) -> Made<Arc<Model>> {
+    install
+        .read(&format!("{key}.mmh"))
+        .and_then(|bytes| Model::parse(&bytes))
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
+}
+
+/// A mesh file (its key ends in `.msh`) read and parsed.
+pub(super) fn read_mesh(install: &Index, key: &str) -> Made<Arc<daolib_sys::Mesh>> {
+    install
+        .read(key)
+        .and_then(|bytes| daolib_sys::Mesh::parse(&bytes))
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
+}
+
+/// A mesh file's chunk by its name, as a Bevy mesh with its box.
+pub(super) fn build_named_chunk(file: &daolib_sys::Mesh, chunk: &str, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
+    let at = (0..file.chunk_count()).find(|&c| file.chunk_name(c).eq_ignore_ascii_case(chunk))?;
+    build_chunk(file, at, colours)
+}
+
+pub(super) struct Loader<'a> {
+    pub(super) install: &'a Index,
+    /// The same install, for the pool's work.
+    pub(super) shared: Arc<Index>,
+    pub(super) definitions: &'a Materials,
+    pub(super) meshes: &'a mut Assets<Mesh>,
+    pub(super) standard: &'a mut Assets<StandardMaterial>,
+    pub(super) statics: &'a mut Assets<DaoStatic>,
+    pub(super) terrains: &'a mut Assets<crate::render::material::terrain::DaoTerrain>,
+    pub(super) skies: &'a mut Assets<crate::render::material::sky::DaoSky>,
+    pub(super) clouds: &'a mut Assets<crate::render::material::sky::DaoClouds>,
+    pub(super) vistas: &'a mut Assets<crate::render::material::terrain::DaoVista>,
+    pub(super) distortions: &'a mut Assets<crate::render::material::distortion::DaoDistortion>,
+    pub(super) waters: &'a mut Assets<crate::render::material::water::DaoWater>,
+    pub(super) flows: &'a mut Assets<crate::render::material::water::DaoFlowingWater>,
+    pub(super) lavas: &'a mut Assets<crate::render::material::water::DaoLava>,
+    pub(super) characters: &'a mut Assets<crate::render::material::character::DaoCharacter>,
+    pub(super) images: &'a mut Assets<Image>,
+    pub(super) defaults: &'a DefaultTextures,
+    /// The level's lamps, every room's, for the objects the engine gives them to.
+    pub(super) lamps: Vec<LevelLamp>,
+    /// The level's light probes, every room's; those never baked (all zero) left out.
+    pub(super) probes: Vec<LevelProbe>,
+    /// The level's sun and fog, from its layout.
+    pub(super) look: AreaLook,
+    pub(super) cache: Cache,
+    pub(super) pending: Vec<Pending>,
+}
+
+/// What the pool's work has made is put into the assets when the loader that asked for it is dropped, so that a load
+/// that returns has all its pictures, as when they were read where they were asked for.
+impl Drop for Loader<'_> {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+impl Loader<'_> {
+    /// Waits for the pool's work and puts its pictures in the assets; a failed one leaves a black pixel and a warning.
+    fn finish(&mut self) {
+        let _phase = daolib_sys::profile::phase("waiting for the pool's pictures");
+        for Pending { handles, task } in std::mem::take(&mut self.pending) {
+            let ids: Vec<AssetId<Image>> = handles.iter().map(Handle::id).collect();
+            put_pictures(self.images, &ids, task.made());
+        }
+    }
+
+    pub(super) fn model(&mut self, name: &str) -> Option<Arc<Model>> {
+        let key = name.to_ascii_lowercase();
+        if let Some(found) = self.cache.models.get(&key) {
+            return found.clone();
+        }
+        let made = match self.cache.prepared.models.remove(&key) {
+            Some(made) => made,
+            None => read_model(self.install, &key),
+        };
+        let model = made
+            .map_err(|e| self.cache.missing.push(format!("{key}.mmh: {e}")))
+            .ok();
+        self.cache.models.insert(key, model.clone());
+        model
+    }
+
+    fn mesh_file(&mut self, name: &str) -> Option<Arc<daolib_sys::Mesh>> {
+        let mut key = name.to_ascii_lowercase();
+        if !key.ends_with(".msh") {
+            key.push_str(".msh");
+        }
+        if let Some(found) = self.cache.meshes.get(&key) {
+            return found.clone();
+        }
+        let made = match self.cache.prepared.meshes.remove(&key) {
+            Some(made) => made,
+            None => read_mesh(self.install, &key),
+        };
+        let mesh = made.map_err(|e| self.cache.missing.push(format!("{key}: {e}"))).ok();
+        self.cache.meshes.insert(key, mesh.clone());
+        mesh
+    }
+
+    /// One chunk of a mesh file as a Bevy mesh (positions, normals, tangents, both texture
+    /// coordinates), with its box.
+    pub(super) fn chunk(&mut self, mesh_file: &str, chunk: &str, colours: bool) -> Option<(Handle<Mesh>, Vec3, Vec3)> {
+        let key = (mesh_file.to_ascii_lowercase(), chunk.to_ascii_lowercase());
+        if let Some(found) = self.cache.chunks.get(&key) {
+            return found.clone();
+        }
+        let built = self.mesh_file(mesh_file).and_then(|file| {
+            let made = match self
+                .cache
+                .prepared
+                .chunks
+                .remove(&(key.0.clone(), key.1.clone(), colours))
+            {
+                Some(made) => made,
+                None => build_named_chunk(&file, chunk, colours),
+            };
+            made.map(|(mesh, low, high)| {
+                let _phase = daolib_sys::profile::phase("meshes.add");
+                (self.meshes.add(mesh), low, high)
+            })
+        });
+        if built.is_none() {
+            self.cache.missing.push(format!("{mesh_file}: chunk {chunk}"));
+        }
+        self.cache.chunks.insert(key, built.clone());
+        built
+    }
+}

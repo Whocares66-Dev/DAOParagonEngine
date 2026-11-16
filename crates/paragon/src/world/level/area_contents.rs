@@ -1,0 +1,838 @@
+//! An area's load on its level: its objects made in the script world, its placeables and creatures spawned.
+
+use crate::render::material::DefaultTextures;
+use crate::render::render_path::{AreaLight, AreaLook};
+use crate::vector::ToCore;
+use crate::world::level::drawing::{DrawAssets, Drawing};
+use crate::world::level::lights::LevelLights;
+use crate::world::level::loader::{Cache, Loader};
+use crate::world::level::module_events::{ModuleLoaded, send_module_events};
+use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, ShownArea, WarmUp};
+use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use daolib_sys::Index;
+
+/// What the area places, on its level: its placeables by their models and its active creatures
+/// assembled from their templates, each where the area puts it and turned as it says, in the
+/// level's (the game's) space. A humanoid stands in the humanoid blend tree's "pause", the rest
+/// every animation returns to (mh_m.p.ani, from a random phase), and one whose template enables
+/// the ambient system plays its pattern's batches (ambient.rs). The overlay tree's head and eyes
+/// (mh_o.headmid) are not layered on yet.
+///
+/// The area is one of an area list (`CSAreaList`, module +0x2CC): a list's load builds every area of it (the swap's step 9,
+/// `CSAreaList::LoadAreas` called at 0x006C8D5F; each area made at 0x006FAD72 and loaded at 0x006FAD84, its struct in the save
+/// tree found at 0x006FACBB and an area already made found at 0x006FACDF), the one shown drawn and the others made alone.
+pub fn spawn_area(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    light: Res<AreaLight>,
+    look: Res<AreaLook>,
+    shown: Res<AreaToShow>,
+    level_lights: Option<Res<LevelLights>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut assets: DrawAssets,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut clips: crate::audio::creature_sound::NamedClips,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    (mut module_loaded, mut shown_area, warm, mut script_cache, mut fixtures, mut kept, tree, mut camera): (
+        ResMut<ModuleLoaded>,
+        ResMut<ShownArea>,
+        Option<Res<WarmUp>>,
+        ResMut<crate::scripting::ScriptCache>,
+        ResMut<crate::world::area::Fixtures>,
+        ResMut<crate::world::area::KeptAreas>,
+        Res<crate::save::savegame::SaveTree>,
+        MessageWriter<crate::camera::CameraTarget>,
+    ),
+) {
+    let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
+        return;
+    };
+    if let Some(handle) = warm.and_then(|w| w.0.lock().ok()?.take()) {
+        let _phase = daolib_sys::profile::phase("waiting for the warm-up");
+        let _ = handle.join();
+    }
+    let _phase = daolib_sys::profile::phase("spawn_area (self)");
+    // An area of the list in memory is entered as it is: every area of a list is built at the list's load
+    // (`CSAreaList::LoadAreas` 0x006FABB0) and kept until the list is dropped (0x006FBEE0), so a transition within the list
+    // finds its objects made (`draw_made` draws them). Another list's area is built from the save tree's struct
+    // (transition.rs), as a first visit is from its file, under the ids the tree kept.
+    let kept_area =
+        paragon_core::world::transition::area_named(&world.0, &area.tag).filter(|id| kept.0.contains_key(id));
+    let area_object = match kept_area {
+        Some(id) => id,
+        None => make_area_object(&mut world.0, area), // CALL 0x006FAD72
+    };
+    shown_area.0 = Some(area_object);
+    // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
+    // for a new game, MODULE_START (19), to the module (world::area::send_module_events queues them with the module as the
+    // target and no script of their own, so the queue's drain runs the target's event script). That script is the campaign's
+    // (singleplayer.cif through core's CampaignOf, scripting::world_of_campaign: sp_module), so they reach it.
+    // The hero's event script is default_player.utc's, given when the world is made
+    // (scripting::world_of_campaign).
+    // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
+    paragon_core::world::area::enter_area(&mut world.0, area_object);
+    if module_loaded.from_save {
+        paragon_core::game::party::adopt_party(&mut world.0, area_object);
+        // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
+        // (savegame::end_loading).
+        world.0.begin_loading(2);
+        // The save's load worker ends by setting the loading mode's LOD gate (`GameModeLoading::Worker` 0x006C65C6).
+        world.0.set_loading_lod();
+    }
+    if paragon_core::world::area::module_events_due(module_loaded.sent, module_loaded.held) {
+        module_loaded.sent = true;
+        let (from_save, cache) = (module_loaded.from_save, &mut *script_cache);
+        send_module_events(&mut world.0, from_save, &install.0, cache, None); // CALL 0x00605430 at 0x006C7B83
+        // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
+        if !paragon_core::game::party::selection::load_from_savegame(&mut world.0) {
+            // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
+            let failure = world.0.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
+            warn!(
+                "game load: the party's hero is not made ({})",
+                failure.reason.unwrap_or_default()
+            );
+        }
+    }
+    if let Some(kept_area) = kept_area.and_then(|id| kept.0.get(&id)) {
+        // Its script triggers' outlines, the regions a creature is sought in while it is shown (aoe.rs `regions_at`).
+        world.0.triggers = kept_area.outlines.clone();
+        info!("area {}: entered as the list in memory keeps it", area.tag);
+    } else {
+        let (lamps, fills_from) = level_lights
+            .as_ref()
+            .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
+        let mut loader = Loader {
+            install: &install.0,
+            shared: install.0.clone(),
+            definitions: &definitions.0,
+            meshes: &mut assets.meshes,
+            standard: &mut assets.standard,
+            statics: &mut assets.statics,
+            terrains: &mut assets.terrains,
+            skies: &mut assets.skies,
+            clouds: &mut assets.clouds,
+            vistas: &mut assets.vistas,
+            distortions: &mut assets.distortions,
+            waters: &mut assets.waters,
+            flows: &mut assets.flows,
+            lavas: &mut assets.lavas,
+            characters: &mut assets.characters,
+            images: &mut assets.images,
+            defaults: &defaults,
+            lamps,
+            probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
+            look: *look,
+            cache: Cache::default(),
+            pending: Vec::new(),
+        };
+        // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files made ready on the
+        // pool while the placeables are drawn.
+        let creature_looks = creature_looks_of(&install.0, area);
+        loader.prepare_creatures(
+            area.creatures
+                .iter()
+                .zip(&creature_looks)
+                .map(|(placed, look)| (placed.template.clone(), look.clone())),
+        );
+        // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
+        let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
+        let mut d = Drawing {
+            loader: &mut loader,
+            commands: &mut commands,
+            bindposes: &mut bindposes,
+            clips: &mut clips.assets,
+            names: &mut clips.names,
+            graphs: &mut graphs,
+            idles: &mut idles,
+            lights: level_lights.as_deref(),
+            ambient: light.ambient,
+            fills_from,
+            root,
+            made_clips: Vec::new(),
+        };
+
+        // The list's areas, each loaded in its entry's turn (`CSAreaList::LoadAreas` 0x006FABB0, the swap's step 9): the one
+        // shown drawn, the others' objects made and none drawn, their waiting objects added with their SPAWNs before the
+        // area's load events (step 0xB, `IsAnyObjectLoading` 0x006C6EE0 for every area of the list).
+        let detail = world.0.interface.graphics_detail_level;
+        let to_build = paragon_core::world::transition::areas_to_build(&world.0, area_object); // CALL 0x006C8D5F
+        for tag in to_build {
+            if paragon_core::world::transition::area_named(&world.0, &tag) == Some(area_object) {
+                let made = make_area_contents(
+                    &mut world,
+                    &install,
+                    &mut script_cache,
+                    area,
+                    area_object,
+                    &creature_looks,
+                    Some(&mut d),
+                );
+                info!(
+                    "area {}: {} placeables and {} creatures placed, {} meshes",
+                    area.tag, made.placeables, made.creatures, made.drawn
+                );
+                // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs
+                // `regions_at`).
+                world.0.triggers = made.outlines.clone();
+                keep_area(&mut fixtures, &mut kept, area_object, area.clone(), made, Vec::new());
+                continue;
+            }
+            let mut other = match crate::world::area::Area::read(&install.0, &tag) {
+                Ok(other) => other,
+                Err(e) => {
+                    warn!("area list: {tag}: {e}");
+                    continue;
+                }
+            };
+            let rooms = match tree.area(&other.tag) {
+                Some(saved) => {
+                    crate::save::savegame::overlay_area(&mut other, &saved, detail); // CALL 0x0068B383
+                    saved.rooms_viewed.clone()
+                }
+                None => {
+                    other.select_creatures(detail); // CALL 0x00688691
+                    Vec::new()
+                }
+            };
+            let other_object = make_area_object(&mut world.0, &other); // CALL 0x006FAD72
+            let looks = creature_looks_of(&install.0, &other);
+            let made = make_area_contents(
+                &mut world,
+                &install,
+                &mut script_cache,
+                &other,
+                other_object,
+                &looks,
+                None,
+            );
+            info!(
+                "area list: {} built with {} placeables and {} creatures, not shown",
+                other.tag, made.placeables, made.creatures
+            );
+            keep_area(&mut fixtures, &mut kept, other_object, other, made, rooms);
+        }
+    }
+    // After the creatures' SPAWNs: the hero ENTERs the area, then the area's load steps follow.
+    // The module's ENTER is the game load's (`CCPlayer::LoadFromSavegame` 0x0069DBB0, with the module's events above), not
+    // an area's.
+    // The load's routine is over and the area's load steps follow: the kind 6 set (`SetLoadKind` 0x006C63F0 from the routine's
+    // end), whose `BeginFade` (0x006C60F0) re-targets the explore camera at the controlled creature, sets its reset and lands it
+    // with one long step: `Camera::begin_fade`, which waits in the camera for the creature to be followed (spawned after the
+    // area in a transition). `SetTarget` 0x007EE840 is called at 0x006C610B, `CameraRig::Update` 0x006C4C60 at 0x006C613D.
+    if world.0.begin_area_load_steps() {
+        camera.write(crate::camera::CameraTarget::Faded);
+    }
+    // CCArea::AddObject (0x0068BF90) queues the area's ENTER only where the area has it enabled (`IsEventTypeEnabled`
+    // 0x006800F0, tested at 0x0068C06F, the jump to SetCurrent past the queueing).
+    if !world
+        .0
+        .get(area_object)
+        .is_some_and(|a| a.disabled_events.contains(&EVENT_ENTER))
+    {
+        let mut e = paragon_core::scripting::events::EventData::new(EVENT_ENTER);
+        e.target = area_object;
+        // ENTER's creator is the controlled creature, as CCArea::AddObject 0x0068BF90 queues it for that one alone
+        // (CCPlayer::GetControlledCreature 0x0069D2E0, the field GetControlledCreatureId 0x005D5CA0 does; paragon-agent-2's
+        // reading with #292); at a first load it is the hero.
+        e.creator = paragon_core::game::party::controlled(&world.0);
+        let at = world.0.now;
+        world.0.queue(paragon_core::scripting::events::Queued {
+            at,
+            event: e,
+            script: None,
+        });
+    }
+    // The area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, the CALL at 0x006C9705): the world map's pins
+    // and POSTTRANSITION, then the area's SPECIAL, PRELOADEXIT and POSTLOADEXIT (40, 38 and 39; 41, 42 and 43 after a saved
+    // game's load). Paragon has its rooms in at once.
+    paragon_core::world::area::area_load_steps(&mut world.0, area_object, module_loaded.from_save);
+    // The load is over for the areas that follow (a transition sends 38 and 39).
+    module_loaded.from_save = false;
+}
+
+/// script.ldf's `EVENT_TYPE_ENTER`: stored by `CCArea::AddObject` at 0x0068C0A4.
+const EVENT_ENTER: i32 = 0x8;
+
+/// What an area's load made of its objects ([`make_area_contents`]).
+struct MadeObjects {
+    triggers: std::collections::HashMap<u32, crate::world::area::TriggerShape>,
+    outlines: Vec<(u32, Vec<paragon_core::math::Vec2>)>,
+    /// The objects of the area's own sound list, in its order.
+    sounds: Vec<u32>,
+    placeables: usize,
+    creatures: usize,
+    drawn: usize,
+}
+
+/// The area as an object of the script world (`CCArea::CCArea`, made by `CSAreaList::LoadAreas` 0x006FABB0 under the id the save
+/// tree's struct holds, else the one its entry of the list holds, else a new one: core's `area_id_asked`): its file's whole
+/// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...), then what the save tree kept of it over those.
+fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world::area::Area) -> u32 {
+    let now = world.now;
+    let asked = paragon_core::world::transition::area_id_asked(world, &area.tag, area.saved_id); // 0x006FAC4F, 0x006FACD1
+    let id = paragon_core::world::area::add_area_object(
+        world,
+        asked,
+        &area.tag,
+        &area.script,
+        area.declared_locals(),
+        area.name_strref.map(|s| s as i32),
+    );
+    // The area's minimum creature importance (+0x23C), which its save writes (`CCArea::WriteToSave` 0x00683C80).
+    if let (Some(min), Some(a)) = (area.min_importance, world.get_mut(id)) {
+        a.state
+            .insert(paragon_core::world::area_index::AREA_MIN_IMPORTANCE, min);
+    }
+    // What the save tree kept of the area object itself: its variables and effects, over the file's.
+    if let Some((vars, effects)) = &area.saved_state
+        && let Some(a) = world.get_mut(id)
+    {
+        crate::save::savegame::apply_area_state(a, vars, effects, now);
+    }
+    id
+}
+
+/// Each creature's looks, a save's where a save keeps it (`character::saved_look`).
+fn creature_looks_of(install: &Index, area: &crate::world::area::Area) -> Vec<Option<daolib_sys::Look>> {
+    area.creatures
+        .iter()
+        .map(|placed| match &placed.saved {
+            Some(crate::save::savegame::SavedObject::Creature(saved)) => {
+                crate::creature::character::saved_look(install, &placed.template, saved) // CALL 0x006C1D1D
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A creature's appearance where it is not drawn: its looks', else its template's (what the drawing's parts answer).
+fn creature_appearance(install: &Index, template: &str, look: Option<&daolib_sys::Look>) -> Option<i32> {
+    look.map(|l| l.appearance).or_else(|| {
+        install
+            .read(&format!("{template}.utc"))
+            .and_then(|b| daolib_sys::Resolved::resolve(install, &b))
+            .ok()
+            .map(|r| r.appearance)
+    })
+}
+
+/// An area's load kept: its triggers' shapes for the saves and its file for its showing and its audio ([`KeptAreas`]).
+fn keep_area(
+    fixtures: &mut crate::world::area::Fixtures,
+    kept: &mut crate::world::area::KeptAreas,
+    area_object: u32,
+    area: crate::world::area::Area,
+    made: MadeObjects,
+    rooms_viewed: Vec<u32>,
+) {
+    fixtures.areas.insert(area_object);
+    fixtures.triggers.extend(made.triggers);
+    kept.0.insert(
+        area_object,
+        crate::world::area::KeptArea {
+            area,
+            outlines: made.outlines,
+            sounds: made.sounds,
+            rooms_viewed,
+        },
+    );
+}
+
+/// An area's objects as its load makes them (`CCArea::Load` 0x0068B1B0, `CCArea::ReadFromSave` 0x006882C0), in its order:
+/// waypoints, placeables, triggers, creatures, stores, then the areas of effect the save tree kept. Drawn with `d` where the area
+/// is the one shown; an area of the list in memory not shown has its objects made alone, as the engine builds every area of a
+/// list at its load (`CSAreaList::LoadAreas` 0x006FABB0), and `draw_made` draws them when the party enters it.
+fn make_area_contents(
+    world: &mut crate::scripting::ScriptWorld,
+    install: &Install,
+    script_cache: &mut crate::scripting::ScriptCache,
+    area: &crate::world::area::Area,
+    area_object: u32,
+    creature_looks: &[Option<daolib_sys::Look>],
+    mut d: Option<&mut Drawing<'_, '_, '_, '_>>,
+) -> MadeObjects {
+    let mut made = MadeObjects {
+        triggers: Default::default(),
+        outlines: Vec::new(),
+        sounds: Vec::new(),
+        placeables: 0,
+        creatures: 0,
+        drawn: 0,
+    };
+    // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
+    for wp in &area.waypoints {
+        let id = paragon_core::world::area::add_waypoint(
+            &mut world.0,
+            area_object,
+            wp.saved.as_ref().map(|s| s.id()),
+            &wp.tag,
+            &wp.template,
+            wp.at.core(),
+            wp.active,
+            wp.turn.core(),
+        );
+        // The rest of CCObject's reader over the instance (`CCWayPoint::Load` 0x007C4520 calls `CCObject::ReadFields`
+        // 0x0069AAD0): EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction block, GroupId,
+        // AILevel and Conversation, each only where the instance has it.
+        world.0.read_instance_reactions(id, &wp.instance_reactions());
+        // Its map note, which the area map shows while it is enabled (CCWayPoint load, exe 0x007C4522).
+        if let Some(o) = world.0.get_mut(id) {
+            crate::ui::fog::set_map_note(o, wp.map_note);
+        }
+        if let Some(saved) = &wp.saved {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                crate::save::savegame::apply_saved(f, id, saved)
+            });
+        }
+    }
+    // sf-objects: the inactive too, hidden (show_active), as creatures are: a script wakes them with
+    // SetObjectActive (the Fade's exit, bhm600ip_exit_fade, by bhm600pt_harrowing's
+    // DEMON_FIGHTS_MOUSE_ENDING).
+    for placed in &area.placeables {
+        // A placeable with no model (a body bag: its appearance's ModelName is empty) is an object all the same: one
+        // the save kept comes back with what it held and its link to its corpse (the area's struct lists every object
+        // of the area, 0x00683C80); an entity with no mesh stands for it, as `draw_made`'s does.
+        let mut bare = false;
+        let model = crate::world::area::placeable_model(&install.0, &placed.template);
+        if model.is_none() {
+            if placed.saved.is_none() {
+                warn!("placeable {}: no model", placed.template);
+                continue;
+            }
+            bare = true;
+        }
+        // Drawn where the area is shown; an area of the list not shown holds its objects alone, which `draw_made` draws
+        // when it is.
+        let entity = d.as_deref_mut().map(|d| match &model {
+            Some(model) => {
+                let (entity, count) = d.draw_placeable_as(placed, model);
+                made.drawn += count;
+                entity
+            }
+            None => d.place(format!("placeable {}", placed.template), placed),
+        });
+        // As an object of the script world: its template's script and variables, its own ints
+        // over them, usable with E.
+        let object = world.0.add_as(
+            placed.saved.as_ref().map(|s| s.id()),
+            paragon_core::world::ObjectType::Placeable,
+            &placed.tag,
+            &placed.template,
+            area_object,
+            placed.at.core(),
+        );
+        if let Some(o) = world.0.get_mut(object) {
+            o.active = placed.active;
+            // Its facing from the area's orientation, as a waypoint's above, before anything reads it (#284). Its shapes
+            // go into the physics scene turned by it once, the first frame `ground::placeable_shapes` sees the object (the
+            // engine's AddToScene 0x0074F7A0, DAOLib dev/PLACEABLES.md); `places_to_world`, which until now gave a
+            // placeable its facing from its drawn turn, runs in that frame in no set order. So Haven's bricked doorway
+            // (facing -90, a wall-wide box) could be put in with facing 0, its box laid along the alcove, where it held
+            // the hero's walk to the use spot. The walk grid's patch was right: `doors::placeable_patches` stamps again
+            // when the facing changes (#80). INFERRED: that the engine's load sets the orientation before AddToScene
+            // (the order inside CCPlaceable's load is not read).
+            o.load_rotation(placed.turn.core());
+            // Its state from the area's InitialState, as the engine's load sets it
+            // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
+            o.state
+                .insert(paragon_core::world::objects::PLACEABLE_STATE, placed.state.max(0));
+            // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
+            o.state.insert(paragon_core::world::rooms::ROOM_1, placed.rooms.0);
+            o.state.insert(paragon_core::world::rooms::ROOM_2, placed.rooms.1);
+            if bare {
+                o.state.insert(paragon_core::world::NO_MODEL, 1);
+            }
+        }
+        // Its template's items, made by the template's load before the object is added to the area (exe 0x007503a0
+        // calling 0x00761ec0); a restored one's inventory is the save's.
+        if placed.saved.is_none() {
+            crate::scripting::install_data::give_placeable_items(&mut world.0, &install.0, object, &placed.template);
+        }
+        let template = {
+            let _phase = daolib_sys::profile::phase("template_script utp");
+            crate::world::area::template_script(&install.0, &format!("{}.utp", placed.template))
+        };
+        if let (Some(o), Some(t)) = (world.0.get_mut(object), template) {
+            // sf-creatures: its conversation (the template's Conversation, the object's +0x3D8, `CCObject::ReadFields`
+            // 0x0069AAD0), which BeginConversation with none named plays, and HasConversation's answer (paragon-core's
+            // has_conversation), which placeable_core asks before BeginConversation (the basement's talking statue).
+            if !t.dialog.is_empty() {
+                o.strings.insert("dialog", t.dialog.clone());
+                o.state.insert("has_conversation", 1);
+            }
+            o.script = t.script;
+            o.locals = t.locals;
+            o.state.extend(t.state);
+            o.strings.extend(t.strings);
+            // Its Appearance, for its state controller (paragon-core's objects.rs).
+            o.appearance = t.appearance.unwrap_or(0);
+            // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
+            // slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
+            if let Some(base) = crate::movement::ground::base_type(&install.0, o.appearance) {
+                o.state.insert("base_type", base);
+            }
+            placed.set_vars(&mut o.locals);
+        }
+        // Its own fields over its template's, as the engine's load sets them: 0x0074EFE0 reads the template
+        // (slot +0x1C0, 0x0074F0BE), then the .are instance's struct with CCPlaceable's field reader (slot +0x5C, flag 2,
+        // 0x0074F0FA) = 0x00750370, whose CCObject part 0x0069AAD0 reads TeamId (to +0x3C0/+0x3C4) and whose own part
+        // reads Rank (to +0x6BC), PickLock, TreasureCategory, the trap difficulties and Useable, each with the current
+        // value as the default (0x00A37050), so a field the instance has replaces the template's and one it lacks leaves
+        // it (area.rs's instance_state; #275). The Circle tower's second floor's barriers are team 134 in the .are and -1
+        // in cir210ip_barrier.utp; the area script drops them on the blood mages' TEAM_DESTROYED with
+        // UT_TeamAppears(134, FALSE, OBJECT_TYPE_PLACEABLE), which finds them by GetTeam (#268). Useable is the engine's
+        // interactive flag (+0x42C), which a script reads with GetObjectInteractive (the Fade's portal, fire and weapon
+        // racks are 0 in the .are; Eluvian's GetObjectInteractive agrees): the portal's spawn script picks its effect on
+        // it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
+        if let Some(o) = world.0.get_mut(object) {
+            o.state.extend(placed.instance_state());
+            // Its InteractRadius (+0x3CC), which CCObject's part of the reader (0x0069AAD0) reads with the current value as
+            // the default: the instance's where it has one (no .utp has the field), else the constructor's 0.
+            if let Some(r) = placed.fields.interact_radius {
+                o.interaction_radius = r;
+            }
+        }
+        // The rest of CCObject's part of the reader (0x0069AAD0, called by the placeable's ReadFields at 0x007503C9) over the
+        // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction
+        // block, GroupId, AILevel and Conversation, each only where the instance has it.
+        world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x007503C9
+        // One a save restored: `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0) with the save's struct loads the template
+        // (slot +0x1C0 at 0x0074F193), then the saved state over it (`LoadFromStruct` 0x0074FE30, slot +0x88 at 0x0074F1A3),
+        // and only then `FinishLoad` (slot +0x1C4 at 0x0074F1D2): its action labels are those of the state as saved (a chest
+        // opened, a lock picked), not the template's.
+        if let Some(saved) = &placed.saved {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                crate::save::savegame::apply_saved(f, object, saved) // CALL 0x0074F1A3
+            });
+        }
+        // `CCPlaceable::FinishLoad` (0x007528D0, slot +0x1C4 at 0x0074F1D2) ends with `RefreshActionLabels(true)` (0x0075298B).
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            f.refresh_action_labels(object, true) // CALL 0x0075298B in 0x007528D0
+        });
+        // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added from the area's waiting list
+        // before the party is placed; one restored gets none). Added after its load (0x0074EFE0) is done, as
+        // `CCArea::ReadPlaceableList` (0x00683380) adds it: an instance whose EnabledEvents switches SPAWN off gets none.
+        if placed.saved.is_none() {
+            world.0.add_to_area(object);
+        } else {
+            world.0.mark_spawned(object);
+        }
+        let (Some(d), Some(entity)) = (d.as_deref_mut(), entity) else {
+            made.placeables += 1;
+            continue;
+        };
+        if !world.0.get(object).is_some_and(|o| o.active) {
+            d.commands.entity(entity).insert(Visibility::Hidden);
+        }
+        d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
+        // One with no model is not drawn as a placeable is: a body bag whose corpse has decayed is drawn by `draw_made`
+        // once the save's LootableCreatureAppearanceType (+0x668) names its model (`corpse_model_of`), which it does
+        // for an entity that is not `Usable`.
+        if !bare {
+            // With the areas' restore still to come for it (`CCArea::RestoreStateOnObjects` 0x0067C0D0).
+            d.commands
+                .entity(entity)
+                .insert((crate::world::interact::Usable, crate::world::doors::RestoreState));
+            // Its model made: `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back.
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                f.on_model_ready(object, false)
+            });
+        }
+        made.placeables += 1;
+    }
+    // After the waypoints and placeables, as the area's load reads them (`CCArea::ReadFromSave` 0x006882C0 calls waypoints at
+    // 0x00688533, placeables 0x0068867F, triggers 0x00688688, creatures 0x00688691, sounds 0x0068869A, stores 0x006886A3,
+    // areas of effect 0x006886AC), so that the new ids each trigger takes come in the same order.
+    // Every trigger is an object of the area, the reverb and sounds regions (3, 4) too, as the area's load makes each
+    // (`CCArea::ReadTriggerList` 0x00687AC0: every class reaches the add to the area, slot 62, `CALL EDX` at 0x00687C82,
+    // and only the classes whose slot 0x1d0 answers go on the crossing list +0x338, 0x00687CE6-0x00687D03). The ones the
+    // creatures cross
+    // (interact.rs) are those placed from a template (its .utt's script) and the music regions (kind 5, their script empty
+    // in every area), each with its outline; the reverb and sounds regions are left out, as `CCTrigger::SetLocation`
+    // 0x0079B6B0 leaves them off the area's +0x1C0 (DAOLib dev/AUDIO.md, 28e94d5). What a save keeps of each that its
+    // object does not hold is kept by its id (`Fixtures`).
+    for t in &area.triggers {
+        let template = (t.kind < 0)
+            .then(|| crate::world::area::template_script(&install.0, &format!("{}.utt", t.placed.template)))
+            .flatten();
+        let id = paragon_core::world::area::add_trigger(
+            &mut world.0,
+            area_object,
+            paragon_core::world::area::TriggerObject {
+                restored: t.placed.saved.is_some(),
+                tag: &t.placed.tag,
+                template: &t.placed.template,
+                at: t.placed.at.core(),
+                active: t.placed.active,
+                template_locals: template.map(|tt| paragon_core::world::area::TemplateLocals {
+                    script: tt.script,
+                    locals: tt.locals,
+                }),
+                region_script: &t.script,
+                reactions: &t.placed.instance_reactions(),
+            },
+            |locals| t.placed.set_vars(locals),
+        );
+        // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back. A music region is a
+        // `CCTriggerAudioMusicVolume` (its class's slot 115 answers 5, 0x0046E640), the one class `SetMusicVolumeStateByTag`
+        // (0x00799350, over the triggers of the tag) gives the state to.
+        if let Some(o) = world.0.get_mut(id) {
+            o.load_rotation(t.placed.turn.core());
+            if t.kind == paragon_core::world::area::MUSIC_REGION {
+                o.state.insert(paragon_core::gui::sound::MUSIC_VOLUME_TRIGGER, 1);
+            }
+        }
+        if let Some(saved) = &t.placed.saved {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                crate::save::savegame::apply_saved(f, id, saved)
+            });
+        }
+        if paragon_core::world::area::on_area_trigger_list(t.kind) && t.outline.len() >= 3 {
+            made.outlines.push((id, t.outline.iter().map(|p| p.core()).collect()));
+        }
+        made.triggers.insert(id, t.shape());
+    }
+    info!("area {}: {} script triggers", area.tag, made.outlines.len());
+    for (placed, look) in area.creatures.iter().zip(creature_looks) {
+        // A saved creature whose id the world already holds (a party member) is not made again (core's
+        // `saved_creature_is_made`, `CCArea::ReadCreatureList` 0x00683820).
+        if let Some(crate::save::savegame::SavedObject::Creature(c)) = &placed.saved
+            && !paragon_core::world::area_index::saved_creature_is_made(&world.0, c.id)
+        {
+            continue;
+        }
+        debug!("creature {} at {:?}", placed.template, placed.at);
+        let drawn_as = d.as_deref_mut().map(|d| d.draw_creature(placed, look.as_ref()));
+        // Its appearance as drawn, else as its looks or its template give it.
+        let appearance = match &drawn_as {
+            Some((_, built)) => {
+                made.drawn += built.drawn;
+                built.appearance
+            }
+            None => creature_appearance(&install.0, &placed.template, look.as_ref()),
+        };
+        made.creatures += 1;
+        // Every creature is an object of the script world, drawn or not, active or not (a script
+        // wakes the inactive with SetObjectActive: the Fade's demons, Mouse's other shapes).
+        let object = world.0.add_as(
+            placed.saved.as_ref().map(|s| s.id()),
+            paragon_core::world::ObjectType::Creature,
+            &placed.tag,
+            &placed.template,
+            area_object,
+            placed.at.core(),
+        );
+        // Its script and its template's variables, the instance's ints over them; then the
+        // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
+        let template = {
+            let _phase = daolib_sys::profile::phase("template_script utc");
+            crate::world::area::template_script(&install.0, &format!("{}.utc", placed.template))
+        };
+        // The template load's sound set (0x006C06F0): its default and its set, a save's laid over them below.
+        if let Some(t) = &template {
+            paragon_core::world::creature::load_sound_set(&mut world.0, object, &t.sound_set);
+        }
+        if let Some(o) = world.0.get_mut(object) {
+            // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
+            // save's laid over it below.
+            if let Some(t) = &template {
+                o.creature.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
+            }
+            o.active = placed.active;
+            o.appearance = appearance.unwrap_or(0);
+            if let Some(a) = appearance {
+                o.state
+                    .extend(crate::scripting::install_data::body_states(&install.0, a));
+            }
+            if let Some(t) = template {
+                // sf-creatures (#18): kept with the object, as CreateObject keeps a made one's, so that it is drawn
+                // with it in another area (draw_made): the camp's recruits in the Wilds, where
+                // pre200pt_dying_soldier's UT_Talk(oJory, oPC) found none. With HasConversation's answer, as a
+                // placeable's, and in lower case (0x006C0B87).
+                paragon_core::world::area::load_template_dialog(o, &t.dialog);
+                o.script = t.script;
+                o.locals = t.locals;
+                o.state.extend(t.state);
+                o.abilities.extend(t.abilities);
+                // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
+                // script crate's default where it has none).
+                if let Some(range) = t
+                    .perception_class
+                    .and_then(|c| install.0.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
+                {
+                    o.creature.perception_range = range as f32;
+                }
+            }
+            placed.set_vars(&mut o.locals);
+            // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields
+            // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275).
+            o.state.extend(placed.instance_state());
+            // Its InteractRadius (+0x3CC, CCObject's part of the reader 0x0069AAD0): the instance's where it has one.
+            if let Some(r) = placed.fields.interact_radius {
+                o.interaction_radius = r;
+            }
+            // Its Importance (+0xCF8): the instance's (`CCCreature::ReadFields` 0x006C06F0, 0x006C076A) or the save's
+            // (`LoadFromStruct` 0x006BE980, 0x3F87), which its save writes again (`SaveToStruct` 0x006B2470).
+            if let Some(importance) = placed.importance {
+                o.state
+                    .insert(paragon_core::world::area_index::CREATURE_IMPORTANCE, importance);
+            }
+            // Its WeaponsDrawn (the instance's, combat data +0xA): read by `CCCreature::ReadFields` (0x006C06F0, the store at
+            // 0x006C0AE5); its model's load (`OnModelLoaded` 0x006C04C0) then draws its weapons at once with no clip
+            // (0x006A8580(1, 0), below, once its equipment is on); kept for the idle re-check (`scripting::idle_twitch`).
+            if placed.weapons_drawn {
+                o.state.insert(paragon_core::world::creature::TEMPLATE_DRAWN, 1);
+            }
+        }
+        // The rest of CCObject's part of the reader (0x0069AAD0, called by the creature's ReadFields at 0x006C0745) over the
+        // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction
+        // block, GroupId, AILevel and Conversation, each only where the instance has it.
+        world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x006C0745
+        // Its GroupId, read by `CCCreature::ReadFields` (0x006C0833) through `SetGroupId`: its IsHostile is cached then.
+        paragon_core::game::combat::perception::cache_hostility(&mut world.0, object);
+        if let Some(saved) = &placed.saved {
+            // Restored from a save: its values as saved over its template's, and no SPAWN, no template items
+            // (its equipment and backpack are the save's) and no CREATURE_SPAWN_DEAD.
+            world.0.mark_spawned(object);
+            // With the scripts: the restore of its equipment delivers EQUIP at once to its script, as the exe's Equipment
+            // loader does (0x00797D10 -> 0x006C16E0), and player_core's handler puts a worn item set's bonus on it (#422).
+            crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
+                crate::save::savegame::apply_saved(f, object, saved)
+            });
+        } else {
+            // Its first entry (add-to-area 0x006B6BC0: +0xC54 still 0, as an area's placed creatures keep it): SPAWN,
+            // creator and target itself (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
+            world.0.add_to_area(object);
+            {
+                let _phase = daolib_sys::profile::phase("give_template_items");
+                // With the scripts: an equipped item's property effects (a weapon's -1 Dexterity, its armour
+                // penetration) are scripted effects, whose APPLY_EFFECT runs rules_core's handler (the modifier
+                // is that script's ApplyEffectModifyProperty), as on any equip. The area load's equip is any equip:
+                // the creature's read of its template (`CCCreature::ReadFields` 0x006C06F0, which ends in
+                // `LoadEquipItemList` 0x006BCC30 with bReplaceInventory) makes each `Equip_ItemList` item and calls
+                // `CCCreature::Equip` (0x006BC7F0), whose add to the equipment runs the on-equip
+                // (`CCCreature::OnItemEquipped` 0x006C16E0) for the active set: the item's stats (0x0071B3C0) and its
+                // properties' effects (`CCItem::ApplyProperties` 0x00759A40) while the creature's +0xC58 is 0 (it is 1
+                // only inside a saved game's `CCCreature::Load` 0x006ABE40, so that a restored creature's stats are
+                // not doubled), then EQUIP, delivered at once to the creature's script. Without a script
+                // runner the effect was listed and its modifier never made; the later material scaling
+                // (`scale_equipped_items`: stats off, stats on) then took off what was never put on, and the native
+                // came out at the template's base. Vanilla's native alpha: Dexterity 18 on base 19, armour
+                // penetration 0.5 (DAOParagonEngine #22).
+                crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
+                    paragon_core::game::items::give_template_items(f, object, &placed.template);
+                    // `CCArea::CreateObjectFromTemplate` (0x0068631A) ends in `RestoreState` (0x006A8AC0).
+                    paragon_core::game::party::restore_state(f.world, object);
+                });
+            }
+            // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.
+            world.0.spawn_dead_pending.push(object);
+            // Its ambient idle (`ChooseAmbientIdle` 0x006A26D0, at the end of the template's read, 0x006C0BB1): the first pose
+            // of its AMBIENT_ANIM_PATTERN as its next animation, where its ambient state has ENABLED and SPAWNSTART.
+            let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+            let row = paragon_core::game::creature_update::ambient_idle_row(
+                &world.0,
+                &data,
+                object,
+                &|r| paragon_core::game::performing::row_loops(&data, r),
+                &|r| paragon_core::game::performing::row_transition(&data, r),
+            );
+            if let (Some(row), Some(d), Some((entity, _))) = (row, d.as_deref_mut(), &drawn_as) {
+                d.commands
+                    .entity(*entity)
+                    .insert(crate::scripting::performer::StartRow(row));
+            }
+        }
+        // The load's last step (`CCCreature::OnCreated` 0x006C2010), after the equipment, whose equip events sheathe
+        // (`refresh_wielded_weapons`): the PHYSICS_DISABLED local's controller count, its model loaded (`OnModelLoaded`
+        // 0x006C04C0 in its first mode: a template with WeaponsDrawn raises the draws of both hands at once, with no clip, and
+        // the statue byte is given again to SetIsStatue) and a restored body's interactive effect.
+        crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
+            paragon_core::world::creature::on_created(f, object)
+        });
+        if let (Some(d), Some((entity, built))) = (d.as_deref_mut(), drawn_as) {
+            d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
+            if !placed.active {
+                d.commands.entity(entity).insert(Visibility::Hidden);
+            }
+            d.animate_creature(entity, placed, &built);
+        }
+    }
+    // After the creatures, as the area's load reads them (`CCArea::ReadFromSave` 0x006882C0: creatures 0x00688691, sounds
+    // 0x0068869A, stores 0x006886A3, then areas of effect 0x006886AC), so that the new ids a store and a creature the .are
+    // adds take come in the same order.
+    // The sound objects of the area's own list (`CCArea::ReadSoundList` 0x0067DA40), objects of the area under the ids
+    // they were read with, which the scripts' sound commands reach and the audio host follows (ambience.rs). A sounds
+    // region's objects stay the audio host's: they are never added to the area (0x0079A620).
+    for s in &area.sounds {
+        let id = paragon_core::world::area::add_sound(
+            &mut world.0,
+            area_object,
+            paragon_core::world::area::SoundObject {
+                // An entry without an ObjectId (0) takes a new one, as the exe's -1 does (`CGameObject`'s constructor).
+                id: (s.id != 0).then_some(s.id),
+                tag: &s.tag,
+                at: paragon_core::math::Vec3::from_array(s.at),
+                turn: paragon_core::math::Quat::from_array(s.turn),
+                active: s.active,
+            },
+        );
+        made.sounds.push(id);
+    }
+    // The stores (#148): objects the merchants' plots find by tag (`store_` and the merchant's), with their template's
+    // script, variables, mark-up and mark-down and stock; one a save restored (#154) is its template's with what the save
+    // kept laid over, its stock the save's. A store reads no ObjectID from a save: it gets a new id at each load (SAVES.md).
+    // One whose template does not load is not placed, its id spent (`add_store`, `CCArea::ReadStoreList` 0x0067AC00).
+    for st in &area.stores {
+        let Some(id) = paragon_core::world::area::add_store(
+            &mut world.0,
+            area_object,
+            &st.tag,
+            &st.template,
+            st.at.core(),
+            st.active,
+            crate::world::area::template_script(&install.0, &format!("{}.utm", st.template)).map(|tt| {
+                paragon_core::world::area::TemplateLocals {
+                    script: tt.script,
+                    locals: tt.locals,
+                }
+            }),
+            |locals| st.set_vars(locals),
+        ) else {
+            continue;
+        };
+        // The rest of CCObject's reader over the instance (`Store::ReadFields` 0x007EBDD0, slot +0x5C at 0x007EB94E, calls
+        // `CCObject::ReadFields` 0x0069AAD0): EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the
+        // reaction block, GroupId, AILevel and Conversation, each only where the instance has it.
+        world.0.read_instance_reactions(id, &st.instance_reactions());
+        let template = crate::world::area::store_template(&install.0, &st.template);
+        if let Some(saved) = &st.saved {
+            if let Some(o) = world.0.get_mut(id) {
+                o.store = Some(template.map(|t| t.data).unwrap_or_default());
+            }
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                crate::save::savegame::apply_saved(f, id, saved)
+            });
+        } else if let Some(t) = template {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                paragon_core::game::store::stock(f, id, &t)
+            });
+        }
+    }
+    if !area.stores.is_empty() {
+        info!("area {}: {} stores", area.tag, area.stores.len());
+    }
+    // The areas of effect the save tree kept (#322): put back under their ids, so the effects that made them still
+    // name them; the creatures inside cross into them again (savegame::restore_aoe).
+    for saved in &area.saved_aoes {
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            crate::save::savegame::restore_aoe(f, area_object, saved)
+        });
+    }
+    made
+}

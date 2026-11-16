@@ -1,0 +1,891 @@
+//! The drawing of placed objects: a placeable's model and a creature's figure where they are placed, a creature's
+//! clips, and what the scripts make after the load.
+
+use crate::render::material::{DefaultTextures, static_mesh::DaoStatic};
+use crate::render::render_path::{AreaLight, AreaLook};
+use crate::vector::ToGlam;
+use crate::world::level::creature_spawn::{
+    ClipRest, ClipTree, Creature, DrawnAs, EyeBind, creature_look, spawn_creature,
+};
+use crate::world::level::hero::{StrafeClips, Walker};
+use crate::world::level::lights::{LevelLights, ObjectLighting};
+use crate::world::level::loader::{Cache, Loader};
+use crate::world::level::model_tree::{Assembly, spawn_model_tree};
+use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, ShownArea};
+use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use paragon_core::animation::clip_set::Sampling;
+
+/// What drawing a placed object takes: the loader, the commands and assets, the creatures' clips
+/// made so far, the level's lights and the root (spawn_area at an area's load, draw_made after).
+pub(super) struct Drawing<'l, 'a, 'w, 's> {
+    pub(super) loader: &'l mut Loader<'a>,
+    pub(super) commands: &'l mut Commands<'w, 's>,
+    pub(super) bindposes: &'l mut Assets<SkinnedMeshInverseBindposes>,
+    pub(super) clips: &'l mut Assets<AnimationClip>,
+    pub(super) names: &'l mut crate::audio::creature_sound::ClipNames,
+    pub(super) graphs: &'l mut Assets<AnimationGraph>,
+    pub(super) idles: &'l mut HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>,
+    pub(super) lights: Option<&'l LevelLights>,
+    pub(super) ambient: Vec3,
+    pub(super) fills_from: usize,
+    pub(super) root: Entity,
+    /// Clips being made on the pool, under handles reserved in `clips` and filled when the drawing ends (issue #93).
+    pub(super) made_clips: Vec<(Handle<AnimationClip>, crate::world::pool::Waiting<AnimationClip>)>,
+}
+
+/// The clips made on the pool put into the assets when the drawing that asked for them ends, so that a load that returns
+/// has them all, as when they were made where they were asked for.
+impl Drop for Drawing<'_, '_, '_, '_> {
+    fn drop(&mut self) {
+        let _phase = daolib_sys::profile::phase("waiting for the pool's clips");
+        for (handle, waiting) in std::mem::take(&mut self.made_clips) {
+            match waiting.wait() {
+                Some(clip) => _ = self.clips.insert(handle.id(), clip),
+                None => warn!("a clip was not made"),
+            }
+        }
+    }
+}
+
+impl Drawing<'_, '_, '_, '_> {
+    pub(super) fn place(&mut self, name: String, at: &crate::world::area::Placed) -> Entity {
+        let entity = self.commands.spawn_empty().id();
+        self.place_into(entity, name, at)
+    }
+
+    /// An entity made already put where an object is placed, under the root.
+    fn place_into(&mut self, entity: Entity, name: String, at: &crate::world::area::Placed) -> Entity {
+        self.commands.entity(entity).insert((
+            Name::new(name),
+            Transform::from_translation(at.at).with_rotation(at.turn),
+            Visibility::default(),
+            ChildOf(self.root),
+        ));
+        entity
+    }
+
+    /// An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
+    /// above its place), its nearest probe, the area's ambient.
+    fn lighting_at(&self, at: Vec3) -> ObjectLighting {
+        match self.lights {
+            Some(lights) => lights.for_object(at + Vec3::Z, 1.5, self.ambient),
+            None => ObjectLighting {
+                lamps: Vec::new(),
+                ambient: self.ambient,
+                probe: None,
+                owner_prop: false,
+            },
+        }
+    }
+
+    /// A placeable's model where it is placed; none for one with no model. The entity and the
+    /// meshes drawn.
+    fn draw_placeable(&mut self, placed: &crate::world::area::Placed) -> Option<(Entity, usize)> {
+        let model = crate::world::area::placeable_model(self.loader.install, &placed.template)?;
+        Some(self.draw_placeable_as(placed, &model))
+    }
+
+    /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`).
+    ///
+    /// Left: the model's light subset. `CCPlaceable::AddToScene` (0x0074F7A0, 0x0074F86C to 0x0074F8EA) hands the model
+    /// (its slot 0x38, `AnimBase::SetFlaggedMeshValue` 0x00A61920) the light subset of the walk grid's cell under the
+    /// placeable's place (`Pathfinding::World::GetCellData` 0x00A46870, core's `WalkGrid::light_subset`; -1 with no area
+    /// or no pathfinding world), which `AnimBase::SetMeshes28` (0x00A61500) writes into each mesh where the model's
+    /// Object is flagged 0x10000 (`ObjectLighting::owner_prop`) or the mesh itself 0x4000. Its only reader is the light
+    /// manager's choice for a drawn mesh, each frame (`LightSubsetOf` 0x004622C0, from `ChooseForLevel` 0x00464310 for
+    /// such an Object and from `ChooseForMoving` 0x00464560): the share of the sun (`SetSunOf` 0x00462470) and the
+    /// subset given to the static lights' choice. A placeable here is lit once, as it is drawn (`lighting_at`, through
+    /// [`level_choice`]), by a material that holds the whole sun for every object drawn with it: the state's eased share
+    /// of the sun is not kept, so the index that would shade it is not either.
+    pub(super) fn draw_placeable_as(&mut self, placed: &crate::world::area::Placed, model: &str) -> (Entity, usize) {
+        let model = model.to_owned();
+        let entity = self.place(format!("placeable {}", placed.template), placed);
+        let lighting = self.lighting_at(placed.at);
+        let mut own = Assembly::default();
+        // Its nodes animated by it (a door's leaf, a chest's lid: rigid nodes its state's clips move,
+        // doors.rs), their rest translations kept for the clips' offsets.
+        let _phase = daolib_sys::profile::phase("draw_placeable (self)");
+        let drawn = spawn_model_tree(
+            self.loader,
+            self.commands,
+            self.bindposes,
+            entity,
+            &model,
+            &lighting,
+            Some(entity),
+            &mut own,
+            true,
+        );
+        self.commands
+            .entity(entity)
+            .insert(crate::world::doors::PlaceableRest(own.translations.clone()));
+        (entity, drawn)
+    }
+
+    /// A creature assembled from its template where it is placed.
+    pub(super) fn draw_creature(
+        &mut self,
+        placed: &crate::world::area::Placed,
+        look: Option<&daolib_sys::Look>,
+    ) -> (Entity, Creature) {
+        let entity = self.commands.spawn_empty().id();
+        self.draw_creature_into(entity, placed, look)
+    }
+
+    /// The same into an entity made already (a cutscene's figure).
+    pub(super) fn draw_creature_into(
+        &mut self,
+        entity: Entity,
+        placed: &crate::world::area::Placed,
+        look: Option<&daolib_sys::Look>,
+    ) -> (Entity, Creature) {
+        let entity = self.place_into(entity, format!("creature {}", placed.template), placed);
+        let lighting = match self.lights {
+            Some(lights) => lights.for_figure(placed.at + Vec3::Z, self.ambient, self.fills_from),
+            None => self.lighting_at(placed.at),
+        };
+        let built = spawn_creature(
+            self.loader,
+            self.commands,
+            self.bindposes,
+            entity,
+            &placed.template,
+            look,
+            &lighting,
+            Some(entity),
+        );
+        self.commands
+            .entity(entity)
+            .insert(DrawnAs(built.appearance.unwrap_or(0)));
+        (entity, built)
+    }
+
+    /// A creature's clips and its Performer and Walker, for the commands the scripts give it;
+    /// whether it plays an ambient pattern.
+    pub(super) fn animate_creature(&mut self, entity: Entity, placed: &crate::world::area::Placed, built: &Creature) {
+        let _phase = daolib_sys::profile::phase("animate_creature (self)");
+        let install = self.loader.install;
+        // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
+        // a skeleton and an appearance.
+        if built.models.is_empty() || built.appearance.is_none() {
+            return;
+        }
+        // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::rest_key).
+        // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved now.
+        let shared = self.loader.shared.clone();
+        // The clips that are not the normal tree's by their own flags (AnimationIsAdditive, AnimationIsOverride): the additive
+        // and override layers' (creature::anim::Layers).
+        let mut sampled: HashMap<AssetId<AnimationClip>, Sampling> = HashMap::default();
+        let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
+            let clip = crate::creature::anim::read_clip(install, &name).ok()?;
+            let sampling = Sampling::of(clip.additive, clip.is_override);
+            self.idles
+                .entry((
+                    name.to_ascii_lowercase(),
+                    crate::creature::anim::rest_key(&clip, &built.rest),
+                ))
+                .or_insert_with(|| {
+                    let handle = self.clips.reserve_handle();
+                    self.names.insert(&handle, &name, clip.length);
+                    let (length, rest, install) = (clip.length, built.rest.clone(), shared.clone());
+                    let waiting = crate::world::pool::spawn(move || {
+                        daolib_sys::profile::on_pool(|| {
+                            let mut c = {
+                                let _phase = daolib_sys::profile::phase("anim::bevy_clip");
+                                crate::creature::anim::bevy_clip(&clip, &rest)
+                            };
+                            let _phase = daolib_sys::profile::phase("creature_sound::add_events");
+                            crate::audio::creature_sound::add_events(&install, &name, &mut c);
+                            c
+                        })
+                    });
+                    self.made_clips.push((handle.clone(), waiting));
+                    Some((handle, length))
+                })
+                .clone()
+                .inspect(|(handle, _)| {
+                    sampled.insert(handle.id(), sampling);
+                })
+        };
+        // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause, where its trees have one. A
+        // creature with a model plays its rows whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0 tests
+        // only for the model's AnimBase), so one without a pause still has all its other rows (`anim::creature_graph`).
+        let appearance = built.appearance.unwrap_or(1);
+        // Its movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0).
+        let moves = paragon_core::ai::movement::load_appearance(
+            &crate::scripting::install_data::InstallData::new(install, None),
+            appearance,
+            built.gender,
+            &crate::creature::trees::has_resource(install),
+        );
+        let clip_of = |id: i32| install.anim_clip(appearance, built.gender, id);
+        let pause_file_name = clip_of(1);
+        let pause = pause_file_name.clone().and_then(&mut make);
+        // Its other clips, in the order of their rows in `ids`.
+        let mut chosen = Vec::new();
+        let mut ids = Vec::new();
+        // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
+        // differ from exploring's.
+        let combat_of = |id: i32| install.anim_clip_combat(appearance, built.gender, id);
+        // The clip of a row in the creature's animation set as its list holds it (`creature::trees`): the first tree of the list
+        // that has the row, else core's lookup (the row's Replacement). The weapons' trees (OW.anb, WS.anb, Staff.anb and
+        // the rest, with anim_combat's rows: the ready pause, swings and casts) come before the creature's own CombatModelTree
+        // (the unarmed one) once the weapons are drawn (`UpdateWeaponTrees` 0x006A56B0), whatever the combat trees.
+        let ctree = ClipTree {
+            appearance,
+            gender: built.gender,
+        };
+        let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
+            crate::scripting::performer::tree_file(install, &ctree, set, id)
+        };
+        let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
+            crate::scripting::performer::tree_clip(install, set, id)
+        };
+        // The stamps of the arrangements the list can be in, for the clips made for each.
+        let stamps: Vec<u64> = built.arrangements.iter().map(|s| s.stamp()).collect();
+        // The first is the built list; the second the combat trees on with the weapons drawn.
+        let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
+        let combat_pause = tree_in(fighting, 1)
+            .or_else(|| combat_of(1))
+            .filter(|f| Some(f) != clip_of(1).as_ref())
+            .and_then(&mut make);
+        let combat_run = combat_of(70).and_then(&mut make);
+        // #34: the run cycle, its trees' runf (anim_base row 70), for the moves that run.
+        let run = clip_of(70).and_then(&mut make);
+        // The walk cycle, for the moves its commands ask: its trees' walkf (anim_base row 56),
+        // else the humanoid one; kept apart from the animations by row.
+        let walk = clip_of(56)
+            .and_then(&mut make)
+            .or_else(|| make("mov.walkf.ani".to_owned()));
+        // S5: the swings of its attack commands (scripting/attack.rs), anim_combat's Attack v1 and Miss
+        // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
+        // S5: the conjures and casts of its abilities (scripting/abilities.rs).
+        // sf-creatures: and its death (scripting/death.rs, `die`).
+        let mut swing_events: HashMap<i32, paragon_core::game::swing::SwingEvents> = HashMap::default();
+        let mut other_files: Vec<(i32, u64, String)> = Vec::new();
+        let mut cast_events = HashMap::default();
+        for id in crate::scripting::attack::swings(install)
+            .iter()
+            .copied()
+            .chain(paragon_core::game::performing::CASTS)
+            .chain(paragon_core::game::performing::DEATHS)
+            .chain(paragon_core::game::performing::TWITCHES)
+            .chain(paragon_core::game::performing::OVERLAYS)
+        {
+            // An ability's clip is the creature's own: core's lookup falls back to the pause where its trees have
+            // none (the rat's and the stone golem's have no cast), and the engine plays nothing then, so no
+            // impact comes (the use ends at once, cost paid: seen in Eluvian, a mage in mouse form).
+            let file = paragon_core::game::performing::own_clip(id, file_in(base, id), pause_file_name.as_deref());
+            // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees`
+            // 0x006A56B0: a dual wielder's die), kept for each arrangement it differs in.
+            for set in &built.arrangements[1..] {
+                let other = paragon_core::game::performing::own_clip(id, file_in(set, id), pause_file_name.as_deref());
+                if other != file
+                    && let Some(other) = other
+                {
+                    other_files.push((id, set.stamp(), other));
+                }
+            }
+            if crate::scripting::attack::swings(install).contains(&id)
+                && let Some(file) = &file
+            {
+                swing_events.insert(id, crate::scripting::attack::swing_events(install, file));
+            }
+            if paragon_core::game::performing::CASTS.contains(&id)
+                && let Some(file) = &file
+            {
+                cast_events.insert(id, crate::scripting::abilities::cast_events(install, file));
+            }
+            if let Some(made) = file.and_then(&mut make) {
+                chosen.push(made);
+                ids.push(id);
+            }
+        }
+        // Its draw and its sheathing (anim_combat 100, 101, and 177, 178 while fighting) in the tree of
+        // its weapon set, with the events that move its weapons (scripting/performer.rs's `move_weapons`).
+        let mut draw_events = HashMap::default();
+        for row in paragon_core::game::performing::DRAWS {
+            let Some(file) = tree_in(base, row) else {
+                continue;
+            };
+            if let Some(made) = make(file.clone()) {
+                chosen.push(made);
+                ids.push(row);
+                draw_events.insert(row, crate::scripting::performer::weapon_events(install, &file));
+            }
+        }
+        // The moving draw and sheathe: the upper body's equip and unequip (108, 109) in the weapon set's overlay tree.
+        for row in paragon_core::game::performing::UPPER {
+            let Some(file) = tree_in(base, row) else {
+                continue;
+            };
+            if let Some(made) = make(file.clone()) {
+                chosen.push(made);
+                ids.push(row);
+                draw_events.insert(row, crate::scripting::performer::weapon_events(install, &file));
+            }
+        }
+        let walk_at = walk.map(|w| {
+            chosen.push(w);
+            chosen.len() - 1
+        });
+        let combat_pause_at = combat_pause.map(|c| {
+            chosen.push(c);
+            chosen.len() - 1
+        });
+        let combat_run_at = combat_run.map(|c| {
+            chosen.push(c);
+            chosen.len() - 1
+        });
+        let mut stop_ids = Vec::new();
+        for row in paragon_core::game::performing::TRANSITIONS {
+            if let Some(made) = clip_of(row).and_then(&mut make) {
+                chosen.push(made);
+                stop_ids.push((row, chosen.len() - 1));
+            }
+        }
+        let run_at = run.map(|r| {
+            chosen.push(r);
+            chosen.len() - 1
+        });
+        // The run's lean clips (0x00A6A9A0 asks the trees for anims 66 and 65).
+        let lean_at = match (clip_of(66).and_then(&mut make), clip_of(65).and_then(&mut make)) {
+            (Some(left), Some(right)) => {
+                chosen.push(left);
+                chosen.push(right);
+                Some((chosen.len() - 2, chosen.len() - 1))
+            }
+            _ => None,
+        };
+        // The combat movement tree's strafe leaves (apr_base's CombatMoveTree as `LoadAppearance` names it, a female's `_fem`
+        // tree where the install has it; by node name), for the moves it makes facing its target in combat
+        // (movement/walk.rs; `paragon_core::ai::strafe`).
+        let strafe_at: Option<[usize; 6]> = 'strafe: {
+            let Some(tree) = moves.combat_move_tree_file() else {
+                break 'strafe None;
+            };
+            let mut at = [0usize; 6];
+            for (slot, name) in ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"]
+                .into_iter()
+                .enumerate()
+            {
+                let Some(made) = install.tree_node_clip(&tree, name).and_then(&mut make) else {
+                    break 'strafe None;
+                };
+                chosen.push(made);
+                at[slot] = chosen.len() - 1;
+            }
+            Some(at)
+        };
+        // The rows the list's arrangement changes, after every row the figure keeps by its place.
+        let mut other_rows: Vec<(i32, u64, usize)> = Vec::new();
+        // A swing row's other clip has its own file's events (a dual wielder's drawn off-hand swings: "|Left").
+        let mut other_swing_events: Vec<(usize, paragon_core::game::swing::SwingEvents)> = Vec::new();
+        for (id, stamp, file) in other_files {
+            let events = crate::scripting::attack::swings(install)
+                .contains(&id)
+                .then(|| crate::scripting::attack::swing_events(install, &file));
+            if let Some(made) = make(file) {
+                chosen.push(made);
+                other_rows.push((id, stamp, chosen.len() - 1));
+                if let Some(events) = events {
+                    other_swing_events.push((chosen.len() - 1, events));
+                }
+            }
+        }
+        let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
+        let sampling_of = |h: &Handle<AnimationClip>| sampled.get(&h.id()).copied().unwrap_or_default();
+        let pause_length = pause.as_ref().map(|(_, length)| *length);
+        let crate::creature::anim::CreatureGraph {
+            graph,
+            layers,
+            pause: pause_node,
+            nodes,
+            kinds,
+        } = crate::creature::anim::creature_graph(
+            pause.map(|(h, _)| {
+                let sampling = sampling_of(&h);
+                (h, sampling)
+            }),
+            chosen.into_iter().map(|(h, _)| {
+                let sampling = sampling_of(&h);
+                (h, sampling)
+            }),
+        );
+        let mut draw =
+            crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
+        let mut player = AnimationPlayer::default();
+        let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
+        // A pause the trees lack has no clip to seek in.
+        let start = pause_length.map_or(0.0, |length| {
+            let phase = draw.pause_phase();
+            if phase < 0.0 { length + phase } else { phase }
+        });
+        transitions
+            .play(
+                &mut player,
+                crate::creature::clipset::PAUSE_ROW,
+                pause_node,
+                std::time::Duration::ZERO,
+            )
+            .repeat()
+            .seek_to(start.max(0.0));
+        // Its clips by animation for the commands it is given: its pause (row 1) where its trees have one, and the others.
+        let clips_by_id = pause_length
+            .map(|length| (1, (pause_node, length)))
+            .into_iter()
+            .chain(
+                ids.iter()
+                    .zip(nodes.iter().zip(&lengths))
+                    .map(|(&id, (&node, &length))| (id, (node, length))),
+            )
+            .collect();
+        // Its speeds (apr_base, as MovementAnimController::LoadAppearance 0x00A6B2B0 read them): it walks at Game_WalkSpeed,
+        // its cycle covering Anim_WalkSpeed.
+        // The speed with a move target is not `LoadAppearance`'s: `GetSpeed` (0x00A63120) reads Game_CbtStrFSpeed itself.
+        let speed_of = |column: &str| {
+            built
+                .appearance
+                .and_then(|a| install.table_number("apr_base.gda", a, column).ok())
+                .map(|v| v as f32)
+        };
+        let walk_speed = moves.walk_speed;
+        let clip_speed = moves.anim_walk_speed;
+        let run_speed = moves.run_speed;
+        let run_clip_speed = moves.anim_run_speed;
+        let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
+        performer.clips.set_trees(base.clone());
+        // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that differ come
+        // after, for theirs.
+        let clips_by_id: HashMap<i32, (AnimationNodeIndex, f32)> = clips_by_id;
+        for (&row, &clip) in &clips_by_id {
+            for &stamp in &stamps {
+                performer.clips.insert_for(stamp, row, clip);
+            }
+        }
+        performer.appearance_row = built.appearance.unwrap_or(0);
+        performer.layers = Some(layers);
+        performer.kinds = kinds;
+        performer.events = draw_events;
+        // Each swing clip's events by its node: the base arrangement's rows', then the other arrangements' clips'.
+        performer.swing_events = clips_by_id
+            .iter()
+            .filter_map(|(row, &(node, _))| swing_events.remove(row).map(|events| (node, events)))
+            .chain(other_swing_events.into_iter().map(|(at, events)| (nodes[at], events)))
+            .collect();
+        performer.cast_events = cast_events;
+        performer.dual_wield = built.record == 3;
+        performer.wield = match built.record {
+            3 => 2,
+            2 => 3,
+            _ => 1,
+        };
+        for (row, stamp, at) in other_rows {
+            performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));
+        }
+        for (row, at) in stop_ids {
+            for &stamp in &stamps {
+                performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));
+            }
+        }
+        performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
+        performer.run = run_at.map(|i| (nodes[i], run_speed / run_clip_speed.max(0.01)));
+        performer.exploring = Some(crate::scripting::performer::Stance {
+            pause: pause_node,
+            walk: performer.walk,
+            speed: walk_speed,
+            clip_speed,
+            run: performer.run,
+            run_speed,
+            run_clip_speed,
+        });
+        let combat_speed = moves.combat_speed;
+        let combat_clip_speed = moves.anim_combat_speed;
+        let fighting_walk = combat_run_at
+            .map(|i| (nodes[i], combat_speed / combat_clip_speed.max(0.01)))
+            .or(performer.walk);
+        let (fighting_speed, fighting_clip_speed) = if combat_run_at.is_some() {
+            (combat_speed, combat_clip_speed)
+        } else {
+            (walk_speed, clip_speed)
+        };
+        performer.fighting = Some(crate::scripting::performer::Stance {
+            pause: combat_pause_at.map_or(pause_node, |i| nodes[i]),
+            walk: fighting_walk,
+            speed: fighting_speed,
+            clip_speed: fighting_clip_speed,
+            run: fighting_walk,
+            run_speed: fighting_speed,
+            run_clip_speed: fighting_clip_speed,
+        });
+        self.commands.entity(entity).insert((
+            player,
+            transitions,
+            AnimationGraphHandle(self.graphs.add(graph)),
+            ClipRest(built.rest.clone()),
+            EyeBind(built.bind.clone()),
+            ctree,
+            performer,
+            Walker {
+                controller: paragon_core::ai::movement::movement_controller::MovementController {
+                    walk_speed,
+                    clip_speed,
+                    run_speed,
+                    run_clip_speed,
+                    orientation: crate::vector::orientation_of(placed.turn),
+                    ..Default::default()
+                },
+                run: run_at.map(|i| nodes[i]),
+                run_lean: lean_at.map(|(l, r)| (nodes[l], nodes[r])),
+                strafe: strafe_at
+                    .zip(speed_of("Game_CbtStrFSpeed").filter(|v| *v > 0.0))
+                    .map(|(at, speed)| StrafeClips {
+                        nodes: at.map(|i| nodes[i]),
+                        speed,
+                        clip_speed: moves.anim_strafe_speed,
+                    }),
+                ..Walker::default()
+            },
+        ));
+        // Its head and eyes turned toward what it looks at (lookat.rs), where its trees have the clips.
+        let _look_phase = daolib_sys::profile::phase("lookat::make");
+        if let Some(look) = crate::creature::lookat::make(
+            install,
+            appearance,
+            built.gender,
+            &built.look_bones,
+            placed.at.x.to_bits() ^ placed.at.y.to_bits().rotate_left(13),
+        ) {
+            self.commands.entity(built.figure).insert(look);
+        }
+        if let Some(face) = built.face.clone() {
+            self.commands.entity(built.figure).insert(face);
+        }
+        // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
+        // Ambient_DoSomething), given as commands; the clips of those are fetched as they are asked
+        // for (scripting/performer.rs's `fetch_clips`).
+    }
+}
+
+/// A body bag's model once its corpse has decayed (`InitBodyBagFromCreature` 0x007526F0 names it, 0x0074CB80, and loads it
+/// as the bag stops being a body bag, `SetIsBodyBag(0)` at 0x0075276D; a body bag still, +0x600, has none): apr_base's
+/// CorpseModel of the appearance cached on it (+0x668), or PLC_BonePile_01_0 where it is empty. The bag is drawn and met
+/// (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
+pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::world::Object) -> Option<String> {
+    if o.state
+        .get(paragon_core::world::objects::placeables::IS_BODY_BAG)
+        .copied()
+        .unwrap_or(0)
+        != 0
+    {
+        return None;
+    }
+    let appearance = *o
+        .state
+        .get(paragon_core::world::doors::BODY_BAG_APPEARANCE)
+        .filter(|&&a| a != 0)?;
+    Some(
+        install
+            .worksheet_cell(2, appearance, "CorpseModel")
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| paragon_core::world::doors::BONE_PILE_MODEL.to_owned()),
+    )
+}
+
+/// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
+/// a body bag): each drawn where the script world has it, with its clips, once.
+pub fn draw_made(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    light: Res<AreaLight>,
+    look: Res<AreaLook>,
+    shown: Res<AreaToShow>,
+    level_lights: Option<Res<LevelLights>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut assets: DrawAssets,
+    (mut bindposes, mut clips, mut graphs): (
+        ResMut<Assets<SkinnedMeshInverseBindposes>>,
+        crate::audio::creature_sound::NamedClips,
+        ResMut<Assets<AnimationGraph>>,
+    ),
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    shown_area: Res<ShownArea>,
+    objects: Query<(
+        Entity,
+        &crate::scripting::ScriptObject,
+        Has<crate::world::interact::Usable>,
+    )>,
+    mut idles: Local<HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>>,
+    // Each object drawn once whether or not it came out (a party member of an add-in whose files cannot be read has
+    // no model, and was tried every frame).
+    mut tried: Local<(Option<Entity>, std::collections::HashSet<(u32, String)>)>,
+) {
+    let (Some(_), Ok(root)) = (&shown.0, roots.single()) else {
+        return;
+    };
+    let Some(area_object) = shown_area.0 else {
+        return;
+    };
+    // A body bag's model once its corpse has decayed.
+    let corpse_model = |id: u32| world.0.get(id).and_then(|o| corpse_model_of(&install.0, o));
+    // Such a bag drawn as nothing before (no model while its corpse lay there) is drawn again with it.
+    let mut drawn = std::collections::HashSet::new();
+    for (entity, o, usable) in &objects {
+        if !usable && corpse_model(o.0).is_some() {
+            commands.entity(entity).despawn();
+        } else {
+            drawn.insert(o.0);
+        }
+    }
+    // An object drawn now is not "tried": when it is let go (redraw_changed: a shape taken, and taken back) it is drawn
+    // again. Only an object that came out as nothing stays tried, so as not to be tried every frame.
+    tried.1.retain(|(id, _)| !drawn.contains(id));
+    let hero = world.0.hero();
+    let made: Vec<(u32, crate::world::area::Placed, bool)> = world
+        .0
+        .ids()
+        .into_iter()
+        .filter(|id| *id != hero && !drawn.contains(id))
+        .filter_map(|id| {
+            let o = world.0.get(id)?;
+            let creature = match o.kind {
+                paragon_core::world::ObjectType::Creature => true,
+                paragon_core::world::ObjectType::Placeable => false,
+                _ => return None,
+            };
+            (o.area == area_object && !o.resref.is_empty()).then(|| {
+                (
+                    id,
+                    crate::world::area::Placed {
+                        template: o.resref.clone(),
+                        tag: o.tag.clone(),
+                        at: o.position.glam(),
+                        turn: Quat::from_rotation_z(o.facing().to_radians()),
+                        active: o.active,
+                        vars: Vec::new(),
+                        floats: Vec::new(),
+                        texts: Vec::new(),
+                        importance: None,
+                        weapons_drawn: false,
+                        state: 0,
+                        rooms: (-1, -1),
+                        map_note: None,
+                        fields: Default::default(),
+                        reactions: Default::default(),
+                        saved: None,
+                    },
+                    creature,
+                )
+            })
+        })
+        .collect();
+    // A level shown again (a new root) has everything to draw anew.
+    if tried.0 != Some(root) {
+        *tried = (Some(root), Default::default());
+    }
+    let made: Vec<_> = made
+        .into_iter()
+        .map(|(id, placed, creature)| (id, placed, creature, (!creature).then(|| corpse_model(id)).flatten()))
+        .filter(|(id, placed, _, model)| {
+            tried
+                .1
+                .insert((*id, model.clone().unwrap_or_else(|| placed.template.clone())))
+        })
+        .collect();
+    if made.is_empty() {
+        return;
+    }
+    let (lamps, fills_from) = level_lights
+        .as_ref()
+        .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
+    let mut loader = Loader {
+        install: &install.0,
+        shared: install.0.clone(),
+        definitions: &definitions.0,
+        meshes: &mut assets.meshes,
+        standard: &mut assets.standard,
+        statics: &mut assets.statics,
+        terrains: &mut assets.terrains,
+        skies: &mut assets.skies,
+        clouds: &mut assets.clouds,
+        vistas: &mut assets.vistas,
+        distortions: &mut assets.distortions,
+        waters: &mut assets.waters,
+        flows: &mut assets.flows,
+        lavas: &mut assets.lavas,
+        characters: &mut assets.characters,
+        images: &mut assets.images,
+        defaults: &defaults,
+        lamps,
+        probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
+        look: *look,
+        cache: Cache::default(),
+        pending: Vec::new(),
+    };
+    // Each creature's looks, and its files made ready on the pool while those before it are drawn.
+    let looks: Vec<Option<daolib_sys::Look>> = made
+        .iter()
+        .map(|(id, _, creature, model)| {
+            (model.is_none() && *creature)
+                .then(|| creature_look(&install.0, &world.0, *id))
+                .flatten()
+        })
+        .collect();
+    loader.prepare_creatures(
+        made.iter()
+            .zip(&looks)
+            .filter(|((_, _, creature, model), _)| model.is_none() && *creature)
+            .map(|((_, placed, _, _), look)| (placed.template.clone(), look.clone())),
+    );
+    let mut d = Drawing {
+        loader: &mut loader,
+        commands: &mut commands,
+        bindposes: &mut bindposes,
+        clips: &mut clips.assets,
+        names: &mut clips.names,
+        graphs: &mut graphs,
+        idles: &mut idles,
+        lights: level_lights.as_deref(),
+        ambient: light.ambient,
+        fills_from,
+        root,
+        made_clips: Vec::new(),
+    };
+    // The placeables whose model was made here, for `CCPlaceable::OnModelReady` (0x00751FB0) once all are drawn.
+    let mut modelled: Vec<u32> = Vec::new();
+    for ((id, placed, creature, model), look) in made.into_iter().zip(looks) {
+        let entity = if let Some(model) = model {
+            let (entity, _) = d.draw_placeable_as(&placed, &model);
+            d.commands.entity(entity).insert(crate::world::interact::Usable);
+            modelled.push(id);
+            entity
+        } else if creature {
+            let (entity, built) = d.draw_creature(&placed, look.as_ref());
+            d.animate_creature(entity, &placed, &built);
+            entity
+        } else {
+            match d.draw_placeable(&placed) {
+                Some((entity, _)) => {
+                    d.commands.entity(entity).insert(crate::world::interact::Usable);
+                    modelled.push(id);
+                    entity
+                }
+                // Drawn as nothing, but known, so as not to be tried again.
+                None => d.place(format!("placeable {}", placed.template), &placed),
+            }
+        };
+        d.commands.entity(entity).insert(crate::scripting::ScriptObject(id));
+        if !placed.active {
+            d.commands.entity(entity).insert(Visibility::Hidden);
+        }
+        info!(
+            "drawn as made: {} {}",
+            if creature { "creature" } else { "placeable" },
+            placed.template
+        );
+    }
+    for id in modelled {
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| f.on_model_ready(id, false));
+    }
+}
+
+/// A model drawn whole under its entity once it is added, lit as an object at `at` (the game's space): an arrow's
+/// (arrows.rs, prj_base's ModelName), whose mesh an effect's model (render/vfx/start.rs's ModelEffect: its emitters and lights)
+/// does not draw.
+#[derive(Component, Clone, Debug)]
+pub struct DrawModel {
+    pub model: String,
+    pub at: Vec3,
+}
+
+/// Each `DrawModel` added: its model's tree spawned under it, as a placeable's is.
+pub fn draw_models(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    light: Res<AreaLight>,
+    look: Res<AreaLook>,
+    level_lights: Option<Res<LevelLights>>,
+    mut assets: DrawAssets,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    added: Query<(Entity, &DrawModel), Added<DrawModel>>,
+) {
+    if added.is_empty() {
+        return;
+    }
+    let (lamps, _) = level_lights
+        .as_ref()
+        .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
+    let mut loader = Loader {
+        install: &install.0,
+        shared: install.0.clone(),
+        definitions: &definitions.0,
+        meshes: &mut assets.meshes,
+        standard: &mut assets.standard,
+        statics: &mut assets.statics,
+        terrains: &mut assets.terrains,
+        skies: &mut assets.skies,
+        clouds: &mut assets.clouds,
+        vistas: &mut assets.vistas,
+        distortions: &mut assets.distortions,
+        waters: &mut assets.waters,
+        flows: &mut assets.flows,
+        lavas: &mut assets.lavas,
+        characters: &mut assets.characters,
+        images: &mut assets.images,
+        defaults: &defaults,
+        lamps,
+        probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
+        look: *look,
+        cache: Cache::default(),
+        pending: Vec::new(),
+    };
+    for (entity, drawn) in &added {
+        let lighting = match level_lights.as_deref() {
+            Some(lights) => lights.for_object(drawn.at + Vec3::Z, 1.5, light.ambient),
+            None => ObjectLighting {
+                lamps: Vec::new(),
+                ambient: light.ambient,
+                probe: None,
+                owner_prop: false,
+            },
+        };
+        let mut own = Assembly::default();
+        spawn_model_tree(
+            &mut loader,
+            &mut commands,
+            &mut bindposes,
+            entity,
+            &drawn.model,
+            &lighting,
+            None,
+            &mut own,
+            true,
+        );
+    }
+}
+
+/// The asset stores a level's drawing adds to, as one system parameter.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct DrawAssets<'w> {
+    pub(super) meshes: ResMut<'w, Assets<Mesh>>,
+    pub(super) standard: ResMut<'w, Assets<StandardMaterial>>,
+    pub(super) statics: ResMut<'w, Assets<DaoStatic>>,
+    pub(super) terrains: ResMut<'w, Assets<crate::render::material::terrain::DaoTerrain>>,
+    pub(super) skies: ResMut<'w, Assets<crate::render::material::sky::DaoSky>>,
+    pub(super) clouds: ResMut<'w, Assets<crate::render::material::sky::DaoClouds>>,
+    pub(super) vistas: ResMut<'w, Assets<crate::render::material::terrain::DaoVista>>,
+    pub(super) distortions: ResMut<'w, Assets<crate::render::material::distortion::DaoDistortion>>,
+    pub(super) waters: ResMut<'w, Assets<crate::render::material::water::DaoWater>>,
+    pub(super) flows: ResMut<'w, Assets<crate::render::material::water::DaoFlowingWater>>,
+    pub(super) lavas: ResMut<'w, Assets<crate::render::material::water::DaoLava>>,
+    pub(super) characters: ResMut<'w, Assets<crate::render::material::character::DaoCharacter>>,
+    pub(super) images: ResMut<'w, Assets<Image>>,
+}

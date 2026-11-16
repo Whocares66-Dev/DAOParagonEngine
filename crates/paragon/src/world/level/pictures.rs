@@ -1,0 +1,478 @@
+//! The load's pictures: the textures read and decoded, the figures' bakes, made on the task pool or at once,
+//! and their samplers.
+
+use crate::convert;
+use crate::render::state::Sampler;
+use crate::world::level::lights::ObjectLighting;
+use crate::world::level::loader::Loader;
+use crate::world::level::material_object::MaterialObject;
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
+use bevy::prelude::*;
+use daolib_sys::Index;
+use paragon_core::rendering::texture_manager::{
+    MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load,
+};
+
+/// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture as
+/// many times as it is asked for, so that it stays the hash of the pictures the figures are drawn with, as before the
+/// bakes were shared.
+pub static REUSED_BAKES: std::sync::Mutex<Vec<AssetId<Image>>> = std::sync::Mutex::new(Vec::new());
+
+/// What a figure's face or hair is baked from: the files of its textures.
+#[derive(Clone, Debug)]
+pub(super) enum Bake {
+    Hair(String),
+    Face {
+        diffuse: String,
+        mask: String,
+        age: Option<String>,
+        stubble: Option<String>,
+        emotions: [Option<String>; 2],
+        tattoo: Option<String>,
+    },
+}
+
+/// A figure's tinted bake (convert.rs), in sRGB.
+fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image, String> {
+    let _phase = daolib_sys::profile::phase("tinted bake (pool)");
+    let read = |file: &str| install.read(file).map_err(|e| e.to_string());
+    match kind {
+        Bake::Hair(packed) => convert::tinted_hair(&read(&packed)?, &look.tint),
+        Bake::Face {
+            diffuse,
+            mask,
+            age,
+            stubble,
+            emotions,
+            tattoo,
+        } => {
+            let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
+            let (age, stubble, tattoo) = (optional(age), optional(stubble), optional(tattoo));
+            let emotions = emotions.map(optional);
+            let (diffuse, mask) = (read(&diffuse)?, read(&mask)?);
+            convert::tinted_face(
+                &convert::FaceTextures {
+                    diffuse: &diffuse,
+                    mask: &mask,
+                    age: age.as_deref(),
+                    stubble: stubble.as_deref(),
+                    emotions: [emotions[0].as_deref(), emotions[1].as_deref()],
+                    tattoo: tattoo.as_deref(),
+                },
+                look,
+            )
+        }
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Pictures being made on the task pool: their handles, reserved in `Assets<Image>`, and the work, which gives a picture
+/// for each (issue #93).
+pub(super) struct Pending {
+    pub(super) handles: Vec<Handle<Image>>,
+    pub(super) task: Work,
+}
+
+/// What makes a load's pictures (from the install).
+type PictureWork = Box<dyn FnOnce() -> Result<Vec<Image>, String> + Send>;
+
+/// A picture's work, on the pool or (PARAGON_LOAD_SYNC, for comparing) done at once.
+pub(super) enum Work {
+    Pool(crate::world::pool::Waiting<Result<Vec<Image>, String>>),
+    Done(Result<Vec<Image>, String>),
+}
+
+impl Work {
+    /// The work begun: on the pool, or at once with PARAGON_LOAD_SYNC.
+    fn start(work: PictureWork) -> Work {
+        if std::env::var_os("PARAGON_LOAD_SYNC").is_some() {
+            Work::Done(work())
+        } else {
+            Work::Pool(crate::world::pool::spawn(move || daolib_sys::profile::on_pool(work)))
+        }
+    }
+
+    /// What it made.
+    pub(super) fn made(self) -> Result<Vec<Image>, String> {
+        match self {
+            Work::Pool(task) => task.wait().unwrap_or_else(|| Err("its work failed".into())),
+            Work::Done(made) => made,
+        }
+    }
+}
+
+/// Puts what a picture's work made into the assets under its handles; a failed one leaves a black pixel and a warning.
+/// PARAGON_PROFILE: a picture's size, format and bytes as one number, for the picture hashes.
+pub fn picture_hash(image: &Image) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (
+        image.texture_descriptor.size,
+        image.texture_descriptor.format,
+        image.texture_descriptor.mip_level_count,
+    )
+        .hash(&mut hasher);
+    image.data.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// PARAGON_PROFILE: the pictures the loads' work has made so far (issue #93), counted as each is put into the assets:
+/// how many, and the sum of their hashes. Unlike the first frame's hash of the assets, it does not depend on which of
+/// the first frame's systems ran before the report.
+static PICTURES_MADE: std::sync::Mutex<(usize, u64)> = std::sync::Mutex::new((0, 0));
+
+/// PARAGON_PROFILE: logs [`PICTURES_MADE`].
+pub fn report_pictures(when: &str) {
+    if daolib_sys::profile::enabled() {
+        let (count, sum) = *PICTURES_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        info!("pictures made by the loads {when}: {count}, hash {sum:016x}");
+    }
+}
+
+pub(super) fn put_pictures(images: &mut Assets<Image>, ids: &[AssetId<Image>], made: Result<Vec<Image>, String>) {
+    match made {
+        Ok(made) if made.len() == ids.len() => {
+            for (&id, image) in ids.iter().zip(made) {
+                if daolib_sys::profile::enabled() {
+                    let mut made = PICTURES_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    made.0 += 1;
+                    made.1 = made.1.wrapping_add(picture_hash(&image));
+                }
+                let _ = images.insert(id, image);
+            }
+        }
+        other => {
+            warn!("a picture was not made: {}", other.err().unwrap_or_default());
+            for &id in ids {
+                let black = Image::new_fill(
+                    bevy::render::render_resource::Extent3d::default(),
+                    bevy::render::render_resource::TextureDimension::D2,
+                    &[0, 0, 0, 255],
+                    bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+                    RenderAssetUsages::RENDER_WORLD,
+                );
+                let _ = images.insert(id, black);
+            }
+        }
+    }
+}
+
+impl Loader<'_> {
+    /// `count` pictures made by `work` on the task pool, under handles reserved now and filled by [`Self::finish`].
+    fn later(
+        &mut self,
+        count: usize,
+        work: impl FnOnce(&Index) -> Result<Vec<Image>, String> + Send + 'static,
+    ) -> Vec<Handle<Image>> {
+        let handles: Vec<Handle<Image>> = (0..count).map(|_| self.images.reserve_handle()).collect();
+        let install = self.shared.clone();
+        let work: PictureWork = Box::new(move || work(&install));
+        self.pending.push(Pending {
+            handles: handles.clone(),
+            task: Work::start(work),
+        });
+        handles
+    }
+
+    /// A texture a material object names, decoded as sRGB for Bevy's own materials, or as stored for the game's
+    /// shaders, which work in gamma space. One the install has no copy of is the game's `default_missing.dds`, as
+    /// TextureManager::Load (GOG 0x00845D80, ID 22934) answers a name it does not find (0x008461AE-0x008461FB: it
+    /// loads again under "default_missing", the global 0x00C39DA0; DAOLib dev/GUI.md); a material object instance
+    /// takes its textures through it (the call at 0x004F5D30). dirtrocks.mao names ter_dirtrock_*.dds, which no
+    /// source of the install has: the game draws them so, a flat grey. Read with DefaultState.sta's sampler, for a picture
+    /// no pass of the game's samples ([`Self::object_image`] takes a pass's).
+    fn image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
+        self.image_sampled(name, srgb, Sampler::LINEAR_WRAP)
+    }
+
+    /// The texture `name` a material object binds to its parameter `slot`, as stored, with the sampler its pass gives that
+    /// parameter ([`MaterialObject::sampler`]).
+    pub(super) fn object_image(&mut self, object: &MaterialObject, slot: &str, name: &str) -> Option<Handle<Image>> {
+        self.image_sampled(name, false, object.sampler(slot))
+    }
+
+    /// [`Self::image`] with a sampler: the Image holds the sampler in Bevy, so it is part of the cache's key.
+    fn image_sampled(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
+        self.find_image(name, srgb, sampler)
+    }
+
+    /// TextureManager::Load 0x00845D80: core's `texture_manager_load` over the install, kept under core's
+    /// `texture_cache_name` (with the decoding and sampler Bevy's Image holds). A name with no resource is the missing
+    /// texture's own load (0x008461D4), kept under this name too (0x00846246). A blank texture (an empty name) is none
+    /// here: no picture to bind.
+    ///
+    /// Not here, as Paragon's Loader is the one owner of its cache and reads every texture on its task pool: the
+    /// loading mode (`flags`, 0x00845DC0; `allowAsync` and the queue's tests, 0x0084635F), which gives the same
+    /// texture either way; the lock on the cache (0x00845E77) and the two threads' loading names (0x00845EBD); and the
+    /// blank texture's own fields (0x00846032).
+    fn find_image(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
+        let key = (texture_cache_name(name), srgb, sampler);
+        if let Some(found) = self.cache.images.get(&key) {
+            return found.clone();
+        }
+        let image = match texture_manager_load(name, |f| self.install.has(f)) {
+            TextureLoad::File(file) => self.read_image_later(file, srgb, sampler),
+            TextureLoad::Missing => {
+                self.cache
+                    .missing
+                    .push(format!("{name}: no resource {name} ({MISSING_TEXTURE} drawn)"));
+                self.find_image(MISSING_TEXTURE, srgb, sampler)
+            }
+            TextureLoad::None => {
+                self.cache.missing.push(format!("{name}: no resource {name}"));
+                None
+            }
+            TextureLoad::Blank => None,
+        };
+        self.cache.images.insert(key, image.clone());
+        image
+    }
+
+    /// A texture, or none where the install has no copy of it: what Paragon names itself (a room's lightmap atlas),
+    /// whose absence it answers with its own default.
+    pub(super) fn image_or_none(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
+        self.find_image_or_none(name, srgb, sampler)
+    }
+
+    fn find_image_or_none(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
+        let key = (Self::dds(name), srgb, sampler);
+        if let Some(found) = self.cache.images.get(&key) {
+            return found.clone();
+        }
+        // A texture the install has no copy of is missing now, as it was.
+        let image = if self.install.has(&key.0) {
+            self.read_image_later(key.0.clone(), srgb, sampler)
+        } else {
+            self.cache.missing.push(format!("{}: no resource {}", key.0, key.0));
+            None
+        };
+        self.cache.images.insert(key, image.clone());
+        image
+    }
+
+    /// The texture `file` of the install, read and decoded on the pool.
+    fn read_image_later(&mut self, file: String, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
+        self.later(1, move |install| {
+            read_image_sampled(install, &file, srgb, sampler).map(|i| vec![i])
+        })
+        .pop()
+    }
+
+    /// A texture `name` bound to a material object's (`material`, a .mao's name) parameter `slot`, under the sampler its
+    /// pass gives that parameter ([`Self::object_image`]); DefaultState.sta's where the object does not load.
+    pub(super) fn material_texture(&mut self, material: &str, slot: &str, name: &str) -> Option<Handle<Image>> {
+        let lower = material.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        match self.object(&key) {
+            Some(object) => self.object_image(&object, slot, name),
+            None => self.image(name, false),
+        }
+    }
+
+    /// A texture's file name in lower case, with its extension.
+    fn dds(name: &str) -> String {
+        let mut file = name.to_ascii_lowercase();
+        if !file.ends_with(".dds") {
+            file.push_str(".dds");
+        }
+        file
+    }
+
+    /// `smpGore`: gore_default.dds, the volume the blood is read from (`creature/gore.rs`), as stored; the white volume where
+    /// the install has none.
+    pub(super) fn gore_map(&mut self) -> Handle<Image> {
+        // The volume holds its own sampler (`read_volume`: smpGore's states), whatever the key's.
+        self.image_or_none("gore_default", false, Sampler::LINEAR_WRAP)
+            .unwrap_or_else(|| self.defaults.gore.clone())
+    }
+
+    /// The reflection cube of a figure's probe, as a cube image once a file; the black cube where
+    /// there is none or it does not read.
+    pub(super) fn probe_cube(&mut self, lighting: &ObjectLighting) -> Handle<Image> {
+        let Some(name) = lighting
+            .probe
+            .map(|i| self.probes[i].cube.clone())
+            .filter(|c| !c.is_empty())
+        else {
+            return self.defaults.black_cube.clone();
+        };
+        let mut file = name.to_ascii_lowercase();
+        if !file.ends_with(".dds") {
+            file.push_str(".dds");
+        }
+        if let Some(found) = self.cache.cubes.get(&file) {
+            return found.clone().unwrap_or_else(|| self.defaults.black_cube.clone());
+        }
+        let made = self
+            .install
+            .read(&file)
+            .and_then(|b| daolib_sys::Cube::decode(&b))
+            .map(|cube| self.images.add(convert::cube_image(&cube)))
+            .map_err(|e| self.cache.missing.push(format!("{file}: {e}")))
+            .ok();
+        self.cache.cubes.insert(file, made.clone());
+        made.unwrap_or_else(|| self.defaults.black_cube.clone())
+    }
+
+    /// A tinted bake made on the pool, its pixels as stored (the character shader works in the game's gamma space).
+    pub(super) fn bake(&mut self, kind: Bake, look: &convert::FaceLook) -> Handle<Image> {
+        let look = look.clone();
+        self.later(1, move |install| {
+            let mut stored = baked(install, kind, &look)?;
+            stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+            Ok(vec![stored])
+        })
+        .remove(0)
+    }
+}
+
+/// The sampler of a picture as Bevy's `Image` holds it (render/state.rs's [`Sampler`]: in Bevy the sampler belongs to
+/// the `Image`, so it is part of the loader's key for a picture).
+fn picture_sampler(sampler: Sampler) -> ImageSampler {
+    ImageSampler::Descriptor(sampler.descriptor())
+}
+
+/// A texture of the game's (`<name>.dds`), decoded as sRGB for Bevy's own materials, or as stored
+/// for the game's shaders, which work in gamma space; tiling, linear (DefaultState.sta's stages).
+pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, String> {
+    read_image_sampled(install, file, srgb, Sampler::LINEAR_WRAP)
+}
+
+/// [`read_image`] with the sampler its pass gives it.
+fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler) -> Result<Image, String> {
+    let _phase = daolib_sys::profile::phase("read_image (Bevy dds decode)");
+    let bytes = install.read(file).map_err(|e| e.to_string())?;
+    if let Some(volume) = read_volume(&bytes) {
+        return Ok(volume);
+    }
+    // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
+    // packed texture; 10,606 of the install's) through core's decoder: Bevy's DDS reading of
+    // it gives the channels in another order, which turned the hair's cover (its blue) to
+    // nothing. So too a plain 24 (R8G8B8, 48 of them: default_gray50, water_bump_h), which wgpu
+    // has no format for; the game widens it to 4 bytes (the table at 0x00B2B3E0).
+    let plain_bits = (bytes.len() > 92).then(|| u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]));
+    let plain =
+        matches!(plain_bits, Some(16 | 24)) && u32::from_le_bytes([bytes[84], bytes[85], bytes[86], bytes[87]]) == 0;
+    if plain && let Ok(picture) = daolib_sys::Picture::decode(&bytes, false) {
+        use bevy::render::render_resource::TextureFormat;
+        let format = if srgb {
+            TextureFormat::Rgba8UnormSrgb
+        } else {
+            TextureFormat::Rgba8Unorm
+        };
+        let mut image = convert::with_mips(&picture, format, |_| {});
+        image.sampler = picture_sampler(sampler);
+        return Ok(image);
+    }
+    // By the file's own extension: TextureManager::Load 0x00845D80 takes a .tga, .png or .jpg where there is no .dds.
+    let extension = file.rsplit_once('.').map_or("dds", |(_, extension)| extension);
+    Image::from_buffer(
+        &bytes,
+        ImageType::Extension(extension),
+        CompressedImageFormats::BC,
+        srgb,
+        // The pass's sampler: most of the game's textures tile (a wall's coordinates run from -4.9 to 3.75), as its
+        // states' samplers wrap; Bevy's linear sampler clamps at the edge, which smears the last texel across.
+        picture_sampler(sampler),
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// A volume texture (a DDS with the volume cap, `DDSCAPS2_VOLUME`) of one 8-bit channel with no mips, as `gore_default.dds` is
+/// (512 x 512 x 4, L8): the slices one after the other, read as stored. Bevy's DDS reading has no 8-bit luminance; none of the
+/// install's other volumes is read. Its sampler, smpGore, is named in the states of every material that has it (49 of the
+/// install's states.erf `.sta`s, e.g. Weapon.sta, Character.sta): linear in min, mag and mip, wrap in U and V, clamp in W.
+fn read_volume(bytes: &[u8]) -> Option<Image> {
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    if bytes.get(..4)? != b"DDS " || word(112)? & 0x0020_0000 == 0 {
+        return None;
+    }
+    let (height, width, depth) = (word(12)?, word(16)?, word(24)?);
+    // The pixel format: luminance (0x20000), 8 bits.
+    if word(80)? & 0x0002_0000 == 0 || word(88)? != 8 {
+        return None;
+    }
+    let size = usize::try_from(width * height * depth).ok()?;
+    let data = bytes.get(128..128 + size)?.to_vec();
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let mut image = Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: depth,
+        },
+        TextureDimension::D3,
+        data,
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::ClampToEdge,
+        ..ImageSamplerDescriptor::linear()
+    });
+    Some(image)
+}
+
+#[cfg(test)]
+mod volume_sampler_tests {
+    use super::read_volume;
+    use bevy::image::{ImageAddressMode, ImageSampler};
+
+    /// A DDS volume of one 8-bit luminance channel, 1 x 1 x 2, as `gore_default.dds` is made.
+    fn volume() -> Vec<u8> {
+        let mut bytes = vec![0u8; 128 + 2];
+        bytes[..4].copy_from_slice(b"DDS ");
+        bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&1u32.to_le_bytes());
+        bytes[24..28].copy_from_slice(&2u32.to_le_bytes());
+        bytes[80..84].copy_from_slice(&0x0002_0000u32.to_le_bytes());
+        bytes[88..92].copy_from_slice(&8u32.to_le_bytes());
+        bytes[112..116].copy_from_slice(&0x0020_0000u32.to_le_bytes());
+        bytes
+    }
+
+    /// smpGore in every `.sta` that has it (states.erf): wrap in U and V, clamp in W.
+    #[test]
+    fn the_gore_volume_wraps_in_u_and_v_and_clamps_in_w() {
+        let image = read_volume(&volume()).expect("a luminance volume reads");
+        let ImageSampler::Descriptor(sampler) = &image.sampler else {
+            panic!("the volume has its own sampler");
+        };
+        assert_eq!(sampler.address_mode_u, ImageAddressMode::Repeat);
+        assert_eq!(sampler.address_mode_v, ImageAddressMode::Repeat);
+        assert_eq!(sampler.address_mode_w, ImageAddressMode::ClampToEdge);
+    }
+}
+
+#[cfg(test)]
+mod set_max_anisotropy_tests {
+    use super::{Sampler, picture_sampler};
+    use bevy::image::{ImageAddressMode, ImageSampler};
+
+    /// D3DGraphicsDriver::SetMaxAnisotropy (slot 94, 0x0086B510) has no caller, so the driver's +0x10C stays at the 1 of
+    /// the constructor (0x0086BAD5) and every sampler is reset to it (0x0086FD5E): a picture's sampler has a maximum
+    /// anisotropy of 1, however it is addressed. D3DGraphicsDriver::GetMaxAnisotropy (slot 95, 0x0086B520) gives that
+    /// +0x10C as it stands, unclamped, so the 1 is the one value every sampler carries.
+    #[test]
+    fn every_picture_sampler_keeps_the_constructors_anisotropy_of_one() {
+        for (sampler, mode) in [
+            (Sampler::LINEAR_WRAP, ImageAddressMode::Repeat),
+            (Sampler::LINEAR_CLAMP, ImageAddressMode::ClampToEdge),
+        ] {
+            let ImageSampler::Descriptor(sampler) = picture_sampler(sampler) else {
+                panic!("a picture has its own sampler");
+            };
+            assert_eq!(sampler.anisotropy_clamp, 1);
+            assert_eq!(sampler.address_mode_u, mode);
+            assert_eq!(sampler.address_mode_v, mode);
+        }
+    }
+}

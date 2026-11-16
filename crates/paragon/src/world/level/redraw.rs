@@ -1,0 +1,285 @@
+//! A creature drawn again where it stands: an appearance changed, a cut's clothes, the hero's looks.
+
+use crate::world::level::Install;
+use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
+use crate::world::level::hero::{Player, Walker, spawn_character};
+use bevy::prelude::*;
+
+/// A creature whose appearance the scripts changed (a shape taken, SetAppearanceType) let go, for
+/// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero).
+pub fn redraw_changed(
+    mut commands: Commands,
+    world: Res<crate::scripting::ScriptWorld>,
+    creatures: Query<(Entity, &crate::scripting::ScriptObject, &DrawnAs), Without<Player>>,
+) {
+    if !world.is_changed() {
+        return;
+    }
+    for (entity, object, drawn) in &creatures {
+        if let Some(o) = world.0.get(object.0)
+            && o.appearance > 0
+            && o.appearance != drawn.0
+        {
+            info!("{} changes shape: appearance {} to {}", o.tag, drawn.0, o.appearance);
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// The inventory byte of the cut a creature is drawn for (`character::CUT_WORN`); absent for one drawn in everything.
+#[derive(Component)]
+pub struct DrawnWorn(Option<i32>);
+
+/// The items in a creature's weapon hands (slots 0 and 1 of its active set) as its figure was drawn: its animation set, swing
+/// events and draw clips are the weapon style's tree's (`ChooseWeaponSetRecord` 0x007C3500 from `RefreshWeaponStyleTrees`
+/// 0x006B8D40), so a creature whose hands hold others than these is drawn again (`redraw_worn`), as `OnItemEquipped` rebuilds
+/// the model and the trees (0x006C16E0).
+#[derive(Component, PartialEq, Eq)]
+pub struct DrawnHands(Vec<(i32, u32)>);
+
+/// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures` dresses
+/// it, in these looks.
+#[derive(Component)]
+pub struct Redress(pub(super) daolib_sys::Look);
+
+/// A creature other than the hero whose cut changed what it wears, drawn again in place where that changes its looks
+/// (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; a bareheaded creature in a cut that takes
+/// helmets off stays as it is). The hero's is `redraw_hero`.
+pub fn redraw_worn(
+    mut commands: Commands,
+    install: Res<Install>,
+    world: Res<crate::scripting::ScriptWorld>,
+    creatures: Query<
+        (
+            Entity,
+            &crate::scripting::ScriptObject,
+            Option<&DrawnWorn>,
+            Option<&DrawnHands>,
+        ),
+        (With<DrawnAs>, Without<Player>),
+    >,
+) {
+    use crate::creature::character::{template_look, worn_items};
+    use paragon_core::animation::character::{CUT_WORN, cut_keeps, wears_otherwise};
+    if !world.is_changed() {
+        return;
+    }
+    for (entity, object, drawn, hands) in &creatures {
+        let Some(o) = world.0.get(object.0) else { continue };
+        let (now, was) = (o.state.get(CUT_WORN).copied(), drawn.and_then(|d| d.0));
+        let held = DrawnHands(
+            [0, 1]
+                .into_iter()
+                .filter_map(|slot| o.equipped.get(&slot).map(|&item| (slot, item)))
+                .collect(),
+        );
+        // The first look at a creature takes the hands it was drawn with; a change after that is a weapon switch or an equip.
+        let rearmed = match hands {
+            Some(drawn) => *drawn != held,
+            None => {
+                commands.entity(entity).insert(DrawnHands(held.0.clone()));
+                false
+            }
+        };
+        if now == was && !rearmed {
+            continue;
+        }
+        commands.entity(entity).insert(DrawnWorn(now));
+        if rearmed {
+            commands.entity(entity).insert(held);
+        }
+        // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not touched.
+        let Some(mut look) = template_look(&install.0, &o.resref, worn_items(&world.0, object.0)) else {
+            continue;
+        };
+        if o.appearance > 0 && o.appearance != look.appearance {
+            continue;
+        }
+        if !rearmed && !wears_otherwise(look.equipment.iter().map(|item| item.slot), now, was) {
+            continue;
+        }
+        look.equipment
+            .retain(|item| now.is_none_or(|i| cut_keeps(i, item.slot)));
+        info!(
+            "{} wears otherwise (a cut, or other weapons in hand): drawn again",
+            o.tag
+        );
+        commands
+            .entity(entity)
+            .despawn_related::<Children>()
+            .remove::<crate::creature::figure::Animation>()
+            .insert(Redress(look));
+    }
+}
+
+/// A creature drawn again with a performer and walker already made for the new figure (`animate_creature`): the old ones take the new
+/// figure's clips and cycles (`refigure`), keeping its commands, its walk and its combat stance, and its new player starts in the
+/// pause it should be in.
+pub(super) fn keep_through_redress(
+    world: &mut World,
+    entity: Entity,
+    old: crate::scripting::performer::Performer,
+    old_walk: Walker,
+) {
+    let install = world.get_resource::<Install>().cloned();
+    let Ok(mut e) = world.get_entity_mut(entity) else {
+        return;
+    };
+    let tree = e.get::<ClipTree>().copied();
+    let Some(mut performer) = e.get_mut::<crate::scripting::performer::Performer>() else {
+        return;
+    };
+    let new = std::mem::replace(&mut *performer, old);
+    // The rows the animation set's list finds in the files, for the clips the figure made to be the list's.
+    let shape_changed = performer.refigure(new, |set, row| {
+        install
+            .as_ref()
+            .zip(tree.as_ref())
+            .and_then(|(i, t)| crate::scripting::performer::tree_file(&i.0, t, set, row))
+    });
+    let stance = performer.in_combat().then_some(performer.fighting).flatten();
+    if let Some(to) = stance {
+        performer.pause = to.pause;
+        if performer.walk.is_some() {
+            performer.walk = to.walk;
+            performer.run = to.run;
+        }
+    }
+    let mut pause = performer.pause;
+    // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
+    let level = e
+        .get::<crate::scripting::ScriptObject>()
+        .map(|o| o.0)
+        .zip(e.world().get_resource::<crate::scripting::ScriptWorld>())
+        .map(|(id, w)| {
+            paragon_core::rendering::model_node::lod_of_band(paragon_core::game::party::band(&w.0, id)) as i32
+        });
+    if let Some(mut walker) = e.get_mut::<Walker>() {
+        let new = std::mem::replace(&mut *walker, old_walk);
+        walker.refigure(new);
+        walker.model_lod = level;
+        if let Some(to) = stance {
+            pause = to.pause;
+            walker.walk = to.walk.map(|(node, _)| node);
+            walker.run = to.run.map(|(node, _)| node);
+            walker.pause = Some(to.pause);
+            walker.walk_speed = to.speed;
+            walker.clip_speed = to.clip_speed;
+            walker.run_speed = to.run_speed;
+            walker.run_clip_speed = to.run_clip_speed;
+        }
+    }
+    // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop` 0x00A63AF0); a cut's
+    // clothes or other weapons keep the row, and the walk goes on.
+    if shape_changed {
+        if let Ok((mut performer, mut walker)) =
+            e.get_components_mut::<(&mut crate::scripting::performer::Performer, &mut Walker)>()
+        {
+            crate::scripting::performer::stop_controller_hard(&mut performer, &mut walker);
+        }
+        e.remove::<crate::creature::root_motion::RootMotion>();
+    }
+    let mut player = AnimationPlayer::default();
+    let mut transitions = install
+        .as_ref()
+        .map_or_else(crate::creature::clipset::ClipSet::new, |i| {
+            crate::creature::clipset::ClipSet::of_install(&i.0)
+        });
+    transitions
+        .play(
+            &mut player,
+            crate::creature::clipset::PAUSE_ROW,
+            pause,
+            std::time::Duration::ZERO,
+        )
+        .repeat();
+    e.insert((player, transitions));
+}
+
+/// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what
+/// it has equipped.
+pub fn redraw_hero(world: &mut World) {
+    // A hero made again (`ResetForCharGen` 0x0069E120 deletes the hero and makes a new creature) is the one walked.
+    let hero = world.resource::<crate::scripting::ScriptWorld>().0.hero();
+    let mut walked = world.query_filtered::<&mut crate::scripting::ScriptObject, With<Player>>();
+    for mut o in walked.iter_mut(world) {
+        if o.0 != hero {
+            o.0 = hero;
+        }
+    }
+    let look = crate::creature::character::hero_look(&world.resource::<crate::scripting::ScriptWorld>().0);
+    let mut players = world.query_filtered::<(Entity, Option<&HeroDrawnFrom>), With<Player>>();
+    let Some((entity, drawn)) = players.iter(world).next().map(|(e, d)| (e, d.map(|d| d.0.clone()))) else {
+        return;
+    };
+    if !hero_needs_redraw(drawn.as_ref().and_then(Option::as_ref), look.as_ref()) {
+        return;
+    }
+    info!("the hero's looks change: drawn again");
+    // Only the figure goes (figure.rs): its meshes and skeleton, what is bound to its bones and every component that names
+    // them, which are the figure's own, and the animation that played on it. The creature's entity stays with everything it
+    // is doing (its commands' components, its walk, its pose: they name animations by row), and spawn_character dresses it
+    // again (#129's follow-up: a shape taken mid-cast restarted the cast and undid the form).
+    crate::creature::figure::take_away(world, entity);
+    world.insert_resource(Redraw(entity));
+    if let Err(e) = world.run_system_cached(spawn_character) {
+        warn!("the hero drawn again: {e}");
+    }
+    world.remove_resource::<Redraw>();
+}
+
+/// The hero being drawn again (`redraw_hero`): spawn_character dresses this entity instead of making one.
+#[derive(Resource)]
+pub struct Redraw(pub(super) Entity);
+
+/// The looks the hero was drawn from: none where it was drawn before the scripts made it (a game begun directly in an
+/// area is made a second in, after the level's stand-in figure, which has no appearance and so no pause clip: a
+/// creature the scripts' commands cannot move, issue #129).
+#[derive(Component)]
+pub struct HeroDrawnFrom(pub Option<daolib_sys::Look>);
+
+/// Whether the hero is drawn again: its looks now are not what it was drawn from (a stand-in, a shape taken, an
+/// item changed). Never for no looks (a level shown without scripts keeps its figure).
+fn hero_needs_redraw(drawn: Option<&daolib_sys::Look>, now: Option<&daolib_sys::Look>) -> bool {
+    now.is_some() && drawn != now
+}
+
+#[cfg(test)]
+mod hero_redraw_tests {
+    use super::hero_needs_redraw;
+    use daolib_sys::Look;
+
+    fn look(appearance: i32) -> Look {
+        Look {
+            appearance,
+            gender: 1,
+            head_morph: String::new(),
+            hair_color: 0,
+            skin_tint: 0,
+            eyes_color: 0,
+            body_tint: 0,
+            body_tint_mask: 0,
+            tattoo_tint: 0,
+            tattoo: 0,
+            head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
+            equipment: Vec::new(),
+        }
+    }
+
+    /// Issue #129: a hero drawn as the level's stand-in (no looks) before the scripts made it is drawn again once they
+    /// have; one drawn from its looks is not, until they change; a level with no scripts keeps its figure.
+    #[test]
+    fn the_hero_is_redrawn_when_its_looks_differ_from_what_it_was_drawn_from() {
+        let made = look(15);
+        assert!(
+            hero_needs_redraw(None, Some(&made)),
+            "a stand-in gives way to the made hero"
+        );
+        assert!(
+            !hero_needs_redraw(Some(&made), Some(&made)),
+            "drawn from these looks already"
+        );
+        assert!(hero_needs_redraw(Some(&made), Some(&look(16))), "a shape taken");
+        assert!(!hero_needs_redraw(None, None), "no scripts, no looks");
+    }
+}
