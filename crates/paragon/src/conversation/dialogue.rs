@@ -670,6 +670,9 @@ pub(crate) struct Bark {
     voiced: bool,
     /// The lines spoken that show once in a conversation (Visibility 1).
     once: HashSet<u32>,
+    /// Its conversation's count of lines passed over in a row (+0x90): `PlayLine` adds one for a line with no text
+    /// (0x007F2139) and sets it to 0 for a line the manager took (0x007F212D); `IsLineAvailable` fails from 1000.
+    passed: u32,
     /// Its conversation's end action, run as the bark goes (finished or replaced).
     end: PlotCheck,
     /// Its conversation's participants (`Conversation` +0x70): the owner and each line's speaker, which `Clear` and `Arm`
@@ -1486,9 +1489,10 @@ use rules::BarkLine;
 
 /// A bark begun (StartAmbient 0x006FF9E0, keyed by its owner): the barks of its owner cleared (`Clear(owner, 0, 0)`, its
 /// first call, [`rules::bark_of`]), its entry made (timer 0, not armed, its time +0x18 now; 0x006FE200), then its line played
-/// ([`bark_line`]): armed, it is shown over its speaker and voiced; refused or not armed, the entry stays, hidden, and the
-/// manager's next running update advances it (`Update` 0x006FF570: an entry with +0x2C clear takes dt off its timer, and at
-/// 0 or below, with no speaker object to wait on (+4 is -1), calls `Advance(-1)`).
+/// (core's `play_bark_line`, with `run`'s count of lines passed over, the conversation's): armed, it is shown over its
+/// speaker and voiced; refused or not armed, the entry stays, hidden, and the manager's next running update advances it
+/// (`Update` 0x006FF570: an entry with +0x2C clear takes dt off its timer, and at 0 or below, with no speaker object to
+/// wait on (+4 is -1), calls `Advance(-1)`).
 fn begin_bark(
     out: &mut BarkOut<'_, '_, '_, '_, '_, '_>,
     run: &mut Runner<'_>,
@@ -1537,6 +1541,7 @@ fn begin_bark(
             &opening_ref,
             opening_text_empty,
             &mut once,
+            &mut run.passed,
             &mut participants,
             &others,
             &mut stopped,
@@ -1553,10 +1558,12 @@ fn begin_bark(
             &opening_ref,
             opening_text_empty,
             &mut once,
+            &mut run.passed,
             &others,
             &mut stopped,
         )
     };
+    let passed = run.passed;
     for i in stopped {
         let (entity, bark) = live[i];
         ended.insert(entity);
@@ -1564,10 +1571,10 @@ fn begin_bark(
         // `EndEntry(other, 1)` (0x006FF32A): its speaker's face at rest at once.
         end_entry(out.commands, out.voice, &mut run.world.0, entity, bark, true);
     }
-    if played == BarkLine::Refused {
-        info!("bark by {} refused: a bark of its speaker plays", b.owner_tag);
+    if !played.answer {
+        info!("bark by {}: its line failed", b.owner_tag);
     }
-    let armed = played == BarkLine::Armed;
+    let armed = played.armed;
     let speaker = rules::speaker_of(&run.world.0, b.owner, &opening.speaker);
     if armed {
         bark_gesture(out.rows, speaker, &opening);
@@ -1598,6 +1605,7 @@ fn begin_bark(
             line: b.line,
             voiced: voice.is_some(),
             once,
+            passed,
             end: b.end,
             participants,
         },
@@ -2238,7 +2246,7 @@ fn bark_on(
             scripts: &mut scripts,
             talks: &talks,
             owner,
-            passed: 0,
+            passed: bark.passed,
         };
         if revert {
             rows.write(crate::scripting::performer::PlayRow {
@@ -2274,6 +2282,7 @@ fn bark_on(
                     &LineRef::new(l),
                     run.talks.text(l.text).is_empty(),
                     &mut bark.once,
+                    &mut bark.passed,
                     &mut bark.participants,
                     &others,
                     &mut stopped,
@@ -2289,11 +2298,12 @@ fn bark_on(
                 bark.entry.line_text = l.text;
                 played
             }
-            None => BarkLine::Refused,
+            None => BarkLine::REFUSED,
         };
-        if played == BarkLine::Refused {
-            // Advance answered false (no line, a line not ambient, or PlayLine's request refused): `Update` 0x006FF570 ends the
-            // entry (`EndEntry(entry, 0)` at 0x006FF6DB and 0x006FF7A8), deleting the conversation, its end action run.
+        if !played.answer {
+            // Advance answered false (no line, or PlayLine's false: a line not ambient, its request refused, or its action
+            // not run): `Update` 0x006FF570 ends the entry (`EndEntry(entry, 0)` at 0x006FF6DB and 0x006FF7A8), deleting the
+            // conversation, its end action run.
             run_action(&mut run, &bark.end, true);
             end_entry(&mut commands, &mut bark_voice, &mut run.world.0, entity, &bark, false);
             ended.insert(entity);
@@ -2301,7 +2311,7 @@ fn bark_on(
             continue;
         }
         let Some((_, l)) = next else { continue };
-        let armed = played == BarkLine::Armed;
+        let armed = played.armed;
         bark.entry
             .take_line(armed.then(|| (rules::speaker_of(&run.world.0, owner, &l.speaker), l.revert_animation)));
         let voice = armed
@@ -2710,6 +2720,7 @@ mod tests {
             line: 0,
             voiced: true,
             once: HashSet::new(),
+            passed: 0,
             end,
             participants,
         }

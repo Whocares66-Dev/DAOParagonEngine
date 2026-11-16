@@ -252,7 +252,13 @@ impl Playing {
     /// 4. the tail (0x007F215A): marked seen (Visibility 2 then 1), then its action; one that cannot be run fails the line;
     ///    else the replies it offers found (`OfferReplies`, the caller's pass-through for a line passed over).
     ///
-    /// It answers what `PlayLine` answers: false ends the conversation.
+    /// It answers what `PlayLine` answers: false ends the conversation. The rest of an ambient line (its request, its count,
+    /// its tail) is [`super::request_bark_line`], and `PlayLine` with no start line yet (+0x3C -1) is [`super::probe_start`].
+    ///
+    /// Left:
+    /// - A dialogue line fails where the client app has no player (0x007F20C8, +0xD0 null): a conversation is only begun
+    ///   in a game, by the scripts' BeginConversation or the app's start, with the player loaded.
+    /// - `LeaveDialogueMode(true)`'s false (0x007F2044): it always answers true (0x007EED91 `mov al, 1`).
     pub fn show_line<L: Line>(
         &mut self,
         run: &mut Run<'_>,

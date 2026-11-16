@@ -691,17 +691,24 @@ pub fn speaker_of(world: &World, owner: u32, tag: &str) -> u32 {
     resolve_object_tag(world, tag, owner, false).unwrap_or(owner)
 }
 
-/// What `PlayLine`'s ambient branch made of a bark's line (0x007F206E..0x007F2177, +0x35 set).
+/// What `Conversation::PlayLine` (0x007F1EF0) made of a line of a conversation the ambient manager holds (+0x35 set).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BarkLine {
-    /// `PlayLine` answered false: a line not ambient (0x007F20BC) or `RequestLine` false (0x007F209E `jnz` not taken), with no
-    /// marks and no action; or an action that could not be run (0x007F2177), after its marks.
-    Refused,
-    /// No text (0x007F207B `jz 0x007f2139`: +0x90 counted, no request), or the request true with the entry not armed: the tail
-    /// ran, and the entry, unarmed, is advanced by the manager's next running update.
-    Unarmed,
-    /// Requested and armed: the tail ran, and the manager plays the line.
-    Armed,
+pub struct BarkLine {
+    /// `PlayLine`'s answer. False: a line not ambient (0x007F20BC) or `RequestLine` false (0x007F209E `jnz` not taken), with
+    /// no marks and no action; or an action that could not be run (0x007F2177), after the request and the line's marks.
+    pub answer: bool,
+    /// The request armed the entry (`RequestLine` 0x006FFAA0 true, [`Request::Plays`]): the manager plays the line, whatever
+    /// its action then answered. Not armed (no text, 0x007F207B `jz 0x007f2139`, so no request; or the request true with the
+    /// speaker out of range), the entry is advanced by the manager's next running update.
+    pub armed: bool,
+}
+
+impl BarkLine {
+    /// `PlayLine` false before the request armed anything.
+    pub const REFUSED: Self = Self {
+        answer: false,
+        armed: false,
+    };
 }
 
 /// `Conversation::PlayLine` (0x007F1EF0) for a line `l` (index `at`) of a conversation the ambient manager holds (+0x35 set),
@@ -719,6 +726,7 @@ pub fn play_bark_line<L: Line>(
     l: &L,
     text_empty: bool,
     once: &mut HashSet<u32>,
+    passed: &mut u32,
     participants: &mut Vec<u32>,
     others: &[ActiveBark],
     stopped: &mut Vec<usize>,
@@ -729,17 +737,25 @@ pub fn play_bark_line<L: Line>(
         participants.push(speaker);
     }
     if !l.ambient() {
-        return BarkLine::Refused;
+        return BarkLine::REFUSED;
     }
-    request_bark_line(world, scripts, owner, started, at, l, text_empty, once, others, stopped)
+    request_bark_line(
+        world, scripts, owner, started, at, l, text_empty, once, passed, others, stopped,
+    )
 }
 
 /// `PlayLine`'s ambient branch from 0x007F206E (the conversation already the ambient manager's, or just handed to it by
-/// `StartAmbient` 0x006FF9E0): a line whose text is empty (`text_empty`, 0x007F207B) is counted passed over and asks nothing;
-/// one with text is asked of the manager (`RequestLine` 0x006FFAA0 -> `Arm` 0x006FF190: [`arm_ambient_dialog`] against
-/// `others`, the live entries, the indexes of those it ends put in `stopped`), whose false fails the line before its tail
-/// (0x007F209E). Then the tail: marked seen (0x007F215D, 0x007F2165, [`spoken`]) and its action run with DialogIsAmbient 1
-/// (`RunLineAction` 0x007F2170); an ambient conversation's line offers no replies (0x007F2181).
+/// `StartAmbient` 0x006FF9E0): a line whose text is empty (`text_empty`, 0x007F207B) asks nothing and adds one to the count
+/// of lines passed over in a row (`passed`, +0x90, 0x007F2139); one with text is asked of the manager (`RequestLine`
+/// 0x006FFAA0 -> `Arm` 0x006FF190: [`arm_ambient_dialog`] against `others`, the live entries, the indexes of those it ends
+/// put in `stopped`), whose false fails the line before its tail (0x007F209E) with the count as it was, and whose true sets
+/// the count to 0 (0x007F212D). Then the tail: marked seen (0x007F215D, 0x007F2165, [`spoken`]) and its action run with
+/// DialogIsAmbient 1 (`RunLineAction` 0x007F2170), whose false is the answer (0x007F2177) with the entry armed all the same;
+/// an ambient conversation's line offers no replies (0x007F2181).
+///
+/// Left:
+/// - `StartAmbient`'s flag (0x007F2062: +0x34 as it was, the entry's +0x2D at 0x006FFA5F) is the manager's entry's, and
+///   [`BarkEntry`] has no reader of it.
 #[allow(clippy::too_many_arguments)]
 pub fn request_bark_line<L: Line>(
     world: &mut World,
@@ -750,10 +766,12 @@ pub fn request_bark_line<L: Line>(
     l: &L,
     text_empty: bool,
     once: &mut HashSet<u32>,
+    passed: &mut u32,
     others: &[ActiveBark],
     stopped: &mut Vec<usize>,
 ) -> BarkLine {
     let armed = if text_empty {
+        *passed += 1;
         false
     } else {
         let speaker = speaker_of(world, owner, l.speaker());
@@ -761,18 +779,16 @@ pub fn request_bark_line<L: Line>(
         let in_dialogue = speaker_in_dialogue(world, speaker);
         let (request, ended) = arm_ambient_dialog(in_dialogue, speaker, owner, started, others, near);
         *stopped = ended;
-        match request {
-            Request::Refused => return BarkLine::Refused,
-            Request::Silent => false,
-            Request::Plays => true,
+        if request == Request::Refused {
+            return BarkLine::REFUSED;
         }
+        *passed = 0;
+        request == Request::Plays
     };
     spoken(world, once, at, l);
-    // 0x007F2177 `test al, al; jz fail`: an action that cannot be run fails the line, marked all the same.
-    if !run_action(world, scripts, owner, l.action(), true) {
-        return BarkLine::Refused;
-    }
-    if armed { BarkLine::Armed } else { BarkLine::Unarmed }
+    // 0x007F2177 `test al, al; jz fail`: an action that cannot be run fails the line, marked and requested all the same.
+    let answer = run_action(world, scripts, owner, l.action(), true);
+    BarkLine { answer, armed }
 }
 
 /// What `ScriptCommand::BEGINCONVERSATION` (0x0065D9A0) asks of the target (`CCObject::BeginConversation` 0x006976B0): the
@@ -5156,19 +5172,47 @@ mod tests {
         assert_eq!(ran(&log.0), [("missing".to_string(), 7)]);
     }
 
-    /// A bark's line `l` (index 3) played by `play_bark_line` for `owner`, made at 1.0, its text empty or not, against
-    /// `others`: the answer, the lines marked once, the participants, the entries ended and the log.
+    /// A world whose hero stands at the origin of an area, with the conversation's owner `o` beside it and the creature `a`,
+    /// inactive: (world, owner, a).
+    fn bark_world() -> (World, u32, u32) {
+        let mut world = World::default();
+        let (module, hero) = (world.module(), world.hero());
+        let area = world.add(ObjectType::Area, "area", "area", module, Vec3::ZERO);
+        if let Some(h) = world.get_mut(hero) {
+            h.area = area;
+            h.position = Vec3::ZERO;
+        }
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::new(1.0, 0.0, 0.0));
+        let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(2.0, 0.0, 0.0));
+        world.get_mut(a).unwrap().active = false;
+        (world, owner, a)
+    }
+
+    /// What a bark's line left: `PlayLine`'s answer and the entry armed or not, the lines marked once, the count of lines
+    /// passed over, the participants, the entries the request ended and the scripts' log.
+    struct BarkPlayed {
+        line: BarkLine,
+        once: HashSet<u32>,
+        passed: u32,
+        participants: Vec<u32>,
+        stopped: Vec<usize>,
+        log: Vec<Step>,
+    }
+
+    /// A bark's line `l` (index 3) played by `play_bark_line` for `owner`, its entry made at 1.0, its text empty or not, with
+    /// `passed` lines passed over before it, against `others`.
     fn bark_play(
         world: &mut World,
         owner: u32,
         l: &L,
         text_empty: bool,
+        passed: u32,
         participants: Vec<u32>,
         others: &[ActiveBark],
-    ) -> (BarkLine, HashSet<u32>, Vec<u32>, Vec<usize>, Vec<Step>) {
-        let (mut log, mut once, mut participants, mut stopped) =
-            (Log::default(), HashSet::new(), participants, Vec::new());
-        let played = play_bark_line(
+    ) -> BarkPlayed {
+        let (mut log, mut once, mut passed, mut participants, mut stopped) =
+            (Log::default(), HashSet::new(), passed, participants, Vec::new());
+        let line = play_bark_line(
             world,
             &mut log,
             owner,
@@ -5177,18 +5221,36 @@ mod tests {
             l,
             text_empty,
             &mut once,
+            &mut passed,
             &mut participants,
             others,
             &mut stopped,
         );
-        (played, once, participants, stopped, log.0)
+        BarkPlayed {
+            line,
+            once,
+            passed,
+            participants,
+            stopped,
+            log: log.0,
+        }
+    }
+
+    /// An entry of another owner (99) with `speaker` among its conversation's participants, made at `started`.
+    fn entry_of(speaker: &[u32], started: f64) -> ActiveBark<'_> {
+        ActiveBark {
+            owner: 99,
+            participants: speaker,
+            started,
+        }
     }
 
     /// `PlayLine` (0x007F1EF0) for a line of an ambient conversation: its switches at its start (0x007F1FC1) and its speaker
-    /// added (0x007F1FEB) whatever the line, then a line not ambient fails (0x007F20BC): no marks, no action.
+    /// added (0x007F1FEB) whatever the line, then a line not ambient fails (0x007F20BC): nothing asked of the manager, no
+    /// marks, no action, the count as it was.
     #[test]
     fn play_line_0x007f1ef0_a_line_not_ambient_in_an_ambient_conversation_fails_after_its_start() {
-        let (mut world, _, owner, a, _) = switch_world();
+        let (mut world, owner, a) = bark_world();
         let l = L {
             text: 5,
             visibility: 1,
@@ -5196,36 +5258,49 @@ mod tests {
             switches: vec![("a".into(), 1)],
             ..L::default()
         };
-        let (played, once, participants, _, log) = bark_play(&mut world, owner, &l, false, Vec::new(), &[]);
-        assert_eq!(played, BarkLine::Refused);
+        let speakers = [owner];
+        let older = [entry_of(&speakers, 0.5)];
+        let played = bark_play(&mut world, owner, &l, false, 4, Vec::new(), &older);
+        assert_eq!(
+            played.line,
+            BarkLine {
+                answer: false,
+                armed: false
+            }
+        );
         assert!(world.get(a).unwrap().active, "switched at its start");
-        assert_eq!(participants, [owner], "its speaker added");
-        assert!(once.is_empty() && log.is_empty(), "no marks, no action");
+        assert_eq!(played.participants, [owner], "its speaker added");
+        assert!(played.stopped.is_empty(), "no request");
+        assert!(played.once.is_empty() && played.log.is_empty(), "no marks, no action");
+        assert_eq!(played.passed, 4);
     }
 
-    /// `PlayLine` (0x007F1EF0) for an ambient line: the speaker added once (`AddParticipant` 0x007F19E0 keeps one record), and
-    /// the line goes on to its request and its tail.
+    /// `PlayLine` (0x007F1EF0) for an ambient line: its switches at its start (0x007F1FC1), the speaker added once
+    /// (`AddParticipant` 0x007F19E0 keeps one record), and the line goes on to its request and its tail.
     #[test]
-    fn play_line_0x007f1ef0_an_ambient_line_adds_its_speaker_once_and_plays_on() {
-        let (mut world, _, owner, _, _) = switch_world();
+    fn play_line_0x007f1ef0_an_ambient_line_switches_adds_its_speaker_once_and_plays_on() {
+        let (mut world, owner, a) = bark_world();
         let l = L {
             ambient: true,
             text: 5,
             action: scripted("s"),
+            switches: vec![("a".into(), 1)],
             ..L::default()
         };
-        let (played, _, participants, _, log) = bark_play(&mut world, owner, &l, false, vec![owner], &[]);
-        assert_ne!(played, BarkLine::Refused);
-        assert_eq!(participants, [owner]);
-        assert_eq!(ran(&log), [("s".to_string(), owner)]);
+        let played = bark_play(&mut world, owner, &l, false, 0, vec![owner], &[]);
+        assert!(played.line.answer);
+        assert!(world.get(a).unwrap().active);
+        assert_eq!(played.participants, [owner]);
+        assert_eq!(ran(&played.log), [("s".to_string(), owner)]);
     }
 
     /// `PlayLine` (0x007F1EF0), an ambient line with no text (0x007F207B `jz 0x007f2139`): nothing asked of the manager (an
-    /// entry that would refuse the request ends nothing and refuses nothing), and the tail runs: marked (0x007F2165) and its
-    /// action run with DialogIsAmbient 1 (0x007F2170).
+    /// entry that would refuse the request refuses nothing, one it would end is not ended), so the entry is not armed; the
+    /// count of lines passed over goes up one (0x007F2139); and the tail runs: marked (0x007F2165) and its action run with
+    /// DialogIsAmbient 1 (0x007F2170).
     #[test]
-    fn play_line_0x007f1ef0_an_ambient_line_with_no_text_asks_nothing_and_plays_its_tail() {
-        let (mut world, _, owner, _, _) = switch_world();
+    fn play_line_0x007f1ef0_an_ambient_line_with_no_text_asks_nothing_counts_and_plays_its_tail() {
+        let (mut world, owner, _) = bark_world();
         let l = L {
             ambient: true,
             visibility: 1,
@@ -5233,17 +5308,20 @@ mod tests {
             ..L::default()
         };
         let speakers = [owner];
-        let younger = [ActiveBark {
-            owner: 99,
-            participants: &speakers,
-            started: 5.0,
-        }];
-        let (played, once, _, stopped, log) = bark_play(&mut world, owner, &l, true, vec![owner], &younger);
-        assert_eq!(played, BarkLine::Unarmed);
-        assert!(stopped.is_empty());
-        assert!(once.contains(&3));
+        let others = [entry_of(&speakers, 0.5), entry_of(&speakers, 5.0)];
+        let played = bark_play(&mut world, owner, &l, true, 4, vec![owner], &others);
         assert_eq!(
-            log,
+            played.line,
+            BarkLine {
+                answer: true,
+                armed: false
+            }
+        );
+        assert!(played.stopped.is_empty());
+        assert_eq!(played.passed, 5);
+        assert!(played.once.contains(&3));
+        assert_eq!(
+            played.log,
             [Step::Ran(
                 "s".into(),
                 owner,
@@ -5255,12 +5333,12 @@ mod tests {
         );
     }
 
-    /// `PlayLine` (0x007F1EF0), an ambient line with text: `RequestLine` (0x006FFAA0 -> `Arm` 0x006FF190). A younger entry of
-    /// the speaker refuses it (0x007F209E not taken): no marks, no action. An older one is ended, and the line goes on to its
-    /// tail.
+    /// `PlayLine` (0x007F1EF0), an ambient line with text: `RequestLine` (0x006FFAA0 -> `Arm` 0x006FF190) before its tail. A
+    /// younger entry of the speaker refuses it (0x007F209E not taken): the answer false, no marks, no action, the count as
+    /// it was, and the older entry the request ended before the refusal stays ended.
     #[test]
-    fn play_line_0x007f1ef0_an_ambient_line_with_text_is_requested_before_its_tail() {
-        let (mut world, _, owner, _, _) = switch_world();
+    fn play_line_0x007f1ef0_a_refused_request_fails_the_line_before_its_tail() {
+        let (mut world, owner, _) = bark_world();
         let l = L {
             ambient: true,
             text: 5,
@@ -5269,41 +5347,124 @@ mod tests {
             ..L::default()
         };
         let speakers = [owner];
-        let younger = [ActiveBark {
-            owner: 99,
-            participants: &speakers,
-            started: 5.0,
-        }];
-        let (played, once, _, _, log) = bark_play(&mut world, owner, &l, false, vec![owner], &younger);
-        assert_eq!(played, BarkLine::Refused);
-        assert!(once.is_empty() && log.is_empty());
-        let older = [ActiveBark {
-            owner: 99,
-            participants: &speakers,
-            started: 0.5,
-        }];
-        let (played, once, _, stopped, log) = bark_play(&mut world, owner, &l, false, vec![owner], &older);
-        assert_ne!(played, BarkLine::Refused);
-        assert_eq!(stopped, [0]);
-        assert!(once.contains(&3));
-        assert_eq!(ran(&log), [("s".to_string(), owner)]);
+        let others = [entry_of(&speakers, 0.5), entry_of(&speakers, 5.0)];
+        let played = bark_play(&mut world, owner, &l, false, 4, vec![owner], &others);
+        assert_eq!(
+            played.line,
+            BarkLine {
+                answer: false,
+                armed: false
+            }
+        );
+        assert_eq!(played.stopped, [0]);
+        assert!(played.once.is_empty() && played.log.is_empty());
+        assert_eq!(played.passed, 4);
     }
 
-    /// `PlayLine` (0x007F1EF0)'s tail for a bark's line: an action that cannot be run (RunScript's 0) fails the line
-    /// (0x007F2177 `jz fail`), after its marks (0x007F215D, 0x007F2165).
+    /// `PlayLine` (0x007F1EF0), an ambient line with text whose request answers true: the count of lines passed over set to
+    /// 0 (0x007F212D) and the tail run, the older entry of the speaker ended. The entry is armed where the speaker is in the
+    /// controlled creature's range, and not where it is beyond [`BARK_RANGE`] (`Arm` answers true all the same).
     #[test]
-    fn play_line_0x007f1ef0_a_bark_lines_failed_action_fails_it_after_its_marks() {
-        let (mut world, _, owner, _, _) = switch_world();
+    fn play_line_0x007f1ef0_a_request_taken_resets_the_count_and_plays_its_tail_armed_or_not() {
+        for (away, armed) in [(1.0, true), (BARK_RANGE + 1.0, false)] {
+            let (mut world, owner, _) = bark_world();
+            world.get_mut(owner).unwrap().position = Vec3::new(away, 0.0, 0.0);
+            let l = L {
+                ambient: true,
+                text: 5,
+                visibility: 1,
+                action: scripted("s"),
+                ..L::default()
+            };
+            let speakers = [owner];
+            let older = [entry_of(&speakers, 0.5)];
+            let played = bark_play(&mut world, owner, &l, false, 4, vec![owner], &older);
+            assert_eq!(played.line, BarkLine { answer: true, armed }, "away {away}");
+            assert_eq!(played.stopped, [0], "away {away}");
+            assert_eq!(played.passed, 0, "away {away}");
+            assert!(played.once.contains(&3), "away {away}");
+            assert_eq!(ran(&played.log), [("s".to_string(), owner)], "away {away}");
+        }
+    }
+
+    /// `PlayLine` (0x007F1EF0)'s tail for a bark's line: an action that cannot be run (RunScript's 0) answers false
+    /// (0x007F2177 `jz fail`) after the line's marks (0x007F215D, 0x007F2165) and after its request (0x007F2097), which armed
+    /// the entry and set the count to 0 (0x007F212D): the entry stays armed.
+    #[test]
+    fn play_line_0x007f1ef0_a_bark_lines_failed_action_fails_it_after_its_request_and_marks() {
+        let (mut world, owner, _) = bark_world();
         let l = L {
             ambient: true,
+            text: 5,
             visibility: 1,
             action: scripted("missing"),
             ..L::default()
         };
-        let (played, once, _, _, log) = bark_play(&mut world, owner, &l, true, vec![owner], &[]);
-        assert_eq!(played, BarkLine::Refused);
+        let played = bark_play(&mut world, owner, &l, false, 4, vec![owner], &[]);
+        assert_eq!(
+            played.line,
+            BarkLine {
+                answer: false,
+                armed: true
+            }
+        );
+        assert_eq!(played.passed, 0);
+        assert!(played.once.contains(&3));
+        assert_eq!(ran(&played.log), [("missing".to_string(), owner)]);
+    }
+
+    /// `PlayLine` (0x007F1EF0)'s ambient branch for the line that made a dialogue ambient (from 0x007F206E, after
+    /// `StartAmbient` 0x007F2069): the line's start was done before the switch, so `request_bark_line` applies no switch
+    /// again; it asks the manager, sets the count to 0 and runs the tail with DialogIsAmbient 1.
+    #[test]
+    fn play_line_0x007f1ef0_the_line_that_made_it_ambient_goes_on_from_its_request() {
+        let (mut world, owner, a) = bark_world();
+        let l = L {
+            ambient: true,
+            text: 5,
+            visibility: 1,
+            action: scripted("s"),
+            switches: vec![("a".into(), 1)],
+            ..L::default()
+        };
+        let (mut log, mut once, mut passed, mut stopped) = (Log::default(), HashSet::new(), 2, Vec::new());
+        let played = request_bark_line(
+            &mut world,
+            &mut log,
+            owner,
+            1.0,
+            3,
+            &l,
+            false,
+            &mut once,
+            &mut passed,
+            &[],
+            &mut stopped,
+        );
+        assert_eq!(
+            played,
+            BarkLine {
+                answer: true,
+                armed: true
+            }
+        );
+        assert!(
+            !world.get(a).unwrap().active,
+            "its switches are the start's, done already"
+        );
+        assert_eq!(passed, 0);
         assert!(once.contains(&3));
-        assert_eq!(ran(&log), [("missing".to_string(), owner)]);
+        assert_eq!(
+            log.0,
+            [Step::Ran(
+                "s".into(),
+                owner,
+                ConversationGlobals {
+                    parameter: 0,
+                    ambient: true
+                }
+            )]
+        );
     }
 
     /// Scripts that note the conversation parameter each script sees when it runs, and answer 1.
