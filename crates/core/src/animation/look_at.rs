@@ -1411,6 +1411,62 @@ mod tests {
         );
     }
 
+    /// `LookAt::SetNeutralOffset` (0x006C9FE0): the neutral is `FromYawPitchRoll(yaw, pitch, 0)` (0x006CA003) of the arguments in
+    /// the order given, in degrees, with no roll.
+    #[test]
+    fn set_neutral_offset_0x006c9fe0_is_the_yaw_then_the_pitch_in_degrees() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_neutral_offset(30.0, 20.0);
+        let neutral = aim.recompute_target_rotation();
+        assert_eq!(neutral, Quat::from_yaw_pitch_roll(30.0, 20.0, 0.0));
+        assert_ne!(neutral, Quat::from_yaw_pitch_roll(20.0, 30.0, 0.0), "not swapped");
+        let (yaw, pitch) = yaw_pitch(neutral);
+        assert!((yaw - 30f32.to_radians()).abs() < 1e-4, "{yaw}");
+        assert!((pitch - 20f32.to_radians()).abs() < 1e-4, "{pitch}");
+    }
+
+    /// `LookAt::SetNeutralOffset` (0x006C9FE0): the aim is marked dirty (+0x144 = 1, 0x006CA02E), so an aim already rebuilt takes
+    /// the new neutral at its next rebuild.
+    #[test]
+    fn set_neutral_offset_0x006c9fe0_marks_the_aim_to_be_rebuilt() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY);
+        assert!(!aim.is_dirty());
+        aim.set_neutral_offset(-25.0, 0.0);
+        assert!(aim.is_dirty());
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            Quat::from_yaw_pitch_roll(-25.0, 0.0, 0.0)
+        );
+    }
+
+    /// `LookAt::SetNeutralOffset` (0x006C9FE0): the neutral is aimed at only by an automatic look-at with no target
+    /// (`RecomputeTargetRotation` 0x006CA250): one with a target keeps the target's aim, and a returning one the identity.
+    #[test]
+    fn set_neutral_offset_0x006c9fe0_does_not_turn_an_aim_at_a_target() {
+        let target = Vec3::new(3.0, 4.0, 1.0);
+        let mut plain = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        plain.set_target_position(Some(target));
+        let mut offset = plain;
+        offset.set_neutral_offset(40.0, 10.0);
+        assert_eq!(offset.recompute_target_rotation(), plain.recompute_target_rotation());
+        let mut returning = Aim {
+            mode: Mode::Returning,
+            ..Aim::default()
+        };
+        returning.set_neutral_offset(40.0, 10.0);
+        assert_eq!(returning.recompute_target_rotation(), Quat::IDENTITY);
+    }
+
     /// The hover: a delay of 250 to 500 ms on a new object, the look given once when it ends, a stealthed object and the ground
     /// clear it, and the cursor leaving with nothing given clears nothing.
     #[test]
