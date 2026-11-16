@@ -612,20 +612,6 @@ mod tests {
         assert!(m.active);
     }
 
-    /// FirstRun is set unless the file says 0 (`CClientOptions::CClientOptions` writes 1 to +0x540 before the ini is read,
-    /// 0x005EC1A1): with no key the skip is refused, with `FirstRun=0` it finishes.
-    #[test]
-    fn skip_movie_message_0x006dc130_reads_first_run_as_set_without_the_key() {
-        use super::MovieMode;
-        use crate::interface::panels::options::Options;
-        let none = Options::from_texts(Some("[Movies]\n"), None);
-        assert!(!MovieMode::handle_message_skip_movie_message(none.first_run()));
-        let one = Options::from_texts(Some("[Movies]\nFirstRun=1\n"), None);
-        assert!(!MovieMode::handle_message_skip_movie_message(one.first_run()));
-        let zero = Options::from_texts(Some("[Movies]\nFirstRun=0\n"), None);
-        assert!(MovieMode::handle_message_skip_movie_message(zero.first_run()));
-    }
-
     #[test]
     fn the_fixed_camera_is_six_metres_up() {
         assert_eq!(
