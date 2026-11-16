@@ -5519,6 +5519,25 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
     assert_eq!(crate::game::party::scene_alpha(&w, id), 1.0);
 }
 
+/// `ClientAIMaster::AddObject` (0x00649BE0) has one caller, `CCObject::SetVisible` (0x0069A950, the call at 0x0069A9A6),
+/// made where the object is shown and its registered byte (+0x431) is clear (0x0069A991), as `CCObject`'s constructor
+/// leaves it (0x006999CE) with the visible byte (+0x1AC, 0x00699841): an object a script makes is on the shown list from
+/// its first show, not from its making, once, behind every object shown before it.
+#[test]
+fn set_visible_0x0069a950_lists_a_made_object_at_its_first_show() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    w.interface.game_mode = GameMode::Explore;
+    let made = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    assert!(!w.visible_order().contains(&made), "made, not yet shown: not listed");
+    let later = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    crate::game::party::set_visible(&mut w, made, true, 0.1, 0.1);
+    let order = w.visible_order();
+    assert_eq!(order.iter().filter(|&&v| v == made).count(), 1, "listed once");
+    assert_eq!(order.last(), Some(&made), "behind the object listed before its show");
+    assert!(order.contains(&later));
+}
+
 /// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the others pass.
 #[test]
 fn an_event_type_switched_off_stays_off_for_that_object_alone() {

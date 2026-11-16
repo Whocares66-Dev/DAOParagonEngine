@@ -111,8 +111,9 @@ impl Functions<'_> {
                 // and combat and shows it at once in any other mode (`party::set_visible`).
                 let made_active = active && matches!(k, ObjectType::Creature | ObjectType::Placeable);
                 if made_active {
-                    o.scene = crate::game::party::Scene::gone();
+                    self.world.make_unshown(id);
                 }
+                let o = self.world.get_mut(id).expect("just added");
                 if let Some(t) = read {
                     o.script = t.script;
                     o.locals = t.locals;

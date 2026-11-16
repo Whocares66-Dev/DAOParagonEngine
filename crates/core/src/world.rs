@@ -2421,6 +2421,16 @@ impl World {
         );
     }
 
+    /// A made object put as `CCObject`'s constructor leaves it (0x00699670): the visible byte (+0x1AC) clear (0x00699841), so
+    /// out of the scene, and the registered byte (+0x431) clear (0x006999CE), so not on `ClientAIMaster`'s id list. Its first
+    /// `SetVisible(1)` (0x0069A950) lists it (`AddObject` 0x00649BE0 at 0x0069A9A6), behind what was shown before it
+    /// ([`Self::track_visible`]).
+    pub(crate) fn make_unshown(&mut self, id: u32) {
+        let Some(o) = self.objects.get_mut(&id) else { return };
+        o.scene = crate::game::party::Scene::gone();
+        self.visible_order.retain(|&v| v != id);
+    }
+
     /// Keeps `ClientAIMaster`'s id list (app+0xC4) as the scene's state asks: an object shown, or hidden and not yet faded out,
     /// is on it, appended when it first is (`SetVisible` 0x0069A950 -> `AddObject` 0x00649BE0, once: the registered byte),
     /// and taken off when its fade ends at nothing (`UpdateFade` 0x00695A90 -> `UnregisterObject`).
