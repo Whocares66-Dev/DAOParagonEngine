@@ -2056,6 +2056,95 @@ mod tests {
         assert!(!visible(&world, &HashSet::new(), 5, &b));
     }
 
+    /// Whether `IsLineAvailable` (0x007F0D30) offers line `i` of a conversation whose used list is `once`, the line holding
+    /// no condition.
+    fn offered(world: &mut World, once: &HashSet<u32>, i: u32, l: &L) -> bool {
+        is_line_available(world, &mut Recorder::default(), 0, once, 0, i, l)
+    }
+
+    /// `WasLineUsedThisConversation` (0x007F05B0) answers false for a Visibility 1 line its conversation's list (+0x60) does
+    /// not hold (`VectorContains` 0x008663A0 at 0x007F0605): `IsLineAvailable` offers it.
+    #[test]
+    fn was_line_used_this_conversation_0x007f05b0_an_unused_once_line_is_offered() {
+        let mut world = World::default();
+        let l = L {
+            visibility: 1,
+            ..L::default()
+        };
+        assert!(offered(&mut world, &HashSet::new(), 3, &l));
+        assert!(offered(&mut world, &HashSet::from([2, 4]), 3, &l));
+    }
+
+    /// A Visibility 1 line once spoken (`MarkLineUsedThisConversation` 0x007F1640 pushes its index) is used: `IsLineAvailable`
+    /// refuses it (`SETZ AL` at 0x007F0DF6, ANDed in).
+    #[test]
+    fn was_line_used_this_conversation_0x007f05b0_a_spoken_once_line_is_refused() {
+        let mut world = World::default();
+        let mut once = HashSet::new();
+        let l = L {
+            visibility: 1,
+            ..L::default()
+        };
+        spoken(&mut world, &mut once, 3, &l);
+        assert!(!visible(&world, &once, 3, &l));
+        assert!(!offered(&mut world, &once, 3, &l));
+    }
+
+    /// The list holds line indices (`push_back(&line)` at 0x007F1695, `VectorContains(&line)` at 0x007F0605): another line of
+    /// the same text is still offered once one is spoken.
+    #[test]
+    fn was_line_used_this_conversation_0x007f05b0_is_by_index_not_text() {
+        let mut world = World::default();
+        let mut once = HashSet::new();
+        let l = L {
+            visibility: 1,
+            text: 50,
+            ..L::default()
+        };
+        spoken(&mut world, &mut once, 3, &l);
+        assert!(offered(&mut world, &once, 4, &l));
+        assert!(!offered(&mut world, &once, 3, &l));
+    }
+
+    /// Only Visibility 1 is checked (`CMP EAX,1; JNZ` at 0x007F05F8 to `XOR AL,AL`): a line of Visibility 0 (or none, which
+    /// ReadDword's default makes 0, 0x004E433A) or 2 is never used this conversation, even with its index in the list.
+    #[test]
+    fn was_line_used_this_conversation_0x007f05b0_only_visibility_one_is_used() {
+        let mut world = World::default();
+        let once = HashSet::from([3]);
+        for visibility in [0, 2] {
+            let l = L {
+                visibility,
+                text: 50,
+                ..L::default()
+            };
+            assert!(offered(&mut world, &once, 3, &l), "visibility {visibility}");
+        }
+        // Speaking a Visibility 0 line many times leaves it offered.
+        let mut once = HashSet::new();
+        let l = L::default();
+        for _ in 0..3 {
+            spoken(&mut world, &mut once, 3, &l);
+        }
+        assert!(once.is_empty());
+        assert!(offered(&mut world, &once, 3, &l));
+    }
+
+    /// The list is the conversation's own (+0x60 of the `Conversation`): a new conversation, its list empty, offers the
+    /// line again.
+    #[test]
+    fn was_line_used_this_conversation_0x007f05b0_a_new_conversation_offers_it_again() {
+        let mut world = World::default();
+        let mut once = HashSet::new();
+        let l = L {
+            visibility: 1,
+            ..L::default()
+        };
+        spoken(&mut world, &mut once, 3, &l);
+        assert!(!offered(&mut world, &once, 3, &l));
+        assert!(offered(&mut world, &HashSet::new(), 3, &l));
+    }
+
     fn npc(children: &[u32]) -> L {
         L {
             children: children.into(),
