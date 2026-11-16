@@ -4027,7 +4027,85 @@ mod tests {
         let b = w.by_tag("wm_b", 0).unwrap();
         let b_lot = w.by_tag("b_lot", 0).unwrap();
         w.restore_world_map("wm_a", "wm_b", 2, &[], None, &SavedPinDetails::default());
+        assert_eq!(w.interface.world_map.secondary, b);
         assert_eq!(w.interface.world_map.maps[&b].player, b_lot);
+    }
+
+    /// A world whose current area is "lot100ar_lothering", with map wm_a (one pin of area "camp", its player pin set to it) and
+    /// map wm_b (pins of "camp" and "lot100ar_lothering", its player pin the camp's): the world, wm_a, a_camp, wm_b, b_camp, b_lot.
+    fn loaded_maps_world() -> (World, u32, u32, u32, u32, u32) {
+        let (mut w, area) = crate::test_support::world();
+        w.get_mut(area).unwrap().tag = "lot100ar_lothering".into();
+        w.add_world_maps(vec![
+            fixture_map("wm_a", vec![fixture_pin("a_camp", "camp")]),
+            fixture_map(
+                "wm_b",
+                vec![
+                    fixture_pin("b_camp", "camp"),
+                    fixture_pin("b_lot", "lot100ar_lothering"),
+                ],
+            ),
+        ]);
+        let [a, a_camp, b, b_camp, b_lot] =
+            ["wm_a", "a_camp", "wm_b", "b_camp", "b_lot"].map(|t| w.by_tag(t, 0).unwrap());
+        w.interface.world_map.maps.get_mut(&a).unwrap().player = a_camp;
+        w.interface.world_map.maps.get_mut(&b).unwrap().player = b_camp;
+        (w, a, a_camp, b, b_camp, b_lot)
+    }
+
+    /// `WorldMap::ApplyLoadedMaps` 0x00701120 over `MapObject::RegisterObjects` 0x007C63C0 (each map, 0x00701151): every loaded
+    /// map is an object found by its tag (SetNamedSlot), and each of its pins is registered under it (MapLocation::RegisterObject).
+    #[test]
+    fn apply_loaded_maps_0x00701120_registers_every_map_and_its_pins() {
+        let (w, a, a_camp, b, b_camp, b_lot) = loaded_maps_world();
+        let wm = &w.interface.world_map;
+        assert_ne!(a, b);
+        assert_eq!(wm.map_tagged("wm_a"), Some(a));
+        assert_eq!(wm.map_tagged("wm_b"), Some(b));
+        assert_eq!(wm.maps[&a].pins, [a_camp]);
+        assert_eq!(wm.maps[&b].pins, [b_camp, b_lot]);
+        for (pin, map) in [(a_camp, a), (b_camp, b), (b_lot, b)] {
+            assert_eq!(wm.pins[&pin].map, map, "{pin}");
+        }
+    }
+
+    /// `WorldMap::ApplyLoadedMaps` 0x00701120: a primary that holds a map is set again (0x0070118E, SetWorldMapPrimary 0x00700D80)
+    /// and the player pins are refreshed (0x00700DA5): the primary map's player pin becomes the pin of the current area.
+    #[test]
+    fn apply_loaded_maps_0x00701120_sets_the_primary_and_refreshes_its_player_pin() {
+        let (mut w, _, _, b, _, b_lot) = loaded_maps_world();
+        w.restore_world_map("wm_b", "", 2, &[], None, &SavedPinDetails::default());
+        assert_eq!(w.interface.world_map.primary, b);
+        assert_eq!(w.interface.world_map.maps[&b].player, b_lot);
+    }
+
+    /// `WorldMap::ApplyLoadedMaps` 0x00701120: a null primary (JZ 0x00701193) and a null secondary (JZ 0x007011BA), as
+    /// ReadFromSave 0x00701250 stores for tags of no map, set nothing and refresh nothing: each map keeps its player pin.
+    #[test]
+    fn apply_loaded_maps_0x00701120_does_nothing_for_null_maps() {
+        let (mut w, a, a_camp, b, b_camp, _) = loaded_maps_world();
+        w.restore_world_map("nowhere", "nowhere", 2, &[], None, &SavedPinDetails::default());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (OBJECT_INVALID, OBJECT_INVALID));
+        assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (a_camp, b_camp));
+    }
+
+    /// `WorldMap::ApplyLoadedMaps` 0x00701120: the primary then the secondary (0x0070118E, 0x007011B5), each refresh
+    /// (0x00700A90) running over both maps: the map with a pin of the current area takes it, the map with none keeps its own.
+    #[test]
+    fn apply_loaded_maps_0x00701120_refreshes_both_maps_and_keeps_a_pin_with_no_match() {
+        let (mut w, a, a_camp, b, _, b_lot) = loaded_maps_world();
+        w.restore_world_map("wm_a", "wm_b", 2, &[], None, &SavedPinDetails::default());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (a, b));
+        assert_eq!(wm.maps[&a].player, a_camp, "wm_a has no pin of lot100ar_lothering");
+        assert_eq!(wm.maps[&b].player, b_lot);
+        // Swapped, the secondary's refresh moves the primary's pin as well.
+        let (mut w, a, a_camp, b, _, b_lot) = loaded_maps_world();
+        w.restore_world_map("wm_b", "wm_a", 2, &[], None, &SavedPinDetails::default());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (b, a));
+        assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (a_camp, b_lot));
     }
 
     fn camp_world() -> (World, u32) {
