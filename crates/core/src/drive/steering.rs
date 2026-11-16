@@ -736,6 +736,98 @@ mod tests {
         assert!((kept(Vec3::Y).limit_turn_rate(under, 0.01).to_angle() - 3.6).abs() < 1e-3);
     }
 
+    /// Fixture: how close an eased angle must come, degrees.
+    const ANGLE_TOLERANCE: f32 = 1e-3;
+
+    /// 0x00763898: a new direction that is zero is returned as it is, whatever is kept.
+    #[test]
+    fn limit_turn_rate_a_zero_new_direction_is_returned() {
+        for previous in [Vec3::X, Vec3::Y, Vec3::from_angle(45.0)] {
+            assert_eq!(kept(previous).limit_turn_rate(Vec3::ZERO, 0.05), Vec3::ZERO);
+        }
+    }
+
+    /// 0x007638C6: with nothing kept the new direction is taken at once, however far it is from straight ahead.
+    #[test]
+    fn limit_turn_rate_with_nothing_kept_takes_the_new_direction() {
+        let new = Vec3::from_angle(30.0);
+        assert_eq!(kept(Vec3::ZERO).limit_turn_rate(new, 0.01), new);
+    }
+
+    /// 0x0076391E: the same direction (a dot of 1) is returned as it is.
+    #[test]
+    fn limit_turn_rate_the_same_direction_is_returned() {
+        assert_eq!(kept(Vec3::Y).limit_turn_rate(Vec3::Y, 0.01), Vec3::Y);
+        assert_eq!(kept(-Vec3::X).limit_turn_rate(-Vec3::X, 0.01), -Vec3::X);
+    }
+
+    /// 0x00763968: the difference is wrapped into -180..180, so the turn goes the short way across the seam: from 170
+    /// toward -170 it turns +20, eased to 170 + 360 x 0.01.
+    #[test]
+    fn limit_turn_rate_turns_the_short_way_across_the_seam() {
+        let eased = kept(Vec3::from_angle(170.0)).limit_turn_rate(Vec3::from_angle(-170.0), 0.01);
+        let expected = 170.0 + TURN_RATE * 0.01;
+        assert!(
+            (eased.to_angle() - expected).abs() < ANGLE_TOLERANCE,
+            "{}",
+            eased.to_angle()
+        );
+        let eased = kept(Vec3::from_angle(-170.0)).limit_turn_rate(Vec3::from_angle(170.0), 0.01);
+        let expected = -170.0 - TURN_RATE * 0.01;
+        assert!(
+            (eased.to_angle() - expected).abs() < ANGLE_TOLERANCE,
+            "{}",
+            eased.to_angle()
+        );
+    }
+
+    /// 0x00763985..0x0076399F: a positive turn is held at from + rate x dt.
+    #[test]
+    fn limit_turn_rate_a_positive_turn_is_held_at_the_rate() {
+        let eased = kept(Vec3::Y).limit_turn_rate(Vec3::from_angle(60.0), 0.05);
+        assert!(
+            (eased.to_angle() - TURN_RATE * 0.05).abs() < ANGLE_TOLERANCE,
+            "{}",
+            eased.to_angle()
+        );
+    }
+
+    /// 0x007639CA..0x007639E6: a negative turn is held at from - rate x dt.
+    #[test]
+    fn limit_turn_rate_a_negative_turn_is_held_at_the_rate() {
+        let eased = kept(Vec3::from_angle(20.0)).limit_turn_rate(Vec3::from_angle(-40.0), 0.05);
+        let expected = 20.0 - TURN_RATE * 0.05;
+        assert!(
+            (eased.to_angle() - expected).abs() < ANGLE_TOLERANCE,
+            "{}",
+            eased.to_angle()
+        );
+    }
+
+    /// A turn smaller than the step allowed reaches the new direction, either way, and goes no farther.
+    #[test]
+    fn limit_turn_rate_a_small_turn_reaches_the_new_direction_and_stops() {
+        for target in [10.0, -10.0] {
+            let eased = kept(Vec3::Y).limit_turn_rate(Vec3::from_angle(target), 0.1);
+            assert!(
+                (eased.to_angle() - target).abs() < ANGLE_TOLERANCE,
+                "{target}: {}",
+                eased.to_angle()
+            );
+        }
+    }
+
+    /// 0x004EAE30: the eased direction is `FromAngle`'s, a unit vector in x and y with z zero, whatever z the new one had
+    /// (`ToAngle` 0x004EE570 reads only x and y).
+    #[test]
+    fn limit_turn_rate_the_eased_direction_is_from_angle() {
+        let new = Vec3::new(-0.5, 0.5, 0.7).normalized();
+        let eased = kept(Vec3::Y).limit_turn_rate(new, 0.05);
+        assert_eq!(eased.z, 0.0);
+        assert!((eased.length() - 1.0).abs() < 1e-6);
+        assert!((eased - Vec3::from_angle(TURN_RATE * 0.05)).length() < 1e-5);
+    }
+
     #[test]
     fn nothing_before_or_after_is_taken_at_once() {
         assert_eq!(kept(Vec3::ZERO).limit_turn_rate(Vec3::X, 0.01), Vec3::X);
