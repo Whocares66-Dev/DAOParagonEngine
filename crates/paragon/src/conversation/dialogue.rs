@@ -1305,22 +1305,41 @@ fn end_entry(commands: &mut Commands, voice: &mut BarkVoice<'_>, entity: Entity,
     commands.entity(entity).despawn();
 }
 
-/// The barks the test picks ended (`EndEntry` 0x006FF020, from `Clear` 0x006FF8E0): each one's conversation deleted
-/// (`EndEntry` deletes the entry's conversation, `~Conversation` 0x007F0F50), so its end action run, ambient.
+/// The barks still live (not in `ended`), as the ambient manager's entries: each one's entity, and the entry `Clear` and
+/// `Arm` compare.
+fn live_barks<'q>(
+    barks: &'q Query<(Entity, &Bark)>,
+    ended: &HashSet<Entity>,
+) -> (Vec<(Entity, &'q Bark)>, Vec<rules::ActiveBark<'q>>) {
+    let live: Vec<(Entity, &Bark)> = barks.iter().filter(|(entity, _)| !ended.contains(entity)).collect();
+    let active = live
+        .iter()
+        .map(|(_, bark)| rules::ActiveBark {
+            owner: bark.entry.owner,
+            participants: &bark.participants,
+            started: bark.entry.started,
+        })
+        .collect();
+    (live, active)
+}
+
+/// `Clear` (0x006FF8E0) with `clear`: the barks it takes ended in its order ([`rules::BarkClear::ended`]), each through
+/// `EndEntry` (0x006FF020) with the clear's flag: its conversation deleted (`EndEntry` deletes the entry's conversation,
+/// `~Conversation` 0x007F0F50), so its end action run, ambient.
 fn clear_barks(
     commands: &mut Commands,
     voice: &mut BarkVoice<'_>,
     run: &mut Runner<'_>,
     barks: &Query<(Entity, &Bark)>,
     ended: &mut HashSet<Entity>,
-    cancel_fade: bool,
-    clear: impl Fn(&Bark) -> bool,
+    clear: rules::BarkClear,
 ) {
-    for (entity, bark) in barks {
-        if clear(bark) && ended.insert(entity) {
-            run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
-            end_entry(commands, voice, entity, cancel_fade);
-        }
+    let (live, active) = live_barks(barks, ended);
+    for i in clear.ended(&active) {
+        let (entity, bark) = live[i];
+        ended.insert(entity);
+        run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
+        end_entry(commands, voice, entity, clear.cancel_fade);
     }
 }
 
@@ -1355,15 +1374,7 @@ fn clear_asked_barks(
     };
     let mut ended = HashSet::new();
     for clear in asked {
-        clear_barks(
-            &mut commands,
-            &mut bark_voice,
-            &mut run,
-            &barks,
-            &mut ended,
-            clear.cancel_fade,
-            |bark| clear.takes(bark.entry.owner, &bark.participants),
-        );
+        clear_barks(&mut commands, &mut bark_voice, &mut run, &barks, &mut ended, clear);
     }
 }
 
@@ -1379,12 +1390,14 @@ struct BarkClearer<'a, 'c, 's, 'qw, 'qs, 'b, 'v> {
 
 impl ClearBarks for BarkClearer<'_, '_, '_, '_, '_, '_, '_> {
     fn clear_speaker(&mut self, world: &mut paragon_core::World, scripts: &mut dyn rules::Scripts, speaker: u32) {
-        for (entity, bark) in self.barks {
-            if rules::bark_of(bark.entry.owner, &bark.participants, speaker) && self.ended.insert(entity) {
-                rules::run_action(world, scripts, bark.entry.owner, &CheckRef(&bark.end), true);
-                // `Clear(speaker, 0, 0)`: the face eases to rest (0x006FF0B0 with the flag 0).
-                end_entry(self.commands, self.voice, entity, false); // Clear's EndEntry, 0x006FF9BE
-            }
+        // `Clear(speaker, 0, 0)`: the face eases to rest (0x006FF0B0 with the flag 0).
+        let clear = rules::BarkClear::of(speaker, false);
+        let (live, active) = live_barks(self.barks, self.ended);
+        for i in clear.ended(&active) {
+            let (entity, bark) = live[i];
+            self.ended.insert(entity);
+            rules::run_action(world, scripts, bark.entry.owner, &CheckRef(&bark.end), true);
+            end_entry(self.commands, self.voice, entity, clear.cancel_fade); // Clear's EndEntry, 0x006FF9BE
         }
     }
 }
@@ -1455,9 +1468,14 @@ fn begin_bark(
         return;
     };
     let mut once = b.once;
-    clear_barks(out.commands, out.voice, run, barks, ended, false, |bark| {
-        rules::bark_of(bark.entry.owner, &bark.participants, b.owner)
-    });
+    clear_barks(
+        out.commands,
+        out.voice,
+        run,
+        barks,
+        ended,
+        rules::BarkClear::of(b.owner, false),
+    );
     if b.act {
         // An opening ambient line, which the mode's refusal plays (AcceptData 0x0068FDA0 -> PlayStartLine 0x007F2370 ->
         // PlayLine): its switches at its start (0x007F1FC1).

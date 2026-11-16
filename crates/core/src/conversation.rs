@@ -546,6 +546,18 @@ impl BarkClear {
     pub fn takes(&self, owner: u32, participants: &[u32]) -> bool {
         self.of.is_none_or(|id| bark_of(owner, participants, id))
     }
+
+    /// `CAmbientDialogManager::Clear` (0x006FF8E0) over the live entries: the indexes into `live` of those it ends
+    /// ([`BarkClear::takes`]), in the order it ends them. It walks the manager's map (+8, keyed by the entry's owner) from its
+    /// first node (0x006FF8FF) to its end (0x006FF985), so in its keys' ascending order, each node's successor read before its
+    /// entry is ended (0x006FF974, then `EndEntry` 0x006FF9BE).
+    pub fn ended(&self, live: &[ActiveBark]) -> Vec<usize> {
+        let mut ended: Vec<usize> = (0..live.len())
+            .filter(|&i| self.takes(live[i].owner, live[i].participants))
+            .collect();
+        ended.sort_by_key(|&i| live[i].owner);
+        ended
+    }
 }
 
 /// Part of `CAmbientDialogManager::Arm`: `CAmbientDialogManager::Arm` (0x006FF190) for the entry of `owner`, made at `started`:
@@ -3422,17 +3434,83 @@ mod conversation_tests {
         );
     }
 
-    /// `CAmbientDialogManager::Clear(id, all, flag)` (0x006FF8E0) takes every entry with `all` (0x006FF997), else the one keyed by the
-    /// id (0x006FF99F) and those whose conversation has it as a participant (0x006FF9B4).
+    fn live_entry(owner: u32, participants: &[u32]) -> crate::conversation::ActiveBark<'_> {
+        crate::conversation::ActiveBark {
+            owner,
+            participants,
+            started: 0.0,
+        }
+    }
+
+    /// `CAmbientDialogManager::Clear(id, all, flag)` (0x006FF8E0) with `all` (0x006FF992 `jnz` to the `EndEntry` call) ends
+    /// every entry, whoever owns it and whoever takes part.
     #[test]
-    fn ambient_dialog_clear_0x006ff8e0_takes_the_ids_entries() {
+    fn ambient_dialog_clear_0x006ff8e0_all_ends_every_entry() {
         use crate::conversation::BarkClear;
-        let one = BarkClear::of(7, false);
-        assert!(one.takes(7, &[]), "keyed by it");
-        assert!(one.takes(3, &[3, 7]), "a participant of its conversation");
-        assert!(!one.takes(3, &[3, 8]));
         let all = BarkClear::script(crate::OBJECT_INVALID);
-        assert!(all.takes(3, &[3]) && all.of.is_none());
+        let live = [live_entry(3, &[3]), live_entry(5, &[]), live_entry(9, &[9, 4])];
+        assert_eq!(all.ended(&live), [0, 1, 2]);
+    }
+
+    /// `Clear` (0x006FF8E0) without `all` ends the entry keyed by the id (0x006FF99D `cmp eax, ebx`), even when its
+    /// conversation does not list the id.
+    #[test]
+    fn ambient_dialog_clear_0x006ff8e0_ends_the_entry_keyed_by_the_id() {
+        use crate::conversation::BarkClear;
+        let live = [live_entry(7, &[]), live_entry(3, &[3])];
+        assert_eq!(BarkClear::of(7, false).ended(&live), [0]);
+    }
+
+    /// `Clear` (0x006FF8E0) without `all` ends an entry keyed by another owner when its conversation has the id as a
+    /// participant (`HasParticipant` 0x007F0930 at 0x006FF9AD, true at 0x006FF9B4).
+    #[test]
+    fn ambient_dialog_clear_0x006ff8e0_ends_entries_the_id_takes_part_in() {
+        use crate::conversation::BarkClear;
+        let live = [live_entry(3, &[3, 7]), live_entry(4, &[4, 8])];
+        assert_eq!(BarkClear::of(7, false).ended(&live), [0]);
+    }
+
+    /// `Clear` (0x006FF8E0) without `all` leaves an entry neither keyed by the id nor having it as a participant (0x006FF9B4
+    /// `jz 0x006ff9c3` passes the `EndEntry` call by).
+    #[test]
+    fn ambient_dialog_clear_0x006ff8e0_leaves_other_entries() {
+        use crate::conversation::BarkClear;
+        let live = [live_entry(3, &[3, 8]), live_entry(4, &[])];
+        assert!(BarkClear::of(7, false).ended(&live).is_empty());
+    }
+
+    /// `Clear(id, all, flag)` (0x006FF8E0) hands its flag (pushed at 0x006FF9BA) to each `EndEntry` (0x006FF9BE) unchanged:
+    /// the clear keeps it whichever entries it takes.
+    #[test]
+    fn ambient_dialog_clear_0x006ff8e0_passes_its_flag_to_end_entry() {
+        use crate::conversation::BarkClear;
+        assert!(BarkClear::of(7, true).cancel_fade);
+        assert!(!BarkClear::of(7, false).cancel_fade);
+        assert!(BarkClear::script(crate::OBJECT_INVALID).cancel_fade);
+        assert!(BarkClear::script(7).cancel_fade);
+    }
+
+    /// `Clear` (0x006FF8E0) walks the manager's map from its first node (0x006FF8FF) to its end (0x006FF985), so it ends the
+    /// entries it takes in their keys' ascending order, whatever order they are held in, each once.
+    #[test]
+    fn ambient_dialog_clear_0x006ff8e0_ends_in_ascending_key_order() {
+        use crate::conversation::BarkClear;
+        let live = [
+            live_entry(9, &[9, 7]),
+            live_entry(2, &[2]),
+            live_entry(7, &[]),
+            live_entry(4, &[4, 7]),
+        ];
+        assert_eq!(BarkClear::of(7, false).ended(&live), [3, 2, 0]);
+        assert_eq!(BarkClear::script(crate::OBJECT_INVALID).ended(&live), [1, 3, 2, 0]);
+    }
+
+    /// `Clear` (0x006FF8E0) with no entries (+0x10 zero, 0x006FF8EE `jz 0x006ff9d1`) ends nothing.
+    #[test]
+    fn ambient_dialog_clear_0x006ff8e0_with_no_entries_ends_nothing() {
+        use crate::conversation::BarkClear;
+        assert!(BarkClear::script(crate::OBJECT_INVALID).ended(&[]).is_empty());
+        assert!(BarkClear::of(7, true).ended(&[]).is_empty());
     }
 
     /// An object's destructor (`CCObject::~CCObject` 0x0069A140) and a party creature taken out of its area
