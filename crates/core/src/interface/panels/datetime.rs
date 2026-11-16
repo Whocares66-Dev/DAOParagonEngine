@@ -454,6 +454,67 @@ mod tests {
         assert_eq!(d.format_elapsed_time(i64::from(i32::MAX)), "596523:14:07");
     }
 
+    /// `FormatElapsedTime` 0x0061FDB0 splits a positive count at 0x0061FDEF to 0x0061FE2F: seconds the count % 60,
+    /// minutes (count / 60) % 60, hours count / 3600.
+    #[test]
+    fn format_elapsed_time_0x0061fdb0_splits_the_count_in_sixties() {
+        let d = elapsed();
+        assert_eq!(d.format_elapsed_time(1), "0:00:01");
+        assert_eq!(d.format_elapsed_time(3599), "0:59:59");
+        assert_eq!(d.format_elapsed_time(3600), "1:00:00");
+        assert_eq!(d.format_elapsed_time(3661), "1:01:01");
+        assert_eq!(d.format_elapsed_time(86_399), "23:59:59");
+        assert_eq!(d.format_elapsed_time(86_400), "24:00:00");
+    }
+
+    /// `FormatElapsedTime` 0x0061FDB0: the hours are %d (0x0061FE47), unpadded and never wrapped at a day.
+    #[test]
+    fn format_elapsed_time_0x0061fdb0_writes_the_hours_unpadded_and_uncapped() {
+        let d = elapsed();
+        assert_eq!(d.format_elapsed_time(5 * 3600), "5:00:00");
+        assert_eq!(d.format_elapsed_time(1000 * 3600 + 1), "1000:00:01");
+        assert_eq!(d.format_elapsed_time(i64::from(i32::MAX)), "596523:14:07");
+    }
+
+    /// `FormatElapsedTime` 0x0061FDB0: minutes and seconds are %02d (0x0061FEC3, 0x0061FF44), a zero in front of one digit.
+    #[test]
+    fn format_elapsed_time_0x0061fdb0_pads_minutes_and_seconds_to_two_digits() {
+        let d = elapsed();
+        assert_eq!(d.format_elapsed_time(9 * 60 + 9), "0:09:09");
+        assert_eq!(d.format_elapsed_time(10 * 60 + 10), "0:10:10");
+    }
+
+    /// `FormatElapsedTime` 0x0061FDB0 fills the locale's pattern: its other text kept, the tokens in any order.
+    #[test]
+    fn format_elapsed_time_0x0061fdb0_keeps_the_patterns_own_text() {
+        let d = Dates {
+            elapsed: "[ss] s, [mm] min, [hh] h".into(),
+            ..Default::default()
+        };
+        assert_eq!(d.format_elapsed_time(3725), "05 s, 02 min, 1 h");
+        let d = Dates {
+            elapsed: "[hh]h[mm]".into(),
+            ..Default::default()
+        };
+        assert_eq!(d.format_elapsed_time(3725), "1h02");
+    }
+
+    /// `FormatElapsedTime` 0x0061FDB0 takes its pattern from `ReadColumn` (0x0061FCC0, called at 0x0061FE3F): the
+    /// locale's row, else en-us's.
+    #[test]
+    fn format_elapsed_time_0x0061fdb0_uses_the_column_read_column_gives() {
+        let (rows, cell) = table(&[
+            &[(TAG_COLUMN, FALLBACK_LOCALE), ("Elapsed", "[hh]:[mm]:[ss]")],
+            &[(TAG_COLUMN, "fr-fr"), ("Elapsed", "[hh] h [mm] min [ss] s")],
+        ]);
+        let at = |locale: &str| Dates {
+            elapsed: read_column(&rows, &cell, locale, "Elapsed"),
+            ..Default::default()
+        };
+        assert_eq!(at("fr-fr").format_elapsed_time(3725), "1 h 02 min 05 s");
+        assert_eq!(at("it-it").format_elapsed_time(3725), "1:02:05");
+    }
+
     /// A `.das.met` without the field leaves the reader's default, 0 (0x006CC051), which shows 0:00:00.
     #[test]
     fn read_meta_time_played_0x006cc040_shows_zero_for_a_missing_field() {
