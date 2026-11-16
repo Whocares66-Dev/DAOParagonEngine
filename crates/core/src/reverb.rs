@@ -318,6 +318,31 @@ mod group_tests {
         assert_eq!((ReverbProps::OFF.diffusion, ReverbProps::OFF.density), (0.0, 0.0));
     }
 
+    // ReverbChannelGroup_ApplyToDSP 0x005BFC70 runs only for a group holding a DSP (ReverbChannelGroup_UpdateFade
+    // 0x005C09A0 tests +0x4 at 0x005C0D01), and none does (0x005BFB40 makes one only on its last argument, 0x005BFBA0,
+    // which CreateReverbChannelGroup leaves 0, 0x005C41DA). So each group's faded properties go whole to FMOD's
+    // global instance `group - 1` (vtable +0x5C, 0x005C0D2A..0x005C0D42), and a preset's values reach it as they are.
+    #[test]
+    fn reverb_channel_group_apply_to_dsp_never_runs_so_each_group_goes_whole_to_instance_group_minus_one() {
+        let mut presets = ReverbPresets::default();
+        let props = |room| ReverbProps {
+            room,
+            decay_time: 2.0,
+            ..ReverbProps::OFF
+        };
+        presets.by_name.insert("a".into(), props(-100));
+        presets.by_name.insert("b".into(), props(-200));
+        presets.by_name.insert("c".into(), props(-300));
+        let mut groups = ReverbGroups::default();
+        groups.set_reverb_presets(&["a".to_owned(), "b".to_owned(), "c".to_owned()]);
+        groups.update_fade(REVERB_BLEND_S);
+        let mut held = GroupProps::default();
+        let sent = held.step(&groups, &presets);
+        assert_eq!(sent.len(), INSTANCES);
+        assert_eq!(sent, [props(-100), props(-200), props(-300)]);
+        assert!(sent.iter().all(|p| p.dry == 0));
+    }
+
     #[test]
     fn the_listeners_group_fades_between_presets_and_a_cut_goes_at_once() {
         let mut presets = ReverbPresets::default();
