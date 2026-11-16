@@ -30,7 +30,7 @@ const EPS: f32 = 1e-6;
 const AT_ONCE: f32 = 99.0;
 /// The attach-point event kind that marks the attacker's end of a pair (`CCCreature::OnAttachPointEvent` 0x0069E5B0).
 pub const ATTACKER_ATTACH_EVENT: i32 = 0x25;
-/// The rate `ReverseIfPositive` (0x007C1A30) turns a running rate to: the float -10.0, `SetRate`'s argument (the immediate 0xC1200000 pushed there).
+/// The rate `ReverseIfPositive` (0x007C1A30) turns a running rate to: the float -10.0 (0xC1200000) at 0x00AFA450, loaded at 0x007C1A47 and passed to `SetRate`.
 pub const REVERSE_RATE: f32 = -10.0;
 /// The distance within which a pose is at its goal (`StepToGoal` 0x007C1880).
 pub const GOAL_RADIUS: f32 = 0.1;
@@ -891,6 +891,65 @@ mod tests {
         let (p, _, reached) = s.step_to_goal(0.05, (Vec3::ZERO, Quat::IDENTITY), (goal, Quat::IDENTITY), -1.0);
         assert!(near(p.x, walked(SHORT_STEP, GOAL_DISTANCE)), "{p:?}");
         assert!(!reached);
+    }
+
+    /// 0x007C1A33-0x007C1A35: with no record nothing is done and none is made.
+    #[test]
+    fn reverse_if_positive_without_a_record_does_nothing() {
+        let mut s = SyncAlign::new(1);
+        assert_eq!(s.reverse_if_positive(), RateEffects::default());
+        assert!(s.record().is_none());
+    }
+
+    /// 0x007C1A37-0x007C1A51: a rate above 1e-6 is set to -10 (0x00AFA450) through `SetRate`, which clears reached and rebases.
+    #[test]
+    fn reverse_if_positive_turns_a_running_rate_to_the_reverse() {
+        let mut s = stepping(RATE);
+        s.record_mut().reached = true;
+        let fx = s.reverse_if_positive();
+        assert_eq!(
+            fx,
+            RateEffects {
+                rebase_root_motion: true,
+                ..RateEffects::default()
+            }
+        );
+        let r = s.record().unwrap();
+        assert_eq!(r.rate, REVERSE_RATE);
+        assert!(!r.reached);
+        assert_eq!(r.creature, Some(2), "the partner is kept");
+    }
+
+    /// 0x007C1A3D-0x007C1A45: the test is strictly above 1e-6; a rate of 1e-6, 0 or a running reverse is left alone.
+    #[test]
+    fn reverse_if_positive_leaves_a_rate_at_or_below_the_epsilon() {
+        for rate in [EPS, 0.0, REVERSE_RATE] {
+            let mut s = bound(1, 2);
+            s.record_mut().rate = rate;
+            let before = s.record().cloned();
+            assert_eq!(s.reverse_if_positive(), RateEffects::default(), "rate {rate}");
+            assert_eq!(s.record().cloned(), before, "rate {rate}");
+        }
+    }
+
+    /// 0x007C1A45: a NaN rate does not compare, so `JP` skips the reverse.
+    #[test]
+    fn reverse_if_positive_leaves_a_nan_rate() {
+        let mut s = bound(1, 2);
+        s.record_mut().rate = f32::NAN;
+        assert_eq!(s.reverse_if_positive(), RateEffects::default());
+        assert!(s.record().unwrap().rate.is_nan());
+    }
+
+    /// A flag rate above 99 (reached at once by `SetRate`) is positive too, so it is reversed and its reached cleared.
+    #[test]
+    fn reverse_if_positive_reverses_a_flag_rate() {
+        let mut s = stepping(AT_ONCE + 1.0);
+        assert!(s.record().unwrap().reached);
+        assert!(s.reverse_if_positive().rebase_root_motion);
+        let r = s.record().unwrap();
+        assert_eq!(r.rate, REVERSE_RATE);
+        assert!(!r.reached);
     }
 
     /// `SetDwarfOffsetFromTable` (0x007C1600): a creature of appearance row 3 with a table value above 1e-6 takes that value as
