@@ -464,15 +464,23 @@ pub fn update_vegetation_sound(
     path
 }
 
+/// The model level `Audio::ShouldPlayMovementSound` (0x007C4A80) quiets a medium or small creature at (`CMP EAX, 0x3` at
+/// 0x007C4AA3): the farthest of the four.
+pub const MOVEMENT_SOUND_QUIET_LEVEL: i32 = 3;
+
 /// Whether a creature's footsteps, foley and vegetation sounds play (`Audio::ShouldPlayMovementSound` 0x007C4A80, called by
-/// `PlayMovementSoundInstance`-side callers 0x0069E818, 0x006A554D and 0x006AAADD): never refused for a creature whose
-/// `Sound_Monster_Size` (+0x934) is not Medium or Small (the hashes 0x0D0ED12A and 0xCE0A5368, DAOLib dev/AUDIO.md 8.3), nor for
-/// one whose model draws at any level of detail but 3 (the model state at +0x150, `AnimBase` slot 0x64). At level 3 (far, the
-/// lowest) such a creature is heard only in a conversation or a cutscene (game modes 4 and 5): the party's own footsteps are not
-/// played from the far lod of an explore frame.
-pub fn should_play_movement_sound(size: &str, model_level: usize, mode: crate::interface::GameMode) -> bool {
+/// `BuildMovementSoundKey` 0x0069E818, `UpdateVegetationSound` 0x006A554D and `BuildFootDownSoundKey` 0x006AAADD): never
+/// refused for a creature whose `Sound_Monster_Size` (+0x934) is not Medium or Small (the hashes 0x0D0ED12A and 0xCE0A5368,
+/// DAOLib dev/AUDIO.md 8.3), nor for one whose `model_level` is not [`MOVEMENT_SOUND_QUIET_LEVEL`]: what its slot 0x64 on its
+/// +0x70 interface answers (`CCObject::GetModelLodLevel` 0x00695DE0, [`crate::World::get_model_lod_level`]: the model's +0x150,
+/// -1 for no model). At that level such a creature is heard only in a conversation or a cutscene (`GetGameMode` 0x005D5E70
+/// answering 4 or 5; its -1 for no mode object is neither): the party's own footsteps are not played from the far lod of an
+/// explore frame.
+///
+/// Left: the null `g_clientExoApp` (0x00C327EC, `JZ` at 0x007C4AB0), which answers false; the app exists for the whole of play.
+pub fn should_play_movement_sound(size: &str, model_level: i32, mode: crate::interface::GameMode) -> bool {
     let medium_or_small = size.eq_ignore_ascii_case("Medium") || size.eq_ignore_ascii_case("Small");
-    if medium_or_small && model_level == 3 {
+    if medium_or_small && model_level == MOVEMENT_SOUND_QUIET_LEVEL {
         return matches!(
             mode,
             crate::interface::GameMode::Dialog | crate::interface::GameMode::Cutscene
@@ -1164,15 +1172,94 @@ mod tests {
         assert!(updates(&w, c) && !combatant_block(&w));
     }
 
-    /// `Audio::ShouldPlayMovementSound` 0x007C4A80: only a medium or small creature drawn at the lowest level of detail goes
-    /// quiet, and not in a conversation or a cutscene.
+    /// Every game mode, `GM_INVALID` (GetGameMode's -1 with no mode object) included.
+    const ALL_MODES: [crate::interface::GameMode; 14] = {
+        use crate::interface::GameMode::*;
+        [
+            Invalid,
+            Explore,
+            Combat,
+            Dead,
+            Gui,
+            Dialog,
+            Cutscene,
+            FlyCam,
+            Fixed,
+            Pregame,
+            Loading,
+            Movie,
+            CharGen,
+            PartyPicker,
+        ]
+    };
+
+    /// `Audio::ShouldPlayMovementSound` 0x007C4A80: a size other than Medium or Small (0x007C4A96's `JNZ` to answer 1) plays
+    /// whatever the model level and the mode.
     #[test]
-    fn a_far_medium_creatures_steps_are_heard_only_in_dialogue_and_cutscenes() {
-        use crate::interface::GameMode::{Cutscene, Dialog, Explore};
-        assert!(!should_play_movement_sound("Medium", 3, Explore));
-        assert!(should_play_movement_sound("Medium", 3, Dialog) && should_play_movement_sound("Small", 3, Cutscene));
-        assert!(should_play_movement_sound("Medium", 2, Explore));
-        assert!(should_play_movement_sound("Large", 3, Explore));
+    fn a_creature_neither_medium_nor_small_always_plays_its_movement_sounds() {
+        for size in ["Large", "Huge", ""] {
+            for level in [crate::world::NO_MODEL_LEVEL, 0, 1, 2, MOVEMENT_SOUND_QUIET_LEVEL] {
+                for mode in ALL_MODES {
+                    assert!(should_play_movement_sound(size, level, mode), "{size} {level} {mode:?}");
+                }
+            }
+        }
+    }
+
+    /// 0x007C4AA3: a Medium or Small creature at any model level but 3, no model's -1 too, plays in every mode.
+    #[test]
+    fn a_medium_or_small_creature_off_the_quiet_level_always_plays() {
+        for size in ["Medium", "Small"] {
+            for level in [crate::world::NO_MODEL_LEVEL, 0, 1, 2, MOVEMENT_SOUND_QUIET_LEVEL + 1] {
+                for mode in ALL_MODES {
+                    assert!(should_play_movement_sound(size, level, mode), "{size} {level} {mode:?}");
+                }
+            }
+        }
+    }
+
+    /// 0x007C4AB7 and 0x007C4AC7: at level 3 a Medium or Small creature plays only in a cutscene (5) or a conversation (4);
+    /// every other mode, `GM_INVALID` included, answers false (0x007C4ACC).
+    #[test]
+    fn a_far_medium_or_small_creature_plays_only_in_dialogue_and_cutscenes() {
+        use crate::interface::GameMode::{Cutscene, Dialog};
+        for size in ["Medium", "Small"] {
+            for mode in ALL_MODES {
+                assert_eq!(
+                    should_play_movement_sound(size, MOVEMENT_SOUND_QUIET_LEVEL, mode),
+                    matches!(mode, Dialog | Cutscene),
+                    "{size} {mode:?}"
+                );
+            }
+        }
+    }
+
+    /// The level is slot 0x64's answer, `GetModelLodLevel` (0x00695DE0): the level the world records the model drawn at
+    /// (`World::get_model_lod_level`), -1 for a creature with no model, which then plays.
+    #[test]
+    fn the_quiet_level_is_the_level_the_model_is_drawn_at() {
+        use crate::interface::GameMode::Explore;
+        let mut w = World::default();
+        let far = w.add(crate::ObjectType::Creature, "far", "far", 0, Vec3::ZERO);
+        let near = w.add(crate::ObjectType::Creature, "near", "near", 0, Vec3::ZERO);
+        let bare = w.add(crate::ObjectType::Creature, "bare", "bare", 0, Vec3::ZERO);
+        w.model_levels.insert(far, MOVEMENT_SOUND_QUIET_LEVEL);
+        w.model_levels.insert(near, 2);
+        assert!(!should_play_movement_sound(
+            "Medium",
+            w.get_model_lod_level(far),
+            Explore
+        ));
+        assert!(should_play_movement_sound(
+            "Medium",
+            w.get_model_lod_level(near),
+            Explore
+        ));
+        assert!(should_play_movement_sound(
+            "Medium",
+            w.get_model_lod_level(bare),
+            Explore
+        ));
     }
 
     use crate::combat::attack::FLAG_MOVEMENT_DISABLED;
@@ -1306,15 +1393,6 @@ mod tests {
         // A selection of no creature (-1) asks nothing: the groups stay as they were.
         crate::party::set_selection(&mut w, crate::vm::value::OBJECT_INVALID, false);
         assert!(crate::take_input_group_refreshes(&mut w).is_empty());
-    }
-
-    /// `CCCreature::BuildFootDownSoundKey` (0x006AAAA0): ahead of anything, `ShouldPlayMovementSound` (0x007C4A80, `JZ`
-    /// 0x006AAAE7): a far medium creature in Explore builds no key, whatever it is.
-    #[test]
-    fn build_foot_down_sound_key_needs_should_play_movement_sound_first() {
-        use crate::interface::GameMode::Explore;
-        assert!(!should_play_movement_sound("Medium", 3, Explore));
-        assert!(should_play_movement_sound("Medium", 2, Explore));
     }
 
     /// 0x006AAB15: the controlled creature of appearance 12 with its gait above 0 builds no key.

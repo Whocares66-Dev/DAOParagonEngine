@@ -458,10 +458,10 @@ impl Plugin for CreatureSoundPlugin {
     }
 }
 
-/// `Audio::ShouldPlayMovementSound` (0x007C4A80) for a creature: its size, the level of detail its band draws and the game's mode.
+/// `Audio::ShouldPlayMovementSound` (0x007C4A80) for a creature: its size, the level its model is drawn at
+/// (`GetModelLodLevel` 0x00695DE0) and the game's mode.
 fn movement_sound_allowed(w: &paragon_core::World, id: u32, m: &Materials) -> bool {
-    let lod = paragon_core::model_node::lod_of_band(paragon_core::band(w, id));
-    paragon_core::should_play_movement_sound(&m.size, lod, w.interface.game_mode)
+    paragon_core::should_play_movement_sound(&m.size, w.get_model_lod_level(id), w.interface.game_mode)
 }
 
 /// The centre of a model's bounding box in its owner's own space, kept the first time the model's boxes are known: the exe's
