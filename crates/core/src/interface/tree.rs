@@ -3436,4 +3436,50 @@ mod tests {
         t.handle_message_push_gui_screen_message(Screen::Options);
         assert_eq!(t.last_ring(), Screen::Options);
     }
+
+    /// `ShowAndPushScene` 0x00610CE0 (push_back at 0x00610D16): the scene goes on top of the full-screen stack, and the
+    /// screens already there stay up beneath it, in their order.
+    #[test]
+    fn show_and_push_scene_0x00610ce0_pushes_on_top_keeping_the_screens_beneath() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::MainMenu);
+        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
+        t.handle_message_push_gui_screen_message(Screen::Options);
+        assert_eq!(t.screen, Screen::MainMenu);
+        assert_eq!(t.pushed, [Screen::SaveLoad, Screen::Options]);
+        assert!(t.up(Screen::MainMenu) && t.up(Screen::SaveLoad));
+    }
+
+    /// 0x00610CEE-0x00610CFB: a scene of the ring ([`CYCLE`]) pushed becomes the ring's last (+0x1D0), every one of them.
+    #[test]
+    fn show_and_push_scene_0x00610ce0_keeps_a_ring_scene_as_the_last() {
+        for screen in CYCLE {
+            let mut t = Tree::default();
+            t.handle_message_push_gui_screen_message(screen);
+            assert_eq!(t.last_ring(), screen);
+        }
+    }
+
+    /// 0x00610CF9 (`JZ`): a scene outside the ring leaves the ring's last as it was, the push made all the same.
+    #[test]
+    fn show_and_push_scene_0x00610ce0_leaves_the_last_for_a_scene_outside_the_ring() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::Journal);
+        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
+        assert_eq!(t.last_ring(), Screen::Journal);
+        assert_eq!(t.top(), Screen::SaveLoad);
+        let mut t = Tree::default();
+        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
+        assert_eq!(t.last_ring(), Screen::Inventory, "the constructor's 8 stays");
+    }
+
+    /// 0x00610D09 then 0x00610D16: the scene shown is the one pushed, so it is the screen on top afterwards.
+    #[test]
+    fn show_and_push_scene_0x00610ce0_the_scene_shown_is_on_top() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::Inventory);
+        t.handle_message_push_gui_screen_message(Screen::Journal);
+        assert_eq!(t.top(), Screen::Journal);
+        assert!(t.up(Screen::Journal));
+    }
 }
