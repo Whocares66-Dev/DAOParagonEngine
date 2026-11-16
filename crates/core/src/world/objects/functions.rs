@@ -1828,6 +1828,23 @@ mod tests {
             assert_eq!(in_area(&mut w, area, ""), [near, far]);
         }
 
+        /// `JLE` at 0x00672D3A: a call of one argument pops no tag, the cell under the area is left on the stack, and
+        /// the area's whole list is the answer.
+        #[test]
+        fn get_objects_in_area_or_aoe_0x00672cc0_one_argument_pops_no_tag() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let far = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(5.0, 0.0, 0.0));
+            let near = w.add(ObjectType::Placeable, "q", "q", area, Vec3::new(2.0, 0.0, 0.0));
+            let hero = w.hero();
+            // The string under the area is not the call's: were it popped as the tag, only `far` would be listed.
+            let cells = [Value::Object(area), Value::String(Arc::from("p"))];
+            let got = crate::test_support::call_counted(&mut w, hero, GET_OBJECTS_IN_AREA, &cells, 1);
+            let [under, array] = &got[..] else { panic!("{got:?}") };
+            assert_eq!(*under, Value::String(Arc::from("p")));
+            assert_eq!(ids(std::slice::from_ref(array)), [near, far]);
+        }
+
         /// 0x00672DAA (`GetObjectsInAreaByTag` 0x00601860): with a tag, the tagged objects of that area alone.
         #[test]
         fn get_objects_in_area_or_aoe_0x00672cc0_tag_lists_the_areas_tagged_objects() {
