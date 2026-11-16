@@ -7801,6 +7801,11 @@ mod tests {
     #[test]
     fn get_pivot_offset_0x0076f640_without_a_ramp_is_the_cameras_height() {
         assert_eq!(pivot_camera(1.0, 1.0, None).get_pivot_offset(), 1.0);
+        let tall = Camera {
+            height: 2.5,
+            ..pivot_camera(1.0, 1.0, None)
+        };
+        assert_eq!(tall.get_pivot_offset(), 2.5);
     }
 
     /// `GetPivotOffset` (0x0076F69D..0x0076F6AA): at or above `CLOSE_VIEW_ZOOM` of the eased zoom the height is not
