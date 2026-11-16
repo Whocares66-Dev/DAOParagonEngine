@@ -8562,6 +8562,51 @@ mod conversation_end_plot_guid_tests {
         let c = Conversation::parse(&file(&[(b"ROOT", 4, root)], &data)).expect("a conversation");
         assert_eq!(c.end.plot, "");
     }
+
+    /// The script in an action struct (`PUSH 0x300f` at 0x007EF04D, ConversationFile::EndScript 0x007EF010).
+    const SCRIPT: u32 = 0x300F;
+
+    /// EndScript (0x007EF04D-0x007EF078): the end struct's script string is the end action's script.
+    #[test]
+    fn end_script_0x007ef010_the_end_structs_script_is_the_end_script() {
+        let root: &[Field] = &[(CONVERSATION_END, 1 | (STRUCT << 16), 0)];
+        let end: &[Field] = &[(SCRIPT, STRING, 0)];
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(text("den200_end"));
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root), (b"END ", 4, end)], &data)).expect("a conversation");
+        assert_eq!(c.end.script, "den200_end");
+    }
+
+    /// EndScript 0x007EF04B: with no ConversationEnd struct the script is the empty string (0x007EF081, 0x00ADEF14).
+    #[test]
+    fn end_script_0x007ef010_no_end_struct_gives_no_script() {
+        let none: &[Field] = &[];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, none)], &[0; 4])).expect("a conversation");
+        assert_eq!(c.end.script, "");
+    }
+
+    /// EndScript 0x007EF05B: an end struct without the script field gives no script (the exe's null default); the struct
+    /// is still read (its flag is there).
+    #[test]
+    fn end_script_0x007ef010_an_end_struct_without_the_field_gives_no_script() {
+        let root: &[Field] = &[(CONVERSATION_END, 1 | (STRUCT << 16), 0)];
+        let end: &[Field] = &[(PLOT_FLAG, S32, 0)];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root), (b"END ", 4, end)], &4i32.to_le_bytes()))
+            .expect("a conversation");
+        assert_eq!(c.end.script, "");
+        assert_eq!(c.end.flag, 4);
+    }
+
+    /// EndScript 0x007EF074 reads through the struct GetStructField gave: a script field on the root itself is not the end
+    /// script.
+    #[test]
+    fn end_script_0x007ef010_a_script_on_the_root_is_not_the_end_script() {
+        let root: &[Field] = &[(SCRIPT, STRING, 0)];
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(text("root_script"));
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root)], &data)).expect("a conversation");
+        assert_eq!(c.end.script, "");
+    }
 }
 
 #[cfg(test)]
