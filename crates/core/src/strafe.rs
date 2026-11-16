@@ -301,6 +301,19 @@ mod tests {
         assert_eq!(weights(st(true, 0.25, true, true)), [0.0, 0.0, 0.0, 0.25, 0.75, 0.0]);
     }
 
+    /// 0x00A6BB25..0x00A6BBC9: the backward flag gives `paramWalkForward` and `paramWalkBackward` 1 and 0 or 0 and 1, so
+    /// only the half it picks carries weight, with the same flags and `s` on either.
+    #[test]
+    fn only_the_half_the_backward_flag_picks_carries_weight() {
+        for (left, right) in [(false, false), (true, false), (false, true), (true, true)] {
+            let forward = weights(st(false, 0.25, left, right));
+            let backward = weights(st(true, 0.25, left, right));
+            assert_eq!(forward[3..], [0.0; 3]);
+            assert_eq!(backward[..3], [0.0; 3]);
+            assert_eq!(forward[..3], backward[3..]);
+        }
+    }
+
     /// `IsWithinCombatApproachRange` (0x006A8380): in combat, a melee fighter within 1.5 m beyond both radii of its attack
     /// target takes it as its move target; 0.25 m farther once it has one; and with the facing checked not for a point
     /// pointing away from the target.
