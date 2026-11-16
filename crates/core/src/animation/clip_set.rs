@@ -301,11 +301,13 @@ impl Sampling {
     /// comes in at [`NORMAL_LAYER_WEIGHT`] (the app's `creature::anim::Layers`): the running mean gives an override clip
     /// played at `w'` the share `w' / (1 + w')`, so the exe's `slerp(normal, override, w)` (the sampler 0x00545020, its step
     /// 0x00811130) wants `w' = w / (1 - w)`, and a weight of 1 or more the override alone ([`override_weight`]). The other
-    /// lists take the weight as it is.
+    /// lists take the weight as it is. A clip of no weight is in no list: `CollectActiveClips` adds an additive or override
+    /// entry only for a weight above 0 (the compares at 0x00814B15 and 0x00814B99), and a normal one only while its
+    /// weight is above 0 (0x00814C43), so a weight of 0 or less is played at 0, and adds nothing to Bevy's blend.
     pub fn layer_weight(self, weight: f32) -> f32 {
         match self {
             Self::Override => override_weight(weight, NORMAL_LAYER_WEIGHT),
-            Self::Normal | Self::Additive => weight,
+            Self::Normal | Self::Additive => weight.max(0.0),
         }
     }
 }
@@ -492,6 +494,32 @@ mod tests {
         assert_eq!(Sampling::of(false, true), Sampling::Override);
         assert_eq!(Sampling::of(true, false), Sampling::Additive);
         assert_eq!(Sampling::of(true, true), Sampling::Additive);
+    }
+
+    /// 0x00814B15 and 0x00814B99: an additive or override clip of weight 0 or less is in no list, so it plays at nothing;
+    /// above 0 it is added.
+    #[test]
+    fn collect_active_clips_0x008149d0_an_additive_or_override_clip_of_no_weight_adds_nothing() {
+        for sampling in [Sampling::Additive, Sampling::Override] {
+            assert_eq!(sampling.layer_weight(0.0), 0.0, "{sampling:?}");
+            assert_eq!(sampling.layer_weight(-0.5), 0.0, "{sampling:?}");
+            assert!(sampling.layer_weight(0.25) > 0.0, "{sampling:?}");
+        }
+        assert_eq!(
+            Sampling::Additive.layer_weight(0.25),
+            0.25,
+            "an additive clip at its weight"
+        );
+    }
+
+    /// 0x00814C43: a normal clip counts only while its weight is above 0, and is added at its own weight (+0x24 from the
+    /// entry's +0xC, 0x00814EE1).
+    #[test]
+    fn collect_active_clips_0x008149d0_a_normal_clip_is_its_own_weight_above_zero() {
+        assert_eq!(Sampling::Normal.layer_weight(0.0), 0.0);
+        assert_eq!(Sampling::Normal.layer_weight(-1.0), 0.0);
+        assert_eq!(Sampling::Normal.layer_weight(0.4), 0.4);
+        assert_eq!(Sampling::Normal.layer_weight(1.0), 1.0);
     }
 
     /// `WeightTween::WeightTween` (0x008150F0, FLDZ / FSTP to +4 at 0x008150F4): a node's entry starts at weight 0.

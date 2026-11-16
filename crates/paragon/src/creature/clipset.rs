@@ -527,8 +527,9 @@ fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &Clip
         }
         if let Some(active) = player.animation_mut(node) {
             active.set_weight(match kinds.of(node) {
-                Sampling::Override => kinds.layer_weight(node, weight),
-                Sampling::Normal | Sampling::Additive => weight.max(MIN_WEIGHT),
+                // An additive clip of no weight is in no list (0x008149D0): no `MIN_WEIGHT` floor adds a trace of it.
+                Sampling::Override | Sampling::Additive => kinds.layer_weight(node, weight),
+                Sampling::Normal => weight.max(MIN_WEIGHT),
             });
         }
     }
