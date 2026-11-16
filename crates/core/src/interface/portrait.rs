@@ -763,6 +763,27 @@ mod tests {
         );
     }
 
+    /// The constructor (0x007F3D80) starts the renderer's row at 1 (0x007F3DEF): a creature with no Tag row, and the hero
+    /// (whose read is skipped), keep index 1, never row 0.
+    #[test]
+    fn a_new_renderer_starts_at_row_1() {
+        assert_eq!(RENDERER_START_INDEX, 1);
+        let rows = [Some("zero"), Some("default"), Some("other")];
+        let tag = |i: usize| rows[i].map(str::to_owned);
+        assert_eq!(renderer_row(rows.len(), tag, "none"), RENDERER_START_INDEX);
+        assert_eq!(
+            renderer_row(rows.len(), tag, "zero"),
+            RENDERER_START_INDEX,
+            "row 0 is never taken"
+        );
+        assert_eq!(renderer_row(rows.len(), tag, TAG_PLAYER), RENDERER_START_INDEX);
+        assert_eq!(
+            renderer_row(0, tag, "none"),
+            RENDERER_START_INDEX,
+            "an empty table leaves the start row"
+        );
+    }
+
     /// A row whose Tag cannot be read is passed over (0x007F3805), and the first match is kept (0x007F3888).
     #[test]
     fn an_unreadable_tag_is_passed_over_and_the_first_match_kept() {
