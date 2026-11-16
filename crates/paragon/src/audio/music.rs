@@ -650,6 +650,89 @@ mod tests {
         )))
     }
 
+    /// A track playing by the name given, of an event of no layers, handing back to `main` as asked.
+    fn playing(name: &str, return_to_main: bool) -> Playing {
+        let event = daolib_sys::FevEvent {
+            path: name.into(),
+            category: "music".into(),
+            volume: 1.0,
+            pitch: 0.0,
+            pitch_randomization: 0.0,
+            volume_randomization: 0.0,
+            max_playbacks: 1,
+            mode: 0,
+            min_distance: 1.0,
+            max_distance: 10.0,
+            cone_inside: 360.0,
+            cone_outside: 360.0,
+            cone_outside_volume: 1.0,
+            fade_in_ms: 0,
+            fade_out_ms: 0,
+            simple: true,
+            parameters: Vec::new(),
+            layers: Vec::new(),
+        };
+        Playing {
+            name: name.into(),
+            event: EventRef {
+                fev: std::sync::Arc::new(daolib_sys::Fev {
+                    name: "test".into(),
+                    banks: Vec::new(),
+                    events: vec![event],
+                    definitions: Vec::new(),
+                    reverbs: Vec::new(),
+                    group_properties: Vec::new(),
+                }),
+                index: 0,
+                asked: name.into(),
+            },
+            voice: None,
+            key: None,
+            return_to_main,
+            last_entry: None,
+            started: 0.0,
+            respawn_at: None,
+        }
+    }
+
+    /// The music as it stands after one `ReturnToMain` (ReturnToMainIfFlagged 0x005B73F0, then SetTrack 0x005B7110).
+    fn after_return_to_main(music: Music) -> Music {
+        let mut app = App::new();
+        app.add_message::<MusicCommand>()
+            .insert_resource(music)
+            .insert_resource(mixer())
+            .add_systems(Update, commands);
+        app.world_mut().write_message(MusicCommand::ReturnToMain);
+        app.update();
+        app.world_mut().remove_resource::<Music>().expect("the music stays")
+    }
+
+    // MusicController::SetTrack 0x005B7110: with a theme (+0x58 set) the call goes on to the theme's SetTrack (0x005B7117,
+    // 0x005B6D40, the content's 0x005BFDF0) with what ReturnToMainIfFlagged passes, `main`, no hand-back, force 1: `main` is
+    // asked for and the force clears the playing track's hand-back flag (+0x15C, 0x005BFE3F).
+    #[test]
+    fn with_a_theme_the_track_goes_on_to_the_themes_set_track_forced() {
+        let mut m = Music::default();
+        m.theme = Some("music/town".into());
+        m.playing = Some(playing("bhm_mage_end", true));
+        let m = after_return_to_main(m);
+        assert_eq!(m.wanted, Some(("main".to_owned(), false)));
+        assert!(
+            !m.playing
+                .as_ref()
+                .expect("the track plays on until main starts")
+                .return_to_main
+        );
+    }
+
+    // 0x005B7115 to 0x005B711C: with no theme (+0x58 null) nothing is asked for, and no track is set.
+    #[test]
+    fn with_no_theme_no_track_is_asked_for() {
+        let m = after_return_to_main(Music::default());
+        assert_eq!(m.wanted, None);
+        assert!(m.playing.is_none());
+    }
+
     // MusicController::SetTheme 0x005BB5D2 and 0x005BB5EE: a theme taken is kept as it is written (+0x1C) and the mode's
     // track is applied again (+0x54 = -1); its project and group are the content's (0x005C0F2E, 0x005C0F5D).
     #[test]
