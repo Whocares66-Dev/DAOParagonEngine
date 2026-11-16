@@ -4,7 +4,7 @@
 //! A script sees and asks for the mode as an int (GetGameMode 529, SetGameMode 530, `EVENT_TYPE_GAMEMODE_CHANGE`'s ints);
 //! those edges convert with `as i32` and [`GameMode::try_from`]. Everything else holds the variant.
 
-use crate::math::Vec3;
+use crate::math::{Quat, Vec3};
 /// A game mode, `#[repr(i32)]` with script.ldf's numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(i32)]
@@ -200,12 +200,12 @@ const FIXED_CAMERA_HEIGHT: f32 = 6.0;
 /// The pitch in degrees `GameModeFixed::GetCameraPose` (0x0076D350) gives the fixed camera.
 const FIXED_CAMERA_PITCH: f32 = 30.0;
 
-/// `GameModeFixed::GetCameraPose` (0x0076D350): the fixed camera's place, 6 m up the z axis, and its turn as degrees
-/// (yaw, pitch, roll) for `Quaternion::FromYawPitchRoll`: 0, 30, 0.
-pub const fn fixed_camera_pose() -> (Vec3, Vec3) {
+/// `GameModeFixed::GetCameraPose` (0x0076D350): the fixed camera's place, 6 m up the z axis, and its turn,
+/// `Quaternion::FromYawPitchRoll` (0x004EE200, the call at 0x0076D390) of 0 yaw, 30 pitch and 0 roll in degrees.
+pub fn fixed_camera_pose() -> (Vec3, Quat) {
     (
         Vec3::new(0.0, 0.0, FIXED_CAMERA_HEIGHT),
-        Vec3::new(0.0, FIXED_CAMERA_PITCH, 0.0),
+        Quat::from_yaw_pitch_roll(0.0, FIXED_CAMERA_PITCH, 0.0),
     )
 }
 
@@ -627,11 +627,18 @@ mod tests {
         assert!(m.active);
     }
 
+    /// GameModeFixed::GetCameraPose 0x0076D350: the position is (0, 0, 6), the 6.0 at 0x00AFED38 on z (0x0076D36C).
     #[test]
-    fn the_fixed_camera_is_six_metres_up() {
+    fn get_camera_pose_0x0076d350_puts_the_camera_six_metres_up_z() {
+        assert_eq!(super::fixed_camera_pose().0, Vec3::new(0.0, 0.0, 6.0));
+    }
+
+    /// GameModeFixed::GetCameraPose 0x0076D350: the orientation is FromYawPitchRoll (0x004EE200) of yaw 0, pitch 30, roll 0.
+    #[test]
+    fn get_camera_pose_0x0076d350_turns_by_from_yaw_pitch_roll_of_pitch_30() {
         assert_eq!(
-            super::fixed_camera_pose(),
-            (Vec3::new(0.0, 0.0, 6.0), Vec3::new(0.0, 30.0, 0.0))
+            super::fixed_camera_pose().1,
+            crate::math::Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0)
         );
     }
 
@@ -672,6 +679,22 @@ mod tests {
                 assert_eq!(before, after);
             }
         }
+    }
+
+    /// The 30 goes in FromYawPitchRoll's pitch slot, a turn about x: a half angle of 15 degrees in x and w, no y or z.
+    #[test]
+    fn get_camera_pose_0x0076d350_pitch_is_a_turn_about_x() {
+        let q = super::fixed_camera_pose().1;
+        let half = 15.0_f32.to_radians();
+        assert!((q.x - half.sin()).abs() < 1e-5, "{q:?}");
+        assert!(q.y.abs() < 1e-6 && q.z.abs() < 1e-6, "{q:?}");
+        assert!((q.w - half.cos()).abs() < 1e-5, "{q:?}");
+    }
+
+    /// GameModeFixed::GetCameraPose 0x0076D350 never reads `this`: every call gives the same pose.
+    #[test]
+    fn get_camera_pose_0x0076d350_is_the_same_every_call() {
+        assert_eq!(super::fixed_camera_pose(), super::fixed_camera_pose());
     }
 }
 
