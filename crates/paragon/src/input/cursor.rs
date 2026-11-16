@@ -552,6 +552,85 @@ mod tests {
         assert_eq!(cursors.by_name["standard"].hotspot, (1, 0));
     }
 
+    /// An app whose game folder holds `files` (name, bytes) in the cursors folder, its start-up run: the cursors loaded.
+    fn loaded_from(tag: &str, files: &[(&str, Vec<u8>)]) -> App {
+        let game = std::env::temp_dir().join(format!("paragon-cursor-{tag}-{}", std::process::id()));
+        let folder = game.join("packages").join("core").join("data").join("cursors");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, bytes) in files {
+            std::fs::write(folder.join(name), bytes).unwrap();
+        }
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .insert_resource(crate::world::level::GameDir(game.clone()))
+            .add_plugins(CursorPlugin);
+        app.world_mut().run_schedule(Startup);
+        let _ = std::fs::remove_dir_all(&game);
+        app
+    }
+
+    /// 0x00415740 reads the file from the alias `CURSORS:` (0x00AE0224, packages/core/data/cursors): a file of a
+    /// cursor's name elsewhere in the game folder is not loaded.
+    #[test]
+    fn load_cursor_file_0x00415740_reads_from_the_cursors_folder() {
+        let game = std::env::temp_dir().join(format!("paragon-cursor-folder-{}", std::process::id()));
+        let data = game.join("packages").join("core").join("data");
+        std::fs::create_dir_all(data.join("cursors")).unwrap();
+        std::fs::write(data.join("hand.cur"), two_by_two_cur()).unwrap();
+        std::fs::write(game.join("standard.cur"), two_by_two_cur()).unwrap();
+        std::fs::write(data.join("cursors").join("attack.cur"), two_by_two_cur()).unwrap();
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .insert_resource(crate::world::level::GameDir(game.clone()))
+            .add_plugins(CursorPlugin);
+        app.world_mut().run_schedule(Startup);
+        let _ = std::fs::remove_dir_all(&game);
+        let names: Vec<&str> = app
+            .world()
+            .resource::<Cursors>()
+            .by_name
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(names, ["attack"]);
+    }
+
+    /// 0x00415740 loads with `LoadImageW(.., IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE)` (0x00415827): the cursor is the file's
+    /// own size, 2 x 2 here, with the file's own hotspot (1, 0).
+    #[test]
+    fn load_cursor_file_0x00415740_keeps_the_files_size_and_hotspot() {
+        let app = loaded_from("size", &[("standard.cur", two_by_two_cur())]);
+        let cursor = &app.world().resource::<Cursors>().by_name[STANDARD];
+        assert_eq!(cursor.hotspot, (1, 0));
+        let image = app.world().resource::<Assets<Image>>().get(&cursor.handle).unwrap();
+        assert_eq!((image.width(), image.height()), (2, 2));
+    }
+
+    /// 0x00415740 puts the cursor in the map under the name lower-cased (0x004C3970 at 0x0041584D, insert at
+    /// 0x00415863), so `SetCursorByName` 0x00415490 finds it by the name in any case.
+    #[test]
+    fn load_cursor_file_0x00415740_maps_the_cursor_by_its_lower_case_name() {
+        let mut app = loaded_from("case", &[("target_creatureLock.cur", two_by_two_cur())]);
+        let mut cursors = app.world_mut().remove_resource::<Cursors>().unwrap();
+        assert!(cursors.by_name.contains_key("target_creaturelock"));
+        assert_eq!(set(&mut cursors, "TARGET_CREATURELOCK"), Some((1, 0)));
+    }
+
+    /// 0x00415740: a file `LoadImageW` cannot read gives a null handle (0x0041583A), which `SetCursorByName` 0x00415490
+    /// passes over, keeping the last cursor; the other names still load.
+    #[test]
+    fn load_cursor_file_0x00415740_leaves_an_unreadable_file_without_a_cursor() {
+        let mut app = loaded_from(
+            "bad",
+            &[("standard.cur", two_by_two_cur()), ("hand.cur", vec![1, 2, 3, 4])],
+        );
+        let mut cursors = app.world_mut().remove_resource::<Cursors>().unwrap();
+        assert_eq!(set(&mut cursors, STANDARD), Some((1, 0)));
+        assert_eq!(set(&mut cursors, "hand"), None);
+        assert_eq!(set(&mut cursors, "attack"), None);
+        assert_eq!(set(&mut cursors, STANDARD), None);
+    }
+
     /// The install's own, where this machine has it: every name loads, 32 x 32.
     #[test]
     fn the_install_cursors_read() {
