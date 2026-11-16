@@ -146,6 +146,21 @@ pub fn select_target(
     )
 }
 
+/// `GameModeExplore::HandleMessage_ActivateLinearTargetModeMessage` (0x0070D650): [`select_target`] of
+/// [`get_targeting_start_object_id`] (0x0070D661, 0x0070D669), its answer [`select_target`]'s; the message is always taken
+/// (`MOV AL, 1`, 0x0070D66E). `ActivateAnalogTargetModeMessage` (0x0070D680) selects the same start (0x0070D68B). Not
+/// kept: the zeroing of the pad stick's +0xB4 and +0xB8 (0x0070D655), which no analog targeting here reads.
+pub fn handle_message_activate_linear_target_mode_message(
+    world: &crate::World,
+    pending: Option<u32>,
+    selected: &mut Option<u32>,
+    can_glow: impl FnOnce(u32, &crate::Object) -> bool,
+    name: impl FnOnce(&crate::Object) -> String,
+) -> Option<Option<String>> {
+    let start = get_targeting_start_object_id(world, pending, *selected, can_glow);
+    select_target(world, selected, start, name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,14 +421,85 @@ mod tests {
         assert_eq!(selected, Some(hero));
     }
 
-    /// The pad's targeting modes (0x0070D650, 0x0070D680) select the start object: the start being the selected target
-    /// already, nothing changes.
+    /// 0x0070D661 .. 0x0070D669: the message selects the targeting start: the live glowing pending target over the selected
+    /// one; else the selected kept; else the controlled creature; else none.
     #[test]
-    fn select_target_0x0070d030_of_the_targeting_start_that_is_selected_changes_nothing() {
+    fn handle_message_activate_linear_target_mode_message_0x0070d650_selects_the_targeting_start() {
+        let (mut w, hero, pending) = targeting_world();
+        let other = w.add(crate::world::ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        let tag = |o: &crate::Object| o.tag.clone();
+        let mut selected = Some(other);
+        handle_message_activate_linear_target_mode_message(&w, Some(pending), &mut selected, |_, _| true, tag);
+        assert_eq!(selected, Some(pending), "the pending target");
+        let mut selected = Some(other);
+        handle_message_activate_linear_target_mode_message(&w, Some(pending), &mut selected, |_, _| false, tag);
+        assert_eq!(
+            selected,
+            Some(other),
+            "the selected target, the pending one not glowing"
+        );
+        let mut selected = None;
+        handle_message_activate_linear_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
+        assert_eq!(selected, Some(hero), "the controlled creature");
+        w.party_state.selection.clear();
+        let mut selected = None;
+        handle_message_activate_linear_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
+        assert_eq!(selected, None, "none");
+    }
+
+    /// 0x0070D669 into 0x0070D09B: a start that is the selected target already changes nothing: no console line, no
+    /// look-at or hover write.
+    #[test]
+    fn handle_message_activate_linear_target_mode_message_0x0070d650_of_the_selected_start_changes_nothing() {
         let (w, _, pending) = targeting_world();
         let mut selected = Some(pending);
-        let start = get_targeting_start_object_id(&w, None, selected, |_, _| true);
-        assert_eq!(select_target(&w, &mut selected, start, |o| o.tag.clone()), None);
+        let answer =
+            handle_message_activate_linear_target_mode_message(&w, None, &mut selected, |_, _| true, |o| o.tag.clone());
+        assert_eq!(answer, None);
+        assert_eq!(selected, Some(pending));
+    }
+
+    /// A start other than the selected target (a live glowing pending target) becomes `g_selectedTarget` and has the
+    /// console sent its name and [`TARGETED`].
+    #[test]
+    fn handle_message_activate_linear_target_mode_message_0x0070d650_selects_a_new_start_with_its_line() {
+        let (w, hero, pending) = targeting_world();
+        let mut selected = Some(hero);
+        let answer = handle_message_activate_linear_target_mode_message(
+            &w,
+            Some(pending),
+            &mut selected,
+            |_, _| true,
+            |o| o.tag.clone(),
+        );
+        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
+        assert_eq!(selected, Some(pending));
+    }
+
+    /// 0x0070D66E (`MOV AL, 1`): the message is always taken: whatever the state, the start is selected, the selected
+    /// target afterwards being the start the state gives.
+    #[test]
+    fn handle_message_activate_linear_target_mode_message_0x0070d650_always_takes_the_message() {
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        let (w, hero, pending) = targeting_world();
+        for (pending_id, before) in [
+            (None, None),
+            (Some(GONE), Some(GONE)),
+            (Some(pending), None),
+            (None, Some(hero)),
+        ] {
+            let mut selected = before;
+            let start = get_targeting_start_object_id(&w, pending_id, before, |_, _| true);
+            handle_message_activate_linear_target_mode_message(
+                &w,
+                pending_id,
+                &mut selected,
+                |_, _| true,
+                |o| o.tag.clone(),
+            );
+            assert_eq!(selected, start);
+        }
     }
 
     /// Far, off-screen or unselectable objects are never offered; a usable object is not a creature.

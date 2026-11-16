@@ -210,15 +210,21 @@ pub fn perform_actions(
 ) {
     for m in messages.read() {
         let (target, secondary) = match m {
-            // The pad's targeting modes begin from `GetTargetingStartObjectId` (0x0070C7D0): `ActivateLinearTargetModeMessage`
-            // (0x0070D650, which first zeroes the stick's +0xB4 and +0xB8, a pad's: not kept) and
-            // `ActivateAnalogTargetModeMessage` (0x0070D680) select that object (`SelectTarget`, 0x0070D68B).
+            // The pad's targeting modes select the object they begin from: `ActivateLinearTargetModeMessage` (0x0070D650,
+            // [`paragon_core::handle_message_activate_linear_target_mode_message`]) and `ActivateAnalogTargetModeMessage`
+            // (0x0070D680, the same selection at 0x0070D68B).
             KeyMessage::Other("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage") => {
                 let w = &world.0;
-                let start = paragon_core::get_targeting_start_object_id(w, pending.0, selected.0, |id, o| {
-                    pending_can_glow(w, &install.0, ground.as_deref(), &rooms, id, o)
-                });
-                select_target(w, &mut selected, start);
+                let line = paragon_core::handle_message_activate_linear_target_mode_message(
+                    w,
+                    pending.0,
+                    &mut selected.0,
+                    |id, o| pending_can_glow(w, &install.0, ground.as_deref(), &rooms, id, o),
+                    object_name,
+                );
+                if let Some(Some(line)) = line {
+                    info!("console: {line}");
+                }
                 continue;
             }
             KeyMessage::PerformSecondaryActionUnderCursor => match *under {
