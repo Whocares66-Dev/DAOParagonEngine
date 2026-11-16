@@ -34,15 +34,16 @@ pub struct StepRows<'a> {
 
 /// `AnimBase::GetNodeLengthById` (0x00A5F7A0): the length in ms of the clip an animation row plays. 0 for row 0 (0x00A5F7AD); the
 /// length of the node the creature's own trees have for the row (0x00A5F7BF), `own_seconds` truncated to whole milliseconds
-/// (`AnimClip::GetLengthMs` 0x00A38ED0); else, where the row has an AnimName (`GdaTables::GetAnimName` 0x005CB720's found
-/// flag, 0x00A5F7FB), [`crate::cast::MISSING_NODE_MS`], as `GetNodeLengthByName` (0x00A5EE50) answers it where no tree has the clip;
-/// else 0.
+/// (`AnimClip::GetLengthMs` 0x00A38ED0: the float times the double 1000.0 at 0x00AEBC00, a product exact before the
+/// truncation, so no length a float step under a millisecond rounds up to it); else, where the row has an AnimName
+/// (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5F7FB), [`crate::cast::MISSING_NODE_MS`], as
+/// `GetNodeLengthByName` (0x00A5EE50) answers it where no tree has the clip; else 0.
 pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: bool) -> i32 {
     if row == 0 {
         return 0;
     }
     match own_seconds {
-        Some(seconds) => (seconds * crate::ai_slice::MS_PER_SECOND) as i32,
+        Some(seconds) => (f64::from(seconds) * f64::from(crate::ai_slice::MS_PER_SECOND)) as i32,
         None if has_anim_name => crate::cast::MISSING_NODE_MS,
         None => 0,
     }
@@ -784,6 +785,61 @@ mod tests {
         assert_eq!(get_node_length_by_id(ROW, None, true), crate::cast::MISSING_NODE_MS);
         assert_eq!(crate::cast::MISSING_NODE_MS, -1000);
         assert_eq!(get_node_length_by_id(ROW, None, false), 0);
+    }
+
+    /// 0x00A5F7AD: row 0 answers 0 before its node or AnimName is asked.
+    #[test]
+    fn get_node_length_by_id_0x00a5f7a0_row_zero_is_zero() {
+        assert_eq!(get_node_length_by_id(NO_ROW, Some(CLIP_SECONDS), true), 0);
+        assert_eq!(get_node_length_by_id(NO_ROW, None, true), 0);
+        assert_eq!(get_node_length_by_id(NO_ROW, None, false), 0);
+    }
+
+    /// 0x00A5F7BF, `GetLengthMs` 0x00A38ED0: an own node answers its whole milliseconds, AnimName or not.
+    #[test]
+    fn get_node_length_by_id_0x00a5f7a0_an_own_node_is_its_whole_milliseconds() {
+        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), true), CLIP_MS);
+        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), false), CLIP_MS);
+        assert_eq!(get_node_length_by_id(ROW, Some(1.5), false), 1500);
+        assert_eq!(get_node_length_by_id(ROW, Some(0.0), true), 0);
+    }
+
+    /// 0x00A38F0B: the float times the double 1000.0 is exact, then truncated: a length whose exact milliseconds fall a
+    /// hair under a whole one answers the one below, though a float product would round up to it.
+    #[test]
+    fn get_node_length_by_id_0x00a5f7a0_truncates_the_exact_product() {
+        let (seconds, ms) = (1..10_000)
+            .find_map(|n: i32| {
+                let at = n as f32 / 1000.0;
+                [f32::from_bits(at.to_bits() - 1), at]
+                    .into_iter()
+                    .find(|&s| f64::from(s) * 1000.0 < f64::from(n) && (s * 1000.0) as i32 == n)
+                    .map(|s| (s, n))
+            })
+            .expect("a float the f32 product rounds up");
+        assert_eq!(get_node_length_by_id(ROW, Some(seconds), false), ms - 1);
+    }
+
+    /// 0x00A5F7FB not taken, 0x00A5F800: no own node and an AnimName is `GetNodeLengthByName`'s `MISSING_NODE_MS`.
+    #[test]
+    fn get_node_length_by_id_0x00a5f7a0_no_node_with_an_anim_name_is_missing_node_ms() {
+        assert_eq!(get_node_length_by_id(ROW, None, true), crate::cast::MISSING_NODE_MS);
+    }
+
+    /// 0x00A5F7FB taken: no own node and no AnimName is 0.
+    #[test]
+    fn get_node_length_by_id_0x00a5f7a0_no_node_without_an_anim_name_is_zero() {
+        assert_eq!(get_node_length_by_id(ROW, None, false), 0);
+    }
+
+    /// `CCCreature::AnimationLength` (0x00694E50): no animation object is 0 whatever the row; with one, this length.
+    #[test]
+    fn get_node_length_by_id_0x00a5f7a0_through_animation_length() {
+        assert_eq!(animation_length(false, ROW, Some(CLIP_SECONDS), true), 0);
+        assert_eq!(animation_length(false, ROW, None, true), 0);
+        assert_eq!(animation_length(true, ROW, Some(CLIP_SECONDS), true), CLIP_MS);
+        assert_eq!(animation_length(true, ROW, None, true), crate::cast::MISSING_NODE_MS);
+        assert_eq!(animation_length(true, NO_ROW, Some(CLIP_SECONDS), true), 0);
     }
 
     /// `ReleaseClipAttachments` (0x00A603C0, JLE at 0x00A6043F) over this length: 0 ms or less drops the clip's sounds
