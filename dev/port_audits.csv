@@ -170,10 +170,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00509870,Graphics::MaterialInternalParamTemp::SetUsage,cannot,False,False,b1-1113-033001-28440,1.43,2.8
 0x00509FB0,Graphics::MaterialEffectParamTemp::Build,changed,True,False,b5-1113-103051-30288,3.15,8.9
 0x0050F0B0,Graphics::MaterialArtVector4f::GetType,cannot,False,False,b2-1113-141332-18144,1.32,2.8
+0x00511940,GUI::ScaleformManager::StopMovie,changed,True,,b5-1115-203459-7880,2.59,5.0
 0x00511990,GUI::ScaleformManager::HideMovie,changed,True,False,b4-1113-114857-18144,3.23,12.6
 0x005119F0,GUI::ScaleformManager::PlayOutro,changed,True,False,b6-1113-110440-18144,2.15,6.5
 0x00511A50,GUI::ScaleformManager::HandleMessage_StopMovieMessage,changed,True,False,b4-1113-114857-18144,2.86,10.6
 0x00514940,GUI::ScaleformManager::CreateMovieView,changed,True,True,b2-1112-155009-33992,3.22,12.8
+0x005159A0,GUI::ScaleformManager::StartDragging,changed,False,,b5-1115-203459-7880,0.42,0.9
 0x00515A70,GUI::ScaleformManager::LoadAtlasDescriptors,changed,True,True,b4-1113-004741-46964,2.67,6.5
 0x00519340,GuiMovie::HasTokenObserver,changed,True,True,b6-1113-005748-46964,0.73,7.0
 0x00519AA0,GuiMovie::QueueTokenValue,changed,True,True,b1-1113-005838-46964,0.73,4.7
@@ -560,6 +562,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0060A270,GUI::StopDraggingMessage::InitType,changed,False,True,b3-1112-163235-48472,0.54,2.7
 0x0060A290,GUI::StopDraggingMessage::GetName,changed,False,True,b3-1112-163235-48472,0.53,2.3
 0x0060AEB0,GUI::DragonAgeGUISystem::ShowScene,changed,False,,b11-1115-135655-7880,1.23,3.2
+0x0060B1A0,GUI::DragonAgeGUISystem::SetShowBookBack,changed,True,,b5-1115-203459-7880,1.38,2.9
 0x0060B260,GUI::DragonAgeGUISystem::HandleMessage_SetFullScreenGUIMessage,changed,True,,b7-1115-023038-46700,3.32,6.1
 0x0060B300,GUI::DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage,changed,True,,b8-1115-030452-33612,1.07,3.3
 0x0060B430,GUI::DragonAgeGUISystem::HandleMessage_GoToGuiWithFollowerMessage,changed,True,,fork-guisystem,,
@@ -2071,6 +2074,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006CB7A0,SaveLoadProxy::ScreenshotPath,changed,True,,b3-1115-141615-7880,1.39,3.3
 0x006CB910,SaveLoadProxy::CanOpenForRead,changed,True,,b6-1115-202036-7880,1.15,2.6
 0x006CBA90,SaveLoadProxy::SetFlag_0x170,changed,True,True,b5-1112-163542-48472,1.5,6.8
+0x006CBF10,SaveLoadProxy::ChooseHero,changed,True,,b5-1115-203459-7880,2.93,5.6
 0x006CC090,HeroInfo::ReadMetaName,changed,True,False,b6-1112-213836-10424,3.44,8.6
 0x006CC130,SaveLoadProxy::ReadMetaAreaName,changed,False,,b6-1115-202036-7880,0.51,2.1
 0x006CC1D0,SaveLoadProxy::ReadMetaSaveName,changed,False,,b6-1115-202036-7880,0.18,0.5

@@ -542,6 +542,15 @@ impl SaveView {
     ///   name into CurrentHero (0x006CC016) and the save game's folder into CurrentHeroDir (0x006CC036).
     ///
     /// The hero list is left as it is.
+    ///
+    /// Not carried:
+    /// - the list's Name is assigned straight into CurrentHero's string with the Name attribute's +8 word beside it
+    ///   (0x006CBF74, 0x006CBF87), not through `Set`, so no notice goes out; the tree is read on demand
+    ///   ([`SaveView::current_hero`]) and keeps neither the word nor a notice;
+    /// - the list's default entry (0x00C357C8 at 0x006CBF59 and 0x006CBFAD) and `_invalid_parameter_noinfo` (0x006CBF4F,
+    ///   0x006CBFA3) are not reachable: the tests at 0x006CBF27 and 0x006CBF35 have already left for an empty list;
+    /// - the null test on the entry's Name attribute (0x006CBF64, 0x006CBF7B): the list holds the `HeroInfo`s `AddHero`
+    ///   (0x006CEA00) allocates, never a null.
     pub fn choose_hero(&mut self, party_hero: Option<PartyHero>) {
         if let Some(first) = self.heroes.first() {
             self.hero.clone_from(&first.folder);
@@ -2841,6 +2850,50 @@ mod tests {
             v.current_hero(),
             "Lyna: the Dalish",
             "listed: its own name, not the list's"
+        );
+    }
+
+    /// In play the party's hero is written after the list's first (0x006CBF74 and 0x006CBFCA, then 0x006CC016 and
+    /// 0x006CC036), so it is the one left, with heroes listed or none.
+    #[test]
+    fn choose_hero_0x006cbf10_the_party_hero_wins_over_the_lists_first() {
+        for heroes in [
+            vec![listed("Surana: mage", "Surana_ mage"), listed("Tabris", "Tabris")],
+            vec![],
+        ] {
+            let mut v = SaveView {
+                hero: "Mahariel".into(),
+                heroes,
+                ..Default::default()
+            };
+            v.choose_hero(Some(party_named("Aedan_ Cousland", "Aedan: Cousland")));
+            assert_eq!(v.hero, "Aedan_ Cousland", "CurrentHeroDir");
+            assert_eq!(v.current_hero(), "Aedan: Cousland", "CurrentHero");
+        }
+    }
+
+    /// `SetMode` (0x006D1A8A) and `ChooseHeroAndRefreshSaves` (0x006D15D3) list the saves after the choice: the refresh
+    /// sees the party's hero's folder and name in play, the list's first out of play.
+    #[test]
+    fn choose_hero_0x006cbf10_the_callers_refresh_sees_the_hero_chosen() {
+        let mut v = SaveView {
+            heroes: vec![listed("Surana: mage", "Surana_ mage")],
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        let mut see = |s: &mut SaveView| seen.push((s.hero.clone(), s.current_hero().to_owned()));
+        v.set_mode(
+            crate::panels::saves::MODE_LOAD,
+            Some(party_named("Aedan_ Cousland", "Aedan: Cousland")),
+            &mut see,
+        );
+        v.choose_hero_and_refresh_saves(None, &mut see);
+        assert_eq!(
+            seen,
+            [
+                ("Aedan_ Cousland".to_owned(), "Aedan: Cousland".to_owned()),
+                ("Surana_ mage".to_owned(), "Surana: mage".to_owned()),
+            ]
         );
     }
 

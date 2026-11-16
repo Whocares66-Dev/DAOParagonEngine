@@ -418,6 +418,9 @@ impl Tree {
             .and_then(|i| self.saves.heroes.get(i))
         {
             self.saves.hero = h.folder.clone();
+            // CurrentHero takes the entry's Name with it, over a name `ChooseHero` (0x006CBF10) gave it from the party's
+            // hero (0x006CC016).
+            self.saves.hero_name = None;
         }
     }
 
@@ -1515,6 +1518,25 @@ mod tests {
         tree.handle_message_select_hero_message("SaveLoad.SelectHero 0", |_| {});
         assert_eq!(tree.saves.hero, "Lyna_ the Dalish");
         assert_eq!(tree.saves.current_hero(), "Lyna: the Dalish");
+    }
+
+    /// `ChooseHero` (0x006CBF10) in play gives CurrentHero the party's hero's own name (0x006CC016), which the movie reads
+    /// as `SaveLoad.CurrentHero`; a hero then selected in the list (0x006D1790) puts its Name over it (0x006D17EB), and a
+    /// bad index leaves the party's.
+    #[test]
+    fn handle_message_select_hero_message_0x006d1790_takes_the_listed_name_over_the_party_heros() {
+        let mut tree = two_heroes();
+        tree.saves.choose_hero(Some(crate::views::PartyHero {
+            folder: "Tabris_".into(),
+            name: "Tabris!".into(),
+        }));
+        assert_eq!(tree.get("SaveLoad.CurrentHero").as_deref(), Some("Tabris!"));
+        assert_eq!(tree.get("SaveLoad.CurrentHeroDir").as_deref(), Some("Tabris_"));
+        tree.handle_message_select_hero_message("SaveLoad.SelectHero 9", |_| {});
+        assert_eq!(tree.get("SaveLoad.CurrentHero").as_deref(), Some("Tabris!"));
+        tree.handle_message_select_hero_message("SaveLoad.SelectHero 1", |_| {});
+        assert_eq!(tree.get("SaveLoad.CurrentHero").as_deref(), Some("Aedan: Cousland"));
+        assert_eq!(tree.get("SaveLoad.CurrentHeroDir").as_deref(), Some("Aedan_ Cousland"));
     }
 
     /// 0x006D1790: a negative index (JL at 0x006D179D) or one at or past the length (JNC at 0x006D17C6) leaves the hero.

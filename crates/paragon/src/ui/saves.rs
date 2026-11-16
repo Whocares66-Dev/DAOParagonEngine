@@ -348,8 +348,12 @@ fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -
     out
 }
 
-/// The creature being played as `ChooseHero` (0x006CBF10) reads it: its folder (the engine's folder name made from its
-/// name) and its own name.
+/// The creature being played as `ChooseHero` (0x006CBF10) reads it: its own name (0x006CC001) and its folder.
+///
+/// Left: the folder is the engine's folder name made from the name ([`paragon_core::panels::saves::hero_folder`]), not
+/// the save game's own string (`g_clientExoApp` +0x14C, +0x18, read at 0x006CC032), which differs where the name was
+/// taken and a number follows it (`MakeNewHeroFolderName` 0x00645A60). [`list_saves`] finds a hero's saves by that
+/// cleaned name, so the saves listed are the hero's all the same.
 fn party_hero(world: &ScriptWorld) -> paragon_core::views::PartyHero {
     let name = hero_raw_name(world);
     paragon_core::views::PartyHero {
@@ -732,6 +736,7 @@ pub fn run_jobs(world: &mut World) {
                 let mut t = world.resource::<crate::ui::gui::SharedTree>().0.lock().unwrap();
                 t.front_end = 0;
                 t.saves.hero.clear();
+                t.saves.hero_name = None;
                 info!("front end: back to the start menu");
             }
             Err(e) => error!("{e}"),
