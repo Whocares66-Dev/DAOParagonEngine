@@ -351,6 +351,31 @@ mod tests {
         assert_eq!(idle.update(3, (1, 1), 0.1), Some("hidden_cursor"));
     }
 
+    /// `GameModeDialog::UpdateCursorShape` (0x0068CD50), a conversation's, a cutscene's and a movie's cursor, is the idle
+    /// cursor (0x00694880): "standard" on a frame the pointer moved, nothing while it is still up to the hide time,
+    /// "hidden_cursor" once it is still past it.
+    #[test]
+    fn update_cursor_shape_0x0068cd50_is_the_idle_cursor() {
+        let mut idle = Idle::default();
+        assert_eq!(idle.update(1, (2, 2), 0.1), Some("hidden_cursor"));
+        assert_eq!(idle.update(1, (3, 2), 0.1), Some(STANDARD));
+        assert_eq!(idle.update(1, (3, 2), 1.0), None);
+        assert_eq!(idle.update(1, (3, 2), 2.5), Some("hidden_cursor"));
+        assert_eq!(idle.update(1, (3, 3), 0.1), Some(STANDARD));
+    }
+
+    /// `GameModeDialog::UpdateCursorShape` (0x0068CD50) hands its dt to the idle cursor unchanged (0x0068CD55): the still
+    /// time grows by exactly each frame's dt, so still frames summing to the hide time show nothing and one more hides.
+    #[test]
+    fn update_cursor_shape_0x0068cd50_passes_dt_unchanged() {
+        let mut idle = Idle::default();
+        idle.update(1, (0, 0), 0.0);
+        assert_eq!(idle.update(1, (1, 0), 0.25), Some(STANDARD));
+        assert_eq!(idle.update(1, (1, 0), 1.0), None);
+        assert_eq!(idle.update(1, (1, 0), 2.0), None);
+        assert_eq!(idle.update(1, (1, 0), 0.5), Some("hidden_cursor"));
+    }
+
     /// A 2 x 2 8-bit cursor file: palette black and white, the top-left pixel masked, hotspot (1, 0).
     fn two_by_two_cur() -> Vec<u8> {
         let mut b = vec![0u8, 0, 2, 0, 1, 0];
