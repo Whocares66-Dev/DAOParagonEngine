@@ -377,7 +377,12 @@ impl Playing {
     }
 
     /// The replies of the line shown (+0x2C0) offered now, as the dialogue mode offers them (`OfferReplies` 0x007F1A40 after
-    /// its timer's offer). The line shown is never one passed over, so nothing is passed on from here.
+    /// its timer's offer). Nothing is passed on from here. +0x2C0 is the line `PlayLine` last played in a conversation not
+    /// ambient (0x007F2197): one shown, which is never passed on, or one passed over whose replies had text at `PlayLine`'s
+    /// own offer (0x007F21A2; with none it went on to the next line). The second is offered again only where the timer
+    /// stood at 0 from a pass-through just before it (0x007F1E66), at the next update's tail or a Skip, and would be passed
+    /// on (`Advance`, 0x007F1E78) only if every such reply's condition had turned false since `PlayLine`'s offer, with no
+    /// script of the conversation run between the two: not ported.
     fn offer_shown<L: Line>(&mut self, run: &mut Run<'_>, lines: &[Option<L>]) {
         let npc = self.line;
         self.offer_replies(run, lines, npc);
@@ -1745,6 +1750,19 @@ mod tests {
         let mut playing = begun();
         playing.offer_replies(&mut run_on(&mut world, &mut scripts, 0), &lines, 0);
         assert_eq!(playing.replies, [4, 2, 3]);
+    }
+
+    /// `OfferReplies` (0x007F1A40) in an ambient conversation (+0x35 set, 0x007F1BC8) reads no reply's text: every available
+    /// reply goes into the vector (0x007F1C37), the empty ones too, in the file's order.
+    #[test]
+    fn offer_replies_0x007f1a40_keeps_every_available_reply_of_an_ambient_conversation() {
+        let lines = vec![npc(true, vec![1, 2, 3]), reply(u32::MAX), unavailable(), reply(7)];
+        let (mut world, mut scripts) = (World::default(), Ran::default());
+        let mut playing = begun();
+        playing.ambient = true;
+        let offer = playing.offer_replies(&mut run_on(&mut world, &mut scripts, 0), &lines, 0);
+        assert_eq!(offer, ReplyOffer::Shown);
+        assert_eq!(playing.replies, [1, 3]);
     }
 
     /// `OfferReplies` (0x007F1A40) with no available reply with text, for a line shown: the first available empty reply
