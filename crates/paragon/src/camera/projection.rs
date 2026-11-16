@@ -381,11 +381,16 @@ mod tests {
         }
     }
 
-    /// The area camera's far plane, before any other is stored, is the one its creation sets (0x0040AE60 through
-    /// `SceneCamera::SetNearFar` 0x00537780): 4000, and the near plane is the area's.
+    /// The area camera's far plane is the one its creation sets (0x0040AE60: the float at 0x00ADEEAC through
+    /// `SceneCamera::SetNearFar` 0x00537780): 4000.
     #[test]
-    fn the_area_cameras_far_plane_is_4000_until_another_is_stored() {
+    fn the_area_cameras_far_plane_is_4000() {
         assert_eq!(AREA_FAR, 4000.0);
+    }
+
+    /// Before any other is stored, the scene clip is the creation's (0x0040AE60): the area's near and far planes.
+    #[test]
+    fn the_scene_clip_is_the_areas_until_another_is_stored() {
         assert_eq!(
             SceneClip::default(),
             SceneClip {
