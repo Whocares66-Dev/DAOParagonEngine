@@ -377,10 +377,8 @@ pub fn read(
         }
     } else {
         for event in events {
-            for text in registered.mapper.texts(event) {
-                if modes.allows_text(text) {
-                    messages.write(KeyMessage::from_text(text));
-                }
+            for text in registered.mapper.collect_messages(event, &modes) {
+                messages.write(KeyMessage::from_text(text));
             }
         }
     }

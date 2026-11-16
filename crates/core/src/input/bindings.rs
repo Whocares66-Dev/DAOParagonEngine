@@ -23,6 +23,7 @@
 //!
 //! The app reads the devices ([`Pressed`]), the install's keymap and the player's ini, and sends the messages.
 
+use super::modes::InputModes;
 use super::tables::{
     Action, DEFAULT_KEYS, INI_SECTION, NumberedInput, REGISTRATIONS, Registration, Trigger, UNASSIGNED, ini_text,
     ini_value, parse, write_ini_value,
@@ -590,6 +591,17 @@ impl Mapper {
         let exact = self.exact.get(&event).into_iter().flatten();
         let any = self.any.get(&bare).into_iter().flatten();
         exact.chain(any).copied()
+    }
+
+    /// `InputMapper::CollectMessages` (0x0087C950): the event's message texts in order, each kept only if the groups on
+    /// let it through (`InputModes::AllowsText` 0x0088F430, the test at 0x0087CA39); a barred text is passed over and
+    /// the walk goes on to the next (0x0087CA9F).
+    pub fn collect_messages<'a>(
+        &'a self,
+        event: Event,
+        modes: &'a InputModes,
+    ) -> impl Iterator<Item = &'static str> + 'a {
+        self.texts(event).filter(|text| modes.allows_text(text))
     }
 }
 
@@ -1245,6 +1257,93 @@ mod tests {
         assert_eq!(keys.get(Action::ToggleMap, 0), InputWord::key(J));
         assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
         assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::key(F1));
+    }
+
+    /// Fixture: the wheel's notch up with nothing held, an event the mapper files more than one text under (the cursor's
+    /// fixed scroll, the GUI's any-modifier scroll).
+    fn wheel_up() -> Event {
+        Event {
+            word: InputWord::mouse(mouse::WHEEL_UP),
+            trigger: Trigger::Scroll,
+        }
+    }
+
+    /// Fixture: groups with one group on that allows `allowed` and bars `barred`.
+    fn modes_with(allowed: &[&str], barred: &[&str]) -> InputModes {
+        let mut modes = InputModes::default();
+        let group = modes.create("Fixture");
+        for text in allowed {
+            modes.allow_text(group, text);
+        }
+        for text in barred {
+            modes.bar_text(group, text);
+        }
+        modes.push(group);
+        modes
+    }
+
+    /// `InputMapper::CollectMessages` 0x0087C950: every text the groups on allow is collected (`AllowsText` 0x0088F430
+    /// true at 0x0087CA39, appended at 0x0087CA76).
+    #[test]
+    fn collect_messages_0x0087c950_keeps_the_allowed_texts() {
+        let mapper = Mapper::build(&ActionKeys::load(Vec::new(), None));
+        let texts: Vec<_> = mapper.texts(wheel_up()).collect();
+        assert!(texts.len() >= 2, "the fixture's event has several texts: {texts:?}");
+        let modes = modes_with(&texts, &[]);
+        let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
+        assert_eq!(got, texts);
+    }
+
+    /// `InputMapper::CollectMessages` 0x0087C950: a barred text, or one no group on allows, is dropped and the walk goes
+    /// on (the JZ at 0x0087CA39 to the next entry, 0x0087CA9F): the texts after it are still collected.
+    #[test]
+    fn collect_messages_0x0087c950_passes_over_a_barred_text_and_goes_on() {
+        let mapper = Mapper::build(&ActionKeys::load(Vec::new(), None));
+        let texts: Vec<_> = mapper.texts(wheel_up()).collect();
+        assert!(texts.len() >= 2, "the fixture's event has several texts: {texts:?}");
+        // The first barred, the rest allowed.
+        let barred = modes_with(&texts, &texts[..1]);
+        let got: Vec<_> = mapper.collect_messages(wheel_up(), &barred).collect();
+        assert_eq!(got, texts[1..]);
+        // The first allowed by no group on.
+        let unallowed = modes_with(&texts[1..], &[]);
+        let got: Vec<_> = mapper.collect_messages(wheel_up(), &unallowed).collect();
+        assert_eq!(got, texts[1..]);
+        // No group on: nothing.
+        assert_eq!(mapper.collect_messages(wheel_up(), &InputModes::default()).count(), 0);
+    }
+
+    /// `InputMapper::CollectMessages` 0x0087C950 walks the entries front to back and appends each kept text, so the
+    /// collected texts keep the entries' order with the dropped ones taken out.
+    #[test]
+    fn collect_messages_0x0087c950_keeps_the_entries_order() {
+        let mapper = Mapper::build(&ActionKeys::load(Vec::new(), None));
+        let texts: Vec<_> = mapper.texts(wheel_up()).collect();
+        assert!(texts.len() >= 2, "the fixture's event has several texts: {texts:?}");
+        // Allowed in the reverse order: the output is still the entries'.
+        let reversed: Vec<_> = texts.iter().rev().copied().collect();
+        let modes = modes_with(&reversed, &[]);
+        let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
+        assert_eq!(got, texts);
+        // The last dropped: the others in their order.
+        let last = texts.len() - 1;
+        let modes = modes_with(&texts, &texts[last..]);
+        let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
+        assert_eq!(got, texts[..last]);
+    }
+
+    /// `InputMapper::CollectMessages` 0x0087C950: an event with no entries collects nothing (the JZ at 0x0087C9AB),
+    /// whatever the groups allow.
+    #[test]
+    fn collect_messages_0x0087c950_collects_nothing_for_an_event_with_no_entries() {
+        let mapper = Mapper::build(&ActionKeys::default());
+        let event = Event {
+            word: InputWord::key(0x58).with(Modifiers::CTRL | Modifiers::ALT),
+            trigger: Trigger::Release,
+        };
+        assert_eq!(mapper.texts(event).count(), 0, "the fixture's event has no entries");
+        let modes = modes_with(&["CursorScrollUpMessage"], &[]);
+        assert_eq!(mapper.collect_messages(event, &modes).count(), 0);
     }
 
     /// Fixture: DirectInput's F1 (`DIK_F1`).
