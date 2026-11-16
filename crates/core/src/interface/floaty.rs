@@ -4284,4 +4284,68 @@ mod tests {
         assert_eq!(b.show_ids, [next], "shown afresh");
         assert_eq!(b.update_ids, [next], "its place sent afresh");
     }
+
+    /// 0x0063DD48-0x0063DD60: a held floaty is hidden, released (its destroy) and erased: no later frame updates it.
+    #[test]
+    fn remove_floaty_0x0063dd00_hides_destroys_and_erases_it() {
+        let mut layer = FloatyLayer::default();
+        let id = shown_icon(&mut layer);
+        layer.show_floaty_icon(5, "");
+        let b = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(b.hide_ids, [id]);
+        assert_eq!(b.destroy_ids, [id]);
+        let b = layer.pass(0.1, &Still { shows: false });
+        assert!(b.hide_ids.is_empty(), "erased: not updated to a hide");
+        assert!(b.is_empty());
+    }
+
+    /// `Floaty::Hide` (0x00764800) queues with no test of the shown byte: a floaty removed before it ever showed still
+    /// sends its hide.
+    #[test]
+    fn remove_floaty_0x0063dd00_hides_one_never_shown() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let b = layer.pass(0.1, &Still { shows: false });
+        let id = b.create_ids[0];
+        assert!(b.show_ids.is_empty(), "fixture: never shown");
+        layer.show_floaty_icon(5, "");
+        let b = layer.pass(0.1, &Still { shows: false });
+        assert_eq!(b.hide_ids, [id]);
+        assert_eq!(b.destroy_ids, [id]);
+    }
+
+    /// 0x0063DD2D: an id the layer does not hold is left alone: no hide, no destroy.
+    #[test]
+    fn remove_floaty_0x0063dd00_an_id_not_held_does_nothing() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "");
+        assert!(layer.pass(0.1, &Still { shows: true }).is_empty(), "none ever made");
+        shown_icon(&mut layer);
+        layer.show_floaty_icon(5, "");
+        layer.pass(0.1, &Still { shows: true });
+        layer.show_floaty_icon(5, "");
+        assert!(layer.pass(0.1, &Still { shows: true }).is_empty(), "already removed");
+        layer.show_floaty_icon(crate::OBJECT_INVALID, "");
+        assert!(layer.pass(0.1, &Still { shows: true }).is_empty(), "an invalid owner's");
+    }
+
+    /// 0x0063DD60: one erase by id: the owner's other floaties and another owner's stay and keep updating.
+    #[test]
+    fn remove_floaty_0x0063dd00_removes_only_that_floaty() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let message = layer.add_message_floaty(5, "Hello", 0, 0xFFFFFF, 5.0, None).unwrap();
+        layer.show_floaty_icon(6, "PlotGiver");
+        let scene = Still { shows: true };
+        let made = layer.pass(0.1, &scene).create_ids;
+        let (icon5, icon6) = (made[0], made[2]);
+        assert_eq!(made, [icon5, message, icon6], "fixture");
+        assert_eq!(layer.pass(0.1, &scene).show_ids, [icon5, message, icon6]);
+        layer.show_floaty_icon(5, "");
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.hide_ids, [icon5]);
+        assert_eq!(b.destroy_ids, [icon5]);
+        let b = layer.pass(0.1, &Still { shows: false });
+        assert_eq!(b.hide_ids, [message, icon6], "the rest still update");
+    }
 }
