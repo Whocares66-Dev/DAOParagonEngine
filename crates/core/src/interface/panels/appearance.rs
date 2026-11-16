@@ -1644,6 +1644,196 @@ mod tests {
         );
     }
 
+    /// Each listed group of ids gives its pair of scales for race and gender `rg` (0x007FDD00).
+    fn assert_scales(rg: u8, table: &[(&[u8], (f32, f32))]) {
+        for (ids, pair) in table {
+            for &id in *ids {
+                assert_eq!(scales(rg, id), *pair, "rg {rg} id {id:#x}");
+            }
+        }
+    }
+
+    /// The ids up to 0x21 that no group of `table` lists.
+    fn unlisted(table: &[(&[u8], (f32, f32))]) -> Vec<u8> {
+        (0..=0x21u8)
+            .filter(|id| !table.iter().any(|(ids, _)| ids.contains(id)))
+            .collect()
+    }
+
+    const MAN: &[(&[u8], (f32, f32))] = &[
+        (&[0, 0x12, 0x1C], (0.8, 0.8)),
+        (&[2, 4, 0x14, 0x17, 0x1A], (0.8, 1.0)),
+        (&[6], (0.5, 0.3)),
+        (&[0xB, 0x1B], (0.4, 1.0)),
+        (&[0xC], (0.5, 0.4)),
+        (&[0xE], (1.0, 0.5)),
+        (&[0xF, 0x21], (1.0, 0.4)),
+        (&[0x11, 0x19], (1.0, 0.8)),
+        (&[0x13, 0x16, 0x1F], (1.0, 0.6)),
+        (&[0x15], (0.6, 0.4)),
+        (&[0x18], (0.5, 0.6)),
+        (&[0x1D], (0.6, 0.6)),
+        (&[0x20], (0.2, 1.0)),
+    ];
+    const WOMAN: &[(&[u8], (f32, f32))] = &[
+        (&[0, 2, 0x13, 0x15, 0x16, 0x19], (0.6, 0.6)),
+        (&[4, 0x1F], (0.6, 1.0)),
+        (&[6], (0.5, 0.3)),
+        (&[0xC], (0.5, 0.4)),
+        (&[0xD], (1.0, 0.7)),
+        (&[0xE], (1.0, 0.5)),
+        (&[0x10], (0.8, 0.8)),
+        (&[0x11, 0x12], (0.8, 0.6)),
+        (&[0x14, 0x1C], (0.6, 0.8)),
+        (&[0x17, 0x1A], (0.2, 0.8)),
+        (&[0x18], (0.5, 0.6)),
+        (&[0x1B], (0.3, 0.8)),
+        (&[0x1D], (0.3, 1.0)),
+        (&[0x20], (0.2, 1.0)),
+        (&[0x21], (0.6, 0.4)),
+    ];
+    const DWARF: &[(&[u8], (f32, f32))] = &[
+        (&[0], (0.8, 0.6)),
+        (&[6], (0.3, 0.3)),
+        (&[0xC, 0x21], (1.0, 0.4)),
+        (&[0xE], (0.1, 0.5)),
+        (&[0x15], (1.0, 0.5)),
+        (&[0x18], (0.6, 0.8)),
+    ];
+    const DWARF_WOMAN: &[(&[u8], (f32, f32))] = &[
+        (&[0, 0x15], (0.8, 0.6)),
+        (&[2], (0.8, 1.0)),
+        (&[6], (0.6, 0.3)),
+        (&[0xC, 0xE], (1.0, 0.5)),
+        (&[0x11], (1.0, 0.6)),
+        (&[0x12], (0.6, 0.8)),
+        (&[0x16, 0x19, 0x1C, 0x21], (0.6, 1.0)),
+        (&[0x17], (0.3, 0.6)),
+        (&[0x18], (0.5, 0.6)),
+        (&[0x1A, 0x1B, 0x1D], (0.3, 1.0)),
+    ];
+    const ELF: &[(&[u8], (f32, f32))] = &[
+        (&[0, 4, 0x12], (0.8, 0.8)),
+        (&[2], (0.7, 0.6)),
+        (&[6], (0.5, 0.3)),
+        (&[0xB, 0x20], (0.4, 1.0)),
+        (&[0xC], (0.5, 0.4)),
+        (&[0xE], (1.0, 0.5)),
+        (&[0x10], (1.0, 0.8)),
+        (&[0x11, 0x13, 0x1F], (1.0, 0.6)),
+        (&[0x14, 0x16], (0.6, 1.0)),
+        (&[0x15], (0.6, 0.8)),
+        (&[0x18], (0.5, 0.6)),
+        (&[0x19, 0x1C], (0.6, 0.6)),
+        (&[0x1A, 0x1B], (0.5, 0.8)),
+        (&[0x1D], (0.4, 0.6)),
+        (&[0x21], (0.8, 0.2)),
+    ];
+    const ELF_WOMAN: &[(&[u8], (f32, f32))] = &[
+        (&[0, 4, 0x12, 0x15], (0.6, 0.6)),
+        (&[2], (0.5, 1.0)),
+        (&[6], (0.5, 0.3)),
+        (&[0xB, 0x20], (0.4, 1.0)),
+        (&[0xC, 0x18], (0.5, 0.4)),
+        (&[0xE], (1.0, 0.5)),
+        (&[0x10], (0.6, 1.0)),
+        (&[0x11], (1.0, 0.6)),
+        (&[0x13], (0.8, 0.5)),
+        (&[0x14], (0.6, 0.8)),
+        (&[0x16], (0.6, 0.3)),
+        (&[0x17], (0.2, 0.5)),
+        (&[0x19], (0.6, 0.4)),
+        (&[0x1A], (0.2, 1.0)),
+        (&[0x1B], (0.3, 0.6)),
+        (&[0x1C], (0.4, 0.8)),
+        (&[0x1D], (0.3, 0.5)),
+        (&[0x21], (0.4, 0.3)),
+    ];
+
+    /// 0x007FDD00 stores 1 into both scales first (0x007FDD07, 0x007FDD0E): an id a table does not list, an id past 0x21
+    /// (the `JA` at each switch) and an index past 5 (0x007FDD18) leave 1 and 1. The elf man falls to the elf woman's
+    /// switch, so his own unlisted ids are tested in `get_morph_slider_scales_elf_man`.
+    #[test]
+    fn get_morph_slider_scales_default_one_and_one() {
+        for (rg, table) in [(0, MAN), (1, WOMAN), (2, DWARF), (3, DWARF_WOMAN), (5, ELF_WOMAN)] {
+            for id in unlisted(table) {
+                assert_eq!(scales(rg, id), (1.0, 1.0), "rg {rg} id {id:#x}");
+            }
+        }
+        for rg in 0..6u8 {
+            for id in [0x22u8, 0x28, 0x39, 0xFF] {
+                assert_eq!(scales(rg, id), (1.0, 1.0), "rg {rg} id {id:#x}");
+            }
+        }
+        for rg in [6u8, 7, 0xFF] {
+            for id in 0..=0x21u8 {
+                assert_eq!(scales(rg, id), (1.0, 1.0), "rg {rg} id {id:#x}");
+            }
+        }
+    }
+
+    /// The human man's switch (index 0, 0x007FDD00).
+    #[test]
+    fn get_morph_slider_scales_human_man() {
+        assert_scales(0, MAN);
+    }
+
+    /// The human woman's switch (index 1, 0x007FDD00).
+    #[test]
+    fn get_morph_slider_scales_human_woman() {
+        assert_scales(1, WOMAN);
+    }
+
+    /// The dwarf man's switch (index 2, 0x007FDD00): six groups, the rest 1 and 1.
+    #[test]
+    fn get_morph_slider_scales_dwarf_man() {
+        assert_scales(2, DWARF);
+        assert_eq!(scales(2, 2), (1.0, 1.0));
+        assert_eq!(scales(2, 0x1D), (1.0, 1.0));
+    }
+
+    /// The dwarf woman's switch (index 3, 0x007FDD00).
+    #[test]
+    fn get_morph_slider_scales_dwarf_woman() {
+        assert_scales(3, DWARF_WOMAN);
+    }
+
+    /// The elf man's switch (index 4, 0x007FDD00); an id up to 0x21 it does not list falls to the elf woman's switch,
+    /// and one neither lists keeps 1 and 1.
+    #[test]
+    fn get_morph_slider_scales_elf_man() {
+        assert_scales(4, ELF);
+        for id in unlisted(ELF) {
+            assert_eq!(scales(4, id), scales(5, id), "id {id:#x}");
+        }
+        assert_eq!(scales(4, 0x17), (0.2, 0.5));
+        assert_eq!(scales(4, 0x1E), (1.0, 1.0));
+    }
+
+    /// The elf woman's switch (index 5, 0x007FDD00).
+    #[test]
+    fn get_morph_slider_scales_elf_woman() {
+        assert_scales(5, ELF_WOMAN);
+    }
+
+    /// `SliderWeightFromValue` (0x007FEBB0) scales a signed slider's negative half by lo and its positive half by hi, the
+    /// hero's own race and gender's (0x007FDD00): the ends of the human man's 6 are -0.5 and 0.3, the dwarf man's -0.3 and
+    /// 0.3; the elf man's 0x17 takes the elf woman's 0.5 top; `SliderValueFromWeight` (0x007FE9E0) shows them as -1 and 1.
+    #[test]
+    fn get_morph_slider_scales_ends_of_the_weights() {
+        for (rg, id, lo, hi) in [
+            (0u8, 6u8, 0.5f32, 0.3f32),
+            (2, 6, 0.3, 0.3),
+            (4, 0x17, 0.2, 0.5),
+            (1, 0x21, 0.6, 0.4),
+        ] {
+            assert!((weight(rg, id, -1.0) + lo).abs() < 1e-6, "rg {rg} id {id:#x}");
+            assert!((weight(rg, id, 1.0) - hi).abs() < 1e-6, "rg {rg} id {id:#x}");
+            assert!((shown(rg, id, -lo) + 1.0).abs() < 1e-5, "rg {rg} id {id:#x}");
+            assert!((shown(rg, id, hi) - 1.0).abs() < 1e-5, "rg {rg} id {id:#x}");
+        }
+    }
+
     /// A morph slider's value made a weight and shown again is the value (0x007FEBB0 and 0x007FE9E0), for the signed, the
     /// inverted and the unsigned ones; a preset's pair reads back as its positive target less its negative.
     #[test]
