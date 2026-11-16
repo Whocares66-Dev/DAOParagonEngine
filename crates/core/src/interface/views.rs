@@ -484,6 +484,19 @@ impl SaveView {
         }
     }
 
+    /// `SaveLoadProxy::HandleMessage_SetSaveLoadModeMessage` 0x006D1C40: the message's mode (its dword at +4, 0x006D1C44)
+    /// handed to [`SaveView::set_mode`] (`SetMode` 0x006D1A50, the call at 0x006D1C48), `party_hero` and `refresh_saves`
+    /// passed on as SetMode takes them; the message is handled whatever the mode (`MOV AL, 0x1` at 0x006D1C4D).
+    pub fn handle_message_set_save_load_mode_message(
+        &mut self,
+        mode: i32,
+        party_hero: Option<PartyHero>,
+        refresh_saves: impl FnOnce(&mut SaveView),
+    ) -> bool {
+        self.set_mode(mode, party_hero, refresh_saves);
+        true
+    }
+
     /// `SaveLoadProxy::ClearSaves` 0x006CF4E0: the open slot (+0x6C) is set to [`SaveView::CLEARED_SLOT`] (0x006CF4EC) and
     /// the save list (+0x134) is emptied (`DestroyAll` 0x006CF534), whose notice (slot +0x24, 0x006CF541) is the movie's
     /// reading of `SaveLoad.SaveFileList`. The three slot attributes beside it (+0x7C, +0x8C, +0x9C, set at 0x006CF4F9,
@@ -2759,8 +2772,8 @@ mod tests {
         assert_eq!(v.hero, "Surana");
     }
 
-    /// `SaveLoadProxy::ClearSaves` 0x006CF4E0 on its own, as SetMode calls it once the mode is stored (0x006D1AA8) and as
-    /// the mode message's handler does (0x006D1C40): it does not write the mode (+0xAC), only the open slot and the list.
+    /// `SaveLoadProxy::ClearSaves` 0x006CF4E0 on its own, as SetMode calls it once the mode is stored (0x006D1AA8): it
+    /// does not write the mode (+0xAC), only the open slot and the list.
     #[test]
     fn clear_saves_0x006cf4e0_leaves_the_mode_to_its_caller() {
         let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
@@ -2770,6 +2783,92 @@ mod tests {
         assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
         assert_eq!(v.hero, "Surana");
         assert_eq!(v.heroes.len(), 2);
+    }
+
+    /// The mode message's handler 0x006D1C40 on `v` with no party, counting the refresh's runs and the mode that sees.
+    fn mode_message_counting(v: &mut SaveView, mode: i32) -> (bool, u32, Option<i32>) {
+        let mut runs = 0;
+        let mut seen = None;
+        let handled = v.handle_message_set_save_load_mode_message(mode, None, |s| {
+            runs += 1;
+            seen = Some(s.mode);
+        });
+        (handled, runs, seen)
+    }
+
+    /// The message's mode (+4, 0x006D1C44) is what SetMode stores (0x006D1C48, 0x006D1A65), whatever its value.
+    #[test]
+    fn handle_message_set_save_load_mode_message_0x006d1c40_stores_the_messages_mode() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        for from in [MODE_NONE, MODE_SAVE, MODE_LOAD] {
+            for mode in [MODE_NONE, MODE_SAVE, MODE_LOAD, 3, -1] {
+                let mut v = open_save_load(from);
+                mode_message_counting(&mut v, mode);
+                assert_eq!(v.mode, mode);
+            }
+        }
+    }
+
+    /// The save and load modes choose the hero (the party's, 0x006D1A8A) and then list the saves once (0x006D1A91), the
+    /// refresh seeing the new mode and the hero just chosen.
+    #[test]
+    fn handle_message_set_save_load_mode_message_0x006d1c40_save_and_load_choose_the_hero_and_refresh() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        for mode in [MODE_SAVE, MODE_LOAD] {
+            let mut v = open_save_load(MODE_NONE);
+            assert_eq!(mode_message_counting(&mut v, mode), (true, 1, Some(mode)));
+            assert_eq!(v.hero, "Surana", "no party: the hero list's first");
+
+            let mut v = open_save_load(MODE_NONE);
+            let mut seen = Vec::new();
+            v.handle_message_set_save_load_mode_message(mode, Some(party("Aeducan")), |s| {
+                seen.push((s.mode, s.hero.clone()))
+            });
+            assert_eq!(seen, [(mode, "Aeducan".to_owned())]);
+            assert_eq!(v.hero, "Aeducan");
+        }
+    }
+
+    /// Mode 0 clears the saves (ClearSaves 0x006D1AA8): open slot -1, list empty, no refresh, the hero and hero list kept.
+    #[test]
+    fn handle_message_set_save_load_mode_message_0x006d1c40_mode_0_clears_the_saves() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+        let mut v = open_save_load(MODE_LOAD);
+        v.hero = "Mahariel".into();
+        let mut runs = 0;
+        v.handle_message_set_save_load_mode_message(MODE_NONE, Some(party("Aeducan")), |_| runs += 1);
+        assert_eq!(runs, 0);
+        assert!(v.files.is_empty());
+        assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
+        assert_eq!(v.hero, "Mahariel");
+        assert_eq!(v.heroes.len(), 2);
+    }
+
+    /// Another mode is only stored: no hero chosen, no refresh, no clear.
+    #[test]
+    fn handle_message_set_save_load_mode_message_0x006d1c40_another_mode_changes_nothing_else() {
+        use crate::panels::saves::MODE_SAVE;
+        for mode in [3, -1, 100] {
+            let mut v = open_save_load(MODE_SAVE);
+            v.hero = "Mahariel".into();
+            let mut runs = 0;
+            v.handle_message_set_save_load_mode_message(mode, Some(party("Aeducan")), |_| runs += 1);
+            assert_eq!(runs, 0);
+            assert_eq!(v.mode, mode);
+            assert_eq!(v.files.len(), 2);
+            assert_eq!(v.open_slot, 3);
+            assert_eq!(v.hero, "Mahariel");
+        }
+    }
+
+    /// The handler answers true (`MOV AL, 0x1` at 0x006D1C4D) whatever the mode, refreshed, cleared or only stored.
+    #[test]
+    fn handle_message_set_save_load_mode_message_0x006d1c40_is_always_handled() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        for mode in [MODE_NONE, MODE_SAVE, MODE_LOAD, 3, -1] {
+            let mut v = open_save_load(MODE_LOAD);
+            assert!(mode_message_counting(&mut v, mode).0);
+        }
     }
 
     /// A save of `kind` at `slot` as the gather answers it.

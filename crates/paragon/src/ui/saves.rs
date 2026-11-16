@@ -563,9 +563,13 @@ pub fn message(
             // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): ChooseHero takes its folder name.
             let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
             let class_id = hero_class_id(t);
-            t.saves.set_mode(mode, playing.then(|| party_hero(world)), |saves| {
-                list_saves(saves, class_id, world.0.play_time(), install, talks); // RefreshSaves 0x006D1160
-            });
+            return t.saves.handle_message_set_save_load_mode_message(
+                mode,
+                playing.then(|| party_hero(world)),
+                |saves| {
+                    list_saves(saves, class_id, world.0.play_time(), install, talks); // RefreshSaves 0x006D1160
+                },
+            );
         }
         "SaveLoad.RefreshHeroes" => {
             handle_message_refresh_heroes_message(tree, install, talks);
