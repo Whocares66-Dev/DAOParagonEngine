@@ -1303,16 +1303,26 @@ mod tests {
         assert_eq!(restore_order(5), [0, 4, 3, 2, 1]);
     }
 
+    /// `GameModeDialog::AbortConversation` (0x0068F470, JZ at 0x0068F4DD): an owner `GetCreatureById` (0x005D58C0) finds no
+    /// creature for (a placeable, an id naming no object) has nothing resumed.
+    #[test]
+    fn abort_conversation_0x0068f470_resumes_nothing_for_an_owner_that_is_no_creature() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let door = world.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
+        abort_conversation(&mut world, Some(door));
+        abort_conversation(&mut world, Some(door + 1000));
+        assert!(world.effects_requests.is_empty());
+    }
+
     /// `GameModeDialog::AbortConversation` (0x0068F470, CALL at 0x0068F4E1): the dialogue mode's owner, found as a creature
-    /// (`GetCreatureById` 0x005D58C0), has its effects resumed; an owner already reset (-1), or not a creature, none.
+    /// (`GetCreatureById` 0x005D58C0), has its effects resumed; an owner already reset (-1), none.
     #[test]
     fn abort_conversation_0x0068f470_resumes_the_owners_effects() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let npc = world.add(ObjectType::Creature, "npc", "npc", area, Vec3::ZERO);
-        let door = world.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         abort_conversation(&mut world, None);
-        abort_conversation(&mut world, Some(door));
         assert!(world.effects_requests.is_empty());
         abort_conversation(&mut world, Some(npc));
         assert_eq!(world.effects_requests, [(npc, crate::world::HolderEffects::Resume)]);
