@@ -40,9 +40,8 @@ pub struct SyncPlacement {
 /// The row of table 123 for an interaction id, or none if it has no row or its Percentage is not above 0.
 pub fn sync_placement(data: &dyn Data, row: i32) -> Option<SyncPlacement> {
     let float = |column: &str| data.m2da_float(TABLE_SYNC_PLACEABLE, column, row, "");
-    if float("Percentage")? <= 0.0 {
-        return None;
-    }
+    // `0.0 < Percentage` or false (`FCOM`, `TEST AH,0x41` at 0x005CA7FC): a NaN is no row either.
+    float("Percentage").filter(|&pct| pct > 0.0)?;
     Some(SyncPlacement {
         angle_atk: float("AngleATK")?,
         angle_targ: float("AngleTarg")?,

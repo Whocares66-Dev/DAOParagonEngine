@@ -1555,12 +1555,16 @@ mod tests {
         assert!(near(p.facing.unwrap(), Vec3::new(-3.0, -3.0, 0.0).to_angle()), "{p:?}");
     }
 
-    /// The facing the row gives: the partner's orientation (+y) reversed, turned by `then` degrees.
+    /// The facing the row gives: the partner's orientation (+0x130, as `sync_placed`'s partner holds it, its x the sign
+    /// `FromAngle` of 0 gives) reversed, turned by `then` degrees.
     fn back_turned(then: f32) -> f32 {
-        crate::commands::facing_from((-Vec3::Y).to_angle() + then)
+        let mut w = World::default();
+        let partner = creature(&mut w, Vec3::ZERO, 0.0);
+        let held = w.get(partner).unwrap().orientation;
+        crate::commands::facing_from((-held).to_angle() + then)
     }
 
-    /// 0x005CA7CB: a table not found answers false and writes nothing (a row the other table has is not read).
+    /// 0x005CA7CB: `FindTable` answering null returns false with no column read and no output written.
     #[test]
     fn get_sync_placement_without_the_table_answers_false() {
         assert_no_row(&sync_placed(&SyncTable::full(ROW_SHARE), false, SYNC_TABLE + 1));
