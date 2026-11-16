@@ -7185,6 +7185,68 @@ mod tests {
         assert_eq!(start_line_of_text([Some(5), Some(6)], 9), None);
         assert_eq!(start_line_of_text(Vec::<Option<u32>>::new(), 9), None);
     }
+
+    /// `Start` (0x007F2210) with a start strref breaks out of its walk at the first line of that text (`jnz 0x007F22D5` at
+    /// 0x007F22C8): of several lines with it, the earliest in the list is the start line, whatever comes after.
+    #[test]
+    fn start_0x007f2210_a_start_strref_takes_the_first_line_of_its_text() {
+        assert_eq!(start_line_of_text([Some(9), Some(9)], 9), Some(0));
+        assert_eq!(
+            start_line_of_text([Some(1), Some(2), Some(9), Some(3), Some(9)], 9),
+            Some(2)
+        );
+    }
+
+    /// `Start` (0x007F2210) compares only each line's text strref (`cmp ecx, [edi+0x40]` at 0x007F22B7): a player's line
+    /// of the text is the start line as an NPC's would be.
+    #[test]
+    fn start_0x007f2210_a_start_strref_finds_a_players_line_too() {
+        let lines = vec![
+            Some(L { text: 4, ..npc(&[1]) }),
+            Some(L { text: 9, ..reply(&[2]) }),
+            Some(L { text: 9, ..npc(&[]) }),
+        ];
+        let at = start_line_of_text(lines.iter().map(|l| l.as_ref().map(Line::text)), 9);
+        assert_eq!(at, Some(1));
+        assert!(line_at(&lines, 1).unwrap().is_player());
+    }
+
+    /// `Start` (0x007F2210): a start strref no line's text has leaves +0x3C at -1 (`cmp edi, -1; jz` at 0x007F22DC), no start.
+    #[test]
+    fn start_0x007f2210_a_start_strref_no_line_has_is_no_start() {
+        assert_eq!(start_line_of_text([Some(1), Some(2), None], 9), None);
+    }
+
+    /// `Start` (0x007F2210) without a start strref: the first available start that is not passed over (worded) becomes the
+    /// opening (+0x3C, PlayLine's keep at 0x007F1F92), not played by the probe: its action is not run, none of its switches
+    /// apply, and it is not marked spoken; `PlayStartLine` plays it later.
+    #[test]
+    fn start_0x007f2210_the_opening_found_is_not_played() {
+        let (mut world, _, owner, a, b) = switch_world();
+        let mut scripts = Recorder::default();
+        let opening = L {
+            text: 5,
+            visibility: 1,
+            action: scripted("yes"),
+            switches: vec![("a".into(), 1), ("a".into(), 2), ("b".into(), 3), ("b".into(), 4)],
+            ..npc(&[])
+        };
+        let mut once = HashSet::new();
+        let probe = probe_start(
+            &mut world,
+            &mut scripts,
+            owner,
+            &[Some(opening)],
+            &[0],
+            &mut once,
+            &mut 0,
+            |t| t == 0,
+        );
+        assert_eq!(probe, StartProbe::Opening(0));
+        assert!(scripts.ran.is_empty(), "{:?}", scripts.ran);
+        assert_eq!(actives(&world, &[a, b]), [false, true]);
+        assert!(once.is_empty());
+    }
 }
 
 /// Contracts of the dialogue mode, through core's public API (the exe's address in each name).
