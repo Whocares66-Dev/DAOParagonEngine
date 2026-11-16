@@ -220,7 +220,8 @@ impl InputModes {
     }
 
     /// The group in a slot.
-    pub fn slot(&self, slot: Slot) -> Option<GroupId> {
+    #[cfg(test)]
+    pub(crate) fn slot(&self, slot: Slot) -> Option<GroupId> {
         self.slots[slot as usize]
     }
 
