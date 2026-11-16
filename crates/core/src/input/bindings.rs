@@ -1749,6 +1749,132 @@ mod tests {
         assert_eq!(mapper.collect_messages(event, &modes).count(), 0);
     }
 
+    /// `RegisterActions`' fixed message registrations: (key, trigger, text, any-modifiers byte).
+    fn fixed_registrations() -> Vec<(InputWord, Trigger, &'static str, bool)> {
+        REGISTRATIONS
+            .iter()
+            .filter_map(|r| match *r {
+                Registration::FixedMessage {
+                    key,
+                    trigger,
+                    text,
+                    any_modifiers,
+                } => Some((key, trigger, text, any_modifiers)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `Input::AddMapperEntry` 0x00892820 hands its four arguments unchanged to `InputMapper::AddEntry` 0x0087D480 on
+    /// the one mapper: every fixed registration's text is sent by an event with its key and trigger.
+    #[test]
+    fn add_mapper_entry_0x00892820_adds_each_fixed_text_under_its_key_and_trigger() {
+        let mapper = Mapper::build(&ActionKeys::default());
+        let fixed = fixed_registrations();
+        assert!(!fixed.is_empty());
+        for (key, trigger, text, _) in fixed {
+            let event = Event { word: key, trigger };
+            assert!(mapper.texts(event).any(|t| t == text), "{text} under {:#x}", key.0);
+            // Not under another trigger of the same key, unless another entry there sends the same text.
+            for other in [
+                Trigger::Press,
+                Trigger::Release,
+                Trigger::DoubleClick,
+                Trigger::Scroll,
+                Trigger::Move,
+            ] {
+                if other == trigger
+                    || fixed_registrations().iter().any(|&(k, t, x, _)| {
+                        t == other && x == text && k.with(Modifiers::NONE) == key.with(Modifiers::NONE)
+                    })
+                {
+                    continue;
+                }
+                assert!(
+                    !mapper
+                        .texts(Event {
+                            word: key,
+                            trigger: other
+                        })
+                        .any(|t| t == text),
+                    "{text} under {other:?}"
+                );
+            }
+        }
+    }
+
+    /// `Input::AddMapperEntry` 0x00892820: an entry whose any-modifiers byte is set (`AddEntry`'s +0x24, filed by the
+    /// bare word at +0x38) is sent whatever modifiers are held; one without it only under its key's own modifiers.
+    #[test]
+    fn add_mapper_entry_0x00892820_any_modifiers_entries_match_under_every_modifier() {
+        let mapper = Mapper::build(&ActionKeys::default());
+        for (key, trigger, text, any) in fixed_registrations().into_iter().filter(|r| r.3) {
+            assert!(any);
+            for m in Modifiers::every() {
+                let event = Event {
+                    word: key.with(m),
+                    trigger,
+                };
+                assert!(mapper.texts(event).any(|t| t == text), "{text} under modifiers {m:?}");
+            }
+        }
+        // Without the byte: the wheel's CursorScrollUpMessage and Page Down's NextPageMessage, keyed with no modifier.
+        let wheel = InputWord(0x2000_0016);
+        let page_down = InputWord(0x1000_00D1);
+        for (word, trigger, text) in [
+            (wheel, Trigger::Scroll, "CursorScrollUpMessage"),
+            (page_down, Trigger::Press, "NextPageMessage"),
+        ] {
+            assert!(mapper.texts(Event { word, trigger }).any(|t| t == text), "{text}");
+            for m in Modifiers::every().filter(|&m| m != Modifiers::NONE) {
+                let event = Event {
+                    word: word.with(m),
+                    trigger,
+                };
+                assert!(!mapper.texts(event).any(|t| t == text), "{text} under modifiers {m:?}");
+            }
+        }
+    }
+
+    /// `Input::AddMapperEntry` 0x00892820: each call appends to its event's list, so the texts of one event come out in
+    /// the order `RegisterActions` added them (Escape's five, the order of the calls in 0x006E30D0).
+    #[test]
+    fn add_mapper_entry_0x00892820_keeps_the_order_entries_were_added() {
+        let mapper = Mapper::build(&ActionKeys::default());
+        let fixed = fixed_registrations();
+        let escape = Event {
+            word: InputWord(0x1000_0001),
+            trigger: Trigger::Press,
+        };
+        let added: Vec<_> = fixed
+            .iter()
+            .filter(|&&(k, t, _, any)| !any && k == escape.word && t == escape.trigger)
+            .map(|r| r.2)
+            .collect();
+        assert!(added.len() >= 2, "the fixture's event has several entries: {added:?}");
+        let got: Vec<_> = mapper.texts(escape).filter(|t| added.contains(t)).collect();
+        assert_eq!(got, added);
+        // Every event in the table: its exact entries in the order added, then its any-modifier ones in the order added.
+        for &(key, trigger, _, _) in &fixed {
+            let event = Event { word: key, trigger };
+            let mut expected: Vec<_> = fixed
+                .iter()
+                .filter(|&&(k, t, _, any)| !any && k == key && t == trigger)
+                .map(|r| r.2)
+                .collect();
+            expected.extend(
+                fixed
+                    .iter()
+                    .filter(|&&(k, t, _, any)| {
+                        any && k.with(Modifiers::NONE) == key.with(Modifiers::NONE) && t == trigger
+                    })
+                    .map(|r| r.2),
+            );
+            let got: Vec<_> = mapper.texts(event).collect();
+            assert_eq!(got, expected, "{:#x} {trigger:?}", key.0);
+        }
+    }
+
     /// Fixture: DirectInput's F1 (`DIK_F1`).
     const F1: u16 = 0x3B;
     /// Fixture: DirectInput's J (`DIK_J`).
