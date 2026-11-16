@@ -1168,7 +1168,7 @@ pub(crate) fn drag_box(
 
 /// PhysX surface-entry distance into a posed capsule, including its hemispherical caps (#306, #309).
 /// Uses the same surface distances as the static scene, so merging hits preserves depth order.
-fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
+pub(crate) fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
     daolib_sys::Geometry::Capsule {
         a: a.to_array(),
         b: b.to_array(),

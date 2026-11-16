@@ -218,6 +218,46 @@ pub struct PickerStageEntry {
     pub vfx: i32,
 }
 
+/// One hit of the stage's ray as `World::Raycast` (0x006497A0) writes it into `PickEntryUnderCursor`'s buffer: the shape's
+/// owner (the record's +0x14, none for -1) and the shape's groups (+0x24). The ray's mask is Creatures (`PUSH 0x2` at
+/// 0x007676A6) with the selection group ORed in (`PUSH 0x1` at 0x007676A4), all of them object groups, so the classifier
+/// (0x00648B70, [`crate::input::pick::classify`]) kinds a hit 2 exactly when its shape has an owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StageHit {
+    pub owner: Option<u32>,
+    pub groups: u32,
+}
+
+impl StageHit {
+    /// A hit of kind 2 on a coarse selection actor (`CMP [ECX-0x14], 0x2` and `TEST [ECX], 0x20000` at 0x00767700).
+    fn is_selection(&self) -> bool {
+        self.owner.is_some() && self.groups & crate::input::pick::SELECTION != 0
+    }
+}
+
+/// `GameModePartyPicker::PickEntryUnderCursor` (0x007675B0): the entry whose clone the pointer's ray through the stage's
+/// camera meets, `hits` nearest the camera first (`_qsort` with `World::CompareHitsByCameraDistance` 0x0070B1A0), each
+/// owner the entry's creature its clone stands for (the entry's +0x4, the clone, read by `Attribute::Get` at 0x007677CB).
+///
+/// The walk (0x00767700..0x00767724): the first hit that is not a selection actor's ends it and names the creature, its
+/// owner (none for an ownerless shape); selection hits before it are passed over, the first of them kept. A creature's body
+/// is so taken over any selection volume in front of it; with no body met (or an ownerless one), the first selection hit
+/// is (0x0076772D..0x0076774F). Then the first entry with that creature (0x00767760..0x007677DC); none for no creature
+/// or one no entry has.
+pub fn pick_entry_under_cursor(hits: &[StageHit], entries: &[PickerStageEntry]) -> Option<usize> {
+    let mut first_selection = None;
+    let mut ended = None;
+    for hit in hits {
+        if !hit.is_selection() {
+            ended = hit.owner;
+            break;
+        }
+        first_selection = first_selection.or(hit.owner);
+    }
+    let creature = ended.or(first_selection)?;
+    entries.iter().position(|e| e.creature == creature)
+}
+
 /// What `BuildEntries` (0x0076C170) leaves on the mode: its entries (+0x88, in the pool's order), the four slots (+0x124) in
 /// order and the locked list (+0x190).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -400,8 +440,8 @@ pub fn stage_clone_look_slots(look_target: Option<Vec3>) -> [Option<Vec3>; 4] {
 /// loads level 0 alone ([`STAGE_CLONE_UNAVAILABLE_LEVELS`]) and its fade is reset to opaque (`CCObject::ResetFade`
 /// 0x006951D0), as a figure just drawn is.
 ///
-/// Left: the coarse selection actor (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E): the stage's pick
-/// (`PickEntryUnderCursor` 0x007675B0) is the host's, by the clones' places. And the arm at 0x007664F9 for a source or a
+/// Left: the coarse selection actor (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E): the host casts the stage's
+/// pick ([`pick_entry_under_cursor`]) at a selection capsule of its own over each clone. And the arm at 0x007664F9 for a source or a
 /// clone with no model, which copies the source's name into a string it then destroys. The clone's virtual calls
 /// (`CCCreature`'s vtable 0x00B10484): `SetModelLodLevel` 0x0069F180 with band 0 (slot +0x144 at 0x0076636D), the level
 /// the host draws it at; `SetHealth` 0x006AB5B0 with 1 (+0x12C at 0x0076643A) and `SetCurrentHealth` 0x006A7DD0 with 1, 1
@@ -635,6 +675,115 @@ pub fn make_stage_current<T: Clone>(up: bool, stage: Option<&T>, previous: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture: stage entries for the creatures given, in that order.
+    fn stage_entries(creatures: &[u32]) -> Vec<PickerStageEntry> {
+        creatures
+            .iter()
+            .map(|&creature| PickerStageEntry {
+                creature,
+                hero: false,
+                key: 0,
+                stature: 0,
+                blend_tree: String::new(),
+                vfx: 0,
+            })
+            .collect()
+    }
+
+    /// Fixture: a hit on a creature's coarse selection actor.
+    fn selection(owner: u32) -> StageHit {
+        StageHit {
+            owner: Some(owner),
+            groups: crate::input::pick::SELECTION,
+        }
+    }
+
+    /// Fixture: a hit on a creature's body (the Creatures group, 0x2).
+    fn body(owner: u32) -> StageHit {
+        StageHit {
+            owner: Some(owner),
+            groups: 0x2,
+        }
+    }
+
+    /// Fixture: a hit on a Creatures shape with no owner (id -1).
+    const OWNERLESS: StageHit = StageHit {
+        owner: None,
+        groups: 0x2,
+    };
+
+    /// 0x007676C7: a ray that meets nothing picks nothing.
+    #[test]
+    fn pick_entry_under_cursor_0x007675b0_no_hits_pick_nothing() {
+        assert_eq!(pick_entry_under_cursor(&[], &stage_entries(&[7, 8])), None);
+    }
+
+    /// 0x00767700..0x00767726: the nearest hit that is not a selection actor's names the creature, over another's
+    /// selection actor in front of it.
+    #[test]
+    fn pick_entry_under_cursor_0x007675b0_a_body_beats_a_selection_volume_in_front() {
+        let entries = stage_entries(&[7, 8]);
+        assert_eq!(pick_entry_under_cursor(&[selection(7), body(8)], &entries), Some(1));
+        // The walk ends at the first body: one behind it does not count.
+        assert_eq!(pick_entry_under_cursor(&[body(8), body(7)], &entries), Some(1));
+    }
+
+    /// 0x00767713..0x00767718, 0x0076773A: with only selection hits, the nearest one's creature.
+    #[test]
+    fn pick_entry_under_cursor_0x007675b0_the_first_selection_hit_is_kept() {
+        let entries = stage_entries(&[7, 8]);
+        assert_eq!(
+            pick_entry_under_cursor(&[selection(8), selection(7)], &entries),
+            Some(1)
+        );
+        assert_eq!(
+            pick_entry_under_cursor(&[selection(7), selection(8)], &entries),
+            Some(0)
+        );
+    }
+
+    /// 0x00767726, 0x00767734..0x00767747: an ownerless hit ends the walk, and the first selection hit before it is taken.
+    #[test]
+    fn pick_entry_under_cursor_0x007675b0_an_ownerless_hit_falls_back_to_the_selection_before_it() {
+        let entries = stage_entries(&[7, 8]);
+        assert_eq!(
+            pick_entry_under_cursor(&[selection(8), selection(7), OWNERLESS, body(7)], &entries),
+            Some(1)
+        );
+    }
+
+    /// 0x0076774B..0x0076774F: an ownerless hit with no selection hit before it picks nothing, whatever is behind it.
+    #[test]
+    fn pick_entry_under_cursor_0x007675b0_an_ownerless_hit_first_picks_nothing() {
+        let entries = stage_entries(&[7, 8]);
+        assert_eq!(
+            pick_entry_under_cursor(&[OWNERLESS, selection(7), body(8)], &entries),
+            None
+        );
+    }
+
+    /// 0x00767760..0x007677DC: the first entry, in the entries' order, with the creature named.
+    #[test]
+    fn pick_entry_under_cursor_0x007675b0_the_first_matching_entry_is_picked() {
+        let entries = stage_entries(&[5, 7, 7]);
+        assert_eq!(pick_entry_under_cursor(&[body(7)], &entries), Some(1));
+    }
+
+    /// 0x00767789: a creature no entry has picks nothing.
+    #[test]
+    fn pick_entry_under_cursor_0x007675b0_a_creature_with_no_entry_picks_nothing() {
+        assert_eq!(
+            pick_entry_under_cursor(&[body(9), selection(7)], &stage_entries(&[7, 8])),
+            None
+        );
+    }
+
+    /// 0x00767766: with no entries, a creature met picks nothing.
+    #[test]
+    fn pick_entry_under_cursor_0x007675b0_no_entries_pick_nothing() {
+        assert_eq!(pick_entry_under_cursor(&[body(7)], &[]), None);
+    }
 
     /// Fixture: the inventory slots of a creature in full kit, in the order it wears them: main hand, off hand, chest,
     /// head, boots, gloves, cloak.

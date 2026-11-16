@@ -215,19 +215,32 @@ pub(crate) fn pointer(
         let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
         camera.viewport_to_world(eye, c / scale).ok()
     });
-    let over = ray.and_then(|ray| {
-        clones
-            .iter()
-            .filter(|(o, _)| offered.contains(&o.0))
-            .filter_map(|(o, at)| {
-                let middle = at.translation() + Vec3::Y;
-                let along = (middle - ray.origin).dot(*ray.direction);
-                (along > 0.0).then(|| (o.0, (ray.origin + *ray.direction * along).distance(middle)))
-            })
-            .filter(|(_, d)| *d < 0.8)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(o, _)| o)
-    });
+    // The stage's pick (`PickEntryUnderCursor` 0x007675B0, core's `pick_entry_under_cursor`): the clones' coarse selection
+    // actors the ray meets (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E, a living creature's capsule), nearest
+    // first, matched to the entries.
+    let over = ray
+        .and_then(|ray| {
+            use paragon_core::panels::party::{StageHit, pick_entry_under_cursor};
+            let mut met: Vec<(f32, StageHit)> = clones
+                .iter()
+                .filter_map(|(o, at)| {
+                    let (ps, height) = crate::input::controls::body_size(&install.0, w.get(o.0)?);
+                    let (a, b, r) = crate::input::controls::selection_capsule(at.translation(), ps, height);
+                    let t = crate::input::controls::body_hit(ray, a, b, r)?;
+                    Some((
+                        t,
+                        StageHit {
+                            owner: Some(o.0),
+                            groups: paragon_core::input::pick::SELECTION,
+                        },
+                    ))
+                })
+                .collect();
+            met.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let hits: Vec<StageHit> = met.into_iter().map(|(_, hit)| hit).collect();
+            pick_entry_under_cursor(&hits, &picker.entries).map(|i| picker.entries[i].creature)
+        })
+        .filter(|o| offered.contains(o));
     picker.over = over.map(|o| {
         let name = picker.names.get(&o).map_or_else(String::new, |n| n.0.clone());
         // The description (GameModePartyPicker's update, 0x0076C9E2): string 0x4F7B7 ("Level"), a space, the creature's level
