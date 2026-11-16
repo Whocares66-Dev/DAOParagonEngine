@@ -1059,6 +1059,66 @@ mod tests {
         assert_eq!(maps.maps(), None);
     }
 
+    /// The maps' side at a level given while the game runs (`SetGraphicsDetailLevel`, which sets the flag for any level but 0).
+    fn side_at(maps: &mut ShadowMaps, level: i32) -> Option<usize> {
+        maps.set_graphics_detail_level(level);
+        maps.maps().map(|m| m.size)
+    }
+
+    /// Create 0x00455580 (0x004556AD): at level 0 no maps are made.
+    #[test]
+    fn create_0x00455580_makes_no_maps_at_level_0() {
+        let mut maps = ShadowMaps::at_start(&Default::default());
+        assert_eq!(side_at(&mut maps, 0), None);
+        maps.set_enabled(true);
+        assert_eq!(maps.maps(), None, "the shadows option on makes none at level 0 either");
+    }
+
+    /// Create 0x00455580 (0x0045569E): levels 1 and 2 make maps of side 512.
+    #[test]
+    fn create_0x00455580_makes_512_at_levels_1_and_2() {
+        let mut maps = ShadowMaps::at_start(&Default::default());
+        assert_eq!(side_at(&mut maps, 1), Some(SIDE));
+        assert_eq!(side_at(&mut maps, 2), Some(SIDE));
+        assert_eq!(SIDE, 512);
+    }
+
+    /// Create 0x00455580 (0x004555AE): level 3 makes maps of side 1024.
+    #[test]
+    fn create_0x00455580_makes_1024_at_level_3() {
+        let mut maps = ShadowMaps::at_start(&Default::default());
+        assert_eq!(
+            side_at(&mut maps, crate::shadow_maps::DETAIL_MOST),
+            Some(SIDE_AT_MOST_DETAIL)
+        );
+        assert_eq!(SIDE_AT_MOST_DETAIL, 1024);
+    }
+
+    /// Create 0x00455580 (0x004555E6 to 0x00455631): the maps are made reaching 10 m (0x00AE72F8) and the square root of
+    /// the far reach squared (900 in the image at 0x00BF20B4), 30 m, until a level changes while the game runs.
+    #[test]
+    fn create_0x00455580_makes_the_maps_with_the_created_reaches() {
+        use crate::shadow_maps::{CREATED_REACHES, FAR_REACH_SQUARED_CREATED};
+        assert_eq!(CREATED_REACHES, (10.0, 30.0));
+        assert_eq!(FAR_REACH_SQUARED_CREATED.sqrt(), CREATED_REACHES.1);
+        let maps = ShadowMaps::at_start(&Default::default());
+        assert_eq!(maps.reaches(), CREATED_REACHES);
+    }
+
+    /// SetDetailLevel 0x004556E0 (Shutdown and Create, 0x0045571E and 0x00455723): a level changed while the game runs
+    /// remakes the maps at its own side: 2 to 3 gives 1024, 3 to 2 gives 512, to 0 they go and from 0 they come back.
+    #[test]
+    fn create_0x00455580_remakes_the_maps_at_a_changed_levels_side() {
+        let mut maps = ShadowMaps::at_start(&Default::default());
+        assert_eq!(side_at(&mut maps, 2), Some(SIDE));
+        assert_eq!(side_at(&mut maps, 3), Some(SIDE_AT_MOST_DETAIL));
+        assert_eq!(side_at(&mut maps, 2), Some(SIDE));
+        assert_eq!(side_at(&mut maps, 0), None);
+        assert_eq!(side_at(&mut maps, 1), Some(SIDE));
+        assert_eq!(side_at(&mut maps, 0), None);
+        assert_eq!(side_at(&mut maps, 3), Some(SIDE_AT_MOST_DETAIL));
+    }
+
     /// The near map's blur at a level, the maps on.
     fn near_blurred_at(level: i32) -> Option<bool> {
         let mut maps = ShadowMaps::at_start(&Default::default());
