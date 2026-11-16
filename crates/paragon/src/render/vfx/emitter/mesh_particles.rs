@@ -62,7 +62,7 @@ pub(crate) fn draw_mesh_particles(
             commands.entity(*slot).try_insert(Visibility::Hidden);
             continue;
         };
-        // The mesh emitter's RenderPasses also reads the age map, and its readings do not agree.
+        // RenderPasses (0x00583960) draws each particle by the same rule as Render (0x00583640).
         let look = object_node_emitter_mesh_render(&emitter.age_map, up, live, p, opacity, tint.map(|t| t.to_array()));
         if let Some(mut m) = materials.get_mut(material) {
             m.params.external_colour = Vec4::from_array(look.colour);
