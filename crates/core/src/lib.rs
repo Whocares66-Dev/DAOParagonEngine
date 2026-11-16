@@ -97,6 +97,7 @@ pub mod strafe;
 pub mod swing;
 pub mod sync;
 mod tables;
+pub mod texture_manager;
 pub mod time_scale;
 pub mod traps;
 pub mod tree_lod;

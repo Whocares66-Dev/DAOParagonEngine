@@ -29,6 +29,7 @@ use paragon_core::animation::clip_set::Sampling;
 use paragon_core::light_group::{LightLimits, apply_quality};
 use paragon_core::material_instance::StaticVariant;
 use paragon_core::material_instance::{TextureRequest, add_texture_request};
+use paragon_core::texture_manager::{TextureLoad, texture_cache_name, texture_manager_load};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -970,20 +971,29 @@ impl Loader<'_> {
         self.find_image(name, srgb, sampler)
     }
 
+    /// Core's `texture_manager_load` over the install, kept under core's `texture_cache_name` (with the decoding and
+    /// sampler Bevy's Image holds). A blank texture (an empty name) is none here: no picture to bind.
     fn find_image(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
-        let file = Self::dds(name);
-        if let Some(found) = self.cache.images.get(&(file.clone(), srgb, sampler)) {
+        let key = (texture_cache_name(name), srgb, sampler);
+        if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
-        if file != MISSING_TEXTURE && !self.install.has(&file) {
-            self.cache
-                .missing
-                .push(format!("{file}: no resource {file} (default_missing.dds drawn)"));
-            let fallback = self.find_image(MISSING_TEXTURE, srgb, sampler);
-            self.cache.images.insert((file, srgb, sampler), fallback.clone());
-            return fallback;
-        }
-        self.find_image_or_none(&file, srgb, sampler)
+        let image = match texture_manager_load(name, |f| self.install.has(f)) {
+            TextureLoad::File(file) => self.read_image_later(file, srgb, sampler),
+            TextureLoad::Missing => {
+                self.cache
+                    .missing
+                    .push(format!("{name}: no resource {name} ({MISSING_TEXTURE} drawn)"));
+                self.find_image(paragon_core::texture_manager::MISSING_TEXTURE, srgb, sampler)
+            }
+            TextureLoad::None => {
+                self.cache.missing.push(format!("{name}: no resource {name}"));
+                None
+            }
+            TextureLoad::Blank => None,
+        };
+        self.cache.images.insert(key, image.clone());
+        image
     }
 
     /// A texture, or none where the install has no copy of it: what Paragon names itself (a room's lightmap atlas),
@@ -997,19 +1007,23 @@ impl Loader<'_> {
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
-        // Read and decoded on the pool; a texture the install has no copy of is missing now, as it was.
+        // A texture the install has no copy of is missing now, as it was.
         let image = if self.install.has(&key.0) {
-            let (file, srgb, sampler) = key.clone();
-            self.later(1, move |install| {
-                read_image_sampled(install, &file, srgb, sampler).map(|i| vec![i])
-            })
-            .pop()
+            self.read_image_later(key.0.clone(), srgb, sampler)
         } else {
             self.cache.missing.push(format!("{}: no resource {}", key.0, key.0));
             None
         };
         self.cache.images.insert(key, image.clone());
         image
+    }
+
+    /// The texture `file` of the install, read and decoded on the pool.
+    fn read_image_later(&mut self, file: String, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
+        self.later(1, move |install| {
+            read_image_sampled(install, &file, srgb, sampler).map(|i| vec![i])
+        })
+        .pop()
     }
 
     /// Whether a model's Object has the flag 0x10000: any of its mesh nodes' material is of the prop class
@@ -2694,9 +2708,11 @@ fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler)
         image.sampler = picture_sampler(sampler);
         return Ok(image);
     }
+    // By the file's own extension: TextureManager::Load 0x00845D80 takes a .tga, .png or .jpg where there is no .dds.
+    let extension = file.rsplit_once('.').map_or("dds", |(_, extension)| extension);
     Image::from_buffer(
         &bytes,
-        ImageType::Extension("dds"),
+        ImageType::Extension(extension),
         CompressedImageFormats::BC,
         srgb,
         // The pass's sampler: most of the game's textures tile (a wall's coordinates run from -4.9 to 3.75), as its

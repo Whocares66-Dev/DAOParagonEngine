@@ -425,16 +425,16 @@ impl FrameEffects {
 }
 
 /// A colour curve out of the install (`cc_<area>.dds`, `da_defaultcc.dds`; 256 by 1 in the game's files), as stored and
-/// whatever its size, under the name `texture_load_name` gives: TextureManager::Load 0x00845D80 takes the texture as it is.
+/// whatever its size, from the file `texture_load_file` gives: TextureManager::Load 0x00845D80 takes the texture as it is.
 fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
-    let name = texture_load_name(|f| install.has(f), name);
+    let file = texture_load_file(|f| install.has(f), name)?;
     let read = install
-        .read_shipped(&format!("{name}.dds"))
+        .read_shipped(&file)
         .and_then(|bytes| daolib_sys::Picture::decode(&bytes, false));
     match read {
         Ok(picture) => Some(images.add(curve_image(&picture))),
         Err(e) => {
-            warn!("{name}.dds: {e}");
+            warn!("{file}: {e}");
             None
         }
     }
@@ -449,15 +449,17 @@ fn curve_image(picture: &daolib_sys::Picture) -> Image {
     )
 }
 
-/// The name TextureManager::Load 0x00845D80 loads a texture under: its own, or, where the install has no such texture,
-/// `default_missing` (Load loads again under the global 0x00C39DA0 at 0x008461CA). So an area naming a curve the game
-/// lacks draws through default_missing, not the default curve (GetColorCurveTextureRef 0x004560D0 takes the default only
-/// for no area curve), and so does the start-up's default curve where da_defaultcc is missing.
-fn texture_load_name(has: impl Fn(&str) -> bool, name: &str) -> &str {
-    if has(&format!("{name}.dds")) {
-        name
-    } else {
-        crate::world::level::MISSING_TEXTURE.trim_end_matches(".dds")
+/// The file TextureManager::Load 0x00845D80 loads for a name (core's `texture_manager_load`): its own, or, where the
+/// install has no such texture, `default_missing`'s (Load loads again under the global 0x00C39DA0 at 0x008461CA). So an
+/// area naming a curve the game lacks draws through default_missing, not the default curve (GetColorCurveTextureRef
+/// 0x004560D0 takes the default only for no area curve), and so does the start-up's default curve where da_defaultcc is
+/// missing. None for a blank texture or where default_missing is missing too.
+fn texture_load_file(has: impl Fn(&str) -> bool + Copy, name: &str) -> Option<String> {
+    use paragon_core::texture_manager::{MISSING_TEXTURE, TextureLoad, texture_manager_load};
+    match texture_manager_load(name, has) {
+        TextureLoad::File(file) => Some(file),
+        TextureLoad::Missing => texture_load_file(has, MISSING_TEXTURE),
+        TextureLoad::None | TextureLoad::Blank => None,
     }
 }
 
@@ -996,7 +998,10 @@ mod tests {
     #[test]
     fn set_area_color_curve_0x00458990_loads_the_areas_own_curve_where_the_install_has_it() {
         let has = |f: &str| f == "cc_lothering.dds";
-        assert_eq!(texture_load_name(has, "cc_lothering"), "cc_lothering");
+        assert_eq!(
+            texture_load_file(has, "cc_lothering").as_deref(),
+            Some("cc_lothering.dds")
+        );
     }
 
     /// TextureManager::Load 0x00845D80 loads `default_missing` (0x00C39DA0, at 0x008461CA) for a name it does not find, and
@@ -1004,8 +1009,8 @@ mod tests {
     #[test]
     fn set_area_color_curve_0x00458990_takes_default_missing_for_a_curve_the_install_lacks() {
         let has = |f: &str| f == crate::world::level::MISSING_TEXTURE || f == "da_defaultcc.dds";
-        let name = texture_load_name(has, "cc_lothering");
-        assert_eq!(format!("{name}.dds"), crate::world::level::MISSING_TEXTURE);
+        let file = texture_load_file(has, "cc_lothering");
+        assert_eq!(file.as_deref(), Some(crate::world::level::MISSING_TEXTURE));
     }
 
     /// Nothing between Load (0x004589C1) and the store (0x004589DB) checks the texture's size: a curve not 256 wide is
@@ -1026,7 +1031,10 @@ mod tests {
     #[test]
     fn startup_0x00458b10_loads_da_defaultcc_as_the_default_curve() {
         let has = |f: &str| f == format!("{DEFAULT_COLOR_CURVE}.dds");
-        assert_eq!(texture_load_name(has, DEFAULT_COLOR_CURVE), "da_defaultcc");
+        assert_eq!(
+            texture_load_file(has, DEFAULT_COLOR_CURVE).as_deref(),
+            Some("da_defaultcc.dds")
+        );
     }
 
     /// Load 0x00845D80 answers a missing da_defaultcc with default_missing (0x00C39DA0, at 0x008461CA): the default slot
@@ -1034,8 +1042,8 @@ mod tests {
     #[test]
     fn startup_0x00458b10_takes_default_missing_for_a_missing_default_curve() {
         let has = |f: &str| f == crate::world::level::MISSING_TEXTURE;
-        let name = texture_load_name(has, DEFAULT_COLOR_CURVE);
-        assert_eq!(format!("{name}.dds"), crate::world::level::MISSING_TEXTURE);
+        let file = texture_load_file(has, DEFAULT_COLOR_CURVE);
+        assert_eq!(file.as_deref(), Some(crate::world::level::MISSING_TEXTURE));
     }
 
     /// Nothing between Load 0x00458D04 and the store 0x00458D14 checks the default curve's size.
