@@ -2748,6 +2748,72 @@ mod tests {
         let saved = write_barks(&[saved_entry(4, 5, "smith", 321)]);
         assert_eq!(restored_start(&saved[0]), (4, 5, Some("smith.dlg".to_string()), 321));
     }
+
+    /// `ReadFromSave` (0x006FED90): every saved element is pushed onto the queue +0x34 once (0x006FEEE6), so the queue taken
+    /// later holds each position of the saved list exactly once.
+    #[test]
+    fn read_from_save_0x006fed90_queues_every_saved_bark_once() {
+        for n in 1..=7 {
+            let mut order = restore_order(n);
+            order.sort_unstable();
+            assert_eq!(order, (0..n).collect::<Vec<_>>(), "{n} saved");
+        }
+    }
+
+    /// `ReadFromSave` (0x006FED90) pushes in the save's order; `Update` (0x006FF570) takes the queue with `SwapRemoveAt(0)`:
+    /// the first saved, then the last moved into the front each time.
+    #[test]
+    fn read_from_save_0x006fed90_is_taken_first_then_from_the_back() {
+        assert_eq!(restore_order(5), [0, 4, 3, 2, 1]);
+        assert_eq!(restore_order(2), [0, 1]);
+        assert_eq!(restore_order(1), [0]);
+    }
+
+    /// `ReadFromSave` (0x006FED90): the record keeps [`SAVE_AMBIENT_OWNER`] (+0, 0x006FEE7C) and [`SAVE_AMBIENT_SPEAKER`]
+    /// (+4, 0x006FEE87) as saved; the restart is for that owner.
+    #[test]
+    fn read_from_save_0x006fed90_keeps_the_owner_and_speaker() {
+        let save = BarkSave {
+            owner: 31,
+            speaker: 32,
+            conversation: "talk".into(),
+            line_text: 1,
+        };
+        let (owner, speaker, _, _) = restored_start(&save);
+        assert_eq!((owner, speaker), (31, 32));
+    }
+
+    /// `ReadFromSave` (0x006FED90): the record keeps [`SAVE_AMBIENT_CONVERSATION`] (+8, 0x006FEEB2), which the restart opens
+    /// as that name's dialogue resource.
+    #[test]
+    fn read_from_save_0x006fed90_keeps_the_conversation() {
+        let save = BarkSave {
+            owner: 1,
+            speaker: 2,
+            conversation: "camp_bark".into(),
+            line_text: 3,
+        };
+        assert_eq!(restored_start(&save).2, Some("camp_bark.dlg".to_string()));
+    }
+
+    /// `ReadFromSave` (0x006FED90): the record keeps [`SAVE_AMBIENT_LINE`] (+0x24, 0x006FEEDB), the strref the restart starts
+    /// the conversation at.
+    #[test]
+    fn read_from_save_0x006fed90_keeps_the_line() {
+        let save = BarkSave {
+            owner: 1,
+            speaker: 2,
+            conversation: "talk".into(),
+            line_text: 4567,
+        };
+        assert_eq!(restored_start(&save).3, 4567);
+    }
+
+    /// `ReadFromSave` (0x006FED90): an empty saved list (count 0, 0x006FEDF5) queues nothing.
+    #[test]
+    fn read_from_save_0x006fed90_with_no_barks_queues_nothing() {
+        assert!(restore_order(0).is_empty());
+    }
 }
 
 /// Contracts of the dialogue mode, through core's public API (the exe's address in each name).
