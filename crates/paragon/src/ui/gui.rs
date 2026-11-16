@@ -5016,8 +5016,8 @@ fn saving_scene(world: &mut World) {
     t.saving_outro = saving.outro;
 }
 
-/// The book's show and hide on `GUIBookback`'s switches: going up or going away it starts with its contents hidden (OnShow
-/// 0x007169D0, `SetShowBookBack(false)` 0x0060B1CD, Close 0x00717090), until its frame 2 asks for them ([`book_message`]). The
+/// The book's show and hide on `GUIBookback`'s switches: going away, or going up on a back not shown, it starts with its contents
+/// hidden (`SetShowBookBack(false)` 0x0060B1CD, OnShow 0x007169D0, Close 0x00717090), until its frame 2 asks for them ([`book_message`]). The
 /// world map serving as the loading screen (`GameModeLoading::UseWorldMapAsScreen` 0x006C60D5) turns the black backing on, its
 /// close (0x0072EF61) off.
 fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local<bool>) {
