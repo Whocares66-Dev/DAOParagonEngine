@@ -1863,6 +1863,83 @@ mod tests {
         assert_eq!(of(0xA), Some(2.0));
         assert_eq!(of(0x1E), Some(0.0));
     }
+    /// `GetEyeShapeTargets` (0x007FE330) takes entry shape + index * 4 of its 24: four codes a race and gender, the face's
+    /// target `UHM_<code>_0` and the lashes' `ULM_<code>_0`.
+    #[test]
+    fn get_eye_shape_targets_names() {
+        let codes = [
+            ["CHM_09a", "CHM_10a", "CHM_11a", "CHM_12a"],
+            ["CHF_07a", "CHF_08a", "CHF_09a", "CHF_10a"],
+            ["CDM_02a", "CDM_03a", "CDM_04a", "CDM_05a"],
+            ["CDF_02a", "CDF_03a", "CDF_04a", "CDF_05a"],
+            ["CEM_03a", "CEM_04a", "CEM_05a", "CEM_06a"],
+            ["CEF_02a", "CEF_03a", "CEF_04a", "CEF_05a"],
+        ];
+        for (rg, row) in codes.iter().enumerate() {
+            for (shape, code) in row.iter().enumerate() {
+                let (face, lashes, _) = EYE_SHAPES[rg][shape];
+                assert_eq!(face, format!("UHM_{code}_0"), "rg {rg} shape {shape}");
+                assert_eq!(lashes, format!("ULM_{code}_0"), "rg {rg} shape {shape}");
+            }
+        }
+    }
+
+    /// The weights 0x007FE330 stores at 0x007FE339 to 0x007FE4D9 (1, and the floats 0.8 at 0x00AF7610, 0.7 at 0x00B03BF0,
+    /// 0.6 at 0x00AF7618), four a race and gender.
+    #[test]
+    fn get_eye_shape_targets_weights() {
+        let weights = [
+            [1.0, 1.0, 1.0, 0.8],
+            [0.7, 1.0, 0.7, 0.8],
+            [0.6, 0.8, 0.8, 0.6],
+            [0.6, 0.7, 0.6, 0.7],
+            [0.7, 0.7, 0.8, 0.7],
+            [0.7, 0.8, 0.8, 0.6],
+        ];
+        for (rg, row) in weights.iter().enumerate() {
+            for (shape, w) in row.iter().enumerate() {
+                assert_eq!(EYE_SHAPES[rg][shape].2, *w, "rg {rg} shape {shape}");
+            }
+        }
+    }
+
+    /// The face's and the lashes' targets 0x007FE330 gives are one shape's (the same code, entries 2n and 2n + 1 of its
+    /// names), and the one weight goes to both.
+    #[test]
+    fn get_eye_shape_targets_face_and_lashes_pair() {
+        for (rg, row) in EYE_SHAPES.iter().enumerate() {
+            for (shape, (face, lashes, _)) in row.iter().enumerate() {
+                assert_eq!(
+                    face.strip_prefix("UHM_"),
+                    lashes.strip_prefix("ULM_"),
+                    "rg {rg} shape {shape}"
+                );
+            }
+        }
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00805F20) reads the Eye Shape slider (0xA) back as the first of the hero's own four face
+    /// targets weighing more than 0.001, counted from 1, 0 for none; the lashes and another race and gender's targets count
+    /// for nothing.
+    #[test]
+    fn get_eye_shape_targets_read_back() {
+        let eye = |rg: u8, models: &[(&str, f32)]| {
+            let models: Vec<(String, f32)> = models.iter().map(|(n, w)| ((*n).to_owned(), *w)).collect();
+            read_back(rg, &models)
+                .into_iter()
+                .find(|(id, _)| *id == 0xA)
+                .map(|(_, v)| v)
+        };
+        assert_eq!(eye(0, &[]), Some(0.0));
+        assert_eq!(eye(0, &[("UHM_CHM_11a_0", 0.5)]), Some(3.0));
+        assert_eq!(eye(0, &[("UHM_CHM_12a_0", 0.5), ("UHM_CHM_10a_0", 0.5)]), Some(2.0));
+        assert_eq!(eye(0, &[("UHM_CHM_09a_0", 0.001), ("UHM_CHM_12a_0", 0.002)]), Some(4.0));
+        assert_eq!(eye(0, &[("ULM_CHM_10a_0", 1.0)]), Some(0.0));
+        assert_eq!(eye(0, &[("UHM_CEF_02a_0", 1.0)]), Some(0.0));
+        assert_eq!(eye(5, &[("UHM_CEF_02a_0", 1.0)]), Some(1.0));
+        assert_eq!(eye(3, &[("UHM_CDF_05a_0", 0.7)]), Some(4.0));
+    }
+
     /// The tattoo list is the hero's own (0x00804390): a human 9 entries, a Dalish elf 17, a city elf 9, a Circle dwarf only
     /// the config's.
     #[test]
