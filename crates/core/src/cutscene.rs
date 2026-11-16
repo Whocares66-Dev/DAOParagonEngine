@@ -2544,6 +2544,68 @@ mod tests {
         // (the henchman actions' rule is tested in crates/core/tests/cutscene.rs)
     }
 
+    /// `ActionPlayMovie::Update` 0x007CE740: while the player seeks (state 5, `JZ` at 0x007CE776) a run neither starts, stops
+    /// nor moves the movie on, started or not.
+    #[test]
+    fn play_movie_update_does_nothing_while_seeking() {
+        assert_eq!(movie_step(true, false, 0.0, 0.1, 5.0), MovieStep::Nothing);
+        assert_eq!(movie_step(true, true, 5.0, 0.1, 5.0), MovieStep::Nothing);
+        assert_eq!(movie_step(true, true, 2.0, 0.1, 5.0), MovieStep::Nothing);
+    }
+
+    /// `ActionPlayMovie::Update` 0x007CE740: not started, the movie starts only where `tLocal < 0.001` (0x007CE795) and
+    /// `tLocal - dt <= 0` (0x007CE7AA); out of that window the run only moves it on (0x007CE841 -> 0x007CE80D).
+    #[test]
+    fn play_movie_update_starts_only_in_its_first_run_window() {
+        assert_eq!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
+        assert_eq!(movie_step(false, false, 0.0005, 0.1, 5.0), MovieStep::StartAndAdvance);
+        assert_eq!(
+            movie_step(false, false, 0.0005, 0.0005, 5.0),
+            MovieStep::StartAndAdvance,
+            "tLocal - dt == 0"
+        );
+        assert_eq!(
+            movie_step(false, false, 0.001, 0.1, 5.0),
+            MovieStep::Advance,
+            "tLocal at 0.001"
+        );
+        assert_eq!(
+            movie_step(false, false, 0.0005, 0.0001, 5.0),
+            MovieStep::Advance,
+            "tLocal - dt > 0"
+        );
+        assert_eq!(movie_step(false, false, 2.0, 0.1, 5.0), MovieStep::Advance);
+    }
+
+    /// `ActionPlayMovie::Update` 0x007CE740: the run that starts the movie falls through to the advance (0x007CE809 ->
+    /// 0x007CE80D), so it is moved on to `tLocal` in the same run, never only started.
+    #[test]
+    fn play_movie_update_start_also_advances() {
+        assert_ne!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::Start);
+        assert_eq!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
+    }
+
+    /// `ActionPlayMovie::Update` 0x007CE740: started, a run with `stop - start <= tLocal` (FCOMPP, `JP` not taken at
+    /// 0x007CE85E) calls the action's Stop and returns without moving the movie on; exactly at the length stops it too.
+    #[test]
+    fn play_movie_update_stops_at_or_past_its_length() {
+        assert_eq!(movie_step(false, true, 5.0, 0.1, 5.0), MovieStep::Stop);
+        assert_eq!(movie_step(false, true, 6.0, 0.1, 5.0), MovieStep::Stop);
+    }
+
+    /// `ActionPlayMovie::Update` 0x007CE740: started, a run before its length moves the movie on (slot 0x24 at 0x007CE82C)
+    /// and does not stop it, the start window not looked at again.
+    #[test]
+    fn play_movie_update_advances_before_its_length() {
+        assert_eq!(movie_step(false, true, 2.0, 0.1, 5.0), MovieStep::Advance);
+        assert_eq!(movie_step(false, true, 4.999, 0.1, 5.0), MovieStep::Advance);
+        assert_eq!(
+            movie_step(false, true, 0.0, 0.1, 5.0),
+            MovieStep::Advance,
+            "not started again"
+        );
+    }
+
     /// ActionSpeakLine::SetPaused 0x007CE6B0: no face player, the sound playing, `paused` set (`CMP byte ptr [ESP+0x8], 0x0`
     /// at 0x007CE6D1 not zero): the sound is paused (CALL 0x005B6670 at 0x007CE6DB).
     #[test]

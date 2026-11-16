@@ -1022,6 +1022,48 @@ mod tests {
         assert!(starts(&actors, &[1.0], 0.9, 1.0, true, &mut HashSet::new()).is_empty());
     }
 
+    /// `ActionPlayMovie::Update` (0x007CE740): the start sets the started flag (+0x44, 0x007CE809), so a later run inside the
+    /// window does not start the movie again.
+    #[test]
+    fn a_started_movie_is_not_started_again_in_its_window() {
+        let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
+        let mut started = HashSet::new();
+        assert_eq!(
+            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            [Started::Movie(0, 0)]
+        );
+        assert!(started.contains(&(0, 0)));
+        assert!(starts(&actors, &[1.0], 1.0, 1.0, false, &mut started).is_empty());
+    }
+
+    /// `ActionPlayMovie::Update` (0x007CE740): its Stop clears the started flag (0x007CE880 writes +0x44 = 0), so when the
+    /// cut's clock comes back to the action's start the movie starts again.
+    #[test]
+    fn a_stopped_movie_starts_again_in_a_later_window() {
+        let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
+        let mut started = HashSet::new();
+        starts(&actors, &[1.0], 0.9, 1.0, false, &mut started);
+        assert_eq!(
+            starts(&actors, &[3.0], 2.0, 3.0, false, &mut started),
+            [Started::MovieStopped(0, 0)]
+        );
+        assert_eq!(
+            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            [Started::Movie(0, 0)]
+        );
+    }
+
+    /// `ActionPlayMovie::Update` (0x007CE740): a run past the window (`tLocal - dt > 0`, 0x007CE7AA) does not start the
+    /// movie, so one whose start a step passed over never starts, and an unstarted movie is not stopped at its length.
+    #[test]
+    fn a_movie_whose_window_was_passed_over_never_starts() {
+        let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
+        let mut started = HashSet::new();
+        assert!(starts(&actors, &[1.5], 1.4, 1.5, false, &mut started).is_empty());
+        assert!(starts(&actors, &[3.0], 1.5, 3.0, false, &mut started).is_empty());
+        assert!(started.is_empty());
+    }
+
     /// `ActionAnimateFace::Update` (0x007CE9A0): the face is asked for at each run in its first-run window until the host
     /// marks it begun.
     #[test]
