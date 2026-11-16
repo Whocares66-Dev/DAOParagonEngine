@@ -1188,6 +1188,31 @@ mod tests {
         assert_eq!(o.startup_movies(), ["d.bik", "e.bik"]);
     }
 
+    /// `PlayStartupMovies` (0x006DC730) reads `DisableIntroMovies` (ClientOptions +0x530, 0x006DC765) first: set, nothing
+    /// is queued whatever the list holds (0x006DC76C to 0x006DC861); 0 or absent, the list plays.
+    #[test]
+    fn disable_intro_movies_queues_nothing_and_zero_plays_the_list() {
+        let list = "[Movies]\n0=a.bik\n1=b.bik\n";
+        assert!(
+            game(&format!("{list}DisableIntroMovies=1\n"))
+                .startup_movies()
+                .is_empty()
+        );
+        assert_eq!(
+            game(&format!("{list}DisableIntroMovies=0\n")).startup_movies(),
+            ["a.bik", "b.bik"]
+        );
+        assert_eq!(game(list).startup_movies(), ["a.bik", "b.bik"]);
+    }
+
+    /// A list whose every entry is empty queues nothing (each skipped at 0x006DC7E2), so the queue stays empty and
+    /// `PlayStartupMovies` (0x006DC730) answers false (0x006DC818 to 0x006DC861): no list to play.
+    #[test]
+    fn a_list_of_only_empty_entries_is_no_list() {
+        let o = game(&format!("[Movies]\n0=\n1={UNASSIGNED}\n2=\n"));
+        assert!(o.startup_movies().is_empty());
+    }
+
     /// The place in the resolutions listed of a size, as the movie reads the list.
     fn place_of(o: &Options, size: (u32, u32)) -> String {
         let n = o.count("ScreenResList").unwrap();
