@@ -240,7 +240,20 @@ pub fn cycle(
             }
             continue;
         }
-        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070F550).
+        if (rule, step) == (TargetRule::Usable, 1) {
+            // `SelectNextUsableObjectMessage` (0x0070F500, [`paragon_core::handle_message_select_next_usable_object_message`]).
+            let line = paragon_core::handle_message_select_next_usable_object_message(
+                w,
+                &candidates,
+                &mut selected.0,
+                object_name,
+            );
+            if let Some(Some(line)) = line {
+                info!("console: {line}");
+            }
+            continue;
+        }
+        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate.
         let next = step_sorted_target(&candidates, rule, selected.0, step);
         select_target(w, &mut selected, next);
     }

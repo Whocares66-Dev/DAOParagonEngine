@@ -289,8 +289,8 @@ pub use interface::target_cycle::{
     AreaObjectsIterator, Candidate, TARGET_RADIUS, TargetRule, get_targeting_start_object_id,
     handle_message_activate_analog_target_mode_message, handle_message_activate_linear_target_mode_message,
     handle_message_select_next_creature_target_message, handle_message_select_next_hostile_target_message,
-    handle_message_select_previous_creature_target_message, handle_message_select_previous_hostile_target_message,
-    select_target, step_sorted_target,
+    handle_message_select_next_usable_object_message, handle_message_select_previous_creature_target_message,
+    handle_message_select_previous_hostile_target_message, select_target, step_sorted_target,
 };
 pub use interface::views;
 pub use interface::worldmap::{
