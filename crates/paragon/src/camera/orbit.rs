@@ -71,9 +71,10 @@ mod tests {
     /// A world with the camera (`held` its +0x5E) and a primary window's cursor (no device: the window is a plain entity).
     fn world(held: bool, options: CursorOptions) -> (World, Entity) {
         let mut world = World::new();
-        let mut game = GameCamera::default();
-        game.cursor_held = held;
-        world.insert_resource(game);
+        world.insert_resource(GameCamera(paragon_core::camera::Camera {
+            cursor_held: held,
+            ..GameCamera::default().0
+        }));
         let window = world.spawn((Window::default(), options, PrimaryWindow)).id();
         (world, window)
     }
