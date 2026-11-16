@@ -73,13 +73,17 @@ pub fn room_passes<'a>(
 /// the exact root here) and by the Version (+0x197):
 /// - 0: |intensity| * (reach - d), each stored as a float (0x0053D35F-0x0053D37F);
 /// - 1: (reach - d) * (1 / reach), stored as a float, times |intensity| * brightness (0x0053D390-0x0053D3CA; 1 / reach is
-///   `Math::ReciprocalNR` 0x004CB490, `RCPSS` with a Newton step, exact here), brightness being the mean of the colour's
+///   `Math::ReciprocalNR` 0x004CB490, `RCPSS` with a Newton step returned as a float, 0x004CB4B7: the exact reciprocal
+///   here, as a float), brightness being the mean of the colour's
 ///   |r|, |g| and |b| stored as a float (RefreshBrightness 0x0053CE60, which `LightList::RefreshBrightness` 0x00462790
 ///   runs over the level's lists each frame from `BeginUpdate` 0x00462800; here it is read where the score is);
 /// - another leaves the stored score (+0x184) alone (0x0053D38E), and a node of such a Version only ever stores the none
 ///   of a body out of reach or failing the room test: 0.
 ///
-/// The room test (0x0053D210) in front of the Version is [`candidates`]'s.
+/// The room test (0x0053D210) in front of the Version is [`candidates`]'s, on the one room. The second room the exe tries
+/// where the first fails (0x0053D32D-0x0053D33F, skipped at -1) is not ported: `ChooseForMoving` (0x00464560) passes -1
+/// in each of its calls, and only `ChooseForLevel` (0x00464310) passes one, read through the object's slot +0x178 by
+/// its flag 0x100000 (0x0046437E), which Paragon's level props do not read yet.
 pub fn point_light_score(light: &impl PointLightNode, at: Vec3, size: f32) -> f32 {
     let reach = light.reach() + size;
     let squared = light.position().distance_squared(at);
@@ -91,7 +95,8 @@ pub fn point_light_score(light: &impl PointLightNode, at: Vec3, size: f32) -> f3
     match light.version() {
         0 => intensity * (reach - d),
         1 => {
-            let share = ((f64::from(reach) - f64::from(d)) * (1.0 / f64::from(reach))) as f32;
+            let reciprocal = 1.0 / reach;
+            let share = ((f64::from(reach) - f64::from(d)) * f64::from(reciprocal)) as f32;
             let colour = light.color().to_array().map(|c| f64::from(c.abs()));
             let brightness = ((colour[0] + colour[1] + colour[2]) / f64::from(BRIGHTNESS_CHANNELS)) as f32;
             (f64::from(intensity) * f64::from(brightness) * f64::from(share)) as f32
@@ -676,10 +681,20 @@ mod tests {
         assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 1.0);
         light.colour = Vec3::new(3.0, 3.0, 3.0);
         assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 3.0);
-        // The share is rounded to a float before the product (0x0053D3AA): reach 3, d 1.
+    }
+
+    /// 0x0053D398-0x0053D3AA: the reach's reciprocal is a float (`Math::ReciprocalNR` 0x004CB490 returns one, 0x004CB4B7)
+    /// that what is left of the reach is multiplied by, not divided by the reach, and the share is rounded to a float
+    /// before it multiplies the intensity and brightness.
+    #[test]
+    fn score_0x0053d280_the_reciprocal_and_the_share_are_floats() {
+        // Reach 3, d 0.5: 2.5 times the float nearest a third is 0x3F555556; 2.5 / 3 is one bit under, 0x3F555555.
+        let light = point(1, 3.0, 0.5);
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0).to_bits(), 0x3F55_5556);
+        // Reach 3, d 1, intensity 3: the share, 2 times the float third, is a float before the product.
         let mut third = point(1, 3.0, 1.0);
         third.intensity = 3.0;
-        let share = (2.0_f64 * (1.0 / 3.0)) as f32;
+        let share = 2.0 * (1.0_f32 / 3.0);
         assert_eq!(
             point_light_score(&third, Vec3::ZERO, 0.0),
             (3.0 * f64::from(share)) as f32
