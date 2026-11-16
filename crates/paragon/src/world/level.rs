@@ -1049,30 +1049,35 @@ impl Loader<'_> {
         })
     }
 
+    /// The material object of `key` (a .mao's name in lower case, without ".mao"): core's `get_object` 0x004F78E0, which
+    /// takes the game's Default_Miss01.mao (MISSING_OBJECT) for one that does not load.
     fn object(&mut self, key: &str) -> Option<Arc<MaterialObject>> {
         let _phase = daolib_sys::profile::phase("material object");
-        if let Some(found) = self.cache.objects.get(key) {
-            return found.clone();
-        }
-        // A name the install has no .mao of is drawn as the game's Default_Miss01.mao (MISSING_OBJECT): the windmill
-        // lak109d's fvi_brickwall2.
-        let resource = paragon_core::material_instance::material_object_resource(key, |n| self.install.has(n));
-        if key != MISSING_OBJECT && resource.is_none() {
-            self.cache
-                .missing
-                .push(format!("{key}.mao: no resource {key}.mao ({MISSING_OBJECT}.mao drawn)"));
-            let fallback = self.object(MISSING_OBJECT);
-            self.cache.objects.insert(key.to_owned(), fallback.clone());
-            return fallback;
+        paragon_core::material_instance::get_object(self, &format!("{key}.mao"))
+    }
+
+    /// `Load` 0x004F72D0 of the material object `key`; `None` when the install has no resource of it (the windmill
+    /// lak109d's fvi_brickwall2) or it does not parse. A failure is held as `None`, so it is read once.
+    fn load_object(&mut self, key: &str) -> Option<Arc<MaterialObject>> {
+        if self.cache.objects.contains_key(key) {
+            return None;
         }
         // "X.mao.xml" before "X.mao" (`MaterialObjectManager::Load` 0x004F72D0: 0x004F7470, 0x004F7485; core's
         // `material_object_resource`).
-        let bytes = self.install.read(resource.as_deref().unwrap_or(&format!("{key}.mao")));
+        let Some(resource) = paragon_core::material_instance::material_object_resource(key, |n| self.install.has(n))
+        else {
+            self.cache
+                .missing
+                .push(format!("{key}.mao: no resource {key}.mao ({MISSING_OBJECT}.mao drawn)"));
+            self.cache.objects.insert(key.to_owned(), None);
+            return None;
+        };
+        let bytes = self.install.read(&resource);
         let parsed = bytes
             .as_ref()
             .map_err(ToString::to_string)
             .and_then(|bytes| Mao::parse(bytes).map_err(|e| e.to_string()));
-        let object = match parsed {
+        match parsed {
             Ok(mao) => {
                 let definition = mao.material().to_ascii_lowercase();
                 *self.cache.definitions.entry(definition.clone()).or_default() += 1;
@@ -1116,7 +1121,9 @@ impl Loader<'_> {
                         "{key}.mao: its material has no valid semantic ({MISSING_OBJECT}.mao drawn)"
                     ));
                     let fallback = self.object(MISSING_OBJECT);
-                    self.cache.objects.insert(key.to_owned(), fallback.clone());
+                    if fallback.is_none() {
+                        self.cache.objects.insert(key.to_owned(), None);
+                    }
                     return fallback;
                 }
                 let pixel_shader = pass
@@ -1203,15 +1210,10 @@ impl Loader<'_> {
                 self.cache
                     .missing
                     .push(format!("{key}.mao: {e} ({MISSING_OBJECT}.mao drawn)"));
-                if key == MISSING_OBJECT {
-                    None
-                } else {
-                    self.object(MISSING_OBJECT)
-                }
+                self.cache.objects.insert(key.to_owned(), None);
+                None
             }
-        };
-        self.cache.objects.insert(key.to_owned(), object.clone());
-        object
+        }
     }
 
     /// A texture `name` bound to a material object's (`material`, a .mao's name) parameter `slot`, under the sampler its
@@ -2659,6 +2661,28 @@ impl Loader<'_> {
 /// "Default_Miss01.mao" (0x00AF2B98) by the static init at 0x00ACF000, which the load at 0x004F78E0 asks again for
 /// (0x004F6F30 gives it) when the name's own is not found by 0x004F72D0.
 const MISSING_OBJECT: &str = "default_miss01";
+
+/// The loader's material objects, held by their key (the name in lower case without ".mao").
+fn object_key(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    lower.strip_suffix(".mao").unwrap_or(&lower).to_owned()
+}
+
+impl paragon_core::material_instance::MaterialObjectManager for Loader<'_> {
+    type Object = Arc<MaterialObject>;
+
+    fn find(&self, name: &str) -> Option<Self::Object> {
+        self.cache.objects.get(&object_key(name)).cloned().flatten()
+    }
+
+    fn load(&mut self, name: &str) -> Option<Self::Object> {
+        self.load_object(&object_key(name))
+    }
+
+    fn register(&mut self, name: &str, object: Self::Object) {
+        self.cache.objects.insert(object_key(name), Some(object));
+    }
+}
 
 /// The EnvModelCutAwayOverride for which a room's model creation calls `Object::SetEnvModelCutAwayOverride` with false
 /// (0x0053A73D): none of the model's meshes cut away.
