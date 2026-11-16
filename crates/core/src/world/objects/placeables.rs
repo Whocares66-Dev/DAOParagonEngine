@@ -4318,7 +4318,8 @@ mod tests {
         }
 
         /// 0x0074D8ED-0x0074D95C: a placeable that is no registered door (+0x610 set) takes the state of the room it stands in,
-        /// each of them, its RoomIDs not read; standing in none (`GetRoomById` null, 0x0074D8FF) it is never seen.
+        /// each of them, whatever its RoomIDs (the branch at 0x0074D8EB passes over their reads at 0x0074D968 and
+        /// 0x0074D987); standing in none (`GetRoomById` null, 0x0074D8FF) it is never seen.
         #[test]
         fn ai_update_0x0074d8c0_a_placeable_that_is_no_door_takes_its_own_rooms_state() {
             for ids in [[-1, -1], [B, -1], [B, B]] {

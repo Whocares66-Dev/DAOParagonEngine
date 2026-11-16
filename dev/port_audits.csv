@@ -239,17 +239,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00515A70,GUI::ScaleformManager::LoadAtlasDescriptors,changed,True,True,b4-1113-004741-46964,2.67,6.5
 0x00516760,GUI::ScaleformManager::Update,changed,False,,b7-1116-010849-38920,0.89,2.3
 0x00518860,GuiMovie::SendMouseMove,changed,False,,b7-1116-061458-47444,0.46,1.1
-0x005191E0,GuiMovie::HasTokenObserverWithID,changed,True,,b12-1116-062351-47444,2.18,1.3
-0x00519230,GuiMovie::DeleteTokenObserversByID,cannot,False,,b12-1116-062351-47444,1.17,1.9
 0x00519340,GuiMovie::HasTokenObserver,changed,True,True,b6-1113-005748-46964,0.73,7.0
 0x00519AA0,GuiMovie::QueueTokenValue,changed,True,True,b1-1113-005838-46964,0.73,4.7
 0x00519B00,GuiMovie::DeliverTokens,changed,False,,b3-1116-041038-38920,0.47,1.7
 0x0051A040,GuiMovie::GuiMovie,changed,True,False,b1-1113-132805-18144,2.53,10.0
-0x0051A2F0,GuiMovie::Reset,cannot,False,,b12-1116-062351-47444,0.93,2.1
 0x0051A3C0,GuiMovie::AddTokenObserver,changed,True,True,b6-1113-005748-46964,1.0,3.7
-0x0051A4A0,GuiMovie::AddTokenObserverWithID,changed,True,,b12-1116-062351-47444,1.51,1.9
 0x0051A5D0,GuiMovie::BindRenderTargetImage,changed,True,False,b6-1113-005748-46964,3.17,9.2
-0x0051A8B0,GuiMovie::ProcessAddTokenObserverBatch,changed,True,,b12-1116-062351-47444,2.16,4.6
 0x0051AB70,GuiMovie::RemoveTokenObserver,changed,True,False,b6-1113-005748-46964,1.8,8.3
 0x0051ABC0,GuiMovie::RemoveTokenObserverByID,changed,True,,b2-1116-051927-38920,1.14,2.3
 0x0051AC10,GuiMovie::ProcessRemoveTokenObserverBatch,changed,True,,b2-1116-051927-38920,0.89,2.1
@@ -2476,6 +2471,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070BC60,GameModeExplore::HandleMessage_PerformUseObjectMessage,changed,False,,b12-1115-220136-7880,3.0,1.9
 0x0070BD70,GameModeExplore::HandleMessage_CameraZoomInMessage,changed,False,,b8-1115-084108-49640,1.21,2.4
 0x0070BD90,GameModeExplore::HandleMessage_CameraZoomOutMessage,changed,False,,b1-1115-092735-49640,0.32,1.8
+0x0070BDB0,GameModeExplore::BeginDragSelect,changed,True,,b2-1116-055654-47444,1.69,3.8
 0x0070BE30,GameModeExplore::HandleMessage_SetQuickslotMessage,changed,True,,b6-1116-010735-38920,1.36,2.8
 0x0070BE60,GameModeExplore::UpdatePlayerSteering,changed,True,,b10-1115-040749-33612,1.18,3.9
 0x0070BE80,GameModeExplore::MoveTo,changed,False,,b12-1115-163341-7880,0.87,2.2
@@ -2533,6 +2529,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00711B50,GameModeExplore::HandleMessage_PerformAbilityMessage,changed,True,,b11-1116-021203-38920,4.02,8.0
 0x00711E80,GameModeExplore::CheckTargeting,changed,True,,b11-1116-021203-38920,1.8,3.8
 0x007121E0,GameModeExplore::RebuildDragSelection,changed,True,,b4-1115-224207-7880,2.47,5.2
+0x00712450,GameModeExplore::UpdateDragSelect,changed,True,,b2-1116-055654-47444,2.62,7.8
 0x00712700,GameModeExplore::UpdateSelectedTargetMarker,changed,True,,b1-1116-005311-38920,2.96,6.1
 0x00712830,GameModeExplore::PerformActionOnTarget,changed,False,,b7-1116-020214-38920,1.15,2.6
 0x00712DE0,GameModeExplore::HandleMessage_SelectHostileUnderCursorMessage,changed,False,,b2-1115-231017-7880,0.66,2.1
@@ -2883,6 +2880,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0074BD00,CCPlaceable::SetGlow,changed,True,,b4-1114-214119-44076,1.12,2.6
 0x0074BD70,CCPlaceable::SetIsBodyBag,changed,False,,b11-1114-154540-32464,0.46,1.3
 0x0074BDC0,CCPlaceable::SetShownInRoom,changed,True,,b7-1115-065520-49640,1.76,4.7
+0x0074BDE0,CCPlaceable::SetRoomSeenState,changed,False,,b2-1116-055654-47444,0.41,0.9
 0x0074BE00,CCPlaceable::OnItemAdded,changed,False,,b8-1114-210644-44076,0.46,1.5
 0x0074BE30,CCPlaceable::HandleMessage_DisplayFloatyMessage,changed,False,,b5-1115-090003-49640,0.38,1.5
 0x0074C110,CCPlaceable::PlayImpactSound,changed,True,,b6-1115-050031-49640,1.77,3.6
@@ -2907,6 +2905,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0074D580,CCPlaceable::GetStrikePoint,changed,False,,b9-1115-065524-49640,0.32,1.1
 0x0074D600,CCPlaceable::SaveToStruct,cannot,False,,b8-1114-210644-44076,0.94,1.6
 0x0074D840,CCPlaceable::UpdateAILevel,changed,False,,b5-1115-040701-33612,0.64,1.9
+0x0074D8C0,CCPlaceable::AIUpdate,changed,True,,b2-1116-055654-47444,10.36,20.2
 0x0074DA40,CCPlaceable::Update,changed,True,,b11-1115-035103-33612,6.38,12.0
 0x0074DAA0,CCPlaceable::RaisePlaceableCollisionEvent,changed,False,,b8-1115-011315-44076,0.33,1.7
 0x0074DBA0,CCPlaceable::ApplyWalkPatch,same,False,,by-hand-1114,0.0,0.0
@@ -2938,6 +2937,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00750A60,CCPlaceable::RemoveFromArea,changed,True,,b5-1115-013124-44076,2.21,4.6
 0x00750B10,CCPlaceable::SetLocation,changed,False,,b6-1114-222446-44076,0.97,3.1
 0x00750EC0,CCObject::GetItemContainer,changed,False,,b9-1115-094312-49640,0.5,1.0
+0x00750ED0,CCPlaceable::IsPickable,changed,True,,b2-1116-055654-47444,0.86,2.1
 0x00750F50,CCPlaceable::GetHealth,changed,False,,b1-1115-013646-44076,0.17,0.7
 0x00750F60,CCPlaceable::GetMaxHealth,changed,False,,b1-1115-013646-44076,0.26,0.9
 0x00750F70,CCPlaceable::SetMaxHealth,same,False,,b7-1115-151643-7880,0.27,0.4
@@ -3604,7 +3604,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CD290,CutscenePlayer::IsFinished,cannot,False,,b6-1114-220323-44076,2.1,4.0
 0x007CD310,EC::Cutscene::Actor::ActionHeadtracking::WantsSubsteps,changed,False,,b9-1115-182057-7880,0.17,0.6
 0x007CD350,Stub::ClearByte_0x84,changed,False,True,b1-1112-233108-10424,0.71,2.7
-0x007CD3C0,EC::Cutscene::Actor::ActionJumpToPlace::OnBind,changed,True,,b5-1116-055707-47444,2.68,5.5
 0x007CD3F0,EC::Cutscene::Actor::ActionSetFog::Reset,changed,False,,b6-1114-220323-44076,0.83,2.5
 0x007CDC90,CutscenePlayer::GetCameraView,changed,True,,b6-1114-220323-44076,1.31,3.0
 0x007CE560,EC::Cutscene::Actor::DispatchMappedCreatureAnimationSounds,changed,False,,b4-1114-224007-44076,0.2,0.7
@@ -3687,7 +3686,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007D81E0,EC::Cutscene::Actor::AddExtendedGad,changed,False,,b11-1115-230309-7880,0.29,0.9
 0x007D8240,EC::Cutscene::Actor::ApplyBlendGads,changed,True,,b11-1115-230309-7880,2.21,5.9
 0x007D84A0,EC::Cutscene::Actor::ApplyExtendedGads,changed,True,,b11-1115-230309-7880,1.82,3.7
-0x007D8610,EC::Cutscene::Actor::UpdateBetweenCategories,changed,True,,b5-1116-055707-47444,4.0,6.8
 0x007D8920,EC::Cutscene::Actor::Reset,changed,True,,b8-1115-191729-7880,5.28,9.8
 0x007D8B00,EC::Cutscene::Actor::CollectStepTimes,changed,True,,b3-1116-001456-38920,2.96,5.5
 0x007D8EB0,EC::Cutscene::Actor::TraceGroundHeight,changed,False,,b3-1116-001456-38920,1.1,1.9
@@ -3696,7 +3694,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007D9450,EC::Cutscene::Actor::ActionPlayAnimation::AddExtendedGadAtEnd,changed,True,,b2-1115-213010-7880,1.55,3.8
 0x007D98D0,EC::Cutscene::Actor::ActionAnimateFace::~ActionAnimateFace,changed,True,,b4-1115-203631-7880,5.24,10.6
 0x007DA0F0,CutscenePlayer::CollectStepTimes,changed,True,,b3-1116-001456-38920,1.91,5.1
-0x007DA1E0,EC::Cutscene::Actor::Advance,changed,False,,b5-1116-055707-47444,4.08,4.3
 0x007DA4F0,EC::Cutscene::Actor::SnapToWalkmesh,changed,True,,b2-1115-213010-7880,0.85,2.0
 0x007DA670,EC::Cutscene::Actor::ActionSound::ActionSound,changed,False,,b4-1115-203631-7880,0.69,1.5
 0x007DA820,EC::Cutscene::Actor::ActionHeadtracking::ActionHeadtracking,changed,False,,b2-1115-213010-7880,2.39,4.7
@@ -3712,8 +3709,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007DD0D0,EC::Cutscene::Actor::ActionAutoAdjustHeight::ActionAutoAdjustHeight,same,False,,b7-1115-214153-7880,2.21,5.0
 0x007DD1B0,EC::Cutscene::Actor::ActionAnimateFace::ActionAnimateFace,same,False,,b7-1115-214153-7880,2.13,4.4
 0x007DD4C0,CutscenePlayer::Step,changed,True,,b8-1115-230339-7880,5.72,8.3
-0x007DDAA0,EC::Cutscene::Actor::CreateAction,changed,True,,b5-1116-055707-47444,2.42,3.6
-0x007DE060,EC::Cutscene::Actor::ActionJumpToCamera::ApplyLookAtHeight,changed,False,,b5-1116-055707-47444,1.06,1.7
 0x007DEAF0,EC::Cutscene::Actor::ActionJumpToCamera::PlaceStageCamera,changed,False,,b8-1115-230339-7880,0.78,2.5
 0x007DF2F0,EC::Cutscene::Actor::ActionJumpToCamera::Update,changed,False,,b8-1115-230339-7880,5.01,3.2
 0x007E0D20,CutscenePlayer::AddActor,changed,False,,b7-1116-024715-38920,0.25,0.9

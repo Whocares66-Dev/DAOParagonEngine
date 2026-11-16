@@ -272,7 +272,6 @@ pub(crate) fn update_rooms(
 /// 0x0074D8C0, `paragon_core::placeable_ai_update`), every unpaused frame, after the rooms' states are worked out: the room
 /// it stands in is the one its place casts into (`Ground::room_of`). A darkness it answers is its model's tint alpha
 /// (`Object::SetTintAlpha` 0x00546970: the alpha given, the colour the mesh's own; `ObjectNodeMesh::SetTintColor` 0x0055A970).
-#[allow(clippy::too_many_arguments)]
 fn placeable_ai_updates(
     mut commands: Commands,
     ground: Option<Res<crate::movement::ground::Ground>>,
