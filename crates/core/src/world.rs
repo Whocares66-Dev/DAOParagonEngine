@@ -12144,6 +12144,70 @@ mod tests {
         assert_eq!(w.interface.game_mode, GameMode::Dialog);
         assert!(!w.world_held());
     }
+
+    /// `CClientExoApp::GetGameObjectById` (0x005D5840): an id the world holds gives that object itself, the pointer
+    /// `GetGameObject` (0x00A58190) stored at 0x00A581CA and the `AND` at 0x005D5869 keeps.
+    #[test]
+    fn get_game_object_by_id_0x005d5840_gives_the_object_the_id_names() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "a", OBJECT_INVALID, Vec3::new(1.0, 2.0, 3.0));
+        let b = w.add(ObjectType::Placeable, "b", "b", OBJECT_INVALID, Vec3::ZERO);
+        let found = w.get(a).expect("a creature the world holds");
+        assert_eq!(
+            (found.id, found.kind, found.tag.as_str()),
+            (a, ObjectType::Creature, "a")
+        );
+        assert_eq!(found.position, Vec3::new(1.0, 2.0, 3.0));
+        let found = w.get(b).expect("a placeable the world holds");
+        assert_eq!(
+            (found.id, found.kind, found.tag.as_str()),
+            (b, ObjectType::Placeable, "b")
+        );
+    }
+
+    /// 0x005D5840 does not cast through slot +0x18: the module, an area and the party are game objects and are found,
+    /// where `GetObjectById` (0x005D5BE0, `World::object`) finds none of them.
+    #[test]
+    fn get_game_object_by_id_0x005d5840_finds_the_module_an_area_and_the_party() {
+        let mut w = World::default();
+        let module = w.add(ObjectType::Module, "m", "m", OBJECT_INVALID, Vec3::ZERO);
+        let area = w.add(ObjectType::Area, "ar", "ar", module, Vec3::ZERO);
+        let party = w.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+        for (id, kind) in [
+            (module, ObjectType::Module),
+            (area, ObjectType::Area),
+            (party, ObjectType::Party),
+        ] {
+            assert_eq!(w.get(id).map(|o| (o.id, o.kind)), Some((id, kind)), "{kind:?}");
+            assert!(w.object(id).is_none(), "GetObjectById's cast leaves out {kind:?}");
+        }
+    }
+
+    /// An id the world does not hold gives null: the out slot cleared (0x005D5850, 0x00A5819C) and the `FindObject` miss
+    /// (`JZ` at 0x00A581B4) masked to 0 (0x005D585D..0x005D5869). OBJECT_INVALID and 0 name no object either.
+    #[test]
+    fn get_game_object_by_id_0x005d5840_gives_nothing_for_an_id_not_held() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "a", OBJECT_INVALID, Vec3::ZERO);
+        assert!(w.get(a).is_some());
+        for id in [0x0012_3456, OBJECT_INVALID, 0, a + 1000] {
+            assert!(w.get(id).is_none(), "id {id:#x}");
+        }
+    }
+
+    /// The lookup changes nothing: the object `FindObject` takes is handed back (`ReleaseObjectPtr` 0x004D68B0 at
+    /// 0x00A581D8), so the same id is found again, the same object, and the world holds as many objects as before.
+    #[test]
+    fn get_game_object_by_id_0x005d5840_leaves_the_object_to_be_found_again() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "a", OBJECT_INVALID, Vec3::new(4.0, 5.0, 6.0));
+        let count = w.objects.len();
+        let first = w.get(a).map(|o| (o.id, o.kind, o.position));
+        let second = w.get(a).map(|o| (o.id, o.kind, o.position));
+        assert_eq!(first, Some((a, ObjectType::Creature, Vec3::new(4.0, 5.0, 6.0))));
+        assert_eq!(first, second);
+        assert_eq!(w.objects.len(), count);
+    }
 }
 
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.
