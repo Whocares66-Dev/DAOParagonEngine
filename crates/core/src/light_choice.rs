@@ -171,6 +171,41 @@ pub fn ease_sun(was: Option<f32>, at_once: bool, target: f32, step: f32) -> f32 
     }
 }
 
+/// A light subset's first entry that lets the sun in (`CMP dword ptr [EAX], -1` at 0x00462491).
+pub const SUBSET_LETS_SUN_IN: u32 = u32::MAX;
+
+/// The sun a light state is given by `SetSunOf`: its eased share (+0x200), and the direction and colour handed to
+/// `LightState::SetSun` (0x0046BB80).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunOf {
+    pub share: f32,
+    pub direction: Vec3,
+    pub colour: Vec3,
+}
+
+/// `LightManagerDefault::SetSunOf` (0x00462470): a light state's share of the sun eased (`EaseSun` 0x0046A520) toward
+/// 1, or toward [`SHADED_SUN`] where the sun can be occluded (the manager's +0x120, EnvAreaSunlightCanBeOccludedChar)
+/// and the state has a light subset (`LightSubsetOf` 0x004622C0) that is empty or does not start with
+/// [`SUBSET_LETS_SUN_IN`]; then the sun handed on: the direction as given, the colour's rgb times the eased share.
+pub fn set_sun_of(
+    was: Option<f32>,
+    at_once: bool,
+    occludable: bool,
+    subset: Option<&[u32]>,
+    direction: Vec3,
+    colour: Vec3,
+    step: f32,
+) -> SunOf {
+    let shaded = occludable && subset.is_some_and(|s| s.first() != Some(&SUBSET_LETS_SUN_IN));
+    let target = if shaded { SHADED_SUN } else { 1.0 };
+    let share = ease_sun(was, at_once, target, step);
+    SunOf {
+        share,
+        direction,
+        colour: colour * share,
+    }
+}
+
 /// The subset a figure is shaded by: the one a cut set on its model (`Actor::SetModelPlace` 0x007CF450; -1,
 /// `GetLightSubset` 0x00A49010's no subset, is none), else the walk grid's under it (`LightSubsetOf` 0x004622C0).
 pub fn light_subset_of(held: Option<i32>, under: impl FnOnce() -> Option<usize>) -> Option<usize> {
@@ -537,5 +572,89 @@ mod tests {
         let down = 0.75 - ease_sun(Some(0.75), false, 0.25, 0.0625);
         assert_eq!(up, 0.0625 * FADE_RATE);
         assert_eq!(down, up);
+    }
+
+    fn sun(occludable: bool, subset: Option<&[u32]>) -> SunOf {
+        set_sun_of(
+            None,
+            true,
+            occludable,
+            subset,
+            Vec3::new(0.0, 0.0, -1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+            0.0,
+        )
+    }
+
+    /// `SetSunOf` (0x00462470): with no subset (none under the figure, or the occlusion switch off in
+    /// `LightSubsetOf`) the target is the whole sun, even where the sun can be occluded.
+    #[test]
+    fn no_subset_gives_the_whole_sun() {
+        assert_eq!(sun(true, None).share, 1.0);
+    }
+
+    /// `SetSunOf` (0x00462470, 0x00462480): with the area's sun not occludable the subset does not count.
+    #[test]
+    fn a_sun_that_cannot_be_occluded_is_whole_whatever_the_subset() {
+        assert_eq!(sun(false, Some(&[3])).share, 1.0);
+        assert_eq!(sun(false, Some(&[])).share, 1.0);
+    }
+
+    /// `SetSunOf` (0x0046248F-0x00462494): a subset starting with -1 lets the sun in.
+    #[test]
+    fn a_subset_starting_with_minus_one_lets_the_sun_in() {
+        assert_eq!(sun(true, Some(&[SUBSET_LETS_SUN_IN, 2])).share, 1.0);
+    }
+
+    /// `SetSunOf` (0x00462489-0x0046249C): an empty subset, or one starting elsewhere, shades the sun to 0.1.
+    #[test]
+    fn an_empty_subset_or_one_not_starting_with_minus_one_shades_the_sun() {
+        assert_eq!(sun(true, Some(&[])).share, SHADED_SUN);
+        assert_eq!(sun(true, Some(&[2, SUBSET_LETS_SUN_IN])).share, SHADED_SUN);
+    }
+
+    /// `SetSunOf` eases through `EaseSun` (0x0046A520): by the frame's time times the fade rate from the share held,
+    /// at once where asked or with no share yet.
+    #[test]
+    fn set_sun_of_eases_the_held_share_toward_its_target() {
+        let d = Vec3::new(0.0, 0.0, -1.0);
+        let c = Vec3::new(1.0, 1.0, 1.0);
+        let shaded = Some(&[][..]);
+        assert_eq!(
+            set_sun_of(Some(1.0), false, true, shaded, d, c, 0.1).share,
+            1.0 - 0.1 * FADE_RATE
+        );
+        assert_eq!(set_sun_of(Some(1.0), true, true, shaded, d, c, 0.1).share, SHADED_SUN);
+        assert_eq!(set_sun_of(None, false, true, shaded, d, c, 0.1).share, SHADED_SUN);
+        assert_eq!(
+            set_sun_of(Some(SHADED_SUN), false, true, None, d, c, 0.1).share,
+            SHADED_SUN + 0.1 * FADE_RATE
+        );
+    }
+
+    /// `SetSunOf` (0x004624B7-0x0046250C): the colour handed on is the rgb times the share as eased in this call.
+    #[test]
+    fn the_sun_colour_is_scaled_by_the_eased_share() {
+        let colour = Vec3::new(0.5, 0.25, 2.0);
+        let out = set_sun_of(Some(1.0), false, true, Some(&[]), Vec3::new(1.0, 0.0, 0.0), colour, 0.1);
+        let share = 1.0 - 0.1 * FADE_RATE;
+        assert_eq!(out.share, share);
+        assert_eq!(out.colour, Vec3::new(0.5 * share, 0.25 * share, 2.0 * share));
+    }
+
+    /// `SetSunOf` (0x004624EA, 0x004624FD): the direction is handed on as given.
+    #[test]
+    fn the_sun_direction_is_handed_on_unchanged() {
+        let direction = Vec3::new(0.3, -0.4, -2.0);
+        let out = set_sun_of(
+            Some(0.5),
+            false,
+            true,
+            Some(&[]),
+            direction,
+            Vec3::new(1.0, 1.0, 1.0),
+            0.1,
+        );
+        assert_eq!(out.direction, direction);
     }
 }

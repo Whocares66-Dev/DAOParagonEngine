@@ -66,9 +66,9 @@ pub struct LevelLights {
     /// follow from the controlled creature's room (render/shadow.rs `steer_sun`).
     pub(crate) shadow_rooms: HashMap<i32, paragon_core::light::DynShadow>,
     /// Whether the figures' sun follows the cell's light subset (EnvAreaSunlightCanBeOccludedChar, 3148), and
-    /// of each subset (LvlLightSubsetList, 3800) whether it lets the sun in: its first entry -1 (0x00462470).
+    /// the subsets (LvlLightSubsetList, 3800), one that lets the sun in starting with -1 (`set_sun_of`, 0x00462470).
     pub(crate) sun_occluded_char: bool,
-    pub(crate) sun_subsets: Vec<bool>,
+    pub(crate) sun_subsets: Vec<Vec<u32>>,
     /// The sun's colour on figures (EnvAreaSunlightColorChar), which their share of it scales; none in a room level.
     /// and its direction (the figures' sun direction, manager +0xF0).
     pub(crate) sun_char: Option<(Vec3, Vec3)>,
@@ -3658,9 +3658,7 @@ pub fn spawn_level(
         sun_occluded_char: level_layout
             .as_ref()
             .is_some_and(|l| l.chunked && l.sun_occluded_char == Some(true)),
-        sun_subsets: level_layout.as_ref().map_or_else(Vec::new, |l| {
-            l.light_subsets.iter().map(|s| s.first() == Some(&u32::MAX)).collect()
-        }),
+        sun_subsets: level_layout.as_ref().map_or_else(Vec::new, |l| l.light_subsets.clone()),
         sun_char: loader.look.sun_char,
         probe_cubes,
         black_cube: loader.defaults.black_cube.clone(),

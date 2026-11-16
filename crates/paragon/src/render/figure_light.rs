@@ -43,7 +43,7 @@ use crate::world::level::{DrawnAs, LevelLamp, LevelLights, LevelRoot, Player};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::light_choice::{PointLightNode, SHADED_SUN, ease_sun, light_subset_of};
+use paragon_core::light_choice::{PointLightNode, SunOf, light_subset_of, set_sun_of};
 use paragon_core::light_group::{Candidate, LightGroup};
 
 pub struct FigureLightPlugin;
@@ -241,11 +241,11 @@ pub struct HeldSubset(pub i32);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldRoom(pub i32);
 
-/// What a figure is lit by in its place: its room and the share of the sun its cell gives it.
+/// What a figure is lit by in its place: its room and the sun its cell gives it (`SetSunOf` 0x00462470).
 #[derive(Clone, Copy)]
 struct Place {
     room: Option<i32>,
-    share: f32,
+    sun: SunOf,
 }
 
 /// The lights, sun share and probe of each figure mesh, chosen as ChooseForMoving chooses them, into its
@@ -305,8 +305,16 @@ fn light_figures(
             continue;
         };
         let place = *places.entry(figure).or_insert_with(|| {
+            let (direction, colour) = lights.sun_char.unwrap_or_default();
             let Ok((transform, object, share, held, held_room)) = figures.get(figure) else {
-                return Place { room: None, share: 1.0 };
+                return Place {
+                    room: None,
+                    sun: SunOf {
+                        share: 1.0,
+                        direction: direction.core(),
+                        colour: colour.core(),
+                    },
+                };
             };
             let at = transform.translation;
             let room = ground.as_ref().and_then(|g| match (held_room, object, &script) {
@@ -314,17 +322,30 @@ fn light_figures(
                 (None, Some(object), Some(script)) => g.room_of(&script.0, object.0),
                 _ => g.room_at(at.to_array()),
             });
-            let shaded = lights.sun_occluded_char
-                && layout.light_occlusion // LightSubsetOf 0x004622C0
-                && light_subset_of(held.map(|h| h.0), || grid.as_ref().and_then(|g| g.0.light_subset(at.truncate().core()))) // GetLightSubset CALL 0x00A49010 at 0x00A468CD, 0x007CF450's held index otherwise
-                    .is_some_and(|s| !lights.sun_subsets.get(s).copied().unwrap_or(false));
-            let target = if shaded { SHADED_SUN } else { 1.0 };
+            // LightSubsetOf 0x004622C0: none while the occlusion switch (+0x121) is off.
+            let subset = layout
+                .light_occlusion
+                .then(|| {
+                    light_subset_of(held.map(|h| h.0), || {
+                        grid.as_ref().and_then(|g| g.0.light_subset(at.truncate().core()))
+                    })
+                }) // GetLightSubset CALL 0x00A49010 at 0x00A468CD, 0x007CF450's held index otherwise
+                .flatten()
+                .map(|s| lights.sun_subsets.get(s).map_or(&[][..], Vec::as_slice));
             let mut seen = share.map_or_else(Default::default, |s| s.1);
             // The at-once: 0x004645C8, given to SetSunOf at 0x004645FF.
             let at_once = seen.at_once(stamp);
-            let share = ease_sun(share.map(|s| s.0), at_once, target, step);
-            commands.entity(figure).insert(SunShare(share, seen));
-            Place { room, share }
+            let sun = set_sun_of(
+                share.map(|s| s.0),
+                at_once,
+                lights.sun_occluded_char,
+                subset,
+                direction.core(),
+                colour.core(),
+                step,
+            );
+            commands.entity(figure).insert(SunShare(sun.share, seen));
+            Place { room, sun }
         });
         // The mesh's bounding sphere in the level's space, as the effect lights take it (vfx.rs).
         let world = global.affine();
@@ -371,9 +392,12 @@ fn light_figures(
             })
             .collect();
         let probe = best_probe(&lights, centre, place.room);
-        let sun = lights
-            .sun_char
-            .map_or(Vec4::ZERO, |(_, c)| (c * place.share).extend(1.0));
+        // A room level has no sun (GetSun): its registers stay zero.
+        let sun = if lights.sun_char.is_some() {
+            place.sun.colour.glam().extend(1.0)
+        } else {
+            Vec4::ZERO
+        };
         // At graphics detail 0 with a black figure sun, the figures' second static lamp is the sun
         // (`ChooseForMoving` 0x0046471D, core's `low_detail_sun`).
         let detail = script.as_ref().map(|s| s.0.interface.graphics_detail_level);
@@ -397,9 +421,13 @@ fn light_figures(
             ),
             None => (
                 sun,
-                lights.sun_char.map_or(Vec4::ZERO, |(d, _)| {
-                    crate::coords::to_bevy(d).normalize_or_zero().extend(1.0)
-                }),
+                if lights.sun_char.is_some() {
+                    crate::coords::to_bevy(place.sun.direction.glam())
+                        .normalize_or_zero()
+                        .extend(1.0)
+                } else {
+                    Vec4::ZERO
+                },
             ),
         };
         // Always: a mesh with no lamp in reach has still made its first choice, and a lamp that comes later fades in.
