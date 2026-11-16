@@ -2663,6 +2663,35 @@ mod play_transition_tests {
         assert_eq!(enter_with_no_clip(true), NOTHING);
     }
 
+    /// `EnterStop` 0x00A6AD50 forgets the stop row named (+0x60 0) with no clip too (0x00A6AE1F, after `EndTransition`),
+    /// as it does after a clip is played (0x00A6AE0B).
+    #[test]
+    fn enter_stop_0x00a6ad50_forgets_the_stop_row_with_no_clip() {
+        let mut world = World::new();
+        let mut walker = Walker::default();
+        walker.stop_row = 74;
+        let entity = world.spawn((walker, AnimationPlayer::default(), ClipSet::new())).id();
+        let began = world
+            .run_system_once(
+                move |mut commands: Commands, mut walkers: Query<(&mut Walker, &mut AnimationPlayer, &mut ClipSet)>| {
+                    let (mut walker, mut player, mut transitions) = walkers.get_mut(entity).unwrap();
+                    enter_stop(
+                        &mut commands,
+                        entity,
+                        &mut walker,
+                        &Transform::default(),
+                        None,
+                        None,
+                        Some(&mut player),
+                        Some(&mut transitions),
+                    )
+                },
+            )
+            .unwrap();
+        assert!(!began);
+        assert_eq!(world.entity(entity).get::<Walker>().unwrap().stop_row, 0);
+    }
+
     /// The same from a start (mode 4, `EndTransition` 0x00A6BF70 to mode 2): nothing held, no root motion, no transition clip
     /// played.
     #[test]

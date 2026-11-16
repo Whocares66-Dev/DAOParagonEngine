@@ -528,6 +528,17 @@ mod tests {
         lean
     }
 
+    /// `EnterStop` 0x00A6AD50 calls `LeanController::Reset` (0x00A6AD65 -> 0x00A6E200): the lean, its rate and its heading are
+    /// forgotten, so the first heading after it only records and leans nothing.
+    #[test]
+    fn enter_stop_0x00a6ad50_resets_the_lean_controller() {
+        let mut lean = leaning();
+        lean.reset();
+        assert_eq!(lean, Lean::default());
+        let f = flags(true, false, true, false);
+        assert_eq!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.5)), 0.0);
+    }
+
     /// 0x00A6A9B4: in combat 0, the controller untouched.
     #[test]
     fn compute_run_lean_in_combat_is_zero_and_leaves_the_controller() {

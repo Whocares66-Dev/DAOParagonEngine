@@ -431,6 +431,36 @@ mod tests {
         assert_eq!(stop_translation_scale(FIXTURE_BEHIND, FIXTURE_TRAVEL), 1.0);
     }
 
+    /// 0x00A6ADD3: with distance left the scale is that distance over the clip's travel, with no upper bound.
+    #[test]
+    fn enter_stop_0x00a6ad50_scales_the_travel_to_the_distance_left() {
+        assert_eq!(stop_translation_scale(1.5, 2.0), 0.75);
+        assert_eq!(stop_translation_scale(2.0, 2.0), 1.0);
+        assert_eq!(stop_translation_scale(10.0, 2.0), 5.0);
+        assert_eq!(stop_translation_scale(1000.0, 0.5), 2000.0);
+    }
+
+    /// 0x00A6ADD7..0x00A6ADEC: a ratio under the floor (double 0x00AE7FE8) is raised to it; one at it or over it, or a NaN
+    /// ratio (the unordered compare jumps to keep it), is kept.
+    #[test]
+    fn enter_stop_0x00a6ad50_raises_a_short_ratio_to_the_floor() {
+        assert_eq!(STOP_TRAVEL_FLOOR, 0.25);
+        assert_eq!(stop_translation_scale(0.1, 2.0), STOP_TRAVEL_FLOOR);
+        assert_eq!(stop_translation_scale(0.5, 2.0), STOP_TRAVEL_FLOOR);
+        assert_eq!(stop_translation_scale(0.6, 2.0), 0.3);
+        assert!(stop_translation_scale(f32::INFINITY, f32::INFINITY).is_nan());
+    }
+
+    /// 0x00A6AD83..0x00A6AD90: with less than 0 left (the -1 of a stop asked from outside) or a NaN distance, the scale stays
+    /// 1 (0x00A6AD7D) and the travel is not read.
+    #[test]
+    fn enter_stop_0x00a6ad50_keeps_1_with_less_than_nothing_left() {
+        assert_eq!(stop_translation_scale(-1.0, 2.0), 1.0);
+        assert_eq!(stop_translation_scale(-0.0001, 2.0), 1.0);
+        assert_eq!(stop_translation_scale(f32::NAN, 2.0), 1.0);
+        assert_eq!(stop_translation_scale(-1.0, 0.0), 1.0);
+    }
+
     #[test]
     fn the_scales() {
         // The start's travel shortened, never lengthened.
