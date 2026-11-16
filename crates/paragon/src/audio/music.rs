@@ -725,6 +725,31 @@ mod tests {
         );
     }
 
+    // ReturnToMainIfFlagged JZ 0x005B7424: with the playing track's hand-back flag (+0x15C) clear nothing is asked for, and
+    // a track asked for before stays asked for.
+    #[test]
+    fn a_track_that_does_not_hand_back_plays_on() {
+        let mut m = Music::default();
+        m.theme = Some("music/town".into());
+        m.playing = Some(playing("combat", false));
+        m.wanted = Some(("death".to_owned(), false));
+        let m = after_return_to_main(m);
+        assert_eq!(m.wanted, Some(("death".to_owned(), false)));
+        assert_eq!(m.playing.as_ref().map(|p| p.name.as_str()), Some("combat"));
+    }
+
+    // GetReturnToMainOnEnd reads +0x15C (0x005C3A50), the playing track's flag, not the one of the track asked for (+0x15D):
+    // a hand-back track asked for and not yet started does not return to `main`.
+    #[test]
+    fn only_the_playing_tracks_hand_back_flag_counts() {
+        let mut m = Music::default();
+        m.theme = Some("music/town".into());
+        m.playing = Some(playing("combat", false));
+        m.wanted = Some(("bhm_mage_end".to_owned(), true));
+        let m = after_return_to_main(m);
+        assert_eq!(m.wanted, Some(("bhm_mage_end".to_owned(), true)));
+    }
+
     // 0x005B7115 to 0x005B711C: with no theme (+0x58 null) nothing is asked for, and no track is set.
     #[test]
     fn with_no_theme_no_track_is_asked_for() {
