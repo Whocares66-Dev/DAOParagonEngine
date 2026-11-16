@@ -595,7 +595,16 @@ impl Mapper {
 
     /// `InputMapper::CollectMessages` (0x0087C950): the event's message texts in order, each kept only if the groups on
     /// let it through (`InputModes::AllowsText` 0x0088F430, the test at 0x0087CA39); a barred text is passed over and
-    /// the walk goes on to the next (0x0087CA9F).
+    /// the walk goes on to the next (0x0087CA9F). The exe is handed one key's list at a time by `InputMapper::Dispatch`
+    /// (0x0087D690), the word's with its modifiers (0x0087D7CF) then the word's without (0x0087D8A6): [`Mapper::texts`]
+    /// gives the two in that order.
+    ///
+    /// Not ported: a text let through whose name the binding registry has no class for (`Messages::FromBindingText`
+    /// 0x007957D0 null) ends its list's walk (0x0087CA4E). Of the mapper's names only `CursorScrollUpMessage`,
+    /// `CursorScrollDownMessage` and `StopDragSelectMessage` have no class there (`Messages::RegisterFactories`
+    /// 0x0078D1A0 files every other, `DragonAgeGUISystem` 0x00613B40 `InvokeCallbackMessage`), and no group's rule
+    /// allows those three: only `MapInputs` lets every text through, and the exe names that group only where it makes
+    /// it (0x006DE6A9), never to turn it on. So they stop at the gate and the null is not met.
     pub fn collect_messages<'a>(
         &'a self,
         event: Event,
@@ -1474,6 +1483,24 @@ mod tests {
         let modes = modes_with(&texts, &texts[last..]);
         let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
         assert_eq!(got, texts[..last]);
+    }
+
+    /// `InputMapper::Dispatch` 0x0087D690 hands `CollectMessages` the word's list with its modifiers first (0x0087D7CF),
+    /// then the word's without (0x0087D8A6), into one output: the wheel's fixed `CursorScrollUpMessage` (keyed with no
+    /// modifier) comes before the any-modifier `GUICursorScrollUpMessage`, and with Shift held only the second list
+    /// has entries.
+    #[test]
+    fn collect_messages_0x0087c950_takes_the_exact_list_then_the_any_modifier_list() {
+        let mapper = Mapper::build(&ActionKeys::default());
+        let modes = modes_with(&["CursorScrollUpMessage", "GUICursorScrollUpMessage"], &[]);
+        let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
+        assert_eq!(got, ["CursorScrollUpMessage", "GUICursorScrollUpMessage"]);
+        let shifted = Event {
+            word: InputWord::mouse(mouse::WHEEL_UP).with(Modifiers::SHIFT),
+            trigger: Trigger::Scroll,
+        };
+        let got: Vec<_> = mapper.collect_messages(shifted, &modes).collect();
+        assert_eq!(got, ["GUICursorScrollUpMessage"]);
     }
 
     /// `InputMapper::CollectMessages` 0x0087C950: an event with no entries collects nothing (the JZ at 0x0087C9AB),
