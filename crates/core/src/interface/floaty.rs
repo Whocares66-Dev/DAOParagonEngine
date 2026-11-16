@@ -2408,11 +2408,19 @@ mod tests {
         assert_eq!(layer.pass(0.1, &bar_scene(0.25, false)).bars, [(id, 0.25, false)]);
     }
 
-    /// `Init` 0x00764AE0's -1.0: the first update sends even a zero progress not held.
+    /// 0x00764AF5-0x00764B00: a new bar's last sent is the value -1.0 and the held byte 0, so its first update sends even a
+    /// zero progress not held, and a held one; only a progress of exactly -1.0 not held is not sent.
     #[test]
-    fn the_first_update_sends_even_a_zero_progress() {
+    fn action_bar_floaty_init_0x00764ae0_the_last_sent_starts_at_minus_1_not_held() {
         let mut layer = FloatyLayer::default();
         let id = made_bar(&mut layer);
+        assert_eq!(
+            layer.floaties[&id].bar,
+            ActionBarSent {
+                value: -1.0,
+                held: false
+            }
+        );
         assert_eq!(
             layer
                 .pass(
@@ -2425,6 +2433,53 @@ mod tests {
                 .bars,
             [(id, 0.0, false)]
         );
+        let mut layer = FloatyLayer::default();
+        let id = made_bar(&mut layer);
+        assert_eq!(layer.pass(0.1, &bar_scene(-1.0, true)).bars, [(id, -1.0, true)]);
+        let mut layer = FloatyLayer::default();
+        made_bar(&mut layer);
+        assert!(
+            layer.pass(0.1, &bar_scene(-1.0, false)).bars.is_empty(),
+            "the same as Init's: nothing"
+        );
+    }
+
+    /// 0x00764B05-0x00764B09: made with announce set (AddFloaty's `Init(1, owner, id)`), a bar queues its create once, with
+    /// its id and the action-bar symbol, the kind less one.
+    #[test]
+    fn action_bar_floaty_init_0x00764ae0_queues_its_create_with_the_action_bar_symbol() {
+        let mut layer = FloatyLayer::default();
+        let scene = bar_scene(0.25, false);
+        layer.ensure_bar(7);
+        let id = layer.bars[&7];
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.create_ids, [id]);
+        assert_eq!(b.create_symbols, [Kind::ActionBar.symbol()]);
+        assert_eq!(Kind::ActionBar.symbol(), 3);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.create_ids.is_empty(), "queued once");
+    }
+
+    /// 0x00764AF0 (`Floaty::Init` 0x00764580): the bar has the owner it was given, is not shown until its own update shows
+    /// it, and never runs out.
+    #[test]
+    fn action_bar_floaty_init_0x00764ae0_starts_as_a_base_floaty() {
+        let mut layer = FloatyLayer::default();
+        let scene = bar_scene(0.25, false);
+        layer.ensure_bar(7);
+        let id = layer.bars[&7];
+        assert_eq!(layer.floaties[&id].owner, 7);
+        assert_eq!(layer.floaties[&id].kind, Kind::ActionBar);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.show_ids.is_empty(), "not shown the frame it is made");
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [id], "shown by its update");
+        for _ in 0..5 {
+            let b = layer.pass(1000.0, &scene);
+            assert!(b.destroy_ids.is_empty(), "never runs out");
+        }
+        assert_eq!(layer.bars.get(&7), Some(&id));
+        assert!(layer.floaties.contains_key(&id));
     }
 
     /// 0x00764BB6-0x00764BC8: the id is sent as an unsigned number, one past 2^31 included.
