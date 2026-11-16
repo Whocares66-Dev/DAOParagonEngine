@@ -165,6 +165,7 @@ pub const LEAST_BOX_PAD: f32 = 0.05;
 /// of those particles' age-map half-sizes (the larger of its two, times the object's scale once in the 32-byte fills and
 /// not at all in the 68-byte ones), at least [`LEAST_BOX_PAD`]. With no particles a fill does nothing (its count, vtable
 /// +0x9C, is 0), and a ribbon's fill (`ObjectNodeEmitterSpriteLinked::FillQuads` 0x005850E0) leaves no box.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents: bool, granted: usize) {
     if sim.particles.is_empty() || is_ribbon(emitter) {
         return;
@@ -177,9 +178,9 @@ pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents
         let (_, sa, sb) = evaluate_age_map(&emitter.age_map, life_share(p));
         let (sa, sb) = (sa * live.scale_x * p.size * object, sb * live.scale_y * p.size * object);
         // The larger half-size, A kept only when B is under it, and the pad raised to it when it is not under the pad,
-        // as each fill compares them.
+        // as each fill compares them (`TEST AH, 0x5` / `JNP` at 0x00550CBC: an unordered NaN is not under it and is taken).
         let larger = if sb < sa { sa } else { sb };
-        if pad <= larger {
+        if !(larger < pad) {
             pad = larger;
         }
         bounds = bounds.grown(p.position);
@@ -729,6 +730,172 @@ mod tests {
         assert_eq!(sim.bounds.bounds, splats.padded(LEAST_BOX_PAD));
         fill_bounds(&mut sim, &emitter, 1.0, false, 1);
         assert_eq!(sim.bounds.bounds, box_of([-2.5, -2.5, -0.5], [2.5, 2.5, 0.5]));
+    }
+
+    /// A NaN half-size: the larger of the two is A only when B is under it (0x00550C9B), so a NaN A gives B, and a NaN B
+    /// is taken; the pad takes the larger unless it is under the pad (0x00550CB6-0x00550CC1), so a NaN becomes the pad.
+    #[test]
+    fn a_nan_half_size_b_becomes_the_pad_and_a_nan_a_is_passed_over() {
+        let emitter = sized(f32::NAN, 0.5);
+        let mut sim = holding(&emitter, &[Vec3::ZERO]);
+        fill_bounds(&mut sim, &emitter, 1.0, false, 1);
+        assert_eq!(sim.bounds.bounds, box_of([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]));
+
+        let emitter = sized(0.5, f32::NAN);
+        let mut sim = holding(&emitter, &[Vec3::ZERO]);
+        fill_bounds(&mut sim, &emitter, 1.0, false, 1);
+        assert!(sim.bounds.boxed);
+        assert!(
+            sim.bounds.bounds.min.is_nan() && sim.bounds.bounds.max.is_nan(),
+            "{:?}",
+            sim.bounds.bounds
+        );
+    }
+
+    /// A sprite emitter of one particle at `at`, its axes +x and +y.
+    fn one_at(emitter: &Emitter, at: Vec3) -> EmitterSim {
+        let mut sim = holding(emitter, &[at]);
+        sim.live.colour = [1.0; 4];
+        sim.live.scale_x = 1.0;
+        sim.live.scale_y = 1.0;
+        sim
+    }
+
+    /// With no particles (the count, vtable +0x9C, is 0: `JBE` at 0x0055087F) the fill asks the pool for nothing, draws
+    /// nothing and leaves no box.
+    #[test]
+    fn a_fill_with_no_particles_asks_draws_and_boxes_nothing() {
+        let emitter = sized(1.0, 1.0);
+        let mut sim = holding(&emitter, &[]);
+        let mut budget = QuadBudget::default();
+        assert_eq!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, &mut budget), None);
+        assert_eq!(budget.requested, [0, 0]);
+        fill_bounds(&mut sim, &emitter, 1.0, false, 0);
+        assert!(!sim.bounds.boxed);
+    }
+
+    /// The fill asks the 32-byte pool (`Allocate` 0x00562570) for its particles' quads and fills only the first so many it
+    /// grants; a refusal (null, 0x00550914) fills none.
+    #[test]
+    fn a_fill_takes_the_first_quads_the_pool_grants_and_none_when_refused() {
+        let emitter = sized(1.0, 1.0);
+        let places: Vec<Vec3> = (0..4).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
+        let sim = holding(&emitter, &places);
+        let mut budget = QuadBudget::default();
+        budget.percentage[0] = 50;
+        let got = quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, &mut budget).expect("granted");
+        assert_eq!(budget.requested, [4, 0], "the 32-byte pool is asked");
+        assert_eq!(got, sprite_quads(&sim, &emitter, 1.0, 1.0, false)[..2].to_vec());
+
+        let mut budget = QuadBudget::default();
+        budget.used[0] = POOL_QUADS[0];
+        assert_eq!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, &mut budget), None);
+    }
+
+    /// The age map at each particle's share of life (0x00550A10-0x00550A54: 0 for an inverse life of exactly -1, 1 for an
+    /// age below 0, the age's share held at 1), times the live colour (+0x39C), the live scale multipliers (+0x3AC,
+    /// +0x3B0) and the particle's size (+0x28), as EvaluateAgeMap (0x005607C0) is handed them.
+    #[test]
+    fn a_particles_colour_and_size_are_its_age_maps_times_the_multipliers_and_its_size() {
+        let key = |t: f32, s: f32, r: f32| AgeKey {
+            life_elapsed: t,
+            scale_x: s,
+            scale_y: s,
+            colour: [r, 0.5, 0.5, 0.5],
+        };
+        let emitter = Emitter {
+            life: 1.0,
+            age_map: vec![key(0.0, 1.0, 0.0), key(1.0, 3.0, 0.5)],
+            ..Default::default()
+        };
+        // Half-size X and the red at a share of life: the corner P - A - B at the origin is (-sx, -sy, 0).
+        let at = |age: f32, inv_life: f32| {
+            let mut sim = one_at(&emitter, Vec3::ZERO);
+            sim.particles[0].age = age;
+            sim.particles[0].inv_life = inv_life;
+            let q = sprite_quads(&sim, &emitter, 1.0, 1.0, false)[0];
+            (-q.corners[0].at.x, q.corners[0].colour[0])
+        };
+        assert_eq!(at(0.5, 1.0), (2.0, 0.25), "half its life");
+        assert_eq!(at(0.5, -1.0), (1.0, 0.0), "an inverse life of -1 is never aged");
+        assert_eq!(at(-0.5, 1.0), (3.0, 0.5), "an age below 0 is the end of life");
+        assert_eq!(at(4.0, 1.0), (3.0, 0.5), "past its life, held at 1");
+
+        let mut sim = one_at(&emitter, Vec3::ZERO);
+        sim.particles[0].age = 0.5;
+        sim.particles[0].size = 2.0;
+        sim.live.scale_x = 3.0;
+        sim.live.scale_y = 0.5;
+        sim.live.colour = [2.0, 1.0, 1.0, 1.0];
+        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, false)[0];
+        assert_eq!(q.corners[0].at, Vec3::new(-12.0, -2.0, 0.0));
+        assert_eq!(q.corners[0].colour[0], 0.5);
+    }
+
+    /// The alpha is multiplied by the opacity (+0x4F4 * +0x4E0, 0x00550AA4) before the colour is held to 0..1
+    /// (`Vector4f::Saturate` 0x0053DD70).
+    #[test]
+    fn the_opacity_fades_the_alpha_before_it_is_saturated() {
+        let mut emitter = sized(1.0, 1.0);
+        emitter.age_map[0].colour = [0.5, 0.25, 1.0, 0.8];
+        let mut sim = one_at(&emitter, Vec3::ZERO);
+        sim.live.colour = [2.0, 2.0, 0.5, 2.0];
+        let q = sprite_quads(&sim, &emitter, 1.0, 0.5, false)[0];
+        assert_eq!(q.corners[0].colour, [1.0, 0.5, 0.5, 0.8]);
+        let q = sprite_quads(&sim, &emitter, 1.0, -1.0, false)[0];
+        assert_eq!(q.corners[0].colour[3], 0.0, "a negative alpha is held at 0");
+    }
+
+    /// The corners' offsets are axis A (+0x40) times half-size X and axis B (+0x50) times half-size Y, each times the
+    /// object's scale twice (0x00550B0A-0x00550BA2), where the box's pad takes it once.
+    #[test]
+    fn the_corners_take_the_objects_scale_twice() {
+        let emitter = sized(1.0, 0.5);
+        let mut sim = one_at(&emitter, Vec3::ZERO);
+        sim.particles[0].axes.a = Vec3::Y;
+        sim.particles[0].axes.b = Vec3::Z;
+        let q = sprite_quads(&sim, &emitter, 2.0, 1.0, false)[0];
+        assert_eq!(q.corners[2].at, Vec3::new(0.0, 4.0, 2.0));
+        fill_bounds(&mut sim, &emitter, 2.0, false, 1);
+        assert_eq!(sim.bounds.bounds, box_of([-2.0, -2.0, -2.0], [2.0, 2.0, 2.0]));
+    }
+
+    /// A quad's corners, in order (0x00550BCC-0x00550C90): P-A-B (0, 0), P+A-B (0, 1), P+A+B (1, 1), P-A+B (1, 0), each
+    /// with the particle's frame (+0x30), a w of 0, and the one colour.
+    #[test]
+    fn a_quads_corners_run_minus_a_minus_b_round_to_minus_a_plus_b() {
+        let mut emitter = sized(1.0, 2.0);
+        emitter.age_map[0].colour = [0.25, 0.5, 0.75, 1.0];
+        let mut sim = one_at(&emitter, Vec3::new(1.0, 2.0, 3.0));
+        sim.particles[0].frame = 5.0;
+        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, false)[0];
+        let want = [
+            (Vec3::new(0.0, 0.0, 3.0), [0.0, 0.0]),
+            (Vec3::new(2.0, 0.0, 3.0), [0.0, 1.0]),
+            (Vec3::new(2.0, 4.0, 3.0), [1.0, 1.0]),
+            (Vec3::new(0.0, 4.0, 3.0), [1.0, 0.0]),
+        ];
+        for (corner, (at, [u, v])) in q.corners.iter().zip(want) {
+            assert_eq!(corner.at, at);
+            assert_eq!(corner.texcoord, [u, v, 5.0, 0.0]);
+            assert_eq!(corner.colour, [0.25, 0.5, 0.75, 1.0]);
+        }
+    }
+
+    /// The box grows by each granted particle's place: on each component the box's own where it is past the place, else
+    /// the place's (`MAXPS`, `MINPS` at 0x00550CDD, 0x00550CFD), so a place inside the splats' box leaves it.
+    #[test]
+    fn a_fill_grows_the_splats_box_by_the_places_past_it() {
+        let emitter = sized(0.01, 0.01);
+        let mut sim = holding(&emitter, &[Vec3::new(1.0, 5.0, 0.0), Vec3::new(-4.0, 0.0, 0.0)]);
+        sim.bounds
+            .splat_spawned([Vec3::new(-2.0, -2.0, -2.0), Vec3::new(2.0, 2.0, 2.0)]);
+        fill_bounds(&mut sim, &emitter, 1.0, false, 2);
+        let pad = LEAST_BOX_PAD;
+        assert_eq!(
+            sim.bounds.bounds,
+            box_of([-4.0 - pad, -2.0 - pad, -2.0 - pad], [2.0 + pad, 5.0 + pad, 2.0 + pad])
+        );
     }
 
     /// A fill with no particles does nothing (its count is 0), and a ribbon's fill (0x005850E0) leaves no box: neither
