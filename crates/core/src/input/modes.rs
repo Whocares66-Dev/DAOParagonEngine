@@ -804,6 +804,41 @@ mod tests {
         assert!(modes.allows_input(NumberedInput::MoveCameraLeft));
     }
 
+    /// `BarsInput` (0x0088EC40) bars an input in the group's barred map (+0x18, 0x0088EC6A): `Effect_DisableInput` stops
+    /// the explore mode's walk though the explore mode allows it.
+    #[test]
+    fn bars_input_bars_an_input_the_group_names() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        assert!(modes.allows_input(NumberedInput::MoveCharacterForward));
+        modes.push(Group::EffectDisableInput);
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterLeft));
+    }
+
+    /// Byte +1 clear (0x0088EC4F skips to the map), a group bars only what it names: beside `Effect_DisableInput` the
+    /// explore mode's camera keys and cursor still go through.
+    #[test]
+    fn bars_input_without_the_flag_bars_only_what_it_names() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.push(Group::EffectDisableInput);
+        assert!(modes.allows_input(NumberedInput::MoveCameraLeft));
+        assert!(modes.allows_input(NumberedInput::CursorPosition));
+    }
+
+    /// Byte +1 set, an input the group does not allow is barred (0x0088EC59 to 0x0088EC91): DisableAll, allowing none,
+    /// stops every input the explore mode allows.
+    #[test]
+    fn bars_input_with_the_flag_bars_every_input_the_group_does_not_allow() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.push(Group::DisableAll);
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+        assert!(!modes.allows_input(NumberedInput::MoveCameraLeft));
+        assert!(!modes.allows_input(NumberedInput::CursorPosition));
+    }
+
     /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
     /// allows nor bars is barred, even one another group on allows (`BarsText` 0x0088F220; the walk 0x0088F430).
     #[test]
