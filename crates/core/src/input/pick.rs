@@ -921,6 +921,39 @@ mod tests {
         assert_eq!(picked(false), floor(true));
     }
 
+    /// 0x00649914-0x0064993C: a record written carries its hit's kind (ClassifyHit 0x00648B70), distance (+0x24), owner
+    /// (+0x28), groups (+0x20) and the walkable byte, the groups' bit 24 inverted (0x0064992B-0x00649933): a
+    /// Nonwalkable level shape's record is ground not walkable, a selection actor's is a selection hit on its owner.
+    #[test]
+    fn raycast_0x006497a0_a_record_carries_its_hits_kind_owner_and_walkable_byte() {
+        let at = [1.0, 2.0, 3.0];
+        let met = [
+            (1.5, Some(7), SELECTION),
+            (2.5, None, LEVEL | NONWALKABLE),
+            (3.5, None, LEVEL),
+            (4.5, Some(7), BODY),
+        ];
+        let records: Vec<Hit> = raycast(met, BUFFER, true, |&(_, owner, groups)| (owner, groups))
+            .into_iter()
+            .map(|(distance, owner, groups)| Hit::of(distance, groups, owner, at))
+            .collect();
+        let ground = |walkable| Met::Ground { walkable, at };
+        let record = |distance, met, selection| Hit {
+            distance,
+            met,
+            selection,
+        };
+        assert_eq!(
+            records,
+            [
+                record(1.5, Met::Object(7), true),
+                record(2.5, ground(false), false),
+                record(3.5, ground(true), false),
+                record(4.5, Met::Object(7), false),
+            ]
+        );
+    }
+
     /// A world with two creatures and a placeable, none highlighted.
     fn highlight_world() -> (World, u32, u32, u32) {
         let mut w = World::default();
