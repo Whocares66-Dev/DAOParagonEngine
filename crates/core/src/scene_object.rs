@@ -1409,7 +1409,8 @@ mod tests {
         assert_eq!(f.get_flags(), SHOWN | PROXY_ONLY);
     }
 
-    /// Setting a bit `OnFlagsChanged` does not read (the seen bit 0x20, the bit 0x100) asks for nothing.
+    /// Setting a bit outside the three `OnFlagsChanged` compares (flags 1 and 2, then 0x4000), such as the seen bit 0x20
+    /// or the bit 0x100, asks for nothing.
     #[test]
     fn set_flag_bits_of_another_bit_asks_nothing() {
         let empty = FlagsChanged {
@@ -1485,8 +1486,8 @@ mod tests {
         assert_eq!(f.get_flags(), SHOWN);
     }
 
-    /// Clearing a bit that is on but that `OnFlagsChanged` does not read changes the word, so it is asked, and the
-    /// answer is empty.
+    /// Clearing a bit that is on but outside the three `OnFlagsChanged` compares (1, 2, 0x4000) changes the word, so it
+    /// is asked, and the answer is empty.
     #[test]
     fn clear_flag_bits_of_another_bit_asks_and_gets_nothing() {
         let mut f = ObjectFlags(SHOWN | VISIBLE | FLAG_0X100);
