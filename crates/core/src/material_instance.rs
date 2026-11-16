@@ -258,6 +258,12 @@ pub const LIGHTMAP_PARAMETER: &str = "mml_tLightmap";
 /// [`LIGHTMAP_PARAMETER`] (0x004F6438), any other to its own name (0x004F646C). Callers: a mesh node's instantiation with
 /// the empty infix (`ObjectNodeMeshBlueprint::Instantiate` 0x0057D23E), and `ObjectNodeMesh::ApplyTextureVariant`
 /// (0x0055AB10) with the object's variant + the node's name, or the empty one for an object with no variant.
+///
+/// Left: the graphics object's byte +0xC6 (0x004F637A), which when clear binds the substitute under any infix
+/// (0x004F63C7): its constructor sets it (0x0052ADCC) and its one setter, `IGraphicsInternal::SetFlag_0xC6` 0x00527770,
+/// has no direct caller. Left to the vector's accessor: its out-of-range default (0x004F63B8), which a loop up to the
+/// vector's own size (0x004F636C) never takes. The binding itself (`SetTextureParameter` 0x004F5CE0, which loads the
+/// texture into the instance's map) is the caller's: a later binding of a parameter replaces an earlier one.
 pub fn apply_declared_textures<'a>(requests: &'a [TextureRequest], infix: &str) -> Vec<(&'a str, String)> {
     requests
         .iter()
@@ -914,6 +920,9 @@ mod tests {
             .map(|(p, _)| p)
             .collect();
         assert_eq!(names, ["a", "b", "c", "d"]);
+        // No declarations: the loop is not entered (0x004F6393).
+        assert_eq!(apply_declared_textures(&[], "V"), vec![]);
+        assert_eq!(apply_declared_textures(&[], ""), vec![]);
     }
 
     /// MaterialObjectInstance::Render 0x004F5840: an instance whose fade override is applied (+0xD1) at an opacity of

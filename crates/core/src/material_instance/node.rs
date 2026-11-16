@@ -28,17 +28,20 @@ pub enum Lightmap {
 /// ([`apply_declared_textures`]: `LM` + the id + its MMHID + `.dds` for the shipped `LM.dds`). Never both. A node left
 /// alone keeps what its instantiation bound (`ObjectNodeMeshBlueprint::Instantiate` 0x0057D23E, the empty variant): the
 /// substitute of a declaration that has one, the missing texture for `LM.dds`. The lightmap is what is bound to
-/// [`LIGHTMAP_PARAMETER`], a declaration named "lightmap" included; none where nothing is.
+/// [`LIGHTMAP_PARAMETER`], a declaration named "lightmap" included, the last such where there are several; none where
+/// nothing is.
 pub fn choose_lightmap<'a>(
     records: impl IntoIterator<Item = &'a str>,
     instance_id: &str,
     mmhid: &str,
     requests: &[TextureRequest],
 ) -> Option<Lightmap> {
+    // Each binding replaces the one its parameter held (`SetTextureParameter` 0x004F5CE0 assigns the map's entry,
+    // 0x004F5D51), so the last declaration bound to the parameter is the one the node has.
     let declared = |infix: &str| {
         apply_declared_textures(requests, infix)
             .into_iter()
-            .find(|(parameter, _)| parameter.eq_ignore_ascii_case(LIGHTMAP_PARAMETER))
+            .rfind(|(parameter, _)| parameter.eq_ignore_ascii_case(LIGHTMAP_PARAMETER))
             .map(|(_, texture)| Lightmap::Variant(texture))
     };
     let mut records = records.into_iter().peekable();
@@ -199,6 +202,32 @@ mod tests {
         assert_eq!(
             choose_lightmap([], "Inst_0", "_a", &requests),
             Some(Lightmap::Variant("LMInst_0_a.dds".into()))
+        );
+    }
+
+    /// Each binding replaces what its parameter held (`SetTextureParameter` 0x004F5CE0 assigns the map's entry,
+    /// 0x004F5D51): of two declarations `ApplyDeclaredTextures` binds to mml_tLightmap, the later is the node's
+    /// lightmap, under a variant and under the empty one.
+    #[test]
+    fn apply_declared_textures_0x004f6310_the_last_binding_of_the_lightmap_is_the_nodes() {
+        let mut requests = Vec::new();
+        add_texture_request(&mut requests, "mml_tLightmap", "first.dds", true, "missing");
+        add_texture_request(&mut requests, "lightmap", "LM.dds", true, "missing");
+        assert_eq!(
+            choose_lightmap([], "Inst_0", "_a", &requests),
+            Some(Lightmap::Variant("LMInst_0_a.dds".into()))
+        );
+        requests.reverse();
+        assert_eq!(
+            choose_lightmap([], "Inst_0", "_a", &requests),
+            Some(Lightmap::Variant("firstInst_0_a.dds".into()))
+        );
+        let mut both = Vec::new();
+        add_texture_request(&mut both, "lightmap", "lm.dds", true, "one");
+        add_texture_request(&mut both, "mml_tLightmap", "lm.dds", true, "two");
+        assert_eq!(
+            choose_lightmap([], "", "_a", &both),
+            Some(Lightmap::Variant("two".into()))
         );
     }
 
