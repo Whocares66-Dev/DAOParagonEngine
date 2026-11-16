@@ -166,6 +166,59 @@ impl ObjectFlags {
     pub fn update_animation_now(&mut self) -> FlagsChanged {
         self.set_flag_bits(VISIBLE)
     }
+
+    /// `Animation::AnimationTask::Execute` (0x008154D0): one frame of the object's animation. The delta is the object's
+    /// [`frame_delta`] (the clock its flag word picks, 0x008154E5..0x008154FE, times its speed, the `FMUL` at 0x00815500),
+    /// kept as a double and handed to every phase of the object's slot +0x64. The tree weights and the controllers run
+    /// always; the clip lists, the pose and the bounds only when the object [`Self::is_visible`] (slot 0x94) or, when it
+    /// is not, [`Self::take_new_or_swapped_flag`] (slot 0x98) says yes, so the new-or-swapped flag is taken only from an
+    /// object unseen (the `JNZ` at 0x00815544 passes over the take); the closing phase runs always.
+    ///
+    /// The phases are the renderer's (Bevy's clip player and transform propagation, creature/pose_gate.rs gating the pose);
+    /// this is the rule of which run and on what delta.
+    pub fn animation_task_execute(&mut self, game: f32, real: f32, speed: f64) -> AnimationTaskRun {
+        let delta = frame_delta(self.get_flags(), game, real, speed);
+        let posed = self.is_visible() || self.take_new_or_swapped_flag();
+        AnimationTaskRun {
+            delta,
+            phases: if posed { &POSED_PHASES } else { &UNPOSED_PHASES },
+        }
+    }
+}
+
+/// The phase of the object's slot +0x64 that steps its trees' weight tweens (`UpdateTreeWeights` 0x00547640): the
+/// `PUSH 0x100` at 0x00815512.
+pub const PHASE_TREE_WEIGHTS: u32 = 0x100;
+/// The phase that advances its trees and runs its controllers (`UpdateControllers` 0x00547580): the `PUSH 0x1` at
+/// 0x0081552B.
+pub const PHASE_CONTROLLERS: u32 = 0x1;
+/// The phase that builds its clip lists: the `PUSH 0x10000` at 0x00815563.
+pub const PHASE_CLIP_LISTS: u32 = 0x1_0000;
+/// The phase that poses its skeleton (`UpdateAnimationControllers` 0x00549E30): the `PUSH 0x10` at 0x0081557C.
+pub const PHASE_POSE: u32 = 0x10;
+/// The phase that makes its bounds: the `PUSH 0x1000` at 0x00815592.
+pub const PHASE_BOUNDS: u32 = 0x1000;
+/// The phase that closes the frame: the `PUSH 0x0` at 0x008155AB.
+pub const PHASE_CLOSE: u32 = 0;
+
+/// The phases `Execute` (0x008154D0) runs on an object seen or new: all six, in its order.
+const POSED_PHASES: [u32; 6] = [
+    PHASE_TREE_WEIGHTS,
+    PHASE_CONTROLLERS,
+    PHASE_CLIP_LISTS,
+    PHASE_POSE,
+    PHASE_BOUNDS,
+    PHASE_CLOSE,
+];
+/// The phases it runs on one neither (the `JZ` at 0x00815555 to 0x0081559F).
+const UNPOSED_PHASES: [u32; 3] = [PHASE_TREE_WEIGHTS, PHASE_CONTROLLERS, PHASE_CLOSE];
+
+/// What one run of `AnimationTask::Execute` (0x008154D0) does: the delta every phase is handed, and the phases of the
+/// object's slot +0x64 run, in order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnimationTaskRun {
+    pub delta: f32,
+    pub phases: &'static [u32],
 }
 
 /// An object's tint, as the colour and alpha `ApplyTintColor` (0x005452C0) is given: each setter keeps the other half.
@@ -900,6 +953,127 @@ mod tests {
         assert_eq!(frame_delta(0, 0.0, 5.0, ANIMATION_SPEED), 0.0);
         assert_eq!(frame_delta(0, 0.25, f32::NAN, ANIMATION_SPEED), 0.25);
         assert_eq!(frame_delta(PAUSE_ANIMATE, f32::NAN, 0.25, ANIMATION_SPEED), 0.25);
+    }
+
+    /// All six phases of `Execute` (0x008154D0), in its order (0x00815512..0x008155AB).
+    const ALL_PHASES: [u32; 6] = [
+        PHASE_TREE_WEIGHTS,
+        PHASE_CONTROLLERS,
+        PHASE_CLIP_LISTS,
+        PHASE_POSE,
+        PHASE_BOUNDS,
+        PHASE_CLOSE,
+    ];
+    /// The three it runs on an object neither seen nor new (the JZ at 0x00815555 to 0x0081559F).
+    const UNSEEN_PHASES: [u32; 3] = [PHASE_TREE_WEIGHTS, PHASE_CONTROLLERS, PHASE_CLOSE];
+
+    /// Every phase of `Execute` is handed the object's frame delta: the game clock, or the real one under flag 0x2000
+    /// (0x008154E5..0x008154FE), times its speed (0x00815500), seen or not.
+    #[test]
+    fn animation_task_execute_hands_the_objects_frame_delta() {
+        assert_eq!(
+            ObjectFlags(0).animation_task_execute(0.25, 0.5, ANIMATION_SPEED).delta,
+            0.25
+        );
+        assert_eq!(
+            ObjectFlags(PAUSE_ANIMATE)
+                .animation_task_execute(0.25, 0.5, ANIMATION_SPEED)
+                .delta,
+            0.5
+        );
+        assert_eq!(ObjectFlags(VISIBLE).animation_task_execute(0.25, 0.5, 0.5).delta, 0.125);
+        assert_eq!(
+            ObjectFlags(VISIBLE | PAUSE_ANIMATE)
+                .animation_task_execute(0.0, 0.5, 2.0)
+                .delta,
+            1.0
+        );
+    }
+
+    /// An object neither seen nor new runs the weights, the controllers and the close, in that order, and nothing else.
+    #[test]
+    fn animation_task_execute_of_an_unseen_object_runs_three_phases() {
+        let mut f = ObjectFlags(0);
+        let run = f.animation_task_execute(0.25, 0.5, ANIMATION_SPEED);
+        assert_eq!(run.phases, &UNSEEN_PHASES[..]);
+        assert_eq!(f, ObjectFlags(0));
+    }
+
+    /// A seen object (flag 0x20, `IsVisible` slot 0x94) runs all six phases, in order.
+    #[test]
+    fn animation_task_execute_of_a_seen_object_runs_all_six_phases() {
+        let mut f = ObjectFlags(VISIBLE);
+        assert_eq!(
+            f.animation_task_execute(0.25, 0.5, ANIMATION_SPEED).phases,
+            &ALL_PHASES[..]
+        );
+        assert_eq!(
+            f.animation_task_execute(0.25, 0.5, ANIMATION_SPEED).phases,
+            &ALL_PHASES[..]
+        );
+    }
+
+    /// A seen object keeps its new-or-swapped flag: the JNZ at 0x00815544 passes over `TakeNewOrSwappedFlag`, so the
+    /// flag is still there for the first run the object is unseen.
+    #[test]
+    fn animation_task_execute_of_a_seen_object_keeps_the_new_flag() {
+        let mut f = ObjectFlags(VISIBLE | NEW_OR_SWAPPED);
+        assert_eq!(
+            f.animation_task_execute(0.25, 0.5, ANIMATION_SPEED).phases,
+            &ALL_PHASES[..]
+        );
+        assert_eq!(f.get_flags(), VISIBLE | NEW_OR_SWAPPED);
+        f.clear_flag_bits(VISIBLE);
+        assert_eq!(
+            f.animation_task_execute(0.25, 0.5, ANIMATION_SPEED).phases,
+            &ALL_PHASES[..]
+        );
+        assert_eq!(f.get_flags(), 0);
+    }
+
+    /// An unseen object new or swapped runs all six once and the flag is taken (slot 0x98, 0x00542A70): the next run,
+    /// still unseen, runs three.
+    #[test]
+    fn animation_task_execute_takes_the_new_flag_of_an_unseen_object_once() {
+        let mut f = ObjectFlags(NEW_OR_SWAPPED | SHOWN);
+        assert_eq!(
+            f.animation_task_execute(0.25, 0.5, ANIMATION_SPEED).phases,
+            &ALL_PHASES[..]
+        );
+        assert_eq!(f.get_flags(), SHOWN);
+        assert_eq!(
+            f.animation_task_execute(0.25, 0.5, ANIMATION_SPEED).phases,
+            &UNSEEN_PHASES[..]
+        );
+        assert_eq!(f.get_flags(), SHOWN);
+    }
+
+    /// Only flags 0x20 and 0x80000 decide the phases: every other bit on, flag 0x2000 among them, still runs three.
+    #[test]
+    fn animation_task_execute_phases_read_only_the_seen_and_new_flags() {
+        let mut f = ObjectFlags(!(VISIBLE | NEW_OR_SWAPPED));
+        assert_eq!(
+            f.animation_task_execute(0.25, 0.5, ANIMATION_SPEED).phases,
+            &UNSEEN_PHASES[..]
+        );
+        assert_eq!(f.get_flags(), !(VISIBLE | NEW_OR_SWAPPED));
+        let mut g = ObjectFlags(SHOWN | SUPPRESSED | PROXY_ONLY | PAUSE_ANIMATE | FLAG_0X100);
+        assert_eq!(
+            g.animation_task_execute(0.25, 0.5, ANIMATION_SPEED).phases,
+            &UNSEEN_PHASES[..]
+        );
+    }
+
+    /// `UpdateAnimationNow` (0x00549600) sets the seen bit before it runs the task, so the run it asks for poses, even
+    /// of an object unseen till then.
+    #[test]
+    fn update_animation_now_makes_the_task_run_all_six_phases() {
+        let mut f = ObjectFlags(0);
+        f.update_animation_now();
+        assert_eq!(
+            f.animation_task_execute(0.0, 0.0, ANIMATION_SPEED).phases,
+            &ALL_PHASES[..]
+        );
     }
 
     /// 0x00543C2C-0x00543C92: the effect object is attached at the owner's node named GOB (0x00AF83B8), wherever it is
