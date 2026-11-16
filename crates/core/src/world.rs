@@ -9325,6 +9325,49 @@ mod tests {
         w
     }
 
+    /// `SetWorldTime` (0x00A35A80): the offsets are the time given less the running total (0x00A35AC8, 0x00A35AD3), so the
+    /// timer reads that time at once.
+    #[test]
+    fn set_world_time_0x00a35a80_reads_the_time_given_at_once() {
+        let mut w = timed_world();
+        w.tick(137.25);
+        w.set_clocks(450_400, 12_345, 0.0);
+        assert_eq!(w.world_timer(), (450_400, 12_345));
+    }
+
+    /// The offsets stand and the running total grows: N seconds after the set the timer reads the time given plus N s.
+    #[test]
+    fn set_world_time_0x00a35a80_runs_on_from_the_time_given() {
+        let mut w = timed_world();
+        w.tick(120.0);
+        w.set_clocks(450_400, 12_345, 0.0);
+        w.tick(123.0);
+        assert_eq!(w.world_timer(), (450_400, 15_345));
+        w.tick(130.5);
+        assert_eq!(w.world_timer(), (450_400, 22_845));
+    }
+
+    /// The milliseconds given are not reduced (0x00A35AD3 subtracts as given): `WorldTime` reduces the sum, so a day's
+    /// milliseconds and more carry into the day.
+    #[test]
+    fn set_world_time_0x00a35a80_carries_milliseconds_past_a_day_into_the_day() {
+        let mut w = timed_world();
+        w.set_clocks(450_400, DAY_MS as i32 + 7, 0.0);
+        assert_eq!(w.world_timer(), (450_401, 7));
+    }
+
+    /// On a frozen timer (0x00A35AD5) the pair given, unreduced, is the kept reading (0x00A35AE0), which the timer answers
+    /// while frozen however the clock moves.
+    #[test]
+    fn set_world_time_0x00a35a80_on_a_frozen_timer_keeps_the_pair_given() {
+        let mut w = timed_world();
+        w.set_held(true);
+        w.set_clocks(450_400, DAY_MS as i32 + 7, 0.0);
+        assert_eq!(w.world_timer(), (450_400, DAY_MS as i32 + 7));
+        w.tick(500.0);
+        assert_eq!(w.world_timer(), (450_400, DAY_MS as i32 + 7));
+    }
+
     /// `Advance` (0x00A35A10): the running total is the total seconds times 1,000 twice (0x00AEBC00 at 0x00A35A38..0x00A35A40),
     /// in whole microseconds.
     #[test]
