@@ -309,10 +309,11 @@ pub fn pick(
         // object gives (`GameModeExplore::UpdateInputContext` 0x00710120, from the hover 0x0070F270 keeps): only the controlled
         // creature, or a living one `CCParty::IsInParty`, is CursorOverPartyMember (or CursorOverPortrait), the contexts
         // that bind `SelectPartyMemberUnderCursorMessage`; a hostile is CursorOverHostileNPC, which binds
-        // `SelectHostileUnderCursorMessage` alone (DAOLib dev/input_modes.csv).
-        let member = paragon_core::members_in_order(&world.0).contains(&object);
-        if member && paragon_core::select(&mut paragon_core::Functions::new(&mut world.0), object, add) {
-            taken.0 = true;
+        // `SelectHostileUnderCursorMessage` alone (DAOLib dev/input_modes.csv). The message is handled whatever the select
+        // answers (0x0070C0D2), so a member it refuses is not marked.
+        if paragon_core::input::contexts::is_cursor_party_member(&world.0, object) {
+            let mut f = paragon_core::Functions::new(&mut world.0);
+            taken.0 = paragon_core::handle_message_select_party_member_under_cursor_message(&mut f, object, add);
             return;
         }
         // A hostile one (`SelectHostileUnderCursorMessage` 0x00712DE0, bound under the cursor over a hostile, 0x00710120):

@@ -2323,11 +2323,14 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007098C0,GUI::GUIPopupLayer::HandleMessage_ScriptDialogResultMessage,changed,True,True,b3-1112-222558-10424,3.41,8.6
 0x00709C30,GUI::GUIPopupLayer::GUIPopupLayer,changed,True,True,b4-1112-213158-10424,4.38,6.2
 0x0070A9B0,Rect::ContainsPointWithMargin,changed,True,False,b1-1112-204903-10424,14.67,11.5
+0x0070AAF0,GameModeExplore::HandleMessage_PreMoveCharacterToLocationMessage,changed,True,,b12-1116-004121-38920,0.44,1.3
 0x0070AB00,GameModeExplore::FlagSteeringReset,changed,False,,b7-1115-224136-7880,0.3,0.9
 0x0070AB20,GameModeExplore::AimRingEffect,changed,True,,b8-1115-214757-7880,0.67,1.8
 0x0070AB60,GameModeExplore::ResetAbilityTargeting,changed,False,,b8-1115-214757-7880,0.35,1.1
+0x0070ABE0,GameModeExplore::GetAimTargetType,changed,True,,b12-1116-004121-38920,0.94,2.3
 0x0070B4E0,GameModeExplore::IsInTargetingMode,changed,False,,b8-1115-214757-7880,1.71,1.2
 0x0070B540,GameModeExplore::vfunction17,changed,False,,b6-1115-034521-33612,0.27,1.1
+0x0070B590,GameModeExplore::CastCursorRay,changed,True,,b12-1116-004121-38920,1.76,3.9
 0x0070B6C0,GameModeExplore::UpdateCamera,changed,False,,b8-1115-201515-7880,0.86,2.4
 0x0070B7D0,GameModeExplore::UpdateLookAtOffset,changed,False,,b11-1116-002309-38920,2.78,2.8
 0x0070BA30,GameModeExplore::BeginTargeting,changed,True,,b9-1115-122620-40452,1.47,3.4
@@ -2335,10 +2338,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070BC60,GameModeExplore::HandleMessage_PerformUseObjectMessage,changed,False,,b12-1115-220136-7880,3.0,1.9
 0x0070BD70,GameModeExplore::HandleMessage_CameraZoomInMessage,changed,False,,b8-1115-084108-49640,1.21,2.4
 0x0070BD90,GameModeExplore::HandleMessage_CameraZoomOutMessage,changed,False,,b1-1115-092735-49640,0.32,1.8
+0x0070BDB0,GameModeExplore::BeginDragSelect,changed,True,,b12-1116-004121-38920,1.17,2.7
+0x0070BE30,GameModeExplore::HandleMessage_SetQuickslotMessage,changed,True,,b6-1116-010735-38920,1.36,2.8
 0x0070BE60,GameModeExplore::UpdatePlayerSteering,changed,True,,b10-1115-040749-33612,1.18,3.9
 0x0070BE80,GameModeExplore::MoveTo,changed,False,,b12-1115-163341-7880,0.87,2.2
 0x0070BF00,GameModeExplore::ClearCursorLookTarget,changed,False,,b11-1115-193923-7880,0.27,1.0
 0x0070BFA0,GameModeExplore::IsCreatureTargetCandidate,changed,False,,b10-1115-161126-7880,0.23,0.8
+0x0070C0B0,GameModeExplore::HandleMessage_SelectPartyMemberUnderCursorMessage,changed,True,,b12-1116-004121-38920,1.45,3.5
 0x0070C0E0,GameModeExplore::HandleMessage_CenterOnMainPartyMemberMessage,changed,False,,b8-1115-211005-7880,0.27,1.1
 0x0070C100,GameModeExplore::HandleMessage_CenterOnObjectUnderCursorMessage,changed,True,,b8-1115-211005-7880,0.92,2.6
 0x0070C140,GameModeExplore::HandleMessage_CenterOnObjectMessage,changed,False,,b8-1115-211005-7880,0.21,0.7
@@ -2428,6 +2434,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00717560,GUI::GUIBookback::RegisterClass,changed,False,True,b6-1112-171641-48472,0.63,3.0
 0x007178B0,GUI::GUIBookback::GUIBookback,changed,False,True,b6-1112-221915-10424,1.34,3.9
 0x00717BA0,GameModeGUI::SetFinished,changed,False,,b9-1115-122620-40452,0.44,1.6
+0x00718090,GameModeGUI::HandleMessage_FindAbilityChainsMessage,changed,False,,b6-1116-010735-38920,0.36,1.4
 0x007180E0,GameModeGUI::HandleMessage_AreaTransitionMessage,changed,True,,b5-1115-160818-7880,1.45,2.7
 0x00718210,GameModeGUI::HandleMessage_GiftItemMessage,changed,False,,b5-1115-040701-33612,0.46,1.5
 0x007183A0,GameModeExplore::HandleMessage_ShowPartyPickerMessage,changed,False,,b1-1115-090630-49640,0.45,0.9
@@ -2438,6 +2445,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00718A60,GameModeGUI::RegisterHandler_AreaTransitionMessage,changed,False,,b2-1115-165447-7880,0.25,0.8
 0x00719250,GameModeCharGen::IsFinished,changed,False,,b5-1115-090003-49640,0.25,1.3
 0x00719260,GameModeCharGen::IsInterruptible,changed,False,,b5-1115-090003-49640,0.23,1.2
+0x00719450,GameModeCharGen::HandleMessage_FindAbilityChainsMessage,changed,False,,b6-1116-010735-38920,0.2,0.7
 0x00719540,GameModeCharGen::Enter,changed,True,,b7-1116-002741-38920,2.44,4.0
 0x00719690,GameModeCharGen::Leave,same,False,,b7-1116-002741-38920,0.57,1.4
 0x00719990,ScriptBackend::GetAbilityType,changed,True,,b1-1115-050543-49640,0.81,2.5
@@ -3397,7 +3405,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CD290,CutscenePlayer::IsFinished,cannot,False,,b6-1114-220323-44076,2.1,4.0
 0x007CD310,EC::Cutscene::Actor::ActionHeadtracking::WantsSubsteps,changed,False,,b9-1115-182057-7880,0.17,0.6
 0x007CD350,Stub::ClearByte_0x84,changed,False,True,b1-1112-233108-10424,0.71,2.7
-0x007CD3C0,EC::Cutscene::Actor::ActionJumpToPlace::OnBind,changed,True,,b3-1116-001456-38920,3.06,7.2
 0x007CD3F0,EC::Cutscene::Actor::ActionSetFog::Reset,changed,False,,b6-1114-220323-44076,0.83,2.5
 0x007CDC90,CutscenePlayer::GetCameraView,changed,True,,b6-1114-220323-44076,1.31,3.0
 0x007CE560,EC::Cutscene::Actor::DispatchMappedCreatureAnimationSounds,changed,False,,b4-1114-224007-44076,0.2,0.7
@@ -3480,7 +3487,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007D81E0,EC::Cutscene::Actor::AddExtendedGad,changed,False,,b11-1115-230309-7880,0.29,0.9
 0x007D8240,EC::Cutscene::Actor::ApplyBlendGads,changed,True,,b11-1115-230309-7880,2.21,5.9
 0x007D84A0,EC::Cutscene::Actor::ApplyExtendedGads,changed,True,,b11-1115-230309-7880,1.82,3.7
-0x007D8610,EC::Cutscene::Actor::UpdateBetweenCategories,changed,True,,b3-1116-001456-38920,5.56,10.1
 0x007D8920,EC::Cutscene::Actor::Reset,changed,True,,b8-1115-191729-7880,5.28,9.8
 0x007D8B00,EC::Cutscene::Actor::CollectStepTimes,changed,True,,b3-1116-001456-38920,2.96,5.5
 0x007D8EB0,EC::Cutscene::Actor::TraceGroundHeight,changed,False,,b3-1116-001456-38920,1.1,1.9
@@ -3614,6 +3620,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007EF740,ConversationFile::LineCondPlotFlag,changed,False,,b11-1115-223717-7880,0.22,0.7
 0x007EF7D0,ConversationFile::LineCondPlotTest,changed,False,,b11-1115-223717-7880,0.58,1.5
 0x007EF850,Conversation::GetLineConditionScript,changed,False,,b11-1115-223717-7880,0.24,0.7
+0x007EF8E0,Conversation::GetLineConditionScriptParameter,changed,False,,b5-1116-011633-38920,1.07,2.8
+0x007EF970,Conversation::GetLineActionPlotGuid,changed,False,,b5-1116-011633-38920,0.6,1.5
+0x007EFA00,Conversation::GetLineActionPlotFlag,changed,False,,b5-1116-011633-38920,0.27,0.9
+0x007EFA90,Conversation::GetLineActionPlotTest,changed,False,,b5-1116-011633-38920,0.32,1.1
+0x007EFB10,Conversation::GetLineActionScript,changed,False,,b5-1116-011633-38920,0.33,0.9
 0x007F0770,Conversation::MarkParticipantForRemoval,changed,False,,b12-1115-184539-7880,0.24,0.8
 0x007F0790,Conversation::ReleaseParticipant,changed,True,,b12-1115-184539-7880,1.24,2.8
 0x007F0870,Conversation::ReleaseAllParticipants,changed,False,,b12-1115-184539-7880,0.31,1.4

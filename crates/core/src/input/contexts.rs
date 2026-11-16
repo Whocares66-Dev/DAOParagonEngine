@@ -193,6 +193,13 @@ pub struct CursorContext {
     pub disarm: bool,
 }
 
+/// Whether a creature under the cursor makes the party's group (`CursorOverPartyMember`, or `CursorOverPortrait` over the
+/// interface) in [`explore_update_input_context`] (0x00710120): the controlled creature, dead or alive, else a living one
+/// in the party (`IsInParty` 0x00631830). Only these contexts bind `SelectPartyMemberUnderCursorMessage` (0x0070C0B0).
+pub fn is_cursor_party_member(w: &crate::World, id: u32) -> bool {
+    id == crate::controlled(w) || (!w.creature_dead(id) && crate::party::in_party(w, id))
+}
+
 /// `GameModeExplore::UpdateInputContext` (0x00710120), the combat mode's too: the cursor's group, the first that holds of
 ///
 /// - the camera's look, `CursorLookMode`, and a box dragged, `DragSelectMode`: both clear the pre-move byte and end there
@@ -245,12 +252,10 @@ pub fn explore_update_input_context(w: &crate::World, c: &ExploreCursor) -> Curs
                 } else {
                     Group::CursorOverPartyMember
                 };
-                if id == controlled {
+                if is_cursor_party_member(w, id) {
                     party_group
                 } else if w.creature_dead(id) {
                     Group::CursorOverUsableObject
-                } else if crate::party::in_party(w, id) {
-                    party_group
                 } else if crate::hostile_to(w, controlled, id) {
                     Group::CursorOverHostileNPC
                 } else {
@@ -532,6 +537,30 @@ mod tests {
             ..over(c.member)
         };
         assert_eq!(group(&c.w, portrait), Group::CursorOverPortrait);
+    }
+
+    /// `SelectPartyMemberUnderCursorMessage` (0x0070C0B0) is bound only under the party contexts 0x00710120 gives: the
+    /// controlled creature even dead, a living member; not a dead member, a stranger, a corpse or a placeable.
+    #[test]
+    fn select_party_member_under_cursor_0x0070c0b0_is_reached_over_the_party_contexts_only() {
+        let mut c = cast();
+        for id in [c.hero, c.member] {
+            assert!(is_cursor_party_member(&c.w, id), "{id}");
+            assert_eq!(group(&c.w, over(id)), Group::CursorOverPartyMember);
+        }
+        for id in [c.friend, c.foe, c.corpse, c.placeable] {
+            assert!(!is_cursor_party_member(&c.w, id), "{id}");
+        }
+        crate::test_support::set_health(&mut c.w, c.member, 0.0);
+        assert!(
+            !is_cursor_party_member(&c.w, c.member),
+            "a dead member is a usable object"
+        );
+        crate::test_support::set_health(&mut c.w, c.hero, 0.0);
+        assert!(
+            is_cursor_party_member(&c.w, c.hero),
+            "the controlled creature, even dead"
+        );
     }
 
     /// 0x007105CB-0x00710674: a living creature outside the party is hostile or friendly by its hostility.

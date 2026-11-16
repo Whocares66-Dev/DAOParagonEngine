@@ -1669,6 +1669,19 @@ pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) ->
     true
 }
 
+/// `GameModeExplore::HandleMessage_SelectPartyMemberUnderCursorMessage` (0x0070C0B0): the cursor's object (explore+0xCC,
+/// the hover `UpdateCursor` 0x0070F270 keeps) is selected as a click selects it ([`select`], `CALL 0x00639E50`), the
+/// message's byte (+4, the `1` of `SelectPartyMemberUnderCursorMessage 1`, bound with Shift) as `add`. The message is
+/// handled whatever the select answers (`MOV AL,0x1` at 0x0070C0D2), so a member the select refuses is not passed on.
+pub fn handle_message_select_party_member_under_cursor_message(
+    f: &mut crate::vm::functions::Functions<'_>,
+    object: u32,
+    add: bool,
+) -> bool {
+    select(f, object, add);
+    true
+}
+
 /// `CCPlayer::SetControlled` (0x0069D540), as the selection's observer runs it on every change of the selection with the
 /// selection's first (`CCParty::OnSelectionChanged` 0x00637220 -> `CCParty::SetControlled` 0x0062F260): `old` is the
 /// creature controlled before the change. Nothing for a null creature (0x0069D554: the selection left with none, so no AI
@@ -5795,6 +5808,67 @@ mod tests {
         assert!(e.objects.is_empty());
         assert!(e.ints.is_empty());
         assert!(e.strings.is_empty());
+    }
+
+    /// `SelectPartyMemberUnderCursorMessage 0` (0x0070C0B0): the cursor's object selected alone (`Select(id, 0)`), so
+    /// controlled and sent ON_SELECT; the message handled.
+    #[test]
+    fn select_party_member_under_cursor_0x0070c0b0_byte_0_selects_the_object_alone() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, b], true));
+        w.truncate_queue(0);
+        assert!(handle_message_select_party_member_under_cursor_message(
+            &mut Functions::new(&mut w),
+            a,
+            false
+        ));
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+        let events = on_selects(&w);
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].creator, events[0].target), (a, a));
+    }
+
+    /// `SelectPartyMemberUnderCursorMessage 1` (0x0070C0B0, the byte at +4 as Select's add): an unselected member is
+    /// appended with control kept and no ON_SELECT; again on it, with others selected, it is taken out.
+    #[test]
+    fn select_party_member_under_cursor_0x0070c0b0_byte_1_appends_then_takes_out() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.truncate_queue(0);
+        assert!(handle_message_select_party_member_under_cursor_message(
+            &mut Functions::new(&mut w),
+            a,
+            true
+        ));
+        assert_eq!(selection(&w), [hero, a]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+        assert!(handle_message_select_party_member_under_cursor_message(
+            &mut Functions::new(&mut w),
+            a,
+            true
+        ));
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// 0x0070C0D2 (`MOV AL,0x1`, Select's answer untested): a member Select refuses (not controllable) leaves the
+    /// selection as it is, nothing sent, and the message is still handled.
+    #[test]
+    fn select_party_member_under_cursor_0x0070c0b0_is_handled_whatever_select_answers() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.get_mut(a).unwrap().state.insert("controllable", 0);
+        w.truncate_queue(0);
+        for add in [false, true] {
+            assert!(handle_message_select_party_member_under_cursor_message(
+                &mut Functions::new(&mut w),
+                a,
+                add
+            ));
+            assert_eq!(selection(&w), [hero], "add {add}");
+            assert_eq!(controlled(&w), hero);
+        }
+        assert!(on_selects(&w).is_empty());
     }
 
     /// 0x00639F09: a click on the creature that is already the whole selection: SetSelection answers 0, no ON_SELECT.
