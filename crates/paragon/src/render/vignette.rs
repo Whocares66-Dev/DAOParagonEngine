@@ -5,7 +5,7 @@
 //! - `IGraphicsInternal::vfunction2` (0x00529C70) makes it when the renderer starts with the GUI:
 //!   the material object `VignetteGUI` (VignetteGUI.mao: MixGUI.mat's LinearTextureInterpolation
 //!   semantic, `InputTexture` da_vignette.dds) and 0x005297B0's mesh, two quads in clip space at
-//!   the frame's left and right quarters (shaders/dao_vignette.wesl has their corners).
+//!   the frame's left and right quarters (`paragon_core::vignette::build_vignette_mesh`).
 //! - `IGraphicsInternal::vfunction23` (0x00528BB0), the frame's end: after the frame effects and
 //!   the grade, and only while the GUI system's byte +0x7C is set, it draws it (0x005277E0), then
 //!   the movies. The byte is 1 from `GUISystem`'s constructor (0x00524240) and is set only by
@@ -33,16 +33,18 @@ use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{sampler, texture_2d};
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation,
-    BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, FilterMode, FragmentState, LoadOp,
-    MipmapFilterMode, Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, StoreOp, TextureFormat,
-    TextureSampleType, VertexState,
+    BlendState, Buffer, BufferInitDescriptor, BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites,
+    FilterMode, FragmentState, IndexFormat, LoadOp, MipmapFilterMode, Operations, PipelineCache,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
+    SamplerDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType, VertexBufferLayout, VertexFormat,
+    VertexState, VertexStepMode,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
+use paragon_core::vignette::{INDEX_COUNT, build_vignette_mesh};
 use std::collections::HashMap;
 
 pub struct VignettePlugin;
@@ -93,6 +95,10 @@ struct VignettePipeline {
     layout: BindGroupLayoutDescriptor,
     /// MixGUILin.sta: linear, clamped.
     linear: Sampler,
+    /// 0x005297B0's mesh: its vertices (0x005299CD) and its 16-bit indices (0x00529A62). Made once: wgpu loses no
+    /// buffer, where the exe makes them again after a lost device.
+    vertices: Buffer,
+    indices: Buffer,
     shader: Handle<Shader>,
     ids: HashMap<TextureFormat, CachedRenderPipelineId>,
 }
@@ -114,9 +120,22 @@ fn init_pipeline(mut commands: Commands, device: Res<RenderDevice>, assets: Res<
         mipmap_filter: MipmapFilterMode::Linear,
         ..default()
     });
+    let mesh = build_vignette_mesh();
+    let vertices = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("dao_vignette_vertices"),
+        contents: &mesh.vertex_bytes(),
+        usage: BufferUsages::VERTEX,
+    });
+    let indices = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("dao_vignette_indices"),
+        contents: &mesh.index_bytes(),
+        usage: BufferUsages::INDEX,
+    });
     commands.insert_resource(VignettePipeline {
         layout,
         linear,
+        vertices,
+        indices,
         shader: assets.load("embedded://paragon/render/shaders/dao_vignette.wesl"),
         ids: HashMap::new(),
     });
@@ -144,6 +163,12 @@ fn prepare_pipelines(
             vertex: VertexState {
                 shader: pipeline.shader.clone(),
                 entry_point: Some("vertex".into()),
+                // The mesh's declaration (0x00529835): a position of four floats at offset 0, then a texture
+                // coordinate of two at 0x10.
+                buffers: vec![VertexBufferLayout::from_vertex_formats(
+                    VertexStepMode::Vertex,
+                    [VertexFormat::Float32x4, VertexFormat::Float32x2],
+                )],
                 ..default()
             },
             fragment: Some(FragmentState {
@@ -188,7 +213,7 @@ fn vignette(
         &layout,
         &BindGroupEntries::sequential((&image.texture_view, &pipeline.linear)),
     );
-    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("dao_vignette_pass"),
         color_attachments: &[Some(RenderPassColorAttachment {
             view: target.main_texture_view(),
@@ -205,8 +230,10 @@ fn vignette(
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    pass.set_pipeline(render);
+    pass.set_render_pipeline(render);
     pass.set_bind_group(0, &group, &[]);
-    // The two quads, six vertices each.
-    pass.draw(0..12, 0..1);
+    pass.set_vertex_buffer(0, pipeline.vertices.slice(..));
+    pass.set_index_buffer(pipeline.indices.slice(..), IndexFormat::Uint16);
+    // The two quads, two triangles each.
+    pass.draw_indexed(0..INDEX_COUNT as u32, 0, 0..1);
 }

@@ -5,7 +5,7 @@
 // mixgui.psh.asm): the position as given, in clip space, and the texture's colour as it is; the
 // state MixGUILin.sta blends it by its alpha (SRCALPHA, INVSRCALPHA) with a linear, clamped sampler.
 //
-// The mesh is 0x005297B0's: two quads of 8 vertices, (x, y, z, w) and (u, v), the left over x -1
+// The mesh is 0x005297B0's (core's vignette.rs): two quads of 8 vertices, (x, y, z, w) and (u, v), the left over x -1
 // to -0.5 with u 0 to 1, the right over 0.5 to 1 with u 1 to 0 (the texture mirrored), each the
 // frame's whole height with v 0 at the top. da_vignette.dds darkens its top-left corner only, so
 // the frame darkens at its two top corners (#25). In the game's gamma space, as the frame is.
@@ -21,20 +21,13 @@ struct Varyings {
 @group(0) @binding(0) var vignette: texture_2d<f32>; // s0, smpGUI: da_vignette.dds
 @group(0) @binding(1) var vignette_sampler: sampler;
 
+// PassThrough.vsh: the mesh's position and texture coordinate as they are (the mesh is core's
+// vignette::build_vignette_mesh, its layout vignette.rs's).
 @vertex
-fn vertex(@builtin(vertex_index) index: u32) -> Varyings {
-    // Six vertices a quad, two triangles: the quad's corners (0, 0), (1, 0), (0, 1), (1, 0),
-    // (1, 1), (0, 1), as (along x, down).
-    let corner = array<vec2<f32>, 6>(
-        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
-        vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
-    )[index % 6u];
-    let right = index >= 6u;
-    // The left quad from x -1 (u 0) to -0.5 (u 1); the right from 1 (u 0) to 0.5 (u 1).
-    let x = select(-1.0 + 0.5 * corner.x, 1.0 - 0.5 * corner.x, right);
+fn vertex(@location(0) position: vec4<f32>, @location(1) uv: vec2<f32>) -> Varyings {
     var out: Varyings;
-    out.position = vec4<f32>(x, 1.0 - 2.0 * corner.y, 0.0, 1.0);
-    out.uv = corner;
+    out.position = position;
+    out.uv = uv;
     return out;
 }
 

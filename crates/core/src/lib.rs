@@ -103,6 +103,7 @@ pub mod time_scale;
 pub mod traps;
 pub mod tree_lod;
 pub mod tutorials;
+pub mod vignette;
 pub mod visual_effect;
 mod vm;
 pub mod weapon_trail;
