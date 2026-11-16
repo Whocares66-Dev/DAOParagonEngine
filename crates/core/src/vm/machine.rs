@@ -2301,6 +2301,59 @@ mod tests {
         assert!(stack.is_empty());
     }
 
+    /// `CVirtualMachine::RunScript` (0x00A31E70) runs the script for the object its caller gives (stored for the slot at
+    /// 0x00A31F35): that is what OBJECT_SELF pushes.
+    #[test]
+    fn run_script_0x00a31e70_runs_for_the_callers_object() {
+        let mut machine = Machine::default();
+        machine.caller = 0x42;
+        let script = Arc::new(Script::assemble("t", vec![Op::SelfObject, Op::Retn]));
+        machine.run(&script, &mut Plain).unwrap();
+        assert_eq!(machine.stack(), [Value::Object(0x42)]);
+    }
+
+    /// `CVirtualMachine::RunScript` (0x00A31E70): the outermost run starts on a cleared stack (`CVirtualMachineStack::Clear`
+    /// at 0x00A31ED0): what a previous run left is gone, and a void script leaves nothing and no return integer.
+    #[test]
+    fn run_script_0x00a31ed0_the_outermost_run_starts_on_an_empty_stack() {
+        let mut machine = Machine::default();
+        let first = Arc::new(Script::assemble("t", vec![Op::Const(Value::Int(7)), Op::Retn]));
+        machine.run(&first, &mut Plain).unwrap();
+        assert_eq!(machine.return_integer(), Some(7));
+        let void = Arc::new(Script::assemble("t", vec![Op::Retn]));
+        machine.run(&void, &mut Plain).unwrap();
+        assert!(machine.stack().is_empty());
+        assert!(machine.left_balanced());
+        assert_eq!(machine.return_integer(), None);
+    }
+
+    /// `CVirtualMachine::RunScript` (0x00A31E70): one cell left, an int (type 3, `CMP [EDX+EBX*4],3` at 0x00A32023), is the
+    /// run's return integer (+0x58 = 3, +0x5C its value, 0x00A3202F), and the run counts as run (1 at 0x00A32051).
+    #[test]
+    fn run_script_0x00a3202f_a_single_int_left_is_the_return_integer() {
+        let (result, stack) = run_plain(vec![Op::Const(Value::Int(-3)), Op::Retn]);
+        assert!(result.is_ok());
+        let mut machine = Machine::default();
+        for v in stack {
+            machine.push(v);
+        }
+        assert!(machine.left_balanced());
+        assert_eq!(machine.return_integer(), Some(-3));
+    }
+
+    /// `CVirtualMachine::RunScript` (0x00A31E70): one cell left that is not an int still counts as run (1 at 0x00A32051), but
+    /// the type test at 0x00A32023 skips the store: no return integer.
+    #[test]
+    fn run_script_0x00a32023_a_single_cell_of_another_type_is_run_with_no_return_integer() {
+        for v in [Value::Float(2.0), Value::String(Arc::from("2")), Value::Object(2)] {
+            let mut machine = Machine::default();
+            let script = Arc::new(Script::assemble("t", vec![Op::Const(v.clone()), Op::Retn]));
+            machine.run(&script, &mut Plain).unwrap();
+            assert!(machine.left_balanced(), "{v:?}");
+            assert_eq!(machine.return_integer(), None, "{v:?}");
+        }
+    }
+
     impl Host for Plain {
         fn call(&mut self, _: &mut Machine, command: u16, _: u8) -> Result<(), String> {
             Err(format!("command {command}"))

@@ -7091,6 +7091,20 @@ mod tests {
         assert_eq!(functions.log.last().map(String::as_str), Some("after"));
     }
 
+    /// `CVirtualMachine::RunScript` (0x00A31E70): an empty name (its length 0, `JZ` at 0x00A31EAD) runs nothing, and the
+    /// caller goes on.
+    #[test]
+    fn run_script_0x00a31ead_an_empty_name_runs_nothing() {
+        let mut world = World::default();
+        let dog = world.add(ObjectType::Creature, "dog", "dog", world.module(), Vec3::ZERO);
+        let mut scripts = table(&["bark"]);
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        let script = execute_then_print(Value::Object(dog), Value::String(Arc::from("")));
+        Machine::default().run(&script, &mut functions).unwrap();
+        assert_eq!(functions.log, ["after"]);
+    }
+
     /// LoadScript (0x00A2DC10) lowers the count it raised whenever a load is refused (0x00A2DCE4) and as each run ends: after
     /// a run that met the ten-slot limit, the next run has all ten again, and its self-executing script nests nine times
     /// as the first did.
