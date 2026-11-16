@@ -3098,6 +3098,39 @@ impl World {
         failure
     }
 
+    /// `CClientExoApp::UnloadModule` (0x005D6A50): the module let go, with everything that is its own. `made` is the world
+    /// of the module that comes next (a save's, or a new game's under the start menu), which stands in this one's place:
+    /// a world here is one module's, so the exe's deletions are this world dropped whole. That is the module and its
+    /// objects (the scalar deleting destructor at 0x005D6A78, the id set to -1 at 0x005D6A80); every event waiting
+    /// (`AIMaster::ClearEvents` 0x0064AC80 at 0x005D6A8A empties the list at +0x64, so none of the old module's is
+    /// delivered in the next); the groups' hostility (`GroupHostility` deleted, +0x1B0 nulled, 0x005D6AB4 to 0x005D6AC4);
+    /// and the GUI's highlights (the GUI system's slot 0x28, `DragonAgeGUISystem::Unload` 0x0060EBD0 at 0x005D6A6E:
+    /// `SetAllGuiHighlights(false)` 0x0060EAE0, scene 0x29 of the HUD closed). What is the process's and not the module's
+    /// is carried into `made`: the random streams, which no code of the unload touches, and the achievements, the online
+    /// features' records (`EclipseGame`'s, not the app's module).
+    ///
+    /// The host's: the loaded save (+0x14C), deleted unless the loading mode is loading a saved game (`GetLoadingData`
+    /// 0x005D5EA0 and its byte +0x68, 0x005D6ACE to 0x005D6B00), which is its `LoadedGame`, replaced by a load and removed by
+    /// the start-over; what is shown of the old module, which it despawns.
+    ///
+    /// Left: the return where there is no module (`GetModule` 0x005D4FC0 null, `JZ` at 0x005D6A5D): a world here always has
+    /// its module, and the host unloads only from a game (a load, the way back to the start menu). `ClearEvents` delivers
+    /// the destroy events (kind 0xB, `ProcessEvent` 0x0064A8C0 at 0x0064ACB0) where it frees the rest: they destroy objects
+    /// that outlived the module's destructor, and none outlives this world. The files and caches let go, which Paragon
+    /// reads through the install's index and keeps none of per module: the rim tree (`RIMTreeManager::Clear` 0x00A59C50),
+    /// `UnloadModuleResources` (0x005D5290: `moduleglobal.rim`, `extradesignerscripts.rim`, the module's talk table), the
+    /// GUI's cached scenes (`UncacheAllScenes` 0x005241A0), the ability chains' cache (`AbilityChains::Clear` 0x0062DA80:
+    /// each answer here is made from the data) and the animation cache (`AnimationManager::FlushCache` 0x0080E2E0, slot
+    /// 0x54 at 0x005D6B1B). The time-in-modes telemetry (`SendTimeInModesTelemetry` 0x00694390): no online service.
+    pub fn unload_module(&mut self, made: World) {
+        let gone = std::mem::replace(self, made);
+        self.random = gone.random;
+        let records = gone.interface;
+        self.interface.achievements = records.achievements;
+        self.interface.achievement_names = records.achievement_names;
+        self.interface.achievement_counts = records.achievement_counts;
+    }
+
     /// `GameModeLoading::UpdateAreaTransition` (0x006C7380), the routine of the area transition's kind (7): nothing where the
     /// load has failed already (the state's error, +0, nonzero: `JNZ` at 0x006C738C); a load failed with
     /// [`FAIL_LOAD_AREA`](crate::interface::mode_effects::FAIL_LOAD_AREA) where the request names no area (its tag's length,
@@ -5839,6 +5872,139 @@ mod tests {
         let mut w = World::default();
         assert_eq!(w.interface.loading_kind, 0);
         assert_eq!(w.fail_load(FAIL_LOAD_AREA).string, 0);
+    }
+
+    /// An event of `kind` due at once, with no script of its own.
+    fn waiting(kind: i32) -> Queued {
+        Queued {
+            at: 0.0,
+            event: crate::vm::events::EventData::new(kind),
+            script: None,
+        }
+    }
+
+    /// `UnloadModule` (0x005D6A50): the module is deleted with its objects (the deleting destructor at 0x005D6A78, the id
+    /// -1 at 0x005D6A80), so none of them is found after, and the next module's are.
+    #[test]
+    fn unload_module_0x005d6a50_lets_the_old_modules_objects_go() {
+        let mut w = World::default();
+        let area = w.module();
+        for _ in 0..3 {
+            w.add(ObjectType::Creature, "old_thing", "old", area, Vec3::ZERO);
+        }
+        assert_eq!(w.tagged("old_thing").len(), 3);
+        let mut made = World::default();
+        let new_thing = made.add(ObjectType::Placeable, "new_thing", "new", made.module(), Vec3::ZERO);
+        w.unload_module(made);
+        assert!(w.tagged("old_thing").is_empty());
+        assert_eq!(w.by_tag("new_thing", 0), Some(new_thing));
+        assert_eq!(w.get(new_thing).map(|o| o.kind), Some(ObjectType::Placeable));
+    }
+
+    /// `AIMaster::ClearEvents` (0x0064AC80, called at 0x005D6A8A) empties the event list: nothing the old module queued
+    /// waits, or is delivered, after the unload.
+    #[test]
+    fn unload_module_0x005d6a50_clears_the_events_waiting() {
+        let mut w = World::default();
+        let to = w.module();
+        w.queue_to(to, waiting(1001));
+        w.queue_to(
+            to,
+            Queued {
+                at: 30.0,
+                ..waiting(1002)
+            },
+        );
+        assert!(w.has_queued(1001) && w.has_queued(1002));
+        w.unload_module(World::default());
+        assert!(!w.has_queued(1001));
+        assert!(!w.has_queued(1002));
+        w.tick(60.0);
+        assert!(
+            w.next_due_to().is_none(),
+            "none of the old module's events is delivered"
+        );
+    }
+
+    /// The group hostility is destroyed (0x005D6AB4 to 0x005D6AC4): a pair a script set hostile in the old module is not
+    /// hostile after.
+    #[test]
+    fn unload_module_0x005d6a50_forgets_the_groups_hostility() {
+        let mut w = World::default();
+        assert!(!w.hostile(5, 6));
+        w.set_hostile(5, 6, true);
+        assert!(w.hostile(5, 6));
+        w.unload_module(World::default());
+        assert!(!w.hostile(5, 6));
+        assert!(!w.hostile(6, 5));
+    }
+
+    /// `DragonAgeGUISystem::Unload` (0x0060EBD0, the GUI system's slot 0x28 at 0x005D6A6E) turns every GUI highlight off
+    /// (`SetAllGuiHighlights(false)` 0x0060EAE0).
+    #[test]
+    fn unload_module_0x005d6a50_turns_the_gui_highlights_off() {
+        let mut w = World::default();
+        w.interface.gui_highlights[0] = Some(1);
+        w.interface.gui_highlights[crate::interface::GUI_HIGHLIGHTS - 1] = Some(7);
+        w.unload_module(World::default());
+        assert_eq!(w.interface.gui_highlights, [None; crate::interface::GUI_HIGHLIGHTS]);
+    }
+
+    /// No instruction of the unload touches the scripts' random streams: the next module draws what the old one would
+    /// have drawn next, not the streams it was made with.
+    #[test]
+    fn unload_module_0x005d6a50_leaves_the_random_streams_where_they_stood() {
+        let mut w = World::default();
+        w.random.seed([11, 22, 33, 44]);
+        w.random_below(100);
+        let mut stood = w.random;
+        let mut made = World::default();
+        made.random.seed([5, 6, 7, 8]);
+        assert_ne!(made.random, stood);
+        w.unload_module(made);
+        assert_eq!(w.random, stood);
+        let next: Vec<i32> = (0..4).map(|_| stood.below(1000)).collect();
+        let drawn: Vec<i32> = (0..4).map(|_| w.random_below(1000)).collect();
+        assert_eq!(drawn, next);
+    }
+
+    /// The achievements are the online features' records, which the unload does not touch: those unlocked by id and by
+    /// name and each count go on, and are the old ones alone (the next module's world brings none of its own).
+    #[test]
+    fn unload_module_0x005d6a50_keeps_the_achievements() {
+        let mut w = World::default();
+        w.interface.unlock_achievement(3, "first".to_owned());
+        w.interface.achievement_counts.insert(9, 4);
+        let mut made = World::default();
+        made.interface.unlock_achievement(8, "made".to_owned());
+        made.interface.achievement_counts.insert(2, 1);
+        w.unload_module(made);
+        let (names, ids, counts) = w.interface.achievements_sorted();
+        assert_eq!(names, ["first"]);
+        assert_eq!(ids, [3]);
+        assert_eq!(counts, [(9, 4)]);
+    }
+
+    /// What the next module's world was made with stands as made: its events, its groups' hostility, its highlights and
+    /// its clock are not the old module's.
+    #[test]
+    fn unload_module_0x005d6a50_keeps_the_next_module_as_made() {
+        let mut w = World::default();
+        w.tick(500.0);
+        w.set_hostile(5, 6, true);
+        let mut made = World::default();
+        made.tick(12.0);
+        made.set_hostile(7, 8, true);
+        made.interface.gui_highlights[2] = Some(3);
+        let to = made.module();
+        made.queue_to(to, waiting(1003));
+        w.unload_module(made);
+        assert_eq!(w.now, 12.0);
+        assert!(w.hostile(7, 8));
+        assert!(!w.hostile(5, 6));
+        assert_eq!(w.interface.gui_highlights[2], Some(3));
+        assert!(w.has_queued(1003));
+        assert_eq!(w.next_due_to().map(|(_, q)| q.event.kind), Some(1003));
     }
 
     /// `UpdateAreaTransition` (0x006C7380), `JNZ` at 0x006C738C: a load whose state has an error already is left alone: the

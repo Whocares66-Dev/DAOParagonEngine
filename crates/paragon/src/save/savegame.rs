@@ -1603,10 +1603,11 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     load_opened(world, name, save)
 }
 
-/// The module's teardown (`CClientExoApp::UnloadModule` 0x005D6A50, in the load's UnloadModule phase) is this function's making of the script world again: the
-/// AI events (`AIMaster::ClearEvents`, the world's queue), the group hostility (`GroupHostility`'s destructor, the world's
-/// matrix) and the ability chains (`AbilityChains::Clear`: nothing is cached here, each
-/// answer is made from the data) are the old world's and go with it; the app's `SaveGame` (+0x14C) is the [`LoadedGame`] below.
+/// The module's teardown (`CClientExoApp::UnloadModule` 0x005D6A50, in the load's UnloadModule phase) is core's
+/// `World::unload_module`, given the script world made again from the save: the AI events, the group hostility and the
+/// GUI's highlights are the old world's and go with it, the random streams and the achievements go on. The app's
+/// `SaveGame` (+0x14C), which the unload keeps while a saved game is loading (the loading data's byte +0x68, 0x005D6AE0),
+/// is the [`LoadedGame`] below; the start-over, which unloads with no save loading, removes it.
 /// [`load_game`] with the save already opened (`SaveGame::LoadFromSlot` first, then the module's load, whose
 /// failure `LoadGameFromSlot` 0x005DA500 tells from the save's own).
 pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Save>) -> Result<String, String> {
@@ -1669,13 +1670,12 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
     }
     let now = world.resource::<Time>().elapsed_secs_f64();
     let talks = world.resource::<crate::conversation::dialogue::Talks>().clone();
-    let mut script = world_from_save(&game, &install, &talks, &save, now);
-    // The random streams are the process's, not the save's: a load goes on from where they stood.
-    script.random = world.resource::<crate::scripting::ScriptWorld>().0.random;
-    // So are the achievements: the profile's, not the save's (OnlineFeatures' records live on across a load).
-    crate::save::profile::OwnProfile::of(&world.resource::<crate::scripting::ScriptWorld>().0.interface)
-        .apply(&mut script.interface);
-    world.insert_resource(crate::scripting::ScriptWorld(script));
+    let script = world_from_save(&game, &install, &talks, &save, now);
+    // The random streams and the achievements are the process's, not the save's: the unload carries them over.
+    world
+        .resource_mut::<crate::scripting::ScriptWorld>()
+        .0
+        .unload_module(script); // CALL 0x005D6A50 at 0x006C78CB
     // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is written
     // by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
     // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
@@ -1766,14 +1766,12 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
             e.despawn();
         }
     }
-    let random = world.resource::<crate::scripting::ScriptWorld>().0.random;
-    let mut fresh = crate::scripting::world_of_campaign(&game, &install);
-    // A new game goes on with the process's random streams too.
-    fresh.random = random;
-    // The achievements are the profile's: they go on into the new game.
-    crate::save::profile::OwnProfile::of(&world.resource::<crate::scripting::ScriptWorld>().0.interface)
-        .apply(&mut fresh.interface);
-    world.insert_resource(crate::scripting::ScriptWorld(fresh));
+    let fresh = crate::scripting::world_of_campaign(&game, &install);
+    // A new game goes on with the process's random streams and the profile's achievements: the unload carries them over.
+    world
+        .resource_mut::<crate::scripting::ScriptWorld>()
+        .0
+        .unload_module(fresh); // CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load)
     // The old hero's head goes with it: the morph a loaded save held and the one creation made belong to the hero the
     // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old hero's
     // face, #301).
