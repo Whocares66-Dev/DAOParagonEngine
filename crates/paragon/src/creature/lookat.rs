@@ -53,6 +53,7 @@ use paragon_core::animation::look_at::{
     Slot2, Which, attack_slot, controlled_look_offset, eyes_of, model_level_at_most_2_or_null, object_eye_placement,
     pick, set_target_slot, update_look_at,
 };
+use paragon_core::input::cursor::{HoverStep, cursor_hover_step};
 use paragon_core::math::Quat as CoreQuat;
 
 /// The bones the look turns, by name in lower case: the head's, the eyes' and the body's.
@@ -89,7 +90,9 @@ impl Plugin for LookAtPlugin {
 /// (`GameModeExplore::UpdateLookAtOffset` 0x0070B7D0, from `UpdateCamera` 0x0070B6C0: [`controlled_look_offset`]), every other
 /// creature's at 0 (`CCParty::SetSelection` 0x00636A74 and `Leave` 0x00711598 reset the one that loses it), and slot 2's two
 /// writers: the cursor's hover (`UpdateCursorShape` 0x0070F600, [`CursorHover`]) and `SelectTarget`'s selected target
-/// ([`SelectedTarget`], the global 0x00C06794: a change of it is a call), the last winning. The mode's leave clears the hover.
+/// ([`SelectedTarget`], the global 0x00C06794: a change of it is a call), the last winning. The hover is stepped only where the
+/// cursor's choice reaches it (core's `cursor_hover_step`: not while panning, the select button held or an ability aimed). The
+/// mode's leave clears the hover.
 pub(crate) fn controlled_look(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
@@ -97,6 +100,12 @@ pub(crate) fn controlled_look(
     camera: Option<Res<crate::camera::GameCamera>>,
     under: Option<Res<crate::input::controls::UnderCursor>>,
     selected: Option<Res<crate::input::target_cycle::SelectedTarget>>,
+    pointer: (
+        Option<Res<ButtonInput<MouseButton>>>,
+        Option<Res<crate::input::controls::MouseButtons>>,
+        Option<Res<crate::ui::hud::PointerOverGui>>,
+        Option<Res<crate::input::aim::AbilityTargeting>>,
+    ),
     controlled: Query<(Entity, &ScriptObject, &Transform), With<crate::movement::follow::Controlled>>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut LookAt)>,
     mut hover: Local<CursorHover>,
@@ -132,7 +141,26 @@ pub(crate) fn controlled_look(
                 .map(|o| (*id, o.state.get("stealth").is_some_and(|&v| v != 0))),
             _ => None,
         };
-        let hovered = hover.update(dt, spot, &globals, &mut world.bypass_change_detection().0.random);
+        // Whether the cursor's choice (0x0070F600) reaches the hover this frame, read as `input::cursor::choose` reads it.
+        let (mouse, buttons, over, targeting) = &pointer;
+        let panning = mouse
+            .as_deref()
+            .is_some_and(|m| crate::input::cursor::panning(m, Some(camera)).is_some());
+        let selecting = mouse
+            .as_deref()
+            .zip(buttons.as_deref())
+            .is_some_and(|(m, b)| m.pressed(b.select));
+        let over_interface = over.as_deref().is_some_and(|o| o.over);
+        let aiming = targeting.as_deref().is_some_and(|t| t.is_in_targeting_mode());
+        let object = match under.as_deref() {
+            Some(crate::input::controls::UnderCursor::Object(_)) => Some(spot.is_some()),
+            _ => None,
+        };
+        let hovered = match cursor_hover_step(panning, over_interface, object, selecting, aiming) {
+            HoverStep::Untouched => None,
+            HoverStep::Clear => hover.clear_cursor_look_target(),
+            HoverStep::Hover => hover.update(dt, spot, &globals, &mut world.bypass_change_detection().0.random),
+        };
         cursor_cleared |= hovered == Some(Slot2::Clear);
         writes.extend(hovered);
         let now = selected.as_deref().and_then(|s| s.0);

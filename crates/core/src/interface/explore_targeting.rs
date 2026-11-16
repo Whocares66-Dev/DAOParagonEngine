@@ -295,6 +295,94 @@ mod tests {
     use crate::OBJECT_INVALID;
     use crate::world::ObjectType;
 
+    /// A world with one placeable, which [`TARGET_PLACEABLE`] takes and [`TARGET_HOSTILE`] does not.
+    fn with_placeable() -> (World, u32) {
+        let mut w = World::default();
+        let area = w.module();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        (w, p)
+    }
+
+    /// 0x0070F814-0x0070FA9E: with a good record a creature's shape is "target_creature", a circle's "target_circle", a
+    /// cone's "target_creature" over a cursor object and "target_cone" over the ground; "_pressed" with input 0x4A down.
+    #[test]
+    fn update_cursor_shape_0x0070f600_a_good_record_shows_the_shapes_own() {
+        let (w, p) = with_placeable();
+        let on = Pointed::Object(p);
+        let ground = Pointed::Ground { walkable: true };
+        let g = crate::combat::ability::TARGET_GROUND;
+        let name = |shape, t, pointed, pressed| aim_cursor_name(&w, shape, t, pointed, None, pressed);
+        assert_eq!(name(AimShape::Creature, TARGET_PLACEABLE, on, false), "target_creature");
+        assert_eq!(name(AimShape::Creature, g, ground, true), "target_creature_pressed");
+        assert_eq!(name(AimShape::Circle, TARGET_PLACEABLE, on, false), "target_circle");
+        assert_eq!(
+            name(AimShape::Circle, TARGET_PLACEABLE, on, true),
+            "target_circle_pressed"
+        );
+        assert_eq!(name(AimShape::Cone, TARGET_PLACEABLE, on, false), "target_creature");
+        assert_eq!(
+            name(AimShape::Cone, TARGET_PLACEABLE, on, true),
+            "target_creature_pressed"
+        );
+        assert_eq!(name(AimShape::Cone, g, ground, false), "target_cone");
+        assert_eq!(name(AimShape::Cone, g, ground, true), "target_cone_pressed");
+    }
+
+    /// 0x0070FAB1-0x0070FCAC: the record bad but the cursor object valid (here a portrait's, which is no record) is
+    /// "target_creatureLock" for every shape, "_pressed" with input 0x4A down.
+    #[test]
+    fn update_cursor_shape_0x0070f600_a_valid_object_alone_is_the_lock() {
+        let (w, p) = with_placeable();
+        for shape in [AimShape::Creature, AimShape::Circle, AimShape::Cone] {
+            let name = |pressed| aim_cursor_name(&w, shape, TARGET_PLACEABLE, Pointed::Object(p), Some(p), pressed);
+            assert_eq!(name(false), "target_creatureLock", "{shape:?}");
+            assert_eq!(name(true), "target_creatureLock_pressed", "{shape:?}");
+        }
+    }
+
+    /// 0x0070FCB1-0x0070FE1C: neither good is the shape's own "_invalid", "_pressed" with input 0x4A down, over an object
+    /// not taken and over nothing alike.
+    #[test]
+    fn update_cursor_shape_0x0070f600_neither_good_is_the_shapes_invalid() {
+        let (w, p) = with_placeable();
+        for (shape, invalid) in [
+            (AimShape::Creature, "target_creature_invalid"),
+            (AimShape::Circle, "target_circle_invalid"),
+            (AimShape::Cone, "target_cone_invalid"),
+        ] {
+            for pointed in [
+                Pointed::Object(p),
+                Pointed::Nothing,
+                Pointed::Ground { walkable: false },
+            ] {
+                assert_eq!(
+                    aim_cursor_name(&w, shape, TARGET_HOSTILE, pointed, None, false),
+                    invalid
+                );
+                assert_eq!(
+                    aim_cursor_name(&w, shape, TARGET_HOSTILE, pointed, None, true),
+                    format!("{invalid}_pressed")
+                );
+            }
+        }
+    }
+
+    /// 0x0070F83B, 0x0070FAD8, 0x0070FCC2: the exe names a cursor for shapes 0, 1 and 2 alone, which are the three
+    /// [`AimShape`]s (`g_abilityTargetShape` is set from `AOE_Type` 0 to 2 or a circle, aim.rs), each with a name.
+    #[test]
+    fn update_cursor_shape_0x0070f600_names_the_three_shapes() {
+        let w = World::default();
+        for shape in [AimShape::Creature, AimShape::Circle, AimShape::Cone] {
+            let index = match shape {
+                AimShape::Creature => 0,
+                AimShape::Circle => 1,
+                AimShape::Cone => 2,
+            };
+            let name = aim_cursor_name(&w, shape, 0, Pointed::Nothing, None, false);
+            assert!(name.starts_with("target_"), "{index}: {name}");
+        }
+    }
+
     /// A request is taken in explore and combat alone, as the script command tests the mode before it begins the aim.
     #[test]
     fn a_target_is_requested_only_in_explore_or_combat() {

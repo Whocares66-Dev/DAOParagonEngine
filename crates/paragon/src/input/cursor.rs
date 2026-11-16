@@ -51,7 +51,9 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
-use paragon_core::input::cursor::{Early, Idle, ModeCursor, early, read_cur, update_cursor_shape};
+use paragon_core::input::cursor::{
+    Early, Idle, ModeCursor, Picked, early, explore_pick, read_cur, update_cursor_shape,
+};
 use paragon_core::input::cursor::{STANDARD, set_cursor};
 use std::collections::HashMap;
 
@@ -254,40 +256,39 @@ fn choose(
     let shape = update_cursor_shape(w.interface.game_mode);
     let request: Option<Request> = if shape == ModeCursor::Pick {
         // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
-        let panning = (mouse.pressed(MouseButton::Middle)
-            && camera.as_ref().is_some_and(|c| c.is_on() && c.is_tactical_view()))
-        .then(|| camera.as_ref().is_some_and(|c| c.grabbing()));
+        let panning = panning(&mouse, camera.as_deref());
         let object = matches!(*under, UnderCursor::Object(_));
-        Some(
-            match early(panning, over.over, object, targeting.is_in_targeting_mode()) {
-                Early::Name(name) => Request::Name(name.to_owned()),
-                Early::Interface => Request::Interface,
-                Early::Pick => Request::Name(if let Some(aim) = targeting.aim.as_ref() {
+        match early(panning, over.over, object, targeting.is_in_targeting_mode()) {
+            Early::Name(name) => Some(Request::Name(name.to_owned())),
+            Early::Interface => Some(Request::Interface),
+            Early::Pick => {
+                if let Some(aim) = targeting.aim.as_ref() {
                     let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-                    crate::input::aim::cursor_name(w, aim, &under, portrait, mouse.pressed(buttons.select))
-                } else if mouse.pressed(buttons.select) {
-                    "standard_pressed".to_owned()
+                    let name = crate::input::aim::cursor_name(w, aim, &under, portrait, mouse.pressed(buttons.select));
+                    Some(Request::Name(name))
                 } else {
-                    match *under {
-                        UnderCursor::Object(id) => {
+                    let object = match *under {
+                        UnderCursor::Object(id) => Some((id, w.get(id).is_some())),
+                        _ => None,
+                    };
+                    let walkable = matches!(*under, UnderCursor::Ground { walkable: true, .. });
+                    match explore_pick(mouse.pressed(buttons.select), object, walkable, orbit.armed()) {
+                        Picked::Name(name) => Some(Request::Name(name.to_owned())),
+                        Picked::Object(id) => {
                             let secondary =
                                 inputs.is_down(paragon_core::input::tables::NumberedInput::ShowSecondaryInteraction);
                             let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
                             let name = object_cursor(w, &install.0, id, secondary, dialog);
-                            paragon_core::pressed_cursor_name(name, mouse.pressed(buttons.act))
+                            Some(Request::Name(paragon_core::pressed_cursor_name(
+                                name,
+                                mouse.pressed(buttons.act),
+                            )))
                         }
-                        UnderCursor::Ground { walkable: true, .. } => {
-                            if orbit.armed() {
-                                "standard_pressed".to_owned()
-                            } else {
-                                STANDARD.to_owned()
-                            }
-                        }
-                        _ => "invalid_move".to_owned(),
+                        Picked::Nothing => None,
                     }
-                }),
-            },
-        )
+                }
+            }
+        }
     } else if shape == ModeCursor::Idle {
         // 0x0068CD50: the idle cursor, set directly.
         // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups' gate.
@@ -328,6 +329,13 @@ fn choose(
                 .insert(CursorIcon::Custom(CustomCursor::Image(image.clone())));
         }
     }
+}
+
+/// 0x0070F600's pan test: the middle button held (input 0x10 `CameraPanMode`) with the tactical camera (slot 0x44), and
+/// whether its grab is under way (slot 0x48); none when the pan's branch is not taken.
+pub(crate) fn panning(mouse: &ButtonInput<MouseButton>, camera: Option<&crate::camera::GameCamera>) -> Option<bool> {
+    (mouse.pressed(MouseButton::Middle) && camera.is_some_and(|c| c.is_on() && c.is_tactical_view()))
+        .then(|| camera.is_some_and(|c| c.grabbing()))
 }
 
 /// 0x0070CDA0's name for an object under the cursor: a creature's by the click's kind, an interactive placeable's by its

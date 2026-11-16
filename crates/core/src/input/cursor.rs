@@ -130,6 +130,72 @@ pub fn early(panning: Option<bool>, over: bool, object: bool, aiming: bool) -> E
     Early::Pick
 }
 
+/// The explore mode's choice past [`early`] with no ability aimed (0x0070F7B0-0x007100D6).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Picked {
+    Name(&'static str),
+    /// The object's own cursor (`GetObjectCursorName` 0x0070CDA0, at 0x0070FFA6).
+    Object(u32),
+    /// No cursor set this frame.
+    Nothing,
+}
+
+/// The select button's held cursor (0x0070F7D3) and the act button's armed one on the ground (0x0070FFD9), the string at
+/// 0x00B16978.
+pub const STANDARD_PRESSED: &str = "standard_pressed";
+
+/// The ground's cursor where it cannot be walked to (the string at 0x00B166E8, 0x0071009F).
+pub const INVALID_MOVE: &str = "invalid_move";
+
+/// `selecting` the select button held (input 0x4B `Pre_Selection`, 0x0070F7CA); `object` the cursor object (+0xCC) with
+/// whether `GetObjectById` finds it (0x0070FE39); `walkable` the pick's record set (+0xD0) on ground it may walk to (+0xD4);
+/// `move_pressed` the pre-move byte (0x00C35E77).
+pub fn explore_pick(selecting: bool, object: Option<(u32, bool)>, walkable: bool, move_pressed: bool) -> Picked {
+    if selecting {
+        return Picked::Name(STANDARD_PRESSED);
+    }
+    match object {
+        Some((id, true)) => Picked::Object(id),
+        Some((_, false)) => Picked::Nothing,
+        None if !walkable => Picked::Name(INVALID_MOVE),
+        None if move_pressed => Picked::Name(STANDARD_PRESSED),
+        None => Picked::Name(STANDARD),
+    }
+}
+
+/// What a frame of 0x0070F600 does to the explore mode's cursor hover (`animation::look_at::CursorHover`, +0x9C and +0xB0).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum HoverStep {
+    /// Not reached: the pan's name returns first (0x0070F6E2), as do the select button's "standard_pressed" (0x0070F7EF)
+    /// and an aimed ability's shapes (0x0070F800 not taken), and a cursor object `GetObjectById` does not find (0x0070FE39).
+    Untouched,
+    /// `ClearCursorLookTarget` (0x0070BF00): over the interface with no cursor object (0x0070F735) and on the ground
+    /// (0x0070FFC7, 0x0071000F).
+    Clear,
+    /// The cursor object's countdown (0x0070FE3F to 0x0070FF82).
+    Hover,
+}
+
+/// The hover's step from what the choice reads in its order: `panning` the pan's branch taken ([`early`]'s `panning` some),
+/// `over` the pointer over the interface, `object` the cursor object (+0xCC) set, with whether `GetObjectById` finds it,
+/// `selecting` the select button held (input 0x4B `Pre_Selection`) and `aiming` an ability aimed (`g_abilityTargeting`).
+pub fn cursor_hover_step(panning: bool, over: bool, object: Option<bool>, selecting: bool, aiming: bool) -> HoverStep {
+    if panning {
+        return HoverStep::Untouched;
+    }
+    if over && object.is_none() {
+        return HoverStep::Clear;
+    }
+    if selecting || aiming {
+        return HoverStep::Untouched;
+    }
+    match object {
+        Some(true) => HoverStep::Hover,
+        Some(false) => HoverStep::Untouched,
+        None => HoverStep::Clear,
+    }
+}
+
 /// Which cursor a mode's `UpdateCursorShape` (its slot 0x70) asks for each frame.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum ModeCursor {
@@ -322,6 +388,120 @@ mod tests {
         assert_eq!(early(None, true, false, true), Early::Name("standard_targeting"));
         assert_eq!(early(None, true, true, false), Early::Pick);
         assert_eq!(early(None, false, false, false), Early::Pick);
+    }
+
+    /// 0x0070F640-0x0070F707: the pan's name ("panning" while the grab is under way, else "panning1") comes before
+    /// everything else, and the function then returns without reaching the hover.
+    #[test]
+    fn update_cursor_shape_0x0070f600_pans_first_and_leaves_the_hover() {
+        for (over, object, aiming) in [(false, false, false), (true, false, true), (false, true, false)] {
+            assert_eq!(early(Some(true), over, object, aiming), Early::Name("panning"));
+            assert_eq!(early(Some(false), over, object, aiming), Early::Name("panning1"));
+        }
+        for object in [None, Some(true), Some(false)] {
+            assert_eq!(cursor_hover_step(true, true, object, true, true), HoverStep::Untouched);
+            assert_eq!(
+                cursor_hover_step(true, false, object, false, false),
+                HoverStep::Untouched
+            );
+        }
+    }
+
+    /// 0x0070F709-0x0070F7AE: over the interface with no cursor object, the look target is cleared, and the cursor is
+    /// "standard_targeting" while aiming, else the empty name (the interface's own).
+    #[test]
+    fn update_cursor_shape_0x0070f600_over_the_interface_clears_the_look_and_asks_the_interface() {
+        assert_eq!(early(None, true, false, false), Early::Interface);
+        assert_eq!(early(None, true, false, true), Early::Name("standard_targeting"));
+        for (selecting, aiming) in [(false, false), (true, true), (true, false), (false, true)] {
+            assert_eq!(
+                cursor_hover_step(false, true, None, selecting, aiming),
+                HoverStep::Clear
+            );
+        }
+    }
+
+    /// 0x0070F72F: a cursor object over the interface (a portrait's party member) sends the choice on, to the object's
+    /// own cursor and its hover.
+    #[test]
+    fn update_cursor_shape_0x0070f600_a_portrait_object_is_not_the_interfaces() {
+        assert_eq!(early(None, true, true, false), Early::Pick);
+        assert_eq!(early(None, true, true, true), Early::Pick);
+        assert_eq!(
+            cursor_hover_step(false, true, Some(true), false, false),
+            HoverStep::Hover
+        );
+        assert_eq!(explore_pick(false, Some((4, true)), false, false), Picked::Object(4));
+    }
+
+    /// 0x0070F7B0-0x0070F7EF: the select button held is "standard_pressed" whatever is under the cursor, and the hover is
+    /// not reached.
+    #[test]
+    fn update_cursor_shape_0x0070f600_select_held_is_standard_pressed() {
+        for object in [None, Some((4, true)), Some((4, false))] {
+            for walkable in [false, true] {
+                assert_eq!(
+                    explore_pick(true, object, walkable, false),
+                    Picked::Name(STANDARD_PRESSED)
+                );
+            }
+        }
+        for object in [None, Some(true)] {
+            assert_eq!(
+                cursor_hover_step(false, false, object, true, false),
+                HoverStep::Untouched
+            );
+        }
+    }
+
+    /// 0x0070F7F4-0x0070FE1C: while an ability is aimed the hover is neither stepped nor cleared, over an object or the
+    /// ground.
+    #[test]
+    fn update_cursor_shape_0x0070f600_aiming_leaves_the_hover() {
+        for object in [None, Some(true), Some(false)] {
+            assert_eq!(
+                cursor_hover_step(false, false, object, false, true),
+                HoverStep::Untouched
+            );
+        }
+    }
+
+    /// 0x0070FE30-0x0070FE39: a cursor object `GetObjectById` does not find sets no cursor and leaves the hover.
+    #[test]
+    fn update_cursor_shape_0x0070f600_a_missing_object_sets_nothing() {
+        assert_eq!(explore_pick(false, Some((4, false)), true, true), Picked::Nothing);
+        assert_eq!(
+            cursor_hover_step(false, false, Some(false), false, false),
+            HoverStep::Untouched
+        );
+    }
+
+    /// 0x0070FE3F-0x0070FFAE: an object found steps the hover and takes the object's own cursor (`GetObjectCursorName`).
+    #[test]
+    fn update_cursor_shape_0x0070f600_an_object_takes_its_own_cursor_and_hovers() {
+        assert_eq!(explore_pick(false, Some((9, true)), false, true), Picked::Object(9));
+        assert_eq!(
+            cursor_hover_step(false, false, Some(true), false, false),
+            HoverStep::Hover
+        );
+    }
+
+    /// 0x0070FFB3-0x00710008: walkable ground clears the look target and is "standard", or "standard_pressed" while the
+    /// pre-move byte is armed.
+    #[test]
+    fn update_cursor_shape_0x0070f600_walkable_ground_is_standard() {
+        assert_eq!(explore_pick(false, None, true, false), Picked::Name(STANDARD));
+        assert_eq!(explore_pick(false, None, true, true), Picked::Name(STANDARD_PRESSED));
+        assert_eq!(cursor_hover_step(false, false, None, false, false), HoverStep::Clear);
+    }
+
+    /// 0x0071000D-0x007100D6: any other ground, or nothing picked, clears the look target and is "invalid_move", the
+    /// pre-move byte making no difference.
+    #[test]
+    fn update_cursor_shape_0x0070f600_other_ground_is_invalid_move() {
+        assert_eq!(explore_pick(false, None, false, false), Picked::Name(INVALID_MOVE));
+        assert_eq!(explore_pick(false, None, false, true), Picked::Name(INVALID_MOVE));
+        assert_eq!(cursor_hover_step(false, false, None, false, false), HoverStep::Clear);
     }
 
     /// A conversation hides the cursor when it has not moved for three seconds, and shows it on the next move

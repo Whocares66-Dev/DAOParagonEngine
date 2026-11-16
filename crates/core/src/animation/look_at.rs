@@ -1822,6 +1822,79 @@ mod tests {
         assert_eq!(hover, CursorHover::default());
     }
 
+    /// `UpdateCursorShape` 0x0070F600 at 0x0070FE4F-0x0070FE74: the same object counts its countdown down by the frame's
+    /// seconds times 1000, truncated, held at 0, and gives no look on that frame.
+    #[test]
+    fn update_cursor_shape_0x0070f600_counts_the_hover_down_by_truncated_ms() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut hover = CursorHover {
+            hovered: Some(7),
+            countdown: 100,
+        };
+        assert_eq!(hover.update(0.0509, Some((7, false)), &globals, &mut rng), None);
+        assert_eq!(hover.countdown, 50);
+        assert_eq!(hover.update(1.0, Some((7, false)), &globals, &mut rng), None);
+        assert_eq!(hover.countdown, 0);
+        assert_eq!(rng, Randoms::default(), "the countdown draws nothing");
+    }
+
+    /// 0x0070FE7F-0x0070FE9E: a countdown of 0 gives `SetLookAtTarget(object, 2)` and goes to -1, after which the same
+    /// object does nothing more.
+    #[test]
+    fn update_cursor_shape_0x0070f600_gives_the_look_at_zero_once() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut hover = CursorHover {
+            hovered: Some(7),
+            countdown: 0,
+        };
+        assert_eq!(
+            hover.update(0.016, Some((7, false)), &globals, &mut rng),
+            Some(Slot2::Set(7))
+        );
+        assert_eq!(hover.countdown, -1);
+        for _ in 0..3 {
+            assert_eq!(hover.update(0.016, Some((7, false)), &globals, &mut rng), None);
+            assert_eq!(hover.countdown, -1);
+        }
+    }
+
+    /// 0x0070FEA9-0x0070FF7C: a new object is remembered with a countdown of `RandomBelow(max - min) + min`, the globals
+    /// rows 8 and 7 each truncated to an int, drawn from the shared stream.
+    #[test]
+    fn update_cursor_shape_0x0070f600_draws_a_new_objects_delay_from_the_truncated_globals() {
+        let globals = Globals {
+            hover_delay: (100.7, 300.9),
+            ..Globals::shipped()
+        };
+        let mut rng = Randoms::default();
+        let mut expected = rng;
+        let delay = expected.random_below(200) as i32 + 100;
+        let mut hover = CursorHover {
+            hovered: Some(7),
+            countdown: -1,
+        };
+        assert_eq!(hover.update(0.016, Some((9, false)), &globals, &mut rng), None);
+        assert_eq!(hover.hovered, Some(9));
+        assert_eq!(hover.countdown, delay);
+        assert_eq!(rng, expected);
+    }
+
+    /// 0x0070FEB8-0x0070FEC7: a new object whose stealth word (+0x7F0) is set calls `ClearCursorLookTarget` and draws no delay.
+    #[test]
+    fn update_cursor_shape_0x0070f600_clears_the_look_for_a_stealthed_new_object() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut hover = CursorHover::default();
+        assert_eq!(
+            hover.update(0.016, Some((9, true)), &globals, &mut rng),
+            Some(Slot2::Clear)
+        );
+        assert_eq!(hover.hovered, None);
+        assert_eq!(rng, Randoms::default());
+    }
+
     fn parts(has_clips: [bool; 3]) -> Parts {
         Parts::new(PartConfig::shipped(), has_clips.map(|h| h.then_some(6.0)))
     }
