@@ -1084,6 +1084,7 @@ mod tests {
         }
         assert_eq!(ids(&list.release_others(11, 13)), [10, 12]);
         assert!(list.is_bound(11) && list.is_bound(13));
+        assert!(!list.is_bound(10) && !list.is_bound(12));
         assert_eq!(
             list.remove(11),
             (
@@ -1095,5 +1096,51 @@ mod tests {
                 true
             )
         );
+    }
+
+    /// 0x007F0C29: the release is `ReleaseParticipant` (0x007F0790) on each record, so the released stay listed (still
+    /// frozen, `HasParticipant` 0x007F0930) and are marked: the next no-cut line's `RemoveMarked` erases them.
+    #[test]
+    fn a_stage_at_current_location_release_leaves_the_released_listed_and_marked() {
+        let mut list = Participants::default();
+        for id in [10, 11, 12] {
+            list.bind_participant(id);
+        }
+        list.release_others(11, 12);
+        assert_eq!(list.ids(), [10, 11, 12]);
+        assert_eq!(list.remove_marked(), (Vec::new(), vec![10]));
+        assert_eq!(list.ids(), [11, 12]);
+    }
+
+    /// 0x007F0790 acts only on a bound record: a listed participant no cut has bound (added, as a line's speaker is by
+    /// `PlayLine`) is passed over by the release, and its record stays unmarked.
+    #[test]
+    fn a_stage_at_current_location_release_passes_over_the_unbound() {
+        let mut list = Participants::default();
+        list.add_participant(10);
+        list.bind_participant(11);
+        list.bind_participant(12);
+        assert_eq!(ids(&list.release_others(12, crate::OBJECT_INVALID)), [11]);
+        assert_eq!(list.remove_marked(), (Vec::new(), vec![11]));
+        assert_eq!(list.ids(), [10, 12]);
+    }
+
+    /// 0x007F0BDC and 0x007F0C15: two separate tests against the record's id, so a player of none (the ambient switch's
+    /// OBJECT_INVALID) keeps no one but the speaker, and a speaker who is the player keeps just that one.
+    #[test]
+    fn a_stage_at_current_location_release_keeps_only_the_speaker_without_a_player() {
+        let mut list = Participants::default();
+        for id in [10, 11, 12] {
+            list.bind_participant(id);
+        }
+        assert_eq!(ids(&list.release_others(11, crate::OBJECT_INVALID)), [10, 12]);
+        assert!(list.is_bound(11));
+
+        let mut list = Participants::default();
+        for id in [10, 11, 12] {
+            list.bind_participant(id);
+        }
+        assert_eq!(ids(&list.release_others(12, 12)), [10, 11]);
+        assert!(list.is_bound(12));
     }
 }

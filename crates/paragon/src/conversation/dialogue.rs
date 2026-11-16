@@ -360,6 +360,11 @@ impl Dialogue {
         self.0.as_ref().map_or_else(Vec::new, |p| p.participants.bound_ids())
     }
 
+    /// The conversation's player participant (+0x30, core's `Playing::player`), none where no conversation plays.
+    pub fn player(&self) -> u32 {
+        self.0.as_ref().map_or(paragon_core::OBJECT_INVALID, |p| p.player)
+    }
+
     /// The participants its line cuts bind and let go (cutscene.rs).
     pub fn participants_mut(&mut self) -> Option<&mut Participants> {
         self.0.as_mut().map(|p| &mut p.state.participants)
