@@ -431,6 +431,81 @@ mod tests {
         assert_eq!(interface_default(true, None, None, true, s(STANDARD)), STANDARD);
     }
 
+    /// `ScaleformManager::Update` 0x00516760: with no movie under the pointer and no capture (`MouseOverInterface`
+    /// 0x00511420 false, the jump at 0x0051684B), the default is set to "standard" (0x00AE0DB8, slot 0x114 at 0x005168E2),
+    /// whatever was kept and whatever a front movie asked for.
+    #[test]
+    fn update_0x00516760_off_the_interface_sets_standard() {
+        for kept in ["Hand", "ibeam", "", STANDARD] {
+            assert_eq!(interface_default(false, None, None, false, s(kept)), STANDARD);
+            assert_eq!(
+                interface_default(false, None, Some(s("Hand")), false, s(kept)),
+                STANDARD
+            );
+        }
+    }
+
+    /// 0x0051687A..0x00516898: a capture movie (+0xA0) gives its cursor over the front movie's, and with the pointer over no
+    /// movie, since the capture alone makes `MouseOverInterface` true (0x00511438).
+    #[test]
+    fn update_0x00516760_the_capture_movies_cursor_wins() {
+        assert_eq!(
+            interface_default(true, Some(s("panning_h")), Some(s("Hand")), false, s(STANDARD)),
+            "panning_h"
+        );
+        assert_eq!(
+            interface_default(false, Some(s("panning_h")), None, false, s(STANDARD)),
+            "panning_h"
+        );
+        assert_eq!(
+            interface_default(true, Some(s("")), Some(s("Hand")), false, s(STANDARD)),
+            ""
+        );
+    }
+
+    /// 0x0051686D..0x005168AF: over the interface with no capture, the default is the front movie's cursor (the hit list's
+    /// back), its empty name included.
+    #[test]
+    fn update_0x00516760_without_a_capture_takes_the_front_movies_cursor() {
+        assert_eq!(
+            interface_default(true, None, Some(s("ibeam")), false, s(STANDARD)),
+            "ibeam"
+        );
+        assert_eq!(
+            interface_default(true, None, Some(s(STANDARD)), false, s("Hand")),
+            STANDARD
+        );
+        assert_eq!(interface_default(true, None, Some(s("")), false, s("Hand")), "");
+    }
+
+    /// `TEST EDX, EDX / JZ` at 0x0051689C: over the interface with no capture and an empty hit list nothing is set; the kept
+    /// default stays as it is, an empty one too.
+    #[test]
+    fn update_0x00516760_with_no_movie_to_ask_keeps_the_last_default() {
+        for kept in ["Hand", "", STANDARD] {
+            assert_eq!(interface_default(true, None, None, false, s(kept)), kept);
+        }
+    }
+
+    /// Each of the update's three sets goes through slot 0x114 (`SetDefaultCursorName` 0x0060BBC0): while dragging every
+    /// one is [`DRAG_CURSOR`], "standard" included; with no drag each is the name as asked.
+    #[test]
+    fn update_0x00516760_every_set_goes_through_set_default_cursor_name() {
+        let sets = [
+            (false, None, None),
+            (true, Some(s("panning_h")), Some(s("Hand"))),
+            (true, None, Some(s("Hand"))),
+        ];
+        let plain = [STANDARD, "panning_h", "Hand"];
+        for ((under, capture, front), name) in sets.into_iter().zip(plain) {
+            assert_eq!(
+                interface_default(under, capture.clone(), front.clone(), true, s("kept")),
+                DRAG_CURSOR
+            );
+            assert_eq!(interface_default(under, capture, front, false, s("kept")), name);
+        }
+    }
+
     /// What outranks the interface's cursor in the explore mode: the middle button's pan, then an ability being aimed; and
     /// a cursor object (a party member under a portrait) sends the choice to the object's own cursor, not the movie's.
     #[test]

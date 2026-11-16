@@ -582,6 +582,56 @@ pub fn gui_scene_on_notified(
 mod tests {
     use super::*;
 
+    /// `ScaleformManager::Update` 0x00516760: the keys and text (`SendKeysAndText` 0x00514C90 at 0x00516789) are sent before
+    /// the moves (`SendMouseMoves` 0x00515680 at 0x0051679A), so they go to the front movie of the last update's hit list; the
+    /// moves then make this frame's list.
+    #[test]
+    fn update_0x00516760_sends_keys_to_the_last_updates_front_then_moves() {
+        let shown = MovieInfo {
+            flags: 0,
+            state: STATE_SHOWN,
+        };
+        let movies = [shown, shown];
+        let mut p = Pointer::default();
+        p.send_mouse_moves((5, 5), vec![0, 1], &movies, [false; 3]);
+        // The next frame: the pointer is now over movie 0 alone.
+        let keys_to = p.front();
+        p.send_mouse_moves((6, 6), vec![0], &movies, [false; 3]);
+        assert_eq!(keys_to, Some(1));
+        assert_eq!(p.front(), Some(0));
+    }
+
+    /// `GuiMovie::IsShown` 0x005184D0 gates the update's step (`JZ` at 0x00516808): a hidden movie (`HideMovie` 0x00511990)
+    /// gets its last zero-time step and is then made inactive, so the update no longer steps it.
+    #[test]
+    fn update_0x00516760_steps_no_hidden_movie() {
+        let calls = hide_movie(true);
+        assert_eq!(calls.last(), Some(&HideCall::Inactive));
+        let steps: Vec<_> = calls.iter().filter(|c| matches!(c, HideCall::Step(_))).collect();
+        assert_eq!(steps, [&HideCall::Step(HIDE_STEP)]);
+    }
+
+    /// `RemoveUnshownMovies` 0x00515320 (at 0x005168FE): a destroyed movie leaves the hit list, the drag list and the
+    /// capture; the others stay.
+    #[test]
+    fn update_0x00516760_removes_an_unshown_movie_from_the_lists() {
+        let shown = MovieInfo {
+            flags: 0,
+            state: STATE_SHOWN,
+        };
+        let movies = [shown, shown, shown];
+        let mut p = Pointer::default();
+        p.send_mouse_moves((5, 5), vec![0, 1], &movies, [false; 3]);
+        p.mouse_down_targets(false);
+        p.start_dragging(1, [true, false, false]);
+        assert_eq!(p.capture, Some(1));
+        p.forget(1);
+        assert_eq!(p.hits(), [0]);
+        assert!(p.drag.is_empty());
+        assert_eq!(p.capture, None);
+        assert_eq!(p.front(), Some(0));
+    }
+
     /// `StopMovie` 0x00511940 with no movie found: the branch at 0x00511952 skips everything, whatever is held and wherever
     /// the pointer is.
     #[test]
