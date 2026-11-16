@@ -1646,12 +1646,13 @@ fn bind(
                 // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29; character::CUT_WORN).
                 o.state
                     .insert(paragon_core::animation::character::CUT_WORN, i32::from(actor.inventory));
-                // BindObjectToActor (the caller of ApplyHenchmanActions): only while the player has no henchman actor
-                // yet (+0x22C == 0), the cut having a henchman tag (+0x224), and the object's tag is it (the compare at +0x210).
-                if playing.henchman.is_none()
-                    && !playing.cut.henchman_tag.is_empty()
-                    && o.tag.eq_ignore_ascii_case(&playing.cut.henchman_tag)
-                {
+                // BindObjectToActor (0x007E30B0, the caller of ApplyHenchmanActions): core's rule.
+                if rules::player::bind_object_to_actor_takes_henchman(
+                    playing.henchman,
+                    &playing.cut.henchman_tag,
+                    o.kind,
+                    &o.tag,
+                ) {
                     playing.henchman = Some(i);
                     henchman_bound = true;
                 }

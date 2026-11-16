@@ -60,7 +60,7 @@ impl Paired {
 /// Left: the bind record's put-back byte (+0x38, LoadCutscene's `PUSH 1` at 0x0066D4C1, stored at 0x007E328F), which the
 /// release works out itself ([`super::bind_put_back`]); the object's fade reset and its +0x23D cleared (0x007E30E1,
 /// 0x007E310B), the renderer's; and the player's henchman actor taken where the creature's tag is the cut's henchman tag
-/// (0x007E319B..0x007E31CF), which the host's bind does for every creature it binds.
+/// (0x007E319B..0x007E31CF, [`bind_object_to_actor_takes_henchman`]), which the host's bind asks for every object it binds.
 pub fn bind_object_id_to_actor_by_tag(
     world: &World,
     names: &[&str],
@@ -85,6 +85,20 @@ pub fn bind_object_id_to_actor_by_tag(
         _ => actor.null_model = true,                          // the `JZ` at 0x007E312D
     }
     true
+}
+
+/// Whether `CutscenePlayer::BindObjectToActor` (0x007E30B0) makes the actor it binds the cut's henchman actor (+0x22C, set at
+/// 0x007E31C9 before `ApplyHenchmanActions` 0x007DF120 is called at 0x007E31CF): only for a creature (the object's slot 0x10,
+/// the branch at 0x007E3189; a placeable's at 0x007E31D6 never asks), only while the player has none yet (+0x22C zero,
+/// 0x007E31A8) and the cut names a henchman tag (+0x224, the tag's length, 0x007E319B), and only where the creature's tag
+/// (+0xB8) is that tag (+0x210) exactly (`std::operator==` 0x004C0DE0 at 0x007E31BE, a `wstring::compare`: with case).
+pub fn bind_object_to_actor_takes_henchman(
+    henchman: Option<usize>,
+    henchman_tag: &str,
+    kind: ObjectType,
+    tag: &str,
+) -> bool {
+    kind == ObjectType::Creature && henchman.is_none() && !henchman_tag.is_empty() && tag == henchman_tag
 }
 
 /// The object an actor's mapping tag binds where LoadCutscene mapped it none
@@ -795,6 +809,59 @@ mod tests {
         assert_eq!(paired[2].object(), None);
         assert_eq!(paired[3].object(), None);
         assert_eq!(bound_object(&world, "a", &[], &mut taken), Some(a));
+    }
+
+    /// `BindObjectToActor` 0x007E30B0 (0x007E319B..0x007E31CF): a creature whose tag is the cut's henchman tag, exactly and
+    /// with case (`std::operator==` 0x004C0DE0), while the cut names one and has no henchman actor, takes it; a tag that
+    /// differs in case or at all does not, nor does any creature where the cut names no tag.
+    #[test]
+    fn bind_object_to_actor_0x007e30b0_a_creature_of_the_henchman_tag_takes_the_henchman_actor() {
+        let creature = ObjectType::Creature;
+        assert!(bind_object_to_actor_takes_henchman(
+            None,
+            "gen00fl_dog",
+            creature,
+            "gen00fl_dog"
+        ));
+        assert!(!bind_object_to_actor_takes_henchman(
+            None,
+            "gen00fl_dog",
+            creature,
+            "GEN00FL_DOG"
+        ));
+        assert!(!bind_object_to_actor_takes_henchman(
+            None,
+            "gen00fl_dog",
+            creature,
+            "gen00fl_dog2"
+        ));
+        assert!(!bind_object_to_actor_takes_henchman(None, "", creature, ""));
+        assert!(!bind_object_to_actor_takes_henchman(None, "", creature, "gen00fl_dog"));
+    }
+
+    /// 0x007E31A8: with a henchman actor already held (+0x22C not zero) a later creature of the tag does not take it.
+    #[test]
+    fn bind_object_to_actor_0x007e30b0_the_first_henchman_actor_is_kept() {
+        assert!(!bind_object_to_actor_takes_henchman(
+            Some(0),
+            "gen00fl_dog",
+            ObjectType::Creature,
+            "gen00fl_dog"
+        ));
+    }
+
+    /// 0x007E3189: the henchman test is on the creature branch alone; a placeable (slot 0x24's branch at 0x007E31D6), or an
+    /// object of another kind (the null model at 0x007E32F8), of the tag never takes the henchman actor.
+    #[test]
+    fn bind_object_to_actor_0x007e30b0_only_a_creature_takes_the_henchman_actor() {
+        for kind in [ObjectType::Placeable, ObjectType::Waypoint] {
+            assert!(!bind_object_to_actor_takes_henchman(
+                None,
+                "gen00fl_dog",
+                kind,
+                "gen00fl_dog"
+            ));
+        }
     }
 
     /// The digits of a `HENCHMAN` tag are read as the exe's `wcstol(s, 0, 0)` reads them (0x004C0950), which a script's
