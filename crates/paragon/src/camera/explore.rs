@@ -396,14 +396,9 @@ pub(crate) fn place(
         space: space_of(controlled),
     };
     tactical_step(&mut game, &view, &watched, ground.sweeps(), dt);
-    // While the focus's ease runs that is the focus, with no pan or party's height.
-    let rise = game.pan_rise_in_focus(t);
-    let focus = game
-        .step_ease(live.core(), dt)
-        .unwrap_or(Vec3::new(live.x + game.pan.x, live.y + game.pan.y, focus_z + rise).core());
-    game.focus = Some(focus);
+    // The rest of `UpdateFocus` (0x00771250): the ease's place, or the creature's with the pan and the party's height.
+    let focus = game.update_focus(live.core(), dt);
     crate::camera::publish_focus(game.focus);
-    game.target_was = Some(Vec2::new(live.x, live.y).core());
     let focus = focus.glam();
     // The explore update's last step before the rig's: a blocked tactical view lets go (`ReleaseBlockedTactical` 0x0076FBC0).
     game.release_blocked_tactical(ground.sweeps());

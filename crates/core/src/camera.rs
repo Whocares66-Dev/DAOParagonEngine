@@ -630,7 +630,7 @@ pub struct Camera {
     pub pan: Vec2,
     /// The pan's height (its z lane, +0x108), which [`Camera::pan`] leaves out: `PullToParty` (0x0076FDD0) moves it along
     /// with x and y, the way to the member being 3D (0x0077000C); `ClearPan` zeroes it; its square counts in the pull's
-    /// least pan (0x0076FE01); and the focus takes it ([`Camera::pan_rise_in_focus`]).
+    /// least pan (0x0076FE01); and the focus takes it ([`Camera::update_focus`]).
     pub pan_rise: f32,
     /// The pan the player's input asks for this frame (an arrow, the screen's edge or the middle button's grab, without the
     /// act button): the frame's `TacticalStep` goes to `PlayerPan` with it, and takes it.
@@ -642,8 +642,8 @@ pub struct Camera {
     /// The pivot's height, eased to the creature's (`CameraControllerBase::GetPivotOffset` 0x007EDC40 gives it as (0, 0, h)).
     pub height: f32,
     /// The party's height the tactical blend takes the focus to (the controller's +0xE8), eased. The constructor starts it
-    /// at 0 (`CameraControllerExplore` 0x0076F890, 0x0076FA3A), from which the first steps ease it; none is the explore
-    /// reset's snap (its step of 65505 s, [`Camera::target_entered`]), which the next step places at the party's height.
+    /// at 0 (`CameraControllerExplore` 0x0076F890, 0x0076FA3A), from which the steps ease it ([`Camera::step_party_height`],
+    /// the explore reset's a step of 65505 s, [`Camera::target_entered`]); none would be a party at its height at once.
     pub party_z: Option<f32>,
     /// The orbit's yaw and pitch speeds, and the A/D turn's ramp.
     pub yaw_speed: f32,
@@ -888,12 +888,34 @@ impl Camera {
         }
     }
 
-    /// What the pan's height adds to the focus's height at the view blend `t` ([`Camera::toward_tactical`]):
-    /// `UpdateFocus` (0x00771250) adds the whole focus offset (`GetFocusOffset` 0x0076EBB0, 0x007712F5) to the creature's
-    /// place, then under the close view's zoom blends its height toward the party's by `t` (0x0077132A..0x0077133E), so the
-    /// pan's height is kept times 1 - t.
-    pub fn pan_rise_in_focus(&self, t: f32) -> f32 {
-        (1.0 - t) * self.pan_rise
+    /// `CameraControllerExplore::UpdateFocus` (0x00771250) after its `TacticalStep` ([`tactical_step`], 0x007712B3): the
+    /// orbit's focus for the frame, the controlled creature at `live`, `dt` the frame's seconds.
+    /// - The focus's ease is stepped (`StepFocusEase` 0x0076FB60, [`Camera::step_ease`]; its height ramp is
+    ///   [`Camera::step_height_ramp`]). While it runs (+0x188, 0x007712C7) the focus is the ease's place (+0x160), with
+    ///   no pan and no party's height.
+    /// - Else it is the creature's place plus the focus offset (`GetFocusOffset` 0x0076EBB0: the pan and its height,
+    ///   0x007712EB..0x007712F5); under [`CLOSE_VIEW_ZOOM`] of the eased zoom (`Zoom` 0x007EE7E0, the `FCOMPP` at
+    ///   0x00771310: at or above it, or a NaN, skips) its height is `(1 - t) x z + party x t`, `t` being `GetViewBlend(true)`
+    ///   ([`Camera::toward_tactical`]) and the party's height +0xE8 ([`Camera::party_z`]), worked wide and stored as a
+    ///   float once (0x0077132A..0x0077133E).
+    ///
+    /// The focus is kept (+0x70, 0x00771479; [`Camera::focus`]) and the creature's place as the last target's (+0x80,
+    /// 0x0077148F; [`Camera::target_was`]).
+    pub fn update_focus(&mut self, live: Vec3, dt: f32) -> Vec3 {
+        let focus = self.step_ease(live, dt).unwrap_or_else(|| {
+            let mut base = Vec3::new(live.x + self.pan.x, live.y + self.pan.y, live.z + self.pan_rise);
+            if self.zoom < CLOSE_VIEW_ZOOM {
+                let t = f64::from(self.toward_tactical());
+                // The party's height is always some: the constructor's 0 (0x0076FA3A), then the eases' steps.
+                if let Some(party) = self.party_z {
+                    base.z = ((1.0 - t) * f64::from(base.z) + f64::from(party) * t) as f32;
+                }
+            }
+            base
+        });
+        self.focus = Some(focus);
+        self.target_was = Some(Vec2::new(live.x, live.y));
+        focus
     }
 
     /// After a conversation the zoom is snapped to the setting (CAMERA.md "After a conversation", `GameModeDialog::Leave`):
@@ -5110,19 +5132,6 @@ mod tests {
         assert_eq!(game.grab, Some((GRAB_PIXEL, PAN_HELD + by)));
     }
 
-    /// `UpdateFocus` (0x00771250) on the pull's height: the focus offset's height is added to the creature's, then blended
-    /// toward the party's height by t under the close view's zoom (0x0077132A..0x0077133E): kept times 1 - t.
-    #[test]
-    fn update_focus_keeps_the_pan_height_times_one_less_the_blend() {
-        let game = Camera {
-            pan_rise: 2.0,
-            ..tactical_camera()
-        };
-        assert_eq!(game.pan_rise_in_focus(0.0), 2.0);
-        assert_eq!(game.pan_rise_in_focus(0.25), 1.5);
-        assert_eq!(game.pan_rise_in_focus(1.0), 0.0);
-    }
-
     /// `ClearPan` (0x0076EC00) zeroes the pan's height (+0x108) with x and y, so the next pull finds no pan and zeroes the
     /// speed.
     #[test]
@@ -8030,6 +8039,116 @@ mod tests {
         assert_eq!(fade.value, 1.0);
         fade.follow(true, true, 0.0);
         assert_eq!(fade.value, 0.0);
+    }
+
+    /// Fixture: a camera for `UpdateFocus` with the given eased zoom, a pan of (1, 2), a pan height of 1 and the party's
+    /// height at 9.
+    fn focus_camera(zoom: f32) -> Camera {
+        Camera {
+            zoom,
+            setting: zoom,
+            pan: Vec2::new(1.0, 2.0),
+            pan_rise: 1.0,
+            party_z: Some(9.0),
+            ..Camera::default()
+        }
+    }
+
+    /// Fixture: the controlled creature's place.
+    const FOCUS_LIVE: Vec3 = Vec3::new(4.0, 0.0, 2.0);
+
+    /// `UpdateFocus` (0x007712C7..0x007712D8): while the ease runs after its step the focus is the ease's place, the pan,
+    /// its height and the party's height left out, whatever the zoom.
+    #[test]
+    fn update_focus_0x00771250_is_the_eases_place_while_it_runs() {
+        for zoom in [1.0, -1.0] {
+            let mut cam = Camera {
+                easing: Some((Vec3::ZERO, 0.0, 1.0)),
+                ..focus_camera(zoom)
+            };
+            let focus = cam.update_focus(FOCUS_LIVE, 0.5);
+            // Halfway through the sine ease: halfway from the start to the creature.
+            assert!(
+                focus.distance(Vec3::new(2.0, 0.0, 1.0)) < 1e-5,
+                "zoom {zoom}: {focus:?}"
+            );
+            assert_eq!(cam.eased_at, Some(focus));
+        }
+    }
+
+    /// `UpdateFocus` reads the ease's flag (+0x188, 0x007712C7) after `StepFocusEase` (0x007712C2): an ease that ends with
+    /// this frame's step gives the creature's place with the pan, not the ease's end.
+    #[test]
+    fn update_focus_0x00771250_an_ease_ending_this_frame_gives_the_creature_and_pan() {
+        let mut cam = Camera {
+            easing: Some((Vec3::ZERO, 0.9, 1.0)),
+            ..focus_camera(1.0)
+        };
+        let focus = cam.update_focus(FOCUS_LIVE, 0.2);
+        assert_eq!(cam.easing, None);
+        assert_eq!(focus, Vec3::new(5.0, 2.0, 3.0));
+    }
+
+    /// `UpdateFocus` with no ease at or above `CLOSE_VIEW_ZOOM` (JNZ 0x00771317 taken): the creature's place plus the
+    /// focus offset (`GetFocusOffset` 0x0076EBB0: the pan and its height), the party's height not blended in.
+    #[test]
+    fn update_focus_0x00771250_close_view_is_the_creature_plus_the_offset() {
+        for zoom in [CLOSE_VIEW_ZOOM, 1.0] {
+            let mut cam = focus_camera(zoom);
+            assert_eq!(
+                cam.update_focus(FOCUS_LIVE, 0.1),
+                Vec3::new(5.0, 2.0, 3.0),
+                "zoom {zoom}"
+            );
+        }
+    }
+
+    /// `UpdateFocus` (0x0077131D..0x0077133E) under `CLOSE_VIEW_ZOOM`: the height is (1 - t) x (creature + pan height) +
+    /// party x t, t = `GetViewBlend(true)`; x and y keep the pan. At the tactical end (t = 1) it is the party's height; at
+    /// -0.25 (t = 0.5) the mean of 3 and 9.
+    #[test]
+    fn update_focus_0x00771250_blends_the_height_toward_the_party_under_the_close_view() {
+        let mut tactical = focus_camera(-1.0);
+        assert_eq!(tactical.update_focus(FOCUS_LIVE, 0.1), Vec3::new(5.0, 2.0, 9.0));
+        let mut mid = focus_camera(-0.25);
+        assert_eq!(mid.toward_tactical(), 0.5);
+        assert_eq!(mid.update_focus(FOCUS_LIVE, 0.1), Vec3::new(5.0, 2.0, 6.0));
+    }
+
+    /// `UpdateFocus` (0x007712FD, `Zoom` 0x007EE7E0): the blend is the eased zoom's, not the setting's.
+    #[test]
+    fn update_focus_0x00771250_blends_by_the_eased_zoom_not_the_setting() {
+        let mut close = Camera {
+            setting: -1.0,
+            ..focus_camera(1.0)
+        };
+        assert_eq!(close.update_focus(FOCUS_LIVE, 0.1).z, 3.0);
+        let mut far = Camera {
+            setting: 1.0,
+            ..focus_camera(-1.0)
+        };
+        assert_eq!(far.update_focus(FOCUS_LIVE, 0.1).z, 9.0);
+    }
+
+    /// `UpdateFocus` (0x0077130A..0x00771317): a NaN eased zoom compares unordered and skips the blend.
+    #[test]
+    fn update_focus_0x00771250_a_nan_zoom_skips_the_blend() {
+        let mut cam = focus_camera(f32::NAN);
+        assert_eq!(cam.update_focus(FOCUS_LIVE, 0.1), Vec3::new(5.0, 2.0, 3.0));
+    }
+
+    /// `UpdateFocus` (0x00771479..0x0077148F): the focus is kept (+0x70, copied to the stream viewer's +0xC0) and the
+    /// creature's place is the last target's (+0x80).
+    #[test]
+    fn update_focus_0x00771250_keeps_the_focus_and_the_creatures_place() {
+        let mut cam = Camera {
+            focus: None,
+            target_was: None,
+            ..focus_camera(1.0)
+        };
+        let focus = cam.update_focus(FOCUS_LIVE, 0.1);
+        assert_eq!(cam.focus, Some(focus));
+        assert_eq!(cam.target_was, Some(Vec2::new(4.0, 0.0)));
     }
 
     /// `GameModeExplore::HandleMessage_CameraZoomInMessage` (0x0070BD70 over `AddWheelZoomIn` 0x007EDB60, the ADD at
