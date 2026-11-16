@@ -379,6 +379,125 @@ mod tests {
         assert!((box_.max.x - 0.1).abs() < 1e-6 && (box_.min.x + 0.9).abs() < 1e-6);
     }
 
+    /// Fixture: a hull wide enough to hold nothing back.
+    fn wide_hull() -> Bounds {
+        Bounds {
+            min: splat(-100.0),
+            max: splat(100.0),
+        }
+    }
+
+    /// Fixture: a hull of x and y from -5 to 5 and z from -1 to 1.
+    fn small_hull() -> Bounds {
+        Bounds {
+            min: Vec3::new(-5.0, -5.0, -1.0),
+            max: Vec3::new(5.0, 5.0, 1.0),
+        }
+    }
+
+    /// AddSphere 0x00452570 (0x00452574 to 0x00452734): x and y take the sphere's sides, centre less and plus the
+    /// radius as given, the box's min the least and max the greatest of it and what it held.
+    #[test]
+    fn add_sphere_0x00452570_takes_the_spheres_sides_in_x_and_y() {
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &wide_hull(), 0.0, Vec3::new(1.0, 2.0, 3.0), 2.0);
+        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (-1.0, 3.0, 0.0, 4.0));
+        add_sphere(&mut box_, &wide_hull(), 0.0, Vec3::new(-5.0, 3.0, 3.0), 1.0);
+        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (-6.0, 3.0, 0.0, 4.0));
+    }
+
+    /// AddSphere 0x00452570 (0x004525AD, 0x0045261C, 0x0045268C, 0x004526FC): x and y are held in the hull, a min never
+    /// below the hull's and a max never above it.
+    #[test]
+    fn add_sphere_0x00452570_holds_x_and_y_in_the_hull() {
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &small_hull(), 0.0, Vec3::ZERO, 10.0);
+        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (-5.0, 5.0, -5.0, 5.0));
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &small_hull(), 0.0, Vec3::new(4.0, -4.0, 0.0), 3.0);
+        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (1.0, 5.0, -5.0, -1.0));
+    }
+
+    /// AddSphere 0x00452570 (0x00452743 to 0x004527A8): z's sun side takes centre plus radius, capped at the hull's sun side
+    /// plus the margin (+0x288 + +0x6B0, 0x00452768): within the margin it passes the hull, beyond it it stops there.
+    #[test]
+    fn add_sphere_0x00452570_lets_zs_sun_side_pass_the_hull_by_the_margin() {
+        let margin = 6.0;
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &small_hull(), margin, Vec3::new(0.0, 0.0, 2.0), 1.0);
+        assert_eq!(box_.max.z, 3.0, "past the hull's 1, within the margin");
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &small_hull(), margin, Vec3::new(0.0, 0.0, 30.0), 3.0);
+        assert_eq!(
+            box_.max.z,
+            1.0 + margin,
+            "capped at the hull's sun side plus the margin"
+        );
+    }
+
+    /// AddSphere 0x00452570 (0x004527B6 to 0x0045281E): z's far side takes centre less radius, held up at the hull's far
+    /// side (+0x298, 0x004527E6), whatever the margin.
+    #[test]
+    fn add_sphere_0x00452570_holds_zs_far_side_in_the_hull() {
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &small_hull(), 6.0, Vec3::new(0.0, 0.0, -9.0), 1.0);
+        assert_eq!(box_.min.z, -1.0);
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &small_hull(), 6.0, Vec3::ZERO, 0.5);
+        assert_eq!(box_.min.z, -0.5);
+    }
+
+    /// AddSphere 0x00452570 (0x00452824 to 0x004528BC): x and y are made at least [`LEAST_THICKNESS`] thick, min =
+    /// min(min, max - 1) and then max = max(max, min + 1): a thin box keeps its max and moves its min.
+    #[test]
+    fn add_sphere_0x00452570_makes_x_and_y_a_metre_thick_on_the_min_side() {
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &wide_hull(), 0.0, Vec3::new(2.0, -3.0, 0.0), 0.25);
+        assert_eq!((box_.min.x, box_.max.x), (2.25 - LEAST_THICKNESS, 2.25));
+        assert_eq!((box_.min.y, box_.max.y), (-2.75 - LEAST_THICKNESS, -2.75));
+    }
+
+    /// AddSphere 0x00452570: a sphere wholly outside the hull in x is clamped to an inverted box, which the tail
+    /// (0x00452824) turns into one a metre thick, its min its max less 1: on the hull's high side min 4 and max 5, on its
+    /// low side the box lies past the hull, at the sphere's clamped side.
+    #[test]
+    fn add_sphere_0x00452570_leaves_a_sphere_outside_the_hull_a_metre_thick() {
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &small_hull(), 0.0, Vec3::new(20.0, 0.0, 0.0), 1.0);
+        assert_eq!((box_.min.x, box_.max.x), (5.0 - LEAST_THICKNESS, 5.0));
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &small_hull(), 0.0, Vec3::new(-20.0, 0.0, 0.0), 1.0);
+        assert_eq!((box_.min.x, box_.max.x), (-19.0 - LEAST_THICKNESS, -19.0));
+        assert!(box_.min.x <= box_.max.x);
+    }
+
+    /// AddSphere 0x00452570 (0x004528C2 to 0x00452900): z gets no thickness; its tail lines leave a thin z as the clamps gave it.
+    #[test]
+    fn add_sphere_0x00452570_leaves_z_thin() {
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &wide_hull(), 0.0, Vec3::ZERO, 0.25);
+        assert_eq!((box_.min.z, box_.max.z), (-0.25, 0.25));
+    }
+
+    /// AddSphere 0x00452570: spheres add up into one box, each widening what the last left; with no thickening it is the
+    /// same box whichever goes first.
+    #[test]
+    fn add_sphere_0x00452570_adds_spheres_up_in_either_order() {
+        let a = (Vec3::new(1.0, 2.0, 3.0), 2.0);
+        let b = (Vec3::new(-4.0, 0.0, -1.0), 1.5);
+        let mut ab = EMPTY;
+        add_sphere(&mut ab, &wide_hull(), 0.0, a.0, a.1);
+        add_sphere(&mut ab, &wide_hull(), 0.0, b.0, b.1);
+        let mut ba = EMPTY;
+        add_sphere(&mut ba, &wide_hull(), 0.0, b.0, b.1);
+        add_sphere(&mut ba, &wide_hull(), 0.0, a.0, a.1);
+        assert_eq!(ab, ba);
+        assert_eq!(
+            (ab.min, ab.max),
+            (Vec3::new(-5.5, -1.5, -2.5), Vec3::new(3.0, 4.0, 5.0))
+        );
+    }
+
     fn caster_bounds(min: Vec3, max: Vec3, cast: bool) -> CasterBounds {
         CasterBounds { min, max, cast }
     }
