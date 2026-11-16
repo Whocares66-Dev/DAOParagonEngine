@@ -1570,6 +1570,26 @@ mod tests {
         assert!(effects.area[0].floats[0].ramp.is_none());
     }
 
+    /// SetValue 0x0045ED90 clears the ramp's running byte (+0x54, 0x0045ED97): the value set reads at once, from either
+    /// caller's path, and a later frame's advance does not bring the stopped ramp back.
+    #[test]
+    fn set_value_0x0045ed90_stops_a_running_ramp() {
+        let mut effects = Effects::default();
+        let mut this = holding(3.0);
+        this.blend_from(&holding(1.0), 2.0);
+        this.set_value("Value", 7.0);
+        assert!(this.floats[0].ramp.is_none());
+        assert_eq!(this.get("Value"), 7.0);
+        this.blend_from(&holding(1.0), 2.0);
+        this.set_from_layout("value", 5.0);
+        assert!(this.floats[0].ramp.is_none());
+        assert_eq!(this.get("Value"), 5.0);
+        effects.area = vec![this];
+        effects.begin_frame(1.0, false);
+        assert!(effects.area[0].floats[0].ramp.is_none());
+        assert_eq!(effects.area[0].get("Value"), 5.0);
+    }
+
     /// An instance of an effect named "x" with one float, `Value`, set to `value`.
     fn holding(value: f32) -> Instance {
         let mut i = Instance::new(named("x", 0, 0, false), Owner::Game);
