@@ -1604,6 +1604,69 @@ mod tests {
         assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 1, at_bearing(4.5), 0.0));
     }
 
+    /// The triangle of the `PointInTriangle` (0x004EB070) tests, wound so every cross is positive inside.
+    const TRI: [Vec2; 3] = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)];
+
+    /// 0x004EB0F7: a point strictly inside, every cross above 0, is in.
+    #[test]
+    fn point_in_triangle_a_point_inside_is_in() {
+        let [a, b, c] = TRI;
+        assert!(point_in_triangle(Vec2::new(0.25, 0.25), a, b, c));
+        assert!(point_in_triangle(Vec2::new(0.1, 0.8), a, b, c));
+    }
+
+    /// 0x004EB0A3: the other winding turns every cross's sign, so the first test fails and no inside point is in.
+    #[test]
+    fn point_in_triangle_the_other_winding_holds_nothing() {
+        let [a, b, c] = TRI;
+        assert!(!point_in_triangle(Vec2::new(0.25, 0.25), a, c, b));
+        assert!(!point_in_triangle(Vec2::new(0.1, 0.8), a, c, b));
+    }
+
+    /// Each test fails alone: past edge a-b (0x004EB0A3), past b-c (0x004EB0D1), past c-a (0x004EB0F4), each point inside
+    /// the other two edges.
+    #[test]
+    fn point_in_triangle_outside_any_one_edge_is_out() {
+        let [a, b, c] = TRI;
+        for p in [Vec2::new(-0.1, 0.5), Vec2::new(0.6, 0.6), Vec2::new(0.5, -0.1)] {
+            assert!(!point_in_triangle(p, a, b, c), "{p:?}");
+        }
+    }
+
+    /// A cross of exactly 0 passes (0x004EB0A0 `TEST AH, 0x41` takes equal; the `JNP`s at 0x004EB0D1 and 0x004EB0F4 fall
+    /// through): a point on each edge, and each vertex, is in.
+    #[test]
+    fn point_in_triangle_the_edges_and_vertices_are_in() {
+        let [a, b, c] = TRI;
+        for p in [Vec2::new(0.0, 0.5), Vec2::new(0.5, 0.5), Vec2::new(0.5, 0.0), a, b, c] {
+            assert!(point_in_triangle(p, a, b, c), "{p:?}");
+        }
+    }
+
+    /// Only x and y are read (offsets 0 and 4): points that differ in z alone, taken to the ground, answer alike.
+    #[test]
+    fn point_in_triangle_reads_x_and_y_alone() {
+        let [a, b, c] = TRI;
+        let ground = |v: Vec3| Vec2::new(v.x, v.y);
+        for z in [-5.0, 0.0, 7.5] {
+            assert!(point_in_triangle(ground(Vec3::new(0.25, 0.25, z)), a, b, c));
+            assert!(!point_in_triangle(ground(Vec3::new(0.6, 0.6, z)), a, b, c));
+        }
+    }
+
+    /// An unordered compare passes each test (C3|C2|C0 takes 0x004EB0A3's `JNZ` and leaves both `JNP`s' parity even): a NaN
+    /// point is in, and a NaN vertex leaves only its finite cross to decide.
+    #[test]
+    fn point_in_triangle_a_nan_cross_passes() {
+        let [a, b, c] = TRI;
+        assert!(point_in_triangle(Vec2::new(f32::NAN, 0.25), a, b, c));
+        assert!(point_in_triangle(Vec2::new(f32::NAN, f32::NAN), a, c, b));
+        let a_nan = Vec2::new(f32::NAN, 0.0);
+        // Crosses 1 and 3 read a.x: NaN. Cross 2 (b-c) decides.
+        assert!(point_in_triangle(Vec2::new(0.25, 0.25), a_nan, b, c));
+        assert!(!point_in_triangle(Vec2::new(0.6, 0.6), a_nan, b, c));
+    }
+
     /// 0x007CB7F4, 0x007CB81C, 0x007CB836: each of the triangle's three edges on its own lets an outside circle cover place 0
     /// (vertices at bearings 0 and 9, radius 10): the spoke to vertex 0 (x = 0), the chord on the radius, and the spoke back
     /// from vertex 1. Each point is 1 from its edge alone and more than 1.5 from the other two.
