@@ -69,7 +69,7 @@ pub fn is_animation_looping(data: &dyn crate::world::game::Data, row: i32, model
     let Some(node) = model else {
         return type_loops();
     };
-    if rows::name_or_empty(data, row).is_empty() {
+    if rows::get_anim_name(data, row).is_none() {
         return false;
     }
     node.unwrap_or_else(type_loops)

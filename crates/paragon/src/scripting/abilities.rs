@@ -774,11 +774,9 @@ fn own_node_seconds(
 }
 
 /// Whether the animation table's `row` names a clip (`GdaTables::GetAnimName` 0x005CB720's found flag, as 0x00A5F7FB
-/// tests it): a non-empty AnimName.
+/// tests it): core's [`paragon_core::animation::rows::get_anim_name`] has the row, an empty AnimName too.
 fn has_anim_name(data: &InstallData<'_>, row: i32) -> bool {
-    use paragon_core::Data;
-    data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "")
-        .is_some_and(|n| !n.is_empty())
+    paragon_core::animation::rows::get_anim_name(data, row).is_some()
 }
 
 /// `CCCreature::AnimationLength` (0x00694E50) of a creature's row, in seconds (core's
