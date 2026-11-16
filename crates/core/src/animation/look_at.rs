@@ -3111,10 +3111,14 @@ mod look_at_tests {
             hooks: vec![(id, Vec3::new(1.0, 2.0, 3.0), hook)],
             turn: model,
         };
-        let parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+        // The head turned off neutral, so its conjugate is part of the offset (+0x78, 0x006CA5E9).
+        parts.head.update(1.0, Quat::from_yaw_pitch_roll(20.0, 5.0, 0.0));
         let head = parts.head.current();
+        assert_ne!(head, Quat::IDENTITY);
         let got = model_eye_placement(Some(&posed(5)), Some(&parts), None).unwrap();
         assert_eq!(got.rotation, Some(model));
+        assert_eq!(got.position, Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(
             got.up,
             Some(model.conjugate() * ((hook * model_eye_rotation()) * head.conjugate()))
@@ -3124,6 +3128,109 @@ mod look_at_tests {
             Some(Quat::IDENTITY)
         );
         assert_eq!(model_eye_rotation(), Quat::from_yaw_pitch_roll(-180.0, 0.0, -90.0));
+    }
+
+    fn eye_pose(id: i32) -> ModelPose {
+        ModelPose {
+            hooks: vec![(id, Vec3::new(1.0, 2.0, 3.0), Quat::from_yaw_pitch_roll(10.0, 20.0, 5.0))],
+            turn: Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0),
+        }
+    }
+
+    fn eye_offset(p: &ModelPose, parts: &Parts) -> Quat {
+        p.turn.conjugate() * ((p.hooks[0].2 * model_eye_rotation()) * parts.head.current().conjugate())
+    }
+
+    /// LookAt::GetModelEyePlacement 0x006CA450: an aim point is the whole answer, place only, with or without a model (0x006CA463).
+    #[test]
+    fn look_at_get_model_eye_placement_0x006ca450_an_aim_point_is_the_place_alone() {
+        let aim = AimInfo {
+            hook: 5,
+            point: Some(Vec3::new(4.0, 5.0, 6.0)),
+        };
+        let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+        let only = EyePlacement {
+            position: Vec3::new(4.0, 5.0, 6.0),
+            rotation: None,
+            up: None,
+        };
+        assert_eq!(
+            model_eye_placement(Some(&eye_pose(5)), Some(&parts), Some(&aim)),
+            Some(only)
+        );
+        assert_eq!(model_eye_placement(None, None, Some(&aim)), Some(only));
+    }
+
+    /// LookAt::GetModelEyePlacement 0x006CA450: with no aim point and no model, none (0x006CA488).
+    #[test]
+    fn look_at_get_model_eye_placement_0x006ca450_no_model_is_none() {
+        let named = AimInfo { hook: 5, point: None };
+        assert_eq!(model_eye_placement(None, None, None), None);
+        assert_eq!(model_eye_placement(None, None, Some(&named)), None);
+    }
+
+    /// LookAt::GetModelEyePlacement 0x006CA450: hook 5 named by `aimInfo` leaves the flag clear (0x006CA493, 0x006CA4AC), so its
+    /// offset is no turn; found in the fallback, it is turned.
+    #[test]
+    fn look_at_get_model_eye_placement_0x006ca450_hook_5_named_gives_no_offset() {
+        let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+        let named = AimInfo { hook: 5, point: None };
+        let p = eye_pose(5);
+        assert_eq!(
+            model_eye_placement(Some(&p), Some(&parts), Some(&named)).unwrap().up,
+            Some(Quat::IDENTITY)
+        );
+        assert_eq!(
+            model_eye_placement(Some(&p), Some(&parts), None).unwrap().up,
+            Some(eye_offset(&p, &parts))
+        );
+        // A named hook the model lacks falls back to 5 and sets the flag.
+        let missing = AimInfo { hook: 9, point: None };
+        assert_eq!(
+            model_eye_placement(Some(&p), Some(&parts), Some(&missing)).unwrap().up,
+            Some(eye_offset(&p, &parts))
+        );
+    }
+
+    /// LookAt::GetModelEyePlacement 0x006CA450: with no look-at config, the offset from hook 5 is no turn (0x006CA576).
+    #[test]
+    fn look_at_get_model_eye_placement_0x006ca450_no_config_gives_no_offset() {
+        let got = model_eye_placement(Some(&eye_pose(5)), None, None).unwrap();
+        assert_eq!(got.up, Some(Quat::IDENTITY));
+        assert_eq!(got.rotation, Some(eye_pose(5).turn));
+        assert_eq!(got.position, Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    /// LookAt::GetModelEyePlacement 0x006CA450: the offset is no turn only where the body part is on in the set in use (+0xA, or
+    /// +0xD while +0xE is set) and has its clips (+0xB4) (0x006CA57E to 0x006CA597).
+    #[test]
+    fn look_at_get_model_eye_placement_0x006ca450_a_body_on_with_clips_gives_no_offset() {
+        let p = eye_pose(5);
+        let up = |parts: &Parts| model_eye_placement(Some(&p), Some(parts), None).unwrap().up.unwrap();
+        let with_clips = Parts::new(PartConfig::shipped(), [None, None, Some(6.0)]);
+        let without = Parts::new(PartConfig::shipped(), [None, None, None]);
+        let body = Which::Body as usize;
+
+        // Body off in the primary set: turned, clips or not.
+        assert_eq!(up(&with_clips), eye_offset(&p, &with_clips));
+        // Body on in the primary set.
+        let mut on = with_clips;
+        on.switches.primary[body] = true;
+        assert_eq!(up(&on), Quat::IDENTITY);
+        let mut on_no_clips = without;
+        on_no_clips.switches.primary[body] = true;
+        assert_eq!(up(&on_no_clips), eye_offset(&p, &on_no_clips));
+
+        // While loaded, the alternate set's byte is read, not the primary's.
+        let mut loaded = on;
+        loaded.switches.loaded = true;
+        loaded.switches.alternate[body] = false;
+        assert_eq!(up(&loaded), eye_offset(&p, &loaded));
+        let mut loaded_on = with_clips;
+        loaded_on.switches.loaded = true;
+        loaded_on.switches.primary[body] = false;
+        loaded_on.switches.alternate[body] = true;
+        assert_eq!(up(&loaded_on), Quat::IDENTITY);
     }
 
     /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement, the object's own place and the orientation of its facing,
