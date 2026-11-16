@@ -875,6 +875,33 @@ mod tests {
         assert_eq!(frame_delta(PAUSE_ANIMATE, 0.25, 0.5, 2.0), 1.0);
     }
 
+    /// `AnimationManager::GetFrameDelta` (0x00810340) asked with `game` true, as an object without flag 0x2000 asks it,
+    /// loads the game clock (+0x88, 0x00810347), however the real clock stands.
+    #[test]
+    fn manager_frame_delta_0x00810340_with_game_gives_the_game_clock() {
+        assert_eq!(frame_delta(0, 0.125, 0.0, ANIMATION_SPEED), 0.125);
+        assert_eq!(frame_delta(0, 0.125, 3.0, ANIMATION_SPEED), 0.125);
+    }
+
+    /// Asked with `game` false, as an object with flag 0x2000 asks it, it loads the real clock (+0x80, 0x00810350),
+    /// however the game clock stands.
+    #[test]
+    fn manager_frame_delta_0x00810340_without_game_gives_the_real_clock() {
+        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.0, 0.125, ANIMATION_SPEED), 0.125);
+        assert_eq!(frame_delta(PAUSE_ANIMATE, 3.0, 0.125, ANIMATION_SPEED), 0.125);
+    }
+
+    /// The clock picked comes back as held: no clamp of a long frame, a paused zero stays zero, and the clock not
+    /// picked is never read, so not even a NaN in it shows.
+    #[test]
+    fn manager_frame_delta_0x00810340_gives_the_clock_as_held() {
+        assert_eq!(frame_delta(0, 5.0, 0.1, ANIMATION_SPEED), 5.0);
+        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.1, 5.0, ANIMATION_SPEED), 5.0);
+        assert_eq!(frame_delta(0, 0.0, 5.0, ANIMATION_SPEED), 0.0);
+        assert_eq!(frame_delta(0, 0.25, f32::NAN, ANIMATION_SPEED), 0.25);
+        assert_eq!(frame_delta(PAUSE_ANIMATE, f32::NAN, 0.25, ANIMATION_SPEED), 0.25);
+    }
+
     /// 0x00543C2C-0x00543C92: the effect object is attached at the owner's node named GOB (0x00AF83B8), wherever it is
     /// in the walk.
     #[test]
