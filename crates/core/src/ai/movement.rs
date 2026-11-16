@@ -152,6 +152,26 @@ pub fn root_motion_update(ms: i32, rate: f32) -> Option<RootUpdate> {
     (step_ms >= 1).then_some(RootUpdate { step_ms, lerp_ms: ms })
 }
 
+/// `MovementController::GetSpeed` (0x00A63120) in its moving states (1 and 2, the jump table's entries at 0x00A63174): the speed
+/// a creature's controller wants, `table_speed` (the apr_base column the state and the combat flags choose, read at
+/// 0x00A6318A) plus the speed offset (+0xDC, the followers' catch-up: `FADD` at 0x00A63195), times the speed multiplier
+/// (+0xD4: `FLD` at 0x00A6319D, `FMUL` at 0x00A631A4), the product of the creature's movement rate effects
+/// (`CCCreature::SetMovementSpeedMultiplier` 0x006A3700 from `ApplyMovementRate` 0x007A0610 and `RemoveMovementRate`
+/// 0x007A0690). The other states (0, 3 and 4, the entries at 0x00A63170) want 0 times the multiplier, which no caller
+/// here asks.
+pub fn get_speed(world: &crate::world::World, creature: u32, table_speed: f32) -> f32 {
+    let offset = world.party_state.catch_up.get(&creature).copied().unwrap_or(0.0);
+    let multiplier = world
+        .get(creature)
+        .and_then(|o| o.creature.speed_multiplier)
+        .unwrap_or(SPEED_MULTIPLIER_INITIAL);
+    (table_speed + offset) * multiplier
+}
+
+/// The movement controller's speed multiplier (+0xD4) before any movement rate effect writes it (movement-sheets: the
+/// controller's field starts at 1.0).
+pub const SPEED_MULTIPLIER_INITIAL: f32 = 1.0;
+
 /// `MovementController::UpdateSpeed` (0x00A635D0): the speed after a frame of `ms`, toward the speed wanted (`target`,
 /// `GetSpeed` 0x00A63120). While the anim controller plays a start clip (its mode 4) it is the target at once. A target
 /// at or below the speed is taken at once where `alignment` (the dot of the move direction, +0x80, with the desired facing,

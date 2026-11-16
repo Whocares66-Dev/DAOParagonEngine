@@ -980,12 +980,6 @@ fn walk(
         };
         // #34: its run (speed and cycle) where its move runs and it has one, else its walk.
         let run = walker.running && walker.run.is_some();
-        // The follow's catch-up adds to the speed wanted (`GetSpeed` 0x00A63120: (Game_RunSpeed + the offset +0xDC) x the
-        // multiplier, the walk's the same), for a follower out of the camera's view (`PartyFollow::SetCatchUp`).
-        let catch_up = object
-            .and_then(|o| script.0.party_state.catch_up.get(&o.0))
-            .copied()
-            .unwrap_or(0.0);
         // With a move target in combat (`GetSpeed` 0x00A63120: the combat flag +0xF9 and hasMoveTarget +0xF8) the speed is
         // apr_base's Game_CbtStrFSpeed, else the combat or the exploring one.
         let in_combat = performer.is_some_and(|p| p.in_combat());
@@ -994,11 +988,16 @@ fn walk(
         } else {
             None
         };
-        let pace = match strafe {
+        let table_speed = match strafe {
             Some(set) => set.speed,
             None if run => walker.run_speed,
             None => walker.walk_speed,
-        } + catch_up;
+        };
+        // The speed wanted (`GetSpeed` 0x00A63120): the table's plus the follow's catch-up (the offset +0xDC, for a follower
+        // out of the camera's view, `PartyFollow::SetCatchUp`), times the movement rate effects' multiplier (+0xD4).
+        let pace = object.map_or(table_speed, |o| {
+            paragon_core::ai::movement::get_speed(&script.0, o.0, table_speed)
+        });
         let mut clip_of = |row: i32| transition_clip(&mut motions, install.as_deref(), performer, tree, row);
         // A clip played this frame: its root motion starts from where the creature is now, and the controller's step is
         // dropped (the anim update runs inside the controller's, before the creature update places it: 0x006BBA30).

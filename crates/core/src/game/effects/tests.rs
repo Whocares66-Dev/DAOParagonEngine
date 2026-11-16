@@ -4891,9 +4891,9 @@ fn init_handler_tables_0x007a1820_movement_rate_types_share_one_product() {
     };
     Functions::new(&mut world).hold_effect(c, rate(1, 9, 0.5));
     Functions::new(&mut world).hold_effect(c, rate(2, 11, 0.25));
-    assert_eq!(world.get(c).unwrap().creature.animation_speed, Some(0.125));
+    assert_eq!(world.get(c).unwrap().creature.speed_multiplier, Some(0.125));
     Functions::new(&mut world).remove_effect(c, 1);
-    assert_eq!(world.get(c).unwrap().creature.animation_speed, Some(0.25));
+    assert_eq!(world.get(c).unwrap().creature.speed_multiplier, Some(0.25));
 }
 
 /// `EffectsManager::AddEffect` (0x007A1920): a death-duration effect (6, 0x007A1978) given to a holder that lists a valid one
@@ -5479,11 +5479,11 @@ fn a_selected_hero_stays_selected_until_the_death_event_is_raised() {
     assert_eq!(world.physics_released, [hero]);
 }
 
-/// A movement rate effect sets its holder's animation speed to the product of the valid movement rate (9) and debuff (11)
+/// A movement rate effect sets its holder's speed multiplier to the product of the valid movement rate (9) and debuff (11)
 /// effects' multipliers, and taking one off recomputes it without that one (`ApplyMovementRate` 0x007A0610,
 /// `RemoveMovementRate` 0x007A0690, `GetEffectFloatProduct` 0x0079F910): a haste and a slow cancel, and none left is 1.0.
 #[test]
-fn movement_rate_effects_multiply_into_the_animation_speed() {
+fn movement_rate_effects_multiply_into_the_speed_multiplier() {
     let mut world = World::default();
     let c = creature(&mut world, "");
     let rate = |kind: i32, id: i32, factor: f32| {
@@ -5491,7 +5491,7 @@ fn movement_rate_effects_multiply_into_the_animation_speed() {
         e.engine.floats = vec![0.0, factor];
         e
     };
-    let speed = |w: &World| w.get(c).unwrap().creature.animation_speed;
+    let speed = |w: &World| w.get(c).unwrap().creature.speed_multiplier;
     Functions::new(&mut world).hold_effect(c, rate(9, 1, 1.5));
     assert_eq!(speed(&world), Some(1.5));
     Functions::new(&mut world).hold_effect(c, rate(11, 2, 0.5));
@@ -5502,8 +5502,45 @@ fn movement_rate_effects_multiply_into_the_animation_speed() {
     assert_eq!(speed(&world), Some(1.0));
 }
 
+/// Given a movement rate effect with factor f on a creature, the speed its controller wants is the table speed plus the
+/// catch-up, times f; with several, times their product; with one removed, times the product without it
+/// (`MovementController::GetSpeed` 0x00A63120 multiplies its +0xD4 in at 0x00A6319D; `CCCreature::SetMovementSpeedMultiplier`
+/// 0x006A3700, the effects holder's slot 0x58, stores the product there from `ApplyMovementRate` 0x007A0610 and
+/// `RemoveMovementRate` 0x007A0690).
+#[test]
+fn get_speed_0x00a63120_a_movement_rate_effect_multiplies_the_speed_a_creature_moves_at() {
+    const RUN: f32 = 4.0;
+    const CATCH_UP: f32 = 1.0;
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let rate = |kind: i32, id: i32, factor: f32| {
+        let mut e = held(kind, DURATION_PERMANENT, 0, c, id);
+        e.engine.floats = vec![0.0, factor];
+        e
+    };
+    let speed = |w: &World| crate::ai::movement::get_speed(w, c, RUN);
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+    assert!(near(speed(&world), RUN), "no effect: the table speed");
+    Functions::new(&mut world).hold_effect(c, rate(9, 1, 1.5));
+    assert!(near(speed(&world), RUN * 1.5), "a haste: {}", speed(&world));
+    Functions::new(&mut world).hold_effect(c, rate(11, 2, 0.5));
+    assert!(
+        near(speed(&world), RUN * 1.5 * 0.5),
+        "a haste and a slow: {}",
+        speed(&world)
+    );
+    // The catch-up is added before the multiplier (0x00A63195, then 0x00A631A4).
+    world.party_state.catch_up.insert(c, CATCH_UP);
+    assert!(near(speed(&world), (RUN + CATCH_UP) * 1.5 * 0.5), "{}", speed(&world));
+    world.party_state.catch_up.remove(&c);
+    Functions::new(&mut world).remove_effect(c, 1);
+    assert!(near(speed(&world), RUN * 0.5), "the haste removed: {}", speed(&world));
+    Functions::new(&mut world).remove_effect(c, 2);
+    assert!(near(speed(&world), RUN), "none left: {}", speed(&world));
+}
+
 /// A movement rate effect's product is handed to the holder's slot 0x58, which for anything but a creature is the base's
-/// empty slot (`ret 4`, 0x00455850): a placeable's held movement rate effects leave it as it was, its animation speed unset
+/// empty slot (`ret 4`, 0x00455850): a placeable's held movement rate effects leave it as it was, its speed multiplier unset
 /// and its fade untouched.
 #[test]
 fn a_placeables_movement_rate_slot_changes_nothing() {
@@ -5514,16 +5551,16 @@ fn a_placeables_movement_rate_slot_changes_nothing() {
     e.engine.floats = vec![0.0, 1.5];
     Functions::new(&mut world).hold_effect(p, e);
     let o = world.get(p).unwrap();
-    assert_eq!(o.creature.animation_speed, None);
+    assert_eq!(o.creature.speed_multiplier, None);
     assert_eq!(o.fade_scale, fade);
     assert_eq!(o.effects.len(), 1, "the effect is held all the same");
     assert!(!o.effects[0].invalid);
     Functions::new(&mut world).remove_effect(p, 1);
-    assert_eq!(world.get(p).unwrap().creature.animation_speed, None);
+    assert_eq!(world.get(p).unwrap().creature.speed_multiplier, None);
 }
 
 /// The empty slot (0x00455850) ignores its argument: whatever product the placeable's movement rate and debuff effects
-/// make (a haste, a slow, a zero, a negative), its animation speed stays unset.
+/// make (a haste, a slow, a zero, a negative), its speed multiplier stays unset.
 #[test]
 fn a_placeables_movement_rate_slot_ignores_the_rate() {
     let mut world = World::default();
@@ -5532,7 +5569,7 @@ fn a_placeables_movement_rate_slot_ignores_the_rate() {
         let mut e = held(kind, DURATION_PERMANENT, 0, p, id as i32 + 1);
         e.engine.floats = vec![0.0, factor];
         Functions::new(&mut world).hold_effect(p, e);
-        assert_eq!(world.get(p).unwrap().creature.animation_speed, None, "factor {factor}");
+        assert_eq!(world.get(p).unwrap().creature.speed_multiplier, None, "factor {factor}");
     }
 }
 

@@ -330,14 +330,15 @@ fn engine_float_1(e: &EffectData) -> f32 {
 }
 
 impl World {
-    /// The multipliers a holder's movement rate effects make, handed to holder slot 0x58 (`CCCreature::SetAnimationSpeed`
-    /// 0x006A3700, +0xA94: the creature's animation speed, which no function reads); a holder of another kind has the
-    /// base's empty slot (0x00455850).
+    /// The multipliers a holder's movement rate effects make, handed to holder slot 0x58 (`CCCreature::SetMovementSpeedMultiplier`
+    /// 0x006A3700: `FSTP [ECX + 0xA94]`, ECX the holder's base at creature +0x70, so the movement controller's speed multiplier
+    /// +0xD4, which `MovementController::GetSpeed` 0x00A63120 multiplies in: `crate::ai::movement::get_speed`); a holder of
+    /// another kind has the base's empty slot (0x00455850).
     fn set_movement_rate(&mut self, holder: u32, rate: f32) {
         if let Some(o) = self.get_mut(holder)
             && o.kind == crate::world::ObjectType::Creature
         {
-            o.creature.animation_speed = Some(rate);
+            o.creature.speed_multiplier = Some(rate);
         }
     }
 
@@ -500,32 +501,6 @@ mod tests {
         let filter = EffectFilter::default().exclude(Test::Type(TYPE_ALPHA));
         assert!(!filter.matches_all(&effect(1, TYPE_ALPHA, false, 1.0)));
         assert!(filter.matches_all(&effect(1, TYPE_MOVEMENT_RATE, false, 1.0)));
-    }
-
-    /// `CCCreature::SetAnimationSpeed` (0x006A3700): the creature's +0xA94 takes the rate exactly (`FSTP` at 0x006A3704), each
-    /// call replacing the last: an apply's 0.5 is held, and the removal's product from 1.0 replaces it.
-    #[test]
-    fn set_animation_speed_stores_the_rate_given_replacing_the_last() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let slow = effect(1, TYPE_MOVEMENT_RATE, false, 0.5);
-        w.apply_native_numbers(c, &slow);
-        assert_eq!(w.get(c).unwrap().creature.animation_speed, Some(0.5));
-        w.remove_native_numbers(c, &slow);
-        assert_eq!(w.get(c).unwrap().creature.animation_speed, Some(1.0));
-    }
-
-    /// The setter is one store (0x006A3700..0x006A370A): nothing of the creature but its animation speed changes.
-    #[test]
-    fn set_animation_speed_writes_nothing_else() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let before = w.get(c).unwrap().clone();
-        w.apply_native_numbers(c, &effect(1, TYPE_MOVEMENT_RATE_DEBUFF, false, 0.25));
-        let mut after = w.get(c).unwrap().clone();
-        assert_eq!(after.creature.animation_speed, Some(0.25));
-        after.creature.animation_speed = before.creature.animation_speed;
-        assert_eq!(format!("{after:?}"), format!("{before:?}"));
     }
 
     /// Fixture: an effect of duration type `duration`.
@@ -970,7 +945,7 @@ mod tests {
             );
             let o = w.get(c).unwrap();
             assert_eq!(o.fade_scale, alpha);
-            assert_eq!(o.creature.animation_speed, None);
+            assert_eq!(o.creature.speed_multiplier, None);
         }
     }
 
@@ -1022,7 +997,7 @@ mod tests {
         let o = w.get(c).unwrap();
         assert_eq!(o.effects.len(), 2);
         assert!(o.effects.iter().all(|e| !e.invalid));
-        assert_eq!(o.creature.animation_speed, None);
+        assert_eq!(o.creature.speed_multiplier, None);
     }
 
     /// `ApplyMovementRate` (0x007A0610): the rate starts from the applied effect's float 1 (GetFloat(1) at 0x007A062A). It is
@@ -1038,7 +1013,7 @@ mod tests {
         for kind in [TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF] {
             w.apply_native_numbers(c, &effect(4, kind, false, 0.8));
             assert_eq!(
-                w.get(c).unwrap().creature.animation_speed,
+                w.get(c).unwrap().creature.speed_multiplier,
                 Some(0.8 * 0.5 * 0.75),
                 "type {kind}"
             );
@@ -1056,10 +1031,10 @@ mod tests {
             effect(3, TYPE_MOVEMENT_RATE_DEBUFF, true, 0.25),
         ]);
         w.apply_native_numbers(c, &applied);
-        assert_eq!(w.get(c).unwrap().creature.animation_speed, Some(0.5));
+        assert_eq!(w.get(c).unwrap().creature.speed_multiplier, Some(0.5));
     }
 
-    /// Slot 0x58 (CALL EDX at 0x007A067A) is `CCCreature::SetAnimationSpeed` on a creature. Any other holder has the base's
+    /// Slot 0x58 (CALL EDX at 0x007A067A) is `CCCreature::SetMovementSpeedMultiplier` (0x006A3700) on a creature. Any other holder has the base's
     /// empty slot (0x00455850), so a placeable stores nothing and its object is unchanged.
     #[test]
     fn apply_movement_rate_on_a_placeable_stores_nothing() {
@@ -1100,7 +1075,7 @@ mod tests {
             ]);
             w.remove_native_numbers(c, &removed);
             assert_eq!(
-                w.get(c).unwrap().creature.animation_speed,
+                w.get(c).unwrap().creature.speed_multiplier,
                 Some(0.5 * 0.75),
                 "type {kind}"
             );
@@ -1118,10 +1093,10 @@ mod tests {
             effect(3, TYPE_ALPHA, false, 0.75),
         ]);
         w.remove_native_numbers(c, &removed);
-        assert_eq!(w.get(c).unwrap().creature.animation_speed, Some(1.0));
+        assert_eq!(w.get(c).unwrap().creature.speed_multiplier, Some(1.0));
     }
 
-    /// Slot 0x58 (CALL EDX at 0x007A06E0) is the creature's `SetAnimationSpeed`. A placeable has the base's empty slot
+    /// Slot 0x58 (CALL EDX at 0x007A06E0) is the creature's `SetMovementSpeedMultiplier` (0x006A3700). A placeable has the base's empty slot
     /// (0x00455850), so the removal leaves its object as it was.
     #[test]
     fn remove_movement_rate_on_a_placeable_stores_nothing() {

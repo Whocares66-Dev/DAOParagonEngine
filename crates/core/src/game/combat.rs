@@ -302,11 +302,12 @@ pub struct CreatureData {
     /// effects manager hands holder slot 0x80 (0x0069EB40) after an apply or removal of one (0x007A11BD, 0x007A0A57). The
     /// scripts pass each cost negative. Not saved; 0 after a load.
     pub ability_upkeep_cost: f32,
-    /// The animation speed its movement rate effects make (`CCCreature::SetAnimationSpeed` 0x006A3700, +0xA94); none until one
-    /// applies. Nothing reads it back: no function of the exe but that setter names the offset +0xA94 (every stored decompile
-    /// and disassembly was searched), and the constructor (0x006B9ED0) does not write it, so what it holds before the first
-    /// effect is never seen.
-    pub animation_speed: Option<f32>,
+    /// Its movement controller's speed multiplier (`MovementController` +0xD4, creature +0xB04), the product of its movement
+    /// rate effects: written through the effects holder's slot 0x58 (`CCCreature::SetMovementSpeedMultiplier` 0x006A3700:
+    /// `FSTP [ECX + 0xA94]` with ECX the holder's base at creature +0x70) and multiplied into the speed the controller
+    /// wants (`MovementController::GetSpeed` 0x00A63120, at 0x00A6319D; `crate::ai::movement::get_speed`). None until an
+    /// effect writes it: the controller's own 1.0 ([`crate::ai::movement::SPEED_MULTIPLIER_INITIAL`]).
+    pub speed_multiplier: Option<f32>,
     /// The passives applied to its property modifiers, by ability, what each added
     /// (properties.rs, `sync_passives`).
     pub passives: BTreeMap<i32, Vec<(i32, f32)>>,

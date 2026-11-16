@@ -38,8 +38,9 @@ pub const FLAG_0X100: u32 = FLAG_0X100_LOW_BIT << FLAG_0X100_SHIFT;
 /// argument of `AnimationManager::GetFrameDelta` 0x00810340). An effect's PauseAnimate row sets it (0x007EA9CA).
 pub const PAUSE_ANIMATE: u32 = 0x2000;
 /// The object's own animation speed (+0x2E8, a double) as its constructor leaves it: the `FLD1` at 0x0054FD5C. Only
-/// `Object::SetAnimationSpeed` (0x0054F830) writes it otherwise, and no function of the exe calls that (a creature's
-/// `SetAnimationSpeed`, slot 0x58, is `CCCreature`'s at 0x006A3700, which writes the creature's own +0xA94).
+/// `Object::SetAnimationSpeed` (0x0054F830) writes it otherwise, and no function of the exe calls that (the effects
+/// holder's slot 0x58 on a creature is `CCCreature::SetMovementSpeedMultiplier` 0x006A3700, which writes the movement
+/// controller's speed multiplier).
 pub const ANIMATION_SPEED: f64 = 1.0;
 
 /// An object's animation frame delta (`Object::GetFrameDelta` 0x005502D0, which `ModelAnimationTree::UpdateWeights` 0x00814340
