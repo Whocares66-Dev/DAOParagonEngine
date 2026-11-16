@@ -1622,4 +1622,61 @@ mod tests {
             assert_eq!(translation_of(&world, node), Vec3::new(0.5, 1.0, 1.5));
         }
     }
+
+    /// FadeOutPhaseAnimation 0x007E99D0 under StopEffect (0x0079E436): the duration's weight falls by the blend rate (the
+    /// 3.0 at 0x00AE7130, 0x007E99DF) each step while its time runs on, toward 0 (FLDZ 0x007E99F3), and a clip at 0 is out
+    /// of the blend.
+    #[test]
+    fn fade_out_phase_animation_0x007e99d0_falls_to_no_weight_and_leaves_the_blend() {
+        let (mut world, entity) = world_playing([None, None, clip(2.0), clip(5.0)], DURATION, 0.5);
+        stopped(&mut world, entity);
+        step_clocks(&mut world);
+        frame(&mut world);
+        frame(&mut world);
+        let leaving = effect_of(&world, entity)
+            .leaving
+            .as_ref()
+            .expect("the duration still fades");
+        assert_eq!(
+            (leaving.time, leaving.weight),
+            (0.7 + STEP + STEP, 0.5 - BLEND_RATE * STEP - BLEND_RATE * STEP)
+        );
+        frame(&mut world);
+        assert!(
+            effect_of(&world, entity).leaving.is_none(),
+            "out of the blend at no weight"
+        );
+        assert_eq!(effect_of(&world, entity).phase, CESSATION);
+    }
+
+    /// 0x007E99D0: the fading clip still drives its channels, by its weight: the tree's mean (0x00544410) of its key at
+    /// weight 3/4 and, for the cessation not keying the channel, the rest (0) at 1/4.
+    #[test]
+    fn fade_out_phase_animation_0x007e99d0_drives_its_channels_by_its_weight() {
+        let duration = keyed(&[(0, tag::TRANSLATION)]);
+        let cessation = keyed(&[(1, tag::TRANSLATION)]);
+        let (mut world, entity) = world_playing([None, None, duration, cessation], CESSATION, 0.25);
+        world.get_mut::<VisualEffect>(entity).unwrap().leaving = Some(Leaving {
+            time: 0.0,
+            weight: 0.75,
+        });
+        let nodes = give_nodes(&mut world, entity, 1);
+        frame(&mut world);
+        assert_eq!(translation_of(&world, nodes[0]), Vec3::new(0.75, 1.5, 2.25));
+    }
+
+    /// 0x007E99DD and SetWeightById 0x00A5C840: with no clip for the duration's row nothing fades, by either caller, and
+    /// the cessation is entered as ever.
+    #[test]
+    fn fade_out_phase_animation_0x007e99d0_without_a_duration_clip_fades_nothing() {
+        let phases = || [clip(1.0), None, None, clip(0.5)];
+        let (mut world, entity) = world_playing(phases(), CAST, 0.5);
+        assert!(!stopped(&mut world, entity));
+        let e = effect_of(&world, entity);
+        assert!(e.leaving.is_none());
+        assert_eq!(e.phase, CESSATION);
+        let e = advanced(phases(), CAST);
+        assert!(e.leaving.is_none());
+        assert_eq!(e.phase, CESSATION);
+    }
 }
