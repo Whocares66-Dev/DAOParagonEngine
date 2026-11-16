@@ -2970,8 +2970,12 @@ fn drive(
         movie.hid = false;
         if !open || switched {
             if movie.gui.is_some() || movie.started {
-                if movie.started && !movie.finished {
-                    stop_movie(movie, at);
+                // `CloseScreen` 0x00523FF0: the movie stopped, then removed. A movie the closing above has told is not told
+                // again; every definition is kept (`CONVERTED`).
+                for call in pointer::close_screen(true, true, || true) {
+                    if call == pointer::CloseCall::Stop && movie.started && !movie.finished {
+                        stop_movie(movie, at);
+                    }
                 }
                 movie.finished = false;
                 movie.gui = None;

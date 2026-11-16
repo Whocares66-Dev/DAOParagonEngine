@@ -578,6 +578,36 @@ pub fn gui_scene_on_notified(
     })
 }
 
+/// A call `GUISystem::CloseScreen` 0x00523FF0 makes on the closed scene's movie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseCall {
+    /// `ScaleformManager::StopMovie` 0x00511940 by the scene's movie name (scene +0x74), the call at 0x0052402D.
+    Stop,
+    /// `ScaleformManager::RemoveMovie` 0x005151C0, the call at 0x00524059: the movie's view goes, and its definition too
+    /// when `erase_definition`.
+    Remove { erase_definition: bool },
+}
+
+/// `GUI::GUISystem::CloseScreen` 0x00523FF0: the calls it makes on a scene's movie. `scene_found` is whether `Scene`
+/// (slot 0x60, 0x00523FD0) answered a scene for the id `SceneIdByName` (slot 0x30, 0x00523ED0) gave the name;
+/// `has_manager` whether the system has its `ScaleformManager` (+0x120); with either missing nothing is done (0x00524012,
+/// 0x0052401D). `cached` is whether that id is in the system's cached scenes (+0x6C, `VectorContains` 0x008663A0 at
+/// 0x0052403F), read only once the movie is stopped: a cached scene keeps its definition (0x00524048).
+///
+/// The host holds every definition for the run, as though every scene were cached (`CONVERTED` in
+/// `paragon/src/ui/gui.rs`, whose doc gives the reason).
+pub fn close_screen(scene_found: bool, has_manager: bool, cached: impl FnOnce() -> bool) -> Vec<CloseCall> {
+    if !scene_found || !has_manager {
+        return Vec::new();
+    }
+    vec![
+        CloseCall::Stop,
+        CloseCall::Remove {
+            erase_definition: !cached(),
+        },
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,6 +660,68 @@ mod tests {
         assert!(p.drag.is_empty());
         assert_eq!(p.capture, None);
         assert_eq!(p.front(), Some(0));
+    }
+
+    /// `CloseScreen` 0x00523FF0 stops the scene's movie (0x0052402D) before it removes it (0x00524059).
+    #[test]
+    fn close_screen_0x00523ff0_stops_the_movie_then_removes_it() {
+        let calls = close_screen(true, true, || false);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], CloseCall::Stop);
+        assert!(matches!(calls[1], CloseCall::Remove { .. }));
+    }
+
+    /// 0x00523FF0: the stop is `StopMovie`'s whole work on the movie found: a held button let go, the move off, the
+    /// scene's `FinishSceneFromGame` and the movie finished, before the removal makes the manager let it go.
+    #[test]
+    fn close_screen_0x00523ff0_stop_finishes_the_scene_and_removal_lets_it_go() {
+        let shown = MovieInfo {
+            flags: 0,
+            state: STATE_SHOWN,
+        };
+        let mut p = Pointer::default();
+        p.send_mouse_moves((5, 5), vec![0, 1], &[shown, shown], [false; 3]);
+        for call in close_screen(true, true, || false) {
+            match call {
+                CloseCall::Stop => assert_eq!(
+                    stop_movie(true, 0x01, (5, 5)),
+                    vec![
+                        StopCall::Up { button: 0, at: (5, 5) },
+                        StopCall::Move(OFF_SCREEN),
+                        StopCall::Invoke,
+                        StopCall::Finished,
+                    ]
+                ),
+                CloseCall::Remove { .. } => p.forget(1),
+            }
+        }
+        assert_eq!(p.hits(), [0]);
+    }
+
+    /// 0x00523FF0 does nothing for a name with no scene (0x00524012) or with no `ScaleformManager` (0x0052401D), and
+    /// then never asks whether the scene is cached.
+    #[test]
+    fn close_screen_0x00523ff0_does_nothing_without_a_scene_or_a_manager() {
+        let never = || -> bool { panic!("the cached list is read") };
+        assert!(close_screen(false, true, never).is_empty());
+        assert!(close_screen(true, false, never).is_empty());
+        assert!(close_screen(false, false, never).is_empty());
+    }
+
+    /// 0x00523FF0: the definition is erased unless the scene's id is among the cached (the flag set to 1 at 0x0052403A and
+    /// cleared at 0x00524048 when `VectorContains` finds it).
+    #[test]
+    fn close_screen_0x00523ff0_keeps_a_cached_scenes_definition() {
+        assert_eq!(
+            close_screen(true, true, || true)[1],
+            CloseCall::Remove {
+                erase_definition: false
+            }
+        );
+        assert_eq!(
+            close_screen(true, true, || false)[1],
+            CloseCall::Remove { erase_definition: true }
+        );
     }
 
     /// `StopMovie` 0x00511940 with no movie found: the branch at 0x00511952 skips everything, whatever is held and wherever
