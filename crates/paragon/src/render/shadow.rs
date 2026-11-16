@@ -616,6 +616,99 @@ mod tests {
         &shader[start..end]
     }
 
+    /// The body of `sun_shadow_taps` in dao_shadow.wesl, which reads the constants `StopPartition` (0x00452D40) loads.
+    fn sun_shadow_taps_body() -> &'static str {
+        let shader = include_str!("shaders/dao_shadow.wesl");
+        let start = shader.find("fn sun_shadow_taps(").expect("sun_shadow_taps's entry");
+        let end = start + shader[start..].find("\n}").expect("its body's end");
+        &shader[start..end]
+    }
+
+    /// `StopPartition` 0x00452D40 to 0x00452D56: with the maps off nothing is loaded for the receivers, which then read
+    /// every place as lit (1).
+    #[test]
+    fn stop_partition_with_the_maps_off_leaves_every_place_lit() {
+        let body = sun_shadow_taps_body();
+        let guard = body
+            .find("(lights.directional_lights[0].flags & 1u) == 0u")
+            .expect("the maps' switch is read");
+        let lit = body[guard..].find("return 1.0;").expect("lit when off");
+        let near = body.find("near_shadow(").expect("the near map's read");
+        assert!(guard + lit < near, "the switch is read before any map: {body}");
+    }
+
+    /// 0x00452D93 to 0x00452DA3: c12 to c15 are the near partition's receivers' matrix (+0x80), so the near map is read
+    /// at the near cascade's place, in the sun's first layer.
+    #[test]
+    fn stop_partition_gives_the_near_map_the_near_partitions_matrix() {
+        let body = sun_shadow_taps_body();
+        assert!(
+            body.contains("near_shadow(base, map_place(0u, world), single)"),
+            "the near map at cascade 0: {body}"
+        );
+    }
+
+    /// 0x00452DE7 to 0x00452DF1: c16 to c19 are the far partition's receivers' matrix (+0x80), so the far map is read at
+    /// the far cascade's place, in the sun's second layer.
+    #[test]
+    fn stop_partition_gives_the_far_map_the_far_partitions_matrix() {
+        let body = sun_shadow_taps_body();
+        assert!(
+            body.contains("far_shadow(base + 1, map_place(1u, world), single)"),
+            "the far map at cascade 1: {body}"
+        );
+    }
+
+    /// 0x00452DA5 to 0x00452DE2: c20 is the near partition's plane (+0x160, normal minus forward, BuildFrustum
+    /// 0x00451DB0): the near reach less the view depth (view z is minus the depth), the near map read where it is
+    /// positive and the far map where it is not.
+    #[test]
+    fn stop_partition_splits_the_maps_at_the_near_partitions_plane() {
+        let body = sun_shadow_taps_body();
+        assert!(body.contains("view.view_from_world[0].z"), "the view's z: {body}");
+        let plane = body.find("let d = near_reach + view_z;").expect("the plane's value");
+        let split = body.find("if (d > 0.0) {").expect("the near side where positive");
+        let near = body.find("near_shadow(").expect("the near map's read");
+        let far = body.find("far_shadow(").expect("the far map's read");
+        assert!(plane < split && split < near && near < far, "{body}");
+    }
+
+    /// 0x00452DF3 to 0x00452DFF: c19.w is partition 0's far (+0xC4) less partition 1's (+0x794), and the far map fades
+    /// by saturate((c19.w - d) / (0.25 c19.w)): with 10 and 30 m, whole to 25 m and gone at 30.
+    #[test]
+    fn stop_partition_fades_the_far_map_by_the_near_reach_less_the_far() {
+        let body = sun_shadow_taps_body();
+        assert!(body.contains("let reach = near_reach - far_reach;"), "c19.w: {body}");
+        assert!(
+            body.contains("let fade = saturate((reach - d) / (0.25 * reach));"),
+            "the fade: {body}"
+        );
+        assert!(
+            body.contains("return fade * (far_shadow(") && body.contains(") - 1.0) + 1.0;"),
+            "the far map's shade scaled by the fade: {body}"
+        );
+        // The fade over the created reaches, at view depths 25 and 30 m.
+        let fade = |depth: f32| {
+            let reach = NEAR_REACH - FAR_REACH;
+            let d = NEAR_REACH - depth;
+            ((reach - d) / (0.25 * reach)).clamp(0.0, 1.0)
+        };
+        assert_eq!(fade(25.0), 1.0);
+        assert_eq!(fade(30.0), 0.0);
+    }
+
+    /// 0x00452DF3: the reaches are the partitions' own far planes as `UpdateSplits` (0x00453740) left them: the cascades'
+    /// far bounds, which `far_reach` widens with the camera's float.
+    #[test]
+    fn stop_partition_takes_the_reaches_from_the_partitions_far_planes() {
+        let body = sun_shadow_taps_body();
+        assert!(
+            body.contains("let near_reach = (*sun).cascades[0].far_bound;"),
+            "{body}"
+        );
+        assert!(body.contains("let far_reach = (*sun).cascades[1].far_bound;"), "{body}");
+    }
+
     /// 0x00452423 to 0x0045244B: the receivers' matrix (+0x80) is the texture matrix times the map's matrix, x to
     /// 0.5x + 0.5 and y to -0.5y + 0.5 (0x00AE7104, 0x00AE7100, 0x00AE70F8): clip (-1, 1) reads the map's top left. The
     /// receivers project by the map's matrix (`clip_from_world`) and then take the texture matrix's rows.
