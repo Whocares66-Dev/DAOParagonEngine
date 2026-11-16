@@ -864,6 +864,11 @@ const SCANCODES: u16 = 0x100;
 /// ([`MODIFIER_SCANCODES`], 0x0087F230) and takes each one down (`IsScancodeDown` 0x0087DE50, 0x0087F240) once.
 /// `EmitKeyPresses` (0x0087F2A0) walks the same way. [`modifier_change_events`] gives each word the trigger and the
 /// modifiers (release 0x10000 under the old, 0x0087F24F).
+///
+/// Left: the event's timestamp and sequence, both 0 here (the two pushes at 0x0087F242 into `Event::Event`
+/// 0x00880520); [`Event`] has neither, and nothing in Paragon orders events by them. The exe makes the pass for each
+/// modifier event in `PollKeyboard`'s buffer (0x0087FEBA) over the key state the earlier events left; the app has the
+/// frame's net change alone, so it makes it once, over the keys held before the frame ([`modifier_change_events`]).
 pub fn emit_key_releases(down: impl IntoIterator<Item = u16>) -> Vec<InputWord> {
     let mut keys: Vec<u16> = down
         .into_iter()
