@@ -1,37 +1,23 @@
-//! A cutscene shake's tables: the noise ([`paragon_core::cutscene::shake`], 0x00A3C530) times each of the action's three
-//! curves at `start + k x 0.01` (0x007DA990, the loop 0x007DAB73..0x007DAC59, the multiply at 0x007DAC45).
+//! A cutscene shake's tables (0x007DA990, [`paragon_core::cutscene::shake::action_shake`]): the file's noise fields and curves
+//! handed to core.
 
 use daolib_sys::CutsceneAction;
 
-use paragon_core::cutscene::shake::*;
+use paragon_core::cutscene::shake::{ShakeNoise, action_shake};
 
-/// A shake's three tables, each the noise multiplied by one of its curves at `start + k x 0.01`; empty where it has fewer than three
-/// curves or its noise type is one the engine makes no table of.
+/// A shake's tables as its constructor makes them, one for each of its curves, each curve read at the action's start plus the
+/// sample's time.
 pub fn tables(x: &CutsceneAction) -> Vec<Vec<f32>> {
-    let duration = x.stop - x.start;
-    let Some(base) = noise(
-        duration,
-        x.shake_seed,
-        x.shake_frequency,
-        x.shake_noise_type,
-        x.shake_correlated,
-        x.shake_roughness,
-        x.shake_ramp_in,
-        x.shake_ramp_out,
-    ) else {
-        return Vec::new();
+    let shake = ShakeNoise {
+        seed: x.shake_seed,
+        frequency: x.shake_frequency,
+        noise_type: x.shake_noise_type,
+        correlated: x.shake_correlated,
+        roughness: x.shake_roughness,
+        ramp_in: x.shake_ramp_in,
+        ramp_out: x.shake_ramp_out,
     };
-    if x.curves.len() < 3 {
-        return Vec::new();
-    }
-    x.curves
-        .iter()
-        .take(3)
-        .map(|curve| {
-            base.iter()
-                .enumerate()
-                .map(|(k, v)| v * curve.value_at(x.start + (k as f64 * DT) as f32))
-                .collect()
-        })
-        .collect()
+    action_shake(x.start, x.stop, x.curves.len(), &shake, |i, local| {
+        x.curves[i].value_at(x.start + local)
+    })
 }

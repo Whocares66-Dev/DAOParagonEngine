@@ -216,7 +216,8 @@ pub trait Host {
     /// it for the extend: the last three floats of the position list (the action's +0x9C) and the last four of the
     /// orientation list (+0xA4), whatever the keys' times; each none where its list is empty.
     fn travel_last_keys(&self, actor: usize, action: usize) -> (Option<Vec3>, Option<Quat>);
-    /// A shake's three noise tables (0x007DA990), made once by its first update.
+    /// A shake's noise tables, one for each of its curves ([`super::shake::action_shake`], 0x007DA990), made once by its first
+    /// update.
     fn shake_tables(&self, actor: usize, action: usize) -> Vec<Vec<f32>>;
     /// `TraceGroundHeight` (0x007D8EB0): the highest accepted hit of the physics scene's ray down from `range` above the
     /// place; none where nothing accepted is met or the area has no scene.

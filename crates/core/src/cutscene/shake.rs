@@ -16,7 +16,8 @@
 //!   while k x 0.01 > duration - rampOut, each only where the ramp is over 0.001.
 //! - Any other type leaves the engine's table uninitialised: none is made here, and the shake does nothing.
 //!
-//! Moved from the app's conversation/shake.rs (#392), which keeps `tables`: the noise times each of the action's curves.
+//! Moved from the app's conversation/shake.rs (#392), which keeps `tables`: the file's fields and curves handed to
+//! [`action_shake`].
 
 use crate::math::Vec3;
 /// A float's 0.01 as the double the engine multiplies by (0x00AE7FF0).
@@ -180,11 +181,59 @@ pub fn noise(
     Some(table)
 }
 
-/// The values a shake gives at a time `local` seconds into it: the sample at `trunc(local / 0.01)` of each table, with no
-/// interpolation. The engine reads with no bounds check; a read past a table's end is clamped to its last sample here, a defined
-/// difference (it can only arise within a frame of the stop, where the engine reads whatever follows the table).
+/// A shake action's noise as its constructor reads it from the cut (0x007DA990): fields 5603 (the seed), 5604 (the frequency),
+/// 5605 (the noise type), 5606 (correlated, any nonzero byte), 5607 (the roughness), 5608 and 5609 (the ramps in and out).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShakeNoise {
+    pub seed: u32,
+    pub frequency: f32,
+    pub noise_type: u8,
+    pub correlated: bool,
+    pub roughness: f32,
+    pub ramp_in: f32,
+    pub ramp_out: f32,
+}
+
+/// `EC::Cutscene::Actor::ActionShake::ActionShake` (0x007DA990): the action's noise tables, one for each of its `curves`
+/// (the table list resized to the curve count, 0x007DAB6E), each the noise `CutsceneShake_MakeNoise` (0x00A3C530) makes from the
+/// action's start and stop, sample k then multiplied by `eval_curve(i, float(k x 0.01))` (`Action::EvalCurve` 0x007D30B0: curve
+/// i at the action's start plus that; the multiply at 0x007DAC45, stored as a float). The update reads only the first three
+/// (0x007D0ED0), and none where there are fewer. A noise type the engine makes no table of gives none here.
+pub fn action_shake(
+    start: f32,
+    stop: f32,
+    curves: usize,
+    shake: &ShakeNoise,
+    eval_curve: impl Fn(usize, f32) -> f32,
+) -> Vec<Vec<f32>> {
+    let Some(base) = noise(
+        stop - start,
+        shake.seed,
+        shake.frequency,
+        shake.noise_type,
+        shake.correlated,
+        shake.roughness,
+        shake.ramp_in,
+        shake.ramp_out,
+    ) else {
+        return Vec::new();
+    };
+    (0..curves)
+        .map(|i| {
+            base.iter()
+                .enumerate()
+                .map(|(k, v)| eval_curve(i, (k as f64 * DT) as f32) * v)
+                .collect()
+        })
+        .collect()
+}
+
+/// The values a shake gives at a time `local` seconds into it: the sample at `trunc(local / 0.01)` of each of its first three
+/// tables (0x007D0ED0 reads tables 0 to 2 where it has three or more), with no interpolation. The engine reads with no bounds
+/// check; a read past a table's end is clamped to its last sample here, a defined difference (it can only arise within a frame of
+/// the stop, where the engine reads whatever follows the table).
 pub fn sample(tables: &[Vec<f32>], local: f32) -> Option<Vec3> {
-    let [a, b, c] = tables else { return None };
+    let [a, b, c, ..] = tables else { return None };
     let at = ((f64::from(local) / DT) as usize).min(a.len().checked_sub(1)?);
     Some(Vec3::new(a[at], b[at.min(b.len() - 1)], c[at.min(c.len() - 1)]))
 }
@@ -440,6 +489,104 @@ mod tests {
         assert_eq!(cutscene_shake_cosine_interpolate(0.3, -0.6, 1.0), -0.6);
         let cos = f64::from(std::f32::consts::FRAC_PI_2).cos() as f32;
         assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), cos);
+    }
+
+    /// A white shake: seed 7, frequency 10, no ramps.
+    fn white_shake() -> ShakeNoise {
+        ShakeNoise {
+            seed: 7,
+            frequency: 10.0,
+            ..Default::default()
+        }
+    }
+
+    /// 0x007DAB6E: the table list is resized to the curve count, one table a curve, whatever their number.
+    #[test]
+    fn action_shake_0x007da990_makes_one_table_for_each_curve() {
+        for curves in [1, 3, 4] {
+            let tables = action_shake(2.0, 3.0, curves, &white_shake(), |_, _| 1.0);
+            assert_eq!(tables.len(), curves);
+            assert!(tables.iter().all(|t| t.len() == 101));
+        }
+    }
+
+    /// 0x007DAB73: with no curves the loop does not run, and there is no table.
+    #[test]
+    fn action_shake_0x007da990_with_no_curves_makes_no_table() {
+        assert!(action_shake(2.0, 3.0, 0, &white_shake(), |_, _| 1.0).is_empty());
+    }
+
+    /// 0x007DABEF: every table is the noise remade from the same seed over stop - start; with every curve 1 they are all it.
+    #[test]
+    fn action_shake_0x007da990_every_table_is_the_same_noise_over_the_actions_run() {
+        let shake = ShakeNoise {
+            seed: 5,
+            frequency: 4.0,
+            noise_type: 2,
+            correlated: true,
+            roughness: 0.5,
+            ramp_in: 0.2,
+            ramp_out: 0.3,
+        };
+        let want = noise(1.0, 5, 4.0, 2, true, 0.5, 0.2, 0.3).expect("fractal");
+        let tables = action_shake(2.0, 3.0, 3, &shake, |_, _| 1.0);
+        for table in &tables {
+            assert_eq!(table, &want);
+        }
+    }
+
+    /// 0x007DAC22..0x007DAC4E: sample k is multiplied, as a float, by the curve read at float(k x 0.01) into the action (which
+    /// `EvalCurve` 0x007D30B0 adds to the start).
+    #[test]
+    fn action_shake_0x007da990_multiplies_sample_k_by_the_curve_at_k_hundredths() {
+        let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0).expect("white");
+        let tables = action_shake(2.0, 3.0, 1, &white_shake(), |_, local| local);
+        for (k, (got, v)) in tables[0].iter().zip(&base).enumerate() {
+            assert_eq!(*got, v * (k as f64 * DT) as f32, "sample {k}");
+        }
+        assert_eq!(tables[0][0], 0.0);
+    }
+
+    /// 0x007DAC40: `EvalCurve(curveIndex, ..)`: table i is shaped by curve i and by no other.
+    #[test]
+    fn action_shake_0x007da990_table_i_is_shaped_by_curve_i() {
+        let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0).expect("white");
+        let tables = action_shake(2.0, 3.0, 3, &white_shake(), |i, _| [2.0, 0.0, -0.5][i]);
+        for (table, scale) in tables.iter().zip([2.0f32, 0.0, -0.5]) {
+            let want: Vec<f32> = base.iter().map(|v| v * scale).collect();
+            assert_eq!(table, &want);
+        }
+    }
+
+    /// 0x00A3C530 makes no table of a type other than 0, 1 and 2: the shake has none, and does nothing.
+    #[test]
+    fn action_shake_0x007da990_an_undefined_noise_type_makes_no_table() {
+        let shake = ShakeNoise {
+            noise_type: 3,
+            ..white_shake()
+        };
+        let tables = action_shake(2.0, 3.0, 3, &shake, |_, _| 1.0);
+        assert!(tables.is_empty());
+        assert_eq!(sample(&tables, 0.5), None);
+    }
+
+    /// 0x007D0ED0 reads tables 0 to 2 where there are three or more: a fourth curve's table is never read.
+    #[test]
+    fn a_shake_of_four_curves_is_read_from_its_first_three_tables() {
+        let tables = action_shake(2.0, 3.0, 4, &white_shake(), |i, _| (i + 1) as f32);
+        let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0).expect("white");
+        assert_eq!(
+            sample(&tables, 0.25),
+            Some(Vec3::new(base[25], base[25] * 2.0, base[25] * 3.0))
+        );
+    }
+
+    /// 0x007D0ED0's `2 < count`: a shake of fewer than three curves has fewer tables and gives nothing.
+    #[test]
+    fn a_shake_of_fewer_than_three_curves_gives_nothing() {
+        let tables = action_shake(2.0, 3.0, 2, &white_shake(), |_, _| 1.0);
+        assert_eq!(tables.len(), 2);
+        assert_eq!(sample(&tables, 0.25), None);
     }
 
     /// A read samples the table at trunc(local / 0.01), and past its end the last sample.
