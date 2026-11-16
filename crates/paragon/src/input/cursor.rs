@@ -251,7 +251,7 @@ fn choose(
     mut resets: MessageReader<ResetCursor>,
 ) {
     // An aim ended since the last frame (`EndTargeting` 0x007113F0) set "standard" then, before this frame's ask.
-    let ended = targeting.take_cursor_reset();
+    let ended = targeting.take_ended_cursor();
     let targeting = &*targeting;
     // `CanPerformPlaceableAction` (0x006A8860) rewrites the hovered placeable's label texts as the pointer asks, which nothing
     // else watches: it is not a change of the world.
@@ -324,10 +324,10 @@ fn choose(
         }
     });
     // The look target cleared before the mode's ask (`ClearCursorLookTarget` 0x0070BF00, from the explore mode's update, enter and leave).
-    let reset = std::iter::once(ended)
-        .filter(|e| *e)
-        .chain(resets.read().map(|_| true))
-        .map(|_| Request::Name(STANDARD.to_owned()));
+    let reset = ended
+        .into_iter()
+        .chain(resets.read().map(|_| STANDARD))
+        .map(|name| Request::Name(name.to_owned()));
     // The platform's +0x9C: the pointer is in the window's client area (set on its WM_SETCURSOR over the client,
     // 0x00414AA4, cleared on WM_MOUSELEAVE, 0x00414FC6). Its +0x5E: the orbit holds the cursor (0x00414630).
     let in_client = windows.iter().any(|(_, window)| window.cursor_position().is_some());

@@ -302,6 +302,22 @@ pub fn aim_good(w: &World, target_type: i32, cursor: Option<u32>, pointed: Point
     cursor.is_some_and(|id| valid_target(w, id, target_type)) || aim_record_valid(w, target_type, pointed, portrait)
 }
 
+/// `GameModeExplore::EndTargeting` (0x007113F0): the aim ended. `ResetAbilityTargeting` (0x0070AB60, at 0x0071141B, on
+/// the global 0x00C35F60 whichever mode calls) leaves no aim up, an ability's or a script's request alike; `UpdateAim`
+/// (0x00710F80, at 0x00711422) then finds none and takes the mark away ([`update_aim`] with no good aim, which the host's
+/// mark follows from the aim being none); and the GUI system's cursor is set (`GUISystem::SetCursor`, the slot 0x110 of
+/// the app's +0x158, at 0x00711455, as `ClearCursorLookTarget` 0x0070BF64 calls it) to the name returned, "standard"
+/// (the wstring built from 0x00AE01F0 at 0x00711430), whether or not an aim was up: there is no test in the function.
+///
+/// `aim` is the host's aim (`g_abilityTargeting`), whatever it keeps of it.
+///
+/// Left: the SEH frame, security cookie and saved registers (0x007113F0 to 0x00711414, 0x00711468 to 0x00711478), the
+/// compiler's; the wstring's making and destroying (0x00711430, 0x00711463), how the name is passed.
+pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
+    *aim = None;
+    crate::input::cursor::STANDARD
+}
+
 /// Where `UpdateAim` (0x00710F80) puts the aim's mark (`g_aimRing` 0x00C0679C): its visual-effect row, its centre
 /// (0x00C35F80) and, a cone's, its direction (0x00C35F90).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1079,6 +1095,45 @@ mod tests {
         for shape in [AimShape::Circle, AimShape::Cone, AimShape::Creature] {
             assert_eq!(update_aim(false, shape, at, Vec3::ZERO, Some(10.0)), None, "{shape:?}");
         }
+    }
+
+    /// GameModeExplore::EndTargeting 0x007113F0 (0x0071141B): `ResetAbilityTargeting` leaves no aim up, a script's request
+    /// or any other the host keeps.
+    #[test]
+    fn game_mode_explore_end_targeting_0x007113f0_leaves_no_aim_up() {
+        let mut script = Some(request_of(4.0));
+        end_targeting(&mut script);
+        assert_eq!(script, None);
+        let mut ability = Some(7);
+        end_targeting(&mut ability);
+        assert_eq!(ability, None);
+    }
+
+    /// 0x00711422: `UpdateAim` runs after the reset, when no aim is up and so none is good: the mark is taken away, whatever
+    /// shape the ended aim had.
+    #[test]
+    fn game_mode_explore_end_targeting_0x007113f0_takes_the_mark_away() {
+        for shape in [AimShape::Circle, AimShape::Cone] {
+            let mut aim = Some(shape);
+            end_targeting(&mut aim);
+            // No aim: nothing for `aim_good` to judge, so `UpdateAim` is run with no good aim.
+            let good = aim.is_some();
+            assert_eq!(
+                update_aim(good, shape, Vec3::new(3.0, 0.0, 0.0), Vec3::ZERO, Some(10.0)),
+                None,
+                "{shape:?}"
+            );
+        }
+    }
+
+    /// 0x00711427 to 0x00711455: the cursor set is "standard" on every call, with no test of the aim: the same with one up
+    /// and with none.
+    #[test]
+    fn game_mode_explore_end_targeting_0x007113f0_sets_the_standard_cursor_with_or_without_an_aim() {
+        let mut aim = Some(request_of(4.0));
+        assert_eq!(end_targeting(&mut aim), crate::input::cursor::STANDARD);
+        assert_eq!(end_targeting(&mut aim), crate::input::cursor::STANDARD);
+        assert_eq!(end_targeting(&mut None::<ScriptTarget>), "standard");
     }
 
     /// 0x00710FEE: the creature's shape has no mark, even with a good aim.

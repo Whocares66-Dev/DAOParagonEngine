@@ -123,9 +123,9 @@ pub struct AbilityTargeting {
     generation: u32,
     /// Whether the explore or combat mode was current last frame, for its leave.
     was_running: bool,
-    /// An end's set of the "standard" cursor (`EndTargeting` 0x00711455), not yet given to the GUI system: cursor.rs takes
-    /// it before the mode's own ask, as it does the look target's clear.
-    cursor_reset: bool,
+    /// The cursor an end set (`EndTargeting` 0x00711455), not yet given to the GUI system: cursor.rs takes it before the
+    /// mode's own ask, as it does the look target's clear.
+    ended_cursor: Option<&'static str>,
 }
 
 impl AbilityTargeting {
@@ -135,17 +135,15 @@ impl AbilityTargeting {
         self.aim.is_some()
     }
 
-    /// `GameModeExplore::EndTargeting` (0x007113F0): the aim ended (its state reset by 0x0070AB60, the mark taken away by
-    /// `UpdateAim`), and the GUI system's cursor set to "standard" (its slot 0x110, `GUISystem::SetCursor`, with L"standard"
-    /// built at 0x00711430), whether or not an aim was up.
+    /// `GameModeExplore::EndTargeting` (0x007113F0), core's `end_targeting`: the aim ended and the cursor it sets kept for
+    /// the GUI system, whether or not an aim was up.
     pub fn end(&mut self) {
-        self.aim = None;
-        self.cursor_reset = true;
+        self.ended_cursor = Some(paragon_core::targeting_rules::end_targeting(&mut self.aim));
     }
 
-    /// The "standard" cursor an end asked for since the last call (0x00711455), taken.
-    pub fn take_cursor_reset(&mut self) -> bool {
-        std::mem::take(&mut self.cursor_reset)
+    /// The cursor an end set since the last call (0x00711455), taken.
+    pub fn take_ended_cursor(&mut self) -> Option<&'static str> {
+        self.ended_cursor.take()
     }
 }
 
@@ -981,49 +979,20 @@ mod tests {
         assert!(!targeting.is_in_targeting_mode());
     }
 
-    /// 0x00711422: `UpdateAim` runs after the reset with no aim up, so the old mark is not placed again. An aim begun
-    /// after the end is a new one with its own mark (a new generation), not the ended aim's.
-    #[test]
-    fn end_targeting_0x007113f0_leaves_no_aim_to_mark() {
-        let mut interface = paragon_core::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        let before = targeting.aim.as_ref().unwrap().generation;
-        targeting.end();
-        assert!(targeting.aim.is_none());
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        assert_ne!(targeting.aim.as_ref().unwrap().generation, before);
-    }
-
     /// 0x00711427-0x00711455: each end sets the GUI system's cursor to "standard" (slot 0x110), even with no aim up, and the
     /// request is handed over once.
     #[test]
     fn end_targeting_0x007113f0_sets_the_standard_cursor() {
         let mut targeting = AbilityTargeting::default();
-        assert!(!targeting.take_cursor_reset());
+        let standard = Some(paragon_core::input::cursor::STANDARD);
+        assert_eq!(targeting.take_ended_cursor(), None);
         script_aim(&mut targeting);
         targeting.end();
-        assert!(targeting.take_cursor_reset());
-        assert!(!targeting.take_cursor_reset());
+        assert_eq!(targeting.take_ended_cursor(), standard);
+        assert_eq!(targeting.take_ended_cursor(), None);
         // No aim up: the cursor is still set.
         targeting.end();
-        assert!(targeting.take_cursor_reset());
+        assert_eq!(targeting.take_ended_cursor(), standard);
     }
 
     /// The "standard" cursor comes from `EndTargeting` alone (0x00711455), not from `ResetAbilityTargeting` (0x0070AB60).
@@ -1043,7 +1012,7 @@ mod tests {
             TARGET_TYPE,
         );
         begin_script_targeting(&mut targeting, request_of(SIZE));
-        assert!(!targeting.take_cursor_reset());
+        assert_eq!(targeting.take_ended_cursor(), None);
     }
 
     /// 0x0070B4E0 reads the global 0x00C35F60 (MOV ECX, 0xc35f60), not a field of the mode: the explore and combat modes
