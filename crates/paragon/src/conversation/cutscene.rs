@@ -5278,35 +5278,115 @@ mod tests {
         }
     }
 
+    fn curve(base: f32, vertices: Vec<CurveVertex>) -> CutsceneCurve {
+        CutsceneCurve { base, vertices }
+    }
+
+    /// `Curve::ValueAt` 0x007D2440 (0x007D2463..0x007D246F): a curve with no vertices is its base at every time.
     #[test]
-    fn a_curve_is_its_base_clamped_linear_stepped_and_bezier() {
-        let mut curve = CutsceneCurve {
-            base: 7.0,
-            vertices: Vec::new(),
-        };
-        assert_eq!(curve.value_at(3.0), 7.0);
-        curve.vertices = vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 2), vertex(5.0, 50.0, 0)];
-        assert_eq!(curve.value_at(0.0), 10.0);
-        assert_eq!(curve.value_at(9.0), 50.0);
-        assert!((curve.value_at(2.0) - 20.0).abs() < 1e-4);
-        assert_eq!(curve.value_at(4.0), 30.0);
-        // A vertex's own value within 1e-4 of it.
-        assert_eq!(curve.value_at(3.00005), 30.0);
-        // A Bezier whose controls lie on the straight line is the straight line.
-        let mut bezier = vertex(0.0, 0.0, 0);
-        bezier.control1 = [1.0, 10.0];
-        bezier.control2 = [2.0, 20.0];
-        let line = CutsceneCurve {
-            base: 0.0,
-            vertices: vec![bezier, vertex(3.0, 30.0, 1)],
-        };
+    fn value_at_0x007d2440_a_curve_without_vertices_is_its_base() {
+        let empty = curve(7.0, Vec::new());
+        assert_eq!(empty.value_at(-5.0), 7.0);
+        assert_eq!(empty.value_at(0.0), 7.0);
+        assert_eq!(empty.value_at(100.0), 7.0);
+    }
+
+    /// 0x007D2488..0x007D2497: at or before the first vertex's time, the first vertex's value (not the base).
+    #[test]
+    fn value_at_0x007d2440_at_or_before_the_first_vertex_is_its_value() {
+        let c = curve(7.0, vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 1)]);
+        assert_eq!(c.value_at(1.0), 10.0);
+        assert_eq!(c.value_at(0.0), 10.0);
+        assert_eq!(c.value_at(-100.0), 10.0);
+    }
+
+    /// 0x007D24C4..0x007D24DE: at or after the last vertex's time, the last vertex's value.
+    #[test]
+    fn value_at_0x007d2440_at_or_after_the_last_vertex_is_its_value() {
+        let c = curve(7.0, vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 1)]);
+        assert_eq!(c.value_at(3.0), 30.0);
+        assert_eq!(c.value_at(9.0), 30.0);
+    }
+
+    /// 0x007D2514..0x007D256F: strictly within 1e-4 of an inner vertex (the double at 0x00B10B98), that vertex's own value,
+    /// on either side and whatever the transition into it; further off, the segment's transition.
+    #[test]
+    fn value_at_0x007d2440_within_a_ten_thousandth_of_a_vertex_is_its_value() {
+        let linear = curve(
+            0.0,
+            vec![vertex(0.0, 0.0, 1), vertex(2.0, 100.0, 1), vertex(4.0, 0.0, 1)],
+        );
+        assert_eq!(linear.value_at(1.99995), 100.0);
+        assert_eq!(linear.value_at(2.00005), 100.0);
+        let off = linear.value_at(1.9998);
+        assert_ne!(off, 100.0);
+        assert!((off - 99.99).abs() < 1e-2);
+        // A step into the vertex holds its start value up to the band, then the vertex's own.
+        let step = curve(
+            0.0,
+            vec![vertex(0.0, 0.0, 2), vertex(2.0, 100.0, 1), vertex(4.0, 0.0, 1)],
+        );
+        assert_eq!(step.value_at(1.99995), 100.0);
+        assert_eq!(step.value_at(1.9998), 0.0);
+    }
+
+    /// 0x007D2551..0x007D25BE: the segment runs from the vertex before the first one later than the time, and its
+    /// transition is the one stored on that start vertex; the end vertex's own type does not enter.
+    #[test]
+    fn value_at_0x007d2440_the_segments_start_vertex_gives_its_transition() {
+        let c = curve(
+            0.0,
+            vec![vertex(0.0, 0.0, 1), vertex(2.0, 10.0, 2), vertex(4.0, 50.0, 1)],
+        );
+        assert_eq!(c.value_at(1.0), 5.0);
+        assert_eq!(c.value_at(3.0), 10.0);
+        let stepped = curve(0.0, vec![vertex(0.0, 0.0, 2), vertex(2.0, 10.0, 1)]);
+        assert_eq!(stepped.value_at(1.0), 0.0);
+    }
+
+    /// 0x007D25EE..0x007D2646: transition 1 is v0 + ((t - t0) / (t1 - t0)) (v1 - v0).
+    #[test]
+    fn value_at_0x007d2440_transition_1_is_linear() {
+        let c = curve(7.0, vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 1)]);
+        assert_eq!(c.value_at(2.0), 20.0);
+        assert_eq!(c.value_at(1.5), 15.0);
+        let down = curve(0.0, vec![vertex(0.0, 8.0, 1), vertex(4.0, 0.0, 1)]);
+        assert_eq!(down.value_at(1.0), 6.0);
+    }
+
+    /// 0x007D25DD..0x007D25E0: transition 2 holds the segment's start value until the next vertex.
+    #[test]
+    fn value_at_0x007d2440_transition_2_is_a_step() {
+        let c = curve(7.0, vec![vertex(1.0, 10.0, 2), vertex(3.0, 30.0, 1)]);
+        assert_eq!(c.value_at(1.5), 10.0);
+        assert_eq!(c.value_at(2.9), 10.0);
+    }
+
+    /// 0x007D2653..0x007D2745: transition 0 is `Bezier::ValueAt` (0x007CCEF0) through the start vertex, its two absolute
+    /// controls and the end vertex; a Bezier whose controls lie on the straight line is the straight line.
+    #[test]
+    fn value_at_0x007d2440_transition_0_is_the_bezier_through_its_controls() {
+        let mut start = vertex(0.0, 0.0, 0);
+        start.control1 = [1.0, 10.0];
+        start.control2 = [2.0, 20.0];
+        let line = curve(0.0, vec![start, vertex(3.0, 30.0, 1)]);
         assert!((line.value_at(1.5) - 15.0).abs() < 1e-2);
-        // Another type reads as the base.
-        let odd = CutsceneCurve {
-            base: -1.0,
-            vertices: vec![vertex(0.0, 0.0, 9), vertex(1.0, 1.0, 1)],
-        };
+        // On a later segment the controls are read from that segment's start vertex: even control times give s = 0.5 at
+        // the segment's middle, values 0, 0, 0, 1 give s³.
+        let mut second = vertex(1.0, 0.0, 0);
+        second.control1 = [4.0 / 3.0, 0.0];
+        second.control2 = [5.0 / 3.0, 0.0];
+        let later = curve(0.0, vec![vertex(0.0, 0.0, 1), second, vertex(2.0, 1.0, 1)]);
+        assert!((later.value_at(1.5) - 0.125).abs() < 1e-3);
+    }
+
+    /// 0x007D25D7: any other transition type falls to the base (0x007D246F); the clamps at the ends still give the vertices.
+    #[test]
+    fn value_at_0x007d2440_another_transition_is_the_base() {
+        let odd = curve(-1.0, vec![vertex(0.0, 0.0, 9), vertex(1.0, 1.0, 1)]);
         assert_eq!(odd.value_at(0.5), -1.0);
+        assert_eq!(odd.value_at(0.0), 0.0);
+        assert_eq!(odd.value_at(1.0), 1.0);
     }
 
     /// A Bezier segment (transition 0) from `(t0, values[0])` to `(t3, values[3])` with absolute controls at the given
