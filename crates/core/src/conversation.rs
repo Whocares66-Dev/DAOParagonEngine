@@ -2896,6 +2896,80 @@ mod tests {
         assert!(plot_holds(&mut world, &mut scripts, 0, &l));
     }
 
+    /// `LineCondPlotTest` (0x007EF7D0) answers the condition's test byte; `PlotConditionHolds` (0x007EF090) holds when
+    /// GetPlotFlag's answer equals it: test 1 on a set flag, test 0 on a clear one.
+    #[test]
+    fn line_cond_plot_test_0x007ef7d0_the_flag_must_meet_the_test() {
+        let mut world = World::default();
+        for (answer, test, holds) in [(true, 1, true), (false, 1, false), (true, 0, false), (false, 0, true)] {
+            let mut scripts = Asked {
+                answer,
+                asked: Vec::new(),
+            };
+            assert_eq!(
+                plot_holds(&mut world, &mut scripts, 7, &plot_line("p", 3, test)),
+                holds,
+                "flag {answer}, test {test}"
+            );
+            assert_eq!(scripts.asked, [("p".to_string(), 3, 7)]);
+        }
+    }
+
+    /// `IsLineAvailable` (0x007F0D30) makes the test a bool (`TEST AL,AL; SETNZ AL` at 0x007F0DAA): any non-zero byte is
+    /// true, so 0xFF and 2 hold on a set flag and fail on a clear one, as 1 does.
+    #[test]
+    fn line_cond_plot_test_0x007ef7d0_any_non_zero_test_is_true() {
+        let mut world = World::default();
+        for test in [1, 2, 0xFF] {
+            for answer in [true, false] {
+                let mut scripts = Asked {
+                    answer,
+                    asked: Vec::new(),
+                };
+                assert_eq!(
+                    plot_holds(&mut world, &mut scripts, 7, &plot_line("p", 3, test)),
+                    answer,
+                    "test {test}, flag {answer}"
+                );
+            }
+        }
+    }
+
+    /// A condition struct without its test reads 1 (`LineCondPlotTest` 0x007EF7D0, the default at 0x007EF820; DAOLib's
+    /// parser stores 0xFF there, as non-zero): the condition holds only when the plot's flag is set, through
+    /// `IsLineAvailable` too.
+    #[test]
+    fn line_cond_plot_test_0x007ef7d0_a_missing_test_holds_only_on_a_set_flag() {
+        let mut world = World::default();
+        for missing in [1, 0xFF] {
+            for answer in [true, false] {
+                let mut scripts = Asked {
+                    answer,
+                    asked: Vec::new(),
+                };
+                let l = plot_line("p", 3, missing);
+                assert_eq!(plot_holds(&mut world, &mut scripts, 7, &l), answer);
+                assert_eq!(
+                    is_line_available(&mut world, &mut scripts, 7, &HashSet::new(), 0, 0, &l),
+                    answer
+                );
+            }
+        }
+    }
+
+    /// A line without a condition struct reads test 1 (`LineCondPlotTest` 0x007EF7D0, 0x007EF846) and plot "": the plot
+    /// condition holds and GetPlotFlag is not asked, even with a clear flag.
+    #[test]
+    fn line_cond_plot_test_0x007ef7d0_a_line_without_a_condition_holds_unasked() {
+        let mut world = World::default();
+        let mut scripts = Asked {
+            answer: false,
+            asked: Vec::new(),
+        };
+        assert!(plot_holds(&mut world, &mut scripts, 7, &L::default()));
+        assert!(scripts.asked.is_empty());
+    }
+
     /// Conversation::Start's probe (0x007F2210, PlayLine 0x007F1EF0 with +0x3C = -1): a blank opening with worded replies refuses
     /// the conversation; a blank one with none is spoken (its action run, its own start switches not applied) and the probe goes
     /// on to the line below. Covers 0x007F1F2B (the probe's branch, no switches), 0x007F1F76/0x007F1F82 (passed over), 0x007F2177
