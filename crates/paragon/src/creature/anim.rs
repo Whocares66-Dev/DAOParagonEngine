@@ -528,6 +528,131 @@ mod tests {
         assert!(near(rotation(other), pose), "{:?}", rotation(other));
     }
 
+    /// A track holding `value` (a rotation, or a translation's delta) the whole of a second.
+    fn held(node: &str, rotation: bool, value: [f32; 4]) -> ClipChannel {
+        ClipChannel {
+            node: node.into(),
+            what: if rotation { "rotation" } else { "translation" }.into(),
+            is_rotation: rotation,
+            keys: vec![(0.0, value), (1.0, value)],
+        }
+    }
+
+    /// The model's nodes `bones` (name and transform) after the clip of `channels`, made for the rest `rest`, plays on
+    /// them through Bevy's player, as level.rs binds a model's nodes (by [`target_of`] their name).
+    fn bind_and_play(
+        channels: Vec<ClipChannel>,
+        rest: &HashMap<String, Vec3>,
+        bones: &[(&str, Transform)],
+    ) -> Vec<Transform> {
+        use bevy::animation::{AnimatedBy, AnimationPlugin};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin));
+        let clip = Clip {
+            length: 1.0,
+            additive: false,
+            is_override: false,
+            channels,
+        };
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<AnimationClip>>()
+            .add(bevy_clip(&clip, rest));
+        let made = creature_graph(Some((handle, Sampling::Normal)), []);
+        let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(made.graph);
+        let mut player = AnimationPlayer::default();
+        player.play(made.pause).repeat();
+        let creature = app.world_mut().spawn((player, AnimationGraphHandle(graph))).id();
+        let entities: Vec<Entity> = bones
+            .iter()
+            .map(|(name, transform)| {
+                app.world_mut()
+                    .spawn((target_of(name), AnimatedBy(creature), *transform))
+                    .id()
+            })
+            .collect();
+        for _ in 0..3 {
+            app.update();
+        }
+        entities
+            .iter()
+            .map(|e| *app.world().get::<Transform>(*e).unwrap())
+            .collect()
+    }
+
+    /// Each bone plays the track of its name (0x008165D2: an equal compare binds the track to the bone's slot), whatever
+    /// the order of the clip's tracks.
+    #[test]
+    fn a_bone_plays_the_track_of_its_name() {
+        let a = Quat::from_rotation_x(0.7);
+        let b = Quat::from_rotation_y(0.4);
+        let out = bind_and_play(
+            vec![held("bone_b", true, b.to_array()), held("bone_a", true, a.to_array())],
+            &HashMap::default(),
+            &[("bone_a", Transform::default()), ("bone_b", Transform::default())],
+        );
+        assert!(near(out[0].rotation, a), "{:?}", out[0].rotation);
+        assert!(near(out[1].rotation, b), "{:?}", out[1].rotation);
+    }
+
+    /// A bone no track names gets no track (0x00816605, and 0x00816630 past the clip's last track) and keeps its pose.
+    #[test]
+    fn a_bone_no_track_names_keeps_its_pose() {
+        let own = Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)).with_rotation(Quat::from_rotation_z(0.3));
+        let out = bind_and_play(
+            vec![held("bone_a", true, Quat::from_rotation_x(0.7).to_array())],
+            &HashMap::default(),
+            &[("bone_a", Transform::default()), ("bone_z", own), ("aaa", own)],
+        );
+        assert_eq!(out[1], own);
+        assert_eq!(out[2], own);
+    }
+
+    /// A track that names no bone is passed over (0x008165F7) and drives no bone, while the tracks around it still bind.
+    #[test]
+    fn a_track_naming_no_bone_drives_nothing() {
+        let a = Quat::from_rotation_x(0.7);
+        let c = Quat::from_rotation_y(0.2);
+        let out = bind_and_play(
+            vec![
+                held("bone_a", true, a.to_array()),
+                held("bone_b", true, Quat::from_rotation_z(1.1).to_array()),
+                held("bone_c", true, c.to_array()),
+            ],
+            &HashMap::default(),
+            &[
+                ("bone_a", Transform::default()),
+                ("bone_c", Transform::default()),
+                ("other", Transform::default()),
+            ],
+        );
+        assert!(near(out[0].rotation, a), "{:?}", out[0].rotation);
+        assert!(near(out[1].rotation, c), "{:?}", out[1].rotation);
+        assert_eq!(out[2], Transform::default());
+    }
+
+    /// The root's track is bound as it is (0x008165D8-0x008165E5 store the track and nothing else): the root goes to its
+    /// rest plus the track's key and turns to its rotation, none of its travel taken out.
+    #[test]
+    fn the_root_plays_its_track_with_its_travel() {
+        let rest = HashMap::from_iter([("root".to_owned(), Vec3::new(0.0, 1.0, 0.0))]);
+        let turn = Quat::from_rotation_y(0.9);
+        let out = bind_and_play(
+            vec![
+                held("root", false, [2.0, 0.0, 3.0, 0.0]),
+                held("root", true, turn.to_array()),
+            ],
+            &rest,
+            &[("root", Transform::from_translation(Vec3::new(0.0, 1.0, 0.0)))],
+        );
+        assert!(
+            out[0].translation.abs_diff_eq(Vec3::new(2.0, 1.0, 3.0), 1e-4),
+            "{:?}",
+            out[0].translation
+        );
+        assert!(near(out[0].rotation, turn), "{:?}", out[0].rotation);
+    }
+
     fn channel(node: &str, what: &str, rotation: bool) -> ClipChannel {
         ClipChannel {
             node: node.into(),
