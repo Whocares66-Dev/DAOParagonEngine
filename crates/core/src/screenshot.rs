@@ -444,9 +444,11 @@ mod tests {
 
     #[test]
     fn the_two_rules_meet_at_gamma_one_and_the_gamma_rises_over_the_slider() {
-        let below = f32::from_bits(0.5f32.to_bits() - 1);
-        assert!(gamma_of_slider(below) < 1.0);
-        assert!(gamma_of_slider(below) > 0.99);
+        // Just under a half: 0.5 - 2^-24 (the float right under it, 0.5 - 2^-25, plus 0.5 rounds to 1 as a float, in the
+        // exe's FSTP to float as here).
+        let below = 0.5 - f32::EPSILON / 2.0;
+        assert_eq!(gamma_of_slider(below), 1.0 - f32::EPSILON / 2.0);
+        assert!(gamma_of_slider(0.49) < 1.0);
         assert_eq!(gamma_of_slider(0.5), 1.0);
         let mut last = gamma_of_slider(0.0);
         for i in 1..=100 {
