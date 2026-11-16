@@ -50,7 +50,7 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
 use paragon_core::conversation::bark_seconds;
-use paragon_core::conversation::participants::{Participants, Released, admit, erase};
+use paragon_core::conversation::participants::{Participants, Released, erase};
 use paragon_core::conversation::{self as rules, Request};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -1124,65 +1124,72 @@ fn start(
                 )
             }
         };
-        let first = match probe {
-            rules::StartProbe::Opening(first) => first,
+        let start = match probe {
+            rules::StartProbe::Opening(first) => Some(first),
             rules::StartProbe::Refused if !s.forced => {
                 info!("conversation {file}: refused at its start");
                 run_action(&mut run, &end_of, false);
                 run.world.0.refuse_conversation();
                 continue;
             }
+            // Forced (a slideshow's): accepted all the same (0x0068FDE3), with no start line (+0x3C -1), so the enter's
+            // PlayStartLine fails (0x007F2447).
             rules::StartProbe::Refused => {
-                // Forced (a slideshow's): accepted all the same (0x0068FDE3); the enter's PlayStartLine has no line (+0x3C -1,
-                // 0x007F23D5) and fails, so the mode is finished at once (Enter 0x0068FE40: +0x2BC) and left at the next take,
-                // which deletes the conversation (its end action, `close`).
                 info!("slideshow {file}: no start line");
-                run.world.0.enter_conversation();
-                let mut playing = Playing::new(s.owner, &s.tag, file, conversation, 0, once, true, end_of);
-                playing.player = paragon_core::leader(&run.world.0);
-                let player = playing.player;
-                admit(&mut run.world.0, &mut playing.state.participants, s.owner);
-                admit(&mut run.world.0, &mut playing.state.participants, player);
-                close(&mut run, &mut playing);
-                continue;
+                None
             }
         };
         // An ambient opening plays as a bark and refuses dialogue mode (`Start` answers !IsLineAmbient, 0x007F2342; DAOLib
         // 034173c: PLOTS.md:35 and TURN_BASED.md:538, where the surrender asks twice and the second plays as a bark), so the
         // next request is taken at once. A forced one (the slideshow's) is accepted all the same (0x0068FDE3), and its enter's
-        // line then makes it ambient (`show_line`).
-        let opening_ambient = !s.forced && line(&conversation, first).is_some_and(|l| l.ambient);
-        let bark = if opening_ambient {
-            run.world.0.refuse_conversation();
-            BarkStart {
-                owner: s.owner,
-                owner_tag: s.tag.clone(),
-                file: file.to_owned(),
-                conversation,
-                line: first,
-                once,
-                end: end_of,
-                act: true,
-                participants: vec![s.owner],
-            }
-        } else {
-            let mut playing = Playing::new(s.owner, &s.tag, file, conversation, first, once, s.forced, end_of);
-            playing.player = paragon_core::leader(&run.world.0);
-            // Dialogue mode (4), forced, as the engine's own switch is; its enter plays the start line
-            // (`PlayStartLine` 0x007F2370): the owner (+0x28) and the party's leader (+0x30) made participants, so frozen,
-            // then the line played. Its failure ends the mode at once (Enter 0x0068FE40: +0x2BC), which deletes the
-            // conversation.
+        // line then makes it ambient (`show_line`). Either way the start line is played (`PlayStartLine` 0x007F2370, core's
+        // `Playing::play_start_line`): by the mode's enter (0x0068FE81) once the mode is entered, or by `AcceptData` itself
+        // (0x0068FDF1) before it refuses the mode (+0x2BC, 0x0068FE2C).
+        let ambient_opening =
+            start.is_some_and(|first| !s.forced && line(&conversation, first).is_some_and(|l| l.ambient));
+        let mut playing = Playing::new(
+            s.owner,
+            &s.tag,
+            file,
+            conversation,
+            start.unwrap_or(0),
+            once,
+            s.forced,
+            end_of,
+        );
+        if !ambient_opening {
+            // Dialogue mode (4), forced, as the engine's own switch is. A start line that fails ends the mode at once (Enter
+            // 0x0068FE40: +0x2BC), and the next take leaves it, which deletes the conversation (its end action, `close`).
             run.world.0.enter_conversation();
-            let player = playing.player;
-            admit(&mut run.world.0, &mut playing.state.participants, s.owner);
-            admit(&mut run.world.0, &mut playing.state.participants, player);
+        }
+        let going_on = {
             let mut clearer = BarkClearer {
                 commands: &mut commands,
                 voice: &mut bark_voice,
                 barks: &barks,
                 ended: &mut ended,
             };
-            let going_on = arrive(&mut run, &mut playing, first, &mut clearer);
+            let lines = lines_of(&playing.conversation);
+            let state = &mut playing.state;
+            with_run(&mut run, |run| state.play_start_line(run, &lines, start, &mut clearer))
+        };
+        let bark = if ambient_opening {
+            // The opening line made it ambient (`PlayLine`'s ambient switch): not the mode's, so its participants are not
+            // frozen, and it is handed to the ambient manager with the line's switches done.
+            run.world.0.refuse_conversation();
+            erase(&mut run.world.0, &playing.participants.ids());
+            BarkStart {
+                owner: s.owner,
+                owner_tag: s.tag.clone(),
+                file: playing.state.file,
+                conversation: playing.conversation,
+                line: playing.state.line,
+                once: playing.state.once,
+                end: playing.end,
+                act: false,
+                participants: playing.state.participants.ids(),
+            }
+        } else {
             if !going_on {
                 close(&mut run, &mut playing);
                 continue;
@@ -1257,8 +1264,8 @@ fn start(
 }
 
 /// A conversation handed to the ambient manager (StartAmbient 0x006FF9E0): its owner, the line it is at, and whether
-/// that line's switches and action are still to be done (an opening ambient line, which the mode's enter plays itself,
-/// 0x007F2370; a line reached in PlayLine has had them).
+/// that line's switches and action are still to be done (a saved bark's line, restored by `Update` 0x006FF570 through
+/// `PlayStartLine` 0x007F2370; a line reached in PlayLine, the opening one included, has had them).
 struct BarkStart {
     owner: u32,
     owner_tag: String,
@@ -1481,7 +1488,7 @@ fn begin_bark(
     let held = barks.iter().filter(|(e, _)| !ended.contains(e)).count();
     run.world.0.bark_buckets.insert(held);
     if b.act {
-        // An opening ambient line, which the mode's refusal plays (AcceptData 0x0068FDA0 -> PlayStartLine 0x007F2370 ->
+        // A saved bark's line, which the manager's update restores (Update 0x006FF873 -> PlayStartLine 0x007F2370 ->
         // PlayLine): its switches at its start (0x007F1FC1).
         switch(run.world, b.owner, &opening, true);
     }

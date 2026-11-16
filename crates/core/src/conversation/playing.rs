@@ -164,6 +164,29 @@ impl Playing {
         going_on
     }
 
+    /// `Conversation::PlayStartLine` (0x007F2370), as the mode's enter plays it (`GameModeDialog::Enter` 0x0068FE40): the
+    /// player (+0x30) taken as the party's leader (`GetParty` +0x1E8, 0x007F23A7), the owner (+0x28) and then the player made
+    /// participants (`AddParticipant` at 0x007F23B5 and 0x007F23C0), so frozen; then, with a start line (+0x3C not -1,
+    /// 0x007F23C9), that line played ([`Playing::arrive`]: `PlayLine` 0x007F2431), whose answer it gives; with none, false
+    /// (0x007F2447), and the caller ends the conversation. `start` is +0x3C: the opening `Conversation::Start` found, none
+    /// where it found none (a forced conversation, which the mode takes all the same). Its log (0x007F23D4) is behind
+    /// `Stub::ReturnFalse` (0x005C5E80), so never written.
+    pub fn play_start_line<L: Line>(
+        &mut self,
+        run: &mut Run<'_>,
+        lines: &[Option<L>],
+        start: Option<u32>,
+        barks: &mut dyn ClearBarks,
+    ) -> bool {
+        self.player = crate::leader(run.world);
+        admit(run.world, &mut self.participants, self.owner);
+        admit(run.world, &mut self.participants, self.player);
+        match start {
+            Some(line) => self.arrive(run, lines, line, barks),
+            None => false,
+        }
+    }
+
     /// The loop of [`Playing::arrive`]: `PlayLine` counts a line passed over (+0x90 + 1, 0x007F2139) and `OfferReplies`'
     /// pass-through counts it again (0x007F1A40) before `Advance`; a line shown sets the count to 0. The pass-through ends
     /// when IsLineAvailable fails at 1000 in a row.
@@ -1791,5 +1814,126 @@ mod tests {
         assert!(playing.make_line_cutscene(false, 1).is_empty());
         assert_eq!(playing.participants.bound_ids(), [1, 2, 3]);
         assert_eq!(playing.participants.remove_marked(), (Vec::new(), Vec::new()));
+    }
+
+    /// A world with an owner and a party leader who is not the owner.
+    fn owner_and_leader() -> (World, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let leader = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
+        world.party_state.leader = leader;
+        (world, owner, leader)
+    }
+
+    /// Plays the start line `start` of `owner`'s conversation `playing` (`PlayStartLine` 0x007F2370): its answer and the
+    /// scripts that ran.
+    fn play_start(
+        world: &mut World,
+        owner: u32,
+        playing: &mut Playing,
+        lines: &[Option<L>],
+        start: Option<u32>,
+    ) -> (bool, Vec<String>) {
+        let mut scripts = Ran::default();
+        let mut run = Run {
+            world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner,
+            passed: 0,
+        };
+        let answer = playing.play_start_line(&mut run, lines, start, &mut Cleared::default());
+        (answer, scripts.0)
+    }
+
+    fn acting_line(ambient: bool) -> L {
+        L {
+            text: 5,
+            ambient,
+            action: C {
+                script: "act".to_owned(),
+                parameter: 0,
+            },
+            ..Default::default()
+        }
+    }
+
+    /// 0x007F239C..0x007F23AC: +0x30 is the party's leader (`GetParty`, its +0x1E8), set first, with a start line or none.
+    #[test]
+    fn play_start_line_0x007f2370_takes_the_party_leader_as_player() {
+        let lines = vec![Some(acting_line(false))];
+        for start in [None, Some(0)] {
+            let (mut world, owner, leader) = owner_and_leader();
+            let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+            play_start(&mut world, owner, &mut playing, &lines, start);
+            assert_eq!(playing.player, leader);
+        }
+    }
+
+    /// 0x007F23B5 and 0x007F23C0: `AddParticipant(+0x28)` then `AddParticipant(+0x30)`, before the +0x3C test, so both are
+    /// listed in that order and frozen even with no start line; an owner who leads the party is one record.
+    #[test]
+    fn play_start_line_0x007f2370_adds_the_owner_then_the_player() {
+        let (mut world, owner, leader) = owner_and_leader();
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        play_start(&mut world, owner, &mut playing, &[], None);
+        assert_eq!(playing.participants.ids(), [owner, leader]);
+        assert!(world.frozen.contains(&owner) && world.frozen.contains(&leader));
+
+        let (mut world, owner, _) = owner_and_leader();
+        world.party_state.leader = owner;
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        play_start(&mut world, owner, &mut playing, &[], None);
+        assert_eq!(playing.participants.ids(), [owner]);
+    }
+
+    /// 0x007F23C5 `cmp [esi+0x3C], -1; jz 0x007f2447`: no start line answers false (`xor al, al`) and plays nothing (no
+    /// action, no line shown), the participants it added left listed.
+    #[test]
+    fn play_start_line_0x007f2370_answers_false_with_no_start_line() {
+        let (mut world, owner, leader) = owner_and_leader();
+        let lines = vec![Some(acting_line(false))];
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let (answer, ran) = play_start(&mut world, owner, &mut playing, &lines, None);
+        assert!(!answer);
+        assert!(ran.is_empty(), "no action run");
+        assert!(world.journal.conversations.is_empty(), "no line shown");
+        assert!(!playing.begun && !playing.begin_due);
+        assert_eq!(playing.participants.ids(), [owner, leader]);
+    }
+
+    /// 0x007F2431 `call PlayLine(+0x3C)`: the start line is played after the participants are added, and its answer is
+    /// `PlayStartLine`'s: an ordinary line is shown (journal, mode begun) and its action run.
+    #[test]
+    fn play_start_line_0x007f2370_plays_the_start_line_and_answers_its_answer() {
+        let (mut world, owner, leader) = owner_and_leader();
+        let lines = vec![Some(acting_line(false))];
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let (answer, ran) = play_start(&mut world, owner, &mut playing, &lines, Some(0));
+        assert!(answer);
+        assert_eq!(ran, ["act"]);
+        assert_eq!(world.journal.conversations.len(), 1, "the line shown");
+        assert!(playing.begun && playing.begin_due);
+        assert_eq!(playing.line, 0);
+        assert_eq!(playing.participants.ids(), [owner, leader]);
+    }
+
+    /// `PlayLine`'s ambient switch (0x007F2000..0x007F2033) on the start line: the player `PlayStartLine` just added (+0x30)
+    /// is taken back off the list and no longer frozen, the conversation is ambient, and the answer is true, with nothing
+    /// shown and the action left to the ambient manager.
+    #[test]
+    fn play_start_line_0x007f2370_an_ambient_start_line_takes_the_player_back_off() {
+        let (mut world, owner, leader) = owner_and_leader();
+        let lines = vec![Some(acting_line(true))];
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let (answer, ran) = play_start(&mut world, owner, &mut playing, &lines, Some(0));
+        assert!(answer);
+        assert!(playing.ambient);
+        assert_eq!(playing.player, crate::OBJECT_INVALID);
+        assert_eq!(playing.participants.ids(), [owner]);
+        assert!(!world.frozen.contains(&leader));
+        assert!(ran.is_empty(), "the action is the manager's");
+        assert!(world.journal.conversations.is_empty());
     }
 }
