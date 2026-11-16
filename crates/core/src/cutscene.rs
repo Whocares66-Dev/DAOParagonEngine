@@ -4684,6 +4684,35 @@ mod tests {
         assert!(!bind_put_back(true, false, 2, 2), "the leader, the flag clear");
     }
 
+    /// 0x007E0D72, 0x007E0DA5: an actor whose id (+0x1C) is -1 is destroyed and none is answered.
+    #[test]
+    fn add_actor_0x007e0d20_drops_an_actor_of_id_minus_one() {
+        assert!(!actor_kept(-1));
+    }
+
+    /// 0x007E0D7D, 0x007E0D8A: any other id is pushed onto the list, 0 and other negatives too.
+    #[test]
+    fn add_actor_0x007e0d20_keeps_every_other_id() {
+        for id in [0, 1, 7, -2, i32::MIN, i32::MAX] {
+            assert!(actor_kept(id), "{id}");
+        }
+    }
+
+    /// 0x007E0D8A: the kept actors are pushed back as `Load` adds them, so they keep the file's order, each dropped one gone.
+    #[test]
+    fn add_actor_0x007e0d20_keeps_the_files_order() {
+        let mut ids = vec![4, -1, 2, 0, -1, -3, 9];
+        ids.retain(|&id| actor_kept(id));
+        assert_eq!(ids, [4, 2, 0, -3, 9]);
+    }
+
+    /// The file's id is unsigned (`CutsceneActor::id`); its all-ones value is the -1 the exe compares against.
+    #[test]
+    fn add_actor_0x007e0d20_takes_an_unsigned_all_ones_id_as_minus_one() {
+        assert!(!actor_kept(u32::MAX.cast_signed()));
+        assert!(actor_kept(0x7FFF_FFFF_u32.cast_signed()));
+    }
+
     /// A cut's actors bind and start as the exe's do: put back unless it is a line cut (except the leader when flagged), the
     /// pose's idle clip crossfades over the first half second and loops after its length, and the player starts at 45 degrees.
     #[test]
