@@ -1488,6 +1488,26 @@ mod tests {
         assert!(same_turn(unturned, quarter), "{unturned:?}");
     }
 
+    /// 0x007DC78A to 0x007DC851: a place not found skips the look-at (though one of that tag is there) and is still
+    /// snapped, the snap asked at the stage's own place; a place found is snapped where the stage puts it, not where the
+    /// file has it.
+    #[test]
+    fn action_jump_to_place_update_0x007dc720_snaps_the_world_place_found_or_not() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let places = |tag: &str| match tag {
+            "a" => Some((Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY)),
+            "b" => Some((Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY)),
+            _ => None,
+        };
+        let s = Vec3::new(10.0, 0.0, 3.0);
+        let lift = |p: Vec3| Vec3::new(p.x, p.y, p.z + p.x + 100.0 * p.y);
+        let (missing, turn) = jump_to_place_pose(true, places, "none", "b", s, quarter, lift);
+        assert!(near(missing, Vec3::new(10.0, 0.0, 13.0)), "{missing:?}");
+        assert!(same_turn(turn, quarter), "{turn:?}");
+        let (found, _) = jump_to_place_pose(true, places, "a", "", s, quarter, lift);
+        assert!(near(found, Vec3::new(10.0, 1.0, 113.0)), "{found:?}");
+    }
+
     /// `GetPlacePose` (0x007D1D40) copies the file's quaternion as it is (0x007D1DDA..0x007D1DF2) and the jump hands it on:
     /// a quaternion not of unit length is not normalised.
     #[test]
