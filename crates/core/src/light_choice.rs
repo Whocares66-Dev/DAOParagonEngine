@@ -240,32 +240,72 @@ mod tests {
         assert_eq!(point_light_score(&lamp(0, 10.0, 11.0), Vec3::ZERO, 0.0), 0.0);
     }
 
-    /// 0x0053D210: an object in no room and a light with no room pass; the light's own room passes; another room passes
-    /// only by the light's room's list, a list of the one entry -1 passing every room and a room with no list none.
-    #[test]
-    fn the_room_test_passes_by_the_lights_rooms_list() {
+    /// Fixture: room 1 lists rooms 4 and 7, room 2 every room, room 3 none (an empty list), room 6 rooms 4 and -1;
+    /// any other room has no list.
+    fn room_lists(room: i32) -> Option<&'static [i32]> {
         const LISTED: &[i32] = &[4, 7];
-        const EVERY: &[i32] = &[-1];
-        let lists = |room: i32| match room {
+        const EVERY: &[i32] = &[EVERY_ROOM];
+        const MIXED: &[i32] = &[4, EVERY_ROOM];
+        match room {
             1 => Some(LISTED),
             2 => Some(EVERY),
             3 => Some(&[][..]),
+            6 => Some(MIXED),
             _ => None,
-        };
-        assert!(room_passes(lists, Some(1), None));
-        assert!(room_passes(lists, None, Some(9)));
-        assert!(room_passes(lists, Some(1), Some(1)));
-        assert!(room_passes(lists, Some(1), Some(7)));
-        assert!(!room_passes(lists, Some(1), Some(9)));
-        assert!(room_passes(lists, Some(2), Some(9)));
-        assert!(
-            !room_passes(lists, Some(3), Some(9)),
-            "an empty list passes nothing more"
-        );
-        assert!(
-            !room_passes(lists, Some(5), Some(9)),
-            "a room with no list passes only itself"
-        );
+        }
+    }
+
+    /// `PassesRoomTest` (0x0053D214): an object in no room passes every light, even one whose room lists nothing.
+    #[test]
+    fn passes_room_test_0x0053d210_an_object_in_no_room_passes() {
+        assert!(room_passes(room_lists, Some(1), None));
+        assert!(room_passes(room_lists, Some(3), None));
+        assert!(room_passes(room_lists, Some(5), None));
+    }
+
+    /// `PassesRoomTest` (0x0053D221): a light with no room passes for an object in any room.
+    #[test]
+    fn passes_room_test_0x0053d210_a_light_with_no_room_passes() {
+        assert!(room_passes(room_lists, None, Some(9)));
+        assert!(room_passes(room_lists, None, None));
+    }
+
+    /// `PassesRoomTest` (0x0053D223): the light's own room passes, though its list does not hold it or it has none.
+    #[test]
+    fn passes_room_test_0x0053d210_the_lights_own_room_passes() {
+        assert!(room_passes(room_lists, Some(1), Some(1)));
+        assert!(room_passes(room_lists, Some(3), Some(3)));
+        assert!(room_passes(room_lists, Some(5), Some(5)));
+    }
+
+    /// `PassesRoomTest` (0x0053D23F, 0x0053D249): a room with no list, or an empty one, passes no other room.
+    #[test]
+    fn passes_room_test_0x0053d210_no_list_or_an_empty_one_passes_no_other_room() {
+        assert!(!room_passes(room_lists, Some(3), Some(9)));
+        assert!(!room_passes(room_lists, Some(5), Some(9)));
+    }
+
+    /// `PassesRoomTest` (0x0053D251-0x0053D262): a list of the one entry -1 passes every room.
+    #[test]
+    fn passes_room_test_0x0053d210_a_list_of_the_one_entry_every_room_passes_all() {
+        assert!(room_passes(room_lists, Some(2), Some(9)));
+        assert!(room_passes(room_lists, Some(2), Some(4)));
+    }
+
+    /// `PassesRoomTest` (0x0053D271): otherwise a room passes only where the light's room's list holds it.
+    #[test]
+    fn passes_room_test_0x0053d210_a_listed_room_passes_and_no_other() {
+        assert!(room_passes(room_lists, Some(1), Some(4)));
+        assert!(room_passes(room_lists, Some(1), Some(7)));
+        assert!(!room_passes(room_lists, Some(1), Some(9)));
+    }
+
+    /// `PassesRoomTest` (0x0053D251): -1 passes every room only as the list's one entry; in a longer list it is searched
+    /// for like any room, so only the listed rooms pass.
+    #[test]
+    fn passes_room_test_0x0053d210_every_room_among_others_passes_nothing_more() {
+        assert!(room_passes(room_lists, Some(6), Some(4)));
+        assert!(!room_passes(room_lists, Some(6), Some(9)));
     }
 
     /// A light that fails the room test is a candidate still, with no score (0x0053D210 in front of the score).
@@ -274,6 +314,7 @@ mod tests {
         let mut far_room = lamp(0, 10.0, 1.0);
         far_room.room = Some(5);
         let scored = candidates(&[far_room, lamp(0, 10.0, 2.0)], no_lists, Vec3::ZERO, 0.0, Some(9));
+        assert_eq!(scored.len(), 2);
         assert_eq!(scored[0].score, 0.0);
         assert_eq!(scored[1].score, 8.0);
     }
