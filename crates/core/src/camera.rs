@@ -942,6 +942,16 @@ impl Camera {
     /// of zero only while the scene's flag (+0x26, [`Camera::zoom_blocked`]) is up, and ends in `OnZoomChanged`
     /// ([`Camera::zoom_changed`]). A script's pending zoom goes first and the input is dropped while it lasts (0x007EEB70).
     /// Then the scene's zoom eases to the setting and the pitch follows. `scene` answers the tactical view's clearance.
+    ///
+    /// The update's later steps are the app's placing, in the exe's order: `UpdateFocus` (0x00771507,
+    /// [`Camera::update_focus`]), `UpdateRoofFade(false)` (0x00771517, [`RoofFade::update`]) and
+    /// `ReleaseBlockedTactical` (0x00771525, [`Camera::release_blocked_tactical`]); `ApplyOrbit` (0x0077150E) is run
+    /// ahead of this, for the reason at [`Camera::get_orbit_place`].
+    ///
+    /// Left: the rig's ease of the zoom is made here, ahead of those steps, where the exe's rig eases after the whole
+    /// update (`CameraRig::Update` 0x006C4C60): the focus's and the pivot's blends read the zoom one ease's step on, and a
+    /// release's -1 starts easing a frame later. Left too: `UpdateUsageStats` (0x0076F750, the CALL at 0x00771534), which
+    /// only counts the seconds of each view into the controller's +0x1B0..+0x1C4 for the online telemetry.
     pub fn zoom_frame(&mut self, input: ZoomInput, scene: Option<&dyn Sweeps>, dt: f32) {
         let (setting, flag, keep) = view_switch(self.zoom, self.setting, self.tactical_view);
         self.setting = setting;
@@ -8120,6 +8130,39 @@ mod tests {
         assert_eq!(fade.value, half);
         fade.follow(true, false, ROOF_FADE / 2.0);
         assert_eq!(fade.value, 0.0);
+    }
+
+    /// `CameraControllerExplore::Update` (0x007714D0..0x007714DF) writes the controller's radii every frame, the close
+    /// one from 0x00C0E010 and the far one from 0x00C0E00C: the orbit's radius is the close one with the zoom all the way
+    /// in and the far one all the way out.
+    #[test]
+    fn camera_controller_explore_update_0x007714b0_the_radii_are_the_close_and_the_far_distance() {
+        let close = Camera {
+            zoom: 1.0,
+            ..Camera::default()
+        };
+        assert_eq!(close.get_orbit_radius(), CLOSE_RADIUS);
+        let far = Camera {
+            zoom: -1.0,
+            ..Camera::default()
+        };
+        assert_eq!(far.get_orbit_radius(), FAR_RADIUS);
+    }
+
+    /// `CameraControllerExplore::Update` calls `ReleaseBlockedTactical` (0x00771525) after the base update's input
+    /// (0x007714F8): the input's `OnZoomChanged` blocks a tactical view whose place is in the level and takes the setting
+    /// back to the close view's zoom, and the release that follows sends it to the tactical end once the wide test is
+    /// clear.
+    #[test]
+    fn camera_controller_explore_update_0x007714b0_releases_the_block_after_the_input() {
+        let mut cam = tactical_zoom();
+        cam.zoom_blocked = true;
+        cam.zoom_frame(NO_INPUT, Some(&Solid(false)), 1.0 / 60.0);
+        assert!(cam.view_blocked);
+        assert_eq!(cam.setting, CLOSE_VIEW_ZOOM);
+        cam.release_blocked_tactical(Some(&Solid(false)));
+        assert!(!cam.view_blocked);
+        assert_eq!(cam.setting, -1.0);
     }
 
     /// Fixture: a camera for `UpdateFocus` with the given eased zoom, a pan of (1, 2), a pan height of 1 and the party's
