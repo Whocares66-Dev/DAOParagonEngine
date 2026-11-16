@@ -3146,6 +3146,38 @@ mod tests {
         assert_eq!(cam.step_height_ramp(0.1), 1.8);
     }
 
+    /// `CenterOnMainPartyMemberMessage` (0x0070C0E0) calls the explore controller's slot 0x20 (0x0070C0F3), `SnapToTarget`
+    /// (0x0076FCE0): the pan and a grab's drag go to zero at once (`ClearPan` 0x0076EC00), the grab keeps its pixel, and
+    /// a running ease and its height ramp go on.
+    #[test]
+    fn center_on_main_party_member_0x0070c0e0_snaps_and_clears_the_pan() {
+        let mut cam = Camera {
+            pan: Vec2::new(3.0, -4.0),
+            pan_rise: 0.5,
+            grab: Some(([100, 200], Vec2::new(1.0, 2.0))),
+            ..easing_at(Vec3::new(1.0, 1.0, 1.0))
+        };
+        cam.snap_to_target();
+        assert_eq!((cam.pan, cam.pan_rise), (Vec2::ZERO, 0.0));
+        assert_eq!(cam.grab, Some(([100, 200], Vec2::ZERO)));
+        assert_eq!(cam.easing, Some((Vec3::new(9.0, 9.0, 9.0), 0.1, 0.5)));
+        assert_eq!(cam.height_ramp, Some((2.0, 0.1, 0.5)));
+        assert_eq!(cam.eased_at, Some(Vec3::new(1.0, 1.0, 1.0)));
+    }
+
+    /// The message is handled every time (AL = 1 at 0x0070C0F5, after the call whatever it did): a snap with no pan and no
+    /// grab leaves the camera as it was, and a second snap is the same as one.
+    #[test]
+    fn center_on_main_party_member_0x0070c0e0_snaps_with_nothing_to_clear() {
+        let mut cam = Camera::default();
+        cam.snap_to_target();
+        assert_eq!((cam.pan, cam.pan_rise, cam.grab), (Vec2::ZERO, 0.0, None));
+        cam.pan = Vec2::new(2.0, 2.0);
+        cam.snap_to_target();
+        cam.snap_to_target();
+        assert_eq!((cam.pan, cam.pan_rise, cam.grab), (Vec2::ZERO, 0.0, None));
+    }
+
     /// Beyond 15 m a switch during an ease stops the ease and its ramp; with no ease running nothing starts.
     #[test]
     fn a_far_switch_cuts() {
