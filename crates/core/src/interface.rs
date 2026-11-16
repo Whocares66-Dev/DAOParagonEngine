@@ -700,8 +700,8 @@ impl Interface {
     /// (`IsFinished` 0x00719250, [`Self::finish_chargen`]). The loading mode is finished once
     /// its state's active byte is clear (`IsFinished` 0x006C51E0, [`mode_effects::LoadingFlags::is_finished`]): the host's
     /// forced base request ends a load and makes the take itself (`World::switch_mode`), a failed load's cleared byte
-    /// (`World::fail_load`) leaves its pregame request to this gate; its interruptible slot is the host's
-    /// (`World::mode_request_waits`). The party picker is finished
+    /// (`World::fail_load`) leaves its pregame request to this gate; it is interruptible while its +0x148 is set
+    /// (`IsInterruptible` 0x006C58C0, [`mode_effects::LoadingFlags::is_interruptible`]). The party picker is finished
     /// when its +0x98 is set ([`Self::picker_finished`], `IsFinished` 0x0076AAB0).
     pub fn takes_request_now(&self) -> bool {
         self.take_gate(!self.mode_requests.is_empty())
@@ -721,6 +721,8 @@ impl Interface {
             GameMode::Gui | GameMode::Pregame => true,
             // `GameModeCharGen::IsInterruptible`: `CMP byte [ECX+0x86], AL` / `SETZ AL` at 0x00719262.
             GameMode::CharGen => self.chargen.is_interruptible(),
+            // `GameModeLoading::IsInterruptible`: `MOV AL, [ECX+0x148]` at 0x006C58C0.
+            GameMode::Loading => self.loading.is_interruptible(),
             _ => false,
         };
         let finished = match self.game_mode {

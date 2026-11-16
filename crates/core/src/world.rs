@@ -3393,7 +3393,7 @@ impl World {
             GameMode::Loading => {
                 let flags = self.interface.loading;
                 // The request asked for is on the stack when the take looks (`stack_waiting`).
-                !GameMode::Loading.take_request(flags.is_finished(), flags.interruptible, true)
+                !GameMode::Loading.take_request(flags.is_finished(), flags.is_interruptible(), true)
             }
             // A conversation the cut's end took for the host is started under mode 4 (dialogue.rs): not held.
             GameMode::Dialog => mode != GameMode::Dialog,

@@ -6891,6 +6891,40 @@ fn game_mode_chargen_is_finished_answers_the_finished_byte() {
     );
 }
 
+/// `GameModeLoading::IsInterruptible` (0x006C58C0, `MOV AL, [ECX+0x148]`) is the loading mode's slot 12, which the take's gate
+/// (`TakeRequest` 0x00640C60, 0x00640CAE and 0x00640CC1) asks of a mode not finished: with the byte set, a request waiting on
+/// the stack is taken during the load; with it clear, the request waits. With the stack empty the base slot still waits.
+#[test]
+fn game_mode_loading_is_interruptible_lets_the_take_have_a_stacked_request() {
+    /// Fixture: a load's request kind.
+    const FIXTURE_KIND: i32 = 7;
+    let mut world = World::default();
+    world.begin_loading(FIXTURE_KIND);
+    assert_eq!(world.interface.game_mode, GameMode::Loading);
+    assert!(!world.interface.loading.is_finished());
+
+    world.interface.set_game_mode(GameMode::Movie, false);
+    assert!(!world.interface.mode_requests.is_empty());
+    assert!(
+        !world.interface.takes_request_now(),
+        "the byte clear: the request waits"
+    );
+
+    world.interface.loading.interruptible = true;
+    assert!(
+        world.interface.takes_request_now(),
+        "interruptible with a request on the stack"
+    );
+    assert!(!world.mode_request_waits(GameMode::Movie));
+    assert!(
+        !world.interface.takes_base_request_now(),
+        "interruptible alone does not take the base slot"
+    );
+
+    world.interface.mode_requests.clear();
+    assert!(!world.interface.takes_request_now(), "interruptible but nothing waits");
+}
+
 /// `GameModeLoading::Enter` (0x006C5950) clears the interruptible byte (+0x148, the store at 0x006C5966).
 #[test]
 fn game_mode_loading_enter_clears_the_interruptible_byte() {
