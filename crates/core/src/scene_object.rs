@@ -1447,6 +1447,24 @@ mod tests {
         assert_eq!(t.set_tint_alpha(0.25), [1.0, 0.0, 0.0, 0.25]);
     }
 
+    /// `SetTintColor` (0x00546920): the caller's x, y, z (`CopyXYZ` 0x004D4580) with the held alpha as w (0x00546939),
+    /// which the object then keeps; its alpha is unchanged.
+    #[test]
+    fn set_tint_color_0x00546920_applies_the_colour_with_the_alpha_held() {
+        let mut t = tint([0.1, 0.2, 0.3], 0.4);
+        assert_eq!(t.set_tint_color([0.5, 0.6, 0.7]), [0.5, 0.6, 0.7, 0.4]);
+        assert_eq!(t, tint([0.5, 0.6, 0.7], 0.4));
+    }
+
+    /// `SetTintColor` (0x00546920) has no sameness test (that is 0x00A5D730's): the colour held is applied again.
+    #[test]
+    fn set_tint_color_0x00546920_applies_an_unchanged_colour_too() {
+        let mut t = tint([0.5, 0.6, 0.7], 0.4);
+        assert_eq!(t.set_tint_color([0.5, 0.6, 0.7]), [0.5, 0.6, 0.7, 0.4]);
+        assert_eq!(t, tint([0.5, 0.6, 0.7], 0.4));
+        assert_eq!(t.anim_base_set_tint_color([0.5, 0.6, 0.7]), None);
+    }
+
     /// `ApplyTintColor` (0x005452C0): the four floats each mesh node is handed through slot +0x24 (0x0054530A) are
     /// the ones the object keeps (+0x2C4, 0x0054531A). Every node gets the one value returned.
     #[test]
