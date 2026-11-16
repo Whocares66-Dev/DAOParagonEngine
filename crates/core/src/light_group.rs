@@ -435,6 +435,36 @@ mod tests {
         assert_eq!(ids(&dynamic), [0, 1]);
     }
 
+    /// `ObjectNodeAmbientLight::Score` (0x0053D040): the mean of |r|, |g| and |b| (divided by 3.0, 0x0053D088), not the
+    /// brightest channel: a grey of 0.2 (mean 0.2) beats a red of 0.5 (mean 1/6), and a red of 0.3 (mean 0.1) beats a dimmer
+    /// mix (mean 1/12).
+    #[test]
+    fn score_0x0053d040_is_the_mean_of_the_channels() {
+        assert_eq!(best_ambient([[0.5, 0.0, 0.0], [0.2, 0.2, 0.2]]), Some([0.2, 0.2, 0.2]));
+        assert_eq!(best_ambient([[0.1, 0.1, 0.05], [0.3, 0.0, 0.0]]), Some([0.3, 0.0, 0.0]));
+    }
+
+    /// 0x0053D05E..0x0053D07A: only the colour's first three floats are read, so a light is scored by its rgb alone; the
+    /// choice takes rgb triples and a light's alpha has no say in it.
+    #[test]
+    fn score_0x0053d040_reads_no_alpha() {
+        let chooser: fn(Vec<[f32; 3]>) -> Option<[f32; 3]> = best_ambient;
+        assert_eq!(chooser(vec![[0.0, 0.0, 0.0], [0.0, 0.0, 0.3]]), Some([0.0, 0.0, 0.3]));
+    }
+
+    /// 0x0053D062..0x0053D07E (`FABS`): a negative channel counts by its size, so a colour of (-0.3, 0, 0) scores above 0, is
+    /// chosen alone and beats a dimmer positive one.
+    #[test]
+    fn score_0x0053d040_a_negative_channel_counts_by_its_size() {
+        assert_eq!(best_ambient([[-0.3, 0.0, 0.0]]), Some([-0.3, 0.0, 0.0]));
+        assert_eq!(
+            best_ambient([[0.2, 0.0, 0.0], [-0.3, 0.0, 0.0]]),
+            Some([-0.3, 0.0, 0.0])
+        );
+    }
+
+    /// 0x0053D040 reads none of its four arguments (the body's place, size and rooms): the level's best ambient light is
+    /// every flagged body's, whatever its room.
     #[test]
     fn the_brightest_ambient_light_is_the_levels_whatever_its_room() {
         let dim = [0.1, 0.1, 0.1];
