@@ -1472,7 +1472,7 @@ mod tests {
     }
 
     /// An automatic look-at aimed at `target`, placed with all three parts of `SetEyePlacement` (0x006CA040).
-    fn placed_at(target: Vec3, eye: Vec3, orientation: Quat, offset: Quat) -> Aim {
+    pub(super) fn placed_at(target: Vec3, eye: Vec3, orientation: Quat, offset: Quat) -> Aim {
         let mut aim = Aim {
             mode: Mode::Automatic,
             ..Aim::default()
@@ -1482,7 +1482,8 @@ mod tests {
         aim
     }
 
-    const EYE_TARGET: Vec3 = Vec3::new(3.0, 4.0, 1.0);
+    /// Fixture: a target off every axis, shared with `look_at_tests`.
+    pub(super) const EYE_TARGET: Vec3 = Vec3::new(3.0, 4.0, 1.0);
 
     /// `SetEyePlacement` (0x006CA040): given eyes are stored (+0xE0, 0x006CA056) and the aim is taken from them; with none
     /// given the eyes held stay.
@@ -2903,9 +2904,11 @@ mod look_at_tests {
     use crate::math::Vec3;
     use crate::{Flying, OBJECT_INVALID, ObjectType, Projectile, World, current_area};
 
+    use super::tests::{EYE_TARGET, placed_at};
     use crate::animation::look_at::{
-        Aim, AimInfo, Globals, Mode, ModelPose, PartConfig, Parts, attack_slot, clamp_degrees, eyes_of,
-        model_eye_placement, model_eye_rotation, model_level_at_most_2_or_null, object_eye_placement, pick, yaw_pitch,
+        AIM_LIMIT_DEGREES, Aim, AimInfo, Globals, Mode, ModelPose, PartConfig, Parts, attack_slot, clamp_degrees,
+        eyes_of, model_eye_placement, model_eye_rotation, model_level_at_most_2_or_null, object_eye_placement, pick,
+        yaw_pitch,
     };
 
     fn pose(ids: &[i32]) -> ModelPose {
