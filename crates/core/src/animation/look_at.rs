@@ -2915,9 +2915,9 @@ mod look_at_tests {
 
     use super::tests::{EYE_TARGET, placed_at};
     use crate::animation::look_at::{
-        AIM_LIMIT_DEGREES, Aim, AimInfo, Globals, Mode, ModelPose, PartConfig, Parts, RETURN_DONE_ABOVE,
+        AIM_LIMIT_DEGREES, Aim, AimInfo, EyePlacement, Globals, Mode, ModelPose, PartConfig, Parts, RETURN_DONE_ABOVE,
         RETURN_DONE_W_MAX, RETURN_DONE_W_MIN, Which, attack_slot, clamp_degrees, eyes_of, model_eye_placement,
-        model_eye_rotation, model_level_at_most_2_or_null, object_eye_placement, pick, yaw_pitch,
+        model_eye_rotation, model_level_at_most_2_or_null, object_eye_placement, pick, set_target_slot, yaw_pitch,
     };
 
     fn pose(ids: &[i32]) -> ModelPose {
