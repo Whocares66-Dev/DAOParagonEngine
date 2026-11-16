@@ -291,6 +291,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0053C880,GraphicsStructures::ObjectNodePointLight::SetIntensity,changed,False,True,b1-1113-050211-32096,0.42,5.9
 0x0053C890,GraphicsStructures::ObjectNodePointLight::GetExportValue,changed,True,True,b1-1113-050211-32096,2.58,7.2
 0x0053CC30,GraphicsStructures::ObjectNodeLight::MarkPriority,changed,True,False,b1-1113-050211-32096,1.03,2.9
+0x0053CE10,GraphicsStructures::ObjectNodePointLight::SetColor,changed,False,,b12-1115-191914-7880,0.52,1.4
 0x0053D040,GraphicsStructures::ObjectNodeAmbientLight::Score,changed,False,,b10-1115-183840-7880,0.51,1.0
 0x0053D0E0,GraphicsStructures::ObjectNodePointLight::SetRadius,changed,False,False,b1-1113-050211-32096,2.48,4.7
 0x0053D790,GraphicsStructures::ObjectNodeEmitterGroup::SetEmitterCutoffOpacity,changed,True,False,b5-1113-021815-40724,2.13,5.1
@@ -375,6 +376,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0055B540,GraphicsStructures::ObjectNodeMesh::ApplyMorph,changed,True,True,b2-1113-145652-18144,2.41,11.9
 0x0055BFA0,AtmosphereSky::Recompute,cannot,False,False,b6-1113-032851-28440,4.0,8.1
 0x0055D770,GraphicsStructures::GetExportValueId,changed,True,True,b6-1113-040132-28440,4.41,7.6
+0x0055DBE0,GraphicsStructures::ObjectNode::GetExportValue,changed,True,,b12-1115-191914-7880,6.66,10.3
 0x0055DDF0,GraphicsStructures::ObjectNode::GetWorldTranslation,changed,True,False,b5-1113-110832-18144,0.69,3.1
 0x0055E9D0,GraphicsStructures::ObjectNode::UpdateWorldTransform,changed,False,,b11-1115-182051-7880,0.88,2.4
 0x0055FAC0,GraphicsStructures::ObjectNodePointLightBlueprint::Instantiate,changed,True,True,b3-1113-032431-28440,2.53,7.3
@@ -1996,15 +1998,19 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C1BF0,CCCreature::RebuildAppearanceFromEquipment,changed,True,,b7-1114-211148-44076,2.19,4.2
 0x006C1E30,CCCreature::ForScript_LoadItemsFromTemplate,same,False,,b12-1115-001929-44076,4.12,7.9
 0x006C2010,CCCreature::OnCreated,changed,True,,b11-1115-002054-44076,3.79,8.1
+0x006C2220,CameraRig::UpdateScalarBlend,changed,False,,b5-1115-193232-7880,0.52,1.7
 0x006C2350,CameraRig::ClearPullIn,changed,False,,b6-1115-071318-49640,0.15,0.6
 0x006C2390,CameraRig::StartShake,changed,False,True,b1-1112-195647-49168,4.8,5.0
 0x006C23E0,CameraRig::GetShakeOffset,changed,False,,b6-1115-071318-49640,0.26,1.1
 0x006C23F0,CameraRigBehaviour::CameraRigBehaviour,changed,True,True,b3-1112-175739-48028,1.03,4.0
 0x006C2440,CameraRigShake::Update,changed,False,,b6-1115-071318-49640,0.36,1.8
+0x006C2580,CameraRig::UpdatePositionBlend,changed,False,,b5-1115-193232-7880,0.34,1.2
+0x006C2680,CameraRig::UpdateRotationBlend,changed,False,,b5-1115-193232-7880,0.35,1.2
 0x006C28B0,CameraRig::IsSphereClear,changed,False,,b6-1115-071318-49640,0.46,1.6
 0x006C2930,CameraRig::FlagControllerBlocked,changed,False,,b12-1115-075508-49640,0.18,0.8
 0x006C2950,CameraRig::GetBehaviourCentre,changed,False,,b12-1115-075508-49640,0.37,1.7
 0x006C29F0,CameraRig::HasBehaviour,changed,False,True,b3-1112-175739-48028,0.54,2.0
+0x006C2A90,CameraRig::FindBehaviour,changed,False,,b5-1115-193232-7880,0.25,0.9
 0x006C2C20,CameraRig::UpdateOrbit,changed,True,,b12-1115-075508-49640,4.62,9.9
 0x006C3010,CameraRig::UpdateLookAt,changed,False,,b12-1115-075508-49640,0.37,1.3
 0x006C3180,CameraRig::UpdateTacticalCollision,changed,False,,b12-1115-075508-49640,0.24,0.9
@@ -2018,6 +2024,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C3D60,CameraRig::ReleaseAllBehaviours,changed,False,True,b3-1112-175739-48028,0.51,1.7
 0x006C4130,CameraRig::FadeNearbyObjects,changed,True,,b3-1115-151120-7880,4.29,8.6
 0x006C4430,CameraRig::AddBehaviour,changed,False,True,b3-1112-180823-48028,1.33,3.3
+0x006C45F0,CameraRig::SetPosition,changed,False,,b5-1115-193232-7880,0.38,1.3
 0x006C4A00,CameraRig::StartLookAt,changed,False,True,b3-1112-180823-48028,0.91,2.3
 0x006C4C60,CameraRig::Update,changed,True,,b8-1115-084108-49640,2.39,4.6
 0x006C4EC0,CameraRig::SetOrientation,changed,False,,b3-1115-134206-7880,0.66,2.1
@@ -2042,6 +2049,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006CA990,LookAt::Apply,changed,True,,b12-1115-175531-7880,3.48,6.6
 0x006CAAD0,LookAt::GetModelEyePlacementThiscall,changed,False,,b12-1115-175531-7880,0.29,0.7
 0x006CAB00,LookAt::Enable,changed,False,,b12-1115-175531-7880,0.48,1.3
+0x006CAB40,LookAt::ResetToNeutralNoRestart,changed,False,,b1-1115-191651-7880,0.51,1.6
+0x006CAB90,LookAt::ResetToNeutral,changed,True,,b1-1115-191651-7880,2.41,5.1
+0x006CABF0,LookAt::GetObjectEyePlacement,changed,False,,b1-1115-191651-7880,0.51,1.3
+0x006CACD0,LookAt::FillAttackTargetSlot,changed,False,,b1-1115-191651-7880,0.53,1.2
+0x006CAD80,LookAt::Update,changed,True,,b1-1115-191651-7880,4.48,8.1
 0x006CB6F0,SaveLoadProxy::PublishSavingEnabled,changed,False,,b2-1115-102348-49640,0.29,1.3
 0x006CB740,SaveLoadProxy::CanSaveOrLoad,changed,True,,b8-1115-114251-49640,2.59,4.5
 0x006CB7A0,SaveLoadProxy::ScreenshotPath,changed,True,,b3-1115-141615-7880,1.39,3.3
@@ -3223,6 +3235,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CF6F0,EC::Cutscene::Actor::GetStageLocalOrientation,changed,False,,b8-1115-182717-7880,0.24,0.7
 0x007D0510,CutscenePlayer::FindActorByTag,changed,False,,b6-1115-191840-7880,0.19,0.7
 0x007D0660,EC::Cutscene::Actor::SetStagePlace,changed,True,,b8-1115-182717-7880,2.27,4.7
+0x007D0B80,EC::Cutscene::Actor::SetLightRadius,changed,False,,b12-1115-191914-7880,0.37,1.1
+0x007D0C00,EC::Cutscene::Actor::SetLightColor,changed,False,,b12-1115-191914-7880,0.2,0.6
+0x007D0C80,EC::Cutscene::Actor::SetLightIntensity,changed,False,,b12-1115-191914-7880,0.2,0.6
 0x007D0ED0,EC::Cutscene::Actor::ActionShake::Update,changed,True,,b8-1115-182717-7880,3.16,5.6
 0x007D1150,EC::Cutscene::Actor::ActionLinkToActor::Unlink,changed,False,,b6-1115-191840-7880,0.25,0.7
 0x007D1210,EC::Cutscene::Actor::ActionDrawWeapon::Update,changed,False,,b4-1115-000617-44076,0.53,2.2
