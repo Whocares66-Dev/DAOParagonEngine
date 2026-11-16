@@ -444,7 +444,8 @@ fn raise_impact(world: &mut World, projectile: u32, struck: &[u32]) {
         return;
     }
     let event = impact_event(projectile, &p, area, at, Some(struck));
-    world.queue_to(
+    // AddEventDeltaTime(0, 0, ...), the CALLs at 0x007E8935 and 0x007E89A7 (0x007E87C0): a queued event.
+    world.queue_delayed_to(
         p.event_target,
         crate::scripting::events::Queued {
             at: now,
@@ -532,7 +533,8 @@ pub(crate) fn land_projectiles(world: &mut World) {
                 }
                 None => impact_event(id, &p, area, at, None),
             };
-            world.queue_to(
+            // AddEventDeltaTime(0, 0, ...) in `CProjectile::RaiseImpact` (0x007E89F0, the CALL at 0x007E8A6C): a queued event.
+            world.queue_delayed_to(
                 p.event_target,
                 crate::scripting::events::Queued {
                     at: now,
@@ -1431,6 +1433,22 @@ mod tests {
         frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| vec![target]);
         assert!(impacts(&mut world).is_empty());
         assert!(flown_projectile(&world, id).1.hits.is_empty());
+    }
+
+    /// `CProjectile::RaiseAttackImpact` (0x007E87C0) queues its event with `AIMaster::AddEventDeltaTime(0, 0, ...)` (the CALLs
+    /// at 0x007E8935 and 0x007E89A7): a queued event, which a delivery made while the world is held leaves on the queue.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_queues_the_projectiles_impact() {
+        let (mut world, id, receiver) = aimed_world(Vec3::new(20.0, 0.0, 0.0), 10.0, 0.0);
+        while world.next_due_to().is_some() {}
+        world.set_held(true);
+        raise_impact(&mut world, id, &[31]);
+        assert!(world.next_due_to().is_none(), "held: the impact waits");
+        world.set_held(false);
+        assert_eq!(
+            world.next_due_to().map(|(to, q)| (to, q.event.kind)),
+            Some((receiver, ATTACK_IMPACT))
+        );
     }
 
     /// 0x007E8C10: the impact is raised inside the sweep (0x007E900D), before `UpdateFlying` moves the projectile

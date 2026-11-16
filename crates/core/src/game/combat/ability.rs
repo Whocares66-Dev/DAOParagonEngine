@@ -1126,10 +1126,12 @@ pub fn queue_ability_cast_impact(
     queue_impact(world, receiver, e);
 }
 
-/// The impact queued to `caster` (a projectile's, to its receiver), due now, with `ability_core` for its script.
+/// The impact queued to `caster` (a projectile's, to its receiver), due now, with `ability_core` for its script:
+/// `AIMaster::AddEventDeltaTime(0, 0, ...)` in `CProjectile::QueueAbilityCastImpact` (0x007E71C0, the call at 0x007E7370), a
+/// queued event.
 fn queue_impact(world: &mut World, caster: u32, event: EventData) {
     let at = world.now;
-    world.queue_to(
+    world.queue_delayed_to(
         caster,
         Queued {
             at,
@@ -1226,7 +1228,8 @@ pub fn animation_impact(world: &mut World, data: Option<&dyn Data>, creature: u3
         orientation: None,
     }];
     let at = world.now;
-    world.queue_to(
+    // AddEventDeltaTime(0, 0, creature, creature, 10, event), the CALL at 0x006AF5C6: a queued event.
+    world.queue_delayed_to(
         creature,
         Queued {
             at,
@@ -2195,6 +2198,24 @@ mod tests {
         assert!(event.is_some());
         assert_eq!(popped, Some(70));
         assert_eq!(world.get(caster).unwrap().creature.loaded.queue, [71, 72]);
+    }
+
+    /// The clip's ABILITY_CAST_IMPACT is `AIMaster::AddEventDeltaTime(0, 0, creature, creature, 10, event)` (0x006AF430, the
+    /// CALL at 0x006AF5C6): a queued event, which a delivery made while the world is held leaves on the queue.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_queues_the_cast_impact() {
+        let (mut world, _, caster, victim) = scene(RESULT_SUCCESS);
+        reset_cast_record(&mut world, caster);
+        effect_shown(&mut world, caster, 90129, victim);
+        while world.next_due_to().is_some() {}
+        world.set_held(true);
+        assert!(animation_impact(&mut world, None, caster, ""));
+        assert!(world.next_due_to().is_none(), "held: the impact waits");
+        world.set_held(false);
+        assert_eq!(
+            world.next_due_to().map(|(to, q)| (to, q.event.kind)),
+            Some((caster, ABILITY_CAST_IMPACT))
+        );
     }
 
     /// An effect's clip with N impact events raises hits 1..N to ability_core, as the vanilla log of #262 has
