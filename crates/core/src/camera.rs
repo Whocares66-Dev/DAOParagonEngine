@@ -7355,6 +7355,92 @@ mod tests {
         n * NO_INPUT.sensitivity * ZOOM_STEP
     }
 
+    /// `CameraControllerBase::Update` (0x007EEB70): with no script zoom pending (+0x50 == -9999, 0x007EEC29) the frame's
+    /// zoom input moves the setting through `ApplyZoomDelta` (0x007EDBD0, the CALL at 0x007EECA6).
+    #[test]
+    fn update_0x007eeb70_applies_the_zoom_input_with_none_pending() {
+        let mut cam = close_zoom(0.2);
+        cam.zoom_frame(notches(1.0), None, 0.1);
+        assert_eq!(cam.setting, 0.2 + change_of(1.0));
+        let mut out = close_zoom(0.8);
+        out.zoom_frame(notches(-1.0), None, 0.1);
+        assert_eq!(out.setting, 0.8 + change_of(-1.0));
+    }
+
+    /// `CameraControllerBase::Update` (0x007EEB70): while a script zoom is pending the input is dropped and the setting
+    /// moves by dt, down when at or over the value asked for (0x007EEC79), up when under it (0x007EEC54).
+    #[test]
+    fn update_0x007eeb70_moves_a_pending_zoom_by_dt_and_drops_the_input() {
+        let dt = 0.1;
+        for (pending, want) in [(0.0, 0.2 - dt), (0.2, 0.2 - dt), (0.9, 0.2 + dt)] {
+            let mut cam = Camera {
+                zoom_pending: Some(pending),
+                ..close_zoom(0.2)
+            };
+            cam.zoom_frame(notches(3.0), None, dt);
+            assert_eq!(cam.setting, want, "pending {pending}");
+            assert_eq!(cam.zoom_pending, Some(pending), "pending {pending}");
+        }
+    }
+
+    /// `CameraControllerBase::Update` (0x007EEB70): a pending zoom ends only past an end, the setting put at that end
+    /// (+0x68 = 1 at 0x007EEC6E, +0x64 = -1 at 0x007EEC93) and the pending cleared; short of the end it goes on.
+    #[test]
+    fn update_0x007eeb70_ends_a_pending_zoom_only_past_an_end() {
+        let mut up = Camera {
+            zoom_pending: Some(1.0),
+            ..close_zoom(0.95)
+        };
+        up.zoom_frame(NO_INPUT, None, 0.1);
+        assert_eq!((up.setting, up.zoom_pending), (1.0, None));
+        assert_eq!(pending_zoom(-0.95, -1.0, 0.1), (-1.0, None));
+        assert_eq!(pending_zoom(-0.85, -1.0, 0.1), (-0.85 - 0.1, Some(-1.0)));
+    }
+
+    /// `CameraControllerBase::Update` (0x007EEB70, 0x007EEBFD..0x007EEC04): with the pitch lock (+0x5C) at 1 the tilt
+    /// is zeroed before it reaches the rig; the turn still goes.
+    #[test]
+    fn update_0x007eeb70_drops_the_tilt_while_the_pitch_is_locked() {
+        let mut cam = Camera {
+            pitch_lock: true,
+            ..Camera::default()
+        };
+        let (yaw, pitch) = (cam.yaw, cam.pitch);
+        cam.orbit_frame(1.0, 5.0, 1.0 / 30.0);
+        assert_eq!(cam.pitch, pitch);
+        assert_eq!(cam.pitch_speed, 0.0);
+        assert_ne!(cam.yaw, yaw);
+        let mut free = Camera::default();
+        free.orbit_frame(0.0, 5.0, 1.0 / 30.0);
+        assert_ne!(free.pitch, pitch);
+    }
+
+    /// `CameraControllerBase::Update` (0x007EEB70): the rates reach the rig negated (+0x44 = -turn at 0x007EEC17, +0x48 =
+    /// -tilt at 0x007EEC20): a positive turn lowers the yaw, a positive tilt lowers the pitch.
+    #[test]
+    fn update_0x007eeb70_hands_the_rates_on_negated() {
+        let mut cam = Camera::default();
+        let (yaw, pitch) = (cam.yaw, cam.pitch);
+        cam.orbit_frame(1.0, 1.0, 1.0 / 30.0);
+        assert!(cam.yaw < yaw, "{} {yaw}", cam.yaw);
+        assert!(cam.pitch < pitch, "{} {pitch}", cam.pitch);
+    }
+
+    /// `CameraControllerBase::Update` (0x007EEB70, `SetZoom(GetNormalizedZoom)` 0x007EECB3..0x007EECBF): the rig's zoom is
+    /// aimed at the setting as this frame's input left it, and eases there.
+    #[test]
+    fn update_0x007eeb70_aims_the_scene_zoom_at_the_new_setting() {
+        let mut cam = close_zoom(0.6);
+        cam.zoom_frame(notches(1.0), None, 1.0 / 30.0);
+        let goal = 0.6 + change_of(1.0);
+        assert!(cam.zoom < 1.0 && cam.zoom > goal, "{}", cam.zoom);
+        for _ in 0..300 {
+            cam.zoom_frame(NO_INPUT, None, 1.0 / 30.0);
+        }
+        assert_eq!(cam.setting, goal);
+        assert_eq!(cam.zoom, goal);
+    }
+
     /// `CameraControllerBase` (0x007EEA0F): +0x50 is -9999, no script zoom pending, so the first update's zoom is the
     /// player's notch (the base update's pending test, 0x007EEB70).
     #[test]
