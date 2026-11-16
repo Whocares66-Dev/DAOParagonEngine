@@ -762,16 +762,13 @@ pub fn held_cursor_point(held: bool, at: Option<(i32, i32)>) -> (i32, i32) {
 impl<P: Pressed> Devices<'_, P> {
     /// The state query (slot 2, 0x0087E350 over the devices, 0x0087DA50): none when no device answers.
     ///
-    /// - Keyboard (0x0087E080): a bool, the key down and exactly its modifiers held; no code answers the modifiers alone.
+    /// - Keyboard ([`Self::is_key_down_with_modifiers`], 0x0087E080).
     /// - Mouse (0x0087E0E0): the codes 0x14 and 0x15 the movement as ints; a button code a bool, the button down and the
     ///   word's modifiers exactly the held ones.
     /// - Axes (0x0087DE70): the codes 0 and 1 the cursor's x and y as ints.
     pub fn state(&self, word: InputWord) -> Option<Answer> {
         match word.device()? {
-            Device::Keyboard if word.code() == 0 => Some(Answer::Bool(word.modifiers() == self.modifiers)),
-            Device::Keyboard => Some(Answer::Bool(
-                word.modifiers() == self.modifiers && self.pressed.key_down(word.code()),
-            )),
+            Device::Keyboard => self.is_key_down_with_modifiers(word),
             Device::Mouse => match word.code() {
                 mouse::MOVE_X => Some(Answer::Int(self.motion.0)),
                 mouse::MOVE_Y => Some(Answer::Int(self.motion.1)),
@@ -787,6 +784,19 @@ impl<P: Pressed> Devices<'_, P> {
             },
             Device::Numbered => None,
         }
+    }
+
+    /// `ECInput::RawInputWin32::IsKeyDownWithModifiers` (0x0087E080), a keyboard word's answer: a word with a key code
+    /// whose key is up gives no answer at all (the return at 0x0087E0AD skips the write, 0x00897420), so the query stays
+    /// unanswered. Else, the key down or the word a code of 0 (modifiers alone, the test at 0x0087E0A1), a bool: whether
+    /// the word's modifiers (0x00880620) are exactly the ones held (`GetModifierMask` 0x0087DFA0, the compare at
+    /// 0x0087E0B6).
+    fn is_key_down_with_modifiers(&self, word: InputWord) -> Option<Answer> {
+        let code = word.code();
+        if code != 0 && !self.pressed.key_down(code) {
+            return None;
+        }
+        Some(Answer::Bool(word.modifiers() == self.modifiers))
     }
 
     /// The answer as a bool, as `IsDown` takes it: an int or none is not down.
@@ -881,6 +891,84 @@ mod tests {
         };
         assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_X)), Some(Answer::Int(3)));
         assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_Y)), Some(Answer::Int(-2)));
+    }
+
+    /// `IsKeyDownWithModifiers` 0x0087E080: a key with a code that is up gives no answer at all (the return at
+    /// 0x0087E0AD skips the bool's write), whatever the modifiers; as an int it reads 0 and it is not down.
+    #[test]
+    fn is_key_down_with_modifiers_0x0087e080_leaves_an_up_key_unanswered() {
+        let held = Held::default();
+        let j = InputWord::key(J);
+        assert_eq!(devices(&held, Modifiers::NONE).state(j), None);
+        assert_eq!(devices(&held, Modifiers::SHIFT).state(j.with(Modifiers::SHIFT)), None);
+        assert_eq!(devices(&held, Modifiers::NONE).value(j), 0);
+    }
+
+    /// `IsKeyDownWithModifiers` 0x0087E080: a key down answers true when the word's modifiers are exactly the held ones
+    /// (the compare at 0x0087E0B6).
+    #[test]
+    fn is_key_down_with_modifiers_0x0087e080_answers_true_for_a_down_key_under_its_modifiers() {
+        let held = Held {
+            keys: vec![J],
+            ..Held::default()
+        };
+        let j = InputWord::key(J);
+        assert_eq!(devices(&held, Modifiers::NONE).state(j), Some(Answer::Bool(true)));
+        let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+        assert_eq!(
+            devices(&held, ctrl_alt).state(j.with(ctrl_alt)),
+            Some(Answer::Bool(true))
+        );
+        assert_eq!(devices(&held, Modifiers::NONE).value(j), 1);
+    }
+
+    /// `IsKeyDownWithModifiers` 0x0087E080: a key down under other modifiers than the word's (more, fewer or different)
+    /// answers false, not none: the bool is written whatever the compare gives (0x0087E0C8).
+    #[test]
+    fn is_key_down_with_modifiers_0x0087e080_answers_false_for_a_down_key_under_other_modifiers() {
+        let held = Held {
+            keys: vec![J],
+            ..Held::default()
+        };
+        let j = InputWord::key(J);
+        let shift_j = j.with(Modifiers::SHIFT);
+        assert_eq!(
+            devices(&held, Modifiers::SHIFT).state(j),
+            Some(Answer::Bool(false)),
+            "more held"
+        );
+        assert_eq!(
+            devices(&held, Modifiers::NONE).state(shift_j),
+            Some(Answer::Bool(false)),
+            "fewer held"
+        );
+        assert_eq!(
+            devices(&held, Modifiers::CTRL).state(shift_j),
+            Some(Answer::Bool(false)),
+            "others held"
+        );
+        assert_eq!(
+            devices(&held, Modifiers::SHIFT | Modifiers::CTRL).state(shift_j),
+            Some(Answer::Bool(false)),
+            "a superset held"
+        );
+    }
+
+    /// `IsKeyDownWithModifiers` 0x0087E080: a word of code 0, modifiers alone, skips the key test (0x0087E0A1) and answers
+    /// whether exactly those modifiers are held; with none, true when none are held.
+    #[test]
+    fn is_key_down_with_modifiers_0x0087e080_answers_a_modifiers_word_by_the_held_ones() {
+        let held = Held::default();
+        let shift = InputWord::key(0).with(Modifiers::SHIFT);
+        assert_eq!(devices(&held, Modifiers::SHIFT).state(shift), Some(Answer::Bool(true)));
+        assert_eq!(devices(&held, Modifiers::NONE).state(shift), Some(Answer::Bool(false)));
+        assert_eq!(
+            devices(&held, Modifiers::SHIFT | Modifiers::ALT).state(shift),
+            Some(Answer::Bool(false))
+        );
+        let bare = InputWord::key(0);
+        assert_eq!(devices(&held, Modifiers::NONE).state(bare), Some(Answer::Bool(true)));
+        assert_eq!(devices(&held, Modifiers::CTRL).state(bare), Some(Answer::Bool(false)));
     }
 
     /// `QueryMouseState` 0x0087E0E0 #2: `SwapMouseButtons` swaps the codes 0x0C and 0x0D, and no other.
