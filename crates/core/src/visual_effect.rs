@@ -1172,11 +1172,20 @@ mod tests {
     }
 
     /// `UpdateRotationController` (0x00545020) with no override and no additive entry is the normal tree's blend
-    /// (0x00544700); with no normal clip, or one that does not key the channel, the tree is the channel's rest (0x00544700
-    /// copies `this` into its output first).
+    /// (0x00544700 at 0x005450CB, the override total not above 0 at 0x005450DF), as it is.
     #[test]
     fn update_rotation_controller_0x00545020_without_overrides_is_the_normal_blend() {
         assert_eq!(update_rotation_controller(turn(0.6), no_turns(), no_turns()), turn(0.6));
+        let active = [(Some(turn(0.6).to_array()), 0.5, Sampling::Normal)];
+        let v = channel_value(tag::ROTATION, turn(2.0).to_array(), &active);
+        assert_eq!(v, turn(0.6).to_array());
+    }
+
+    /// The normal tree's blend (`BlendTreeRotation` 0x00544700) is the normal clips' running weighted mean; with no normal
+    /// clip, or one that does not key the channel, it is the channel's rest (0x00544700 copies `this` into its output
+    /// first, and a leaf with no track takes it, 0x005447AF).
+    #[test]
+    fn the_normal_trees_rotation_is_the_normal_clips_mean_or_the_rest() {
         let rest = turn(0.3).to_array();
         assert_eq!(channel_value(tag::ROTATION, rest, &[]), rest);
         assert_eq!(
