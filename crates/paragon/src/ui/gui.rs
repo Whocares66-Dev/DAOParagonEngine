@@ -5233,16 +5233,9 @@ fn chargen_mode(tree: &SharedTree, world: &mut paragon_core::World, time: &mut T
         time.unpause(); // CALL SetPaused 0x005D6740 at 0x00719741
     }
     if now && !*inside {
-        let enter = world.interface.chargen.enter(time.is_paused());
-        time.pause(); // CALL SetPaused 0x005D6740 at 0x00719610
-        let animations = &mut world.interface.animation_pause;
-        animations.clocks_stopped(true);
-        if enter.unpause_animations {
-            animations.set_paused(false); // the manager's slot 0x14, the CALL at 0x0071966D
-        }
-        let controlled = paragon_core::controlled(world);
         let mut t = tree.0.lock().unwrap();
-        t.set_selected_char(Some(controlled));
+        let enter = paragon_core::mode_effects::game_mode_char_gen_enter(world, &mut t, time.is_paused());
+        time.pause(); // CALL SetPaused 0x005D6740 at 0x00719610
         if enter.screen == paragon_core::scenes::def(Screen::LevelUp).id {
             t.show_screen(Screen::LevelUp);
             world.interface.open_container = None;
