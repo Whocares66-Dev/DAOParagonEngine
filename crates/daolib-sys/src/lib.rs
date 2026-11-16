@@ -8464,6 +8464,145 @@ mod gff4_has_field_tests {
 }
 
 #[cfg(test)]
+mod conversation_line_has_cut_tests {
+    //! `Conversation::LineHasCut` (0x007EFC30): a line has a cut where its ConversationLineCut reference is not -1.
+    use super::Conversation;
+    use super::conversation_end_plot_guid_tests::{Field, file, text};
+
+    /// ConversationLineCut, the line's generic field holding its cut (`PUSH 0x2fb3` at 0x007EFC37).
+    const LINE_CUT: u32 = 0x2FB3;
+    /// ConversationLineCutResRef, a CUTR's .cut by name (DAOLib dao/core/Conversation.h `kLineCutResRef`).
+    const LINE_CUT_RES_REF: u32 = 12210;
+    /// The root's list of lines (DAOLib dao/core/Conversation.h `kLineList`).
+    const LINE_LIST: u32 = 12002;
+    /// A GFF4 field's flags: a list, a struct, and a reference whose slot is an offset into the data (DAOLib dao/core/Gff4.h
+    /// `kList`, `kStruct`, `kReference`).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const REFERENCE: u32 = 0x2000;
+    /// A GFF4 field's types: a generic field, each element naming its own type (DAOLib dao/core/Gff4.h `Type::Generic`),
+    /// and a string (`Type::String`).
+    const GENERIC: u32 = 0xFFFF;
+    const STRING: u32 = 14;
+    /// What a reference holds when it refers to nothing (DAOLib dao/core/Gff4.cpp `kNull`).
+    const NULL: u32 = 0xFFFF_FFFF;
+
+    /// The templates' indices in the file [`with_cuts`] writes.
+    const NTRY: u32 = 1;
+    const CUTR: u32 = 2;
+    const CUT: u32 = 3;
+
+    /// A line's ConversationLineCut.
+    enum Cut<'a> {
+        /// The reference is -1: the field holds nothing.
+        Empty,
+        /// A CUTR naming a .cut.
+        ByName(&'a str),
+        /// A CUTR whose name is a null string.
+        Unnamed,
+        /// A CUT, a cutscene the line holds itself.
+        Held,
+    }
+
+    /// A conversation of NPC lines, each with the cut given.
+    fn with_cuts(cuts: &[Cut]) -> Conversation {
+        let root: &[Field] = &[(LINE_LIST, NTRY | ((LIST | STRUCT | REFERENCE) << 16), 0)];
+        let line: &[Field] = &[(LINE_CUT, GENERIC | (REFERENCE << 16), 0)];
+        let cutr: &[Field] = &[(LINE_CUT_RES_REF, STRING, 0)];
+        let cut: &[Field] = &[];
+        let n = cuts.len() as u32;
+        let lines_at = 8 + 4 * n;
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(n.to_le_bytes());
+        for i in 0..n {
+            data.extend((lines_at + 8 * i).to_le_bytes());
+        }
+        let mut bodies = Vec::new();
+        let mut body_at = lines_at + 8 * n;
+        for c in cuts {
+            let (element, body) = match c {
+                Cut::Empty => (CUTR, None),
+                Cut::ByName(name) => {
+                    let mut b = (body_at + 4).to_le_bytes().to_vec();
+                    b.extend(text(name));
+                    (CUTR, Some(b))
+                }
+                Cut::Unnamed => (CUTR, Some(NULL.to_le_bytes().to_vec())),
+                Cut::Held => (CUT, Some(0u32.to_le_bytes().to_vec())),
+            };
+            data.extend((element | (STRUCT << 16)).to_le_bytes());
+            match body {
+                None => data.extend(NULL.to_le_bytes()),
+                Some(b) => {
+                    data.extend(body_at.to_le_bytes());
+                    body_at += b.len() as u32;
+                    bodies.extend(b);
+                }
+            }
+        }
+        data.extend(bodies);
+        Conversation::parse(&file(
+            &[
+                (b"ROOT", 4, root),
+                (b"NTRY", 8, line),
+                (b"CUTR", 4, cutr),
+                (b"CUT ", 4, cut),
+            ],
+            &data,
+        ))
+        .expect("a conversation")
+    }
+
+    /// Whether each line has a cut.
+    fn has_cut(c: &Conversation) -> Vec<bool> {
+        c.lines.iter().map(|l| l.as_ref().expect("a line").cutscene).collect()
+    }
+
+    /// A reference to a CUTR is not -1 (`CMP [EAX+8],-1`, `SETNZ` at 0x007EFC55): the line has a cut.
+    #[test]
+    fn line_has_cut_0x007efc30_a_cut_by_name_is_a_cut() {
+        let c = with_cuts(&[Cut::ByName("390762")]);
+        assert_eq!(has_cut(&c), [true]);
+        let l = c.lines[0].as_ref().expect("a line");
+        assert_eq!(l.cutscene_name, "390762");
+        assert!(!l.cutscene_in_line);
+    }
+
+    /// A reference to a CUT, a cutscene the line holds itself, is a cut too.
+    #[test]
+    fn line_has_cut_0x007efc30_a_cut_held_in_the_line_is_a_cut() {
+        let c = with_cuts(&[Cut::Held]);
+        assert_eq!(has_cut(&c), [true]);
+        assert!(c.lines[0].as_ref().expect("a line").cutscene_in_line);
+    }
+
+    /// A reference of -1 (`SETNZ` at 0x007EFC59 gives 0): the line has no cut.
+    #[test]
+    fn line_has_cut_0x007efc30_an_empty_cut_field_is_no_cut() {
+        let c = with_cuts(&[Cut::Empty]);
+        assert_eq!(has_cut(&c), [false]);
+        assert_eq!(c.lines[0].as_ref().expect("a line").cutscene_name, "");
+    }
+
+    /// Only the reference is tested (0x007EFC55 reads the value ref's +8 and nothing it refers to): a CUTR naming no .cut
+    /// is still a cut.
+    #[test]
+    fn line_has_cut_0x007efc30_only_the_reference_is_tested() {
+        let c = with_cuts(&[Cut::Unnamed]);
+        assert_eq!(has_cut(&c), [true]);
+        assert_eq!(c.lines[0].as_ref().expect("a line").cutscene_name, "");
+    }
+
+    /// The answer is the line's own field (GetLine 0x0068D840 at 0x007EFC47, then the field on that line's struct): a line
+    /// between two with cuts has none, and one after a line with none has its own.
+    #[test]
+    fn line_has_cut_0x007efc30_each_line_answers_for_its_own_cut() {
+        let c = with_cuts(&[Cut::Empty, Cut::ByName("a"), Cut::Empty, Cut::Held]);
+        assert_eq!(has_cut(&c), [false, true, false, true]);
+    }
+}
+
+#[cfg(test)]
 mod conversation_end_plot_guid_tests {
     //! `ConversationFile::EndPlotGuid` (0x007EEF90): the end action's plot, read from the root's ConversationEnd struct.
     use super::Conversation;
@@ -8481,11 +8620,11 @@ mod conversation_end_plot_guid_tests {
     const STRING: u32 = 14;
     const S32: u32 = 5;
 
-    type Field = (u32, u32, u32);
+    pub(super) type Field = (u32, u32, u32);
 
     /// A conversation file (a CONV GFF4): the header, each template (label, size, fields as (id, type | flags << 16,
     /// offset)), then the data block, the root struct at its start.
-    fn file(templates: &[(&[u8; 4], u32, &[Field])], data: &[u8]) -> Vec<u8> {
+    pub(super) fn file(templates: &[(&[u8; 4], u32, &[Field])], data: &[u8]) -> Vec<u8> {
         let mut b = b"GFF V4.0PC  CONVV0.2".to_vec();
         b.extend_from_slice(&(templates.len() as u32).to_le_bytes());
         b.extend_from_slice(&0u32.to_le_bytes());
@@ -8511,7 +8650,7 @@ mod conversation_end_plot_guid_tests {
     }
 
     /// A string as the data block holds it: its length in characters, then UTF-16.
-    fn text(s: &str) -> Vec<u8> {
+    pub(super) fn text(s: &str) -> Vec<u8> {
         let chars: Vec<u16> = s.encode_utf16().collect();
         let mut b = (chars.len() as u32).to_le_bytes().to_vec();
         for c in chars {

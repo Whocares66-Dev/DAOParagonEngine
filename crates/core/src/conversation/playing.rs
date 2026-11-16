@@ -2146,4 +2146,23 @@ mod tests {
         assert!(ran.is_empty(), "the action is the manager's");
         assert!(world.journal.conversations.is_empty());
     }
+
+    /// `LineHasCut` (0x007EFC30) true for a line its caller `PlayLine` (0x007F1EF0) finds with no text: an NPC line with a cut
+    /// is not passed over, but shown so its cut plays.
+    #[test]
+    fn line_has_cut_0x007efc30_a_textless_npc_line_with_a_cut_is_not_passed_over() {
+        let l = L {
+            cutscene: true,
+            ..L::default()
+        };
+        assert!(!crate::conversation::passed_over(true, &l));
+    }
+
+    /// `LineHasCut` (0x007EFC30) false: an NPC line with no text and no cut is passed over, and one with text is not.
+    #[test]
+    fn line_has_cut_0x007efc30_a_textless_npc_line_without_a_cut_is_passed_over() {
+        let l = L::default();
+        assert!(crate::conversation::passed_over(true, &l));
+        assert!(!crate::conversation::passed_over(false, &l));
+    }
 }
