@@ -3437,6 +3437,63 @@ mod tests {
         assert_eq!(t.last_ring(), Screen::Options);
     }
 
+    /// `ShowOnlyFullScreen` 0x00611740 (0x00611755-0x00611765): every screen of the stack is popped before the show, the base
+    /// and those pushed over it; none stays up beneath the new one.
+    #[test]
+    fn show_only_full_screen_0x00611740_pops_every_screen_first() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::MainMenu);
+        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
+        t.handle_message_push_gui_screen_message(Screen::Options);
+        t.show_screen(Screen::Journal);
+        assert!(!t.up(Screen::MainMenu) && !t.up(Screen::SaveLoad) && !t.up(Screen::Options));
+    }
+
+    /// 0x0061176E: the scene asked is then the stack's one entry, and the screen on top.
+    #[test]
+    fn show_only_full_screen_0x00611740_leaves_the_scene_alone_on_top() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::Inventory);
+        t.handle_message_push_gui_screen_message(Screen::ItemExamine);
+        t.show_screen(Screen::Map);
+        assert_eq!(t.screen, Screen::Map);
+        assert!(t.pushed.is_empty());
+        assert_eq!(t.top(), Screen::Map);
+    }
+
+    /// Through ShowAndPushScene (0x00610CFB): a ring menu shown is the ring's last; a scene outside the ring leaves it.
+    #[test]
+    fn show_only_full_screen_0x00611740_keeps_a_ring_menu_as_the_last() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::Map);
+        assert_eq!(t.last_ring(), Screen::Map);
+        t.show_screen(Screen::Store);
+        assert_eq!(t.last_ring(), Screen::Map);
+        assert_eq!(t.top(), Screen::Store);
+    }
+
+    /// 0x00611753 (`JNZ`): with the stack empty nothing is popped, and the scene is shown and pushed all the same.
+    #[test]
+    fn show_only_full_screen_0x00611740_on_an_empty_stack_shows_the_scene() {
+        let mut t = Tree::default();
+        assert!(!t.any_screen());
+        t.show_screen(Screen::Inventory);
+        assert_eq!(t.top(), Screen::Inventory);
+        assert!(t.pushed.is_empty());
+    }
+
+    /// The scene alone on the stack is popped and shown again: it is still the one entry, nothing left closing.
+    #[test]
+    fn show_only_full_screen_0x00611740_of_the_scene_up_shows_it_again_alone() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::Journal);
+        t.closing = true;
+        t.show_screen(Screen::Journal);
+        assert_eq!(t.screen, Screen::Journal);
+        assert!(t.pushed.is_empty());
+        assert!(!t.closing);
+    }
+
     /// `ShowAndPushScene` 0x00610CE0 (push_back at 0x00610D16): the scene goes on top of the full-screen stack, and the
     /// screens already there stay up beneath it, in their order.
     #[test]
