@@ -827,23 +827,59 @@ mod tests {
         }
     }
 
+    fn update_routine(kind: i32) -> Option<LoadRoutine> {
+        LoadKind::from_i32(kind).map(LoadKind::routine)
+    }
+
     #[test]
-    fn each_load_kind_runs_its_routine() {
-        let routines: Vec<_> = (1..=9).map(|n| LoadKind::from_i32(n).map(LoadKind::routine)).collect();
-        assert_eq!(
-            routines,
-            [
-                None,
-                Some(LoadRoutine::GameLoad),
-                Some(LoadRoutine::Worker),
-                Some(LoadRoutine::AreaListSwap),
-                Some(LoadRoutine::LightLoading),
-                Some(LoadRoutine::AreaLoadSteps),
-                Some(LoadRoutine::AreaTransition),
-                Some(LoadRoutine::GameLoad),
-                None,
-            ]
-        );
+    fn update_0x006c9680_a_game_load_and_a_new_game_run_update_game_load() {
+        assert_eq!(update_routine(LoadKind::GameLoad as i32), Some(LoadRoutine::GameLoad));
+        assert_eq!(update_routine(LoadKind::NewGame as i32), Some(LoadRoutine::GameLoad));
+        assert_eq!(update_routine(2), Some(LoadRoutine::GameLoad));
+        assert_eq!(update_routine(8), Some(LoadRoutine::GameLoad));
+    }
+
+    #[test]
+    fn update_0x006c9680_a_save_runs_the_worker() {
+        assert_eq!(update_routine(3), Some(LoadRoutine::Worker));
+    }
+
+    #[test]
+    fn update_0x006c9680_kind_4_runs_the_area_list_swap() {
+        assert_eq!(update_routine(4), Some(LoadRoutine::AreaListSwap));
+    }
+
+    #[test]
+    fn update_0x006c9680_kind_5_runs_the_light_loading() {
+        assert_eq!(update_routine(5), Some(LoadRoutine::LightLoading));
+    }
+
+    #[test]
+    fn update_0x006c9680_kind_6_runs_the_area_load_steps() {
+        assert_eq!(update_routine(6), Some(LoadRoutine::AreaLoadSteps));
+    }
+
+    #[test]
+    fn update_0x006c9680_kind_7_runs_the_area_transition() {
+        assert_eq!(update_routine(7), Some(LoadRoutine::AreaTransition));
+    }
+
+    #[test]
+    fn update_0x006c9680_a_kind_outside_2_to_8_runs_no_routine() {
+        for kind in [i32::MIN, -1, 0, 1, LOAD_KIND_NO_ARRIVAL, 9, 10, 0xFFFF, i32::MAX] {
+            assert_eq!(update_routine(kind), None, "kind {kind}");
+        }
+    }
+
+    #[test]
+    fn update_0x006c9680_the_game_mode_tail_runs_for_every_kind() {
+        // `GameMode::Update` (0x00694640) runs after every case and after none: the loading mode's tail updates the LOD
+        // only by its gate (0x006C58E0) and never the module (its slot +0x50, `Stub::ReturnFalse`).
+        for gate in [false, true] {
+            assert_eq!(GameMode::Loading.should_update_lod(false, gate), gate);
+            assert_eq!(GameMode::Loading.should_update_lod(true, gate), gate);
+        }
+        assert!(!GameMode::Loading.updates_module());
     }
 
     #[test]
