@@ -237,6 +237,55 @@ mod tests {
         assert_eq!(InputWord::NONE.modifiers(), Modifiers::NONE);
     }
 
+    /// `InputWord::StripModifiers` 0x008805F0 (the AND with 0xF00FFFFF at 0x008805F6): Shift 0x100000, Ctrl 0x200000 and
+    /// Alt 0x400000 go, in any combination; the stripped word has no modifiers.
+    #[test]
+    fn input_word_strip_modifiers_0x008805f0_clears_shift_ctrl_alt() {
+        assert_eq!(InputWord(0x1010_003B).with(Modifiers::NONE), InputWord(0x1000_003B));
+        assert_eq!(InputWord(0x1020_003B).with(Modifiers::NONE), InputWord(0x1000_003B));
+        assert_eq!(InputWord(0x1040_003B).with(Modifiers::NONE), InputWord(0x1000_003B));
+        assert_eq!(InputWord(0x2072_000C).with(Modifiers::NONE), InputWord(0x2002_000C));
+        for m in Modifiers::every() {
+            let stripped = InputWord::key(0x3B).with(m).with(Modifiers::NONE);
+            assert_eq!(stripped, InputWord::key(0x3B));
+            assert_eq!(stripped.modifiers(), Modifiers::NONE);
+        }
+    }
+
+    /// `InputWord::StripModifiers` 0x008805F0 keeps the device nibble, the trigger bits 16-19 and the code.
+    #[test]
+    fn input_word_strip_modifiers_0x008805f0_keeps_device_trigger_and_code() {
+        let all = Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT;
+        for word in [
+            InputWord(0x1003_003B),
+            InputWord(0x2005_0017),
+            InputWord(0x300F_0001),
+            InputWord(0x4001_FFFF),
+        ] {
+            let stripped = word.with(all).with(Modifiers::NONE);
+            assert_eq!(stripped, word);
+            assert_eq!(stripped.device(), word.device());
+            assert_eq!(stripped.code(), word.code());
+            assert_eq!(stripped.0 & 0x000F_0000, word.0 & 0x000F_0000);
+        }
+        assert_eq!(InputWord(0x407F_ABCD).with(Modifiers::NONE), InputWord(0x400F_ABCD));
+    }
+
+    /// `InputWord::StripModifiers` 0x008805F0 of a word without modifiers is the word: stripping twice is stripping once.
+    #[test]
+    fn input_word_strip_modifiers_0x008805f0_leaves_a_plain_word_alone() {
+        for word in [
+            InputWord::NONE,
+            InputWord::key(0x3B),
+            InputWord::mouse(mouse::LEFT),
+            InputWord(0x4003_0005),
+        ] {
+            assert_eq!(word.with(Modifiers::NONE), word);
+        }
+        let once = InputWord(0x1070_003B).with(Modifiers::NONE);
+        assert_eq!(once.with(Modifiers::NONE), once);
+    }
+
     /// `InputWord::ToDisplayText` 0x00881090 over the records `BuildKeyNames` 0x00882680 makes: the key's name is its row's
     /// string from the talk table, not its ini name; Shift, then Alt, then Ctrl put in front, so Ctrl is outermost
     /// (0x00881206, 0x00881245, 0x00881284); the left and right buttons swapped under `SwapMouseButtons` (0x00881133);

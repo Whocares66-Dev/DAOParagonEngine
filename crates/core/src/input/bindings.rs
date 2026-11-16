@@ -1883,6 +1883,34 @@ mod tests {
         );
     }
 
+    /// `StripModifiers` 0x008805F0 through its callers: `HandleRawInput` 0x00894ED0 refuses the left and right buttons and
+    /// the Windows and Apps keys under every combination of modifiers, and an entry `AddEntry` 0x0087D480 keys whatever is
+    /// held (the left button's `GUICursorLeftButtonDownMessage`) is found by its event under any modifiers.
+    #[test]
+    fn strip_modifiers_0x008805f0_lets_callers_match_a_word_under_any_modifiers() {
+        let mut keys = ActionKeys::default();
+        for m in Modifiers::every() {
+            for word in REFUSED_RAW_INPUTS {
+                let mut remap = Remapping::default();
+                remap.enable(Action::ToggleJournal, 0);
+                assert!(!remap.raw_input(&mut keys, word.with(m)), "{:#x}", word.with(m).0);
+                assert!(remap.is_on(), "still waiting");
+            }
+        }
+        let mapper = Mapper::build(&ActionKeys::default());
+        for m in Modifiers::every() {
+            let event = Event {
+                word: InputWord::mouse(mouse::LEFT).with(m),
+                trigger: Trigger::Press,
+            };
+            assert!(
+                mapper.texts(event).any(|t| t == "GUICursorLeftButtonDownMessage"),
+                "{:#x}",
+                event.word.0
+            );
+        }
+    }
+
     /// `SaveToConfig` 0x00895980 writes only the slots changed since `LoadFromConfig` 0x00895580 (which leaves set the
     /// slots its file lacks), `(UNASSIGNED)` for no key, and clears the bits; what it writes reads back.
     #[test]
