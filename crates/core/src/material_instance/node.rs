@@ -1,7 +1,7 @@
 //! A mesh node's material as its model places it: the lightmap a room model's node takes, and the values an instance's
 //! own parameters put over its material object's.
 
-use super::{ParameterKind, TextureRequest};
+use super::{LIGHTMAP_PARAMETER, ParameterKind, TextureRequest, apply_declared_textures};
 
 /// The offset and scale a lightmap the variant names is laid by: the material's default, `mml_vLightmapOffsetAndScale`
 /// Default = "0 0 1 1" in Static.mat (materials.erf). The variant sets none (`ApplyTextureVariant` 0x0055AB10 only calls
@@ -23,25 +23,40 @@ pub enum Lightmap {
 /// 0x00548860, the name compared with case), and a node no record names is left alone. A node whose material object
 /// declares no texture (`textured` false: `HasTextureParameters` 0x004F2990 is false, JZ 0x00548980 at 0x00548903) is left
 /// alone whatever the records name: its record is not looked for. Only with the list empty does `EnvModelInstanceID`
-/// apply (`SetTextureVariant` 0x005459E0, name 0x0055AB10): a node whose material has the RequiresID lightmap texture
-/// (`request`, its `AddTextureRequest` 0x00500DF0 record) gets the request's base + the id + its MMHID + the request's
-/// extension (0x004F63CE to 0x004F63F1: `LM` + the id + its MMHID + `.dds` for the shipped `LM.dds`). Never both. An empty
-/// id is the empty variant, which binds the request's substitute (0x004F63F8): that binding is not made here, and such a
-/// node draws as one with no lightmap does.
+/// apply (`SetTextureVariant` 0x005459E0, name 0x0055AB10): the node's declared textures (`requests`, its material
+/// object's `AddTextureRequest` 0x00500DF0 records) are bound with the id + its MMHID as the variant
+/// ([`apply_declared_textures`]: `LM` + the id + its MMHID + `.dds` for the shipped `LM.dds`). Never both. A node left
+/// alone keeps what its instantiation bound (`ObjectNodeMeshBlueprint::Instantiate` 0x0057D23E, the empty variant): the
+/// substitute of a declaration that has one, the missing texture for `LM.dds`. The lightmap is what is bound to
+/// [`LIGHTMAP_PARAMETER`], a declaration named "lightmap" included; none where nothing is.
 pub fn choose_lightmap<'a>(
     records: impl IntoIterator<Item = &'a str>,
     instance_id: &str,
     mmhid: &str,
-    request: Option<&TextureRequest>,
-    textured: bool,
+    requests: &[TextureRequest],
 ) -> Option<Lightmap> {
+    let declared = |infix: &str| {
+        apply_declared_textures(requests, infix)
+            .into_iter()
+            .find(|(parameter, _)| parameter.eq_ignore_ascii_case(LIGHTMAP_PARAMETER))
+            .map(|(_, texture)| Lightmap::Variant(texture))
+    };
     let mut records = records.into_iter().peekable();
     if records.peek().is_some() {
-        return records.position(|part| textured && part == mmhid).map(Lightmap::Record);
+        // `MaterialObjectInstance::HasTextureParameters` (0x004F2990): the object declares a texture, its declarations
+        // (`GetDeclaredTextures` 0x004FE910, the vector at +0x10C) not empty (0x004F29A6 to 0x004F29AA).
+        let textured = !requests.is_empty();
+        return match records.position(|part| textured && part == mmhid) {
+            Some(record) => Some(Lightmap::Record(record)),
+            None => declared(""),
+        };
     }
-    request
-        .filter(|_| !instance_id.is_empty())
-        .map(|request| Lightmap::Variant(format!("{}{instance_id}{mmhid}{}", request.base, request.extension)))
+    // An empty id is not given to the object (0x005733A6): the node keeps its instantiation's empty variant.
+    if instance_id.is_empty() {
+        declared("")
+    } else {
+        declared(&format!("{instance_id}{mmhid}"))
+    }
 }
 
 /// The numbers an instance's own parameter (`own`, its floats in order) puts in place of its material object's
@@ -75,46 +90,63 @@ mod tests {
         requests.remove(0)
     }
 
+    /// A declared texture that is no lightmap and has no substitute: it makes the object textured
+    /// (`HasTextureParameters` 0x004F2990) without binding a lightmap under the empty variant.
+    fn other() -> TextureRequest {
+        let mut requests = Vec::new();
+        add_texture_request(&mut requests, "mml_tDiffuse", "d.dds", true, "missing");
+        requests.remove(0)
+    }
+
+    /// The lightmap instantiation binds with the empty variant (0x0057D23E): [`lm`]'s substitute.
+    fn kept() -> Option<Lightmap> {
+        Some(Lightmap::Variant("missing".into()))
+    }
+
     #[test]
     fn a_models_atlas_wins_over_its_variant() {
         assert_eq!(
-            choose_lightmap(["a", "b"], "Inst_0", "b", Some(&lm()), true),
+            choose_lightmap(["a", "b"], "Inst_0", "b", &[lm()]),
             Some(Lightmap::Record(1))
         );
     }
 
+    /// A node the atlas does not name is not given the variant (0x00573380 gives the id only with no records). It keeps
+    /// the substitute its instantiation bound (`ApplyDeclaredTextures` 0x004F6310 with the empty variant, 0x0057D23E).
     #[test]
-    fn a_node_no_atlas_record_names_is_left_alone_even_with_a_variant() {
-        assert_eq!(choose_lightmap(["a"], "Inst_0", "other", Some(&lm()), true), None);
+    fn a_node_no_atlas_record_names_keeps_its_instantiations_substitute() {
+        assert_eq!(choose_lightmap(["a"], "Inst_0", "other", &[lm()]), kept());
     }
 
     #[test]
     fn the_variant_names_its_file_from_the_id_and_the_node() {
         assert_eq!(
-            choose_lightmap([], "Brc201d_ri_0", "_z", Some(&lm()), true),
+            choose_lightmap([], "Brc201d_ri_0", "_z", &[lm()]),
             Some(Lightmap::Variant("LMBrc201d_ri_0_z.dds".into()))
         );
     }
 
+    /// With no id the node keeps the substitute (0x004F63F8). A material that declares no lightmap has none either way.
     #[test]
-    fn the_variant_needs_an_id_and_a_material_that_requests_a_lightmap() {
-        assert_eq!(choose_lightmap([], "", "_z", Some(&lm()), true), None);
-        assert_eq!(choose_lightmap([], "Brc201d_ri_0", "_z", None, false), None);
+    fn with_no_id_the_substitute_and_with_no_lightmap_declared_nothing() {
+        assert_eq!(choose_lightmap([], "", "_z", &[lm()]), kept());
+        assert_eq!(choose_lightmap([], "Brc201d_ri_0", "_z", &[]), None);
+        assert_eq!(choose_lightmap([], "Brc201d_ri_0", "_z", &[other()]), None);
     }
 
-    /// `ApplyLightmapRecords` 0x00548860 does nothing with no records (0x00548878): with no variant either, the node keeps
-    /// its own material.
+    /// `ApplyLightmapRecords` 0x00548860 does nothing with no records (0x00548878). With no variant either, the node keeps
+    /// what its instantiation bound: the substitute.
     #[test]
-    fn apply_lightmap_records_0x00548860_no_records_leave_the_node_alone() {
-        assert_eq!(choose_lightmap([], "", "a", Some(&lm()), true), None);
+    fn apply_lightmap_records_0x00548860_no_records_keep_the_instantiations_binding() {
+        assert_eq!(choose_lightmap([], "", "a", &[lm()]), kept());
     }
 
     /// A mesh node whose material object declares no texture (`HasTextureParameters` 0x004F2990 false) takes no record,
     /// even one of its exact name (JZ at 0x00548903).
     #[test]
     fn apply_lightmap_records_0x00548860_a_material_that_declares_no_texture_takes_no_record() {
-        assert_eq!(choose_lightmap(["a"], "", "a", None, false), None);
-        assert_eq!(choose_lightmap(["a"], "Inst_0", "a", None, false), None);
+        assert_eq!(choose_lightmap(["a"], "", "a", &[]), None);
+        assert_eq!(choose_lightmap(["a"], "Inst_0", "a", &[]), None);
     }
 
     /// The first record of the mesh's name, in list order, is the one taken; a later one of that name is not (the walk
@@ -122,7 +154,7 @@ mod tests {
     #[test]
     fn apply_lightmap_records_0x00548860_the_first_record_of_the_name_is_taken() {
         assert_eq!(
-            choose_lightmap(["b", "a", "a"], "", "a", None, true),
+            choose_lightmap(["b", "a", "a"], "", "a", &[other()]),
             Some(Lightmap::Record(1))
         );
     }
@@ -130,30 +162,43 @@ mod tests {
     /// The name is compared with case (`std::operator==` 0x004C0DE0): a record that differs only in case is not the node's.
     #[test]
     fn apply_lightmap_records_0x00548860_a_name_differing_in_case_does_not_match() {
-        assert_eq!(choose_lightmap(["Mesh_A"], "", "mesh_a", None, true), None);
+        assert_eq!(choose_lightmap(["Mesh_A"], "", "mesh_a", &[other()]), None);
         assert_eq!(
-            choose_lightmap(["Mesh_A"], "", "Mesh_A", None, true),
+            choose_lightmap(["Mesh_A"], "", "Mesh_A", &[other()]),
             Some(Lightmap::Record(0))
         );
     }
 
-    /// A mesh node that no record names is left alone, even when the model has an id: the records win over the variant.
+    /// A mesh node that no record names takes no record, even when the model has an id: the records win over the
+    /// variant. It keeps what its instantiation bound, which is nothing for a material with no substitute.
     #[test]
-    fn apply_lightmap_records_0x00548860_a_node_no_record_names_is_left_alone() {
-        assert_eq!(choose_lightmap(["a"], "", "b", None, true), None);
-        assert_eq!(choose_lightmap(["a"], "Inst_0", "b", Some(&lm()), true), None);
+    fn apply_lightmap_records_0x00548860_a_node_no_record_names_takes_none() {
+        assert_eq!(choose_lightmap(["a"], "", "b", &[other()]), None);
+        assert_eq!(choose_lightmap(["a"], "Inst_0", "b", &[lm()]), kept());
     }
 
     /// Each mesh node is matched on its own against the whole list (the record walk restarts at begin, 0x0054890C).
     #[test]
     fn apply_lightmap_records_0x00548860_each_node_takes_its_own_record() {
         assert_eq!(
-            choose_lightmap(["a", "b"], "", "b", None, true),
+            choose_lightmap(["a", "b"], "", "b", &[other()]),
             Some(Lightmap::Record(1))
         );
         assert_eq!(
-            choose_lightmap(["a", "b"], "", "a", None, true),
+            choose_lightmap(["a", "b"], "", "a", &[other()]),
             Some(Lightmap::Record(0))
+        );
+    }
+
+    /// A declaration named "lightmap" is bound to mml_tLightmap (`ApplyDeclaredTextures` 0x004F6438), so it is the node's
+    /// lightmap, as one named mml_tLightmap is.
+    #[test]
+    fn apply_declared_textures_0x004f6310_a_lightmap_declaration_is_the_nodes_lightmap() {
+        let mut requests = Vec::new();
+        add_texture_request(&mut requests, "lightmap", "LM.dds", true, "missing");
+        assert_eq!(
+            choose_lightmap([], "Inst_0", "_a", &requests),
+            Some(Lightmap::Variant("LMInst_0_a.dds".into()))
         );
     }
 

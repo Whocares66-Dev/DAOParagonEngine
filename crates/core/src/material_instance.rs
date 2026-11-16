@@ -243,6 +243,43 @@ pub fn add_texture_request(
     });
 }
 
+/// The declared parameter name `ApplyDeclaredTextures` binds under [`LIGHTMAP_PARAMETER`] instead: the wide string
+/// "lightmap" at 0x00AF282C, compared with case (`std::operator==` 0x004C0E10 at 0x004F6431).
+const LIGHTMAP_DECLARATION: &str = "lightmap";
+
+/// The parameter a lightmap is bound to: the wide string "mml_tLightmap" at 0x00AF2810 (0x004F643A).
+pub const LIGHTMAP_PARAMETER: &str = "mml_tLightmap";
+
+/// `Graphics::MaterialObjectInstance::ApplyDeclaredTextures` (0x004F6310): the textures an instance binds for its material
+/// object's declared textures (`requests`, `GetDeclaredTextures` 0x004FE910) given a texture variant `infix`, as
+/// (parameter, texture) pairs in the declarations' order. With an infix, each is its `base` + the infix + its `extension`
+/// (0x004F63CE to 0x004F63F1). With none, each is its `substitute` (0x004F63F8, the name of its +0x3C). A declaration whose
+/// texture is empty, a substitute it has none of, binds nothing (0x004F6417). A declaration named "lightmap" is bound to
+/// [`LIGHTMAP_PARAMETER`] (0x004F6438), any other to its own name (0x004F646C). Callers: a mesh node's instantiation with
+/// the empty infix (`ObjectNodeMeshBlueprint::Instantiate` 0x0057D23E), and `ObjectNodeMesh::ApplyTextureVariant`
+/// (0x0055AB10) with the object's variant + the node's name, or the empty one for an object with no variant.
+pub fn apply_declared_textures<'a>(requests: &'a [TextureRequest], infix: &str) -> Vec<(&'a str, String)> {
+    requests
+        .iter()
+        .filter_map(|request| {
+            let texture = if infix.is_empty() {
+                request.substitute.clone()?
+            } else {
+                format!("{}{infix}{}", request.base, request.extension)
+            };
+            if texture.is_empty() {
+                return None;
+            }
+            let parameter = if request.name == LIGHTMAP_DECLARATION {
+                LIGHTMAP_PARAMETER
+            } else {
+                request.name.as_str()
+            };
+            Some((parameter, texture))
+        })
+        .collect()
+}
+
 /// The game draws in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; core's SubmissionProgram,
 /// DAOLib #293; dev/EFFECTS.md, "The draw order"), in the order the file lists them: among them the sky dome (`SkyDome`,
 /// the clouds' draw among it), the water (`WaterPlanes`: "render water planes before everything else transparent"), and
@@ -773,6 +810,89 @@ mod tests {
     fn set_material_object_0x004f49b0_instance_draws_by_the_bound_objects_semantic() {
         assert!(instance_draws(true));
         assert!(!instance_draws(false));
+    }
+
+    /// Fixture: the declarations of (name, resource) pairs, made as `AddTextureRequest` 0x00500DF0 makes them while
+    /// rendering, with "missing" as the missing texture.
+    fn declared(pairs: &[(&str, &str)]) -> Vec<TextureRequest> {
+        let mut requests = Vec::new();
+        for (name, resource) in pairs {
+            add_texture_request(&mut requests, name, resource, true, "missing");
+        }
+        requests
+    }
+
+    /// ApplyDeclaredTextures 0x004F6310: with a variant, a declaration binds its base + the variant + its extension
+    /// (0x004F63CE to 0x004F63F1), for an lm.dds one too, and its resource's case is kept.
+    #[test]
+    fn apply_declared_textures_0x004f6310_binds_base_variant_extension() {
+        let requests = declared(&[
+            ("mml_tDiffuse", "Wall.tga"),
+            ("mml_tLightmap", "LM.dds"),
+            ("mml_tMask", "plain"),
+        ]);
+        assert_eq!(
+            apply_declared_textures(&requests, "X"),
+            vec![
+                ("mml_tDiffuse", "WallX.tga".to_owned()),
+                (LIGHTMAP_PARAMETER, "LMX.dds".to_owned()),
+                ("mml_tMask", "plainX".to_owned()),
+            ]
+        );
+    }
+
+    /// ApplyDeclaredTextures 0x004F6310: with the empty variant, a declaration binds its substitute (0x004F63F8). An lm.dds
+    /// one binds the missing texture while rendering, else DEFAULT_BLACK (`AddTextureRequest` 0x00500E98 to 0x00500EC1).
+    #[test]
+    fn apply_declared_textures_0x004f6310_the_empty_variant_binds_the_substitute() {
+        let rendering = declared(&[("mml_tLightmap", "LM.dds")]);
+        assert_eq!(
+            apply_declared_textures(&rendering, ""),
+            vec![(LIGHTMAP_PARAMETER, "missing".to_owned())]
+        );
+        let mut not_rendering = Vec::new();
+        add_texture_request(&mut not_rendering, "mml_tLightmap", "lm.DDS", false, "missing");
+        assert_eq!(
+            apply_declared_textures(&not_rendering, ""),
+            vec![(LIGHTMAP_PARAMETER, DEFAULT_BLACK.to_owned())]
+        );
+    }
+
+    /// ApplyDeclaredTextures 0x004F6310: a texture that comes out empty binds nothing (0x004F6417). A declaration with
+    /// no substitute binds nothing under the empty variant, though it binds under a variant.
+    #[test]
+    fn apply_declared_textures_0x004f6310_an_empty_texture_binds_nothing() {
+        let requests = declared(&[("mml_tDiffuse", "Wall.tga")]);
+        assert_eq!(apply_declared_textures(&requests, ""), vec![]);
+        assert_eq!(apply_declared_textures(&requests, "X").len(), 1);
+    }
+
+    /// ApplyDeclaredTextures 0x004F6310: only a declaration named exactly "lightmap" is bound to mml_tLightmap
+    /// (0x004F6431 compares with case, 0x004F643A). Another name, "Lightmap" included, is bound under itself (0x004F646C).
+    #[test]
+    fn apply_declared_textures_0x004f6310_lightmap_is_bound_to_mml_tlightmap() {
+        let requests = declared(&[("lightmap", "a.dds"), ("Lightmap", "b.dds"), ("mml_tLightmap", "c.dds")]);
+        let parameters: Vec<&str> = apply_declared_textures(&requests, "X")
+            .into_iter()
+            .map(|(parameter, _)| parameter)
+            .collect();
+        assert_eq!(parameters, [LIGHTMAP_PARAMETER, "Lightmap", "mml_tLightmap"]);
+    }
+
+    /// ApplyDeclaredTextures 0x004F6310: every declaration is visited in order (0x004F639D to 0x004F6485). One that binds
+    /// nothing does not stop those after it.
+    #[test]
+    fn apply_declared_textures_0x004f6310_visits_every_declaration_in_order() {
+        let requests = declared(&[("a", "x.dds"), ("b", "LM.dds"), ("c", "y.dds"), ("d", "lm.dds")]);
+        assert_eq!(
+            apply_declared_textures(&requests, ""),
+            vec![("b", "missing".to_owned()), ("d", "missing".to_owned())]
+        );
+        let names: Vec<&str> = apply_declared_textures(&requests, "V")
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        assert_eq!(names, ["a", "b", "c", "d"]);
     }
 
     /// MaterialObjectInstance::Render 0x004F5840: an instance whose fade override is applied (+0xD1) at an opacity of

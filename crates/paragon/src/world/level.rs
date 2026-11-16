@@ -302,19 +302,6 @@ impl MaterialObject {
         self.samplers.get(slot).copied().unwrap_or(Sampler::LINEAR_WRAP)
     }
 
-    /// Its texture request for `mml_tLightmap` (`LM.dds` in the shipped objects), if it has one.
-    fn lightmap_request(&self) -> Option<&TextureRequest> {
-        self.texture_requests
-            .iter()
-            .find(|r| r.name.eq_ignore_ascii_case("mml_tLightmap"))
-    }
-
-    /// `MaterialObjectInstance::HasTextureParameters` (0x004F2990): whether the object declares any texture, its
-    /// declarations (`GetDeclaredTextures` 0x004FE910, the vector at +0x10C) not empty (0x004F29A6 to 0x004F29AA).
-    fn has_texture_parameters(&self) -> bool {
-        !self.texture_requests.is_empty()
-    }
-
     /// The object as an instance holding parameters of its own gives them to its pass: the instance's vectors and
     /// floats before the object's (`apply_pass_parameters`, a request taken by its kind and name), the textures being
     /// read from `own` where they are bound. Which of its numbers go over the object's is core's `own_values`.
@@ -1365,25 +1352,21 @@ impl Loader<'_> {
     }
 
     /// The lightmap of a room model's mesh node (core's `choose_lightmap`). `told`: the node was told the model's texture
-    /// variant ([`variant_told`]); with no atlas records its material is looked at only then.
+    /// variant ([`variant_told`]); one not told keeps the empty variant its instantiation bound (0x0057D23E).
     fn room_lightmap(
         &mut self,
         placed: &daolib_sys::Placed,
         mesh: &daolib_sys::MeshRef,
         told: bool,
     ) -> Option<LightmapPart> {
-        let object = if !placed.parts.is_empty() || told {
-            let lower = mesh.material.to_ascii_lowercase();
-            let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-            self.object(&key)
-        } else {
-            None
-        };
-        let request = object.as_ref().and_then(|o| o.lightmap_request());
-        let textured = object.as_ref().is_some_and(|o| o.has_texture_parameters());
+        let lower = mesh.material.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        let object = self.object(&key);
+        let requests = object.as_ref().map_or(&[][..], |o| o.texture_requests.as_slice());
+        let instance_id = if told { placed.instance_id.as_str() } else { "" };
         use paragon_core::material_instance::node::{DEFAULT_LIGHTMAP_OFFSET_SCALE, Lightmap, choose_lightmap};
         let records = placed.parts.iter().map(|p| p.part.as_str());
-        match choose_lightmap(records, &placed.instance_id, &mesh.part, request, textured)? {
+        match choose_lightmap(records, instance_id, &mesh.part, requests)? {
             Lightmap::Record(i) => placed.parts.get(i).cloned(),
             Lightmap::Variant(atlas) => Some(LightmapPart {
                 part: mesh.part.clone(),
