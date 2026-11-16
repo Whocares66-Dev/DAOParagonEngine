@@ -839,6 +839,61 @@ mod tests {
         assert!(!modes.allows_input(NumberedInput::CursorPosition));
     }
 
+    /// The walk (`InputModes::AllowsInput` 0x0088EDE0) reads all three slots (+0xB0..+0xB8): a group allowing the input
+    /// in any one of them lets it through.
+    #[test]
+    fn allows_input_reads_every_slot() {
+        for slot in [Slot::GameMode, Slot::Interface, Slot::Cursor] {
+            let mut modes = InputModes::default();
+            modes.activate(slot, Group::Console);
+            assert!(modes.allows_input(NumberedInput::CursorPosition), "{slot:?}");
+            assert!(!modes.allows_input(NumberedInput::MoveCharacterForward), "{slot:?}");
+        }
+    }
+
+    /// One bar answers no at once (0x0088EE93), however many groups on allow the input: the explore mode and a focused
+    /// text field both allow the cursor, DisableAll beside them bars it.
+    #[test]
+    fn allows_input_is_refused_by_one_bar_whatever_allows_it() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.push(Group::GUITextInput);
+        assert!(modes.allows_input(NumberedInput::CursorPosition));
+        modes.activate(Slot::Interface, Group::DisableAll);
+        assert!(!modes.allows_input(NumberedInput::CursorPosition));
+    }
+
+    /// Where the allowing and barring groups sit does not change the answer: a bar in a slot refuses what a set group
+    /// allows, and a bar in a slot before or after the allowing slot refuses it too.
+    #[test]
+    fn allows_input_does_not_depend_on_where_the_groups_sit() {
+        let mut modes = InputModes::default();
+        modes.push(Group::Console);
+        modes.activate(Slot::Cursor, Group::DisableAll);
+        assert!(!modes.allows_input(NumberedInput::CursorPosition));
+
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.activate(Slot::Interface, Group::DisableAll);
+        assert!(!modes.allows_input(NumberedInput::MoveCameraLeft));
+
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::DisableAll);
+        modes.activate(Slot::Cursor, Group::GameModeExplore);
+        assert!(!modes.allows_input(NumberedInput::MoveCameraLeft));
+    }
+
+    /// Groups on that neither allow nor bar the input change nothing: the explore mode's camera key goes through beside a
+    /// text field and MapInputs, which name no such input.
+    #[test]
+    fn allows_input_ignores_groups_that_do_not_name_it() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.activate(Slot::Interface, Group::MapInputs);
+        modes.push(Group::GUITextInput);
+        assert!(modes.allows_input(NumberedInput::MoveCameraLeft));
+    }
+
     /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
     /// allows nor bars is barred, even one another group on allows (`BarsText` 0x0088F220; the walk 0x0088F430).
     #[test]
