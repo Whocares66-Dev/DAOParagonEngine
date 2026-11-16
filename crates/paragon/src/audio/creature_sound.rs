@@ -1088,6 +1088,28 @@ mod tests {
         assert!(m.take_music_orders().is_empty());
     }
 
+    /// `ActionSound::ActionSound` (0x007DA670): a cut's sound action whose event the bank does not resolve (`Resolve`
+    /// 0x005BA530 false, `JNZ` not taken at 0x007DA794) has its instance destroyed and nulled (0x007DA79F-0x007DA7AD), so its
+    /// start, kept and at the cutscene's scale as `cutscene_sounds` asks it, sounds nothing at its actor's emitter.
+    #[test]
+    fn action_sound_0x007da670_plays_nothing_for_an_event_that_does_not_resolve() {
+        let mut m = sounding_mixer();
+        let listener = Listener::default();
+        let voices = start_event(
+            &mut m,
+            &listener,
+            "no_project/no_group/no_event",
+            Vec3::new(1.0, 2.0, 3.0),
+            true,
+            true,
+            true,
+            &[],
+            "cutscene",
+        );
+        assert!(voices.is_empty());
+        assert!(m.take_music_orders().is_empty());
+    }
+
     /// 0x006B62FB..0x006B6315: the first switch on `id - 1` builds a key for 1, 3 to 7, 9, 10, 14, 17, 18 and 19 and plays
     /// 20 and 28 themselves; every other id is its default (0x006B6331), which plays nothing.
     #[test]

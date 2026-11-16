@@ -4294,6 +4294,64 @@ mod tests {
         assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0, 0.0)]);
     }
 
+    /// `ActionSound::ActionSound` (0x007DA670): an action whose event path (field 5670) is empty builds no instance (the
+    /// `JZ 0x007DA7D4` past `CMP [ESI+0x40], 0`), so its start sounds nothing.
+    #[test]
+    fn action_sound_0x007da670_with_an_empty_path_plays_nothing() {
+        /// Fixture: the sound action's start and stop.
+        const SOUND_START: f32 = 1.0;
+        const SOUND_STOP: f32 = 10.0;
+        let actor = CutsceneActor {
+            id: 1,
+            actions: vec![CutsceneAction {
+                kind_type: SOUND,
+                start: SOUND_START,
+                stop: SOUND_STOP,
+                ..default()
+            }],
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![actor],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.clock.t = SOUND_START;
+        playing.start_actions(SOUND_START);
+        assert!(playing.sound_requests.is_empty());
+    }
+
+    /// `ActionSound::ActionSound` (0x007DA670): the instance is attached to its own actor's emitter (`AttachInstance` on the
+    /// actor's +0x3F0 at 0x007DA7C1): a sound action of the second actor names that actor, not the first.
+    #[test]
+    fn action_sound_0x007da670_attaches_to_its_own_actors_emitter() {
+        /// Fixture: the sound action's start and stop.
+        const SOUND_START: f32 = 1.0;
+        const SOUND_STOP: f32 = 10.0;
+        let first = CutsceneActor { id: 1, ..default() };
+        let second = CutsceneActor {
+            id: 2,
+            actions: vec![CutsceneAction {
+                kind_type: SOUND,
+                start: SOUND_START,
+                stop: SOUND_STOP,
+                sound: "fx/bell".into(),
+                ..default()
+            }],
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![first, second],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.clock.t = SOUND_START;
+        playing.start_actions(SOUND_START);
+        assert_eq!(playing.sound_requests, [("fx/bell".to_string(), 1, 0.0)]);
+        // Until the actor is placed its emitter is at the origin (`SoundEmitter::SoundEmitter` 0x005B8AA0).
+        assert_eq!(playing.emitter_position(1), Vec3::ZERO);
+    }
+
     /// `ActionPlayMovie::Update` (0x007CE740): the step at the action's start starts the movie and plays the OnMovie ducking
     /// event (0x007CE7F3); a step at its length stops it (0x007CE85E).
     #[test]
