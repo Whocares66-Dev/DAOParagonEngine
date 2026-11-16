@@ -712,10 +712,11 @@ mod tests {
     // asked for and the force clears the playing track's hand-back flag (+0x15C, 0x005BFE3F).
     #[test]
     fn with_a_theme_the_track_goes_on_to_the_themes_set_track_forced() {
-        let mut m = Music::default();
-        m.theme = Some("music/town".into());
-        m.playing = Some(playing("bhm_mage_end", true));
-        let m = after_return_to_main(m);
+        let m = after_return_to_main(Music {
+            theme: Some("music/town".into()),
+            playing: Some(playing("bhm_mage_end", true)),
+            ..Default::default()
+        });
         assert_eq!(m.wanted, Some(("main".to_owned(), false)));
         assert!(
             !m.playing
@@ -729,11 +730,12 @@ mod tests {
     // a track asked for before stays asked for.
     #[test]
     fn a_track_that_does_not_hand_back_plays_on() {
-        let mut m = Music::default();
-        m.theme = Some("music/town".into());
-        m.playing = Some(playing("combat", false));
-        m.wanted = Some(("death".to_owned(), false));
-        let m = after_return_to_main(m);
+        let m = after_return_to_main(Music {
+            theme: Some("music/town".into()),
+            playing: Some(playing("combat", false)),
+            wanted: Some(("death".to_owned(), false)),
+            ..Default::default()
+        });
         assert_eq!(m.wanted, Some(("death".to_owned(), false)));
         assert_eq!(m.playing.as_ref().map(|p| p.name.as_str()), Some("combat"));
     }
@@ -742,11 +744,12 @@ mod tests {
     // a hand-back track asked for and not yet started does not return to `main`.
     #[test]
     fn only_the_playing_tracks_hand_back_flag_counts() {
-        let mut m = Music::default();
-        m.theme = Some("music/town".into());
-        m.playing = Some(playing("combat", false));
-        m.wanted = Some(("bhm_mage_end".to_owned(), true));
-        let m = after_return_to_main(m);
+        let m = after_return_to_main(Music {
+            theme: Some("music/town".into()),
+            playing: Some(playing("combat", false)),
+            wanted: Some(("bhm_mage_end".to_owned(), true)),
+            ..Default::default()
+        });
         assert_eq!(m.wanted, Some(("bhm_mage_end".to_owned(), true)));
     }
 
