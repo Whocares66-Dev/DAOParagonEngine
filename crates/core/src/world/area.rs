@@ -1595,6 +1595,34 @@ mod tests {
         assert!(!o.state.contains_key("has_conversation"));
     }
 
+    /// `CResRef::IsNotEmpty` (0x00A29F60) tests only the name's first byte (+0x21, `SETNZ` at 0x00A29F65): a name of one
+    /// character is set.
+    #[test]
+    fn is_not_empty_0x00a29f60_a_name_of_one_character_is_set() {
+        let (mut world, id) = listened();
+        load_template_dialog(world.get_mut(id).unwrap(), "X");
+        let o = world.get(id).unwrap();
+        assert_eq!(o.strings.get("dialog").map(String::as_str), Some("x"));
+        assert_eq!(o.state.get("has_conversation"), Some(&1));
+    }
+
+    /// `CResRef::IsNotEmpty` (0x00A29F60): an instance's empty Conversation over a template's set one is an empty resref,
+    /// and HasConversation's byte becomes 0.
+    #[test]
+    fn is_not_empty_0x00a29f60_an_empty_instance_conversation_is_no_conversation() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 1, crate::math::Vec3::ZERO);
+        load_template_dialog(w.get_mut(c).unwrap(), "template_dlg");
+        w.read_instance_reactions(
+            c,
+            &InstanceReactions {
+                conversation: Some(String::new()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(w.get(c).unwrap().state.get("has_conversation"), Some(&0));
+    }
+
     #[test]
     fn a_template_and_a_tag_stand_for_each_other() {
         assert_eq!(names("", "wp"), ("wp".to_owned(), "wp".to_owned()));
