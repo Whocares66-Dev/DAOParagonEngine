@@ -3023,6 +3023,32 @@ impl World {
         None
     }
 
+    /// `GameModeLoading::UpdateAreaListSwap` (0x006C8800), the routine of the area list swap's kind (4), step 1: the world's
+    /// part once the party has left its area (`RemovePartyFromArea` 0x006C8720 and `AIMaster::Update` 0x0064AF00 at
+    /// 0x006C8AF0..0x006C8B06, [`crate::vm::events::controlled_exits_area`]): the game paused (`SetPaused(1, 0)`, the CALL at
+    /// 0x006C8B15) for the swap's steps. The host makes the routine's steps at once: the list left written and let go (steps 3
+    /// to 5), the new list read and its areas loaded (6 to 9), the arrival area switched to and its objects restored (0xA,
+    /// 0xB), the party placed (0xD), then [`Self::update_area_list_swap_end`]. Step 1 also logs, sends the online telemetry
+    /// (0x006C88FF..0x006C8ACB) and tells the GUI the load began (`NotifyGuiLoadStarted` 0x006C5EC0); step 2 resets the
+    /// graphics device (slot +0xF0, 0x006C8B3F), step 7 and 8 set and update the resource tree (0x006C8C87..0x006C8D3C):
+    /// none of them a rule of the world's.
+    pub fn update_area_list_swap_begin(&mut self) {
+        self.set_paused(true); // CALL 0x005D6740 at 0x006C8B15
+    }
+
+    /// `GameModeLoading::UpdateAreaListSwap` (0x006C8800), steps 0xD and 0xE, once `PlaceParty` (0x006C73C0, the CALL at
+    /// 0x006C8E18) has placed the party: step 0xD goes straight on to 0xE (0x006C8E1D), so unlike the light loading
+    /// (0x006C8650) the swap leaves the loading mode's LOD gate as the mode's enter cleared it, until the area's load steps
+    /// set it (0x006C9199); step 0xE unpauses the game (`SetPaused(0, 0)`, the CALL at 0x006C8E30), which a training mode
+    /// refuses as it refuses every unpause ([`Self::set_paused`]). Answers whether the game is paused after it, for the host's
+    /// clock. The kind then becomes the area's load steps (`SetLoadKind(6)` through slot +0x38 at 0x006C8E57), which the host
+    /// sets as it queues those steps ([`Self::begin_area_load_steps`]); the resource tree's name cleared (0x006C8E40) is the
+    /// host's.
+    pub fn update_area_list_swap_end(&mut self) -> bool {
+        self.set_paused(false); // CALL 0x005D6740 at 0x006C8E30
+        self.paused()
+    }
+
     /// A load's routine has ended and the area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0) follow: the routine
     /// sets the kind 6 through the mode's slot +0x38 (`SetLoadKind`) as its last work, a game load's last phase at 0x006C8328
     /// ([`LoadPhase::Finish`](crate::interface::mode_effects::LoadPhase)), the light loading's at 0x006C868D and the area list
@@ -5620,6 +5646,86 @@ mod tests {
         assert!(w.interface.loading.is_finished());
         assert_eq!(w.interface.loading_error, 0);
         assert!(w.interface.pregame_popup.is_none(), "not a failure");
+    }
+
+    /// `UpdateAreaListSwap` (0x006C8800) step 1: once the party has left, the game is paused (`SetPaused(1, 0)` at
+    /// 0x006C8B15), whatever it was.
+    #[test]
+    fn update_area_list_swap_0x006c8800_step_1_pauses_the_game() {
+        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        assert!(!w.paused());
+        w.update_area_list_swap_begin();
+        assert!(w.paused());
+        // Already paused: stays so.
+        w.update_area_list_swap_begin();
+        assert!(w.paused());
+    }
+
+    /// `UpdateAreaListSwap` (0x006C8800) step 0xE: the game unpaused (`SetPaused(0, 0)` at 0x006C8E30), a game the player had
+    /// paused before the swap too, since step 1 paused it anyway.
+    #[test]
+    fn update_area_list_swap_0x006c8800_step_0xe_unpauses_the_game() {
+        for paused_before in [false, true] {
+            let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+            w.set_paused(paused_before);
+            w.update_area_list_swap_begin();
+            assert!(!w.update_area_list_swap_end(), "paused before: {paused_before}");
+            assert!(!w.paused(), "paused before: {paused_before}");
+        }
+    }
+
+    /// `UpdateAreaListSwap` (0x006C8800) step 0xE's unpause passes byPlayer 0, so a training mode refuses it
+    /// (`CClientExoApp::SetPaused` 0x005D6780..0x005D67AF): the game stays as step 1 paused it, and the answer says so.
+    #[test]
+    fn update_area_list_swap_0x006c8800_a_training_mode_keeps_the_game_paused() {
+        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        w.interface.training_mode = 1;
+        w.update_area_list_swap_begin();
+        assert!(w.update_area_list_swap_end());
+        assert!(w.paused());
+    }
+
+    /// `UpdateAreaListSwap` (0x006C8800) step 0xD goes from `PlaceParty` straight on to 0xE (0x006C8E18..0x006C8E21): unlike the
+    /// light loading (0x006C8650) it sets no LOD gate (+0x14B), so the loading mode updates no LOD until the area's load steps.
+    #[test]
+    fn update_area_list_swap_0x006c8800_sets_no_lod_gate_after_the_party_is_placed() {
+        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        w.update_area_list_swap_begin();
+        w.update_area_list_swap_end();
+        assert!(!w.interface.loading_lod);
+        assert!(!w.should_update_lod(false));
+        // The kind is left as it was: step 0xE's SetLoadKind(6) comes with the area's load steps.
+        assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaListSwap as i32);
+        assert!(w.begin_area_load_steps(), "kind 6, BeginFade");
+        assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaLoadSteps as i32);
+    }
+
+    /// `UpdateAreaListSwap` (0x006C8800) step 6: a list whose areas cannot be read fails the load with 0x12 (`FailLoad` at
+    /// 0x006C8C68), the area change's box (0x609F8, read from kind 4 before it is cleared), and the kind 0 ends the load.
+    #[test]
+    fn update_area_list_swap_0x006c8800_a_list_not_read_fails_the_load_with_0x12() {
+        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        let failure = w.fail_load(FAIL_LOAD_AREA);
+        assert_eq!(failure.reason, Some("LOAD AREA FAILED"));
+        assert_eq!(failure.string, 0x609F8);
+        assert_eq!(w.interface.loading_error, FAIL_LOAD_AREA);
+        assert_eq!(w.interface.loading_kind, 0);
+        assert!(w.interface.loading.is_finished());
+    }
+
+    /// `UpdateAreaListSwap` (0x006C8800) step 9: an answer of `LoadAreas` other than 0 (wait) and 1 (done) is the load's
+    /// failure code as it is (`PUSH EAX` / `FailLoad` at 0x006C8D73): a code with no reason of its own keeps kind 4's box, and
+    /// is the state's error, which then holds every later update of the load (0x006C884D).
+    #[test]
+    fn update_area_list_swap_0x006c8800_a_failed_area_load_fails_with_its_code() {
+        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        let failure = w.fail_load(0x13);
+        assert_eq!(failure.reason, None);
+        assert_eq!(failure.string, 0x609F8);
+        assert_eq!(w.interface.loading_error, 0x13);
+        assert_eq!(w.interface.loading_kind, 0);
+        assert!(w.interface.loading.is_finished());
+        assert_eq!(w.interface.pregame_scene, -1);
     }
 
     /// `FailLoad` (0x006C5A60), the switch at 0x006C5AEC: the code 0x21 gives the string 0x5B697 (0x006C5B01), the codes

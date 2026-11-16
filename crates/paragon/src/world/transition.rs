@@ -146,6 +146,10 @@ fn change_area(world: &mut World) {
     if let Err(e) = world.run_system_cached(crate::scripting::exit_area) {
         warn!("area transition: the controlled creature's exit: {e}");
     }
+    // The swap's step 1 pauses the game once the party has left (`UpdateAreaListSwap` 0x006C8800, 0x006C8B15).
+    if !same_list {
+        world.resource_mut::<ScriptWorld>().0.update_area_list_swap_begin();
+    }
     // Within the list in memory nothing is written or let go (the light loading, state 5): the area left keeps its objects and
     // the rooms seen in it. A swap writes and lets go every area of the list (state 4's steps 3 to 5).
     let gone = paragon_core::transition::areas_to_let_go(&world.resource::<ScriptWorld>().0, &tag);
@@ -257,6 +261,7 @@ fn change_area(world: &mut World) {
         .map(|i| i.0.clone());
     let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let played;
+    let mut swap_paused = None;
     {
         let mut script = world.resource_mut::<ScriptWorld>();
         let (at, turn) = start;
@@ -295,8 +300,23 @@ fn change_area(world: &mut World) {
             }
             Some(spot)
         });
-        // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650).
-        script.0.set_loading_lod();
+        // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps 0xD and
+        // 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).
+        if same_list {
+            script.0.set_loading_lod();
+        } else {
+            swap_paused = Some(script.0.update_area_list_swap_end());
+        }
+    }
+    // The clock follows the swap's unpause, or the pause a training mode kept.
+    if let Some(paused) = swap_paused
+        && let Some(mut clock) = world.get_resource_mut::<Time<Virtual>>()
+    {
+        if paused {
+            clock.pause();
+        } else {
+            clock.unpause();
+        }
     }
     // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty 0x006C7511).
     for object in played {
