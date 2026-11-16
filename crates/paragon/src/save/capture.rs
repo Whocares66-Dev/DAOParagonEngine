@@ -73,7 +73,7 @@ fn script_variable_table_write_to_save(l: &Locals) -> Vec<Var> {
         .collect()
 }
 
-fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
+pub(super) fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
     // The holder's writer 0x00A64E20 (`SEffectsHolder::WriteToSave` 0x0079F200) lists the effects as vanilla does.
     paragon_core::game::effects::holder::saved_effects(effects)
         .into_iter()
@@ -92,7 +92,8 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
             engine: DataArrays {
                 ints: e.engine.ints.clone(),
                 floats: e.engine.floats.clone(),
-                bools: e.kept.as_ref().map(|k| k.engine_bools.clone()).unwrap_or_default(),
+                // The engine set's flag list (`CDataArrays::WriteToSave` 0x00A5AA60 writes +0xC as the set's bools).
+                bools: e.marks.clone(),
                 objects: e.engine.objects.clone(),
                 strings: e.kept.as_ref().map(|k| k.engine_strings.clone()).unwrap_or_default(),
                 vectors: e.engine.vectors.iter().map(|v| v.to_array()).collect(),

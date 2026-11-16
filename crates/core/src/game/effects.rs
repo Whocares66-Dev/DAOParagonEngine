@@ -155,12 +155,12 @@ pub struct EngineArguments {
 }
 
 /// The arrays of an effect no script command or handler here reads or writes, kept as a save has them so that a saved effect is
-/// written back whole (the record's writer 0x00A65490 writes all seven arrays of each of its two sets at 0x00A655B7): the bools,
-/// the strings and the quaternions of the engine's arguments, and the bools and quaternions of the script's. Boxed on the
-/// effect: nearly every effect has none.
+/// written back whole (the record's writer 0x00A65490 writes all seven arrays of each of its two sets at 0x00A655B7): the
+/// strings and the quaternions of the engine's arguments, and the bools and quaternions of the script's. The engine's bools
+/// are not here: they are the flag list the rules read and write ([`EffectData::marks`]). Boxed on the effect: nearly every
+/// effect has none.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeptArrays {
-    pub engine_bools: Vec<i32>,
     pub engine_strings: Vec<String>,
     pub engine_quaternions: Vec<[f32; 4]>,
     pub bools: Vec<i32>,
@@ -186,8 +186,10 @@ pub struct EffectData {
     /// (998, 0x007A05D0) and the death handler (999, 0x007A1326), read back as a save has it (0x40EC into +0x38, 0x00A656F0);
     /// [`animation::animation_priority`] answers from it.
     pub priority: i32,
-    /// The effect's flag list (`CDataArrays::SetFlag`, 0x00A5B890; not the flags word): the spawned-dead mark is at
-    /// index 4.
+    /// The effect's engine flag list (the `CDataArrays` at +0x54, its +0xC: `CDataArrays::SetFlag` 0x00A5B890 and `GetFlag`
+    /// 0x00A5A280; not the flags word): the sync flags at 0 to 2, the camera and death flag at 3, the spawned-dead mark at 4,
+    /// the held flag at 5. The one list: a save writes it as the engine set's bools (`CDataArrays::WriteToSave` 0x00A5AA60
+    /// writes +0xC) and a load fills it from them.
     pub marks: Vec<i32>,
     pub animation: i32,
     pub ints: Vec<i32>,

@@ -217,10 +217,9 @@ pub(crate) fn set_vars(over: &mut Locals, vars: &[Var]) {
 }
 
 /// The arrays of a saved effect no script command reads, kept to be written back whole: none
-/// where all five are empty.
+/// where all four are empty.
 fn kept_arrays(e: &SavedEffect) -> Option<Box<paragon_core::game::effects::KeptArrays>> {
     let kept = paragon_core::game::effects::KeptArrays {
-        engine_bools: e.engine.bools.clone(),
         engine_strings: e.engine.strings.clone(),
         engine_quaternions: e.engine.quaternions.clone(),
         bools: e.data.bools.clone(),
@@ -257,7 +256,8 @@ fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
         duration_type: e.duration_type,
         duration: e.duration,
         flags: e.flags,
-        marks: Vec::new(),
+        // The engine set's bools are its flag list (`CDataArrays` +0xC, what `GetFlag` 0x00A5A280 reads).
+        marks: e.engine.bools.clone(),
         animation: e.animation,
         // 0x40EC into +0x38 (`CGameEffect::ReadFromSave` 0x00A656F0).
         priority: e.priority,
@@ -4556,18 +4556,54 @@ mod tests {
         let kept = e.kept.expect("the arrays no command reads are kept");
         assert_eq!(kept.bools, [0, 1]);
         assert_eq!(kept.quaternions, [[1.0, 0.0, 0.0, 0.0]]);
-        assert_eq!(kept.engine_bools, [1]);
+        assert_eq!(e.marks, [1], "the engine set's bools are its flag list");
         assert_eq!(kept.engine_strings, ["engine"]);
         assert_eq!(kept.engine_quaternions, [[0.0, 0.0, 0.0, 1.0]]);
     }
 
     /// The read only fills the effect (the function calls field readers, `SetCreator` and `CDataArrays::ReadFromSave`
-    /// alone): it comes back valid, with no mark set and nothing stopped or skipped.
+    /// alone): it comes back valid, its engine flags the save's and no other set, and nothing stopped or skipped.
     #[test]
     fn read_from_save_the_effect_is_only_filled() {
         let e = effect_of(&saved_effect(), 100.0);
         assert!(!e.invalid && !e.top_skipped && !e.visual_stopped);
-        assert!(e.marks.is_empty());
+        assert_eq!(e.marks, saved_effect().engine.bools);
+    }
+
+    /// The engine set's flags are one list (`CDataArrays` +0xC of the effect's second set at +0x54): `CDataArrays::ReadFromSave`
+    /// fills the list `GetFlag` (0x00A5A280) reads, so after a load a rule sees the flag the save holds. A visual effect saved
+    /// with its held flag (flag 5) is still held to `IsHeldOrNonVisualEffect` (0x0079F380).
+    #[test]
+    fn read_from_save_a_saved_engine_flag_is_the_one_the_rules_read() {
+        use paragon_core::game::effects::{HELD, TYPE_VISUAL_EFFECT};
+        let mut bools = vec![0; HELD + 1];
+        bools[HELD] = 1;
+        let saved = SavedEffect {
+            kind: TYPE_VISUAL_EFFECT,
+            engine: daolib_sys::save::DataArrays {
+                bools,
+                ..saved_effect().engine
+            },
+            ..saved_effect()
+        };
+        assert!(effect_of(&saved, 100.0).is_held_or_non_visual_effect());
+        let unheld = SavedEffect {
+            kind: TYPE_VISUAL_EFFECT,
+            ..saved_effect()
+        };
+        assert!(!effect_of(&unheld, 100.0).is_held_or_non_visual_effect());
+    }
+
+    /// The same list is the one a save writes (`CDataArrays::WriteToSave` 0x00A5AA60 writes +0xC as the set's bools, and
+    /// `SetFlag` 0x00A5B890 writes +0xC): a flag a rule sets after a load is in the next save, beside the flags loaded.
+    #[test]
+    fn write_to_save_a_flag_set_after_a_load_is_in_the_next_save() {
+        const FLAG: usize = 3;
+        let mut e = effect_of(&saved_effect(), 100.0);
+        e.marks.resize(FLAG + 1, 0);
+        e.marks[FLAG] = 1;
+        let written = super::super::capture::effects_of(&[e], 100.0);
+        assert_eq!(written[0].engine.bools, [1, 0, 0, 1]);
     }
 
     /// The saved effects `ids` with the priorities `priorities`, read back onto a new area as the load does it, the
@@ -4622,7 +4658,7 @@ mod tests {
         let o = world.get(area).unwrap();
         let e = &o.effects[0];
         assert!(!e.invalid && !e.top_skipped);
-        assert!(e.marks.is_empty());
+        assert_eq!(e.marks, [1], "its engine flags are the save's, none set by an apply");
         assert_eq!(
             paragon_core::game::effects::animation::top_animation_effect(o).map(|e| e.id),
             Some(41)
