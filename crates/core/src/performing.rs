@@ -223,9 +223,18 @@ impl<N: Copy> ClipCache<N> {
 }
 
 /// Whether the animation table's row has DisableLookAt set (`GdaTables::GetAnimDisableLookAt` 0x005CA660, read by
-/// `CCCreature::ResumeLookAt` 0x006A0040): draw and sheathe, the damage and death rows and most reactions.
+/// `CCCreature::ResumeLookAt` 0x006A0040): draw and sheathe, the damage and death rows and most reactions. Row 0 is no
+/// animation and disables nothing, its row unread (`TEST ESI, ESI; JBE` at 0x005CA66E). The cell is read as a byte by the
+/// table's slot +0x2C (`CALL EDX` at 0x005CA69A, column hash 0x7EF3CC0) and any non-zero byte disables it (`TEST AL, AL`
+/// at 0x006A0061); a row or column the table lacks leaves the 0 the answer starts at (0x005CA66A).
+///
+/// Left: the exe reaches its table store through the global at 0x00C1D090 (0x005CA670) and `FindTable` (0x004DF580) loads
+/// the worksheet on its first use; here the tables are the host's `Data`.
 pub fn disables_look_at(data: &dyn Data, row: i32) -> bool {
-    data.m2da_int(TABLE_ANIMATIONS, "DisableLookAt", row, "") == Some(1)
+    row != 0
+        && data
+            .m2da_int(TABLE_ANIMATIONS, "DisableLookAt", row, "")
+            .is_some_and(|v| v != 0)
 }
 
 /// Whether a row's clip loops: the tree node's flag decides (`AnimBase::IsAnimationLooping` 0x00A5E940, asked by 0x00695390),
@@ -2336,6 +2345,75 @@ mod tests {
         fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
             None
         }
+    }
+
+    /// anim_base `DisableLookAt` cells for `GetAnimDisableLookAt`'s tests: rows 0, 10 and -5 set to 1, row 11 to 0, row 12
+    /// to 2; row 13 has only a Type cell; row 14 has DisableLookAt 1 in table 1 alone.
+    struct LookAtRows;
+
+    impl Data for LookAtRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ANIMATIONS, "DisableLookAt", 0 | 10 | -5) => Some(1),
+                (TABLE_ANIMATIONS, "DisableLookAt", 11) => Some(0),
+                (TABLE_ANIMATIONS, "DisableLookAt", 12) => Some(2),
+                (TABLE_ANIMATIONS, "Type", 13) => Some(1),
+                (1, "DisableLookAt", 14) => Some(1),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x005CA668-0x005CA66E (`TEST ESI, ESI; JBE`): id 0 is no animation and answers false (AL zeroed at 0x005CA666),
+    /// even when row 0's cell is set.
+    #[test]
+    fn get_anim_disable_look_at_0x005ca660_id_0_is_false_whatever_row_0_holds() {
+        assert!(!disables_look_at(&LookAtRows, 0));
+    }
+
+    /// The byte the getter at slot +0x2C writes (0x005CA69A, read back at 0x005CA69C): a row with DisableLookAt 1 disables.
+    #[test]
+    fn get_anim_disable_look_at_0x005ca660_a_set_row_disables() {
+        assert!(disables_look_at(&LookAtRows, 10));
+    }
+
+    /// A row with DisableLookAt 0 does not disable.
+    #[test]
+    fn get_anim_disable_look_at_0x005ca660_a_clear_row_does_not_disable() {
+        assert!(!disables_look_at(&LookAtRows, 11));
+    }
+
+    /// `ResumeLookAt` tests the byte for non-zero (`TEST AL, AL` at 0x006A0061): 2 disables as 1 does.
+    #[test]
+    fn get_anim_disable_look_at_0x005ca660_any_non_zero_value_disables() {
+        assert!(disables_look_at(&LookAtRows, 12));
+    }
+
+    /// No such row, or a row without the column: the getter writes nothing and the 0 stored at 0x005CA66A comes back.
+    #[test]
+    fn get_anim_disable_look_at_0x005ca660_no_row_or_no_column_is_false() {
+        assert!(!disables_look_at(&LookAtRows, 99));
+        assert!(!disables_look_at(&LookAtRows, 13));
+    }
+
+    /// `FindTable(0)` (PUSH 0x0 at 0x005CA67D): the animation table is the one read, not another table's cell.
+    #[test]
+    fn get_anim_disable_look_at_0x005ca660_reads_the_animation_table() {
+        assert_eq!(TABLE_ANIMATIONS, 0);
+        assert!(!disables_look_at(&LookAtRows, 14));
+    }
+
+    /// The id is unsigned (`JBE` at 0x005CA66E): a negative id is no 0 and its row is read, false where it has none.
+    #[test]
+    fn get_anim_disable_look_at_0x005ca660_a_negative_id_reads_its_row() {
+        assert!(disables_look_at(&LookAtRows, -5));
+        assert!(!disables_look_at(&LookAtRows, -6));
     }
 
     /// 0x00659387 (`CMP EAX,1 / JZ` past the play): a playing animation of State 1 declines the overlay.
