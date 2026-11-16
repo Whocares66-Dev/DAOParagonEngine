@@ -463,6 +463,8 @@ pub fn set_tattoo_color(value: f32, colors: &[String]) -> &str {
 /// its parsed preset.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
+    /// A part's model by its slot (0 face, 1 eyes, 2 hair, 3 beard, 4 neck, 5 lashes; "" for none).
+    Part(u32, String),
     Tint(u32, String),
     Value(&'static str, &'static str, i32, f32),
     Texture(&'static str, &'static str, String),
@@ -1084,6 +1086,80 @@ pub const MAKEUP_SETTERS: [(&str, u32, i32, u8); 3] = [
 /// Whether a beard takes an excluded target out of the head, by the weight it holds (`BuildMorphRecipe` 0x00809980, 0x00809C1E).
 pub fn beard_takes_out(held: f32) -> bool {
     held.abs() > BEARD_TARGET_THRESHOLD
+}
+
+/// The recipe's beard part's slot: the parts list's entry 3 (`BuildMorphRecipe` 0x00809980 at 0x00809AFF: +0x54 is 3 entries
+/// of 0x1C; `SetBeard` 0x008055C0 writes it, `PUSH 0x3` at 0x0080564D).
+pub const BEARD_PART: u32 = 3;
+
+/// The components of [`FACIAL_HAIR_WEIGHTS`] the stubble is (`SetStubble` 0x00803F60: bit n of the value into component
+/// n + 4, n 0 to 3, 0x00804005 and 0x0080409D).
+pub const STUBBLE_COMPONENTS: std::ops::Range<i32> = 4..8;
+
+/// The elf's racial type, the one a man has the stubble taken off for (`BuildMorphRecipe` 0x00809980: `GetRacialType`
+/// 0x006A7D90 compared with 2 at 0x00809CB1).
+pub const RACIAL_TYPE_ELF: i32 = 2;
+
+/// What the recipe's own make-up setters change in it for a man (`MAKEUP_SETTERS`' colour at value 0: the list's first
+/// entry, "" for an empty list, into the tint slot, and its mask component [`makeup_strength`] of the slider's stored
+/// intensity, `intensity`).
+fn makeup_zeroed(lists: &Lists, intensity: &dyn Fn(u8) -> Option<f32>) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    for (kind, slot, component, slider) in MAKEUP_SETTERS {
+        let colour = entry_of(lists(kind), 0.0);
+        let strength = makeup_strength(&colour, intensity(slider));
+        edits.push(Edit::Tint(slot, colour));
+        edits.push(Edit::Value(FACE_NODE, "mml_vTintMaskColours", component, strength));
+    }
+    edits
+}
+
+/// `GUI::GUIPaperdoll::BuildMorphRecipe` (0x00809980), after `ApplySliderValues` (0x00808510, core's [`apply_slider_values`],
+/// called first at 0x008099BC with keep true): what the build takes out of and puts in the recipe it hands on.
+///
+/// - With a beard part in the recipe (`beard_part`, its part [`BEARD_PART`], not empty: the length at +0x14 tested at
+///   0x00809B0C), each target of [`BEARDLESS`] whose weight in the recipe (`held`, `GetMorphTargetWeight` 0x007FF610: found
+///   by name without case, 0 for none) is above [`BEARD_TARGET_THRESHOLD`] either way ([`beard_takes_out`], 0x00809C1E) is
+///   set to 0 through `SetSliderTargetWeight` (0x00807F10, keep false: its mesh's base target, [`slider_base_of`], takes its
+///   weight back; the mesh arguments 0, 1, 2 of the table at 0x00809A81 are the targets' `UHM_`, `UEM_`, `ULM_` prefixes).
+///   These are the first list given back, in [`BEARDLESS`]' order. The thirteen slider setters before them (0x00809B1D to
+///   0x00809BB9, [`BEARD_ZEROED`]) only store the slider, which [`command_create_morph_execute`] keeps.
+/// - A man (`GetGender` 0x006A3650 is 1, 0x00809C80) has his make-up set to none: `SetBlushColor` 0x00805AE0,
+///   `SetEyeShadowColor` 0x00804D40 and `SetLipColor` 0x00805D00 with 0 ([`MAKEUP_SETTERS`]); a woman has her beard part set
+///   to the `beards` list's first entry (`SetBeard` 0x008055C0 with 0: "" where the list is empty).
+/// - A woman, or a man whose racial type (`GetRacialType` 0x006A7D90) is [`RACIAL_TYPE_ELF`] (0x00809CB1), has the stubble set to none
+///   (`SetStubble` 0x00803F60 with 0: each of [`STUBBLE_COMPONENTS`] made 0).
+///
+/// The second list given back is those setters' edits, in the order they are made. The setters' stores into the sliders
+/// (+0x1F8 + 4 * id) hold sliders the race and gender has none of ([`sliders`] builds the make-up for a woman only, the beard
+/// and stubble for a man, the stubble for no elf), and their queued update is held back by the building byte
+/// ([`command_create_morph_execute`]). `lists` is the morph config's lists for the race and gender, `intensity` a slider's
+/// stored value (none where the editor has no such slider).
+pub fn build_morph_recipe(
+    beard_part: &str,
+    held: impl Fn(&str) -> f32,
+    male: bool,
+    racial_type: i32,
+    lists: &Lists,
+    intensity: impl Fn(u8) -> Option<f32>,
+) -> (Vec<&'static str>, Vec<Edit>) {
+    let taken_out = if beard_part.is_empty() {
+        Vec::new()
+    } else {
+        BEARDLESS
+            .into_iter()
+            .filter(|name| beard_takes_out(held(name)))
+            .collect()
+    };
+    let mut edits = if male {
+        makeup_zeroed(lists, &intensity)
+    } else {
+        vec![Edit::Part(BEARD_PART, entry_of(lists("beards"), 0.0))]
+    };
+    if !male || racial_type == RACIAL_TYPE_ELF {
+        edits.extend(STUBBLE_COMPONENTS.map(|c| Edit::Value(FACE_NODE, FACIAL_HAIR_WEIGHTS, c, 0.0)));
+    }
+    (taken_out, edits)
 }
 
 /// A make-up colour's mask component: the intensity the editor holds when the tint is not empty, else 0 (`SetBlushColor`
@@ -2909,5 +2985,203 @@ mod tests {
         assert_eq!(made, vec![(4, -0.75), (BEARD_SLIDER, -0.75)]);
         written.insert(value_path(BEARD_ZEROED.len()), "0.3".to_string());
         assert_ne!(moved(&sliders, &written), made);
+    }
+
+    /// The morph config's lists a build reads: the beards and the three make-up colour lists, each its own entries.
+    fn recipe_lists(kind: &str) -> &'static [String] {
+        use std::sync::OnceLock;
+        static LISTS: OnceLock<Vec<(&'static str, Vec<String>)>> = OnceLock::new();
+        let lists = LISTS.get_or_init(|| {
+            let of = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            vec![
+                ("beards", of(&["", "beard_a"])),
+                ("blush_makeup_colors", of(&["blush_0", "blush_1"])),
+                ("eyes_makeup_colors", of(&["eyes_0"])),
+                ("lip_makeup_colors", of(&["lip_0", "lip_1"])),
+            ]
+        });
+        lists
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map_or(&[][..], |(_, l)| l.as_slice())
+    }
+
+    fn no_lists(_: &str) -> &'static [String] {
+        &[]
+    }
+
+    /// A recipe's targets read by name without case, 0 for one it lacks (`GetMorphTargetWeight` 0x007FF610).
+    fn holding(models: &[(&'static str, f32)]) -> impl Fn(&str) -> f32 + '_ {
+        move |name: &str| {
+            models
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map_or(0.0, |(_, w)| *w)
+        }
+    }
+
+    fn no_intensity(_: u8) -> Option<f32> {
+        None
+    }
+
+    /// A racial type that is not an elf's ([`RACIAL_TYPE_ELF`]).
+    const HUMAN: i32 = 1;
+
+    #[test]
+    fn build_morph_recipe_beard_takes_out_targets_above_the_threshold_either_way() {
+        let models = [
+            ("UH_SHP_01a_0", 0.5),
+            ("UH_JAW_11a_0", -0.5),
+            ("UH_CHM_07a_0", BEARD_TARGET_THRESHOLD * 2.0),
+            ("UH_CHM_08a_0", -BEARD_TARGET_THRESHOLD * 2.0),
+        ];
+        let (out, _) = build_morph_recipe("beard_a", holding(&models), true, HUMAN, &recipe_lists, no_intensity);
+        assert_eq!(
+            out,
+            vec!["UH_SHP_01a_0", "UH_CHM_07a_0", "UH_CHM_08a_0", "UH_JAW_11a_0"]
+        );
+    }
+
+    #[test]
+    fn build_morph_recipe_leaves_targets_within_the_threshold() {
+        let models = [
+            ("UH_SHP_01a_0", BEARD_TARGET_THRESHOLD),
+            ("UH_SHP_02a_0", -BEARD_TARGET_THRESHOLD),
+            ("UH_CHM_07a_0", 0.0),
+        ];
+        let (out, _) = build_morph_recipe("beard_a", holding(&models), true, HUMAN, &recipe_lists, no_intensity);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn build_morph_recipe_without_a_beard_part_takes_nothing_out() {
+        let models: Vec<(&'static str, f32)> = BEARDLESS.iter().map(|n| (*n, 1.0)).collect();
+        let (out, _) = build_morph_recipe("", holding(&models), true, HUMAN, &recipe_lists, no_intensity);
+        assert!(out.is_empty());
+        let (out, _) = build_morph_recipe("beard_a", holding(&models), true, HUMAN, &recipe_lists, no_intensity);
+        assert_eq!(out, BEARDLESS.to_vec());
+    }
+
+    #[test]
+    fn build_morph_recipe_finds_targets_without_case() {
+        let models = [("uh_jaw_01a_0", 0.5)];
+        let (out, _) = build_morph_recipe("beard_a", holding(&models), true, HUMAN, &recipe_lists, no_intensity);
+        assert_eq!(out, vec!["UH_JAW_01a_0"]);
+    }
+
+    /// The table at 0x00809A81: mesh 1 for the two UEM_ targets, 2 for the two ULM_, 0 for the rest; the target set to 0
+    /// with keep false gives its weight back to that base.
+    #[test]
+    fn build_morph_recipe_takes_targets_out_through_their_meshs_base() {
+        let models: Vec<(&'static str, f32)> = BEARDLESS.iter().map(|n| (*n, 0.5)).collect();
+        let (out, _) = build_morph_recipe("beard_a", holding(&models), true, HUMAN, &recipe_lists, no_intensity);
+        let bases: Vec<&str> = out.iter().map(|n| slider_base_of(n)).collect();
+        for (name, base) in out.iter().zip(&bases) {
+            let want = match *name {
+                "UEM_CHM_08a_0" | "UEM_CEF_01a_0" => "UH_UEM_BASa_0",
+                "ULM_CHM_08a_0" | "ULM_CEF_01a_0" => "UH_ULM_BASa_0",
+                _ => "UH_UHM_BASa_0",
+            };
+            assert_eq!(*base, want, "{name}");
+        }
+        assert_eq!(slider_base_weight(-0.5, 0.5, 0.0), 0.0);
+    }
+
+    #[test]
+    fn build_morph_recipe_man_has_his_makeup_set_to_none() {
+        let intensity = |id: u8| match id {
+            0x2F => Some(0.25),
+            0x31 => Some(0.5),
+            _ => None,
+        };
+        let (_, edits) = build_morph_recipe("", holding(&[]), true, HUMAN, &recipe_lists, intensity);
+        let mask = "mml_vTintMaskColours";
+        assert_eq!(
+            edits,
+            vec![
+                Edit::Tint(5, "blush_0".into()),
+                Edit::Value(FACE_NODE, mask, 2, 0.25),
+                Edit::Tint(4, "eyes_0".into()),
+                Edit::Value(FACE_NODE, mask, 1, 1.0),
+                Edit::Tint(1, "lip_0".into()),
+                Edit::Value(FACE_NODE, mask, 0, 0.5),
+            ]
+        );
+        let (_, edits) = build_morph_recipe("", holding(&[]), true, HUMAN, &no_lists, intensity);
+        assert_eq!(
+            edits,
+            vec![
+                Edit::Tint(5, String::new()),
+                Edit::Value(FACE_NODE, mask, 2, 0.0),
+                Edit::Tint(4, String::new()),
+                Edit::Value(FACE_NODE, mask, 1, 0.0),
+                Edit::Tint(1, String::new()),
+                Edit::Value(FACE_NODE, mask, 0, 0.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn build_morph_recipe_man_keeps_his_beard_part() {
+        let (_, edits) = build_morph_recipe("beard_a", holding(&[]), true, HUMAN, &recipe_lists, no_intensity);
+        assert!(edits.iter().all(|e| !matches!(e, Edit::Part(..))));
+    }
+
+    #[test]
+    fn build_morph_recipe_woman_has_her_beard_set_to_the_first() {
+        let (_, edits) = build_morph_recipe("", holding(&[]), false, HUMAN, &recipe_lists, no_intensity);
+        assert_eq!(edits[0], Edit::Part(BEARD_PART, String::new()));
+        assert!(edits.iter().all(|e| !matches!(e, Edit::Tint(..))));
+        let beards_first = |kind: &str| -> &'static [String] {
+            static FIRST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+            if kind == "beards" {
+                FIRST.get_or_init(|| vec!["beard_x".into()]).as_slice()
+            } else {
+                &[]
+            }
+        };
+        let (_, edits) = build_morph_recipe("", holding(&[]), false, HUMAN, &beards_first, no_intensity);
+        assert_eq!(edits[0], Edit::Part(BEARD_PART, "beard_x".into()));
+        let (_, edits) = build_morph_recipe("", holding(&[]), false, HUMAN, &no_lists, no_intensity);
+        assert_eq!(edits[0], Edit::Part(BEARD_PART, String::new()));
+    }
+
+    fn stubble_edits(edits: &[Edit]) -> Vec<Edit> {
+        edits
+            .iter()
+            .filter(|e| matches!(e, Edit::Value(_, p, _, _) if *p == FACIAL_HAIR_WEIGHTS))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn build_morph_recipe_woman_and_elf_man_lose_the_stubble() {
+        let want: Vec<Edit> = (4..8)
+            .map(|c| Edit::Value(FACE_NODE, FACIAL_HAIR_WEIGHTS, c, 0.0))
+            .collect();
+        for racial_type in [0, HUMAN, RACIAL_TYPE_ELF, 3] {
+            let (_, edits) = build_morph_recipe("", holding(&[]), false, racial_type, &recipe_lists, no_intensity);
+            assert_eq!(stubble_edits(&edits), want);
+            assert_eq!(edits.last(), want.last());
+        }
+        let (_, edits) = build_morph_recipe("", holding(&[]), true, RACIAL_TYPE_ELF, &recipe_lists, no_intensity);
+        assert_eq!(stubble_edits(&edits), want);
+        assert_eq!(edits.len(), 6 + 4);
+    }
+
+    #[test]
+    fn build_morph_recipe_non_elf_man_keeps_the_stubble() {
+        for racial_type in [0, HUMAN, 3] {
+            let (_, edits) = build_morph_recipe("", holding(&[]), true, racial_type, &recipe_lists, no_intensity);
+            assert!(stubble_edits(&edits).is_empty());
+        }
+    }
+
+    #[test]
+    fn build_morph_recipe_tests_the_beard_before_a_womans_setters() {
+        let models = [("UH_JAW_01a_0", 0.5)];
+        let (out, edits) = build_morph_recipe("beard_a", holding(&models), false, HUMAN, &recipe_lists, no_intensity);
+        assert_eq!(out, vec!["UH_JAW_01a_0"]);
+        assert_eq!(edits[0], Edit::Part(BEARD_PART, String::new()));
     }
 }

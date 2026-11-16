@@ -89,6 +89,7 @@ pub fn head_bearded(head: &HeadOf) -> bool {
 /// An edit of core's (the editor's reset and a preset's load, [`loaded_edits`]) made on a parsed preset.
 pub fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
     match edit {
+        Edit::Part(slot, name) => p.set_part(*slot, name),
         Edit::Tint(slot, name) => p.set_tint(*slot, name),
         Edit::Value(node, parameter, index, value) => p.set_value(node, parameter, *index, *value),
         Edit::Texture(node, parameter, name) => p.set_texture(node, parameter, name),
@@ -288,38 +289,21 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
             p.set_value(face, TATTOO_PARAMETERS, component, intensity);
         }
     }
-    // A beard takes the jaw and chin shapes out (0x00809980): each target the head holds above 0.001 either way (0x00809C1E) is
-    // set to 0 through `SetSliderTargetWeight` with keep false (0x00809C52), which gives its old weight back to its mesh's base
-    // target ([`slider_target`]).
-    if !beard.is_empty() {
-        for name in BEARDLESS {
-            let held = p
-                .models()
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(name))
-                .map_or(0.0, |(_, w)| *w);
-            if beard_takes_out(held) {
-                slider_target(&mut p, name, 0.0);
-            }
-        }
+    // What the build takes out of the recipe and sets in it (core's build_morph_recipe, 0x00809980): a beard's jaw and chin
+    // targets through `SetSliderTargetWeight` with keep false ([`slider_target`]), then the gender's setters.
+    let models = p.models();
+    let held = |name: &str| {
+        models
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map_or(0.0, |(_, w)| *w)
+    };
+    let (taken_out, edits) = build_morph_recipe(&beard, held, male, head.race, &lists(config, rg), &stored);
+    for name in taken_out {
+        slider_target(&mut p, name, 0.0);
     }
-    // A man has no make-up; a woman no beard; a woman or an elf no stubble (0x00809980's setters on its copy: for a man the
-    // colour setters at 0x00809C8A write the intensity the editor holds where the tint is not empty, else 0).
-    if male {
-        for (kind, slot, component, intensity) in MAKEUP_SETTERS {
-            let colour = entry(kind, 0.0);
-            p.set_tint(slot, &colour);
-            // `SetBlushColor` 0x00805AE0, `SetEyeShadowColor` and `SetLipColor` 0x00805D00 (0x00805B4B, 0x00805D5D): the mask's
-            // component is the intensity the editor holds when the tint is not empty, else 0.
-            p.set_value(face, mask, component, makeup_strength(&colour, stored(intensity)));
-        }
-    } else {
-        p.set_part(3, &entry("beards", 0.0));
-    }
-    if !male || head.race == 2 {
-        for b in 0..4 {
-            p.set_value(face, hair_weights, 4 + b, 0.0);
-        }
+    for edit in &edits {
+        apply_edit(edit, &mut p);
     }
     let base = install
         .read(HEAD_FILE_BASE)
