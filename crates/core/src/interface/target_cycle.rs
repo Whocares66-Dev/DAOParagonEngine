@@ -973,16 +973,15 @@ mod tests {
     }
 
     /// 0x0070EEF6 (`MOV AL, 1`): the message is always taken. Whatever the selection, the handler steps and selects:
-    /// it ends on `step_sorted_target(.., -1)`'s answer every time.
+    /// it ends on `StepSortedTarget(-1)`'s answer every time (the candidates in screen order are 2, 3, 1).
     #[test]
     fn handle_message_select_previous_creature_target_message_0x0070ee90_always_takes_the_message() {
         let (w, _, _) = targeting_world();
         let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        for before in [None, Some(1), Some(2), Some(3), Some(99)] {
+        for (before, after) in [(None, 2), (Some(1), 3), (Some(2), 2), (Some(3), 2), (Some(99), 2)] {
             let mut selected = before;
-            let expected = step_sorted_target(&cs, TargetRule::Creature, before, -1);
             handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-            assert_eq!(selected, expected);
+            assert_eq!(selected, Some(after), "from {before:?}");
         }
     }
 
