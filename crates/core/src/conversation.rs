@@ -2354,6 +2354,80 @@ mod tests {
         assert!(world.get(guard).unwrap().active);
     }
 
+    /// An NPC line whose plot condition fails (its flag tested set, and no flag set in the [`Recorder`]).
+    fn failing_npc() -> L {
+        L {
+            condition: C {
+                plot: "p".into(),
+                flag: 1,
+                test: 1,
+                ..C::default()
+            },
+            ..L::default()
+        }
+    }
+
+    /// `LineChildCount` (0x007EF5B0) is the children list's count (0x007EF5FC), and `Advance` (0x007F1910) searches that
+    /// many: the reply's last child is reached when the ones before it fail.
+    #[test]
+    fn line_child_count_0x007ef5b0_every_child_is_searched() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let lines = vec![
+            Some(npc(&[4])),
+            Some(failing_npc()),
+            Some(failing_npc()),
+            Some(npc(&[])),
+            Some(reply(&[1, 2, 3])),
+        ];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            0,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(4),
+            false,
+        );
+        assert_eq!(next, Some(3));
+    }
+
+    /// `LineChildCount` (0x007EF5B0): a line with no children list counts 0 (0x007EF5F1, 0x007EF5FA), so `Advance` finds
+    /// no line under it, from a reply or from the NPC line itself.
+    #[test]
+    fn line_child_count_0x007ef5b0_no_children_is_no_next_line() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let lines = vec![Some(npc(&[1])), Some(reply(&[]))];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            0,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(1),
+            false,
+        );
+        assert_eq!(next, None);
+        let lines = vec![Some(npc(&[]))];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            0,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            None,
+            false,
+        );
+        assert_eq!(next, None);
+    }
+
     /// Scripts whose every plot flag gives one answer, and which record each GetPlotFlag asked: plot, flag, owner.
     struct Asked {
         answer: bool,
