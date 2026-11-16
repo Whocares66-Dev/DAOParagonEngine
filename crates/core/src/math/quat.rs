@@ -1078,6 +1078,26 @@ mod tests {
         }
     }
 
+    /// 0x004EE310 keeps xy and wz wide until their difference times -2.0 is stored (0x004EE32C), where `GetYAxis`
+    /// (0x004CBD30) has float products. With e = 1 + 2^-12 and (x, y, z, w) = (e/64, e, 1/64, 1), xy is
+    /// (1 + 2^-11 + 2^-24)/64, whose last bit a float product drops: the exe's argument is -(2^-16 + 2^-29), the float
+    /// reading's -2^-16. The other argument is 1 - 2^-10 - 2^-22 either way.
+    #[test]
+    fn the_yaw_keeps_the_products_wide_until_each_argument_is_stored() {
+        let e = 1.0_f32 + 1.0 / 4096.0;
+        let q = Quat::from_xyzw(e / 64.0, e, 1.0 / 64.0, 1.0);
+        let across = -(2.0_f32.powi(-16) + 2.0_f32.powi(-29));
+        let along = 1.0_f32 - 2.0_f32.powi(-10) - 2.0_f32.powi(-22);
+        let radians = f64::from(across).atan2(f64::from(along)) as f32;
+        assert_eq!(q.yaw(), (f64::from(radians) * DEGREES_PER_RADIAN) as f32);
+        let narrow = f64::from(-(2.0_f32.powi(-16))).atan2(f64::from(along)) as f32;
+        assert_ne!(
+            q.yaw(),
+            (f64::from(narrow) * DEGREES_PER_RADIAN) as f32,
+            "not the yaw of float products"
+        );
+    }
+
     /// 0x004EE310 does not normalize: (0, 0, 1, 1) reads atan2(2, -1), not the 90 degrees of its unit form.
     #[test]
     fn the_yaw_is_taken_of_the_quaternion_as_given() {
