@@ -537,9 +537,12 @@ pub fn message(
         }
         // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
         "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
+        // 0x006D1790: the hero chosen, then its saves listed again (the hero list is not made again).
         "SaveLoad.SelectHero" => {
-            tree.0.lock().unwrap().hero_selected(message);
-            refresh(tree, world, install, talks, Choose::Keep);
+            tree.0
+                .lock()
+                .unwrap()
+                .handle_message_select_hero_message(message, |t| refresh_saves(t, world, install, talks));
         }
         // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it: nothing
         // while the controller's gate is shut or outside the kind's slots, the click otherwise, the hero chosen again unless

@@ -417,6 +417,16 @@ impl Tree {
         }
     }
 
+    /// `SaveLoadProxy::HandleMessage_SelectHeroMessage` (0x006D1790): the hero at the message's index is chosen
+    /// ([`Tree::hero_selected`]), then the saves are listed again (`RefreshSaves` 0x006D1160, called at 0x006D1838 whatever
+    /// the index), `refresh_saves` being the caller's listing from the install. The hero list is not made again (no
+    /// `RefreshHeroes` 0x006CFB60) and the mode is not touched. The message is handled (`MOV AL, 1` at 0x006D183E).
+    pub fn handle_message_select_hero_message(&mut self, message: &str, refresh_saves: impl FnOnce(&mut Tree)) -> bool {
+        self.hero_selected(message);
+        refresh_saves(self);
+        true
+    }
+
     /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
     /// world they were over: the loot panel's container, the store, the party picker, the Chanter's board.
     pub fn close_screens(&mut self) {
@@ -1321,6 +1331,102 @@ mod tests {
         assert_eq!(tree.saves.hero, "Leliana");
         tree.hero_selected("SaveLoad.LoadGame 1 0");
         assert_eq!(tree.saves.hero, "Leliana");
+    }
+
+    /// A tree whose hero list holds two heroes (each Name unlike its folder), the first chosen.
+    fn two_heroes() -> Tree {
+        let mut tree = Tree::default();
+        for (name, folder) in [
+            ("Lyna: the Dalish", "Lyna_ the Dalish"),
+            ("Aedan: Cousland", "Aedan_ Cousland"),
+        ] {
+            tree.saves.heroes.push(crate::interface::tree::HeroEntry {
+                name: name.into(),
+                folder: folder.into(),
+                ..Default::default()
+            });
+        }
+        tree.saves.hero = "Lyna_ the Dalish".into();
+        tree
+    }
+
+    /// 0x006D1790: an index inside the list (0x006D179D, 0x006D17C6) makes its hero current, CurrentHeroDir its folder
+    /// (+0x98, 0x006D1817) and CurrentHero its Name (+0x70, 0x006D17EB).
+    #[test]
+    fn handle_message_select_hero_message_0x006d1790_takes_the_hero_at_the_index() {
+        let mut tree = two_heroes();
+        tree.handle_message_select_hero_message("SaveLoad.SelectHero 1", |_| {});
+        assert_eq!(tree.get("SaveLoad.CurrentHeroDir").as_deref(), Some("Aedan_ Cousland"));
+        assert_eq!(tree.get("SaveLoad.CurrentHero").as_deref(), Some("Aedan: Cousland"));
+        tree.handle_message_select_hero_message("SaveLoad.SelectHero 0", |_| {});
+        assert_eq!(tree.saves.hero, "Lyna_ the Dalish");
+        assert_eq!(tree.saves.current_hero(), "Lyna: the Dalish");
+    }
+
+    /// 0x006D1790: a negative index (JL at 0x006D179D) or one at or past the length (JNC at 0x006D17C6) leaves the hero.
+    #[test]
+    fn handle_message_select_hero_message_0x006d1790_leaves_the_hero_for_a_bad_index() {
+        for message in [
+            "SaveLoad.SelectHero -1",
+            "SaveLoad.SelectHero 2",
+            "SaveLoad.SelectHero 7",
+        ] {
+            let mut tree = two_heroes();
+            tree.handle_message_select_hero_message(message, |_| {});
+            assert_eq!(tree.saves.hero, "Lyna_ the Dalish", "{message}");
+            assert_eq!(tree.saves.current_hero(), "Lyna: the Dalish", "{message}");
+        }
+    }
+
+    /// 0x006D1790: `RefreshSaves` (0x006D1160, the call at 0x006D1838) runs for every index, a bad one included, and after
+    /// the choice, so it lists the new hero's saves.
+    #[test]
+    fn handle_message_select_hero_message_0x006d1790_lists_the_saves_after_the_choice() {
+        for (message, listed) in [
+            ("SaveLoad.SelectHero 1", "Aedan_ Cousland"),
+            ("SaveLoad.SelectHero -1", "Lyna_ the Dalish"),
+            ("SaveLoad.SelectHero 9", "Lyna_ the Dalish"),
+        ] {
+            let mut tree = two_heroes();
+            let mut seen = Vec::new();
+            tree.handle_message_select_hero_message(message, |t| seen.push(t.saves.hero.clone()));
+            assert_eq!(seen, vec![listed.to_owned()], "{message}");
+        }
+    }
+
+    /// 0x006D1790 calls no `RefreshHeroes` (0x006CFB60): the hero list is left as it was.
+    #[test]
+    fn handle_message_select_hero_message_0x006d1790_leaves_the_hero_list() {
+        let mut tree = two_heroes();
+        let before: Vec<(String, String)> = tree
+            .saves
+            .heroes
+            .iter()
+            .map(|h| (h.name.clone(), h.folder.clone()))
+            .collect();
+        tree.handle_message_select_hero_message("SaveLoad.SelectHero 1", |_| {});
+        let after: Vec<(String, String)> = tree
+            .saves
+            .heroes
+            .iter()
+            .map(|h| (h.name.clone(), h.folder.clone()))
+            .collect();
+        assert_eq!(before, after);
+    }
+
+    /// 0x006D1790 answers 1 (`MOV AL, 1` at 0x006D183E) for any index: the message is handled.
+    #[test]
+    fn handle_message_select_hero_message_0x006d1790_is_always_handled() {
+        for message in [
+            "SaveLoad.SelectHero 0",
+            "SaveLoad.SelectHero -1",
+            "SaveLoad.SelectHero 5",
+        ] {
+            assert!(
+                two_heroes().handle_message_select_hero_message(message, |_| {}),
+                "{message}"
+            );
+        }
     }
 
     /// Every screen is let go with what it held of the world it was over, and a box up is closed.
