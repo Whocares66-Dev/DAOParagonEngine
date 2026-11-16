@@ -1233,4 +1233,81 @@ mod tests {
             ]
         );
     }
+
+    /// The mouse's held buttons as `EmitMouseButtonReleases` 0x0087F330 reads them: the eight codes from 0x0C, in
+    /// button order, the first two swapped under `SwapMouseButtons`.
+    fn held_buttons(swapped: bool) -> Vec<InputWord> {
+        (mouse::LEFT..=LAST_MOUSE_BUTTON)
+            .map(|code| InputWord::mouse(swapped_mouse_code(code, swapped)))
+            .collect()
+    }
+
+    /// `EmitMouseButtonReleases` 0x0087F330 #1: a held button's release is the mouse word of its code with the old
+    /// modifiers (state 0x10000, `MakeMouse` 0x00880590 ORing the code with them).
+    #[test]
+    fn emit_mouse_button_releases_releases_a_held_button_under_the_old_modifiers() {
+        let events = modifier_change_events(&[InputWord::mouse(mouse::LEFT)], Modifiers::CTRL, Modifiers::NONE);
+        let release = events[0];
+        assert_eq!(release.trigger, Trigger::Release);
+        assert_eq!(release.word.device(), Some(Device::Mouse));
+        assert_eq!(release.word.code(), mouse::LEFT);
+        assert_eq!(release.word.modifiers(), Modifiers::CTRL);
+        assert_eq!(release.word, InputWord::mouse(mouse::LEFT).with(Modifiers::CTRL));
+    }
+
+    /// `EmitMouseButtonReleases` 0x0087F330 #2: a button not held queues nothing; none held, no event.
+    #[test]
+    fn emit_mouse_button_releases_queues_nothing_with_no_button_held() {
+        assert!(modifier_change_events(&[], Modifiers::NONE, Modifiers::SHIFT).is_empty());
+        let events = modifier_change_events(&[InputWord::mouse(mouse::MIDDLE)], Modifiers::NONE, Modifiers::SHIFT);
+        let releases: Vec<_> = events.iter().filter(|e| e.trigger == Trigger::Release).collect();
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].word.code(), mouse::MIDDLE);
+    }
+
+    /// `EmitMouseButtonReleases` 0x0087F330 #3: the releases go out in button order, codes 0x0C to 0x13.
+    #[test]
+    fn emit_mouse_button_releases_goes_in_button_order_from_0x0c_to_0x13() {
+        let events = modifier_change_events(&held_buttons(false), Modifiers::SHIFT, Modifiers::NONE);
+        let codes: Vec<u16> = events
+            .iter()
+            .filter(|e| e.trigger == Trigger::Release)
+            .map(|e| e.word.code())
+            .collect();
+        assert_eq!(codes, vec![0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13]);
+    }
+
+    /// `EmitMouseButtonReleases` 0x0087F330 #4: under `SwapMouseButtons` button 0 releases 0x0D and button 1 0x0C
+    /// (`0x0C + option`, `0x0D - option`); the other six keep their codes.
+    #[test]
+    fn emit_mouse_button_releases_swaps_only_the_first_two_under_the_option() {
+        let events = modifier_change_events(&held_buttons(true), Modifiers::SHIFT, Modifiers::NONE);
+        let codes: Vec<u16> = events
+            .iter()
+            .filter(|e| e.trigger == Trigger::Release)
+            .map(|e| e.word.code())
+            .collect();
+        assert_eq!(codes, vec![0x0D, 0x0C, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13]);
+        for code in mouse::MIDDLE..=LAST_MOUSE_BUTTON {
+            assert_eq!(swapped_mouse_code(code, true), code);
+        }
+    }
+
+    /// `EmitMouseButtonReleases` 0x0087F330 then `EmitMouseButtonPresses` 0x0087F5E0 (ReadMouse 0x0088005C, 0x00880069):
+    /// every button's release under the old modifiers precedes any press under the new.
+    #[test]
+    fn emit_mouse_button_releases_precede_the_presses() {
+        let (left, right) = (InputWord::mouse(mouse::LEFT), InputWord::mouse(mouse::RIGHT));
+        let events = modifier_change_events(&[left, right], Modifiers::NONE, Modifiers::ALT);
+        let at = |word: InputWord, trigger| Event { word, trigger };
+        assert_eq!(
+            events,
+            vec![
+                at(left.with(Modifiers::NONE), Trigger::Release),
+                at(right.with(Modifiers::NONE), Trigger::Release),
+                at(left.with(Modifiers::ALT), Trigger::Press),
+                at(right.with(Modifiers::ALT), Trigger::Press),
+            ]
+        );
+    }
 }
