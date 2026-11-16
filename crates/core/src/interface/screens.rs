@@ -434,6 +434,19 @@ impl Tree {
         true
     }
 
+    /// `SaveLoadProxy::HandleMessage_RefreshHeroesMessage` (0x006D0890): the hero list made again, every character's
+    /// (`RefreshHeroes(0)` 0x006CFB60, the `PUSH 0` at 0x006D0890: no narrowing for the import), `heroes` being the caller's
+    /// making of it from the install. `RefreshHeroes` empties the list first (`ClearHeroList` 0x006CE9D0, the list at +0x150
+    /// alone), so the list is `heroes` and nothing of the one before; the hero chosen, the mode and the saves' list stay as
+    /// they were (no `RefreshSaves` 0x006D1160). The message is handled (`MOV AL, 1` at 0x006D0897).
+    ///
+    /// Left: the `RET 0x4` (0x006D0899) pops the message's pointer, which the handler never reads; here the message is
+    /// matched by its name before the call.
+    pub fn handle_message_refresh_heroes_message(&mut self, heroes: Vec<super::tree::HeroEntry>) -> bool {
+        self.saves.heroes = heroes;
+        true
+    }
+
     /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
     /// world they were over: the loot panel's container, the store, the party picker, the Chanter's board.
     pub fn close_screens(&mut self) {
@@ -1505,6 +1518,88 @@ mod tests {
         }
         tree.saves.hero = "Lyna_ the Dalish".into();
         tree
+    }
+
+    /// A hero entry whose Name and folder are `name`.
+    fn hero_entry(name: &str) -> crate::interface::tree::HeroEntry {
+        crate::interface::tree::HeroEntry {
+            name: name.into(),
+            folder: name.into(),
+            ..Default::default()
+        }
+    }
+
+    /// [`two_heroes`] on the load screen, with a save of the hero chosen listed.
+    fn two_heroes_listed() -> Tree {
+        let mut tree = two_heroes();
+        tree.saves.mode = 2;
+        tree.saves.files.push(crate::interface::tree::SaveEntry {
+            name: "Before the tower".into(),
+            ..Default::default()
+        });
+        tree
+    }
+
+    /// 0x006D0890 → `RefreshHeroes(0)` (CALL at 0x006D0892): `ClearHeroList` (0x006CE9D0, the call at 0x006CFBA1) empties the
+    /// list before it is made again, so it holds the heroes made now alone, in the order made; a hero no longer found is
+    /// gone, and none found leaves it empty.
+    #[test]
+    fn handle_message_refresh_heroes_message_0x006d0890_makes_the_hero_list_again_whole() {
+        let mut tree = two_heroes_listed();
+        tree.handle_message_refresh_heroes_message(vec![hero_entry("Leliana"), hero_entry("Lyna_ the Dalish")]);
+        assert_eq!(
+            tree.saves.heroes.iter().map(|h| h.folder.as_str()).collect::<Vec<_>>(),
+            ["Leliana", "Lyna_ the Dalish"]
+        );
+        tree.handle_message_refresh_heroes_message(Vec::new());
+        assert!(tree.saves.heroes.is_empty());
+    }
+
+    /// 0x006D0890 pushes 0 for `RefreshHeroes`' import flag and makes no ImportEnabled call (0x006D08A0 does both): the
+    /// creation screen's import stays as it was, even with no hero found.
+    #[test]
+    fn handle_message_refresh_heroes_message_0x006d0890_leaves_import_enabled() {
+        for import in [true, false] {
+            let mut tree = two_heroes_listed();
+            tree.chargen_import = import;
+            tree.handle_message_refresh_heroes_message(Vec::new());
+            assert_eq!(tree.chargen_import, import);
+            tree.handle_message_refresh_heroes_message(vec![hero_entry("Leliana")]);
+            assert_eq!(tree.chargen_import, import);
+        }
+    }
+
+    /// 0x006D0890 writes nothing but the hero list (no `ChooseHero` 0x006CBF10, no `RefreshSaves` 0x006D1160): the hero
+    /// chosen stays, even where it is no longer in the list, and so do the mode and the saves listed.
+    #[test]
+    fn handle_message_refresh_heroes_message_0x006d0890_keeps_the_hero_the_mode_and_the_saves() {
+        let mut tree = two_heroes_listed();
+        tree.saves.hero_name = Some("Lyna".into());
+        tree.handle_message_refresh_heroes_message(vec![hero_entry("Aedan_ Cousland")]);
+        assert_eq!(tree.saves.hero, "Lyna_ the Dalish");
+        assert_eq!(tree.saves.hero_name.as_deref(), Some("Lyna"));
+        assert_eq!(tree.saves.mode, 2);
+        assert_eq!(
+            tree.saves.files.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["Before the tower"]
+        );
+    }
+
+    /// 0x006D0890 answers 1 (`MOV AL, 1` at 0x006D0897) whether or not a hero is found: the message is handled.
+    #[test]
+    fn handle_message_refresh_heroes_message_0x006d0890_is_handled() {
+        let mut tree = two_heroes_listed();
+        assert!(tree.handle_message_refresh_heroes_message(Vec::new()));
+        assert!(tree.handle_message_refresh_heroes_message(vec![hero_entry("Leliana")]));
+    }
+
+    /// 0x006D1790 after 0x006D0890: `SelectHero`'s index is into the list as made again, so it takes the new list's hero.
+    #[test]
+    fn handle_message_select_hero_message_0x006d1790_indexes_the_list_made_again() {
+        let mut tree = two_heroes_listed();
+        tree.handle_message_refresh_heroes_message(vec![hero_entry("Leliana"), hero_entry("Sten")]);
+        tree.handle_message_select_hero_message("SaveLoad.SelectHero 1", |_| {});
+        assert_eq!(tree.saves.hero, "Sten");
     }
 
     /// 0x006D1790: an index inside the list (0x006D179D, 0x006D17C6) makes its hero current, CurrentHeroDir its folder
