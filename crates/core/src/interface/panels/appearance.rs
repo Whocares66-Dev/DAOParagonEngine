@@ -4171,6 +4171,163 @@ mod tests {
         assert_eq!(of(0x21), Some(0.0));
     }
 
+    /// `ReadSlidersFromRecipe` (0x00805F6F to 0x00806E6B): each pair slider is its first-read target's weight less its
+    /// second's, in the exe's order per store (+0x1F8 + 4 * id); the eyes' sliders read only the face's `UHM_` targets.
+    #[test]
+    fn read_sliders_from_recipe_pairs_follow_the_exe_order() {
+        let pairs: [(u8, &str, &str); 27] = [
+            (0, "UH_MTH_14a_0", "UH_MTH_05a_0"),
+            (1, "UH_MTH_07a_0", "UH_MTH_08a_0"),
+            (2, "UH_MTH_17a_0", "UH_MTH_11a_0"),
+            (3, "UH_MTH_13a_0", "UH_MTH_12a_0"),
+            (4, "UHM_EYE_08a_0", "UHM_EYE_03a_0"),
+            (5, "UHM_EYE_20a_0", "UHM_EYE_19a_0"),
+            (6, "UHM_EYE_06a_0", "UHM_EYE_09a_0"),
+            (0xB, "UH_CHK_06a_0", "UH_CHK_01a_0"),
+            (0xC, "UH_CHK_03a_0", "UH_CHK_02a_0"),
+            (0xE, "UH_CHK_08a_0", "UH_CHK_13a_0"),
+            (0x10, "UH_BRW_01a_0", "UH_BRW_02a_0"),
+            (0x11, "UH_BRW_04a_0", "UH_BRW_05a_0"),
+            (0x12, "UH_JAW_06a_0", "UH_JAW_02a_0"),
+            (0x13, "UH_JAW_04a_0", "UH_JAW_03a_0"),
+            (0x14, "UH_JAW_07a_0", "UH_JAW_05a_0"),
+            (0x15, "UH_JAW_10a_0", "UH_JAW_09a_0"),
+            (0x16, "UH_NOS_08a_0", "UH_NOS_07a_0"),
+            (0x17, "UH_NOS_10a_0", "UH_NOS_09a_0"),
+            (0x18, "UH_NOS_18a_0", "UH_NOS_11a_0"),
+            (0x19, "UH_NOS_35a_0", "UH_NOS_36a_0"),
+            (0x1A, "UH_NOS_15a_0", "UH_NOS_13a_0"),
+            (0x1B, "UH_NOS_34a_0", "UH_NOS_33a_0"),
+            (0x1C, "UH_NOS_37a_0", "UH_NOS_38a_0"),
+            (0x1D, "UH_NOS_01a_0", "UH_NOS_02a_0"),
+            (0x1F, "UH_EAR_06a_0", "UH_EAR_01a_0"),
+            (0x20, "UH_EAR_03a_0", "UH_EAR_05a_0"),
+            (0x21, "UH_NEC_03a_0", "UH_NEC_02a_0"),
+        ];
+        for (id, plus, minus) in pairs {
+            let models = vec![(plus.to_owned(), 0.7), (minus.to_owned(), 0.2)];
+            let read = read_back(0, &models);
+            let v = read.iter().find(|(i, _)| *i == id).map(|(_, w)| *w).unwrap();
+            assert!(near(v, 0.5), "slider {id:#x}: {v}");
+        }
+        // The eyes' and lashes' meshes' targets are not read.
+        let models = vec![("UEM_EYE_08a_0".to_owned(), 0.7), ("ULM_EYE_03a_0".to_owned(), 0.2)];
+        let read = read_back(0, &models);
+        assert_eq!(read.iter().find(|(i, _)| *i == 4).map(|(_, w)| *w), Some(0.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00806574, 0x00806621): Cheek Shallow / Full (0xD) and Cheek Width (0xF) are their one
+    /// target's weight, nothing taken from it.
+    #[test]
+    fn read_sliders_from_recipe_single_cheek_targets() {
+        let models = vec![
+            ("UH_CHK_07a_0".to_owned(), 0.4),
+            ("UH_CHK_04a_0".to_owned(), 0.6),
+            ("UH_CHK_01a_0".to_owned(), 0.9),
+        ];
+        let read = read_back(0, &models);
+        let of = |id: u8| read.iter().find(|(i, _)| *i == id).map(|(_, w)| *w);
+        assert_eq!(of(0xD), Some(0.4));
+        assert_eq!(of(0xF), Some(0.6));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00806CB0, 0x00806CF6): the nose walks as many shapes as `GetNoseShapeCount` gives the
+    /// race and gender: an elf man's fifth is read, a woman's list stops at four.
+    #[test]
+    fn read_sliders_from_recipe_nose_shape_by_race_and_gender() {
+        let nose = |rg: u8, name: &str| {
+            read_back(rg, &[(name.to_owned(), 0.5)])
+                .into_iter()
+                .find(|(id, _)| *id == 0x1E)
+                .map(|(_, v)| v)
+        };
+        assert_eq!(nose(4, "UH_CEM_01a_0"), Some(5.0));
+        assert_eq!(nose(1, "UH_CHF_03a_0"), Some(4.0));
+        assert_eq!(nose(1, "UH_CHM_01a_0"), Some(0.0));
+    }
+
+    /// `GetListIndex` (0x007FFB70, `VectorIndexOf`): a colour listed twice reads its first place.
+    #[test]
+    fn read_sliders_from_recipe_colour_takes_first_place() {
+        let mut c = recipe_config();
+        for (kind, _, names) in &mut c.lists {
+            if kind == "skin_colors" {
+                *names = ["s0", "x", "s2", "x"].iter().map(|s| (*s).to_owned()).collect();
+            }
+        }
+        let tints = vec!["x".to_owned()];
+        let head = PresetHead {
+            tints: &tints,
+            ..Default::default()
+        };
+        let label = |id: u32| id.to_string();
+        let out = sliders(&c.lists(race_gender(3, 1)), 3, 1, 5, Some(&head), &[], 0.0, &label);
+        assert_eq!(out.iter().find(|s| s.id == 0x2D).map(|s| s.stored), Some(1.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00807539 to 0x00807639): a hair named in the list but of another cut, or not named at
+    /// all, reads 0, the value the editor's reset left.
+    #[test]
+    fn read_sliders_from_recipe_hair_unmatched_reads_zero() {
+        let hair = |name: &str, weights: &[[f32; 4]]| {
+            let parts: Vec<String> = ["", "", name].iter().map(|s| (*s).to_owned()).collect();
+            let hair = vectors("g_vFacialHairWeights", weights);
+            let head = PresetHead {
+                parts: &parts,
+                hair_vectors: &hair,
+                ..Default::default()
+            };
+            read_recipe(3, 1, 5, &head)(0x29)
+        };
+        assert_eq!(hair("h_b", &[[0.0; 4], [0.0, 0.5, 0.0, 0.0]]), Some(0.0));
+        assert_eq!(hair("h_z", &[]), Some(0.0));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00807500, 0x00807639, `GetHeroRaceGenderIndex` 0x007FDCF0): the hairs, cuts and beards
+    /// read are the hero's race and gender's own lists.
+    #[test]
+    fn read_sliders_from_recipe_reads_the_heros_race_and_gender() {
+        let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let human = race_gender(3, 1);
+        let dwarf = race_gender(1, 1);
+        assert_ne!(human, dwarf);
+        let mut c = recipe_config();
+        c.lists
+            .retain(|(k, g, _)| g.is_none() || !(k == "hairs" || k == "hair_cuts" || k == "beards"));
+        for rg in 0..6u8 {
+            let (hairs, beards) = if rg == dwarf {
+                (["h_x", "h_y"], ["b_x", "b_y"])
+            } else {
+                (["h_y", "h_x"], ["b_y", "b_x"])
+            };
+            c.lists.push(("hairs".to_owned(), Some(rg), strings(&hairs)));
+            c.lists.push(("hair_cuts".to_owned(), Some(rg), strings(&["0", "0"])));
+            c.lists.push(("beards".to_owned(), Some(rg), strings(&beards)));
+        }
+        let parts = strings(&["", "", "h_y", "b_y"]);
+        let head = PresetHead {
+            parts: &parts,
+            ..Default::default()
+        };
+        let label = |id: u32| id.to_string();
+        let read = |race: i32| {
+            let out = sliders(
+                &c.lists(race_gender(race, 1)),
+                race,
+                1,
+                5,
+                Some(&head),
+                &[],
+                0.0,
+                &label,
+            );
+            let of = |id: u8| out.iter().find(|s| s.id == id).map(|s| s.stored);
+            (of(0x29), of(0x2A))
+        };
+        assert_eq!(read(1), (Some(1.0), Some(1.0)));
+        assert_eq!(read(3), (Some(0.0), Some(0.0)));
+    }
+
     /// `ReadSlidersFromRecipe` (0x00806CE4): the nose shape is 1 + the first of the race and gender's shapes whose face
     /// target weighs more than 0.001, 0 for none; 0.001 itself is not more.
     #[test]
