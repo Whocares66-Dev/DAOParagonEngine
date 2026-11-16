@@ -5554,6 +5554,49 @@ mod tests {
         assert_eq!(cuts.subtitle(0), Some(8));
     }
 
+    /// `GameModeCutscene::Leave` (0x00692450) clears with the empty text, which clears whatever shows (the JZ at
+    /// 0x006920DF): with the mode left there is no cut, and no subtitle at any level.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn clear_subtitle_with_no_text_leaves_nothing_shown() {
+        let none = Cutscenes::default();
+        for level in [0, 1, 2] {
+            assert_eq!(none.subtitle(level), None);
+        }
+    }
+
+    /// 0x006920EF: once the line's voice is over (`ActionSpeakLine::Update` 0x007CF840), its text clears what still shows it.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn clear_subtitle_clears_the_line_still_shown_once_its_voice_ends() {
+        let mut cuts = showing_line(false);
+        assert_eq!(cuts.subtitle(1), Some(7), "shown while its voice plays");
+        cuts.playing.as_mut().unwrap().voice_ended = Some(7);
+        assert_eq!(cuts.subtitle(1), None);
+        assert_eq!(cuts.subtitle(0), None);
+    }
+
+    /// The JZ at 0x006920F6: an earlier line's voice ending leaves the later line shown.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn clear_subtitle_leaves_a_later_line_shown() {
+        let mut cuts = showing_line(false);
+        let playing = cuts.playing.as_mut().unwrap();
+        playing.subtitle = Some(8);
+        playing.voice_ended = Some(7);
+        assert_eq!(cuts.subtitle(1), Some(8));
+    }
+
+    /// `~ActionSpeakLine` (0x007D9760) clears its line's text as the cut is let go: once the cut is gone, nothing shows.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn clear_subtitle_as_the_cut_is_let_go() {
+        let mut cuts = showing_line(false);
+        assert_eq!(cuts.subtitle(1), Some(7));
+        cuts.playing.take();
+        assert_eq!(cuts.subtitle(1), None);
+    }
+
     /// `Curve::SlopeAt` (0x007D2760) and OrientationFollowsCurve (0x007CFD60): the heading of a track's velocity, kept
     /// after the action's stop.
     #[test]
