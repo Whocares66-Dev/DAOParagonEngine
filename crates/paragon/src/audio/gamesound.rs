@@ -339,11 +339,9 @@ fn cutscene_sounds(
             // The cut let go (each `ActionSound`'s destructor, 0x007D91A0): stopped where the player's +0x1B4 is set, else
             // left to play out.
             crate::conversation::cutscene::CutsceneSound::Release { stop } => {
-                if *stop {
-                    for (v, _, _) in kept.0.drain(..) {
-                        // `~SoundEventInstance` (CALL 0x007D9220) stops it by `Stop(this, 0)`: the event's own fade (0x005BA350).
-                        mixer.stop_event(v);
-                    }
+                for (v, _, _) in paragon_core::cutscene::action_sound_destructor(&mut kept.0, *stop) {
+                    // `~SoundEventInstance` (CALL 0x007D9220) stops it by `Stop(this, 0)`: the event's own fade (0x005BA350).
+                    mixer.stop_event(v);
                 }
             }
         }

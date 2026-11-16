@@ -1262,6 +1262,16 @@ pub fn action_play_movie_stop(
     started.remove(&action); // MOV byte ptr [ESI + 0x44], 0x0 at 0x007CE909
 }
 
+/// `EC::Cutscene::Actor::ActionSound::~ActionSound` (0x007D91A0), for every sound action of a cut let go: the instances to
+/// stop, taken out of `kept` (the cut's sounds). Each action holding an instance (+0x28, the JZ at 0x007D91DE) takes it off
+/// its actor's list (`VectorRemoveValue` at 0x007D91F4) and drops it (0x007D922E). Where the player's +0x1B4 byte is set
+/// (`stop`, the "(Continue.)" flag, [`player::shows_continue`]; the JNZ at 0x007D9209) the instance is destroyed
+/// (`~SoundEventInstance` 0x005BA350, which stops it with the event's fade); where it is clear its project is pinned
+/// (`PinProject(true)` 0x005BAF30) and it plays out to its end, so none is stopped and `kept` keeps them.
+pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool) -> Vec<T> {
+    if stop { std::mem::take(kept) } else { Vec::new() }
+}
+
 /// `EC::Cutscene::Actor::ActionChangeVisibility::Reset` (0x007D44D0), run by the action's destructor (0x007DBAE0): the
 /// visibility its actor is set back to (`Actor::SetVisible` 0x007D4220). With a creature mapped (`GetMappedCreature`
 /// 0x007CDD10: the actor's object id through `GetCreatureById` 0x005D58C0, which answers none for an object that is no
@@ -1446,6 +1456,56 @@ mod tests {
     /// Whether two turns agree to within float rounding.
     fn near_turn(a: Quat, b: Quat) -> bool {
         (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5 && (a.w - b.w).abs() < 1e-5
+    }
+
+    /// `~ActionSound` 0x007D91A0: a cut with no sound instance (+0x28 null, JZ at 0x007D91DE) stops nothing, whatever
+    /// the player's +0x1B4 byte.
+    #[test]
+    fn action_sound_destructor_with_no_instance_stops_nothing() {
+        for stop in [false, true] {
+            let mut kept: Vec<u32> = Vec::new();
+            assert!(action_sound_destructor(&mut kept, stop).is_empty());
+            assert!(kept.is_empty());
+        }
+    }
+
+    /// 0x007D9209 taken (+0x1B4 set): each instance is destroyed (`~SoundEventInstance` 0x005BA350, its stop): every
+    /// sound is answered to be stopped.
+    #[test]
+    fn action_sound_destructor_with_the_byte_set_stops_every_sound() {
+        let mut kept = vec![1u32, 2, 3];
+        assert_eq!(action_sound_destructor(&mut kept, true), vec![1, 2, 3]);
+    }
+
+    /// 0x007D9209 not taken (+0x1B4 clear): `PinProject(true)` (0x005BAF30) and no stop: none is answered, each is left
+    /// to play out.
+    #[test]
+    fn action_sound_destructor_with_the_byte_clear_pins_and_stops_none() {
+        let mut kept = vec![1u32, 2];
+        assert!(action_sound_destructor(&mut kept, false).is_empty());
+        assert_eq!(kept, vec![1, 2], "left playing, to play out");
+    }
+
+    /// The stopped instances leave their list (`VectorRemoveValue` 0x007D91F4, +0x28 zeroed at 0x007D922E): the cut holds
+    /// none of them after, so none is stopped twice.
+    #[test]
+    fn action_sound_destructor_takes_the_stopped_off_the_cuts_list() {
+        let mut kept = vec![7u32, 8];
+        assert_eq!(action_sound_destructor(&mut kept, true).len(), 2);
+        assert!(kept.is_empty());
+        assert!(action_sound_destructor(&mut kept, true).is_empty());
+    }
+
+    /// One byte decides for all of a cut's sounds: each action's destructor reads the same player's +0x1B4 (0x007D91FC),
+    /// so a cut's sounds are all stopped or all left, never some of each.
+    #[test]
+    fn action_sound_destructor_decides_alike_for_every_sound() {
+        let mut kept = vec![1u32, 2, 3, 4];
+        let stopped = action_sound_destructor(&mut kept, true);
+        assert!(stopped.len() == 4 && kept.is_empty());
+        let mut kept = vec![1u32, 2, 3, 4];
+        let stopped = action_sound_destructor(&mut kept, false);
+        assert!(stopped.is_empty() && kept.len() == 4);
     }
 
     /// `GetStageLocalOrientation` (0x007CF6F0): conj(stage) x world, the conjugate the first operand of `Multiply`.
