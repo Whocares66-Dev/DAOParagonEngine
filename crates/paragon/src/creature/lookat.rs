@@ -675,8 +675,9 @@ pub(crate) fn look_at(
             let look = &mut *look;
             look.aim.reset_to_neutral(&mut look.parts); // ResetToNeutral CALL 0x006CAB90 at 0x007F2AB2
             look.parts.set_turn_speed_multiplier(1.0);
-            // ResetToNeutral leaves it on, then ResumeLookAt follows.
-            look.on = true;
+            // ResetToNeutral leaves an automatic look-at on and any other off (0x006CABC6); ResumeLookAt (CALL 0x006A0040 at
+            // 0x007F2AE9) follows, and enables it where the creature has an animation.
+            look.on = look.aim.mode != Mode::Off;
             resume = true;
         }
         // No animation object: `ResumeLookAt` returns with the look-at as it is (the jump at 0x006A0050).
@@ -713,6 +714,7 @@ pub(crate) fn look_at(
         if reset {
             let look = &mut *look;
             look.aim.reset_to_neutral(&mut look.parts); // ResetToNeutral CALL 0x006CAB90 at 0x007D8692
+            look.on = look.aim.mode != Mode::Off; // a returning look-at ends off (0x006CABCC)
             look.aim.clear_eye_offset_rotation(); // ClearEyeOffsetRotation CALL 0x006CA130 at 0x007D86A0
         }
         let realign = cutscenes
