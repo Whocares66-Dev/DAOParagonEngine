@@ -300,6 +300,35 @@ mod tests {
         assert!(differs, "some lane must tell the product from the quotient");
     }
 
+    /// `Vector4f::NormalizedW` (0x00452EF0) → `NormalizeW` (0x004D4650): every lane times 1/w, w coming back 1.
+    #[test]
+    fn normalized_w_divides_every_lane_by_w() {
+        assert_eq!(normalize_w([2.0, 4.0, 6.0, 2.0]), [1.0, 2.0, 3.0, 1.0]);
+        assert_eq!(normalize_w([-3.0, 1.5, 0.75, -0.5]), [6.0, -3.0, -1.5, 1.0]);
+    }
+
+    /// `NormalizeW` (0x004D4650): a w of 0 (the 0.0 at 0x00B190A4) is taken as 1, so the vector comes back as it was, w 0.
+    #[test]
+    fn normalized_w_leaves_a_w_of_zero_as_it_is() {
+        assert_eq!(normalize_w([2.0, 4.0, 6.0, 0.0]), [2.0, 4.0, 6.0, 0.0]);
+        assert_eq!(normalize_w([2.0, 4.0, 6.0, -0.0]), [2.0, 4.0, 6.0, -0.0]);
+    }
+
+    /// A w of 1 divides by 1: the vector comes back unchanged.
+    #[test]
+    fn normalized_w_leaves_a_w_of_one_unchanged() {
+        assert_eq!(normalize_w([0.3, -0.4, 7.0, 1.0]), [0.3, -0.4, 7.0, 1.0]);
+    }
+
+    /// 0x00452EFC..0x00452F1A: the source is copied, and only the copy is normalized; the source keeps its w.
+    #[test]
+    fn normalized_w_leaves_its_source_untouched() {
+        let source = [2.0, 4.0, 6.0, 2.0];
+        let out = normalize_w(source);
+        assert_eq!(source, [2.0, 4.0, 6.0, 2.0]);
+        assert_eq!(out, [1.0, 2.0, 3.0, 1.0]);
+    }
+
     fn terrain(level_colour: Vec4, figure_colour: Vec4, occludable: bool) -> SunLayout {
         SunLayout::Terrain(LayoutSun {
             direction: [0.3, -0.4, -0.5],
