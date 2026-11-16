@@ -1657,6 +1657,62 @@ mod tests {
         assert_eq!(sent, "GUI.ShowInventoryGUI 1");
     }
 
+    fn invoke_callback(values: &[Value]) -> String {
+        let mut all = vec![Value::String("GUI.InvokeCallback".into())];
+        all.extend_from_slice(values);
+        from_values(&all).unwrap()
+    }
+
+    /// `Messages::GFxValueDataStream::ReadWString` 0x005270A0, with a value left (0x005270A6), assigns the value's string
+    /// (payload +8, 0x005270B1-0x005270BA) to the field.
+    #[test]
+    fn read_wstring_0x005270a0_reads_a_values_string() {
+        assert_eq!(
+            invoke_callback(&[Value::String("menu".into())]),
+            "GUI.InvokeCallback menu"
+        );
+        let sent = from_values(&[
+            Value::String("GUI.GoToQuest".into()),
+            Value::String("q1".into()),
+            Value::Bool(true),
+        ])
+        .unwrap();
+        assert_eq!(sent, "GUI.GoToQuest q1 1");
+    }
+
+    /// 0x005270A0 uses up one value a read (0x005270BF): three string fields take the first, second and third values in
+    /// order, and a value past them is read by none.
+    #[test]
+    fn read_wstring_0x005270a0_takes_one_value_a_field_in_order() {
+        let sent = invoke_callback(&[
+            Value::String("a".into()),
+            Value::String("b".into()),
+            Value::String("c".into()),
+            Value::String("d".into()),
+        ]);
+        assert_eq!(sent, "GUI.InvokeCallback a b c");
+        // A string field then an unsigned: the unsigned reads the value after the string's.
+        let sent = from_values(&[
+            Value::String("GUI.GoToGuiWithFollower".into()),
+            Value::String("inv".into()),
+            Value::Number(2.0),
+        ])
+        .unwrap();
+        assert_eq!(sent, "GUI.GoToGuiWithFollower inv 2");
+    }
+
+    /// 0x005270A0 past the last value (JNC 0x005270C3) writes nothing and moves nothing: the field and those after it keep
+    /// their defaults and the text carries no value for them.
+    #[test]
+    fn read_wstring_0x005270a0_past_the_last_value_leaves_the_field() {
+        assert_eq!(invoke_callback(&[]), "GUI.InvokeCallback");
+        assert_eq!(invoke_callback(&[Value::String("a".into())]), "GUI.InvokeCallback a");
+        assert_eq!(
+            invoke_callback(&[Value::String("a".into()), Value::String("b".into())]),
+            "GUI.InvokeCallback a b"
+        );
+    }
+
     /// `Messages::GetBindingTextRegistry` 0x00613A30 returns the one static registry (0x00C337FC, 0x00613A8D): what the GUI
     /// files in it is what the binding lookup (`FromBindingText` 0x007957D0) finds, by any form of the name.
     #[test]
