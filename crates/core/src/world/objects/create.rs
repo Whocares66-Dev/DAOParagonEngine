@@ -270,6 +270,17 @@ impl Functions<'_> {
     /// 0x140), which makes it available (`World::set_active`). A template that does not load leaves its slot empty. The
     /// template, the reference's name and the tag's stem are the pool's key (the map node's string, copied at 0x0068762A):
     /// the resource's text as `CreatePool` made it (`ResRef::ToString`, lower case), not as the script wrote it.
+    ///
+    /// Not ported:
+    /// - A map entry whose vector is null (`JZ` at 0x00687612) skipped: `CreatePool` (0x00687410) and `AddPooledObject`
+    ///   (0x00687360) store a vector with every key, null only when `operator new` fails; a pool's slots here are a `Vec`.
+    /// - The made object's slot 0x10 answering null (`JZ` at 0x006876D5): the factory is asked for type 6 (0x006876B9), so
+    ///   what it makes is a creature.
+    /// - `ECDynArray::s_default` (0x00C313C0) for an index past the vector's end (0x0068769A, 0x00687701): the index stays
+    ///   below `size()` (0x006877A2), and making a creature adds none to the vector (it has no pool reference when
+    ///   `SetLocation` asks, 0x006B6DF7).
+    /// - The checked iterator's `_invalid_parameter_noinfo` (0x006875FE, 0x00687608, 0x0068761D, 0x006877DB, 0x006877FB):
+    ///   it fires only on a list the map did not build.
     pub fn create_pool_creatures(&mut self, area: u32) {
         for (name, slots) in self.world.empty_pool_slots(area) {
             for index in slots {

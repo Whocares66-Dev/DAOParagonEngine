@@ -1552,7 +1552,8 @@ fn create_pool_creatures_0x00687570_fills_each_empty_slot_with_a_creature() {
         assert_eq!(o.kind, ObjectType::Creature);
         assert_eq!(o.resref, "wolf");
     }
-    assert_ne!(slots[0], slots[1]);
+    // The slots are walked from index 0 up (0x0068779A): the first slot's creature is made first.
+    assert!(slots[0] < slots[1]);
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570): a slot holding an id is passed over (the JNZ at 0x006876A2): a member already
@@ -1680,6 +1681,36 @@ fn create_pool_creatures_0x00687570_fills_only_the_areas_pools() {
         f.world.pool(other, "wolf.utc"),
         Some(&[crate::world::pool::EMPTY_SLOT][..])
     );
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): the template is the pool's key made a resref (`CResRef::FromWString` of the
+/// node's string, 0x00687668), the lower-case text `CreatePool` stored (`ResRef::ToString`, 0x00687489): a pool the script
+/// opened as `Wolf.UTC` makes its creatures from `wolf`.
+#[test]
+fn create_pool_creatures_0x00687570_makes_them_from_the_pools_lower_case_key() {
+    let mut w = World::default();
+    let area = area_with_pool(&mut w, "Wolf.UTC", 1);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    f.create_pool_creatures(area);
+    let id = f.world.pool(area, "wolf.utc").unwrap()[0];
+    let o = f.world.get(id).expect("made from wolf.utc");
+    assert_eq!(o.kind, ObjectType::Creature);
+    assert_eq!(o.resref, "wolf");
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): an area whose map holds no pool (the count at +0x1DC is 0, JZ at 0x006875D1)
+/// makes nothing.
+#[test]
+fn create_pool_creatures_0x00687570_makes_nothing_for_an_area_without_pools() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let count = w.ids().len();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    f.create_pool_creatures(area);
+    assert_eq!(f.world.ids().len(), count);
+    assert_eq!(f.world.pool(area, "wolf.utc"), None);
 }
 
 /// A save's pool members rejoin the pool in the order the area loads them (`AddPooledObject` 0x00687360 appends once and fills
