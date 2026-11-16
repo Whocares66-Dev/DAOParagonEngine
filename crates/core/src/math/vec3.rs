@@ -54,9 +54,12 @@ impl Vec3 {
         Vec2::new(self.x, self.y)
     }
 
-    /// `Vector3::Dot3` (0x008D8B60): y*y' + x*x' summed first, then z*z', rounded to a float.
+    /// `Vector3::Dot3` (0x008D8B60): y*y' + x*x' summed first (`FADDP` at 0x008D8B72), then z*z' (0x008D8B7A), all on the
+    /// x87 stack, and only the sum stored as a float (`FSTP` at 0x008D8B7C), as [`Self::length`] sums.
     pub fn dot(self, o: Self) -> f32 {
-        self.y * o.y + self.x * o.x + self.z * o.z
+        let [x, y, z] = self.to_array().map(f64::from);
+        let [ox, oy, oz] = o.to_array().map(f64::from);
+        (y * oy + x * ox + z * oz) as f32
     }
 
     /// `Vector3::Cross` (0x00451AF0): `self` x `o`, each component a float product difference (`FSUBP` at 0x00451B08,
@@ -370,14 +373,46 @@ mod tests {
         );
     }
 
-    /// 0x008D8B60: y, then x, then z.
+    /// 0x008D8B60: the 3-D dot product, z counted.
     #[test]
-    fn dot3_sums_y_then_x_then_z() {
+    fn dot3_is_the_dot_product_in_3d() {
         let (a, b) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, -5.0, 6.0));
         assert_eq!(a.dot(b), 12.0);
-        assert_eq!(a.dot(b), b.dot(a));
-        let (a, b) = (Vec3::new(3.0e-4, 1.0e4, 7.0e-4), Vec3::new(1.0, 1.0, 1.0));
-        assert_eq!(a.dot(b).to_bits(), (a.y * b.y + a.x * b.x + a.z * b.z).to_bits());
+        assert_eq!(Vec3::Z.dot(Vec3::Z), 1.0);
+        assert_eq!(Vec3::X.dot(Vec3::Y), 0.0);
+    }
+
+    /// 0x008D8B72 adds y*y' and x*x' before z*z' joins at 0x008D8B7A: where y and x cancel, a z of 1 survives, which
+    /// z joined to either first would lose.
+    #[test]
+    fn dot3_sums_y_and_x_before_z() {
+        let big = 2.0_f32.powi(60);
+        let a = Vec3::new(-big, big, 1.0);
+        assert_eq!(a.dot(Vec3::new(1.0, 1.0, 1.0)), 1.0);
+    }
+
+    /// 0x008D8B7C: only the whole sum is stored as a float. 2^24 + 1 + 1 is 2^24 + 2, where rounding 2^24 + 1 to a float
+    /// first (to 2^24) would end at 2^24.
+    #[test]
+    fn dot3_rounds_only_the_sum_to_a_float() {
+        let a = Vec3::new(1.0, 16_777_216.0, 1.0);
+        assert_eq!(a.dot(Vec3::new(1.0, 1.0, 1.0)), 16_777_218.0);
+    }
+
+    /// 0x008D8B60: each product is the same pair's, so the order of the vectors is nothing.
+    #[test]
+    fn dot3_is_symmetric() {
+        let (a, b) = (Vec3::new(3.0e-4, 1.0e4, 7.0e-4), Vec3::new(0.3, -1.7, 2.9));
+        assert_eq!(a.dot(b).to_bits(), b.dot(a).to_bits());
+    }
+
+    /// 0x008D8B60 has no test: a NaN anywhere is a NaN, a zero vector gives 0.
+    #[test]
+    fn dot3_passes_a_nan_and_zero() {
+        let v = Vec3::new(1.0, 2.0, 3.0);
+        assert!(Vec3::new(0.0, 0.0, f32::NAN).dot(v).is_nan());
+        assert!(v.dot(Vec3::new(f32::NAN, 0.0, 0.0)).is_nan());
+        assert_eq!(Vec3::ZERO.dot(v), 0.0);
     }
 
     /// 0x00451AF0: right-handed, x cross y is z, and a vector crossed with itself is zero.
