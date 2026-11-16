@@ -800,6 +800,11 @@ impl<P: Pressed> Devices<'_, P> {
     /// unanswered. Else, the key down or the word a code of 0 (modifiers alone, the test at 0x0087E0A1), a bool: whether
     /// the word's modifiers (0x00880620) are exactly the ones held (`GetModifierMask` 0x0087DFA0, the compare at
     /// 0x0087E0B6).
+    ///
+    /// Left: `GetModifiers` masks bits 20 to 27 of the word where [`InputWord::modifiers`] reads bits 20 to 22; no
+    /// word Paragon builds (the tables, the keymap's parse, [`InputWord::with`]) sets the other five, and
+    /// `GetModifierMask` gives only those three. The six scancodes `GetModifierMask` tests are read by the app, which
+    /// hands the modifiers held in as [`Devices::modifiers`].
     fn is_key_down_with_modifiers(&self, word: InputWord) -> Option<Answer> {
         let code = word.code();
         if code != 0 && !self.pressed.key_down(code) {
