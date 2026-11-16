@@ -427,26 +427,53 @@ mod tests {
         assert!((turn_yaw_scale(45.0, -90.0) - 0.5).abs() < 1e-6);
     }
 
-    /// 0x00A6B10A..0x00A6B131: an end yaw within 1e-6 either way, or no rotation track (the identity), scales by 0.
+    /// 0x00A6B105..0x00A6B131: an end yaw within 1e-6 either way scales by 0; past it, either side, it does not.
     #[test]
     fn enter_turn_in_place_0x00a6aff0_no_end_yaw_scales_by_zero() {
-        let flat = TurnFixture {
-            seconds: 0.8,
-            rotation: None,
-        };
-        assert_eq!(enter_turn_in_place(&flat, 90.0, false).yaw_scale, 0.0);
         assert_eq!(enter_turn_in_place(&turning_clip(0.8, 0.0), 90.0, false).yaw_scale, 0.0);
         assert_eq!(turn_yaw_scale(90.0, 0.0), 0.0);
         assert_eq!(turn_yaw_scale(90.0, EPSILON), 0.0);
         assert_eq!(turn_yaw_scale(90.0, -EPSILON), 0.0);
-        assert_eq!(turn_yaw_scale(90.0, f32::NAN), 0.0);
+        assert!(turn_yaw_scale(90.0, 0.001) > 0.0);
+        assert!(turn_yaw_scale(90.0, -0.001) > 0.0);
     }
 
-    /// 0x00A6B0B3..0x00A6B0C0: the cap is taken only where it is below the rate; a NaN rate (a NaN angle) is kept.
+    /// 0x00A6B0D6..0x00A6B0F2: `GetGobRotation` leaves the caller's identity for a clip with no rotation track: its yaw
+    /// is 0 and the scale 0, the rate still the clip's.
     #[test]
-    fn enter_turn_in_place_0x00a6aff0_a_nan_rate_is_not_capped() {
-        assert!(turn_rate(800, f32::NAN, false).is_nan());
-        assert!(turn_rate(800, f32::NAN, true).is_nan());
+    fn enter_turn_in_place_0x00a6aff0_no_rotation_track_scales_by_zero() {
+        let flat = TurnFixture {
+            seconds: 0.8,
+            rotation: None,
+        };
+        let turn = enter_turn_in_place(&flat, 90.0, false);
+        assert_eq!(turn.yaw_scale, 0.0);
+        assert_eq!(turn.rate, turn_rate(800, 90.0, false));
+    }
+
+    /// A clip whose gob yaw grows by 100 degrees a second.
+    struct Winding(f32);
+
+    impl crate::movement::root_motion::GobClip for Winding {
+        fn length(&self) -> f32 {
+            self.0
+        }
+        fn translation_at(&self, _: f32) -> Option<Vec3> {
+            None
+        }
+        fn rotation_at(&self, seconds: f32) -> Option<Quat> {
+            Some(Quat::from_yaw_pitch_roll(seconds * 100.0, 0.0, 0.0))
+        }
+    }
+
+    /// 0x00A6B0E9..0x00A6B0F2: the gob rotation is sampled at the clip's whole milliseconds (EBX, `GetLengthMs`): a
+    /// 0.9005 s clip at 900 ms, where this one has turned 90 degrees, not at its start.
+    #[test]
+    fn enter_turn_in_place_0x00a6aff0_end_yaw_is_sampled_at_the_clips_whole_milliseconds() {
+        let turn = enter_turn_in_place(&Winding(0.9005), 45.0, false);
+        assert!((turn.yaw_scale - 0.5).abs() < 1e-4, "{turn:?}");
+        let turn = enter_turn_in_place(&Winding(0.5), 90.0, false);
+        assert!((turn.yaw_scale - 1.8).abs() < 1e-3, "{turn:?}");
     }
 
     #[test]
