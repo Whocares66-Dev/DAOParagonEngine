@@ -4813,8 +4813,7 @@ mod tests {
     }
 
     /// `UpdateBetweenCategories` (0x007D8610) of actor 0 of `actors` from `from` to `to` at `t`, over `host`, in `scene`,
-    /// with every actor's place as the step has it in `positions`.
-    #[allow(clippy::too_many_arguments)]
+    /// with every actor's place as the step has it in `positions`, on the actor's and the player's state.
     fn cross_between(
         actors: &[Actor],
         host: &dyn Host,
@@ -4822,8 +4821,7 @@ mod tests {
         from_to: (i32, i32),
         t: f32,
         positions: &[Option<Vec3>],
-        state: &mut ActorState,
-        player: &mut PlayerState,
+        (state, player): (&mut ActorState, &mut PlayerState),
     ) {
         let n = actors.len();
         let ctx = Ctx {
@@ -4893,8 +4891,7 @@ mod tests {
                 from_to,
                 1.0,
                 &[None],
-                &mut state,
-                &mut player,
+                (&mut state, &mut player),
             );
             let at = if moved { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::ZERO };
             assert_eq!(state.position, Some(at), "{from_to:?}");
@@ -4915,7 +4912,7 @@ mod tests {
         for (from_to, offset) in [((49, 50), true), ((10, 60), true), ((50, 60), false), ((10, 49), false)] {
             let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
             let mut player = camera_player();
-            cross_between(&actors, &host, &scene, from_to, 0.0, &[None], &mut state, &mut player);
+            cross_between(&actors, &host, &scene, from_to, 0.0, &[None], (&mut state, &mut player));
             let expected = if offset {
                 Vec3::new(30.0, 0.0, 0.0)
             } else {
@@ -4925,7 +4922,15 @@ mod tests {
         }
         let mut state = with_direct_entry();
         let mut player = camera_player();
-        cross_between(&actors, &host, &scene, (10, 60), 0.0, &[None], &mut state, &mut player);
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (10, 60),
+            0.0,
+            &[None],
+            (&mut state, &mut player),
+        );
         assert_eq!(state.position, Some(Vec3::new(1.0, 0.0, 0.0)), "the gads' crossing too");
         assert_eq!(player.offset, Vec3::new(30.0, 0.0, 0.0));
     }
@@ -4956,8 +4961,7 @@ mod tests {
             (20, 21),
             1.0,
             &[None],
-            &mut state,
-            &mut player,
+            (&mut state, &mut player),
         );
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, blended * entry), "{turn:?}");
@@ -4986,8 +4990,7 @@ mod tests {
             (20, 21),
             1.0,
             &[None],
-            &mut crossed,
-            &mut player,
+            (&mut crossed, &mut player),
         );
         assert!(crossed.applied.is_empty());
         assert_eq!(crossed.recorded, [0], "the records stay");
@@ -5005,7 +5008,8 @@ mod tests {
 
     /// 0x007D8664..0x007D86B1: an actor with a look-at, no pose and a previous pose, at a time under 1e-4, is reset to
     /// neutral and its offset, skip and realign flags set, with no head tracking; a pose of its own, no previous pose or
-    /// the time 1e-4 leave it.
+    /// a time over the double 1e-4 leave it. The float nearest 1e-4 is under the double (`FCOMP double ptr` at
+    /// 0x007D867C), so it still resets.
     #[test]
     fn update_between_categories_0x007d8610_resets_to_neutral_from_a_previous_pose_at_the_start() {
         let actors = [actor(7, vec![])];
@@ -5022,14 +5026,35 @@ mod tests {
         };
         let mut state = posed(None, Some(3));
         let mut player = PlayerState::default();
-        cross_between(&actors, &host, &scene, (20, 21), 0.0, &[None], &mut state, &mut player);
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (20, 21),
+            0.0,
+            &[None],
+            (&mut state, &mut player),
+        );
         assert!(state.reset_to_neutral_due);
         assert!(state.realign.offset && state.realign.skip_test && state.realign.start);
         assert!(!state.realign_due, "no head tracking: no realign");
-        let at_epsilon = crate::cutscene::SEEK_NEAR as f32;
-        for (pose, previous, t) in [(Some(3), Some(3), 0.0), (None, None, 0.0), (None, Some(3), at_epsilon)] {
+        let under = crate::cutscene::SEEK_NEAR as f32;
+        assert!(f64::from(under) < crate::cutscene::SEEK_NEAR);
+        let mut state = posed(None, Some(3));
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (20, 21),
+            under,
+            &[None],
+            (&mut state, &mut player),
+        );
+        assert!(state.reset_to_neutral_due, "the float 1e-4 is under the double");
+        let over = 1.0001e-4;
+        for (pose, previous, t) in [(Some(3), Some(3), 0.0), (None, None, 0.0), (None, Some(3), over)] {
             let mut state = posed(pose, previous);
-            cross_between(&actors, &host, &scene, (20, 21), t, &[None], &mut state, &mut player);
+            cross_between(&actors, &host, &scene, (20, 21), t, &[None], (&mut state, &mut player));
             assert!(!state.reset_to_neutral_due, "{pose:?} {previous:?} {t}");
             assert_eq!(state.realign, Realign::default(), "{pose:?} {previous:?} {t}");
         }
@@ -5049,7 +5074,15 @@ mod tests {
             };
             let mut state = ActorState::default();
             let mut player = PlayerState::default();
-            cross_between(&actors, &host, &scene, (20, 21), 0.0, &[None], &mut state, &mut player);
+            cross_between(
+                &actors,
+                &host,
+                &scene,
+                (20, 21),
+                0.0,
+                &[None],
+                (&mut state, &mut player),
+            );
             assert!(state.realign.offset && state.realign.start, "seeking {seeking}");
             assert_eq!(state.realign.skip_test, seeking);
             assert!(state.realign_due);
@@ -5071,7 +5104,15 @@ mod tests {
             let actors = [actor(7, vec![tracking])];
             let mut state = ActorState::default();
             let mut player = PlayerState::default();
-            cross_between(&actors, &host, &scene, (20, 21), 2.0, &[None], &mut state, &mut player);
+            cross_between(
+                &actors,
+                &host,
+                &scene,
+                (20, 21),
+                2.0,
+                &[None],
+                (&mut state, &mut player),
+            );
             assert_eq!(state.realign.offset, cont);
             assert!(!state.realign.start);
         }
@@ -5096,8 +5137,7 @@ mod tests {
             (20, 21),
             9.0,
             &[None],
-            &mut state,
-            &mut player,
+            (&mut state, &mut player),
         );
         assert!(state.realign_due);
         let mut blind = ActorState::default();
@@ -5109,8 +5149,7 @@ mod tests {
             (20, 21),
             0.0,
             &[None],
-            &mut blind,
-            &mut player,
+            (&mut blind, &mut player),
         );
         assert!(!blind.realign_due && !blind.reset_to_neutral_due);
         assert_eq!(blind.realign, Realign::default());
@@ -5140,8 +5179,7 @@ mod tests {
             (49, 50),
             1.0,
             &[Some(own), Some(target)],
-            &mut state,
-            &mut player,
+            (&mut state, &mut player),
         );
         let local = |p: Vec3| crate::cutscene::get_stage_local_position(p, stage.0, stage.1);
         let expected = stage.1
@@ -5184,8 +5222,7 @@ mod tests {
             (49, 50),
             1.0,
             &[None, None],
-            &mut state,
-            &mut player,
+            (&mut state, &mut player),
         );
         let turn = state.orientation.expect("an unplaced actor is aimed all the same");
         let forward = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
@@ -5206,8 +5243,7 @@ mod tests {
             (49, 50),
             1.0,
             &[None, None],
-            &mut state,
-            &mut player,
+            (&mut state, &mut player),
         );
         let forward = state.orientation.expect("aimed").rotate(Vec3::new(0.0, 1.0, 0.0));
         assert!(forward.x < -0.9999, "toward -x: {forward:?}");
@@ -5235,8 +5271,7 @@ mod tests {
                 (49, 50),
                 1.0,
                 &[Some(Vec3::ZERO), Some(Vec3::new(5.0, 0.0, 0.0))],
-                &mut state,
-                &mut player,
+                (&mut state, &mut player),
             );
             assert_eq!(state.orientation, Some(q), "{target:?}");
         }
@@ -5260,7 +5295,15 @@ mod tests {
         let mut state = placed(Vec3::ZERO, own);
         let mut player = camera_player();
         let half = crate::cutscene::OFFSET_FADE / 2.0;
-        cross_between(&actors, &host, &scene, (49, 50), half, &[None], &mut state, &mut player);
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (49, 50),
+            half,
+            &[None],
+            (&mut state, &mut player),
+        );
         assert!(near(player.offset, Vec3::new(15.0, 5.0, 0.0)), "{:?}", player.offset);
         let expected = stage.1 * (Quat::from_rotation_z(0.3) * crate::cutscene::euler(15.0, 5.0, 0.0));
         let turn = state.orientation.expect("turned");
@@ -5274,8 +5317,7 @@ mod tests {
             (49, 50),
             crate::cutscene::OFFSET_FADE,
             &[None],
-            &mut state,
-            &mut player,
+            (&mut state, &mut player),
         );
         assert_eq!(player.offset, Vec3::ZERO);
         assert!(same_turn(state.orientation.expect("kept"), own));
@@ -5291,8 +5333,7 @@ mod tests {
             (49, 50),
             half,
             &[None],
-            &mut state,
-            &mut player,
+            (&mut state, &mut player),
         );
         let turn = state.orientation.expect("turned from the bound pose");
         assert!(same_turn(turn, expected), "{turn:?}");
@@ -5312,7 +5353,7 @@ mod tests {
         for t in [crate::cutscene::OFFSET_FADE + 0.01, f32::NAN] {
             let mut state = placed(Vec3::ZERO, q);
             let mut player = camera_player();
-            cross_between(&actors, &host, &scene, (49, 50), t, &[None], &mut state, &mut player);
+            cross_between(&actors, &host, &scene, (49, 50), t, &[None], (&mut state, &mut player));
             assert_eq!(player.offset, Vec3::ZERO, "{t}");
             assert_eq!(state.orientation, Some(q), "{t}");
         }
@@ -5341,7 +5382,7 @@ mod tests {
         for (scene, player) in [(&talking, other_camera), (&silent, camera_player())] {
             let mut player = player;
             let mut state = placed(Vec3::ZERO, q);
-            cross_between(&actors, &host, scene, (49, 50), 0.0, &[None], &mut state, &mut player);
+            cross_between(&actors, &host, scene, (49, 50), 0.0, &[None], (&mut state, &mut player));
             assert_eq!(player.offset, Vec3::new(9.0, 9.0, 9.0));
             assert_eq!(state.orientation, Some(q));
         }
@@ -5372,8 +5413,7 @@ mod tests {
             (49, 50),
             0.0,
             &[Some(Vec3::ZERO), Some(target)],
-            &mut state,
-            &mut player,
+            (&mut state, &mut player),
         );
         let aimed = crate::cutscene::camera_target_turn(Vec3::ZERO, target, Quat::IDENTITY);
         let expected = aimed * crate::cutscene::euler(30.0, 0.0, 0.0);

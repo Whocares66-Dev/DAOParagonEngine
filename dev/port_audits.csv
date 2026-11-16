@@ -1043,7 +1043,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00648DA0,World::IsRayClear,changed,False,,b9-1115-062734-49640,0.47,2.0
 0x006490B0,World::SweepCapsuleNearest,changed,False,,b9-1115-062734-49640,0.96,3.4
 0x006493E0,World::OverlapSphereNearest,changed,False,,b9-1115-062734-49640,0.56,1.9
-0x006497A0,World::Raycast,changed,False,,b5-1116-094839-42880,0.85,2.2
 0x00649990,ClientAIMaster::DiscardDelayedPayload,changed,False,False,b5-1112-163542-48472,1.68,5.4
 0x006499D0,ClientAIMaster::IsFrontEventDue,changed,True,False,b2-1114-091713-38240,1.81,15.0
 0x00649A20,ClientAIMaster::PopFrontEvent,changed,True,True,b2-1114-091713-38240,0.71,3.7
@@ -1705,7 +1704,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0067B1B0,CCArea::SetCurrentFrameEffects,changed,True,,b1-1115-140639-7880,1.17,3.2
 0x0067B3A0,CCArea::RoomAt,changed,False,,b9-1115-114335-49640,0.29,0.8
 0x0067B430,CCArea::GetRoomById,changed,True,True,b1-1112-143457-41864,1.59,3.1
-0x0067B4D0,CCArea::IsChunkedLayout,changed,False,,b5-1116-094839-42880,0.36,0.9
 0x0067B580,KDCreatureList::PartitionAt,changed,False,,b5-1114-210952-44076,0.34,1.5
 0x0067B6F0,KDCreatureList::SplitAtMiddle,changed,False,,b5-1114-210952-44076,0.31,1.4
 0x0067B860,CCArea::IsCurrentAreaRoomLevel,changed,False,,b8-1115-020315-44076,1.1,2.1
@@ -1714,7 +1712,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0067BFB0,CCArea::RunEventScript,changed,False,,b11-1115-235806-38920,0.75,1.2
 0x0067C070,CCArea::SEffectsHolder_CreateVisual,changed,False,,b5-1115-033016-33612,0.56,1.3
 0x0067C3F0,CCArea::LineOfSight,changed,False,,b11-1115-135655-7880,0.48,1.3
-0x0067C530,CCArea::IsSegmentClear,changed,False,,b5-1116-094839-42880,3.16,2.0
 0x0067C610,CCArea::LineOfSightRaised,changed,True,,b8-1115-054702-49640,1.99,4.5
 0x0067C700,Combat::LineOfSightToPoint,changed,False,True,b3-1114-113533-26000,0.82,2.4
 0x0067C750,Combat::LineOfSight,changed,False,True,b3-1114-113533-26000,2.09,4.2
@@ -1743,7 +1740,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00684DD0,CCArea::GetNearestObjectsToLocation,changed,False,,b1-1115-145906-7880,0.77,3.2
 0x00685100,CCArea::GetDoorsBetweenRooms,changed,False,,b5-1115-140056-7880,0.36,1.3
 0x006851D0,CCArea::RaycastAllSegmentWalk,changed,False,,b10-1115-060013-49640,0.78,2.5
-0x00685430,CCArea::GroundHeight,changed,True,,b5-1116-094839-42880,2.76,5.9
 0x00685790,CCArea::WalkSegment,changed,True,,b7-1115-155545-7880,3.14,7.8
 0x00685920,CCArea::WalkLine,changed,False,,b10-1115-060013-49640,0.59,1.9
 0x00685B50,CCArea::SpatialQueryNode,changed,False,,b5-1114-210952-44076,1.5,3.0
@@ -2561,7 +2557,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070AB20,GameModeExplore::AimRingEffect,changed,True,,b8-1115-214757-7880,0.67,1.8
 0x0070AB60,GameModeExplore::ResetAbilityTargeting,changed,False,,b8-1115-214757-7880,0.35,1.1
 0x0070ABE0,GameModeExplore::GetAimTargetType,changed,True,,b12-1116-004121-38920,0.94,2.3
-0x0070B1A0,World::CompareHitsByCameraDistance,changed,True,,b5-1116-094839-42880,1.33,2.6
 0x0070B4E0,GameModeExplore::IsInTargetingMode,changed,False,,b8-1115-214757-7880,1.71,1.2
 0x0070B540,GameModeExplore::vfunction17,changed,False,,b6-1115-034521-33612,0.27,1.1
 0x0070B590,GameModeExplore::CastCursorRay,changed,True,,b12-1116-004121-38920,1.76,3.9
