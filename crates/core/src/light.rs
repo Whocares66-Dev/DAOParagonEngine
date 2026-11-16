@@ -336,6 +336,93 @@ mod tests {
         assert_eq!(first, [0.3, -0.4, 0.5, 1.0]);
     }
 
+    /// PrepareFrame 0x00462360, kind 1 (0x00462388): the layout's sun direction is copied whole (MOVAPS 0x0046238D), its w
+    /// not divided through.
+    #[test]
+    fn prepare_frame_0x00462360_a_terrain_layout_copies_its_sun_unnormalised() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(SceneLayout::Terrain {
+            sun_direction: [2.0, 4.0, 6.0, 2.0],
+        });
+        assert_eq!(s.get_shadow_direction(), [2.0, 4.0, 6.0, 1.0]);
+    }
+
+    /// 0x00462360, kind 2 with a casting focus room and a vector whose w is not 1: NormalizedW (0x00452EF0 at 0x0046245B)
+    /// divides it by its w, and a w of 0 leaves it (NormalizeW 0x004D4650 against the 0.0 at 0x00B190A4).
+    #[test]
+    fn prepare_frame_0x00462360_a_directional_vector_is_divided_by_its_w() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(rooms([2.0, 4.0, 6.0, 2.0], true));
+        assert_eq!(s.get_shadow_direction(), [1.0, 2.0, 3.0, 1.0]);
+        s.prepare_frame(rooms([2.0, 4.0, 6.0, 0.0], true));
+        assert_eq!(s.get_shadow_direction(), [2.0, 4.0, 6.0, 1.0]);
+        s.prepare_frame(rooms([2.0, 4.0, 6.0, -2.0], true));
+        assert_eq!(s.get_shadow_direction(), [-1.0, -2.0, -3.0, 1.0]);
+    }
+
+    /// 0x00462360, a vector with w exactly 1 (0x004623E8..0x004623F3) is a point: NormalizedXYZ (0x00462060) of
+    /// SubHomogeneous(player, point) (0x004D4750), whose four-lane length counts the w of 1, so the way is not unit.
+    #[test]
+    fn prepare_frame_0x00462360_a_point_gives_player_minus_point_over_its_four_lane_length() {
+        let mut s = ShadowDirection::default();
+        s.set_player_position([3.0, 0.0, 0.0, 1.0]);
+        s.prepare_frame(rooms([0.0, 0.0, 4.0, 1.0], true));
+        let d = s.get_shadow_direction();
+        let n = 26.0f32.sqrt();
+        assert!((d[0] - 3.0 / n).abs() < 1e-6, "{d:?}");
+        assert_eq!(d[1], 0.0);
+        assert!((d[2] + 4.0 / n).abs() < 1e-6, "{d:?}");
+        assert_eq!(d[3], 1.0);
+    }
+
+    /// 0x00462360 gives the player w 1 (FLD1/FSTP 0x00462425..0x00462428) whatever its stored w, and leaves the stored
+    /// position as it was.
+    #[test]
+    fn prepare_frame_0x00462360_a_point_takes_the_player_with_w_one() {
+        let mut one = ShadowDirection::default();
+        one.set_player_position([3.0, 0.0, 0.0, 1.0]);
+        one.prepare_frame(rooms([0.0, 0.0, 4.0, 1.0], true));
+        let mut five = ShadowDirection::default();
+        five.set_player_position([3.0, 0.0, 0.0, 5.0]);
+        five.prepare_frame(rooms([0.0, 0.0, 4.0, 1.0], true));
+        assert_eq!(five.get_shadow_direction(), one.get_shadow_direction());
+        assert_eq!(five.player_position(), [3.0, 0.0, 0.0, 5.0]);
+    }
+
+    /// 0x00462360: no focus room (0x004623AE) or one whose byte +0x6C is 0 (0x004623B8) leaves the direction.
+    #[test]
+    fn prepare_frame_0x00462360_a_room_layout_without_a_casting_focus_keeps_the_direction() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
+        s.prepare_frame(SceneLayout::Rooms { focus: None });
+        assert_eq!(s.get_shadow_direction(), [0.0, 0.6, -0.8, 1.0]);
+        s.prepare_frame(rooms([0.0, 0.0, 4.0, 1.0], false));
+        assert_eq!(s.get_shadow_direction(), [0.0, 0.6, -0.8, 1.0]);
+    }
+
+    /// 0x00462360: no layout (0x0046237F) or one of another kind (0x004623A3) leaves the direction.
+    #[test]
+    fn prepare_frame_0x00462360_no_layout_keeps_the_direction() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(SceneLayout::None);
+        assert_eq!(s.get_shadow_direction(), [0.0, 0.0, -1.0, 1.0]);
+        s.prepare_frame(SceneLayout::Terrain {
+            sun_direction: [0.3, 0.4, -0.5, 0.0],
+        });
+        s.prepare_frame(SceneLayout::None);
+        assert_eq!(s.get_shadow_direction(), [0.3, 0.4, -0.5, 1.0]);
+    }
+
+    /// 0x00462360 with the player on the point: the difference (0, 0, 0, 1) has a four-lane dot of 1, above the 1e-6 of
+    /// NormalizedXYZ (0x00462060, 0x00AE7BD4), so the way is (0, 0, 0) and not the (1, 0, 0) fallback.
+    #[test]
+    fn prepare_frame_0x00462360_a_player_on_the_point_gives_no_way() {
+        let mut s = ShadowDirection::default();
+        s.set_player_position([1.0, 2.0, 3.0, 1.0]);
+        s.prepare_frame(rooms([1.0, 2.0, 3.0, 1.0], true));
+        assert_eq!(s.get_shadow_direction(), [0.0, 0.0, 0.0, 1.0]);
+    }
+
     #[test]
     fn a_vector_with_no_length_normalises_to_the_x_axis() {
         assert_eq!(normalized_xyz([0.0, 0.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.0]);
