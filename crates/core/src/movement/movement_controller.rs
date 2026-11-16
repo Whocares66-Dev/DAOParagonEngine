@@ -2928,6 +2928,75 @@ mod hard_stop_tests {
 }
 
 #[cfg(test)]
+mod on_enter_idle_mode_tests {
+    use super::*;
+    use crate::movement::transition::Kind;
+
+    /// Fixture: the row of a held transition clip.
+    const ROW: i32 = 3;
+
+    /// A controller in the state the anim controller's mode `kind` holds (mode 4 a start and 8 a stop with the controller
+    /// moving or stopping, 0x10 a turn while it turns), that clip held, and its lean off its rest.
+    fn holding(kind: Option<Kind>) -> MovementController {
+        let motion = match kind {
+            None | Some(Kind::Start) => Motion::Moving,
+            Some(Kind::Stop) => Motion::Stopping,
+            Some(Kind::Turn) => Motion::Turning,
+        };
+        let mut c = MovementController {
+            motion,
+            held: kind.map(|kind| Held {
+                kind,
+                row: ROW,
+                node: (),
+            }),
+            ..Default::default()
+        };
+        c.lean.update(100, Vec2::X);
+        c.lean.update(100, Vec2::Y);
+        assert_ne!(c.lean, Lean::default());
+        c
+    }
+
+    /// The modes the idle is entered from (motion 2 with nothing held, start 4, stop 8, turn 0x10).
+    const LEFT_MODES: [Option<Kind>; 4] = [None, Some(Kind::Start), Some(Kind::Stop), Some(Kind::Turn)];
+
+    /// 0x00A6B6CF, 0x00A6B6E6: from the modes 2, 4, 8 and 0x10 (the byte table at 0x00A6B700) `EnterIdle` (0x00A6ABF0) runs,
+    /// whose call at 0x00A6AC1D resets the lean controller (`LeanController::Reset` 0x00A6E200).
+    #[test]
+    fn on_enter_idle_mode_0x00a6b6c0_from_each_moving_mode_resets_the_lean() {
+        for kind in LEFT_MODES {
+            let mut c = holding(kind);
+            c.hard_stop();
+            assert_eq!(c.lean, Lean::default(), "{kind:?}");
+        }
+    }
+
+    /// 0x00A6B6ED: `ClearTransition` (0x00A6A2B0) runs whatever mode is left, and lets the held start, stop or turn clip go
+    /// (+0x5C zeroed at 0x00A6A2F4).
+    #[test]
+    fn on_enter_idle_mode_0x00a6b6c0_lets_the_held_clip_of_any_mode_go() {
+        for kind in LEFT_MODES {
+            let mut c = holding(kind);
+            c.hard_stop();
+            assert_eq!(c.held, None, "{kind:?}");
+            assert_eq!(c.motion, Motion::Idle, "{kind:?}");
+        }
+    }
+
+    /// 0x00A6A2B8: from the motion mode nothing is held, and `ClearTransition` leaves nothing held; the stop row named (+0x60),
+    /// which `ClearTransition` does not write, is kept.
+    #[test]
+    fn on_enter_idle_mode_0x00a6b6c0_with_nothing_held_clears_nothing_more() {
+        let mut c = holding(None);
+        c.stop_row = 74;
+        c.hard_stop();
+        assert_eq!(c.held, None);
+        assert_eq!(c.stop_row, 74);
+    }
+}
+
+#[cfg(test)]
 mod push_anim_input_tests {
     //! `MovementController::PushAnimInput` (0x00A63520) and the input `MovementAnimController::SetInput` (0x00A6B180) takes.
     use super::*;

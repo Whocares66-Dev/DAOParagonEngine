@@ -2432,6 +2432,20 @@ pub(crate) fn let_clip_run_out(
 }
 
 #[cfg(test)]
+mod move_blend_tests {
+    use super::*;
+
+    /// `OnEnterIdleMode` (0x00A6B6C0, 0x00A6B6DD..0x00A6B6E3) stores 4.0 (0x00ADEF1C) as the blend (+0x50) before
+    /// `ClearTransition` (0x00A6A2D7 reads it) and `EnterIdle` fade the held clip and the tree over it: a quarter second,
+    /// the same rate the tree's node weights move at.
+    #[test]
+    fn on_enter_idle_mode_0x00a6b6c0_blends_over_the_trees_rate() {
+        let rate = paragon_core::movement::WEIGHT_RATE;
+        assert!((MOVE_BLEND.as_secs_f32() - 1.0 / rate).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
 mod run_tests {
     use super::*;
 
