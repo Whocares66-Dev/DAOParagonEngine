@@ -633,6 +633,64 @@ mod tests {
         assert_ne!(stage.orientation, turn * stored, "the order matters with a pitch");
     }
 
+    /// 0x007B23A0 negates the frame's time (`FCHS` at 0x007B23B7), then multiplies by the speed (+0x11C) and the double
+    /// 0.001 and rounds to a float once (0x007B23D2): a second's frame turns exactly the speed the other way.
+    #[test]
+    fn rotate_paperdoll_right_0x007b23a0_turns_the_negated_time_times_the_speed_rounded_once() {
+        let mut stage = doll();
+        stage.set_orientation(Quat::IDENTITY);
+        assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
+        assert_eq!(stage.orientation, Quat::from_yaw_pitch_roll(-TURN_SPEED, 0.0, 0.0));
+    }
+
+    /// 0x007B23A0 builds `FromYawPitchRoll(-angle, 0, 0)`: a negative yaw alone, the inverse of Left's for the same
+    /// frame, so Left then Right brings the figure back.
+    #[test]
+    fn rotate_paperdoll_right_0x007b23a0_is_a_negative_yaw_alone_undoing_left() {
+        let mut stage = doll();
+        stage.set_orientation(Quat::IDENTITY);
+        assert!(stage.message("Paperdoll.RotatePaperdollRight", 16.0));
+        assert!((stage.orientation.yaw() + button_turn(16.0)).abs() < 1e-4);
+        assert!(stage.message("Paperdoll.RotatePaperdollLeft", 16.0));
+        let back = stage.orientation;
+        for (a, b) in [(back.x, 0.0), (back.y, 0.0), (back.z, 0.0), (back.w, 1.0)] {
+            assert!((a - b).abs() < 1e-6, "Left undoes Right: {back:?}");
+        }
+    }
+
+    /// 0x007B23A0 calls `Multiply(out, stored, turn)` (0x007B23ED..0x007B23F4): the turn comes after the one stored.
+    #[test]
+    fn rotate_paperdoll_right_0x007b23a0_multiplies_the_turn_after_the_one_stored() {
+        let mut stage = doll();
+        let stored = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
+        stage.set_orientation(stored);
+        assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
+        let turn = Quat::from_yaw_pitch_roll(-TURN_SPEED, 0.0, 0.0);
+        assert_eq!(stage.orientation, stored * turn);
+        assert_ne!(stage.orientation, turn * stored, "the order matters with a pitch");
+    }
+
+    /// 0x007B23A0 copies the product into +0x120 and hands it to `SetOrientation` (0x007B2415) as it is: a stored turn
+    /// not of unit length gives a product not normalized.
+    #[test]
+    fn rotate_paperdoll_right_0x007b23a0_stores_the_product_unnormalized() {
+        let mut stage = doll();
+        let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
+        stage.set_orientation(given);
+        assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
+        assert_eq!(
+            stage.orientation,
+            given * Quat::from_yaw_pitch_roll(-TURN_SPEED, 0.0, 0.0)
+        );
+    }
+
+    /// 0x007B23A0 returns 1 (`MOV AL, 0x1` at 0x007B241B): the message is handled, even with no time passed.
+    #[test]
+    fn rotate_paperdoll_right_0x007b23a0_is_handled() {
+        let mut stage = doll();
+        assert!(stage.message("Paperdoll.RotatePaperdollRight", 0.0));
+    }
+
     /// 0x007B2310 returns 1 (`MOV AL, 0x1` at 0x007B2389): the message is handled, and so is `Right`'s.
     #[test]
     fn rotate_paperdoll_left_0x007b2310_is_handled() {
