@@ -245,4 +245,46 @@ mod tests {
     fn characters_beyond_the_bmp_are_dropped_whole() {
         assert_eq!(remove_invalid_characters("a😀b", false, false, true), "ab");
     }
+
+    // `String::ToLowerAscii` (0x004C3970) is Paragon's `str::to_ascii_lowercase` at each of its callers' ports
+    // (`load_anim_names`, `find_follower_ani_hack_entry`, `items`' column hash, `is_package_loaded`): these pin that rule.
+
+    /// 0x004C39FB to 0x004C3A04: a unit from 'A' to 'Z' (unit - 0x41 at most 0x19) is lowered by 0x20.
+    #[test]
+    fn to_lower_ascii_0x004c3970_lowers_a_to_z() {
+        assert_eq!(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_ascii_lowercase(),
+            "abcdefghijklmnopqrstuvwxyz"
+        );
+        assert_eq!("Gen00FL_Alistair".to_ascii_lowercase(), "gen00fl_alistair");
+    }
+
+    /// 0x004C3A02: the `JA` past the add leaves every other unit as it is: the neighbours '@' and '[', digits, lower case
+    /// and letters that are not ASCII (an 'É' stays 'É').
+    #[test]
+    fn to_lower_ascii_0x004c3970_leaves_every_other_unit() {
+        assert_eq!("@[`{09az_.".to_ascii_lowercase(), "@[`{09az_.");
+        assert_eq!("\u{c9}T\u{c9}".to_ascii_lowercase(), "\u{c9}t\u{c9}");
+        assert_eq!("\u{3a3}".to_ascii_lowercase(), "\u{3a3}");
+    }
+
+    /// 0x004C39AE to 0x004C3A2B: the result is sized to the source's length and each unit is written at its own index,
+    /// so the empty text gives the empty text.
+    #[test]
+    fn to_lower_ascii_0x004c3970_keeps_length_and_order() {
+        let source = "Lm.DDS\u{c9}x";
+        let lowered = source.to_ascii_lowercase();
+        assert_eq!(lowered.encode_utf16().count(), source.encode_utf16().count());
+        assert_eq!(lowered, "lm.dds\u{c9}x");
+        assert_eq!("".to_ascii_lowercase(), "");
+    }
+
+    /// 0x004C3A2D: the lowered text is a new string, `out`, which is returned; the source is only read (through EBX).
+    #[test]
+    fn to_lower_ascii_0x004c3970_leaves_the_source() {
+        let source = String::from("NAME");
+        let lowered = source.to_ascii_lowercase();
+        assert_eq!(source, "NAME");
+        assert_eq!(lowered, "name");
+    }
 }
