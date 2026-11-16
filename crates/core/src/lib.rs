@@ -274,9 +274,10 @@ pub use interface::explore_actions::{
 pub use interface::explore_targeting::{ScriptTarget, auto_level_up_party};
 pub use interface::functions::set_load_hint;
 pub use interface::quickbar::{
-    QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, handle_message_set_quickslot_message,
-    handle_message_switch_weapon_set_message, quickslot_usable, rebuild_movie_quick_slots, set_quickslot,
-    update_quickbar_usable, update_quickbars, update_quickbars_in_client_update,
+    QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, game_mode_explore_handle_message_set_quickslot_message,
+    handle_message_set_quickslot_message, handle_message_switch_weapon_set_message, quickslot_usable,
+    rebuild_movie_quick_slots, set_quickslot, update_quickbar_usable, update_quickbars,
+    update_quickbars_in_client_update,
 };
 pub use interface::quickbar::{
     SavedQuickbarState, SavedQuickslot, load_quickbars, save_quickbars, save_quickbars_state,

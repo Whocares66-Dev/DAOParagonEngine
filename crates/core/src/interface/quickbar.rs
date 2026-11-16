@@ -492,6 +492,28 @@ pub fn handle_message_set_quickslot_message(
     update_quickbar_usable(f, o);
 }
 
+/// `GameModeExplore::HandleMessage_SetQuickslotMessage` (0x0070BE30), the explore mode's SetQuickslotMessage (the interface's
+/// `GUI.SelectedChar.SetQuickslot`): the message's creature (+4) is looked up (`GetCreatureById` 0x005D58C0 at 0x0070BE3F, an
+/// object of that id whose type is creature) and, found, handed the message ([`handle_message_set_quickslot_message`],
+/// 0x006A74B0 at 0x0070BE4B); an id that is no creature does nothing, not even the bar's rebuild (the JZ at 0x0070BE46). The
+/// message is always handled (`MOV AL,1` at 0x0070BE50): the answer is true.
+pub fn game_mode_explore_handle_message_set_quickslot_message(
+    f: &mut Functions<'_>,
+    o: u32,
+    slot: i32,
+    ability: i32,
+    tag: &str,
+    template: &str,
+) -> bool {
+    if f.world
+        .get(o)
+        .is_some_and(|c| c.kind == crate::world::ObjectType::Creature)
+    {
+        handle_message_set_quickslot_message(f, o, slot, ability, tag, template);
+    }
+    true
+}
+
 /// `CCCreature::HandleMessage_SwitchWeaponSetMessage` (0x006AB380), the quickbar's swap (the movie's
 /// `GUI.SelectedChar.SwitchWeaponSet`): where the command the creature is doing (`GetCurrentCommandType` 0x0073C600, 0 for
 /// none) is an attack ([`crate::ATTACK`], 0x006AB388) or an ability ([`crate::USE_ABILITY`], 0x006AB38D), its commands are
@@ -1076,6 +1098,14 @@ mod tests {
             f.data = Some(&Rows);
             f.scripts = Some(&mut self.scripts);
             crate::handle_message_set_quickslot_message(&mut f, o, slot, ability, tag, template);
+        }
+
+        /// The explore mode's SetQuickslotMessage for id `o`, with its answer (handled).
+        fn explore(&mut self, o: u32, slot: i32, ability: i32, tag: &str, template: &str) -> bool {
+            let mut f = Functions::new(&mut self.w);
+            f.data = Some(&Rows);
+            f.scripts = Some(&mut self.scripts);
+            crate::game_mode_explore_handle_message_set_quickslot_message(&mut f, o, slot, ability, tag, template)
         }
 
         /// The hero's SwitchWeaponSetMessage, to its handler.
@@ -1686,6 +1716,80 @@ mod tests {
         r.handle(c, 3, SPELL, "", "");
         assert!(!r.w.interface.quickbars.contains_key(&c));
         assert!(!r.w.interface.quickbar_cursor.contains_key(&c));
+    }
+
+    /// `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30 (0x0070BE3F, 0x0070BE4B): an id that is a creature has
+    /// the message handed to its handler (0x006A74B0) as it is: the slot holds the message's ability, tag and lower-cased
+    /// template, the bar is rebuilt (clean, the item ability's instance made) and the usable cursor stepped.
+    #[test]
+    fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_hands_a_creature_the_message() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        r.set(2, SPELL, "", "");
+        r.explore(hero, 4, POTION, "Potion", "Potion_Resref");
+        let s = r.slot(4).expect("the creature's handler set it");
+        assert_eq!(
+            (s.ability, s.tag.as_str(), s.template.as_str()),
+            (POTION, "Potion", "potion_resref")
+        );
+        assert!(
+            !r.w.interface.quickbars[&hero].dirty,
+            "the creature's handler rebuilt the bar"
+        );
+        assert!(crate::party::item_abilities::instance_of(&r.w, hero, POTION, "Potion").is_some());
+        assert_eq!(
+            r.w.interface.quickbar_cursor.get(&hero),
+            Some(&1),
+            "one step of the usable marks"
+        );
+    }
+
+    /// 0x0070BE46 (`GetCreatureById` 0x005D58C0 null): an object that is no creature is not handed the message: a bar kept
+    /// under its id is neither set, rebuilt nor stepped, though dirty.
+    #[test]
+    fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_ignores_an_object_that_is_no_creature() {
+        let mut r = Rig::new();
+        let area = r.w.get(r.hero).unwrap().area;
+        let p = r.w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        r.w.interface.quickbars.entry(p).or_default().dirty = true;
+        r.explore(p, 3, SPELL, "", "");
+        let bar = &r.w.interface.quickbars[&p];
+        assert!(bar.slots.is_empty(), "no slot set");
+        assert!(bar.dirty, "not rebuilt");
+        assert!(!r.w.interface.quickbar_cursor.contains_key(&p), "not stepped");
+    }
+
+    /// 0x0070BE46: an id no object has (a creature gone, its bar still kept) does nothing either, and the hero's own bar
+    /// is untouched.
+    #[test]
+    fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_ignores_an_id_no_object_has() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        let gone = 0x7FFF_FFF0;
+        assert!(r.w.get(gone).is_none(), "fixture: no object of that id");
+        r.w.interface.quickbars.entry(gone).or_default().dirty = true;
+        r.explore(gone, 3, SPELL, "", "");
+        let bar = &r.w.interface.quickbars[&gone];
+        assert!(bar.slots.is_empty() && bar.dirty);
+        assert!(!r.w.interface.quickbar_cursor.contains_key(&gone));
+        assert!(r.slot(3).is_none(), "the hero's bar is not set");
+        assert!(r.w.interface.quickbars[&hero].dirty, "nor rebuilt");
+    }
+
+    /// 0x0070BE50 `MOV AL,1`: the message is handled whether or not a creature was found.
+    #[test]
+    fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_always_handles_the_message() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        let area = r.w.get(hero).unwrap().area;
+        let p = r.w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert!(r.explore(hero, 3, SPELL, "", ""), "a creature");
+        assert!(
+            r.explore(hero, QUICKSLOTS, SPELL, "", ""),
+            "a creature whose set is refused"
+        );
+        assert!(r.explore(p, 3, SPELL, "", ""), "no creature");
+        assert!(r.explore(0x7FFF_FFF0, 3, SPELL, "", ""), "no object");
     }
 
     /// `HandleMessage_SwitchWeaponSetMessage` 0x006AB380 (0x006AB388, 0x006AB398): a creature attacking has its commands

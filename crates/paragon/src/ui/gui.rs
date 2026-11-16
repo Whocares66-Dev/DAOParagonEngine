@@ -5399,8 +5399,8 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
             tree.closing = true;
         }
     } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
-        // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the creature's
-        // SetQuickslotMessage, to its handler (0x006A74B0).
+        // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the explore mode's
+        // SetQuickslotMessage (0x0070BE30), to the creature's handler (0x006A74B0) where the id is a creature.
         let mut p = args.split_whitespace();
         let creature = p.next().and_then(|a| a.parse::<u32>().ok());
         let slot = p.next().and_then(|a| a.parse::<i32>().ok());
@@ -5409,7 +5409,9 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         let template = p.next().unwrap_or_default();
         if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::handle_message_set_quickslot_message(f, creature, slot, ability, tag, template);
+                paragon_core::game_mode_explore_handle_message_set_quickslot_message(
+                    f, creature, slot, ability, tag, template,
+                );
             });
         }
     } else {
