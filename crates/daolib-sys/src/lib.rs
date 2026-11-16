@@ -9411,6 +9411,158 @@ mod gff4_list_element_byte_tests {
 }
 
 #[cfg(test)]
+mod gff4_block_ref_read_dword_tests {
+    //! `Gff4::BlockRef::ReadDword` (0x004DB360): the dword at a reference's own offset in its block, whole. For a generic
+    //! reference that dword is its type word, the template it holds in the low half and the field flags in the high
+    //! (`ResolveStruct` 0x00642D10 tests bit 30 of it). Paragon reads it in DAOLib's reader; a conversation line's cut is
+    //! such a reference, and which template the line's cut resolves to shows the word that was read.
+    use super::Conversation;
+    use super::conversation_end_plot_guid_tests::{Field, file, text};
+
+    /// ConversationLineCut, a line's generic reference (`PUSH 0x2fb3` at 0x007EFC37).
+    const LINE_CUT: u32 = 0x2FB3;
+    /// ConversationLineCutResRef, a CUTR's .cut by name (DAOLib dao/core/Conversation.h `kLineCutResRef`).
+    const LINE_CUT_RES_REF: u32 = 12210;
+    /// The root's list of lines (DAOLib dao/core/Conversation.h `kLineList`).
+    const LINE_LIST: u32 = 12002;
+    /// A GFF4 field's flags (DAOLib dao/core/Gff4.h `kList`, `kStruct`, `kReference`). `STRUCT` in a type word's high
+    /// half is the word's bit 30, the one `ResolveStruct` tests (SHR EAX,0x1E at 0x00642D42).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const REFERENCE: u32 = 0x2000;
+    /// A GFF4 field's types: generic and string (DAOLib dao/core/Gff4.h `Type::Generic`, `Type::String`).
+    const GENERIC: u32 = 0xFFFF;
+    const STRING: u32 = 14;
+
+    /// The templates' indices in the file [`conversation`] writes.
+    const NTRY: u32 = 1;
+    const CUTR: u32 = 2;
+    const CUT: u32 = 3;
+
+    /// What a line's cut refers to.
+    enum Body<'a> {
+        /// A CUTR's body: its name.
+        Named(&'a str),
+        /// A CUT's body.
+        Held,
+    }
+
+    /// The file of a conversation whose lines each hold a generic reference: the four bytes given as its type word, then
+    /// the offset of the body. The lines' slots follow one another, so one line's type word sits right after the line
+    /// before's offset.
+    fn conversation(lines: &[([u8; 4], Body)]) -> Vec<u8> {
+        let root: &[Field] = &[(LINE_LIST, NTRY | ((LIST | STRUCT | REFERENCE) << 16), 0)];
+        let line: &[Field] = &[(LINE_CUT, GENERIC | (REFERENCE << 16), 0)];
+        let cutr: &[Field] = &[(LINE_CUT_RES_REF, STRING, 0)];
+        let cut: &[Field] = &[];
+        let n = lines.len() as u32;
+        let lines_at = 8 + 4 * n;
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(n.to_le_bytes());
+        for i in 0..n {
+            data.extend((lines_at + 8 * i).to_le_bytes());
+        }
+        let mut bodies = Vec::new();
+        let mut body_at = lines_at + 8 * n;
+        for (word, body) in lines {
+            let b = match body {
+                Body::Named(name) => {
+                    let mut b = (body_at + 4).to_le_bytes().to_vec();
+                    b.extend(text(name));
+                    b
+                }
+                Body::Held => 0u32.to_le_bytes().to_vec(),
+            };
+            data.extend(word);
+            data.extend(body_at.to_le_bytes());
+            body_at += b.len() as u32;
+            bodies.extend(b);
+        }
+        data.extend(bodies);
+        file(
+            &[
+                (b"ROOT", 4, root),
+                (b"NTRY", 8, line),
+                (b"CUTR", 4, cutr),
+                (b"CUT ", 4, cut),
+            ],
+            &data,
+        )
+    }
+
+    /// A type word as the file holds it: the template's index and the struct flag.
+    fn word(template: u32) -> [u8; 4] {
+        (template | (STRUCT << 16)).to_le_bytes()
+    }
+
+    /// Each line's cut as read: whether the line holds the cutscene itself (a CUT) and the .cut it names (a CUTR).
+    fn cuts(bytes: &[u8]) -> Vec<(bool, String)> {
+        let c = Conversation::parse(bytes).expect("a conversation");
+        c.lines
+            .iter()
+            .map(|l| {
+                let l = l.as_ref().expect("a line");
+                assert!(l.cutscene);
+                (l.cutscene_in_line, l.cutscene_name.clone())
+            })
+            .collect()
+    }
+
+    /// The dword read is the one at the reference's own offset (the block's data plus the ref's offset, MOV EAX,[EDX+ECX]
+    /// at 0x004785EB): each line resolves by its own type word, not by the offset after it (the dword `ResolveStruct`
+    /// looks up at offset + 4, 0x00642D1E) nor by the dword before it, the line before's.
+    #[test]
+    fn read_dword_0x004db360_reads_the_dword_at_the_references_own_offset() {
+        let bytes = conversation(&[
+            (word(CUTR), Body::Named("a")),
+            (word(CUT), Body::Held),
+            (word(CUTR), Body::Named("b")),
+        ]);
+        assert_eq!(
+            cuts(&bytes),
+            [
+                (false, "a".to_string()),
+                (true, String::new()),
+                (false, "b".to_string())
+            ]
+        );
+    }
+
+    /// The four bytes are one little-endian dword (the 32-bit MOV at 0x004785EB): the byte at the offset is the low
+    /// byte, so it names the template, and the byte at offset + 3 is the high one, holding bit 30.
+    #[test]
+    fn read_dword_0x004db360_reads_the_bytes_little_endian() {
+        let held = conversation(&[([CUT as u8, 0, 0, 0x40], Body::Held)]);
+        assert_eq!(cuts(&held), [(true, String::new())]);
+        let named = conversation(&[([CUTR as u8, 0, 0, 0x40], Body::Named("c"))]);
+        assert_eq!(cuts(&named), [(false, "c".to_string())]);
+    }
+
+    /// The value reaches the caller whole (MOV [ECX],EAX at 0x004DB378, nothing masked): two words that differ in one low
+    /// bit, both with bit 30 set, resolve to the two templates they name.
+    #[test]
+    fn read_dword_0x004db360_returns_every_bit_as_stored() {
+        assert_eq!(word(CUTR)[0] ^ word(CUT)[0], 1);
+        assert_eq!(word(CUTR)[3], 0x40);
+        let bytes = conversation(&[(word(CUT), Body::Held), (word(CUTR), Body::Named("d"))]);
+        assert_eq!(cuts(&bytes), [(true, String::new()), (false, "d".to_string())]);
+    }
+
+    /// Reading stores only to the caller's out (0x004DB378): the file is as it was and a second read gives the same
+    /// value (`ResolveStruct` reads twice, 0x00642D3B and 0x00642D50; its AND 0xBFFFFFFF at 0x00642D55 is on its local).
+    #[test]
+    fn read_dword_0x004db360_changes_nothing_it_reads() {
+        let bytes = conversation(&[(word(CUT), Body::Held), (word(CUTR), Body::Named("e"))]);
+        let before = bytes.clone();
+        let first = cuts(&bytes);
+        let second = cuts(&bytes);
+        assert_eq!(bytes, before);
+        assert_eq!(first, second);
+        assert_eq!(first, [(true, String::new()), (false, "e".to_string())]);
+    }
+}
+
+#[cfg(test)]
 mod conversation_line_has_cut_tests {
     //! `Conversation::LineHasCut` (0x007EFC30): a line has a cut where its ConversationLineCut reference is not -1.
     use super::Conversation;
