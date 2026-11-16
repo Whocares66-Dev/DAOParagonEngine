@@ -1210,6 +1210,23 @@ mod tests {
         }
     }
 
+    /// 0x007672A2: Remove All is always handled, and each of its four unselects that deselects nothing plays the Click:
+    /// while the status is not USE all four, while it is USE the three slots but the follower's.
+    #[test]
+    fn clear_party_picker_0x00767230_is_handled_and_clicks_per_slot_left_alone() {
+        for (status, clicks, left) in [(1, 4, 2), (crate::screens::PP_GUI_STATUS_USE, 3, 1)] {
+            let (mut world, mut t, _) = unselect_scene(status);
+            assert!(message(
+                "GameModeController.ClearPartyPickerMessage",
+                &mut t,
+                &mut world,
+                &mut Vec::new()
+            ));
+            assert_eq!(t.gui_sounds, vec![crate::screens::PICKER_CLICK; clicks]);
+            assert_eq!(t.picker.as_ref().unwrap().chosen.len(), left);
+        }
+    }
+
     /// The picker's own messages are taken only while its view is up; `ShowPartyPicker` always is, its handler (0x007183A0)
     /// filing the mode's request with no test of a status.
     #[test]

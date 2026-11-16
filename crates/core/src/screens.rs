@@ -998,6 +998,29 @@ mod tests {
         assert_eq!(chosen, [hero, alistair]);
     }
 
+    /// 0x00767284 for each slot: a free slot is unselected too, deselects nothing and is counted as a Click.
+    #[test]
+    fn clear_party_picker_0x00767230_counts_a_free_slot_as_a_click() {
+        let (w, hero, [alistair, morrigan, _, _, _]) = scene();
+        let (_, locked) = picker_start(&w);
+        let mut chosen = vec![hero, alistair, PICKER_FREE, morrigan];
+        // The hero's, Alistair's and the free slot click; Morrigan's deselects.
+        assert_eq!(picker_clear(&w, &mut chosen, &locked, PP_GUI_STATUS_USE), 3);
+        assert_eq!(chosen, [hero, alistair]);
+    }
+
+    /// The loop's slots are the entries' own (+0x24), not their places after a deselect: with four chosen, both
+    /// followers in slots 2 and 3 are deselected, the later after the earlier is freed.
+    #[test]
+    fn clear_party_picker_0x00767230_unselects_each_later_slot_after_a_deselect() {
+        let (mut w, hero, [alistair, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, locked) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
+        assert_eq!(chosen, [hero, alistair, morrigan, leliana]);
+        assert_eq!(picker_clear(&w, &mut chosen, &locked, PP_GUI_STATUS_USE), 2);
+        assert_eq!(chosen, [hero, alistair]);
+    }
+
     fn tags(t: &[&str]) -> Vec<String> {
         t.iter().map(|t| (*t).to_owned()).collect()
     }
