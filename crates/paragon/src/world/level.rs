@@ -2949,8 +2949,9 @@ fn bevy_space(p: Vec3) -> Vec3 {
 /// 0x00462210), three above graphics detail 0 and one at it (the captured Static1 draws bind three, b1 to b3; [9] to [12]
 /// are the two dynamic lights, an effect's, switched by b0); the probe the best scored of those in its room.
 ///
-/// Chosen once, as the object is drawn: a level object stands still, so a later frame chooses afresh only where the
-/// manager's lights or layout stamp changes, from the same layout lamps and probes, to the same. Its dynamic group is
+/// Chosen once, as the object is drawn: a later frame's choice (afresh where the manager's lights or layout stamp
+/// changes, or each frame for an object whose slot +0x78 answers false) is from the same layout lamps and probes for
+/// the same bounds, to the same. Its dynamic group is
 /// vfx/lights.rs's, its ambient group [`best_ambient`]; the sun share it eases is not kept here, the Static1 material
 /// holding the whole sun.
 fn level_choice(

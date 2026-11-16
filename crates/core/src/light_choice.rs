@@ -350,14 +350,18 @@ pub struct LevelSun<'a> {
 /// - The lights are to be chosen afresh where at once or the manager's lights stamp is not the one the state saw (+0x210
 ///   against +0xD0, 0x0046440A-0x00464424). Then, or where the object is not `still` (its renderable's slot +0x78 answering
 ///   false, 0x00464464), the static lamps and the probe are chosen (0x004644B9, 0x004644E6); else their fades only are
-///   advanced (`AdvanceLightGroupFades` 0x00461F20, 0x0046447A and 0x00464487).
+///   advanced (`AdvanceLightGroupFades` 0x00461F20, 0x0046447A and 0x00464487), never forced: the at-once flag they are
+///   handed is false wherever the lights are not chosen afresh. INFERRED: the slot's answer is read as the object
+///   standing still; the function settles only that a true answer keeps the lamps and probe held.
 /// - A `prop` (its owner flagged 0x10000, which `ChooseLightsOf` hands as both its last arguments) has its ambient group
 ///   chosen where the lights are to be chosen afresh (0x00464520), else its fades advanced (0x0046452F); any other object's
 ///   ambient group is left alone (0x004644EF).
 /// - The state then takes the manager's lights and layout stamps (0x00464534-0x00464546).
 ///
-/// Left: the once-a-frame skip of a state whose +0x218 is the manager's frame count (+0xD8, 0x0046433C): the caller
-/// chooses once a frame. The second room of an owner flagged 0x100000 (0x0046437E) is [`point_light_score`]'s left.
+/// Left: a renderable with no light state (slot +0x68 null, 0x00464330) and the skip of a state whose +0x218 is the
+/// manager's frame count (+0xD8, 0x0046433C), a field this function never writes: both are the caller's, which holds the
+/// state and calls once for it. The second room of an owner flagged 0x100000 (0x0046437E) is [`point_light_score`]'s
+/// left. The bounds (`BoundsOf` 0x00462520) and the room (slot +0x6C) are in the candidates' scores, the caller's.
 #[allow(clippy::too_many_arguments)]
 pub fn choose_for_level(
     state: &mut LevelLight,
@@ -384,6 +388,7 @@ pub fn choose_for_level(
     let afresh = at_once || state.seen_lights.changed(lights);
     state.dynamic.choose_for(candidates.dynamic, at_once, step);
     if still && !afresh {
+        // The force handed on is the at-once flag (EBX at 0x00464472), false here.
         state.statics.advance_fades(at_once, step);
         state.probes.advance_fades(at_once, step);
     } else {
@@ -1264,6 +1269,32 @@ mod tests {
             assert_eq!(statics, expected, "detail {detail}");
             assert_eq!(held(&state.probes), [(4, Fade::Full)]);
         }
+    }
+
+    /// The LEA ECX before each CALL 0x00463E40 (0x0046445C, 0x004644B6, 0x004644E3, 0x0046451D): each group is chosen
+    /// from its own list, the dynamic from +0xC, the statics from +0x24, the probe from +0x3C, the ambient from +0x54.
+    #[test]
+    fn choose_for_level_0x00464310_each_group_is_chosen_from_its_own_list() {
+        let mut state = LevelLight::new(apply_quality(1));
+        choose_for_level(
+            &mut state,
+            LayoutStamp::default(),
+            LightsStamp::default(),
+            LevelCandidates {
+                dynamic: &[scored(10, 1.0)],
+                statics: &[scored(20, 1.0)],
+                probes: &[scored(30, 1.0)],
+                ambient: &[scored(40, 1.0)],
+            },
+            level_sun(None),
+            true,
+            true,
+            0.1,
+        );
+        assert_eq!(held(&state.dynamic), [(10, Fade::Full)]);
+        assert_eq!(held(&state.statics), [(20, Fade::Full)]);
+        assert_eq!(held(&state.probes), [(30, Fade::Full)]);
+        assert_eq!(held(&state.ambient), [(40, Fade::Full)]);
     }
 
     /// 0x004644EF-0x0046452F: only a prop's ambient group is touched: chosen afresh, else its fades advanced (a new
