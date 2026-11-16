@@ -2174,9 +2174,9 @@ fn bark_on(
         };
         if played == BarkLine::Refused {
             // Advance answered false (no line, a line not ambient, or PlayLine's request refused): `Update` 0x006FF570 ends the
-            // entry (`EndEntry` 0x006FF020), deleting the conversation, its end action run.
+            // entry (`EndEntry(entry, 0)` at 0x006FF6DB and 0x006FF7A8), deleting the conversation, its end action run.
             run_action(&mut run, &bark.end, true);
-            commands.entity(entity).despawn();
+            end_entry(&mut commands, &mut bark_voice, entity, false);
             ended.insert(entity);
             debug!("bark of {} ends", bark.owner_tag);
             continue;
@@ -2570,6 +2570,116 @@ mod tests {
         };
         assert!(run_action(&mut run, &end_action(&c), true));
         assert_eq!(mock.log, ["run done owner=4 parameter=7 ambient=true", "set p 2 true"]);
+    }
+
+    /// A bark of `owner` with the end action `end`, `participants` its conversation's.
+    fn bark(owner: u32, participants: Vec<u32>, end: PlotCheck) -> Bark {
+        Bark {
+            entry: rules::BarkEntry {
+                owner,
+                speaker: owner,
+                conversation: "c".into(),
+                line_text: 1,
+                timer: 0.0,
+                pending: false,
+                revert_animation: false,
+                started: 0.0,
+            },
+            owner_tag: String::new(),
+            conversation: Conversation::default(),
+            line: 0,
+            voiced: true,
+            once: HashSet::new(),
+            end,
+            participants,
+        }
+    }
+
+    fn voice_world() -> World {
+        let mut world = World::new();
+        world.init_resource::<Messages<Hush>>();
+        world.init_resource::<Messages<crate::audio::CancelFadeOut>>();
+        world
+    }
+
+    fn hushed(world: &mut World) -> Vec<VoiceSlot> {
+        world.resource_mut::<Messages<Hush>>().drain().map(|h| h.0).collect()
+    }
+
+    fn cut(world: &mut World) -> Vec<VoiceSlot> {
+        world
+            .resource_mut::<Messages<crate::audio::CancelFadeOut>>()
+            .drain()
+            .map(|c| c.0)
+            .collect()
+    }
+
+    /// `EndEntry(entry, flag)` (0x006FF020): the speaker's voice stopped (`AnimBase::StopVoice(1, flag)` at 0x006FF0B0), its
+    /// face put at rest at once only with the flag (Arm's 1 at 0x006FF32A), else easing (Update's 0 at 0x006FF6DB); and the
+    /// entry taken out of the manager (0x006FF13A).
+    #[test]
+    fn end_entry_0x006ff020_stops_the_voice_and_cuts_the_fade_by_its_flag() {
+        use bevy::ecs::system::RunSystemOnce;
+        for flag in [false, true] {
+            let mut world = voice_world();
+            let entity = world.spawn(bark(5, vec![5], PlotCheck::default())).id();
+            world
+                .run_system_once(move |mut c: Commands, mut v: BarkVoice| end_entry(&mut c, &mut v, entity, flag))
+                .unwrap();
+            assert_eq!(hushed(&mut world), [VoiceSlot::Bark(entity)]);
+            let expected: Vec<VoiceSlot> = if flag { vec![VoiceSlot::Bark(entity)] } else { vec![] };
+            assert_eq!(cut(&mut world), expected, "flag {flag}");
+            assert!(world.get_entity(entity).is_err(), "the entry is gone");
+        }
+    }
+
+    /// `Clear(speaker, 0, 0)` (0x006FF8E0) through `EndEntry` (0x006FF020): each entry of the speaker (its owner or a
+    /// participant) has its conversation deleted (`~Conversation` 0x007F0F50 at 0x006FF148), so its end action run, ambient,
+    /// for its owner, and is ended once, its voice stopped with the face easing (flag 0); an entry not the speaker's stays.
+    #[test]
+    fn end_entry_0x006ff020_runs_the_end_action_and_ends_each_entry_once() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = voice_world();
+        let owned = world.spawn(bark(5, vec![5], check("end_a", 1, "", 0, 0))).id();
+        let joined = world.spawn(bark(6, vec![6, 5], check("end_b", 2, "", 0, 0))).id();
+        let other = world.spawn(bark(7, vec![7], check("end_c", 3, "", 0, 0))).id();
+        let log = world
+            .run_system_once(
+                move |mut c: Commands, mut v: BarkVoice, barks: Query<(Entity, &Bark)>| {
+                    let mut script = paragon_core::World::default();
+                    let mut mock = Mock::default();
+                    let mut ended = HashSet::new();
+                    let mut clearer = BarkClearer {
+                        commands: &mut c,
+                        voice: &mut v,
+                        barks: &barks,
+                        ended: &mut ended,
+                    };
+                    clearer.clear_speaker(&mut script, &mut mock, 5);
+                    // Asked again in the same frame: already ended, not ended twice.
+                    clearer.clear_speaker(&mut script, &mut mock, 5);
+                    let mut log = mock.log;
+                    log.sort();
+                    log
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            log,
+            [
+                "run end_a owner=5 parameter=1 ambient=true",
+                "run end_b owner=6 parameter=2 ambient=true"
+            ]
+        );
+        let mut stopped = hushed(&mut world);
+        stopped.sort_by_key(|s| format!("{s:?}"));
+        let mut expected = vec![VoiceSlot::Bark(owned), VoiceSlot::Bark(joined)];
+        expected.sort_by_key(|s| format!("{s:?}"));
+        assert_eq!(stopped, expected);
+        assert!(cut(&mut world).is_empty(), "Clear's flag 0: the faces ease to rest");
+        assert!(world.get_entity(owned).is_err());
+        assert!(world.get_entity(joined).is_err());
+        assert!(world.get_entity(other).is_ok());
     }
 
     fn two_replies() -> Conversation {

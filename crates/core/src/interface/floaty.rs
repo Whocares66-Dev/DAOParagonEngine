@@ -3977,6 +3977,49 @@ mod tests {
         assert!(layer.barks.is_empty());
     }
 
+    /// `CAmbientDialogManager::EndEntry` (0x006FF020): an ended entry's line floaty (+0x20 not -1) is removed
+    /// (`RemoveFloaty` at 0x006FF080), and the other entries' lines, still playing, stay.
+    #[test]
+    fn end_entry_0x006ff020_removes_only_the_ended_entrys_floaty() {
+        let (h, ids) = host(2);
+        let mut layer = FloatyLayer::default();
+        layer.play_line(&h, 1, 0, false, 0, ids[0], "One.");
+        layer.play_line(&h, 2, 0, false, 0, ids[1], "Two.");
+        let shown_of = |layer: &FloatyLayer, speaker: u32| {
+            layer
+                .floaties
+                .values()
+                .filter(|f| f.kind == Kind::Message && f.owner == speaker)
+                .count()
+        };
+        assert_eq!(shown_of(&layer, ids[0]), 1);
+        assert_eq!(shown_of(&layer, ids[1]), 1);
+        layer.end_entries(|e| e == 2);
+        assert_eq!(shown_of(&layer, ids[0]), 0);
+        assert_eq!(shown_of(&layer, ids[1]), 1);
+        assert!(!layer.barks.contains_key(&1));
+        assert!(layer.barks.contains_key(&2));
+    }
+
+    /// `EndEntry` (0x006FF020) of an entry with no floaty (+0x20 is -1: a voiced line with the subtitles at 1 shows none,
+    /// 0x006FF076 `JZ`) removes no floaty; and with no entry ended (the id held by none, 0x006FF059 `JZ`) nothing changes.
+    #[test]
+    fn end_entry_0x006ff020_with_no_floaty_or_no_entry_removes_nothing() {
+        let (h, ids) = host(2);
+        let mut layer = FloatyLayer::default();
+        layer.play_line(&h, 1, 0, false, 0, ids[0], "Shown.");
+        layer.play_line(&h, 2, 0, true, 1, ids[1], "Voiced, not shown.");
+        let before: Vec<u32> = layer.floaties.keys().copied().collect();
+        // Nothing ended.
+        layer.end_entries(|_| true);
+        assert_eq!(layer.floaties.keys().copied().collect::<Vec<_>>(), before);
+        assert_eq!(layer.barks.len(), 2);
+        // The entry with no floaty ended: no floaty goes.
+        layer.end_entries(|e| e == 1);
+        assert_eq!(layer.floaties.keys().copied().collect::<Vec<_>>(), before);
+        assert!(!layer.barks.contains_key(&2));
+    }
+
     /// `OffscreenIndicatorFloaty::Update` (0x00765210) over a frame: only a creature has an arrow, and its place is the
     /// owner's raised by its height alone (0x00696152), not the tenth above it the other floaties have.
     #[test]
