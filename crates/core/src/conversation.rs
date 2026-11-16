@@ -1755,6 +1755,44 @@ mod tests {
         assert_eq!(restore_order(5), [0, 4, 3, 2, 1]);
     }
 
+    /// `CClientExoApp::GetCreatureById` (0x005D58C0): an id naming a creature (type byte +0x14 == 6, 0x005D58EC..0x005D58F5)
+    /// gives that creature (slot +0x10, 0x005D58FC), so `EndEntry`'s look-at is cleared on it.
+    #[test]
+    fn get_creature_by_id_0x005d58c0_gives_the_creature_an_id_names() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        end_entry_look_ats(&mut world, a, b);
+        assert_eq!(world.talk_look_ats, [(a, None), (b, None)]);
+    }
+
+    /// `CClientExoApp::GetCreatureById` (0x005D58C0, JNZ at 0x005D58F5): an object that is no creature (a placeable, a
+    /// trigger, an item, an area) gives none.
+    #[test]
+    fn get_creature_by_id_0x005d58c0_gives_none_for_an_object_that_is_no_creature() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        for kind in [ObjectType::Placeable, ObjectType::Trigger, ObjectType::Item] {
+            let thing = world.add(kind, "t", "t", area, Vec3::ZERO);
+            end_entry_look_ats(&mut world, thing, area);
+            assert!(world.talk_look_ats.is_empty(), "{kind:?}");
+        }
+    }
+
+    /// `CClientExoApp::GetCreatureById` (0x005D58C0, JNZ at 0x005D58E3, JZ at 0x005D58EA): an id naming no object
+    /// (OBJECT_INVALID, an id never given) gives none, beside a creature that still gives itself.
+    #[test]
+    fn get_creature_by_id_0x005d58c0_gives_none_for_an_id_naming_no_object() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let npc = world.add(ObjectType::Creature, "npc", "npc", area, Vec3::ZERO);
+        end_entry_look_ats(&mut world, crate::OBJECT_INVALID, npc + 1000);
+        assert!(world.talk_look_ats.is_empty());
+        end_entry_look_ats(&mut world, crate::OBJECT_INVALID, npc);
+        assert_eq!(world.talk_look_ats, [(npc, None)]);
+    }
+
     /// `GameModeDialog::AbortConversation` (0x0068F470, JZ at 0x0068F4DD): an owner `GetCreatureById` (0x005D58C0) finds no
     /// creature for (a placeable, an id naming no object) has nothing resumed.
     #[test]
