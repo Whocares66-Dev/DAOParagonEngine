@@ -3303,6 +3303,71 @@ mod tests {
         assert_eq!(set, [("plt_act".to_string(), 2, true)]);
     }
 
+    /// A line whose action names plot `p`, flag `flag` and test 1.
+    fn acting_on_flag(flag: i32) -> L {
+        L {
+            action: C {
+                plot: "p".into(),
+                flag,
+                test: 1,
+                ..C::default()
+            },
+            ..L::default()
+        }
+    }
+
+    /// `GetLineActionPlotFlag` (0x007EFA00) answers the action struct's 0x300D dword whole (ReadDwordAt 0x004EBCF8): the
+    /// line's action sets that very flag of its plot, a flag past 16 bits included.
+    #[test]
+    fn get_line_action_plot_flag_0x007efa00_the_action_sets_the_whole_stored_flag() {
+        for flag in [3, 0x0001_0005] {
+            assert_eq!(
+                flags_set_taking(acting_on_flag(flag)),
+                [("p".to_string(), flag, true)],
+                "flag {flag}"
+            );
+        }
+    }
+
+    /// A line without an action struct answers flag 0 (`JZ` at 0x007EFA40 to `XOR EAX,EAX` at 0x007EFA79).
+    #[test]
+    fn get_line_action_plot_flag_0x007efa00_a_line_without_an_action_gives_flag_zero() {
+        let l = L::default();
+        assert_eq!(l.action().flag(), 0);
+        assert!(flags_set_taking(l).is_empty());
+    }
+
+    /// An action struct without the flag field answers ReadDword's default, 0 (stored at 0x007EFA50), passed on as any
+    /// other flag: the action sets flag 0 of its plot to its test.
+    #[test]
+    fn get_line_action_plot_flag_0x007efa00_a_missing_flag_sets_flag_zero() {
+        let l = L {
+            action: C {
+                plot: "p".into(),
+                test: 1,
+                ..C::default()
+            },
+            ..L::default()
+        };
+        assert_eq!(flags_set_taking(l), [("p".to_string(), 0, true)]);
+    }
+
+    /// The flag is the action struct's (`PUSH 0x2FB1` at 0x007EFA15), not the condition's (0x2FB0): the condition's flag
+    /// of the same plot is not the one set.
+    #[test]
+    fn get_line_action_plot_flag_0x007efa00_reads_the_action_not_the_condition() {
+        let l = L {
+            condition: C {
+                plot: "p".into(),
+                flag: 9,
+                test: 0,
+                ..C::default()
+            },
+            ..acting_on_flag(4)
+        };
+        assert_eq!(flags_set_taking(l), [("p".to_string(), 4, true)]);
+    }
+
     /// Scripts that note the conversation parameter each script sees when it runs, and answer 1.
     #[derive(Default)]
     struct SeesParameter {
