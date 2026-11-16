@@ -152,18 +152,100 @@ impl Turn {
 /// active byte +0x2C5, 0x006BE4F0 no mode controller, 0x006BE51C a participant of the conversation playing, and a creature
 /// the pass did not take: [`crate::creature_update::updates`]); else its [`Turn`], the blocks decided in the function's order.
 pub fn turn_of(world: &World, id: u32) -> Option<Turn> {
-    if !crate::creature_update::updates(world, id) {
-        return None;
-    }
+    crate::creature_update::updates(world, id).then(|| blocks(world, id))
+}
+
+/// The blocks of an update that is past its head, in the function's order.
+fn blocks(world: &World, id: u32) -> Turn {
     let state = |key: &str| world.get(id).and_then(|o| o.state.get(key).copied()).unwrap_or(0);
     let combatant_block = state("combatant") == 0; // 0x006BE77F `CMP [ESI+0xBD4], 0`
-    Some(Turn {
+    Turn {
         id,
         ambient: crate::creature_update::ambient_branch(world, id),
         combatant_block,
         statue_block: combatant_block && state("statue") == 0, // 0x006BE7A9 `CMP byte [ESI+0xC94], 0`
         controlled: crate::party::controlled(world) == id,
-    })
+    }
+}
+
+/// A creature's update called out of the pass's order, as it stood at the call ([`update_out_of_turn`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Owed {
+    pub id: u32,
+    /// What its `ObjectTimer` read at the call (+8, 0x006BE59A): the milliseconds since its last update, the time a
+    /// conversation held it included.
+    pub ms: f32,
+    /// Whether the mode at the call perceives (its slot +0x4C, asked at 0x006BE786): the dialogue mode does not.
+    pub perceives: bool,
+}
+
+/// `CCCreature::Update` (0x006BE4B0) called on a creature directly, through its slot 0x15C, and not by the pass
+/// (`Conversation::SendAmbientContinue` 0x007F26F0 at 0x007F27B3). Its head is asked here, at the call: nothing for a
+/// creature that is not active (+0x2C5, 0x006BE4D9) or, in the dialogue mode, one `GameModeDialog::IsParticipant` names
+/// (0x006BE51C), which names none while the conversation is deleted or the mode left: a participant released as its
+/// conversation ends is updated, one released between two lines is not. The AI level lists and the time slice are the
+/// pass's and are not asked. Past the head the creature's `ObjectTimer` is read and set (0x006BE58D): the update is given
+/// all the time since its last one, and the pass's next counts from here.
+///
+/// The update itself is owed to the world pass, whose hosts hold its parts (the twitch, the approach timer, the commands'
+/// step): it runs whole at the head of the next pass ([`take_owed`]), not inside the call.
+pub fn update_out_of_turn(world: &mut World, id: u32) {
+    use crate::interface::GameMode;
+    if !world
+        .get(id)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature && o.active)
+    {
+        return;
+    }
+    let dialogue = world.interface.game_mode == GameMode::Dialog;
+    if dialogue && world.is_participant(id) {
+        return;
+    }
+    let ms = world.slice.object_timer_update(id);
+    world.owed_updates.push(Owed {
+        id,
+        ms,
+        perceives: !dialogue,
+    });
+}
+
+/// The updates called out of the pass's order since the last pass ([`update_out_of_turn`]), in the order they were called:
+/// the host runs each whole ([`owed_part`], [`owed_statue_block`], [`after_statue_block`], its own parts between them as in
+/// a turn of the pass, then [`end_owed`]) once the pass is begun and before it takes its first creature.
+pub fn take_owed(world: &mut World) -> Vec<Owed> {
+    std::mem::take(&mut world.owed_updates)
+}
+
+/// [`ambient_part`] of an owed update: its blocks decided (the head was passed at the call; `None` only for a creature gone
+/// or made inactive since), the creature due with the time its timer read at the call, then the ambient branch.
+pub fn owed_part(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, done: &mut Dispatched) -> Option<Turn> {
+    let id = owed.id;
+    if !f
+        .world
+        .get(id)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature && o.active)
+    {
+        return None;
+    }
+    f.world.slice.begin_out_of_turn(id, owed.ms);
+    let turn = blocks(f.world, id);
+    if turn.ambient
+        && let Some(scripts) = f.scripts.as_deref_mut()
+    {
+        crate::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
+    }
+    Some(turn)
+}
+
+/// [`statue_block`] of an owed update: perception only where the mode at the call perceived.
+pub fn owed_statue_block(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, turn: Turn, host: &dyn CreatureHost) {
+    let perception = frame.perception.as_ref().filter(|_| owed.perceives);
+    statue_block_with(f, frame.frame_ms, perception, turn, host);
+}
+
+/// An owed update is over: the creature is the pass's again, to be taken at its own turn with the time since the call.
+pub fn end_owed(world: &mut World, owed: &Owed) {
+    world.slice.end_out_of_turn(owed.id);
 }
 
 /// The head of a creature's update at its turn (V8b): its [`Turn`] decided ([`turn_of`]; with `None` the update returns and
@@ -183,7 +265,19 @@ pub fn ambient_part(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Di
 /// The update of one creature from its effects through the statue block's melee rings (V8c to V8f), at its turn: each block
 /// run as its [`Turn`] says, the parts testing none of its conditions.
 pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn CreatureHost) {
-    let (id, ms) = (turn.id, frame.frame_ms);
+    statue_block_with(f, frame.frame_ms, frame.perception.as_ref(), turn, host);
+}
+
+/// [`statue_block`] with the frame's milliseconds and the perception's frame the update runs with (none where its mode does
+/// not perceive).
+fn statue_block_with(
+    f: &mut Functions<'_>,
+    ms: f32,
+    perception: Option<&PerceptionFrame>,
+    turn: Turn,
+    host: &dyn CreatureHost,
+) {
+    let id = turn.id;
     // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
     crate::effects::age_effects(f, id);
     if let Some(data) = f.data {
@@ -193,7 +287,7 @@ pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn
     crate::combat::decay::decay_corpse_hidden(f, id, crate::ai_slice::secs_of_ms(ms));
     // V8e: perception in the Combatant block (0x006BE786, the mode's slot +0x4C).
     if turn.combatant_block
-        && let Some(perception) = &frame.perception
+        && let Some(perception) = perception
     {
         let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
         let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
@@ -311,6 +405,15 @@ pub fn update_creatures(
     let Some(frame) = begin(f.world, frame_ms, loading, perceives, host) else {
         return done;
     };
+    // The updates called out of the pass's order since the last pass, each whole, before the levels' walk.
+    for owed in take_owed(f.world) {
+        if let Some(turn) = owed_part(f, &frame, &owed, &mut done) {
+            owed_statue_block(f, &frame, &owed, turn, host);
+            after_statue_block(f, &frame, owed.id, &mut done);
+            step(f, owed.id);
+        }
+        end_owed(f.world, &owed);
+    }
     while let Some(id) = crate::ai_slice::next_creature(f.world) {
         if f.world
             .get(id)
@@ -507,6 +610,40 @@ mod tests {
     fn frame(w: &mut World, ms: f32) {
         let mut f = Functions::new(w);
         update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+    }
+
+    /// `CCCreature::Update` (0x006BE4B0) called on a creature directly (`Conversation::SendAmbientContinue` 0x007F26F0 at
+    /// 0x007F27B3) is a whole update of its own, its commands' step included (0x006BE958), given the time its `ObjectTimer`
+    /// read at the call (0x006BE58D): the frames a conversation held the creature. It is not the pass's turn: the pass
+    /// then updates the creature again at its own turn, with the time since the call.
+    #[test]
+    fn update_0x006be4b0_called_out_of_turn_runs_whole_with_the_held_time_before_the_pass_takes_the_creature() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let c = creature(&mut w, "c", 1);
+        w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
+        for _ in 0..2 {
+            frame(&mut w, 16.0);
+        }
+        let before = w.get(c).unwrap().creature.timers.heartbeat_s;
+        w.frozen.insert(c);
+        for _ in 0..5 {
+            frame(&mut w, 16.0);
+        }
+        w.frozen.clear();
+        assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, before, "held: no update");
+        crate::conversation::send_ambient_continue(&mut Functions::new(&mut w), c);
+        let mut stepped = Vec::new();
+        update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |f, id| {
+            stepped.push((id, f.world.update_ms(id, 0.0)))
+        });
+        assert_eq!(stepped.first(), Some(&(c, 80.0)), "first, with the five frames held");
+        let own: Vec<f32> = stepped.iter().filter(|(id, _)| *id == c).map(|(_, ms)| *ms).collect();
+        assert_eq!(own, [80.0, 16.0], "then its turn of the pass, counted from the call");
+        // The heartbeat's clock (+0xC9C) counted both updates' seconds (0x006BE89C).
+        let counted = before + crate::ai_slice::secs_of_ms(80.0) + crate::ai_slice::secs_of_ms(16.0);
+        assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, counted);
+        assert!(take_owed(&mut w).is_empty(), "run once");
     }
 
     /// Fixture: a scripted effect type, one with no native remove handler, so its end raises REMOVE_EFFECT.

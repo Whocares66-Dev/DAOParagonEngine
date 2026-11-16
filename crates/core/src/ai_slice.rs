@@ -388,8 +388,34 @@ impl SliceState {
     /// calls it at 0x007F2B0B on the creature's timer (+0x2B8): the timer is set to the world clock now (its first branch sets
     /// it the same way), so the creature's next update counts from here and is not handed the time it was held. What it
     /// writes to +8 is not read before that update writes it again (0x006BE58D), so this frame's grant is left as it is.
-    pub fn object_timer_update(&mut self, id: u32) {
-        self.last_ms.insert(id, self.clock_ms);
+    ///
+    /// Answers what it writes to +8, the whole milliseconds since the timer was last set (`SubtractTimes` 0x00A35ED0 at
+    /// 0x006FA240), which the creature's update out of the pass reads (0x006BE59A, [`crate::world_update::update_out_of_turn`]);
+    /// 0 for a timer not yet set, whose first branch writes no +8 (0x006FA211).
+    pub fn object_timer_update(&mut self, id: u32) -> f32 {
+        let now = self.clock_ms;
+        let dt = self
+            .last_ms
+            .get(&id)
+            .map_or(0.0, |last| (now.floor() - last.floor()) as f32);
+        self.last_ms.insert(id, now);
+        dt
+    }
+
+    /// A creature's update run out of the pass's order ([`crate::world_update::owed_part`]) is given `ms`, what its
+    /// `ObjectTimer` read where the update was called: due, with that time, until [`SliceState::end_out_of_turn`].
+    pub(crate) fn begin_out_of_turn(&mut self, id: u32, ms: f32) {
+        self.due.get_or_insert_with(Default::default).insert(id);
+        self.dt_ms.insert(id, ms);
+    }
+
+    /// The update out of the pass's order is over: the creature is as the pass has it, not yet taken this frame (the owed
+    /// updates run before the levels' walk).
+    pub(crate) fn end_out_of_turn(&mut self, id: u32) {
+        if let Some(due) = self.due.as_mut() {
+            due.remove(&id);
+        }
+        self.dt_ms.remove(&id);
     }
 
     /// [`SliceState::update_ms`] in seconds ([`secs_of_ms`]), the frame's when no pass has been made.

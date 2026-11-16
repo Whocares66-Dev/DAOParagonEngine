@@ -856,6 +856,16 @@ pub const AMBIENT_CONTINUE: i32 = 1026;
 /// exe delivers it at once (`AIMaster::DeliverNow`, 0x007F2764, which processes it before it returns, 0x0064ADD0): the
 /// creature's ambient handler runs inside the call, before the slot 0x15C call that follows (a creature without ENABLED is
 /// put back on pause, DAOLib AI.md).
+///
+/// That call (0x007F27B3) is the creature's own update, `CCCreature::Update` 0x006BE4B0 (slot 0x15C of the creature, the one
+/// the world pass runs; `ReleaseLookAt` sends this to creatures only), out of the pass's order
+/// ([`crate::world_update::update_out_of_turn`]): where the release is a conversation's end (`~Conversation` 0x007F0F50 has
+/// set +0x94, so the creature is no longer a participant) it runs with all the time the conversation held the creature,
+/// before `ReleaseLookAt` sets the timer again (0x007F2B0B); where the creature is still a participant (a release between
+/// two lines) it returns at its head.
+///
+/// Left out: the returns with no application or no AIMaster (0x007F2729, 0x007F2737), which a running game always has.
+/// The update is not run inside this call but at the head of the next world pass, whose hosts hold its parts.
 pub fn send_ambient_continue(f: &mut crate::vm::functions::Functions<'_>, creature: u32) {
     if creature == crate::OBJECT_INVALID {
         return;
@@ -865,6 +875,7 @@ pub fn send_ambient_continue(f: &mut crate::vm::functions::Functions<'_>, creatu
     e.creator = creature;
     e.objects = vec![creature];
     f.run_event_script(creature, e);
+    crate::world_update::update_out_of_turn(f.world, creature); // CALL EDX at 0x007F27B3
 }
 
 /// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at 0x004E85F2, registers it
@@ -921,7 +932,8 @@ impl crate::vm::functions::Functions<'_> {
     ///   the party pool is sent AMBIENT_CONTINUE (`SendAmbientContinue` 0x007F26F0); any other has the pause made current
     ///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game always has.
     /// - The creature's `ObjectTimer` set to now (`ObjectTimer::Update` 0x006FA1D0 at 0x007F2B0B,
-    ///   [`crate::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update.
+    ///   [`crate::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update in
+    ///   the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
     /// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
     ///
     /// What it plays is handed to the host in `World::release_shown`, with `current`, the creature's row before the release
@@ -2044,6 +2056,155 @@ mod tests {
         crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
         assert_eq!(world.update_ms(released, 16.0), 16.0, "counted from the release");
         assert_eq!(world.update_ms(held, 16.0), 96.0, "the held time handed back");
+    }
+
+    /// Fixture: one frame of the world's clock, in milliseconds.
+    const FRAME_MS: f32 = 16.0;
+    /// Fixture: the frames a creature is held for.
+    const HELD_FRAMES: usize = 5;
+
+    /// A world whose pass has run twice, with an active creature of AI level 1 in the hero's area that has then been held
+    /// (its update returning at its head, 0x006BE51C) for [`HELD_FRAMES`] frames and is held no more.
+    fn held_creature() -> (World, u32) {
+        let mut world = World::default();
+        world.slice.set_clock(|| 0);
+        let area = world.get(world.hero()).unwrap().area;
+        let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        let o = world.get_mut(c).unwrap();
+        o.active = true;
+        o.state.insert("ai_level".into(), 1);
+        for _ in 0..2 {
+            crate::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
+        }
+        world.frozen.insert(c);
+        for _ in 0..HELD_FRAMES {
+            crate::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
+        }
+        world.frozen.clear();
+        (world, c)
+    }
+
+    /// `SendAmbientContinue` (0x007F26F0) does nothing for a null creature (`JZ` at 0x007F271C): no event, no update.
+    #[test]
+    fn send_ambient_continue_0x007f26f0_a_null_creature_gets_nothing() {
+        let mut world = World::default();
+        let before = world.queue_len();
+        send_ambient_continue(
+            &mut crate::vm::functions::Functions::new(&mut world),
+            crate::OBJECT_INVALID,
+        );
+        assert_eq!(world.queue_len(), before);
+        assert!(crate::world_update::take_owed(&mut world).is_empty());
+    }
+
+    /// The event is 0x402 (0x007F2765) to the creature, which is its creator (+0x24, 0x007F2773), its target (+0x28,
+    /// 0x007F2791) and its object 0 (`SetObject(0, id)` at 0x007F2780).
+    #[test]
+    fn send_ambient_continue_0x007f26f0_sends_0x402_with_the_creature_as_creator_target_and_object_0() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        send_ambient_continue(&mut crate::vm::functions::Functions::new(&mut world), c);
+        let (to, q) = world.next_due_to().expect("the event, due now with no script runner");
+        assert_eq!(AMBIENT_CONTINUE, 0x402);
+        assert_eq!(
+            (to, q.event.kind, q.event.creator, q.event.target),
+            (c, AMBIENT_CONTINUE, c, c)
+        );
+        assert_eq!(q.event.objects, [c]);
+        assert!(world.next_due_to().is_none(), "one event");
+    }
+
+    /// `AIMaster::DeliverNow` (0x0064AD80, CALL at 0x007F27A4) runs the event before it returns: with a script runner the
+    /// creature's handler has run inside the call and nothing is left queued.
+    #[test]
+    fn send_ambient_continue_0x007f26f0_delivers_the_event_at_once() {
+        use crate::vm::commands::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
+        use crate::vm::machine::{Op, Script};
+        use crate::vm::value::Value;
+        use std::sync::Arc;
+        /// The creature's script: PrintString(IntToString(GetCommandType(GetCurrentCommand(OBJECT_SELF))), 0).
+        struct Handler(Arc<Script>);
+        impl crate::vm::events::Scripts for Handler {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == "npc_events").then(|| self.0.clone())
+            }
+        }
+        let action = |command, args| Op::Action { command, args };
+        let mut scripts = Handler(Arc::new(Script::assemble(
+            "npc_events",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::SelfObject,
+                action(GET_CURRENT_COMMAND, 1),
+                action(GET_COMMAND_TYPE, 1),
+                action(INT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                Op::Retn,
+            ],
+        )));
+        let mut world = World::default();
+        let area = world.get(world.hero()).unwrap().area;
+        let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        world.get_mut(c).unwrap().script = "npc_events".into();
+        let mut f = crate::vm::functions::Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        send_ambient_continue(&mut f, c);
+        assert_eq!(f.log.len(), 1, "the handler printed inside the call: {:?}", f.log);
+        assert!(!f.log[0].starts_with("event"), "it ran without failing: {:?}", f.log);
+        assert!(!world.has_queued(AMBIENT_CONTINUE), "nothing waits for the dispatcher");
+    }
+
+    /// The call at 0x007F27B3 is the creature's own update (`CCCreature::Update` 0x006BE4B0, its slot 0x15C). For an active
+    /// creature that is no participant its `ObjectTimer` is read (0x006BE58D): the update is given all the time since the
+    /// creature's last one, the frames it was held, and the pass's next update counts from the call.
+    #[test]
+    fn send_ambient_continue_0x007f26f0_updates_the_creature_with_the_time_it_was_held() {
+        let (mut world, c) = held_creature();
+        send_ambient_continue(&mut crate::vm::functions::Functions::new(&mut world), c);
+        assert_eq!(
+            crate::world_update::take_owed(&mut world),
+            [crate::world_update::Owed {
+                id: c,
+                ms: FRAME_MS * HELD_FRAMES as f32,
+                perceives: true,
+            }]
+        );
+        crate::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
+        assert_eq!(world.update_ms(c, FRAME_MS), FRAME_MS, "counted from the call");
+    }
+
+    /// `CCCreature::Update` (0x006BE4B0) returns at its head for a creature that is not active (+0x2C5, 0x006BE4D9) and, in
+    /// the dialogue mode, for one `GameModeDialog::IsParticipant` names (0x006BE51C), before its timer is read. While the
+    /// conversation is deleted (`~Conversation` 0x007F0F50 sets +0x94 at 0x007F0F80 before it releases) the creature is no
+    /// participant: the update runs, in a mode that does not perceive, with the held time the calls before it left unread.
+    #[test]
+    fn send_ambient_continue_0x007f26f0_updates_no_inactive_creature_and_no_participant() {
+        let (mut world, c) = held_creature();
+        world.get_mut(c).unwrap().active = false;
+        send_ambient_continue(&mut crate::vm::functions::Functions::new(&mut world), c);
+        assert!(
+            crate::world_update::take_owed(&mut world).is_empty(),
+            "not active: no update"
+        );
+        world.get_mut(c).unwrap().active = true;
+        world.switch_mode(crate::interface::GameMode::Explore, true);
+        world.switch_mode(crate::interface::GameMode::Dialog, true);
+        world.frozen.insert(c);
+        send_ambient_continue(&mut crate::vm::functions::Functions::new(&mut world), c);
+        assert!(
+            crate::world_update::take_owed(&mut world).is_empty(),
+            "a participant: no update"
+        );
+        world.conversation_ending = true;
+        send_ambient_continue(&mut crate::vm::functions::Functions::new(&mut world), c);
+        assert_eq!(
+            crate::world_update::take_owed(&mut world),
+            [crate::world_update::Owed {
+                id: c,
+                ms: FRAME_MS * HELD_FRAMES as f32,
+                perceives: false,
+            }]
+        );
     }
 
     /// The ground is asked from the creature's own z (+0x128 stored into the place at 0x006A5E4C), which `GroundHeight`

@@ -192,6 +192,95 @@ impl Core<'_, '_> {
     }
 }
 
+/// One creature's update, whole (`CCCreature::Update` 0x006BE4B0): the core's parts and the host's schedules in the
+/// function's order. `owed` is an update called out of the pass's order
+/// ([`paragon_core::world_update::update_out_of_turn`]), whose head was passed at the call; with none it is the pass's turn.
+fn creature_update(
+    world: &mut World,
+    core: &mut SystemState<Core>,
+    frame: &paragon_core::world_update::Frame,
+    doors: &[paragon_core::room_rules::Door],
+    entities: &std::sync::Arc<HashMap<u32, Vec<Entity>>>,
+    id: u32,
+    owed: Option<&paragon_core::world_update::Owed>,
+) {
+    // V8b: the turn decided at the update's head, the ambient branch, then the twitch's first place. With no turn the
+    // update returns at its head (0x006BE4D9-0x006BE51C): none of it runs, the host's parts and the step included.
+    let mut turn = None;
+    core.get_mut(world)
+        .expect("the world pass's resources")
+        .turn(|f, done| {
+            turn = match owed {
+                Some(owed) => paragon_core::world_update::owed_part(f, frame, owed, done),
+                None => paragon_core::world_update::ambient_part(f, frame, id, done), // CALL 0x0064B169
+            }
+        });
+    core.apply(world);
+    let Some(turn) = turn else {
+        return;
+    };
+    let bodies = entities.get(&id).cloned().unwrap_or_default();
+    let mut c = core.get_mut(world).expect("the world pass's resources");
+    let playing = c.playing(&bodies);
+    let dying = c.world.0.dying.iter().any(|d| d.creature == id);
+    world.insert_resource(PassCreature {
+        id,
+        entities: bodies,
+        turn,
+        bodies: entities.clone(),
+    });
+    let twitch_first = turn.twitch_in_ambient(); // CALL 0x006BE6D2
+    if twitch_first {
+        run_timed(world, id, "twitch", CreatureTwitch);
+    }
+    // V8c to V8f: the effects, the decay, perception and the statue block to its rings.
+    {
+        let mut c = core.get_mut(world).expect("the world pass's resources");
+        let Core {
+            world: sw,
+            install,
+            cache,
+            talks,
+            ground,
+            placeables,
+            grid,
+            ..
+        } = &mut c;
+        let host = Host {
+            ground: ground.as_deref(),
+            placeables: placeables.as_deref().map(|p| &p.0),
+            doors,
+            grid: grid.as_deref(),
+            playing,
+        };
+        with_functions(sw, &install.0, cache, talks.as_deref(), |f| match owed {
+            Some(owed) => paragon_core::world_update::owed_statue_block(f, frame, owed, turn, &host),
+            None => paragon_core::world_update::statue_block(f, frame, turn, &host),
+        });
+        // The deaths the turn finished are DEATH (4) delivered by the host, not through the queue: traced as the queued
+        // ones are.
+        if dying && !c.world.0.dying.iter().any(|d| d.creature == id) {
+            let script = c.world.0.get(id).map(|o| o.script.clone()).unwrap_or_default();
+            let now = c.world.0.now;
+            c.trace.push(format!("{now:.2} s: event 4 to {id}: {script}"));
+        }
+    }
+    core.apply(world);
+    // The statue block's host part (the approach timer, the party's update), then the twitch's second place.
+    if turn.statue_block {
+        run_timed(world, id, "statue", CreatureStatue);
+    }
+    let twitch_second = turn.twitch_in_statue_block(); // CALL 0x006BE884
+    if twitch_second {
+        run_timed(world, id, "twitch", CreatureTwitch);
+    }
+    core.get_mut(world)
+        .expect("the world pass's resources")
+        .turn(|f, done| paragon_core::world_update::after_statue_block(f, frame, id, done));
+    core.apply(world);
+    run_timed(world, id, "step", CreatureStep);
+}
+
 /// The world pass's creatures, each updated whole in turn (the module's head).
 pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) {
     if !world.contains_resource::<crate::world::level::Install>() || !world.contains_resource::<ScriptWorld>() {
@@ -235,6 +324,18 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
     }
     let entities = std::sync::Arc::new(entities);
     world.init_resource::<PassCreature>();
+    // The updates called out of the pass's order since the last pass (a release's, `SendAmbientContinue` 0x007F26F0 at
+    // 0x007F27B3), each whole with the time its timer read at the call, before the levels' walk.
+    let owed =
+        paragon_core::world_update::take_owed(&mut core.get_mut(world).expect("the world pass's resources").world.0);
+    for owed in owed {
+        creature_update(world, core, &frame, &doors, &entities, owed.id, Some(&owed));
+        paragon_core::world_update::end_owed(
+            &mut core.get_mut(world).expect("the world pass's resources").world.0,
+            &owed,
+        );
+        core.apply(world);
+    }
     loop {
         let mut c = core.get_mut(world).expect("the world pass's resources");
         let Some(id) = paragon_core::ai_slice::next_creature(&mut c.world.0) else {
@@ -250,73 +351,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
             core.apply(world);
             continue;
         }
-        // V8b: the turn decided at the update's head, the ambient branch, then the twitch's first place. With no turn the
-        // update returns at its head (0x006BE4D9-0x006BE51C): none of it runs, the host's parts and the step included.
-        let mut turn = None;
-        c.turn(|f, done| turn = paragon_core::world_update::ambient_part(f, &frame, id, done)); // CALL 0x0064B169
-        core.apply(world);
-        let Some(turn) = turn else {
-            continue;
-        };
-        let bodies = entities.get(&id).cloned().unwrap_or_default();
-        let mut c = core.get_mut(world).expect("the world pass's resources");
-        let playing = c.playing(&bodies);
-        let dying = c.world.0.dying.iter().any(|d| d.creature == id);
-        world.insert_resource(PassCreature {
-            id,
-            entities: bodies,
-            turn,
-            bodies: entities.clone(),
-        });
-        let twitch_first = turn.twitch_in_ambient(); // CALL 0x006BE6D2
-        if twitch_first {
-            run_timed(world, id, "twitch", CreatureTwitch);
-        }
-        // V8c to V8f: the effects, the decay, perception and the statue block to its rings.
-        {
-            let mut c = core.get_mut(world).expect("the world pass's resources");
-            let Core {
-                world: sw,
-                install,
-                cache,
-                talks,
-                ground,
-                placeables,
-                grid,
-                ..
-            } = &mut c;
-            let host = Host {
-                ground: ground.as_deref(),
-                placeables: placeables.as_deref().map(|p| &p.0),
-                doors: &doors,
-                grid: grid.as_deref(),
-                playing,
-            };
-            with_functions(sw, &install.0, cache, talks.as_deref(), |f| {
-                paragon_core::world_update::statue_block(f, &frame, turn, &host)
-            });
-            // The deaths the turn finished are DEATH (4) delivered by the host, not through the queue: traced as the queued
-            // ones are.
-            if dying && !c.world.0.dying.iter().any(|d| d.creature == id) {
-                let script = c.world.0.get(id).map(|o| o.script.clone()).unwrap_or_default();
-                let now = c.world.0.now;
-                c.trace.push(format!("{now:.2} s: event 4 to {id}: {script}"));
-            }
-        }
-        core.apply(world);
-        // The statue block's host part (the approach timer, the party's update), then the twitch's second place.
-        if turn.statue_block {
-            run_timed(world, id, "statue", CreatureStatue);
-        }
-        let twitch_second = turn.twitch_in_statue_block(); // CALL 0x006BE884
-        if twitch_second {
-            run_timed(world, id, "twitch", CreatureTwitch);
-        }
-        core.get_mut(world)
-            .expect("the world pass's resources")
-            .turn(|f, done| paragon_core::world_update::after_statue_block(f, &frame, id, done));
-        core.apply(world);
-        run_timed(world, id, "step", CreatureStep);
+        creature_update(world, core, &frame, &doors, &entities, id, None);
     }
     // The module's area list steps one area (`CCModule::UpdateAreaList` calls `CSAreaList::UpdateStep` at 0x005FE20D, after the
     // levels' walk).

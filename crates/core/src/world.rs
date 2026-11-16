@@ -1779,6 +1779,10 @@ pub struct World {
     /// model to play, with its current row before the release where the caller knows it: for the host to play on the
     /// creature's entity, as `instant_visuals` and `death_notices` hand theirs over.
     pub release_shown: Vec<(u32, crate::conversation::ReleaseShown, Option<i32>)>,
+    /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's slot
+    /// 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its `ObjectTimer`
+    /// read at the call: the world pass runs them whole before its levels' walk ([`crate::world_update::take_owed`]).
+    pub(crate) owed_updates: Vec<crate::world_update::Owed>,
     /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`, an
     /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
     /// are the host's (its ambient manager), which ends each one a request takes, in order, and takes the list.
@@ -2051,6 +2055,7 @@ impl Default for World {
             removed_projectiles: Vec::new(),
             combat_changes: Vec::new(),
             release_shown: Vec::new(),
+            owed_updates: Vec::new(),
             bark_clears: Vec::new(),
             bark_buckets: crate::conversation::BarkBuckets::default(),
             vfx_removals: Vec::new(),
@@ -3912,8 +3917,10 @@ impl World {
     /// With none open, whether the dialogue's own cutscene player (+0x208) has the object bound (`CutscenePlayer::IsObjectBound`
     /// 0x007D05B0, at 0x0068CC56: `scene_bound`, which the host keeps empty while a conversation is open). The list is empty
     /// with no conversation, so of the two sets only the one the exe asks holds anything, and the answer is their union.
-    /// `CCCreature::Update`'s ask (0x006BE500) is [`Self::is_frozen`], the list without the two flags: no creature is
-    /// updated inside the leave or the deletion, both made within one switch.
+    /// `CCCreature::Update`'s ask (0x006BE500) in the pass is [`Self::is_frozen`], the list without the two flags: the pass
+    /// updates no creature inside the leave or the deletion, both made within one switch. The update a release calls there
+    /// itself (`SendAmbientContinue` 0x007F26F0 at 0x007F27B3) asks this, flags included
+    /// ([`crate::world_update::update_out_of_turn`]).
     pub fn is_participant(&self, o: u32) -> bool {
         !self.dialog_leaving && !self.conversation_ending && (self.frozen.contains(&o) || self.scene_bound.contains(&o))
     }
