@@ -361,6 +361,13 @@ pub(crate) fn anim_type_has_flag(data: &dyn crate::world::game::Data, row: i32, 
     row != 0 && data.m2da_int(0, "Type", row, "").is_some_and(|t| t & mask != 0)
 }
 
+/// `CCPlaceable::IsPickable` (slot 0x190, 0x00750ED0): the interactive byte (+0x42C) with its rooms' state (+0x6E4) in view
+/// ([`crate::room_rules::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194 ([`is_usable_now`]). An
+/// absent interactive flag reads as interactive.
+pub fn is_pickable(o: &crate::world::Object) -> bool {
+    o.state.get("interactive").copied().unwrap_or(1) != 0 && crate::room_rules::placeable_room_in_view(o)
+}
+
 /// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): the interactive byte (+0x42C) with the transition byte (+0x6CC) clear, which
 /// the pick asks of a placeable that passed its view test (slot 0x190). An absent interactive flag reads as interactive.
 pub fn is_usable_now(o: &crate::world::Object) -> bool {
@@ -3452,6 +3459,55 @@ mod placeable_rule_tests {
         w.get_mut(p).unwrap().state.insert("interactive", 1);
         w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
         assert!(!is_usable_now(w.get(p).unwrap()));
+    }
+
+    /// 0x00750ED7: the interactive byte (+0x42C) 0 jumps to the XOR at 0x00750EE6, so the answer is 0 whatever the rooms' state.
+    #[test]
+    fn is_pickable_0x00750ed0_a_placeable_not_interactive_is_never_pickable() {
+        use crate::room_rules::{IN_VIEW, NEVER_SEEN, ROOM_SEEN_STATE, SEEN_BEFORE};
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        w.get_mut(p).unwrap().state.insert("interactive", 0);
+        for s in [NEVER_SEEN, IN_VIEW, SEEN_BEFORE] {
+            w.get_mut(p).unwrap().state.insert(ROOM_SEEN_STATE, i32::from(s));
+            assert!(!crate::placeable_is_pickable(w.get(p).unwrap()), "rooms' state {s}");
+        }
+    }
+
+    /// 0x00750EDE: an interactive placeable whose rooms' state (+0x6E4) is 1, in view, takes the JZ to the RET with 1.
+    #[test]
+    fn is_pickable_0x00750ed0_an_interactive_placeable_in_view_is_pickable() {
+        use crate::room_rules::{IN_VIEW, ROOM_SEEN_STATE};
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        w.get_mut(p).unwrap().state.insert("interactive", 1);
+        w.get_mut(p).unwrap().state.insert(ROOM_SEEN_STATE, i32::from(IN_VIEW));
+        assert!(crate::placeable_is_pickable(w.get(p).unwrap()));
+    }
+
+    /// 0x00750EE4: an interactive placeable whose rooms' state is not 1 (never seen, seen before but out of view) falls
+    /// through to the XOR, 0.
+    #[test]
+    fn is_pickable_0x00750ed0_an_interactive_placeable_out_of_view_is_not_pickable() {
+        use crate::room_rules::{NEVER_SEEN, ROOM_SEEN_STATE, SEEN_BEFORE};
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        w.get_mut(p).unwrap().state.insert("interactive", 1);
+        for s in [NEVER_SEEN, SEEN_BEFORE] {
+            w.get_mut(p).unwrap().state.insert(ROOM_SEEN_STATE, i32::from(s));
+            assert!(!crate::placeable_is_pickable(w.get(p).unwrap()), "rooms' state {s}");
+        }
+    }
+
+    /// The rooms' state +0x6E4 is what the update (0x0074D8C0, `SetRoomSeenState` 0x0074BDE0) stored: before any update it is
+    /// never seen, so a fresh interactive placeable is not pickable until an update finds its rooms in view.
+    #[test]
+    fn is_pickable_0x00750ed0_a_placeable_never_updated_is_not_pickable() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        w.get_mut(p).unwrap().state.insert("interactive", 1);
+        w.get_mut(p).unwrap().state.remove(crate::room_rules::ROOM_SEEN_STATE);
+        assert!(!crate::placeable_is_pickable(w.get(p).unwrap()));
     }
 
     /// `CCPlaceable::SetLocation` (0x00750B10) registers a door where the RoomIDs are not both -1 and differ (0x00750C19: one may be

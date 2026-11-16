@@ -420,8 +420,8 @@ pub use world::game::{Data, ObjectTemplate, PlaceableTransition};
 pub use world::interact as use_rules;
 pub use world::level_files;
 pub use world::objects::placeables::{
-    DOOR_OPEN_MASK, Shapes, is_usable_now, placeable_animation_done, placeable_shapes, set_collision_blocking,
-    shapes_of,
+    DOOR_OPEN_MASK, Shapes, is_pickable as placeable_is_pickable, is_usable_now, placeable_animation_done,
+    placeable_shapes, set_collision_blocking, shapes_of,
 };
 pub use world::objects::placeables::{
     IS_BODY_BAG, ModelNode, USE_POINT_NODE, action_unless_plot, can_perform_placeable_action, jump_point_of_placeable,

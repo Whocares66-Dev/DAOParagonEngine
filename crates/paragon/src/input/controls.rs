@@ -864,7 +864,7 @@ fn cursor_pick_traced(
 /// - passed over unless its byte +0x23C is set and its slot 0x190 answers true. A placeable's +0x23C is set by
 ///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0, `paragon_core::placeable_ai_update`) when its rooms are seen,
 ///   and its slot 0x190 (0x00750ED0) is its interactive byte +0x42C with its rooms' state +0x6E4 (0x0074BDE0, the same
-///   update) 1, in view (`paragon_core::room_rules::placeable_room_in_view`). A
+///   update) 1, in view (`paragon_core::placeable_is_pickable`). A
 ///   creature's +0x23C is its own (in a room under 0.7 dark, DAOLib dev/EFFECTS.md), here its being drawn (the bodies),
 ///   and its slot 0x190 (0x006BA810) `(+0x42C && !stealth +0x7F0) || +0x4F8`. So a placeable that is not interactive
 ///   is passed over, and the ray goes on through it to what is behind;
@@ -889,8 +889,8 @@ fn object_verdict(
             crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
         }),
         paragon_core::ObjectType::Placeable => {
-            let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
-            if o.shown_in_room && interactive && paragon_core::room_rules::placeable_room_in_view(o) {
+            // Slot 0x190 (`IsPickable` 0x00750ED0).
+            if o.shown_in_room && paragon_core::placeable_is_pickable(o) {
                 // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
                 // false and the walk ends with nothing picked.
                 let usable = paragon_core::is_usable_now(o); // 0x00750F90, called at 0x0070ED90
