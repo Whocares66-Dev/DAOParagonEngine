@@ -2868,6 +2868,83 @@ mod tests {
         assert!(scripts.ran.is_empty(), "{:?}", scripts.ran);
     }
 
+    /// `Conversation::Start`'s probe over `starts`, every line worded (text 0 alone is empty) so the line found opens.
+    fn start_probe(scripts: &mut dyn Scripts, lines: &[Option<L>], starts: &[u32]) -> StartProbe {
+        let mut world = World::default();
+        let mut passed = 0;
+        probe_start(
+            &mut world,
+            scripts,
+            0,
+            lines,
+            starts,
+            &mut HashSet::new(),
+            &mut passed,
+            |t| t == 0,
+        )
+    }
+
+    /// A worded NPC line whose condition runs `script`.
+    fn worded_if(script: &str) -> L {
+        L {
+            text: 7,
+            condition: scripted(script),
+            ..L::default()
+        }
+    }
+
+    /// `FirstAvailableStart` (0x007F14D0) gathers the starting list (12000) in its order (0x007F156E) and hands it to
+    /// `FirstAvailable` (0x007F1611): the first available start in that order opens, not the lowest index, and a line
+    /// outside the starting list is never a candidate.
+    #[test]
+    fn first_available_start_0x007f14d0_searches_the_starting_list_in_its_order() {
+        let lines = vec![Some(worded_if("yes")), Some(worded_if("no")), Some(worded_if("yes"))];
+        let mut scripts = Recorder::default();
+        assert_eq!(start_probe(&mut scripts, &lines, &[1, 2, 0]), StartProbe::Opening(2));
+        assert_eq!(scripts.ran, ["no", "yes"]);
+        let mut scripts = Recorder::default();
+        assert_eq!(start_probe(&mut scripts, &lines, &[1]), StartProbe::Refused);
+        assert_eq!(scripts.ran, ["no"], "lines 0 and 2 are not starts");
+    }
+
+    /// Only an NPC line opens (`FirstAvailable`'s 'NTRY' test, 0x007F11B5): a player reply among the starts is passed over,
+    /// its condition not run, though it would hold.
+    #[test]
+    fn first_available_start_0x007f14d0_passes_over_a_reply_among_the_starts() {
+        let start_reply = L {
+            player: true,
+            ..worded_if("yes")
+        };
+        let lines = vec![Some(start_reply), Some(worded(7))];
+        let mut scripts = Recorder::default();
+        assert_eq!(start_probe(&mut scripts, &lines, &[0, 1]), StartProbe::Opening(1));
+        assert!(scripts.ran.is_empty(), "{:?}", scripts.ran);
+        let mut scripts = Recorder::default();
+        assert_eq!(start_probe(&mut scripts, &lines, &[0]), StartProbe::Refused);
+    }
+
+    /// The starts after the first available one are not evaluated (`FirstAvailable` returns at 0x007F11C8).
+    #[test]
+    fn first_available_start_0x007f14d0_evaluates_no_start_after_the_one_found() {
+        let lines = vec![Some(worded_if("no")), Some(worded_if("yes")), Some(worded_if("no"))];
+        let mut scripts = Recorder::default();
+        assert_eq!(start_probe(&mut scripts, &lines, &[0, 1, 2]), StartProbe::Opening(1));
+        assert_eq!(scripts.ran, ["no", "yes"]);
+    }
+
+    /// An empty starting list (count 0, `JBE` at 0x007F1525) or one with no available NPC line answers -1: the start is
+    /// refused, nothing run for an empty list.
+    #[test]
+    fn first_available_start_0x007f14d0_refuses_with_no_available_start() {
+        let lines = vec![Some(worded_if("no")), Some(worded_if("missing"))];
+        let mut scripts = Recorder::default();
+        assert_eq!(start_probe(&mut scripts, &lines, &[]), StartProbe::Refused);
+        assert!(scripts.ran.is_empty());
+        let mut scripts = Recorder::default();
+        assert_eq!(start_probe(&mut scripts, &lines, &[0, 1]), StartProbe::Refused);
+        assert_eq!(scripts.ran, ["no", "missing"]);
+    }
+
     /// `Advance` (0x007F1910) reads the reply taken with GetLine. A reply that is no line ends the conversation, with
     /// no action run and nothing recorded as spoken.
     #[test]
