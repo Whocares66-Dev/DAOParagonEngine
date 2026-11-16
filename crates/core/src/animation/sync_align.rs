@@ -1387,4 +1387,151 @@ mod tests {
         assert!(r.reached && r.attacker);
         assert_eq!(r.dwarf_offset, 0.75);
     }
+
+    /// `SetRate` (0x007C1690): a rate within 1e-6 of zero (JNZ at 0x007C16AE) on a sync-align with no record (0x007C1749)
+    /// returns at once: no record is made, nothing is asked of the host. 1e-6 itself is zero.
+    #[test]
+    fn set_rate_zero_without_a_record_does_nothing() {
+        for rate in [0.0, EPS, -EPS, EPS / 2.0] {
+            let mut s = SyncAlign::new(1);
+            assert_eq!(s.set_rate(rate), RateEffects::default(), "{rate}");
+            assert!(s.record().is_none(), "{rate}");
+        }
+        let mut w = crate::World::default();
+        set_rate(&mut w, 1, 0.0);
+        assert!(w.sync_align(1).is_none());
+        assert!(w.sync_requests.is_empty());
+    }
+
+    /// `SetRate` (0x007C1690): a zero rate on a record whose rate is already 0 (JP at 0x007C1763) leaves the record as it is
+    /// (its creature too) and asks nothing.
+    #[test]
+    fn set_rate_zero_on_a_stopped_record_changes_nothing() {
+        let mut s = bound(1, 2);
+        s.record_mut().reached = true;
+        let before = s.clone();
+        assert_eq!(s.set_rate(0.0), RateEffects::default());
+        assert_eq!(s, before);
+        assert_eq!(s.record().unwrap().creature, Some(2));
+    }
+
+    /// `SetRate` (0x007C1690): a zero rate on a running record clears its creature (0x007C177A), a, b, reached and rate
+    /// (0x007C177F-0x007C1791), and the creature it named has its link (+0x748, its sync-align's partner) set to -1 (0x007C176D).
+    /// The dwarf offset and attacker byte are not touched.
+    #[test]
+    fn set_rate_zero_on_a_running_record_lets_go_of_its_creature() {
+        let mut w = crate::World::default();
+        w.sync_align_mut(2).partner = Some(1);
+        *w.sync_align_mut(1) = bound(1, 2);
+        {
+            let r = w.sync_align_mut(1).record_mut();
+            r.rate = AT_ONCE + 1.0;
+            r.reached = true;
+            r.dwarf_offset = 0.5;
+        }
+        set_rate(&mut w, 1, 0.0);
+        let r = w.sync_align(1).and_then(|s| s.record()).unwrap();
+        assert_eq!((r.creature, r.a, r.b), (None, None, None));
+        assert!(!r.reached);
+        assert_eq!(r.rate, 0.0);
+        assert!(r.attacker);
+        assert_eq!(r.dwarf_offset, 0.5);
+        assert_eq!(w.sync_align(2).unwrap().partner, None);
+        // A negative running rate is running too (|rate| > 0).
+        let mut s = bound(1, 2);
+        s.record_mut().rate = REVERSE_RATE;
+        assert_eq!(s.set_rate(0.0).unlink, Some(2));
+        assert_eq!(s.record().unwrap().rate, 0.0);
+        // A running record bound to no creature: nothing to unlink, the rest still cleared (0x007C1767).
+        let mut s = SyncAlign::new(1);
+        s.record_mut().rate = 1.0;
+        s.record_mut().a = Some(1);
+        let fx = s.set_rate(0.0);
+        assert_eq!(fx.unlink, None);
+        assert!(fx.clear_root_motion_flags);
+        assert_eq!(s.record().unwrap().a, None);
+    }
+
+    /// `SetRate` (0x007C1690): a zero rate on a running record clears the owner's root-motion bytes (+0x68..+0x6A of its
+    /// animation base, 0x007C17A8-0x007C17AE): the host is asked for the owner, and no rebase.
+    #[test]
+    fn set_rate_zero_on_a_running_record_clears_the_root_motion_flags() {
+        let mut w = crate::World::default();
+        *w.sync_align_mut(1) = bound(1, 2);
+        w.sync_align_mut(1).record_mut().rate = 1.0;
+        set_rate(&mut w, 1, 0.0);
+        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(1)]);
+    }
+
+    /// `SetRate` (0x007C1690): a non-zero rate gets the record (`GetRecord`, 0x007C16B5), made if none; a record missing its
+    /// creature, a or b (0x007C16BE-0x007C16CA) takes the rate 0 (0x007C1736), reached and the rest as they were.
+    #[test]
+    fn set_rate_on_a_record_missing_creature_a_or_b_stores_zero() {
+        let mut s = SyncAlign::new(1);
+        assert_eq!(s.set_rate(3.0), RateEffects::default());
+        assert_eq!(s.record(), Some(&Record::default()));
+        for clear in 0..3 {
+            let mut s = bound(1, 2);
+            s.record_mut().reached = true;
+            s.record_mut().rate = 1.0;
+            match clear {
+                0 => s.record_mut().creature = None,
+                1 => s.record_mut().a = None,
+                _ => s.record_mut().b = None,
+            }
+            for rate in [3.0, -3.0, AT_ONCE + 1.0] {
+                assert_eq!(s.set_rate(rate), RateEffects::default(), "{clear} {rate}");
+                assert_eq!(s.record().unwrap().rate, 0.0);
+                assert!(s.record().unwrap().reached, "{clear} {rate}");
+            }
+        }
+    }
+
+    /// `SetRate` (0x007C1690): a rate strictly above 99 (0x00B169E8, JNZ at 0x007C16DF) sets reached (0x007C16E1) and is stored;
+    /// 99 itself does not set it.
+    #[test]
+    fn set_rate_above_ninety_nine_is_reached_at_once() {
+        let mut s = bound(1, 2);
+        assert_eq!(s.set_rate(AT_ONCE + 1.0), RateEffects::default());
+        let r = s.record().unwrap();
+        assert!(r.reached);
+        assert_eq!(r.rate, AT_ONCE + 1.0);
+        let mut s = bound(1, 2);
+        s.set_rate(AT_ONCE);
+        assert!(!s.record().unwrap().reached);
+        assert_eq!(s.record().unwrap().rate, AT_ONCE);
+    }
+
+    /// `SetRate` (0x007C1690): a positive rate up to 99 is stored as it is (0x007C16E5), reached left as it was, nothing asked.
+    #[test]
+    fn set_rate_positive_up_to_ninety_nine_is_stored_with_reached_kept() {
+        for reached in [false, true] {
+            for rate in [EPS * 2.0, 3.0, AT_ONCE] {
+                let mut s = bound(1, 2);
+                s.record_mut().reached = reached;
+                assert_eq!(s.set_rate(rate), RateEffects::default());
+                assert_eq!(s.record().unwrap().rate, rate);
+                assert_eq!(s.record().unwrap().reached, reached);
+            }
+        }
+    }
+
+    /// `SetRate` (0x007C1690): a negative rate clears reached (0x007C16FA), rebases the owner's root motion
+    /// (`RootMotion::Rebase` 0x00A661E0 at 0x007C1722) and is stored (0x007C172C).
+    #[test]
+    fn set_rate_negative_clears_reached_and_rebases() {
+        let mut w = crate::World::default();
+        *w.sync_align_mut(1) = bound(1, 2);
+        w.sync_align_mut(1).record_mut().reached = true;
+        set_rate(&mut w, 1, REVERSE_RATE);
+        let r = w.sync_align(1).and_then(|s| s.record()).unwrap();
+        assert!(!r.reached);
+        assert_eq!(r.rate, REVERSE_RATE);
+        assert_eq!(r.creature, Some(2));
+        assert_eq!(w.sync_requests, [SyncRequest::RebaseRootMotion(1)]);
+        let mut s = bound(1, 2);
+        let fx = s.set_rate(-EPS * 2.0);
+        assert!(fx.rebase_root_motion && !fx.clear_root_motion_flags && fx.unlink.is_none());
+        assert_eq!(s.record().unwrap().rate, -EPS * 2.0);
+    }
 }
