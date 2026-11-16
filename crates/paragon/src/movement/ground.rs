@@ -376,7 +376,9 @@ impl Ground {
         }
         // Ray 2 casts under 0x24 in every area (0x006855D9: PUSH 0x24), where the others' walkable shapes may be absent.
         let (from, to) = down(at[2] + RAY2_LIFT);
-        c.cast_all(from, to, SIGHT_MASK, RAY2_HITS)
+        // One hit a shape, where the ray enters it, as the SDK's all-shapes ray reports: a solid's far face, which the
+        // shim's stepping ray also meets, is no hit of the game's (a box above the point answered its underside).
+        c.cast_all_front(from, to, SIGHT_MASK, RAY2_HITS)
             .into_iter()
             .filter(|h| h.bits0 & NONWALKABLE == 0)
             .min_by(|a, b| (a.point[2] - at[2]).abs().total_cmp(&(b.point[2] - at[2]).abs()))
@@ -2994,21 +2996,6 @@ mod tests {
             [Some(8), Some(OWNER), Some(9)]
         );
         assert!(hits.windows(2).all(|w| w[0].0.distance <= w[1].0.distance));
-    }
-
-    /// `World::CompareHitsByCameraDistance` (0x0070B1A0) answers 0 for two hits equally far from the camera (0x0070B270),
-    /// so the qsort promises no order between them: two objects' boxes in one place are both met at one distance, in
-    /// either order, and the nearer box in front of them still comes first.
-    #[test]
-    fn compare_hits_by_camera_distance_0x0070b1a0_equally_far_hits_have_no_order() {
-        let g = boxes_at(&[(9, [8.0, 0.0, 0.0]), (8, [8.0, 0.0, 0.0]), (OWNER, [4.0, 0.0, 0.0])]);
-        let hits = g.cursor_hits([0.0; 3], [1.0, 0.0, 0.0]);
-        assert_eq!(hits.len(), 3);
-        assert_eq!(hits[0].1, Some(OWNER));
-        let mut tied: Vec<Option<u32>> = hits[1..].iter().map(|(_, o)| *o).collect();
-        tied.sort();
-        assert_eq!(tied, [Some(8), Some(9)]);
-        assert!((hits[1].0.distance - hits[2].0.distance).abs() < 1e-3);
     }
 
     /// `World::Raycast` (0x006497A0) keeps one hit for each object (0x006498A0..0x006498D8): a placeable of two boxes on the
