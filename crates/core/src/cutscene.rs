@@ -1912,6 +1912,35 @@ mod tests {
         }
     }
 
+    /// ActionHeadtracking::WantsSubsteps 0x007CD310: +0x118 clear takes JZ at 0x007CD320 to the 1, whatever +0x11E holds.
+    #[test]
+    fn wants_substeps_with_the_118_byte_clear() {
+        assert!(wants_substeps(false, false));
+        assert!(wants_substeps(false, true));
+    }
+
+    /// ActionHeadtracking::WantsSubsteps 0x007CD310: +0x118 and +0x11E both set take JNZ at 0x007CD329 to the 1.
+    #[test]
+    fn wants_substeps_with_both_bytes_set() {
+        assert!(wants_substeps(true, true));
+    }
+
+    /// ActionHeadtracking::WantsSubsteps 0x007CD310: +0x118 set and +0x11E clear fall to the 0 at 0x007CD32B.
+    #[test]
+    fn wants_no_substeps_with_118_set_and_11e_clear() {
+        assert!(!wants_substeps(true, false));
+    }
+
+    /// With the bytes as the player's constructor writes them (0 at 0x007E2844 and 0x007E285E), a head tracking wants
+    /// substeps, so a seeking step gets the 1/30 s grid (Actor::CollectStepTimes 0x007D8D8D) from the rounded start to below t.
+    #[test]
+    fn a_head_tracking_with_the_constructed_bytes_adds_the_seek_grid() {
+        assert!(wants_substeps(false, false));
+        let grid = seek_substeps(0.1, 0.2);
+        assert_eq!(grid.len(), 3, "{grid:?}");
+        assert!(grid.iter().all(|&s| (0.09..0.2).contains(&s)), "{grid:?}");
+    }
+
     /// CutscenePlayer::Skip 0x007CD0F0 clears bit 1 of +0x99 (AND 0xFD at 0x007CD0F3) whatever the times are.
     #[test]
     fn skip_always_clears_flag_bit_1() {
