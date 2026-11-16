@@ -1373,6 +1373,50 @@ pub fn handle_message_char_gen_reset_creature_message(
     steps
 }
 
+/// One step of [`handle_message_update_hero_appearance_message`], in order, for the host to carry out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateHeroAppearanceStep {
+    /// The `CharGenCreature` token cleared (`TokenManager::ClearObject` 0x005C6710 at 0x007385A6), before the import.
+    ClearCharGenCreature,
+    /// The paperdoll given the imported hero without its preset reloaded (`GUIPaperdoll::Refresh(hero, 0, 1)` 0x007B8470
+    /// at 0x00738624): the head stays as the hero brought it and the paper creature is made again. None where the party
+    /// has no hero creature, for which `Refresh` only forgets its creature (`JZ` at 0x007B84AB).
+    RefreshPaperdoll(Option<u32>),
+    /// `CharGenCreature` published as the hero (`SetObject` 0x005C6650 at 0x00738670), none where there is no hero
+    /// creature (EBP left 0, 0x00738629).
+    SetCharGenCreature(Option<u32>),
+}
+
+/// What [`handle_message_update_hero_appearance_message`] did: its steps and whether the message was handled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateHeroAppearance {
+    pub steps: Vec<UpdateHeroAppearanceStep>,
+    pub handled: bool,
+}
+
+/// `GUI::GUICharGen::HandleMessage_UpdateHeroAppearanceMessage` (0x00738550), which the import page sends as a hero or a
+/// save is picked: `CharGenCreature` cleared, then the picked save's looks put on creation's hero (`import`, given whether
+/// the saves are listed again: `SaveLoadProxy::ImportHeroFromSave(hero, save, 1, refresh)` 0x006D1850 at 0x007385DE, the
+/// looks alone, the saves listed again only where the message's third word (+0xC, `refresh_word`) is exactly 1,
+/// `CMP [EAX+0xC],1; SETZ` at 0x007385C0). A failed import ends it unhandled
+/// (`JNZ` at 0x007385E5 not taken, AL 0) with the token left cleared. Else the party's hero (`CCParty::GetHero` 0x0062F390
+/// at 0x0073860B, `GetCreatureById` 0x005D58C0) is given to the paperdoll and published as `CharGenCreature`, and the
+/// message is handled (`MOV AL,1` at 0x00738697).
+pub fn handle_message_update_hero_appearance_message(
+    world: &mut crate::World,
+    refresh_word: i32,
+    import: impl FnOnce(&mut crate::World, bool) -> bool,
+) -> UpdateHeroAppearance {
+    let mut steps = vec![UpdateHeroAppearanceStep::ClearCharGenCreature];
+    if !import(world, refresh_word == 1) {
+        return UpdateHeroAppearance { steps, handled: false };
+    }
+    let hero = Some(world.hero()).filter(|h| world.get(*h).is_some());
+    steps.push(UpdateHeroAppearanceStep::RefreshPaperdoll(hero));
+    steps.push(UpdateHeroAppearanceStep::SetCharGenCreature(hero));
+    UpdateHeroAppearance { steps, handled: true }
+}
+
 /// `GUI::DragonAgeGUISystem::HandleMessage_SetSoundSetMessage` (0x0060B9C0): the voice page's pick. Unhandled (false,
 /// 0x0060BA0C) where the scene is not the creation screen (the `GUICharGen` cast at 0x0060B9D8) or its paperdoll has no
 /// creature (+0x110's +0x5C attribute, 0x0060B9F4). Else the paper creature is given the message's string (+4) whole,
@@ -5083,6 +5127,120 @@ mod chargen_tests {
                 ResetCreatureStep::SetCharGenCreature(None),
             ]
         );
+    }
+
+    /// `UpdateHeroAppearance` (0x00738550): `CharGenCreature` is cleared (0x007385A6) before the import is asked
+    /// (0x007385DE), and the steps after it come in the exe's order: the paperdoll's refresh (0x00738624), then the
+    /// token's publication (0x00738670).
+    #[test]
+    fn update_hero_appearance_0x007385a6_clears_the_token_before_the_import() {
+        use crate::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
+        let mut w = World::default();
+        let update = handle_message_update_hero_appearance_message(&mut w, 0, |_, _| true);
+        assert_eq!(
+            update.steps.first(),
+            Some(&UpdateHeroAppearanceStep::ClearCharGenCreature)
+        );
+        assert_eq!(update.steps.len(), 3);
+        assert!(matches!(update.steps[1], UpdateHeroAppearanceStep::RefreshPaperdoll(_)));
+        assert!(matches!(
+            update.steps[2],
+            UpdateHeroAppearanceStep::SetCharGenCreature(_)
+        ));
+    }
+
+    /// `UpdateHeroAppearance` (0x00738550): the saves are listed again only where the message's third word is exactly 1
+    /// (`CMP [EAX+0xC],1; SETZ` at 0x007385C0); 0, 2 and -1 list nothing again.
+    #[test]
+    fn update_hero_appearance_0x007385c0_refreshes_the_saves_only_for_one() {
+        use crate::chargen::handle_message_update_hero_appearance_message;
+        for (word, refresh) in [(1, true), (0, false), (2, false), (-1, false)] {
+            let mut w = World::default();
+            let mut asked = None;
+            handle_message_update_hero_appearance_message(&mut w, word, |_, r| {
+                asked = Some(r);
+                true
+            });
+            assert_eq!(asked, Some(refresh), "third word {word}");
+        }
+    }
+
+    /// `UpdateHeroAppearance` (0x00738550): a failed import (`JNZ` at 0x007385E5 not taken) answers the message unhandled,
+    /// with the token left cleared and no refresh or publication.
+    #[test]
+    fn update_hero_appearance_0x007385e5_a_failed_import_is_unhandled() {
+        use crate::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
+        let mut w = World::default();
+        let update = handle_message_update_hero_appearance_message(&mut w, 1, |_, _| false);
+        assert!(!update.handled);
+        assert_eq!(update.steps, [UpdateHeroAppearanceStep::ClearCharGenCreature]);
+    }
+
+    /// `UpdateHeroAppearance` (0x00738550): after a done import the paperdoll is refreshed with the party's hero as the
+    /// import left it (`CCParty::GetHero` at 0x0073860B, `Refresh(hero, 0, 1)` at 0x00738624), not the hero there before.
+    #[test]
+    fn update_hero_appearance_0x00738624_refreshes_the_paperdoll_with_the_imported_hero() {
+        use crate::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
+        let mut w = World::default();
+        let old = w.hero();
+        let mut imported = None;
+        let update = handle_message_update_hero_appearance_message(&mut w, 0, |w, _| {
+            let hero = reset_for_char_gen(w, |_, _| true);
+            imported = Some(hero);
+            true
+        });
+        let imported = imported.unwrap();
+        assert_ne!(imported, old);
+        assert_eq!(
+            update.steps[1],
+            UpdateHeroAppearanceStep::RefreshPaperdoll(Some(imported))
+        );
+    }
+
+    /// `UpdateHeroAppearance` (0x00738550): `CharGenCreature` is published as the party's hero (`SetObject` at
+    /// 0x00738670), or as none where the party has no hero creature (EBP left 0, 0x00738629), for which the paperdoll is
+    /// refreshed with none too.
+    #[test]
+    fn update_hero_appearance_0x00738629_publishes_the_hero_or_none() {
+        use crate::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
+        let mut w = World::default();
+        let hero = w.hero();
+        let update = handle_message_update_hero_appearance_message(&mut w, 0, |_, _| true);
+        assert_eq!(
+            update.steps[2],
+            UpdateHeroAppearanceStep::SetCharGenCreature(Some(hero))
+        );
+
+        let mut w = World::default();
+        let update = handle_message_update_hero_appearance_message(&mut w, 0, |w, _| {
+            let hero = w.hero();
+            w.destroy(hero);
+            true
+        });
+        assert_eq!(
+            update.steps,
+            [
+                UpdateHeroAppearanceStep::ClearCharGenCreature,
+                UpdateHeroAppearanceStep::RefreshPaperdoll(None),
+                UpdateHeroAppearanceStep::SetCharGenCreature(None),
+            ]
+        );
+    }
+
+    /// `UpdateHeroAppearance` (0x00738550): a done import answers the message handled (`MOV AL,1` at 0x00738697), with or
+    /// without a hero creature to publish.
+    #[test]
+    fn update_hero_appearance_0x00738697_a_done_import_is_handled() {
+        use crate::chargen::handle_message_update_hero_appearance_message;
+        let mut w = World::default();
+        assert!(handle_message_update_hero_appearance_message(&mut w, 0, |_, _| true).handled);
+        let mut w = World::default();
+        let update = handle_message_update_hero_appearance_message(&mut w, 1, |w, _| {
+            let hero = w.hero();
+            w.destroy(hero);
+            true
+        });
+        assert!(update.handled);
     }
 
     /// `CharGenResetCreature` (0x00738410) gives the new hero to the paperdoll with its preset reloaded

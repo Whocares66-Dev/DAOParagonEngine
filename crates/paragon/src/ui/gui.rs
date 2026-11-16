@@ -3832,6 +3832,57 @@ const TEMP_CHAR_NAME: &str = "GUICharGen.TempCharName";
 /// asks for (`SetGameMode(9, ..)` at 0x007FCB35, in `HandleMessage_CharGenEndMessage` 0x007FCA90) leaves the front end in.
 const FRONT_END_GAME: u8 = 2;
 
+/// The import page's first two words, the hero's and the save's places in their lists (+4, +8).
+fn hero_and_save(tokens: &[&str]) -> (usize, usize) {
+    let mut n = tokens.iter().map(|t| t.parse::<usize>().unwrap_or(0));
+    (n.next().unwrap_or(0), n.next().unwrap_or(0))
+}
+
+/// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850, core's `SaveView::import_hero_from_save`) with the host's save reading:
+/// the saves listed again with the hero's class where `refresh`, then the save opened and its hero put on creation's hero,
+/// the looks alone where `appearance_only`. True where the hero was imported.
+#[allow(clippy::too_many_arguments)]
+fn import_hero_from_save(
+    saves: &mut paragon_core::views::SaveView,
+    members: &[Member],
+    party_hero: u32,
+    world: &mut paragon_core::World,
+    hero: usize,
+    save: usize,
+    refresh: bool,
+    appearance_only: bool,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+) -> bool {
+    let class_id = members
+        .iter()
+        .find(|m| m.id == party_hero)
+        .and_then(|m| m.attributes.get(&paragon_core::CURRENT_CLASS))
+        .map_or(0, |a| a.1 as i32);
+    let play_time = world.play_time();
+    saves.import_hero_from_save(
+        hero,
+        save,
+        refresh,
+        |saves| crate::ui::saves::list_saves(saves, class_id, play_time, install, talks),
+        |entry| {
+            let save = crate::save::savegame::open(&entry.load)
+                .map_err(|e| warn!("character creation: import: {e}"))
+                .ok()?;
+            crate::save::savegame::import_hero(world, install, talks, &save, appearance_only).then(|| {
+                let name = world
+                    .get(world.hero())
+                    .and_then(|h| h.strings.get("name").cloned())
+                    .unwrap_or_default();
+                // The save's folder name emptied (0x006D1A00), `CreateCharacterFolder` (0x00645FC0, the call at
+                // 0x006D1A11) names an unused one (`MakeNewHeroFolderName` 0x00645A60, 0x00645FFC): the one the save
+                // writer gives the hero's first save, which makes the folder itself (savewrite.rs).
+                crate::save::savewrite::make_new_hero_folder_name(&daolib_sys::save::own_characters_dir(), &name)
+            })
+        },
+    )
+}
+
 /// The front end's and character creation's messages. True where it was one.
 fn chargen_message(
     message: &str,
@@ -4042,56 +4093,59 @@ fn chargen_message(
                 }
             }
         }
-        // The import page's two (HeroImportScene.as): `ImportHero <hero> <save>` as the page is left with Import
-        // (HandleMessage_ImportHeroMessage 0x007386B0: the whole hero, the saves listed again, the call at 0x00738744) and
-        // `UpdateHeroAppearance <hero> <save> <refresh>` as a hero or a save is picked (0x00738550: the looks alone, the saves
-        // listed again where the message's third is 1, `cmp [eax+0xC],1; setz` at 0x007385C0, the call at 0x007385DE).
-        // `CharGenCreature` is cleared first; a failed import leaves it so (0x0073874B, 0x007385E5). Else the party's hero
-        // is the creature (0x00738774: none fails the whole import), given to the paperdoll without the preset reload
-        // (`Refresh(hero, 0, 1)` at 0x00738785 and 0x00738624: the figure follows its looks, stage.rs), and published as
-        // `CharGenCreature` again (the world's hero each frame). The whole import's online telemetry ('GAME' 'PIMP',
-        // 0x0073880E) is the online service's.
-        "GUICharGen.ImportHero" | "GUICharGen.UpdateHeroAppearance" => {
-            let mut n = tokens.iter().map(|t| t.parse::<usize>().unwrap_or(0));
-            let (hero, save, third) = (n.next().unwrap_or(0), n.next().unwrap_or(0), n.next());
-            let whole = name == "GUICharGen.ImportHero";
-            let refresh = whole || third == Some(1);
+        // `ImportHero <hero> <save>` (HeroImportScene.as), as the import page is left with Import
+        // (HandleMessage_ImportHeroMessage 0x007386B0: the whole hero, the saves listed again, the call at 0x00738744).
+        // `CharGenCreature` is cleared first; a failed import leaves it so (0x0073874B). Else the party's hero is the
+        // creature (0x00738774: none fails the whole import), given to the paperdoll without the preset reload
+        // (`Refresh(hero, 0, 1)` at 0x00738785: the figure follows its looks, stage.rs), and published as `CharGenCreature`
+        // again (the world's hero each frame). The whole import's online telemetry ('GAME' 'PIMP', 0x0073880E) is the
+        // online service's.
+        "GUICharGen.ImportHero" => {
+            let (hero, save) = hero_and_save(&tokens);
             tree.chargen_creature = None;
-            let class_id = tree
-                .members
-                .iter()
-                .find(|m| m.id == tree.hero)
-                .and_then(|m| m.attributes.get(&paragon_core::CURRENT_CLASS))
-                .map_or(0, |a| a.1 as i32);
-            let play_time = world.0.play_time();
-            let imported = tree.saves.import_hero_from_save(
+            let tree = &mut *tree;
+            let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
+            let imported = import_hero_from_save(
+                saves,
+                members,
+                party_hero,
+                &mut world.0,
                 hero,
                 save,
-                refresh,
-                |saves| crate::ui::saves::list_saves(saves, class_id, play_time, install, talks),
-                |entry| {
-                    let save = crate::save::savegame::open(&entry.load)
-                        .map_err(|e| warn!("character creation: import: {e}"))
-                        .ok()?;
-                    crate::save::savegame::import_hero(&mut world.0, install, talks, &save, !whole).then(|| {
-                        let w = &world.0;
-                        let name = w
-                            .get(w.hero())
-                            .and_then(|h| h.strings.get("name").cloned())
-                            .unwrap_or_default();
-                        // The save's folder name emptied (0x006D1A00), `CreateCharacterFolder` (0x00645FC0, the call at
-                        // 0x006D1A11) names an unused one (`MakeNewHeroFolderName` 0x00645A60, 0x00645FFC): the one the
-                        // save writer gives the hero's first save, which makes the folder itself (savewrite.rs).
-                        crate::save::savewrite::make_new_hero_folder_name(
-                            &daolib_sys::save::own_characters_dir(),
-                            &name,
-                        )
-                    })
-                },
+                true,
+                false,
+                install,
+                talks,
             );
-            if imported && whole {
+            if imported {
                 info!("character creation: the hero imported from save {save} of hero {hero}");
             }
+        }
+        // `UpdateHeroAppearance <hero> <save> <refresh>` (HeroImportScene.as), as a hero or a save is picked (0x00738550,
+        // core's `handle_message_update_hero_appearance_message`): the looks alone. The paperdoll's refresh keeps the preset
+        // (the figure follows the hero's looks, stage.rs), and `CharGenCreature` is republished from the world's hero each
+        // frame (`chargen_creature` above), so those two steps have nothing to do here. A failed import is unhandled.
+        "GUICharGen.UpdateHeroAppearance" => {
+            use paragon_core::chargen::UpdateHeroAppearanceStep;
+            let (hero, save) = hero_and_save(&tokens);
+            let refresh_word = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+            let tree = &mut *tree;
+            let update = paragon_core::chargen::handle_message_update_hero_appearance_message(
+                &mut world.0,
+                refresh_word,
+                |w, refresh| {
+                    let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
+                    import_hero_from_save(saves, members, party_hero, w, hero, save, refresh, true, install, talks)
+                },
+            );
+            for step in update.steps {
+                match step {
+                    UpdateHeroAppearanceStep::ClearCharGenCreature => tree.chargen_creature = None,
+                    UpdateHeroAppearanceStep::RefreshPaperdoll(_) | UpdateHeroAppearanceStep::SetCharGenCreature(_) => {
+                    }
+                }
+            }
+            return update.handled;
         }
         // The screen's other events, each raised at once on the module with the hero as object 0, as the engine raises them
         // (AIMaster::DeliverNow; DAOLib dev/CHARGEN.md, "The events"): sys_chargen applies each to the hero, whose tokens
