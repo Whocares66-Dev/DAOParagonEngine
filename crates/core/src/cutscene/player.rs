@@ -1111,6 +1111,24 @@ mod tests {
         assert!(at.distance(Vec3::new(7.0, 0.0, 0.0)) < 1e-5, "{at:?}");
     }
 
+    /// `CutscenePlayer::UpdateLodPositions` 0x007D3A10 through `SampleLodPosition` 0x007D2CF0: an origin with no turn (a file
+    /// whose orientation reads as zeros, taken as the identity) adds the curves to the origin unturned; the stage's turn
+    /// still turns the sum.
+    #[test]
+    fn update_lod_positions_0x007d3a10_an_unturned_origin_adds_the_curves_as_they_are() {
+        let origin = (Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY);
+        let curves = Some(Vec3::new(4.0, 5.0, 6.0));
+        let still = (Vec3::new(10.0, 20.0, 30.0), Quat::IDENTITY);
+        assert_eq!(sample_lod_position(still, origin, curves), Vec3::new(15.0, 27.0, 39.0));
+        // The stage turned a quarter about z: the sum (5, 7, 9) becomes (-7, 5, 9), then the stage's place.
+        let turned = (
+            Vec3::new(10.0, 20.0, 30.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        );
+        let at = sample_lod_position(turned, origin, curves);
+        assert!(at.distance(Vec3::new(3.0, 25.0, 39.0)) < 1e-5, "{at:?}");
+    }
+
     /// `CutscenePlayer::IsFinished` (0x007CD290): a cut that waits on its voice is not finished while a line speaks.
     #[test]
     fn is_finished_0x007cd290_waits_on_the_voice_only_for_a_play_until_vo_cut() {
