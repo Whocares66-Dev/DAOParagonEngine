@@ -4,6 +4,7 @@
 //! A script sees and asks for the mode as an int (GetGameMode 529, SetGameMode 530, `EVENT_TYPE_GAMEMODE_CHANGE`'s ints);
 //! those edges convert with `as i32` and [`GameMode::try_from`]. Everything else holds the variant.
 
+use crate::camera_rig::Rig;
 use crate::math::{Quat, Vec3};
 /// A game mode, `#[repr(i32)]` with script.ldf's numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -224,7 +225,25 @@ pub struct FlyCam {
     pub forward: bool,
     /// Input 0x21 held: back.
     pub back: bool,
+    /// Input 0x1C (FlyCamYaw): the mouse's sideways move in counts, its `Input::IntValue` (0x008924F0).
+    pub yaw: i32,
+    /// Input 0x1D (FlyCamPitch): the mouse's up-and-down move in counts.
+    pub pitch: i32,
+    /// Input 0x24 held (FlyCamPanMode).
+    pub pan: bool,
+    /// Input 0x25 held (FlyCamDollyMode).
+    pub dolly: bool,
+    /// Input 0x26 held (FlyCamLookMode): the mouse turns the camera, before either other mode is asked.
+    pub look_mode: bool,
 }
+
+/// How far the mouse's pitch half-degrees must go past 0 either way for pan or dolly mode to move the camera along y or z:
+/// the doubles 0.1 at 0x00AE7D70 and -0.1 at 0x00B1D688 (`UpdateMouseLook` 0x0076D870, 0x0076D87D).
+const MOUSE_MOVE_DEAD_ZONE: f64 = 0.1;
+
+/// The part of the speed scale one half-degree of mouse moves the camera in pan or dolly mode: the doubles -0.25 at
+/// 0x00B1D690 and 0.25 at 0x00AE7FE8 (`UpdateMouseLook` 0x0076D85A, 0x0076D8AB).
+const MOUSE_MOVE_RATE: f32 = 0.25;
 
 impl FlyCam {
     /// The speed scale: 1, 22 with the fast key, 0.03 with the slow one (0x0076DDF0, 0x0076D620).
@@ -251,6 +270,42 @@ impl FlyCam {
     /// the yaw falls with dx, and the pitch is held within -90 and 90.
     pub fn look(yaw: f32, pitch: f32, dx: i32, dy: i32) -> (f32, f32) {
         (yaw - dx as f32 * 0.5, (pitch - dy as f32 * 0.5).clamp(-90.0, 90.0))
+    }
+
+    /// `GameModeFlyCam::UpdateMouseLook` (0x0076D620): the mouse's share of a fly camera frame on the mode's rig. Each count
+    /// of [`Self::yaw`] and [`Self::pitch`] is half a degree, negated. In look mode the rig is turned at once
+    /// (`CameraRig::SetOrientation` 0x006C4EC0, rate 0) to `FromYawPitchRoll` (0x004EE200) of [`Self::look`] of its own
+    /// `Quaternion::Yaw` and `Pitch` (0x004EE310, 0x004EE370). Else, in pan or dolly mode, the camera moves at once
+    /// (`CameraRig::SetPosition` 0x006C45F0, no seconds) by a step in its own frame turned by its orientation
+    /// (`Quaternion::RotateVector` 0x004CB6D0): along x the yaw half-degrees times -0.25 of [`Self::scale`]; with the pitch
+    /// half-degrees past [`MOUSE_MOVE_DEAD_ZONE`] either way, pan mode adds them times 0.25 of the scale along y, and dolly
+    /// mode (pan not held) times -0.25 of it along z. Answers whether the mouse drives the camera: true in any mode, when the
+    /// exe calls the window object's (`EclipseGame`+0xC8) slot +0x34; false with none held, when it calls its slot +0x38.
+    pub fn update_mouse_look(&self, rig: &mut Rig) -> bool {
+        let yaw_delta = -(self.yaw as f32) * 0.5;
+        let pitch_delta = -(self.pitch as f32) * 0.5;
+        if self.look_mode {
+            let (yaw, pitch) = Self::look(rig.orientation.yaw(), rig.orientation.pitch(), self.yaw, self.pitch);
+            rig.set_orientation(Quat::from_yaw_pitch_roll(yaw, pitch, 0.0), 0.0, false);
+            return true;
+        }
+        if !self.pan && !self.dolly {
+            return false;
+        }
+        let rate = self.scale() * MOUSE_MOVE_RATE;
+        let mut step = Vec3::new(-rate * yaw_delta, 0.0, 0.0);
+        let past = f64::from(pitch_delta);
+        if !(-MOUSE_MOVE_DEAD_ZONE..=MOUSE_MOVE_DEAD_ZONE).contains(&past) {
+            if self.pan {
+                step.y = rate * pitch_delta;
+            } else {
+                step.z = pitch_delta * -rate;
+            }
+        }
+        let moved = rig.orientation.rotate(step);
+        let [x, y, z, w] = rig.place;
+        rig.set_position([x + moved.x, y + moved.y, z + moved.z, w], 0.0, 0);
+        true
     }
 }
 
@@ -446,6 +501,195 @@ mod tests {
         );
         assert_eq!(FlyCam { fast: true, ..none }.scale(), 22.0);
         assert_eq!(FlyCam::look(10.0, 80.0, 4, -40), (8.0, 90.0));
+    }
+
+    /// Whether two quaternions are the same turn to within float rounding.
+    fn quat_near(a: crate::math::Quat, b: crate::math::Quat) -> bool {
+        [a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w]
+            .iter()
+            .all(|d| d.abs() < 1e-5)
+    }
+
+    /// Whether two rig places are the same to within float rounding.
+    fn place_near(a: [f32; 4], b: [f32; 4]) -> bool {
+        a.iter().zip(b).all(|(p, q)| (p - q).abs() < 1e-5)
+    }
+
+    /// A rig standing at (1, 2, 3) (fourth lane 7) with `orientation`.
+    fn rig_at(orientation: crate::math::Quat) -> crate::camera_rig::Rig {
+        let mut rig = crate::camera_rig::Rig::default();
+        rig.place = [1.0, 2.0, 3.0, 7.0];
+        rig.orientation = orientation;
+        rig
+    }
+
+    /// UpdateMouseLook 0x0076D620, look mode (0x26): the rig turns at once to FromYawPitchRoll of its own yaw and pitch less
+    /// half a degree per FlyCamYaw / FlyCamPitch count, roll 0; its place stays and the window's slot +0x34 is called.
+    #[test]
+    fn update_mouse_look_0x0076d620_look_mode_turns_the_rig_at_once() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let start = Quat::from_yaw_pitch_roll(30.0, 10.0, 0.0);
+        let mut rig = rig_at(start);
+        let cam = FlyCam {
+            look_mode: true,
+            yaw: 20,
+            pitch: -40,
+            ..FlyCam::default()
+        };
+        assert!(cam.update_mouse_look(&mut rig));
+        let want = Quat::from_yaw_pitch_roll(start.yaw() - 10.0, start.pitch() + 20.0, 0.0);
+        assert!(quat_near(rig.orientation, want), "{:?}", rig.orientation);
+        assert_eq!(rig.place, [1.0, 2.0, 3.0, 7.0]);
+    }
+
+    /// UpdateMouseLook 0x0076D620: look mode's pitch is held within -90 and 90 (0x0076D6EC, 0x0076D713).
+    #[test]
+    fn update_mouse_look_0x0076d620_look_mode_holds_the_pitch_within_90() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        for (counts, pitch) in [(-400, 90.0), (400, -90.0)] {
+            let mut rig = rig_at(Quat::IDENTITY);
+            let cam = FlyCam {
+                look_mode: true,
+                pitch: counts,
+                ..FlyCam::default()
+            };
+            cam.update_mouse_look(&mut rig);
+            let want = Quat::from_yaw_pitch_roll(0.0, pitch, 0.0);
+            assert!(quat_near(rig.orientation, want), "{counts}: {:?}", rig.orientation);
+        }
+    }
+
+    /// UpdateMouseLook 0x0076D620: look mode is asked first; with pan and dolly held too the camera only turns.
+    #[test]
+    fn update_mouse_look_0x0076d620_look_mode_wins_over_pan_and_dolly() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let mut rig = rig_at(Quat::IDENTITY);
+        let cam = FlyCam {
+            look_mode: true,
+            pan: true,
+            dolly: true,
+            yaw: 8,
+            pitch: -4,
+            ..FlyCam::default()
+        };
+        assert!(cam.update_mouse_look(&mut rig));
+        assert_eq!(rig.place, [1.0, 2.0, 3.0, 7.0]);
+        assert!(quat_near(rig.orientation, Quat::from_yaw_pitch_roll(-4.0, 2.0, 0.0)));
+    }
+
+    /// UpdateMouseLook 0x0076D620: with no mode held the rig is untouched and the window's slot +0x38 is called (false).
+    #[test]
+    fn update_mouse_look_0x0076d620_with_no_mode_held_moves_nothing() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let mut rig = rig_at(Quat::from_rotation_z(0.5));
+        let before = rig.clone();
+        let cam = FlyCam {
+            yaw: 8,
+            pitch: -4,
+            fast: true,
+            ..FlyCam::default()
+        };
+        assert!(!cam.update_mouse_look(&mut rig));
+        assert_eq!(rig, before);
+    }
+
+    /// UpdateMouseLook 0x0076D620: pan or dolly steps along the camera's x by -0.25 x scale x the yaw half-degrees (-0.5 a
+    /// count): 8 counts at scale 1 is 1 m; the place is set at once and slot +0x34 is called.
+    #[test]
+    fn update_mouse_look_0x0076d620_pan_or_dolly_steps_x_by_the_yaw() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        for (pan, dolly) in [(true, false), (false, true)] {
+            let mut rig = rig_at(Quat::IDENTITY);
+            let cam = FlyCam {
+                pan,
+                dolly,
+                yaw: 8,
+                ..FlyCam::default()
+            };
+            assert!(cam.update_mouse_look(&mut rig));
+            assert!(place_near(rig.place, [2.0, 2.0, 3.0, 7.0]), "{:?}", rig.place);
+            assert!(!rig.is_position_blending());
+        }
+    }
+
+    /// UpdateMouseLook 0x0076D620: the step's scale is 1, 22 with FlyCamMoveFast, 0.03 with FlyCamMoveSlow, slow winning.
+    #[test]
+    fn update_mouse_look_0x0076d620_scales_the_step_by_fast_and_slow() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        for (fast, slow, x) in [
+            (false, false, 1.0),
+            (true, false, 22.0),
+            (false, true, 0.03),
+            (true, true, 0.03),
+        ] {
+            let mut rig = rig_at(Quat::IDENTITY);
+            let cam = FlyCam {
+                pan: true,
+                fast,
+                slow,
+                yaw: 8,
+                ..FlyCam::default()
+            };
+            cam.update_mouse_look(&mut rig);
+            assert!(
+                place_near(rig.place, [1.0 + x, 2.0, 3.0, 7.0]),
+                "{fast} {slow}: {:?}",
+                rig.place
+            );
+        }
+    }
+
+    /// UpdateMouseLook 0x0076D620: past the 0.1 dead zone, pan moves y by 0.25 x scale x the pitch half-degrees and dolly
+    /// (pan not held) moves z by -0.25 x scale x them; with no pitch neither moves.
+    #[test]
+    fn update_mouse_look_0x0076d620_pan_moves_y_and_dolly_z_by_the_pitch() {
+        use super::{FlyCam, MOUSE_MOVE_DEAD_ZONE};
+        use crate::math::Quat;
+        assert_eq!(MOUSE_MOVE_DEAD_ZONE, 0.1);
+        let cases = [
+            (true, false, -4, [1.0, 2.5, 3.0, 7.0]),
+            (false, true, -4, [1.0, 2.0, 2.5, 7.0]),
+            (true, true, -4, [1.0, 2.5, 3.0, 7.0]),
+            (true, false, 4, [1.0, 1.5, 3.0, 7.0]),
+            (false, true, 4, [1.0, 2.0, 3.5, 7.0]),
+            (true, false, 0, [1.0, 2.0, 3.0, 7.0]),
+            (false, true, 0, [1.0, 2.0, 3.0, 7.0]),
+        ];
+        for (pan, dolly, pitch, want) in cases {
+            let mut rig = rig_at(Quat::IDENTITY);
+            let cam = FlyCam {
+                pan,
+                dolly,
+                pitch,
+                ..FlyCam::default()
+            };
+            assert!(cam.update_mouse_look(&mut rig));
+            assert!(place_near(rig.place, want), "{pan} {dolly} {pitch}: {:?}", rig.place);
+        }
+    }
+
+    /// UpdateMouseLook 0x0076D620: the step is turned by the rig's orientation (RotateVector 0x004CB6D0) before it is added
+    /// to the place; the orientation stays. A quarter turn about z carries the x step onto y.
+    #[test]
+    fn update_mouse_look_0x0076d620_turns_the_step_by_the_rig() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let mut rig = rig_at(turn);
+        let cam = FlyCam {
+            pan: true,
+            yaw: 8,
+            ..FlyCam::default()
+        };
+        assert!(cam.update_mouse_look(&mut rig));
+        assert!(place_near(rig.place, [1.0, 3.0, 3.0, 7.0]), "{:?}", rig.place);
+        assert_eq!(rig.orientation, turn);
     }
 
     #[test]
