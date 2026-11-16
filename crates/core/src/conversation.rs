@@ -2377,6 +2377,49 @@ mod tests {
 
     /// A conversation file is told by its header, its resource named with .dlg, dialogue mode begun once, and the creature told
     /// to go on with its ambient behaviour when it ends.
+    /// BeginOnce 0x007EED30: not begun (+0x34 clear) with a controller (app +0xD0) begins it and sets +0x34 (0x007EED47).
+    #[test]
+    fn begin_once_0x007eed30_begins_a_conversation_not_begun_and_marks_it() {
+        let mut entered = false;
+        let once = begin_once(&mut entered, true);
+        assert!(once.begin, "dialogue mode is begun");
+        assert!(entered, "+0x34 set");
+    }
+
+    /// BeginOnce 0x007EED30: one begun (+0x34 set) is not begun again (0x007EED36 `jnz ret`); the flag stays set.
+    #[test]
+    fn begin_once_0x007eed30_does_not_begin_a_conversation_twice() {
+        let mut entered = true;
+        assert!(!begin_once(&mut entered, true).begin);
+        assert!(entered);
+    }
+
+    /// BeginOnce 0x007EED30: with no controller (app +0xD0 null, 0x007EED45 `jz ret`) nothing is begun and +0x34 stays clear,
+    /// so a later call with one begins it.
+    #[test]
+    fn begin_once_0x007eed30_without_a_controller_leaves_it_unbegun() {
+        let mut entered = false;
+        assert!(!begin_once(&mut entered, false).begin);
+        assert!(!entered, "+0x34 left clear");
+        assert!(
+            begin_once(&mut entered, true).begin,
+            "begun at the next call with a controller"
+        );
+    }
+
+    /// BeginOnce 0x007EED30 answers true in every case: AL = 1 (0x007EED34) where it does not begin, BeginConversation's 1
+    /// (0x006918BD) where it does.
+    #[test]
+    fn begin_once_0x007eed30_always_answers_show_the_line() {
+        for (entered, controller) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut e = entered;
+            assert!(
+                begin_once(&mut e, controller).answer,
+                "begun before {entered}, controller {controller}"
+            );
+        }
+    }
+
     #[test]
     fn opening_and_ending_a_conversation() {
         let mut file = b"GFF V4.0\0\0\0\0CONVV0.1".to_vec();
@@ -2388,11 +2431,6 @@ mod tests {
         assert_eq!(dlg_resource_name("bhm_tower").as_deref(), Some("bhm_tower.dlg"));
         assert_eq!(dlg_resource_name("a.dlg").as_deref(), Some("a.dlg"));
         assert_eq!(dlg_resource_name(""), None);
-        let mut entered = false;
-        assert!(!begin_once(&mut entered, false).begin);
-        assert!(begin_once(&mut entered, true).begin && !begin_once(&mut entered, true).begin);
-        // Begun before, it still answers true (0x007EED34): PlayLine shows every later line.
-        assert!(begin_once(&mut entered, true).answer);
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let before = world.queue_len();
