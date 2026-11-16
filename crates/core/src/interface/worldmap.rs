@@ -4232,6 +4232,90 @@ mod tests {
         assert_eq!(w.interface.world_map.last_pin_clicked, 0);
     }
 
+    /// `MapObject::PinAt` 0x007C5EE0: an index inside the list gives the pin at that place of the map's pins; the click's
+    /// destination is it, its area, waypoint and terrain sent, the travel's destination set.
+    #[test]
+    fn pin_at_0x007c5ee0_gives_the_pin_at_the_index() {
+        let pins: Vec<PinDef> = ["camp", "lot", "den"]
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let mut p = fixture_pin(&format!("p{i}"), a);
+                p.waypoint = format!("wp_{a}");
+                p.terrain = 10 + i as i32;
+                p
+            })
+            .collect();
+        let mut w = travel_world(vec![fixture_map("wm_a", pins)]);
+        for (i, area) in ["camp", "lot", "den"].iter().enumerate() {
+            let pin = w.by_tag(&format!("p{i}"), 0).unwrap();
+            assert!(w.world_map_travel("camp", i), "{i}");
+            let sent = begin_travels(&mut w);
+            assert_eq!(sent.len(), 1, "{i}");
+            assert_eq!(sent[0].strings[1..], [area.to_string(), format!("wp_{area}")], "{i}");
+            assert_eq!(sent[0].ints[1], 10 + i as i32, "{i}");
+            assert_eq!(w.interface.world_map.travel.destination, pin, "{i}");
+            assert_eq!(w.interface.world_map.last_pin_clicked, i as u32, "{i}");
+        }
+    }
+
+    /// 0x007C5EE0 at the list's length or past it returns null (`JNC` at 0x007C5F04, `XOR EAX` at 0x007C5F2F); 0x00700CA0
+    /// then sends nothing and sets nothing (0x00700D38).
+    #[test]
+    fn pin_at_0x007c5ee0_gives_none_at_or_past_the_end() {
+        let mut w = travel_world(vec![fixture_map(
+            "wm_a",
+            vec![fixture_pin("a_camp", "camp"), fixture_pin("a_lot", "lot")],
+        )]);
+        for index in [2, 3, 1000, usize::MAX] {
+            assert!(!w.world_map_travel("camp", index), "{index}");
+            assert!(begin_travels(&mut w).is_empty(), "{index}");
+            assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID, "{index}");
+            assert_eq!(w.interface.world_map.last_pin_clicked, 0, "{index}");
+        }
+    }
+
+    /// 0x007C5EE0 on a map with no pins (the array's data null, `JZ` at 0x007C5EF4) returns null for every index: nothing
+    /// is sent.
+    #[test]
+    fn pin_at_0x007c5ee0_gives_none_on_a_map_with_no_pins() {
+        let mut w = travel_world(vec![fixture_map("wm_a", Vec::new())]);
+        for index in [0, 1] {
+            assert!(!w.world_map_travel("camp", index), "{index}");
+            assert!(begin_travels(&mut w).is_empty(), "{index}");
+            assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID, "{index}");
+        }
+    }
+
+    /// 0x00700CA0 calls 0x007C5EE0 on the primary map (0x00700D29): the index is into the primary's pins, not another
+    /// map's, and an index only another map has gives nothing.
+    #[test]
+    fn pin_at_0x007c5ee0_indexes_the_primary_map() {
+        let mut w = travel_world(vec![
+            fixture_map("wm_a", vec![fixture_pin("a_camp", "camp"), fixture_pin("a_lot", "lot")]),
+            fixture_map(
+                "wm_b",
+                vec![
+                    fixture_pin("b_den", "den"),
+                    fixture_pin("b_far", "far"),
+                    fixture_pin("b_end", "end"),
+                ],
+            ),
+        ]);
+        let a_lot = w.by_tag("a_lot", 0).unwrap();
+        assert!(w.world_map_travel("camp", 1));
+        assert_eq!(begin_travels(&mut w)[0].strings[1], "lot");
+        assert_eq!(w.interface.world_map.travel.destination, a_lot);
+        assert!(!w.world_map_travel("camp", 2));
+        assert!(begin_travels(&mut w).is_empty());
+        let b = w.by_tag("wm_b", 0).unwrap();
+        w.interface.world_map.primary = b;
+        let b_end = w.by_tag("b_end", 0).unwrap();
+        assert!(w.world_map_travel("den", 2));
+        assert_eq!(begin_travels(&mut w)[0].strings[1], "end");
+        assert_eq!(w.interface.world_map.travel.destination, b_end);
+    }
+
     /// 0x007C5EE0 (called at 0x00700D29): the destination is the pin at the index of the primary map's list; at the list's
     /// length or past it there is none, and 0x00700D38 skips the event.
     #[test]
