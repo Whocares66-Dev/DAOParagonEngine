@@ -4220,6 +4220,30 @@ mod cutscene_tests {
         assert_eq!(super::release_rows(ambient, Some(640), 7), [640]);
         assert_eq!(super::release_rows(ambient, None, 7), [7]);
     }
+
+    /// `IsObjectBound` (0x007D061F..0x007D0636): an object whose id begins any one of the bind records is bound, the first,
+    /// a middle or the last record alike.
+    #[test]
+    fn is_object_bound_0x007d05b0_finds_the_object_in_any_record() {
+        let records = [3, 9, 14];
+        assert!(super::is_object_bound(&records, 3));
+        assert!(super::is_object_bound(&records, 9));
+        assert!(super::is_object_bound(&records, 14));
+    }
+
+    /// 0x007D062D..0x007D0630: an object no bind record holds is not bound.
+    #[test]
+    fn is_object_bound_0x007d05b0_rejects_an_object_no_record_holds() {
+        assert!(!super::is_object_bound(&[3, 9, 14], 4));
+        assert!(!super::is_object_bound(&[3], 0));
+    }
+
+    /// 0x007D05C0 / 0x007D05E1: with no bind records nothing is bound, not even the empty record's id 0.
+    #[test]
+    fn is_object_bound_0x007d05b0_binds_nothing_without_records() {
+        assert!(!super::is_object_bound(&[], 0));
+        assert!(!super::is_object_bound(&[], 7));
+    }
 }
 
 #[cfg(test)]

@@ -11935,6 +11935,20 @@ mod saved_tests {
         assert!(w.object_in_dialog_or_cutscene(a));
     }
 
+    /// `GameModeCutscene::HasActor` (0x00691EE0) asks the cutscene's player (`CutscenePlayer::IsObjectBound` 0x007D05B0):
+    /// in a cutscene an object it has bound is in it, one it has not is not, and with nothing bound none is.
+    #[test]
+    fn object_in_dialog_or_cutscene_0x007d05b0_names_the_cutscenes_bound_objects() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        w.switch_mode(GameMode::Cutscene, true);
+        assert!(!w.object_in_dialog_or_cutscene(a));
+        w.scene_bound.insert(a);
+        assert!(w.object_in_dialog_or_cutscene(a));
+        assert!(!w.object_in_dialog_or_cutscene(b));
+    }
+
     /// 0x0068CC45: with a conversation open the answer is its list's alone (`HasParticipant` 0x007F0930 over
     /// `FindParticipant` 0x007EF400), so a participant is named from its `AddParticipant` (0x007F19E0) and no longer once its
     /// record is erased (`RemoveMarked` 0x007F12E0), in the same frame.
