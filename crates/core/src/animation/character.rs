@@ -717,21 +717,12 @@ pub const HERALDRY: i32 = 99;
 /// `mml_tHeraldryMap`, `file` being the heraldry table's HeraldryFile cell (column hash 0x34312823, 0x006A12FF) for a row.
 /// The row is the slot's heraldry byte, whatever it is (MOVZX at 0x006A12FA: no row is skipped, 0 among them); none where
 /// the cell is empty, which `SetWeaponHeraldryMap` (0x00A675D0) leaves undone (its name's length tested at 0x00A6760E), so
-/// the material keeps its own map.
+/// the material keeps its own map. SetWeaponHeraldryMap's two other gates are not ported, for nothing fails them: its
+/// slot test (0x00A675FE, the two hands' slots 3 and 4 alone) always passes, `EquipWeaponModel` 0x006A6940's two callers
+/// each walking slots 3 and 4 and no other (0x006B1A10-0x006B1B86, 0x007E396C-0x007E399A), and its weapon is there
+/// (0x00A67623), ApplyHeraldry being called only once the weapon's model is loaded, as here only a found model has a part.
 pub fn apply_heraldry(heraldry: u8, file: impl Fn(i32, i32) -> Option<String>) -> Option<String> {
     file(HERALDRY, i32::from(heraldry)).filter(|f| !f.is_empty())
-}
-
-/// The appearance slot of the main hand's weapon (`AnimBaseWield::GetWeapon` 0x00A66B44: slot - 3 indexes its two).
-pub const MAIN_HAND_SLOT: i32 = 3;
-/// The appearance slot of the off hand's weapon (GetWeapon 0x00A66B44, the second of its two).
-pub const OFF_HAND_SLOT: i32 = 4;
-
-/// `AnimBaseWield::SetWeaponHeraldryMap` (0x00A675D0): the `mml_tHeraldryMap` a weapon in `slot` sets on each of its
-/// materials. None, so the materials keep their own map, for a slot other than the two hands (0x00A675FE) and for an
-/// empty name (0x00A6760E).
-pub fn set_weapon_heraldry_map(slot: i32, map: Option<String>) -> Option<String> {
-    map.filter(|m| (MAIN_HAND_SLOT..=OFF_HAND_SLOT).contains(&slot) && !m.is_empty())
 }
 
 /// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation
@@ -874,41 +865,24 @@ mod tests {
         assert_eq!(apply_heraldry(200, heraldry_files), None);
     }
 
-    /// SetWeaponHeraldryMap 0x00A675D0 (0x00A676A1): a non-empty name is the one every weapon material takes as its
-    /// mml_tHeraldryMap, passed on as the cell holds it.
-    #[test]
-    fn set_weapon_heraldry_map_0x00a675d0_a_named_map_is_set_as_it_stands() {
-        for slot in [MAIN_HAND_SLOT, OFF_HAND_SLOT] {
-            assert_eq!(
-                set_weapon_heraldry_map(slot, Some("Heraldry_Lion".into())).as_deref(),
-                Some("Heraldry_Lion")
-            );
-        }
-        let file = apply_heraldry(4, |_, _| Some("Heraldry_Lion".to_string()));
-        assert_eq!(
-            set_weapon_heraldry_map(MAIN_HAND_SLOT, file).as_deref(),
-            Some("Heraldry_Lion")
-        );
-    }
-
-    /// 0x00A6760E: an empty name sets nothing, in either hand.
+    /// SetWeaponHeraldryMap 0x00A675D0 (0x00A6760E): a name of no length sets nothing, whichever row held it, so the
+    /// weapon's materials keep their own map.
     #[test]
     fn set_weapon_heraldry_map_0x00a675d0_an_empty_name_sets_nothing() {
-        for slot in [MAIN_HAND_SLOT, OFF_HAND_SLOT] {
-            assert_eq!(set_weapon_heraldry_map(slot, Some(String::new())), None);
-            assert_eq!(set_weapon_heraldry_map(slot, None), None);
+        for row in [0, 3, 0xFF] {
+            assert_eq!(apply_heraldry(row, |_, _| Some(String::new())), None, "row {row}");
         }
     }
 
-    /// 0x00A675FE-0x00A67604: a slot outside the two hands sets nothing, whatever the name.
+    /// SetWeaponHeraldryMap 0x00A675D0 (0x00A676A1: the caller's name pushed for SetTextureParameter untouched): a name
+    /// of any length is the map set, as the cell holds it: its case, its extension and a lone character kept.
     #[test]
-    fn set_weapon_heraldry_map_0x00a675d0_only_the_hands_take_it() {
-        assert_eq!((MAIN_HAND_SLOT, OFF_HAND_SLOT), (3, 4));
-        for slot in [0, 1, 2, 5, 6, 0xFF, -1] {
+    fn set_weapon_heraldry_map_0x00a675d0_a_name_is_set_as_it_stands() {
+        for name in ["Heraldry_Lion", "w_HER_001a_0d.dds", "x", " "] {
             assert_eq!(
-                set_weapon_heraldry_map(slot, Some("Heraldry_Lion".into())),
-                None,
-                "slot {slot}"
+                apply_heraldry(4, |_, _| Some(name.to_string())).as_deref(),
+                Some(name),
+                "{name:?}"
             );
         }
     }

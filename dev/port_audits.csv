@@ -1699,6 +1699,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A0F10,CCCreature::SetEffectsActive,changed,False,,b10-1114-165224-32464,0.34,1.2
 0x006A0FA0,ApplyFacialHairColor,changed,True,,b4-1114-210318-44076,2.68,5.0
 0x006A1090,FindEquipmentPartNode,changed,False,True,b6-1114-091713-38240,1.05,6.4
+0x006A1290,AnimBaseWield::ApplyHeraldry,changed,True,,b3-1115-172105-7880,1.51,3.7
 0x006A1350,AttachWeaponPart,changed,False,,b5-1114-122057-26884,2.51,4.5
 0x006A13C0,CAppearance::ApplyModelScale,same,False,,by-hand-1114,0.0,0.0
 0x006A1730,CCCreature::CreateCoarseSelectionActor,changed,False,,b8-1115-042801-49640,0.86,2.8
@@ -3258,6 +3259,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007FE9A0,GUI::GUIPaperdoll::GetPortraitBackground,changed,False,False,b5-1113-004659-46964,3.07,5.1
 0x007FE9C0,GUI::GUIPaperdoll::GetPortraitExpression,changed,False,True,b6-1113-130027-18144,0.39,2.9
 0x007FEC70,GUI::GUIPaperdoll::TattooEntry::TattooEntry,changed,False,True,b4-1112-201614-10424,0.58,2.1
+0x007FEED0,GUI::GUIPaperdoll::ClearPlayerCharMorph,changed,False,,b3-1115-172105-7880,0.3,1.0
 0x007FF310,GUI::GUIPaperdoll::SetPortraitLookUpDown,changed,False,True,b6-1113-130027-18144,1.06,6.9
 0x007FF350,GUI::GUIPaperdoll::SetPortraitTurnLeftRight,changed,False,True,b6-1113-130027-18144,0.51,3.9
 0x007FF390,GUI::GUIPaperdoll::SetPortraitCameraDistance,changed,False,True,b6-1113-130027-18144,0.52,3.7
@@ -3625,6 +3627,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A66570,CItem::GetInventorySize,changed,False,,b12-1114-235957-44076,0.26,1.2
 0x00A66B70,AnimBaseWield::AttachWeaponToNode,changed,True,,b3-1114-225505-44076,4.18,8.2
 0x00A67010,AnimBaseWield::SetTintColor,changed,False,,b4-1114-214119-44076,0.33,1.4
+0x00A675D0,AnimBaseWield::SetWeaponHeraldryMap,changed,True,,b3-1115-172105-7880,1.89,5.0
 0x00A67BE0,AnimModelLods::ModelFileForLevel,changed,True,False,b6-1113-021730-40724,3.28,7.6
 0x00A69B50,MovementAnimController::ComputeRunBlend,changed,True,,b11-1115-164745-7880,1.37,2.6
 0x00A69BA0,MovementAnimController::GetTransitionClipId,changed,False,,b3-1115-034355-33612,0.29,0.9

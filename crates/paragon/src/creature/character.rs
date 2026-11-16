@@ -11,7 +11,7 @@ use crate::scripting::install_data::InstallData;
 use daolib_sys::{CreatureInt, CreatureText, Index, Look, LookItem, Morph, Resolved};
 use paragon_core::animation::character::{
     apply_heraldry, build_appearance_model_takes_head, build_appearance_model_takes_player_morph, get_model_kind,
-    hero_preset, load_slot_tints, set_weapon_heraldry_map,
+    hero_preset, load_slot_tints,
 };
 use paragon_core::model_node::{LodUndrawn, model_file_for_level};
 
@@ -389,12 +389,9 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
                 slot: weapon.slot,
                 tint: tint_of(weapon.material, weapon.tint_override),
                 // The slot's heraldry byte: the item's low byte (`SetSlotFromItem` 0x00748DA0).
-                heraldry: set_weapon_heraldry_map(
-                    weapon.slot,
-                    apply_heraldry(weapon.heraldry as u8, |table, row| {
-                        text_cell(install, table, row, "HeraldryFile")
-                    }),
-                ),
+                heraldry: apply_heraldry(weapon.heraldry as u8, |table, row| {
+                    text_cell(install, table, row, "HeraldryFile")
+                }),
             });
         }
     }
