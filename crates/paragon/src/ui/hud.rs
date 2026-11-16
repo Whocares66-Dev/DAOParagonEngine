@@ -13,7 +13,6 @@
 //! properties.rs), so a health or mana maximum that grows with a level or an item shows at once.
 
 use crate::scripting::{ScriptObject, ScriptWorld};
-use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::gui_rules::bar_value;
 
@@ -460,26 +459,6 @@ fn quickbar_keys(
         inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
         selected.0,
     );
-}
-
-/// The player's order for `caster` to use an ability from `item` (`OBJECT_INVALID` for none) on `target` or at `point`
-/// (`Orders::UseAbility` 0x007F6690, from `GameModeExplore::UseAbility` 0x00711680): `paragon_core::use_ability` with the
-/// install's scripts and data.
-pub fn order_ability(
-    world: &mut ScriptWorld,
-    install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
-    ability: i32,
-    caster: u32,
-    item: u32,
-    target: u32,
-    point: Option<Vec3>,
-) {
-    let order = crate::scripting::with_functions(world, install, cache, talks, |f| {
-        paragon_core::use_ability(f, ability, caster, item, target, point.core())
-    });
-    info!("use ability {ability} of {caster} at {target} {point:?}: {order:?}");
 }
 
 fn update(

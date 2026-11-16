@@ -487,8 +487,9 @@ fn perform_on_selected(
     }
 }
 
-/// `GameModeExplore::UseAbility` (0x00711680): the order given (`Orders::UseAbility` 0x007F6690: hud.rs
-/// `order_ability`, the item with it), on `target` or at `point`, and the aim ended.
+/// `GameModeExplore::UseAbility` (0x00711680), core's `game_mode_explore_use_ability` with the install's scripts and data:
+/// the order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim ended, the
+/// cursor the end sets kept for the GUI system.
 fn use_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -501,8 +502,12 @@ fn use_ability(
     target: u32,
     point: Option<Vec3>,
 ) {
-    crate::ui::hud::order_ability(world, install, cache, talks, ability, caster, item, target, point);
-    targeting.end();
+    let aim = &mut targeting.aim;
+    let (order, cursor) = crate::scripting::with_functions(world, install, cache, talks, |f| {
+        paragon_core::game_mode_explore_use_ability(f, aim, ability, caster, item, target, point.core())
+    });
+    targeting.ended_cursor = Some(cursor);
+    info!("use ability {ability} of {caster} at {target} {point:?}: {order:?}");
 }
 
 /// 0x00711E80, and the mode's leave (0x00711480): the aim ends when the explore or combat mode is left for another mode

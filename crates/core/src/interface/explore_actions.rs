@@ -484,6 +484,23 @@ pub fn use_ability(
     AbilityOrder::Queued
 }
 
+/// `GameModeExplore::UseAbility` (0x00711680): the player's order given as [`use_ability`] (`Orders::UseAbility`
+/// 0x007F6690, the five arguments passed through as they came, 0x00711689..0x007116AE), then the aim ended
+/// (`EndTargeting` 0x007113F0 at 0x007116B5, [`crate::interface::explore_targeting::end_targeting`]) whatever the order did. `aim` is the
+/// host's aim (`g_abilityTargeting`); returned with what the order did is the cursor the end sets, for the GUI system.
+pub fn game_mode_explore_use_ability<A>(
+    f: &mut Functions<'_>,
+    aim: &mut Option<A>,
+    ability: i32,
+    caster: u32,
+    item: u32,
+    target: u32,
+    point: Option<crate::math::Vec3>,
+) -> (AbilityOrder, &'static str) {
+    let order = use_ability(f, ability, caster, item, target, point);
+    (order, crate::interface::explore_targeting::end_targeting(aim))
+}
+
 /// abi_base, by its number among the m2da tables.
 const ABILITIES_TABLE: i32 = 1;
 
@@ -1150,6 +1167,100 @@ mod tests {
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
         assert_eq!(order(&mut w, STRIKE, hero, chest, hero, None), AbilityOrder::Queued);
         assert_eq!(w.get(hero).unwrap().commands.back().unwrap().objects, [hero, chest]);
+    }
+
+    /// `GameModeExplore::UseAbility` (0x00711680) with the test's abi_base, the aim a plain value.
+    fn explore_order(
+        w: &mut World,
+        aim: &mut Option<i32>,
+        ability: i32,
+        creature: u32,
+        item: u32,
+        target: u32,
+        point: Option<Vec3>,
+    ) -> (AbilityOrder, &'static str) {
+        let mut f = Functions::new(w);
+        f.data = Some(&Orders);
+        game_mode_explore_use_ability(&mut f, aim, ability, creature, item, target, point)
+    }
+
+    #[test]
+    fn game_mode_explore_use_ability_0x00711680_passes_the_order_through_as_given() {
+        // 0x00711689..0x007116AE: the five arguments pushed for Orders::UseAbility in the caller's order, so the ability,
+        // creature, item, target and point land as USE_ABILITY's int 0, the queue's owner, object 1, object 0 and vector 0.
+        let (mut w, hero) = living();
+        let foe = creature(&mut w, "foe", 5);
+        let whole = an_item(&mut w, false);
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let mut aim = Some(1);
+        let (order, _) = explore_order(&mut w, &mut aim, STRIKE, hero, whole, foe, Some(at));
+        assert_eq!(order, AbilityOrder::Queued);
+        let queued = w.get(hero).unwrap().commands.back().unwrap().clone();
+        assert_eq!(queued.kind, crate::commands::USE_ABILITY);
+        assert_eq!(queued.ints, [STRIKE]);
+        assert_eq!(queued.objects, [foe, whole]);
+        assert_eq!(queued.location.map(|l| l.position), Some(at));
+        assert!(kinds(&w, foe).is_empty());
+    }
+
+    #[test]
+    fn game_mode_explore_use_ability_0x00711680_ends_the_aim_after_the_order() {
+        // EndTargeting (0x007113F0) at 0x007116B5: the aim is gone and the standard cursor set, the order queued.
+        let (mut w, hero) = living();
+        let foe = creature(&mut w, "foe", 5);
+        let mut aim = Some(1);
+        let (order, cursor) = explore_order(&mut w, &mut aim, STRIKE, hero, OBJECT_INVALID, foe, None);
+        assert_eq!(order, AbilityOrder::Queued);
+        assert_eq!(kinds(&w, hero), [crate::commands::USE_ABILITY]);
+        assert_eq!(aim, None);
+        assert_eq!(cursor, crate::input::cursor::STANDARD);
+    }
+
+    #[test]
+    fn game_mode_explore_use_ability_0x00711680_ends_the_aim_whatever_the_order_did() {
+        // No test between the order (0x007116AE) and EndTargeting (0x007116B5): ability 0, a dead creature, an item the
+        // creature cannot use and a mode switched off all still end the aim.
+        let (mut w, hero) = living();
+        let foe = creature(&mut w, "foe", 5);
+        let broken = an_item(&mut w, true);
+        let mut aim = Some(1);
+        assert_eq!(
+            explore_order(&mut w, &mut aim, 0, hero, OBJECT_INVALID, foe, None),
+            (AbilityOrder::Nothing, crate::input::cursor::STANDARD)
+        );
+        assert_eq!(aim, None);
+        aim = Some(2);
+        assert_eq!(
+            explore_order(&mut w, &mut aim, STRIKE, hero, broken, foe, None),
+            (AbilityOrder::Nothing, crate::input::cursor::STANDARD)
+        );
+        assert_eq!(aim, None);
+        w.get_mut(hero).unwrap().creature.modal.push(STANCE);
+        aim = Some(3);
+        assert_eq!(
+            explore_order(&mut w, &mut aim, STANCE, hero, OBJECT_INVALID, hero, None),
+            (AbilityOrder::ModeOff, crate::input::cursor::STANDARD)
+        );
+        assert_eq!(aim, None);
+        w.set_dead_for_test(hero, true);
+        aim = Some(4);
+        assert_eq!(
+            explore_order(&mut w, &mut aim, STRIKE, hero, OBJECT_INVALID, foe, None),
+            (AbilityOrder::Nothing, crate::input::cursor::STANDARD)
+        );
+        assert_eq!(aim, None);
+        assert!(kinds(&w, hero).is_empty());
+    }
+
+    #[test]
+    fn game_mode_explore_use_ability_0x00711680_sets_the_standard_cursor_with_no_aim_up() {
+        // EndTargeting (0x007113F0) has no test of the aim: with none up the cursor is still set to "standard".
+        let (mut w, hero) = living();
+        let mut aim = None;
+        let (order, cursor) = explore_order(&mut w, &mut aim, STRIKE, hero, OBJECT_INVALID, hero, None);
+        assert_eq!(order, AbilityOrder::Queued);
+        assert_eq!(aim, None);
+        assert_eq!(cursor, "standard");
     }
 
     #[test]
