@@ -103,6 +103,24 @@ pub fn evaluate_age_map(keys: &[AgeKey], t: f32) -> (Colour, f32, f32) {
     }
 }
 
+/// `GraphicsStructures::PrepareAgeMap` (0x00560620), called by the emitter blueprint's post-load
+/// (`ObjectNodeEmitterBlueprint::FinishLoading` 0x00561E30) on its age map: every key's ScaleX and ScaleY halved (the
+/// double 0.5 at 0x00AE70F8; 0x00560676, 0x005606A8 for key 0 and 0x0056075F, 0x00560790 for the rest), so a key is a
+/// half extent by the time the fills read it: the corners P -/+ A -/+ B (0x00550BBB) on unit axes make a sprite's full edge
+/// key x multiplier x size x S squared as the file gives the key, a ribbon's full width key y x multiplier x size. Captures
+/// of the unmodified game agree (the Fade fire's FireTall 3.46 x 1.73 m and Glow 3.75 x 2.75 m, the tower candle's glow
+/// 0.19 x 0.15 m and ribbons 0.035 to 0.025 m). It also stores each key's inverse gap in its +4 (0 for key 0, 0x0056064C;
+/// `1 / (key.time - previous.time)` for the rest, 0x00560730-0x00560739), which [`evaluate_age_map`] computes from the
+/// two keys where it reads them, so no key holds it. The post-load's second call (0x00561E9F) halves the splat's own age
+/// map (+0x250) when its width (+0x210) is above 0; a splat's size is its width and height, its map's scales unread, so
+/// that one is not made.
+pub fn prepare_age_map(keys: &mut [AgeKey]) {
+    for key in keys {
+        key.scale_x *= 0.5;
+        key.scale_y *= 0.5;
+    }
+}
+
 /// A particle's axes A and B (+0x40, +0x50), as its birth and its steps left them (`InitOrientation` 0x0057C520,
 /// `UpdateOrientation` 0x0057C7B0).
 fn axes_of(p: &Particle) -> (Vec3, Vec3) {
@@ -344,6 +362,53 @@ mod tests {
         assert_eq!(evaluate_age_map(&keys, 0.75).1, 5.0);
         // Past the last: the last key (0x00560837).
         assert_eq!(evaluate_age_map(&keys, 1.0).1, 6.0);
+    }
+
+    /// `PrepareAgeMap` 0x00560620 halves every key's ScaleX and ScaleY (0.5 at 0x00AE70F8; key 0 at 0x00560673-0x005606B3,
+    /// the rest in the loop at 0x0056075C-0x0056079B), its time and colour left.
+    #[test]
+    fn prepare_age_map_halves_every_keys_scales_alone() {
+        let key = |t: f32, x: f32, y: f32| AgeKey {
+            life_elapsed: t,
+            scale_x: x,
+            scale_y: y,
+            colour: [0.1, 0.2, 0.3, 0.4],
+        };
+        let mut keys = [key(0.0, 2.0, 6.0), key(0.25, 3.0, -1.0), key(1.0, 0.5, 8.0)];
+        prepare_age_map(&mut keys);
+        assert_eq!(keys, [key(0.0, 1.0, 3.0), key(0.25, 1.5, -0.5), key(1.0, 0.25, 4.0)]);
+        let mut none: [AgeKey; 0] = [];
+        prepare_age_map(&mut none);
+    }
+
+    /// The gap `PrepareAgeMap` stores in each later key (1 / (time - previous time), 0x00560730-0x00560739) is what
+    /// EvaluateAgeMap scales `t - lower.time` by: between keys of unequal gaps the prepared map is linear in each.
+    #[test]
+    fn a_prepared_age_map_is_linear_across_each_keys_own_gap() {
+        let key = |t: f32, s: f32| AgeKey {
+            life_elapsed: t,
+            scale_x: s,
+            scale_y: s,
+            colour: [s; 4],
+        };
+        let mut keys = [key(0.0, 0.0), key(0.25, 2.0), key(1.0, 8.0)];
+        prepare_age_map(&mut keys);
+        assert_eq!(evaluate_age_map(&keys, 0.125).1, 0.5);
+        assert_eq!(evaluate_age_map(&keys, 0.625).1, 2.5);
+        assert_eq!(evaluate_age_map(&keys, 0.625).0, [5.0; 4], "the colour is not halved");
+    }
+
+    /// The blueprint's post-load (0x00561E30) prepares its age map once, so a fill reads half the file's scales: a key of
+    /// ScaleX 2 and ScaleY 4 makes corners 1 and 2 from the particle.
+    #[test]
+    fn a_prepared_age_maps_fill_reads_half_the_files_scales() {
+        let mut emitter = sized(2.0, 4.0);
+        prepare_age_map(&mut emitter.age_map);
+        let mut sim = holding(&emitter, &[Vec3::ZERO]);
+        sim.live.scale_x = 1.0;
+        sim.live.scale_y = 1.0;
+        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, false)[0];
+        assert_eq!(q.corners[2].at, Vec3::new(1.0, 2.0, 0.0));
     }
 
     /// An emitter with no age keys reads the game's all-zero default key (EvaluateAgeMap 0x005607C0): clear, no size.

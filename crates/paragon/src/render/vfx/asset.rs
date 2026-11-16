@@ -187,7 +187,7 @@ impl EffectLibrary {
         let mut file = String::new();
         let crust = row.crust;
         let read = |file: &str| install.read(file).and_then(|b| Effect::parse(&b));
-        let mut effect = paragon_core::model_node::create_model_node(&model, |name| {
+        let effect = paragon_core::model_node::create_model_node(&model, |name| {
             // Only a crust row's model is a crust object (`AnimBaseVFX::LoadModel`'s test at 0x00A67884): each attempt
             // asks the manager for the blueprint of the name cut before its `.mmh` (0x00579EB0), whose file is that
             // name with the extension added back (`LoadObjectBlueprint` 0x0057A6F0). Any other row's model is read by
@@ -203,7 +203,6 @@ impl EffectLibrary {
             }
         })
         .map_err(|e| format!("{file}: {e}"))?;
-        halve_age_map_scales(&mut effect);
         let tree = format!("{}.anb", row.tree.trim().to_ascii_lowercase());
         let phases = PHASES.map(|animation| {
             if row.tree.trim().is_empty() {
@@ -215,7 +214,11 @@ impl EffectLibrary {
                 .ok()
         });
         let tint = tint_override.or_else(|| tint_of(&row.tint)); // 0x007EAA6E (the params' tint) before 0x007EAA84 (the row's)
-        let emitters = crate::render::vfx::emitter::blueprints(&effect);
+        let mut emitters = crate::render::vfx::emitter::blueprints(&effect);
+        // The emitter blueprint's post-load (0x00561E30) prepares each age map (`PrepareAgeMap` 0x00560620).
+        for emitter in emitters.iter_mut().flatten() {
+            paragon_core::emitter::fill::prepare_age_map(&mut emitter.age_map);
+        }
         let materials = effect
             .items
             .iter()
@@ -337,23 +340,6 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
 /// vfx_base's Tint as the row loader takes it (core's `visual_effect::tint_of`), as the materials' colour.
 fn tint_of(text: &str) -> Option<Vec4> {
     paragon_core::visual_effect::tint_of(text).map(Vec4::from_array)
-}
-
-/// The emitter blueprint's post-load (0x00561E30, ID 8425) walks its age map (0x00560620, ID 8402) and halves every
-/// key's ScaleX and ScaleY (the double 0.5 at 0xAE70F8; lib-agent-2's reading, 2026-10-20), so a key is a half
-/// extent by the time the fills read it: the corners P -/+ A -/+ B (0x00550BBB) on unit axes make a sprite's full
-/// edge key x multiplier x size x S squared as the file gives the key, a ribbon's full width key y x multiplier x
-/// size. elgara-agent's captures of the unmodified game agree (the Fade fire's FireTall 3.46 x 1.73 m and Glow 3.75
-/// x 2.75 m, the tower candle's glow 0.19 x 0.15 m and ribbons 0.035 to 0.025 m). The post-load's second call
-/// (0x00561E9F) halves the splat's own age map (+0x250) when its width (+0x210) is above 0; a splat's size is its width and
-/// height, its map's scales unread, so that one is left.
-fn halve_age_map_scales(effect: &mut Effect) {
-    for emitter in effect.items.iter_mut().filter_map(|i| i.emitter.as_mut()) {
-        for key in &mut emitter.age_map {
-            key.scale_x *= 0.5;
-            key.scale_y *= 0.5;
-        }
-    }
 }
 
 /// What a model hierarchy's mesh node gives that core's model reader does not: read with core's generic GFF4 reader.
