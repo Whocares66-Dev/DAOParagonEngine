@@ -429,10 +429,30 @@ mod tests {
     }
 
     #[test]
-    fn the_slider_runs_from_a_half_to_three_through_gamma_one_at_its_default() {
-        assert_eq!(gamma_of_slider(0.5), 1.0);
+    fn a_slider_under_a_half_is_the_gamma_it_plus_a_half() {
         assert_eq!(gamma_of_slider(0.0), 0.5);
+        assert_eq!(gamma_of_slider(0.25), 0.75);
+        assert_eq!(gamma_of_slider(0.125), 0.625);
+    }
+
+    #[test]
+    fn a_slider_from_a_half_up_is_four_times_its_rise_over_a_half_plus_one() {
+        assert_eq!(gamma_of_slider(0.5), 1.0);
+        assert_eq!(gamma_of_slider(0.75), 2.0);
         assert_eq!(gamma_of_slider(1.0), 3.0);
-        assert!(gamma_of_slider(0.25) < 1.0);
+    }
+
+    #[test]
+    fn the_two_rules_meet_at_gamma_one_and_the_gamma_rises_over_the_slider() {
+        let below = f32::from_bits(0.5f32.to_bits() - 1);
+        assert!(gamma_of_slider(below) < 1.0);
+        assert!(gamma_of_slider(below) > 0.99);
+        assert_eq!(gamma_of_slider(0.5), 1.0);
+        let mut last = gamma_of_slider(0.0);
+        for i in 1..=100 {
+            let gamma = gamma_of_slider(i as f32 / 100.0);
+            assert!(gamma > last, "slider {i}/100");
+            last = gamma;
+        }
     }
 }
