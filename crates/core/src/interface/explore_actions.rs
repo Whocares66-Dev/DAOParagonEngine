@@ -1243,13 +1243,17 @@ mod tests {
         );
         assert_eq!(aim, None);
         w.set_dead_for_test(hero, true);
+        // The queue as the mode's switching off (`SwitchModalAbilityOff` 0x006B9970) left it: the dead creature's order
+        // adds nothing to it (0x007F66EC).
+        let before = kinds(&w, hero);
+        assert!(!before.contains(&crate::commands::USE_ABILITY));
         aim = Some(4);
         assert_eq!(
             explore_order(&mut w, &mut aim, STRIKE, hero, OBJECT_INVALID, foe, None),
             (AbilityOrder::Nothing, crate::input::cursor::STANDARD)
         );
         assert_eq!(aim, None);
-        assert!(kinds(&w, hero).is_empty());
+        assert_eq!(kinds(&w, hero), before);
     }
 
     #[test]
