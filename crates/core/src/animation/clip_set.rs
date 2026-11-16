@@ -652,6 +652,68 @@ mod tests {
         assert_eq!(t.update(0.25), 1.0);
     }
 
+    /// A curve from 0.8 down to 0.2 over a second, its weights evenly spaced.
+    const SLOPE: [(f32, f32); 4] = [(0.0, 0.8), (0.3, 0.6), (0.6, 0.4), (1.0, 0.2)];
+    /// A first step no longer than the curve search's threshold, which gives the curve's weight at its start.
+    const SMALL_STEP: f32 = 0.01;
+
+    /// 0x00815120, 0x00815126: mode 3 on the curve given; the weight follows its points and holds the last at the end.
+    #[test]
+    fn set_curve_0x00815110_the_weight_follows_the_curve() {
+        let mut t = WeightTween::at(0.0);
+        t.set_curve(SLOPE, false);
+        assert_eq!(t.update(SMALL_STEP), 0.8, "the first point's weight");
+        let mid = t.update(0.4);
+        assert!(mid < 0.8 && mid > 0.2, "{mid}");
+        assert_eq!(t.update(2.0), 0.2, "the last point's weight");
+        assert_eq!(t.update(1.0), 0.2, "held");
+    }
+
+    /// 0x00815129: with the fade-in byte the weight is one minus the curve's, from its start to its end.
+    #[test]
+    fn set_curve_0x00815110_fade_in_is_one_minus_the_curve() {
+        let mut t = WeightTween::at(0.0);
+        t.set_curve(SLOPE, true);
+        assert_eq!(t.update(SMALL_STEP), 1.0 - 0.8);
+        let mid = t.update(0.4);
+        assert!(mid > 1.0 - 0.8 && mid < 1.0 - 0.2, "{mid}");
+        assert_eq!(t.update(2.0), 1.0 - 0.2);
+        assert_eq!(t.update(1.0), 1.0 - 0.2, "held");
+    }
+
+    /// 0x0081511A, 0x0081511D: the curve starts at time 0, and +4 is not written: the weight stays until time is stepped.
+    /// A curve set again part way through starts again from its beginning.
+    #[test]
+    fn set_curve_0x00815110_starts_now_and_keeps_the_weight_until_stepped() {
+        let mut t = WeightTween::at(0.5);
+        t.set_curve(SLOPE, false);
+        assert_eq!(t.weight(), 0.5);
+        assert_eq!(t.update(0.0), 0.5, "no time stepped");
+        assert_eq!(t.update(SMALL_STEP), 0.8);
+        t.update(0.5);
+        assert!(t.weight() < 0.8);
+        t.set_curve(SLOPE, false);
+        assert_eq!(t.update(SMALL_STEP), 0.8, "the elapsed time was zeroed");
+    }
+
+    /// 0x00815120 overwrites the mode: a linear or eased fade under way is replaced by the curve.
+    #[test]
+    fn set_curve_0x00815110_replaces_a_fade_under_way() {
+        let mut linear = WeightTween::at(1.0);
+        linear.set_linear_rate(0.0, 1.0);
+        linear.update(0.25);
+        linear.set_curve(SLOPE, false);
+        assert_eq!(linear.update(SMALL_STEP), 0.8);
+        assert_eq!(linear.update(2.0), 0.2, "not the linear fade's 0");
+
+        let mut eased = WeightTween::at(1.0);
+        eased.set_eased(0.0, 1.0);
+        eased.update(0.25);
+        eased.set_curve(SLOPE, true);
+        assert_eq!(eased.update(SMALL_STEP), 1.0 - 0.8);
+        assert_eq!(eased.update(2.0), 1.0 - 0.2, "not the eased fade's 0");
+    }
+
     /// A fade-out curve: full weight to a quarter of a second, nothing from half a second.
     const FADE: [(f32, f32); 4] = [(0.0, 1.0), (0.25, 1.0), (0.5, 0.0), (1.0, 0.0)];
 
