@@ -956,7 +956,7 @@ mod tests {
         .scale
     }
 
-    /// 0x00583676: the opacity (+0x360) must be over 0; 0, below 0 or a NaN draws none.
+    /// 0x00583676 (RenderPasses 0x00583996): the opacity (+0x360) must be over 0; 0, below 0 or a NaN draws none.
     #[test]
     fn nothing_is_drawn_unless_the_opacity_is_over_0() {
         assert_eq!(object_node_emitter_mesh_shown(0.0, 3), 0);
@@ -964,27 +964,30 @@ mod tests {
         assert_eq!(object_node_emitter_mesh_shown(f32::NAN, 3), 0);
     }
 
-    /// 0x0058370C-0x00583912: with an opacity over 0, every particle, 0 to count - 1.
+    /// 0x0058370C-0x00583912 (RenderPasses 0x00583A2C-0x00583C32): with an opacity over 0, every particle, 0 to
+    /// count - 1.
     #[test]
     fn every_particle_is_drawn_with_an_opacity_over_0() {
         assert_eq!(object_node_emitter_mesh_shown(0.25, 3), 3);
         assert_eq!(object_node_emitter_mesh_shown(1.0, 0), 0);
     }
 
-    /// 0x00583769-0x00583789: an inverse life of exactly -1 is a share of 0, tested before the age.
+    /// 0x00583769-0x00583789 (RenderPasses 0x00583A89-0x00583AA9): an inverse life of exactly -1 is a share of 0,
+    /// tested before the age.
     #[test]
     fn an_inverse_life_of_minus_1_is_a_share_of_0() {
         assert_eq!(scale_at(0.75, -1.0), 1.0);
         assert_eq!(scale_at(-0.5, -1.0), 1.0);
     }
 
-    /// 0x0058378F-0x0058379E, 0x00583944: a negative age is a share of 1.
+    /// 0x0058378F-0x0058379E, 0x00583944 (RenderPasses 0x00583AAF-0x00583ABE, 0x00583C64): a negative age is a share
+    /// of 1.
     #[test]
     fn a_negative_age_is_a_share_of_1() {
         assert_eq!(scale_at(-0.5, 0.5), 3.0);
     }
 
-    /// 0x005837A4-0x005837B5, 0x00583946: the share is age x inverse life, held at 1 from 1 up; a negative inverse life
+    /// 0x005837A4-0x005837B5, 0x00583946 (RenderPasses 0x00583AC4-0x00583AD5, 0x00583C66): the share is age x inverse life, held at 1 from 1 up; a negative inverse life
     /// (not -1) gives a negative share, read as key 0; a NaN share is passed on, and the age map reads its last key.
     #[test]
     fn the_share_is_age_times_inverse_life_held_at_1() {
@@ -994,7 +997,8 @@ mod tests {
         assert_eq!(scale_at(f32::NAN, 0.5), 3.0);
     }
 
-    /// The EvaluateAgeMap tail 0x0056098A: the age map's colour times the colour multiplier, channel by channel, not
+    /// The EvaluateAgeMap tail 0x0056098A (called at 0x00583802, RenderPasses 0x00583B22), written to the submission's
+    /// +0xD0 (0x00583869, RenderPasses 0x00583B89): the age map's colour times the colour multiplier, channel by channel, not
     /// clamped.
     #[test]
     fn the_colour_is_the_age_maps_times_the_multiplier_unclamped() {
@@ -1010,7 +1014,7 @@ mod tests {
         assert_eq!(look.colour, [4.0, 1.5, 0.5, 4.0]);
     }
 
-    /// 0x00583807-0x00583817: only the alpha takes the opacity.
+    /// 0x00583807-0x00583817 (RenderPasses 0x00583B27-0x00583B37): only the alpha takes the opacity.
     #[test]
     fn only_the_alpha_takes_the_opacity() {
         let look = object_node_emitter_mesh_render(
@@ -1024,8 +1028,8 @@ mod tests {
         assert_eq!(look.colour, [1.0, 1.0, 1.0, 0.5]);
     }
 
-    /// 0x00583820-0x00583859: with UseVariationTint every channel is times the owner's tint, after the opacity; without
-    /// it the colour stands.
+    /// 0x00583820-0x00583859 (RenderPasses 0x00583B40-0x00583B79, colour x tint there, the same product): with
+    /// UseVariationTint every channel is times the owner's tint, after the opacity; without it the colour stands.
     #[test]
     fn the_tint_multiplies_every_channel_after_the_opacity() {
         let (a, opacity, tint) = (0.1_f32, 0.3_f32, 0.7_f32);
@@ -1038,7 +1042,7 @@ mod tests {
         assert_eq!(plain.colour, [1.0, 1.0, 1.0, a * opacity]);
     }
 
-    /// 0x005609AE-0x005609CC, 0x005838CF-0x005838E1: one scale, the age map's ScaleX x its multiplier x the particle's
+    /// 0x005609AE-0x005609CC, 0x005838CF-0x005838E1 (RenderPasses 0x00583BEF-0x00583C01): one scale, the age map's ScaleX x its multiplier x the particle's
     /// size; ScaleY (key or multiplier) is not read.
     #[test]
     fn the_scale_is_scale_x_times_its_multiplier_times_the_size() {
@@ -1054,7 +1058,7 @@ mod tests {
         assert_eq!(look.scale, 3.0);
     }
 
-    /// 0x005838AC-0x005838BC: the turn is GetOrientation of the particle's velocity, the emitter's up axis (+0x280), and
+    /// 0x005838AC-0x005838BC (RenderPasses 0x00583BCC-0x00583BDC): the turn is GetOrientation of the particle's velocity, the emitter's up axis (+0x280), and
     /// the particle's roll axis and angle.
     #[test]
     fn the_turn_is_get_orientation_with_the_emitters_up_axis() {
@@ -1070,7 +1074,7 @@ mod tests {
         assert_eq!(look.turn, get_orientation(Vec3::ZERO, up, p.axes.a, p.angle));
     }
 
-    /// 0x005838AA: the model is placed at the particle's position.
+    /// 0x005838AA (RenderPasses 0x00583BCA): the model is placed at the particle's position.
     #[test]
     fn the_model_is_placed_at_the_particle() {
         let p = mesh_particle(0.0, 1.0, 1.0);
