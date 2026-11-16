@@ -1089,26 +1089,82 @@ mod tests {
         assert_eq!(keys.get(Action::ToggleJournal, 1), InputWord::NONE);
     }
 
-    /// `ResetKeys` 0x006EA9F0: a row's action is its label less the last two characters (0x006EABC4), its slot 0 for a
-    /// `_0` suffix and 1 for any other (0x006EABDC, 0x006EABE1), its key the text as `Parse` 0x008823C0 reads it.
+    /// `ResetKeys` 0x006EA9F0: a row's action is its label less the last two characters (0x006EABC4), its key the row's
+    /// text as `Parse` 0x008823C0 reads it (0x006EABF5), modifiers and all.
     #[test]
-    fn reset_keys_0x006ea9f0_reads_the_action_and_slot_from_the_label() {
+    fn reset_keys_0x006ea9f0_reads_the_action_from_the_label_and_the_key_from_the_text() {
+        let mut keys = ActionKeys::default();
+        keys.reset(vec![
+            ("ToggleMap_0".to_owned(), "Keyboard::Button_F9".to_owned()),
+            keymap_row("ToggleJournal_0", InputWord::key(0x57).with(Modifiers::SHIFT)),
+        ]);
+        let f9 = parse("Keyboard::Button_F9");
+        assert!(!f9.is_none(), "the fixture's text names a key");
+        assert_eq!(keys.get(Action::ToggleMap, 0), f9);
+        assert_eq!(
+            keys.get(Action::ToggleJournal, 0),
+            InputWord::key(0x57).with(Modifiers::SHIFT)
+        );
+    }
+
+    /// `ResetKeys` 0x006EA9F0: a row's slot is 0 for a `_0` suffix and 1 for any other (0x006EABDC, 0x006EABE1).
+    #[test]
+    fn reset_keys_0x006ea9f0_takes_slot_0_for_a_0_suffix_and_slot_1_for_any_other() {
         let f9 = InputWord::key(0x43);
         let f10 = InputWord::key(0x44);
-        let shift_f11 = InputWord::key(0x57).with(Modifiers::SHIFT);
+        let f11 = InputWord::key(0x57);
         let mut keys = ActionKeys::default();
         keys.reset(vec![
             keymap_row("ToggleMap_0", f9),
             keymap_row("ToggleMap_1", f10),
-            keymap_row("ToggleJournal_x", shift_f11),
+            keymap_row("ToggleJournal_x", f11),
         ]);
         assert_eq!(keys.get(Action::ToggleMap, 0), f9);
         assert_eq!(keys.get(Action::ToggleMap, 1), f10);
-        assert_eq!(keys.get(Action::ToggleJournal, 1), shift_f11);
+        assert_eq!(keys.get(Action::ToggleJournal, 1), f11);
         assert_eq!(
             keys.get(Action::ToggleJournal, 0),
             InputWord::key(J),
             "slot 0 keeps its default"
+        );
+    }
+
+    /// `ResetKeys` 0x006EA9F0 sets the rows in table order through `SetKey` 0x00894CC0 with no report (0x006EABCB,
+    /// 0x006EAC00): a row's key is taken from the default's holder and from an earlier row's, and a key the action's
+    /// mappings refuse (`IsKeyValid` 0x00893840) leaves the slot as it was.
+    #[test]
+    fn reset_keys_0x006ea9f0_sets_the_rows_in_order_through_set_key() {
+        let f9 = InputWord::key(0x43);
+        let movement = InputWord::mouse(mouse::MOVE_X);
+        assert!(
+            !parse(&ini_text(movement)).is_none(),
+            "the fixture's movement has a name"
+        );
+        let mut keys = ActionKeys::default();
+        keys.reset(vec![
+            keymap_row("ToggleMap_0", InputWord::key(J)),
+            keymap_row("ToggleMap_1", f9),
+            keymap_row("ToggleJournal_1", f9),
+            keymap_row("ToggleJournal_0", movement),
+        ]);
+        assert_eq!(keys.get(Action::ToggleMap, 0), InputWord::key(J));
+        assert_eq!(
+            keys.get(Action::ToggleJournal, 0),
+            InputWord::NONE,
+            "its default went to the map's row, and the movement is refused"
+        );
+        assert_eq!(
+            keys.get(Action::ToggleMap, 1),
+            InputWord::NONE,
+            "taken by the later row"
+        );
+        assert_eq!(keys.get(Action::ToggleJournal, 1), f9);
+        let mut refused = ActionKeys::default();
+        refused.reset(vec![keymap_row("ToggleJournal_0", movement)]);
+        assert_eq!(
+            refused.get(Action::ToggleJournal, 0),
+            InputWord::key(J),
+            "a refused key leaves the default"
         );
     }
 
