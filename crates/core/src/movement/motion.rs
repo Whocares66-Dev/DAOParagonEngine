@@ -172,9 +172,10 @@ pub fn motion_class(forward: bool, backward: bool, blend: f32) -> MotionClass {
 /// pi / 2 cut to a float's 24 bits, 1.5707952, not `FRAC_PI_2` (1.5707964; `LeanController::Update` 0x00A6DEE0 divides the
 /// angle by this times the frame's seconds).
 const FULL_TURN: f32 = f64::from_bits(0x3FF9_21FA_2000_0000) as f32;
-/// The rate's caps, per millisecond: toward the turn (0x00B0FC00) and on a reversal or a decay (0x00AF70B0).
+/// The rate's caps, per millisecond: toward the turn (0x00B0FC00) and on a reversal or a decay (the double at 0x00AF70B0,
+/// which `Decay` multiplies the milliseconds by as a double, 0x00A6DE05: 0.05 as a float is a hair above it).
 const RATE_CAP: f32 = 0.002;
-const RATE_CAP_REVERSE: f32 = 0.05;
+const RATE_CAP_REVERSE: f64 = 0.05;
 /// The rate's growth a frame (0x00B03BE8).
 const GROWTH: f32 = 1.5;
 
@@ -218,7 +219,7 @@ impl Lean {
         self.rate = if self.rate == 0.0 {
             dt
         } else if self.value * target < 0.0 {
-            (self.rate * GROWTH).max(ms * RATE_CAP_REVERSE)
+            (self.rate * GROWTH).max(ms * RATE_CAP_REVERSE as f32)
         } else {
             (self.rate * GROWTH).min(ms * RATE_CAP)
         };
@@ -228,8 +229,11 @@ impl Lean {
 
     /// `LeanController::Decay` (0x00A6DDC0), the frame's whole milliseconds `ms`: a lean of 0 is answered as it is, the step
     /// (+0x24) kept (0x00A6DDCA). Else the step is the frame's seconds where it was 0 (0x00A6DDEC), else half as much again,
-    /// capped at [`RATE_CAP_REVERSE`] a millisecond (0x00A6DE05..0x00A6DE23: the grown step kept where it is not over the
-    /// cap); and the lean (+0x20) moves toward 0 by the step, stopping at 0 (0x00A6DE26..0x00A6DE6B). Answers the lean.
+    /// capped at [`RATE_CAP_REVERSE`] a millisecond (0x00A6DE05..0x00A6DE23: both products are doubles', compared before
+    /// the store rounds the one kept to a float, the grown step kept where it is not over the cap); and the lean (+0x20)
+    /// moves toward 0 by the step, stopping at 0 (0x00A6DE26..0x00A6DE6B). Answers the lean.
+    /// The exe's +2^32 on a millisecond count below 0 (0x00A6DDE6, 0x00A6DDFF) is not ported: the count is `ftol` of the
+    /// frame's time, never below 0 (`CCCreature::UpdateMovement` 0x006BB8B0, [`crate::movement::controller_ms`]).
     pub fn decay(&mut self, ms: i32) -> f32 {
         if self.value == 0.0 {
             return self.value;
@@ -237,9 +241,9 @@ impl Lean {
         self.rate = if self.rate == 0.0 {
             frame_seconds(ms)
         } else {
-            let grown = self.rate * GROWTH;
-            let cap = ms as f32 * RATE_CAP_REVERSE;
-            if grown > cap { cap } else { grown }
+            let grown = f64::from(self.rate) * f64::from(GROWTH);
+            let cap = f64::from(ms) * RATE_CAP_REVERSE;
+            (if grown > cap { cap } else { grown }) as f32
         };
         self.value -= self.value.clamp(-self.rate, self.rate);
         self.value
@@ -731,19 +735,34 @@ mod tests {
         assert_ne!(lean.rate, crate::movement::ms_seconds(20));
     }
 
-    /// 0x00A6DE05..0x00A6DE23: a step grows by half, capped at the milliseconds times RATE_CAP_REVERSE.
+    /// 0x00A6DE0B..0x00A6DE23: a step grows by half where that is not over the cap, the cap itself included.
     #[test]
     fn decay_step_grows_by_half_up_to_the_cap() {
         let mut lean = lean_of(0.5, 0.04);
         lean.decay(20);
         assert_eq!(lean.rate, 0.04 * GROWTH);
-        let mut capped = lean_of(-0.9, 0.8);
-        capped.decay(20);
-        assert_eq!(capped.rate, 20.0 * RATE_CAP_REVERSE);
-        // At the cap exactly: kept.
+        // At the cap exactly (30 ms: 1.5): kept.
         let mut at = lean_of(0.9, 1.0);
         at.decay(30);
-        assert_eq!(at.rate, 30.0 * RATE_CAP_REVERSE);
+        assert_eq!(at.rate, 1.5);
+        // A frame of no time: the cap is 0, and so is the step.
+        let mut still = lean_of(0.9, 0.5);
+        assert_eq!(still.decay(0), 0.9);
+        assert_eq!(still.rate, 0.0);
+    }
+
+    /// 0x00A6DE05..0x00A6DE23: a grown step over the cap becomes the cap, the milliseconds times the double
+    /// RATE_CAP_REVERSE rounded to a float at the store: at 9 ms 0.45f, not the float product 9 x 0.05f an ulp above.
+    #[test]
+    fn decay_step_over_the_cap_is_the_double_cap() {
+        let mut capped = lean_of(-0.9, 0.8);
+        capped.decay(20);
+        assert_eq!(capped.rate, (20.0 * RATE_CAP_REVERSE) as f32);
+        assert_eq!(capped.rate, 1.0);
+        let mut nine = lean_of(0.9, 1.0);
+        nine.decay(9);
+        assert_eq!(nine.rate.to_bits(), 0.45f32.to_bits());
+        assert_ne!(nine.rate, 9.0f32 * 0.05f32);
     }
 
     /// 0x00A6DE58..0x00A6DE6B: a positive lean drops by the step and stops at 0.
@@ -753,6 +772,9 @@ mod tests {
         assert_eq!(lean.decay(20), 0.5 - 0.04 * GROWTH);
         let mut small = lean_of(0.03, 0.04);
         assert_eq!(small.decay(20).to_bits(), 0.0f32.to_bits());
+        // The step the lean's own size: 0.
+        let mut exact = lean_of(0.75, 0.5);
+        assert_eq!(exact.decay(20).to_bits(), 0.0f32.to_bits());
     }
 
     /// 0x00A6DE32..0x00A6DE6B: a negative lean rises by the step and stops at 0.
@@ -762,6 +784,9 @@ mod tests {
         assert_eq!(lean.decay(20), -0.5 + 0.04 * GROWTH);
         let mut small = lean_of(-0.03, 0.04);
         assert_eq!(small.decay(20).to_bits(), 0.0f32.to_bits());
+        // The step the lean's own size: 0, the sum's positive zero.
+        let mut exact = lean_of(-0.75, 0.5);
+        assert_eq!(exact.decay(20).to_bits(), 0.0f32.to_bits());
     }
 
     /// 0x00A6DE48, 0x00A6DE6E: the answer is the lean stored; frame on frame it reaches 0, the step held under the cap.
@@ -772,7 +797,7 @@ mod tests {
         while lean.value != 0.0 {
             let answered = lean.decay(20);
             assert_eq!(answered, lean.value);
-            assert!(lean.rate <= 20.0 * RATE_CAP_REVERSE);
+            assert!(lean.rate <= 1.0);
             frames += 1;
             assert!(frames < 20, "{}", lean.value);
         }
