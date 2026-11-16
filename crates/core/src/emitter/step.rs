@@ -2736,6 +2736,75 @@ mod tests {
         assert!(sim.particles.iter().all(|p| p.position.x == 10.0));
     }
 
+    /// `BindToPhysicsShapes` 0x005420F0 (0x0054220A-0x0054220C): a record is bound with a carry of 0, so its first step's
+    /// share is that step's alone: 3 births on a lone shape give 3, nothing left over.
+    #[test]
+    fn bind_to_physics_shapes_starts_a_records_carry_at_zero() {
+        let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.0]);
+        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 3);
+        assert_eq!(sim.shares, vec![0.0]);
+    }
+
+    /// `BindToPhysicsShapes` 0x005420F0 (0x00542199-0x0054219F, the `FADD` into +0x4D4): a later binding appends its record
+    /// beside those already bound, which keep their carries, and its volume joins the total. A record of carry 0.5 and a
+    /// new one, each of volume 1 of 2, under 3 births: 3 * 1/2 + 0.5 = 2 births on the first, 1.5 on the new one, 1 born.
+    #[test]
+    fn bind_to_physics_shapes_appends_beside_the_bound_records() {
+        let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.5]);
+        sim.shapes.push(point_shape(10.0, 1.0));
+        sim.shares.push(0.0);
+        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        let near = sim.particles.iter().filter(|p| p.position.x == 0.0).count();
+        let far = sim.particles.iter().filter(|p| p.position.x == 10.0).count();
+        assert_eq!((near, far), (2, 1));
+        assert_eq!(sim.shares, vec![0.0, 0.5]);
+    }
+
+    /// Fixture: one emitting step of a burst of 2 at speed 1, bound to a unit sphere at x 10 with the record's surface and
+    /// use-normal bytes `surface` and `use_normal`; its births.
+    fn born_on_a_unit_sphere(surface: bool, use_normal: bool) -> Vec<Particle> {
+        let emitter = Emitter {
+            attachment: Some(Attachment {
+                kind: 1,
+                surface,
+                use_normal,
+            }),
+            initial_speed: 1.0,
+            ..burst(2.0)
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        sim.shapes = vec![WorldShape {
+            radius: 1.0,
+            ..point_shape(10.0, 1.0)
+        }];
+        sim.shares = vec![0.0];
+        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        sim.particles
+    }
+
+    /// `BindToPhysicsShapes` 0x005420F0 (0x00542243, 0x0054227B): the record keeps the caller's surface byte (+8) and
+    /// use-normal byte (+9). With the surface byte a birth lies on the sphere's surface; with the use-normal byte it flies
+    /// along the shape's normal there, without it along the node's z.
+    #[test]
+    fn bind_to_physics_shapes_keeps_the_surface_and_normal_bytes() {
+        let centre = Vec3::new(10.0, 0.0, 0.0);
+        let along_normal = born_on_a_unit_sphere(true, true);
+        assert_eq!(along_normal.len(), 2);
+        for p in &along_normal {
+            let out = p.position - centre;
+            assert!((out.length() - 1.0).abs() < 1e-4, "{:?}", p.position);
+            assert!((p.velocity - out).length() < 1e-4, "{:?} {:?}", p.velocity, out);
+        }
+        let along_z = born_on_a_unit_sphere(true, false);
+        assert_eq!(along_z.len(), 2);
+        for p in &along_z {
+            assert!(((p.position - centre).length() - 1.0).abs() < 1e-4, "{:?}", p.position);
+            assert!((p.velocity - Vec3::Z).length() < 1e-4, "{:?}", p.velocity);
+        }
+    }
+
     /// `Update` 0x005534C0: a ribbon's UV counter moves on for every spawn of the count, the dropped ones too (its full
     /// test comes after it).
     #[test]
