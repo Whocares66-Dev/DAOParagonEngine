@@ -1126,7 +1126,7 @@ pub fn shown_at(world: &World, o: u32, distance: f32) -> bool {
     if world.get(o).is_some_and(|c| c.kind != ObjectType::Creature) {
         return distance < OBJECT_SHOW_DISTANCE;
     }
-    if distance < creature_show_distance(world.interface.graphics_detail_level) {
+    if distance < world.interface.creature_show_distance {
         return true;
     }
     distance < FIGHT_SHOW_DISTANCE
@@ -7807,9 +7807,9 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         assert!(in_scene(&w, c));
         // The detail picks the distance: 40 m is shown at the top level and not at the lowest.
-        w.interface.graphics_detail_level = 3;
+        w.interface.creature_show_distance = creature_show_distance(3);
         assert!(shown_at(&w, c, 40.0));
-        w.interface.graphics_detail_level = 0;
+        w.interface.creature_show_distance = creature_show_distance(0);
         assert!(!shown_at(&w, c, 40.0));
         // Hidden, it is still in the scene while it fades, and out after the half second; the time out is counted.
         set_visible(&mut w, c, false, 0.0, 0.0);
@@ -7836,6 +7836,26 @@ mod tests {
         assert!(!w.object_in_dialog_or_cutscene(c));
     }
 
+    /// SetGraphicsDetailLevel 0x00458EB0: `g_creatureShowDistance` (0x00BFD440) is 30 m at level 0, 35 at 1, 60 at 3 and
+    /// 50 at the rest, and `LodManager::PutInBand` (0x006184E0) shows a creature nearer than it, whatever level it holds now.
+    #[test]
+    fn set_graphics_detail_level_0x00458eb0_sets_the_creature_show_distance_by_the_level() {
+        // 0x00458FC0, 0x00458F81, 0x00458F54 and 0x00458F20: the distance stored at 0x00459042.
+        assert_eq!(creature_show_distance(0), 30.0);
+        assert_eq!(creature_show_distance(1), 35.0);
+        assert_eq!(creature_show_distance(2), 50.0);
+        assert_eq!(creature_show_distance(3), 60.0);
+        // A level changed in play: a creature at 40 m is shown at 3 and not once the distance is level 1's.
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        assert_eq!(w.interface.creature_show_distance, creature_show_distance(3));
+        assert!(shown_at(&w, c, 40.0));
+        w.interface.creature_show_distance = creature_show_distance(1);
+        assert!(!shown_at(&w, c, 40.0) && shown_at(&w, c, 34.0));
+    }
+
     /// A far fight between two creatures of no party is not kept animated: the show distance's exception is for a
     /// creature whose attack target is in the active party (`LodManager::PutInBand` 0x006184E0 at 0x0061862D: `IsInParty`
     /// of the combat data's target, 0x00631830), so out of the camera's show distance such a pair is out of the scene, and
@@ -7848,7 +7868,7 @@ mod tests {
         let here = w.get(hero).unwrap().area;
         let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
-        w.interface.graphics_detail_level = 0;
+        w.interface.creature_show_distance = creature_show_distance(0);
         w.get_mut(a).unwrap().creature.attack_target = Some(b);
         w.get_mut(b).unwrap().creature.attack_target = Some(a);
         assert!(!shown_at(&w, a, 40.0) && !shown_at(&w, b, 40.0));
@@ -8544,7 +8564,7 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         assert!(in_scene(&w, p));
         for detail in 0..=3 {
-            w.interface.graphics_detail_level = detail;
+            w.interface.creature_show_distance = creature_show_distance(detail);
             assert!(shown_at(&w, p, 59.0) && !shown_at(&w, p, 61.0), "detail {detail}");
         }
         let shown = shown_at(&w, p, 61.0);

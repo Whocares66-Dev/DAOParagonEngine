@@ -159,6 +159,12 @@ pub fn apply(
     if next != *shadows {
         *shadows = next;
     }
+    // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world, a
+    // load, takes it again).
+    let show = paragon_core::creature_show_distance(shadows.0.detail());
+    if world.0.interface.creature_show_distance != show {
+        world.0.interface.creature_show_distance = show;
+    }
     // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23),
     // and their level, from a changed `GraphicsDetailLevel` (0x005E1B77, `SetGraphicsDetailLevel`'s store at 0x00458ED3;
     // render/frame.rs).

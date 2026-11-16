@@ -217,6 +217,21 @@ pub fn lod_factor(detail: i32) -> f32 {
 mod tests {
     use super::*;
 
+    /// SetGraphicsDetailLevel 0x00458EB0: `g_treeLodFactor` (0x00BF22D8) is 0.5 at level 0 (0x00458FBA), 1 at 1
+    /// (0x00458F7B), 1.5 at 3 (0x00458F4E) and 1.2 at the rest (0x00458F1A), for the level the maps were last given, so a
+    /// level changed in play gives its factor at once; explore squares it into the trees' factor (0x0052E8F0).
+    #[test]
+    fn set_graphics_detail_level_0x00458eb0_gives_the_tree_factor_by_the_level() {
+        let mut maps = crate::shadow_maps::ShadowMaps::at_start(&Default::default());
+        for (level, want) in [(0, 0.5), (1, 1.0), (2, 1.2), (3, 1.5), (0, 0.5)] {
+            maps.set_graphics_detail_level(level);
+            assert_eq!(lod_factor(maps.detail()), want, "level {level}");
+        }
+        let mut lod = factor(lod_factor(0));
+        lod.set_camera_and_lod_factor(Some(0.2), GameMode::Explore);
+        assert_eq!(lod.squared, 0.25);
+    }
+
     fn factor(detail: f32) -> TreeLodFactor {
         TreeLodFactor {
             detail,

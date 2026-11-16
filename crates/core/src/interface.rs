@@ -412,6 +412,10 @@ pub struct Interface {
     /// options. `_EffectDOT` (effect_dot2_h.nss:154) puts a damage over time's crust (fire's 10) in its EFFECT_INTEGER_VFX
     /// only above 0. Until the host sets it, 3, the game's highest ([I]: CClientOptions' own default is not read).
     pub graphics_detail_level: i32,
+    /// How far from the camera a creature is shown (`g_creatureShowDistance`, 0x00BFD440), which `SetGraphicsDetailLevel`
+    /// (0x00458EB0, the store at 0x00459042) writes for the level it applies ([`crate::party::creature_show_distance`]);
+    /// the host sets it from the level applied. Until then, the highest level's.
+    pub creature_show_distance: f32,
     /// StartCharGen's creature and mode (0 creation, 1 level-up), for the host's screen: creation's is the creation screen
     /// over its stage, which the host opens and takes.
     pub start_chargen: Option<(u32, i32)>,
@@ -842,6 +846,7 @@ impl Default for Interface {
             show_gore: true,
             loot_shimmer: true,
             graphics_detail_level: 3,
+            creature_show_distance: crate::party::creature_show_distance(crate::shadow_maps::DETAIL_MOST),
             start_chargen: None,
             chargen_import_enabled: false,
             popups: Vec::new(),

@@ -532,6 +532,38 @@ mod tests {
         assert_eq!(maps.far_writes(), writes + 1, "back from 0 the level's far is written");
         assert_eq!(reach.update(1.0), 20.0);
     }
+
+    /// SetGraphicsDetailLevel 0x00458EB0: the level is stored (0x00458ED3) and the maps are given it (0x00458FF7), so the
+    /// maps' level and their reaches are the level applied.
+    #[test]
+    fn set_graphics_detail_level_0x00458eb0_stores_the_level_and_gives_it_to_the_maps() {
+        let mut maps = ShadowMaps::at_start(&options("1", "3"));
+        for (level, reaches) in [(1, (5.0, 15.0)), (2, (7.0, 20.0)), (3, (10.0, 30.0))] {
+            maps.set_graphics_detail_level(level);
+            assert_eq!(maps.detail(), level);
+            assert_eq!(maps.reaches(), reaches, "level {level}");
+        }
+        maps.set_graphics_detail_level(0);
+        assert_eq!(maps.detail(), 0);
+    }
+
+    /// SetGraphicsDetailLevel 0x00458EB0: `SetEnabled` (0x00458F0F and the others) runs before `SetDetailLevel`
+    /// (0x00458FF7) and whatever it does: given the level the maps already have, `SetDetailLevel` returns at 0x004556FC
+    /// and writes nothing, but the flag is still set from the level, over an `EnableShadows` that cleared it.
+    #[test]
+    fn set_graphics_detail_level_0x00458eb0_sets_the_flag_though_the_maps_level_is_unchanged() {
+        let mut maps = ShadowMaps::at_start(&options("1", "2"));
+        maps.set_enabled(false);
+        let writes = maps.far_writes();
+        maps.set_graphics_detail_level(2);
+        assert!(maps.enabled(), "0x00458F0F: set for level 2");
+        assert_eq!(maps.far_writes(), writes, "0x004556FC: the same level writes no far");
+        assert_eq!(maps.reaches(), CREATED_REACHES);
+        maps.set_graphics_detail_level(0);
+        maps.set_enabled(true);
+        maps.set_graphics_detail_level(0);
+        assert!(!maps.enabled(), "0x00458FAF: cleared at 0 again");
+    }
 }
 
 #[cfg(test)]

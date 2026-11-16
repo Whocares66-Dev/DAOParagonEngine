@@ -1034,12 +1034,20 @@ fn tree_cut_fade(
 /// (`ApplyCamera` 0x004597D0, `ResolveVisibilityAndDraw` 0x00467050): the squared factor [`tree_levels`] multiplies near²
 /// and far² by is [`TreeLodFactor`], core's, refreshed here from the path camera's fov and the game mode (no mode
 /// controller is mode -1 as `GetGameMode` 0x005D5E70 answers). A camera that is not a perspective one is not chosen:
-/// the factor keeps its value.
+/// the factor keeps its value. The graphics detail's factor (`g_treeLodFactor`) is the one `SetGraphicsDetailLevel`
+/// (0x00458EB0) wrote for the level last applied (core's `lod_factor` of the maps' level).
 fn apply_tree_camera(
     cameras: Query<&Projection, With<PathCamera>>,
     world: Option<Res<crate::scripting::ScriptWorld>>,
+    quality: Option<Res<crate::render::shadow::Quality>>,
     mut factor: ResMut<TreeLodFactor>,
 ) {
+    if let Some(quality) = quality {
+        let detail = lod_factor(quality.0.detail());
+        if factor.detail != detail {
+            factor.detail = detail;
+        }
+    }
     let Some(projection) = cameras.iter().next() else {
         return;
     };
@@ -1101,8 +1109,6 @@ pub fn spawn(
         return Vec::new();
     }
     let started = std::time::Instant::now();
-    let detail = crate::ui::options::load().number("VideoOptions.GraphicsDetailLevel") as i32;
-    commands.queue(move |world: &mut World| world.resource_mut::<TreeLodFactor>().detail = lod_factor(detail));
     let file = |id: i32| -> Option<String> {
         let name = layout.trees.get(usize::try_from(id).ok()?)?.to_ascii_lowercase();
         Some(if name.ends_with(".spt") {
