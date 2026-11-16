@@ -33,7 +33,7 @@
 //! `CreateRenderTarget` (0x00847330, through `CreateTexture` 0x00846460 and `CreateTexture2D` 0x00868FB0), so it is not multisampled: the camera is `Msaa::Off`.
 //! A hero's record field a save lacks is the unset marker 65505.0 (`PlaceCamera`), which the row's value replaces.
 //!
-//! Not done: the light's place for a creature with no head node (the engine aims at the scene's origin; here no picture is made).
+//! A creature with no head node is framed from the scene's origin, as PlaceCamera leaves the head's place there (0x007F356C).
 
 use crate::render::material::{DaoCharacter, DaoCharacterParams};
 use crate::scripting::ScriptObject;
@@ -564,7 +564,7 @@ fn make(
                     .filter(|(n, _)| n.as_str().eq_ignore_ascii_case("head"))
                     .map(|(_, t)| t.translation())
             });
-            if let (Some(head), Ok(scene)) = (head, transforms.get(current.scene)) {
+            if let Ok(scene) = transforms.get(current.scene) {
                 let shot = place_camera(scene, head, &current.pose, rig);
                 if let Ok(mut t) = rigs.get_mut(current.camera) {
                     *t = shot.camera;
@@ -774,20 +774,21 @@ pub(crate) fn sitter_look(
     (resref, look)
 }
 
-/// Where PlaceCamera (0x007F3130) puts the camera and the rig for a figure whose `head` node is at `head` (Bevy's space),
-/// in a scene whose root is `scene` (the game's axes, the figure at its origin).
+/// Where PlaceCamera (0x007F3130) puts the camera and the rig for a figure whose `head` node is at `head` (Bevy's space;
+/// none for a figure with no such node), in a scene whose root is `scene` (the game's axes, the figure at its origin).
 struct Shot {
     camera: Transform,
     /// The rig's figure lights: place (Bevy's space), radius, colour.
     lights: [(Vec3, f32, Vec3); 3],
 }
 
-fn place_camera(scene: &GlobalTransform, head: Vec3, pose: &Pose, rig: &PortraitRig) -> Shot {
+fn place_camera(scene: &GlobalTransform, head: Option<Vec3>, pose: &Pose, rig: &PortraitRig) -> Shot {
     let (_, turn, _) = scene.to_scale_rotation_translation();
-    let head = scene.affine().inverse().transform_point3(head);
+    let to_scene = scene.affine().inverse();
+    let head = head.map(|head| to_scene.transform_point3(head).core());
     // The camera's place and turn in the scene's frame; the camera is handed the conjugate of its turn, whose -Z it looks
     // along and whose +Y is up, as Bevy's camera.
-    let place = paragon_core::portrait::place_camera(pose, head.core());
+    let place = paragon_core::portrait::place_camera(pose, head);
     // The rig at (LightX, LightY, LightZ) in the scene's frame, each figure light at its own place from it.
     let lights = rig
         .lights
