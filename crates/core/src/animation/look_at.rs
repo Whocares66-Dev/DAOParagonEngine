@@ -1061,6 +1061,13 @@ pub fn controlled_look_offset(view: Option<Vec3>, facing: Vec3, free_look: bool,
     (yaw, if tactical { 0.0 } else { pitch })
 }
 
+/// `LookAt::SetTargetSlot` (0x006CA950, through `CCCreature::SetLookAtTarget` 0x0069EAA0): what a look-at slot (+0x14C + 4 x slot)
+/// holds when `object` is put in it by the creature `own`: the object, but none where it is the creature itself (-1 stored,
+/// 0x006CA963 to 0x006CA969), so a creature is never its own target.
+pub fn set_target_slot(own: u32, object: u32) -> Option<u32> {
+    (object != own).then_some(object)
+}
+
 /// What the cursor's hover does to the controlled creature's look-at slot 2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot2 {
@@ -3128,6 +3135,21 @@ mod look_at_tests {
             Some(Quat::IDENTITY)
         );
         assert_eq!(model_eye_rotation(), Quat::from_yaw_pitch_roll(-180.0, 0.0, -90.0));
+    }
+
+    /// LookAt::SetTargetSlot 0x006CA950: another object is stored as it is (0x006CA97C).
+    #[test]
+    fn look_at_set_target_slot_0x006ca950_stores_another_object() {
+        assert_eq!(set_target_slot(7, 9), Some(9));
+        assert_eq!(set_target_slot(9, 7), Some(7));
+        assert_eq!(set_target_slot(7, 0), Some(0));
+    }
+
+    /// LookAt::SetTargetSlot 0x006CA950: the creature's own id is stored as -1, none (0x006CA961 to 0x006CA969).
+    #[test]
+    fn look_at_set_target_slot_0x006ca950_the_creature_itself_is_none() {
+        assert_eq!(set_target_slot(7, 7), None);
+        assert_eq!(set_target_slot(0, 0), None);
     }
 
     fn eye_pose(id: i32) -> ModelPose {

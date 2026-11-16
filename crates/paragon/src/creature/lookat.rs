@@ -51,7 +51,7 @@ use bevy::transform::TransformSystems;
 use paragon_core::animation::look_at::{
     Aim, Controller, CursorHover, FAR_SNAP_SECONDS, Glance, Globals, LookStep, Mode, ModelPose, PartConfig, Parts,
     Slot2, Which, attack_slot, controlled_look_offset, eyes_of, model_level_at_most_2_or_null, object_eye_placement,
-    pick, update_look_at,
+    pick, set_target_slot, update_look_at,
 };
 use paragon_core::math::Quat as CoreQuat;
 
@@ -151,6 +151,7 @@ pub(crate) fn controlled_look(
     }
     *was_active = active;
     let lead_entity = lead.map(|l| l.0);
+    let lead_object = lead.map_or(paragon_core::OBJECT_INVALID, |l| l.1.0);
     for (of, mut look) in &mut figures {
         let mine = Some(of.0) == lead_entity;
         let (yaw, pitch) = if mine { offset } else { (0.0, 0.0) };
@@ -158,7 +159,8 @@ pub(crate) fn controlled_look(
         if mine {
             for write in &writes {
                 look.slot2 = match *write {
-                    Slot2::Set(id) => Some(id),
+                    // The creature itself is stored as none (`SetTargetSlot` 0x006CA950).
+                    Slot2::Set(id) => set_target_slot(lead_object, id),
                     Slot2::Clear => None,
                 };
             }
@@ -612,11 +614,11 @@ pub(crate) fn look_at(
         );
         let eye = placement.position.glam();
         // Slot 1: set at each line with no cut, cleared for every participant at the conversation's end
-        // (0x007F108A).
+        // (0x007F108A); a speaker who is its own partner is given none (`SetTargetSlot` 0x006CA950).
         let was_talking = look.talk.is_some();
         match (pair, object) {
-            (Some((speaker, other)), Some(me)) if me == speaker && other != speaker => look.talk = Some(other),
-            (Some((speaker, other)), Some(me)) if me == other && other != speaker => look.talk = Some(speaker),
+            (Some((speaker, other)), Some(me)) if me == speaker => look.talk = set_target_slot(me, other),
+            (Some((speaker, other)), Some(me)) if me == other => look.talk = set_target_slot(me, speaker),
             _ if !talking => look.talk = None,
             _ => {}
         }
