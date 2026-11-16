@@ -70,11 +70,21 @@ pub fn parse_size(text: &str, width: u32, height: u32) -> u32 {
 }
 
 /// `D3DDriver::D3DGraphicsDriver::SetClearColor` (0x00868490, driver slot 12): the ARGB dword `Clear` uses (+0x104) from
-/// a colour's four floats. Each is multiplied by the double 255 (0x00AF6EA8) at the x87's precision, where a float's
-/// product is exact, and stored with the control word's rounding set to truncate (0xC00), toward zero; its low byte is
-/// the channel: red in bits 16 to 23, green 8 to 15, blue 0 to 7, alpha 24 to 31. So 0.5 is 127 and 0.705 is 179.
+/// a colour's four floats. Each is multiplied by 255 (the double at 0x00AF6EA8) under the caller's control word (each
+/// FMUL comes before the FLDCW that sets the truncation), then stored with the rounding set to truncate (0xC00), toward
+/// zero; its low byte is the channel: red in bits 16 to 23, green 8 to 15, blue 0 to 7, alpha 24 to 31. So 0.5 is 127
+/// and 0.705 is 179.
+///
+/// The product is taken as a float's: the device is created without D3DCREATE_FPU_PRESERVE (0x2: `ChooseBehaviorFlags`
+/// 0x00865610 gives 0x40, or 0x20 with 0x10, and `ResetDevice` passes them whole to `CreateDevice` at 0x00865D67), so
+/// Direct3D leaves the x87 at single precision. For a colour of 0 to 1 the width changes no byte: no float under a
+/// 255th has a product that rounds up to it.
+///
+/// Left: the control word's save and restores (FNSTCW 0x0086849D, FLDCW 0x008684BC, 0x008684E7, 0x00868516,
+/// 0x00868543) and the scratch qword on the stack are how the compiler converts a float to an integer; a product past
+/// an i64 (FISTP's indefinite, whose low byte is 0) is no colour.
 pub fn set_clear_color(red: f32, green: f32, blue: f32, alpha: f32) -> u32 {
-    let byte = |c: f32| u32::from((f64::from(c) * 255.0) as i64 as u8);
+    let byte = |c: f32| u32::from((c * 255.0) as i64 as u8);
     byte(alpha) << 24 | byte(red) << 16 | byte(green) << 8 | byte(blue)
 }
 
