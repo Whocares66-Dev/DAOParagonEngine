@@ -1283,8 +1283,29 @@ mod tests {
         // The tattoo slider runs to its list's count less 0.999: a Dalish elf's 17 entries, not the config's 9.
         let dalish = built(&c, 2, 1, 1, 0.0);
         assert!((dalish[3].max - 16.001).abs() < 1e-4);
-        // The portrait expression's top: GetPortraitExpressionMax (0x007FDC90) returns 0.13333334.
-        assert_eq!(dalish.last().unwrap().max, EXPRESSION_MAX);
+    }
+
+    /// `GetPortraitExpressionMax` (0x007FDC90) loads the float at 0x00B24D94, 0.13333334, whatever the paperdoll holds;
+    /// `BuildSliderEntries` (0x0080ADA0) makes it the top of the portrait expression slider (0x39, built at 0x0080C372)
+    /// for every race, gender and background, the slider running up from 0.
+    #[test]
+    fn get_portrait_expression_max_tops_the_expression_slider() {
+        assert_eq!(EXPRESSION_MAX, 0.133_333_34_f32);
+        let c = config();
+        for (race, gender, background) in [(3, 1, 5), (3, 2, 5), (2, 1, 1), (2, 2, 3), (1, 1, 4), (1, 2, 2)] {
+            let built = built(&c, race, gender, background, 0.0);
+            let expression = built
+                .iter()
+                .find(|s| s.id == 0x39)
+                .expect("the expression slider is built");
+            assert_eq!(
+                expression.max, EXPRESSION_MAX,
+                "race {race} gender {gender} background {background}"
+            );
+            assert_eq!(expression.min, 0.0);
+            assert!(!expression.integral);
+            assert_eq!(expression.group, 8);
+        }
     }
 
     /// `GetTattooCount` (0x007FF970) counts every entry of the hero's tattoo list, its none entry too, and the Tattoo
