@@ -880,6 +880,72 @@ mod tests {
         assert!(lunge.runs());
     }
 
+    /// `RootMotion::Reset` (0x00A65CF0, the `JZ` at 0x00A65CF5): with no clip held (a lunge), nothing changes: its clock, end
+    /// time and flags stay, and it goes on easing its place and yaw.
+    #[test]
+    fn reset_0x00a65cf0_leaves_a_root_motion_holding_no_clip() {
+        let target = Vec3::new(4.0, 0.0, 0.0);
+        let mut lunge: RootMotion<Straight> =
+            RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0).placed(Some(target), Some(90.0), 100);
+        lunge.update(20);
+        lunge.reset();
+        assert_eq!(lunge.end_ms(), 100);
+        assert_eq!(lunge.time_ms, 20);
+        assert!(lunge.runs(), "the no-clip flag +0x6A stays");
+        let pose = lunge.update(20).expect("a step");
+        assert!(pose.place.is_some(), "the place ease +0x68 stays");
+        assert!(pose.orientation.is_some(), "the yaw ease +0x69 stays");
+    }
+
+    /// `RootMotion::Reset` (0x00A65CF0, 0x00A65CF7-0x00A65CFD): with a clip held, the clip is let go and the clock and the end
+    /// time go to 0.
+    #[test]
+    fn reset_0x00a65cf0_lets_the_clip_go_with_its_clock_and_end_time() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).placed(None, None, 500);
+        motion.update(FRAME_MS);
+        assert_eq!(motion.time_ms, FRAME_MS);
+        motion.reset();
+        assert!(!motion.is_root_motion_clip_held());
+        assert_eq!(motion.time_ms, 0);
+        assert_eq!(motion.end_ms(), 0);
+    }
+
+    /// `RootMotion::Reset` (0x00A65CF0, 0x00A65D00-0x00A65D06): with a clip held, the three flags go off with it, so the root
+    /// motion runs nothing after: its update gives neither a place nor an orientation, though the placement eased both.
+    #[test]
+    fn reset_0x00a65cf0_clears_the_flags_so_nothing_runs() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).placed(
+            Some(Vec3::new(2.0, 0.0, 0.0)),
+            Some(90.0),
+            500,
+        );
+        motion.update(FRAME_MS);
+        motion.reset();
+        assert!(!motion.runs());
+        let pose = motion.update(FRAME_MS).expect("a step");
+        assert_eq!((pose.place, pose.orientation, pose.ended), (None, None, false));
+    }
+
+    /// `RootMotion::Reset` (0x00A65CF0) makes only its six stores: the place (+0), the base (+0x10), the frame (+0x20), the
+    /// rate (+0x30) and the scales (+0x34, +0x38) stay as they were.
+    #[test]
+    fn reset_0x00a65cf0_leaves_the_place_turns_rate_and_scales() {
+        let clip = Straight {
+            length: LENGTH,
+            speed: 1.0,
+            turn: 90.0,
+        };
+        let mut motion = RootMotion::start(clip, Vec3::new(1.0, 2.0, 0.0), -Vec3::X, 0.5, 2.0, 0.75);
+        motion.update(FRAME_MS);
+        let (place, base, frame) = (motion.place, motion.base, motion.frame);
+        motion.reset();
+        assert_eq!((motion.place, motion.base, motion.frame), (place, base, frame));
+        assert_eq!(
+            (motion.rate, motion.translation_scale, motion.yaw_scale),
+            (0.75, 0.5, 2.0)
+        );
+    }
+
     /// A clip whose rotation track has its first key `first` and its last `last` (none: no rotation track), and that keeps
     /// the time it was last asked at.
     struct Keys {
