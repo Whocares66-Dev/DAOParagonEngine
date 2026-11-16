@@ -3748,19 +3748,49 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     }
 }
 
-/// The pause's ducking event (`CClientExoApp::SetPaused` 0x005D6740): `OnGamePause` while paused in explore, combat, death,
-/// conversation or cutscene. The game modes' own are [`Ducking::update_ducking`]'s.
-pub fn ducking_engine_events(mode: GameMode, paused: bool) -> Vec<&'static str> {
-    let mut on = Vec::new();
-    if paused
-        && matches!(
+/// What `CClientExoApp::SetPaused` (0x005D6740) does to the sound as the game's pause flag changes, kept across frames: the
+/// flag as last seen and whether its `OnGamePause` duck plays. The sounds are edges, not states: the duck is played as the
+/// pause begins in explore, combat, death, conversation or cutscene (modes 0, 1, 2, 4, 5: 0x005D67FC..0x005D6812,
+/// `ForScript_PlaySound` at 0x005D683C) and stopped by the unpause whatever the mode then is (`ForScript_StopSound` at
+/// 0x005D691D), so a pause held into another mode (a screen opened over the player's pause, whose `SetPaused(1)` changes
+/// nothing, 0x005D677A) keeps it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PauseSounds {
+    /// The game's pause flag (`CClientExoApp` +0xD8) as last seen.
+    pub paused: bool,
+    /// `OnGamePause` is playing.
+    pub on_game_pause: bool,
+}
+
+impl PauseSounds {
+    /// `CClientExoApp::SetPaused` (0x005D6740)'s sound for the flag `paused` in `mode`: nothing where the flag is as it was
+    /// (0x005D677A); otherwise the duck started or stopped, and the categories' order ([`set_paused_categories`]) for the
+    /// host to give `SoundManager::SetCategoryPaused`.
+    pub fn set_paused(&mut self, paused: bool, mode: GameMode) -> Option<(&'static [&'static str], bool)> {
+        if self.paused == paused {
+            return None;
+        }
+        self.paused = paused;
+        if !paused {
+            self.on_game_pause = false;
+        } else if matches!(
             mode,
             GameMode::Explore | GameMode::Combat | GameMode::Dead | GameMode::Dialog | GameMode::Cutscene
-        )
-    {
-        on.push(ON_GAME_PAUSE);
+        ) {
+            self.on_game_pause = true;
+        }
+        set_paused_categories(paused, mode)
     }
-    on
+
+    /// The pause's ducking events playing: `OnGamePause` from the pause that started it to the unpause. The game modes'
+    /// own are [`Ducking::update_ducking`]'s.
+    pub fn engine_events(&self) -> Vec<&'static str> {
+        if self.on_game_pause {
+            vec![ON_GAME_PAUSE]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4427,13 +4457,99 @@ mod ducking_tests {
         assert_eq!(d.step(&[(0, ON_DEATH)], 0.5).get("music"), Some(&0.0));
     }
 
-    // `CClientExoApp::SetPaused` 0x005D6740's event, not the modes': those are `update_ducking`'s.
+    const SPEECH: [&str; 3] = ["VOambient", "VOconversation", "VOnarration"];
+
+    /// `CClientExoApp::SetPaused` 0x005D6740: a pause in explore, combat, death, conversation or cutscene (modes 0, 1, 2,
+    /// 4, 5, 0x005D67FC..0x005D6812) plays OnGamePause (0x005D683C) and holds no category.
     #[test]
-    fn the_modes_choose_the_engine_events() {
-        assert!(ducking_engine_events(GameMode::Dialog, false).is_empty());
-        assert!(ducking_engine_events(GameMode::Explore, true).contains(&ON_GAME_PAUSE));
-        assert!(ducking_engine_events(GameMode::Gui, true).is_empty());
-        assert!(ducking_engine_events(GameMode::Combat, false).is_empty());
+    fn set_paused_0x005d6740_a_pause_in_the_ducking_modes_plays_on_game_pause() {
+        for mode in [
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Dead,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+        ] {
+            let mut p = PauseSounds::default();
+            assert_eq!(p.set_paused(true, mode), None, "{mode:?}");
+            assert_eq!(p.engine_events(), [ON_GAME_PAUSE], "{mode:?}");
+        }
+    }
+
+    /// 0x005D684E..0x005D68E3: a pause in the GUI mode (3) plays no duck and holds the three speech categories.
+    #[test]
+    fn set_paused_0x005d6740_a_gui_pause_holds_the_speech_and_plays_no_duck() {
+        let mut p = PauseSounds::default();
+        assert_eq!(p.set_paused(true, GameMode::Gui), Some((&SPEECH[..], true)));
+        assert!(p.engine_events().is_empty());
+    }
+
+    /// A pause in any other mode (loading, a movie, creation, the picker, the start menu) plays nothing and holds nothing:
+    /// mode 3 is the only one past 0x005D684E, and 0..2, 4, 5 the only ones to 0x005D6814.
+    #[test]
+    fn set_paused_0x005d6740_a_pause_in_another_mode_does_nothing_to_the_sound() {
+        for mode in [
+            GameMode::Loading,
+            GameMode::Movie,
+            GameMode::CharGen,
+            GameMode::PartyPicker,
+            GameMode::Pregame,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+        ] {
+            let mut p = PauseSounds::default();
+            assert_eq!(p.set_paused(true, mode), None, "{mode:?}");
+            assert!(p.engine_events().is_empty(), "{mode:?}");
+            assert!(p.paused, "{mode:?}");
+        }
+    }
+
+    /// Every unpause stops OnGamePause (0x005D691D) and releases the speech (0x005D6956, 0x005D698C, 0x005D69C2), whatever
+    /// the mode is now.
+    #[test]
+    fn set_paused_0x005d6740_every_unpause_stops_the_duck_and_releases_the_speech() {
+        for (from, to) in [
+            (GameMode::Explore, GameMode::Explore),
+            (GameMode::Gui, GameMode::Gui),
+            (GameMode::Combat, GameMode::Loading),
+            (GameMode::Loading, GameMode::Gui),
+        ] {
+            let mut p = PauseSounds::default();
+            p.set_paused(true, from);
+            assert_eq!(p.set_paused(false, to), Some((&SPEECH[..], false)), "{from:?} {to:?}");
+            assert!(p.engine_events().is_empty(), "{from:?} {to:?}");
+            assert!(!p.paused);
+        }
+    }
+
+    /// The duck is an edge: a pause held into the GUI mode (a screen's own SetPaused(1) changes nothing, 0x005D677A) keeps
+    /// OnGamePause playing until the unpause; a pause begun in the GUI mode does not start it on the way back to explore.
+    #[test]
+    fn set_paused_0x005d6740_the_duck_lasts_from_its_pause_to_the_unpause() {
+        let mut p = PauseSounds::default();
+        p.set_paused(true, GameMode::Explore);
+        assert_eq!(p.set_paused(true, GameMode::Gui), None);
+        assert_eq!(p.engine_events(), [ON_GAME_PAUSE]);
+        assert_eq!(p.set_paused(true, GameMode::Explore), None);
+        assert_eq!(p.engine_events(), [ON_GAME_PAUSE]);
+        p.set_paused(false, GameMode::Gui);
+        assert!(p.engine_events().is_empty());
+
+        let mut p = PauseSounds::default();
+        p.set_paused(true, GameMode::Gui);
+        assert_eq!(p.set_paused(true, GameMode::Explore), None);
+        assert!(p.engine_events().is_empty());
+    }
+
+    /// 0x005D677A: asking for the pause as it is changes no sound: an unpause of a running game releases nothing, a
+    /// second pause plays nothing again.
+    #[test]
+    fn set_paused_0x005d6740_no_change_touches_no_sound() {
+        let mut p = PauseSounds::default();
+        assert_eq!(p.set_paused(false, GameMode::Gui), None);
+        assert_eq!(p, PauseSounds::default());
+        p.set_paused(true, GameMode::Gui);
+        assert_eq!(p.set_paused(true, GameMode::Gui), None, "the speech is held once");
     }
 }
 

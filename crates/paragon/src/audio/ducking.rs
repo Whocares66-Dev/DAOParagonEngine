@@ -11,7 +11,8 @@
 //! The events that duck, here:
 //! - the engine's own in `audio_categories/ducking`, by the game mode as it changes (0x005BD220): `OnDeath` from the
 //!   death mode's start to its end, `OnCutscene` through a conversation or a cutscene (one for both, running on between
-//!   them), by the pause (0x005D6740) `OnGamePause` while paused in explore, combat, death, conversation or cutscene,
+//!   them), by the pause (0x005D6740) `OnGamePause` from a pause begun in explore, combat, death, conversation or
+//!   cutscene to the unpause,
 //!   `OnGameLoading` through a load (the exe's own spelling, the string at 0x00AFEF60; the bank's event is found by
 //!   `SoundBank::event`, which compares paths ignoring ASCII case),
 //!   and by the music's track as it changes (0x005BCCD0) `OnExploreMusic` from when `main` sounds, `OnCombatMusic`
@@ -31,7 +32,7 @@
 use crate::audio::mixer::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
 use bevy::prelude::*;
-use paragon_core::audio::{DuckOrder, ducking_engine_events, parse_duck_order};
+use paragon_core::audio::{DuckOrder, parse_duck_order};
 
 /// The `#duck:` orders of an event's parameters (0x005B9750): the fields ×0.001 to seconds, the dB to a gain by
 /// `Audio::DecibelsToGain` (0x005B6110, `paragon_core::audio::decibels_to_gain`).
@@ -69,8 +70,6 @@ impl Plugin for DuckingPlugin {
 
 fn duck(
     time: Res<Time<Real>>,
-    virtual_time: Res<Time<Virtual>>,
-    world: Res<crate::scripting::ScriptWorld>,
     music: Res<crate::audio::music::Music>,
     mut ducking: ResMut<Ducking>,
     mut mixer: ResMut<Mixer>,
@@ -78,9 +77,9 @@ fn duck(
 ) {
     let _phase = daolib_sys::profile::phase("sys ducking::duck");
     let dt = time.delta_secs();
-    let mode = world.0.interface.game_mode;
     let mut on: Vec<(Source, Option<EventRef>)> = Vec::new();
-    for path in ducking_engine_events(mode, virtual_time.is_paused()) {
+    // The pause's own, started and stopped by its edges (`CClientExoApp::SetPaused` 0x005D6740, mixer.rs `track_mode`).
+    for path in mixer.pause.engine_events() {
         on.push((Source::Engine(path), None));
     }
     // `ApplyVolumeOptions` (0x005BC2F0): a music option silenced stops the music's ducking events.

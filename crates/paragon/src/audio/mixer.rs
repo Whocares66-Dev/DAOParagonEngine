@@ -387,8 +387,9 @@ pub struct Mixer {
     /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice of one
     /// does not move on, whether it began before the pause or after.
     paused_categories: std::collections::HashSet<String>,
-    /// The game's pause flag as the last frame saw it, for the edge `SetPaused` (0x005D6740) acts on.
-    game_paused: bool,
+    /// The game's pause flag as the last frame saw it, for the edge `SetPaused` (0x005D6740) acts on, and the duck that
+    /// edge started (ducking.rs).
+    pub pause: paragon_core::audio::PauseSounds,
     /// The manager's game mode (+0x5C), as `SoundManager::Update` 0x005BD880 is given it each frame.
     pub mode: GameMode,
     /// The events started as instances ([`Mixer::on_start`]) that have `#duck:` orders, each by its first voice, which stands
@@ -449,7 +450,7 @@ impl Mixer {
             settings: SoundSettings::default(),
             buses: Arc::default(),
             paused_categories: Default::default(),
-            game_paused: false,
+            pause: Default::default(),
             mode: GameMode::default(),
             ducking: Vec::new(),
             music: Vec::new(),
@@ -819,11 +820,8 @@ fn track_mode(world: Option<Res<crate::scripting::ScriptWorld>>, mut mixer: ResM
     mixer.mode = to;
     let orders = [
         paragon_core::audio::party_picker_categories(from, to),
-        (world.0.paused() != mixer.game_paused)
-            .then(|| paragon_core::audio::set_paused_categories(world.0.paused(), to))
-            .flatten(),
+        mixer.pause.set_paused(world.0.paused(), to),
     ];
-    mixer.game_paused = world.0.paused();
     for (categories, paused) in orders.into_iter().flatten() {
         for category in categories {
             mixer.set_category_paused(category, paused);

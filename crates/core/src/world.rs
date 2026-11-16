@@ -10199,6 +10199,42 @@ mod tests {
         assert!(w.interface.tutorials.paused);
     }
 
+    /// `CClientExoApp::SetPaused` 0x005D6740: a pause that goes through stops the world (SetWorldClocksStopped 0x005D67D7):
+    /// no creature and no client update runs; the unpause lets them go again. The flag is stored (slot +0x54 at
+    /// 0x005D69E4), so the next call compares against it.
+    #[test]
+    fn set_paused_0x005d6740_stops_and_restarts_the_world() {
+        let mut w = World::default();
+        assert!(!w.update_held(1) && !w.client_update_held());
+        assert!(w.set_paused(true));
+        assert!(w.paused());
+        assert!(w.update_held(1) && w.client_update_held());
+        assert!(w.set_paused(false));
+        assert!(!w.paused());
+        assert!(!w.update_held(1) && !w.client_update_held());
+    }
+
+    /// 0x005D6782: the training mode's refusal is only of an unpause; a pause in one goes through.
+    #[test]
+    fn set_paused_0x005d6740_a_training_mode_never_refuses_a_pause() {
+        let mut w = World::default();
+        w.interface.training_mode = 2;
+        assert!(w.set_paused(true));
+        assert!(w.paused());
+        assert!(w.interface.movie_calls.is_empty(), "no popup refreshed");
+    }
+
+    /// 0x005D6791..0x005D67AF: with no training mode an unpause goes through, the tutorial control untouched but its
+    /// paused byte (the mode's OnPausedChanged).
+    #[test]
+    fn set_paused_0x005d6740_an_unpause_outside_training_goes_through() {
+        let mut w = World::default();
+        w.set_paused(true);
+        assert!(w.set_paused(false));
+        assert!(!w.paused());
+        assert!(w.interface.movie_calls.is_empty());
+    }
+
     /// Every event waiting dropped, so a test sees only what comes after.
     fn drain_events(w: &mut World) {
         while w.next_due_to().is_some() {}
