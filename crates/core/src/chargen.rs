@@ -2604,6 +2604,18 @@ mod tests {
         assert!(has_saved_player_morph(Some(&[7u8; 300][..])));
     }
 
+    /// `Gff4::BlockRef::GetListCount` (0x004DB2A0) under `HasSavedPlayerMorph`: a field with no list block counts 0
+    /// (`FindChild` 0x004D9DB0 false, `XOR EAX,EAX` at 0x004DB2D2), as does a block too short for its 4-byte count
+    /// (`ReadUint32Checked` 0x00479A90, `JA` at 0x00479A9A), which decodes to no elements. Otherwise the count is the
+    /// list's element count, nonzero for one element as for many.
+    #[test]
+    fn get_list_count_0x004db2a0_a_missing_or_short_list_counts_zero() {
+        assert!(!has_saved_player_morph(None));
+        assert!(!has_saved_player_morph(Some(&[][..])));
+        assert!(has_saved_player_morph(Some(&[0u8][..])));
+        assert!(has_saved_player_morph(Some(&[0u8; 4][..])));
+    }
+
     /// `RebuildPaperCreature` (0x007356F0) over `HasSavedPlayerMorph` (0x007FEF20 at 0x00735716): an emptied field
     /// (`ClearPlayerCharMorph`) lets the paper creature be made again, and one holding a head keeps it.
     #[test]
