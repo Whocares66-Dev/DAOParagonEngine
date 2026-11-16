@@ -921,7 +921,16 @@ impl CharData {
     /// lists them; the abilities and the portrait floats each only if not already in the list, so a repeated value is
     /// dropped and the rest shift down (the writer's seven portrait floats can hit this: dev/CHARGEN.md, "The .chr reader
     /// and writer"). `LoadSeededCharacters` (0x007BB090) makes its list of the seeded characters by reading each `*.chr` of
-    /// the seeded folder through this, replacing the list it had.
+    /// the seeded folder through this, replacing the list it had. The preset's name (field 0x3D0FD) is not among the
+    /// fields asked for, so the record keeps the empty one it was made with; the `Filename` is the name the file was read
+    /// by (slot +0x54 on +0x130 at 0x007BADD0).
+    ///
+    /// Left to the callers and the host: a resource not found, or one that is not a `GFF V4.0` file longer than its
+    /// 0x1C-byte header (0x007BA849, 0x007BA869 to 0x007BA88B), leaves the record as made, which the callers give as
+    /// [`CharData::default`] where their `read` answers none; the resource's release (0x007BADE1) is the host's dropping
+    /// of the bytes. Not ported: the skip of an attribute element whose struct is null (0x007BAAD8), which
+    /// [`CharFields::attributes`] cannot hold, and each list's notice to its observers (slot +0x24 at 0x007BABEC,
+    /// 0x007BABFD, 0x007BACD9, 0x007BADB5), which a `Vec` has none of.
     pub fn from_read(fields: CharFields) -> Self {
         let mut abilities = Vec::new();
         for a in fields.abilities {
