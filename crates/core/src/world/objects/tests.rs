@@ -1268,6 +1268,73 @@ fn create_object_from_template_0x00686388_leaves_nothing_when_the_template_does_
     assert_eq!(f.world.ids().len(), before);
 }
 
+/// A creature template `wolf.utc` with its own tag and script, and nothing else.
+struct WolfTemplate;
+
+impl crate::world::game::Data for WolfTemplate {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+        (resref == "wolf.utc").then(|| crate::world::game::ObjectTemplate {
+            tag: "grey_wolf".into(),
+            script: "wolf_core".into(),
+            ..Default::default()
+        })
+    }
+}
+
+/// `CCCreature::LoadTemplate` (0x006A27B0): a utc that is not there (the GFF's data null, `JNZ` at 0x006A2824 not
+/// taken) answers false (0x006A2848), so no creature is made and CreateObject answers OBJECT_INVALID, the world as it was.
+#[test]
+fn load_template_0x006a27b0_a_missing_utc_makes_no_creature() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let before = w.ids().len();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&WolfTemplate);
+    assert_eq!(
+        f.create_object(CREATURE_TYPE, "bear", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        OBJECT_INVALID
+    );
+    assert_eq!(f.world.ids().len(), before);
+}
+
+/// `CCCreature::LoadTemplate` (0x006A27B0): a utc that is there is read into the creature (slot 0x5C at 0x006A2877)
+/// and the load answers true (0x006A28D4): the creature is made with the template's tag and script.
+#[test]
+fn load_template_0x006a27b0_reads_the_templates_fields_into_the_creature() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&WolfTemplate);
+    let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    let o = f.world.get(id).expect("made");
+    assert_eq!(o.kind, ObjectType::Creature);
+    assert_eq!((o.tag.as_str(), o.script.as_str()), ("grey_wolf", "wolf_core"));
+}
+
+/// `CCCreature::LoadTemplate` (0x006A27B0): the resref the creature was loaded from is kept as its +0x1CC string
+/// (`ResRef::ToCString` at 0x006A287B, assigned at 0x006A289D), which GetResRef (0x006594E0) answers: the template's name,
+/// not its tag.
+#[test]
+fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&WolfTemplate);
+    let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    assert_ne!(id, OBJECT_INVALID);
+    let answer = crate::combat::tests::call(&mut w, id, crate::vm::commands::GET_RES_REF, &[Value::Object(id)]);
+    assert_eq!(answer, [Value::String("wolf".into())]);
+}
+
 /// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x00686322 to 0x00686370): the object is set at the position's x and
 /// y with the area's ground height (0x00685430) as its z, whatever z the position had.
 #[test]
