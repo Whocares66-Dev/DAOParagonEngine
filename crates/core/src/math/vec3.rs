@@ -529,6 +529,82 @@ mod tests {
         }
     }
 
+    /// The squared length as 0x004EDE50 takes it: y² + x², then z², rounded once to a float (0x004EDE77).
+    fn exe_squared(v: Vec3) -> f32 {
+        let [x, y, z] = v.to_array().map(f64::from);
+        ((y * y + x * x) + z * z) as f32
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-6
+    }
+
+    /// 0x004EDE50: a squared length at or under the float 1e-6 (0x00AF264C) is exactly (1, 0, 0), the zero vector too.
+    #[test]
+    fn normalized_or_x_axis_0x004ede50_is_x_at_or_under_the_minimum() {
+        assert_eq!(Vec3::ZERO.normalized_or_x_axis(), Vec3::X);
+        let v = Vec3::new(0.0, 5e-4, -5e-4);
+        assert!(exe_squared(v) <= NORMALIZE_MIN_LENGTH_SQUARED);
+        assert_eq!(v.normalized_or_x_axis(), Vec3::X);
+        assert_eq!(
+            Vec3::new(-1e-4, 0.0, 0.0).normalized_or_x_axis(),
+            Vec3::X,
+            "not the vector's own sign"
+        );
+    }
+
+    /// 0x004EDE8E: a squared length equal to the minimum has C3 alone set, odd parity, so the `JP` is not taken: X.
+    #[test]
+    fn normalized_or_x_axis_0x004ede50_is_x_exactly_at_the_minimum() {
+        let s = NORMALIZE_MIN_LENGTH_SQUARED.sqrt();
+        let near_s = |i: i32| f32::from_bits((s.to_bits() as i32 + i) as u32);
+        let at = (-8..=8)
+            .flat_map(|i| [0.0f32, 1e-7, 1.5e-7, 2e-7, 2.5e-7, 3e-7].map(move |z| Vec3::new(0.0, near_s(i), z)))
+            .find(|v| exe_squared(*v) == NORMALIZE_MIN_LENGTH_SQUARED)
+            .expect("a vector squaring to the minimum exactly");
+        assert_eq!(at.normalized_or_x_axis(), Vec3::X);
+        let above = Vec3::new(0.0, near_s(9), 0.0);
+        assert!(exe_squared(above) > NORMALIZE_MIN_LENGTH_SQUARED);
+        assert!(near(above.normalized_or_x_axis(), Vec3::Y));
+    }
+
+    /// 0x004EDF13-0x004EDF32: above the minimum each component is scaled by one factor, 1 / length; the direction is kept.
+    #[test]
+    fn normalized_or_x_axis_0x004ede50_scales_to_unit_above_the_minimum() {
+        assert!(near(
+            Vec3::new(0.0, 3.0, 4.0).normalized_or_x_axis(),
+            Vec3::new(0.0, 0.6, 0.8)
+        ));
+        assert!(near(Vec3::new(0.0, 0.0, 0.002).normalized_or_x_axis(), Vec3::Z));
+        assert!(near(Vec3::new(-7.0, 0.0, 0.0).normalized_or_x_axis(), -Vec3::X));
+        let u = Vec3::new(1.5, -2.0, 0.25).normalized_or_x_axis();
+        assert!((u.length() - 1.0).abs() < 1e-6);
+        assert!(u.x > 0.0 && u.y < 0.0 && u.z > 0.0);
+        assert!((u.x / u.y - 1.5 / -2.0).abs() < 1e-6);
+    }
+
+    /// 0x004EDE85-0x004EDE8E: a NaN makes the compare unordered (C0 and C3, even parity), so the `JP` is taken and the
+    /// vector is scaled, a NaN, not X.
+    #[test]
+    fn normalized_or_x_axis_0x004ede50_scales_a_nan() {
+        let n = Vec3::new(f32::NAN, 1.0, 0.0).normalized_or_x_axis();
+        assert!(n.x.is_nan() && n.y.is_nan());
+        let n = Vec3::new(0.0, 0.0, f32::NAN).normalized_or_x_axis();
+        assert!(n.z.is_nan());
+        assert_ne!(n, Vec3::X);
+    }
+
+    /// 0x004EDE50 tests the squared length: a vector just over 0.001 long is made unit; one 0.0005 long is X.
+    #[test]
+    fn normalized_or_x_axis_0x004ede50_tests_the_float_squared_length() {
+        assert!(near(Vec3::new(0.0, 0.0011, 0.0).normalized_or_x_axis(), Vec3::Y));
+        assert!(near(
+            Vec3::new(0.0, 0.0008, 0.0008).normalized_or_x_axis(),
+            Vec3::new(0.0, 0.5f32.sqrt(), 0.5f32.sqrt())
+        ));
+        assert_eq!(Vec3::new(0.0, 0.0, 0.0005).normalized_or_x_axis(), Vec3::X);
+    }
+
     /// 0x0057BEC0: no guard, so the zero vector is NaN, where 0x00451A30 gives (1, 0, 0).
     #[test]
     fn the_unguarded_normalize_makes_zero_a_nan() {
