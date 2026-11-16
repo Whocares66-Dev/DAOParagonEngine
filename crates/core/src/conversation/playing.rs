@@ -11,6 +11,12 @@ use crate::staging::{CancelFade, LineTimer, Lockout};
 use crate::world::World;
 use std::collections::HashSet;
 
+/// The object of the call a reply chosen makes into the conversation movie: the `Conversation` of the path
+/// `Conversation.HandleResponseSelection` (the wide string at 0x00B0E0E8, pushed at 0x0068D168).
+pub const RESPONSE_SELECTION_OBJECT: &str = "Conversation";
+/// The method of that call: the `HandleResponseSelection` of the same path (0x00B0E0E8).
+pub const RESPONSE_SELECTION_METHOD: &str = "HandleResponseSelection";
+
 /// What the conditions and actions run with: the world, the scripts, the talk tables and the owner.
 pub struct Run<'a> {
     pub world: &'a mut World,
@@ -463,6 +469,27 @@ impl Playing {
             self.queued = Some(index);
         }
         queued
+    }
+
+    /// `GameModeDialog::HandleMessage_SelectResponseMessage` 0x0068D050: a reply chosen ([`Playing::select_reply`]) that
+    /// `QueueReply` took (0x0068D160) is told to the conversation movie, `Conversation.HandleResponseSelection` with the index
+    /// as its one argument in decimal (`ECString::FromLong` 0x004C2770), sent as an `InvokeCallbackMessage` (0x0068D20D) that
+    /// the GUI plays into the movie when it is loaded. A reply refused tells it nothing. Answers the call to post.
+    pub fn handle_select_response_message(
+        &mut self,
+        continue_text: bool,
+        offered: &[Option<bool>],
+        index: usize,
+    ) -> Option<crate::views::Invoke> {
+        self.select_reply(continue_text, offered, index)
+            .then(|| crate::views::Invoke {
+                argument: Some(index.to_string()),
+                ..crate::views::Invoke::new(
+                    crate::views::CONVERSATION_MOVIE,
+                    RESPONSE_SELECTION_OBJECT,
+                    RESPONSE_SELECTION_METHOD,
+                )
+            })
     }
 }
 
@@ -1319,6 +1346,124 @@ mod tests {
         assert_eq!(playing.queued, Some(2));
         assert!(playing.select_reply(false, &worded, 1));
         assert_eq!(playing.queued, Some(1), "a lower index replaces it too");
+    }
+
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050: while the skip lockout (+0x258) is above 0 (the FCOMP with 0 at
+    /// 0x0068D0A8) a reply chosen is refused, nothing queued and the movie told nothing; at exactly 0 it is taken.
+    #[test]
+    fn select_response_0x0068d050_is_refused_while_the_lockout_is_above_zero() {
+        let worded = [Some(true), Some(true)];
+        let mut playing = offering(vec![3, 4]);
+        playing.lockout.start();
+        assert_eq!(playing.handle_select_response_message(false, &worded, 1), None);
+        assert_eq!(playing.queued, None);
+        playing.lockout.tick(crate::staging::SKIP_LOCKOUT / 2.0);
+        assert_eq!(
+            playing.handle_select_response_message(false, &worded, 1),
+            None,
+            "still above 0"
+        );
+        assert_eq!(playing.queued, None);
+        playing.lockout.tick(crate::staging::SKIP_LOCKOUT / 2.0);
+        assert_eq!(playing.lockout.left(), 0.0);
+        assert!(
+            playing.handle_select_response_message(false, &worded, 1).is_some(),
+            "at 0"
+        );
+        assert_eq!(playing.queued, Some(1));
+    }
+
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050: a reply in range with the cut flag (+0x1B4) clear is refused when it
+    /// is the vector's -1 (0x0068D0EC) or its text is empty (0x0068D125); the line's "(Continue.)" lets either be taken.
+    #[test]
+    fn select_response_0x0068d050_refuses_an_empty_reply_unless_the_line_shows_continue() {
+        let offered = [None, Some(false), Some(true)];
+        let mut playing = offering(vec![3, 4, 5]);
+        assert_eq!(
+            playing.handle_select_response_message(false, &offered, 0),
+            None,
+            "the -1 slot"
+        );
+        assert_eq!(
+            playing.handle_select_response_message(false, &offered, 1),
+            None,
+            "no text"
+        );
+        assert_eq!(playing.queued, None);
+        assert!(
+            playing.handle_select_response_message(false, &offered, 2).is_some(),
+            "worded"
+        );
+        assert_eq!(playing.queued, Some(2));
+        assert!(playing.handle_select_response_message(true, &offered, 0).is_some());
+        assert_eq!(playing.queued, Some(0));
+        assert!(playing.handle_select_response_message(true, &offered, 1).is_some());
+        assert_eq!(playing.queued, Some(1));
+    }
+
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050: a worded reply in range is queued by `QueueReply` (0x0068D159) over
+    /// one already queued; an index past the offered replies passes the text test (JBE at 0x0068D0DA) but `QueueReply`
+    /// refuses it, leaving the slot as it was.
+    #[test]
+    fn select_response_0x0068d050_queues_through_queue_reply() {
+        let worded = [Some(true), Some(true), Some(true)];
+        let mut playing = offering(vec![3, 4, 5]);
+        playing.queued = Some(0);
+        assert!(playing.handle_select_response_message(false, &worded, 2).is_some());
+        assert_eq!(playing.queued, Some(2), "replaces the reply queued");
+        assert_eq!(
+            playing.handle_select_response_message(false, &worded, 3),
+            None,
+            "past the offered"
+        );
+        assert_eq!(
+            playing.handle_select_response_message(true, &worded, 3),
+            None,
+            "the cut flag does not help"
+        );
+        assert_eq!(playing.queued, Some(2));
+    }
+
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050: a reply queued tells the conversation movie (0x00B0E0C8)
+    /// `Conversation.HandleResponseSelection` (0x00B0E0E8) with the index in decimal as its one argument (0x004C2770); a
+    /// refused one tells it nothing.
+    #[test]
+    fn select_response_0x0068d050_tells_the_movie_the_reply_queued() {
+        let worded = [Some(true), Some(true), Some(true)];
+        let mut playing = offering(vec![3, 4, 5]);
+        let call = playing
+            .handle_select_response_message(false, &worded, 2)
+            .expect("the movie is told");
+        assert_eq!(call.movie, crate::views::CONVERSATION_MOVIE);
+        assert_eq!(call.object, RESPONSE_SELECTION_OBJECT);
+        assert_eq!(call.method, RESPONSE_SELECTION_METHOD);
+        assert_eq!(call.argument.as_deref(), Some("2"));
+        assert_eq!(call.movie, "conversation");
+        assert_eq!(
+            format!("{}.{}", call.object, call.method),
+            "Conversation.HandleResponseSelection"
+        );
+        assert!(!call.is_stop_movie());
+        assert_eq!(
+            playing.handle_select_response_message(false, &[Some(false)], 0),
+            None,
+            "a refused reply tells nothing"
+        );
+        let first = playing.handle_select_response_message(false, &worded, 0).unwrap();
+        assert_eq!(first.argument.as_deref(), Some("0"));
+    }
+
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050 answers whether the reply was queued (AL from `QueueReply` at
+    /// 0x0068D22C, 0 at 0x0068D230): a call is answered exactly when the slot was written.
+    #[test]
+    fn select_response_0x0068d050_answers_whether_the_reply_was_queued() {
+        let worded = [Some(true), Some(true)];
+        for (index, expect) in [(0, true), (1, true), (2, false), (5, false)] {
+            let mut playing = offering(vec![3, 4]);
+            let call = playing.handle_select_response_message(false, &worded, index);
+            assert_eq!(call.is_some(), expect, "{index}");
+            assert_eq!(playing.queued, expect.then_some(index), "{index}");
+        }
     }
 
     /// `GameModeDialog::Leave` 0x006910D0 drops a queued reply (+0x254 set to -1 at 0x00691142): the slot is the conversation's

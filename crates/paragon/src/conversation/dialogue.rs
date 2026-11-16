@@ -1654,10 +1654,11 @@ fn choose(
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
     barks: Query<(Entity, &Bark)>,
     // (one parameter: a system takes sixteen at most)
-    (faces, cutscenes, mut bark_voice): (
+    (faces, cutscenes, mut bark_voice, tree): (
         Query<(&ScriptObject, &crate::creature::face::FacePlay)>,
         Option<Res<crate::conversation::cutscene::Cutscenes>>,
         BarkVoice,
+        Option<Res<crate::ui::gui::SharedTree>>,
     ),
     mut tags: Local<Vec<(String, String)>>,
 ) {
@@ -1684,7 +1685,8 @@ fn choose(
     let given = input.0.take();
     // `SelectResponseMessage` (0x0068D050): a reply chosen by key or by the remote control is handled as the message is,
     // before the update: refused while the lockout runs, else queued (`QueueReply` 0x0068D020) over any reply queued, for
-    // the update below to take (`Playing::select_reply`). The movie shows no reply before the offer, so none is chosen.
+    // the update below to take, and the movie told of it (`Playing::handle_select_response_message`). The movie shows no
+    // reply before the offer, so none is chosen.
     let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
     if let Some(index) = selected.filter(|_| playing.timer.offered()) {
         let cut_runs_on = cutscenes
@@ -1703,7 +1705,11 @@ fn choose(
                     .then(|| line(&playing.conversation, r).is_some_and(|r| !talks.text(r.text).is_empty()))
             })
             .collect();
-        playing.select_reply(continue_text, &texts, index);
+        if let Some(call) = playing.handle_select_response_message(continue_text, &texts, index)
+            && let Some(tree) = tree.as_ref()
+        {
+            tree.0.lock().unwrap().invokes.push(call);
+        }
     }
     // The post-skip lockout runs down with the frame (0x0068DE0C).
     playing.lockout.tick(dt);

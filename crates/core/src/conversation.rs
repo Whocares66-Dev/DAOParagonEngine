@@ -2488,6 +2488,15 @@ mod tests {
         assert_eq!(leave_dialogue_mode(&mut entered, false), LeaveMode::Nothing);
     }
 
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050: once the mode is finished (+0x2BC, the JNZ at 0x0068D0A0) a reply
+    /// chosen is refused before anything else is looked at, a worded one in range with the cut flag set too.
+    #[test]
+    fn handle_select_response_message_0x0068d050_refuses_once_the_mode_is_finished() {
+        assert!(!handle_select_response_message(true, 0.0, false, &[Some(true)], 0));
+        assert!(!handle_select_response_message(true, 0.0, true, &[Some(true)], 0));
+        assert!(handle_select_response_message(false, 0.0, false, &[Some(true)], 0));
+    }
+
     /// An ambient entry, armed (+0x2C) or not, for `AmbientDialogEntry::IsReady` (0x006FE2F0).
     fn ambient_entry(armed: bool) -> BarkEntry {
         BarkEntry {
