@@ -1135,6 +1135,70 @@ mod send_event_tests {
         assert!(!w.paused());
     }
 
+    /// `GameModeController::HandleMessage_UserTogglePauseMessage` (0x006403C0) as the host makes it: the paused byte read
+    /// (0x006403CF), its negation (0x006403D6 SETZ) asked of SetPaused with byPlayer 1 (0x006403C7 PUSH 0x1). Whether the
+    /// world took it, the host's clock following only then.
+    fn toggle(w: &mut World) -> bool {
+        let pause = !w.paused();
+        Functions::new(w).user_set_paused(pause)
+    }
+
+    /// 0x006403D4-0x006403D6: a running game is asked to pause, and a pause is never refused.
+    #[test]
+    fn user_toggle_pause_0x006403c0_pauses_a_running_game() {
+        let mut w = World::default();
+        assert!(!w.paused());
+        assert!(toggle(&mut w));
+        assert!(w.paused());
+
+        // In a training mode too: the refusal is only of an unpause (0x005D6740).
+        let mut w = World::default();
+        w.interface.training_mode = 2;
+        assert!(toggle(&mut w));
+        assert!(w.paused());
+    }
+
+    /// Outside a training mode a paused game is asked to go on, and does.
+    #[test]
+    fn user_toggle_pause_0x006403c0_unpauses_a_paused_game_outside_training() {
+        let mut w = training(0, 5);
+        assert!(w.paused());
+        assert!(toggle(&mut w));
+        assert!(!w.paused());
+    }
+
+    /// byPlayer 1 (0x006403C7) does not get past a training step that does not wait for 1069: the unpause is refused, the
+    /// popup refreshed (SetPaused 0x005D68F1), and the game stays paused.
+    #[test]
+    fn user_toggle_pause_0x006403c0_is_refused_by_a_training_step_not_waiting_for_the_unpause() {
+        let mut w = training(2, crate::world::TRAINING_UNPAUSE + 1);
+        assert!(!toggle(&mut w));
+        assert!(w.paused());
+        assert_eq!(w.interface.movie_calls, [refresh_call()]);
+    }
+
+    /// The step waiting for 1069 takes the player's toggle: the game goes on, with nothing refreshed.
+    #[test]
+    fn user_toggle_pause_0x006403c0_goes_on_for_the_step_that_waits_for_the_unpause() {
+        let mut w = training(2, crate::world::TRAINING_UNPAUSE);
+        assert!(toggle(&mut w));
+        assert!(!w.paused());
+        assert!(w.interface.movie_calls.is_empty());
+    }
+
+    /// Each toggle reads the flag the last one left (0x006403CF), so two bring the game back where it was.
+    #[test]
+    fn user_toggle_pause_0x006403c0_twice_comes_back() {
+        let mut w = World::default();
+        assert!(toggle(&mut w));
+        assert!(toggle(&mut w));
+        assert!(!w.paused());
+        let mut w = training(0, 5);
+        assert!(toggle(&mut w));
+        assert!(toggle(&mut w));
+        assert!(w.paused());
+    }
+
     /// Pausing, an unpause of a game not paused, and any unpause outside a training mode are not the refusal's.
     #[test]
     fn outside_a_training_mode_the_unpause_goes_on() {
