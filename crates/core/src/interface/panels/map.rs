@@ -369,8 +369,8 @@ pub fn update_map_icon_position(
     now
 }
 
-/// The minimap's batch is built at most every 1/15 s (`0.06666667` at 0x00610DB8's test on the accumulated frame time); the
-/// full map's every frame.
+/// The minimap's batch is built at most every 1/15 s (the float `0.06666667` at 0x00B01EEC, which `UpdateSharedMapCreatures`
+/// compares the accumulated time with at 0x00610E87); the full map's at each call, which is its show.
 pub const MINIMAP_PERIOD: f32 = 0.066_666_67;
 
 /// The time `GUIMap::OnShow` (0x0072F410) passes `UpdateSharedMapCreatures` when the full map is shown (the float -1.0 at
@@ -383,6 +383,13 @@ pub const MAP_ON_SHOW_DT: f32 = -1.0;
 /// not, 0x00610E8F), any other scene always. The batch's icons step by the accumulator as it stands
 /// (`UpdateMapIconPosition` is passed +0x158, 0x0061108F), and it is zeroed after the batch is sent (0x006114C6), whichever
 /// scene sent it. The accumulator is the GUI system's, so a movie made again (an area's load) starts on it as it stands.
+///
+/// Left: the exe returns before the add when the scene has no movie (`Scene`, then `ScaleformManager::FindMovie`,
+/// 0x00610E46-0x00610E6A). Whether a movie is there is the host's to know, and its movie starts frames after its scene is
+/// shown, where the exe's is loaded before `GUIMap::OnShow`: so the call is made whatever the movie, and the host holds the
+/// batch built until the movie has started (the app's gui.rs). While the minimap has no movie (the HUD closed) the icons keep
+/// following their creatures, where the exe's stay and catch up over the first batches after. The Minimap scene's other gate,
+/// the GUI system's `MinimapOpen` byte (+0x148, 0x00610E2B), is 1 from the constructor and never cleared.
 pub fn shared_map_batch_due(accumulated: &mut f32, dt: f32, minimap: bool) -> Option<f32> {
     *accumulated += dt;
     if minimap && !(*accumulated >= MINIMAP_PERIOD) {
@@ -550,6 +557,11 @@ pub const MINIMAP_INSIDE: i32 = 0x10;
 /// creature at its icon's place (`UpdateMapIconPosition` stepped by `dt`, the accumulator [`shared_map_batch_due`] answers),
 /// put on the rim past it (`ClampToMapRadius` about the pivot with the area's `scale`, radius [`MINIMAP_RADIUS`] for the
 /// minimap and 0 for the full map), with its id and `GetMinimapFlags`, plus [`MINIMAP_INSIDE`] when inside the rim.
+///
+/// Left: an id `GetCreatureById` does not find keeps its element in the exe, with whatever the static arrays held there
+/// (0x00611083-0x00611085). Both callers list creatures they have just found (`CCParty::UpdateHostileIndicators` 0x00633E10,
+/// `GUIMap::OnShow` 0x0072F410), so no such element is sent in play; here the id is skipped. The client finds only the
+/// creatures of the area it has loaded, which is the test on the area here.
 #[allow(clippy::too_many_arguments)]
 pub fn update_shared_map_creatures(
     w: &World,
@@ -982,7 +994,7 @@ mod batch_clock_tests {
     /// A frame's time, the game at 60 frames a second.
     const FRAME: f32 = 1.0 / 60.0;
 
-    /// 0x00610DB8: the minimap's call adds the frame's time and goes on once 1/15 s has gathered, then the sum is zeroed
+    /// 0x00610E70-0x00610E97: the minimap's call adds the frame's time and goes on once 1/15 s has gathered, then the sum is zeroed
     /// (0x006114C6), so at 60 frames a second every fourth frame sends.
     #[test]
     fn minimap_sends_once_a_fifteenth_of_a_second_has_gathered() {
@@ -1757,6 +1769,21 @@ mod tests {
 
     fn build(w: &World, minimap: bool, dt: f32, shown: &mut HashMap<u32, Option<(f32, f32)>>) -> super::Built {
         update_shared_map_creatures(w, &batch_map(), PIVOT, 37.0, dt, 1.0, minimap, shown)
+    }
+
+    /// 0x00610E70-0x00610E81: each call adds its dt to the accumulator as a float sum and stores it, so calls that send
+    /// nothing gather, and the next send's step is all of them with its own dt.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_each_call_adds_its_dt_to_the_accumulator() {
+        let mut sum = 0.0_f32;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.02, true), None);
+        assert_eq!(sum, 0.02);
+        assert_eq!(shared_map_batch_due(&mut sum, 0.03, true), None);
+        assert_eq!(sum, 0.02_f32 + 0.03);
+        assert_eq!(
+            shared_map_batch_due(&mut sum, 0.25, false),
+            Some(0.02_f32 + 0.03 + 0.25)
+        );
     }
 
     /// 0x00610E70-0x00610E97: the Minimap scene's call adds its dt and goes on only at a sum of at least 1/15 s; below it, or
