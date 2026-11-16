@@ -449,6 +449,7 @@ fn clock(
     time: Res<Time>,
     voices: Query<(&Speaking, Option<&AudioSink>)>,
     figures: Query<&HasFigure>,
+    shown: Query<&Visibility>,
     mut rigs: Query<(&FigureOf, &mut FaceRig)>,
     mut playing: Query<(Entity, &mut FacePlay)>,
     mut starts: MessageWriter<StartVoice>,
@@ -460,10 +461,14 @@ fn clock(
         let mut play = playing.get_mut(of.0).ok().map(|(_, play)| play);
         let instance_playing = play.as_ref().is_some_and(|p| p.instance.is_playing());
         let (what, w) = rig.pose.update(now, instance_playing);
+        // `ApplyPose`'s gate (0x0084F56D, `Object::MarkDirtyIfShown` 0x00542980: the object shown and not suppressed):
+        // the creature's own `Visibility`, which `show_active` and a cut's ChangeVisibility hide it by (inferred, #169:
+        // the stand-in for the object's flags 1 and 2, which Paragon keeps no word of).
+        let shown = shown.get(of.0).is_none_or(|v| *v != Visibility::Hidden);
         match what {
             // `ApplyPose(0, w, 1, 0)` at 0x0085106E: the rest pose once, its time unused.
-            PlayerUpdate::Rest => rig.pose.apply_pose(0.0, w, None, false),
-            PlayerUpdate::Fade => rig.pose.apply_pose(now, w, None, false),
+            PlayerUpdate::Rest => rig.pose.apply_pose(shown, 0.0, w, None, false),
+            PlayerUpdate::Fade => rig.pose.apply_pose(shown, now, w, None, false),
             PlayerUpdate::Nothing => {}
             PlayerUpdate::Face => {
                 let Some(play) = play.as_mut() else { continue };
@@ -492,7 +497,7 @@ fn clock(
                         bones: &bones,
                         emotions: &face.emotions,
                     };
-                    rig.pose.apply_pose(now, w, Some(frame), tick == Tick::Finished);
+                    rig.pose.apply_pose(shown, now, w, Some(frame), tick == Tick::Finished);
                 }
                 if acts.restart {
                     // 0x008511D2: the voice stopped and the animation played again (`PlayAnim`, not `PlayAnimation`: the

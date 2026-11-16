@@ -466,6 +466,11 @@ impl FacePose {
     /// `FacialAnimationPlayer::ApplyPose` (0x0084F550) at frame time `at` with the fade's weight `w`: the face's pose, or the
     /// rest pose where `face` is none (its rest argument), with the snapshot times `w` added where `w` is above 0 (a NaN or
     /// 0 or less adds nothing, 0x0084F706 and 0x00850414).
+    /// - `shown` is its animatable's answer (slot +0x10 of the object's face interface, the call at 0x0084F56D:
+    ///   `Object::MarkDirtyIfShown` 0x00542980, the object's flag word having [`crate::scene_object::SHOWN`] and not
+    ///   [`crate::scene_object::SUPPRESSED`]). Of an object not shown the material and the bones are left as they are and
+    ///   nothing becomes the snapshot (the jump at 0x0084F571 passes both), but the tail below still runs: a face that
+    ///   finishes on a hidden figure begins its fade from the snapshot it had.
     /// - The emotion weights (0x0084F5DC to 0x0084F96A): the face's, or 0 at rest; plus `w` times the snapshot's; what
     ///   the material was last given.
     /// - Each actor bone bound at or above the player's level (+0x80, 0x0084FAC6; [`bone_takes`]): the face's turn and move, or the
@@ -474,7 +479,21 @@ impl FacePose {
     /// - `snapshot` (its last argument, which `Update` passes as the tick having finished the face): the emotion weights and
     ///   each bone handed become the snapshot, and the fade begins at `at` with the snapshot's level the player's
     ///   (0x008507A0), so a face that runs its length eases out over [`FADE`] as a stopped one does.
-    pub fn apply_pose(&mut self, at: f64, w: f32, face: Option<FaceFrame<'_>>, snapshot: bool) {
+    ///
+    /// Left: the two bytes `MarkDirtyIfShown` sets on a shown object (+0xDC and +0xDD of the interface, 0x005429A8), the
+    /// renderer's mark that its nodes' transforms are to be made again, which Bevy's transform propagation does every frame.
+    pub fn apply_pose(&mut self, shown: bool, at: f64, w: f32, face: Option<FaceFrame<'_>>, snapshot: bool) {
+        if shown {
+            self.put_on(w, face, snapshot);
+        }
+        if snapshot {
+            self.fade_since = Some(at);
+            self.snapshot_level = Some(self.level);
+        }
+    }
+
+    /// The body of `ApplyPose` (0x0084F577 to 0x00850788) for a shown object: the emotion weights and the bones.
+    fn put_on(&mut self, w: f32, face: Option<FaceFrame<'_>>, snapshot: bool) {
         let mut emotions = face.map_or([0.0; EMOTIONS], |f| *f.emotions);
         if w > 0.0 {
             for (e, s) in emotions.iter_mut().zip(self.emotions_snapshot) {
@@ -499,10 +518,6 @@ impl FacePose {
             if snapshot {
                 entry.snapshot = out;
             }
-        }
-        if snapshot {
-            self.fade_since = Some(at);
-            self.snapshot_level = Some(level);
         }
     }
 }
@@ -792,11 +807,11 @@ mod tests {
         pose.play_animation(false, 0);
         let face = [moved(1.0, 0.0, 0.0)];
         assert_eq!(pose.update(5.0, true), (Update::Face, 0.0));
-        pose.apply_pose(5.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
+        pose.apply_pose(true, 5.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
         assert_eq!(pose.bones()[0].last, face[0], "the finishing frame: the face at full");
         assert_eq!(pose.fade_since(), Some(5.0));
         assert_eq!(pose.update(6.0, false), (Update::Fade, 0.5));
-        pose.apply_pose(6.0, 0.5, None, false);
+        pose.apply_pose(true, 6.0, 0.5, None, false);
         assert!(near(pose.bones()[0].last.moved, Vec3::new(0.5, 0.0, 0.0)));
         assert_eq!(
             pose.update(7.0, false),
@@ -822,7 +837,7 @@ mod tests {
             moved: Vec3::new(1.0, 0.0, 0.0),
         }];
         pose.update(1.0, true);
-        pose.apply_pose(1.0, 0.0, frame(&old, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, frame(&old, &[0.0; EMOTIONS]), false);
         // The next line's face: StopAnimation(0, 1) on the playing face, then the new one.
         pose.play_animation(true, 0);
         assert_eq!(
@@ -836,7 +851,7 @@ mod tests {
         }];
         let (what, w) = pose.update(1.5, true);
         assert_eq!((what, w), (Update::Face, 0.75));
-        pose.apply_pose(1.5, w, frame(&new, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.5, w, frame(&new, &[0.0; EMOTIONS]), false);
         let last = pose.bones()[0].last;
         assert!(near(last.moved, Vec3::new(0.75, 2.0, 0.0)), "{:?}", last.moved);
         assert_eq!(last.turn, Quat::IDENTITY * Quat::IDENTITY.slerp(quarter, 0.75));
@@ -852,10 +867,10 @@ mod tests {
         pose.play_animation(false, 0);
         let (old, new) = ([moved(1.0, 0.0, 0.0)], [moved(0.0, 2.0, 0.0)]);
         pose.update(1.0, true);
-        pose.apply_pose(1.0, 0.0, frame(&old, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, frame(&old, &[0.0; EMOTIONS]), false);
         pose.play_animation(true, 0);
         pose.update(1.5, true);
-        pose.apply_pose(1.5, 0.75, frame(&new, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.5, 0.75, frame(&new, &[0.0; EMOTIONS]), false);
         pose.stop_animation(true, false);
         assert_eq!(pose.fade_since(), Some(1.5));
         assert!(
@@ -865,7 +880,7 @@ mod tests {
         let mut finished = FacePose::new([Some(0)]);
         finished.play_animation(false, 0);
         finished.update(3.0, true);
-        finished.apply_pose(3.0, 0.0, frame(&old, &[0.0; EMOTIONS]), true);
+        finished.apply_pose(true, 3.0, 0.0, frame(&old, &[0.0; EMOTIONS]), true);
         let before = finished.clone();
         finished.stop_animation(false, false);
         assert_eq!(
@@ -889,7 +904,7 @@ mod tests {
         emotions[1] = 0.6;
         emotions[6] = 0.2;
         pose.update(now, true);
-        pose.apply_pose(now, 0.0, frame(&face, &emotions), false);
+        pose.apply_pose(true, now, 0.0, frame(&face, &emotions), false);
         (pose, face, emotions)
     }
 
@@ -935,7 +950,7 @@ mod tests {
         pose.stop_animation(true, false);
         let (what, w) = pose.update(2.0, false);
         assert_eq!((what, w), (Update::Fade, 0.5));
-        pose.apply_pose(2.0, w, None, false);
+        pose.apply_pose(true, 2.0, w, None, false);
         for (got, was) in pose.emotions().iter().zip(emotions) {
             assert!((got - was * 0.5).abs() < 1e-6, "{got} against {was}");
         }
@@ -1027,7 +1042,7 @@ mod tests {
         assert_eq!(pose.level(), 1);
         let face = [moved(1.0, 0.0, 0.0), moved(2.0, 0.0, 0.0)];
         pose.update(1.0, true);
-        pose.apply_pose(1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
         assert_eq!(
             pose.bones()[0].last,
             HandedBone::UNSET,
@@ -1045,7 +1060,7 @@ mod tests {
         assert_eq!(pose.level(), 1);
         let (what, w) = pose.update(2.0, false);
         assert_eq!((what, w), (Update::Fade, 0.5));
-        pose.apply_pose(2.0, w, None, false);
+        pose.apply_pose(true, 2.0, w, None, false);
         assert_eq!(
             pose.bones()[0].last,
             face[0],
@@ -1064,7 +1079,7 @@ mod tests {
         pose.play_animation(false, 1);
         let face = [moved(1.0, 0.0, 0.0), moved(2.0, 0.0, 0.0), moved(3.0, 0.0, 0.0)];
         pose.update(1.0, true);
-        pose.apply_pose(1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
+        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
         assert_eq!(pose.bones()[0].last, HandedBone::UNSET, "level 0 under a face at 1");
         assert_eq!(pose.bones()[1].last, face[1]);
         assert_eq!(pose.bones()[2].last, HandedBone::UNSET, "no node bound");
@@ -1073,7 +1088,7 @@ mod tests {
         let next = [moved(0.0, 1.0, 0.0), moved(0.0, 1.0, 0.0), moved(0.0, 1.0, 0.0)];
         let (_, w) = pose.update(2.0, true);
         assert_eq!(w, 0.5);
-        pose.apply_pose(2.0, w, frame(&next, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 2.0, w, frame(&next, &[0.0; EMOTIONS]), false);
         assert_eq!(pose.bones()[0].last, next[0]);
         assert!(near(pose.bones()[1].last.moved, Vec3::new(1.0, 1.0, 0.0)));
         assert_eq!(pose.bones()[2].last, HandedBone::UNSET);
@@ -1087,14 +1102,14 @@ mod tests {
         pose.play_animation(false, 0);
         let face = [moved(1.0, 0.0, 0.0)];
         pose.update(1.0, true);
-        pose.apply_pose(1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
         pose.stop_animation(true, false);
         pose.cancel_fade_out();
         assert_eq!(pose.update(1.5, false), (Update::Nothing, 0.0));
         assert_eq!(pose.bones()[0].last, face[0]);
         pose.stop_animation(false, true);
         assert_eq!(pose.update(1.6, false), (Update::Rest, 0.0));
-        pose.apply_pose(0.0, 0.0, None, false);
+        pose.apply_pose(true, 0.0, 0.0, None, false);
         assert_eq!(pose.bones()[0].last, HandedBone::REST);
         assert_eq!(pose.update(1.7, false), (Update::Nothing, 0.0), "once");
         pose.stop_animation(false, true);
@@ -1115,18 +1130,18 @@ mod tests {
         let mut smile = [0.0; EMOTIONS];
         smile[3] = 0.8;
         pose.update(1.0, true);
-        pose.apply_pose(1.0, 0.0, frame(&[], &smile), false);
+        pose.apply_pose(true, 1.0, 0.0, frame(&[], &smile), false);
         assert_eq!(pose.emotions(), smile);
         pose.stop_animation(true, false);
         let (what, w) = pose.update(2.0, false);
         assert_eq!((what, w), (Update::Fade, 0.5));
-        pose.apply_pose(2.0, w, None, false);
+        pose.apply_pose(true, 2.0, w, None, false);
         assert!((pose.emotions()[3] - 0.4).abs() < 1e-6);
         let mut frown = [0.0; EMOTIONS];
         frown[5] = 1.0;
         pose.play_animation(false, 0);
         let (_, w) = pose.update(2.5, true);
-        pose.apply_pose(2.5, w, frame(&[], &frown), false);
+        pose.apply_pose(true, 2.5, w, frame(&[], &frown), false);
         assert!((pose.emotions()[3] - 0.8 * 0.25).abs() < 1e-6 && pose.emotions()[5] == 1.0);
     }
 
@@ -1255,7 +1270,7 @@ mod face_tests {
             (Update::Rest, 0.5),
             "a playing face is not ticked"
         );
-        pose.apply_pose(0.0, 0.5, None, false);
+        pose.apply_pose(true, 0.0, 0.5, None, false);
         assert_eq!(pose.update(2.5, true), (Update::Face, 0.25));
     }
 
@@ -1268,7 +1283,7 @@ mod face_tests {
         let (what, w) = pose.update(2.0, true);
         assert_eq!((what, w), (Update::Face, 0.5));
         let next = [moved(0.0, 0.0, 0.0), moved(0.0, 0.0, 0.0)];
-        pose.apply_pose(2.0, w, frame(&next, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 2.0, w, frame(&next, &[0.0; EMOTIONS]), false);
         assert!(near(pose.bones()[1].last.moved, face[1].moved * 0.5));
     }
 
@@ -1284,7 +1299,7 @@ mod face_tests {
         assert_eq!(tick, Tick::Finished);
         let face = [moved(2.0, 0.0, 0.0)];
         let (_, w) = pose.update(11.0, true);
-        pose.apply_pose(11.0, w, frame(&face, &[0.0; EMOTIONS]), tick == Tick::Finished);
+        pose.apply_pose(true, 11.0, w, frame(&face, &[0.0; EMOTIONS]), tick == Tick::Finished);
         assert_eq!(pose.fade_since(), Some(11.0));
         assert_eq!(pose.bones()[0].snapshot, face[0]);
         assert_eq!(pose.update(12.0, instance.is_playing()), (Update::Fade, 0.5));
@@ -1321,7 +1336,7 @@ mod face_tests {
         assert!(step(tick, true, true, true).restart);
         assert!(!step(tick, true, false, true).restart);
         let (_, w) = pose.update(11.0, true);
-        pose.apply_pose(11.0, w, frame(&[moved(1.0, 0.0, 0.0)], &[0.0; EMOTIONS]), true);
+        pose.apply_pose(true, 11.0, w, frame(&[moved(1.0, 0.0, 0.0)], &[0.0; EMOTIONS]), true);
         let again = Instance::play(0.0, 1.0);
         assert!(again.is_playing());
         assert_eq!(pose.update(11.5, again.is_playing()), (Update::Face, 0.75));
@@ -1336,7 +1351,7 @@ mod face_tests {
         pose.stop_animation(true, false);
         let (what, w) = pose.update(2.5, false);
         assert_eq!((what, w), (Update::Fade, 0.25));
-        pose.apply_pose(2.5, w, None, false);
+        pose.apply_pose(true, 2.5, w, None, false);
         assert!(near(pose.bones()[1].last.moved, face[1].moved * 0.25));
         let kept = pose.bones()[1].last;
         assert_eq!(pose.update(3.0, false), (Update::Nothing, 0.0));
@@ -1369,5 +1384,228 @@ mod face_tests {
         let (face, at) = Instance::seek_animation_instance(None, 1.5);
         assert!(!face.is_playing());
         assert_eq!(at, 1.5);
+    }
+
+    /// Two bones bound at levels 0 and 1, each with a snapshot (moved 1 along x, moved 1 along y) and the emotion
+    /// snapshot `emotions`, the snapshot's level 1 and the player's 0.
+    fn leveled() -> (FacePose, [HandedBone; 2], [f32; EMOTIONS]) {
+        let mut pose = FacePose::new([Some(0), Some(1)]);
+        pose.play_animation(false, 0);
+        let face = [moved(1.0, 0.0, 0.0), moved(0.0, 1.0, 0.0)];
+        let mut emotions = [0.0; EMOTIONS];
+        emotions[2] = 0.8;
+        pose.apply_pose(true, 1.0, 0.0, frame(&face, &emotions), true);
+        pose.play_animation(false, 1);
+        pose.apply_pose(false, 1.0, 0.0, None, true);
+        pose.play_animation(false, 0);
+        (pose, face, emotions)
+    }
+
+    /// `ApplyPose` 0x0084F550 asks its animatable first (0x0084F56D, `Object::MarkDirtyIfShown` 0x00542980) and jumps past
+    /// the material and the bones for an object not shown (0x0084F571): nothing of the pose changes.
+    #[test]
+    fn apply_pose_0x0084f550_of_an_object_not_shown_leaves_the_material_and_the_bones() {
+        let (mut pose, ..) = handed_at(1.0);
+        pose.stop_animation(true, false);
+        let before = pose.clone();
+        let other = [moved(9.0, 9.0, 9.0), moved(8.0, 8.0, 8.0)];
+        pose.apply_pose(false, 2.0, 0.5, frame(&other, &[0.5; EMOTIONS]), false);
+        assert_eq!(pose, before, "a face");
+        pose.apply_pose(false, 2.0, 0.5, None, false);
+        assert_eq!(pose, before, "the rest");
+    }
+
+    /// The tail (0x0085078D to 0x008507A3) is after the gate's jump: a face that finishes on an object not shown begins
+    /// its fade at the time given and takes the player's level for the snapshot's, with the snapshot it had.
+    #[test]
+    fn apply_pose_0x0084f550_finishing_not_shown_still_begins_the_fade() {
+        let (mut pose, face, emotions) = handed_at(1.0);
+        pose.apply_pose(
+            false,
+            3.0,
+            0.0,
+            frame(&[moved(9.0, 9.0, 9.0); 2], &[0.5; EMOTIONS]),
+            true,
+        );
+        assert_eq!(pose.fade_since(), Some(3.0));
+        assert_eq!(pose.emotions(), emotions);
+        for (bone, was) in pose.bones().iter().zip(face) {
+            assert_eq!(bone.last, was);
+            assert_eq!(bone.snapshot, HandedBone::UNSET, "nothing handed becomes the snapshot");
+        }
+        // The snapshot's level is the player's (1 in `leveled`): the bone bound at 0 takes no snapshot after.
+        let (mut pose, ..) = leveled();
+        pose.apply_pose(true, 2.0, 0.5, None, false);
+        assert_eq!(pose.bones()[0].last, HandedBone::REST);
+        assert!(near(pose.bones()[1].last.moved, Vec3::new(0.0, 0.5, 0.0)));
+    }
+
+    /// With its last argument clear the tail writes nothing (0x00850791): the fade's start and the snapshot's level stay.
+    #[test]
+    fn apply_pose_0x0084f550_without_the_snapshot_argument_keeps_the_fade_start_and_level() {
+        let (mut pose, ..) = handed_at(1.0);
+        pose.apply_pose(true, 5.0, 0.0, None, false);
+        pose.apply_pose(false, 6.0, 0.0, None, false);
+        assert_eq!(pose.fade_since(), None);
+        pose.stop_animation(true, false);
+        pose.apply_pose(true, 7.0, 0.5, None, false);
+        pose.apply_pose(false, 8.0, 0.5, None, false);
+        assert_eq!(pose.fade_since(), Some(1.0));
+        // The snapshot's level stays 1 though the player's is 0: the bone bound at 0 still takes no snapshot.
+        let (mut pose, ..) = leveled();
+        pose.apply_pose(true, 2.0, 0.5, None, false);
+        pose.apply_pose(true, 2.5, 0.5, None, false);
+        assert_eq!(pose.bones()[0].last, HandedBone::REST);
+    }
+
+    /// The emotion weights (0x0084F5DC to 0x0084F9B9): the face's, or zeros at rest, plus w times the snapshot's where w is
+    /// above 0 (0x0084F706: 0, less or NaN adds nothing).
+    #[test]
+    fn apply_pose_0x0084f550_gives_the_material_the_faces_emotions_and_the_snapshots_at_w() {
+        let (mut pose, _, emotions) = handed_at(1.0);
+        pose.stop_animation(true, false);
+        let mut frown = [0.0; EMOTIONS];
+        frown[1] = 0.25;
+        frown[4] = 0.5;
+        pose.apply_pose(true, 2.0, 0.5, frame(&[], &frown), false);
+        for i in 0..EMOTIONS {
+            assert!(
+                (pose.emotions()[i] - (frown[i] + 0.5 * emotions[i])).abs() < 1e-6,
+                "{i}"
+            );
+        }
+        for w in [0.0, -1.0, f32::NAN] {
+            pose.apply_pose(true, 2.0, w, frame(&[], &frown), false);
+            assert_eq!(pose.emotions(), frown, "w {w}");
+        }
+        pose.apply_pose(true, 2.0, 0.0, None, false);
+        assert_eq!(pose.emotions(), [0.0; EMOTIONS], "the rest");
+        pose.apply_pose(true, 2.0, 0.5, None, false);
+        for i in 0..EMOTIONS {
+            assert!((pose.emotions()[i] - 0.5 * emotions[i]).abs() < 1e-6, "{i}");
+        }
+    }
+
+    /// With the last argument set the weights just given become the emotion snapshot (0x0084F9BE to 0x0084FA0F); with it
+    /// clear the snapshot is kept.
+    #[test]
+    fn apply_pose_0x0084f550_snapshots_the_emotions_it_gave_when_asked() {
+        let mut pose = FacePose::new([None]);
+        pose.play_animation(false, 0);
+        let (mut smile, mut frown) = ([0.0; EMOTIONS], [0.0; EMOTIONS]);
+        smile[0] = 0.5;
+        frown[7] = 1.0;
+        pose.apply_pose(true, 1.0, 0.0, frame(&[], &smile), true);
+        pose.apply_pose(true, 1.5, 0.0, frame(&[], &frown), false);
+        pose.apply_pose(true, 2.0, 0.5, None, false);
+        let mut half = [0.0; EMOTIONS];
+        half[0] = 0.25;
+        assert_eq!(pose.emotions(), half);
+    }
+
+    /// A bone with no node bound (0x0084FA85) or bound below the player's level (0x0084FACC) is passed: its last and its
+    /// snapshot stay; one bound at the level or above is handed.
+    #[test]
+    fn apply_pose_0x0084f550_hands_only_the_bones_bound_at_or_above_the_level() {
+        let mut pose = FacePose::new([None, Some(0), Some(1), Some(2)]);
+        pose.play_animation(false, 1);
+        let face = [moved(1.0, 0.0, 0.0); 4];
+        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
+        let bones = pose.bones();
+        for i in [0, 1] {
+            assert_eq!(bones[i].last, HandedBone::UNSET, "{i}");
+            assert_eq!(bones[i].snapshot, HandedBone::UNSET, "{i}");
+        }
+        for i in [2, 3] {
+            assert_eq!(bones[i].last, face[i], "{i}");
+        }
+    }
+
+    /// A bone handed takes the face's turn and move, or with the rest argument its reference's (0x0084FAF4 on), which
+    /// the hand-over makes [`REST_TURN`] and no move.
+    #[test]
+    fn apply_pose_0x0084f550_hands_the_faces_pose_or_the_rest() {
+        let (mut pose, face, _) = handed_at(1.0);
+        assert_eq!(pose.bones()[0].last, face[0]);
+        assert_eq!(pose.bones()[1].last, face[1]);
+        pose.apply_pose(true, 2.0, 0.0, None, false);
+        for bone in pose.bones() {
+            assert_eq!(bone.last, HandedBone::REST);
+            assert_eq!(bone.last.turn, REST_TURN);
+            assert_eq!(bone.last.moved, Vec3::ZERO);
+        }
+    }
+
+    /// The snapshot term (0x0085040A to 0x0085058E): where w is above 0 and the bone is bound at or above the snapshot's
+    /// level (+0x78, 0x00850456), the move takes w times the snapshot's and the turn is multiplied by the slerp from no
+    /// turn to the snapshot's at w; a bone bound below that level, or a w of 0, less or NaN, takes none.
+    #[test]
+    fn apply_pose_0x0084f550_adds_the_snapshot_at_w_to_bones_at_the_snapshots_level() {
+        let (mut pose, face, _) = handed_at(1.0);
+        pose.stop_animation(true, false);
+        let new = [
+            HandedBone {
+                turn: Quat::IDENTITY,
+                moved: Vec3::new(0.0, 0.0, 1.0),
+            },
+            moved(1.0, 0.0, 0.0),
+        ];
+        pose.apply_pose(true, 2.0, 0.5, frame(&new, &[0.0; EMOTIONS]), false);
+        let last = pose.bones()[0].last;
+        assert!(near(last.moved, Vec3::new(0.5, 1.0, 2.5)), "{:?}", last.moved);
+        assert_eq!(last.turn, Quat::IDENTITY * Quat::IDENTITY.slerp(face[0].turn, 0.5));
+        assert!((last.turn.z.atan2(last.turn.w) * 2.0 - 0.5 * std::f32::consts::FRAC_PI_2).abs() < 1e-3);
+        assert!(near(pose.bones()[1].last.moved, Vec3::new(1.0, 0.0, 2.0)));
+        for w in [0.0, -1.0, f32::NAN] {
+            pose.apply_pose(true, 2.0, w, frame(&new, &[0.0; EMOTIONS]), false);
+            assert_eq!(pose.bones()[0].last, new[0], "w {w}");
+            assert_eq!(pose.bones()[1].last, new[1], "w {w}");
+        }
+        // The snapshot's level 1, the player's 0: the bone bound at 0 is handed the face alone, the one at 1 with the snapshot.
+        let (mut pose, ..) = leveled();
+        let up = [moved(0.0, 0.0, 2.0); 2];
+        pose.apply_pose(true, 2.0, 0.5, frame(&up, &[0.0; EMOTIONS]), false);
+        assert_eq!(pose.bones()[0].last, up[0]);
+        assert!(near(pose.bones()[1].last.moved, Vec3::new(0.0, 0.5, 2.0)));
+    }
+
+    /// What a bone is handed is kept as its last (0x008505E4 to 0x00850697), the snapshot's part included, until it is
+    /// handed another: a call for an object not shown hands none.
+    #[test]
+    fn apply_pose_0x0084f550_keeps_what_each_bone_was_handed() {
+        let (mut pose, ..) = handed_at(1.0);
+        pose.stop_animation(true, false);
+        pose.apply_pose(
+            true,
+            2.0,
+            0.5,
+            frame(&[moved(0.0, 0.0, 1.0); 2], &[0.0; EMOTIONS]),
+            false,
+        );
+        let handed: Vec<HandedBone> = pose.bones().iter().map(|b| b.last).collect();
+        assert!(near(handed[1].moved, Vec3::new(0.0, 0.0, 3.0)));
+        pose.apply_pose(false, 3.0, 0.25, None, false);
+        let after: Vec<HandedBone> = pose.bones().iter().map(|b| b.last).collect();
+        assert_eq!(after, handed);
+    }
+
+    /// With the last argument set each bone handed in the call has that pose made its snapshot (0x0085069A to 0x0085077C);
+    /// a bone not handed keeps its snapshot, and with the argument clear every snapshot stays.
+    #[test]
+    fn apply_pose_0x0084f550_snapshots_the_bones_it_handed_when_asked() {
+        let mut pose = FacePose::new([Some(0), Some(1)]);
+        pose.play_animation(false, 0);
+        let first = [moved(1.0, 0.0, 0.0), moved(0.0, 1.0, 0.0)];
+        pose.apply_pose(true, 1.0, 0.0, frame(&first, &[0.0; EMOTIONS]), true);
+        assert_eq!(pose.bones()[0].snapshot, first[0]);
+        assert_eq!(pose.bones()[1].snapshot, first[1]);
+        pose.play_animation(false, 1);
+        let second = [moved(0.0, 0.0, 5.0); 2];
+        pose.apply_pose(true, 2.0, 0.0, frame(&second, &[0.0; EMOTIONS]), true);
+        assert_eq!(pose.bones()[0].snapshot, first[0], "bound below the level: not handed");
+        assert_eq!(pose.bones()[1].snapshot, second[1]);
+        pose.apply_pose(true, 3.0, 0.0, frame(&first, &[0.0; EMOTIONS]), false);
+        assert_eq!(pose.bones()[1].snapshot, second[1], "the argument clear");
+        assert_eq!(pose.bones()[1].last, first[1]);
     }
 }
