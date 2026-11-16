@@ -1738,6 +1738,147 @@ mod tests {
         assert_eq!(fallen(GRAVITY_LOW), fallen(GRAVITY_HIGH));
         assert_eq!(fallen(0.0), 0.0);
         assert_eq!(fallen(-GRAVITY_LOW), 0.0);
+        // `FLDZ; FCOMP; TEST AH, 0x1` at 0x0081B211 (`PhysicsParticleActor::Create` 0x0081AD50): gravity is disabled only
+        // when 0 is not below the value, so a NaN keeps the scene's gravity, as a value above 0 does.
+        assert_eq!(fallen(f32::NAN), fallen(GRAVITY_LOW));
+    }
+
+    /// Fixture: a physics burst of one at speed `speed` with the gravity value `gravity`.
+    fn physics_burst(speed: f32, gravity: f32) -> Emitter {
+        Emitter {
+            is_physics_emitter: true,
+            initial_speed: speed,
+            gravity_multiplier: gravity,
+            ..burst(1.0)
+        }
+    }
+
+    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (Create's `FromTranslation` of the particle, 0x0081B08A): the
+    /// actor starts at the particle's birth place. Unmoving and with no gravity, the next step leaves it there.
+    #[test]
+    fn create_physics_actor_starts_the_actor_at_the_particles_place() {
+        let emitter = physics_burst(0.0, 0.0);
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        let mut random = Lcg::default();
+        emitting_step(&mut sim, &emitter, STEP, at_x(3.0), at_x(3.0), &mut random);
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].position, Vec3::new(3.0, 0.0, 0.0));
+        emitting_step(&mut sim, &emitter, STEP, at_x(3.0), at_x(3.0), &mut random);
+        assert_eq!(sim.particles[0].position, Vec3::new(3.0, 0.0, 0.0));
+    }
+
+    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (the particle's +0x10 passed to Create, set by slot 0xE0 at
+    /// 0x0081B20F): the actor's velocity is the particle's birth velocity, here 2 along the node's z, so with no gravity
+    /// the next step of 0.1 moves it 0.2 up.
+    #[test]
+    fn create_physics_actor_gives_the_actor_the_birth_velocity() {
+        let emitter = physics_burst(2.0, 0.0);
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        let mut random = Lcg::default();
+        emitting_step(&mut sim, &emitter, STEP, at_x(0.0), at_x(0.0), &mut random);
+        assert_eq!(sim.particles[0].body, Vec3::new(0.0, 0.0, 2.0));
+        emitting_step(&mut sim, &emitter, STEP, at_x(0.0), at_x(0.0), &mut random);
+        let p = sim.particles[0];
+        assert!(
+            (p.position - Vec3::new(0.0, 0.0, 0.2)).length() < 1e-6,
+            "{:?}",
+            p.position
+        );
+        assert_eq!(p.body, Vec3::new(0.0, 0.0, 2.0));
+    }
+
+    /// Fixture: a level that answers every sweep with `hit` and records each sweep's radius.
+    struct Recording {
+        hit: Option<(Vec3, Vec3)>,
+        radii: std::cell::RefCell<Vec<f32>>,
+    }
+
+    impl ParticleScene for Recording {
+        fn particle_sweep(&self, _: Vec3, _: Vec3, radius: f32) -> Option<(Vec3, Vec3)> {
+            self.radii.borrow_mut().push(radius);
+            self.hit
+        }
+        fn particle_touches(&self, _: Vec3, _: f32) -> bool {
+            false
+        }
+        fn splat_ground(&self, _: Vec3) -> Option<f32> {
+            None
+        }
+    }
+
+    /// Fixture: one step of `h` of the physics emitter `emitter` over `particles`, emitting nothing, against `ground`.
+    fn physics_step_against(
+        emitter: &Emitter,
+        particles: Vec<Particle>,
+        h: f32,
+        ground: &dyn ParticleScene,
+    ) -> EmitterSim {
+        let mut sim = EmitterSim::bare(emitter);
+        sim.particles = particles;
+        let a = Default::default();
+        step_emitter(
+            &mut sim,
+            emitter,
+            h,
+            a,
+            a,
+            a.pose(),
+            a.pose(),
+            Quat::IDENTITY,
+            None,
+            false,
+            Some(ground),
+            1.0,
+            &mut Lcg::default(),
+            &EYE,
+        );
+        sim
+    }
+
+    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (the float 0.1 at 0x00AE7BD8, pushed at 0x0055410E): the
+    /// actor is a sphere of 0.1 as made, so a particle's first step sweeps 0.1 whatever its age map gives; a later step
+    /// sweeps the fill's radius.
+    #[test]
+    fn create_physics_actor_makes_a_sphere_of_a_tenth() {
+        let ground = Recording {
+            hit: None,
+            radii: Default::default(),
+        };
+        let emitter = physics_emitter();
+        physics_step_against(&emitter, vec![tagged(0.01, false)], STEP, &ground);
+        let mut older = tagged(0.01, false);
+        older.age = 1.0;
+        physics_step_against(&emitter, vec![older], STEP, &ground);
+        let radii = ground.radii.borrow();
+        assert_eq!(radii[0], 0.1);
+        assert_ne!(radii[1], 0.1);
+    }
+
+    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (0x00554131-0x00554153): with CanParticlesSplat (blueprint
+    /// +0x20C) the actor is in group 6, the one that reports a contact, so a touch lands the particle (aged -1, to go);
+    /// without it the actor is in group 1 and the particle bounces on, alive, at the touch.
+    #[test]
+    fn create_physics_actor_lands_only_a_splatting_emitters_particles() {
+        let centre = Vec3::new(0.0, 0.0, 0.5);
+        let ground = Recording {
+            hit: Some((centre, Vec3::Z)),
+            radii: Default::default(),
+        };
+        let touched = |can_particles_splat: bool| {
+            let emitter = Emitter {
+                can_particles_splat,
+                ..physics_emitter()
+            };
+            let mut p = tagged(0.01, false);
+            p.age = 1.0;
+            physics_step_against(&emitter, vec![p], STEP, &ground).particles[0]
+        };
+        assert_eq!(touched(true).age, -1.0);
+        let bounced = touched(false);
+        assert!(bounced.age > 0.0);
+        assert_eq!(bounced.position, centre);
     }
 
     /// One burst particle of an emitter turned by `now`, and the stream after its birth.
