@@ -3034,14 +3034,14 @@ fn destroy_by_its_event() {
             },
         ],
     );
-    world.next_due();
+    while world.next_due().is_some() {}
     assert!(world.get(a).is_none());
     assert_eq!(world.destroyed, [a]);
     world.now = 1.0;
-    world.next_due();
+    while world.next_due().is_some() {}
     assert!(world.get(b).is_some());
     world.now = 2.0;
-    world.next_due();
+    while world.next_due().is_some() {}
     assert!(world.get(b).is_none());
     assert_eq!(world.destroyed, [a, b]);
 

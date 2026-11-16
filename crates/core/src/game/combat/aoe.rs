@@ -730,7 +730,9 @@ impl Functions<'_> {
     /// effect's remove asks for the destroy again ([`Self::remove_area_of_effect`]), whose event ends it; where
     /// the owner holds no such effect it stays. Else `CCObject`'s handler: destroyed where destroyable
     /// ([`Self::destroy_area_of_effect`]), its destroy otherwise pending for ever, as `world::destroy::deliver` keeps it.
-    fn area_of_effect_destroy_event(&mut self, aoe: u32) {
+    /// Delivered by the drain at the event's place in the queue (`AIMaster::ProcessEvent` 0x0064A8C0,
+    /// `World::next_due_event`).
+    pub(crate) fn area_of_effect_destroy_event(&mut self, aoe: u32) {
         let Some((owner, effect, destroyable)) = self
             .world
             .get(aoe)
@@ -925,8 +927,6 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
 /// One area of effect's update at its turn in the world pass (`CCAreaOfEffectObject::Update` 0x007E4AF0, slot 0x15C, run by
 /// `World_Update` 0x0064B010 in AI level 0, where its constructor puts it: `AIMaster::SetAILevel(this, 0)` at 0x007E6085), not
 /// held (`World::update_held`):
-/// - its destroy event when due (DestroyObject's, its effect's end's, or its own end's below), as the destroy events of
-///   other objects come in `world::destroy::deliver` ([`Functions::area_of_effect_destroy_event`]);
 /// - one still without an owner (+0x118 -1, as a load leaves it) held by an effect of an object or area is attached to
 ///   it (the apply handler's second branch, 0x007A0230 at 0x007A0360, run again when the holder's effects are applied
 ///   after a load: `Functions::attach_loaded`);
@@ -951,9 +951,7 @@ pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: 
     let now = functions.world.now;
     // The update's `ObjectTimer` +8 (whole milliseconds: `ObjectTimer::Update` 0x006FA1D0).
     let elapsed_ms = functions.world.update_ms(aoe, frame_ms) as u32;
-    if crate::world::destroy::take_due(functions.world, aoe) {
-        functions.area_of_effect_destroy_event(aoe);
-    }
+
     functions.attach_loaded(aoe);
     functions.place_at_owner(aoe);
     let Some(o) = functions.world.get_mut(aoe) else {
@@ -3340,10 +3338,9 @@ mod tests {
             printed(HEARTBEAT, OBJECT_INVALID, aoe, 7, aoe, false)
         );
         // DestroyObject: its destroy event removes its effect from the area, whose removal asks for the destroy again,
-        // whose event sends the EXIT at once.
+        // whose event, due at once and so delivered by the same drain (`AIMaster::UpdateState` 0x0064AE30 goes on while an
+        // event is pending), sends the EXIT at once.
         call(&mut w, inside, DESTROY_OBJECT, &[O(aoe), I(0)]);
-        assert!(frame(&mut w, 16).is_empty());
-        assert!(w.get(area).unwrap().effects.iter().all(|e| e.invalid) && w.get(aoe).is_some());
         let log = frame(&mut w, 16);
         assert_eq!(log, printed(EXIT, OBJECT_INVALID, inside, 7, aoe, false));
         // The area's ended effect leaves its list at the area's own update, which is not part of this frame.

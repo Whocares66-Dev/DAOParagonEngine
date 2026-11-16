@@ -380,7 +380,7 @@ impl ItemData {
 
 /// `CCItem::EventHandler` (0x00753B10), the item's own part of the engine's destroy event 0xB: a destroyable item that has a
 /// possessor is first taken from it (`ForScript_RemoveItem(item, -1)` 0x00762100: UNEQUIP where it was worn, INVENTORY_REMOVED
-/// to its holder), and only then does `CCObject::EventHandler` (0x00698A50) destroy it (`World::destroy_due`). The caller has
+/// to its holder), and only then does `CCObject::EventHandler` (0x00698A50) destroy it (`World::next_due_event`). The caller has
 /// made the destroyable test.
 pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
     if world

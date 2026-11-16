@@ -4300,7 +4300,7 @@ mod tests {
             "due as far on as it was"
         );
         again.now = 902.0;
-        again.destroy_due();
+        assert!(again.next_due().is_none(), "the destroy runs no script");
         assert!(again.get(door).is_none());
     }
 

@@ -226,8 +226,20 @@ fn dispatch_within(
         {
             break;
         }
-        let Some((target, queued)) = world.next_due_to() else {
-            break;
+        // 0x0064AEC4 `PopEvent`, 0x0064AED4 `ProcessEvent`: the front, whatever its kind, each one a turn of the loop the
+        // budget's test above stood before.
+        let (target, queued) = match world.next_due_event() {
+            None => break,
+            Some(crate::world::Due::Handled) => continue,
+            Some(crate::world::Due::AreaOfEffectDestroy(aoe)) => {
+                let mut functions = Functions::new(world);
+                functions.scripts = Some(&mut *scripts);
+                functions.data = data;
+                functions.area_of_effect_destroy_event(aoe); // CCAreaOfEffectObject::EventHandler, 0x007E4A50
+                done.log.append(&mut functions.log);
+                continue;
+            }
+            Some(crate::world::Due::Script(target, queued)) => (target, queued),
         };
         let kind = queued.event.kind;
         // An area's load at its step 5, between PRELOADEXIT (step 4) and POSTLOADEXIT (step 8): a new list's add-in
@@ -1821,6 +1833,50 @@ mod tests {
         world.set_held(false);
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 0);
+    }
+
+    /// `AIMaster::UpdateState` (0x0064AE30) pops the queue's front (`PopEvent`, the call at 0x0064AEC4) and hands it to
+    /// `AIMaster::ProcessEvent` (0x0064A8C0, the call at 0x0064AED4), a destroy (kind 0xB, `CCObject::EventHandler`
+    /// 0x00698A50) as any other: a script that signals an event to an object and then destroys it with no delay has both
+    /// queued through `AddEventNow` in that order (`CCObject::ForScript_DestroyObject` 0x00696A60 queues
+    /// `AddEventDeltaTime(0, ms, ...)`), so the object's script runs the event and the object is destroyed after it.
+    #[test]
+    fn update_state_0x0064ae30_delivers_a_destroy_at_its_place_in_the_queue() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        world.get_mut(p).unwrap().script = "rec".into();
+        world.queue_delayed(delayed(p, 0.0));
+        crate::world::destroy::queue(&mut world, p, 0.0);
+        let done = dispatch(&mut world, &mut table(), None);
+        assert_eq!(
+            done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
+            [(p, 100)],
+            "the event queued before the destroy runs on the object"
+        );
+        assert!(
+            world.get(p).is_none(),
+            "and the destroy behind it is delivered in the same drain"
+        );
+    }
+
+    /// `AIMaster::UpdateState` (0x0064AE30): the budget's test stands before every event after the first, whatever its
+    /// kind (0x0064AEA0-0x0064AEC0, ahead of `PopEvent`): a due destroy behind an event the budget stops at stays queued
+    /// and its object stays until a later frame.
+    #[test]
+    fn update_state_0x0064ae30_counts_a_destroy_against_the_budget() {
+        let mut world = budgeted_world(1, vec![0, 1_000_000]);
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        crate::world::destroy::queue(&mut world, p, 0.0);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert!(
+            world.get(p).is_some(),
+            "the clock is past the budget after the first event"
+        );
+        assert_eq!(world.queue_len(), 1);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert!(world.get(p).is_none(), "the next frame's first event is the destroy");
     }
 }
 

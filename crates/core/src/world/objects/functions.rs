@@ -528,7 +528,7 @@ impl Functions<'_> {
             }
             SET_DESTROYABLE => {
                 // SetDestroyable (0x00659AB0): `bDestroyable != 0` into +0x2BC, which the destroy
-                // event reads as it arrives (World::destroy_due); an object whose destroy is
+                // event reads as it arrives (World::next_due_event); an object whose destroy is
                 // already pending is not destroyed by a later DestroyObject all the same. Nothing
                 // for an area, the module or the party.
                 let o = m.pop_object()?;
@@ -7150,8 +7150,9 @@ mod destroy_object_tests {
         w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 1;
         let now = w.now;
         assert!(w.restore_plain_event(0x10, item, item, now));
-        // One drain step: what it hands on (the chest's INVENTORY_REMOVED) is the holder's, not this rule's.
-        _ = w.next_due();
+        // The whole drain: what it hands on (the chest's INVENTORY_REMOVED) is the holder's, not this rule's, and the
+        // event 0xB stands behind it in the queue.
+        while w.next_due().is_some() {}
         assert!(w.get(item).is_none(), "its event 0xB came in the same drain");
         assert!(!w.get(chest).unwrap().inventory.contains(&item));
     }

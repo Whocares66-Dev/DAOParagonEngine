@@ -1265,6 +1265,23 @@ pub fn subtract_times(now: (i32, i32), then: (i32, i32)) -> Option<(i32, i32)> {
     Some((days, ms))
 }
 
+/// What one turn of the drain took from the queue's front ([`World::next_due_event`]; `AIMaster::ProcessEvent` 0x0064A8C0
+/// hands each event to its target's handler, slot +0xC8).
+// The script event is the usual answer: boxing it to even the variants out would allocate once an event.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug)]
+pub enum Due {
+    /// An engine event its handler has taken already, with no script: a destroy (0xB, `CCObject::EventHandler`
+    /// 0x00698A50), a creature's event 0x18.
+    Handled,
+    /// An area of effect's destroy (0xB), not yet delivered: `CCAreaOfEffectObject::EventHandler` (0x007E4A50), which may
+    /// run the EXIT of each creature inside, so the caller delivers it with its script runner
+    /// (`Functions::area_of_effect_destroy_event`).
+    AreaOfEffectDestroy(u32),
+    /// An event for the object's script, with the object it is delivered to.
+    Script(u32, Queued),
+}
+
 /// An object's update timer (`ObjectTimer`, 12 bytes: the world-timer day and milliseconds of its last update, and the
 /// milliseconds since the one before). `ObjectTimer::Update` (0x006FA1D0): the first update, the stamp unset (both words 0),
 /// only stamps the world time and gives 0; every later one gives [`subtract_times`]' milliseconds from the stamp, 0 where the
@@ -4580,58 +4597,92 @@ impl World {
         Some(o)
     }
 
-    /// The destroy events due (`DestroyObject`'s engine event 0xB, DAOLib
-    /// dev/script_commands/objects.md): each object whose event 0xB has come ([`destroy`]) is destroyed if it
-    /// is destroyable (`CCObject`'s handler, 0x00698A50, tests +0x2BC as the event arrives), but
-    /// never the hero (`CCCreature`'s handler, 0x006A25C0, drops the event for CharType 1). One
-    /// not destroyed keeps its destroy pending (+0x2BD), so no later `DestroyObject` takes it:
-    /// its flag stays set and no event is left.
-    pub fn destroy_due(&mut self) {
-        destroy::deliver(self);
+    /// The destroy events due by now, delivered ahead of the queue's other events, which are left: a test's shorthand for
+    /// the drain where only the destroys are looked at. The drain itself takes each at its place
+    /// ([`Self::next_due_event`]).
+    #[cfg(test)]
+    pub(crate) fn destroy_due(&mut self) {
+        let now = self.now;
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(to, q, _)| {
+            q.event.plain == Some(destroy::DESTROY_EVENT)
+                && q.at <= now
+                && self.get(*to).is_none_or(|o| o.kind != ObjectType::AreaOfEffect)
+        });
+        self.queue = kept;
+        for (id, ..) in due {
+            destroy::deliver(self, id);
+        }
     }
 
-    /// Takes the next event due by now: the front of the time-ordered queue, where it is due ([`Self::is_front_event_due`];
-    /// see `insert_later` and `insert_now` for the order of events due together). The
-    /// objects due to be destroyed go first. While the world is held only those delivered at once are (`held`).
+    /// Takes the next event due by now that runs a script: the front of the time-ordered queue, where it is due
+    /// ([`Self::is_front_event_due`]; see `insert_later` and `insert_now` for the order of events due together), the
+    /// engine events before it delivered on the way, each at its place ([`Self::next_due_event`]). While the world is held
+    /// only those delivered at once are (`held`).
     pub fn next_due(&mut self) -> Option<Queued> {
         self.next_due_to().map(|(_, q)| q)
     }
 
-    /// The next event due, as `next_due`, with the object it is delivered to.
+    /// The next event due, as `next_due`, with the object it is delivered to. An area of effect's destroy met on the way
+    /// is delivered with no script runner, so the EXITs its removal raises are queued (a test, a host without scripts; the
+    /// frame's drain delivers it with its runner, `events::dispatch`).
     pub fn next_due_to(&mut self) -> Option<(u32, Queued)> {
-        crate::game::effects::projectiles::land_projectiles(self);
-        self.destroy_due();
-        self.stack_uses_due();
-        // An item's last use asks its slot 0x198 with 0 (`CCItem::ForScript_DestroyObject` 0x00752C90), whose event 0xB is
-        // queued due now: `AIMaster::UpdateState` (0x0064AE30) delivers while an event is pending, so it comes in this drain.
-        self.destroy_due();
         loop {
-            let Some(at) = self.is_front_event_due() else {
-                self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
-                return None;
-            };
-            let (to, queued, _) = self.queue.remove(at);
-            // An engine event is the creature handler's own and runs no script, in the queue's order (0x006A2633).
-            if queued.event.plain == Some(LOCATION_EVENT) {
-                self.handle_location_event(to, &queued.event); // ProcessEvent's call of slot 0xC8, 0x0064A950
-                continue;
+            match self.next_due_event()? {
+                Due::Handled => {}
+                Due::AreaOfEffectDestroy(aoe) => {
+                    crate::scripting::functions::Functions::new(self).area_of_effect_destroy_event(aoe);
+                }
+                Due::Script(to, queued) => return Some((to, queued)),
             }
-            self.load_step_pause(Some(queued.event.kind)); // AreaLoadSteps, CALL 0x006C9705
-            return Some((to, queued));
         }
+    }
+
+    /// One turn of the drain's loop in `AIMaster::UpdateState` (0x0064AE30): while an event is pending (`EventPending`
+    /// 0x0064A850, [`Self::is_front_event_due`]) the front is popped (`PopEvent` 0x0064A8A0, the call at 0x0064AEC4) and
+    /// delivered (`AIMaster::ProcessEvent` 0x0064A8C0, the call at 0x0064AED4), whatever its kind: a destroy (0xB) is an
+    /// event at its place in the list as any other, so the events queued to an object ahead of its destroy reach it first,
+    /// and each event taken is one the budget's test stood before. None when none is due.
+    ///
+    /// The engine events whose handler needs nothing of the caller are delivered here and answered as [`Due::Handled`]:
+    /// the destroy of any object but an area of effect ([`destroy::deliver`]) and a creature's event 0x18
+    /// ([`Self::handle_location_event`]). The rest are the caller's to deliver.
+    pub fn next_due_event(&mut self) -> Option<Due> {
+        crate::game::effects::projectiles::land_projectiles(self);
+        self.stack_uses_due();
+        let Some(at) = self.is_front_event_due() else {
+            self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
+            return None;
+        };
+        let (to, queued, _) = self.queue.remove(at);
+        Some(match queued.event.plain {
+            // An engine event is the creature handler's own and runs no script, in the queue's order (0x006A2633).
+            Some(LOCATION_EVENT) => {
+                self.handle_location_event(to, &queued.event); // ProcessEvent's call of slot 0xC8, 0x0064A950
+                Due::Handled
+            }
+            Some(destroy::DESTROY_EVENT) => {
+                if self.get(to).is_some_and(|o| o.kind == ObjectType::AreaOfEffect) {
+                    Due::AreaOfEffectDestroy(to) // CCAreaOfEffectObject::EventHandler, 0x007E4A50
+                } else {
+                    destroy::deliver(self, to);
+                    Due::Handled
+                }
+            }
+            _ => {
+                self.load_step_pause(Some(queued.event.kind)); // AreaLoadSteps, CALL 0x006C9705
+                Due::Script(to, queued)
+            }
+        })
     }
 
     /// `ClientAIMaster::IsFrontEventDue` (0x006499D0), the server's `AIMaster::EventPending` (0x0064A850) alike: the front
     /// event, where it is due by now (`CompareTimes` 0x00A35BE0 answering 0 or less, `SETLE` at 0x00649A0D), and none with
     /// the queue empty (0x006499D4). Only the front is looked at: a due event behind one not yet due waits for it, as in a
-    /// queue a save left out of order ([`World::queue_restored`]). The front is the first event this drain hands on: an area
-    /// of effect's event 0xB waits there for its own update ([`destroy::take_due`]), handed to no script; while the world
-    /// is held the delayed events wait; and the world map's load step holds its kinds.
+    /// queue a save left out of order ([`World::queue_restored`]). The front is the first event this drain hands on: while
+    /// the world is held the delayed events wait; and the world map's load step holds its kinds.
     fn is_front_event_due(&self) -> Option<usize> {
         let front = self.queue.iter().position(|(_, q, delayed)| {
-            q.event.plain != Some(destroy::DESTROY_EVENT)
-                && !(self.held && *delayed)
-                && !self.world_map_holds(q.event.kind) // load step 7, 0x006C91F2
+            !(self.held && *delayed) && !self.world_map_holds(q.event.kind) // load step 7, 0x006C91F2
         })?;
         (self.queue[front].1.at <= self.now).then_some(front)
     }

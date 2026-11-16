@@ -1097,9 +1097,14 @@ mod tests {
             update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         }
         assert!(w.get(lasting).unwrap().effects.is_empty(), "aged at its turn");
-        // Its destroy comes due with its owner gone (neither an area nor an object), so the handler goes on to
-        // `CCObject::EventHandler` and the area of effect is destroyed (0x007E4AAA), its effects not aged first.
-        assert!(w.get(spent).is_none(), "destroyed, its effects not aged");
+        assert!(
+            !w.get(spent).unwrap().effects.is_empty(),
+            "the one that destroyed itself returned before its effects were aged"
+        );
+        // Its destroy comes due in the next drain with its owner gone (neither an area nor an object), so the handler goes
+        // on to `CCObject::EventHandler` and the area of effect is destroyed (0x007E4AAA).
+        assert!(w.next_due().is_none());
+        assert!(w.get(spent).is_none(), "destroyed by the drain");
     }
 
     /// `CCAreaOfEffectObject::Update` (0x007E4AF0) runs `StepCommands` (0x0073D320, at 0x007E4C52) only when it goes on: an
