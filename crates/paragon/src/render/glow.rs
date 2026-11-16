@@ -207,13 +207,16 @@ fn colour_of(
 }
 
 /// `AnimBase::SetTintColor` (0x00A5D730) on to `Object::SetTintColor` (0x00546920): the glow's colour, the alpha the mesh's
-/// own, as `ObjectTint` keeps them; none where the mesh holds the colour already.
+/// own, as `ObjectTint` keeps them, then as the mesh node sets them (`ObjectNodeMesh::SetTintColor` 0x0055A970, its
+/// material held); none where the mesh holds the colour already.
 fn set_tint_color(tint: Vec4, colour: Vec3) -> Option<Vec4> {
     let mut t = paragon_core::scene_object::ObjectTint {
         rgb: tint.truncate().to_array(),
         alpha: tint.w,
     };
-    t.anim_base_set_tint_color(colour.to_array()).map(Vec4::from_array)
+    let mut applied = t.anim_base_set_tint_color(colour.to_array())?;
+    paragon_core::object_node::set_tint_color(&mut applied, true);
+    Some(Vec4::from_array(applied))
 }
 
 /// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.

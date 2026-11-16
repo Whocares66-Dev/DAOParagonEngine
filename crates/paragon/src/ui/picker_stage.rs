@@ -850,7 +850,9 @@ fn lighting(
             rgb: held.truncate().to_array(),
             alpha: held.w,
         };
-        Vec4::from_array(refresh_tint(&mut tint, state))
+        let mut applied = refresh_tint(&mut tint, state);
+        paragon_core::object_node::set_tint_color(&mut applied, true);
+        Vec4::from_array(applied)
     };
     let Ok(set) = sets.single() else { return };
     let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];

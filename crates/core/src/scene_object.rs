@@ -2002,10 +2002,12 @@ mod tests {
         assert_eq!(handed, [0.6, 0.7, 0.8, 0.25]);
     }
 
-    /// The object keeps the tint exactly as given (`VectorUA4f` copy 0x00933D70). The 0.98 clamp is only the node's
-    /// (0x0055A970), so a channel of 1 or more stays as it is in the object's own tint.
+    /// `Object::SetTintColor` 0x00546920 and `SetTintAlpha` 0x00546970 build the four floats as given, with no clamp of
+    /// their own: a channel of 1 or more reaches `ApplyTintColor` (0x005452C0) unchanged. The 0.98 clamp is done after
+    /// that, by each mesh node in the buffer it is handed (`ObjectNodeMesh::SetTintColor` 0x0055A970, core's
+    /// `object_node::set_tint_color`), before the object copies the buffer (0x0054531A).
     #[test]
-    fn apply_tint_color_0x005452c0_keeps_the_tint_unchanged() {
+    fn apply_tint_color_0x005452c0_is_handed_the_tint_unclamped() {
         let mut t = tint([0.0; 3], 1.0);
         assert_eq!(t.set_tint_color([1.0, 1.5, 0.0]), [1.0, 1.5, 0.0, 1.0]);
         assert_eq!(t.set_tint_alpha(2.0), [1.0, 1.5, 0.0, 2.0]);
