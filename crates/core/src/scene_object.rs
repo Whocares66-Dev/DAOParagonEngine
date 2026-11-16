@@ -495,6 +495,11 @@ pub fn remove_remote_material<M: PartialEq>(laid: &mut Option<M>, effects: Optio
 /// materials has it. When one does, the object holds `remote` as the one laid (+0x2F8, its byte +0x2FC set, 0x0054645C),
 /// over whatever was laid, and true is returned. With no remote material (null, 0x0054637F; `TakeOverFrom` 0x0054E725
 /// hands on the other object's slot, which may be empty) or no material taking the decal, nothing changes.
+///
+/// Left: the slot and byte are written once, not once per material taking the decal (0x0054645C in the loop writes the
+/// same pointer each time); the vector accessor's out-of-range default (0x005463C2), which a loop up to the vector's
+/// own size (0x0054646C) never takes; and the decal itself on each material (0x00546446), which the renderer sets
+/// from the effect laid.
 pub fn apply_remote_material<M>(laid: &mut Option<M>, remote: Option<M>, takes_decal: bool) -> bool {
     match remote {
         Some(remote) if takes_decal => {
