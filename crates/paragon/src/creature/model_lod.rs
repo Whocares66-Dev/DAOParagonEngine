@@ -153,6 +153,151 @@ fn show_lod(
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::creature::figure::FigureOf;
+
+    /// A creature's figure: its body's level 0 and level 2 meshes, and the same of its two held items (main and off hand,
+    /// AnimBaseWield +0x230 and +0x234), all in the figure's one `ModelLods`, as `spawn_creature` puts a weapon's files.
+    struct Fixture {
+        app: App,
+        object: u32,
+        figure: Entity,
+        /// (level 0 mesh, level 2 mesh) of the body, the main hand and the off hand.
+        parts: [(Entity, Entity); 3],
+    }
+
+    fn fixture() -> Fixture {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>().add_systems(Update, show_lod);
+        let object = {
+            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let here = w.get(w.hero()).unwrap().area;
+            w.add(
+                paragon_core::ObjectType::Creature,
+                "wielder",
+                "",
+                here,
+                Default::default(),
+            )
+        };
+        let creature = app.world_mut().spawn(ScriptObject(object)).id();
+        let figure = app.world_mut().spawn((FigureOf(creature), Visibility::default())).id();
+        let mut mesh = |shown: bool| {
+            let v = if shown {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            app.world_mut().spawn((v, ChildOf(figure))).id()
+        };
+        let parts = [(); 3].map(|_| (mesh(true), mesh(false)));
+        let lods = parts
+            .iter()
+            .flat_map(|&(l0, l2)| [(l0, level_bit(0)), (l2, level_bit(2) | level_bit(3))])
+            .collect();
+        app.world_mut().entity_mut(figure).insert(ModelLods::new(lods));
+        Fixture {
+            app,
+            object,
+            figure,
+            parts,
+        }
+    }
+
+    impl Fixture {
+        fn band(&mut self, band: i32) {
+            paragon_core::set_band(
+                &mut self.app.world_mut().resource_mut::<ScriptWorld>().0,
+                self.object,
+                Some(band),
+            );
+            self.app.update();
+        }
+
+        fn shown(&self, mesh: Entity) -> bool {
+            self.app.world().get::<Visibility>(mesh) != Some(&Visibility::Hidden)
+        }
+
+        fn level(&self) -> i32 {
+            self.app.world().get::<ModelLods>(self.figure).unwrap().level()
+        }
+
+        fn unavailable(&mut self, mask: u8) {
+            let w = &mut self.app.world_mut().resource_mut::<ScriptWorld>().0;
+            w.get_mut(self.object).unwrap().unavailable_levels = mask;
+        }
+    }
+
+    /// 0x00A669D8 / 0x00A669E9: a band whose level is another than the one held changes the main and off hand's models with
+    /// the body's: each of the three draws its level 2 meshes and hides its level 0 ones.
+    #[test]
+    fn lod_level_from_band_0x00a669c0_a_changed_level_changes_both_held_items() {
+        let mut f = fixture();
+        f.band(0);
+        f.band(2);
+        for (i, &(l0, l2)) in f.parts.iter().enumerate() {
+            assert!(!f.shown(l0) && f.shown(l2), "part {i}");
+        }
+        f.band(0);
+        for (i, &(l0, l2)) in f.parts.iter().enumerate() {
+            assert!(f.shown(l0) && !f.shown(l2), "part {i}");
+        }
+    }
+
+    /// 0x00A669D8: a band whose level is the one held reloads nothing, the held items included: a level 2 unavailable leaves
+    /// band 2 on level 0, and no mesh is touched (a visibility set from outside stays).
+    #[test]
+    fn lod_level_from_band_0x00a669c0_the_same_level_reloads_nothing() {
+        let mut f = fixture();
+        f.band(0);
+        let marked = f.parts[1].0;
+        *f.app.world_mut().get_mut::<Visibility>(marked).unwrap() = Visibility::Visible;
+        f.unavailable(level_bit(2));
+        f.band(2);
+        assert_eq!(f.level(), 0);
+        assert_eq!(f.app.world().get::<Visibility>(marked), Some(&Visibility::Visible));
+        for &(l0, l2) in &f.parts[1..] {
+            assert!(f.shown(l0) && !f.shown(l2));
+        }
+    }
+
+    /// `ReloadModel` (0x00A68DB0) takes a held item's level from its owner (`GetOwnerLodLevel`): with level 3 unavailable,
+    /// band 3 draws the body at level 2, and the weapons at level 2 with it, not at the band's 3.
+    #[test]
+    fn lod_level_from_band_0x00a669c0_held_items_take_the_bodys_level() {
+        let mut f = fixture();
+        f.band(0);
+        f.unavailable(level_bit(3));
+        f.band(3);
+        assert_eq!(f.level(), 2);
+        for (i, &(l0, l2)) in f.parts.iter().enumerate() {
+            assert!(!f.shown(l0) && f.shown(l2), "part {i}");
+        }
+    }
+
+    /// 0x00A669F9: the answer is the base slot's, whether the level changed: the level held moves with a changed level and
+    /// stays where the band's level is the one held.
+    #[test]
+    fn lod_level_from_band_0x00a669c0_answers_whether_the_level_changed() {
+        let mut f = fixture();
+        f.band(0);
+        assert_eq!(f.level(), 0);
+        f.band(3);
+        assert_eq!(f.level(), 3);
+        assert_eq!(
+            f.app.world().resource::<ScriptWorld>().0.get_model_lod_level(f.object),
+            3
+        );
+        f.unavailable(level_bit(2) | level_bit(3));
+        f.band(2);
+        assert_eq!(f.level(), 0);
+        f.band(0);
+        assert_eq!(f.level(), 0);
+    }
+}
+
+#[cfg(test)]
 mod figure_tests {
     use super::*;
     use crate::creature::figure::fixture::{change_shape, dangling, draw};
