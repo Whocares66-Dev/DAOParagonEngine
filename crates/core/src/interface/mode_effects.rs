@@ -1540,7 +1540,7 @@ mod tests {
         assert!(w.interface.animation_pause.paused());
         // The clocks are stopped: stopping them again hands nothing on.
         w.interface.animation_pause.set_paused(false);
-        w.interface.animation_pause.clocks_stopped(true);
+        w.set_world_clocks_stopped(true);
         assert!(!w.interface.animation_pause.paused());
     }
 
@@ -1582,7 +1582,7 @@ mod tests {
     fn game_mode_char_gen_enter_0x00719540_creation_unpauses_animations_over_a_pause_it_found() {
         for level_up in [false, true] {
             let (mut w, mut tree, _) = char_gen_world(level_up);
-            w.interface.animation_pause.clocks_stopped(true);
+            w.set_world_clocks_stopped(true);
             assert!(w.interface.animation_pause.paused());
             game_mode_char_gen_enter(&mut w, &mut tree, true);
             assert_eq!(w.interface.animation_pause.paused(), level_up);
