@@ -11,7 +11,7 @@
 use crate::input::KeyMessage;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use paragon_core::screenshot::{ImageFormat, LocalTime, Queue, Request, Save, user_path};
+use paragon_core::screenshot::{ImageFormat, LocalTime, Queue, Request, Save, render_frame, user_path};
 use std::path::PathBuf;
 
 pub struct ScreenshotPlugin;
@@ -75,8 +75,22 @@ fn take(mut messages: MessageReader<KeyMessage>, mut screenshots: ResMut<Screens
     }
 }
 
-/// `SaveQueuedScreenshots` after the frame: each queued request written, in order, and the queue emptied.
-fn save_queued(mut commands: Commands, mut screenshots: ResMut<Screenshots>) {
+/// `SaveQueuedScreenshots` after the frame: each queued request written, in order, and the queue emptied. A frame the
+/// loading task draws writes none (`IGraphicsInternal::RenderFrame` 0x0052A600 returns before its `SaveScreenshots`): the
+/// requests wait for the first frame with the world back on. A movie's frame writes them as any other.
+fn save_queued(
+    mut commands: Commands,
+    mut screenshots: ResMut<Screenshots>,
+    load: Option<Res<crate::ui::loadscreen::LoadScreen>>,
+    movies: Option<Res<crate::ui::video::Movies>>,
+) {
+    let frame = render_frame(
+        load.is_some_and(|l| l.world_hidden()),
+        movies.is_some_and(|m| m.playing()),
+    );
+    if !frame.saves_screenshots() {
+        return;
+    }
     for save in screenshots.0.save_queued_screenshots::<Handle<Image>>(None) {
         match save {
             Save::Frame(request) => {

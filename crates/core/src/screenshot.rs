@@ -125,6 +125,48 @@ impl Queue {
     }
 }
 
+/// The frame `IGraphicsInternal::RenderFrame` draws: [`render_frame`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderFrame {
+    /// World rendering is off (the byte +0x16C, 0x0052A624): the frame is the loading task's, the interface's movies alone
+    /// (`UpdateAndRenderLoadingGUITask::Execute` 0x00528940), and `RenderFrame` returns with nothing drawn or written.
+    LoadingGui,
+    /// The renderer's movie player plays (0x0052A70A): the movie, the interface's movies over it, the overlay scene and
+    /// the console (0x0052A726 to 0x0052A74F), and no world.
+    Movie,
+    /// The frame's end, `EndFrame` 0x00528BB0 (slot +0x58 at 0x0052A78C): the scenes and all that is over them.
+    EndFrame,
+}
+
+/// `Eclipse::IGraphicsInternal::RenderFrame` 0x0052A600: which frame is drawn. `world_off` is the graphics' byte +0x16C,
+/// which a scene with the world-off bit sets while it is shown (`GUIScene`'s slot +0x98 call, put back at 0x00A55932) and is
+/// tested first (0x0052A62B); `movie_playing` is the renderer's movie player's `IsPlaying` (0x00468480, the renderer's slot
+/// +0x34 then the player's slot +0x20, 0x0052A6EF to 0x0052A70E), read only with the world on.
+///
+/// Left to Bevy and wgpu, which have their own: the wait for the render thread (0x0052A63A, 0x0052A712: pipelined
+/// rendering, the app's frame.rs), the loading task's making, queueing, removal and deletion (0x0052A63F to 0x0052A6CC:
+/// the loading screen is drawn by the frame's own interface pass), the driver's choice by thread (0x0052A6D8, 0x0052A737,
+/// 0x0052A790), the device's loss and reset (0x0052A6E2), the device's scene begun and ended (0x0052A722, 0x0052A75F), the
+/// back buffer bound again (0x0052A73E) and the present (0x0052A77C).
+pub fn render_frame(world_off: bool, movie_playing: bool) -> RenderFrame {
+    if world_off {
+        RenderFrame::LoadingGui
+    } else if movie_playing {
+        RenderFrame::Movie
+    } else {
+        RenderFrame::EndFrame
+    }
+}
+
+impl RenderFrame {
+    /// The queued screenshots are written in this frame (slot +0x90, `SaveScreenshots` 0x005284E0): at the movie frame's end
+    /// (0x0052A76B) and in `EndFrame`, and not while the loading task draws, when a request waits in the queue for the
+    /// first frame after the world is back on.
+    pub fn saves_screenshots(self) -> bool {
+        self != Self::LoadingGui
+    }
+}
+
 /// A centred rectangle of the window: the full height, from `x`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rectangle {
@@ -280,6 +322,69 @@ mod tests {
         let next = queue.save_queued_screenshots::<u32>(None);
         assert_eq!(next, [Save::Frame(request("third.jpg"))]);
         assert!(queue.save_queued_screenshots::<u32>(None).is_empty());
+    }
+
+    /// One frame's end as the app runs it: the queue is written only where the frame writes screenshots (slot +0x90).
+    fn frame_end(queue: &mut Queue, world_off: bool, movie_playing: bool) -> Vec<Save<u32>> {
+        if render_frame(world_off, movie_playing).saves_screenshots() {
+            queue.save_queued_screenshots(None)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// IGraphicsInternal::RenderFrame 0x0052A600: the world-off byte +0x16C is tested first (0x0052A62B) and its path never
+    /// asks the movie player, so the frame is the loading task's whether a movie plays or not.
+    #[test]
+    fn render_frame_0x0052a600_with_the_world_off_is_the_loading_tasks_frame() {
+        assert_eq!(render_frame(true, false), RenderFrame::LoadingGui);
+        assert_eq!(render_frame(true, true), RenderFrame::LoadingGui);
+    }
+
+    /// RenderFrame 0x0052A600: with the world on and the renderer's movie player playing (0x0052A70E not taken) the frame
+    /// is the movie's (0x0052A726 to 0x0052A74F), not `EndFrame`'s.
+    #[test]
+    fn render_frame_0x0052a600_with_a_movie_playing_is_the_movies_frame() {
+        assert_eq!(render_frame(false, true), RenderFrame::Movie);
+    }
+
+    /// RenderFrame 0x0052A600: with the world on and no movie playing (the JZ at 0x0052A70E) the frame is `EndFrame`'s
+    /// (slot +0x58 at 0x0052A78C).
+    #[test]
+    fn render_frame_0x0052a600_with_no_movie_is_end_frames() {
+        assert_eq!(render_frame(false, false), RenderFrame::EndFrame);
+    }
+
+    /// RenderFrame 0x0052A600: a loading frame returns (0x0052A6A0, 0x0052A798) past no `SaveScreenshots`, so a request
+    /// queued then stays in the queue, frame after frame, and is written, once and in order, on the first frame with the
+    /// world back on.
+    #[test]
+    fn render_frame_0x0052a600_a_loading_frame_keeps_the_queued_screenshots_for_the_first_frame_after() {
+        let mut queue = Queue::default();
+        queue.queue_screenshot(request("a.jpg"));
+        assert!(frame_end(&mut queue, true, false).is_empty());
+        queue.queue_screenshot(request("b.jpg"));
+        assert!(frame_end(&mut queue, true, true).is_empty());
+        assert_eq!(queue.len(), 2, "both wait");
+        assert_eq!(
+            frame_end(&mut queue, false, false),
+            [Save::Frame(request("a.jpg")), Save::Frame(request("b.jpg"))]
+        );
+        assert!(queue.is_empty());
+        assert!(frame_end(&mut queue, false, false).is_empty());
+    }
+
+    /// RenderFrame 0x0052A600: a movie's frame writes the queue at its end (slot +0x90 at 0x0052A76B), as `EndFrame`'s
+    /// frame does (0x00528F05); only the loading frame does not.
+    #[test]
+    fn render_frame_0x0052a600_a_movies_frame_writes_the_queued_screenshots() {
+        assert!(RenderFrame::Movie.saves_screenshots());
+        assert!(RenderFrame::EndFrame.saves_screenshots());
+        assert!(!RenderFrame::LoadingGui.saves_screenshots());
+        let mut queue = Queue::default();
+        queue.queue_screenshot(request("movie.jpg"));
+        assert_eq!(frame_end(&mut queue, false, true), [Save::Frame(request("movie.jpg"))]);
+        assert!(queue.is_empty());
     }
 
     #[test]
