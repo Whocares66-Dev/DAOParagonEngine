@@ -4790,6 +4790,106 @@ mod tests {
         assert_eq!(w.interface.world_map.maps[&a].player, pa.1);
     }
 
+    /// One map `wm_a` with pins of the given areas, tagged `p0`, `p1`, ...; its player pin set to `p0`. Gives the world, the
+    /// map and its pins in order.
+    fn map_of_areas(areas: &[&str]) -> (World, u32, Vec<u32>) {
+        let mut w = World::default();
+        let pins = areas
+            .iter()
+            .enumerate()
+            .map(|(i, a)| fixture_pin(&format!("p{i}"), a))
+            .collect();
+        w.add_world_maps(vec![fixture_map("wm_a", pins)]);
+        let a = w.by_tag("wm_a", 0).unwrap();
+        let ids: Vec<u32> = (0..areas.len())
+            .map(|i| w.by_tag(&format!("p{i}"), 0).unwrap())
+            .collect();
+        w.interface.world_map.maps.get_mut(&a).unwrap().player = ids[0];
+        (w, a, ids)
+    }
+
+    /// The load's call (0x007C7DD0 → 0x007C5D60 at 0x007C814A) with the area string `player` on `wm_a`.
+    fn set_by_area(w: &mut World, player: &str) {
+        w.restore_world_map_routes(&[("wm_a".into(), player.into(), vec![], vec![])]);
+    }
+
+    /// `MapObject::SetPlayerLocationByArea` 0x007C5D60: the pin whose area string (+0x158) is the one given becomes the
+    /// map's player pin (+0x16C's setter, 0x007C5E1A).
+    #[test]
+    fn set_player_location_by_area_0x007c5d60_sets_the_pin_of_the_area() {
+        let (mut w, a, ids) = map_of_areas(&["camp", "lot", "den"]);
+        set_by_area(&mut w, "den");
+        assert_eq!(w.interface.world_map.maps[&a].player, ids[2]);
+        set_by_area(&mut w, "lot");
+        assert_eq!(w.interface.world_map.maps[&a].player, ids[1]);
+    }
+
+    /// 0x007C5D60 scans from index 0 and breaks at the first match (`JNZ` at 0x007C5DD6): of pins sharing the area, the
+    /// first listed is taken, by either caller.
+    #[test]
+    fn set_player_location_by_area_0x007c5d60_takes_the_first_pin_of_the_area() {
+        let (mut w, a, ids) = map_of_areas(&["camp", "lot", "lot"]);
+        set_by_area(&mut w, "lot");
+        assert_eq!(w.interface.world_map.maps[&a].player, ids[1]);
+    }
+
+    /// 0x007C5D60 compares with `std::operator==` (0x004C0DE0): exactly, so another case matches no pin and the map keeps
+    /// its pin.
+    #[test]
+    fn set_player_location_by_area_0x007c5d60_compares_exactly() {
+        let (mut w, a, ids) = map_of_areas(&["camp", "lot"]);
+        for other in ["LOT", "Lot", "lot ", " lot"] {
+            set_by_area(&mut w, other);
+            assert_eq!(w.interface.world_map.maps[&a].player, ids[0], "{other:?}");
+        }
+        set_by_area(&mut w, "lot");
+        assert_eq!(w.interface.world_map.maps[&a].player, ids[1]);
+    }
+
+    /// 0x007C5D60 with no pin of the area falls out of the loop (0x007C5DDF) without calling the setter: the map keeps the
+    /// pin it had, whichever it was.
+    #[test]
+    fn set_player_location_by_area_0x007c5d60_keeps_the_pin_where_none_matches() {
+        let (mut w, a, ids) = map_of_areas(&["camp", "lot"]);
+        w.interface.world_map.maps.get_mut(&a).unwrap().player = ids[1];
+        set_by_area(&mut w, "nowhere");
+        assert_eq!(w.interface.world_map.maps[&a].player, ids[1]);
+        w.interface.world_map.maps.get_mut(&a).unwrap().player = OBJECT_INVALID;
+        set_by_area(&mut w, "nowhere");
+        assert_eq!(w.interface.world_map.maps[&a].player, OBJECT_INVALID);
+    }
+
+    /// 0x007C5D60 searches whatever the string: an empty one names a pin whose area is empty (caller 0x007C7DD0 passes the
+    /// saved string unchecked, 0x007C814A), and with no such pin the map keeps its pin.
+    #[test]
+    fn set_player_location_by_area_0x007c5d60_matches_an_empty_area() {
+        let (mut w, a, ids) = map_of_areas(&["camp", "", "lot"]);
+        set_by_area(&mut w, "");
+        assert_eq!(w.interface.world_map.maps[&a].player, ids[1]);
+        let (mut w, a, ids) = map_of_areas(&["camp", "lot"]);
+        set_by_area(&mut w, "");
+        assert_eq!(w.interface.world_map.maps[&a].player, ids[0]);
+    }
+
+    /// 0x007C5D60 searches only its own map's pins (+0xD0): another map's pin of the area is never taken, and the other
+    /// map's player pin does not move.
+    #[test]
+    fn set_player_location_by_area_0x007c5d60_searches_only_its_own_map() {
+        let mut w = World::default();
+        w.add_world_maps(vec![
+            fixture_map("wm_a", vec![fixture_pin("a_camp", "camp")]),
+            fixture_map("wm_b", vec![fixture_pin("b_camp", "camp"), fixture_pin("b_lot", "lot")]),
+        ]);
+        let id = |w: &World, t: &str| w.by_tag(t, 0).unwrap();
+        let (a, b) = (id(&w, "wm_a"), id(&w, "wm_b"));
+        let (a_camp, b_camp) = (id(&w, "a_camp"), id(&w, "b_camp"));
+        w.interface.world_map.maps.get_mut(&a).unwrap().player = a_camp;
+        w.interface.world_map.maps.get_mut(&b).unwrap().player = b_camp;
+        set_by_area(&mut w, "lot");
+        assert_eq!(w.interface.world_map.maps[&a].player, a_camp);
+        assert_eq!(w.interface.world_map.maps[&b].player, b_camp);
+    }
+
     #[test]
     fn map_object_load_from_resource_names_the_image_by_the_client_language() {
         assert_eq!(map_image_name("map_a", FIXTURE_LANGUAGE, |_| true), "map_a_fr-fr.dds");
