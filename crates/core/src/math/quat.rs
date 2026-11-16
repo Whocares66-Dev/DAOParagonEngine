@@ -787,11 +787,15 @@ mod tests {
             Quat::from_to(Vec3::X, Vec3::new(-1.0, 1e-4, 0.0)),
             Quat::from_xyzw(0.0, 1.0, 0.0, 0.0)
         );
-        // dot about -1 + 5e-5: outside it, so a turn about +z that takes +x onto `to`.
-        let to = Vec3::new(-1.0, 0.01, 0.0);
+        // dot about -1 + 5e-5: outside it, so a turn about +z, not the fixed half turn about +y. So near -1 the dot stored
+        // as a float (0x004EE061) leaves f = 2(dot + 1) only a few good bits, so this turn is not checked onto `to`.
+        let q = Quat::from_to(Vec3::X, Vec3::new(-1.0, 0.01, 0.0));
+        assert!(q.z > 0.9 && q.x == 0.0 && q.y == 0.0, "{q:?}");
+        // dot about -0.995: a turn about +z that takes +x onto `to`.
+        let to = Vec3::new(-1.0, 0.1, 0.0);
         let q = Quat::from_to(Vec3::X, to);
         assert!(q.z > 0.9 && q.x == 0.0 && q.y == 0.0, "{q:?}");
-        assert!((q.rotate(Vec3::X) - to.normalized_or_x_axis()).length() < 1e-3);
+        assert!((q.rotate(Vec3::X) - to.normalized_or_x_axis()).length() < 1e-4);
     }
 
     /// 0x004EE0CF: `Vector3::Equals` (0x004D4EB0) against `UnitY` compares floats, so a -0 x is still +y: the half turn about
