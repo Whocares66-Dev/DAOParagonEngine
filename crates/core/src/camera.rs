@@ -7358,6 +7358,25 @@ mod tests {
         assert_eq!(far.setting, -1.0);
     }
 
+    /// `GetZoomRange` (0x007EE750): |-1| + |1| = 2, the span `NormalizeZoom` (0x007EE770) divides the setting's distance
+    /// from the tactical end by. The tactical end is 0, the close end 1 and the middle a half; the scene's eased zoom
+    /// does not count.
+    #[test]
+    fn get_zoom_range_0x007ee750_normalizes_the_setting_over_a_span_of_two() {
+        let at = |setting: f32| {
+            Camera {
+                zoom: 0.3,
+                setting,
+                ..Camera::default()
+            }
+            .get_normalized_zoom()
+        };
+        assert_eq!(at(-1.0), 0.0);
+        assert_eq!(at(1.0), 1.0);
+        assert_eq!(at(0.0), 0.5);
+        assert_eq!(at(0.5), 0.75);
+    }
+
     /// `CameraControllerBase::OnZoomChanged` (0x007EE680, 0x007EE684..0x007EE6D3): the setting is clamped to its ends
     /// (+0x64 = -1, +0x68 = 1, set by the constructor 0x007EE9B0); one inside them is kept as it is.
     #[test]
