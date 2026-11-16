@@ -259,6 +259,33 @@ fn make_type_2_visual(world: &mut World, holder: u32, e: &mut EffectData) -> Vis
     applied
 }
 
+/// The holder's effects the matchers of `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0) pass: `TypeIs` 2 (0x651810
+/// with 2 and the expected byte 0, pushed at 0x007F30CE) and the `InvalidWordIs` 0 that `StopEffectVisualsMatching`
+/// (0x007A07F0) adds (0x6953E0, pushed at 0x007A0820).
+pub(crate) fn valid_type_2_effects(world: &World, holder: u32) -> Vec<i32> {
+    let filter = EffectFilter::default()
+        .require(Test::Type(TYPE_2))
+        .require(Test::Invalid(false));
+    world.get(holder).map_or_else(Vec::new, |o| {
+        o.effects
+            .iter()
+            .filter(|e| filter.matches_all(e))
+            .map(|e| e.id)
+            .collect()
+    })
+}
+
+/// `SEffectsHolder::StopEffectVisualsMatching` (0x007A07F0) with the one matcher its one caller builds, `TypeIs` 2
+/// (`GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0, CALL at 0x007F30E3): `ForEachMatchingEffect` (0x0079F5D0, CALL at
+/// 0x007A082E) over the holder's valid type 2 effects ([`valid_type_2_effects`]) with `RemoveVisualEffectKeep` (PUSH 0x7A0210
+/// at 0x007A0825: `RemoveVisualEffect` 0x007A0150, then the answer 3), so a visual made is stopped, the host handed its
+/// stop, and the effect stays listed and valid.
+pub(crate) fn stop_type_2_visuals(world: &mut World, holder: u32) {
+    for id in valid_type_2_effects(world, holder) {
+        remove_visual_effect(world, holder, id);
+    }
+}
+
 /// `EffectsManager::AgeEffect` (0x007A0B10), its step for a type 2 effect (`CMP [ESI+0x24],EBX`, EBX 2, at 0x007A0BB1), run on
 /// every valid one at each age of its holder (an invalid one is answered 1 at 0x007A0B28 before it): with the LootShimmer
 /// option off (`GetByte_0xC` of the client options +0x1D8, CALL at 0x007A0BCF) or in a cutscene or a conversation (`GetGameMode`
@@ -370,7 +397,8 @@ pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, events: bool
 /// The effects asked of a holder as a whole since the host last drained them ([`World::effects_requests`]), in the order asked:
 /// applied again with the events off ([`apply_all_effects`]; the exe's calls in `SetVisible`, CALL at 0x0069AA02, and `ResumeEffects`,
 /// CALL at 0x006978FE, as the object is shown or activated) or removed with the effects kept (`remove_all_effects_keep`, holder slot
-/// 0x18; [`set_effects_active`], [`request_equipped_items_effects_active`]) or resumed ([`request_resume_effects`]).
+/// 0x18; [`set_effects_active`], [`request_equipped_items_effects_active`]) or resumed ([`request_resume_effects`]), or a
+/// placeable's type 2 visuals stopped where its slot 0x94 answers for it (`World::clear_type2_effect_visuals_in_area`, 0x007F2FF0).
 pub fn apply_requested_effects(f: &mut Functions<'_>) {
     for (holder, what) in std::mem::take(&mut f.world.effects_requests) {
         match what {
@@ -378,6 +406,12 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
             HolderEffects::Remove => f.remove_all_effects_keep(holder),
             HolderEffects::Resume => resume_effects(f, holder),
             HolderEffects::RemoveSync => f.remove_sync_effects(holder),
+            // `ClearType2EffectVisualsInArea` (0x007F2FF0) on a placeable: its slot 0x94 (`CALL EAX` at 0x007F309D), then the stop.
+            HolderEffects::StopType2Visuals => {
+                if f.should_show_interactive_effect(holder) {
+                    stop_type_2_visuals(f.world, holder);
+                }
+            }
         }
     }
 }

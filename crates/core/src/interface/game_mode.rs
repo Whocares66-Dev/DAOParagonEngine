@@ -1372,7 +1372,10 @@ mod game_modes_tests {
             ..EffectData::default()
         };
         let live = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-        let prop = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        // A lootable corpse: its slot 0x94 (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840) answers true.
+        let prop = w.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
+        w.set_dead_for_test(prop, true);
+        w.set_money(prop, 5);
         w.get_mut(live).unwrap().effects.push(effect(false));
         w.get_mut(prop).unwrap().effects.extend([effect(false), effect(true)]);
         w.switch_mode(GameMode::Explore, true);
@@ -1390,7 +1393,10 @@ mod game_modes_tests {
     #[test]
     fn enter_0x00692980_stops_the_areas_type_2_effect_visuals() {
         let (mut w, area) = crate::test_support::world();
-        let prop = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        // A lootable corpse: its slot 0x94 (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840) answers true.
+        let prop = w.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
+        w.set_dead_for_test(prop, true);
+        w.set_money(prop, 5);
         w.get_mut(prop).unwrap().effects.push(EffectData {
             kind: 2,
             engine: crate::effects::EngineArguments {

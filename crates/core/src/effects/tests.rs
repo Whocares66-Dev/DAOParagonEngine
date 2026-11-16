@@ -4014,10 +4014,12 @@ fn a_valid_death_queues_the_death_command_and_is_listed_valid() {
 #[test]
 fn a_conversations_start_stops_the_type_2_visuals_of_the_area() {
     let mut world = World::default();
-    // A placeable: a live creature's slot 0x94 answers false and keeps its visuals (tests/game_modes.rs).
+    // A lootable corpse, whose slot 0x94 (0x006BA840) answers true: a live creature's answers false and keeps its visuals.
     let creature = creature(&mut world, "");
     let area = world.get(creature).unwrap().area;
-    let c = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
+    world.set_dead_for_test(c, true);
+    world.set_money(c, 5);
     // Each visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0), but the last type 2's.
     let mut two = held(2, DURATION_TEMPORARY, 0, c, 1);
     two.engine.ints = vec![0, 0, 77];
@@ -4037,8 +4039,12 @@ fn a_conversations_start_stops_the_type_2_visuals_of_the_area() {
 #[test]
 fn a_conversations_start_leaves_an_invalid_type_2_effect_alone() {
     let mut world = World::default();
-    let c = creature(&mut world, "");
-    let area = world.get(c).unwrap().area;
+    let living = creature(&mut world, "");
+    let area = world.get(living).unwrap().area;
+    // A lootable corpse, whose slot 0x94 (0x006BA840) answers true: the walk reaches its effects.
+    let c = world.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
+    world.set_dead_for_test(c, true);
+    world.set_money(c, 5);
     let mut stale = held(2, DURATION_TEMPORARY, 0, c, 1);
     stale.invalid = true;
     stale.engine.ints = vec![0, 0, 77]; // its visual made
