@@ -3252,8 +3252,6 @@ mod tests {
         [actor(7, vec![action(ActionKind::SnapToWalkmesh, 60, 0.0, 1.0)])]
     }
 
-    const UNTURNED: (Vec3, Quat) = (Vec3::ZERO, Quat::IDENTITY);
-
     /// The `JZ` at 0x007DCD78: where `SnapToWalkmesh` (0x007DA4F0) finds no ground, neither `SetStagePlace` runs: the
     /// place, the base and the model's light subset are all left.
     #[test]
