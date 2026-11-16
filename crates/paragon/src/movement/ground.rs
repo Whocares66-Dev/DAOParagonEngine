@@ -76,7 +76,7 @@ use paragon_core::input::pick::{NONWALKABLE, SELECTION};
 /// The most shapes `RaycastObjectIds`' ray keeps (the engine's vector is unbounded; a bolt's step through a level meets few).
 const OBJECT_IDS_HITS: usize = SOUND_RAY_HITS;
 /// The most hits the cursor's ray keeps (CastCursorRay's 0x20).
-const CURSOR_HITS: usize = 32;
+pub(crate) const CURSOR_HITS: usize = 32;
 /// The most shapes a sound's ray keeps (the engine's vector is unbounded; a ray through a level meets few).
 const SOUND_RAY_HITS: usize = 64;
 /// The mask 0x0067CFA0 casts under for any flag but 0 (0x0067CFF0..0x0067D03A, DAOLib dev/PATHFINDING.md :636; 0x0067D038
@@ -639,8 +639,9 @@ impl Ground {
     /// What the cursor's ray meets from `eye` along `direction` (CastCursorRay 0x0070B590 over `World::Raycast`
     /// 0x006497A0): every shape [`CURSOR_MASK`] meets, nearest first (the qsort's comparator,
     /// `World::CompareHitsByCameraDistance` 0x0070B1A0, orders by the squared distance from the camera), each with the
-    /// script object its placeable belongs to (none for the level's). Raycast keeps one hit for each object, a later
-    /// one of the same id dropped (0x006498A0..0x006498D8; level shapes carry no id and are all kept), and at most 32.
+    /// script object its placeable belongs to (none for the level's). Raycast's keep rule is core's
+    /// [`paragon_core::input::pick::raycast`]: one hit for each object unless either is in the selection group (the
+    /// selection-volume flag is set), level shapes carrying no id and all kept, and at most 32.
     /// INFERRED (#169): PhysX reports its hits in its own order, and the one kept of an object's several is taken here
     /// as its nearest; and a face seen from its back is no hit (`cast_all_front`: an explore camera inside a blocking
     /// volume meets none of its faces, as the game's ray does not).
@@ -652,24 +653,17 @@ impl Ground {
         // is FLT_MAX (bytes ff ff 7f 7f in the exe's .rdata); the segment's end is [`REACH`] out, past any level.
         let to: [f32; 3] = std::array::from_fn(|i| eye[i] + direction[i] * REACH);
         let owners = self.0.owners.lock().ok();
-        let mut seen = Vec::new();
-        let mut out = Vec::new();
-        for hit in c.cast_all_front(eye, to, CURSOR_MASK, CURSOR_HITS * 4) {
-            let owner = hit
-                .prop
-                .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
-            if let Some(owner) = owner {
-                if seen.contains(&owner) {
-                    continue;
-                }
-                seen.push(owner);
-            }
-            out.push((hit, owner));
-            if out.len() == CURSOR_HITS {
-                break;
-            }
-        }
-        out
+        let met = c
+            .cast_all_front(eye, to, CURSOR_MASK, CURSOR_HITS * 4)
+            .into_iter()
+            .map(|hit| {
+                let owner = hit
+                    .prop
+                    .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
+                (hit, owner)
+            });
+        // CastCursorRay passes the selection-volume flag (`PUSH 0x1` at 0x0070B662).
+        paragon_core::input::pick::raycast(met, CURSOR_HITS, true, |(hit, owner)| (*owner, hit.bits0))
     }
 
     /// The scene's half of `World::RaycastObjectIds` (0x00648FC0 over `RaycastAllSegment`, slot 0x18): each object whose shape

@@ -223,9 +223,9 @@ pub(crate) fn pointer(
     // The stage's pick (`PickEntryUnderCursor` 0x007675B0, core's `pick_entry_under_cursor`): what the ray meets under its
     // mask, Creatures with the selection group (0x007676A4, 0x007676A6), nearest first, matched to the entries. Of each
     // clone that is its coarse selection actor (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E, a living creature's
-    // capsule) and its model's body shapes, of which `World::Raycast` keeps one for an object (0x006498B1..0x006498D4:
-    // two hits of one id are one unless either is a selection actor's), taken as the nearest as the cursor's pick does
-    // (controls.rs `creature_bodies`).
+    // capsule) and its model's body shapes, of which `World::Raycast` (core's `raycast`, the selection-volume flag set by
+    // `PUSH 0x1` at 0x007676A4, a buffer of 0x20) keeps one for an object unless either is a selection actor's, taken as
+    // the nearest as the cursor's pick does (controls.rs `creature_bodies`).
     let over = ray
         .and_then(|ray| {
             use crate::input::controls::{body_hit, body_size, selection_capsule};
@@ -241,21 +241,22 @@ pub(crate) fn pointer(
                         met.push((t, StageHit { owner, groups }));
                     }
                 }
-                let body = figures
+                let bodies = figures
                     .get(clone)
                     .ok()
                     .and_then(|f| shapes.get(f.entity()).ok())
                     .map_or_else(Vec::new, |s| s.capsules(&globals))
                     .into_iter()
-                    .filter_map(|(a, b, r)| body_hit(ray, a, b, r))
-                    .min_by(f32::total_cmp);
-                if let Some(t) = body {
-                    let groups = crate::creature::body_shapes::BODY_MASK;
-                    met.push((t, StageHit { owner, groups }));
-                }
+                    .filter_map(|(a, b, r)| body_hit(ray, a, b, r));
+                let groups = crate::creature::body_shapes::BODY_MASK;
+                met.extend(bodies.map(|t| (t, StageHit { owner, groups })));
             }
             met.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let hits: Vec<StageHit> = met.into_iter().map(|(_, hit)| hit).collect();
+            // PickEntryUnderCursor's buffer of 0x20 records and its selection-volume flag (0x007676A4).
+            let kept = paragon_core::input::pick::raycast(met, crate::movement::ground::CURSOR_HITS, true, |(_, h)| {
+                (h.owner, h.groups)
+            });
+            let hits: Vec<StageHit> = kept.into_iter().map(|(_, hit)| hit).collect();
             pick_entry_under_cursor(&hits, &picker.entries).map(|i| picker.entries[i].creature)
         })
         .filter(|o| offered.contains(o));

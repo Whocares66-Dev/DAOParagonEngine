@@ -842,6 +842,10 @@ fn cursor_pick_traced(
         }),
     );
     hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    // The creatures' shapes are in the one scene World::Raycast reads, so its buffer of 0x20 (0x00649948) holds them and
+    // the scene's together: the nearest 32 of both. Their ids are the creatures' and the placeables' apart, and each
+    // creature gives one body hit, so no more of Raycast's keep rule (core's `raycast`) falls on the merge.
+    hits.truncate(crate::movement::ground::CURSOR_HITS);
     // `CCArea::RoomAt` (0x0067B3A0, the area layout's slot +8 at +0x658: `IAreaLayout::RoomAt` 0x005D1E00, read
     // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the layout chunk):
     // its room's seen state (+0x100) 0, never seen.

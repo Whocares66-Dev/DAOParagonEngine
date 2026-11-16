@@ -63,6 +63,40 @@ impl Hit {
     }
 }
 
+/// `World::Raycast` (0x006497A0): which of the scene's hits, in the order met, are written into the caller's buffer of
+/// `most` records (its second argument; both callers, `CastCursorRay` 0x0070B590 and `PickEntryUnderCursor` 0x007675B0,
+/// pass 0x20). `record` gives a hit's shape owner (the scene record's +0x28, none for -1) and groups (+0x20). A hit is
+/// passed over when a record already kept has its owner (0x006498B1..0x006498D4), unless `selection_volumes` (the sixth
+/// argument, which also ORs [`SELECTION`] into the cast's mask, 0x00649841) is set and either hit's groups hold
+/// [`SELECTION`]: a creature's coarse selection actor and its body are both kept. Hits with no owner are all kept. The
+/// buffer full, the rest are dropped (0x00649948).
+pub fn raycast<T>(
+    met: impl IntoIterator<Item = T>,
+    most: usize,
+    selection_volumes: bool,
+    record: impl Fn(&T) -> (Option<u32>, u32),
+) -> Vec<T> {
+    let mut kept: Vec<T> = Vec::new();
+    for hit in met {
+        let (owner, groups) = record(&hit);
+        let repeats = owner.is_some_and(|owner| {
+            kept.iter().any(|k| {
+                let (kept_owner, kept_groups) = record(k);
+                kept_owner == Some(owner)
+                    && (!selection_volumes || (groups & SELECTION == 0 && kept_groups & SELECTION == 0))
+            })
+        });
+        if repeats {
+            continue;
+        }
+        kept.push(hit);
+        if kept.len() >= most {
+            break;
+        }
+    }
+    kept
+}
+
 /// What the pick makes of an object met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -771,6 +805,120 @@ mod tests {
             classify(0x20 | NONWALKABLE, None, at),
             Met::Ground { walkable: false, at }
         );
+    }
+
+    /// Fixture: a creature's body shape's groups (Creatures, 0x2).
+    const BODY: u32 = 0x2;
+    /// Fixture: a level shape's groups (static geometry, 0x20).
+    const LEVEL: u32 = 0x20;
+    /// The buffer both callers hand `World::Raycast` (PUSH 0x20 at 0x0070B673).
+    const BUFFER: usize = 0x20;
+
+    /// `World::Raycast` over `(name, owner, groups)` hits: the names kept, in order.
+    fn kept_names(met: &[(u32, Option<u32>, u32)], most: usize, selection_volumes: bool) -> Vec<u32> {
+        raycast(met.iter().copied(), most, selection_volumes, |&(_, owner, groups)| {
+            (owner, groups)
+        })
+        .into_iter()
+        .map(|(name, _, _)| name)
+        .collect()
+    }
+
+    /// 0x006498B3-0x006498C1: without the selection-volume flag a later hit of an owner already written is passed over,
+    /// even when either is in the selection group; the first met is the one kept.
+    #[test]
+    fn raycast_0x006497a0_keeps_the_first_hit_of_each_owner() {
+        let met = [(1, Some(7), BODY), (2, Some(8), BODY), (3, Some(7), BODY)];
+        assert_eq!(kept_names(&met, BUFFER, false), [1, 2]);
+        let with_selection = [(1, Some(7), SELECTION), (2, Some(7), BODY), (3, Some(7), SELECTION)];
+        assert_eq!(kept_names(&with_selection, BUFFER, false), [1]);
+    }
+
+    /// 0x006498C7-0x006498D4: with the flag set, two hits of one owner are both kept when either's groups hold
+    /// 0x20000, the new hit's or the kept one's; two of neither are still one.
+    #[test]
+    fn raycast_0x006497a0_a_selection_hit_is_no_repeat_with_the_flag() {
+        let selection_first = [(1, Some(7), SELECTION), (2, Some(7), BODY)];
+        assert_eq!(kept_names(&selection_first, BUFFER, true), [1, 2]);
+        let body_first = [(1, Some(7), BODY), (2, Some(7), SELECTION | BODY)];
+        assert_eq!(kept_names(&body_first, BUFFER, true), [1, 2]);
+        let two_bodies = [(1, Some(7), BODY), (2, Some(7), BODY), (3, Some(7), SELECTION)];
+        assert_eq!(kept_names(&two_bodies, BUFFER, true), [1, 3]);
+    }
+
+    /// 0x006498B3: a hit with no owner (+0x28 is -1) is never a repeat: every level shape is written, with the flag or
+    /// without.
+    #[test]
+    fn raycast_0x006497a0_hits_with_no_owner_are_all_kept() {
+        let met = [(1, None, LEVEL), (2, None, LEVEL), (3, None, LEVEL | NONWALKABLE)];
+        for flag in [false, true] {
+            assert_eq!(kept_names(&met, BUFFER, flag), [1, 2, 3]);
+        }
+    }
+
+    /// 0x006498A9-0x006498DE: only records written are compared, so a hit passed over makes no later one a repeat.
+    #[test]
+    fn raycast_0x006497a0_compares_with_the_records_written_only() {
+        // Hit 2 is passed over as a repeat of 1; with the flag hit 3 (selection) and 4 (body) are each compared with 1
+        // and 3 alone: 3 is kept, 4 a repeat of 1.
+        let met = [
+            (1, Some(7), BODY),
+            (2, Some(7), BODY),
+            (3, Some(7), SELECTION),
+            (4, Some(7), BODY),
+        ];
+        assert_eq!(kept_names(&met, BUFFER, true), [1, 3]);
+    }
+
+    /// 0x00649942-0x0064994B, 0x0064996C: at most `most` records are written, the walk ending when the buffer is full;
+    /// the hits passed over take no place.
+    #[test]
+    fn raycast_0x006497a0_writes_at_most_its_buffer() {
+        let many: Vec<(u32, Option<u32>, u32)> = (0..40).map(|i| (i, Some(i), BODY)).collect();
+        let kept = kept_names(&many, BUFFER, true);
+        assert_eq!(kept.len(), BUFFER);
+        assert_eq!(kept, (0..32).collect::<Vec<_>>());
+        let repeats = [
+            (1, Some(7), BODY),
+            (2, Some(7), BODY),
+            (3, Some(8), BODY),
+            (4, Some(9), BODY),
+        ];
+        assert_eq!(kept_names(&repeats, 2, false), [1, 3]);
+    }
+
+    /// 0x00649945: records are written in the order the scene reports the hits, whatever their owners.
+    #[test]
+    fn raycast_0x006497a0_keeps_the_scenes_order() {
+        let met = [
+            (1, Some(9), BODY),
+            (2, None, LEVEL),
+            (3, Some(4), SELECTION),
+            (4, Some(1), BODY),
+        ];
+        assert_eq!(kept_names(&met, BUFFER, true), [1, 2, 3, 4]);
+    }
+
+    /// The pick over Raycast's records (0x0070EAA0 over 0x00648B70): with the flag a creature's selection hit and its
+    /// body behind it are both written, so a dead creature (no fallback by its selection actor) is still taken by its
+    /// body; without the flag the body is dropped and the pick falls to the ground behind.
+    #[test]
+    fn raycast_0x006497a0_the_pick_meets_both_a_creatures_selection_actor_and_its_body() {
+        let met = [
+            (1.0, Some(DEAD), SELECTION),
+            (2.0, Some(DEAD), BODY),
+            (3.0, None, LEVEL),
+        ];
+        let picked = |flag: bool| {
+            let kept = raycast(met, BUFFER, flag, |&(_, owner, groups)| (owner, groups));
+            let hits: Vec<Hit> = kept
+                .iter()
+                .map(|&(d, owner, groups)| Hit::of(d, groups, owner, [0.0; 3]))
+                .collect();
+            seen(&hits)
+        };
+        assert_eq!(picked(true), Picked::Object(DEAD));
+        assert_eq!(picked(false), floor(true));
     }
 
     /// A world with two creatures and a placeable, none highlighted.
