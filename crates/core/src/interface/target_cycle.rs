@@ -130,6 +130,10 @@ pub const TARGETED: &str = " targeted";
 /// (`SetLookAtTarget(id, 2)`, 0x0070D147) and the hover object (`SetHoverObject(id)`, 0x0070D154) to the new id, none
 /// included. Its line for the console (`PrintToConsoleMessage`, 0x0070D10C) is the object's name (`name`, of its +0xB8)
 /// and [`TARGETED`], for an id whose object is there (`GetObjectById`, 0x0070D0B3); none for -1 or a gone object.
+///
+/// Not kept: the id stored in the mode's +0x6EC while input 0x46 or 0x3D is down (0x0070D05C .. 0x0070D095), which no
+/// function of the mode reads; the console message's colour 9 and duration (the float at 0x00AE7308, 0x0070D0DB ..
+/// 0x0070D0E5), which shape a console window there is none of here.
 pub fn select_target(
     world: &crate::World,
     selected: &mut Option<u32>,
