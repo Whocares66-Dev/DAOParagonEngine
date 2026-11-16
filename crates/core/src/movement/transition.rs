@@ -424,6 +424,97 @@ mod tests {
         assert!((start_row(135.0, false, true).1 - 1.5).abs() < 1e-6);
     }
 
+    /// `EnterStart` 0x00A6AE30, 0x00A6AEBE: under 45 degrees (float 0x00B59A6C) the straight start, 84 at a run speed
+    /// (`NEG`/`SBB` of `IsRunSpeed`, 0x00A6AEC0..0x00A6AEC6), 85 at a walk, either side, the yaw scale kept at 1.
+    #[test]
+    fn enter_start_0x00a6ae30_under_45_degrees_plays_the_straight_start() {
+        for left in [false, true] {
+            assert_eq!(start_row(0.0, left, true), (84, 1.0));
+            assert_eq!(start_row(30.0, left, true), (84, 1.0));
+            assert_eq!(start_row(44.99, left, false), (85, 1.0));
+        }
+    }
+
+    /// 0x00A6AECD..0x00A6AF04: from 45 to under 157.5 (float 0x00B59A70) the 90-degree starts, 0x5B + left + 2 for a walk,
+    /// the yaw scale angle / 90 (0x00A6AEDE).
+    #[test]
+    fn enter_start_0x00a6ae30_to_157_5_degrees_plays_a_90_degree_start() {
+        assert_eq!(start_row(45.0, false, true), (91, 0.5));
+        assert_eq!(start_row(45.0, true, true), (92, 0.5));
+        assert_eq!(start_row(45.0, false, false), (93, 0.5));
+        assert_eq!(start_row(45.0, true, false), (94, 0.5));
+        assert_eq!(start_row(90.0, true, true), (92, 1.0));
+        let (row, yaw) = start_row(157.4, false, false);
+        assert_eq!(row, 93);
+        assert!((yaw - 157.4 / 90.0).abs() < 1e-6, "{yaw}");
+    }
+
+    /// 0x00A6AF06..0x00A6AF2E: at 157.5 and over the 180-degree starts, 0x57 + left + 2 for a walk, the yaw scale angle / 180
+    /// (0x00A6AF08).
+    #[test]
+    fn enter_start_0x00a6ae30_from_157_5_degrees_plays_a_180_degree_start() {
+        assert_eq!(start_row(157.5, false, true), (87, 157.5 / 180.0));
+        assert_eq!(start_row(180.0, true, true), (88, 1.0));
+        assert_eq!(start_row(180.0, false, false), (89, 1.0));
+        assert_eq!(start_row(180.0, true, false), (90, 1.0));
+    }
+
+    /// 0x00A6AEBE (`TEST AH, 5` / `JP`) and 0x00A6AEDA (`TEST AH, 0x41` / `JNZ`): a NaN angle is neither under 45 nor under
+    /// 157.5, so it takes the 180-degree start, its yaw scale NaN.
+    #[test]
+    fn enter_start_0x00a6ae30_nan_angle_takes_the_180_degree_start() {
+        let (row, yaw) = start_row(f32::NAN, false, true);
+        assert_eq!(row, 87);
+        assert!(yaw.is_nan());
+        assert_eq!(start_row(f32::NAN, true, false).0, 90);
+    }
+
+    /// The side is the turn bit 4 (`ComputeMoveFlags` 0x00A6A0B0: z of facing x desired facing above 0), read at 0x00A6AE99;
+    /// a right turn or no turn (z 0, the move straight ahead or straight behind) adds nothing.
+    #[test]
+    fn enter_start_0x00a6ae30_side_is_the_left_turn_bit() {
+        let facing = Vec3::new(0.0, 1.0, 0.0);
+        assert!(turns_left(facing, Vec3::new(-1.0, 0.0, 0.0)));
+        assert!(!turns_left(facing, Vec3::new(1.0, 0.0, 0.0)));
+        assert!(!turns_left(facing, Vec3::new(0.0, -1.0, 0.0)));
+        assert!(!turns_left(facing, facing));
+        assert_eq!(
+            start_row(90.0, turns_left(facing, Vec3::new(-1.0, 0.0, 0.0)), true).0,
+            92
+        );
+        assert_eq!(
+            start_row(180.0, turns_left(facing, Vec3::new(0.0, -1.0, 0.0)), true).0,
+            87
+        );
+    }
+
+    /// 0x00A6AE90..0x00A6AEA4: run or walk is `IsRunSpeed` (0x00A69C70) of the input's target speed (+0x138), so a walk's
+    /// pace a follower's catch-up lifts to the run speed takes the run's start, and one under the run speed less
+    /// [`crate::movement::RUN_SPEED_EPSILON`] the walk's.
+    #[test]
+    fn enter_start_0x00a6ae30_runs_by_the_target_speed() {
+        let (walk, run, catch_up) = (2.0, 4.5, 3.0);
+        let start = |target: f32| start_row(0.0, false, crate::movement::is_run_speed(target, run)).0;
+        assert_eq!(start(walk), 85);
+        assert_eq!(start(walk + catch_up), 84);
+        assert_eq!(start(run), 84);
+        assert_eq!(start(4.4), 85);
+        assert_eq!(start(f32::NAN), 85);
+    }
+
+    /// 0x00A6AF70..0x00A6AF9A: the travel shortened to the distance left only where 0 < remaining < travel; nothing or less
+    /// left, a NaN distance, or the travel or more left keeps 1 (0x00A6AE3D).
+    #[test]
+    fn enter_start_0x00a6ae30_shortens_the_travel_to_the_distance_left() {
+        assert_eq!(start_translation_scale(1.0, 2.0), 0.5);
+        assert_eq!(start_translation_scale(0.5, 2.0), 0.25);
+        assert_eq!(start_translation_scale(0.0, 2.0), 1.0);
+        assert_eq!(start_translation_scale(-1.0, 2.0), 1.0);
+        assert_eq!(start_translation_scale(f32::NAN, 2.0), 1.0);
+        assert_eq!(start_translation_scale(2.0, 2.0), 1.0);
+        assert_eq!(start_translation_scale(3.0, 2.0), 1.0);
+    }
+
     /// `EnterStop` 0x00A6AD50 at 0x00A6AD90: exactly nothing left is scaled too, to the floor; only less than nothing keeps 1.
     #[test]
     fn enter_stop_scales_with_nothing_left() {

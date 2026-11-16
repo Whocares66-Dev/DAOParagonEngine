@@ -740,21 +740,24 @@ fn start_aim(
 /// direction and the facing (`Vector3::AngleBetween` 0x004D4C90, with no test for a zero one), its side the turn bit
 /// (`ComputeMoveFlags` 0x00A6A0B0), played with its root motion, its translation shortened to the distance left; with no clip
 /// (a walk, a fight: `PlayTransition` 0x00A6A300 falls to `EndTransition` 0x00A6BF70, mode 2) the cycle, taken up where a
-/// clip's `MvmtSetOffset` said. Whether a clip was begun.
+/// clip's `MvmtSetOffset` said. The run's start or the walk's by `IsRunSpeed` (0x00A69C70, called at 0x00A6AEA4) of
+/// `target_speed`, the frame's target speed the anim controller's input holds (+0x138: the pace, a follower's catch-up
+/// included), not by the run flag. Whether a clip was begun.
 fn enter_start(
     commands: &mut Commands,
     entity: Entity,
     walker: &mut Walker,
     at: &Transform,
     aimed: paragon_core::math::Vec3,
-    run: bool,
+    target_speed: f32,
     clip_of: &mut impl FnMut(i32) -> Option<TransitionClip>,
     performer: Option<&crate::scripting::performer::Performer>,
     player: Option<&mut AnimationPlayer>,
     transitions: Option<&mut ClipSet>,
 ) -> bool {
     let angle = walker.orientation.angle_between(aimed);
-    let (row, yaw_scale) = start_row(angle, turns_left(walker.orientation, aimed), run);
+    let running = paragon_core::movement::is_run_speed(target_speed, walker.run_speed);
+    let (row, yaw_scale) = start_row(angle, turns_left(walker.orientation, aimed), running);
     match (clip_of(row), player, transitions) {
         (Some((node, gad, totals)), Some(player), Some(transitions)) => {
             let scale = start_translation_scale(distance_to_end(walker, at.translation), totals.travel);
@@ -1109,7 +1112,7 @@ fn walk(
                 &mut walker,
                 &at,
                 aimed,
-                run,
+                pace,
                 &mut clip_of,
                 performer,
                 player.as_deref_mut(),
@@ -1213,7 +1216,7 @@ fn walk(
                 &mut walker,
                 &at,
                 aimed,
-                run,
+                pace,
                 &mut clip_of,
                 performer,
                 player.as_deref_mut(),
@@ -2636,7 +2639,7 @@ mod play_transition_tests {
                             &mut walker,
                             &at,
                             paragon_core::math::Vec3::Y,
-                            true,
+                            0.0,
                             &mut |_| None,
                             None,
                             Some(&mut player),
