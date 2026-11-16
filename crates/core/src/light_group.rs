@@ -1221,6 +1221,19 @@ mod tests {
         assert_eq!(ids(&group), [2]);
     }
 
+    /// LightList::RemoveSlot 0x0046AD40, as AdvanceFades calls it for an ended fade out (0x0046AE3E): the slot at that index
+    /// leaves the list (`RemoveAt` at 0x0046AD81) and the slots on either side stay, with their fades and times as they were.
+    #[test]
+    fn remove_slot_0x0046ad40_drops_only_that_slot() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0), lamp(2, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 0.0), lamp(2, 0, 1.0)], false, 0.0);
+        assert_eq!(group.slots().len(), 3);
+        assert_eq!(group.advance_fades(false, 0.3), 1);
+        assert_eq!(ids(&group), [0, 2]);
+        assert!(group.slots().iter().all(|s| (s.fade, s.time) == (Fade::Full, 0.0)));
+    }
+
     /// 0x0046AD90 an empty group has nothing to advance (0x0046AD98, 0x0046ADA2).
     #[test]
     fn advance_fades_0x0046ad90_an_empty_group_frees_nothing() {
