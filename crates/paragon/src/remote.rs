@@ -1564,6 +1564,7 @@ fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     world.write_message(StartConversation {
         owner: object,
+        other: paragon_core::OBJECT_INVALID,
         tag: tag.to_owned(),
         file,
         forced: false,

@@ -77,6 +77,11 @@ pub struct Playing {
     /// The player's participant (+0x30): the party's leader as the start line plays (`PlayStartLine` 0x007F2370), taken off
     /// the list by the ambient switch.
     pub player: u32,
+    /// Its other party (+0x2C): none (-1) as the constructor leaves it (0x007F18A0), then what `Conversation::Open`
+    /// (0x007EF310, at 0x007EF358) is given: `BeginConversation`'s initiator (`CCObject::BeginConversation` 0x006976B0
+    /// through `GameModeDialogData::Create` 0x0068CEE0), none for a slideshow's. A line with no listener of its own has it
+    /// listen ([`super::listener_of`]).
+    pub other: u32,
     /// Dialogue mode begun (+0x34, `BeginOnce` 0x007EED30): at its first line shown.
     pub begun: bool,
     /// `GameModeDialog::BeginConversation` (0x006913E0) is due: the first line was shown ([`Playing::show_line`]), and its
@@ -112,6 +117,7 @@ impl Playing {
             slideshow,
             ambient: false,
             player: crate::OBJECT_INVALID,
+            other: crate::OBJECT_INVALID,
             begun: false,
             begin_due: false,
             participants: Participants::default(),

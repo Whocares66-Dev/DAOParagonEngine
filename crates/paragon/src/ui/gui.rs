@@ -3804,6 +3804,7 @@ fn portrait_talk(
         info!("portrait right click: talk to {tag}");
         starts.write(crate::conversation::dialogue::StartConversation {
             owner: member,
+            other: paragon_core::OBJECT_INVALID,
             tag,
             file: dialog.to_owned(),
             forced: false,

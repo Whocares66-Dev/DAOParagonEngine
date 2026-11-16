@@ -21,7 +21,8 @@
 //! Targets (automatic mode, 0x006CAD80), its slots tried in order, the first that is in front of the
 //! creature and near enough: slot 1, a conversation's (no limit): at a line with no cut the speaker and
 //! the controlled creature look at each other (ShowLine 0x0068E250, `SetLookAtTarget` 0x0069EAA0) until
-//! the conversation ends; slot 3, a glance at the controlled creature within 5 m, from a decision made
+//! the conversation ends, and a bark's line has its speaker and listener look at each other until its entry ends
+//! (`CAmbientDialogManager::PlayLine` 0x006FE4A0, `EndEntry` 0x006FF020: `World::talk_look_ats`); slot 3, a glance at the controlled creature within 5 m, from a decision made
 //! every 1.5 to 4 s (70 % to look at it when not looking, half to keep looking when it was), which the
 //! controlled creature makes none of. Slot 2 is the controlled creature's own, the object under the cursor
 //! (after 250 to 500 ms, `UpdateCursorShape` 0x0070FE99) or the target `SelectTarget` (0x0070D147) selected, the last writer
@@ -223,6 +224,9 @@ pub struct LookAt {
     globals: Globals,
     /// The object a conversation has it look at (slot 1), and its glances (slot 3; the rules are core's).
     talk: Option<u32>,
+    /// Whether the dialogue's line shown is what filled slot 1 (`ShowLine` 0x0068E250), which the conversation's end then
+    /// clears with the eye offset it held (`~Conversation`, 0x007F108A); a bark's line fills the slot without it.
+    shown: bool,
     glance: Glance,
     /// Slot 2 (`SetLookAtTarget(id, 2)`): the cursor's hover or the selected target, which only the controlled creature is given.
     slot2: Option<u32>,
@@ -327,6 +331,7 @@ pub fn make(
         aim: Aim::default(),
         globals,
         talk: None,
+        shown: false,
         glance: Glance::default(),
         slot2: None,
         bound: false,
@@ -371,6 +376,7 @@ impl LookAt {
             aim: Aim::default(),
             globals: Globals::shipped(),
             talk: None,
+            shown: false,
             glance: Glance::default(),
             slot2: None,
             bound: false,
@@ -462,6 +468,7 @@ impl LookAt {
     /// (`ResetToNeutralNoRestart` 0x006CAB40) until the revive enables it.
     pub fn neutral(&mut self) {
         self.talk = None;
+        self.shown = false;
         self.glance.target = None;
         self.track = None;
         self.aim.reset_to_neutral_no_restart(&mut self.parts);
@@ -657,26 +664,43 @@ pub(crate) fn look_at(
         let eye = placement.position.glam();
         // Slot 1: set at each line with no cut, cleared for every participant at the conversation's end
         // (0x007F108A); a speaker who is its own partner is given none (`SetTargetSlot` 0x006CA950).
-        let was_talking = look.talk.is_some();
+        let was_talking = look.shown;
         match (pair, object) {
-            (Some((speaker, other)), Some(me)) if me == speaker => look.talk = set_target_slot(me, other),
-            (Some((speaker, other)), Some(me)) if me == other => look.talk = set_target_slot(me, speaker),
-            _ if !talking => look.talk = None,
+            (Some((speaker, other)), Some(me)) if me == speaker => {
+                look.talk = set_target_slot(me, other);
+                look.shown = look.talk.is_some();
+            }
+            (Some((speaker, other)), Some(me)) if me == other => {
+                look.talk = set_target_slot(me, speaker);
+                look.shown = look.talk.is_some();
+            }
+            _ if !talking && look.shown => {
+                look.talk = None;
+                look.shown = false;
+            }
             _ => {}
         }
-        resume |= was_talking && look.talk.is_none();
+        resume |= was_talking && !look.shown;
         // A line with no cut clears the eye offset of its speaker and listener and keeps it so (ShowLine 0x0068E694 to
         // 0x0068E6E4); the conversation's end clears it again and lets the model's in (0x007F1071, 0x007F1083).
-        if look.talk.is_some() {
+        if look.shown {
             look.aim.hold_clear_offset();
         }
-        if (was_talking && look.talk.is_none()) || (look.in_conv && !talking) {
+        if (was_talking && !look.shown) || (look.in_conv && !talking) {
             look.aim.release_offset();
         }
         // ~Conversation resumes each participant, not only those given slot 1 (0x007F1040).
-        let in_conv = talking && (look.talk.is_some() || look.in_conv);
+        let in_conv = talking && (look.shown || look.in_conv);
         resume |= look.in_conv && !talking;
         look.in_conv = in_conv;
+        // The ambient manager's writes of slot 1, in the order of its calls (`World::talk_look_ats`): a bark's line sets it
+        // on its speaker and listener (`PlayLine` 0x006FE7F6, 0x006FE808) and its entry's end clears it (`EndEntry`
+        // 0x006FF10D, 0x006FF12E). `SetLookAtTarget` (0x0069EAA0) writes the slot and nothing else: no offset held, no resume.
+        if let Some(me) = object {
+            for &(_, target) in world.0.talk_look_ats.iter().filter(|(who, _)| *who == me) {
+                look.talk = target.and_then(|t| set_target_slot(me, t));
+            }
+        }
         // SetLookAtEnabled (0x0069EA50): off returns it to neutral (ResetToNeutral 0x006CAB90), whatever mode it was in, and
         // the creature then does not update its look-at (UpdateLookAt 0x0069EAF0); on sets the byte and nothing else.
         look.aim.mode = match (look.on, look.aim.mode) {
@@ -912,6 +936,7 @@ pub(crate) fn look_at(
     asked.0.look_at_asked.clear();
     asked.0.look_at_switches.clear();
     asked.0.look_resumes.clear();
+    asked.0.talk_look_ats.clear();
 }
 
 #[cfg(test)]

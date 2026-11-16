@@ -1860,6 +1860,12 @@ pub struct World {
     /// The creatures a play call has just resumed the look-at of (`CCObject::Play`'s slot 0x114, `CCCreature::ClearByte_0x250`
     /// 0x006A53D0, then `ResumeLookAt` 0x006A0040), drained by the look-at.
     pub look_resumes: Vec<u32>,
+    /// The ambient manager's writes of a creature's conversation look-at target (slot 1, `CCCreature::SetLookAtTarget(id, 1)`
+    /// 0x0069EAA0) since the host last looked, in the order of the calls: the creature, and the object it is to look at or
+    /// none for the -1 that clears it. A bark's line sets its speaker's and listener's
+    /// ([`crate::conversation::play_line_look_ats`]) and its entry's end clears its owner's and its other party's
+    /// ([`crate::conversation::end_entry_look_ats`]); drained by the look-at.
+    pub talk_look_ats: Vec<(u32, Option<u32>)>,
     /// The creatures a pooled creature's reset has played the idle row on (`ResetPooledCreature`'s slot 0xB0 call
     /// `Play(1, 1.0, -1.0, 1)`, 0x006ABA30): the host plays row 1 on each at the blend code -1.0 and drains the list.
     pub idle_plays: Vec<u32>,
@@ -2055,6 +2061,7 @@ impl Default for World {
             look_at_asked: Vec::new(),
             look_at_switches: Vec::new(),
             look_resumes: Vec::new(),
+            talk_look_ats: Vec::new(),
             idle_plays: Vec::new(),
             pause_plays: Vec::new(),
             sync_effects_removed: Vec::new(),
@@ -10184,6 +10191,7 @@ mod tests {
     fn take_request_0x00640c60_goes_on_past_a_refused_conversation() {
         let request = || crate::interface::ConversationRequest {
             owner: 7,
+            other: crate::OBJECT_INVALID,
             tag: "talker".to_owned(),
             file: "talk".to_owned(),
             forced: false,
@@ -10220,6 +10228,7 @@ mod tests {
             cutscene: None,
             conversation: Some(crate::interface::ConversationRequest {
                 owner: 7,
+                other: crate::OBJECT_INVALID,
                 tag: "talker".to_owned(),
                 file: "talk".to_owned(),
                 forced: false,

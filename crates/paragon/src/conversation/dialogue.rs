@@ -579,6 +579,9 @@ fn end_action(conversation: &Conversation) -> PlotCheck {
 #[derive(Message)]
 pub struct StartConversation {
     pub owner: u32,
+    /// Its other party (`Conversation::Open`'s second id, +0x2C: core's `Playing::other`): BeginConversation's initiator,
+    /// none for a slideshow's and for a start that is Paragon's own.
+    pub other: u32,
     pub tag: String,
     pub file: String,
     /// Built forced (the conversation's force byte, GameModeDialog +0x20D): BeginSlideshow's, with no participants
@@ -660,6 +663,9 @@ pub(crate) struct Bark {
     /// speaker, the conversation's name, the line's text, the seconds left of the line, and whether the speaker's animation
     /// reverts at the line's end; what a save keeps of it (list 16530).
     entry: rules::BarkEntry,
+    /// Its conversation's other party (`Conversation` +0x2C, core's `Playing::other`): who listens to a line with no
+    /// listener of its own (`LineListener` 0x007F02F0), and whose look-at the entry's end clears with the owner's.
+    other: u32,
     owner_tag: String,
     conversation: Conversation,
     line: u32,
@@ -687,6 +693,20 @@ impl Bark {
 
     pub(crate) fn voiced(&self) -> bool {
         self.voiced
+    }
+
+    /// The two whose look-ats its entry's end clears (`EndEntry` 0x006FF020): the entry's key, its conversation's owner
+    /// (0x006FF0F3), and the conversation's other party (+0x2C, 0x006FF115).
+    fn look_ats(&self) -> (u32, u32) {
+        (self.entry.owner, self.other)
+    }
+
+    /// `PlayLine`'s look-ats (0x006FE4A0 at 0x006FE7CB) for its line `l` spoken by `speaker`: the listener `RequestLine` was
+    /// given (`LineListener` 0x007F02F0 at 0x007F2085: the line's Listener tag resolved against the owner, else the
+    /// conversation's other party), and the two turned to each other (core's `play_line_look_ats`).
+    fn play_line_look_ats(world: &mut paragon_core::World, owner: u32, other: u32, speaker: u32, l: &ConversationLine) {
+        let listener = rules::listener_of(rules::resolve_object_tag(world, &l.listener, owner, false), other);
+        rules::play_line_look_ats(world, speaker, listener);
     }
 }
 
@@ -1068,6 +1088,7 @@ fn start(
     for s in starts.read() {
         world.0.ask_conversation(paragon_core::ConversationRequest {
             owner: s.owner,
+            other: s.other,
             tag: s.tag.clone(),
             file: s.file.clone(),
             forced: s.forced,
@@ -1159,6 +1180,7 @@ fn start(
             s.forced,
             end_of,
         );
+        playing.state.other = s.other; // `Conversation::Open`, 0x007EF358
         if !ambient_opening {
             // Dialogue mode (4), forced, as the engine's own switch is. A start line that fails ends the mode at once (Enter
             // 0x0068FE40: +0x2BC), and the next take leaves it, which deletes the conversation (its end action, `close`).
@@ -1182,6 +1204,7 @@ fn start(
             erase(&mut run.world.0, &playing.participants.ids());
             BarkStart {
                 owner: s.owner,
+                other: playing.state.other,
                 owner_tag: s.tag.clone(),
                 file: playing.state.file,
                 conversation: playing.conversation,
@@ -1235,6 +1258,7 @@ fn start(
                 run.world.0.leave_dialogue();
                 BarkStart {
                     owner: s.owner,
+                    other: playing.state.other,
                     owner_tag: s.tag.clone(),
                     file: playing.state.file,
                     conversation: playing.conversation,
@@ -1270,6 +1294,8 @@ fn start(
 /// `PlayStartLine` 0x007F2370; a line reached in PlayLine, the opening one included, has had them).
 struct BarkStart {
     owner: u32,
+    /// Its conversation's other party (+0x2C, core's `Playing::other`).
+    other: u32,
     owner_tag: String,
     /// The conversation's resource name, as a save keeps the bark.
     file: String,
@@ -1304,13 +1330,21 @@ pub(crate) struct BarkVoice<'w> {
 /// 0x006FF0B0), and the entry gone. Its line's floaty goes with it (`RemoveFloaty` at 0x006FF080): core's
 /// `FloatyLayer::end_entries`, for each entry no longer there. The voice bank's unload after it
 /// (`SoundManager::UnloadProject` at 0x006FF0DD) frees what Paragon reads per line, so nothing is left to unload.
-/// Left: `SetLookAtTarget(-1, 1)` on the keyed creature and the conversation's +0x2C one (0x006FF10D, 0x006FF12E) undoes
-/// the pair a bark's `PlayLine` sets (0x006FE7F6, 0x006FE808), which Paragon does not set yet: it is ported with it.
-fn end_entry(commands: &mut Commands, voice: &mut BarkVoice<'_>, entity: Entity, cancel_fade: bool) {
+/// Then the look-ats a line of it set (`PlayLine` 0x006FE7F6, 0x006FE808) are cleared on its `owner`, the entry's key, and
+/// on its conversation's `other` party (0x006FF10D, 0x006FF12E: core's `end_entry_look_ats`).
+fn end_entry(
+    commands: &mut Commands,
+    voice: &mut BarkVoice<'_>,
+    world: &mut paragon_core::World,
+    entity: Entity,
+    (owner, other): (u32, u32),
+    cancel_fade: bool,
+) {
     if cancel_fade {
         voice.cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Bark(entity)));
     }
     voice.hush.write(Hush(VoiceSlot::Bark(entity)));
+    rules::end_entry_look_ats(world, owner, other);
     commands.entity(entity).despawn();
 }
 
@@ -1348,7 +1382,14 @@ fn clear_barks(
         let (entity, bark) = live[i];
         ended.insert(entity);
         run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
-        end_entry(commands, voice, entity, clear.cancel_fade);
+        end_entry(
+            commands,
+            voice,
+            &mut run.world.0,
+            entity,
+            bark.look_ats(),
+            clear.cancel_fade,
+        );
     }
 }
 
@@ -1407,7 +1448,14 @@ impl ClearBarks for BarkClearer<'_, '_, '_, '_, '_, '_, '_> {
             let (entity, bark) = live[i];
             self.ended.insert(entity);
             rules::run_action(world, scripts, bark.entry.owner, &CheckRef(&bark.end), true);
-            end_entry(self.commands, self.voice, entity, clear.cancel_fade); // Clear's EndEntry, 0x006FF9BE
+            end_entry(
+                self.commands,
+                self.voice,
+                world,
+                entity,
+                bark.look_ats(),
+                clear.cancel_fade,
+            ); // Clear's EndEntry, 0x006FF9BE
         }
     }
 }
@@ -1522,7 +1570,7 @@ fn begin_bark(
         ended.insert(entity);
         run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
         // `EndEntry(other, 1)` (0x006FF32A): its speaker's face at rest at once.
-        end_entry(out.commands, out.voice, entity, true);
+        end_entry(out.commands, out.voice, &mut run.world.0, entity, bark.look_ats(), true);
     }
     if played == BarkLine::Refused {
         info!("bark by {} refused: a bark of its speaker plays", b.owner_tag);
@@ -1531,6 +1579,7 @@ fn begin_bark(
     let speaker = rules::speaker_of(&run.world.0, b.owner, &opening.speaker);
     if armed {
         bark_gesture(out.rows, speaker, &opening);
+        Bark::play_line_look_ats(&mut run.world.0, b.owner, b.other, speaker, &opening); // 0x006FE7CB
     }
     // Armed, the line's `_m.fxe` and the bank's `.fev` are asked of the resource manager without waiting (0x006FF456,
     // 0x006FF4D5 `FindNoWait`) and the line plays once `IsReady`; the install's reads here are synchronous, so it is ready at
@@ -1555,6 +1604,7 @@ fn begin_bark(
                 revert_animation: armed && opening.revert_animation,
                 started,
             },
+            other: b.other,
             owner_tag: b.owner_tag,
             conversation: b.conversation,
             line: b.line,
@@ -1594,15 +1644,18 @@ fn asked(mut world: ResMut<ScriptWorld>, mut starts: MessageWriter<StartConversa
     if let Some(file) = world.0.interface.slideshow.take() {
         _ = starts.write(StartConversation {
             owner: paragon_core::OBJECT_INVALID,
+            other: paragon_core::OBJECT_INVALID,
             tag: String::new(),
             file,
             forced: true,
         });
     }
-    for (_initiator, target, file) in std::mem::take(&mut world.0.conversations) {
+    for (initiator, target, file) in std::mem::take(&mut world.0.conversations) {
         let tag = world.0.get(target).map(|o| o.tag.clone()).unwrap_or_default();
         _ = starts.write(StartConversation {
             owner: target,
+            // `Create(target, initiator, name, 0)` (0x0068CEE0 from 0x006976B0) -> `Open` (0x007EF358): +0x2C.
+            other: initiator,
             tag,
             file,
             forced: false,
@@ -1639,6 +1692,7 @@ fn talk_key(
             let tag = world.0.get(o.0).map(|o| o.tag.clone()).unwrap_or_default();
             starts.write(StartConversation {
                 owner: o.0,
+                other: paragon_core::OBJECT_INVALID,
                 tag,
                 file: file.to_owned(),
                 forced: false,
@@ -1668,6 +1722,7 @@ fn test_talk(
         Some(file) => {
             _ = starts.write(StartConversation {
                 owner: object,
+                other: paragon_core::OBJECT_INVALID,
                 tag,
                 file: file.to_owned(),
                 forced: false,
@@ -1860,6 +1915,7 @@ fn choose(
             };
             let bark = BarkStart {
                 owner: playing.owner,
+                other: playing.state.other,
                 owner_tag: playing.state.owner_tag,
                 file: playing.state.file,
                 conversation: playing.conversation,
@@ -2225,7 +2281,14 @@ fn bark_on(
             // Advance answered false (no line, a line not ambient, or PlayLine's request refused): `Update` 0x006FF570 ends the
             // entry (`EndEntry(entry, 0)` at 0x006FF6DB and 0x006FF7A8), deleting the conversation, its end action run.
             run_action(&mut run, &bark.end, true);
-            end_entry(&mut commands, &mut bark_voice, entity, false);
+            end_entry(
+                &mut commands,
+                &mut bark_voice,
+                &mut run.world.0,
+                entity,
+                bark.look_ats(),
+                false,
+            );
             ended.insert(entity);
             debug!("bark of {} ends", bark.owner_tag);
             continue;
@@ -2255,11 +2318,14 @@ fn bark_on(
         };
         if armed {
             bark_gesture(&mut rows, bark.entry.speaker, &l);
+            Bark::play_line_look_ats(&mut run.world.0, owner, bark.other, bark.entry.speaker, &l); // 0x006FE7CB
         }
     }
     // The entries `Arm` ended (`EndEntry(other, 1)` at 0x006FF32A): each conversation deleted, its end action run.
     for other in stop {
-        if let Ok((_, bark, _)) = barks.get(other) {
+        let Ok((_, bark, _)) = barks.get(other) else { continue };
+        let look_ats = bark.look_ats();
+        {
             let (owner, end) = (bark.entry.owner, bark.end.clone());
             let mut scripts = Installed {
                 install: &install.0,
@@ -2276,7 +2342,7 @@ fn bark_on(
             run_action(&mut run, &end, true);
         }
         // `EndEntry(other, 1)` (0x006FF32A): its speaker's face at rest at once.
-        end_entry(&mut commands, &mut bark_voice, other, true); // Arm's, 0x006FF32A
+        end_entry(&mut commands, &mut bark_voice, &mut world.0, other, look_ats, true); // Arm's, 0x006FF32A
     }
 }
 
@@ -2345,7 +2411,7 @@ fn restore_barks(
     }
     let mut ended = HashSet::new();
     for saved in std::mem::take(&mut *queue) {
-        let (owner, _speaker, file, text) = rules::restored_start(&rules::BarkSave {
+        let (owner, other, file, text) = rules::restored_start(&rules::BarkSave {
             owner: saved.owner,
             speaker: saved.speaker,
             conversation: saved.conversation.clone(),
@@ -2388,6 +2454,8 @@ fn restore_barks(
         let end = end_action(&conversation);
         let bark = BarkStart {
             owner,
+            // `Open(owner, the saved speaker, name)` (0x006FF865): the saved entry's speaker is the conversation's other party.
+            other,
             owner_tag,
             file: saved.conversation.trim_end_matches(".dlg").to_owned(),
             conversation,
@@ -2525,6 +2593,7 @@ mod tests {
         world.init_resource::<OpenAt>();
         let jowan = || StartConversation {
             owner: 221,
+            other: paragon_core::OBJECT_INVALID,
             tag: "bhm100cr_jowan".into(),
             file: "bhm100_jowan".into(),
             forced: false,
@@ -2533,6 +2602,7 @@ mod tests {
         script.0.switch_mode(paragon_core::GameMode::Cutscene, true);
         script.0.ask_conversation(paragon_core::ConversationRequest {
             owner: 221,
+            other: paragon_core::OBJECT_INVALID,
             tag: "bhm100cr_jowan".into(),
             file: "bhm100_jowan".into(),
             forced: false,
@@ -2628,6 +2698,7 @@ mod tests {
                 revert_animation: false,
                 started: 0.0,
             },
+            other: paragon_core::OBJECT_INVALID,
             owner_tag: String::new(),
             conversation: Conversation::default(),
             line: 0,
@@ -2667,7 +2738,17 @@ mod tests {
             let mut world = voice_world();
             let entity = world.spawn(bark(5, vec![5], PlotCheck::default())).id();
             world
-                .run_system_once(move |mut c: Commands, mut v: BarkVoice| end_entry(&mut c, &mut v, entity, flag))
+                .run_system_once(move |mut c: Commands, mut v: BarkVoice| {
+                    let mut script = paragon_core::World::default();
+                    end_entry(
+                        &mut c,
+                        &mut v,
+                        &mut script,
+                        entity,
+                        (5, paragon_core::OBJECT_INVALID),
+                        flag,
+                    )
+                })
                 .unwrap();
             assert_eq!(hushed(&mut world), [VoiceSlot::Bark(entity)]);
             let expected: Vec<VoiceSlot> = if flag { vec![VoiceSlot::Bark(entity)] } else { vec![] };

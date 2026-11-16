@@ -1266,6 +1266,38 @@ pub fn bark_seconds(voiced: bool) -> f32 {
     if voiced { VOICED_BARK_SECONDS } else { BARK_SECONDS }
 }
 
+/// The end of `CAmbientDialogManager::PlayLine` (0x006FE4A0, 0x006FE7CB to 0x006FE808): a bark's line turns its speaker
+/// (the entry's +4) and its listener (+8, the line's [`listener_of`] as `Arm` 0x006FF190 stored it at 0x006FF3D9) to each
+/// other, each the other's conversation look-at target (`CCCreature::SetLookAtTarget(other, 1)` 0x0069EAA0, slot 1). Only
+/// where the two differ (0x006FE7CE) and both are creatures (`GetCreatureById`, 0x006FE7E1 and 0x006FE7E5). The writes wait
+/// in [`World::talk_look_ats`] for the host's look-at, the speaker's first.
+pub fn play_line_look_ats(world: &mut World, speaker: u32, listener: u32) {
+    if speaker == listener || !is_creature(world, speaker) || !is_creature(world, listener) {
+        return;
+    }
+    world.talk_look_ats.push((speaker, Some(listener))); // CALL 0x0069EAA0 at 0x006FE7F6
+    world.talk_look_ats.push((listener, Some(speaker))); // CALL 0x0069EAA0 at 0x006FE808
+}
+
+/// What `CAmbientDialogManager::EndEntry` (0x006FF020) undoes of [`play_line_look_ats`]: the conversation look-at target
+/// (slot 1) cleared (`SetLookAtTarget(-1, 1)`) on the entry's key, its conversation's owner (0x006FF10D), and on the
+/// conversation's other party (+0x2C, 0x006FF12E), each where it is a creature (`GetCreatureById`, 0x006FF103 and
+/// 0x006FF124), whoever the entry's last line had speak and listen.
+pub fn end_entry_look_ats(world: &mut World, owner: u32, other: u32) {
+    for id in [owner, other] {
+        if is_creature(world, id) {
+            world.talk_look_ats.push((id, None));
+        }
+    }
+}
+
+/// `CClientExoApp::GetCreatureById` (0x005D58C0) answering one: the id is an object's, and that object a creature.
+fn is_creature(world: &World, id: u32) -> bool {
+    world
+        .get(id)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+}
+
 /// The speaker's name strref the journal records (`GameModeDialog::ShowLine` 0x0068E250: 0x0068E35A `call GetObjectById`,
 /// 0x0068E367 `lea ecx, [eax+0xd4]` its name, 0x0068E381 `mov eax, [ebx+4]` the strref, 0x0068E3D4 `call
 /// AddConversationLine`): the object's current name's strref (core's `name_strref`: the template's LocName as `ReadFields`
@@ -1291,6 +1323,149 @@ mod tests {
         assert_eq!(bark_seconds(true), VOICED_BARK_SECONDS);
     }
     use crate::world::ObjectType;
+
+    /// A world with two creatures and a placeable in one area: the three ids.
+    fn bark_pair_world() -> (World, u32, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let speaker = world.add(ObjectType::Creature, "speaker", "s", area, Vec3::ZERO);
+        let listener = world.add(ObjectType::Creature, "listener", "l", area, Vec3::new(2.0, 0.0, 0.0));
+        let sign = world.add(ObjectType::Placeable, "sign", "p", area, Vec3::new(4.0, 0.0, 0.0));
+        (world, speaker, listener, sign)
+    }
+
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): a line with no voice in game plays none (0x006FE6D0 jumps past
+    /// `PlayVoice`), so the 2.0 of a started voice (0x006FE72E) is never stored and the timer stays the 7.0 of 0x006FE501.
+    #[test]
+    fn play_line_0x006fe4a0_a_line_without_voice_keeps_the_seven_seconds() {
+        assert_eq!(bark_seconds(false), 7.0);
+        assert_ne!(bark_seconds(false), bark_seconds(true));
+    }
+
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): the line's RevertAnim flag is written to the entry (+0x24, 0x006FE7C8)
+    /// whichever way it is, and `Update` (0x006FF570) reverts the speaker at the line's end by it.
+    #[test]
+    fn play_line_0x006fe4a0_keeps_the_lines_revert_flag_for_its_end() {
+        for revert in [true, false] {
+            let mut e = BarkEntry {
+                owner: 1,
+                speaker: crate::OBJECT_INVALID,
+                conversation: "c".into(),
+                line_text: 1,
+                timer: 0.0,
+                pending: false,
+                revert_animation: !revert,
+                started: 0.0,
+            };
+            e.take_line(Some((7, revert)));
+            assert_eq!(bark_tick(&mut e, 1.0, true, None), BarkTick::Advance { revert });
+        }
+    }
+
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): a speaker and a listener that differ, both creatures, are each given
+    /// the other as its slot 1 look-at target: the speaker first (0x006FE7F6), then the listener (0x006FE808).
+    #[test]
+    fn play_line_0x006fe4a0_turns_the_speaker_and_the_listener_to_each_other() {
+        let (mut world, speaker, listener, _) = bark_pair_world();
+        play_line_look_ats(&mut world, speaker, listener);
+        assert_eq!(
+            world.talk_look_ats,
+            [(speaker, Some(listener)), (listener, Some(speaker))]
+        );
+    }
+
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): a line whose listener is its speaker sets no look-at (`cmp [esi+4],
+    /// eax; jz` at 0x006FE7CE).
+    #[test]
+    fn play_line_0x006fe4a0_a_speaker_listening_to_itself_sets_no_look_at() {
+        let (mut world, speaker, ..) = bark_pair_world();
+        play_line_look_ats(&mut world, speaker, speaker);
+        assert!(world.talk_look_ats.is_empty());
+    }
+
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): the pair is set only where both are creatures (`GetCreatureById` of
+    /// the listener null at 0x006FE7E3, of the speaker at 0x006FE7E7): a placeable or no object on either side sets
+    /// neither's.
+    #[test]
+    fn play_line_0x006fe4a0_sets_no_look_at_unless_both_are_creatures() {
+        let (mut world, speaker, listener, sign) = bark_pair_world();
+        for other in [sign, crate::OBJECT_INVALID] {
+            play_line_look_ats(&mut world, speaker, other);
+            play_line_look_ats(&mut world, other, listener);
+            assert!(world.talk_look_ats.is_empty(), "{other}");
+        }
+    }
+
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0) reads the listener `Arm` stored (+8, 0x006FF3D9), which
+    /// `Conversation::PlayLine` took from `LineListener` (0x007F02F0 at 0x007F2085): the line's Listener tag resolved
+    /// against the conversation's owner, else the conversation's other party (+0x2C, 0x007F0399).
+    #[test]
+    fn play_line_0x006fe4a0_listens_by_the_lines_tag_or_else_the_other_party() {
+        let (mut world, speaker, listener, _) = bark_pair_world();
+        let area = world.get(speaker).unwrap().area;
+        let initiator = world.add(ObjectType::Creature, "initiator", "i", area, Vec3::new(6.0, 0.0, 0.0));
+        // The line names its listener: that one, not the other party.
+        let named = listener_of(resolve_object_tag(&world, "listener", speaker, false), initiator);
+        assert_eq!(named, listener);
+        play_line_look_ats(&mut world, speaker, named);
+        assert_eq!(
+            world.talk_look_ats,
+            [(speaker, Some(listener)), (listener, Some(speaker))]
+        );
+        world.talk_look_ats.clear();
+        // A tag that resolves to no one: the other party.
+        let fallen = listener_of(resolve_object_tag(&world, "nobody", speaker, false), initiator);
+        assert_eq!(fallen, initiator);
+        play_line_look_ats(&mut world, speaker, fallen);
+        assert_eq!(
+            world.talk_look_ats,
+            [(speaker, Some(initiator)), (initiator, Some(speaker))]
+        );
+    }
+
+    /// `Conversation::Conversation` (0x007F1850) leaves the other party none (-1 at 0x007F18A0) until `Open` (0x007EF358)
+    /// writes it: a line with no listener of its own in such a conversation has none, and `PlayLine` (0x006FE4A0) sets no
+    /// look-at.
+    #[test]
+    fn play_line_0x006fe4a0_a_conversation_with_no_other_party_sets_no_look_at() {
+        let (mut world, speaker, ..) = bark_pair_world();
+        let playing = playing::Playing::new(speaker, "speaker", "c", 0, HashSet::new(), false);
+        assert_eq!(playing.other, crate::OBJECT_INVALID);
+        let listener = listener_of(resolve_object_tag(&world, "nobody", speaker, false), playing.other);
+        play_line_look_ats(&mut world, speaker, listener);
+        assert!(world.talk_look_ats.is_empty());
+    }
+
+    /// `CAmbientDialogManager::EndEntry` (0x006FF020) undoes `PlayLine`'s pair on the entry's key and the conversation's
+    /// other party, not on the line's speaker and listener: slot 1 cleared (-1) on the owner (0x006FF10D), then on the
+    /// other party (0x006FF12E), after the line's own writes.
+    #[test]
+    fn end_entry_0x006ff020_clears_the_look_at_of_the_owner_and_the_other_party() {
+        let (mut world, speaker, listener, _) = bark_pair_world();
+        play_line_look_ats(&mut world, speaker, listener);
+        end_entry_look_ats(&mut world, speaker, listener);
+        assert_eq!(
+            world.talk_look_ats,
+            [
+                (speaker, Some(listener)),
+                (listener, Some(speaker)),
+                (speaker, None),
+                (listener, None)
+            ]
+        );
+    }
+
+    /// `CAmbientDialogManager::EndEntry` (0x006FF020): each clear is made only on a creature (`GetCreatureById` null at
+    /// 0x006FF105 and 0x006FF126): an owner that is a placeable and a conversation with no other party clear nothing, and
+    /// one of the two being a creature still has its own cleared.
+    #[test]
+    fn end_entry_0x006ff020_clears_no_look_at_of_what_is_no_creature() {
+        let (mut world, speaker, _, sign) = bark_pair_world();
+        end_entry_look_ats(&mut world, sign, crate::OBJECT_INVALID);
+        assert!(world.talk_look_ats.is_empty());
+        end_entry_look_ats(&mut world, sign, speaker);
+        assert_eq!(world.talk_look_ats, [(speaker, None)]);
+    }
 
     /// `CAmbientDialogManager::Update` (0x006FF570) drains its restore queue with `SwapRemoveAt(0)` (0x0071D580, called at
     /// 0x006FF897) while it is not empty: the first is taken, the last moved into its place, and so on.

@@ -103,10 +103,12 @@ pub struct ModeRequest {
     pub conversation: Option<ConversationRequest>,
 }
 
-/// A conversation asked for: its owner, the owner's tag, the conversation's file and whether it is forced (a slideshow's).
+/// A conversation asked for: its owner, its other party (`Conversation::Open`'s second id, 0x007EF310: +0x2C), the owner's
+/// tag, the conversation's file and whether it is forced (a slideshow's).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConversationRequest {
     pub owner: u32,
+    pub other: u32,
     pub tag: String,
     pub file: String,
     pub forced: bool,
