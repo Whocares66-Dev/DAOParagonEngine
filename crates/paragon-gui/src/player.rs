@@ -140,20 +140,29 @@ impl Observers {
     fn add(&mut self, id: i64, path: String, delay: f32) {
         // `AddTokenObserverWithID` 0x0051A4A0: an id held keeps its observer, delay and wait, takes the new path (the delay argument
         // is ignored, 0x0051A59D) and refreshes, so its value is told again; a new id is registered under the label "_cb" and
-        // the id (0x0051A550), and refreshed.
+        // the id (0x0051A550), and refreshed. The label map's `operator[]` overwrites the entry: an observer `AddTokenObserver`
+        // 0x0051A3C0 had put under that same label is no longer found by it (it stays under its own id).
         match self.list.iter_mut().find(|o| o.id == id) {
             Some(entry) => {
                 entry.path = path;
                 entry.last = None;
             }
-            None => self.list.push(Observer {
-                id,
-                label: Some(tokens::batch_label(id)),
-                path,
-                last: None,
-                delay,
-                waited: 0.0,
-            }),
+            None => {
+                let label = tokens::batch_label(id);
+                for other in &mut self.list {
+                    if other.label.as_ref() == Some(&label) {
+                        other.label = None;
+                    }
+                }
+                self.list.push(Observer {
+                    id,
+                    label: Some(label),
+                    path,
+                    last: None,
+                    delay,
+                    waited: 0.0,
+                });
+            }
         }
     }
 }
@@ -1677,6 +1686,88 @@ mod observer_tests {
         observers.add(6, "C.D".into(), 0.0);
         let held: Vec<(i64, &str)> = observers.list.iter().map(|o| (o.id, o.path.as_str())).collect();
         assert_eq!(held, [(5, "A.B"), (6, "C.D")]);
+    }
+
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id not held gets a new observer of the path with the given delay
+    /// (0x0051A538), held under the id (0x0051A569) after the observers already there.
+    #[test]
+    fn add_token_observer_with_id_0x0051a4a0_makes_a_new_observer_for_a_new_id() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        observers.add(6, "C.D".into(), 2.0);
+        let held: Vec<(i64, &str, f32)> = observers
+            .list
+            .iter()
+            .map(|o| (o.id, o.path.as_str(), o.delay))
+            .collect();
+        assert_eq!(held, [(5, "A.B", 0.0), (6, "C.D", 2.0)]);
+    }
+
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: a new observer is put in the label map under "_cb" and the id
+    /// (0x0051A550), so `RemoveTokenObserver` 0x0051AB70 finds it by that label.
+    #[test]
+    fn add_token_observer_with_id_0x0051a4a0_labels_a_new_observer_cb_and_its_id() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        assert_eq!(observers.list[0].label, Some(tokens::batch_label(5)));
+        observers.remove_token_observer(&tokens::batch_label(5));
+        assert!(observers.list.is_empty());
+    }
+
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: the label map's `operator[]` (0x0051A550) overwrites the entry, so an
+    /// `AddTokenObserver` observer under the same "_cb" label is no longer found by it: `HasTokenObserver` 0x00519340 and
+    /// `RemoveTokenObserver` 0x0051AB70 find the new one, and the old stays held under its own id.
+    #[test]
+    fn add_token_observer_with_id_0x0051a4a0_takes_the_label_over() {
+        let mut observers = Observers::default();
+        let old = observers.legacy(Some(tokens::batch_label(5)), "A.B");
+        assert_ne!(old, 5);
+        observers.add(5, "C.D".into(), 0.0);
+        assert_eq!(observers.legacy(Some(tokens::batch_label(5)), "E.F"), 5);
+        assert_eq!(observers.list.len(), 2);
+        observers.remove_token_observer(&tokens::batch_label(5));
+        let ids: Vec<i64> = observers.list.iter().map(|o| o.id).collect();
+        assert_eq!(ids, [old]);
+    }
+
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: a new observer is refreshed at once (`Refresh` 0x005C7CE0, 0x0051A56B):
+    /// its first value is told without waiting out its delay.
+    #[test]
+    fn add_token_observer_with_id_0x0051a4a0_tells_a_new_observer_at_once() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 2.0);
+        let o = &mut observers.list[0];
+        assert_eq!(o.last, None);
+        assert!(o.due(0.0));
+    }
+
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held makes no observer; it takes the new path (0x0051A59D) and the
+    /// delay argument goes unused, so its delay and the time it has waited are kept.
+    #[test]
+    fn add_token_observer_with_id_0x0051a4a0_updates_a_held_ids_path_only() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 2.0);
+        observers.list[0].waited = 0.5;
+        observers.add(5, "C.D".into(), 7.0);
+        assert_eq!(observers.list.len(), 1);
+        let o = &observers.list[0];
+        assert_eq!(o.path, "C.D");
+        assert_eq!(o.delay, 2.0);
+        assert_eq!(o.waited, 0.5);
+        assert_eq!(o.label, Some(tokens::batch_label(5)));
+    }
+
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held is refreshed (0x0051A5A4), so its value is told again though it
+    /// has not changed, without waiting out its delay.
+    #[test]
+    fn add_token_observer_with_id_0x0051a4a0_tells_a_held_id_again() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 2.0);
+        observers.list[0].last = Some("x".into());
+        observers.add(5, "A.B".into(), 2.0);
+        let o = &mut observers.list[0];
+        assert_eq!(o.last, None);
+        assert!(o.due(0.0));
     }
 
     fn observer(delay: f32, last: Option<&str>) -> Observer {
