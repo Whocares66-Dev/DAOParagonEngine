@@ -599,6 +599,50 @@ mod tests {
         assert_eq!(t.pivot, head);
     }
 
+    /// Setup 0x007BB9D6..0x007BBA2D: the figure takes the char_chargen waypoint's place (+0x120 into +0x130).
+    #[test]
+    fn setup_0x007bb890_puts_the_figure_at_the_waypoints_place() {
+        let mut stage = doll();
+        let at = Vec3::new(4.0, -3.0, 1.5);
+        stage.opened(Some((at, WAYPOINT)));
+        assert_eq!(stage.position, at);
+    }
+
+    /// Setup 0x007BB9D6: the first turn is `FromYawPitchRoll` of the waypoint's orientation vector taken as degrees.
+    #[test]
+    fn setup_0x007bb890_turns_the_figure_by_the_waypoints_vector_as_degrees() {
+        let mut stage = doll();
+        stage.set_orientation(Quat::from_xyzw(0.0, 0.0, 1.0, 1.0));
+        let facing = Vec3::new(0.0, 1.0, 0.0);
+        stage.opened(Some((mark(), facing)));
+        assert_eq!(stage.orientation, Quat::from_yaw_pitch_roll(0.0, 1.0, 0.0));
+    }
+
+    /// Setup 0x007BB969: with no char_chargen waypoint the search ends and the place and turn stay as they were.
+    #[test]
+    fn setup_0x007bb890_with_no_waypoint_keeps_the_place_and_turn() {
+        let mut stage = doll();
+        let turn = Quat::from_xyzw(0.0, 0.0, 0.5, 0.5);
+        stage.set_orientation(turn);
+        let position = stage.position;
+        stage.opened(None);
+        assert_eq!(stage.position, position);
+        assert_eq!(stage.orientation, turn);
+    }
+
+    /// Setup 0x007BBC49: `UpdateCamera(0)`: the camera call is due in the whole body's preset whatever was held.
+    #[test]
+    fn setup_0x007bb890_calls_update_camera_for_the_whole_body() {
+        let mut stage = doll();
+        stage.preset = HEAD_PRESET;
+        stage.recamera = false;
+        stage.opened(None);
+        assert_eq!(stage.preset, 0);
+        assert!(stage.recamera);
+        assert!(stage.update_camera(None), "the body's preset needs no head");
+        assert_eq!(stage.camera.view().0, target_of(stage.position, 0, None).unwrap().place);
+    }
+
     /// 0x007B38F7: every `UpdateCamera` stores `s_pitchDegrees` at +0x164 first, whichever preset it is for.
     #[test]
     fn update_camera_0x007b38a0_sets_the_pitch_back_first() {
