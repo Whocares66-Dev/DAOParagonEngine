@@ -350,7 +350,7 @@ fn double_click(
     mut targets: MessageWriter<crate::camera::CameraTarget>,
     mut last: Local<f64>,
     aiming: Res<crate::input::aim::AbilityTargeting>,
-    last: Res<crate::input::controls::LastPick>,
+    last_pick: Res<crate::input::controls::LastPick>,
 ) {
     if gui.0 || !mouse.just_pressed(buttons.select) || aiming.is_in_targeting_mode() {
         return;
@@ -370,7 +370,8 @@ fn double_click(
     else {
         return;
     };
-    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, last.0, &scene, &creatures); // 0x0070F27B
+    // 0x0070F27B
+    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, last_pick.0, &scene, &creatures);
     // Only where the hover is a party member: the contexts that bind the message (`UpdateInputContext` 0x00710120).
     // The snap follows the select whatever the select answers (0x0070C116 to 0x0070C12E: no test between them), so a
     // member the select refuses (dead, or not controllable) still has the camera snapped to the controlled creature.
