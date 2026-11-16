@@ -11725,6 +11725,29 @@ mod tests {
         assert_eq!(w.get_object_id_by_tag(&stem[1..], ObjectType::Waypoint, 0), None);
     }
 
+    /// EqualsNoCase 0x004C0AA0 at 0x005FF65B: the lengths must be equal (0x004C0AC6) and only A to Z are folded
+    /// (WideEqualNoCase 0x004C0350, 0x004C037C .. 0x004C0391). The walk reaches the entry in each case here (the asked tag
+    /// sorts before it), and it is another tag: a letter outside ASCII in its other case, and a tag the asked one begins.
+    #[test]
+    fn cc_module_get_object_id_by_tag_0x005ff580_folds_ascii_letters_only_and_needs_the_whole_tag() {
+        let mut w = World::default();
+        let m = w.module();
+        let accented = w.add(ObjectType::Waypoint, "\u{e9}t\u{e9}", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("\u{c9}t\u{e9}", ObjectType::Waypoint, 0), None);
+        assert_eq!(
+            w.get_object_id_by_tag("\u{e9}T\u{e9}", ObjectType::Waypoint, 0),
+            Some(accented)
+        );
+        let mut w = World::default();
+        let m = w.module();
+        let whole = w.add(ObjectType::Waypoint, "gate_north", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("gate", ObjectType::Waypoint, 0), None);
+        assert_eq!(
+            w.get_object_id_by_tag("GATE_NORTH", ObjectType::Waypoint, 0),
+            Some(whole)
+        );
+    }
+
     /// PUSH 0x0 at 0x005FF89B: none skipped, so of the waypoints of a tag (matched without case) the newest registered is
     /// answered, and a SetTag to the same tag makes an older one the newest.
     #[test]
