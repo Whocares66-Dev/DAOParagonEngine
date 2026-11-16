@@ -782,17 +782,52 @@ mod tests {
         assert!(reached);
     }
 
-    /// The dwarf offset is the table's value only for the table's kind and a positive value.
+    /// `SetDwarfOffsetFromTable` (0x007C1600): a creature of appearance row 3 with a table value above 1e-6 takes that value as
+    /// its dwarf offset (`SetDwarfOffset` 0x007C15C0), and the record is made where it had none (`GetRecord` 0x007C1570).
     #[test]
-    fn the_dwarf_offset_comes_from_the_table_for_its_kind() {
-        /// Fixture: table value.
-        const TABLE_VALUE: f32 = 1.4;
+    fn set_dwarf_offset_from_table_takes_the_value_for_a_dwarf() {
         let mut s = SyncAlign::new(1);
-        s.set_dwarf_offset_from_table(false, Some(TABLE_VALUE));
-        s.set_dwarf_offset_from_table(true, Some(0.0));
-        assert_eq!(s.record_mut().dwarf_offset, 1.0);
-        s.set_dwarf_offset_from_table(true, Some(TABLE_VALUE));
-        assert_eq!(s.record_mut().dwarf_offset, TABLE_VALUE);
+        assert!(s.record().is_none());
+        s.set_dwarf_offset_from_table(true, Some(1.4));
+        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(1.4));
+        s.set_dwarf_offset_from_table(true, Some(0.5));
+        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.5));
+    }
+
+    /// 0x007C1639: a creature whose appearance row is not 3 takes no offset; a record it has keeps its offset, and none is made.
+    #[test]
+    fn set_dwarf_offset_from_table_sets_nothing_for_another_appearance() {
+        let mut s = SyncAlign::new(1);
+        s.set_dwarf_offset_from_table(false, Some(1.4));
+        assert!(s.record().is_none());
+        s.set_dwarf_offset(0.5);
+        s.set_dwarf_offset_from_table(false, Some(1.4));
+        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.5));
+    }
+
+    /// 0x007C166C..0x007C1675: only a value strictly above 1e-6 is taken; 0, a negative value and 1e-6 itself leave the offset.
+    #[test]
+    fn set_dwarf_offset_from_table_takes_only_a_value_above_1e_6() {
+        let mut s = SyncAlign::new(1);
+        s.set_dwarf_offset(0.5);
+        for v in [0.0, -1.0, EPS] {
+            s.set_dwarf_offset_from_table(true, Some(v));
+            assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.5), "{v}");
+        }
+        let above = EPS * 2.0;
+        s.set_dwarf_offset_from_table(true, Some(above));
+        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(above));
+    }
+
+    /// 0x007C1660: a getter that finds no value sets nothing, not the 1.0 the local was preset to (0x007C1642), and makes no record.
+    #[test]
+    fn set_dwarf_offset_from_table_sets_nothing_where_the_table_has_no_value() {
+        let mut s = SyncAlign::new(1);
+        s.set_dwarf_offset_from_table(true, None::<f32>);
+        assert!(s.record().is_none());
+        s.set_dwarf_offset(0.5);
+        s.set_dwarf_offset_from_table(true, None::<f32>);
+        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.5));
     }
 
     /// The root is walked to a goal that puts the creature's node where the partner's is (less the dwarf offset's scaling of the
