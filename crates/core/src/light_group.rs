@@ -905,6 +905,81 @@ mod tests {
         assert_eq!(group.advance_fades(true, 5.0), 0);
     }
 
+    /// Fixture: a group of one slot, fading out from full with its time at 0.
+    fn fading_out() -> LightGroup {
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0)], false, 0.0);
+        assert_eq!((group.slots()[0].fade, group.slots()[0].time), (Fade::Out, 0.0));
+        group
+    }
+
+    /// Fixture: a group of one slot, a newcomer fading in with its time at 0 (it took the place a fade out freed).
+    fn fading_in() -> LightGroup {
+        let mut group = fading_out();
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.3);
+        assert_eq!(
+            (ids(&group), group.slots()[0].fade, group.slots()[0].time),
+            (vec![1], Fade::In, 0.0)
+        );
+        group
+    }
+
+    /// 0x0046ADF3..0x0046ADF6: a full slot (state 2) is skipped: its time does not run and it never ends.
+    #[test]
+    fn advance_fades_0x0046ad90_a_full_slot_is_left() {
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        assert_eq!(group.advance_fades(false, 1.0), 0);
+        assert_eq!((group.slots()[0].fade, group.slots()[0].time), (Fade::Full, 0.0));
+    }
+
+    /// 0x0046ADFA..0x0046AE0D: a fading slot's time runs on by the frame's time, call after call.
+    #[test]
+    fn advance_fades_0x0046ad90_a_fading_slots_time_runs_on() {
+        let mut group = fading_out();
+        group.advance_fades(false, 0.0625);
+        assert_eq!(group.slots()[0].time, 0.0625);
+        group.advance_fades(false, 0.125);
+        assert_eq!(group.slots()[0].time, 0.1875);
+    }
+
+    /// 0x0046AE12..0x0046AE1D (`TEST AH, 0x41`): a fade ends only strictly past `s_fadeOutSeconds`: a fade out at exactly a
+    /// quarter second stays, and a NaN time (unordered: C0, C2 and C3 set) never ends.
+    #[test]
+    fn advance_fades_0x0046ad90_ends_only_strictly_past_a_quarter_second() {
+        let mut group = fading_out();
+        assert_eq!(group.advance_fades(false, FADE_SECONDS), 0);
+        assert_eq!(group.slots()[0].fade, Fade::Out);
+        let mut group = fading_out();
+        assert_eq!(group.advance_fades(false, f32::NAN), 0);
+        assert_eq!(group.slots()[0].fade, Fade::Out);
+        let mut group = fading_in();
+        assert_eq!(group.advance_fades(false, f32::NAN), 0);
+        assert_eq!(group.slots()[0].fade, Fade::In);
+    }
+
+    /// 0x0046AE28..0x0046AE31: a fade in that ends becomes full with its time 0, and is not counted as freed.
+    #[test]
+    fn advance_fades_0x0046ad90_an_ended_fade_in_is_full_and_not_counted() {
+        let mut group = fading_in();
+        assert_eq!(group.advance_fades(false, 0.3), 0);
+        assert_eq!(
+            (ids(&group), group.slots()[0].fade, group.slots()[0].time),
+            (vec![1], Fade::Full, 0.0)
+        );
+    }
+
+    /// 0x0046AE3B..0x0046AE43: each fade out that ends drops its slot and is counted; the count is returned (0x0046AE51).
+    #[test]
+    fn advance_fades_0x0046ad90_each_ended_fade_out_is_dropped_and_counted() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 1.0), lamp(2, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 0.0), lamp(2, 0, 1.0)], false, 0.0);
+        assert_eq!(group.advance_fades(false, 0.3), 2);
+        assert_eq!(ids(&group), [2]);
+    }
+
     /// 0x0046AD90 an empty group has nothing to advance (0x0046AD98, 0x0046ADA2).
     #[test]
     fn advance_fades_0x0046ad90_an_empty_group_frees_nothing() {
