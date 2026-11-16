@@ -538,12 +538,27 @@ mod tests {
         assert_eq!(set_current_frame_effects_curve(Some("cc_camp")), Some("cc_camp"));
     }
 
-    /// 0x0067B1C2-0x0067B1CB: an empty curve name (+0x6CC 0), or no row at all, clears the area's slot, so
+    /// 0x0067B1CB: an empty curve name (+0x6CC 0) has ClearAreaColorCurve 0x00458A10 empty the area's slot, so
     /// GetColorCurveTextureRef 0x004560D0 hands the frame the default curve's slot 0x00C1EB20 (0x004560D7, 0x004560DC).
     #[test]
-    fn an_area_with_no_curve_has_the_default() {
+    fn clear_area_color_curve_0x00458a10_an_empty_curve_name_draws_the_default() {
         assert_eq!(set_current_frame_effects_curve(Some("")), None);
+    }
+
+    /// 0x0067B1C2: an area with no areadata row has its slot emptied too (ClearAreaColorCurve 0x00458A10): the default.
+    #[test]
+    fn clear_area_color_curve_0x00458a10_an_area_with_no_row_draws_the_default() {
         assert_eq!(set_current_frame_effects_curve(None), None);
+    }
+
+    /// ClearAreaColorCurve 0x00458A10 overwrites the slot whatever it held (0x00458A17): an area without a curve made current
+    /// after one with a curve draws the default, not the earlier area's curve.
+    #[test]
+    fn clear_area_color_curve_0x00458a10_replaces_an_earlier_areas_curve() {
+        let mut slot = set_current_frame_effects_curve(Some("cc_camp"));
+        assert_eq!(slot, Some("cc_camp"));
+        slot = set_current_frame_effects_curve(Some(""));
+        assert_eq!(slot, None);
     }
 
     /// Ties come out reversed (0x00456900): the Fade's .arl lists da_bloom, da_hsvmatrix, da_fade and a capture of its frame
