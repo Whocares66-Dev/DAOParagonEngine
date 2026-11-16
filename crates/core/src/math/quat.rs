@@ -1316,4 +1316,89 @@ mod tests {
             assert!((q.pitch() - pitch).abs() < 1e-2, "{yaw} {pitch} {roll}: {}", q.pitch());
         }
     }
+
+    /// `Quaternion::GetYAxis` 0x004CBD30 as the exe computes it, in its order, every step a float's (the game thread's x87
+    /// at single precision).
+    fn exe_y_axis(q: Quat) -> Vec3 {
+        let Quat { x, y, z, w } = q;
+        let zz = z * z;
+        let xx = x * x;
+        Vec3::new((x * y - w * z) * 2.0, 1.0 - (zz + xx) * 2.0, (x * w + z * y) * 2.0)
+    }
+
+    fn bits(v: Vec3) -> [u32; 3] {
+        [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]
+    }
+
+    /// 0x004CBD30-0x004CBD4B: x*y and w*z each a float, their difference a float, doubled. With e = 1 + 2^-12,
+    /// (e/64)*e = (1 + 2^-11 + 2^-24)/64 loses its last bit, so the x is 2^-16, not 2^-16 + 2^-29.
+    #[test]
+    fn the_y_axis_x_is_twice_xy_less_wz_in_floats() {
+        let e = 1.0_f32 + 1.0 / 4096.0;
+        let q = Quat::from_xyzw(e / 64.0, e, 1.0 / 64.0, 1.0);
+        assert_eq!(q.y_axis().x, 2.0_f32.powi(-16));
+        assert_eq!(q.y_axis().x.to_bits(), exe_y_axis(q).x.to_bits());
+    }
+
+    /// 0x004CBD4D-0x004CBD60: 1 - (z² + x²)*2, each step a float. With z = 1 + 2^-12, z² = 1 + 2^-11 + 2^-24 drops its
+    /// last bit, so the y is -(1 + 2^-10 + 2^-11), not -(1 + 2^-10 + 2^-11 + 2^-23).
+    #[test]
+    fn the_y_axis_y_is_one_less_twice_x2_plus_z2_in_floats() {
+        let e = 1.0_f32 + 1.0 / 4096.0;
+        let q = Quat::from_xyzw(1.0 / 64.0, 0.0, e, 1.0);
+        assert_eq!(q.y_axis().y, -(1.0 + 2.0_f32.powi(-10) + 2.0_f32.powi(-11)));
+        assert_eq!(q.y_axis().y.to_bits(), exe_y_axis(q).y.to_bits());
+    }
+
+    /// 0x004CBD63-0x004CBD72: (x*w + z*y)*2, each step a float. With x = w = 1 + 2^-12 and z = 2^-24, y = 1, x*w rounds to
+    /// 1 + 2^-11 and adding 2^-24 is a tie to even that keeps it, so the z is 2 + 2^-10, not 2 + 2^-10 + 2^-22.
+    #[test]
+    fn the_y_axis_z_is_twice_xw_plus_zy_in_floats() {
+        let e = 1.0_f32 + 1.0 / 4096.0;
+        let q = Quat::from_xyzw(e, 1.0, 2.0_f32.powi(-24), e);
+        assert_eq!(q.y_axis().z, 2.0 + 2.0_f32.powi(-10));
+        assert_eq!(q.y_axis().z.to_bits(), exe_y_axis(q).z.to_bits());
+    }
+
+    /// 0x004CBD30 takes the quaternion as given: (1, 0, 0, 1) gives (0, -1, 2), of length sqrt(5), and a long w alone
+    /// changes nothing on the diagonal.
+    #[test]
+    fn the_y_axis_does_not_normalize() {
+        let raw = Quat::from_xyzw(1.0, 0.0, 0.0, 1.0);
+        assert_eq!(bits(raw.y_axis()), bits(Vec3::new(0.0, -1.0, 2.0)));
+        assert_eq!(
+            bits(Quat::from_xyzw(0.0, 0.0, 0.0, 5.0).y_axis()),
+            bits(Vec3::new(0.0, 1.0, 0.0))
+        );
+        for q in [
+            Quat::from_xyzw(0.3, -0.2, 0.5, 0.78),
+            Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44),
+            Quat::from_xyzw(2.0, -1.5, 0.25, 3.0),
+        ] {
+            assert_eq!(bits(q.y_axis()), bits(exe_y_axis(q)), "{q:?}");
+        }
+    }
+
+    /// 0x004CBD30 of a unit quaternion is +y turned by it; the identity's is +y itself.
+    #[test]
+    fn the_y_axis_of_a_unit_quaternion_is_y_turned() {
+        assert_eq!(bits(Quat::from_xyzw(0.0, 0.0, 0.0, 1.0).y_axis()), bits(Vec3::Y));
+        for (yaw, pitch, roll) in [(40.0, -25.0, 10.0), (-150.0, 60.0, 75.0), (90.0, 0.0, 0.0)] {
+            let q = Quat::from_yaw_pitch_roll(yaw, pitch, roll);
+            assert!((q.y_axis() - q.rotate(Vec3::Y)).length() < 1e-6, "{yaw} {pitch} {roll}");
+        }
+        let quarter = Quat::from_rotation_z(degrees_to_radians(90.0));
+        assert!((quarter.y_axis() - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-6);
+    }
+
+    /// 0x004CBD30 tests nothing: a NaN component is NaN in every output component that reads it. A NaN w reaches x and
+    /// z (w*z, x*w) but not y.
+    #[test]
+    fn the_y_axis_carries_a_nan() {
+        let a = Quat::from_xyzw(0.0, 0.0, 0.0, f32::NAN).y_axis();
+        assert!(a.x.is_nan() && a.z.is_nan());
+        assert_eq!(a.y, 1.0);
+        let b = Quat::from_xyzw(f32::NAN, 0.0, 0.0, 1.0).y_axis();
+        assert!(b.x.is_nan() && b.y.is_nan() && b.z.is_nan());
+    }
 }
