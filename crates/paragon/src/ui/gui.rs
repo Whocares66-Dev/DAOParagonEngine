@@ -4213,9 +4213,13 @@ fn chargen_message(
             state.character_portrait_due |= portrait_due;
             state.hero_stats_due |= stats_due;
         }
-        // `CharGenGoBack` (GameModeCharGen, 0x007192A0): `CharGen.GoBack` on the creation movie, if it is up.
-        "GameModeCharGen.CharGenGoBack" | "CharGenGoBackMessage" if tree.front_end == 1 => {
-            tree.invokes.push(Invoke::new("chargen", "CharGen", "GoBack"));
+        // `CharGenGoBack` (GameModeCharGen, 0x007192A0, core's `handle_message_char_gen_go_back_message`): `CharGen.GoBack` on
+        // the creation movie, if it is up; handled either way.
+        "GameModeCharGen.CharGenGoBack" | "CharGenGoBackMessage" => {
+            use paragon_core::views::{CHARGEN_MOVIE, handle_message_char_gen_go_back_message};
+            let (invoke, handled) = handle_message_char_gen_go_back_message(tree.screen_open(CHARGEN_MOVIE));
+            tree.invokes.extend(invoke);
+            return handled;
         }
         // Creation's exit to the start menu: the game made again from the start (gui_saves::run_jobs).
         "GameModeController.ExitToStartMenu" | "GameModeController.ExitToStartMenuMessage" => {

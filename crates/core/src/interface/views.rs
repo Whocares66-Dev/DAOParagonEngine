@@ -996,6 +996,29 @@ pub fn invoke_conversation_on_npc_line_finished(loaded: &[&str]) -> Option<Invok
         .then(|| Invoke::new(CONVERSATION_MOVIE, NPC_LINE_FINISHED_OBJECT, NPC_LINE_FINISHED_METHOD))
 }
 
+/// Character creation's movie, as `FindMovie` is asked for it by the go-back handler (`s_charGenScreenName`, 0x00C36490,
+/// pushed at 0x007192A9): the creation scene's movie, chargen.gfx.
+pub const CHARGEN_MOVIE: &str = "chargen";
+/// The object of the go-back call: the `CharGen` of the path `CharGen.GoBack` (the ASCII string at 0x00B1744C, pushed at
+/// 0x007192C0).
+pub const CHARGEN_GO_BACK_OBJECT: &str = "CharGen";
+/// The method of the go-back call: the `GoBack` of the same path (0x00B1744C).
+pub const CHARGEN_GO_BACK_METHOD: &str = "GoBack";
+
+/// `GameModeCharGen::HandleMessage_CharGenGoBackMessage` 0x007192A0: the creation movie is told to go back a page.
+/// `chargen_up` is whether `FindMovie` (0x00511730) finds [`CHARGEN_MOVIE`] among the loaded movies; with none (the JZ at
+/// 0x007192B5) nothing is done. Otherwise the answer's first part is the call to make into it now, `CharGen.GoBack` with no
+/// arguments (the count 0 and the null array pushed at 0x007192B7, 0x007192B9). The second part is the handler's answer:
+/// handled (AL 1 at 0x007192D4) whether or not the movie was found, so the level-up's mode, whose group lets the message
+/// through too, takes it and does nothing.
+///
+/// Left: the result slot zeroed at 0x007192C7 is never read; `GuiMovie::Invoke` (0x00518850) is the view's slot 0x48,
+/// Scaleform's own, which the host's player stands in for.
+pub fn handle_message_char_gen_go_back_message(chargen_up: bool) -> (Option<Invoke>, bool) {
+    let invoke = chargen_up.then(|| Invoke::new(CHARGEN_MOVIE, CHARGEN_GO_BACK_OBJECT, CHARGEN_GO_BACK_METHOD));
+    (invoke, true)
+}
+
 /// The interface's external drag (`StartDraggingMessage` 0x0060F3D0, `StopDraggingMessage` 0x0060F5E0): the GUI's dragging
 /// attribute (`GUI.Dragging`, +0x194, which turns the cursor to hand2), the front movie recorded when it began (+0x234), and
 /// the work the host does in the movies: the Tooltips movie told to follow the pointer (`Tooltips.StartDragging`, and joined
@@ -1584,6 +1607,65 @@ mod tests {
         assert!(first.is_some());
         assert_eq!(super::invoke_conversation_on_npc_line_finished(&loaded), first);
         assert_eq!(super::invoke_conversation_on_npc_line_finished(&loaded), first);
+    }
+
+    /// `HandleMessage_CharGenGoBackMessage` 0x007192A0 with creation's movie loaded: the one call is `CharGen.GoBack`
+    /// (0x00B1744C) into it, with no arguments (the count 0 and null array at 0x007192B7, 0x007192B9).
+    #[test]
+    fn handle_message_char_gen_go_back_message_0x007192a0_tells_the_movie_found() {
+        let (call, _) = super::handle_message_char_gen_go_back_message(true);
+        let call = call.expect("the movie found is called");
+        assert_eq!(call.movie, super::CHARGEN_MOVIE);
+        assert_eq!(call.object, super::CHARGEN_GO_BACK_OBJECT);
+        assert_eq!(call.method, super::CHARGEN_GO_BACK_METHOD);
+        assert_eq!(call.argument, None, "no arguments");
+        assert_eq!(format!("{}.{}", call.object, call.method), "CharGen.GoBack");
+    }
+
+    /// With creation's movie not loaded (FindMovie 0x00511730 null, the JZ at 0x007192B5) nothing is called.
+    #[test]
+    fn handle_message_char_gen_go_back_message_0x007192a0_does_nothing_without_the_movie() {
+        assert_eq!(super::handle_message_char_gen_go_back_message(false).0, None);
+    }
+
+    /// The handler answers handled either way (AL 1 at 0x007192D4).
+    #[test]
+    fn handle_message_char_gen_go_back_message_0x007192a0_is_always_handled() {
+        assert!(super::handle_message_char_gen_go_back_message(true).1);
+        assert!(super::handle_message_char_gen_go_back_message(false).1);
+    }
+
+    /// The handler keeps no state: each message that finds the movie makes the same call again.
+    #[test]
+    fn handle_message_char_gen_go_back_message_0x007192a0_calls_again_each_time() {
+        let first = super::handle_message_char_gen_go_back_message(true);
+        assert!(first.0.is_some());
+        assert_eq!(super::handle_message_char_gen_go_back_message(true), first);
+        assert_eq!(super::handle_message_char_gen_go_back_message(true), first);
+    }
+
+    /// FindMovie of creation's movie (0x00511730, asked at 0x007192AE) finds it only while creation's screen is up: in the
+    /// front end's creation, not in the game (the level-up's mode, whose group lets the message through too, has its own
+    /// movie), so there the handler calls nothing.
+    #[test]
+    fn handle_message_char_gen_go_back_message_0x007192a0_finds_the_movie_only_in_creation() {
+        let mut tree = crate::interface::tree::Tree {
+            front_end: 1,
+            ..Default::default()
+        };
+        assert!(tree.screen_open(super::CHARGEN_MOVIE));
+        assert!(
+            super::handle_message_char_gen_go_back_message(tree.screen_open(super::CHARGEN_MOVIE))
+                .0
+                .is_some()
+        );
+        tree.front_end = 2;
+        tree.screen = crate::interface::tree::Screen::LevelUp;
+        assert!(!tree.screen_open(super::CHARGEN_MOVIE));
+        assert_eq!(
+            super::handle_message_char_gen_go_back_message(tree.screen_open(super::CHARGEN_MOVIE)),
+            (None, true)
+        );
     }
 
     /// A drag's fields read empty or zero until a movie fills them, as the constructor leaves them (0x0060DD80).
