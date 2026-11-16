@@ -411,6 +411,70 @@ mod tests {
         assert_eq!(q.corners[2].at, Vec3::new(1.0, 2.0, 0.0));
     }
 
+    /// `EvaluateAgeMap` 0x005607C0: a `t` before the first key (the upper index 0, 0x0056082D) reads key 0 flat
+    /// (0x0056093A), however far before it.
+    #[test]
+    fn evaluate_age_map_reads_key_0_flat_before_the_first_key() {
+        let key = |t: f32, s: f32| AgeKey {
+            life_elapsed: t,
+            scale_x: s,
+            scale_y: -s,
+            colour: [s; 4],
+        };
+        let keys = [key(0.3, 2.0), key(0.6, 5.0)];
+        for t in [0.29, 0.0, -4.0, f32::NEG_INFINITY] {
+            assert_eq!(evaluate_age_map(&keys, t), ([2.0; 4], 2.0, -2.0), "t {t}");
+        }
+    }
+
+    /// `EvaluateAgeMap` 0x005607C0: with no key past `t` (0x00560837) the last key is read flat (0x00560937), at its own
+    /// time and past it; a NaN `t` is unordered with every key's time, passes them all and reads the last too.
+    #[test]
+    fn evaluate_age_map_reads_the_last_key_at_or_past_it_and_for_a_nan() {
+        let key = |t: f32, s: f32| AgeKey {
+            life_elapsed: t,
+            scale_x: s,
+            scale_y: s + 1.0,
+            colour: [s, 0.0, 0.0, s],
+        };
+        let keys = [key(0.0, 1.0), key(0.5, 3.0), key(0.8, 7.0)];
+        for t in [0.8, 0.9, 50.0, f32::NAN] {
+            assert_eq!(evaluate_age_map(&keys, t), ([7.0, 0.0, 0.0, 7.0], 7.0, 8.0), "t {t}");
+        }
+        assert_eq!(
+            evaluate_age_map(&[key(0.5, 4.0)], 0.7),
+            ([4.0, 0.0, 0.0, 4.0], 4.0, 5.0)
+        );
+    }
+
+    /// `EvaluateAgeMap` 0x005607C0 (0x00560880-0x0056092C): between two keys each of the six channels is
+    /// lower * (1 - s) + upper * s, s = (t - lower.time) / (upper.time - lower.time), each channel its own.
+    #[test]
+    fn evaluate_age_map_blends_every_channel_by_the_share_of_the_gap() {
+        let lower = AgeKey {
+            life_elapsed: 0.5,
+            scale_x: 4.0,
+            scale_y: 0.0,
+            colour: [0.0, 1.0, 0.5, 2.0],
+        };
+        let upper = AgeKey {
+            life_elapsed: 1.0,
+            scale_x: 0.0,
+            scale_y: 8.0,
+            colour: [1.0, 0.0, 0.5, 6.0],
+        };
+        // s = (0.625 - 0.5) / 0.5 = 0.25.
+        assert_eq!(
+            evaluate_age_map(&[lower, upper], 0.625),
+            ([0.25, 0.75, 0.5, 3.0], 3.0, 2.0)
+        );
+        assert_eq!(
+            evaluate_age_map(&[lower, upper], 0.5),
+            (lower.colour, 4.0, 0.0),
+            "at the lower key, s = 0"
+        );
+    }
+
     /// An emitter with no age keys reads the game's all-zero default key (EvaluateAgeMap 0x005607C0): clear, no size.
     #[test]
     fn an_empty_age_map_is_the_zero_key() {
