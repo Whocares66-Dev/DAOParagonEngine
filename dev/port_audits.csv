@@ -74,6 +74,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00465700,Renderer::ICameraInternal::ProjectToScreenInt,changed,False,True,b5-1113-002712-46964,0.9,3.6
 0x00465750,Renderer::ICameraInternal::GetNear,changed,False,True,b5-1113-002712-46964,0.45,2.2
 0x00465760,Renderer::ICameraInternal::GetFar,changed,False,False,b4-1113-014805-46964,0.5,2.4
+0x00465AA0,Renderer::ICameraInternal::GetProjectionMatrix,changed,False,,b10-1116-021927-38920,0.94,1.8
 0x00465BB0,Renderer::ICameraInternal::ProjectToScreen,changed,False,,b9-1115-062734-49640,0.47,2.1
 0x00466930,Renderer::EclipseUmbraScene::ApplyCutoffToMesh,changed,True,,b8-1115-020315-44076,4.6,10.7
 0x00466F40,Renderer::EclipseUmbraScene::ApplyCutoffToNode,changed,False,,b8-1115-020315-44076,0.54,1.5
@@ -323,13 +324,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0053E380,GraphicsStructures::SpawnVolumeSphere::Sample,changed,True,True,b2-1113-043719-28440,4.93,15.6
 0x0053E540,GraphicsStructures::SpawnVolumeCylinder::Sample,changed,True,False,b2-1113-043719-28440,18.68,24.5
 0x0053E790,GraphicsStructures::SpawnVolumeBox::Sample,cannot,True,True,b2-1113-043719-28440,14.07,12.1
+0x0053EBC0,GraphicsStructures::ObjectNodeEmitter::BuildUpdateContext,changed,False,,b4-1116-021536-38920,0.46,1.4
 0x0053EC80,GraphicsStructures::ObjectNodeEmitter::ComputeSpawnCount,changed,True,False,b6-1113-044301-28440,7.76,23.6
 0x0053F070,GraphicsStructures::ObjectNodeEmitter::UpdateDistanceFade,changed,True,False,b3-1113-040814-28440,3.93,10.8
 0x0053F380,GraphicsStructures::SpriteParticle::GetPercentLifeElapsed,changed,True,,b10-1116-013232-38920,0.74,2.0
 0x0053F440,GraphicsStructures::SpawnVolumeMesh::Sample,cannot,True,True,b2-1113-043719-28440,11.99,14.3
 0x0053F980,GraphicsStructures::ObjectNodeEmitter::Birth,changed,True,False,b2-1113-043719-28440,14.14,20.1
 0x005405E0,GraphicsStructures::ObjectNodeEmitter::SpawnSplat,changed,True,,b7-1115-110403-49640,3.6,8.7
+0x005411B0,GraphicsStructures::ObjectNodeEmitter::UpdateSplats,changed,True,,b4-1116-021536-38920,1.34,4.4
 0x005413E0,GraphicsStructures::ObjectNodeEmitter::SetUserParameters,changed,True,True,b1-1113-101504-17176,2.2,12.0
+0x005420F0,GraphicsStructures::ObjectNodeEmitter::BindToPhysicsShapes,changed,False,,b4-1116-021536-38920,1.09,2.5
 0x00542440,GraphicsStructures::ObjectNodeEmitter::UpdateMotionFrames,changed,False,,b10-1116-013232-38920,0.98,2.5
 0x005429C0,GraphicsStructures::Object::GetSoundMaterial,changed,False,True,b3-1113-023713-28440,0.92,3.2
 0x00542A50,GraphicsStructures::Object::GetRemoteMaterialField,changed,True,True,b6-1113-094644-17176,1.44,8.0
@@ -396,6 +400,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00552AF0,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::SpawnParticle,changed,True,True,b2-1113-093006-17176,3.18,12.1
 0x00552CF0,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::Update,changed,True,False,b3-1113-091602-17176,11.13,26.7
 0x005534C0,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::PhysicsSpriteParticle>::Update,changed,True,False,b4-1113-094026-17176,10.56,17.3
+0x00554080,GraphicsStructures::PhysicsSpriteParticle::CreatePhysicsActor,changed,False,,b4-1116-021536-38920,1.26,2.9
+0x00554220,GraphicsStructures::PhysicsSpriteParticle::UpdateFromPhysics,changed,True,,b4-1116-021536-38920,2.22,4.7
 0x00554280,GraphicsStructures::PhysicsSpriteParticle::OnContact,changed,True,False,b4-1113-094026-17176,3.28,8.6
 0x00555820,GraphicsStructures::CreateWithRenderDevice,same,False,False,b1-1113-014920-46964,0.48,0.9
 0x0055A970,GraphicsStructures::ObjectNodeMesh::SetTintColor,changed,True,,b10-1115-222340-7880,2.92,6.4
@@ -3671,6 +3677,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007EFA00,Conversation::GetLineActionPlotFlag,changed,False,,b5-1116-011633-38920,0.27,0.9
 0x007EFA90,Conversation::GetLineActionPlotTest,changed,False,,b5-1116-011633-38920,0.32,1.1
 0x007EFB10,Conversation::GetLineActionScript,changed,False,,b5-1116-011633-38920,0.33,0.9
+0x007EFBA0,Conversation::GetLineActionScriptParameter,changed,False,,b12-1116-021142-38920,0.76,2.0
+0x007EFC30,Conversation::LineHasCut,changed,True,,b12-1116-021142-38920,2.13,5.2
+0x007EFC70,Conversation::IsLineSkip,changed,True,,b12-1116-021142-38920,0.9,3.0
+0x007EFE90,Conversation::GetLineActiveCount,changed,True,,b12-1116-021142-38920,1.17,2.5
+0x007EFEF0,Conversation::GetLineActiveKeyTag,changed,True,,b12-1116-021142-38920,1.21,2.6
 0x007F0770,Conversation::MarkParticipantForRemoval,changed,False,,b12-1115-184539-7880,0.24,0.8
 0x007F0790,Conversation::ReleaseParticipant,changed,True,,b12-1115-184539-7880,1.24,2.8
 0x007F0870,Conversation::ReleaseAllParticipants,changed,False,,b12-1115-184539-7880,0.31,1.4
@@ -3884,6 +3895,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00967C90,,same,False,,fork-497-picker,,
 0x0096EF90,,same,False,,fork-497-picker,,
 0x00A25A10,Renderer::PerspectiveCamera::SetViewport,changed,True,False,b1-1113-033001-28440,3.12,10.6
+0x00A25AA0,Renderer::PerspectiveCamera::GetAspectCorrection,changed,False,,b10-1116-021927-38920,0.28,0.9
 0x00A25AD0,Renderer::PerspectiveCamera::BuildProjection,changed,False,True,b4-1113-024945-28440,0.71,2.8
 0x00A262D0,Renderer::PerspectiveCamera::UnprojectScreenPoint,changed,False,False,b4-1113-021828-40724,1.05,3.8
 0x00A285D0,CRoom::SeesRoom,changed,False,,b11-1114-230958-44076,0.63,2.0

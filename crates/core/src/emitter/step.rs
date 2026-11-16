@@ -241,7 +241,8 @@ pub fn step_emitter_over(
     let mut moving = |p: &mut Particle, random: &mut Lcg| {
         // A physics particle is a PhysX sphere of its own (the emitter's Update 0x005534C0; CreatePhysicsActor 0x00554080, from
         // 0x005525B0): each frame the
-        // emitter's world axis acceleration is added as an acceleration (0x00554220; whether as a force or an acceleration is open on #169, and the gravity
+        // emitter's world axis acceleration is added as an acceleration (0x00554220: the wrapper's slot +0x20, `PhysicsParticleActor::AddForce` 0x00819E30, which
+        // hands the vector and the mode, 5, to the actor's world `addForce`, slot +0x120 at 0x00819E82; the gravity
         // value is a switch: below), and its place taken from the pose; radius max(scale A, B)
         // times the object's scale, once (0x00551908). Its material is the emitter's (0x00550370): at a touch the velocity's
         // normal part is reversed by the restitution and its tangent part lessened by the friction, as a swept sphere
