@@ -3205,6 +3205,104 @@ mod tests {
         assert_eq!(world.conversation_globals.parameter, 5);
     }
 
+    /// The plot flags set when the reply `reply` is taken from an NPC line through `Advance` (0x007F1910), which acts the
+    /// reply (`RunLineAction` 0x007F0560, whose plot is `GetLineActionPlotGuid` 0x007EF970).
+    fn flags_set_taking(reply: L) -> Vec<(String, i32, bool)> {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let npc = L {
+            children: vec![1],
+            ..L::default()
+        };
+        let reply = L { player: true, ..reply };
+        let lines = [Some(npc), Some(reply)];
+        advance(
+            &mut world,
+            &mut scripts,
+            0,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(1),
+            false,
+        );
+        scripts.set
+    }
+
+    /// `GetLineActionPlotGuid` (0x007EF970) answers the action struct's 0x300C string as written: the line's action sets
+    /// that plot's flag to its test.
+    #[test]
+    fn get_line_action_plot_guid_0x007ef970_names_the_plot_whose_flag_is_set() {
+        let set = flags_set_taking(L {
+            action: C {
+                plot: "plt_den200".into(),
+                flag: 3,
+                test: 1,
+                ..C::default()
+            },
+            ..L::default()
+        });
+        assert_eq!(set, [("plt_den200".to_string(), 3, true)]);
+    }
+
+    /// A line without an action struct answers "" (`JZ` at 0x007EF9B0 to 0x007EF9E9, the string at 0x00ADEF14): its action
+    /// sets no plot flag.
+    #[test]
+    fn get_line_action_plot_guid_0x007ef970_a_line_without_an_action_sets_no_flag() {
+        let l = L::default();
+        assert_eq!(l.action().plot(), "");
+        assert!(flags_set_taking(l).is_empty());
+    }
+
+    /// An action struct without the GUID answers "" (the default stored at 0x007EF9C0): no flag is set, whatever flag and
+    /// test the struct holds, and its script still runs.
+    #[test]
+    fn get_line_action_plot_guid_0x007ef970_an_action_without_a_plot_sets_no_flag() {
+        for test in [0, 1] {
+            let set = flags_set_taking(L {
+                action: C {
+                    script: "yes".into(),
+                    flag: 3,
+                    test,
+                    ..C::default()
+                },
+                ..L::default()
+            });
+            assert!(set.is_empty(), "test {test}");
+        }
+    }
+
+    /// The plot is the action struct's (`PUSH 0x2FB1` at 0x007EF985), not the condition's (0x2FB0): a plot named only in the
+    /// condition is not set, and the action's own is set whatever the condition names.
+    #[test]
+    fn get_line_action_plot_guid_0x007ef970_reads_the_action_not_the_condition() {
+        let condition = C {
+            plot: "plt_cond".into(),
+            flag: 5,
+            test: 0,
+            ..C::default()
+        };
+        assert!(
+            flags_set_taking(L {
+                condition: condition.clone(),
+                ..L::default()
+            })
+            .is_empty()
+        );
+        let set = flags_set_taking(L {
+            condition,
+            action: C {
+                plot: "plt_act".into(),
+                flag: 2,
+                test: 1,
+                ..C::default()
+            },
+            ..L::default()
+        });
+        assert_eq!(set, [("plt_act".to_string(), 2, true)]);
+    }
+
     /// Scripts that note the conversation parameter each script sees when it runs, and answer 1.
     #[derive(Default)]
     struct SeesParameter {
