@@ -51,7 +51,8 @@ use daolib_sys::Clip;
 use paragon_core::gui_tree::Tree;
 use paragon_core::portrait::paper_moves;
 use paragon_core::portrait::{
-    GENDER_FEMALE, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_NEAR, Pose, TAG_PAPERDOLL, refresh_clone, rendering_moves,
+    GENDER_FEMALE, PORTRAIT_CLEAR_COLOR, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_LIGHT_PROBE, PORTRAIT_LIGHT_RIG,
+    PORTRAIT_NEAR, PORTRAIT_SCENE_KEEPS_ALPHA, PORTRAIT_SIZE, Pose, TAG_PAPERDOLL, refresh_clone, rendering_moves,
     static_portrait,
 };
 use paragon_gui::gfx::Image as Picture;
@@ -61,10 +62,6 @@ use std::sync::{Arc, Mutex};
 
 /// The render layer the portrait camera sees (the creature is on it as well as layer 0).
 const LAYER: usize = 1;
-const SIZE: u32 = 146;
-/// The portrait's scene keeps its alpha: `Setup` sets the scene's flag (`ISceneInstance` +0x8C, 0x007F41A4), so each
-/// blended pass's alpha is the larger of the pixel's and the target's (`Draw::apply_state`, 0x004FBFF0).
-const KEEPS_ALPHA: bool = true;
 /// The engine makes a portrait at once (CCCreature::UpdatePortrait 0x006AE2D0 calls PortraitRenderer::Render 0x007F46E0 and
 /// returns), so a member is never seen without one. Here the copy is drawn by Bevy, which compiles the pipelines a new view
 /// or a new material needs in the background and draws nothing with them meanwhile: the picture is read once the copy has
@@ -94,7 +91,7 @@ struct Studio {
     asked: HashSet<u32>,
     /// The one under way.
     current: Option<Current>,
-    /// The global counter of renderers made, as the engine's.
+    /// The count of the renderers set up, as the engine's (`Setup::s_counter` 0x00C3905C).
     counter: u32,
     /// Finished pictures, from the readback.
     done: Arc<Mutex<Vec<(u32, Vec<u8>)>>>,
@@ -110,6 +107,8 @@ fn count_compiling(cache: Res<PipelineCache>, compiling: Res<Compiling>) {
 
 struct Current {
     member: u32,
+    /// The target's name, which becomes the member's `Portrait` token (`paragon_core::portrait::setup`).
+    name: String,
     camera: Entity,
     /// The portrait's own scene (a root in the game's axes) and the figure in it, drawn from the creature's looks
     /// (level.rs's `Sitter`): posed as the engine's clone is (the portrait expression clip at the row's Expression), on the
@@ -188,10 +187,14 @@ fn update_character_portrait(
     }
     chargen.character_portrait_due = false;
     let players = daolib_sys::save::own_characters_dir();
-    let picture = names
-        .0
-        .get(&PAPERDOLL)
-        .and_then(|name| registered.0.lock().unwrap().get(name).map(Picture::png));
+    let picture = names.0.get(&PAPERDOLL).and_then(|name| {
+        registered
+            .0
+            .lock()
+            .unwrap()
+            .get(&name.to_ascii_lowercase())
+            .map(Picture::png)
+    });
     let w = &world.0;
     let hero_name = w
         .get(w.hero())
@@ -490,23 +493,28 @@ fn make(
                 .iter()
                 .all(|d| materials.get(*d).is_ok() || standards.get(*d).is_ok())
     };
-    // A finished picture: registered under a new name, which is the token.
+    // A finished picture: registered under the name its target was set up with, which is the token. `Setup` (0x007F3E20)
+    // hands the token over before the render (0x007F3FD5), the target being live; here it is given once the copy is there
+    // to be asked for. The registry finds a picture by its name in lower case (the texture cache's names have no case).
     let finished: Vec<(u32, Vec<u8>)> = std::mem::take(&mut *studio.done.lock().unwrap());
     for (member, padded) in finished {
+        // The one under way is the one read (one portrait at a time).
+        let Some(c) = studio.current.take() else {
+            continue;
+        };
         // The rows are padded to the GPU's alignment (256 bytes): cut to the picture's.
-        let stride = padded.len() / SIZE as usize;
+        let stride = padded.len() / PORTRAIT_SIZE as usize;
         let rgba: Vec<u8> = padded
             .chunks(stride.max(1))
-            .flat_map(|row| row[..(SIZE as usize * 4).min(row.len())].iter().copied())
+            .flat_map(|row| row[..(PORTRAIT_SIZE as usize * 4).min(row.len())].iter().copied())
             .collect();
-        let tag = who(member).0.to_ascii_lowercase();
-        let name = format!("portrait_{tag}{}", studio.counter);
-        studio.counter += 1;
+        let name = c.name;
+        let key = name.to_ascii_lowercase();
         registered.0.lock().unwrap().insert(
-            name.clone(),
+            key.clone(),
             Picture {
-                width: SIZE,
-                height: SIZE,
+                width: PORTRAIT_SIZE,
+                height: PORTRAIT_SIZE,
                 rgba,
             },
         );
@@ -514,16 +522,14 @@ fn make(
         // PARAGON_PORTRAIT_DUMP=<folder>: each picture as a PNG, for a look.
         if let (Some(dir), Some(picture)) = (
             std::env::var_os("PARAGON_PORTRAIT_DUMP"),
-            registered.0.lock().unwrap().get(&name),
+            registered.0.lock().unwrap().get(&key),
         ) {
             let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), picture.png());
         }
         names.0.insert(member, name);
-        if let Some(c) = studio.current.take() {
-            commands.entity(c.camera).despawn();
-            commands.entity(c.light).despawn();
-            commands.entity(c.scene).despawn();
-        }
+        commands.entity(c.camera).despawn();
+        commands.entity(c.light).despawn();
+        commands.entity(c.scene).despawn();
     }
     // The one under way: the figure drawn and dressed, the frames it needs to draw (the pipelines may still be
     // compiling), then the readback.
@@ -545,7 +551,7 @@ fn make(
                 if let Ok(MeshMaterial3d(handle)) = materials.get(d)
                     && let Some(mut material) = characters.get(handle).cloned()
                 {
-                    material.state = material.state.apply_state(KEEPS_ALPHA);
+                    material.state = material.state.apply_state(PORTRAIT_SCENE_KEEPS_ALPHA);
                     let own = characters.add(material);
                     entity.insert(MeshMaterial3d(own.clone()));
                     current.materials.push(own);
@@ -613,7 +619,10 @@ fn make(
         return;
     }
     let (tag, appearance, gender) = who(member);
-    let female = gender == GENDER_FEMALE;
+    // `PortraitRenderer::Setup` (0x007F3E20): the target's name, and the clone's appearance type and gender, by which its
+    // clips are found.
+    let setup = paragon_core::portrait::setup(&mut studio.counter, &tag, appearance, gender);
+    let female = setup.gender == GENDER_FEMALE;
     let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
     // The appearance's original type (+0x5A), which PlaceCamera compares with the type: none kept is the type itself
     // (`SetAppearanceType` records one when it first changes the type).
@@ -672,7 +681,7 @@ fn make(
         .and_then(|id| {
             install
                 .0
-                .anim_clip(appearance, gender, id)
+                .anim_clip(setup.appearance, setup.gender, id)
                 .or_else(|| Some(format!("default.{}_exp.ani", if female { "hf" } else { "hm" })))
         })
         .and_then(|file| install.0.read(&file).ok())
@@ -694,9 +703,10 @@ fn make(
         ))
         .id();
     // The game's shaders write gamma values, stored as they are: an 8-bit target that is not sRGB, and no tone map.
-    let mut image = Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8Unorm, None);
+    let mut image = Image::new_target_texture(PORTRAIT_SIZE, PORTRAIT_SIZE, TextureFormat::Rgba8Unorm, None);
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let handle = images.add(image);
+    let [red, green, blue, alpha] = PORTRAIT_CLEAR_COLOR;
     let camera = commands
         .spawn((
             Camera3d::default(),
@@ -705,7 +715,7 @@ fn make(
             Msaa::Off,
             Camera {
                 order: -2,
-                clear_color: Color::NONE.into(),
+                clear_color: Color::linear_rgba(red, green, blue, alpha).into(),
                 ..default()
             },
             RenderTarget::Image(handle.clone().into()),
@@ -724,6 +734,7 @@ fn make(
         .id();
     studio.current = Some(Current {
         member,
+        name: setup.name,
         camera,
         scene,
         sitter,
@@ -916,12 +927,12 @@ pub(crate) fn read_rig(mut commands: Commands, install: Option<Res<Install>>, ri
             .ok()
     };
     let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
-    if let Some(rig) = layout("el_lr_new_day2.mmh") {
+    if let Some(rig) = layout(&format!("{PORTRAIT_LIGHT_RIG}.mmh")) {
         for (slot, lamp) in lights.iter_mut().zip(rig.lamps.iter().filter(|l| l.affect_domain == 1)) {
             *slot = (Vec3::from_array(lamp.colour), lamp.radius, Vec3::from_array(lamp.at));
         }
     }
-    let cube = layout("el_lp_outside_day.mmh")
+    let cube = layout(&format!("{PORTRAIT_LIGHT_PROBE}.mmh"))
         .and_then(|probe| probe.probes.first().map(|p| p.cube.clone()))
         .unwrap_or_default();
     info!("portrait: the rig's figure lights {lights:?}, the probe's cube {cube:?}");
@@ -1022,7 +1033,7 @@ mod tests {
             slope_bias: 0,
             alpha_test: None,
         };
-        let blend = hair.apply_state(KEEPS_ALPHA).blend.expect("blended");
+        let blend = hair.apply_state(PORTRAIT_SCENE_KEEPS_ALPHA).blend.expect("blended");
         assert_eq!(
             blend.alpha,
             BlendComponent {

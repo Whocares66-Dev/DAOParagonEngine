@@ -271,6 +271,74 @@ pub fn figure_facing(rotation: f32) -> Vec3 {
     Vec3::from_angle(rotation)
 }
 
+/// What `PortraitRenderer::Setup` names a renderer's target by before the creature's tag (`Setup::s_namePrefix`, the pointer
+/// at 0x00C11C48 to the wide string at 0x00B246B4, pushed at 0x007F3F30).
+pub const PORTRAIT_NAME_PREFIX: &str = "portrait_";
+
+/// The side of a portrait in pixels: `PUSH 0x92` twice for the driver's viewport (0x007F3E91, 0x007F3E96, from the corner
+/// (0, 0) with depths 0.0 to 1.0) and twice for the target `CreateRenderTarget` (0x00847330) makes (0x007F3F8A, 0x007F3F8F).
+pub const PORTRAIT_SIZE: u32 = 0x92;
+
+/// The colour the portrait's off-screen renderer clears its target to: the four floats `Setup` gives
+/// `Renderer::SetClearColor` (0x004597B0), all `FLDZ` (0x007F4165-0x007F4189): black, and transparent.
+pub const PORTRAIT_CLEAR_COLOR: [f32; 4] = [0.0; 4];
+
+/// The portrait scene's flag at +0x8C, which `Setup` sets (`MOV byte ptr [ECX + 0x8c], 0x1`, 0x007F41A4): the scene keeps
+/// its target's alpha, each blended pass leaving the larger of the pixel's and the target's.
+pub const PORTRAIT_SCENE_KEEPS_ALPHA: bool = true;
+
+/// The model the portrait scene's light rig (`portrait_lightrig`, renderer +0x10) is loaded from: the wide string at
+/// 0x00B21D6C (`PUSH` at 0x007F404A), given to the graphics' slot +0x80 at 0x007F4082.
+pub const PORTRAIT_LIGHT_RIG: &str = "el_lr_new_day2";
+
+/// The model the portrait scene's light probe (`portrait_lightprobe`, renderer +0x14) is loaded from: the wide string at
+/// 0x00B21D1C (`PUSH` at 0x007F40AF), given to the graphics' slot +0x80 at 0x007F40EB.
+pub const PORTRAIT_LIGHT_PROBE: &str = "el_lp_outside_day";
+
+/// What `PortraitRenderer::Setup` (0x007F3E20) settles of a new renderer from its creature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setup {
+    /// The render target's name (+0xD4C), which is also the creature's `Portrait` token (creature +0x4C0, slot +0x54 at
+    /// 0x007F3FD5): what the portraits movie asks `img://` for.
+    pub name: String,
+    /// The appearance type the clone's movement controller (+0xA50) is given (`SetAppearanceType` 0x00A63D10 at
+    /// 0x007F3FF4): the creature's own as it stands (+0x58 of its appearance, 0x007F3FE3), not its original one.
+    pub appearance: i32,
+    /// The gender given with it (`CCCreature::GetGender` 0x006A3650 at 0x007F3FE7): the creature's.
+    pub gender: i32,
+}
+
+/// `PortraitRenderer::Setup` (0x007F3E20), what it settles that is no device's: the target's name, [`PORTRAIT_NAME_PREFIX`],
+/// the creature's tag as it stands (+0xB8, `FUN_004c35f0` at 0x007F3F36; no case change) and the count of the renderers
+/// set up before it (`Setup::s_counter` 0x00C3905C, read at 0x007F3F0F and raised at 0x007F3F1C whatever follows,
+/// appended in decimal by `FUN_004c3580` at 0x007F3F4F); and the clone's appearance type and gender, the creature's own.
+/// The name is handed over as the creature's `Portrait` token at once (0x007F3FD5).
+///
+/// The rest of Setup is the app's, by the consts here: a target and a viewport of [`PORTRAIT_SIZE`], cleared to
+/// [`PORTRAIT_CLEAR_COLOR`], in a scene of its own that keeps its alpha ([`PORTRAIT_SCENE_KEEPS_ALPHA`]) with the rig
+/// [`PORTRAIT_LIGHT_RIG`], the probe [`PORTRAIT_LIGHT_PROBE`] and the scene's camera (`SetCamera` 0x00537C60 at
+/// 0x007F4132), the clone in it (its slot +0x104 at 0x007F414C) drawing its level 0 alone
+/// ([`crate::model_node::CLONE_UNAVAILABLE_LEVELS`], 0x007F4009).
+///
+/// Left: the run-once flag (+0xD44, 0x007F3E4F-0x007F3E5B). The exe sets a creature's renderer up once and renders into
+/// the one target after, which the movie shows live under the one name; the app's picture is a copy of the target the
+/// movie loads by name, so each picture is set up anew and takes a new name, or the movie would keep the old copy. The
+/// clone's animation base (`CCObject::CreateAnimBase` 0x00694DB0 with kind 8, 0x007F4000) is the engine's player of the
+/// expression clip: the app's figure plays nothing, its bones are put where the clip has them. The clone kept from the AI
+/// (slot +0x144 with 0 at 0x007F401A, `AIMaster::ClearAILevel` 0x0064B240) and its fade reset (`ResetFade` 0x006951D0):
+/// the app's figure is no object of the world and nothing fades it. Not ported, as shipped play does not reach them: a
+/// camera `operator new` could not make (0x007F3EAF), a scene the graphics did not give (0x007F402D) and a target the
+/// device did not give (0x007F414E).
+pub fn setup(counter: &mut u32, tag: &str, appearance: i32, gender: i32) -> Setup {
+    let count = *counter;
+    *counter = count.wrapping_add(1);
+    Setup {
+        name: format!("{PORTRAIT_NAME_PREFIX}{tag}{count}"),
+        appearance,
+        gender,
+    }
+}
+
 /// The portrait expression clip of a male figure: anim_base 677 (`MOV EBP, 0x2A5`, 0x007F48D3).
 pub const EXPRESSION_CLIP_MALE: i32 = 0x2A5;
 
@@ -1024,6 +1092,86 @@ mod tests {
             a.eye,
             Vec3::new(0.0, (PORTRAIT_DISTANCE_SCALE / f64::from(PORTRAIT_FOV)) as f32, 0.0)
         ));
+    }
+
+    /// Setup (0x007F3E20) names the target the prefix `portrait_` (0x00C11C48, pushed at 0x007F3F30), the creature's tag
+    /// (+0xB8) and the count in decimal (0x007F3F4F).
+    #[test]
+    fn setup_names_the_target_by_the_prefix_the_tag_and_the_count() {
+        assert_eq!(PORTRAIT_NAME_PREFIX, "portrait_");
+        let mut counter = 12;
+        assert_eq!(
+            setup(&mut counter, "gen00fl_alistair", 1, 1).name,
+            "portrait_gen00fl_alistair12"
+        );
+        let mut counter = 0;
+        assert_eq!(setup(&mut counter, TAG_PLAYER, 1, 1).name, "portrait_player0");
+        let mut counter = 0;
+        assert_eq!(
+            setup(&mut counter, "", 1, 1).name,
+            "portrait_0",
+            "an empty tag adds nothing"
+        );
+    }
+
+    /// Setup's concatenation (FUN_004c35f0 at 0x007F3F36) changes no case: the tag is in the name as it stands.
+    #[test]
+    fn setup_puts_the_tag_in_the_name_as_it_stands() {
+        let mut counter = 3;
+        assert_eq!(setup(&mut counter, "Gen00FL_Dog", 1, 1).name, "portrait_Gen00FL_Dog3");
+    }
+
+    /// Setup takes the global count as it was for the name and raises it by one (0x007F3F0F-0x007F3F1F): the first
+    /// renderer takes 0, each later one the next number, whatever the tag, the same creature's too.
+    #[test]
+    fn setup_takes_the_count_and_raises_it_by_one() {
+        let mut counter = 0;
+        assert_eq!(setup(&mut counter, "a", 1, 1).name, "portrait_a0");
+        assert_eq!(counter, 1);
+        assert_eq!(setup(&mut counter, "b", 1, 1).name, "portrait_b1");
+        assert_eq!(setup(&mut counter, "a", 1, 1).name, "portrait_a2");
+        assert_eq!(counter, 3);
+    }
+
+    /// Setup hands the target's name over as the creature's Portrait token (slot +0x54 with +0xD4C at 0x007F3FD5): the
+    /// token is the name itself, so the movie's `img://<token>` asks for the target.
+    #[test]
+    fn setup_gives_one_name_for_the_target_and_the_token() {
+        let mut counter = 7;
+        let made = setup(&mut counter, TAG_PAPERDOLL, 1, 1);
+        assert_eq!(made.name, format!("{PORTRAIT_NAME_PREFIX}{TAG_PAPERDOLL}7"));
+        assert!(!made.name.contains('.'), "a bare name, no extension");
+    }
+
+    /// Setup gives the clone the creature's appearance type as it stands (+0x58, 0x007F3FE3) and its gender (0x007F3FE7),
+    /// as they are (`SetAppearanceType` 0x00A63D10 at 0x007F3FF4), and neither enters the name.
+    #[test]
+    fn setup_gives_the_clone_the_creatures_type_and_gender() {
+        let mut counter = 0;
+        let made = setup(&mut counter, "x", 57, GENDER_FEMALE);
+        assert_eq!((made.appearance, made.gender), (57, GENDER_FEMALE));
+        assert_eq!(made.name, "portrait_x0");
+        let made = setup(&mut counter, "x", APPEARANCE_HUMAN, 1);
+        assert_eq!((made.appearance, made.gender), (APPEARANCE_HUMAN, 1));
+    }
+
+    /// Setup's viewport and target are 0x92 a side (0x007F3E91, 0x007F3E96, 0x007F3F8A, 0x007F3F8F): 146 pixels square.
+    #[test]
+    fn the_portrait_is_146_pixels_square() {
+        assert_eq!(PORTRAIT_SIZE, 146);
+    }
+
+    /// Setup clears the target to four zeros (0x007F4165-0x007F4189): black, with no alpha.
+    #[test]
+    fn the_portrait_is_cleared_to_transparent_black() {
+        assert_eq!(PORTRAIT_CLEAR_COLOR, [0.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// Setup loads the rig from `el_lr_new_day2` (0x007F404A) and the probe from `el_lp_outside_day` (0x007F40AF).
+    #[test]
+    fn the_portrait_scene_is_lit_by_the_day_rig_and_the_outside_probe() {
+        assert_eq!(PORTRAIT_LIGHT_RIG, "el_lr_new_day2");
+        assert_eq!(PORTRAIT_LIGHT_PROBE, "el_lp_outside_day");
     }
 
     /// Fixture: how far a float round trip may be from its value.
