@@ -170,6 +170,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00509870,Graphics::MaterialInternalParamTemp::SetUsage,cannot,False,False,b1-1113-033001-28440,1.43,2.8
 0x00509FB0,Graphics::MaterialEffectParamTemp::Build,changed,True,False,b5-1113-103051-30288,3.15,8.9
 0x0050F0B0,Graphics::MaterialArtVector4f::GetType,cannot,False,False,b2-1113-141332-18144,1.32,2.8
+0x005111B0,GUI::ScaleformManager::ResizeView,changed,True,,b7-1115-224136-7880,1.72,3.9
 0x00511940,GUI::ScaleformManager::StopMovie,changed,True,,b5-1115-203459-7880,2.59,5.0
 0x00511990,GUI::ScaleformManager::HideMovie,changed,True,False,b4-1113-114857-18144,3.23,12.6
 0x005119F0,GUI::ScaleformManager::PlayOutro,changed,True,False,b6-1113-110440-18144,2.15,6.5
@@ -228,6 +229,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00522BF0,GUI::GUIManager::PlaySound,changed,True,,b8-1115-081337-49640,1.31,2.7
 0x00522C30,GUI::GUIManager::PlayGUISound,changed,True,,b8-1115-081337-49640,1.94,4.9
 0x00522DC0,GUI::GUIManager::StopGUISound,cannot,True,False,b1-1113-012715-46964,2.19,7.1
+0x00523880,FloatyLayer::Get,changed,False,,b5-1115-224238-7880,0.42,1.3
 0x00523900,GUI::GUISystem::SetGuiVisible,cannot,False,False,b3-1113-103538-30288,0.83,2.2
 0x00523940,GUI::GUISystem::HandleMessage_SetCursorMessage,changed,True,True,b2-1112-211435-10424,2.54,3.4
 0x00523960,GUI::GUISystem::SetCursor,changed,True,False,b2-1112-211435-10424,1.54,6.1
@@ -600,6 +602,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0060EA60,GUI::DragonAgeGUISystem::SetGuiHighlight,changed,False,,b7-1115-023038-46700,0.67,2.2
 0x0060EAE0,GUI::DragonAgeGUISystem::SetAllGuiHighlights,changed,False,,b7-1115-023038-46700,0.71,2.0
 0x0060ED40,GUI::DragonAgeGUISystem::HandleMessage_InvokeCallbackMessage,changed,True,,fork-guisystem,,
+0x0060EE60,GUI::DragonAgeGUISystem::SelectAdjacentCharacter,changed,True,,b4-1115-224207-7880,3.87,7.8
 0x0060F1E0,GUI::DragonAgeGUISystem::PopFullScreen,changed,True,,b9-1115-152555-7880,1.28,2.5
 0x0060F240,GUI::DragonAgeGUISystem::PopAllFullScreens,same,False,,fork-guisystem,,
 0x0060F270,GUI::DragonAgeGUISystem::HandleMessage_PopGUIScreenMessage,same,False,,fork-guisystem,,
@@ -764,12 +767,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0063B9A0,ScriptBackend::SetFollowerState,changed,True,,b9-1114-232528-44076,2.54,2.2
 0x0063BFA0,GUI::GUIFloatyLayer::CalcDistanceScale,changed,True,,b6-1115-034521-33612,1.15,4.6
 0x0063C020,GUI::GUIFloatyLayer::CalcNearScale,changed,False,,b6-1115-034521-33612,0.45,1.2
+0x0063C0A0,GUI::GUIFloatyLayer::WorldToStage,changed,True,,b5-1115-224238-7880,1.37,3.7
 0x0063C260,GUI::GUIFloatyLayer::DisplayStatusMessage,changed,False,,b1-1115-033840-33612,0.64,1.5
 0x0063C320,GUI::GUIFloatyLayer::HasDescriptionFloaty,changed,True,True,b5-1113-112805-18144,0.86,3.8
 0x0063C3F0,GUI::GUIFloatyLayer::CountFloatiesOfKind,changed,True,True,b5-1113-112805-18144,0.71,3.6
+0x0063CDE0,GUI::GUIFloatyLayer::ReleaseFloaty,changed,False,,b5-1115-224238-7880,0.59,1.5
+0x0063DD00,GUI::GUIFloatyLayer::RemoveFloaty,changed,False,,b5-1115-224238-7880,0.3,0.9
 0x0063DD70,ObjectMap::EraseAllWithValue,same,False,,by-hand-1114,0.0,0.0
 0x0063E4A0,GUI::GUIFloatyLayer::CreateFloaty,changed,True,True,b5-1113-112805-18144,0.8,3.3
 0x0063E530,GUI::GUIFloatyLayer::AddFloaty,changed,True,False,b5-1113-115431-18144,2.56,9.0
+0x0063E5B0,GUI::GUIFloatyLayer::Update,changed,True,,b5-1115-224238-7880,4.12,5.0
 0x0063FAF0,GUI::GUIFloatyLayer::AddMessageFloaty,changed,True,True,b5-1113-115431-18144,0.85,3.6
 0x0063FB80,GUI::GUIFloatyLayer::SignalDamage,changed,True,True,b5-1113-115431-18144,0.94,3.2
 0x0063FCF0,GUI::GUIFloatyLayer::ShowFloatyIcon,changed,True,True,b5-1112-204331-10424,2.23,3.8
@@ -854,6 +861,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064C310,GroupHostility::Load,cannot,False,,b4-1114-120950-2456,0.0,0.0
 0x0064C420,ScreenFade::SetBlurState,changed,False,,b12-1115-171944-7880,0.43,1.3
 0x0064C5A0,FadeEffects::SetColorFade,changed,False,,b3-1115-203816-7880,0.28,1.0
+0x0064CB50,GameModePregame::Enter,changed,True,,b7-1115-224136-7880,6.11,9.3
 0x0064DC00,GUI::ShowContainerGUIMessage::ForScript_OpenInventory,changed,True,True,b5-1112-204331-10424,1.34,1.8
 0x0064DD60,CVirtualMachineCommands::ExecuteCommand,changed,True,,b4-1115-061336-49640,2.76,3.6
 0x0064E960,ScriptCommand::GETLOWRESTIMER,changed,False,,b12-1115-013144-44076,1.2,1.8
@@ -2075,6 +2083,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C6520,GameModeLoading::Worker,changed,True,,b9-1115-203656-7880,7.57,14.1
 0x006C6D90,GameModeLoading::AcceptData,changed,False,,b2-1115-220855-7880,0.67,1.8
 0x006C7380,GameModeLoading::UpdateAreaTransition,changed,True,,b6-1115-220120-7880,3.45,6.3
+0x006C76F0,GameModeLoading::UpdateGameLoad,changed,True,,b7-1115-224136-7880,4.15,7.4
 0x006C8420,GameModeLoading::UpdateLightLoading,changed,False,,b4-1115-114345-49640,1.24,2.4
 0x006C8720,GameModeLoading::RemovePartyFromArea,changed,True,,b5-1115-040701-33612,1.35,4.2
 0x006C8800,GameModeLoading::UpdateAreaListSwap,changed,True,,b6-1115-220120-7880,3.53,6.4
@@ -2144,6 +2153,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006DC200,GameModeMovie::Update,changed,False,,b2-1115-191944-7880,0.65,1.2
 0x006DC660,GameModeMovie::QueueMovie,changed,False,,b10-1115-080655-49640,0.7,1.4
 0x006DC680,ScriptBackend::ForScript_PlayMovie,changed,True,,b10-1115-080655-49640,3.52,4.7
+0x006DC730,GameModeMovie::PlayStartupMovies,changed,False,,b7-1115-224136-7880,0.66,2.3
 0x006DC880,Input::AllowModes,changed,False,,b7-1115-202023-7880,0.42,1.6
 0x006DC8C0,Input::AllowInputModes,changed,False,,b7-1115-202023-7880,0.42,1.6
 0x006DC900,Input::RegisterInputMessages,changed,False,,b7-1115-202023-7880,2.76,3.9
@@ -2286,6 +2296,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007098C0,GUI::GUIPopupLayer::HandleMessage_ScriptDialogResultMessage,changed,True,True,b3-1112-222558-10424,3.41,8.6
 0x00709C30,GUI::GUIPopupLayer::GUIPopupLayer,changed,True,True,b4-1112-213158-10424,4.38,6.2
 0x0070A9B0,Rect::ContainsPointWithMargin,changed,True,False,b1-1112-204903-10424,14.67,11.5
+0x0070AB00,GameModeExplore::FlagSteeringReset,changed,False,,b7-1115-224136-7880,0.3,0.9
 0x0070AB20,GameModeExplore::AimRingEffect,changed,True,,b8-1115-214757-7880,0.67,1.8
 0x0070AB60,GameModeExplore::ResetAbilityTargeting,changed,False,,b8-1115-214757-7880,0.35,1.1
 0x0070B4E0,GameModeExplore::IsInTargetingMode,changed,False,,b8-1115-214757-7880,1.71,1.2
@@ -2304,6 +2315,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070C100,GameModeExplore::HandleMessage_CenterOnObjectUnderCursorMessage,changed,True,,b8-1115-211005-7880,0.92,2.6
 0x0070C140,GameModeExplore::HandleMessage_CenterOnObjectMessage,changed,False,,b8-1115-211005-7880,0.21,0.7
 0x0070C7D0,GameModeExplore::GetTargetingStartObjectId,changed,True,,b3-1115-155639-7880,1.47,3.4
+0x0070C900,GameModeExplore::SetDragSelectHighlight,changed,True,,b4-1115-224207-7880,1.47,2.8
 0x0070C970,GameModeExplore::AttackTargetById,changed,False,,b8-1115-214757-7880,0.5,1.3
 0x0070C9A0,GameModeExplore::HandleMessage_MoveCharacterToLocationMessage,changed,True,,b12-1115-163341-7880,2.21,4.6
 0x0070CAD0,GameModeExplore::GetPrimaryActionKind,changed,True,,b12-1115-220136-7880,2.84,3.2
@@ -2317,6 +2329,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070EE90,GameModeExplore::HandleMessage_SelectPreviousCreatureTargetMessage,changed,True,,b6-1115-165738-7880,1.35,2.7
 0x0070EF20,GameModeExplore::IsHostileTargetCandidate,changed,True,,b10-1115-161126-7880,2.58,4.8
 0x0070EFA0,GameModeExplore::IsUsableObjectCandidate,changed,False,,b10-1115-161126-7880,0.18,0.6
+0x0070F030,GameModeExplore::AimRecordValid,changed,True,,b1-1115-225328-7880,1.25,3.3
+0x0070F090,GameModeExplore::AimObjectValid,changed,False,,b1-1115-225328-7880,0.38,1.1
 0x0070F2F0,GameModeExplore::GetHostileTargetOfCreature,changed,False,,b12-1115-220136-7880,1.32,2.3
 0x0070F400,GameModeExplore::HandleMessage_SelectNextHostileTargetMessage,changed,True,,b6-1115-165738-7880,1.08,2.2
 0x0070F480,GameModeExplore::HandleMessage_SelectPreviousHostileTargetMessage,changed,True,,b6-1115-165738-7880,1.07,2.0
@@ -2324,8 +2338,17 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070F580,GameModeExplore::HandleMessage_SelectPreviousUsableObjectMessage,changed,True,,b6-1115-165738-7880,1.27,2.4
 0x0070F600,GameModeExplore::UpdateCursorShape,changed,True,,b11-1115-193923-7880,5.12,8.8
 0x00710B60,GameModeExplore::GetHostileTargetOfCreatureId,changed,False,,b12-1115-220136-7880,1.01,1.4
+0x00710B90,GameModeExplore::MarkAimedArea,changed,True,,b1-1115-225328-7880,4.18,8.2
+0x00710F80,GameModeExplore::UpdateAim,changed,True,,b1-1115-225328-7880,2.6,5.1
+0x007113F0,GameModeExplore::EndTargeting,changed,True,,b1-1115-225328-7880,2.36,4.6
 0x00711480,GameModeExplore::Leave,changed,True,,by-hand-1114,0.0,0.0
+0x007121E0,GameModeExplore::RebuildDragSelection,changed,True,,b4-1115-224207-7880,2.47,5.2
+0x00712DE0,GameModeExplore::HandleMessage_SelectHostileUnderCursorMessage,changed,False,,b2-1115-231017-7880,0.66,2.1
 0x00712F90,GameModeExplore::Update,changed,True,,b6-1115-183359-7880,4.87,9.5
+0x007132B0,GameModeExplore::HandleMessage_PerformPrimaryActionOnTargetUnderCursorMessage,changed,False,,b2-1115-231017-7880,0.43,1.3
+0x00713300,GameModeExplore::HandleMessage_PerformSecondaryActionOnTargetUnderCursorMessage,changed,False,,b2-1115-231017-7880,0.52,1.6
+0x00713350,GameModeExplore::HandleMessage_PerformDefaultActionOnTargetMessage,changed,False,,b2-1115-231017-7880,0.21,0.8
+0x00713390,GameModeExplore::HandleMessage_PerformSecondaryActionOnTargetMessage,changed,False,,b2-1115-231017-7880,0.2,0.7
 0x00713F00,GuiExternal::IgnoreItemRequirements,changed,True,,fork-fscommand,,
 0x00713FE0,GuiExternal::CanLevelUpFromCharacterSheet,changed,True,,fork-fscommand,,
 0x007140C0,GuiExternal::GetGender,changed,True,,fork-fscommand,,
@@ -2843,6 +2866,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00763C90,PlayerSteering::StopIfNoInput,changed,False,,b10-1115-173553-7880,0.29,0.8
 0x00763CD0,PlayerSteering::UpdateDirection,changed,True,False,b2-1112-192329-21452,4.34,12.8
 0x00764020,PlayerSteering::MoveToPoint,changed,True,,b4-1115-021450-46700,2.14,4.7
+0x00764150,PlayerSteering::Update,changed,False,,b6-1115-230348-7880,0.84,2.3
 0x007645D0,StatsFloaty::IsKind,changed,True,True,b5-1113-115431-18144,0.49,2.9
 0x007645F0,MessageFloaty::IsKind,changed,True,True,b5-1113-123835-18144,0.46,5.1
 0x00764600,MessageFloaty::HasStyle,changed,True,True,b5-1113-123835-18144,0.46,4.7
@@ -2866,9 +2890,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00765960,GameModePartyPicker::HandleMessage_ExitPartyPickerMessage,changed,True,,b1-1115-140639-7880,0.98,2.2
 0x00765990,GameModePartyPicker::HandleMessage_PanCameraLeftMessage,changed,True,,b9-1115-141813-7880,2.68,5.1
 0x007659E0,GameModePartyPicker::HandleMessage_PanCameraRightMessage,changed,False,,b2-1115-150758-7880,0.3,1.0
+0x00765F90,PartyPickerEntry::PlaceEffect,changed,False,,b4-1115-224207-7880,0.4,1.2
 0x00766040,GameModePartyPicker::SelectEntry,changed,True,,b8-1115-114251-49640,3.4,6.2
 0x007661B0,GameModePartyPicker::DeselectEntry,changed,False,,b8-1115-114251-49640,4.02,1.7
 0x007662A0,GameModePartyPicker::CreateStageClone,changed,True,,b2-1115-150758-7880,10.33,15.9
+0x00766AB0,GameModePartyPicker::SetOpeningPoses,changed,True,,b4-1115-224207-7880,2.34,5.1
 0x00766C10,GameModePartyPicker::ApplyPartyChanges,changed,False,,b8-1115-114251-49640,3.79,3.1
 0x00767060,GameModePartyPicker::HandleMessage_SubmitPartyChangesMessage,changed,False,,b1-1115-140639-7880,0.35,0.9
 0x007672C0,GameModePartyPicker::SetStageCamera,changed,True,,b2-1115-150758-7880,2.95,5.6
@@ -3394,7 +3420,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007D6140,EC::Cutscene::Actor::UpdateFollowerAniHack,cannot,False,,b4-1115-220022-7880,4.15,7.4
 0x007D7180,EC::Cutscene::Actor::CollectDependencies,changed,False,,b4-1115-220022-7880,0.38,0.9
 0x007D7210,EC::Cutscene::Actor::ActionLinkToActor::CollectDependencies,changed,False,,b4-1115-220022-7880,0.29,0.6
+0x007D7E00,CutscenePlayer::MoveHenchmanActorsToEnd,changed,False,,b11-1115-230309-7880,0.43,1.4
+0x007D80A0,CutscenePlayer::MoveCrustActorsToEnd,changed,False,,b11-1115-230309-7880,0.26,0.9
 0x007D8180,EC::Cutscene::Actor::AddBlendGad,changed,False,,b2-1115-213010-7880,0.71,2.3
+0x007D81E0,EC::Cutscene::Actor::AddExtendedGad,changed,False,,b11-1115-230309-7880,0.29,0.9
+0x007D8240,EC::Cutscene::Actor::ApplyBlendGads,changed,True,,b11-1115-230309-7880,2.21,5.9
+0x007D84A0,EC::Cutscene::Actor::ApplyExtendedGads,changed,True,,b11-1115-230309-7880,1.82,3.7
 0x007D8920,EC::Cutscene::Actor::Reset,changed,True,,b8-1115-191729-7880,5.28,9.8
 0x007D91A0,EC::Cutscene::Actor::ActionSound::~ActionSound,changed,True,,b4-1115-203631-7880,2.21,4.3
 0x007D92E0,EC::Cutscene::Actor::ActionPlayAnimation::ApplyGadStep,changed,True,,b2-1115-213010-7880,2.66,5.2
@@ -3662,6 +3693,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0086B510,D3DDriver::D3DGraphicsDriver::SetMaxAnisotropy,changed,True,False,b2-1113-145652-18144,0.88,3.8
 0x0086B520,D3DDriver::D3DGraphicsDriver::GetMaxAnisotropy,changed,True,False,b2-1113-145652-18144,0.56,2.6
 0x0087C950,InputMapper::CollectMessages,changed,True,,b5-1115-195459-7880,3.41,6.1
+0x0087DAC0,Input::DeviceStates::InitEvents,cannot,False,False,b6-1115-230348-7880,1.51,4.1
 0x0087DFA0,ECInput::RawInputWin32::GetModifierMask,changed,False,,b9-1115-200932-7880,0.27,0.9
 0x0087E080,ECInput::RawInputWin32::IsKeyDownWithModifiers,changed,True,,b5-1115-195459-7880,1.63,2.6
 0x0087E0E0,ECInput::RawInputWin32::QueryMouseState,changed,False,,b5-1115-211146-7880,0.47,1.4
@@ -3700,9 +3732,14 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x008937F0,Input::AddBindingPair,changed,True,,b1-1115-222233-7880,1.1,2.3
 0x00893BA0,Eclipse::GroupedInputMappings::TakeKey,changed,True,,b3-1115-220041-7880,1.39,2.7
 0x00893D70,Eclipse::GroupedInputMappings::ClearKeys,changed,False,,b3-1115-220041-7880,0.26,0.8
+0x00894530,Eclipse::GroupedInputMappings::AddAction,changed,False,,b6-1115-230348-7880,0.41,1.2
 0x00894710,Eclipse::GroupedInputMappings::GetKeyText,changed,False,,b3-1115-002105-44076,0.41,1.2
 0x00894BB0,Eclipse::GroupedInputMappings::AddMapping,changed,False,,b3-1115-220041-7880,0.69,1.8
+0x00894C40,Eclipse::GroupedInputMappings::AddInputMapping,changed,False,,b6-1115-230348-7880,0.5,1.5
 0x00894CC0,Eclipse::GroupedInputMappings::SetKey,changed,False,,b3-1115-220041-7880,0.45,1.3
+0x00895580,Eclipse::GroupedInputMappings::LoadFromConfig,changed,False,,b12-1115-225116-7880,0.57,1.9
+0x00895980,Eclipse::GroupedInputMappings::SaveToConfig,changed,False,,b12-1115-225116-7880,0.44,1.1
+0x00895F10,Input::RegisterInputNames,changed,False,,b6-1115-230348-7880,0.76,1.5
 0x0094F280,,same,False,,fork-497-picker,,
 0x00952150,,same,False,,fork-497-picker,,
 0x00955F90,,same,False,,fork-497-picker,,

@@ -3072,6 +3072,20 @@ mod tests {
         assert!(p.is_some_and(|p| near(p, Vec3::new(10.0, 1.0, 1.0))), "{p:?}");
     }
 
+    /// FCOMP at 0x007D8559 with a NaN weight is unordered (C0 and C3 both set), so the JNZ at 0x007D8563 is taken: the entry
+    /// goes to AddBlendGad, never down the direct path, so the actor does not gain the entry's position as stored.
+    #[test]
+    fn apply_extended_gads_0x007d84a0_a_nan_weight_is_not_applied_directly() {
+        let travel = Vec3::new(5.0, 0.0, 0.0);
+        let entry = extended(travel, Quat::IDENTITY, Some(f32::NAN));
+        let mut placed = Some(standing_at());
+        let mut blend = Vec::new();
+        cross_twenty(&mut placed, Quat::IDENTITY, &[entry], &mut blend);
+        let p = placed.unwrap().position;
+        assert!(!near(p, standing_at().position + travel), "{p:?}");
+        assert!(blend.is_empty(), "the crossing clears the list");
+    }
+
     /// 0x007D85C9: the direct entries are applied from the list's start to its end, each from where the one before left the
     /// actor, so the second turn multiplies onto the first: `second x first x current` under an unturned stage.
     #[test]
