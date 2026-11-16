@@ -9303,6 +9303,114 @@ mod gff4_read_list_by_id_tests {
 }
 
 #[cfg(test)]
+mod gff4_list_element_byte_tests {
+    //! `Gff4::BlockRef::GetListElementByte` (0x0047C940): element i of a list is the byte at 4 + i * the element type's size
+    //! in the list's block, 0 where the struct has no such list or the byte lies past the block. Paragon reads the list
+    //! whole ([`Gff4Node::list_bytes`]) and its callers take element i from it.
+    use super::conversation_end_plot_guid_tests::{Field, file};
+    use super::{Element, Gff4};
+
+    /// A GFF4 field's flag: the field holds a list (DAOLib dao/core/Gff4.h `kList`).
+    const LIST: u32 = 0x8000;
+    /// The byte list's field id, the 16-bit list's, and one the root does not list.
+    const BYTES: u32 = 100;
+    const WORDS: u32 = 101;
+    const ABSENT: u32 = 102;
+
+    /// A file whose root holds a U8 list of `bytes` (field 100) and a U16 list of `words` (field 101). Each field's slot is
+    /// the list's offset in the data; a list is its count dword, then its elements. The words' list follows the bytes'.
+    fn with_lists(bytes: &[u8], words: &[u16]) -> Gff4 {
+        let root: &[Field] = &[
+            (BYTES, Element::U8 as u32 | (LIST << 16), 0),
+            (WORDS, Element::U16 as u32 | (LIST << 16), 4),
+        ];
+        let bytes_at = 8u32;
+        let words_at = bytes_at + 4 + bytes.len() as u32;
+        let mut data = bytes_at.to_le_bytes().to_vec();
+        data.extend(words_at.to_le_bytes());
+        data.extend((bytes.len() as u32).to_le_bytes());
+        data.extend_from_slice(bytes);
+        data.extend((words.len() as u32).to_le_bytes());
+        for w in words {
+            data.extend(w.to_le_bytes());
+        }
+        Gff4::parse(&file(&[(b"ROOT", 8, root)], &data)).expect("a GFF4 file")
+    }
+
+    /// Element i as a caller takes it from the list read whole: the byte at i, 0 where the list has none.
+    fn element(list: &[u8], i: usize) -> u8 {
+        list.get(i).copied().unwrap_or(0)
+    }
+
+    /// A list the struct does not have (`FindChild` 0x004D9DB0 false, JZ at 0x0047C95E) reads 0 at every index
+    /// (XOR AL,AL at 0x0047C990).
+    #[test]
+    fn get_list_element_byte_0x0047c940_a_missing_list_reads_zero() {
+        let gff = with_lists(&[5, 6, 7], &[]);
+        let root = gff.root().expect("the top struct");
+        let absent = root.bytes(ABSENT);
+        assert!(absent.is_empty());
+        for i in 0..7 {
+            assert_eq!(element(&absent, i), 0);
+        }
+    }
+
+    /// Element i is the byte at 4 + i * size (IMUL at 0x0047C971, ADD EAX,0x4 at 0x0047C97C): the count dword is
+    /// skipped, so element 0 is the first byte saved, not the count.
+    #[test]
+    fn get_list_element_byte_0x0047c940_skips_the_count_dword() {
+        let gff = with_lists(&[5, 6, 7], &[]);
+        let list = gff.root().expect("the top struct").bytes(BYTES);
+        assert_eq!(list, [5, 6, 7]);
+        assert_eq!(element(&list, 0), 5);
+        assert_eq!(element(&list, 2), 7);
+    }
+
+    /// The stride is the list's element type's size (`GetTypeSizeFwd` 0x004DAB10 on the ref's type): a byte list's
+    /// elements are consecutive bytes, and a 16-bit list's element i starts at byte 2 * i, its low byte first.
+    #[test]
+    fn get_list_element_byte_0x0047c940_strides_by_the_element_type_size() {
+        let gff = with_lists(&[1, 2, 3, 4], &[0x0102, 0x0304]);
+        let root = gff.root().expect("the top struct");
+        let bytes = root.bytes(BYTES);
+        for i in 0..4 {
+            assert_eq!(element(&bytes, i), i as u8 + 1);
+        }
+        let words = root.list_bytes(WORDS, Element::U16);
+        assert_eq!(words, [0x02, 0x01, 0x04, 0x03]);
+        assert_eq!(element(&words, 2), 0x04);
+    }
+
+    /// A byte past the list's block reads 0 (`ReadByteChecked` 0x00479AB0: offset + 1 > block size, JA at 0x00479ABA, XOR
+    /// AL,AL at 0x00479AC9), never the count or the elements of the list that follows it in the file. An empty list
+    /// reads 0 at index 0.
+    #[test]
+    fn get_list_element_byte_0x0047c940_past_the_list_reads_zero() {
+        let gff = with_lists(&[9, 8], &[0x0707, 0x0707]);
+        let list = gff.root().expect("the top struct").bytes(BYTES);
+        assert_eq!(list.len(), 2);
+        for i in 2..7 {
+            assert_eq!(element(&list, i), 0);
+        }
+        let empty = with_lists(&[], &[0x0707]);
+        let none = empty.root().expect("the top struct").bytes(BYTES);
+        assert!(none.is_empty());
+        assert_eq!(element(&none, 0), 0);
+    }
+
+    /// An element in range is its stored byte unchanged, every value included: 0xFF reads 0xFF and 0 reads 0 (the
+    /// byte `ReadByte` 0x0062A1A0 loads at 0x0062A1AB, returned in AL).
+    #[test]
+    fn get_list_element_byte_0x0047c940_returns_the_stored_byte_unchanged() {
+        let gff = with_lists(&[0xFF, 0, 0x80, 0x7F], &[]);
+        let list = gff.root().expect("the top struct").bytes(BYTES);
+        assert_eq!(list, [0xFF, 0, 0x80, 0x7F]);
+        assert_eq!(element(&list, 0), 0xFF);
+        assert_eq!(element(&list, 1), 0);
+    }
+}
+
+#[cfg(test)]
 mod conversation_line_has_cut_tests {
     //! `Conversation::LineHasCut` (0x007EFC30): a line has a cut where its ConversationLineCut reference is not -1.
     use super::Conversation;
