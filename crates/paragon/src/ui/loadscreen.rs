@@ -140,10 +140,11 @@ fn spawn_backdrop(mut commands: Commands) {
 }
 
 impl LoadScreen {
-    /// The world is not drawn: the scene is up, and not yet in its Outro. The world shows from the Outro's start (the
-    /// scene's Hide gives world rendering back first, 0x00A55910), the movie fading over it.
+    /// The world is not drawn: the scene is up, its show switched the drawing off (`GUIScene::OnShow` 0x00A55820, the
+    /// world-off bit of its `b`: Loading and LightLoading, not the world map), and it is not yet in its Outro. The world
+    /// shows from the Outro's start (the scene's Hide gives world rendering back first, 0x00A55910), the movie fading over it.
     pub fn world_hidden(&self) -> bool {
-        self.up && !(self.outro && self.movie)
+        self.up && paragon_core::scenes::gui_scene_on_show(self.kind.b()).world_off && !(self.outro && self.movie)
     }
 }
 
@@ -267,6 +268,21 @@ mod tests {
         assert_eq!(map.leave, SceneLeave::CloseScreen);
         assert!(!map.world_on);
         assert!(map.book_back_off);
+    }
+
+    /// `GUIScene::OnShow` (0x00A55820) switches the world off only for a scene whose b has bit 1 (0x00A55850): Loading and
+    /// LightLoading hide the world while up, the world map serving as the load screen (b 8) leaves it drawn.
+    #[test]
+    fn gui_scene_on_show_0x00a55820_hides_the_world_only_for_the_world_off_scenes() {
+        for (kind, hidden) in [(Kind::Town, true), (Kind::Light, true), (Kind::WorldMap, false)] {
+            let screen = LoadScreen {
+                up: true,
+                kind,
+                ..LoadScreen::default()
+            };
+            assert_eq!(screen.world_hidden(), hidden, "{kind:?}");
+        }
+        assert!(!LoadScreen::default().world_hidden(), "no scene up");
     }
 
     /// A scene with the outro bit (4, tested at 0x00A55934) is not dropped by its close: the movie plays its Outro (GUI

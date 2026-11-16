@@ -3187,8 +3187,11 @@ fn drive(
             // has bit 2 (the test at 0x00A55883): `pointer::scene_b`, the character record, the journal, the map, the store and
             // the skills' and spells' `abilities` (b = 10), the saving screen (b = 6) and the achievement popup (b = 2). Closing a screen resets `started`, so it is
             // every show of the scene, as the exe's.
-            if pointer::scene_b(&movie.name) & pointer::SCENE_B_CLICK != 0 {
-                sounds.push(2, "Click");
+            if paragon_core::scenes::gui_scene_on_show(pointer::scene_b(&movie.name)).click {
+                sounds.push(
+                    paragon_core::scenes::SCENE_SHOW_SOUND_ROW,
+                    paragon_core::scenes::SCENE_SHOW_SOUND,
+                );
             }
             gui.invoke("_root", "StartSceneFromGame", &[]);
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
