@@ -15,6 +15,7 @@
 
 use super::portrait::fit_distance;
 use super::tree::{Screen, Tree};
+use crate::ai_slice::SECONDS_PER_MS;
 use crate::camera_rig::Rig;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
@@ -60,9 +61,6 @@ const TURN_SPEED: f32 = 25.0;
 /// constructor 0x007BFE10 hands `FromYawPitchRoll` for +0x120 (0x007BFF96). The book's paperdolls keep it until a
 /// button or a drag turns them; creation's `Setup` replaces it with its waypoint's.
 pub const CONSTRUCTED_YAW: f32 = 30.0;
-/// The buttons' handlers take the frame's time in milliseconds and scale it to seconds (the last factor of the yaw, the
-/// double at 0x00AE7118: `FMUL` at 0x007B233A in 0x007B2310 and at 0x007B23CC in 0x007B23A0).
-const SECONDS_PER_MS: f32 = 0.001;
 /// The first of the idle twitch's animations, the id the figure is asked to play (0x007B4BB0: `rand() % 5 + 0x280`, the
 /// `ADD EDI, 0x280` at 0x007B4C00).
 const TWITCH_FIRST_ANIMATION: i32 = 0x280;
@@ -105,6 +103,15 @@ pub fn update_runs(tree: &Tree) -> bool {
         FRONT_END_GAME => matches!(tree.screen, Screen::Inventory | Screen::CharacterRecord),
         _ => false,
     }
+}
+
+/// The degrees a turn button turns the figure in a frame of `frame_ms` milliseconds (the graphics' +0x48, a double the
+/// handler stores as a float, 0x007B231C): `HandleMessage_RotatePaperdollLeftMessage` (0x007B2310) multiplies it by the
+/// speed [`TURN_SPEED`] (+0x11C, `FMUL float` at 0x007B2327) and by the double 0.001 at 0x00AE7118 ([`SECONDS_PER_MS`],
+/// `FMUL double` at 0x007B233A) on the x87 stack, rounded to a float once (`FSTP float` at 0x007B2340). `Right`
+/// (0x007B23A0) negates the time first (`FCHS` at 0x007B23B7): its turn is this of the negated time.
+pub fn button_turn(frame_ms: f32) -> f32 {
+    (f64::from(frame_ms) * f64::from(TURN_SPEED) * SECONDS_PER_MS) as f32
 }
 
 /// The wait to a twitch from a draw of the C runtime's `rand`: the draw modulo [`TWITCH_WAIT_SPAN`], whole seconds, and
@@ -398,8 +405,8 @@ impl Paperdoll {
             }
             // `RotatePaperdollLeftMessage` (0x007B2310) turns by the frame's time times the speed (+0x11C) times 0.001
             // about the vertical, `Right` (0x007B23A0) by the negation: the Left button is the positive turn.
-            "RotatePaperdollLeft" => self.turn(frame_ms * TURN_SPEED * SECONDS_PER_MS),
-            "RotatePaperdollRight" => self.turn(-(frame_ms * TURN_SPEED * SECONDS_PER_MS)),
+            "RotatePaperdollLeft" => self.turn(button_turn(frame_ms)),
+            "RotatePaperdollRight" => self.turn(button_turn(-frame_ms)),
             // The movies (inventory, character record and creation: `onMouseDrag`) send the mouse's change in x and then
             // in y, each already scaled; the engine turns the figure by the negation of the first about the vertical, and
             // the second is the camera's pitch change in degrees (0x007B2430 reads the message's floats at +4 and +8).
@@ -588,9 +595,50 @@ mod tests {
         assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
         assert_eq!(
             stage.orientation,
-            given * Quat::from_yaw_pitch_roll(1000.0 * TURN_SPEED * SECONDS_PER_MS, 0.0, 0.0),
+            given * Quat::from_yaw_pitch_roll(TURN_SPEED, 0.0, 0.0),
             "the button's turn is multiplied onto the turn stored"
         );
+    }
+
+    /// 0x007B2310 multiplies the frame's time by the speed (+0x11C) and the double 0.001 on the x87 stack and rounds to a
+    /// float once (0x007B2340): a second's frame turns exactly the speed, not a float's 0.001 off it (25.000002).
+    #[test]
+    fn rotate_paperdoll_left_0x007b2310_turns_the_time_times_the_speed_rounded_once() {
+        assert_eq!(button_turn(1000.0), TURN_SPEED);
+        assert_eq!(button_turn(-1000.0), -TURN_SPEED, "Right's FCHS first (0x007B23B7)");
+        assert_eq!(button_turn(0.0), 0.0);
+    }
+
+    /// 0x007B2310 builds `FromYawPitchRoll(angle, 0, 0)`: from no turn at all, the figure is turned by the angle about
+    /// the vertical and by nothing else, the positive way.
+    #[test]
+    fn rotate_paperdoll_left_0x007b2310_is_a_positive_yaw_alone() {
+        let mut stage = doll();
+        stage.set_orientation(Quat::IDENTITY);
+        assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
+        assert_eq!(stage.orientation, Quat::from_yaw_pitch_roll(TURN_SPEED, 0.0, 0.0));
+        assert!((stage.orientation.yaw() - TURN_SPEED).abs() < 1e-3);
+    }
+
+    /// 0x007B2310 calls `Multiply(out, stored, turn)` (0x007B235B..0x007B2362): the turn comes after the one stored, so
+    /// with a pitched figure the product is stored * turn, not turn * stored.
+    #[test]
+    fn rotate_paperdoll_left_0x007b2310_multiplies_the_turn_after_the_one_stored() {
+        let mut stage = doll();
+        let stored = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
+        stage.set_orientation(stored);
+        assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
+        let turn = Quat::from_yaw_pitch_roll(TURN_SPEED, 0.0, 0.0);
+        assert_eq!(stage.orientation, stored * turn);
+        assert_ne!(stage.orientation, turn * stored, "the order matters with a pitch");
+    }
+
+    /// 0x007B2310 returns 1 (`MOV AL, 0x1` at 0x007B2389): the message is handled, and so is `Right`'s.
+    #[test]
+    fn rotate_paperdoll_left_0x007b2310_is_handled() {
+        let mut stage = doll();
+        assert!(stage.message("Paperdoll.RotatePaperdollLeft", 16.0));
+        assert!(stage.message("Paperdoll.RotatePaperdollRight", 16.0));
     }
 
     /// `SetOrientation` writes only +0x120..+0x12C; with no creature (the jump at 0x007B22CE) it stops there. The
