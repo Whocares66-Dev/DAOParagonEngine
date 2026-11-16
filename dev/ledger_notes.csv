@@ -15449,3 +15449,5 @@ gog,decision,note
 0x0056fa20,replaced,"GraphicsStructures::Morph::Write: the head morph written as a file is DAOLib's core::morph::Write, reached through dl_morph_write (HeadPreset::compose_file); DAOLib owns the format, as for its two writers 0x0056f1b0 and 0x0056cef0"
 0x004db240,replaced,"Gff4::BlockRef::IsFieldUnset: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0067bad0,replaced,"Gff4::BlockRef::SetListElementDword: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x00a2aee0,replaced,"Gff4::FlatFile::GetOffsetFirstRefAt: GFF4 writer internal (the template index kept for an offset); DAOLib core's Gff4 writes the format, through the shim."
+0x00a69460,not-needed,"scope: AnimTbi::AnimTbi: the .tbi blend-curve map, searched only by AnimTbi::FindBlendCurve 0x00A69300 with exact clip names; DAOLib dev/ANIMATION.md's census finds no shipped pair that matches, so the game fades linearly as Paragon's play_transition does. Reopen if an add-in's .anb (382 enciphered, not counted) matches."
