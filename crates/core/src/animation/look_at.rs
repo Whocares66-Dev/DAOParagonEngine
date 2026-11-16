@@ -3409,6 +3409,109 @@ mod look_at_tests {
         assert_eq!(eyes.up, Some(Quat::IDENTITY));
     }
 
+    /// Whether two quaternions agree to within float rounding, component by component.
+    fn near(a: Quat, b: Quat) -> bool {
+        [(a.x, b.x), (a.y, b.y), (a.z, b.z), (a.w, b.w)]
+            .iter()
+            .all(|(p, q)| (p - q).abs() < 1e-5)
+    }
+
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: where the model gives a placement (the JNZ at 0x006CAC26), that is the answer, and
+    /// none of the object's own place, facing or the identity up is used.
+    #[test]
+    fn look_at_get_object_eye_placement_0x006cabf0_takes_the_models_placement() {
+        let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+        let pose = eye_pose(6);
+        let eyes = object_eye_placement(
+            Some(&pose),
+            Vec3::new(40.0, 50.0, 60.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            Some(&parts),
+            None,
+        );
+        assert_eq!(eyes.position, Vec3::new(1.0, 2.0, 3.0), "the hook's place");
+        assert_eq!(eyes.rotation, Some(pose.turn), "the model's rotation");
+        assert_eq!(eyes.up, Some(Quat::IDENTITY), "hook 6: no turn");
+    }
+
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: an aim point answers first through the model call (GetModelEyePlacement 0x006CA450,
+    /// 0x006CA46C), with or without a model: the position is the point, the rotation and up not written.
+    #[test]
+    fn look_at_get_object_eye_placement_0x006cabf0_answers_an_aim_point_first() {
+        let point = Vec3::new(7.0, 8.0, 9.0);
+        let aim = AimInfo {
+            hook: 0,
+            point: Some(point),
+        };
+        for pose in [None, Some(eye_pose(5))] {
+            let eyes = object_eye_placement(
+                pose.as_ref(),
+                Vec3::new(40.0, 50.0, 60.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                None,
+                Some(&aim),
+            );
+            assert_eq!(eyes.position, point);
+            assert_eq!(eyes.rotation, None);
+            assert_eq!(eyes.up, None);
+        }
+    }
+
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement (no model, or one with none of hooks 5, 6 and 1, the aim's
+    /// own hook missing too) the position is the object's place (+0x120, 0x006CAC33).
+    #[test]
+    fn look_at_get_object_eye_placement_0x006cabf0_falls_back_to_the_objects_place() {
+        let place = Vec3::new(40.0, 50.0, 60.0);
+        let aim = AimInfo { hook: 3, point: None };
+        for (pose, aim) in [(None, None), (Some(eye_pose(2)), None), (Some(eye_pose(2)), Some(aim))] {
+            let eyes = object_eye_placement(pose.as_ref(), place, Vec3::new(0.0, 1.0, 0.0), None, aim.as_ref());
+            assert_eq!(eyes.position, place);
+        }
+    }
+
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement the rotation is `FromYawPitchRoll(ToAngle(facing),
+    /// Elevation(facing), 0)` (0x006CAC41 to 0x006CAC9F): +y no turn, -x a yaw of 90 degrees, +y raised by 45 degrees a pitch of 45.
+    #[test]
+    fn look_at_get_object_eye_placement_0x006cabf0_turns_by_the_facing() {
+        let rotation = |facing: Vec3| {
+            object_eye_placement(None, Vec3::ZERO, facing, None, None)
+                .rotation
+                .unwrap()
+        };
+        assert!(near(rotation(Vec3::new(0.0, 1.0, 0.0)), Quat::IDENTITY));
+        assert!(near(
+            rotation(Vec3::new(-1.0, 0.0, 0.0)),
+            Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0)
+        ));
+        assert!(near(
+            rotation(Vec3::new(0.0, 1.0, 1.0).normalized()),
+            Quat::from_yaw_pitch_roll(0.0, 45.0, 0.0)
+        ));
+        assert!(near(
+            rotation(Vec3::new(-1.0, 0.0, 1.0).normalized()),
+            Quat::from_yaw_pitch_roll(90.0, 45.0, 0.0)
+        ));
+    }
+
+    /// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement the up is `Vector4f::UnitW` (0x006CACA6), the identity, even
+    /// where the head is turned (the model's hook-5 offset is not taken).
+    #[test]
+    fn look_at_get_object_eye_placement_0x006cabf0_has_no_turn_without_a_model_placement() {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+        parts.apply(Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0), 10.0);
+        assert_ne!(parts.head.current(), Quat::IDENTITY);
+        for pose in [None, Some(eye_pose(2))] {
+            let eyes = object_eye_placement(
+                pose.as_ref(),
+                Vec3::ZERO,
+                Vec3::new(1.0, 1.0, 0.0).normalized(),
+                Some(&parts),
+                None,
+            );
+            assert_eq!(eyes.up, Some(Quat::IDENTITY));
+        }
+    }
+
     /// LookAt::FillAttackTargetSlot 0x006CACD0: a loaded projectile with a target (even one gone from the world, 0x006CAD05 tests only -1)
     /// fills the slot with it and its hook; one with none, the creature itself and the projectile's point.
     #[test]
