@@ -5228,6 +5228,32 @@ mod tests {
         assert!(!got.abs_diff_eq(turn, 1e-3) && !got.abs_diff_eq(-turn, 1e-3), "pitched");
     }
 
+    /// `ApplyLookAtPitch` 0x007DE220 (0x007DE26C, 0x007DE274): with no actor jumped to either place, A or B, it does nothing and the
+    /// pose stays the stage-placed one.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_without_an_actor_at_either_place_leaves_the_pose() {
+        let stage = turned_stage();
+        let mut camera = stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY);
+        camera.looking_at_type = 2;
+        camera.looking_from = "a".into();
+        camera.looking_at = "b".into();
+        let (placed, turn) = stage_placed(stage, [0.0, -4.0, 1.5], Quat::IDENTITY);
+        for jumps in [&[("a", 0.0)][..], &[("b", 0.0)][..]] {
+            let heights = [DEFAULT_HEIGHT, 3.5];
+            let pose = place_stage_camera_pose(stage, camera.clone(), jumps, &heights).expect("the stage's camera");
+            assert!(
+                pose.position.glam().abs_diff_eq(placed, 1e-4),
+                "{jumps:?}: {:?}",
+                pose.position
+            );
+            let got = pose.orientation.glam();
+            assert!(
+                got.abs_diff_eq(turn, 1e-4) || got.abs_diff_eq(-turn, 1e-4),
+                "{jumps:?}: {got:?}"
+            );
+        }
+    }
+
     /// 0x007DEC2C..0x007DEC47: LookingAtType 1 and 3 lift the stage-placed pose by `ApplyLookAtHeight` (0x007DE060), the
     /// primary LookingAt then the secondaries; the orientation stays the stage's.
     #[test]

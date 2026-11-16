@@ -5471,7 +5471,11 @@ pub struct PitchPlaces {
 /// that lift (0x007DE3AF..0x007DE3C1), the horizontal the x and y length of B less the camera's old position projected on the
 /// camera's forward (`Vector3::ProjectOnto`, the z taken as 0, 0x007DE3D1); the camera's turn is multiplied on the left
 /// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434).
+/// As on the x87: `heightB - 1.75 + groundDeltaB` is rounded to a float only once it is whole (0x007DE3B9), and the lift is taken
+/// from it into a double (0x007DE3C5); the horizontal's squared sum is rounded to a float before `_CIsqrt` (0x007DE3D7), and the
+/// double vertical over it rounded to a float before `_CIatan` (0x007DE3F0).
 pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -> (Vec3, Quat) {
+    let wide = f64::from;
     let Vec3 { x: px, y: py, z: pz } = position;
     let Vec3 {
         x: _,
@@ -5484,10 +5488,11 @@ pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -
     let v = Vec3::new(bx - px, by - py, bz - pz);
     let forward = orientation.y_axis();
     let Vec3 { x: hx, y: hy, z: _ } = v.project_onto(forward);
-    let horizontal = hx.hypot(hy);
-    let vertical = p.height_b - LOOK_AT_HEIGHT + p.ground_delta_b - lift;
-    let angle = (vertical / horizontal).atan();
-    let right = orientation.rotate(Vec3::new(1.0, 0.0, 0.0));
+    let horizontal = ((wide(hx) * wide(hx) + wide(hy) * wide(hy)) as f32).sqrt();
+    let rise = (wide(p.height_b) - wide(LOOK_AT_HEIGHT) + wide(p.ground_delta_b)) as f32;
+    let vertical = wide(rise) - wide(lift);
+    let angle = ((vertical / wide(horizontal)) as f32).atan();
+    let right = orientation.x_axis();
     let turned = Quat::from_axis_angle(right, angle) * orientation;
     (Vec3::new(px, py, pz + lift), turned)
 }
@@ -6087,6 +6092,209 @@ mod cutscene_tests {
         };
         let (position, _) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 2.0), Quat::IDENTITY, &tall);
         assert!((position.z - 4.0).abs() < 1e-5, "{position:?}");
+    }
+
+    /// Places for the ApplyLookAtPitch 0x007DE220 tests: both actors of the default height, no ground deltas, A at the
+    /// origin and B 10 m along +y.
+    fn pitch_places() -> crate::cutscene::PitchPlaces {
+        use crate::cutscene::LOOK_AT_HEIGHT;
+        crate::cutscene::PitchPlaces {
+            height_a: LOOK_AT_HEIGHT,
+            ground_delta_a: 0.0,
+            ground_delta_b: 0.0,
+            height_b: LOOK_AT_HEIGHT,
+            place_a: Vec3::new(0.0, 0.0, 0.0),
+            place_b: Vec3::new(0.0, 10.0, 0.0),
+        }
+    }
+
+    /// Whether two quaternions are the same within 1e-5, component by component.
+    fn quat_near(a: crate::math::Quat, b: crate::math::Quat) -> bool {
+        a.to_array().iter().zip(b.to_array()).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    /// ApplyLookAtPitch 0x007DE220 writes only the camera's z (+0x58, 0x007DE430): its x and y come back as they went in.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_keeps_the_cameras_x_and_y() {
+        use crate::cutscene::{PitchPlaces, apply_look_at_pitch};
+        use crate::math::Quat;
+        let places = PitchPlaces {
+            height_a: 3.5,
+            ground_delta_a: 0.5,
+            height_b: 3.0,
+            ..pitch_places()
+        };
+        let (position, _) = apply_look_at_pitch(Vec3::new(1.5, -2.5, 3.0), Quat::from_rotation_z(0.4), &places);
+        assert_eq!((position.x, position.y), (1.5, -2.5));
+        assert!((position.z - 3.0).abs() > 0.1, "{position:?}");
+    }
+
+    /// 0x007DE31C..0x007DE387: the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d its z less place A's world z.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_lifts_the_camera_by_as_height_over_1_75_and_as_ground_delta() {
+        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::math::Quat;
+        let at = Vec3::new(0.0, 0.0, 3.0);
+        // d is 2 (A at z 1): a default-height actor lifts by the ground delta alone.
+        let even = PitchPlaces {
+            ground_delta_a: 0.25,
+            place_a: Vec3::new(0.0, 0.0, 1.0),
+            ..pitch_places()
+        };
+        let (position, _) = apply_look_at_pitch(at, Quat::IDENTITY, &even);
+        assert!((position.z - 3.25).abs() < 1e-6, "{position:?}");
+        // An actor twice the height doubles d: 2 * 2 - 2 + 0.25.
+        let tall = PitchPlaces {
+            height_a: LOOK_AT_HEIGHT * 2.0,
+            ..even
+        };
+        let (position, _) = apply_look_at_pitch(at, Quat::IDENTITY, &tall);
+        assert!((position.z - 5.25).abs() < 1e-6, "{position:?}");
+        // Half the height halves it: 2 * 0.5 - 2 + 0.25.
+        let short = PitchPlaces {
+            height_a: LOOK_AT_HEIGHT / 2.0,
+            ..even
+        };
+        let (position, _) = apply_look_at_pitch(at, Quat::IDENTITY, &short);
+        assert!((position.z - 2.25).abs() < 1e-6, "{position:?}");
+    }
+
+    /// 0x007DE27C, 0x007DE295: the lift is A's actor's height and A's ground delta; B's ground delta and height do not move the
+    /// camera, and an actor with no record (`GetHeight` 0x007CE5E0's default) scales d by one.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_lifts_by_as_ground_delta_not_bs() {
+        use crate::cutscene::{PitchPlaces, apply_look_at_pitch, get_height};
+        use crate::math::Quat;
+        let at = Vec3::new(0.0, 0.0, 2.0);
+        let b_only = PitchPlaces {
+            height_a: get_height(None),
+            ground_delta_b: 0.75,
+            height_b: 4.0,
+            ..pitch_places()
+        };
+        let (position, _) = apply_look_at_pitch(at, Quat::IDENTITY, &b_only);
+        assert!((position.z - 2.0).abs() < 1e-6, "{position:?}");
+        let a_only = PitchPlaces {
+            ground_delta_a: 0.75,
+            ..b_only
+        };
+        let (position, _) = apply_look_at_pitch(at, Quat::IDENTITY, &a_only);
+        assert!((position.z - 2.75).abs() < 1e-6, "{position:?}");
+    }
+
+    /// 0x007DE3AB..0x007DE3F8: the pitch is atan(vertical / horizontal), vertical heightB - 1.75 + groundDeltaB less the
+    /// lift; the camera's forward comes to that angle above the horizontal.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_pitches_by_the_atan_of_bs_rise_less_the_lift_over_the_distance() {
+        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::math::Quat;
+        // The camera at A, so the lift is A's ground delta, 0.25; B's actor rises 1 over the default and its ground 0.5.
+        let places = PitchPlaces {
+            ground_delta_a: 0.25,
+            ground_delta_b: 0.5,
+            height_b: LOOK_AT_HEIGHT + 1.0,
+            ..pitch_places()
+        };
+        let (_, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 0.0), Quat::IDENTITY, &places);
+        let expected = (1.25f32 / 10.0).atan();
+        let forward = turn.y_axis();
+        assert!((forward.z.asin() - expected).abs() < 1e-5, "{forward:?}");
+        assert!(forward.x.abs() < 1e-6, "{forward:?}");
+        // A lift above B's rise pitches down.
+        let down = PitchPlaces {
+            ground_delta_a: 2.25,
+            ..places
+        };
+        let (_, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 0.0), Quat::IDENTITY, &down);
+        let expected = (-0.75f32 / 10.0).atan();
+        assert!((turn.y_axis().z.asin() - expected).abs() < 1e-5, "{:?}", turn.y_axis());
+    }
+
+    /// 0x007DE356 before 0x007DE430: the horizontal is measured from the camera's position before its lift. With a camera
+    /// already pitched, its forward has a z, so the lifted position would project differently.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_measures_the_horizontal_from_the_unlifted_camera() {
+        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::math::Quat;
+        let a = 0.3f32;
+        let orientation = Quat::from_rotation_x(a);
+        // d is 2 and A twice the default height: a lift of 2. B rises 3, so the vertical is 1.
+        let places = PitchPlaces {
+            height_a: LOOK_AT_HEIGHT * 2.0,
+            height_b: LOOK_AT_HEIGHT + 3.0,
+            ..pitch_places()
+        };
+        let (position, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 2.0), orientation, &places);
+        assert!((position.z - 4.0).abs() < 1e-5, "{position:?}");
+        // From the old position the vector to B is (0, 10, -2); along the forward (0, cos a, sin a) that is
+        // 10 cos a - 2 sin a, whose horizontal part is that times cos a.
+        let horizontal = (10.0 * a.cos() - 2.0 * a.sin()) * a.cos();
+        let angle = (1.0 / horizontal).atan();
+        let expected = Quat::from_axis_angle(orientation.x_axis(), angle) * orientation;
+        assert!(quat_near(turn, expected), "{turn:?} {expected:?}");
+        // From the lifted position (z 4) it would be 10 cos a - 4 sin a: a different turn.
+        let lifted = ((10.0 * a.cos() - 4.0 * a.sin()) * a.cos()).recip().atan();
+        let wrong = Quat::from_axis_angle(orientation.x_axis(), lifted) * orientation;
+        assert!(!quat_near(turn, wrong), "{turn:?}");
+    }
+
+    /// `Vector3::ProjectOnto` 0x0076EA20 onto `GetYAxis` 0x004CBD30: only the part of the way to B along the camera's forward
+    /// counts, so B set aside sideways pitches the camera the same.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_counts_only_the_way_to_b_along_the_cameras_forward() {
+        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::math::Quat;
+        let ahead = PitchPlaces {
+            height_b: LOOK_AT_HEIGHT + 1.0,
+            ..pitch_places()
+        };
+        let aside = PitchPlaces {
+            place_b: Vec3::new(5.0, 10.0, 0.0),
+            ..ahead
+        };
+        let at = Vec3::new(0.0, 0.0, 0.0);
+        let (_, straight) = apply_look_at_pitch(at, Quat::IDENTITY, &ahead);
+        let (_, sideways) = apply_look_at_pitch(at, Quat::IDENTITY, &aside);
+        assert!(quat_near(straight, sideways), "{straight:?} {sideways:?}");
+        // The pitch is that of 10 m, not of the 11.18 m to B.
+        assert!((straight.y_axis().z.asin() - 0.1f32.atan()).abs() < 1e-5);
+    }
+
+    /// 0x007DE405..0x007DE44F: the new turn is `FromAxisAngle` 0x004CBC40 about the camera's own X axis (`GetXAxis`
+    /// 0x004CBCE0) by the pitch, multiplied on the left of the old turn (`Multiply` 0x004CB640, the pitch first). A camera
+    /// turned in yaw pitches up about its own right, not the world's +x.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_puts_the_pitch_about_the_cameras_own_x_on_the_left() {
+        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::math::Quat;
+        let orientation = Quat::from_rotation_z(0.7);
+        let forward = orientation.y_axis();
+        let places = PitchPlaces {
+            height_b: LOOK_AT_HEIGHT + 1.0,
+            place_b: forward * 10.0,
+            ..pitch_places()
+        };
+        let (_, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 0.0), orientation, &places);
+        let angle = 0.1f32.atan();
+        let pitch = Quat::from_axis_angle(orientation.x_axis(), angle);
+        assert!(quat_near(turn, pitch * orientation), "{turn:?}");
+        assert!(!quat_near(turn, orientation * pitch), "the order matters for these two");
+        let tilted = turn.y_axis();
+        assert!((tilted.z.asin() - angle).abs() < 1e-5, "{tilted:?}");
+        // The heading stays the camera's: its forward's x and y keep their ratio.
+        assert!((tilted.x * forward.y - tilted.y * forward.x).abs() < 1e-5, "{tilted:?}");
+    }
+
+    /// A vertical of nothing (B's actor of the default height, no ground deltas, the camera at A's height): a pitch of 0
+    /// leaves the turn as it was.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_with_nothing_to_rise_keeps_the_turn() {
+        use crate::cutscene::apply_look_at_pitch;
+        use crate::math::Quat;
+        let orientation = Quat::from_rotation_z(0.7);
+        let (position, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 0.0), orientation, &pitch_places());
+        assert!(quat_near(turn, orientation), "{turn:?}");
+        assert_eq!(position, Vec3::new(0.0, 0.0, 0.0));
     }
 
     /// Fixture: an action of the henchman tests, its type byte, its head-tracking target and a tag to tell it from the others.
