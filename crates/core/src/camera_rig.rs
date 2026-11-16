@@ -1721,4 +1721,75 @@ mod tests {
         assert!(rotation_progress(&rig).unwrap().is_nan());
         assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
     }
+
+    /// A record of `kind` under `key`, told apart from others by `tag` (a look-at's object).
+    fn tagged(kind: u32, key: i32, tag: u32) -> Behaviour {
+        Behaviour {
+            kind,
+            key,
+            data: Data::LookAt(LookAt {
+                object: tag,
+                offset: [0.0; 4],
+                focus: [0.0; 4],
+            }),
+        }
+    }
+
+    fn rig_of(records: &[Behaviour]) -> Rig {
+        Rig {
+            behaviours: records.to_vec(),
+            ..Rig::default()
+        }
+    }
+
+    fn tag_of(found: Option<&Behaviour>) -> Option<u32> {
+        found.map(|b| match b.data {
+            Data::LookAt(look) => look.object,
+            other => panic!("not a tagged record: {other:?}"),
+        })
+    }
+
+    /// 0x006C2AE2 and 0x006C2B0E: the first argument is the kind (+0), the second the key (+4); the record matching both is
+    /// answered, wherever it stands in the list.
+    #[test]
+    fn find_behaviour_0x006c2a90_answers_the_record_of_that_kind_and_key() {
+        let rig = rig_of(&[
+            tagged(POSITION_BLEND, POSITION_KEY, 1),
+            tagged(LOOK_AT, LOOK_AT_KEY, 2),
+            tagged(SCALAR_BLEND, FOV_KEY, 3),
+        ]);
+        assert_eq!(tag_of(rig.find_behaviour(POSITION_BLEND, POSITION_KEY)), Some(1));
+        assert_eq!(tag_of(rig.find_behaviour(LOOK_AT, LOOK_AT_KEY)), Some(2));
+        assert_eq!(tag_of(rig.find_behaviour(SCALAR_BLEND, FOV_KEY)), Some(3));
+    }
+
+    /// 0x006C2AE5 and 0x006C2B10: a record of the kind under another key, or of the key with another kind, is passed over;
+    /// the kind and the key are not taken for each other.
+    #[test]
+    fn find_behaviour_0x006c2a90_needs_both_the_kind_and_the_key() {
+        let rig = rig_of(&[tagged(SCALAR_BLEND, FOV_KEY, 1), tagged(LOOK_AT, 5, 2)]);
+        assert_eq!(rig.find_behaviour(SCALAR_BLEND, LOOK_AT_KEY), None);
+        assert_eq!(rig.find_behaviour(LOOK_AT, FOV_KEY), None);
+        // The kind 5 and key 3 swapped: kind 3 under key 5 is the second record, not the first.
+        assert_eq!(tag_of(rig.find_behaviour(FOV_KEY as u32, SCALAR_BLEND as i32)), Some(2));
+    }
+
+    /// 0x006C2AA0..0x006C2B15: the walk is from index 0, so of two matching records the first in the list is answered.
+    #[test]
+    fn find_behaviour_0x006c2a90_answers_the_first_match() {
+        let rig = rig_of(&[
+            tagged(ORBIT, POSITION_KEY, 1),
+            tagged(SCALAR_BLEND, FOV_KEY, 2),
+            tagged(SCALAR_BLEND, FOV_KEY, 3),
+        ]);
+        assert_eq!(tag_of(rig.find_behaviour(SCALAR_BLEND, FOV_KEY)), Some(2));
+    }
+
+    /// 0x006C2AA8 and 0x006C2ABB to 0x006C2B4A: an empty list, or a walk past the last record, answers none.
+    #[test]
+    fn find_behaviour_0x006c2a90_with_no_match_answers_none() {
+        assert_eq!(Rig::default().find_behaviour(POSITION_BLEND, POSITION_KEY), None);
+        let rig = rig_of(&[tagged(POSITION_BLEND, POSITION_KEY, 1)]);
+        assert_eq!(rig.find_behaviour(ROTATION_BLEND, POSITION_KEY), None);
+    }
 }
