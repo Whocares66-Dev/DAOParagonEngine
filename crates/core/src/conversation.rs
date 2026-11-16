@@ -2945,6 +2945,94 @@ mod tests {
         assert_eq!(scripts.ran, ["no", "missing"]);
     }
 
+    /// `MarkLineUsedThisConversation` (0x007F1640): a Visibility 1 line spoken has its index pushed (0x007F1695), and from
+    /// then on `IsLineAvailable` refuses that index in this conversation.
+    #[test]
+    fn mark_line_used_this_conversation_0x007f1640_marks_a_visibility_1_line() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let mut once = HashSet::new();
+        let l = L {
+            visibility: 1,
+            text: 9,
+            ..L::default()
+        };
+        assert!(is_line_available(&mut world, &mut scripts, 0, &once, 0, 4, &l));
+        spoken(&mut world, &mut once, 4, &l);
+        assert!(once.contains(&4));
+        assert!(!is_line_available(&mut world, &mut scripts, 0, &once, 0, 4, &l));
+    }
+
+    /// Any Visibility but 1 (`CMP EAX, 1; JNZ` at 0x007F1688) is not marked used in the conversation: 0 (also a missing
+    /// field's default), 2 and others leave the conversation's record as it was.
+    #[test]
+    fn mark_line_used_this_conversation_0x007f1640_marks_no_other_visibility() {
+        for visibility in [0, 2, 3, -1] {
+            let mut world = World::default();
+            let mut once = HashSet::new();
+            let l = L {
+                visibility,
+                text: 9,
+                ..L::default()
+            };
+            spoken(&mut world, &mut once, 4, &l);
+            assert!(once.is_empty(), "visibility {visibility}");
+        }
+    }
+
+    /// The mark is the conversation's alone: a Visibility 1 line spoken adds nothing to the game's record of lines seen
+    /// (`World::lines_spoken`, written by `MarkLineSeenInGame` 0x007F1700 for Visibility 2 only).
+    #[test]
+    fn mark_line_used_this_conversation_0x007f1640_leaves_the_games_record_alone() {
+        let mut world = World::default();
+        let mut once = HashSet::new();
+        let l = L {
+            visibility: 1,
+            text: 9,
+            ..L::default()
+        };
+        spoken(&mut world, &mut once, 4, &l);
+        assert!(world.lines_spoken.is_empty());
+        assert_eq!(once, HashSet::from([4]));
+    }
+
+    /// The mark is by index (`push_back(&line)` at 0x007F1695), not by text: another Visibility 1 line with the same text
+    /// at another index is still available.
+    #[test]
+    fn mark_line_used_this_conversation_0x007f1640_marks_by_index_not_text() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let mut once = HashSet::new();
+        let l = L {
+            visibility: 1,
+            text: 9,
+            ..L::default()
+        };
+        spoken(&mut world, &mut once, 4, &l);
+        assert!(!is_line_available(&mut world, &mut scripts, 0, &once, 0, 4, &l));
+        assert!(is_line_available(&mut world, &mut scripts, 0, &once, 0, 5, &l));
+    }
+
+    /// `Advance` (0x007F1910) marks the reply taken (0x007F1640) before its action, and the mark stays when the action
+    /// cannot be run: the Visibility 1 reply is not offered again in the conversation.
+    #[test]
+    fn mark_line_used_this_conversation_0x007f1640_advance_marks_a_reply_whose_action_fails() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let failing = L {
+            visibility: 1,
+            action: scripted("missing"),
+            ..reply(&[2])
+        };
+        let lines = vec![Some(npc(&[1])), Some(failing), Some(npc(&[]))];
+        let mut once = HashSet::new();
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
+        assert_eq!(next, None);
+        assert!(once.contains(&1));
+        let offered = first_available(&mut world, &mut scripts, 0, &lines, &[1], true, &once, 0);
+        assert_eq!(offered, None);
+    }
+
     /// `Advance` (0x007F1910) reads the reply taken with GetLine. A reply that is no line ends the conversation, with
     /// no action run and nothing recorded as spoken.
     #[test]
