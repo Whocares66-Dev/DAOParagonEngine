@@ -457,11 +457,10 @@ pub fn perform_on_object(
 ) {
     let aim = targeting.aim.clone();
     let target_type = aim.as_ref().map(|a| a.target_type);
-    let Some(aim) = aim else { return };
-    if paragon_core::targeting_rules::perform_ability_on_player_message(&world.0, target_type, object).is_none() {
-        return;
+    let picked = paragon_core::targeting_rules::perform_ability_on_player_message(&world.0, target_type, object);
+    if let (Some(aim), Some(picked)) = (aim, picked) {
+        pick_for_aim(world, install, cache, talks, targeting, &aim, picked, None);
     }
-    pick_for_aim(world, install, cache, talks, targeting, &aim, object, None);
 }
 
 /// `PerformAbilityOnSelectedTargetMessage` from its key (0x00711A00).

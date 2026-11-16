@@ -403,7 +403,12 @@ pub fn perform_ability_on_target_under_cursor_message(
 /// (`DeliverTargetEvent` 0x0070D8D0, then `EndTargeting`). `target_type` is the aim's (`GetAimTargetType` 0x0070ABE0), none
 /// with no aim up: the reset aim has neither ability (+0x40) nor request (+0x54), so nothing is done (0x00711981,
 /// 0x007119C6). Picked where `ValidTarget` (0x0070D550, [`valid_target`]) takes it, which an id that finds no object it
-/// does not (0x00711977).
+/// does not (0x00711977: `ValidTarget` refuses a null at 0x0070D555).
+///
+/// Left: the handled answer (`MOV AL, 1` at 0x007119B4 and 0x007119EB on every path), which the host's message loop does
+/// not read, the message having its own branch there; the zero vector pushed as the member's point (0x00711983), which
+/// the host gives as no point and the command reads as zero; the id read back from the object (+4, 0x00711999 and
+/// 0x007119D2), the one `GetObjectById` found it by (0x0071195B); the aligned frame and saved registers, the compiler's.
 pub fn perform_ability_on_player_message(w: &World, target_type: Option<i32>, id: u32) -> Option<u32> {
     target_type.filter(|t| valid_target(w, id, *t)).map(|_| id)
 }
