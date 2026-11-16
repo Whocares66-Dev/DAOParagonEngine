@@ -387,6 +387,25 @@ mod tests {
         assert!((scored[2].score - 1.0).abs() < 1e-6);
     }
 
+    /// `BeginUpdate` (0x00462800) refreshes both of the manager's lists, +0xC and +0x24 (0x00462826, 0x0046282E): a light
+    /// of the same colour scores the same in either, and a recoloured light in the second list scores by its new colour.
+    #[test]
+    fn begin_update_0x00462800_both_lists_score_by_their_lights_current_colour() {
+        let first = [Tinted {
+            x: 5.0,
+            colour: Vec3::new(3.0, 3.0, 3.0),
+        }];
+        let mut second = [Tinted {
+            x: 5.0,
+            colour: Vec3::new(3.0, 3.0, 3.0),
+        }];
+        let score = |lights: &[Tinted]| candidates(lights, no_lists, Vec3::ZERO, 0.0, None)[0].score;
+        assert_eq!(score(&first), score(&second));
+        second[0].colour = Vec3::new(0.0, 0.0, 6.0);
+        assert!((score(&second) - 0.5 * 2.0).abs() < 1e-6);
+        assert!((score(&first) - 0.5 * 3.0).abs() < 1e-6);
+    }
+
     /// `ObjectNodePointLight::RefreshBrightness` (0x0053CE60) sums |r|, |g| and |b|: a negative channel adds as much
     /// brightness as a positive one.
     #[test]
