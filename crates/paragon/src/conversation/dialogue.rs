@@ -1417,7 +1417,8 @@ fn bark_line(
         false
     } else {
         let near = rules::near_hero(&run.world.0, speaker);
-        let (request, ended) = rules::arm_ambient_dialog(false, speaker, owner, started, others, near);
+        let in_dialogue = rules::speaker_in_dialogue(&run.world.0, speaker);
+        let (request, ended) = rules::arm_ambient_dialog(in_dialogue, speaker, owner, started, others, near);
         *stopped = ended;
         match request {
             Request::Refused => return BarkLine::Refused,
