@@ -27,7 +27,7 @@
 //! The scenes the list above leaves out, each settled from the exe's own hook (dev/exe_ledger.csv has each row):
 //! - Done by the screen's own system when it shows: Crafting's show (0x007276E0: core's crafting.rs, ui/crafting.rs), Skills and
 //!   SpellsTalents' show (0x0072FBB0, 0x0072FF10: ui/abilities.rs), the inventory's show (0x00731280) and the record's show and
-//!   close (0x0073C1D0, 0x0073BF30: ui/paperdoll.rs), Death's close besides the hint (0x0072E250: ui/death.rs), Bookback's show and
+//!   close (0x0073C1D0, 0x0073BF30: ui/paperdoll.rs), Death's close, which empties the hint (0x0072E250: core's screens.rs, called by ui/death.rs), Bookback's show and
 //!   close (0x007169D0, 0x00717090: ui/gui.rs and core's views.rs).
 //! - Replaced or not needed (dev/ledger_notes.csv): Crafting's close (0x00727BF0, the view is derived while the screen is up),
 //!   StartMenu's close (0x0072E6C0, the movie's lifetime is the Ruffle host's), CharGen's show and close (0x007354D0, 0x007355D0:

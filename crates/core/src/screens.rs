@@ -653,18 +653,6 @@ mod tests {
         assert_eq!(ui.death_hint, None);
     }
 
-    /// The death screen shown again with no SetDeathHint between: the hint from before the close does not come back.
-    #[test]
-    fn gui_death_close_0x0072e250_leaves_no_hint_for_the_next_death_screen() {
-        let mut w = World::default();
-        w.interface.death_hint = Some(20503);
-        w.interface.game_mode = GameMode::Dead;
-        gui_death_close(&mut w.interface);
-        w.interface.game_mode = GameMode::Explore;
-        w.interface.game_mode = GameMode::Dead;
-        assert_eq!(w.interface.death_hint, None);
-    }
-
     /// The close writes the hint alone: CapturedOnDeath and the mode stay as they were.
     #[test]
     fn gui_death_close_0x0072e250_changes_only_the_hint() {
