@@ -1258,6 +1258,32 @@ mod tests {
         assert!(leave_resets_camera(GameMode::Cutscene));
     }
 
+    /// `GameModeController::RequestCameraReset` (0x006949C0) is called by `GameModeMovie::Leave` (0x006DBE20, at
+    /// 0x006DBE46) and `GameModeCutscene::Leave` (0x00692450) with no condition; no other mode's leave calls it (its third
+    /// caller, `GameModeLoading::AreaLoadSteps` 0x006C8EF0, is no leave).
+    #[test]
+    fn request_camera_reset_0x006949c0_is_asked_by_the_movie_and_cutscene_leaves_alone() {
+        use GameMode::*;
+        for mode in [
+            Invalid,
+            Explore,
+            Combat,
+            Dead,
+            Gui,
+            Dialog,
+            Cutscene,
+            FlyCam,
+            Fixed,
+            Pregame,
+            Loading,
+            Movie,
+            CharGen,
+            PartyPicker,
+        ] {
+            assert_eq!(leave_resets_camera(mode), matches!(mode, Movie | Cutscene), "{mode:?}");
+        }
+    }
+
     /// The save waits 0.5 s from the key frame, or from its start with none (0x006CB330, 0x006CB370).
     #[test]
     fn the_wait_counts_from_the_key_frame() {

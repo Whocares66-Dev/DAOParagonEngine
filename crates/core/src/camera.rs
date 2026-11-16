@@ -8711,6 +8711,27 @@ mod tests {
         assert_eq!(tactical.party_z, Some(10.0));
     }
 
+    /// `GameModeController::RequestCameraReset` (0x006949C0) sets the reset byte (+0x25 := 1 at 0x006949CE), not a toggle:
+    /// a reset asked twice before the controller's update is the one reset (`ResetBehind` 0x00770FF0) as asked once.
+    #[test]
+    fn request_camera_reset_0x006949c0_asked_twice_is_one_reset() {
+        let party = [(Vec3::new(0.0, 0.0, 10.0), true)];
+        for tactical_view in [false, true] {
+            let start = Camera {
+                tactical_view,
+                yaw: 0.4,
+                party_z: Some(3.0),
+                ..Camera::default()
+            };
+            let mut once = start.clone();
+            once.target_entered(1.0, 1.75, &party);
+            let mut twice = start.clone();
+            twice.target_entered(1.0, 1.75, &party);
+            twice.target_entered(1.0, 1.75, &party);
+            assert_eq!(format!("{once:?}"), format!("{twice:?}"), "tactical {tactical_view}");
+        }
+    }
+
     /// `ResetBehind` (0x00770FF0): outside the tactical view (+0x90 not 1, JNZ 0x00771025) `EaseTacticalHeight` is not
     /// called and the party's height stays as it was, a party far from it notwithstanding.
     #[test]
