@@ -23,7 +23,7 @@
 //! INFERRED (#169): the object's position taken as its origin. Not ported of
 //! `SelectTarget`: the byte +0x6EC kept while input 0x46 or 0x3D is down, which nothing reads (it is written by `SelectTarget` and the
 //! constructor and the mode's copy, and is read by no function of the mode). `SelectTarget`'s other
-//! effects are [`select_target`]'s: the "targeted" console line (logged, as the console is: there is no console window), the hover
+//! effects are [`paragon_core::select_target`]'s: the "targeted" console line (logged, as the console is: there is no console window), the hover
 //! object (while a target is selected the mode's `UpdateHoverObject` 0x0070D170 returns at once, so the hover stays on it: glow.rs
 //! `hover`), and the look-at (creature/lookat.rs). `GetTargetingStartObjectId` (0x0070C7D0,
 //! [`paragon_core::get_targeting_start_object_id`]) is the pad's targeting mode's, not these handlers'.
@@ -33,7 +33,7 @@ use crate::input::controls::creature_kind;
 use crate::render::render_path::PathCamera;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-use paragon_core::{Candidate, TargetRule, step_sorted_target};
+use paragon_core::{Candidate, TargetRule};
 
 /// `g_selectedTarget` (0x00C06794): the object the target-cycling messages last selected.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
@@ -86,16 +86,6 @@ fn pending_can_glow(
             paragon_core::use_rules::can_glow(o, crate::input::controls::placeable_in_view(w, ground, rooms, id))
         }
         _ => paragon_core::use_rules::can_glow(o, o.shown_in_room),
-    }
-}
-
-/// `GameModeExplore::SelectTarget` (0x0070D030, [`paragon_core::select_target`]) on [`SelectedTarget`]: its console line is
-/// logged (`PrintToConsoleMessage`, 0x0070D10C: there is no console window). Its change gives the controlled creature's
-/// look-at slot 2 (`SetLookAtTarget(id, 2)`, 0x0070D147: creature/lookat.rs reads the change of [`SelectedTarget`]) and the
-/// hover object (`SetHoverObject(id)`, 0x0070D154: glow.rs `hover` keeps it while a target is selected).
-pub fn select_target(w: &paragon_core::World, selected: &mut SelectedTarget, id: Option<u32>) {
-    if let Some(Some(line)) = paragon_core::select_target(w, &mut selected.0, id, object_name) {
-        info!("console: {line}");
     }
 }
 
@@ -192,70 +182,47 @@ pub fn cycle(
         });
     }
     for (rule, step) in asks {
-        if rule == TargetRule::Creature {
-            // `SelectNextCreatureTargetMessage` (0x0070EE10, [`paragon_core::handle_message_select_next_creature_target_message`])
-            // and `SelectPreviousCreatureTargetMessage` (0x0070EE90,
-            // [`paragon_core::handle_message_select_previous_creature_target_message`]).
-            let line = if step == 1 {
-                paragon_core::handle_message_select_next_creature_target_message(
-                    w,
-                    &candidates,
-                    &mut selected.0,
-                    object_name,
-                )
-            } else {
-                paragon_core::handle_message_select_previous_creature_target_message(
-                    w,
-                    &candidates,
-                    &mut selected.0,
-                    object_name,
-                )
-            };
-            if let Some(Some(line)) = line {
-                info!("console: {line}");
+        let selected = &mut selected.0;
+        // Each message's handler in the core: `SelectTarget`'s console line, if any, is logged (0x0070D10C: there is no
+        // console window).
+        let line = match (rule, step > 0) {
+            // `SelectNextCreatureTargetMessage` (0x0070EE10).
+            (TargetRule::Creature, true) => {
+                paragon_core::handle_message_select_next_creature_target_message(w, &candidates, selected, object_name)
             }
-            continue;
-        }
-        if rule == TargetRule::Hostile {
-            // `SelectNextHostileTargetMessage` (0x0070F400, [`paragon_core::handle_message_select_next_hostile_target_message`])
-            // and `SelectPreviousHostileTargetMessage` (0x0070F480,
-            // [`paragon_core::handle_message_select_previous_hostile_target_message`]).
-            let line = if step == 1 {
-                paragon_core::handle_message_select_next_hostile_target_message(
-                    w,
-                    &candidates,
-                    &mut selected.0,
-                    object_name,
-                )
-            } else {
-                paragon_core::handle_message_select_previous_hostile_target_message(
-                    w,
-                    &candidates,
-                    &mut selected.0,
-                    object_name,
-                )
-            };
-            if let Some(Some(line)) = line {
-                info!("console: {line}");
-            }
-            continue;
-        }
-        if (rule, step) == (TargetRule::Usable, 1) {
-            // `SelectNextUsableObjectMessage` (0x0070F500, [`paragon_core::handle_message_select_next_usable_object_message`]).
-            let line = paragon_core::handle_message_select_next_usable_object_message(
+            // `SelectPreviousCreatureTargetMessage` (0x0070EE90).
+            (TargetRule::Creature, false) => paragon_core::handle_message_select_previous_creature_target_message(
                 w,
                 &candidates,
-                &mut selected.0,
+                selected,
                 object_name,
-            );
-            if let Some(Some(line)) = line {
-                info!("console: {line}");
+            ),
+            // `SelectNextHostileTargetMessage` (0x0070F400).
+            (TargetRule::Hostile, true) => {
+                paragon_core::handle_message_select_next_hostile_target_message(w, &candidates, selected, object_name)
             }
-            continue;
+            // `SelectPreviousHostileTargetMessage` (0x0070F480).
+            (TargetRule::Hostile, false) => paragon_core::handle_message_select_previous_hostile_target_message(
+                w,
+                &candidates,
+                selected,
+                object_name,
+            ),
+            // `SelectNextUsableObjectMessage` (0x0070F500).
+            (TargetRule::Usable, true) => {
+                paragon_core::handle_message_select_next_usable_object_message(w, &candidates, selected, object_name)
+            }
+            // `SelectPreviousUsableObjectMessage` (0x0070F580).
+            (TargetRule::Usable, false) => paragon_core::handle_message_select_previous_usable_object_message(
+                w,
+                &candidates,
+                selected,
+                object_name,
+            ),
+        };
+        if let Some(Some(line)) = line {
+            info!("console: {line}");
         }
-        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate.
-        let next = step_sorted_target(&candidates, rule, selected.0, step);
-        select_target(w, &mut selected, next);
     }
 }
 
