@@ -65,6 +65,18 @@ pub fn same_list(current: Option<&str>, target: Option<&str>) -> bool {
     current.is_some() && current == target
 }
 
+/// The kind `ReadArrivalPoint` (0x006C7080) sets through the loading mode's slot +0x38 (`SetLoadKind`, 0x006C7337) for an area
+/// it finds the arrival in: the light loading (5, `PUSH 0x5` at 0x006C72AE, 0x006C7300, 0x006C7318) where the area is of the
+/// list in memory, the area list swap (4, `PUSH 0x4` at 0x006C732C) where its list is another or none is current.
+pub fn arrival_load_kind(same_list: bool) -> crate::interface::mode_effects::LoadKind {
+    use crate::interface::mode_effects::LoadKind;
+    if same_list {
+        LoadKind::LightLoading
+    } else {
+        LoadKind::AreaListSwap
+    }
+}
+
 /// Every area list's entries, each by its area's tag with its list: the order a list's entries are read in
 /// ([`read_areas`], `CSAreaList::ReadAreas` 0x006FBFF0, from the list's own file `<list>.lst`, the `CResLST` the list is:
 /// 0x006FA260), which its load builds them in and its area step walks them in ([`World::current_list_entries`]). A list
@@ -524,6 +536,28 @@ mod tests {
         assert!(!same_list(Some("a"), Some("b")));
         assert!(!same_list(None, None));
         assert!(!same_list(Some("a"), None));
+    }
+
+    /// `ReadArrivalPoint` (0x006C7080) as `UpdateAreaTransition` (0x006C7380) runs it: an area of the list in memory sets the
+    /// light loading (5, 0x006C72AE), another list's the swap (4, 0x006C732C); set from the transition's kind 7, either keeps
+    /// the load active with the world map as its screen.
+    #[test]
+    fn update_area_transition_0x006c7380_the_arrival_sets_the_light_loading_or_the_swap() {
+        use crate::interface::mode_effects::LoadKind;
+        assert_eq!(arrival_load_kind(true), LoadKind::LightLoading);
+        assert_eq!(arrival_load_kind(false), LoadKind::AreaListSwap);
+        for same in [true, false] {
+            let mut world = World::default();
+            world.begin_loading(LoadKind::AreaTransition as i32);
+            let failed = world.update_area_transition("a", |w| {
+                w.set_load_kind(arrival_load_kind(same) as i32);
+                true
+            });
+            assert!(failed.is_none());
+            assert_eq!(world.interface.loading_kind, arrival_load_kind(same) as i32);
+            assert!(world.interface.loading.active);
+            assert!(world.interface.loading_world_map_asked);
+        }
     }
 
     #[test]

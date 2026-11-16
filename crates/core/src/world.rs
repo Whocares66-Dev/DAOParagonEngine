@@ -2998,6 +2998,31 @@ impl World {
         failure
     }
 
+    /// `GameModeLoading::UpdateAreaTransition` (0x006C7380), the routine of the area transition's kind (7): nothing where the
+    /// load has failed already (the state's error, +0, nonzero: `JNZ` at 0x006C738C); a load failed with
+    /// [`FAIL_LOAD_AREA`](crate::interface::mode_effects::FAIL_LOAD_AREA) where the request names no area (its tag's length,
+    /// +0xE8, zero: `JZ` at 0x006C7395, `FailLoad` at 0x006C73B8); else `read_arrival_point` runs (`ReadArrivalPoint`
+    /// 0x006C7080, CALL at 0x006C73A0), which sets the next kind itself where it finds the arrival and answers whether it did,
+    /// and where it set none the kind becomes [`LOAD_KIND_NO_ARRIVAL`](crate::interface::mode_effects::LOAD_KIND_NO_ARRIVAL)
+    /// through slot +0x38 (`SetLoadKind`, 0x006C73B2), which ends the load. Answers the failure where the load failed here.
+    pub fn update_area_transition(
+        &mut self,
+        area: &str,
+        read_arrival_point: impl FnOnce(&mut Self) -> bool,
+    ) -> Option<crate::interface::mode_effects::LoadFailure> {
+        use crate::interface::mode_effects::{FAIL_LOAD_AREA, LOAD_KIND_NO_ARRIVAL};
+        if self.interface.loading_error != 0 {
+            return None;
+        }
+        if area.is_empty() {
+            return Some(self.fail_load(FAIL_LOAD_AREA));
+        }
+        if !read_arrival_point(self) {
+            self.set_load_kind(LOAD_KIND_NO_ARRIVAL);
+        }
+        None
+    }
+
     /// A load's routine has ended and the area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0) follow: the routine
     /// sets the kind 6 through the mode's slot +0x38 (`SetLoadKind`) as its last work, a game load's last phase at 0x006C8328
     /// ([`LoadPhase::Finish`](crate::interface::mode_effects::LoadPhase)), the light loading's at 0x006C868D and the area list
@@ -5514,6 +5539,87 @@ mod tests {
         let mut w = World::default();
         assert_eq!(w.interface.loading_kind, 0);
         assert_eq!(w.fail_load(FAIL_LOAD_AREA).string, 0);
+    }
+
+    /// `UpdateAreaTransition` (0x006C7380), `JNZ` at 0x006C738C: a load whose state has an error already is left alone: the
+    /// arrival point is not read, the load not failed, the kind kept.
+    #[test]
+    fn update_area_transition_0x006c7380_does_nothing_once_the_load_has_failed() {
+        let mut w = loading(crate::LoadKind::AreaTransition as i32);
+        w.interface.loading_error = FAIL_NO_IFO;
+        let mut read = false;
+        let failed = w.update_area_transition("a", |_| {
+            read = true;
+            false
+        });
+        assert!(failed.is_none());
+        assert!(!read, "ReadArrivalPoint is not called");
+        assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaTransition as i32);
+        assert_eq!(w.interface.loading_error, FAIL_NO_IFO);
+        assert!(w.interface.loading.active);
+        assert_eq!(w.interface.game_mode, GameMode::Loading);
+        // An empty area changes nothing either: the error is tested first.
+        assert!(w.update_area_transition("", |_| true).is_none());
+        assert_eq!(w.interface.loading_error, FAIL_NO_IFO);
+        assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaTransition as i32);
+    }
+
+    /// `UpdateAreaTransition` (0x006C7380), `JZ` at 0x006C7395: a request naming no area fails the load with 0x12
+    /// (`FailLoad` at 0x006C73B8), the kind 7's box (0x609F8), and the arrival point is not read.
+    #[test]
+    fn update_area_transition_0x006c7380_fails_a_request_naming_no_area() {
+        let mut w = loading(crate::LoadKind::AreaTransition as i32);
+        let mut read = false;
+        let failure = w
+            .update_area_transition("", |_| {
+                read = true;
+                true
+            })
+            .expect("the load fails");
+        assert!(!read, "ReadArrivalPoint is not called");
+        assert_eq!(failure.reason, Some("LOAD AREA FAILED"));
+        assert_eq!(failure.string, 0x609F8);
+        assert_eq!(w.interface.loading_error, FAIL_LOAD_AREA);
+        assert_eq!(w.interface.loading_kind, 0);
+        assert!(w.interface.loading.is_finished());
+        assert!(w.interface.pregame_popup.is_some());
+    }
+
+    /// `UpdateAreaTransition` (0x006C7380), `JNZ` at 0x006C73A7: where `ReadArrivalPoint` answers true the kind it set
+    /// stands and the load goes on.
+    #[test]
+    fn update_area_transition_0x006c7380_keeps_the_kind_the_arrival_set() {
+        for kind in [crate::LoadKind::AreaListSwap, crate::LoadKind::LightLoading] {
+            let mut w = loading(crate::LoadKind::AreaTransition as i32);
+            let failed = w.update_area_transition("a", |w| {
+                w.set_load_kind(kind as i32);
+                true
+            });
+            assert!(failed.is_none());
+            assert_eq!(w.interface.loading_kind, kind as i32, "{kind:?}");
+            assert!(w.interface.loading.active, "{kind:?}");
+            assert_eq!(w.interface.loading_error, 0);
+        }
+    }
+
+    /// `UpdateAreaTransition` (0x006C7380), 0x006C73A9 to 0x006C73B2: where `ReadArrivalPoint` answers false the kind
+    /// becomes 1 through `SetLoadKind`, which ends the load; no error is set.
+    #[test]
+    fn update_area_transition_0x006c7380_ends_the_load_where_no_arrival_is_found() {
+        use crate::interface::mode_effects::LOAD_KIND_NO_ARRIVAL;
+        let mut w = loading(crate::LoadKind::AreaTransition as i32);
+        let mut read = false;
+        let failed = w.update_area_transition("a", |_| {
+            read = true;
+            false
+        });
+        assert!(failed.is_none());
+        assert!(read);
+        assert_eq!(LOAD_KIND_NO_ARRIVAL, 1);
+        assert_eq!(w.interface.loading_kind, LOAD_KIND_NO_ARRIVAL);
+        assert!(w.interface.loading.is_finished());
+        assert_eq!(w.interface.loading_error, 0);
+        assert!(w.interface.pregame_popup.is_none(), "not a failure");
     }
 
     /// `FailLoad` (0x006C5A60), the switch at 0x006C5AEC: the code 0x21 gives the string 0x5B697 (0x006C5B01), the codes

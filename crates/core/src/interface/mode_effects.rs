@@ -32,8 +32,8 @@ pub enum LoadKind {
 }
 
 impl LoadKind {
-    /// A kind from the exe's number; 0 and the numbers no `Update` case takes (1 is the kind `UpdateAreaTransition` sets when the
-    /// arrival point is read: the switch of `GameModeLoading::Update` 0x006C9680 has cases 2 to 8 only, so no routine runs for it)
+    /// A kind from the exe's number; 0 and the numbers no `Update` case takes (1 is the kind `UpdateAreaTransition` sets when
+    /// `ReadArrivalPoint` set none, [`LOAD_KIND_NO_ARRIVAL`]: the switch of `GameModeLoading::Update` 0x006C9680 has cases 2 to 8 only, so no routine runs for it)
     /// are none.
     pub fn from_i32(n: i32) -> Option<Self> {
         Some(match n {
@@ -362,33 +362,9 @@ pub fn game_mode_loading_worker_takes_picture(save_kind: i32) -> bool {
     save_kind != crate::screens::SAVE_KIND_POST_CAMPAIGN
 }
 
-/// What `UpdateAreaTransition` (0x006C7380) does in one update of an area transition's load kind (7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TransitionStep {
-    /// The load failed already (the state's error code at 0x006C738C is nonzero): nothing.
-    Nothing,
-    /// No area was asked for (the tag's length zero, 0x006C7395): the load fails with [`FAIL_LOAD_AREA`].
-    Fail,
-    /// `ReadArrivalPoint` (0x006C7080) answered true: it set the kind to 4 or 5 itself, and the update returns (0x006C73A7).
-    KindSet,
-    /// `ReadArrivalPoint` answered false: the update sets the kind to 1 (slot 0x38, 0x006C73B2).
-    KindOne,
-}
-
-/// One update of the area transition: `failed` is the load's state (nonzero), `area_asked` whether the request names an area,
-/// `arrival_set_kind` what `ReadArrivalPoint` answered (true: it has set kind 4 or 5), asked at 0x006C73A0. The app's transition
-/// (world/transition.rs) does the read and the kind's choice in one pass (`same_list`: 4 or 5), so it asks this at no step.
-pub fn area_transition_step(failed: bool, area_asked: bool, arrival_set_kind: bool) -> TransitionStep {
-    if failed {
-        TransitionStep::Nothing
-    } else if !area_asked {
-        TransitionStep::Fail
-    } else if arrival_set_kind {
-        TransitionStep::KindSet
-    } else {
-        TransitionStep::KindOne
-    }
-}
+/// The kind `UpdateAreaTransition` (0x006C7380) sets where `ReadArrivalPoint` (0x006C7080) set none (`PUSH 0x1` at 0x006C73AE,
+/// slot +0x38 at 0x006C73B2): a kind no `Update` case takes, which [`LoadKind::ends_load`].
+pub const LOAD_KIND_NO_ARRIVAL: i32 = 1;
 
 /// Character creation's mode (`GameModeCharGen`): the level-up screen is the same mode with its data's flag (+0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1141,14 +1117,6 @@ mod tests {
         for kind in [LoadKind::AreaListSwap, LoadKind::LightLoading, LoadKind::AreaTransition] {
             assert_eq!(LoadRequest::for_kind(kind as i32, 0), LoadRequest::Area);
         }
-    }
-
-    #[test]
-    fn update_area_transition_fails_without_an_area_and_sets_kind_one_when_the_arrival_did_not_set_one() {
-        assert_eq!(area_transition_step(true, false, true), TransitionStep::Nothing);
-        assert_eq!(area_transition_step(false, false, true), TransitionStep::Fail);
-        assert_eq!(area_transition_step(false, true, true), TransitionStep::KindSet);
-        assert_eq!(area_transition_step(false, true, false), TransitionStep::KindOne);
     }
 
     #[test]

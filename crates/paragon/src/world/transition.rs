@@ -163,6 +163,16 @@ fn change_area(world: &mut World) {
     // (0x006B5F76); it ends with the area's last load event (savegame::end_loading). A kind-7 request (DoAreaTransition,
     // 0x00600B90; DAOLib dev/LOAD_EVENTS.md "A request's kind").
     world.resource_mut::<ScriptWorld>().0.begin_loading(7);
+    // The kind's routine (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets
+    // the light loading's kind or the list swap's.
+    let failed = world.resource_mut::<ScriptWorld>().0.update_area_transition(&tag, |w| {
+        w.set_load_kind(paragon_core::transition::arrival_load_kind(same_list) as i32);
+        true
+    });
+    if let Some(failure) = failed {
+        warn!("area transition to {tag}: the load failed: {:?}", failure.reason);
+        return;
+    }
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
     let detail = world.resource::<ScriptWorld>().0.interface.graphics_detail_level;
     let kept = {
