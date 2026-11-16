@@ -173,6 +173,35 @@ mod tests {
         assert_eq!(Modifiers::every().count(), 8);
     }
 
+    /// `InputWord::GetCode` 0x00880610: the word's low 16 bits, a key's scancode, a mouse word's mouse code.
+    #[test]
+    fn input_word_get_code_0x00880610_is_the_low_half() {
+        assert_eq!(InputWord::key(0x3B).code(), 0x3B);
+        assert_eq!(InputWord::mouse(mouse::WHEEL_DOWN).code(), mouse::WHEEL_DOWN);
+        assert_eq!(InputWord(0x0000_ABCD).code(), 0xABCD);
+    }
+
+    /// `InputWord::GetCode` 0x00880610 reads only the low word: device, trigger and modifier bits leave the code as it is.
+    #[test]
+    fn input_word_get_code_0x00880610_ignores_the_high_half() {
+        assert_eq!(InputWord(0x1000_003B).code(), 0x3B);
+        assert_eq!(InputWord(0x2070_000C).code(), 0x0C);
+        assert_eq!(InputWord(0x400F_0005).code(), 0x05);
+        assert_eq!(InputWord(0xFFFF_1234).code(), 0x1234);
+        assert_eq!(
+            InputWord::key(0x3B)
+                .with(Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT)
+                .code(),
+            0x3B
+        );
+    }
+
+    /// `InputWord::GetCode` 0x00880610 of no word is 0.
+    #[test]
+    fn input_word_get_code_0x00880610_of_no_word_is_zero() {
+        assert_eq!(InputWord::NONE.code(), 0);
+    }
+
     /// `InputWord::ToDisplayText` 0x00881090 over the records `BuildKeyNames` 0x00882680 makes: the key's name is its row's
     /// string from the talk table, not its ini name; Shift, then Alt, then Ctrl put in front, so Ctrl is outermost
     /// (0x00881206, 0x00881245, 0x00881284); the left and right buttons swapped under `SwapMouseButtons` (0x00881133);
