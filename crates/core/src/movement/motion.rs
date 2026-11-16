@@ -601,13 +601,13 @@ mod tests {
     fn compute_run_lean_passes_its_speed_milliseconds_and_heading() {
         let f = flags(true, false, true, false);
         let mut lean = Lean::default();
-        compute_run_lean(&mut lean, true, false, &f, 6.0, 6.0, 50, heading_at(0.0));
+        compute_run_lean(&mut lean, true, false, &f, (6.0, 6.0), 50, heading_at(0.0));
         // The same speed under a faster run: not asked.
         assert_eq!(
-            compute_run_lean(&mut lean, true, false, &f, 6.0, 8.0, 50, heading_at(0.01)),
+            compute_run_lean(&mut lean, true, false, &f, (6.0, 8.0), 50, heading_at(0.01)),
             0.0
         );
-        let got = compute_run_lean(&mut lean, true, false, &f, 6.0, 6.0, 50, heading_at(0.01));
+        let got = compute_run_lean(&mut lean, true, false, &f, (6.0, 6.0), 50, heading_at(0.01));
         assert!((got + 0.05).abs() < 1e-6, "{got}");
     }
 
