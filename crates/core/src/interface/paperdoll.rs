@@ -120,6 +120,24 @@ pub fn first_turn(waypoint: Vec3) -> Quat {
     Quat::from_yaw_pitch_roll(waypoint.x, waypoint.y, waypoint.z)
 }
 
+/// The appearance slots whose weapons `SetModelParts3And4Flag` (0x007B2D80) walks: from 3 (`MOV ESI,0x3` at 0x007B2DA7)
+/// while below 5 (`CMP ESI,0x5` at 0x007B2DD9); `AnimBaseWield::GetWeapon` (0x00A66B40) gives none outside them.
+pub const HIDDEN_SLOTS: std::ops::Range<i32> = 3..5;
+
+/// `GUIPaperdoll::SetModelParts3And4Flag(false)` (0x007B2D80): the weapons wielded, given as their appearance slots,
+/// that are hidden (the weapon model's slot +0xA0 called with 1 at 0x007B2DD4): those in slots 3 and 4, each on its own;
+/// a slot with no weapon is passed over (0x007B2DBC) and the walk goes on. Its callers all pass false (`UpdateCamera`
+/// pushes 0 at 0x007B3A66, `CommandApplyMorph::Execute` at 0x007C14B5): the weapons are shown again only by the figure
+/// made anew.
+pub fn set_model_parts_3_and_4_flag(slots: impl IntoIterator<Item = i32>) -> Vec<usize> {
+    slots
+        .into_iter()
+        .enumerate()
+        .filter(|(_, slot)| HIDDEN_SLOTS.contains(slot))
+        .map(|(i, _)| i)
+        .collect()
+}
+
 /// What `UpdateCamera` (0x007B38A0) works out for a preset: the place and the orientation the camera is going to
 /// (+0x180, +0x1B0), and the point it turns about in the drag (+0x190: the head's place in preset 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -483,6 +501,31 @@ pub fn update_character_portrait(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x007B2D80: the walk from slot 3 while below 5 hides the main hand's weapon (3) and the off hand's (4).
+    #[test]
+    fn set_model_parts_3_and_4_flag_hides_the_weapons_of_slots_3_and_4() {
+        assert_eq!(set_model_parts_3_and_4_flag([3, 4]), vec![0, 1]);
+        assert_eq!(set_model_parts_3_and_4_flag([4, 3]), vec![0, 1]);
+        assert!(HIDDEN_SLOTS.contains(&3) && HIDDEN_SLOTS.contains(&4));
+    }
+
+    /// 0x007B2D80: only slots 3 and 4 are walked (`GetWeapon` 0x00A66B40 gives none outside them): weapons elsewhere stay.
+    #[test]
+    fn set_model_parts_3_and_4_flag_leaves_the_other_slots() {
+        assert_eq!(set_model_parts_3_and_4_flag([0, 1, 2, 5, 6, -1]), Vec::<usize>::new());
+        assert_eq!(set_model_parts_3_and_4_flag([2, 3, 5]), vec![1]);
+        assert_eq!(set_model_parts_3_and_4_flag([5, 4]), vec![1]);
+    }
+
+    /// 0x007B2DBC: a slot with no weapon is passed over and the walk goes on, so an off hand alone is still hidden, and no
+    /// weapons at all hides nothing.
+    #[test]
+    fn set_model_parts_3_and_4_flag_skips_an_empty_slot() {
+        assert_eq!(set_model_parts_3_and_4_flag([4]), vec![0]);
+        assert_eq!(set_model_parts_3_and_4_flag([3]), vec![0]);
+        assert_eq!(set_model_parts_3_and_4_flag([]), Vec::<usize>::new());
+    }
 
     /// Fixture: the waypoint `char_chargen`'s orientation vector, its turn of 30 degrees applied to +y.
     const WAYPOINT: Vec3 = Vec3::new(-0.5, 0.866, 0.0);
