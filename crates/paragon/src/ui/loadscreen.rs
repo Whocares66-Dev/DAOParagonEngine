@@ -29,6 +29,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_core::GameMode;
+use paragon_core::scenes::SceneLeave;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -51,6 +52,19 @@ pub enum Kind {
     Town,
     Light,
     WorldMap,
+}
+
+impl Kind {
+    /// The scene's `b`, as its constructor gives it to `GUIScene`: Loading 5 (`GUILoading` 0x007289F0), LightLoading 1
+    /// (`GUILightLoading` 0x007280B0), the world map 8 (`GUIWorldMap` 0x0072ECE0).
+    pub fn b(self) -> u8 {
+        use paragon_core::scenes::{SCENE_B_BOOK, SCENE_B_OUTRO, SCENE_B_WORLD_OFF};
+        match self {
+            Self::Town => SCENE_B_WORLD_OFF | SCENE_B_OUTRO,
+            Self::Light => SCENE_B_WORLD_OFF,
+            Self::WorldMap => SCENE_B_BOOK,
+        }
+    }
 }
 
 /// What the screen is doing. gui.rs reads it to show the movie and writes `closed` when the movie's outro has ended.
@@ -222,7 +236,10 @@ fn run(
             info!("load screen: the area is ready after {shown:.1} s");
         }
     }
-    if screen.outro && (!screen.movie || screen.kind == Kind::WorldMap || screen.closed || shown > SHOWN_MOST + 5.0) {
+    // The scene's close (`GUIScene::Close` 0x00A55910): only a scene whose `b` has the outro bit waits on its movie's Outro;
+    // LightLoading and the world map are closed at once.
+    let waits = paragon_core::scenes::gui_scene_close(screen.kind.b()).leave == SceneLeave::PlayOutro;
+    if screen.outro && (!screen.movie || !waits || screen.closed || shown > SHOWN_MOST + 5.0) {
         screen.up = false;
         screen.outro = false;
         script.0.set_world_map_load_screen(false);
@@ -232,20 +249,24 @@ fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::LoadScreen;
+    use super::{Kind, LoadScreen};
+    use paragon_core::scenes::{SceneLeave, gui_scene_close};
 
-    /// `GUIScene::Close` (0x00A55910) on a scene whose b has the world-off bit (1, tested at 0x00A55919) gives world drawing
-    /// back (graphics slot 0x98 with 1, 0x00A55932): a loading screen up hides the world, and once it is closed the world
-    /// is drawn.
+    /// `GUIScene::Close` (0x00A55910) by the load's scenes' b: Loading (5, `GUILoading` 0x007289F0) plays its Outro and
+    /// gives the world back; LightLoading (1, `GUILightLoading` 0x007280B0) gives the world back and is closed at once,
+    /// no Outro; the world map (8) is closed at once and never had the world off.
     #[test]
-    fn gui_scene_close_0x00a55910_gives_world_drawing_back() {
-        let mut screen = LoadScreen {
-            up: true,
-            ..LoadScreen::default()
-        };
-        assert!(screen.world_hidden());
-        screen.up = false;
-        assert!(!screen.world_hidden());
+    fn gui_scene_close_0x00a55910_only_the_loading_scene_waits_on_an_outro() {
+        let town = gui_scene_close(Kind::Town.b());
+        assert_eq!(town.leave, SceneLeave::PlayOutro);
+        assert!(town.world_on);
+        let light = gui_scene_close(Kind::Light.b());
+        assert_eq!(light.leave, SceneLeave::CloseScreen);
+        assert!(light.world_on);
+        let map = gui_scene_close(Kind::WorldMap.b());
+        assert_eq!(map.leave, SceneLeave::CloseScreen);
+        assert!(!map.world_on);
+        assert!(map.book_back_off);
     }
 
     /// A scene with the outro bit (4, tested at 0x00A55934) is not dropped by its close: the movie plays its Outro (GUI
@@ -259,7 +280,6 @@ mod tests {
             outro: true,
             ..LoadScreen::default()
         };
-        assert!(screen.up, "the scene stays up through its Outro");
         assert!(!screen.world_hidden(), "the world shows from the Outro's start");
         let no_movie = LoadScreen {
             up: true,

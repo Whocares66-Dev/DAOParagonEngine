@@ -3181,8 +3181,9 @@ fn drive(
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
         }
         // The loading screen's end: the engine plays the movie's Outro (`_root.PlayScene("Outro")`, 0x005119F0) and closes the
-        // scene when the movie names it in `_root.WaitingToBeStopped` (0x0051AE72).
-        if matches!(movie.name.as_str(), "load_town" | "load_light") {
+        // scene when the movie names it in `_root.WaitingToBeStopped` (0x0051AE72). Loading alone: LightLoading's `b` has no
+        // outro bit, so its close drops it at once (`GUIScene::Close` 0x00A55910, the load screen's `run`).
+        if movie.name == "load_town" {
             let outro = tree.0.lock().unwrap().loading_outro;
             if outro && !movie.outro_played {
                 play_outro_now(gui, &movie.name, &mut movie.outro_played);

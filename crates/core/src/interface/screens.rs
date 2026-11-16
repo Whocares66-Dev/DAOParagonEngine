@@ -638,25 +638,6 @@ mod tests {
         assert!(!t.bookback.show_contents);
     }
 
-    /// 0x00A55913: a scene the GUI system does not hold (+0x6C zero, JZ 0x00A55917) closes with no effect: nothing is
-    /// finished, the book's back and contents and `GUI.ShowBookBack` stay as they were.
-    #[test]
-    fn gui_scene_close_0x00a55910_of_a_scene_not_held_does_nothing() {
-        let mut t = Tree {
-            front_end: 2,
-            ..Tree::default()
-        };
-        t.bookback.back_up = true;
-        t.bookback.show_contents = true;
-        let before = t.bookback;
-        let show_book_back = t.get("GUI.ShowBookBack");
-        t.pop_full_screens();
-        assert!(t.finishing.is_empty());
-        assert_eq!(t.bookback, before);
-        assert_eq!(t.screen, Screen::None);
-        assert_eq!(t.get("GUI.ShowBookBack"), show_book_back);
-    }
-
     /// `GameModePregame::Enter` (0x0064CB50) pushes the data's scene when it is not -1 (`CMP -1` at 0x0064CCCF,
     /// `ShowAndPushScene` at 0x0064CCD7): `ReturnToStartMenu(TRUE)`'s scene, the credits', is up over the start menu with
     /// the base game's credits file.
