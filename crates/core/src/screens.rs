@@ -43,7 +43,7 @@
 //!
 //! Saving is off in the mode (the base enter sets `SaveLoadProxy`+0x58 to 0 because the mode's +0x68 is 1): [`saving_enabled`].
 //! DeathResurrectPartyMessage (0x0076E400, checked) queues EVENT_TYPE_DEATH_RES_PARTY (61), creator and target the module,
-//! object 0 the player's creature (0x00694990), and nothing at all without one ([`death_resurrect`]). Nothing clears
+//! object 0 the controlled creature (0x00694990), and nothing at all without one ([`death_resurrect`]). Nothing clears
 //! `Party.CapturedOnDeath`: its only setter (0x0062EBA0) is called by ShowDeathScreen alone, and neither that handler nor
 //! the mode's leave (0x0076E2D0) writes it, so it stays what ShowDeathScreen last gave it.
 
@@ -623,17 +623,24 @@ pub fn raise_module_presave(f: &mut crate::vm::functions::Functions<'_>) -> bool
     true
 }
 
-/// Captured's OK (DeathResurrectPartyMessage, 0x0076E400): DEATH_RES_PARTY queued for the module, the player's creature
-/// object 0; true where it was queued. Only the death mode answers the message.
+/// Captured's OK (`GameModeDead::HandleMessage_DeathResurrectPartyMessage`, 0x0076E400): DEATH_RES_PARTY (0x3D at
+/// 0x0076E48D) queued with no delay (`AddEventDeltaTime(0, 0, …)` 0x0064ACE0 at 0x0076E4A3), creator and target the module
+/// (0x0076E48B, 0x0076E48C), object 0 the controlled creature (`GetControlledCreature` 0x00694990 → 0x005D5CC0: the
+/// selection's first, a creature alone, which is not always the hero; `SetObject(0, …)` at 0x0076E483); nothing at all
+/// without one (`JZ` at 0x0076E442). True where it was queued. Only the death mode answers the message (the handler is
+/// `GameModeDead`'s), and it answers handled either way (`MOV AL, 0x1` at 0x0076E4A8).
 pub fn death_resurrect(world: &mut World) -> bool {
     if world.interface.game_mode != GameMode::Dead {
         return false;
     }
-    let hero = world.hero();
-    if hero == OBJECT_INVALID || world.get(hero).is_none() {
+    let controlled = crate::party::controlled(world);
+    if !world
+        .get(controlled)
+        .is_some_and(|c| c.kind == crate::world::ObjectType::Creature)
+    {
         return false;
     }
-    queue_event(world, DEATH_RES_PARTY, Some(hero));
+    queue_event(world, DEATH_RES_PARTY, Some(controlled));
     true
 }
 
@@ -1911,13 +1918,105 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_resurrection_is_asked_of_the_module_with_the_hero_in_the_death_mode_only() {
-        let (mut w, hero, _) = scene();
-        assert!(!death_resurrect(&mut w));
+    /// A dead scene: the death mode, the hero controlled.
+    fn dead() -> (World, u32, [u32; 5]) {
+        let (mut w, hero, others) = scene();
         w.interface.game_mode = GameMode::Dead;
+        w.party_state.selection = vec![hero];
+        (w, hero, others)
+    }
+
+    /// `HandleMessage_DeathResurrectPartyMessage` 0x0076E400: one event of type DEATH_RES_PARTY (0x3D at 0x0076E48D).
+    #[test]
+    fn death_resurrect_0x0076e400_queues_one_death_res_party() {
+        let (mut w, _, _) = dead();
+        assert!(death_resurrect(&mut w));
+        let kinds: Vec<i32> = events(&mut w).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(kinds, [DEATH_RES_PARTY]);
+    }
+
+    /// 0x0076E48B, 0x0076E48C: the module is the event's creator and its target.
+    #[test]
+    fn death_resurrect_0x0076e400_creator_and_target_are_the_module() {
+        let (mut w, _, _) = dead();
+        let module = w.module();
+        assert!(death_resurrect(&mut w));
+        let pending = w.pending_events();
+        assert_eq!(pending.len(), 1);
+        let e = &pending[0].1.event;
+        assert_eq!((e.creator, e.target), (module, module));
+    }
+
+    /// `SetObject(0, …)` at 0x0076E483 of `GetControlledCreature` (0x00694990): the controlled member, not the hero.
+    #[test]
+    fn death_resurrect_0x0076e400_object_0_is_the_controlled_creature() {
+        let (mut w, hero, _) = dead();
         assert!(death_resurrect(&mut w));
         assert_eq!(events(&mut w), [(DEATH_RES_PARTY, vec![hero])]);
+
+        let (mut w, hero, [_, morrigan, _, _, _]) = dead();
+        crate::party::set_selection(&mut w, morrigan, false);
+        assert!(death_resurrect(&mut w));
+        assert_eq!(events(&mut w), [(DEATH_RES_PARTY, vec![morrigan])]);
+        assert_ne!(morrigan, hero);
+    }
+
+    /// `AddEventDeltaTime(0, 0, …)` at 0x0076E4A3: queued, due now, not delivered at once.
+    #[test]
+    fn death_resurrect_0x0076e400_queues_with_no_delay() {
+        let (mut w, _, _) = dead();
+        w.now = 12.5;
+        assert!(death_resurrect(&mut w));
+        let pending = w.pending_events();
+        assert_eq!(pending.len(), 1, "queued, still waiting");
+        assert_eq!(pending[0].1.at, 12.5);
+        assert_eq!(pending[0].1.script, None);
+    }
+
+    /// The `JZ` at 0x0076E442: with no controlled creature nothing is queued.
+    #[test]
+    fn death_resurrect_0x0076e400_without_a_controlled_creature_queues_nothing() {
+        let (mut w, _, _) = dead();
+        w.party_state.selection.clear();
+        assert!(!death_resurrect(&mut w));
+        assert!(w.pending_events().is_empty());
+        // A selection naming no object is none either.
+        w.party_state.selection = vec![OBJECT_INVALID];
+        assert!(!death_resurrect(&mut w));
+        assert!(w.pending_events().is_empty());
+    }
+
+    /// The handler is GameModeDead's: in any other mode the message queues nothing.
+    #[test]
+    fn death_resurrect_0x0076e400_only_in_the_death_mode() {
+        for mode in [
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Gui,
+            GameMode::Dialog,
+            GameMode::Loading,
+        ] {
+            let (mut w, _, _) = dead();
+            w.interface.game_mode = mode;
+            assert!(!death_resurrect(&mut w), "{mode:?}");
+            assert!(w.pending_events().is_empty(), "{mode:?}");
+        }
+    }
+
+    /// 0x0076E46B to 0x0076E48D: object 0 alone is set; no int, float, string or other object, and the mode and the
+    /// captured flag are left.
+    #[test]
+    fn death_resurrect_0x0076e400_sets_object_0_alone() {
+        let (mut w, hero, _) = dead();
+        w.interface.captured_on_death = true;
+        assert!(death_resurrect(&mut w));
+        let pending = w.pending_events();
+        let e = &pending[0].1.event;
+        assert_eq!(e.objects, [hero]);
+        assert!(e.ints.is_empty() && e.floats.is_empty() && e.strings.is_empty());
+        assert!(e.locations.is_empty() && e.resources.is_empty());
+        assert_eq!(w.interface.game_mode, GameMode::Dead);
+        assert!(w.interface.captured_on_death);
     }
 
     /// A save tells the module first (`RaiseModulePresave` 0x005D6C40), from the controlled creature.
