@@ -1087,11 +1087,13 @@ impl Functions<'_> {
             if command == SET_CREATURE_IS_STATUE {
                 set_is_statue(self.world, o, v != 0);
             }
-            // SetCombatState (0x006AE0A0) runs the enter or leave for every change of the value (0x006AE0B7), its draw, sheathe
-            // and trees the host's, then UpdateAILevel, which reads nothing the enter or leave writes.
+            // SetCombatState (0x006AE0A0) runs the enter or leave for every change of the value (0x006AE0B7), then UpdateAILevel,
+            // which reads nothing the enter or leave writes. The enter's command is queued here, inside the call
+            // ([`crate::carry_out::enter_combat_commands`], #521); the rest of the enter, and the leave, are the host's.
             if command == SET_COMBAT_STATE {
                 if self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-                    self.world.combat_changes.push((o, v)); // CALL 0x006AE0B9 / 0x006AE0C0
+                    let entered = (v == 1).then(|| crate::carry_out::enter_combat_commands(self, o)); // CALL 0x006AE0B9
+                    self.world.combat_changes.push((o, v, entered)); // CALL 0x006AE0B9 / 0x006AE0C0
                 }
                 crate::party::update_ai_level(self.world, o);
             }
@@ -8261,7 +8263,10 @@ mod tests {
         w.get_mut(c).unwrap().creature.attack_target = Some(7);
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
         assert_eq!(w.get(c).unwrap().creature.attack_target, Some(7));
-        assert_eq!(w.combat_changes, [(c, 1)]);
+        assert_eq!(
+            w.combat_changes.iter().map(|&(c, v, _)| (c, v)).collect::<Vec<_>>(),
+            [(c, 1)]
+        );
     }
 
     /// SetCombatState (0x0065DD60) hands the int to `CCCreature::SetCombatState` (CALL 0x006AE0A0 at 0x0065DDBF) as given:
@@ -8320,7 +8325,10 @@ mod tests {
         for v in [1, 1, 2, 2, 0] {
             call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(v)]);
         }
-        assert_eq!(w.combat_changes, [(c, 1), (c, 2), (c, 0)]);
+        assert_eq!(
+            w.combat_changes.iter().map(|&(c, v, _)| (c, v)).collect::<Vec<_>>(),
+            [(c, 1), (c, 2), (c, 0)]
+        );
     }
 
     /// GetCombatState (0x0065DDD0): a creature's combat word (`[[+0xC60]]`, read at 0x0065DE14) as SetCombatState stored

@@ -118,6 +118,58 @@ pub fn enter_combat(seen: CombatSeen, active: impl Fn(i32) -> bool) -> CombatCha
     }
 }
 
+/// What `CCCreature::EnterCombat` (0x006ABA40) saw when `SetCombatState` (0x006AE0A0) called it (0x006AE0B9), kept with the
+/// change for the host, which plays the overlay and asks the trees at the creature's turn as the enter would have then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entered {
+    /// `ScriptBackend::ForScript_IsHumanoid` (0x006A25A0).
+    pub humanoid: bool,
+    /// `CCObject::GetCurrentCommandType` (0x0073C600) was not 0: a command under way or queued at the head.
+    pub had_current: bool,
+}
+
+/// The command half of `CCCreature::EnterCombat` (0x006ABA40), run where the exe runs it: inside `SetCombatState`
+/// (0x006AE0A0, the CALL at 0x006AE0B9), so the script that set the state finds the command queued on its next line. A
+/// humanoid with its weapons not drawn and no command (`GetCurrentCommandType` 0 at 0x006ABA8F) has the silent draw queued
+/// at the back (`QueueNewCommand(0x27, data, 0, 0, 0, 0, 0)` at 0x006ABB0F, [`sheathing_command`]); a non-humanoid with no
+/// command has row 100 put in front (`QueueNewCommand(0xE, data, 1, 1, 0, -1, 1)` at 0x006ABBC9, [`enter_command`]). The
+/// overlay (0x006ABB30) and the trees are the host's ([`enter_combat`] with what this answers).
+///
+/// Run later, at the creature's turn, the draw came after `rules_core`'s own reply to the perception (`SetCombatState`, then
+/// `WR_ClearAllCommands(OBJECT_SELF, TRUE)`, which frees it, then `AI_DetermineCombatRound`): it was queued behind the AI's
+/// first command, the AI asked again at that command's end found it queued and chose nothing, and the draw, sending no
+/// COMMAND_COMPLETE, ended without asking the AI again: hostiles that never acted (#521).
+pub fn enter_combat_commands(f: &mut crate::Functions<'_>, object: u32) -> Entered {
+    let humanoid = if f.data.is_some() {
+        crate::combat::attack::combat_humanoid(f, object)
+    } else {
+        f.world
+            .get(object)
+            .is_some_and(|o| o.state.get("humanoid").copied().unwrap_or(0) != 0)
+    };
+    let had_current = crate::commands::current_command_type(f.world, object) != 0;
+    let weapons_drawn = f.world.get(object).is_some_and(crate::weapons_drawn);
+    let seen = CombatSeen {
+        humanoid,
+        weapons_drawn,
+        has_current: had_current,
+        // Read by the overlay's branch alone, which queues nothing.
+        moving: false,
+        kept: false,
+    };
+    match enter_combat(seen, |_| false).draw {
+        Draw::Sheathing => {
+            let command = sheathing_command(true, || f.world.random.crt_rand()); // `rand()` at 0x006ABAB2
+            f.world.add_command(object, command); // CALL 0x006ABB0F
+        }
+        Draw::Animation(_) => {
+            crate::commands::queue::queue_new_command(f, object, enter_command(), -1, true); // CALL 0x006ABBC9
+        }
+        Draw::None | Draw::Overlay(_) => {}
+    }
+    Entered { humanoid, had_current }
+}
+
 /// `CCCreature::LeaveCombat` (0x006ABBF0), as [`enter_combat`].
 pub fn leave_combat(seen: CombatSeen, active: impl Fn(i32) -> bool) -> CombatChange {
     if !seen.humanoid {

@@ -2669,7 +2669,7 @@ mod figure_tests {
         w.get_mut(id).unwrap().state.insert(key, value);
         // A script's SetCombatState (0x006AE0A0) files the change for the enter or leave (0x006AE0B7).
         if key == "combat_state" && before != value {
-            w.combat_changes.push((id, value));
+            w.combat_changes.push((id, value, None));
         }
     }
 

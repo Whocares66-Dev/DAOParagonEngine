@@ -126,22 +126,23 @@ pub(super) fn stance(
         // What each change of state does, in the order made (`CCCreature::SetCombatState` 0x006AE0A0 calls `EnterCombat`
         // 0x006ABA40 for a 1 or `LeaveCombat` 0x006ABBF0 for any other value at every change of the stored int, 0x006AE0B7,
         // which queue the enter, exit, draw or sheathe or play the overlay, and ask the trees): core files each change
-        // (`World::combat_changes`), taken here at the creature's turn.
+        // (`World::combat_changes`), taken here at the creature's turn. The enter's command core queued already, inside the
+        // call (`carry_out::enter_combat_commands`, #521); its overlay and trees are taken here from what the enter saw then.
         let mut changes = Vec::new();
-        world.0.combat_changes.retain(|&(c, v)| {
+        world.0.combat_changes.retain(|&(c, v, entered)| {
             if c == object.0 {
-                changes.push(v);
+                changes.push((v, entered));
             }
             c != object.0
         });
-        for value in changes {
+        for (value, entered) in changes {
             // The draw is the enter's, run for the value 1 alone, as IsInCombat (0x006A2580) reads it.
             let fighting = value == 1;
             let Some(o) = world.0.get(object.0) else { break };
             let seen = carry_out::CombatSeen {
-                humanoid,
+                humanoid: entered.map_or(humanoid, |e| e.humanoid),
                 weapons_drawn: paragon_core::weapons_drawn(o), // CALL 0x006ABA79, 0x006ABC41
-                has_current: o.current.is_some(),
+                has_current: entered.map_or(o.current.is_some(), |e| e.had_current),
                 moving: mover_moving,
                 kept: template_drawn,
             };
@@ -155,6 +156,8 @@ pub(super) fn stance(
                 carry_out::leave_combat(seen, active) // CALL 0x006AE0C0
             };
             match change.draw {
+                // The enter's row 100 or draw: queued by core inside SetCombatState (`entered`).
+                carry_out::Draw::Animation(_) | carry_out::Draw::Sheathing if entered.is_some() => {}
                 carry_out::Draw::Animation(row) => {
                     // Override -1: commands.gda's row of the PlayAnimation (14), read through the install's data (0x0073CD10).
                     let data = install.as_ref().map(|i| InstallData::new(&i.0, None));

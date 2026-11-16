@@ -6698,7 +6698,85 @@ fn set_combat_state_0x006ae0a0_runs_the_enter_or_leave_at_every_change() {
     const ENTER: i32 = 1;
     /// Fixture: the leave's value set after it.
     const LEAVE: i32 = 0;
-    assert_eq!(w.combat_changes, [(c, ENTER), (c, LEAVE), (c, OTHER)]);
+    assert_eq!(
+        w.combat_changes.iter().map(|&(c, v, _)| (c, v)).collect::<Vec<_>>(),
+        [(c, ENTER), (c, LEAVE), (c, OTHER)]
+    );
+}
+
+/// `EnterCombat` (0x006ABA40) runs inside `SetCombatState` (0x006AE0A0, the CALL at 0x006AE0B9): a humanoid with its weapons
+/// not drawn and no command (`GetCurrentCommandType` 0 at 0x006ABA8F) has its draw queued at the back before the call
+/// returns, a Sheathing whose int 0 draws (`SetInteger(0, 1)` at 0x006ABAF1) and whose end sends no COMMAND_COMPLETE
+/// (`QueueNewCommand`'s last argument 0 at 0x006ABB0F) (#521).
+#[test]
+fn set_combat_state_0x006ae0a0_queues_a_humanoids_draw_inside_the_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("humanoid", 1);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
+    let o = w.get(c).unwrap();
+    let queued: Vec<(i32, i32, bool)> = o.commands.iter().map(|q| (q.kind, q.ints[0], q.silent)).collect();
+    assert_eq!(queued, [(crate::commands::SHEATHING, 1, true)]);
+    assert!(o.current.is_none());
+}
+
+/// The draw `SetCombatState` queues is the queue's when the script goes on: `rules_core`'s reply to a first hostile
+/// (`SetCombatState(OBJECT_SELF, TRUE)`, then `WR_ClearAllCommands(OBJECT_SELF, TRUE)`) frees it (`ForScript_ClearAllCommands`
+/// 0x0073C930 frees every queued command not static, 0x0073C985), so the AI's command is alone in the queue and its end asks
+/// the AI again (#521: queued after the AI's attack instead, the silent draw ended the creature's combat rounds).
+#[test]
+fn set_combat_state_0x006ae0a0_the_scripts_hard_clear_after_it_frees_the_draw() {
+    use crate::vm::commands::{CLEAR_ALL_COMMANDS, COMMAND_WAIT};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("humanoid", 1);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
+    call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]);
+    assert!(w.get(c).unwrap().commands.is_empty());
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    call(&mut w, c, crate::vm::commands::ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
+    let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
+    assert_eq!(kinds, [crate::commands::WAIT]);
+}
+
+/// `EnterCombat` (0x006ABA40) queues nothing for a humanoid with a command at the head of its list (`GetCurrentCommandType`
+/// not 0, 0x006ABA8F: a command queued and not yet begun counts) or with its weapons drawn (0x006ABA80).
+#[test]
+fn set_combat_state_0x006ae0a0_queues_no_draw_with_a_command_or_drawn_weapons() {
+    use crate::vm::commands::{ADD_COMMAND, COMMAND_WAIT};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("humanoid", 1);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
+    let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
+    assert_eq!(kinds, [crate::commands::WAIT]);
+    let d = creature(&mut w);
+    w.get_mut(d).unwrap().state.insert("humanoid", 1);
+    crate::set_weapons_drawn(w.get_mut(d).unwrap(), true, crate::DrawnHand::Both);
+    call(&mut w, d, SET_COMBAT_STATE, &[O(d), I(1)]);
+    assert!(w.get(d).unwrap().commands.is_empty());
+}
+
+/// `EnterCombat` (0x006ABA40) for a non-humanoid with no command (0x006ABB73): row 100 `enter` put in front, static
+/// (`QueueNewCommand(0xE, data, 1, 1, 0, -1, 1)` at 0x006ABBC9), inside `SetCombatState`.
+#[test]
+fn set_combat_state_0x006ae0a0_puts_a_non_humanoids_enter_in_front_inside_the_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
+    let queued: Vec<(i32, i32, bool)> = w
+        .get(c)
+        .unwrap()
+        .commands
+        .iter()
+        .map(|q| (q.kind, q.ints[0], q.is_static))
+        .collect();
+    assert_eq!(
+        queued,
+        [(crate::commands::PLAY_ANIMATION, crate::carry_out::ENTER, true)]
+    );
 }
 
 /// The party's alerts for tactics slots and abilities come from the script commands that give them, as the exe's callers of
