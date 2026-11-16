@@ -295,12 +295,12 @@ fn far_reach(
     quality: Res<Quality>,
     blend: Res<SplitBlend>,
     mut reach: ResMut<Reach>,
-    mut level_reaches: Local<Option<(f32, f32)>>,
+    mut far_writes_taken: Local<u32>,
     mut suns: Query<(&DirectionalLight, &mut CascadeShadowConfig), With<VanillaSun>>,
 ) {
     let reaches = quality.0.reaches();
-    if *level_reaches.get_or_insert(paragon_core::shadow_maps::CREATED_REACHES) != reaches {
-        *level_reaches = Some(reaches);
+    if *far_writes_taken != quality.0.far_writes() {
+        *far_writes_taken = quality.0.far_writes();
         reach.0.set_detail_far(reaches.1);
     }
     let (level_near, _) = reaches;

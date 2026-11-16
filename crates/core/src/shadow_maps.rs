@@ -51,6 +51,9 @@ pub struct ShadowMaps {
     applied_detail: i32,
     /// The level whose tables gave the reaches; none while they are the ones `Create` made.
     reaches_of: Option<i32>,
+    /// How many far reaches `SetDetailLevel` has stored squared (0x00455792), each for the far reach squared
+    /// ([`ShadowReach::set_detail_far`]) to take once.
+    far_writes: u32,
 }
 
 /// The near and far reach (metres) the maps are made with (`Create`; `SetDetailLevel` 0x004556E0 writes the level 3 entries of its tables, 10 and 30).
@@ -78,6 +81,7 @@ impl ShadowMaps {
             applied_shadows: shadows,
             applied_detail: detail,
             reaches_of: None,
+            far_writes: 0,
         }
     }
 
@@ -89,15 +93,35 @@ impl ShadowMaps {
     /// `SetGraphicsDetailLevel` (0x00458EB0): the flag is set unless the level is 0, and the maps are given the level.
     pub fn set_graphics_detail_level(&mut self, level: i32) {
         self.set_enabled(level != 0);
-        // `SetDetailLevel` (0x004556E0): a level equal to the stored one returns at once (0x004556FC); else the reaches
-        // follow the level (0x00455728; `SetGraphicsDetailLevel` calls it at 0x00458FF7).
-        if level != self.detail {
-            self.reaches_of = Some(level);
-        }
-        self.detail = level;
+        // 0x00458FF7
+        self.set_detail_level(level);
     }
 
-    /// The near and far reach of the maps now: those `Create` gives until the level changes while the game runs.
+    /// `Renderer::ShadowMaps::SetDetailLevel` (0x004556E0), with the maps made (bit 1 of `s_flags`; before `Create` it only
+    /// stores the level, 0x004557A0, which [`Self::at_start`] is). A level equal to the stored one returns at once
+    /// (0x004556FC). Else the level is stored and the maps are remade at its side (`Shutdown` and `Create`, 0x0045571E;
+    /// [`Self::maps`] follows the level). Level 0 is remade with no maps, so no descriptions (0x0045572F returns); any
+    /// other writes its table's near and far (0x00455777, [`reaches_of_level`]) and stores the far squared, which
+    /// [`Self::far_writes`] counts for [`ShadowReach::set_detail_far`] to take, `ResetMatrices` after it.
+    pub fn set_detail_level(&mut self, level: i32) {
+        if level == self.detail {
+            return;
+        }
+        self.detail = level;
+        self.reaches_of = Some(level);
+        if level != 0 {
+            self.far_writes = self.far_writes.wrapping_add(1);
+        }
+    }
+
+    /// How many far reaches [`Self::set_detail_level`] has written (0x00455792): one more each time the far reach squared
+    /// is to take [`Self::reaches`]' far ([`ShadowReach::set_detail_far`]).
+    pub fn far_writes(&self) -> u32 {
+        self.far_writes
+    }
+
+    /// The near and far reach of the maps now: those `Create` gives until the level changes while the game runs; 0 and 0
+    /// once it has changed to 0, which has no maps.
     pub fn reaches(&self) -> (f32, f32) {
         self.reaches_of.and_then(reaches_of_level).unwrap_or(CREATED_REACHES)
     }
@@ -423,6 +447,90 @@ mod tests {
                 assert_eq!(reach.update_frame(near, maps.enabled()), far);
             }
         }
+    }
+
+    /// A level change, then its far taken by the far reach squared where `SetDetailLevel` wrote one, as the app does.
+    fn change_level(maps: &mut ShadowMaps, reach: &mut ShadowReach, level: i32) {
+        let writes = maps.far_writes();
+        maps.set_detail_level(level);
+        if maps.far_writes() != writes {
+            reach.set_detail_far(maps.reaches().1);
+        }
+    }
+
+    /// SetDetailLevel 0x004556E0, before the maps are made (bit 1 clear, 0x004556E3): the level is only stored (0x004557A4),
+    /// so the maps start at it with `Create`'s reaches and no far written.
+    #[test]
+    fn set_detail_level_0x004556e0_before_the_maps_only_stores_the_level() {
+        for level in ["0", "1", "2", "3"] {
+            let maps = ShadowMaps::at_start(&options("1", level));
+            assert_eq!(maps.detail().to_string(), level);
+            assert_eq!(maps.reaches(), CREATED_REACHES);
+            assert_eq!(maps.far_writes(), 0, "level {level}: nothing written");
+        }
+    }
+
+    /// SetDetailLevel 0x004556E0: a level equal to the stored one returns at once (0x004556FC): no reaches, no far.
+    #[test]
+    fn set_detail_level_0x004556e0_an_unchanged_level_does_nothing() {
+        let mut maps = ShadowMaps::at_start(&options("1", "2"));
+        let before = maps;
+        maps.set_detail_level(2);
+        assert_eq!(maps, before);
+        maps.set_detail_level(1);
+        let changed = maps;
+        maps.set_detail_level(1);
+        assert_eq!(maps, changed, "1 again after 1: nothing written");
+    }
+
+    /// SetDetailLevel 0x004556E0 (0x00455790, 0x00455792): a change to 1, 2 or 3 stores its far squared, a change to 3 too
+    /// though its reaches are `Create`'s: from 0 to 3 the far reach squared a cut left is put back to 900.
+    #[test]
+    fn set_detail_level_0x004556e0_a_change_to_3_writes_the_far_though_it_is_creates() {
+        let mut maps = ShadowMaps::at_start(&options("1", "0"));
+        let mut reach = ShadowReach::default();
+        let near = CREATED_REACHES.0;
+        // A cut's range is taken into the far reach squared and stays there after the cut.
+        let kept = reach.begin_cut(50.0);
+        reach.update(near);
+        reach.end_cut(kept);
+        assert_eq!(reach.update(near), 50.0);
+        let writes = maps.far_writes();
+        change_level(&mut maps, &mut reach, DETAIL_MOST);
+        assert_eq!(maps.far_writes(), writes + 1);
+        assert_eq!(maps.reaches(), CREATED_REACHES);
+        assert_eq!(reach.update(near), CREATED_REACHES.1, "0x00455792: 30 squared again");
+    }
+
+    /// SetDetailLevel 0x004556E0: each change to 1, 2 or 3 writes the far, whose square root the next frame's far map
+    /// reaches (0x00455792 then `UpdateSplits` 0x00453761).
+    #[test]
+    fn set_detail_level_0x004556e0_each_change_above_0_writes_the_levels_far() {
+        let mut maps = ShadowMaps::at_start(&options("1", "3"));
+        let mut reach = ShadowReach::default();
+        for (level, far) in [(1, 15.0), (2, 20.0), (3, 30.0), (1, 15.0)] {
+            let writes = maps.far_writes();
+            change_level(&mut maps, &mut reach, level);
+            assert_eq!(maps.far_writes(), writes + 1, "level {level}");
+            assert_eq!(reach.update(1.0), far, "level {level}");
+        }
+    }
+
+    /// SetDetailLevel 0x004556E0: a change to 0 remakes the maps with none (Create 0x004556AD), so the descriptions are
+    /// null and it returns at 0x0045572F: no far written, no `ResetMatrices`; the far reach squared stays the last level's.
+    #[test]
+    fn set_detail_level_0x004556e0_a_change_to_0_writes_no_far() {
+        let mut maps = ShadowMaps::at_start(&options("1", "3"));
+        let mut reach = ShadowReach::default();
+        change_level(&mut maps, &mut reach, 1);
+        let writes = maps.far_writes();
+        change_level(&mut maps, &mut reach, 0);
+        assert_eq!(maps.detail(), 0);
+        assert_eq!(maps.far_writes(), writes, "0x0045572F: nothing written");
+        assert_eq!(reach.update(1.0), 15.0, "level 1's far stays");
+        change_level(&mut maps, &mut reach, 2);
+        assert_eq!(maps.far_writes(), writes + 1, "back from 0 the level's far is written");
+        assert_eq!(reach.update(1.0), 20.0);
     }
 }
 
