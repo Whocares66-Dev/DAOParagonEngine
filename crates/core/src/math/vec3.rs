@@ -512,21 +512,79 @@ mod tests {
         assert!(Vec3::X.angle_between_unit(Vec3::new(0.0, 0.0, f32::NAN)).is_nan());
     }
 
-    /// 0x00451A30: a squared length of 1e-6 or less, zero included, is (1, 0, 0); a longer vector is unit; a NaN is scaled.
+    /// The squared length as 0x00451A30 stores it (0x00451A4D): x² + y² summed, then z² added, each a float's result.
+    fn normalized_squared(v: Vec3) -> f32 {
+        (v.x * v.x + v.y * v.y) + v.z * v.z
+    }
+
+    /// 0x00451A61-0x00451AB0: a squared length under [`NO_DIRECTION_SQUARED`] (0x00AE7094), zero included, gives exactly
+    /// (1, 0, 0), whatever way the vector pointed.
     #[test]
-    fn normalized_gives_unit_x_at_or_under_the_epsilon() {
+    fn normalized_0x00451a30_is_x_under_the_epsilon() {
         assert_eq!(Vec3::ZERO.normalized(), Vec3::X);
-        assert_eq!(Vec3::new(0.0, 0.0, 5e-4).normalized(), Vec3::X);
-        assert_eq!(Vec3::new(0.0, 3.0, 4.0).normalized(), Vec3::new(0.0, 0.6, 0.8));
-        assert!(Vec3::new(f32::NAN, 1.0, 0.0).normalized().x.is_nan());
-        let squared_at_epsilon = Vec3::new(NO_DIRECTION_SQUARED.sqrt(), 0.0, 0.0);
-        if squared_at_epsilon.length_squared() <= NO_DIRECTION_SQUARED {
-            assert_eq!(
-                squared_at_epsilon.normalized(),
-                Vec3::X,
-                "equal to the epsilon is still no direction"
-            );
+        for v in [
+            Vec3::new(0.0, 0.0, 5e-4),
+            Vec3::new(0.0, -3e-4, 0.0),
+            Vec3::new(-5e-4, 5e-4, -5e-4),
+            Vec3::new(-1e-4, 0.0, 0.0),
+        ] {
+            assert!(normalized_squared(v) < NO_DIRECTION_SQUARED);
+            assert_eq!(v.normalized(), Vec3::X, "{v:?}");
         }
+    }
+
+    /// 0x00451A64: a squared length equal to the epsilon sets C3 alone, odd parity, so the `JP` is not taken: (1, 0, 0).
+    /// The next float up is scaled.
+    #[test]
+    fn normalized_0x00451a30_is_x_exactly_at_the_epsilon() {
+        let s = NO_DIRECTION_SQUARED.sqrt();
+        let near_s = |i: i32| f32::from_bits((s.to_bits() as i32 + i) as u32);
+        let at = (-8..=8)
+            .flat_map(|i| (0..=16).map(move |j| Vec3::new(0.0, near_s(i), j as f32 * 2.5e-8)))
+            .find(|v| normalized_squared(*v) == NO_DIRECTION_SQUARED)
+            .expect("a vector squaring to the epsilon exactly");
+        assert_eq!(at.normalized(), Vec3::X);
+        let above = Vec3::new(0.0, near_s(9), 0.0);
+        assert!(normalized_squared(above) > NO_DIRECTION_SQUARED);
+        assert!(near(above.normalized(), Vec3::Y));
+    }
+
+    /// 0x00451AB1-0x00451AE4: over the epsilon the vector is made unit, its direction and signs kept.
+    #[test]
+    fn normalized_0x00451a30_scales_to_unit_over_the_epsilon() {
+        assert!(near(Vec3::new(0.0, 3.0, 4.0).normalized(), Vec3::new(0.0, 0.6, 0.8)));
+        assert!(near(Vec3::new(0.0, 0.0, 0.002).normalized(), Vec3::Z));
+        assert!(near(Vec3::new(-7.0, 0.0, 0.0).normalized(), -Vec3::X));
+        let u = Vec3::new(1.5, -2.0, 0.25).normalized();
+        assert!((u.length() - 1.0).abs() < 1e-6);
+        assert!(u.x > 0.0 && u.y < 0.0 && u.z > 0.0);
+        assert!((u.x / u.y - 1.5 / -2.0).abs() < 1e-6);
+    }
+
+    /// 0x00451AB6-0x00451AE4: the float root, then its float reciprocal (`FDIVRP`, stored at 0x00451AC6), multiplied
+    /// into each component: k * c, not c / length.
+    #[test]
+    fn normalized_0x00451a30_multiplies_by_the_float_reciprocal() {
+        for v in [
+            Vec3::new(3.0, 4.0, 0.0),
+            Vec3::new(2.0, 3.0, 6.0),
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(-0.3, 0.7, 1.1),
+        ] {
+            let k = 1.0 / normalized_squared(v).sqrt();
+            assert_eq!(v.normalized(), Vec3::new(k * v.x, k * v.y, k * v.z), "{v:?}");
+        }
+    }
+
+    /// 0x00451A5B-0x00451A64: a NaN makes the compare unordered (C0, C2 and C3 set, even parity), so the `JP` is taken
+    /// and the vector is scaled: NaN, not (1, 0, 0).
+    #[test]
+    fn normalized_0x00451a30_scales_a_nan() {
+        let n = Vec3::new(f32::NAN, 1.0, 0.0).normalized();
+        assert!(n.x.is_nan() && n.y.is_nan() && n.z.is_nan());
+        let n = Vec3::new(0.0, 0.0, f32::NAN).normalized();
+        assert!(n.z.is_nan());
+        assert_ne!(n, Vec3::X);
     }
 
     /// The squared length as 0x004EDE50 takes it: y² + x², then z², rounded once to a float (0x004EDE77).
@@ -1076,22 +1134,6 @@ mod exe_vector_tests {
         assert_eq!(divide_scalar([2.0, 4.0, 8.0], 0.5), [4.0, 8.0, 16.0]);
     }
 
-    /// 0x00451A30: a squared length of 1e-6 or less (zero included) gives (1, 0, 0); longer is scaled to unit length.
-    #[test]
-    fn a_short_vector_normalizes_to_unit_x_and_a_long_one_to_unit_length() {
-        assert_eq!(normalized([0.0; 3]), [1.0, 0.0, 0.0]);
-        assert_eq!(normalized([0.0, 0.0, 5e-4]), [1.0, 0.0, 0.0], "squared length 2.5e-7");
-        assert_eq!(normalized([0.0, 0.0, 1e-2]), [0.0, 0.0, 1.0]);
-        let n = normalized([3.0, 4.0, 0.0]);
-        assert!((n[0] - 0.6).abs() < 1e-6 && (n[1] - 0.8).abs() < 1e-6);
-        let k = 1.0 / 5.0_f32;
-        assert_eq!(
-            n,
-            [k * 3.0, k * 4.0, 0.0],
-            "multiplied by the float reciprocal, not divided (0x00451AB1)"
-        );
-    }
-
     /// 0x004EE200: 90 degrees is 90 * 0.01745328 radians, not pi / 2.
     #[test]
     fn degrees_turn_to_radians_by_the_exes_factor() {
@@ -1260,23 +1302,6 @@ mod maths_tests {
     use crate::math::Quat;
     use crate::math::Vec3;
     use crate::math::angle::{DEGREES_PER_RADIAN, RADIANS_PER_DEGREE, degrees_to_radians};
-
-    /// Vector3::Normalized 0x00451A30: a squared length of 1e-6 or less, zero included, gives (1, 0, 0) (0x00451A64).
-    #[test]
-    fn vector3_normalized_0x00451a30_gives_unit_x_below_1e_6() {
-        assert_eq!(normalized([0.0; 3]), [1.0, 0.0, 0.0]);
-        assert_eq!(normalized([0.0, 0.0, 5e-4]), [1.0, 0.0, 0.0]);
-        assert_eq!(normalized([0.0, 3e-4, 0.0]), [1.0, 0.0, 0.0]);
-    }
-
-    /// Vector3::Normalized 0x00451A30: a longer vector is multiplied by the float reciprocal of its length (0x00451AB1).
-    #[test]
-    fn vector3_normalized_0x00451a30_scales_a_long_vector_by_the_reciprocal() {
-        let k = 1.0 / 5.0_f32;
-        assert_eq!(normalized([3.0, 4.0, 0.0]), [k * 3.0, k * 4.0, 0.0]);
-        let n = normalized([0.0, 0.0, 0.01]);
-        assert!((n[2] - 1.0).abs() < 1e-6);
-    }
 
     /// Vector3::Elevation 0x004EE5A0: atan2(z, h) rounded to a float (0x004EE5F5), h the float square root (0x004EE5E5) of
     /// the float sum of x*x and y*y, times the double at 0x00AF0E50 and rounded (0x004EE603): (1, 0, 1) is not exactly 45.
