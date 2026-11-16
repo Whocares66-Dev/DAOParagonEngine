@@ -5502,18 +5502,67 @@ fn alpha_effects_multiply_into_the_fade_scale() {
     assert_eq!(world.get(c).unwrap().fade_scale, 1.0);
 }
 
-/// Only a temporary camera shake is carried out; any other is marked invalid and listed (`ApplyCameraShake` 0x0079F300).
+/// `EffectsManager::ApplyCameraShake` (0x0079F308..0x0079F318): a temporary camera shake is handed to its holder's slot
+/// 0x48 (`CCObject::ApplyCameraShake` 0x00695FE0) with the effect itself: the host's queue gets the holder and the
+/// effect, its length and floats as applied.
 #[test]
-fn only_a_temporary_camera_shake_is_handed_to_the_host() {
+fn apply_camera_shake_0x0079f300_hands_a_temporary_shake_to_its_holder() {
     let mut world = World::default();
     let c = creature(&mut world, "");
-    Functions::new(&mut world).hold_effect(c, held(6, DURATION_PERMANENT, 0, c, 1));
-    assert!(world.camera_shakes.is_empty());
-    assert!(world.get(c).unwrap().effects[0].invalid);
-    let mut shake = held(6, DURATION_TEMPORARY, 0, c, 2);
-    shake.duration = 1.0;
+    let mut shake = held(super::manager::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
+    shake.duration = 1.5;
+    shake.floats = vec![1.0, 2.0, 0.5, 0.25];
     Functions::new(&mut world).hold_effect(c, shake);
     assert_eq!(world.camera_shakes.len(), 1);
+    let (holder, effect) = &world.camera_shakes[0];
+    assert_eq!(*holder, c);
+    assert_eq!(effect.id, 2);
+    assert_eq!(effect.duration, 1.5);
+    assert_eq!(effect.floats, vec![1.0, 2.0, 0.5, 0.25]);
+}
+
+/// `ApplyCameraShake` answers 0 for a temporary shake (`XOR EAX, EAX` at 0x0079F31A): the effect stays valid and is
+/// listed on its holder.
+#[test]
+fn apply_camera_shake_0x0079f300_a_temporary_shake_stays_valid_and_listed() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut shake = held(super::manager::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
+    shake.duration = 1.0;
+    Functions::new(&mut world).hold_effect(c, shake);
+    let effects = &world.get(c).unwrap().effects;
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].id, 2);
+    assert!(!effects[0].invalid);
+}
+
+/// `ApplyCameraShake` (JNZ 0x0079F30C) answers 1 for a shake of any duration type but temporary, so the apply marks it
+/// invalid (`EffectsManager::AddEffect` 0x007A1920) and lists it all the same.
+#[test]
+fn apply_camera_shake_0x0079f300_a_shake_not_temporary_is_listed_invalid() {
+    for duration_type in [DURATION_PERMANENT, DURATION_INSTANT] {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        Functions::new(&mut world).hold_effect(c, held(super::manager::TYPE_CAMERA_SHAKE, duration_type, 0, c, 1));
+        let effects = &world.get(c).unwrap().effects;
+        assert_eq!(effects.len(), 1, "duration type {duration_type}");
+        assert!(effects[0].invalid, "duration type {duration_type}");
+    }
+}
+
+/// `ApplyCameraShake` (JNZ 0x0079F30C to 0x0079F31F): a shake that is not temporary never reaches the holder's slot 0x48,
+/// so no shake starts.
+#[test]
+fn apply_camera_shake_0x0079f300_a_shake_not_temporary_starts_no_shake() {
+    for duration_type in [DURATION_PERMANENT, DURATION_INSTANT] {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        let mut shake = held(super::manager::TYPE_CAMERA_SHAKE, duration_type, 0, c, 1);
+        shake.duration = 1.0;
+        shake.floats = vec![1.0, 1.0, 1.0, 1.0];
+        Functions::new(&mut world).hold_effect(c, shake);
+        assert!(world.camera_shakes.is_empty(), "duration type {duration_type}");
+    }
 }
 
 /// The manager's walk takes the effects that pass every matcher, and the empty filter all of them (`MatchesAll` 0x00A64770);
