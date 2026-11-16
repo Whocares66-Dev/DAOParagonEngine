@@ -151,10 +151,20 @@ fn instance_playing(creature: &EntityWorldMut) -> bool {
 
 /// `FacialAnimationPlayer::PlayAnimation` (0x0084EEF0) on a creature: the player stopped first (`StopAnimation(0, 1)`, which
 /// snapshots a face still playing and leaves a fade running), then `face` played at the player's bone level `level` (+0x80:
-/// `PlayVO` plays at 0, every bound bone; a cut's face at its `FaHeadMove` byte).
+/// `PlayVO` plays at 0, every bound bone; a cut's face at its `FaHeadMove` byte). The stop's second argument is set, so the
+/// voice attached to a face still playing (+0x10) is stopped (`SoundEventInstance::Stop` at 0x0084EE21): a cut's face, or
+/// another slot's voice, played over a voice's face silences that voice. A face of the same slot was stopped by its new
+/// line's `Speak` already ([`begin`]), its voice with it.
 pub fn play_animation(creature: &mut EntityWorldMut, face: FacePlay, level: i32) {
     let playing = instance_playing(creature);
-    with_player(creature, |pose| pose.play_animation(playing, level));
+    let slot = creature.get::<FacePlay>().and_then(|p| p.slot);
+    let mut stopped = false;
+    with_player(creature, |pose| stopped = pose.play_animation(playing, level));
+    if let Some(slot) = slot.filter(|_| stopped) {
+        creature.world_scope(|world| {
+            world.write_message(Hush(slot));
+        });
+    }
     creature.insert(face);
 }
 

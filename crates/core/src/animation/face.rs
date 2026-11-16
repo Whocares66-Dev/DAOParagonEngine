@@ -408,17 +408,20 @@ impl FacePose {
     /// in state 2): `rest` (its first argument) is kept at +0x7D whatever the instance's state; a stopped instance is left
     /// as it is, so a fade already running goes on from its start; a playing one is stopped, the fade begins at the last
     /// update's time (+0x68 = +0x70), and what each bone and the material were last handed becomes the snapshot. Its second
-    /// argument stops the voice, which the audio's side does.
-    pub fn stop_animation(&mut self, playing: bool, rest: bool) {
+    /// argument stops the voice attached to a playing face (0x0084EE21) and lets it go (+0x10 = 0, 0x0084EE26), which the
+    /// app does: a voice is a sound of the audio's side. Whether a playing face was stopped is returned (AL, 0x0084EE2D),
+    /// so whether a voice attached to it is let go.
+    pub fn stop_animation(&mut self, playing: bool, rest: bool) -> bool {
         self.rest_pending = rest;
         if !playing {
-            return;
+            return false;
         }
         self.fade_since = Some(self.updated);
         self.emotions_snapshot = self.emotions_last;
         for entry in &mut self.bones {
             entry.snapshot = entry.last;
         }
+        true
     }
 
     /// `FacialAnimationPlayer::CancelFadeOut` (0x0084E790): no fade (+0x68 = -1.0), so `Update` puts nothing on and the
@@ -429,11 +432,13 @@ impl FacePose {
 
     /// `FacialAnimationPlayer::PlayAnimation` (0x0084EEF0), the pose's half: the player stopped first (`StopAnimation(0, 1)`,
     /// slot 7 at 0x0084EF23, `playing` the instance before), then the face's level kept (+0x80) and the rest flag cleared
-    /// (+0x7D). A face played over a fade does not end it: the snapshot goes on easing out under the new face.
-    pub fn play_animation(&mut self, playing: bool, level: i32) {
-        self.stop_animation(playing, false);
+    /// (+0x7D). A face played over a fade does not end it: the snapshot goes on easing out under the new face. The stop's
+    /// second argument is set, so whether the face before was playing is returned: its voice, if it had one, is stopped.
+    pub fn play_animation(&mut self, playing: bool, level: i32) -> bool {
+        let stopped = self.stop_animation(playing, false);
         self.level = level;
         self.rest_pending = false;
+        stopped
     }
 
     /// The start of the player's `Update` (0x00850FB0) at frame time `now`, `playing` whether the instance is playing: the
@@ -862,6 +867,106 @@ mod tests {
             finished, before,
             "a stopped instance is left as it is (StopAnimation's early return)"
         );
+    }
+
+    /// A pose whose face has been put on once at `now`: bone 0 turned a quarter and moved, bone 1 moved, the emotions set.
+    fn handed_at(now: f64) -> (FacePose, [HandedBone; 2], [f32; EMOTIONS]) {
+        let mut pose = FacePose::new([Some(0), Some(0)]);
+        pose.play_animation(false, 0);
+        let face = [
+            HandedBone {
+                turn: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                moved: Vec3::new(1.0, 2.0, 3.0),
+            },
+            moved(0.0, 0.0, 4.0),
+        ];
+        let mut emotions = [0.0; EMOTIONS];
+        emotions[1] = 0.6;
+        emotions[6] = 0.2;
+        pose.update(now, true);
+        pose.apply_pose(now, 0.0, frame(&face, &emotions), false);
+        (pose, face, emotions)
+    }
+
+    /// `StopAnimation` 0x0084EC40 keeps its first argument (+0x7D at 0x0084EC4C) before it asks whether the instance plays,
+    /// so a stop for rest of a face not playing still puts the rest on at the next update.
+    #[test]
+    fn stop_animation_0x0084ec40_keeps_the_rest_flag_of_a_face_not_playing() {
+        let (mut pose, ..) = handed_at(1.0);
+        assert!(!pose.stop_animation(false, true));
+        assert_eq!(pose.update(1.5, false), (Update::Rest, 0.0));
+        let (mut playing, ..) = handed_at(1.0);
+        assert!(playing.stop_animation(true, true));
+        assert_eq!(playing.update(1.5, false).0, Update::Rest);
+    }
+
+    /// `StopAnimation` 0x0084EC40 of an instance not playing (none, or state 2) returns at 0x0084EE33: no fade begun, no
+    /// snapshot taken, and false returned, so no voice is stopped.
+    #[test]
+    fn stop_animation_0x0084ec40_of_a_face_not_playing_changes_nothing() {
+        let (mut pose, ..) = handed_at(1.0);
+        pose.update(2.0, false);
+        let before = pose.clone();
+        assert!(!pose.stop_animation(false, false));
+        assert_eq!(pose, before);
+        assert_eq!(pose.fade_since(), None);
+        assert!(pose.bones().iter().all(|b| b.snapshot == HandedBone::UNSET));
+    }
+
+    /// `StopAnimation` 0x0084EC40 of a playing face begins the fade at the last update's time (+0x68 = +0x70, 0x0084EC67).
+    #[test]
+    fn stop_animation_0x0084ec40_begins_the_fade_at_the_last_update() {
+        let (mut pose, ..) = handed_at(1.25);
+        assert!(pose.stop_animation(true, false));
+        assert_eq!(pose.fade_since(), Some(1.25));
+        assert_eq!(pose.update(2.25, false), (Update::Fade, 1.0 - FADE_PER_SECOND));
+    }
+
+    /// `StopAnimation` 0x0084EC40 snapshots the emotion weights last written to the material (+0x48 from +0x28, +0x58 from
+    /// +0x38): the fade then puts them on at its weight.
+    #[test]
+    fn stop_animation_0x0084ec40_snapshots_the_emotions_last_written() {
+        let (mut pose, _, emotions) = handed_at(1.0);
+        pose.stop_animation(true, false);
+        let (what, w) = pose.update(2.0, false);
+        assert_eq!((what, w), (Update::Fade, 0.5));
+        pose.apply_pose(2.0, w, None, false);
+        for (got, was) in pose.emotions().iter().zip(emotions) {
+            assert!((got - was * 0.5).abs() < 1e-6, "{got} against {was}");
+        }
+    }
+
+    /// `StopAnimation` 0x0084EC40 copies every bone's last-handed turn and move into its snapshot (the loop 0x0084EC90 to
+    /// 0x0084EE09 over each 0x58-byte record).
+    #[test]
+    fn stop_animation_0x0084ec40_snapshots_every_bone_last_handed() {
+        let (mut pose, face, _) = handed_at(1.0);
+        pose.stop_animation(true, false);
+        let snapshots: Vec<HandedBone> = pose.bones().iter().map(|b| b.snapshot).collect();
+        assert_eq!(snapshots, face);
+        assert_eq!(pose.bones()[0].last, face[0], "what was handed is kept");
+    }
+
+    /// `StopAnimation` 0x0084EC40's second argument stops the voice of a playing face (0x0084EE21); `PlayAnimation` passes 1,
+    /// so a face played over a playing one says its voice is stopped, and over one not playing it does not.
+    #[test]
+    fn stop_animation_0x0084ec40_from_play_animation_stops_a_playing_faces_voice() {
+        let (mut pose, ..) = handed_at(1.0);
+        assert!(pose.play_animation(true, 1), "the playing face's voice is stopped");
+        assert_eq!(pose.level(), 1);
+        let (mut quiet, ..) = handed_at(1.0);
+        assert!(!quiet.play_animation(false, 0), "a stopped face has no voice to stop");
+    }
+
+    /// `StopAnimation` 0x0084EC40 lets the voice go (+0x10 = 0 at 0x0084EE26) and the face is stopped, so a second stop
+    /// stops no voice and keeps the fade the first began.
+    #[test]
+    fn stop_animation_0x0084ec40_twice_stops_the_voice_once() {
+        let (mut pose, ..) = handed_at(1.0);
+        assert!(pose.stop_animation(true, false));
+        pose.update(1.5, false);
+        assert!(!pose.stop_animation(false, false));
+        assert_eq!(pose.fade_since(), Some(1.0));
     }
 
     /// The level gates (0x0084FAC6, 0x00850456): a bone bound below the player's level is not put on and keeps what it was
