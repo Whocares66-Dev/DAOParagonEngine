@@ -225,7 +225,8 @@ gate_one() {  # <commit>...: one gate over these commits
         git -c core.autocrlf=true commit -q --amend --no-edit
     fi
     if [ -n "$(git diff --name-only "$B" -- tools/chain)" ]; then  # the gate's tools: their own tests
-        python -m unittest discover tools/chain > scratch/gate/tools-tests.log 2>&1
+        # The kinds' own tests too: discover does not enter kinds/ (no package there), so test_issue.py never ran here.
+        { python -m unittest discover tools/chain && python -m unittest discover tools/chain/kinds; } > scratch/gate/tools-tests.log 2>&1
         say "tools tests" $?
         grep -q '^FAILED\|^ERROR' scratch/gate/tools-tests.log && cat scratch/gate/tools-tests.log
     fi

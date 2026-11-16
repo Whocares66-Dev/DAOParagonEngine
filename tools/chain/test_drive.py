@@ -373,7 +373,8 @@ class Record(Records):
         result = os.path.join(drive.folder("issue-497"), "result.json")
         self.assertEqual(calls, [(("python", "tools/chain/kinds/issue.py", "record", "497", result), drive.REPO)])
         self.assertEqual(json.load(open(result, encoding="utf-8")),
-                         {"verdict": "fixed", "summary": "the sign", "question": "", "commit": "f00d", "checks": ["PASS fmt"]})
+                         {"verdict": "fixed", "summary": "the sign", "question": "", "commit": "f00d", "checks": ["PASS fmt"],
+                          "answer": {}})
         self.assertEqual(rec["state"], "recorded")
 
     def test_a_record_that_fails_is_kept_to_try_again(self):
@@ -382,6 +383,56 @@ class Record(Records):
             rec = drive.record("issue-497", drive.load("issue-497"), drive.kind("issue"))
         self.assertEqual(rec["state"], "verdict")
         self.assertIn("PII guard", drive.load("issue-497")["record_error"])
+
+
+class ReadOnlyKind(Records):
+    """A kind that only reads (the not-needed re-read): its own answer schema, its rows to its record, no slot or train."""
+
+    def test_a_kind_gives_its_own_schema_answer_and_tools(self):
+        k = drive.kind("nn-reread")
+        self.assertTrue(k["read_only"])
+        self.assertIn("rows", json.loads(drive.schema(k))["properties"])
+        self.assertIn("`rows`", drive.answer_text(k))
+        self.assertEqual(drive.schema(drive.kind("issue")), drive.SCHEMA)
+        self.assertEqual(drive.answer_text(drive.kind("issue")), drive.ANSWER)
+
+    def test_its_item_is_read_once_and_its_rows_reach_the_record(self):
+        i = drive.item_id("nn-reread", "S1-001")
+        os.makedirs(drive.folder(i))
+        with open(os.path.join(drive.folder(i), "input.md"), "w", encoding="utf-8") as f:
+            f.write("# Group S1-001")
+        drive.save(i, {"state": "gathered", "kind": "nn-reread", "payload": "S1-001", "files": []})
+        seen = {}
+        rows = [{"gog": "0x00a3bbb0", "verdict": "present", "does": "loads the state table", "where": "x.rs:1", "why": "same"}]
+
+        def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80, mcp=None):
+            seen.update(prompt=prompt, schema=schema, tools=tools, wt=wt)
+            return {"verdict": "keep", "summary": "1 present", "rows": rows}, 0.4, 20, 3.0, "s1"
+
+        calls = []
+        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "reader", return_value="drive-read"),                 mock.patch.object(drive, "discard") as discard,                 mock.patch.object(drive, "sh", lambda *cmd, cwd=None, **kw: calls.append(cmd) or (0, "S1-001: 1 verdicts")):
+            broke = drive.investigate([i], drive.kind("nn-reread"), width=3)
+        self.assertEqual(broke, [])
+        discard.assert_not_called()
+        self.assertEqual(seen["wt"], "drive-read")
+        self.assertIn("rows", json.loads(seen["schema"])["properties"])
+        self.assertNotIn("Edit", seen["tools"])
+        self.assertIn("Bash(python tools/chain/kinds/nn_reread.py fn:*)", seen["tools"])
+        self.assertIn("`rows`", seen["prompt"])
+        self.assertEqual(drive.load(i)["state"], "recorded")
+        result = os.path.join(drive.folder(i), "result.json")
+        self.assertEqual(calls, [("python", "tools/chain/kinds/nn_reread.py", "record", "S1-001", result)])
+        self.assertEqual(json.load(open(result, encoding="utf-8"))["answer"]["rows"], rows)
+
+    def test_a_run_of_it_takes_no_slot(self):
+        self.add("S1-001", kind="nn-reread")
+        ran = []
+        with mock.patch.object(drive, "fetch"), mock.patch.object(port, "base"),                 mock.patch.object(drive, "gather", lambda it, k: drive.save(it["id"], {"state": "gathered", "kind": it["kind"],
+                                                                                        "payload": it["payload"], "files": []})
+                                  or drive.load(it["id"])),                 mock.patch.object(drive, "investigate", lambda ids, k, width=8: ran.append((ids, width)) or []),                 mock.patch.object(drive, "run_batch") as run_batch, redirect_stdout(io.StringIO()):
+            drive.cmd_run(argparse.Namespace(slots=6, wait=0))
+        self.assertEqual(ran, [(["nn-reread-S1-001"], 6)])
+        run_batch.assert_not_called()
 
 
 class Findings(unittest.TestCase):

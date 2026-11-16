@@ -144,6 +144,16 @@ def kind(name):
     return dict(d, name=name, stages=[(n, t.strip()) for n, t in stages])
 
 
+def schema(k):
+    """The answer's JSON schema: the kind's own (its `schema:` mapping, a read-only kind's rows) or the driver's."""
+    return json.dumps(k["schema"]) if k.get("schema") else SCHEMA
+
+
+def answer_text(k):
+    """What the agent is told to answer: the kind's own `answer:` where it has its own schema, else the driver's."""
+    return "\n" + k["answer"].strip() if k.get("answer") else ANSWER
+
+
 def principles():
     """The principles every agent is given, from the pipeline skill: they are written there once."""
     text = skill("pipeline")
@@ -352,7 +362,7 @@ def work(it, k, wt, env, stop_at=None, read_only=False):
     phase of a run, whose fixes are then batched by those files. `read_only`: the agent has no Edit or Write, and the
     worktree is the shared clean checkout, which nothing puts back (nothing in it changed)."""
     i, rec = it["id"], load(it["id"])
-    tools = READ_TOOLS if read_only else TOOLS
+    tools = (READ_TOOLS if read_only else TOOLS) + list(k.get("tools") or [])
 
     def drop():
         if not read_only:
@@ -362,16 +372,16 @@ def work(it, k, wt, env, stop_at=None, read_only=False):
         n = rec.get("stage", 0)
         name, text = k["stages"][n]
         if rec.get("session") and rec.get("press"):
-            prompt = FINISH + ANSWER
+            prompt = FINISH + answer_text(k)
         elif rec.get("session"):
-            prompt = (AGAIN if rec.get("asking") else "") + (NEXT % name if rec.get("asked") else "") + text + ANSWER
+            prompt = (AGAIN if rec.get("asking") else "") + (NEXT % name if rec.get("asked") else "") + text + answer_text(k)
         else:
             given = open(os.path.join(folder(i), "input.md"), encoding="utf-8").read()
-            prompt = "\n\n".join([principles(), "# Your stage: " + name, text + ANSWER, "# The item: %s\n\n%s" % (i, given)])
+            prompt = "\n\n".join([principles(), "# Your stage: " + name, text + answer_text(k), "# The item: %s\n\n%s" % (i, given)])
         rec.update(state="working", stage=n, asking=True, press=False)
         save(i, rec)
         log = os.path.join(folder(i), "%s.%d.jsonl" % (name, len(rec.get("answers", []))))
-        a, cost, turns, minutes, rec["session"] = ask(prompt, wt, env, k["model"], log, rec.get("session"), SCHEMA,
+        a, cost, turns, minutes, rec["session"] = ask(prompt, wt, env, k["model"], log, rec.get("session"), schema(k),
                                                       str(k.get("effort", "")), tools, int(k.get("turns", 80)), k.get("mcp"))
         v = a.get("verdict")
         if v not in VERDICTS and port.STOP:  # cut short by a usage limit or the service: the same stage again next run
@@ -496,10 +506,10 @@ def reader():
     return READER
 
 
-def investigate(ids, k):
-    """Each item's first stage, GATHERS at once, read only, in the one shared clean checkout (an investigation edits
+def investigate(ids, k, width=GATHERS):
+    """Each item's first stage, `width` at once, read only, in the one shared clean checkout (an investigation edits
     nothing and builds nothing, so it needs no slot): the items end `investigated`, or with their verdict recorded. The ids
-    that broke."""
+    that broke. A read-only kind's whole work is this phase (cmd_run)."""
     broke = []
     wt, env = reader(), dict(os.environ)
 
@@ -513,7 +523,7 @@ def investigate(ids, k):
             print("FAILED %s: %s" % (i, traceback.format_exc()[-1500:]), flush=True)
             broke.append(i)
 
-    with concurrent.futures.ThreadPoolExecutor(GATHERS) as pool:
+    with concurrent.futures.ThreadPoolExecutor(width) as pool:
         list(pool.map(one, ids))
     return broke
 
@@ -582,7 +592,8 @@ def record(i, rec, k):
     failure is kept in the record and tried again by the next run."""
     result = os.path.join(folder(i), "result.json")
     write_json(result, {"verdict": rec["verdict"], "summary": rec.get("summary", ""), "question": rec.get("question", ""),
-                        "commit": rec.get("landed", ""), "checks": rec.get("checks", [])})
+                        "commit": rec.get("landed", ""), "checks": rec.get("checks", []),
+                        "answer": (rec.get("answers") or [{}])[-1]})  # the agent's whole last answer: a read-only kind's rows
     rc, out = sh(*command(k["record"], payload=rec["payload"], result=result), cwd=REPO)
     if rc == 0:
         rec.update(state="recorded", posted=out.strip()[-500:])
@@ -648,6 +659,9 @@ def cmd_run(a):
         with concurrent.futures.ThreadPoolExecutor(GATHERS) as gathering:
             recs = list(gathering.map(lambda it: gather(it, k), mine))
         ids = [it["id"] for it, r in zip(mine, recs) if r["state"] in ("gathered", "working", "investigated")]
+        if k.get("read_only"):  # nothing written, so no slot, check or train: its items read at once, --slots wide
+            broke += investigate([i for i in ids if load(i)["state"] in ("gathered", "working")], k, a.slots)
+            continue
         if len(k["stages"]) > 1:  # the first phase: every item's first stage, so its fix is batched by what it found
             broke += investigate([i for i in ids if load(i)["state"] in ("gathered", "working")], k)
         todo = [(i, load(i).get("files", [])) for i in ids if load(i)["state"] == ("investigated" if len(k["stages"]) > 1 else "gathered")]
