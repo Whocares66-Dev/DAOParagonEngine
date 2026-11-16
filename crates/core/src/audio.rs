@@ -6191,7 +6191,7 @@ mod tests {
     // is 16777217.5, which rounds to 16777218; rounding the product first (16777216) would give a tie, kept at 16777216.
     #[test]
     fn blend_int_rounds_the_blend_to_a_float_once() {
-        assert_eq!(blend_int(1, 1 + 3 * (1 << 23), 2.0 / 3.0), 16_777_218);
+        assert_eq!(blend_int(1, 1 + 3 * (1 << 23), f64::from(2.0f32 / 3.0)), 16_777_218);
     }
 
     fn names(g: &ReverbGroups) -> (&str, &str, &str) {
