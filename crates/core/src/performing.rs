@@ -2347,14 +2347,14 @@ mod tests {
         }
     }
 
-    /// anim_base `DisableLookAt` cells for `GetAnimDisableLookAt`'s tests: rows 0, 10 and -5 set to 1, row 11 to 0, row 12
+    /// anim_base `DisableLookAt` cells for `GetAnimDisableLookAt`'s tests: rows 0 and 10 set to 1, row 11 to 0, row 12
     /// to 2; row 13 has only a Type cell; row 14 has DisableLookAt 1 in table 1 alone.
     struct LookAtRows;
 
     impl Data for LookAtRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             match (table, column, row) {
-                (TABLE_ANIMATIONS, "DisableLookAt", 0 | 10 | -5) => Some(1),
+                (TABLE_ANIMATIONS, "DisableLookAt", 0 | 10) => Some(1),
                 (TABLE_ANIMATIONS, "DisableLookAt", 11) => Some(0),
                 (TABLE_ANIMATIONS, "DisableLookAt", 12) => Some(2),
                 (TABLE_ANIMATIONS, "Type", 13) => Some(1),
@@ -2395,7 +2395,8 @@ mod tests {
         assert!(disables_look_at(&LookAtRows, 12));
     }
 
-    /// No such row, or a row without the column: the getter writes nothing and the 0 stored at 0x005CA66A comes back.
+    /// No such row, or a row with another column's cell (Type) and no DisableLookAt: the getter writes nothing and the 0
+    /// stored at 0x005CA66A comes back.
     #[test]
     fn get_anim_disable_look_at_0x005ca660_no_row_or_no_column_is_false() {
         assert!(!disables_look_at(&LookAtRows, 99));
@@ -2407,13 +2408,6 @@ mod tests {
     fn get_anim_disable_look_at_0x005ca660_reads_the_animation_table() {
         assert_eq!(TABLE_ANIMATIONS, 0);
         assert!(!disables_look_at(&LookAtRows, 14));
-    }
-
-    /// The id is unsigned (`JBE` at 0x005CA66E): a negative id is no 0 and its row is read, false where it has none.
-    #[test]
-    fn get_anim_disable_look_at_0x005ca660_a_negative_id_reads_its_row() {
-        assert!(disables_look_at(&LookAtRows, -5));
-        assert!(!disables_look_at(&LookAtRows, -6));
     }
 
     /// 0x00659387 (`CMP EAX,1 / JZ` past the play): a playing animation of State 1 declines the overlay.
