@@ -217,13 +217,10 @@ pub fn update_cursor(
         f.safe_probe(controlled, false)
     });
     let w = &world.0;
-    let found = 'pick: {
-        if let Some(id) = over.targeted_player.filter(|id| w.get(*id).is_some()) {
-            break 'pick UnderCursor::Object(id);
-        }
+    let picked = 'pick: {
         // The pick answers nothing with the pointer over the interface (MouseOverInterface, 0x0070EAAC).
         if over.over {
-            break 'pick UnderCursor::Nothing;
+            break 'pick Picked::Nothing;
         }
         // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), the window's
         // pixels as ints; a negative one casts nothing (0x0070B5C4). The point is -1 on both with the cursor held or out of
@@ -233,33 +230,34 @@ pub fn update_cursor(
             pointer.physical().is_some() && x >= 0 && y >= 0,
             cameras.iter().find(|(c, _)| c.is_active),
         ) else {
-            break 'pick UnderCursor::Nothing;
+            break 'pick Picked::Nothing;
         };
         let cursor = pointer.logical(x, y);
         let Some(cast) = crate::camera::projection::cursor_segment(camera, eye, cursor, scene.aspect.0, *scene.clip)
         else {
-            break 'pick UnderCursor::Nothing;
+            break 'pick Picked::Nothing;
         };
-        let controlled = paragon_core::controlled(w);
         // With no scene in reach the pick has no records: no object and no ground (0x0070EB21 -> 0x0070EDF2), so nothing
         // is under the cursor and a click finds nowhere to walk (below, `act_button`). No walk grid, mesh or terrain stands in.
         let Some(collision) = scene.scene() else {
-            break 'pick UnderCursor::Nothing;
+            break 'pick Picked::Nothing;
         };
-        match cursor_pick(w, &install.0, cast, controlled, collision, &scene, &creatures) {
-            Picked::Object(target) => UnderCursor::Object(target),
-            Picked::Ground { walkable, at } => UnderCursor::Ground {
-                at: Vec3::from(at),
-                walkable: can_move_to(
-                    walkable,
-                    w.get(controlled).is_some(),
-                    at,
-                    &probe,
-                    scene.grid.as_ref().map(|g| &g.0),
-                ),
-            },
-            Picked::Nothing => UnderCursor::Nothing,
-        }
+        cursor_pick(w, &install.0, cast, controlled, collision, &scene, &creatures)
+    };
+    // `UpdateCursor`'s rule (core `input::pick::update_cursor`): the portrait's creature over the pick, the pick's ground
+    // judged by CanMoveTo.
+    let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
+    let mover = w.get(controlled).is_some();
+    let grid = scene.grid.as_ref().map(|g| &g.0);
+    let found = match paragon_core::input::pick::update_cursor(portrait, picked, |at, byte| {
+        can_move_to(byte, mover, at, &probe, grid)
+    }) {
+        Picked::Object(target) => UnderCursor::Object(target),
+        Picked::Ground { walkable, at } => UnderCursor::Ground {
+            at: Vec3::from(at),
+            walkable,
+        },
+        Picked::Nothing => UnderCursor::Nothing,
     };
     if *under != found {
         *under = found;

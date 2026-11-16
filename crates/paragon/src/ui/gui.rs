@@ -3547,8 +3547,7 @@ fn drive(
         .written
         .get("GameModeExplore.GUITargetedPlayer")
         .and_then(|v| v.trim().parse::<i64>().ok())
-        .filter(|&c| c != 0 && c != -1 && c != i64::from(u32::MAX))
-        .and_then(|c| u32::try_from(c).ok());
+        .and_then(paragon_core::gui_rules::targeted_player);
     if talk_asked.is_some() {
         asked.0 = talk_asked;
     }

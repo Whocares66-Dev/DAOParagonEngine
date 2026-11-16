@@ -572,6 +572,15 @@ pub fn pick_skips(world: &crate::World, tactical: bool) -> u32 {
     }
 }
 
+/// The portrait's creature `GameModeExplore::UpdateCursor` (0x0070F270) takes from the attribute `GUITargetedPlayer`
+/// (0x00C35FF0): a value of 0 or -1 (`TEST EAX, EAX` at 0x0070F2A7, `CMP EAX, -0x1` at 0x0070F2AB; -1 read as an int or
+/// as its unsigned 0xFFFFFFFF) is no creature, and so is one that is no id.
+pub fn targeted_player(value: i64) -> Option<u32> {
+    (value != 0 && value != -1 && value != i64::from(u32::MAX))
+        .then(|| u32::try_from(value).ok())
+        .flatten()
+}
+
 /// The rows of the screens that went and that came between `was` and `now`, which becomes `was`.
 pub fn edges(was: &mut [bool], now: &[bool]) -> (Vec<usize>, Vec<usize>) {
     let (mut gone, mut came) = (Vec::new(), Vec::new());
@@ -603,6 +612,16 @@ mod tests {
         let other = w.add(crate::world::ObjectType::Creature, "m", "m", 1, Vec3::ZERO);
         w.party_state.selection = vec![hero, other];
         assert_eq!(pick_skips(&w, false), crate::OBJECT_INVALID);
+    }
+
+    /// `UpdateCursor` (0x0070F2A7, 0x0070F2AB): GUITargetedPlayer at 0 or -1 is no portrait's creature, so the pick decides;
+    /// any other id is the creature.
+    #[test]
+    fn update_cursor_0x0070f270_targeted_player_0_or_minus_1_is_none() {
+        assert_eq!(targeted_player(0), None);
+        assert_eq!(targeted_player(-1), None);
+        assert_eq!(targeted_player(i64::from(u32::MAX)), None);
+        assert_eq!(targeted_player(9), Some(9));
     }
 
     /// 0x00714024: the id is the number truncated toward zero, not rounded, its low 32 bits a negative one's wrap.

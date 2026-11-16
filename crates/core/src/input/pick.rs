@@ -102,9 +102,99 @@ pub fn pick(
     ground.map_or(Picked::Nothing, |(walkable, at)| Picked::Ground { walkable, at })
 }
 
+/// `GameModeExplore::UpdateCursor` (0x0070F270): what is under the cursor after a pick, built anew each time (+0xCC to -1,
+/// +0xD0 and +0xD4 to 0 at 0x0070F287-0x0070F29B). A portrait's creature (`GUITargetedPlayer`, neither 0 nor -1:
+/// [`crate::gui_rules::targeted_player`]) is the object whatever the pick met (0x0070F2A7-0x0070F2C0). Otherwise an object
+/// the pick took is the object (kind 2, 0x0070F2B7). Ground the pick took (kind 1, 0x0070F2C8) is kept, with
+/// `GameModeExplore::CanMoveTo`'s (0x0070C840) answer for it as its walkable byte (+0xD4, 0x0070F2DB), not the record's
+/// own; `can_move_to` gets the point and the record's byte. Nothing picked is nothing.
+pub fn update_cursor(
+    targeted_player: Option<u32>,
+    picked: Picked,
+    can_move_to: impl FnOnce([f32; 3], bool) -> bool,
+) -> Picked {
+    if let Some(id) = targeted_player {
+        return Picked::Object(id);
+    }
+    match picked {
+        Picked::Ground { walkable, at } => Picked::Ground {
+            walkable: can_move_to(at, walkable),
+            at,
+        },
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x0070F287-0x0070F29B: the answer is built anew each pick, so a pick that met nothing leaves nothing, and no
+    /// CanMoveTo is asked.
+    #[test]
+    fn update_cursor_0x0070f270_clears_what_the_last_pick_left() {
+        let mut asked = false;
+        assert_eq!(
+            update_cursor(None, Picked::Nothing, |_, _| {
+                asked = true;
+                true
+            }),
+            Picked::Nothing
+        );
+        assert!(!asked);
+    }
+
+    /// 0x0070F2A7-0x0070F2C0: a portrait's creature is the object over the pick's ground or object, and CanMoveTo is not
+    /// asked.
+    #[test]
+    fn update_cursor_0x0070f270_a_portraits_creature_stands_for_the_pick() {
+        let ground = Picked::Ground {
+            walkable: true,
+            at: [1.0, 2.0, 3.0],
+        };
+        let mut asked = false;
+        assert_eq!(
+            update_cursor(Some(9), ground, |_, _| {
+                asked = true;
+                true
+            }),
+            Picked::Object(9)
+        );
+        assert!(!asked);
+        assert_eq!(
+            update_cursor(Some(9), Picked::Object(7), |_, _| true),
+            Picked::Object(9)
+        );
+        assert_eq!(update_cursor(Some(9), Picked::Nothing, |_, _| true), Picked::Object(9));
+    }
+
+    /// 0x0070F2B7-0x0070F2C0: with no portrait, the object the pick took is the cursor object.
+    #[test]
+    fn update_cursor_0x0070f270_takes_the_picks_object() {
+        assert_eq!(update_cursor(None, Picked::Object(7), |_, _| false), Picked::Object(7));
+    }
+
+    /// 0x0070F2C8-0x0070F2DB: the pick's ground is kept at its point, its walkable byte CanMoveTo's answer, which is given the
+    /// point and the record's own byte: a walkable record CanMoveTo refuses is not walkable.
+    #[test]
+    fn update_cursor_0x0070f270_judges_the_ground_by_can_move_to() {
+        let at = [1.0, 2.0, 3.0];
+        let mut seen = None;
+        let judged = update_cursor(None, Picked::Ground { walkable: true, at }, |p, byte| {
+            seen = Some((p, byte));
+            false
+        });
+        assert_eq!(judged, Picked::Ground { walkable: false, at });
+        assert_eq!(seen, Some((at, true)));
+        assert_eq!(
+            update_cursor(None, Picked::Ground { walkable: false, at }, |_, byte| byte),
+            Picked::Ground { walkable: false, at }
+        );
+        assert_eq!(
+            update_cursor(None, Picked::Ground { walkable: true, at }, |_, _| true),
+            Picked::Ground { walkable: true, at }
+        );
+    }
 
     /// #256: the pick walks the ray's hits nearest first (0x0070EAA0).
     #[test]
