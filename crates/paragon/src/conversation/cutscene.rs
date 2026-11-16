@@ -92,12 +92,10 @@ use paragon_core::conversation::participants::{
 use paragon_core::cutscene::player::{
     Attachment, Started, action_link_to_actor_unlink, attach_to_object_node, link_node,
 };
-use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, release_rows, step};
+use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, DEFAULT_HEIGHT, release_rows, step};
 use paragon_core::math::Quat as CoreQuat;
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
-/// An actor's height with no appearance (0x00B0F44C), and what the lift counts from.
-const DEFAULT_HEIGHT: f32 = 1.75;
 /// The action types played here.
 const ANIMATION: u8 = ActionKind::PlayAnimation as u8;
 #[cfg(test)]
@@ -1104,7 +1102,7 @@ impl Playing {
         let before = std::mem::replace(&mut self.stepped, t);
         // The step's own time is among them (0x007DA0F0's final rule).
         let times = step_times(&self.cut, &self.actors, !play_all, before, t);
-        let heights: Vec<f32> = self.actors.iter().map(|a| a.height.unwrap_or(DEFAULT_HEIGHT)).collect();
+        let heights: Vec<f32> = self.actors.iter().map(|a| rules::get_height(a.height)).collect();
         if self.plain.is_none() {
             self.plain = Some(plain_actors(&self.cut));
         }
@@ -6340,6 +6338,6 @@ mod tests {
     fn get_appearance_record_0x007ce5a0_an_actor_with_neither_answers_no_record() {
         let (answers, _) = bound_appearances();
         assert_eq!(answers[2], (None, None, None));
-        assert_eq!(Acted::default().height.unwrap_or(DEFAULT_HEIGHT), DEFAULT_HEIGHT);
+        assert_eq!(rules::get_height(Acted::default().height), DEFAULT_HEIGHT);
     }
 }

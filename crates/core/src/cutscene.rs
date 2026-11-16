@@ -2379,6 +2379,15 @@ pub fn camera_target_turn(own_local: Vec3, target_local: Vec3, turn_local: Quat)
 /// (the double at 0x00AF7EF0).
 pub const LOOK_AT_HEIGHT: f32 = 1.75;
 
+/// An actor's height with no appearance record (the float at 0x00B0F44C, loaded by `GetHeight` at 0x007CE5ED).
+pub const DEFAULT_HEIGHT: f32 = 1.75;
+
+/// `EC::Cutscene::Actor::GetHeight` (0x007CE5E0): the height of the actor's appearance record (+0x64, 0x007CE5E9) where
+/// `GetAppearanceRecord` (0x007CE5A0) finds one, else [`DEFAULT_HEIGHT`].
+pub fn get_height(record_height: Option<f32>) -> f32 {
+    record_height.unwrap_or(DEFAULT_HEIGHT)
+}
+
 /// One place a stage camera looks at, for [`look_at_lift`]: its ground delta (`GetGroundDelta` 0x007DC890) and the height of the actor
 /// that jumped to it (`FindActorJumpedToPlaceAt` 0x007D0360 then `GetHeight`), none when no actor did.
 #[derive(Clone, Copy, Debug)]
@@ -2801,6 +2810,37 @@ mod cutscene_tests {
         assert!((apply_look_at_height(3, &places) - 0.0).abs() < 1e-6);
         assert!((apply_look_at_height(1, &places) - 0.25).abs() < 1e-6);
         assert_eq!(apply_look_at_height(1, &[]), 0.0);
+    }
+
+    /// GetHeight 0x007CE5E0 (FLD [EAX+0x64] at 0x007CE5E9): an actor with an appearance record has the record's height, as
+    /// it is, whether above, below or at the default.
+    #[test]
+    fn get_height_0x007ce5e0_is_the_records_height() {
+        use crate::cutscene::get_height;
+        for h in [2.25, 1.0, 1.75, 0.0] {
+            assert_eq!(get_height(Some(h)), h);
+        }
+    }
+
+    /// GetHeight 0x007CE5E0 (FLD [0x00B0F44C] at 0x007CE5ED): an actor with no appearance record is 1.75 tall.
+    #[test]
+    fn get_height_0x007ce5e0_without_a_record_is_the_default() {
+        use crate::cutscene::{DEFAULT_HEIGHT, get_height};
+        assert_eq!(DEFAULT_HEIGHT, 1.75);
+        assert_eq!(get_height(None), DEFAULT_HEIGHT);
+    }
+
+    /// ApplyLookAtHeight 0x007DE060 takes the jumped actor's GetHeight: one with no record lifts a type 1 camera by its ground
+    /// delta alone (1.75 less 1.75), one with a record by its height less 1.75 too.
+    #[test]
+    fn get_height_0x007ce5e0_an_actor_with_no_record_adds_only_its_ground_delta() {
+        use crate::cutscene::{LookPlace, apply_look_at_height, get_height};
+        let place = |record| LookPlace {
+            ground_delta: 0.5,
+            actor_height: Some(get_height(record)),
+        };
+        assert!((apply_look_at_height(1, &[place(None)]) - 0.5).abs() < 1e-6);
+        assert!((apply_look_at_height(1, &[place(Some(2.25))]) - 1.0).abs() < 1e-6);
     }
 
     /// FindActorJumpedToPlaceAt 0x007D0360: of the actors with a JumpToPlace (25) action of the tag begun by the time, the one whose
