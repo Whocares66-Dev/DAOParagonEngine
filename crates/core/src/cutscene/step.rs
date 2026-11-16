@@ -1349,6 +1349,76 @@ mod tests {
         assert_eq!(slow.light.intensity, Some(3.0));
     }
 
+    /// 0x007D3580 reads curves 0, 1 and 2 (`PUSH 0x0` at 0x007D358C, `PUSH 0x1` at 0x007D35A1, `PUSH 0x2` at 0x007D35C8)
+    /// into red, green and blue in that order ([`Curves`] reads 100 c plus the time).
+    #[test]
+    fn action_light_color_update_0x007d3580_reads_curves_0_1_2_as_red_green_blue() {
+        let mut state = ActorState::default();
+        light_update(ActionKind::LightColor, 0.0, 2.0, 30.0, &mut state);
+        assert_eq!(state.light.colour, Some([2.0, 102.0, 202.0]));
+    }
+
+    /// 0x007D3580 reads each curve through `EvalCurve` (0x007D30B0) at the action's start plus tLocal: an action from 3
+    /// updated at the cut's 5 reads its curves at 5, not at 2.
+    #[test]
+    fn action_light_color_update_0x007d3580_reads_at_the_start_plus_the_local_time() {
+        let mut state = ActorState::default();
+        light_update(ActionKind::LightColor, 3.0, 5.0, 30.0, &mut state);
+        assert_eq!(state.light.colour, Some([5.0, 105.0, 205.0]));
+    }
+
+    /// 0x007D3580 hands the curves' values to `SetLightColor` as they are (0x007D3595 to 0x007D35E1): no clamp to 0..1,
+    /// a negative or a large value is the colour.
+    #[test]
+    fn action_light_color_update_0x007d3580_passes_the_values_unchanged() {
+        let actors = [actor(7, vec![action(ActionKind::LightColor, 10, 0.0, 2.0)])];
+        for value in [-3.0, 0.0, 1000.0] {
+            let host = Flat { value, ground: None };
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            run(&actors, &host, 1.0, &mut state, &mut player);
+            assert_eq!(state.light.colour, Some([value; 3]));
+        }
+    }
+
+    /// 0x007D3580 keeps no state of its own: each update writes the colour again, the latest update's values the ones
+    /// held.
+    #[test]
+    fn action_light_color_update_0x007d3580_writes_again_every_update() {
+        let mut state = ActorState::default();
+        light_update(ActionKind::LightColor, 3.0, 4.0, 30.0, &mut state);
+        assert_eq!(state.light.colour, Some([4.0, 104.0, 204.0]));
+        light_update(ActionKind::LightColor, 3.0, 7.5, 30.0, &mut state);
+        assert_eq!(state.light.colour, Some([7.5, 107.5, 207.5]));
+        light_update(ActionKind::LightColor, 3.0, 5.0, 30.0, &mut state);
+        assert_eq!(
+            state.light.colour,
+            Some([5.0, 105.0, 205.0]),
+            "a later update at an earlier time still writes"
+        );
+    }
+
+    /// 0x007D3580 calls `SetLightColor` on the action's actor (`MOV ECX, [ESI + 0x10]` at 0x007D35D5), which writes the
+    /// colour alone (0x007D0C00): the actor's radius and intensity are not written.
+    #[test]
+    fn action_light_color_update_0x007d3580_writes_the_colour_alone() {
+        let mut state = ActorState::default();
+        light_update(ActionKind::LightColor, 0.0, 6.0, 30.0, &mut state);
+        assert_eq!(state.light.colour, Some([6.0, 106.0, 206.0]));
+        assert_eq!(state.light.radius, None);
+        assert_eq!(state.light.intensity, None);
+    }
+
+    /// 0x007D3580 loads only tLocal (`FLD [ESP + 0x20]` at 0x007D3583, and again at 0x007D3599 and 0x007D35C1), never
+    /// dt: the frame's length does not change the colour.
+    #[test]
+    fn action_light_color_update_0x007d3580_does_not_read_the_frames_length() {
+        let (mut slow, mut fast) = (ActorState::default(), ActorState::default());
+        light_update(ActionKind::LightColor, 1.0, 3.0, 15.0, &mut slow);
+        light_update(ActionKind::LightColor, 1.0, 3.0, 60.0, &mut fast);
+        assert_eq!(slow.light.colour, fast.light.colour);
+        assert_eq!(slow.light.colour, Some([3.0, 103.0, 203.0]));
+    }
+
     /// 0x007D1280: with no place set yet the lift starts from where the creature was bound, else from the origin on the
     /// stage.
     #[test]
