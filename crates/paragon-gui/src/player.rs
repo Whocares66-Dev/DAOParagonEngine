@@ -134,11 +134,28 @@ impl Observers {
     /// Not ported: an entry whose observer is null is passed over (0x00519274), which no entry is: only
     /// `AddTokenObserverWithID` 0x0051A4A0 writes them (0x0051A569), each a new observer. The checked iterator's
     /// `_invalid_parameter_noinfo` calls (0x00519253, 0x00519260, 0x0051926A) never run, the iterator being this map's own
-    /// from its begin to its end. The engine's label map (+0x3C) is left pointing at the deleted observers (0x0051A38C does
-    /// not clear it) and nothing reads it after, each caller of `Reset` destroying the movie next (`RemoveUnshownMovies`
-    /// 0x00515320, `StopAllMovies` 0x005151F0); here the one list is both maps, so the labels go with it.
+    /// from its begin to its end. The engine's label map (+0x3C) is not this function's: `Reset`, its one caller, has
+    /// emptied it just before (0x0051A35C); here the one list is both maps, so the labels go with it.
     fn delete_token_observers_by_id(&mut self) {
         self.list.clear();
+    }
+
+    /// `GuiMovie::Reset` 0x0051A2F0, the token observers' part: the label map (+0x3C) is emptied (its list cleared at
+    /// 0x0051A35C, its buckets made anew at 0x0051A376), then every observer is deleted and the id map (+0x84) emptied
+    /// (`DeleteTokenObserversByID` 0x00519230, 0x0051A38C). No label and no id is held after, and each may be added
+    /// again. The count `AddTokenObserver` 0x0051A3C0 gives its ids from (+0x98) is not written, so `next_legacy` stays.
+    /// Here the one list is both maps, and deleting the observers empties both.
+    ///
+    /// Not ported: `RemoveFromRenderer` 0x005187F0 (0x0051A317) takes the view out of the renderer's list, which
+    /// Paragon has none of: the host gives a closed movie no frame (see `pointer::hide_movie`). The `ScopedLock` on
+    /// `g_observerMutex` (0x0051A327 to 0x0051A3A4, locked at 0x0051A352 when `g_graphics`' slot +0xF4 answers true)
+    /// keeps the renderer's thread out while the maps change; these observers are on the one thread that owns the
+    /// player, behind a `RefCell`. The 9 passed at 0x0051A36D and the 1s written to +0x5C and +0x60 (0x0051A386,
+    /// 0x0051A389) are the hash map's own new state (bucket count, mask, max index), which a `Vec` has none of. The 0
+    /// written to +0x38 (0x0051A395) is read by no one: each caller destroys the movie next (`RemoveUnshownMovies`
+    /// 0x00515320 at 0x00515518, `StopAllMovies` 0x005151F0 at 0x0051525F).
+    fn reset(&mut self) {
+        self.delete_token_observers_by_id();
     }
 
     /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: each id of `TokenManager.RemoveTokenObserverBatchData`, in
@@ -475,14 +492,14 @@ impl Drop for Gui {
     /// movie was closed). What that update queues after its actions (the clip and button events of its mouse step) is
     /// dropped unrun, so the player's own drop has nothing of the movie's to run.
     ///
-    /// Then the movie's token observers are deleted, as `GuiMovie::Reset` 0x0051A2F0 does for a movie about to be destroyed
-    /// (`DeleteTokenObserversByID` 0x00519230, 0x0051A38C): those the last actions added go too.
+    /// Then the movie's token observers are reset, as `GuiMovie::Reset` 0x0051A2F0 does for a movie about to be destroyed:
+    /// labels and ids are let go, those the last actions added too.
     fn drop(&mut self) {
         if let Ok(mut player) = self.player.lock() {
             player.update(|_| ());
             player.mutate_with_update_context(|context| while context.action_queue.pop_action().is_some() {});
         }
-        self.shared.observers.borrow_mut().delete_token_observers_by_id();
+        self.shared.observers.borrow_mut().reset();
     }
 }
 
@@ -1578,6 +1595,92 @@ mod observer_tests {
         observers.add(5, "A.B".into(), 0.0);
         observers.add(6, "C.D".into(), 0.0);
         observers.delete_token_observers_by_id();
+        assert!(observers.process_remove_token_observer_batch(&[Value::Number(5.0)]));
+        assert!(observers.list.is_empty());
+        let batch = [Value::Number(6.0), Value::String("E.F".into()), Value::Number(0.0)];
+        assert_eq!(observers.process_add_token_observer_batch(&batch), Some(vec![6]));
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].path, "E.F");
+        assert_eq!(observers.list[0].last, None);
+    }
+
+    /// `GuiMovie::Reset` 0x0051A2F0: the label map is emptied (0x0051A35C, 0x0051A376), so a label held before is found no
+    /// more: `AddTokenObserver` under it makes a new observer with the new path (a label held would keep its first path
+    /// and id), and a batch observer's "_cb" label is gone too.
+    #[test]
+    fn reset_0x0051a2f0_leaves_no_label_held() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("a".into()), "A.B");
+        observers.add(5, "C.D".into(), 0.0);
+        observers.reset();
+        assert!(observers.list.iter().all(|o| o.label.is_none()));
+        let again = observers.legacy(Some("a".into()), "E.F");
+        assert_ne!(again, a);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].path, "E.F");
+        assert_eq!(observers.list[0].last, None);
+        observers.remove_token_observer(&tokens::batch_label(5));
+        assert_eq!(observers.list.len(), 1);
+    }
+
+    /// `GuiMovie::Reset` 0x0051A2F0: every observer is deleted and the id map emptied (`DeleteTokenObserversByID`
+    /// 0x00519230, 0x0051A38C), a batch's and `AddTokenObserver`'s alike, so an id held before is added again as a new
+    /// observer, with the new path and delay and nothing told yet.
+    #[test]
+    fn reset_0x0051a2f0_leaves_no_id_held() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        observers.add(6, "C.D".into(), 2.0);
+        observers.list[0].last = Some("x".into());
+        let legacy = observers.legacy(Some("a".into()), "E.F");
+        observers.reset();
+        for id in [5, 6, legacy] {
+            assert!(observers.list.iter().all(|o| o.id != id));
+        }
+        assert!(observers.list.is_empty());
+        observers.add(5, "G.H".into(), 3.0);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].id, 5);
+        assert_eq!(observers.list[0].path, "G.H");
+        assert_eq!(observers.list[0].delay, 3.0);
+        assert_eq!(observers.list[0].last, None);
+    }
+
+    /// `GuiMovie::Reset` 0x0051A2F0: the count `AddTokenObserver` gives its ids from (+0x98, 0x0051A414) is not written
+    /// (the writes are to +0x38, +0x5C and +0x60), so the next such observer takes the next id down, not 0x7FFFFFFE again.
+    #[test]
+    fn reset_0x0051a2f0_leaves_the_count_of_add_token_observer_ids() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("a".into()), "A.B");
+        let b = observers.legacy(Some("b".into()), "C.D");
+        observers.reset();
+        assert_eq!(a, 0x7FFF_FFFE);
+        assert_eq!(b, 0x7FFF_FFFD);
+        assert_eq!(observers.legacy(Some("c".into()), "E.F"), 0x7FFF_FFFC);
+    }
+
+    /// `GuiMovie::Reset` 0x0051A2F0: a movie holding no observers is left holding none (the list clear at 0x0051A35C and
+    /// the delete loop of 0x0051A38C have nothing to do), twice over, and takes observers after as before.
+    #[test]
+    fn reset_0x0051a2f0_leaves_an_empty_movie_empty() {
+        let mut observers = Observers::default();
+        observers.reset();
+        assert!(observers.list.is_empty());
+        observers.reset();
+        assert!(observers.list.is_empty());
+        observers.add(5, "A.B".into(), 0.0);
+        assert_eq!(observers.legacy(Some("a".into()), "C.D"), 0x7FFF_FFFE);
+        assert_eq!(observers.list.len(), 2);
+    }
+
+    /// `GuiMovie::Reset` 0x0051A2F0, then `ProcessRemoveTokenObserverBatch` 0x0051AC10 and `ProcessAddTokenObserverBatch`
+    /// 0x0051A8B0: a removal of an id reset away finds nothing, and a batch's triple under that id adds it anew.
+    #[test]
+    fn reset_0x0051a2f0_then_the_batches_find_nothing_held() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        observers.add(6, "C.D".into(), 0.0);
+        observers.reset();
         assert!(observers.process_remove_token_observer_batch(&[Value::Number(5.0)]));
         assert!(observers.list.is_empty());
         let batch = [Value::Number(6.0), Value::String("E.F".into()), Value::Number(0.0)];
