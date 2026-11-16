@@ -683,10 +683,8 @@ mod tests {
     /// pushes shows the module's file (0x005DD49C, written to the scene at 0x005DD4CF), not `dao`'s.
     #[test]
     fn return_to_start_menu_0x005dd310_shows_the_modules_credits_where_it_has_them() {
-        let mut w = World {
-            module_name: "Awakening".into(),
-            ..World::default()
-        };
+        let mut w = World::default();
+        w.module_name = "Awakening".into();
         w.return_to_start_menu(true);
         let mut t = Tree {
             pregame_scene: w.interface.pregame_scene,
@@ -702,10 +700,8 @@ mod tests {
     /// base game's `dao` file is shown.
     #[test]
     fn return_to_start_menu_0x005dd310_shows_dao_where_the_module_has_no_credits() {
-        let mut w = World {
-            module_name: "Single Player".into(),
-            ..World::default()
-        };
+        let mut w = World::default();
+        w.module_name = "Single Player".into();
         w.return_to_start_menu(true);
         let mut t = Tree {
             pregame_scene: w.interface.pregame_scene,
@@ -720,10 +716,8 @@ mod tests {
     /// ShowCredits gave the scene is kept, even with a module that has credits.
     #[test]
     fn return_to_start_menu_0x005dd310_without_credits_leaves_the_credits_name() {
-        let mut w = World {
-            module_name: "Awakening".into(),
-            ..World::default()
-        };
+        let mut w = World::default();
+        w.module_name = "Awakening".into();
         w.return_to_start_menu(false);
         let mut t = Tree {
             pregame_scene: w.interface.pregame_scene,
