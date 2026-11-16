@@ -587,6 +587,76 @@ mod tests {
         t
     }
 
+    /// `GUIScene::Close` (0x00A55910) on a scene whose b has no outro bit drops it at once through `CloseScreen` (GUI system
+    /// slot 0x48, 0x00A5595C), and its movie is finished: every full-screen screen the GUI mode's leave pops is down at
+    /// once, and each, the top first, is still told its `FinishScene` by its movie.
+    #[test]
+    fn gui_scene_close_0x00a55910_without_outro_drops_the_scene_at_once_and_finishes_it() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::Inventory,
+            pushed: vec![Screen::Journal],
+            ..Tree::default()
+        };
+        t.pop_full_screens();
+        assert_eq!(t.screen, Screen::None);
+        assert!(t.pushed.is_empty());
+        assert_eq!(t.finishing, vec![Screen::Journal, Screen::Inventory]);
+    }
+
+    /// 0x00A55965 and 0x00A5596C clear both shown bytes: a closed scene is no longer up, so a later close of it
+    /// (`CloseScene` 0x00606650 tests the bytes) finishes nothing again, and a later show brings it up afresh.
+    #[test]
+    fn gui_scene_close_0x00a55910_leaves_the_scene_not_shown() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::WorldMap,
+            ..Tree::default()
+        };
+        t.pop_full_screens();
+        assert!(!t.up(Screen::WorldMap));
+        assert_eq!(t.finishing, vec![Screen::WorldMap]);
+        t.pop_full_screens();
+        assert_eq!(t.finishing, vec![Screen::WorldMap], "a scene down is not closed again");
+        t.show_screen(Screen::WorldMap);
+        assert!(t.up(Screen::WorldMap));
+    }
+
+    /// A book scene's close (the book bit, 8, tested at 0x00A5595E) calls `SetShowBookBack(false)` (GUI system slot 0x64
+    /// with 0, 0x00A55987): `GUI.ShowBookBack` reads 0 and the book's contents are hidden (0x0060B1D1).
+    #[test]
+    fn gui_scene_close_0x00a55910_of_a_book_scene_clears_show_book_back() {
+        let mut t = book_tree();
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        t.book_message("ShowBookContents", 0);
+        assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("1"));
+        assert!(t.bookback.show_contents);
+        t.pop_full_screens();
+        t.book_scene(&mut was_up, &mut was_map);
+        assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("0"));
+        assert!(!t.bookback.show_contents);
+    }
+
+    /// 0x00A55913: a scene the GUI system does not hold (+0x6C zero, JZ 0x00A55917) closes with no effect: nothing is
+    /// finished, the book's back and contents and `GUI.ShowBookBack` stay as they were.
+    #[test]
+    fn gui_scene_close_0x00a55910_of_a_scene_not_held_does_nothing() {
+        let mut t = Tree {
+            front_end: 2,
+            ..Tree::default()
+        };
+        t.bookback.back_up = true;
+        t.bookback.show_contents = true;
+        let before = t.bookback;
+        let show_book_back = t.get("GUI.ShowBookBack");
+        t.pop_full_screens();
+        assert!(t.finishing.is_empty());
+        assert_eq!(t.bookback, before);
+        assert_eq!(t.screen, Screen::None);
+        assert_eq!(t.get("GUI.ShowBookBack"), show_book_back);
+    }
+
     /// `GameModePregame::Enter` (0x0064CB50) pushes the data's scene when it is not -1 (`CMP -1` at 0x0064CCCF,
     /// `ShowAndPushScene` at 0x0064CCD7): `ReturnToStartMenu(TRUE)`'s scene, the credits', is up over the start menu with
     /// the base game's credits file.

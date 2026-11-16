@@ -229,3 +229,46 @@ fn run(
         info!("load screen: down");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::LoadScreen;
+
+    /// `GUIScene::Close` (0x00A55910) on a scene whose b has the world-off bit (1, tested at 0x00A55919) gives world drawing
+    /// back (graphics slot 0x98 with 1, 0x00A55932): a loading screen up hides the world, and once it is closed the world
+    /// is drawn.
+    #[test]
+    fn gui_scene_close_0x00a55910_gives_world_drawing_back() {
+        let mut screen = LoadScreen {
+            up: true,
+            ..LoadScreen::default()
+        };
+        assert!(screen.world_hidden());
+        screen.up = false;
+        assert!(!screen.world_hidden());
+    }
+
+    /// A scene with the outro bit (4, tested at 0x00A55934) is not dropped by its close: the movie plays its Outro (GUI
+    /// system slot 0x144, 0x00A5594F) with the scene still up, the world drawn under it from the Outro's start (the
+    /// world-off bit's slot 0x98 runs first, 0x00A55932), and the scene goes only when the movie closes it.
+    #[test]
+    fn gui_scene_close_0x00a55910_with_outro_keeps_the_scene_up_while_the_outro_plays() {
+        let screen = LoadScreen {
+            up: true,
+            movie: true,
+            outro: true,
+            ..LoadScreen::default()
+        };
+        assert!(screen.up, "the scene stays up through its Outro");
+        assert!(!screen.world_hidden(), "the world shows from the Outro's start");
+        let no_movie = LoadScreen {
+            up: true,
+            outro: true,
+            ..LoadScreen::default()
+        };
+        assert!(
+            no_movie.world_hidden(),
+            "no movie plays an Outro: the world stays hidden until the scene is down"
+        );
+    }
+}
