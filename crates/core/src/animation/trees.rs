@@ -3,9 +3,9 @@
 //!
 //! - **The order is the priority.** `AnimBase` keeps its trees' names in a list (+0x64) and finds a node (`GetNodeById`,
 //!   0x00A5E3F0, and `HasAnimation`'s test, 0x00A5E390) in the first tree, from index 0, that has it. `MoveTree`
-//!   (0x00A60810) takes a name (its `.anb` cut off, then found with case) and a position: 0 puts it first, `0x7FFFFFFF` last (the combat set's
-//!   mark: lowest, not highest), any other the index; a name the list lacks, or one already where it is asked to be, does
-//!   nothing (0x00A608D4, 0x00A608E9, 0x00A60907, 0x00A60923).
+//!   (0x00A60810) takes a name (its `.anb` cut off, then found with case) and a position: 0 puts it first, `0x7FFFFFFF`
+//!   last (the combat set's mark: lowest, not highest), any other the index; a name the list lacks, or one already where
+//!   it is asked to be, does nothing (0x00A608D4, 0x00A608E9, 0x00A60907, 0x00A60923).
 //! - **The facade** (`Object` slots 9 to 32, 0x00546EB0 to 0x00547FC0) takes a tree name and a node name. A tree name is
 //!   found without case. An empty one asks each tree in order and takes the first that says yes, for `HasNode`, the `Is*`
 //!   queries and `GetClipLength` ([`TreeSet::ask`]); the setters and the getters need a named tree, and answer false,
@@ -276,7 +276,15 @@ impl TreeSet {
     /// empty name does nothing (its length at +0x14 tested, 0x00A60846). The name asked is cut of an `.anb` that ends it
     /// (an ends-with without case, `FUN_004C0F10` at 0x00A60882, the four erased by `FUN_004C3F90`), then found in the
     /// list by `Core::VectorIndexOf` (0x0051F550, a `std::find` with `operator==`, 0x004C53C0): with case, against the
-    /// names as the list holds them (`AddTree` has cut their extensions).
+    /// names as the list holds them (`AddTree` has cut their extensions). A tree already where it is asked to be stays
+    /// (0x00A60923, 0x00A60907, 0x00A608E9); another is taken out (`RemoveAt`) and put back at the position (`InsertAt`
+    /// 0x00A60936, `push_back` 0x00A6091A for the last mark).
+    ///
+    /// Not ported: the lock on the set's mutex (+0xF4, 0x00A608B9 to 0x00A60944), for the set is changed through
+    /// `&mut self`; and a negative position, which the exe compares as any other index (0x00A608E9) and hands to
+    /// `InsertAt`. Every caller passes 0 or the last mark but `LoadAppearanceTree` (0x006A16CC), which passes the index
+    /// (`FindTreeIndex`) of the tree it has just replaced, -1 where the set did not hold it: that replacement Paragon does
+    /// not make ([`TreeSet::for_appearance`] builds the set anew), so a negative position moves nothing here.
     pub fn move_tree(&mut self, name: &str, to: i32) {
         if name.is_empty() {
             return;
@@ -731,6 +739,12 @@ mod tests {
         assert_eq!(order(&s), ["C", "a", "b"]);
         s.move_tree("b.Anb", 0);
         assert_eq!(order(&s), ["b", "C", "a"]);
+        // Only an `.anb` is cut: another ending, and a name shorter than the four, are looked up as given.
+        let mut s = set(&["a", "t.cub", "t", "anb"]);
+        s.move_tree("t.cub", 0);
+        assert_eq!(order(&s), ["t.cub", "a", "t", "anb"]);
+        s.move_tree("anb", 0);
+        assert_eq!(order(&s), ["anb", "t.cub", "a", "t"]);
     }
 
     /// 0x0051F550 (`std::find` with `operator==`, 0x004C53C0): the list is searched with case.
