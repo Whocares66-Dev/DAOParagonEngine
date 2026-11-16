@@ -81,8 +81,8 @@ use bevy::prelude::*;
 use bevy::shader::{ShaderDefVal, ShaderSettings};
 use paragon_core::shadow_maps::{ShadowMaps, ShadowReach};
 use paragon_core::shadow_partition::{
-    CasterBounds, EMPTY, PartitionNode, SIDE, build_light_space_hull, fit_projection, focus_place,
-    mark_object_in_partition, set_light_direction,
+    CasterBounds, EMPTY, PartitionNode, SIDE, ViewCamera, build_frustum, build_light_space_hull, fit_projection,
+    focus_place, mark_object_in_partition, set_light_direction,
 };
 
 /// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
@@ -467,28 +467,27 @@ fn fit(
                 near_reach,
                 far_reach,
             );
+            // The view's camera in the level's frame, as `BuildFrustum` (0x00451DB0) asks it.
+            let view_camera = ViewCamera {
+                position: level_from_world.transform_point3(eye.translation()).core(),
+                forward: level_from_world.transform_vector3(Vec3::from(eye.forward())).core(),
+                right: level_from_world.transform_vector3(Vec3::from(eye.right())).core(),
+                fov: perspective.fov,
+                aspect: perspective.aspect_ratio,
+            };
             let mut map_cascades = Vec::with_capacity(slices.len());
             for (index, (near, far)) in slices.into_iter().enumerate() {
-                let corners = projection
-                    .get_frustum_corners(-near, -far)
-                    .map(|c| level_from_world.transform_point3(eye.transform_point(Vec3::from(c))));
-                // The slice's hull in the sun's frame (`ComputeLightSpaceBounds` 0x004534A0: the box of the slice's eight corners
-                // through the light's view), and the light camera about its centre (0x00452F90).
-                // `Partition::BeginFrame` (0x00453710): the hull and its margin (core's `build_light_space_hull`).
-                let (hull, margin) = build_light_space_hull(&sun_frame, &corners.map(ToCore::core));
-                let forward = level_from_world.transform_vector3(Vec3::from(eye.forward()));
-                let eye_at = level_from_world.transform_point3(eye.translation());
-                // The slice's centre (`BuildFrustum` 0x004522CB: the near plus half (the double at 0x00AE70F8) of the way to the far, along the view).
-                let middle_level = eye_at + forward * (near + 0.5 * (far - near));
-                // The slice's light camera (`SetUpLightCamera` 0x00452F90, core's `light_camera`), its axes the exe's: not the
-                // sun frame's.
+                // `Partition::BeginFrame` (0x00453710): the slice's corners and centre (core's `build_frustum`), then the hull
+                // and its margin (core's `build_light_space_hull`: `ComputeLightSpaceBounds` 0x004534A0, the box of the
+                // slice's eight corners through the light's view).
+                let slice = build_frustum(&view_camera, near, far);
+                let (hull, margin) = build_light_space_hull(&sun_frame, &slice.corners);
+                // The slice's light camera (`SetUpLightCamera` 0x00452F90, core's `light_camera`) about its centre and its
+                // first far corner (+0x110), its axes the exe's: not the sun frame's.
                 let [.., toward_sun] = axes;
-                let [_, _, _, _, far_corner, ..] = corners;
-                let camera = paragon_core::light_camera::set_up_light_camera(
-                    (-toward_sun).core(),
-                    middle_level.core(),
-                    far_corner.core(),
-                );
+                let [_, _, _, _, far_corner, ..] = slice.corners;
+                let camera =
+                    paragon_core::light_camera::set_up_light_camera((-toward_sun).core(), slice.centre, far_corner);
                 let mut box_ = EMPTY;
                 let mut cast = false;
                 for (sphere, nodes) in &marked {

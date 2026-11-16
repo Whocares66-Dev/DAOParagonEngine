@@ -91,6 +91,61 @@ pub fn set_light_direction(going: Vec3) -> [Vec3; 3] {
     [b, a, -d]
 }
 
+/// The view's camera as `BuildFrustum` (0x00451DB0) asks it (a `Renderer::PerspectiveCamera`): its place (slot 0x38,
+/// `GetPosition`), its forward and right (slots 0x2C and 0x34, `GetForward` and `GetRight`), its field of view in radians
+/// (slot 0x84, `GetFieldOfView`, the vertical one) and its aspect ratio (slot 0x1C, `GetAspectRatio`, width over height).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewCamera {
+    pub position: Vec3,
+    pub forward: Vec3,
+    pub right: Vec3,
+    pub fov: f32,
+    pub aspect: f32,
+}
+
+/// A view slice as `BuildFrustum` (0x00451DB0) leaves it on the partition: its eight corners (+0xD0, near first, each
+/// plane top left, top right, bottom right, bottom left) and its centre (+0x690).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliceFrustum {
+    pub corners: [Vec3; 8],
+    pub centre: Vec3,
+}
+
+/// `Renderer::ShadowMaps::Partition::BuildFrustum` (0x00451DB0): the slice of `camera`'s view from `near` (+0xC0) to `far`
+/// (+0xC4). Up is right x forward (0x00451E8B to 0x00451EDB, not made unit); each plane's half height is its distance
+/// times the tangent of half the field of view (0x00451E19) and its half width that times the aspect (0x00451E65; no
+/// aspect correction). A plane's corners are its centre, the camera's place plus the distance along forward, plus and
+/// less those (0x00451F97 to 0x0045206C near, 0x00452141 to 0x004521F1 far). The centre is the near plus half the way
+/// to the far, along forward (0x00452278 to 0x004522CB).
+pub fn build_frustum(camera: &ViewCamera, near: f32, far: f32) -> SliceFrustum {
+    let ViewCamera {
+        position,
+        forward,
+        right,
+        fov,
+        aspect,
+    } = *camera;
+    let tangent = (fov * 0.5).tan();
+    let up = right.cross(forward);
+    let plane = |distance: f32| {
+        let half_height = tangent * distance;
+        let (across, rise) = (right * (half_height * aspect), up * half_height);
+        let centre = forward * distance + position;
+        [
+            rise + centre - across,
+            rise + centre + across,
+            centre - rise + across,
+            centre - rise - across,
+        ]
+    };
+    let ([a, b, c, d], [e, f, g, h]) = (plane(near), plane(far));
+    let middle = (far - near) * 0.5 + near;
+    SliceFrustum {
+        corners: [a, b, c, d, e, f, g, h],
+        centre: forward * middle + position,
+    }
+}
+
 /// A box in the sun's frame: the slice's hull, or the casters' box being built.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
@@ -221,6 +276,175 @@ pub fn fit_projection(last: Option<&CasterBounds>, now: CasterBounds) -> CasterB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture: a camera at (1, 2, 3) looking along +y, its right +x (so up is +z), a field of view whose half tangent
+    /// is 0.5, and an aspect of 2.
+    fn view_camera() -> ViewCamera {
+        ViewCamera {
+            position: Vec3::new(1.0, 2.0, 3.0),
+            forward: Vec3::Y,
+            right: Vec3::X,
+            fov: 2.0 * 0.5f32.atan(),
+            aspect: 2.0,
+        }
+    }
+
+    fn near_enough(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-4
+    }
+
+    fn assert_corners(got: &[Vec3], expected: &[Vec3]) {
+        for (i, (g, e)) in got.iter().zip(expected).enumerate() {
+            assert!(near_enough(*g, *e), "corner {i}: {g:?} against {e:?}");
+        }
+    }
+
+    /// BuildFrustum 0x00451DB0 (0x00451EDF to 0x0045206C): the near corners are on the plane `near` along forward,
+    /// tan(fov / 2) x near up and down and that times the aspect across: top left, top right, bottom right, bottom left.
+    #[test]
+    fn build_frustum_0x00451db0_puts_the_near_corners_at_near_along_forward() {
+        let slice = build_frustum(&view_camera(), 2.0, 10.0);
+        // Centre (1, 4, 3); half height 1, half width 2.
+        assert_corners(
+            &slice.corners[..4],
+            &[
+                Vec3::new(-1.0, 4.0, 4.0),
+                Vec3::new(3.0, 4.0, 4.0),
+                Vec3::new(3.0, 4.0, 2.0),
+                Vec3::new(-1.0, 4.0, 2.0),
+            ],
+        );
+    }
+
+    /// 0x00452073 to 0x004521F1: the far corners follow the near ones, the same way at `far`.
+    #[test]
+    fn build_frustum_0x00451db0_puts_the_far_corners_at_far_along_forward() {
+        let slice = build_frustum(&view_camera(), 2.0, 10.0);
+        // Centre (1, 12, 3); half height 5, half width 10.
+        assert_corners(
+            &slice.corners[4..],
+            &[
+                Vec3::new(-9.0, 12.0, 8.0),
+                Vec3::new(11.0, 12.0, 8.0),
+                Vec3::new(11.0, 12.0, -2.0),
+                Vec3::new(-9.0, 12.0, -2.0),
+            ],
+        );
+    }
+
+    /// 0x00451E8B to 0x00451EDB: up is right x forward, not made unit; the camera's own up is never asked. A right of
+    /// length 2 doubles both the height and the width, and a right turned over turns the slice over.
+    #[test]
+    fn build_frustum_0x00451db0_takes_up_as_right_cross_forward_unnormalised() {
+        let long = ViewCamera {
+            right: Vec3::new(2.0, 0.0, 0.0),
+            ..view_camera()
+        };
+        let slice = build_frustum(&long, 2.0, 10.0);
+        // up = (2, 0, 0) x (0, 1, 0) = (0, 0, 2): half height 2, half width 2 x 2 x 1 = 4.
+        assert!(
+            near_enough(slice.corners[0], Vec3::new(-3.0, 4.0, 5.0)),
+            "{:?}",
+            slice.corners[0]
+        );
+        let flipped = ViewCamera {
+            right: -Vec3::X,
+            ..view_camera()
+        };
+        let slice = build_frustum(&flipped, 2.0, 10.0);
+        // up = -z: the first corner is below and on +x.
+        assert!(
+            near_enough(slice.corners[0], Vec3::new(3.0, 4.0, 2.0)),
+            "{:?}",
+            slice.corners[0]
+        );
+    }
+
+    /// 0x00451E49 to 0x00451E69: the half width is the half height times the aspect ratio exactly, with no aspect
+    /// correction, at any field of view.
+    #[test]
+    fn build_frustum_0x00451db0_widens_by_the_aspect_alone() {
+        for (fov, aspect) in [(0.5f32, 1.0f32), (1.0, 16.0 / 9.0), (1.4, 0.75)] {
+            let camera = ViewCamera {
+                fov,
+                aspect,
+                ..view_camera()
+            };
+            let slice = build_frustum(&camera, 3.0, 7.0);
+            for plane in [&slice.corners[..4], &slice.corners[4..]] {
+                let width = (plane[1] - plane[0]).length();
+                let height = (plane[0] - plane[3]).length();
+                assert!((width / height - aspect).abs() < 1e-5, "{fov} {aspect}");
+                let distance = (plane[0] - camera.position).dot(camera.forward);
+                assert!((height * 0.5 - distance * (fov * 0.5).tan()).abs() < 1e-4);
+            }
+        }
+    }
+
+    /// 0x00452278 to 0x004522CB: the centre (+0x690) is the place plus near + (far - near) x 0.5 along forward.
+    #[test]
+    fn build_frustum_0x00451db0_puts_the_centre_halfway_between_the_planes() {
+        let slice = build_frustum(&view_camera(), 2.0, 10.0);
+        assert!(
+            near_enough(slice.centre, Vec3::new(1.0, 8.0, 3.0)),
+            "{:?}",
+            slice.centre
+        );
+        let near_mid = slice.corners[..4].iter().fold(Vec3::ZERO, |s, &c| s + c) * 0.25;
+        let far_mid = slice.corners[4..].iter().fold(Vec3::ZERO, |s, &c| s + c) * 0.25;
+        assert!(near_enough(slice.centre, (near_mid + far_mid) * 0.5));
+    }
+
+    /// 0x00451EBB and 0x00452284: the place is only an offset; moving it moves every corner and the centre alike.
+    #[test]
+    fn build_frustum_0x00451db0_moves_with_the_cameras_place() {
+        let at = build_frustum(&view_camera(), 2.0, 10.0);
+        let shift = Vec3::new(-5.0, 7.0, 0.5);
+        let moved = ViewCamera {
+            position: view_camera().position + shift,
+            ..view_camera()
+        };
+        let there = build_frustum(&moved, 2.0, 10.0);
+        assert_corners(&there.corners, &at.corners.map(|c| c + shift));
+        assert!(near_enough(there.centre, at.centre + shift));
+    }
+
+    /// 0x00451E22, 0x00451E57, 0x00452073: the planes are the slice's near and far (+0xC0, +0xC4), as given.
+    #[test]
+    fn build_frustum_0x00451db0_takes_the_slices_near_and_far() {
+        let camera = view_camera();
+        for (near, far) in [(10.0, 30.0), (0.5, 10.0)] {
+            let slice = build_frustum(&camera, near, far);
+            for c in &slice.corners[..4] {
+                assert!(((*c - camera.position).dot(camera.forward) - near).abs() < 1e-4);
+            }
+            for c in &slice.corners[4..] {
+                assert!(((*c - camera.position).dot(camera.forward) - far).abs() < 1e-4);
+            }
+        }
+    }
+
+    /// BeginFrame 0x00453710: BuildFrustum's corners are BuildLightSpaceHull's (0x00453680); in the level's own frame
+    /// the hull is their box, the far plane's width and height bounding it.
+    #[test]
+    fn begin_frame_0x00453710_builds_the_hull_from_the_frustums_corners() {
+        let slice = build_frustum(&view_camera(), 2.0, 10.0);
+        let (hull, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &slice.corners);
+        assert!(near_enough(hull.min, Vec3::new(-9.0, 4.0, -2.0)), "{hull:?}");
+        assert!(near_enough(hull.max, Vec3::new(11.0, 12.0, 8.0)), "{hull:?}");
+        assert!((margin - 10.0 * NEAR_MARGIN).abs() < 1e-3);
+    }
+
+    /// SetUpLightCamera 0x00452F90 reads the slice's centre (+0x690) and first far corner (+0x110): every far corner is
+    /// as far from the centre, so the light camera's reach does not hang on which one it is.
+    #[test]
+    fn build_frustum_0x00451db0_gives_far_corners_equally_far_from_the_centre() {
+        let slice = build_frustum(&view_camera(), 2.0, 10.0);
+        let first = (slice.corners[4] - slice.centre).length();
+        for c in &slice.corners[5..] {
+            assert!(((*c - slice.centre).length() - first).abs() < 1e-4);
+        }
+    }
 
     /// Fixture: the controlled creature's place.
     const CREATURE_PLACE: Vec3 = Vec3::new(1.0, 2.0, 3.0);
