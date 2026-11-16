@@ -2989,6 +2989,84 @@ mod tests {
         }
     }
 
+    /// `RequestLine` (0x006FFAA0) over `Arm`'s answer: the entry armed (+0x2C) where `Arm` played it, then `IsReady`
+    /// (0x006FE2F0) with the loads `voice` and `bank`; answers what `RequestLine` answers and whether it played the line at
+    /// once (`PlayLine` 0x006FFAE7).
+    fn request_line(request: &Request, voice: Option<i32>, bank: Option<i32>) -> (bool, bool) {
+        let mut entry = ambient_entry(false);
+        if *request == Request::Refused {
+            return (false, false); // 0x006FFAD7 `jz` to `xor al, al`
+        }
+        entry.pending = *request == Request::Plays;
+        let ready = is_ready(&entry, voice, false, bank);
+        (true, ready)
+    }
+
+    /// `RequestLine` (0x006FFAA0): `Arm` refusing (the speaker in the running dialogue) answers false (0x006FFAD7 `jz` to
+    /// `xor al, al`), nothing played.
+    #[test]
+    fn request_line_0x006ffaa0_refused_by_arm_answers_false() {
+        let (request, ended) = arm_ambient_dialog(true, 1, 9, 1.0, &[arm_bark(1, &[], 0.0)], true);
+        assert_eq!(request, Request::Refused);
+        assert!(ended.is_empty());
+        assert_eq!(request_line(&request, None, None), (false, false));
+    }
+
+    /// `RequestLine` (0x006FFAA0): `Arm` refusing for a bark of the speaker begun at our time or later answers false, the
+    /// older ones it ended before staying ended (`EndEntry(other, 1)` at 0x006FF32A).
+    #[test]
+    fn request_line_0x006ffaa0_refused_for_a_newer_bark_keeps_the_older_ended() {
+        let others = [arm_bark(2, &[1], 0.5), arm_bark(3, &[1], 2.0)];
+        let (request, ended) = arm_ambient_dialog(false, 1, 9, 1.0, &others, true);
+        assert_eq!((request_line(&request, None, None), ended), ((false, false), vec![0]));
+    }
+
+    /// `RequestLine` (0x006FFAA0): `Arm` true with the entry not armed (the speaker beyond [`BARK_RANGE`]) leaves +0x2C clear,
+    /// so `IsReady` is false and nothing plays; it answers true (0x006FFAF2 `mov al, 1`).
+    #[test]
+    fn request_line_0x006ffaa0_unarmed_answers_true_without_playing() {
+        let (request, _) = arm_ambient_dialog(false, 1, 9, 1.0, &[], false);
+        assert_eq!(request, Request::Silent);
+        assert_eq!(request_line(&request, None, None), (true, false));
+    }
+
+    /// `RequestLine` (0x006FFAA0): armed and ready, the line is played at once (`PlayLine` 0x006FFAE7), whose answer after a
+    /// true `IsReady` is 1 (0x006FE86B): it answers true.
+    #[test]
+    fn request_line_0x006ffaa0_armed_and_ready_plays_at_once() {
+        let (request, _) = arm_ambient_dialog(false, 1, 9, 1.0, &[], true);
+        assert_eq!(request, Request::Plays);
+        assert_eq!(request_line(&request, None, None), (true, true));
+        assert_eq!(
+            request_line(&request, Some(RESOURCE_LOADED_MIN), Some(RESOURCE_LOADED_MAX)),
+            (true, true)
+        );
+    }
+
+    /// `RequestLine` (0x006FFAA0): armed with a load outstanding, `IsReady` false (0x006FFAE2 `jz`), it answers true without
+    /// playing; `Update` (0x006FF570) plays the line once the entry is ready ([`bark_tick`]).
+    #[test]
+    fn request_line_0x006ffaa0_armed_not_ready_waits_for_update() {
+        let (request, _) = arm_ambient_dialog(false, 1, 9, 1.0, &[], true);
+        let loading = Some(RESOURCE_LOADED_MIN - 1);
+        assert_eq!(request_line(&request, loading, None), (true, false));
+        let mut entry = ambient_entry(true);
+        assert_eq!(bark_tick(&mut entry, 0.1, false, None), BarkTick::Wait);
+        let ready = is_ready(&entry, Some(RESOURCE_LOADED_MIN), false, None);
+        assert_eq!(bark_tick(&mut entry, 0.1, ready, None), BarkTick::PlayLine);
+    }
+
+    /// `RequestLine` (0x006FFAA0): the older barks of the speaker `Arm` ends are ended whether the line then plays or stays
+    /// silent.
+    #[test]
+    fn request_line_0x006ffaa0_ends_older_barks_whether_it_plays_or_not() {
+        let others = [arm_bark(2, &[1], 0.5), arm_bark(3, &[4], 0.5)];
+        let (plays, ended) = arm_ambient_dialog(false, 1, 9, 1.0, &others, true);
+        assert_eq!((request_line(&plays, None, None), ended), ((true, true), vec![0]));
+        let (silent, ended) = arm_ambient_dialog(false, 1, 9, 1.0, &others, false);
+        assert_eq!((request_line(&silent, None, None), ended), ((true, false), vec![0]));
+    }
+
     /// `Update` (0x006FF570): stopped (0x006FF5B0, 0x006FF5C4), it answers that nothing runs; the first stopped update zeroes
     /// the timers (0x006FF62B) and raises the flag (0x006FF630), the next leaves them.
     #[test]
