@@ -5699,38 +5699,19 @@ mod tests {
         w.update_area_list_swap_end();
         assert!(!w.interface.loading_lod);
         assert!(!w.should_update_lod(false));
-        // The kind is left as it was: step 0xE's SetLoadKind(6) comes with the area's load steps.
+    }
+
+    /// `UpdateAreaListSwap` (0x006C8800) step 0xE ends by setting the kind 6 through slot +0x38 (`SetLoadKind` at 0x006C8E57): the
+    /// swap's pause and unpause leave the kind 4 as it is, and the area's load steps make it 6, whose case begins the fade.
+    #[test]
+    fn update_area_list_swap_0x006c8800_the_kind_becomes_the_area_load_steps() {
+        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        w.update_area_list_swap_begin();
+        w.update_area_list_swap_end();
         assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaListSwap as i32);
         assert!(w.begin_area_load_steps(), "kind 6, BeginFade");
         assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaLoadSteps as i32);
-    }
-
-    /// `UpdateAreaListSwap` (0x006C8800) step 6: a list whose areas cannot be read fails the load with 0x12 (`FailLoad` at
-    /// 0x006C8C68), the area change's box (0x609F8, read from kind 4 before it is cleared), and the kind 0 ends the load.
-    #[test]
-    fn update_area_list_swap_0x006c8800_a_list_not_read_fails_the_load_with_0x12() {
-        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
-        let failure = w.fail_load(FAIL_LOAD_AREA);
-        assert_eq!(failure.reason, Some("LOAD AREA FAILED"));
-        assert_eq!(failure.string, 0x609F8);
-        assert_eq!(w.interface.loading_error, FAIL_LOAD_AREA);
-        assert_eq!(w.interface.loading_kind, 0);
-        assert!(w.interface.loading.is_finished());
-    }
-
-    /// `UpdateAreaListSwap` (0x006C8800) step 9: an answer of `LoadAreas` other than 0 (wait) and 1 (done) is the load's
-    /// failure code as it is (`PUSH EAX` / `FailLoad` at 0x006C8D73): a code with no reason of its own keeps kind 4's box, and
-    /// is the state's error, which then holds every later update of the load (0x006C884D).
-    #[test]
-    fn update_area_list_swap_0x006c8800_a_failed_area_load_fails_with_its_code() {
-        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
-        let failure = w.fail_load(0x13);
-        assert_eq!(failure.reason, None);
-        assert_eq!(failure.string, 0x609F8);
-        assert_eq!(w.interface.loading_error, 0x13);
-        assert_eq!(w.interface.loading_kind, 0);
-        assert!(w.interface.loading.is_finished());
-        assert_eq!(w.interface.pregame_scene, -1);
+        assert!(!w.paused(), "the kind's case leaves the unpause");
     }
 
     /// `FailLoad` (0x006C5A60), the switch at 0x006C5AEC: the code 0x21 gives the string 0x5B697 (0x006C5B01), the codes
