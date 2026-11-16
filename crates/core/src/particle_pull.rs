@@ -16,19 +16,20 @@ pub fn squared_length_x87(v: Vec3) -> f32 {
 
 /// The direction of the pull from a particle toward its target, `delta` being the target less the particle
 /// (`SpriteParticle::Update` 0x0057BF30, 0x0057C16E to 0x0057C22D).
-/// - With the squared distance at [`ON_TARGET_SQUARED`] or over (`FCOM`, `TEST AH, 0x5`, `JP` at 0x0057C193 to
-///   0x0057C19C), `delta` times the reciprocal square root of that squared distance: a bare `RSQRTSS` (0x0057C209), the
+/// - With the squared distance under [`ON_TARGET_SQUARED`] (`FCOM`, `TEST AH, 0x5`, `JP` at 0x0057C193 to 0x0057C19C:
+///   the jump is not taken with C0 alone), the particle's velocity made unit by the particles' own `Vector3::Normalized`
+///   (0x0057BEC0, the call at 0x0057C1A8), which has no guard: a particle on its target with no velocity gets a NaN
+///   direction, not (1, 0, 0).
+/// - At it, over it, or with a squared distance that does not compare (a NaN sets C0 and C2 both, and the `JP` is
+///   taken), `delta` times the reciprocal square root of that squared distance: a bare `RSQRTSS` (0x0057C209), the
 ///   processor's estimate with no Newton step and no test of the length, for which the exact value is used here.
-/// - Nearer, or with a squared distance that does not compare (a NaN), the particle's velocity made unit by the
-///   particles' own `Vector3::Normalized` (0x0057BEC0, the call at 0x0057C1A8), which has no guard: a particle on its
-///   target with no velocity gets a NaN direction, not (1, 0, 0).
 pub fn target_pull_direction(delta: Vec3, velocity: Vec3) -> Vec3 {
     let squared = squared_length_x87(delta);
-    if ON_TARGET_SQUARED <= squared {
+    if squared < ON_TARGET_SQUARED {
+        velocity.normalized_unguarded() // CALL 0x0057BEC0 at 0x0057C1A8
+    } else {
         let k = 1.0 / squared.sqrt();
         Vec3::new(k * delta.x, k * delta.y, k * delta.z)
-    } else {
-        velocity.normalized_unguarded() // CALL 0x0057BEC0 at 0x0057C1A8
     }
 }
 
@@ -74,10 +75,11 @@ mod particle_pull_tests {
         assert!(d.x.is_nan() && d.y.is_nan() && d.z.is_nan());
     }
 
-    /// 0x0057C19C: a squared distance that does not compare takes the velocity's branch.
+    /// 0x0057C193-0x0057C19C: a squared distance that does not compare sets C0 and C2 both, so the `JP` is taken to the
+    /// line's branch (0x0057C203): the direction is the NaN line scaled, never the velocity.
     #[test]
-    fn sprite_particle_update_0x0057bf30_a_nan_distance_takes_the_velocity() {
+    fn sprite_particle_update_0x0057bf30_a_nan_distance_takes_the_line_not_the_velocity() {
         let d = target_pull_direction(Vec3::new(f32::NAN, 0.0, 0.0), Vec3::new(0.0, 0.0, 2.0));
-        assert_eq!(d, Vec3::new(0.0, 0.0, 1.0));
+        assert!(d.x.is_nan() && d.y.is_nan() && d.z.is_nan(), "{d:?}");
     }
 }

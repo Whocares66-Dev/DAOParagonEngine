@@ -4027,6 +4027,25 @@ mod tests {
         );
     }
 
+    /// 0x0057C24E jumps to the hit test at 0x0057C2D9: a target whose radius does not reach the particle pulls none, and
+    /// still kills on a hit.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_a_hit_kills_outside_the_radius_too() {
+        // Moved to (-0.5, 0, 0); the target 0.2 on, its radius 0.1: 0.04 < 1 x 0.25.
+        let (p, _, age) = sprite_update(
+            Vec3::ZERO,
+            Vec3::new(-1.0, 0.0, 0.0),
+            0.5,
+            0.0,
+            Vec3::ZERO,
+            0.0,
+            pull_target(Vec3::new(-0.7, 0.0, 0.0), 2.0, 0.1, true),
+            0.5,
+        );
+        assert_eq!(p, Vec3::new(-0.5, 0.0, 0.0));
+        assert_eq!(age, MESH_PARTICLE_EVERYWHERE);
+    }
+
     /// BuildUpdateContext 0x0053EBC0: the context's inheritance byte (+0x40) is cleared with InheritVelocityInsteadOfPos
     /// (+0x331 bit 0x08, 0x0053EBF9-0x0053EC00) even with an inheritance: neither a sprite nor a mesh particle is carried.
     #[test]
