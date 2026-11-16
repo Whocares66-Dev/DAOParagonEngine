@@ -1021,4 +1021,73 @@ mod ability_chains_tests {
             "a mode none of the children is shown in"
         );
     }
+
+    /// Fixture: character generation's mode, a bit of every row's ShowInCharGen (7) in [`Tree`].
+    const CHARGEN: i32 = 1;
+
+    /// `GameModeCharGen::HandleMessage_FindAbilityChainsMessage` 0x00719450: `GetCreatureById` (0x005D58C0, at 0x0071945F)
+    /// answers null for an id no object has, and the handler returns false at 0x00719466 without calling
+    /// `FindAbilityChains`, so no list is made.
+    #[test]
+    fn chargen_find_ability_chains_0x00719450_makes_no_list_for_an_id_with_no_object() {
+        let (mut w, _) = world();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Tree);
+        assert_eq!(
+            handle_message_find_ability_chains_message(&mut f, NO_SUCH_OBJECT, TALENTS, CHARGEN),
+            None
+        );
+    }
+
+    /// 0x00719450: `GetCreatureById` (0x005D58C0) answers null for an object that is not a creature (type 6), so the handler
+    /// returns false at 0x00719466 and makes no list, even where tables would give one.
+    #[test]
+    fn chargen_find_ability_chains_0x00719450_makes_no_list_for_an_object_that_is_no_creature() {
+        let (mut w, _) = world();
+        let module = w.module();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Tree);
+        assert_eq!(
+            handle_message_find_ability_chains_message(&mut f, module, TALENTS, CHARGEN),
+            None
+        );
+    }
+
+    /// 0x00719450 for a creature: the handler answers true (0x0071947E) with the list `FindAbilityChains` (0x00719A90 ->
+    /// 0x0062E9C0) makes of the creature's stats, the talents' tree in its order.
+    #[test]
+    fn chargen_find_ability_chains_0x00719450_gives_a_creatures_list() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Tree);
+        let talents = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, CHARGEN);
+        assert_eq!(
+            talents.as_ref().map(|l| l.iter().map(|e| e.id).collect::<Vec<_>>()),
+            Some(vec![10, 11, 12, 13])
+        );
+        assert_eq!(talents, Some(ability_chains(&mut f, hero, TALENTS, CHARGEN)));
+    }
+
+    /// 0x00719468 / 0x0071946B: the type is the message's +8 and the mode its +0xC: a type no row has gives a creature an
+    /// empty list (and still true), and a mode no row is shown in gives that mode's list, not the chargen one.
+    #[test]
+    fn chargen_find_ability_chains_0x00719450_passes_the_type_and_the_mode_in_their_places() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Tree);
+        assert_eq!(
+            handle_message_find_ability_chains_message(&mut f, hero, SPELLS, CHARGEN),
+            Some(Vec::new()),
+            "a type no row has"
+        );
+        let unshown = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, UNSHOWN_MODE);
+        assert_eq!(unshown, Some(ability_chains(&mut f, hero, TALENTS, UNSHOWN_MODE)));
+        assert_ne!(
+            unshown,
+            Some(ability_chains(&mut f, hero, TALENTS, CHARGEN)),
+            "a mode none of the children is shown in"
+        );
+    }
 }
