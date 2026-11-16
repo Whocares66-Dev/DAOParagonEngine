@@ -33,12 +33,14 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00456C10,Renderer::FrameBufferEffects::Draw,changed,True,,b4-1115-152150-7880,2.26,1.7
 0x00456E70,Renderer::FrameBufferEffects::TriggerEvent,changed,False,,b4-1115-152150-7880,1.82,1.2
 0x00456EE0,Renderer::FrameBufferEffects::BlendValuesFrom,changed,True,False,b5-1113-031724-28440,2.45,6.8
+0x00457250,Renderer::FrameBufferEffects::Sort,changed,False,,b8-1116-055719-47444,1.17,2.2
 0x00457400,Renderer::FrameBufferEffects::Add,changed,False,,b4-1115-152150-7880,1.65,1.4
 0x004578D0,Renderer::ProcessFBEffectRequests,changed,True,,b4-1115-152150-7880,2.45,5.6
 0x00457AA0,Renderer::QueueFBEffectRequest,changed,False,,b4-1115-152150-7880,0.74,1.6
 0x00457DF0,Renderer::LoadFBEffectFromGFF,cannot,False,False,b5-1113-031724-28440,2.35,4.5
 0x004582B0,Renderer::FrameBufferEffects::LoadFile,changed,True,False,b5-1113-031724-28440,2.44,6.2
 0x00458990,Renderer::FrameBufferEffects::SetAreaColorCurve,changed,True,False,b5-1113-031724-28440,2.06,7.3
+0x00458A10,Renderer::FrameBufferEffects::ClearAreaColorCurve,changed,False,True,b8-1116-055719-47444,1.2,1.9
 0x00458B10,Renderer::FrameBufferEffects::Startup,changed,True,False,b5-1113-031724-28440,3.2,7.7
 0x00458E50,Renderer::RegisterSharedTarget,changed,False,True,b5-1113-034922-28440,0.88,5.8
 0x00459060,SetTextureQuality,cannot,False,,b2-1116-032313-38920,1.06,1.6
@@ -55,6 +57,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0045DF70,Renderer::FBEclipseResource::SetAttribute,changed,True,False,b5-1113-041223-28440,2.0,7.6
 0x0045E0C0,FloatRamp::Begin,changed,False,,b6-1116-013900-38920,0.3,1.1
 0x0045ED90,Renderer::FBFloat32Resource::SetValue,changed,False,,b6-1116-013900-38920,0.29,0.8
+0x0045EDB0,Renderer::FBFloat32Resource::GetValue,changed,False,,b8-1116-055719-47444,0.7,1.4
 0x0045EDC0,Renderer::FBFloat32Resource::BlendFrom,changed,True,True,b5-1113-041223-28440,1.3,4.8
 0x0045EEE0,Renderer::FBEclipseResource::OnEvent,changed,False,True,b5-1113-041223-28440,2.55,7.0
 0x0045F080,FloatRamp::Advance,changed,True,True,b5-1113-041223-28440,1.26,5.9
@@ -191,6 +194,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x004F6F30,Graphics::MaterialObjectManager::GetDefaultMaterialName,changed,False,,b3-1116-021510-38920,0.25,0.6
 0x004F6F60,Graphics::MaterialObjectManager::ReloadAll,cannot,False,,b11-1116-030239-38920,1.25,1.9
 0x004F72D0,Graphics::MaterialObjectManager::Load,changed,False,,b3-1116-021510-38920,0.48,1.1
+0x004F78E0,Graphics::MaterialObjectManager::GetObject,changed,True,,b8-1116-055719-47444,1.72,4.5
 0x004F7BF0,Graphics::MaterialManager::RebindMaterials,cannot,False,,b10-1115-170319-7880,1.43,2.9
 0x004F8150,Graphics::MaterialManager::LoadMaterial,changed,True,True,b2-1112-155009-33992,2.87,52.3
 0x004F8370,Graphics::MaterialManager::GetMaterial,changed,False,True,b2-1112-155009-33992,0.99,2.7
@@ -463,6 +467,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00554280,GraphicsStructures::PhysicsSpriteParticle::OnContact,changed,True,False,b4-1113-094026-17176,3.28,8.6
 0x00555820,GraphicsStructures::CreateWithRenderDevice,same,False,False,b1-1113-014920-46964,0.48,0.9
 0x0055A970,GraphicsStructures::ObjectNodeMesh::SetTintColor,changed,True,,b10-1115-222340-7880,2.92,6.4
+0x0055AB10,GraphicsStructures::ObjectNodeMesh::ApplyTextureVariant,changed,True,,b12-1116-055736-47444,1.0,2.3
 0x0055B450,Stub::GetByte_0x48,changed,False,False,b2-1112-234550-10424,0.79,2.8
 0x0055B460,Stub::GetByte_0x1C9,changed,True,False,b5-1113-021815-40724,1.06,2.0
 0x0055B540,GraphicsStructures::ObjectNodeMesh::ApplyMorph,changed,True,True,b2-1113-145652-18144,2.41,11.9
@@ -663,6 +668,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00606910,GUI::DragonAgeGUISystem::HandleMessage_GoToCodexMessage,same,False,,fork-guisystem,,
 0x006069C0,GUI::DragonAgeGUISystem::HandleMessage_GoToJournalPRCTabMessage,same,False,,fork-guisystem,,
 0x00606A70,GUI::DragonAgeGUISystem::HandleMessage_GoToItemMessage,same,False,,fork-guisystem,,
+0x00606BD0,GUI::DragonAgeGUISystem::ShowPopup,changed,True,,b12-1116-055736-47444,2.23,5.2
 0x00606C60,GUI::DragonAgeGUISystem::SetFollowerForGui,same,False,,fork-guisystem,,
 0x00606CA0,GUI::DragonAgeGUISystem::ShowHud,same,False,,fork-guisystem,,
 0x00606CF0,GUI::DragonAgeGUISystem::CloseHud,changed,False,,b9-1115-152555-7880,0.42,1.1
@@ -4206,6 +4212,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A552E0,Pathfinding::FineSearch::PushOpenNode,same,False,,by-hand-1114,0.0,0.0
 0x00A55480,Pathfinding::FineSearch::RelaxOpenNode,same,False,,by-hand-1114,0.0,0.0
 0x00A555B0,Pathfinding::FineSearch::Search,same,False,,by-hand-1114,0.0,0.0
+0x00A55820,GUI::GUIScene::OnShow,changed,True,,b12-1116-055736-47444,2.5,4.9
 0x00A55910,GUI::GUIScene::Close,changed,True,,b9-1116-034744-38920,3.13,6.6
 0x00A55990,GUI::GUIScene::Hide,same,False,,fork-screens,,
 0x00A55A70,GUI::GUIScene::OnNotified,changed,True,False,b2-1112-172229-48472,3.49,10.6

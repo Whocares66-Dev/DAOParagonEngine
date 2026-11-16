@@ -168,9 +168,9 @@ pub(crate) fn message(
 /// and the layer's input text (+0x108, `GUIPopupLayer.InputText`) and run on the module at once (`AIMaster::DeliverNow`
 /// 0x0064AD80 at 0x00709996), then the box closed (`DialogBoxClosedMessage` to the GUI system, 0x007099CA). Without a module
 /// (0x007098F8) nothing: no event, the box left up. `deliver_now` runs the event on the module inside the call (the host's
-/// `event_now` with the install's scripts and data). The box is still up while the event runs, so a box asked for by
-/// it, or by anything since the last frame's gate, is refused (`ShowPopup` 0x00606BD0). The handler's answer: true with a module (0x007099E3), false without
-/// (0x007099E7).
+/// `event_now` with the install's scripts and data). The box is still up (+0x1FA) while the event runs, so a box asked
+/// for by it, or by anything since the last frame's gate, is refused (`ShowPopup` 0x00606BD0). The handler's answer: true
+/// with a module (0x007099E3), false without (0x007099E7).
 pub(crate) fn handle_message_script_dialog_result_message(
     tree: &SharedTree,
     world: &mut ScriptWorld,
@@ -197,9 +197,11 @@ pub(crate) fn handle_message_script_dialog_result_message(
     };
     let module = world.0.module();
     deliver_now(world, module, e);
-    // The event runs with the box still up (+0x1FA, cleared by the close after it): a box its scripts ask for is refused
-    // (`ShowPopup` 0x00606BD0's JNZ at 0x00606BE4), as is any asked while this one was up.
-    let refused = gate(&mut world.0.interface.popups, true);
+    // The event runs before the close clears the box up (+0x1FA): with it up, a box the event's scripts ask for is
+    // refused (`ShowPopup` 0x00606BD0's JNZ at 0x00606BE4), as is any asked while this one was up. The byte is read, as
+    // the exe reads it: with no box up the first asked waits.
+    let up = tree.0.lock().unwrap().popup;
+    let refused = gate(&mut world.0.interface.popups, up);
     if refused > 0 {
         debug!("gui: {refused} popups asked over the box up: refused");
     }
@@ -321,6 +323,19 @@ mod tests {
         });
         assert!(world.0.interface.popups.is_empty());
         assert!(!tree.0.lock().unwrap().popup, "the box closes");
+    }
+
+    /// 0x00606BDE reads the byte +0x1FA itself: a result that comes with no box up refuses nothing for it, so the first box
+    /// the event's scripts ask for waits (+0x1F9) and the second is refused (0x00606BDC).
+    #[test]
+    fn a_box_asked_for_by_a_result_with_no_box_up_waits() {
+        let (tree, mut world, _) = boxed("");
+        tree.0.lock().unwrap().popup = false;
+        handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
+            world.0.interface.popups.push(paragon_core::failed_popup());
+            world.0.interface.popups.push(paragon_core::failed_popup());
+        });
+        assert_eq!(world.0.interface.popups.len(), 1);
     }
 
     /// 0x00709977: the input text is the layer's at the press, read before the delivery.

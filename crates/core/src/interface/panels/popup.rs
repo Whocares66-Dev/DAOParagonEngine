@@ -19,6 +19,11 @@ pub fn gate<T>(asked: &mut Vec<T>, up: bool) -> usize {
 /// a box whose text does not resolve ([`resolves`], 0x00606BEE) is refused and never waits, then of the rest the first
 /// waits (+0x1F9) unless one is up (+0x1FA) and every other is refused ([`gate`]). `string` is the talk table's lookup.
 /// How many it refused.
+///
+/// Left: the popup scene's null test (0x00606C11): `Scene(0x1E)` is the GUI system's own popup layer, there whenever a
+/// box is asked for, as the tree's `GUIPopupLayer` is. And the bool answer (0x00606C2F): `ScriptCommand::SHOWPOPUP`
+/// (0x00663810) and the engine's own boxes (`LoadGameFromSlot`, `LoadModule`, `GameModePregame::Enter`) queue theirs and
+/// read no answer.
 pub fn show_popup(asked: &mut Vec<Popup>, up: bool, string: impl Fn(u32) -> Option<String>) -> usize {
     let before = asked.len();
     asked.retain(|p| resolves(p.message, &string));
@@ -647,6 +652,24 @@ mod tests {
         waiting.push(asked(9, 4));
         assert_eq!(show_popup(&mut waiting, up, table), 0);
         assert_eq!(kinds(&waiting), [4]);
+    }
+
+    /// 0x00606BDE reads +0x1FA as the box is asked for, and the result's event (0x00709996) runs before the close clears it
+    /// (0x0060FB96): a box asked for then is refused and none is shown after the close; with no box up, the first waits.
+    #[test]
+    fn show_popup_0x00606bd0_refuses_a_box_asked_before_the_close() {
+        let mut waiting = vec![asked(9, 1)];
+        let mut up = false;
+        show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui).expect("shown");
+        waiting.push(asked(9, 2));
+        assert_eq!(gate(&mut waiting, up), 1);
+        up = false;
+        assert!(show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui).is_none());
+        assert!(!up);
+        waiting.push(asked(9, 3));
+        waiting.push(asked(9, 4));
+        assert_eq!(gate(&mut waiting, up), 1);
+        assert_eq!(kinds(&waiting), [3]);
     }
 
     /// 0x00606C16: the box taken fills the layer through SetPopupData, reset first, so nothing of an earlier box stays.
