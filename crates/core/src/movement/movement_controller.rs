@@ -1761,17 +1761,59 @@ mod steering_tests {
         assert!(!walker.driven);
     }
 
-    /// `PlayerSteering::Reset` (0x00763830): a driven creature stops, another is left as it is.
+    /// `PlayerSteering::Reset` (0x00763830): a driven walk (+0xB24 is 1) is stopped through `StopMoving` (0x00763810): state 3,
+    /// still driven.
     #[test]
-    fn reset_stops_only_a_driven_creature() {
+    fn reset_0x00763830_stops_a_driven_walk() {
         let mut walker = driven_walker();
         walker.reset_steering();
         assert_eq!(walker.motion, Motion::Stopping);
+        assert!(walker.driven);
+        assert!(walker.stop_pending);
+    }
+
+    /// `PlayerSteering::Reset` (0x00763830): a driven standing turn goes to state 3 through `StopMoving`, not to idle.
+    #[test]
+    fn reset_0x00763830_stops_a_driven_turn_into_state_3() {
+        let mut walker = MovementController::<()> {
+            motion: Motion::Turning,
+            driven: true,
+            ..Default::default()
+        };
+        walker.reset_steering();
+        assert_eq!(walker.motion, Motion::Stopping);
+    }
+
+    /// `PlayerSteering::Reset` (0x00763830): a walk that is not driven (a click's) is left as it is (JNZ at 0x0076383D).
+    #[test]
+    fn reset_0x00763830_leaves_a_walk_not_driven() {
         let mut walking = driven_walker();
         walking.driven = false;
         walking.reset_steering();
         assert_eq!(walking.motion, Motion::Moving);
         assert_eq!(walking.path.len(), 2);
+        assert_eq!(walking.next, 1);
+        assert_eq!(walking.speed, 4.0);
+        assert!(!walking.stop_pending);
+    }
+
+    /// `PlayerSteering::Reset` (0x00763830): a driven creature idle or already stopping is left as it is (`StopMoving`'s 0 and
+    /// 3).
+    #[test]
+    fn reset_0x00763830_leaves_a_driven_idle_or_stopping_creature() {
+        for motion in [Motion::Idle, Motion::Stopping] {
+            let mut walker = MovementController::<()> {
+                motion,
+                speed: 2.0,
+                driven: true,
+                ..Default::default()
+            };
+            walker.reset_steering();
+            assert_eq!(walker.motion, motion);
+            assert_eq!(walker.speed, 2.0);
+            assert!(walker.driven);
+            assert!(!walker.stop_pending);
+        }
     }
 
     /// `StopMoving` (0x00763810): a walk or a run (state 1, 2) is asked for state 3, its target speed zeroed (`SetState(3)`).
