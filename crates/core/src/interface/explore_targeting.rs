@@ -7,7 +7,7 @@
 //!   recipient) and the string (+0x68); the aim's size is `B` (0x00C35F78) and its length 0, a circle where `B` is not 0. `C` is
 //!   not used. [`ScriptTarget`] is that record and [`Interface::request_target`] the command's side of it.
 //! - **`DeliverTargetEvent`** (0x0070D8D0): when the player picks, the aim ends with an event of number `D` made by the controlled
-//!   creature, object 0 the target (or none), location 0 the point, the string (where it has one) string 0, delivered at once
+//!   creature, object 0 the target (or none), vector 0 the point, the string (where it has one) its own script, delivered at once
 //!   (`AIMaster::DeliverNow(caller, E, 10, event)`): [`ScriptTarget::event`].
 //! - **`AutoLevelUpParty`** (0x0070D760): `GameModeExplore::Enter` (0x0070E820, 0x0070E966; not the combat mode's, whose +0x5C is 1)
 //!   sends each party member that can level up and has auto level-up on (`GetAutoLevelUp` not 0) an `AutoLevelUpMessage` to the
@@ -41,18 +41,23 @@ pub struct ScriptTarget {
 }
 
 impl ScriptTarget {
-    /// Part of `GameModeExplore::DeliverTargetEvent`: `DeliverTargetEvent` (0x0070D8D0): the event for a pick of `target` (an object, or none for the ground) at `point`, made by
-    /// the controlled creature and sent to the receiver.
+    /// Part of `GameModeExplore::DeliverTargetEvent` (0x0070D8D0): the event for a pick of `target` (an object, or none for
+    /// the ground) at `point`. Its number is the request's (+0x5C, 0x0070D943), its creator the controlled creature
+    /// (`GetControlledCreature` 0x00694990, its id at 0x0070D939), its target the receiver (`DeliverNow`'s, +0x64), object
+    /// 0 `target` as given (`SetObject(0)` 0x00A5B950 at 0x0070D946) and vector 0 `point` (`SetVector(0)` 0x00A5A9B0 at
+    /// 0x0070D954): a position alone, no area or facing, as an event's vector is (`GetEventLocation` 0x00658470 puts the
+    /// creator's area to it). No ints, floats or strings; the request's string is the event's own script
+    /// ([`Self::own_script`], 0x0070D966), which the host delivers with it at once.
     pub fn build_target_event(&self, world: &World, target: u32, point: Vec3) -> EventData {
         let mut e = EventData::new(self.event);
         e.creator = crate::party::controlled(world);
         e.target = self.receiver;
         e.objects = vec![target];
         e.locations = vec![Location {
-            area: world.get(target).map_or(crate::vm::value::OBJECT_INVALID, |t| t.area),
+            area: crate::vm::value::OBJECT_INVALID,
             position: point,
             facing: 0.0,
-            ..Location::default()
+            orientation: None,
         }];
         e
     }
@@ -754,36 +759,103 @@ mod tests {
         }
     }
 
-    /// A pick reaches the script's receiver as the event it asked for, from the player's creature, naming the target and the point.
-    #[test]
-    fn a_pick_is_the_asked_event_to_its_receiver() {
+    /// A world with two creatures in the party, the first selected (controlled), a foe outside it, and a request by the
+    /// second member (the caller) for event 1001 to the module with the string "tag".
+    fn with_request() -> (World, u32, u32, u32, ScriptTarget) {
         let mut w = World::default();
         let area = w.module();
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         crate::party::set_follower_state(&mut w, hero, 1);
+        crate::party::set_follower_state(&mut w, other, 1);
         crate::set_selection_list(&mut w, &[hero], true);
         let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(3.0, 0.0, 0.0));
         let ask = ScriptTarget {
-            target_type: 4,
+            target_type: TARGET_HOSTILE,
             event: 1001,
-            caller: hero,
+            caller: other,
             receiver: area,
             text: "tag".into(),
             size: 0.0,
         };
-        let e = ask.build_target_event(&w, foe, Vec3::new(3.0, 0.0, 0.0));
-        assert_eq!((e.kind, e.creator, e.target), (1001, hero, area));
-        assert_eq!(e.objects, vec![foe]);
-        assert_eq!(e.locations[0].position, Vec3::new(3.0, 0.0, 0.0));
-        // The string is the event's own script (+0x2C, 0x0070D966), not string 0 of its data arrays.
+        (w, hero, other, foe, ask)
+    }
+
+    /// 0x0070D943: the event's number is the request's (+0x5C).
+    #[test]
+    fn deliver_target_event_0x0070d8d0_numbers_the_event_as_requested() {
+        let (w, _, _, foe, ask) = with_request();
+        for event in [1001, 1002, 7] {
+            let req = ScriptTarget { event, ..ask.clone() };
+            assert_eq!(req.build_target_event(&w, foe, Vec3::ZERO).kind, event);
+        }
+    }
+
+    /// 0x0070D8F6, 0x0070D939: the creator is the controlled creature when the event is made, not the caller.
+    #[test]
+    fn deliver_target_event_0x0070d8d0_is_made_by_the_controlled_creature() {
+        let (mut w, hero, other, foe, ask) = with_request();
+        assert_eq!(crate::controlled(&w), hero);
+        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, hero);
+        crate::set_selection_list(&mut w, &[other], true);
+        assert_eq!(crate::controlled(&w), other);
+        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, other);
+        let not_caller = ScriptTarget { caller: foe, ..ask };
+        assert_eq!(not_caller.build_target_event(&w, foe, Vec3::ZERO).creator, other);
+    }
+
+    /// 0x0070D96B: the event goes to the request's receiver (+0x64).
+    #[test]
+    fn deliver_target_event_0x0070d8d0_goes_to_the_receiver() {
+        let (w, hero, _, foe, ask) = with_request();
+        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).target, ask.receiver);
+        let to_hero = ScriptTarget { receiver: hero, ..ask };
+        assert_eq!(to_hero.build_target_event(&w, foe, Vec3::ZERO).target, hero);
+    }
+
+    /// 0x0070D946: object 0 is the target as given, OBJECT_INVALID for the ground, and the event's only object.
+    #[test]
+    fn deliver_target_event_0x0070d8d0_object_0_is_the_target_as_given() {
+        let (w, _, _, foe, ask) = with_request();
+        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).objects, vec![foe]);
+        assert_eq!(
+            ask.build_target_event(&w, OBJECT_INVALID, Vec3::ZERO).objects,
+            vec![OBJECT_INVALID]
+        );
+    }
+
+    /// 0x0070D954: vector 0 is the point alone, with no area and no facing, whatever the target.
+    #[test]
+    fn deliver_target_event_0x0070d8d0_vector_0_is_the_point_alone() {
+        let (w, _, _, foe, ask) = with_request();
+        let point = Vec3::new(3.0, 4.0, 5.0);
+        for target in [foe, OBJECT_INVALID] {
+            let e = ask.build_target_event(&w, target, point);
+            assert_eq!(e.locations.len(), 1);
+            let l = &e.locations[0];
+            assert_eq!(l.position, point);
+            assert_eq!(l.area, OBJECT_INVALID, "no area from the target");
+            assert_eq!(l.facing, 0.0);
+            assert!(l.orientation.is_none());
+        }
+    }
+
+    /// 0x0070D959-0x0070D966: a request's string is the event's own script, never a data string; with none there is no
+    /// own script. The event carries no ints, floats or strings.
+    #[test]
+    fn deliver_target_event_0x0070d8d0_the_string_is_the_events_own_script() {
+        let (w, _, _, foe, ask) = with_request();
+        let e = ask.build_target_event(&w, foe, Vec3::ZERO);
         assert!(e.strings.is_empty());
+        assert!(e.ints.is_empty());
+        assert!(e.floats.is_empty());
         assert_eq!(ask.own_script(), Some("tag"));
-        // Without text, no script.
         let plain = ScriptTarget {
             text: String::new(),
             ..ask
         };
         assert!(plain.own_script().is_none());
+        assert!(plain.build_target_event(&w, foe, Vec3::ZERO).strings.is_empty());
     }
 
     /// A world with `n` creatures made active members of the party, in that order.
