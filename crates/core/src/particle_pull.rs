@@ -6,6 +6,14 @@ use crate::math::Vec3;
 /// 0x00AFA650 (1e-12, a distance of 1e-6 m), compared at 0x0057C193.
 pub const ON_TARGET_SQUARED: f32 = 1e-12;
 
+/// A squared length as `SpriteParticle::Update` (0x0057BF30) takes it on the x87: `x^2 + y^2`, then `+ z^2`, each
+/// product and sum unrounded, the whole rounded once to a float at its store (the distance to the target,
+/// 0x0057C169-0x0057C185; the velocity's at the hit test, 0x0057C2DF-0x0057C2F7).
+pub fn squared_length_x87(v: Vec3) -> f32 {
+    let [x, y, z] = v.to_array().map(f64::from);
+    (x * x + y * y + z * z) as f32
+}
+
 /// The direction of the pull from a particle toward its target, `delta` being the target less the particle
 /// (`SpriteParticle::Update` 0x0057BF30, 0x0057C16E to 0x0057C22D).
 /// - With the squared distance at [`ON_TARGET_SQUARED`] or over (`FCOM`, `TEST AH, 0x5`, `JP` at 0x0057C193 to
@@ -15,7 +23,7 @@ pub const ON_TARGET_SQUARED: f32 = 1e-12;
 ///   particles' own `Vector3::Normalized` (0x0057BEC0, the call at 0x0057C1A8), which has no guard: a particle on its
 ///   target with no velocity gets a NaN direction, not (1, 0, 0).
 pub fn target_pull_direction(delta: Vec3, velocity: Vec3) -> Vec3 {
-    let squared = delta.z * delta.z + delta.x * delta.x + delta.y * delta.y;
+    let squared = squared_length_x87(delta);
     if ON_TARGET_SQUARED <= squared {
         let k = 1.0 / squared.sqrt();
         Vec3::new(k * delta.x, k * delta.y, k * delta.z)

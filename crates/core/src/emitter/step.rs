@@ -12,11 +12,11 @@ use super::splats::{spawn_splat, update_splats};
 use super::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
 use crate::math::{Quat, Vec3};
 use crate::mesh_particle::{
-    MeshParticleTarget, mesh_particle_update, mesh_particle_update_carries,
-    mesh_particle_update_spin_and_movement_spread,
+    MESH_PARTICLE_EVERYWHERE, MESH_PARTICLE_FALL, MESH_PARTICLE_FALL_ACROSS, MESH_PARTICLE_HALF, MeshParticleTarget,
+    mesh_particle_update, mesh_particle_update_carries, mesh_particle_update_spin_and_movement_spread,
 };
 use crate::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
-use crate::particle_pull::target_pull_direction;
+use crate::particle_pull::{squared_length_x87, target_pull_direction};
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
 /// The fall a physics particle is given: the magnitude `SpriteParticle::Update` (0x0057BF30) applies to its particles
@@ -48,6 +48,83 @@ pub fn actor_radius_scale(tangents: bool, scale: f32) -> f32 {
 /// The step a sprite's carry with its inheritance frame must be over: the float 1e-6 at 0x00AFA63C, which
 /// `SpriteParticle::Update` (0x0057BF30) compares its `dt` with first (`FCOMP` at 0x0057BF55).
 pub const SPRITE_CARRY_STEP: f32 = 1e-6;
+
+/// `SpriteParticle::Update` (0x0057BF30) from 0x0057BFCE, after the carry with the emitter's frame (the emitter's step,
+/// gated by [`SPRITE_CARRY_STEP`]): `acceleration` (params +0x24) along the velocity and `world_acceleration` (+0xA0)
+/// into the velocity, the position moved by the new velocity and half the change, then the fall (`gravity`, +0x28)
+/// between the age less `dt` and the age, then, with a target (params byte +1 bit 0x40), the pull toward it and its hit
+/// test. The params are the mesh particle's (+0x50, +0x60, +0x64, byte +2 bit 1), so the target is a
+/// [`MeshParticleTarget`]; its half, fall and radius -1 are the same constants.
+pub fn sprite_particle_update(
+    position: &mut Vec3,
+    velocity: &mut Vec3,
+    age: &mut f32,
+    acceleration: f32,
+    world_acceleration: Vec3,
+    gravity: f32,
+    target: Option<MeshParticleTarget>,
+    dt: f32,
+) {
+    // 0x0057BFCE-0x0057BFF3: a dt, and half of it, each a float.
+    let ad = acceleration * dt;
+    let half_ad = (MESH_PARTICLE_HALF * f64::from(ad)) as f32;
+    // 0x0057BFF7-0x0057C035: the world acceleration's step, and its half.
+    let world = world_acceleration * dt;
+    let half = |c: f32| (MESH_PARTICLE_HALF * f64::from(c)) as f32;
+    let half_world = Vec3::new(half(world.x), half(world.y), half(world.z));
+    let v = *velocity;
+    // 0x0057C04D-0x0057C096: v + v a dt, then the world's step (two ADDPS).
+    let new_v = (v + v * ad) + world;
+    // 0x0057C078-0x0057C0AF: the half change, v (a dt / 2) + the world's half step.
+    let half_dv = v * half_ad + half_world;
+    // 0x0057C0B4-0x0057C118: the position moved by (v' + half change x dt) x dt.
+    let moved = *position + (new_v + half_dv * dt) * dt;
+    *velocity = new_v;
+    // 0x0057C105-0x0057C150: the fall, (t^2 - (t - dt)^2) / 2 x -9.8 x gravity on the x87, t - dt rounded to a float,
+    // added with a 0 x and y.
+    let t = f64::from(*age);
+    let before = f64::from(*age - dt);
+    let fall = ((t * t - before * before) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * f64::from(gravity)) as f32;
+    *position = Vec3::new(
+        moved.x + MESH_PARTICLE_FALL_ACROSS,
+        moved.y + MESH_PARTICLE_FALL_ACROSS,
+        moved.z + fall,
+    );
+    let Some(target) = target else {
+        return; // JZ at 0x0057C157
+    };
+    // 0x0057C15D-0x0057C185: the squared distance, a float.
+    let d = target.position - *position;
+    let squared = squared_length_x87(d);
+    let direction = target_pull_direction(d, *velocity);
+    // 0x0057C1C1-0x0057C2C3: radius -1 pulls by the attraction times dt; any other only with its square (a float) over
+    // the squared distance (`TEST AH, 0x41` / `JNZ` at 0x0057C24E: at it, under it or a NaN, none), falling off linearly
+    // to it on the x87. The exe's falloff takes the distance as `Math::FastSqrtNoRefine` (0x0053CA20: 0 at or under 0,
+    // else x times a bare `RSQRTSS`) and the radius' reciprocal as `RCPSS` with one Newton step (0x0057C264-0x0057C28B,
+    // rounded to a float): the exact values are used here, as for the direction's.
+    let pull = if target.radius == MESH_PARTICLE_EVERYWHERE {
+        Some(target.attraction * dt)
+    } else if squared < target.radius * target.radius {
+        let inverse = 1.0 / target.radius;
+        let share = 1.0 - f64::from(squared.sqrt()) * f64::from(inverse);
+        Some((share * f64::from(target.attraction) * f64::from(dt)) as f32)
+    } else {
+        None
+    };
+    // 0x0057C2CB-0x0057C2D6: the position moved by the pull, each component the direction times the pull, a float.
+    if let Some(s) = pull {
+        *position += direction * s;
+    }
+    // 0x0057C2D9-0x0057C31E: a hit is the squared distance under the velocity's squared length (a float) times dt^2 (a
+    // float) on the x87; the particle is then aged -1.
+    if target.kill_when_hit {
+        let speed_squared = squared_length_x87(*velocity);
+        let dt_squared = dt * dt;
+        if f64::from(squared) < f64::from(speed_squared) * f64::from(dt_squared) {
+            *age = MESH_PARTICLE_EVERYWHERE;
+        }
+    }
+}
 
 /// One step of an emitter (`Sprite<SpriteParticle>`'s update, 0x00552CF0, which the ribbon shares):
 /// its particles carried with its inheritance frame, moved, aged and killed (0x005528E0,
@@ -332,36 +409,26 @@ pub fn step_emitter_over(
             p.velocity = velocity;
             return;
         }
-        // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
-        // gravity never enters the velocity.
-        let t = p.age;
-        let dv = p.velocity * (live.acceleration * h) + acceleration * h;
-        let v = p.velocity + dv;
-        p.position += (v + dv * (0.5 * h)) * h;
-        p.position.z += -9.8 * live.gravity * 0.5 * (t * t - (t - h) * (t - h));
-        p.velocity = v;
-        // The pull toward the emitter's target (SpriteParticle::Update 0x0057BF30, after the step's motion; DAOLib
-        // dev/EFFECTS.md "An emitter's target", bf55a81): the position moved, the velocity untouched; radius -1 reaches
-        // everywhere, 0 (the file's default) nowhere, else a linear falloff to its edge; a negative attraction repels.
-        // A hit (0x0057C2D9) is the target nearer than the velocity carries the particle in a step; with
-        // KillParticleWhenTargetHit the particle is aged -1 and goes at the next pass.
-        if let Some(target) = target {
-            let d = target - p.position;
-            let distance = d.length();
-            let s = if live.radius == -1.0 {
-                live.attraction
-            } else if distance * distance < live.radius * live.radius {
-                live.attraction * (1.0 - distance / live.radius)
-            } else {
-                0.0
-            };
-            // Within 1e-6 of the target the pull goes along the particle's velocity (0x0057C19C, 0x0057C1A8).
-            let direction = target_pull_direction(d, p.velocity);
-            p.position += direction * s * h;
-            if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
-                p.age = -1.0;
-            }
-        }
+        // SpriteParticle::Update (0x0057BF30): acceleration along the velocity and the world axis' into the velocity,
+        // gravity never entering it, then the pull toward the emitter's target (DAOLib dev/EFFECTS.md "An emitter's
+        // target", bf55a81): the position moved, the velocity untouched; radius -1 reaches everywhere, 0 (the file's
+        // default) nowhere, else a linear falloff to its edge; a negative attraction repels. With
+        // KillParticleWhenTargetHit a hit ages the particle -1, and it goes at the next pass.
+        sprite_particle_update(
+            &mut p.position,
+            &mut p.velocity,
+            &mut p.age,
+            live.acceleration,
+            acceleration,
+            live.gravity,
+            target.map(|t| MeshParticleTarget {
+                position: t,
+                attraction: live.attraction,
+                radius: live.radius,
+                kill_when_hit: emitter.kill_particle_when_target_hit,
+            }),
+            h,
+        );
         // The velocity turned now and then by the movement spread (0x0057C340): a sprite's is UpdateOrientation's first
         // work, before the spin, and only with a spread in x or y (0x0057C7CC-0x0057C7E8), about the particle's axes as
         // its last orientation left them (+0x40, +0x50, +0x60): A then B; for a facing along its velocity or the world's
@@ -3692,6 +3759,271 @@ mod tests {
             carried(1, SPRITE_CARRY_STEP).velocity,
             Vec3::X,
             "a step at the least is not over it"
+        );
+    }
+
+    /// SpriteParticle::Update 0x0057BF5E-0x0057BFCB: the carried place is the position less the previous frame's place,
+    /// turned by the previous orientation's conjugate (+0x80) and then by this one's (+0x70), plus this step's place
+    /// (+0x50), with no scale; the update's motion follows with the turned velocity.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_carries_the_place_with_the_frame() {
+        let emitter = Emitter {
+            life: 10.0,
+            particle_inheritance: 1,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles = vec![mesh_particle(Vec3::new(3.0, 0.0, 0.0), Vec3::X, 0.0)];
+        let a = Default::default();
+        let previous = from_rotation_translation(Quat::IDENTITY, Vec3::new(2.0, 0.0, 0.0));
+        let frame = from_rotation_translation(
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::new(5.0, 0.0, 0.0),
+        );
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.5,
+            a,
+            a,
+            previous,
+            frame,
+            Quat::IDENTITY,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
+        // (3 - 2) turned a quarter about z is (0, 1, 0), plus (5, 0, 0); then the turned velocity Y for 0.5 s.
+        let p = sim.particles[0];
+        assert!(p.position.distance(Vec3::new(5.0, 1.5, 0.0)) < 1e-5, "{:?}", p.position);
+    }
+
+    /// `sprite_particle_update` with no fall and no target unless given: (position, velocity, age).
+    fn sprite_update(
+        position: Vec3,
+        velocity: Vec3,
+        age: f32,
+        acceleration: f32,
+        world: Vec3,
+        gravity: f32,
+        target: Option<MeshParticleTarget>,
+        dt: f32,
+    ) -> (Vec3, Vec3, f32) {
+        let (mut p, mut v, mut t) = (position, velocity, age);
+        sprite_particle_update(&mut p, &mut v, &mut t, acceleration, world, gravity, target, dt);
+        (p, v, t)
+    }
+
+    fn pull_target(position: Vec3, attraction: f32, radius: f32, kill_when_hit: bool) -> Option<MeshParticleTarget> {
+        Some(MeshParticleTarget {
+            position,
+            attraction,
+            radius,
+            kill_when_hit,
+        })
+    }
+
+    /// 0x0057BFCE-0x0057C096: the velocity becomes v + v (acceleration dt) + world acceleration dt.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_accelerates_the_velocity() {
+        let (_, v, _) = sprite_update(
+            Vec3::ZERO,
+            Vec3::new(1.0, 2.0, 0.0),
+            0.0,
+            0.5,
+            Vec3::new(0.0, 0.0, 1.0),
+            0.0,
+            None,
+            0.1,
+        );
+        assert!(v.distance(Vec3::new(1.05, 2.1, 0.1)) < 1e-6, "{v:?}");
+    }
+
+    /// 0x0057C078-0x0057C118: the position moves by (v' + (v a dt / 2 + world dt / 2) dt) dt.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_moves_by_the_new_velocity_and_half_the_change() {
+        // a dt = 1: v' = (2, 2, 0); the half change (0.5, 1, 0); (v' + half x 0.5) x 0.5 = (1.125, 1.25, 0).
+        let (p, _, _) = sprite_update(
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::X,
+            0.0,
+            2.0,
+            Vec3::new(0.0, 4.0, 0.0),
+            0.0,
+            None,
+            0.5,
+        );
+        assert!(p.distance(Vec3::new(2.125, 1.25, 0.0)) < 1e-6, "{p:?}");
+    }
+
+    /// 0x0057C105-0x0057C150: z alone falls by (t^2 - (t - dt)^2) / 2 x -9.8 x gravity, t the age as given; the velocity
+    /// takes none of it.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_falls_in_z_by_the_age_and_not_the_velocity() {
+        let (p, v, age) = sprite_update(Vec3::ZERO, Vec3::ZERO, 1.0, 0.0, Vec3::ZERO, 2.0, None, 0.5);
+        let fall = ((1.0 - 0.25) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * 2.0) as f32;
+        assert_eq!(p, Vec3::new(0.0, 0.0, fall));
+        assert!((fall + 7.35).abs() < 1e-5);
+        assert_eq!(v, Vec3::ZERO);
+        assert_eq!(age, 1.0);
+    }
+
+    /// 0x0057C153: with no target the update ends after the fall: no pull, and no hit however near.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_without_a_target_neither_pulls_nor_kills() {
+        let (p, _, age) = sprite_update(
+            Vec3::ZERO,
+            Vec3::new(-1.0, 0.0, 0.0),
+            0.5,
+            0.0,
+            Vec3::ZERO,
+            0.0,
+            None,
+            0.5,
+        );
+        assert_eq!(p, Vec3::new(-0.5, 0.0, 0.0));
+        assert_eq!(age, 0.5);
+    }
+
+    /// 0x0057C193-0x0057C209: away from the target the pull runs along the line to it; on it (a squared distance under
+    /// 1e-12) along the new velocity made unit.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_pulls_along_the_line_or_on_the_target_the_velocity() {
+        // Moved to (1, 0, 0); the target 3 off along y: pulled 0.5 along y, not along the velocity.
+        let (p, _, _) = sprite_update(
+            Vec3::ZERO,
+            Vec3::new(2.0, 0.0, 0.0),
+            0.0,
+            0.0,
+            Vec3::ZERO,
+            0.0,
+            pull_target(Vec3::new(1.0, 3.0, 0.0), 1.0, MESH_PARTICLE_EVERYWHERE, false),
+            0.5,
+        );
+        assert!(p.distance(Vec3::new(1.0, 0.5, 0.0)) < 1e-6, "{p:?}");
+        // Moved onto the target at (0, 0, 1): pulled 0.5 along the velocity.
+        let (p, _, _) = sprite_update(
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, 2.0),
+            0.0,
+            0.0,
+            Vec3::ZERO,
+            0.0,
+            pull_target(Vec3::new(0.0, 0.0, 1.0), 1.0, MESH_PARTICLE_EVERYWHERE, false),
+            0.5,
+        );
+        assert!(p.distance(Vec3::new(0.0, 0.0, 1.5)) < 1e-6, "{p:?}");
+    }
+
+    /// 0x0057C1C1-0x0057C1FA: radius -1 pulls by attraction x dt at any distance.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_radius_minus_one_pulls_everywhere() {
+        let (p, _, _) = sprite_update(
+            Vec3::ZERO,
+            Vec3::ZERO,
+            0.0,
+            0.0,
+            Vec3::ZERO,
+            0.0,
+            pull_target(Vec3::new(1000.0, 0.0, 0.0), 2.0, MESH_PARTICLE_EVERYWHERE, false),
+            0.5,
+        );
+        assert!(p.distance(Vec3::X) < 1e-6, "{p:?}");
+    }
+
+    /// 0x0057C232-0x0057C2D6: another radius pulls only inside it, by dt (1 - distance / radius) attraction; at it,
+    /// beyond it, at radius 0 or a NaN radius, none.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_pulls_inside_the_radius_with_a_falloff() {
+        let at = |x: f32, radius: f32| {
+            sprite_update(
+                Vec3::ZERO,
+                Vec3::ZERO,
+                0.0,
+                0.0,
+                Vec3::ZERO,
+                0.0,
+                pull_target(Vec3::new(x, 0.0, 0.0), 2.0, radius, false),
+                0.5,
+            )
+            .0
+        };
+        // 0.5 x (1 - 2/4) x 2 = 0.5.
+        assert!(at(2.0, 4.0).distance(Vec3::new(0.5, 0.0, 0.0)) < 1e-6);
+        assert_eq!(at(4.0, 4.0), Vec3::ZERO, "at the radius");
+        assert_eq!(at(5.0, 4.0), Vec3::ZERO, "beyond it");
+        assert_eq!(at(2.0, 0.0), Vec3::ZERO, "radius 0");
+        assert_eq!(at(2.0, f32::NAN), Vec3::ZERO, "a NaN radius");
+    }
+
+    /// 0x0057C1D1: a negative attraction pushes the particle away from the target.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_a_negative_attraction_repels() {
+        let (p, _, _) = sprite_update(
+            Vec3::ZERO,
+            Vec3::ZERO,
+            0.0,
+            0.0,
+            Vec3::ZERO,
+            0.0,
+            pull_target(Vec3::new(3.0, 0.0, 0.0), -2.0, MESH_PARTICLE_EVERYWHERE, false),
+            0.5,
+        );
+        assert!(p.distance(Vec3::new(-1.0, 0.0, 0.0)) < 1e-6, "{p:?}");
+    }
+
+    /// 0x0057C2CB-0x0057C2D6: the pull moves the position alone; the velocity is the motion's.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_the_pull_leaves_the_velocity() {
+        let (p, v, _) = sprite_update(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            0.0,
+            Vec3::ZERO,
+            0.0,
+            pull_target(Vec3::new(10.0, 0.0, 0.0), 2.0, MESH_PARTICLE_EVERYWHERE, false),
+            0.5,
+        );
+        assert_eq!(v, Vec3::Y);
+        assert!(p.x > 0.9, "{p:?}");
+    }
+
+    /// 0x0057C2D9-0x0057C31E: with the kill bit, a squared distance (before the pull) under |v'|^2 dt^2 ages the particle
+    /// -1; v' is the velocity after the step's acceleration.
+    #[test]
+    fn sprite_particle_update_0x0057bf30_a_hit_ages_the_particle_minus_one() {
+        let hit = |target_x: f32, attraction: f32, kill: bool, velocity: Vec3, world: Vec3| {
+            sprite_update(
+                Vec3::ZERO,
+                velocity,
+                0.5,
+                0.0,
+                world,
+                0.0,
+                pull_target(
+                    Vec3::new(target_x, 0.0, 0.0),
+                    attraction,
+                    MESH_PARTICLE_EVERYWHERE,
+                    kill,
+                ),
+                0.5,
+            )
+            .2
+        };
+        let back = Vec3::new(-1.0, 0.0, 0.0);
+        // Moved to -0.5; the target 0.2 on: 0.04 < 1 x 0.25.
+        assert_eq!(hit(-0.7, 0.0, true, back, Vec3::ZERO), MESH_PARTICLE_EVERYWHERE);
+        assert_eq!(hit(-0.7, 0.0, false, back, Vec3::ZERO), 0.5, "no kill bit");
+        // 1 m on: no hit, though the pull carries the particle onto the target.
+        assert_eq!(hit(-1.5, 2.0, true, back, Vec3::ZERO), 0.5);
+        // At rest, but accelerated to v' = (-2, 0, 0): moved to -1.25, the target 0.25 on: 0.0625 < 4 x 0.25.
+        assert_eq!(
+            hit(-1.5, 0.0, true, Vec3::ZERO, Vec3::new(-4.0, 0.0, 0.0)),
+            MESH_PARTICLE_EVERYWHERE
         );
     }
 
