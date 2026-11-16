@@ -985,6 +985,34 @@ mod tests {
         assert_eq!(got, onto.value);
     }
 
+    /// 0x00A6E21E, 0x00A6E221: reset zeroes the lean and the step.
+    #[test]
+    fn reset_zeroes_the_lean_and_the_step() {
+        let mut lean = lean_from(-0.4, 0.03);
+        lean.reset();
+        assert_eq!((lean.value, lean.rate), (0.0, 0.0));
+    }
+
+    /// 0x00A6E209..0x00A6E224 with Update 0x00A6DEEE..0x00A6DF23: reset clears the heading, so the next update takes
+    /// its heading as the first: stored, 0 answered, no turn measured from the old one.
+    #[test]
+    fn reset_clears_the_heading_so_the_next_update_starts_over() {
+        let mut lean = lean_from(-0.4, 0.03);
+        lean.reset();
+        assert_eq!(lean.heading, None);
+        assert_eq!(lean.update(20, heading_at(1.0)), 0.0);
+        assert_eq!(
+            lean,
+            Lean {
+                heading: Some(heading_at(1.0)),
+                value: 0.0,
+                rate: 0.0
+            }
+        );
+        // The next turn is from the heading stored after the reset: the first step, the frame's seconds.
+        assert_eq!(lean.update(20, heading_at(1.01)), -frame_seconds(20));
+    }
+
     /// A heading turned by `degrees` from +y, anticlockwise (to the left) positive.
     fn heading(degrees: f32) -> Vec2 {
         let a = degrees.to_radians();
