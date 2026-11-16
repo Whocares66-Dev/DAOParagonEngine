@@ -2928,24 +2928,132 @@ mod look_at_tests {
         assert!(!model_level_at_most_2_or_null(Some(3)));
     }
 
-    /// LookAt::RecomputeTargetRotation 0x006CA250: the reference is on the left of the aim; a target on the eyes aims along (1, 0, 0).
+    /// `RecomputeTargetRotation` (0x006CA250): a look-at not in automatic mode (+0xDC not 1, 0x006CA25C) aims at the identity
+    /// (`UnitW`, 0x006CA415), whatever its target and neutral.
     #[test]
-    fn look_at_recompute_target_rotation_0x006ca250_takes_the_reference_on_the_left() {
-        let reference = Quat::from_yaw_pitch_roll(40.0, 25.0, 10.0);
+    fn look_at_recompute_target_rotation_0x006ca250_is_the_identity_out_of_automatic() {
+        for mode in [Mode::Off, Mode::Returning] {
+            let mut aim = Aim { mode, ..Aim::default() };
+            aim.set_neutral_offset(30.0, 10.0);
+            aim.set_eye_placement(Some(Vec3::ZERO), Some(Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0)), None);
+            aim.set_target_position(Some(EYE_TARGET));
+            assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY, "{mode:?}");
+        }
+    }
+
+    /// `RecomputeTargetRotation` (0x006CA250): an automatic look-at with no target (+0x130 = 0) aims at its neutral (+0x134,
+    /// 0x006CA3D8), as it is, not turned by the reference.
+    #[test]
+    fn look_at_recompute_target_rotation_0x006ca250_is_the_neutral_with_no_target() {
         let mut aim = Aim {
             mode: Mode::Automatic,
             ..Aim::default()
         };
-        aim.set_eye_placement(Some(Vec3::ZERO), Some(reference), Some(Quat::IDENTITY));
-        aim.set_target_position(Some(Vec3::new(0.0, 5.0, 2.0)));
-        let d = Vec3::new(0.0, 5.0, 2.0).normalized();
-        let wanted = (reference.conjugate() * Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0)).normalize();
-        let wrong = (Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0) * reference.conjugate()).normalize();
+        aim.set_neutral_offset(30.0, 10.0);
+        aim.set_eye_placement(
+            Some(Vec3::new(1.0, 1.0, 0.0)),
+            Some(Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0)),
+            Some(Quat::from_yaw_pitch_roll(0.0, 5.0, 0.0)),
+        );
+        aim.set_target_position(None);
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            Quat::from_yaw_pitch_roll(30.0, 10.0, 0.0)
+        );
+    }
+
+    /// `RecomputeTargetRotation` (0x006CA250): with a target, the direction from the eyes to it as `FromYawPitchRoll(ToAngle,
+    /// Elevation, 0)`, left-multiplied by the conjugate of the reference (`Multiply` 0x004CB640 at 0x006CA2E6, the conjugate
+    /// first) and normalized (0x006CA310), then its yaw and pitch made a turn again.
+    #[test]
+    fn look_at_recompute_target_rotation_0x006ca250_takes_the_reference_on_the_left() {
+        let reference = Quat::from_yaw_pitch_roll(40.0, 25.0, 10.0);
+        let (eye, target) = (Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 6.0, 2.0));
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_eye_placement(Some(eye), Some(reference), Some(Quat::IDENTITY));
+        aim.set_target_position(Some(target));
+        let d = (target - eye).normalized();
+        let toward = Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0);
+        let again = |q: Quat| Quat::from_yaw_pitch_roll(q.yaw(), q.pitch(), 0.0);
         let got = aim.recompute_target_rotation();
-        let (yaw, _) = yaw_pitch(got);
-        let (wanted_yaw, _) = yaw_pitch(wanted);
-        let (wrong_yaw, _) = yaw_pitch(wrong);
-        assert!((yaw - wanted_yaw).abs() < (yaw - wrong_yaw).abs());
+        assert_eq!(got, again((reference.conjugate() * toward).normalize()));
+        assert_ne!(
+            got,
+            again((toward * reference.conjugate()).normalize()),
+            "the conjugate on the left"
+        );
+        assert_ne!(
+            got,
+            again((reference * toward).normalize()),
+            "the conjugate, not the reference"
+        );
+        // From the eyes, not the origin.
+        let o = target.normalized();
+        assert_ne!(
+            got,
+            again((reference.conjugate() * Quat::from_yaw_pitch_roll(o.to_angle(), o.elevation(), 0.0)).normalize())
+        );
+    }
+
+    /// `RecomputeTargetRotation` (0x006CA250) clears the rebuild byte on every path (+0x144 = 0 at 0x006CA3CB, 0x006CA408,
+    /// 0x006CA43E): with a target, with none, and out of automatic.
+    #[test]
+    fn look_at_recompute_target_rotation_0x006ca250_clears_the_rebuild_flag() {
+        for (mode, target) in [
+            (Mode::Automatic, Some(EYE_TARGET)),
+            (Mode::Automatic, None),
+            (Mode::Off, Some(EYE_TARGET)),
+            (Mode::Returning, None),
+        ] {
+            let mut aim = Aim { mode, ..Aim::default() };
+            aim.set_target_position(target);
+            assert!(aim.is_dirty());
+            aim.recompute_target_rotation();
+            assert!(!aim.is_dirty(), "{mode:?} {target:?}");
+        }
+    }
+
+    /// `RecomputeTargetRotation` (0x006CA250): a target behind the eyes gives a yaw past 90 degrees, held to 90 (the floats at
+    /// 0x00B10B8C and 0x00B00618) on the side it lies, and the aim is that held yaw and the pitch with no roll.
+    #[test]
+    fn look_at_recompute_target_rotation_0x006ca250_holds_a_target_behind_to_ninety() {
+        for (x, held) in [(-1.0, AIM_LIMIT_DEGREES), (1.0, -AIM_LIMIT_DEGREES)] {
+            let target = Vec3::new(x, -2.0, 1.0);
+            let mut aim = placed_at(target, Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+            let d = target.normalized();
+            assert!(d.to_angle().abs() > AIM_LIMIT_DEGREES);
+            let toward = Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0).normalize();
+            let got = aim.recompute_target_rotation();
+            assert_eq!(got, Quat::from_yaw_pitch_roll(held, toward.pitch(), 0.0));
+        }
+        // A pitch past 90 cannot come out of `Pitch`; one at it (straight up) is held to it.
+        let mut up = placed_at(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+        let (_, pitch) = yaw_pitch(up.recompute_target_rotation());
+        assert!(
+            (pitch.to_degrees() - AIM_LIMIT_DEGREES).abs() < 1e-3,
+            "{}",
+            pitch.to_degrees()
+        );
+    }
+
+    /// `RecomputeTargetRotation` (0x006CA250): a NaN yaw or pitch is held to -90 (the unordered compare takes the at-or-under
+    /// branch, `TEST AH, 0x41` at 0x006CA340 and 0x006CA368), so a target with a NaN aims at yaw -90 and pitch -90.
+    #[test]
+    fn look_at_recompute_target_rotation_0x006ca250_holds_a_nan_to_minus_ninety() {
+        assert_eq!(clamp_degrees(f32::NAN), -AIM_LIMIT_DEGREES);
+        let mut aim = placed_at(
+            Vec3::new(f32::NAN, 1.0, 0.0),
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            Quat::IDENTITY,
+        );
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            Quat::from_yaw_pitch_roll(-AIM_LIMIT_DEGREES, -AIM_LIMIT_DEGREES, 0.0)
+        );
     }
 
     /// LookAt::RecomputeTargetRotation 0x006CA250: a target within a millimetre of the eyes is aimed at along (1, 0, 0), yaw -90.
