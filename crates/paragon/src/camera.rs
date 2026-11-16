@@ -336,6 +336,30 @@ mod tests {
         (a - b).abs() < 1e-6
     }
 
+    /// The rig's clock is the frame's, not the world's: `CClientExoApp::FrameUpdate` (0x005D7560) hands
+    /// `GameModeController::Update` the frame clock's step (0x005D759B) whether or not the game is paused (the pause
+    /// jumps over `WorldTimer::Advance` alone, 0x005D757E), and `CameraRig::Update` (0x006C4C60) ends with the shake's
+    /// step by it (0x006C4E90): a shake goes on, and ends, while the game is paused.
+    #[test]
+    fn frame_update_0x005d7560_the_shake_runs_while_the_game_is_paused() {
+        use std::time::{Duration, Instant};
+        let mut app = app();
+        app.insert_resource(crate::frame::world_clock());
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        let start = Instant::now();
+        app.world_mut().resource_mut::<Time<Real>>().update_with_instant(start);
+        shake_effect(&mut app, [2.0, 3.0, 0.5, 0.25], 0.2);
+        app.update();
+        assert!(shake(&mut app).running());
+        for frame in 1..=5u32 {
+            let at = start + Duration::from_millis(u64::from(frame) * 50);
+            app.world_mut().resource_mut::<Time<Real>>().update_with_instant(at);
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Time<Virtual>>().elapsed_secs(), 0.0);
+        assert!(!shake(&mut app).running(), "the shake stood still under the pause");
+    }
+
     /// `StartCameraShake` (0x0079D4FA-0x0079D516) hands `CameraRig::StartShake` (0x006C2390) the floats in order: the first
     /// two the frequencies x and y, the last two the amplitudes x and y.
     #[test]

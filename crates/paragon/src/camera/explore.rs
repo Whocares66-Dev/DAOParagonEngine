@@ -421,3 +421,85 @@ pub(crate) fn place(
         fov,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::controls::{MouseButtons, MouseOptions, Orbit};
+    use paragon_core::camera::ease_zoom;
+    use paragon_core::gui::GameMode;
+    use std::time::{Duration, Instant};
+
+    /// Fixture: the frame's length on the frame's clock.
+    const FRAME: Duration = Duration::from_millis(50);
+
+    /// The explore camera's `controls` in the explore mode with the orbit held, nothing pressed, and the world's clock
+    /// paused: what the game's pause leaves (`FrameUpdate` 0x005D7560 jumps over `WorldTimer::Advance` alone, 0x005D757E).
+    fn paused_app(start: Instant) -> App {
+        let mut app = App::new();
+        let mut world = crate::scripting::ScriptWorld::default();
+        world.0.interface.game_mode = GameMode::Explore;
+        world.0.interface.rig_orbit = true;
+        let mut game = GameCamera::default();
+        game.set_on(true);
+        app.insert_resource(world)
+            .insert_resource(game)
+            .insert_resource(Time::<Real>::new(start))
+            .insert_resource(crate::frame::world_clock())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<crate::input::Inputs>()
+            .init_resource::<Orbit>()
+            .insert_resource(MouseButtons {
+                act: MouseButton::Right,
+                select: MouseButton::Left,
+            })
+            .insert_resource(MouseOptions {
+                sensitivity: 1.0,
+                invert_x: false,
+                invert_y: false,
+                zoom_sensitivity: 2.0,
+                edge_panning: false,
+            })
+            .init_resource::<crate::Platform>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<crate::conversation::dialogue::Dialogue>()
+            .add_message::<KeyMessage>()
+            .add_message::<CameraTarget>()
+            .add_systems(Update, controls);
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        app
+    }
+
+    /// The camera's clock is the frame's, not the world's: `CClientExoApp::FrameUpdate` (0x005D7560) reads the frame
+    /// clock's step (`EclipseGame` +0xB4, its slot 2, at 0x005D759B) whether or not the game is paused, and hands it to
+    /// `GameModeController::Update` (0x00641F90), whose mode runs the controller and the rig with it
+    /// (`GameModeExplore::UpdateCamera` 0x0070B6C0). So in a pause the zoom still eases to the setting, by the frame's
+    /// seconds.
+    #[test]
+    fn frame_update_0x005d7560_the_zoom_eases_by_the_frames_clock_while_the_game_is_paused() {
+        let start = Instant::now();
+        let mut app = paused_app(start);
+        {
+            let mut game = app.world_mut().resource_mut::<GameCamera>();
+            game.zoom = 1.0;
+            game.setting = 0.6;
+        }
+        // The first update gives the frame's clock its start: a step of nothing, which the system floors.
+        app.world_mut().resource_mut::<Time<Real>>().update_with_instant(start);
+        app.update();
+        let (mut zoom, mut speed) = {
+            let game = app.world().resource::<GameCamera>();
+            (game.zoom, game.zoom_speed)
+        };
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .update_with_instant(start + FRAME);
+        app.update();
+        assert_eq!(app.world().resource::<Time<Virtual>>().elapsed_secs(), 0.0);
+        ease_zoom(&mut zoom, &mut speed, 0.6, FRAME.as_secs_f32());
+        let game = app.world().resource::<GameCamera>();
+        assert!(game.zoom < 1.0, "the zoom stood still under the pause");
+        assert!((game.zoom - zoom).abs() < 1e-4, "{} against {zoom}", game.zoom);
+    }
+}
