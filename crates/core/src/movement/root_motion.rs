@@ -146,13 +146,17 @@ impl<C: GobClip> RootMotion<C> {
 
     /// `RootMotion::SetYawScale` (0x00A65D10): the scale kept (+0x38); within 1e-6 of 1 the frame is the base, else, with a clip,
     /// the base turned by the clip's end rotation (at `GetLengthMs`) with its yaw, pitch and roll each times (scale - 1).
+    /// The test is `FCOMP` of |scale - 1| against the float 1e-6 at 0x00B59720 with `TEST AH, 0x41` (0x00A65D35-0x00A65D40):
+    /// less, equal or unordered take the base, so a NaN scale (a start's angle of a zero aim, `start_row`) frames by the base.
     fn set_yaw_scale(&mut self, scale: f32) {
         self.yaw_scale = scale;
-        if (scale - 1.0).abs() <= super::transition::EPSILON {
+        if (scale - 1.0).abs() > super::transition::EPSILON {
+            if let Some(clip) = self.clip.as_ref() {
+                let end = rotation_ms(clip, length_ms(clip));
+                self.frame = scaled(end, scale - 1.0) * self.base;
+            }
+        } else {
             self.frame = self.base;
-        } else if let Some(clip) = self.clip.as_ref() {
-            let end = rotation_ms(clip, length_ms(clip));
-            self.frame = scaled(end, scale - 1.0) * self.base;
         }
     }
 
@@ -944,6 +948,73 @@ mod tests {
             (motion.rate, motion.translation_scale, motion.yaw_scale),
             (0.75, 0.5, 2.0)
         );
+    }
+
+    fn same_turn(a: Quat, b: Quat) -> bool {
+        (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5 && (a.w - b.w).abs() < 1e-5
+    }
+
+    /// A clip turning a quarter about z over its length.
+    fn quarter_turn() -> Straight {
+        Straight {
+            length: LENGTH,
+            speed: 1.0,
+            turn: 90.0,
+        }
+    }
+
+    /// `RootMotion::SetYawScale` (0x00A65D10, `FST [ESI+0x38]` at 0x00A65D1A): the scale is kept as given in either branch, one
+    /// within the epsilon of 1 not made 1.
+    #[test]
+    fn set_yaw_scale_0x00a65d10_keeps_the_scale_given() {
+        let near_one = 1.0 + super::super::transition::EPSILON / 2.0;
+        for scale in [2.0, 0.5, near_one] {
+            let motion = RootMotion::start(quarter_turn(), Vec3::ZERO, Vec3::Y, 1.0, scale, 1.0);
+            assert_eq!(motion.yaw_scale, scale);
+        }
+    }
+
+    /// `RootMotion::SetYawScale` (0x00A65D10, 0x00A65D35-0x00A65D40 then 0x00A65E40): a scale within the epsilon of 1 frames by
+    /// the base, though the clip turns.
+    #[test]
+    fn set_yaw_scale_0x00a65d10_frames_by_the_base_within_the_epsilon_of_one() {
+        let near_one = 1.0 + super::super::transition::EPSILON / 2.0;
+        let motion = RootMotion::start(quarter_turn(), Vec3::ZERO, -Vec3::X, 1.0, near_one, 1.0);
+        assert_eq!(motion.frame, motion.base);
+    }
+
+    /// `RootMotion::SetYawScale` (0x00A65D10, `TEST AH, 0x41` at 0x00A65D3D): a NaN scale is unordered against the epsilon, which
+    /// takes the base's branch: the frame is the base, not a NaN turn.
+    #[test]
+    fn set_yaw_scale_0x00a65d10_frames_a_nan_scale_by_the_base() {
+        let motion = RootMotion::start(quarter_turn(), Vec3::ZERO, -Vec3::X, 1.0, f32::NAN, 1.0);
+        assert_eq!(motion.frame, motion.base);
+        assert!(motion.yaw_scale.is_nan());
+    }
+
+    /// `RootMotion::SetYawScale` (0x00A65D10, 0x00A65D6A-0x00A65E1A): the clip's rotation at its length in whole ms, its yaw,
+    /// pitch and roll each times (scale - 1), made a turn (`FromYawPitchRoll` 0x004EE200) and multiplied by the base with that
+    /// turn on the left (`Multiply` 0x004CB640 of (scaled, base)): a clip ending pitched 30 degrees, with scale 2, begun facing
+    /// -x, frames by the pitch then the base's yaw, not the other order.
+    #[test]
+    fn set_yaw_scale_0x00a65d10_turns_the_base_by_the_scaled_end_rotation_on_the_left() {
+        let pitched = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
+        let motion = RootMotion::start(keys(Quat::IDENTITY, Some(pitched)), Vec3::ZERO, -Vec3::X, 1.0, 2.0, 1.0);
+        let scaled = Quat::from_yaw_pitch_roll(pitched.yaw(), pitched.pitch(), pitched.roll());
+        assert!(same_turn(motion.frame, scaled * motion.base), "{:?}", motion.frame);
+        assert!(!same_turn(motion.frame, motion.base * scaled));
+
+        // Scale 3 doubles the clip's quarter turn: the frame is the base turned a further half turn.
+        let motion = RootMotion::start(quarter_turn(), Vec3::ZERO, Vec3::Y, 1.0, 3.0, 1.0);
+        assert!(near(motion.frame.y_axis(), -Vec3::Y), "{:?}", motion.frame.y_axis());
+    }
+
+    /// `RootMotion::SetYawScale` (0x00A65D10, the identity stored at 0x00A65D51-0x00A65D66 before `GetGobRotation`): a clip with
+    /// no rotation track leaves the identity, so the frame is the base whatever the scale.
+    #[test]
+    fn set_yaw_scale_0x00a65d10_frames_by_the_base_without_a_rotation_track() {
+        let motion = RootMotion::start(keys(Quat::IDENTITY, None), Vec3::ZERO, -Vec3::X, 1.0, 2.0, 1.0);
+        assert!(same_turn(motion.frame, motion.base), "{:?}", motion.frame);
     }
 
     /// A clip whose rotation track has its first key `first` and its last `last` (none: no rotation track), and that keeps
