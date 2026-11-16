@@ -1017,6 +1017,60 @@ mod game_modes_tests {
         assert!(world.mode_request_waits(GameMode::Gui));
     }
 
+    /// `GameModeGUI::IsFinished` 0x00718730 (`ADD ECX, 0x84`, then `MOV AL, [ECX + 0xC]` at 0x00838210) answers false while
+    /// the screen is open: the screen mode is no base mode and, with nothing on the stack, its interruptible slot (0x00718740)
+    /// opens nothing, so a base request is filed in the base slot and waits there across the controller's updates.
+    #[test]
+    fn gui_is_finished_0x00718730_open_screen_holds_a_base_request() {
+        let mut world = World::default();
+        world.enter_gui_mode(false);
+        assert_eq!(world.interface.game_mode, GameMode::Gui);
+        world.interface.set_game_mode(GameMode::Combat, false);
+        assert!(!world.interface.takes_base_request_now(), "open: IsFinished false");
+        world.tick(1.0);
+        world.tick(2.0);
+        assert_eq!(world.interface.game_mode, GameMode::Gui, "the base request waits");
+        assert_eq!(world.interface.base_mode, GameMode::Combat, "filed in the base slot");
+    }
+
+    /// Once the screen closes (the byte set at 0x00717BA0, so `IsFinished` 0x00718730 answers true) the controller leaves
+    /// the screen mode for the standing base slot: the base request filed while it was open becomes the mode.
+    #[test]
+    fn gui_is_finished_0x00718730_closed_screen_takes_the_base_slot() {
+        let mut world = World::default();
+        world.enter_gui_mode(false);
+        world.interface.set_game_mode(GameMode::Combat, false);
+        world.tick(1.0);
+        world.leave_gui_mode();
+        assert_eq!(world.interface.game_mode, GameMode::Combat);
+        assert_eq!(world.interface.previous_game_mode, GameMode::Gui);
+
+        let mut world = World::default();
+        world.enter_gui_mode(false);
+        world.leave_gui_mode();
+        assert_eq!(
+            world.interface.game_mode,
+            GameMode::Explore,
+            "the base the screen was entered from"
+        );
+    }
+
+    /// `IsFinished` 0x00718730 is a byte load with no store (0x00838210): asking twice answers the same and leaves the mode
+    /// and the base slot as they were.
+    #[test]
+    fn gui_is_finished_0x00718730_read_changes_nothing() {
+        let mut world = World::default();
+        world.enter_gui_mode(false);
+        world.interface.set_game_mode(GameMode::Combat, false);
+        let first = world.interface.takes_base_request_now();
+        let second = world.interface.takes_base_request_now();
+        assert_eq!(first, second);
+        assert!(!first);
+        assert_eq!(world.interface.game_mode, GameMode::Gui);
+        assert_eq!(world.interface.base_mode, GameMode::Combat);
+        assert!(world.interface.base_pending, "the request still waits");
+    }
+
     /// Once the closing step has set +0x98 (`GameModePartyPicker::Update` 0x0076C720), `IsFinished` 0x0076AAB0 answers true and
     /// the controller's take (0x00640C60) leaves the picker: a waiting stack request is taken before the base slot, and with
     /// nothing on the stack the base slot's standing explore is taken back.
