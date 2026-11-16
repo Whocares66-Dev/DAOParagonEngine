@@ -1084,7 +1084,7 @@ mod tests {
                 assert_eq!(built(read, row, column), built(held, row, column), "{row}, {column}");
             }
         }
-        // m32 is -1 and m23 is not: the matrix is not read transposed.
+        // The copy keeps each element at its own offset (+0x40 to +0x7F to out[0] to out[15]): m32 is -1 and m23 is not.
         assert_eq!(built(read, 3, 2), -1.0);
         assert_ne!(built(read, 2, 3), -1.0);
         assert_eq!(camera.clip_from_view(), read);
