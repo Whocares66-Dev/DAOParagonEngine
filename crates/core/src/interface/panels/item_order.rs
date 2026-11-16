@@ -270,6 +270,39 @@ mod tests {
         assert_eq!(ids(&listed(items(), world.party_state.backpack_sort)), [2, 1, 3]);
     }
 
+    /// `wstring::compare` (0x00414170) answers -1 when the common units match and the first is shorter: a name before
+    /// a longer one it begins.
+    #[test]
+    fn by_name_the_shorter_of_a_prefix_first() {
+        assert_eq!(
+            ids(&sorted(vec![item(1, 0, 0, "Sword"), item(2, 0, 0, "Swor")], 1)),
+            [2, 1]
+        );
+        assert_eq!(
+            ids(&sorted(vec![item(1, 0, 0, "Swor"), item(2, 0, 0, "Sword")], 1)),
+            [1, 2]
+        );
+    }
+
+    /// Equal names compare 0, and SETL (0x007F8E5B) answers false: the insertion sort leaves them as they came.
+    #[test]
+    fn by_name_equal_names_answer_false_and_stay() {
+        assert_eq!(
+            ids(&sorted(vec![item(1, 0, 0, "Ring"), item(2, 0, 0, "Ring")], 1)),
+            [1, 2]
+        );
+    }
+
+    /// The units are UTF-16's, compared unsigned: a character past the BMP (its high surrogate 0xD83D) comes before
+    /// U+FF01, though its code point is the greater.
+    #[test]
+    fn by_name_compares_utf16_units_not_code_points() {
+        assert_eq!(
+            ids(&sorted(vec![item(1, 0, 0, "\u{FF01}"), item(2, 0, 0, "\u{1F600}")], 1)),
+            [2, 1]
+        );
+    }
+
     #[test]
     fn a_long_list_comes_out_sorted() {
         let mut v: Vec<u32> = (0..200).map(|i| (i * 7919) % 211).collect();
