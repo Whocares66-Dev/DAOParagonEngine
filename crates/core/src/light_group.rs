@@ -803,21 +803,91 @@ mod tests {
         assert_eq!((slot.fade, slot.time, slot.weight()), (Fade::In, 0.0, 0.0));
     }
 
-    /// 0x00463E40 sorts by `LightBefore` (0x00461EB0): a marked light before any other whatever its Version or score, then
-    /// the lower Version, then the higher score.
+    fn marked_lamp(id: usize, version: u8, score: f32) -> Candidate {
+        Candidate {
+            marked: true,
+            ..lamp(id, version, score)
+        }
+    }
+
+    /// The one light a group of one takes of `candidates` when the choice is forced: the first of them as
+    /// `LightList::ChooseFor` (0x00463E40) sorts them by `LightBefore` (0x00461EB0).
+    fn first_sorted(candidates: &[Candidate]) -> Vec<usize> {
+        let mut group = LightGroup::new(1);
+        group.choose_for(candidates, true, 0.0);
+        ids(&group)
+    }
+
+    /// LightBefore 0x00461EB9..0x00461ECF: a marked light (+0x194 == 1) is before an unmarked one (+0x194 == 0), however
+    /// much higher the unmarked one's Version and score.
     #[test]
-    fn choose_for_0x00463e40_orders_marked_then_lower_version_then_higher_score() {
-        let mut marked = lamp(3, 2, 0.5);
-        marked.marked = true;
-        let mut group = LightGroup::new(1);
-        group.choose_for(&[lamp(0, 0, 9.0), marked, lamp(1, 1, 8.0)], true, 0.0);
-        assert_eq!(ids(&group), [3], "marked first");
-        let mut group = LightGroup::new(1);
-        group.choose_for(&[lamp(0, 1, 9.0), lamp(1, 0, 1.0)], true, 0.0);
-        assert_eq!(ids(&group), [1], "the lower Version before the higher score");
-        let mut group = LightGroup::new(1);
-        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 2.0)], true, 0.0);
-        assert_eq!(ids(&group), [1], "of one Version, the higher score");
+    fn light_before_0x00461eb0_a_marked_light_comes_before_an_unmarked_one() {
+        assert_eq!(first_sorted(&[marked_lamp(3, 2, 0.5), lamp(0, 0, 9.0)]), [3]);
+        assert_eq!(
+            first_sorted(&[marked_lamp(3, 2, 0.5), lamp(0, 0, 9.0), lamp(1, 1, 8.0)]),
+            [3],
+            "before all of the unmarked"
+        );
+    }
+
+    /// LightBefore 0x00461ED0..0x00461EDB: an unmarked light is never before a marked one (the false return, 0x00461F04),
+    /// however much lower its Version or higher its score, so a marked light later in the list still sorts first.
+    #[test]
+    fn light_before_0x00461eb0_an_unmarked_light_never_comes_before_a_marked_one() {
+        assert_eq!(first_sorted(&[lamp(0, 0, 9.0), marked_lamp(3, 2, 0.5)]), [3]);
+        assert_eq!(
+            first_sorted(&[lamp(0, 0, 9.0), lamp(1, 1, 8.0), marked_lamp(3, 2, 0.5)]),
+            [3],
+            "after all of the unmarked in the list"
+        );
+    }
+
+    /// LightBefore 0x00461EE9..0x00461EED: of one mark, the lower Version (+0x197) comes first (JC), the higher after (JA),
+    /// whatever their scores.
+    #[test]
+    fn light_before_0x00461eb0_of_one_mark_the_lower_version_comes_first() {
+        assert_eq!(first_sorted(&[lamp(0, 1, 9.0), lamp(1, 0, 1.0)]), [1], "unmarked");
+        assert_eq!(
+            first_sorted(&[lamp(1, 0, 1.0), lamp(0, 1, 9.0)]),
+            [1],
+            "unmarked, either order"
+        );
+        assert_eq!(
+            first_sorted(&[marked_lamp(0, 1, 9.0), marked_lamp(1, 0, 1.0)]),
+            [1],
+            "both marked"
+        );
+        assert_eq!(
+            first_sorted(&[lamp(0, 200, 9.0), lamp(1, 100, 1.0)]),
+            [1],
+            "the byte is compared unsigned"
+        );
+    }
+
+    /// LightBefore 0x00461EEF..0x00461F02: of one mark and one Version, the higher score (+0x184) comes first (true only
+    /// when b's score is below a's).
+    #[test]
+    fn light_before_0x00461eb0_of_one_mark_and_version_the_higher_score_comes_first() {
+        assert_eq!(first_sorted(&[lamp(0, 0, 1.0), lamp(1, 0, 2.0)]), [1]);
+        assert_eq!(first_sorted(&[lamp(1, 0, 2.0), lamp(0, 0, 1.0)]), [1], "either order");
+        assert_eq!(
+            first_sorted(&[marked_lamp(0, 1, 1.0), marked_lamp(1, 1, 2.0)]),
+            [1],
+            "both marked"
+        );
+    }
+
+    /// LightBefore 0x00461EFB..0x00461F04: an equal score of one mark and Version is not before (false both ways), so the
+    /// insertion sort that std::sort runs over a list of 32 or fewer (0x004636B0) keeps the list's order.
+    #[test]
+    fn light_before_0x00461eb0_an_exact_tie_keeps_the_lists_order() {
+        assert_eq!(first_sorted(&[lamp(5, 0, 2.0), lamp(2, 0, 2.0)]), [5]);
+        assert_eq!(first_sorted(&[lamp(2, 0, 2.0), lamp(5, 0, 2.0)]), [2]);
+        assert_eq!(
+            first_sorted(&[marked_lamp(5, 1, 2.0), marked_lamp(2, 1, 2.0)]),
+            [5],
+            "both marked"
+        );
     }
 
     /// 0x00463FEC..0x00463FF9: a NaN score compares unordered with 0 (C0 and C2 set, `JP` taken), so it is not counted.
