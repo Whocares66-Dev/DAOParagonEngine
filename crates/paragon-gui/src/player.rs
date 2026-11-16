@@ -125,6 +125,18 @@ impl Observers {
         self.list.retain(|o| o.id != id);
     }
 
+    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: each id of `TokenManager.RemoveTokenObserverBatchData`, in
+    /// order, has its observer removed (`RemoveTokenObserverByID` 0x0051ABC0, 0x0051AD3B). Answers whether the batch held
+    /// anything, so that the movie's variable is emptied (0x0051AD6B); an empty batch is left as it is (0x0051AC79).
+    fn process_remove_token_observer_batch(&mut self, batch: &[Value]) -> bool {
+        for value in batch {
+            if let Value::Number(n) = value {
+                self.remove_token_observer_by_id(*n as i64);
+            }
+        }
+        !batch.is_empty()
+    }
+
     fn add(&mut self, id: i64, path: String, delay: f32) {
         // `AddTokenObserverWithID` 0x0051A4A0: an id held keeps its observer, delay and wait, takes the new path (the delay argument
         // is ignored, 0x0051A59D) and refreshes, so its value is told again; a new id is registered under the label "_cb" and
@@ -969,7 +981,12 @@ impl Gui {
         };
         let removed = numbers(self.get_variable("TokenManager.RemoveTokenObserverBatchData"));
         let added = numbers(self.get_variable("TokenManager.AddTokenObserverBatchData"));
-        if !removed.is_empty() {
+        if self
+            .shared
+            .observers
+            .borrow_mut()
+            .process_remove_token_observer_batch(&removed)
+        {
             self.set_variable("TokenManager.RemoveTokenObserverBatchData", Value::List(Vec::new()));
         }
         if !added.is_empty() {
@@ -988,15 +1005,6 @@ impl Gui {
         let mut pending = Pending::default();
         {
             let mut observers = self.shared.observers.borrow_mut();
-            for id in removed.iter().filter_map(|v| {
-                if let Value::Number(n) = v {
-                    Some(*n as i64)
-                } else {
-                    None
-                }
-            }) {
-                observers.remove_token_observer_by_id(id);
-            }
             // The batch's triples: id, token path, delay (0x0051A8B0).
             for triple in added.chunks(3) {
                 if let [Value::Number(id), Value::String(path), delay] = triple {
@@ -1493,6 +1501,63 @@ mod observer_tests {
         observers.remove_token_observer_by_id(6);
         assert_eq!(observers.list.len(), 1);
         assert_eq!(observers.list[0].id, 5);
+    }
+
+    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: every id of the batch has its observer removed
+    /// (0x0051AD3B); the observers whose ids are not in it stay, in their places.
+    #[test]
+    fn process_remove_token_observer_batch_0x0051ac10_removes_each_id() {
+        let mut observers = Observers::default();
+        for id in [5, 6, 7, 8] {
+            observers.add(id, "A.B".into(), 0.0);
+        }
+        observers.process_remove_token_observer_batch(&[Value::Number(8.0), Value::Number(6.0)]);
+        let ids: Vec<i64> = observers.list.iter().map(|o| o.id).collect();
+        assert_eq!(ids, [5, 7]);
+    }
+
+    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: an id no observer holds is passed over
+    /// (`RemoveTokenObserverByID` 0x0051ABC0 does nothing for it) and the ids after it are still removed.
+    #[test]
+    fn process_remove_token_observer_batch_0x0051ac10_passes_over_an_id_not_held() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        observers.add(6, "C.D".into(), 0.0);
+        let batch = [Value::Number(9.0), Value::Number(5.0)];
+        assert!(observers.process_remove_token_observer_batch(&batch));
+        let ids: Vec<i64> = observers.list.iter().map(|o| o.id).collect();
+        assert_eq!(ids, [6]);
+    }
+
+    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: a batch with ids is emptied after (its size set to 0,
+    /// 0x0051AD6B), so the caller is told to empty it.
+    #[test]
+    fn process_remove_token_observer_batch_0x0051ac10_empties_a_batch_with_ids() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        assert!(observers.process_remove_token_observer_batch(&[Value::Number(5.0)]));
+    }
+
+    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: an empty batch (size 0, 0x0051AC79) does nothing: no
+    /// observer is removed and the variable is not written.
+    #[test]
+    fn process_remove_token_observer_batch_0x0051ac10_leaves_an_empty_batch() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        assert!(!observers.process_remove_token_observer_batch(&[]));
+        assert_eq!(observers.list.len(), 1);
+    }
+
+    /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10 removes by id, the batch's own ids (`AddTokenObserverWithID`
+    /// 0x0051A4A0): an `AddTokenObserver` observer is removed by the id that call gave back.
+    #[test]
+    fn process_remove_token_observer_batch_0x0051ac10_removes_a_labelled_observer_by_its_id() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("a".into()), "A.B");
+        observers.add(5, "C.D".into(), 0.0);
+        observers.process_remove_token_observer_batch(&[Value::Number(a as f64)]);
+        let ids: Vec<i64> = observers.list.iter().map(|o| o.id).collect();
+        assert_eq!(ids, [5]);
     }
 
     /// `GuiMovie::HasTokenObserver` 0x00519340: with no observers held (the map's size 0, 0x00519346) no label is held, so
