@@ -456,6 +456,62 @@ mod tests {
         );
     }
 
+    /// 0x004D4B80: a dot of 1 or more is exactly 0 (`FLDZ` at 0x004D4BBD, kept by `TEST AH, 0x41`), not acos of a
+    /// rounded dot.
+    #[test]
+    fn angle_between_unit_0x004d4b80_is_zero_at_a_dot_of_one_or_more() {
+        assert_eq!(Vec3::X.angle_between_unit(Vec3::X), 0.0);
+        let v = Vec3::new(0.6, 0.0, 0.8);
+        assert_eq!(v.angle_between_unit(v), 0.0);
+        assert_eq!(Vec3::new(2.0, 0.0, 0.0).angle_between_unit(Vec3::X), 0.0);
+    }
+
+    /// 0x004D4B80: a dot of -1 or less is exactly the float pi at 0x00AF0E40 (0x004D4BCC).
+    #[test]
+    fn angle_between_unit_0x004d4b80_is_pi_at_a_dot_of_minus_one_or_less() {
+        assert_eq!(Vec3::X.angle_between_unit(-Vec3::X), std::f32::consts::PI);
+        assert_eq!(
+            Vec3::new(0.0, -3.0, 0.0).angle_between_unit(Vec3::Y),
+            std::f32::consts::PI
+        );
+    }
+
+    /// 0x004D4B80: a dot below 1 in size goes to `_CIacos` (CALL 0x008E5ED0 at 0x004D4BDB): acos of the dot rounded to a
+    /// float (y, then x, then z, stored at 0x004D4B9C), the result rounded to a float (0x004D4BE0).
+    #[test]
+    fn angle_between_unit_0x004d4b80_is_acos_of_the_float_dot_below_one() {
+        assert_eq!(Vec3::X.angle_between_unit(Vec3::Y), std::f32::consts::FRAC_PI_2);
+        let sixty = Vec3::new(0.5, 0.75f32.sqrt(), 0.0);
+        let angle = sixty.angle_between_unit(Vec3::X);
+        assert_eq!(angle, 0.5f64.acos() as f32);
+        assert!((angle - std::f32::consts::FRAC_PI_3).abs() < 1e-6);
+        let (a, b) = (Vec3::new(0.6, 0.0, 0.8), Vec3::new(0.0, 0.6, 0.8));
+        let dot = a.y * b.y + a.x * b.x + a.z * b.z;
+        assert_eq!(a.angle_between_unit(b), f64::from(dot).acos() as f32);
+    }
+
+    /// 0x004D4B80 does not normalise: the raw dot decides, so the zero vector is acos(0), a right angle, and a long
+    /// vector's dot past 1 is 0 or pi whatever its true angle.
+    #[test]
+    fn angle_between_unit_0x004d4b80_takes_the_raw_dot_unnormalised() {
+        assert_eq!(Vec3::ZERO.angle_between_unit(Vec3::Y), std::f32::consts::FRAC_PI_2);
+        assert_eq!(Vec3::ZERO.angle_between_unit(Vec3::ZERO), std::f32::consts::FRAC_PI_2);
+        assert_eq!(Vec3::new(3.0, 3.0, 0.0).angle_between_unit(Vec3::X), 0.0);
+        assert_eq!(
+            Vec3::new(-3.0, 3.0, 0.0).angle_between_unit(Vec3::X),
+            std::f32::consts::PI
+        );
+        let half = Vec3::new(0.5, 0.0, 0.0);
+        assert_eq!(half.angle_between_unit(Vec3::X), 0.5f64.acos() as f32);
+    }
+
+    /// 0x004D4B80: a NaN dot makes the compare at 0x004D4BB0 unordered, C0 set, so it goes to acos and gives NaN.
+    #[test]
+    fn angle_between_unit_0x004d4b80_gives_nan_for_a_nan_dot() {
+        assert!(Vec3::new(f32::NAN, 0.0, 0.0).angle_between_unit(Vec3::X).is_nan());
+        assert!(Vec3::X.angle_between_unit(Vec3::new(0.0, 0.0, f32::NAN)).is_nan());
+    }
+
     /// 0x00451A30: a squared length of 1e-6 or less, zero included, is (1, 0, 0); a longer vector is unit; a NaN is scaled.
     #[test]
     fn normalized_gives_unit_x_at_or_under_the_epsilon() {
