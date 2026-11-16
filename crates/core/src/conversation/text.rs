@@ -178,24 +178,78 @@ mod tests {
         assert_eq!(reply_icon_label(Some((0, None)), |_| None), "?");
     }
 
-    /// `AddResponse` 0x00690810: an empty reply's icon is 0 and its text the continue's; a reply with an icon above 0 has
-    /// its label in brackets before its text (0x00690921 to 0x006909E1).
+    /// `AddResponse` 0x00690810: a reply with empty text is added with icon 0 whatever its own (0x006908EF to 0x00690ABC,
+    /// PUSH 0 at 0x00690AFF and 0x00690B0E), and no label is asked for.
     #[test]
-    fn add_response_0x00690810_brackets_the_icons_label_and_empties_an_empty_replys_icon() {
-        let label = |_: i32| Some("Persuade".to_owned());
+    fn add_response_0x00690810_an_empty_reply_has_icon_zero() {
         let shown = || "(Continue.)".to_owned();
         assert_eq!(
-            reply_text(String::new(), 5, label, shown),
+            reply_text(String::new(), 5, |_| panic!("an empty reply asks for no label"), shown),
             ("(Continue.)".to_owned(), 0)
         );
         assert_eq!(
-            reply_text("Why?".to_owned(), 3, label, shown),
+            reply_text(String::new(), -3, |_| None, shown),
+            ("(Continue.)".to_owned(), 0)
+        );
+    }
+
+    /// `AddResponse` 0x00690810: an empty reply's text is the continue text when the dialog's +0x1B4 is set (string
+    /// 0x2C3AA, 0x00690AD3), else the empty string (0x00690B10): exactly what `continue_text` gives, nothing added.
+    #[test]
+    fn add_response_0x00690810_an_empty_reply_shows_the_continue_text_or_nothing() {
+        assert_eq!(
+            reply_text(String::new(), 0, |_| None, || "(Continue.)".to_owned()),
+            ("(Continue.)".to_owned(), 0)
+        );
+        assert_eq!(reply_text(String::new(), 0, |_| None, String::new), (String::new(), 0));
+    }
+
+    /// `AddResponse` 0x00690810: index -1 reads no line (0x00690860 JZ skips GetLineLocString), so its text is the empty
+    /// LocString's and it is an empty reply: icon 0 and the continue text.
+    #[test]
+    fn add_response_0x00690810_index_minus_one_is_an_empty_reply() {
+        let no_line_text = String::new();
+        assert_eq!(
+            reply_text(
+                no_line_text,
+                0,
+                |_| panic!("-1 asks for no label"),
+                || "(Continue.)".to_owned()
+            ),
+            ("(Continue.)".to_owned(), 0)
+        );
+    }
+
+    /// `AddResponse` 0x00690810: text with an icon above 0 shows "(" + its label + ") " + its text and keeps the icon
+    /// (0x0069092E, 0x0069096C, 0x006909AC, 0x006909CA, 0x006909E6).
+    #[test]
+    fn add_response_0x00690810_an_icon_above_zero_brackets_its_label_before_the_text() {
+        let label = |icon: i32| {
+            assert_eq!(icon, 3);
+            Some("Persuade".to_owned())
+        };
+        assert_eq!(
+            reply_text("Why?".to_owned(), 3, label, || panic!("text asks for no continue")),
             ("(Persuade) Why?".to_owned(), 3)
         );
-        assert_eq!(reply_text("Why?".to_owned(), 0, label, shown), ("Why?".to_owned(), 0));
         assert_eq!(
-            reply_text("Why?".to_owned(), 3, |_| None, shown),
-            ("Why?".to_owned(), 3)
+            reply_text("Why?".to_owned(), 1, |_| Some(String::new()), String::new),
+            ("() Why?".to_owned(), 1)
+        );
+    }
+
+    /// `AddResponse` 0x00690810: text with icon 0 or below is shown alone, keeps that icon, and asks for no label (0x0069091B
+    /// JLE 0x006909B4).
+    #[test]
+    fn add_response_0x00690810_an_icon_of_zero_or_below_shows_the_text_alone() {
+        let label = |_: i32| -> Option<String> { panic!("no label below icon 1") };
+        assert_eq!(
+            reply_text("Why?".to_owned(), 0, label, String::new),
+            ("Why?".to_owned(), 0)
+        );
+        assert_eq!(
+            reply_text("Why?".to_owned(), -2, label, String::new),
+            ("Why?".to_owned(), -2)
         );
     }
 
