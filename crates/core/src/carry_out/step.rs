@@ -828,9 +828,9 @@ fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
     if let Some(target) = c.talking.take() {
         match c.talk_face.take() {
             // Sub-action 40 after the walk to the spot (0x007452A0): TurnToPoint (0x007A6AF0) turns toward the target's place,
-            // `TurnToward` (0x007A51F0) on the normalised way to it, and the talk follows the turn.
+            // `TurnToward` (0x007A51F0) on the normalised way to it ([`crate::turn_to_point_way`]), and the talk follows the turn.
             Some(point) => {
-                let facing = point - host.here();
+                let facing = crate::turn_to_point_way(point, host.here());
                 let (c, w) = host.parts();
                 // Its first run (`TurnToward` 0x007A51F0, `turn_run`): done within a degree, -8 over it disabled.
                 match turn_run(cx.f, object, w.orientation, facing) {

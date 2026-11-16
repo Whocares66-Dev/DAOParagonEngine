@@ -144,7 +144,7 @@ pub use combat::attack::{
 pub use combat::attack::{
     LUNGE_MS, NO_SHOOTER, PENDING_TURN_BLEND, PENDING_TURN_LEFT, PENDING_TURN_RIGHT, PLAY_REFUSED, PendingTurn,
     attack_pending_turn, forced_result, merge_attack_results, movement_disabled, swing_key, swing_lunge, swing_results,
-    turn_attack_wanted, turn_goal, turn_to_object_way,
+    turn_attack_wanted, turn_goal, turn_to_object_way, turn_to_point_way,
 };
 pub use combat::deathblow::{DeathblowHost, DeathblowStarted, deathblow_bind, deathblow_start};
 pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown, get_corpse_limit};

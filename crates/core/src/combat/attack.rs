@@ -991,6 +991,15 @@ pub fn turn_to_object_way(goal: Vec3, here: Vec3) -> Vec3 {
     (goal - here).normalized()
 }
 
+/// The way `CSSubActionHandler::TurnToPoint` (sub-action 40, 0x007A6AF0) hands `TurnToward` (0x007A51F0, the call at
+/// 0x007A6B79): from the owner at `here` (its +0x120) to the sub-action's vector 0 `point` (`CDataArrays::GetVector`
+/// 0x00A59F10; `SUBPS` at 0x007A6B5B), made unit by `Vector3::Normalized` (0x00451A30, the call at 0x007A6B64), as
+/// [`turn_to_object_way`] makes its own. A point within 0.001 m of the owner is so the way +x, turned toward, not done at
+/// once by `TurnToward`'s test of a way of no length.
+pub fn turn_to_point_way(point: Vec3, here: Vec3) -> Vec3 {
+    (point - here).normalized()
+}
+
 /// The clips of `AttackPendingTurn`'s turn: 179 for a target on the right, 180 on the left.
 pub const PENDING_TURN_RIGHT: i32 = 0xB3;
 pub const PENDING_TURN_LEFT: i32 = 0xB4;
@@ -7015,6 +7024,57 @@ mod combat_tests {
         f.data = Some(&disabled);
         let goal = crate::turn_goal(&f, me, target).unwrap();
         let way = crate::turn_to_object_way(goal, Vec3::ZERO);
+        assert_eq!(turn_toward_run(&mut f, me, way, Vec3::Y.to_angle()), TurnRun::Done);
+        assert_eq!(turn_toward_run(&mut f, me, way, Vec3::X.to_angle()), TurnRun::Turning);
+        assert_eq!(
+            turn_toward_run(&mut f, held, way, Vec3::X.to_angle()),
+            TurnRun::Disabled
+        );
+    }
+
+    /// `TurnToPoint` (0x007A6AF0): the way handed to `TurnToward` is vector 0 less the owner's place (`SUBPS` at 0x007A6B5B),
+    /// made unit by `Vector3::Normalized` (0x007A6B64) with its z kept, so a point above the owner shortens its level part.
+    #[test]
+    fn turn_to_point_0x007a6af0_the_way_is_the_unit_way_from_the_owner() {
+        let way = crate::turn_to_point_way(Vec3::new(4.0, 6.0, 1.0), Vec3::new(1.0, 2.0, 1.0));
+        assert!((way - Vec3::new(0.6, 0.8, 0.0)).length() < 1e-6, "{way:?}");
+        let far = crate::turn_to_point_way(Vec3::new(31.0, 42.0, 1.0), Vec3::new(1.0, 2.0, 1.0));
+        assert!((far - Vec3::new(0.6, 0.8, 0.0)).length() < 1e-6, "{far:?}");
+        let slant = crate::turn_to_point_way(Vec3::new(4.0, 2.0, 5.0), Vec3::new(1.0, 2.0, 1.0));
+        assert!((slant - Vec3::new(0.6, 0.0, 0.8)).length() < 1e-6, "{slant:?}");
+    }
+
+    /// `TurnToPoint` (0x007A6AF0): a point on the owner, or within 0.001 m of it, is the way +x (`Normalized`'s answer for a
+    /// squared length of 1e-6 or less), and `TurnToward` turns toward it rather than being done at once as it is for a way
+    /// of no length (0x007A521F).
+    #[test]
+    fn turn_to_point_0x007a6af0_a_point_on_the_owner_turns_toward_plus_x() {
+        let (mut w, area) = world();
+        let me = armed(&mut w, area, 1, None);
+        let here = Vec3::new(2.0, 3.0, 0.0);
+        assert_eq!(crate::turn_to_point_way(here, here), Vec3::X);
+        assert_eq!(
+            crate::turn_to_point_way(here + Vec3::new(0.0005, 0.0, 0.0005), here),
+            Vec3::X
+        );
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&PLAIN);
+        let way = crate::turn_to_point_way(here, here);
+        assert_eq!(turn_toward_run(&mut f, me, way, Vec3::Y.to_angle()), TurnRun::Turning);
+        assert_eq!(turn_toward_run(&mut f, me, way, Vec3::X.to_angle()), TurnRun::Done);
+    }
+
+    /// `TurnToPoint` (0x007A6AF0) answers what `TurnToward` (the call at 0x007A6B79) answers over the unit way to its point:
+    /// done facing it within a degree, turning over one, -8 over one with the effects' bit 2.
+    #[test]
+    fn turn_to_point_0x007a6af0_answers_what_turn_toward_answers() {
+        let (mut w, area) = world();
+        let me = armed(&mut w, area, 1, None);
+        let held = armed(&mut w, area, 4, None);
+        let disabled = Tables { flags: 2 };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&disabled);
+        let way = crate::turn_to_point_way(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO);
         assert_eq!(turn_toward_run(&mut f, me, way, Vec3::Y.to_angle()), TurnRun::Done);
         assert_eq!(turn_toward_run(&mut f, me, way, Vec3::X.to_angle()), TurnRun::Turning);
         assert_eq!(
