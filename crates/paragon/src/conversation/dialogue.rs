@@ -1763,17 +1763,14 @@ fn choose(
     // The timer's tail (0x0068E1C7): while it is not below 0 it runs down by the frame; at 0 or less the replies are offered
     // (0x0068E1FD).
     playing.timer.tick(dt);
-    let Some(reply) = take.and_then(|i| playing.replies.get(i).copied()) else {
-        return;
-    };
-    // The reply as `TakeReply` has it (0x0068D8F0): -1 is the line's own continue, which is logged and goes on (`Advance(-1)`).
-    let reply = (reply != rules::NO_REPLY).then_some(reply);
-    // A reply with text goes to the journal (AddPlayerConversationLine 0x006F26B0).
-    if let Some(r) = reply.and_then(|r| line(&playing.conversation, r))
-        && !run.talks.text(r.text).is_empty()
-    {
-        run.world.0.journal.add_player_line(r.text);
-    }
+    // The reply as `TakeReply` has it (0x0068D8F0, `Playing::take_reply`): -1 is the line's own continue, which goes on
+    // (`Advance(-1)`); a reply with text is journalled; the next line shown is voiced afresh, the same line again too.
+    let Some(index) = take else { return };
+    let text_empty = |id: u32| talks.text(id).is_empty();
+    let taken = playing
+        .state
+        .take_reply(&mut run.world.0, &lines_of(&playing.conversation), &text_empty, index);
+    let Some(reply) = taken else { return };
     let at = playing.line;
     let next = advance(
         &mut run,

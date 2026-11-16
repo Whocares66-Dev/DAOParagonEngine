@@ -419,6 +419,38 @@ impl Playing {
         self.offering(held) && !self.lockout.locked()
     }
 
+    /// `GameModeDialog::TakeReply` (0x0068D8F0): the offered reply `index` taken, as the update (0x0068DDF7), a Skip's first
+    /// empty reply (0x0068DD20) and a script's `SENDDIALOGREPLY` take it. Answers the reply that `Conversation::Advance`
+    /// (0x007F1910, the caller's) goes on with, [`None`] for the line's own continue (-1, 0x0068D9FE), or no answer for an
+    /// index past the offered replies (0x0068D9DC: nothing journalled, nothing advanced). A reply line whose text is not
+    /// empty (`text_empty`, the talk tables; `LocString::GetText`'s length tested at 0x0068DB6E) is added to the journal as
+    /// the player's (`Journal::AddPlayerConversationLine` 0x006F26B0, CALL at 0x0068DB86).
+    ///
+    /// Before that it stops the last line's speaker's voice (`AnimBase::StopVoice` 0x00A5D360, CALL at 0x0068D987) and,
+    /// for a line marked RevertAnim (+0x2C8), plays its pause (row 1, 0x0068D9B5), the line having had no cut (+0x20C,
+    /// 0x0068D93D): the host does both as the next line's voice is asked for, or as the conversation ends. So the voice
+    /// asked for is forgotten here, and the line shown next is voiced again even where the reply leads back to the same
+    /// line (its `ShowLine` 0x0068E250 runs again in full).
+    pub fn take_reply<L: Line>(
+        &mut self,
+        world: &mut World,
+        lines: &[Option<L>],
+        text_empty: &dyn Fn(u32) -> bool,
+        index: usize,
+    ) -> Option<Option<u32>> {
+        let reply = *self.replies.get(index)?;
+        self.voiced = None;
+        let reply = (reply != super::NO_REPLY).then_some(reply);
+        if let Some(text) = reply
+            .and_then(|r| super::line_at(lines, r))
+            .map(|r| r.text())
+            .filter(|&t| !text_empty(t))
+        {
+            world.journal.add_player_line(text);
+        }
+        Some(reply)
+    }
+
     /// A reply chosen, index `index` of the offered ones (`HandleMessage_SelectResponseMessage` 0x0068D050): refused while
     /// the lockout runs (0x0068D0A6), or where the reply has no text and the line shows no "(Continue.)" (`continue_text`,
     /// +0x1B4; `offered` as [`super::handle_select_response_message`] takes it); else `QueueReply` (0x0068D020) writes it to
@@ -1025,6 +1057,129 @@ mod tests {
         assert!(!playing.select_reply(false, &empty, 0));
         assert!(playing.select_reply(true, &empty, 0));
         assert_eq!(playing.queued, Some(0));
+    }
+
+    /// Lines for `TakeReply`: 0 the NPC line, 1 a reply with text leading to the NPC line 3, 2 a reply with no text and no
+    /// child, 3 an NPC line.
+    fn reply_lines() -> Vec<Option<L>> {
+        vec![
+            Some(L {
+                text: 5,
+                children: vec![1, 2],
+                ..Default::default()
+            }),
+            Some(L {
+                player: true,
+                text: 7,
+                children: vec![3],
+                ..Default::default()
+            }),
+            Some(L {
+                player: true,
+                text: 0,
+                ..Default::default()
+            }),
+            Some(L {
+                text: 9,
+                ..Default::default()
+            }),
+        ]
+    }
+
+    /// A world with its conversation's journal record opened (`BeginConversationRecord`), and a conversation at line 0
+    /// offering `replies`.
+    fn taking(replies: Vec<u32>) -> (World, Playing) {
+        let mut world = World::default();
+        world.journal.begin_conversation();
+        let mut playing = playing_of(9, 1);
+        playing.replies = replies;
+        (world, playing)
+    }
+
+    /// `GameModeDialog::TakeReply` 0x0068D8F0: the reply at the index is the one Advance goes on with (0x0068DBC1).
+    #[test]
+    fn take_reply_0x0068d8f0_answers_the_offered_reply_at_the_index() {
+        let lines = reply_lines();
+        let (mut world, mut playing) = taking(vec![1, 2]);
+        assert_eq!(playing.take_reply(&mut world, &lines, &text_empty, 1), Some(Some(2)));
+        assert_eq!(playing.take_reply(&mut world, &lines, &text_empty, 0), Some(Some(1)));
+    }
+
+    /// `GameModeDialog::TakeReply` 0x0068D8F0: the -1 continue (0x0068D9FE) is taken as no reply line, so Advance(-1) goes on
+    /// through the line's own children, and nothing is journalled (the branch at 0x0068DA67 not taken).
+    #[test]
+    fn take_reply_0x0068d8f0_takes_the_continue_as_no_reply_and_journals_nothing() {
+        let lines = reply_lines();
+        let (mut world, mut playing) = taking(vec![crate::conversation::NO_REPLY]);
+        assert_eq!(playing.take_reply(&mut world, &lines, &text_empty, 0), Some(None));
+        assert!(world.journal.conversations[0].is_empty());
+    }
+
+    /// `GameModeDialog::TakeReply` 0x0068D8F0: an index at or past the offered replies takes nothing (0x0068D9DC to the end
+    /// at 0x0068DBDA): no answer for Advance, no journal line, and the voice asked for is kept.
+    #[test]
+    fn take_reply_0x0068d8f0_past_the_offered_replies_takes_nothing() {
+        let lines = reply_lines();
+        let (mut world, mut playing) = taking(vec![1]);
+        playing.voiced = Some(0);
+        assert_eq!(playing.take_reply(&mut world, &lines, &text_empty, 1), None);
+        assert_eq!(playing.voiced, Some(0));
+        assert!(world.journal.conversations[0].is_empty());
+        let (mut world, mut none) = taking(Vec::new());
+        assert_eq!(none.take_reply(&mut world, &lines, &text_empty, 0), None);
+    }
+
+    /// `GameModeDialog::TakeReply` 0x0068D8F0: a reply whose text is not empty (0x0068DB6E) is added to the journal as the
+    /// player's line (`AddPlayerConversationLine` 0x006F26B0 at 0x0068DB86: speaker 0, the reply flag set); one with empty
+    /// text is not.
+    #[test]
+    fn take_reply_0x0068d8f0_journals_a_reply_with_text_only() {
+        let lines = reply_lines();
+        let (mut world, mut playing) = taking(vec![1, 2]);
+        playing.take_reply(&mut world, &lines, &text_empty, 1);
+        assert!(world.journal.conversations[0].is_empty(), "no text, no journal line");
+        playing.take_reply(&mut world, &lines, &text_empty, 0);
+        assert_eq!(world.journal.conversations[0], [[0, 7, 1]]);
+    }
+
+    /// `GameModeDialog::TakeReply` 0x0068D8F0: the reply taken goes to `Conversation::Advance` (0x007F1910, CALL at
+    /// 0x0068DBCA); a reply leading to an NPC line goes on there, and one leading nowhere answers false, which ends the
+    /// conversation (`MarkFinished` 0x0068D810 at 0x0068DBD5).
+    #[test]
+    fn take_reply_0x0068d8f0_advances_with_the_reply_and_ends_where_advance_fails() {
+        let lines = reply_lines();
+        let (mut world, mut playing) = taking(vec![1, 2]);
+        let mut scripts = Ran::default();
+        for (index, next) in [(0, Some(3)), (1, None)] {
+            let reply = playing.take_reply(&mut world, &lines, &text_empty, index).unwrap();
+            let went = crate::conversation::advance(
+                &mut world,
+                &mut scripts,
+                9,
+                &lines,
+                &mut playing.once,
+                0,
+                playing.line,
+                reply,
+                false,
+            );
+            assert_eq!(went, next);
+        }
+    }
+
+    /// `GameModeDialog::TakeReply` 0x0068D8F0 stops the last speaker's voice (`StopVoice` at 0x0068D987) and plays its revert
+    /// (0x0068D9B5) whatever the next line is, and `ShowLine` 0x0068E250 then voices that line in full: a reply taken
+    /// forgets the voice asked for, so a reply leading back to the same line has it voiced again.
+    #[test]
+    fn take_reply_0x0068d8f0_has_the_next_line_voiced_again_even_the_same_one() {
+        let lines = reply_lines();
+        let (mut world, mut playing) = taking(vec![1, crate::conversation::NO_REPLY]);
+        playing.voiced = Some(playing.line);
+        playing.take_reply(&mut world, &lines, &text_empty, 0);
+        assert_eq!(playing.voiced, None);
+        playing.voiced = Some(playing.line);
+        playing.take_reply(&mut world, &lines, &text_empty, 1);
+        assert_eq!(playing.voiced, None, "the continue too");
     }
 
     /// `GameModeDialog::Leave` 0x006910D0 drops a queued reply (+0x254 set to -1 at 0x00691142): the slot is the conversation's
