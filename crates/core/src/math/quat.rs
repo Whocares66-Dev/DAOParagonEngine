@@ -360,19 +360,21 @@ impl Quat {
     }
 }
 
-/// `Quaternion::Multiply` (0x004CB640): the turn `r` first, then `self`. Each component's four products are summed in the
-/// exe's order: x as ((y r.z + r.x w) + x r.w) - z r.y, y as z r.x + (y r.w + (r.y w - r.z x)), z as z r.w + ((r.y x + r.z w)
-/// - y r.x), w as ((w r.w - x r.x) - r.y y) - z r.z.
+/// `Quaternion::Multiply` (0x004CB640): the turn `r` first, then `self`. Each component's four products stay on the x87
+/// stack, exact, and are summed there in the exe's order, rounded to a float once at its store (0x004CB668, 0x004CB686,
+/// 0x004CB6A5, 0x004CB6C4): x as ((x r.w + r.x w) + y r.z) - z r.y, y as ((r.y w - r.z x) + y r.w) + z r.x, z as
+/// ((r.z w + r.y x) - y r.x) + z r.w, w as ((w r.w - x r.x) - r.y y) - z r.z.
 impl Mul for Quat {
     type Output = Self;
 
     fn mul(self, r: Self) -> Self {
-        let Self { x, y, z, w } = self;
+        let [x, y, z, w] = self.to_array().map(f64::from);
+        let [rx, ry, rz, rw] = r.to_array().map(f64::from);
         Self::from_xyzw(
-            ((y * r.z + r.x * w) + x * r.w) - z * r.y,
-            z * r.x + (y * r.w + (r.y * w - r.z * x)),
-            z * r.w + ((r.y * x + r.z * w) - y * r.x),
-            ((w * r.w - x * r.x) - r.y * y) - z * r.z,
+            (((x * rw + rx * w) + y * rz) - z * ry) as f32,
+            (((ry * w - rz * x) + y * rw) + z * rx) as f32,
+            (((rz * w + ry * x) - y * rx) + z * rw) as f32,
+            (((w * rw - x * rx) - ry * y) - z * rz) as f32,
         )
     }
 }
@@ -654,33 +656,65 @@ mod tests {
         let one_by_one = about_z.rotate(about_x.rotate(v));
         assert!((both - one_by_one).length() < 1e-6);
         assert!(((about_x * about_z).rotate(v) - both).length() > 0.5);
-        assert_eq!(Quat::IDENTITY * about_z, about_z);
-        assert_eq!(about_z * Quat::IDENTITY, about_z);
     }
 
-    /// 0x004CB640's own sums: each component's four products in the exe's order, to the bit.
+    /// 0x004CB640: the identity on either side gives the other operand, to the bit.
     #[test]
-    fn multiply_sums_in_the_exes_order() {
+    fn multiply_by_the_identity_is_the_other_operand() {
+        let q = Quat::from_xyzw(0.1, -0.7, 0.3, 0.64);
+        assert_eq!(Quat::IDENTITY * q, q);
+        assert_eq!(q * Quat::IDENTITY, q);
+    }
+
+    /// 0x004CB640 is the Hamilton product: i j = k, j i = -k, j k = i, k i = j, i i = -1.
+    #[test]
+    fn multiply_is_the_hamilton_product() {
+        let (i, j, k) = (
+            Quat::from_xyzw(1.0, 0.0, 0.0, 0.0),
+            Quat::from_xyzw(0.0, 1.0, 0.0, 0.0),
+            Quat::from_xyzw(0.0, 0.0, 1.0, 0.0),
+        );
+        assert_eq!(i * j, k);
+        assert_eq!(j * i, Quat::from_xyzw(0.0, 0.0, -1.0, 0.0));
+        assert_eq!(j * k, i);
+        assert_eq!(k * i, j);
+        assert_eq!(i * i, Quat::from_xyzw(0.0, 0.0, 0.0, -1.0));
+        let (a, b) = (Quat::from_xyzw(1.0, 2.0, 3.0, 4.0), Quat::from_xyzw(5.0, 6.0, 7.0, 8.0));
+        assert_eq!(a * b, Quat::from_xyzw(24.0, 48.0, 48.0, -6.0));
+    }
+
+    /// 0x004CB640: each component's four products summed on the x87 stack in the exe's order and stored as a float once
+    /// (0x004CB668, 0x004CB686, 0x004CB6A5, 0x004CB6C4), to the bit.
+    #[test]
+    fn multiply_sums_in_the_exes_order_and_rounds_once() {
         let (a, b) = (
             Quat::from_xyzw(0.1, -0.7, 0.3, 0.64),
             Quat::from_xyzw(-0.45, 0.2, 0.81, 0.3),
         );
+        let [x, y, z, w] = a.to_array().map(f64::from);
+        let [rx, ry, rz, rw] = b.to_array().map(f64::from);
         let q = a * b;
         assert_eq!(
-            q.x.to_bits(),
-            (((a.y * b.z + b.x * a.w) + a.x * b.w) - a.z * b.y).to_bits()
+            q.to_array().map(f32::to_bits),
+            [
+                ((((x * rw + rx * w) + y * rz) - z * ry) as f32).to_bits(),
+                ((((ry * w - rz * x) + y * rw) + z * rx) as f32).to_bits(),
+                ((((rz * w + ry * x) - y * rx) + z * rw) as f32).to_bits(),
+                ((((w * rw - x * rx) - ry * y) - z * rz) as f32).to_bits(),
+            ]
+        );
+    }
+
+    /// 0x004CB640 normalises nothing: the product's length is the product of the lengths.
+    #[test]
+    fn multiply_takes_the_quaternions_as_given() {
+        assert_eq!(
+            Quat::from_xyzw(0.0, 0.0, 0.0, 2.0) * Quat::from_xyzw(0.0, 0.0, 0.0, 3.0),
+            Quat::from_xyzw(0.0, 0.0, 0.0, 6.0)
         );
         assert_eq!(
-            q.y.to_bits(),
-            (a.z * b.x + (a.y * b.w + (b.y * a.w - b.z * a.x))).to_bits()
-        );
-        assert_eq!(
-            q.z.to_bits(),
-            (a.z * b.w + ((b.y * a.x + b.z * a.w) - a.y * b.x)).to_bits()
-        );
-        assert_eq!(
-            q.w.to_bits(),
-            (((a.w * b.w - a.x * b.x) - b.y * a.y) - a.z * b.z).to_bits()
+            Quat::from_xyzw(2.0, 0.0, 0.0, 0.0) * Quat::from_xyzw(0.0, 3.0, 0.0, 0.0),
+            Quat::from_xyzw(0.0, 0.0, 6.0, 0.0)
         );
     }
 
