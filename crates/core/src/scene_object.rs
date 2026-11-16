@@ -1163,7 +1163,7 @@ mod tests {
         assert_eq!(f.get_flags(), SHOWN | PROXY_ONLY);
     }
 
-    /// Setting a bit `OnFlagsChanged` does not read (the seen bit, 0x100) asks for nothing.
+    /// Setting a bit `OnFlagsChanged` does not read (the seen bit 0x20, the bit 0x100) asks for nothing.
     #[test]
     fn set_flag_bits_of_another_bit_asks_nothing() {
         let empty = FlagsChanged {
@@ -1174,6 +1174,83 @@ mod tests {
         assert_eq!(f.set_flag_bits(VISIBLE), empty);
         assert_eq!(f.set_flag_bits(FLAG_0X100), empty);
         assert_eq!(f.get_flags(), SHOWN | VISIBLE | FLAG_0X100);
+    }
+
+    /// `ClearFlagBits` (0x00549660) ANDs the inverted mask into the word (0x0054966A, 0x0054966C): the mask's bits go
+    /// off, every other bit stays, and a mask bit already off stays off.
+    #[test]
+    fn clear_flag_bits_takes_the_mask_off_the_word() {
+        let mut f = ObjectFlags(0x8000_0111);
+        f.clear_flag_bits(0x0000_0013);
+        assert_eq!(f.get_flags(), 0x8000_0100);
+        f.clear_flag_bits(0);
+        assert_eq!(f.get_flags(), 0x8000_0100);
+    }
+
+    /// A mask with no bit on in the word leaves it as it was and asks `OnFlagsChanged` nothing (the CMP at 0x0054966E
+    /// and JZ to the RET at 0x00549676), even when the mask names flags 1, 2 and 0x4000.
+    #[test]
+    fn clear_flag_bits_of_bits_already_off_asks_nothing() {
+        let mut f = ObjectFlags(0x100);
+        assert_eq!(f.clear_flag_bits(SHOWN | SUPPRESSED | PROXY_ONLY), None);
+        assert_eq!(f.get_flags(), 0x100);
+    }
+
+    /// Clearing flag 1 or 2 where it was on asks `OnFlagsChanged` with the old word, whose verdict is read from the whole
+    /// new word (hidden unless it has 1 and lacks 2), and the proxy is synced.
+    #[test]
+    fn clear_flag_bits_of_shown_or_suppressed_gives_the_nodes_verdict() {
+        let mut f = ObjectFlags(SHOWN | SUPPRESSED);
+        assert_eq!(
+            f.clear_flag_bits(SUPPRESSED),
+            Some(FlagsChanged {
+                nodes_hidden: Some(false),
+                sync_proxy: true
+            })
+        );
+        assert_eq!(
+            f.clear_flag_bits(SHOWN),
+            Some(FlagsChanged {
+                nodes_hidden: Some(true),
+                sync_proxy: true
+            })
+        );
+        let mut g = ObjectFlags(SHOWN | SUPPRESSED);
+        assert_eq!(
+            g.clear_flag_bits(SHOWN),
+            Some(FlagsChanged {
+                nodes_hidden: Some(true),
+                sync_proxy: true
+            })
+        );
+    }
+
+    /// Clearing only flag 0x4000, flags 1 and 2 as they were, syncs the proxy and gives the nodes no verdict.
+    #[test]
+    fn clear_flag_bits_of_proxy_only_syncs_only_the_proxy() {
+        let mut f = ObjectFlags(SHOWN | PROXY_ONLY);
+        assert_eq!(
+            f.clear_flag_bits(PROXY_ONLY),
+            Some(FlagsChanged {
+                nodes_hidden: None,
+                sync_proxy: true
+            })
+        );
+        assert_eq!(f.get_flags(), SHOWN);
+    }
+
+    /// Clearing a bit that is on but that `OnFlagsChanged` does not read changes the word, so it is asked, and the
+    /// answer is empty.
+    #[test]
+    fn clear_flag_bits_of_another_bit_asks_and_gets_nothing() {
+        let mut f = ObjectFlags(SHOWN | VISIBLE | FLAG_0X100);
+        let empty = Some(FlagsChanged {
+            nodes_hidden: None,
+            sync_proxy: false,
+        });
+        assert_eq!(f.clear_flag_bits(VISIBLE), empty);
+        assert_eq!(f.clear_flag_bits(FLAG_0X100), empty);
+        assert_eq!(f.get_flags(), SHOWN);
     }
 
     /// An object flagged new or swapped says so (`TakeNewOrSwappedFlag` 0x00542A70: the test at 0x00542A81).
