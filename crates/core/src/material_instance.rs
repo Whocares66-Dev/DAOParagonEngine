@@ -78,8 +78,8 @@ pub fn apply_pass_parameters<R, V>(
 ///
 /// Left: 0x004FF3FB, 0x00506D8C-0x00506DFB: the names' registry (`MaterialParameterNames::Get` 0x00506CD0), which
 /// gives an unknown name a new id under its lock; a name is its own id here, so there is none to grow. 0x004F2F2A: the
-/// table is a `std::map` by id, here its names. 0x004F2F4F: the found node `MapTryFind` also hands back, which this
-/// function does not read.
+/// table is a `std::map` by id, here its names. 0x004F2F4F: the found node `MapTryFind` also hands back at +0 and +4
+/// of its record, of which 0x004FF420 takes the byte at +8 alone.
 pub fn has_float_parameter<'a>(table: impl IntoIterator<Item = &'a str>, name: &str) -> bool {
     table.into_iter().any(|own| own == name)
 }
