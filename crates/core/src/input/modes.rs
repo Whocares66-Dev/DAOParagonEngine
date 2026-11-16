@@ -771,6 +771,47 @@ mod tests {
         assert!(!modes.allows_text("SomeMessage"));
     }
 
+    /// `Bar` (0x0088F860) skips the insert for a text already barred (0x0088F892): barring it twice answers as once.
+    #[test]
+    fn bar_text_twice_leaves_the_same_answers() {
+        let build = |times: usize| {
+            let mut modes = InputModes::default();
+            let open = modes.create("OpenContext");
+            modes.allow_text(open, "X");
+            modes.allow_text(open, "Y");
+            modes.push(open);
+            let bar = modes.create("BarContext");
+            for _ in 0..times {
+                modes.bar_text(bar, "X");
+            }
+            modes.push(bar);
+            modes
+        };
+        let (once, twice) = (build(1), build(2));
+        for text in ["X", "Y", "Z"] {
+            assert_eq!(once.allows_text(text), twice.allows_text(text), "{text}");
+        }
+        assert!(!twice.allows_text("X"));
+        assert!(twice.allows_text("Y"));
+    }
+
+    /// `Bar` (0x0088F860) writes only the group's barred map (+0x5C): its allowed texts still pass, and with it off
+    /// another group lets the barred text through.
+    #[test]
+    fn bar_text_leaves_the_groups_allowed_texts_and_other_groups() {
+        let mut modes = InputModes::default();
+        let group = modes.create("SomeContext");
+        modes.allow_text(group, "AllowedMessage");
+        modes.bar_text(group, "SomeMessage");
+        let other = modes.create("OtherContext");
+        modes.allow_text(other, "SomeMessage");
+        modes.push(group);
+        assert!(modes.allows_text("AllowedMessage"));
+        modes.pop(group);
+        modes.push(other);
+        assert!(modes.allows_text("SomeMessage"));
+    }
+
     /// The walk (0x0088F430) asks the three slots (+0xB0, +0xB4, +0xB8; 0x0088F450-0x0088F48E) and then the set (+0xBC;
     /// 0x0088F4C0-0x0088F58B): a group allowing the text lets it through from any of the four places, alone.
     #[test]
