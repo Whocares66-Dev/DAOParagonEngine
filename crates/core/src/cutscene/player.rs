@@ -1601,6 +1601,23 @@ mod tests {
         assert_eq!(active.get(&linked), Some(&(None, node)));
     }
 
+    /// `ActionLinkToActor::Unlink` (0x007D1150) is each action's own: Reset (0x007D35F0) of one link detaches only its
+    /// model, and another actor's link, still updated, stays on its node.
+    #[test]
+    fn action_link_to_actor_unlink_0x007d1150_detaches_only_the_link_reset() {
+        let (done, live) = (1u32, 2u32);
+        let (node, other_node, parent) = (3u32, 4u32, 5u32);
+        let mut active = HashMap::new();
+        attach_to_object_node(&mut active, done, node, Some(parent), None);
+        attach_to_object_node(&mut active, live, other_node, None, None);
+        assert_eq!(
+            action_link_to_actor_unlink(&mut active, |e| e == live),
+            vec![(done, Some(parent))]
+        );
+        assert_eq!(active.len(), 1);
+        assert_eq!(active.get(&live), Some(&(None, other_node)));
+    }
+
     /// `ActionLinkToActor::Update` (0x007D3CF0) and Unlink (0x007D1150): a link inside its length is updated and stays
     /// attached, kept across updates (no motion-frame reset); at its length (0x007D4015) it is no longer updated and Unlink
     /// detaches it.
