@@ -902,6 +902,34 @@ fn read_meta_area_name_0x006cc130_gives_empty_without_an_area() {
     assert_eq!(Meta::parse(&bytes).expect("reads").area, "");
 }
 
+/// `SaveLoadProxy::ReadMetaSaveName` (0x006CC1D0): the save's name is the metadata's string 0x41A8 (16808), read as
+/// written, and not the area's (16800) or the character's (16807).
+#[test]
+fn read_meta_save_name_0x006cc1d0_reads_the_save_name_string() {
+    let meta = Meta {
+        name: "Before the tower".into(),
+        area: "Lothering".into(),
+        character: "Lyna".into(),
+        ..Default::default()
+    };
+    let bytes = meta.write(None).expect("written");
+    let back = Meta::parse(&bytes).expect("reads");
+    assert_eq!(back.name, "Before the tower");
+}
+
+/// `SaveLoadProxy::ReadMetaSaveName` (0x006CC1D0): with no save name the default L"" (0x006CC1F3) is given: core's blank
+/// metadata leaves 16808 null, and the name reads empty even with an area and character set.
+#[test]
+fn read_meta_save_name_0x006cc1d0_gives_empty_without_a_name() {
+    let meta = Meta {
+        area: "Lothering".into(),
+        character: "Lyna".into(),
+        ..Default::default()
+    };
+    let bytes = meta.write(None).expect("written");
+    assert_eq!(Meta::parse(&bytes).expect("reads").name, "");
+}
+
 /// `SaveGame::WriteMetadata` (0x00648110, 0x41A9 and 0x41AA): the module lists given are written together, an empty override
 /// list too; with no module list the file's ride along.
 #[test]
