@@ -141,11 +141,6 @@ impl ActionKind {
     }
 }
 
-/// The time the clock shows after some seconds: the nearest of the cut's frames.
-pub fn frame_time(seconds: f32, fps: f32) -> f32 {
-    (seconds * fps + 0.5).floor() / fps
-}
-
 /// Whether an action is live at a time, as `Actor::Advance` (0x007DA1E0) tests it before its update: its start no later
 /// than the time plus the double [`SEEK_NEAR`] (`FADD double ptr [0x00B10B98]` at 0x007DA388, `FCOMPP`, the C0 test at
 /// 0x007DA392) and its stop no earlier than the time less it (`FSUB` at 0x007DA3C8, `TEST AH, 0x41` at 0x007DA3D2: equal
@@ -353,11 +348,6 @@ pub fn find_actor_jumped_to_place_at(jumps: &[Vec<(&str, f32, f32)>], tag: &str,
         }
     }
     found
-}
-
-/// `CutscenePlayer::IsObjectBound` (0x007D05B0): whether a bind record (0x4C bytes, the object's id first) holds the object.
-pub fn is_object_bound(records: &[i32], object: i32) -> bool {
-    records.contains(&object)
 }
 
 /// `CutscenePlayer::MoveHenchmanActorsToEnd` (0x007D7E00): the actors whose tag starts `HENCHMAN ` go to the end of the list in
@@ -1148,10 +1138,6 @@ pub fn stage_bounds(
     ))
 }
 
-/// The distances of a cutscene's level-of-detail bands in metres (`GameModeCutscene::SetLodBandEdges` 0x00691E70: 19 and 39,
-/// DAOLib PARTY.md); the explore mode's are 10 and 29. The renderer's LOD choice is the host's.
-pub const LOD_EDGES: [f32; 2] = [19.0, 39.0];
-
 /// `ActionJumpToPlace::OnBind` (0x007CD3C0): once per action after its actor is bound, the jump is made at once (`Update(0, 0)`) when
 /// the action starts at or before 0, so the actor stands there before the first step.
 pub fn jump_applies_at_bind(start: f32) -> bool {
@@ -1329,12 +1315,6 @@ pub fn movie_step(seeking: bool, started: bool, t_local: f32, dt: f32, length: f
     }
 }
 
-/// `ActionSpeakLine::SetPaused` (0x007CE6B0): the line's sound is paused or resumed only when the actor has no facial animation
-/// player and the sound is playing; a face player carries the pause itself. Answers the change to make, `Some(true)` pause.
-pub fn speak_line_pause(has_face_player: bool, sound_playing: bool, paused: bool) -> Option<bool> {
-    (!has_face_player && sound_playing).then_some(paused)
-}
-
 /// The target id that marks a head-tracking action as aimed at the cutscene's henchman: the literal 0xEE6B2800 `ApplyHenchmanActions`
 /// compares each head-tracking action's target (+0x28) with (`CMP dword ptr [EAX + 0x28], 0xee6b2800` at 0x007DF2B1), as a signed
 /// word, -0x1194D800.
@@ -1396,13 +1376,6 @@ pub fn apply_henchman_actions<A: Clone>(
             }
         }
     }
-}
-
-/// `CutscenePlayer::SetBlockingLoad` (0x007CD010), as the exe computes it: a true value ANDs the flags byte (+0x99) with 1 (it
-/// never sets bit 0 itself, and clears the rest), a false one clears bit 0. Bit 0 is read by `AreResourcesLoaded` (0x007D7D50).
-/// Paragon loads a cut's resources at once, so nothing waits on it.
-pub fn set_blocking_load(flags: u8, value: bool) -> u8 {
-    if value { flags & 1 } else { flags & 0xFE }
 }
 
 /// Whether `BindObjectToActor` is told to put the creature back when the cut lets go (`Actor::Bind` 0x007E36B0, at 0x007E3815..
@@ -1480,9 +1453,6 @@ pub fn actor_kept(id: i32) -> bool {
 /// (`EclipseGame` +0x254) replaces 30 when it is not 0.
 pub const PLAYER_DEFAULT_FOV: f32 = 45.0;
 pub const PLAYER_DEFAULT_STATE: u32 = 2;
-pub fn initial_fps(game_override: f32) -> f32 {
-    if game_override != 0.0 { game_override } else { 30.0 }
-}
 
 /// What a cut resource must be to load (`CutscenePlayer` constructor 0x007E26E0): longer than 0x1C bytes and headed `GFF V4.0`;
 /// anything else leaves the player in state 6 (failed).
@@ -1513,12 +1483,6 @@ pub fn dispatch_mapped_sounds(mapped: bool, player_flag: bool) -> bool {
 /// byte but 0 (`SETNZ` at 0x007E20DB, stored at 0x007E20E1). `field` is the file's byte, none for a file without it.
 pub fn load_fires_clip_events(field: Option<u8>) -> bool {
     field.is_none_or(|byte| byte != 0)
-}
-
-/// `ActionPlayMovie::Reset` (0x007CE920): outside the seeking state the movie is stopped (its own Stop) and the graphics' movie
-/// player released.
-pub fn movie_reset_acts(seeking: bool) -> bool {
-    !seeking
 }
 
 /// `EC::Cutscene::Actor::ActionPlayMovie::Stop` (0x007CE880), a movie action's slot +0xC: the graphics' movie player is
@@ -1669,22 +1633,6 @@ pub fn action_set_gore_update(
             .filter(|o| o.kind == crate::world::ObjectType::Creature)
             .map(|_| GoreTaker::Appearance(object)),
         None => (model.is_empty() && !creature.is_empty()).then_some(GoreTaker::Model),
-    }
-}
-
-/// Pausing a cut pauses its sound but never a face: `ActionAnimateFace::SetPaused` (0x007CE990) only fetches the facial player
-/// and does nothing with it, and `ActionSpeakLine::SetPaused` leaves the sound alone when there is one.
-pub const ANIMATE_FACE_PAUSES: bool = false;
-
-/// The table-6 column a weapon's node is read from, by slot and whether it is drawn (`ActionDrawWeapon::Update` 0x007D1210 into
-/// `AttachSlot` 0x007CFDB0): slot 3 (main) 0x48859B70 drawn or 0x7083F7D4 sheathed, slot 4 (off) 0x9CC4A4AF or 0xA4C2C80B. A
-/// weapon whose base item has no such cell is left where it hangs (the attach is not made).
-pub fn weapon_node_column(main_hand: bool, drawn: bool) -> u32 {
-    match (main_hand, drawn) {
-        (true, true) => 0x4885_9B70,
-        (true, false) => 0x7083_F7D4,
-        (false, true) => 0x9CC4_A4AF,
-        (false, false) => 0xA4C2_C80B,
     }
 }
 
@@ -2213,16 +2161,6 @@ mod tests {
     fn cutscene_player_0x007e26e0_starts_its_view_at_45_degrees() {
         assert_eq!(PLAYER_DEFAULT_FOV, f32::from_bits(0x4234_0000));
         assert_eq!(PLAYER_DEFAULT_FOV, 45.0);
-    }
-
-    /// 0x007E270D, 0x007E2982..0x007E29AA: the frame rate starts at 30 (0x41F00000 at 0x00ADEBCC), replaced by the game's
-    /// +0x254 where that is not 0.
-    #[test]
-    fn cutscene_player_0x007e26e0_starts_at_30_fps_unless_the_game_overrides() {
-        assert_eq!(initial_fps(0.0), f32::from_bits(0x41F0_0000));
-        assert_eq!(initial_fps(-0.0), 30.0, "-0 compares equal to 0 (FCOMP, 0x007E2992)");
-        assert_eq!(initial_fps(24.0), 24.0);
-        assert_eq!(initial_fps(60.0), 60.0);
     }
 
     /// Fixture: a spoken line of the cut's first actor, as made, its file stop `file_stop`.
@@ -3336,27 +3274,6 @@ mod tests {
         let mut none: Vec<u8> = vec![5, 12, 26];
         keep_created_actions(&mut none, |x| *x);
         assert!(none.is_empty());
-    }
-
-    /// An action is live a hair beyond its interval, a clip only from its start to before its end, and a step goes through
-    /// every start and stop inside [before, t] once each (`Actor::CollectStepTimes` 0x007D8B00).
-    #[test]
-    fn intervals_and_steps() {
-        assert!(live(1.0, 2.0, 2.00005) && !live(1.0, 2.0, 2.01));
-        assert!(covers(1.0, 2.0, 1.0) && !covers(1.0, 2.0, 2.0));
-        let times = step_times([(0.0, 1.0), (1.0, 1.0), (0.5, 3.0)], [], &[], 0.0, 1.0);
-        assert_eq!(
-            times,
-            [0.0, 0.5, 1.0],
-            "a start on the time before is taken; a start equal to a stop is once; the time itself ends the list"
-        );
-        assert_eq!(
-            step_times([], [], &[], 0.0, 0.2),
-            [0.2],
-            "a step with nothing in it still lands on its time"
-        );
-        assert_eq!(step_times([(0.1, 0.5)], [], &[], 0.0, 0.3), [0.1, 0.3]);
-        assert_eq!(frame_time(0.02, 30.0), 1.0 / 30.0);
     }
 
     /// `Actor::CollectStepTimes` (0x007D8B00) and `ActionHeadtracking::WantsSubsteps` (0x007CD310): a seeking step's head
@@ -4685,46 +4602,6 @@ mod tests {
         assert_eq!(find_actor_by_tag(&[], ""), None);
     }
 
-    /// The actor lists: lookups find the first match, the henchmen and the crust-parented go last in their order, a dependent
-    /// follows what it waits for, and a skip ends the cut.
-    #[test]
-    fn actors_are_found_ordered_and_skipped_as_the_player_does() {
-        assert_eq!(find_actor_by_id(&[5, 7, 7], 7), Some(1));
-        assert_eq!(find_actor_by_tag(&["a", "b"], "b"), Some(1));
-        let jumps = vec![
-            vec![("p", 0.0, 4.0)],
-            vec![("p", 1.0, 2.0)],
-            vec![("p", 3.0, 6.0), ("q", 0.0, 9.0)],
-        ];
-        assert_eq!(
-            find_actor_jumped_to_place_at(&jumps, "p", 2.0),
-            Some(0),
-            "the one that began by then and ends last"
-        );
-        assert_eq!(find_actor_jumped_to_place_at(&jumps, "p", 3.5), Some(2));
-        assert_eq!(find_actor_jumped_to_place_at(&jumps, "z", 9.0), None);
-        assert!(is_object_bound(&[3, 9], 9) && !is_object_bound(&[3, 9], 4));
-        let tags: Vec<String> = ["HENCHMAN 2", "cam", "HENCHMAN 1", "pc"].map(String::from).to_vec();
-        assert_eq!(
-            move_henchman_actors_to_end(&tags),
-            [1, 3, 2, 0],
-            "the lower number first"
-        );
-        assert_eq!(move_crust_actors_to_end(&[true, false, true, false]), [1, 3, 0, 2]);
-        assert_eq!(
-            sort_actors(&[vec![1], vec![], vec![0]], &[false; 3]),
-            [1, 0, 2],
-            "a link follows its target"
-        );
-        assert_eq!(
-            sort_actors(&[vec![], vec![], vec![]], &[false, false, true]),
-            [2, 0, 1],
-            "the flagged actor first"
-        );
-        assert_eq!(skip(0.0, 1.0).state, STATE_ENDING);
-        assert!(!skip(2.0, 1.0).set_skipped);
-    }
-
     /// Builds the tag list `move_henchman_actors_to_end` takes.
     fn tags(list: &[&str]) -> Vec<String> {
         list.iter().map(|t| t.to_string()).collect()
@@ -4976,52 +4853,6 @@ mod tests {
         assert!(!has_realign_cont_at(&[], 1.5));
     }
 
-    /// The exe's rules for what a cut does to its actors: a jump made at bind only from a start at or before 0; the active camera kept
-    /// by id -1; a snap moving both places by the same difference; a clip's applied travel given back only when applied directly;
-    /// the movie started once, stopped at its length; the henchman's animations stripped after the first.
-    #[test]
-    fn actor_actions_follow_the_exes_rules() {
-        assert!(jump_applies_at_bind(0.0) && !jump_applies_at_bind(0.5));
-        assert_eq!(
-            trace_ground_height(&[(1.0, false), (5.0, true), (3.0, false)]),
-            Some(3.0)
-        );
-        assert_eq!(trace_ground_height(&[(5.0, true)]), None);
-        let (base, local) = snap_to_walkmesh(
-            Vec3::new(0.0, 0.0, 5.0),
-            Some(Vec3::new(0.0, 0.0, 2.0)),
-            Vec3::new(1.0, 1.0, 5.0),
-            Vec3::new(0.0, 0.0, 5.0),
-        )
-        .unwrap();
-        assert_eq!((base, local), (Vec3::new(1.0, 1.0, 2.0), Vec3::new(0.0, 0.0, 2.0)));
-        assert!(snap_to_walkmesh(Vec3::ZERO, None, Vec3::ZERO, Vec3::ZERO).is_none());
-        let local = get_stage_local_position(Vec3::new(5.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
-        assert_eq!(local, Vec3::new(4.0, 0.0, 0.0));
-        // A link's offset: the place less the origin's, turned back by the origin's orientation; a link ends at its length.
-        let quarter = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
-        let (p, o) = link_offset(
-            Vec3::new(2.0, 1.0, 0.0),
-            quarter * quarter,
-            Vec3::new(1.0, 1.0, 0.0),
-            quarter,
-        );
-        assert!(
-            (p.x).abs() < 1e-5 && (p.y + 1.0).abs() < 1e-5 && p.z.abs() < 1e-5,
-            "{p:?}"
-        );
-        let expect = quarter;
-        assert!((o.z - expect.z).abs() < 1e-5 && (o.w - expect.w).abs() < 1e-5);
-        assert!(link_attached(1.0, 3.0, 1.9) && !link_attached(1.0, 3.0, 2.0) && !link_attached(1.0, 3.0, 2.5));
-        assert_eq!(movie_step(true, false, 0.0, 0.1, 5.0), MovieStep::Nothing);
-        assert_eq!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
-        assert_eq!(movie_step(false, true, 5.0, 0.1, 5.0), MovieStep::Stop);
-        assert_eq!(movie_step(false, true, 2.0, 0.1, 5.0), MovieStep::Advance);
-        assert_eq!(speak_line_pause(false, true, true), Some(true));
-        assert_eq!(speak_line_pause(true, true, true), None);
-        // (the henchman actions' rule is tested in crates/core/tests/cutscene.rs)
-    }
-
     /// `ActionPlayMovie::Update` 0x007CE740: while the player seeks (state 5, `JZ` at 0x007CE776) a run neither starts, stops
     /// nor moves the movie on, started or not.
     #[test]
@@ -5136,98 +4967,6 @@ mod tests {
         );
     }
 
-    /// ActionSpeakLine::SetPaused 0x007CE6B0: no face player, the sound playing, `paused` set (`CMP byte ptr [ESP+0x8], 0x0`
-    /// at 0x007CE6D1 not zero): the sound is paused (CALL 0x005B6670 at 0x007CE6DB).
-    #[test]
-    fn speak_line_set_paused_pauses_a_playing_sound_with_no_face_player() {
-        assert_eq!(speak_line_pause(false, true, true), Some(true));
-    }
-
-    /// ActionSpeakLine::SetPaused 0x007CE6B0: no face player, the sound playing, `paused` clear (JZ 0x007CE6E4): the sound is
-    /// resumed (CALL 0x005B6690), not left alone.
-    #[test]
-    fn speak_line_set_paused_resumes_a_playing_sound_with_no_face_player() {
-        assert_eq!(speak_line_pause(false, true, false), Some(false));
-    }
-
-    /// ActionSpeakLine::SetPaused 0x007CE6B0: a face player (0x007CE3A0 non-null, JNZ 0x007CE6BD to the return) leaves the
-    /// sound alone, playing or not, pause or resume.
-    #[test]
-    fn speak_line_set_paused_leaves_the_sound_to_a_face_player() {
-        for playing in [false, true] {
-            for paused in [false, true] {
-                assert_eq!(
-                    speak_line_pause(true, playing, paused),
-                    None,
-                    "playing {playing}, paused {paused}"
-                );
-            }
-        }
-    }
-
-    /// ActionSpeakLine::SetPaused 0x007CE6B0: a sound not playing, or none (IsPlaying false, JZ 0x007CE6CF; +0x64 null,
-    /// JZ 0x007CE6C4), is neither paused nor resumed, even with no face player.
-    #[test]
-    fn speak_line_set_paused_leaves_a_sound_not_playing() {
-        assert_eq!(speak_line_pause(false, false, true), None);
-        assert_eq!(speak_line_pause(false, false, false), None);
-    }
-
-    /// CutscenePlayer::SetBlockingLoad 0x007CD010, false (`AND byte ptr [ECX+0x99], 0xFE` at 0x007CD021): bit 0 cleared, the
-    /// rest kept.
-    #[test]
-    fn set_blocking_load_false_clears_bit_zero_alone() {
-        assert_eq!(set_blocking_load(0xFF, false), 0xFE);
-        assert_eq!(set_blocking_load(0b11, false), 0b10);
-        assert_eq!(set_blocking_load(0b10, false), 0b10);
-        assert_eq!(set_blocking_load(0, false), 0);
-    }
-
-    /// 0x007CD017 `AND byte ptr [ECX+0x99], 0x1`: a true value keeps bit 0 as it was, never sets it, and clears every other bit
-    /// (Start's bit 1 too).
-    #[test]
-    fn set_blocking_load_true_keeps_bit_zero_and_clears_the_rest() {
-        assert_eq!(set_blocking_load(0, true), 0);
-        assert_eq!(set_blocking_load(0b10, true), 0);
-        assert_eq!(set_blocking_load(0b11, true), 1);
-        assert_eq!(set_blocking_load(0xFF, true), 1);
-    }
-
-    /// 0x007CD010-0x007CD015 `CMP byte 0` / `JZ`: any non-zero byte is true; only 0 takes the clearing branch.
-    #[test]
-    fn set_blocking_load_takes_any_non_zero_value_as_true() {
-        for byte in [1u8, 2, 0x80, 0xFF] {
-            assert_eq!(set_blocking_load(0b11, byte != 0), 1, "value {byte}");
-        }
-        assert_eq!(set_blocking_load(0b11, 0u8 != 0), 0b10);
-    }
-
-    /// `ActionPlayMovie::Reset` (0x007CE920): CMP [player + 0x94], 5 / JZ to the RET (0x007CE929..0x007CE930), so a seek
-    /// leaves the movie playing.
-    #[test]
-    fn action_play_movie_reset_0x007ce920_does_nothing_while_seeking() {
-        assert_eq!(STATE_SEEKING, 5);
-        assert!(!movie_reset_acts(true));
-    }
-
-    #[test]
-    fn action_play_movie_reset_0x007ce920_stops_and_closes_in_any_other_state() {
-        // Every state but 5 takes the Stop (0x007CE937) and the player's close (0x007CE950).
-        for state in [PLAYER_DEFAULT_STATE, STATE_PLAYING, STATE_FAILED, STATE_ENDING] {
-            assert!(movie_reset_acts(state == STATE_SEEKING), "state {state}");
-        }
-    }
-
-    /// `ActionAnimateFace::SetPaused` (0x007CE990): the facial player is fetched (CALL 0x007CE3A0) and dropped, `paused` unread,
-    /// so a face plays on through a cut's pause; and a line with a face leaves its sound alone too (`ActionSpeakLine::SetPaused`).
-    #[test]
-    fn action_animate_face_set_paused_0x007ce990_never_pauses_the_face() {
-        const { assert!(!ANIMATE_FACE_PAUSES) };
-        for paused in [true, false] {
-            assert_eq!(speak_line_pause(true, true, paused), None, "paused {paused}");
-        }
-    }
-
     /// `Actor::Bind` 0x007E36B0 (0x007E37EF..0x007E3837): the put-back flag it hands `BindObjectToActor` is set where the cut
     /// has no conversation (+0x23C zero, the JZ at 0x007E37FC), whoever the object is; in a conversation's cut only where
     /// the cut's +0x11D flag is set (0x007E37FE) and the object is the party's leader (0x007E3827).
@@ -5267,23 +5006,6 @@ mod tests {
     fn add_actor_0x007e0d20_takes_an_unsigned_all_ones_id_as_minus_one() {
         assert!(!actor_kept(u32::MAX.cast_signed()));
         assert!(actor_kept(0x7FFF_FFFF_u32.cast_signed()));
-    }
-
-    /// A cut's actors bind and start as the exe's do: put back unless it is a line cut (except the leader when flagged), the
-    /// pose's idle clip crossfades over the first half second and loops after its length, and the player starts at 45 degrees.
-    #[test]
-    fn binding_and_the_followers_pose_follow_the_exe() {
-        assert!(
-            bind_put_back(false, false, 1, 2) && !bind_put_back(true, true, 1, 2) && bind_put_back(true, true, 2, 2)
-        );
-        assert!(actor_kept(3) && !actor_kept(-1));
-        assert_eq!(
-            (PLAYER_DEFAULT_FOV, initial_fps(0.0), initial_fps(24.0)),
-            (45.0, 30.0, 24.0)
-        );
-        assert!(is_cut_header(&[b"GFF V4.0".as_slice(), &[0u8; 24]].concat()) && !is_cut_header(b"GFF V3.2"));
-        assert!(dispatch_mapped_sounds(true, true) && !dispatch_mapped_sounds(false, true));
-        assert!(!movie_reset_acts(true) && !ANIMATE_FACE_PAUSES);
     }
 
     /// A pose timer with a transition from pose 2 to pose 4, starting at `start`, of `length`, `rate` and `offset`.
@@ -5929,7 +5651,7 @@ mod cutscene_tests {
     use crate::conversation::cutscene::{
         ActionKind, Clock, HENCHMAN_TARGET, LOOK_AT_HEIGHT, LookPlace, action_speak_line_update, actor_dependencies,
         animate_face_starts, apply_henchman_actions, apply_look_at_height, bind_order, find_actor_by_id,
-        make_active_camera, speak_line_starts, step_order, weapon_node_column,
+        make_active_camera, speak_line_starts, step_order,
     };
     use crate::math::Vec3;
     use crate::rendering::shadow_maps::{CREATED_REACHES, ShadowReach};
@@ -6134,20 +5856,6 @@ mod cutscene_tests {
         assert!(at(3) < at(0), "a linked actor after its target");
         assert!(at(2) < at(1), "a camera after the actor it aims at");
         assert_eq!(step.len(), 5);
-    }
-
-    /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0) reads table 6 at the column its caller passes (GetInt at 0x007CFE29):
-    /// `Update` (0x007D1210) and `Reset` (0x007D1260) pass slot 3's 0x48859B70 drawn or 0x7083F7D4 sheathed, slot 4's
-    /// 0x9CC4A4AF or 0xA4C2C80B; the four are distinct, so neither hand nor state reads another's node.
-    #[test]
-    fn action_draw_weapon_attach_slot_0x007cfdb0_reads_the_column_of_its_hand_and_state() {
-        let columns = [
-            weapon_node_column(true, true),
-            weapon_node_column(true, false),
-            weapon_node_column(false, true),
-            weapon_node_column(false, false),
-        ];
-        assert_eq!(columns, [0x4885_9B70, 0x7083_F7D4, 0x9CC4_A4AF, 0xA4C2_C80B]);
     }
 
     /// `ActionSpeakLine::Update` (0x007CF840): the text its first run hands `SetSubtitle` (CALL 0x007CFA94) is the line's
@@ -7069,30 +6777,6 @@ mod cutscene_tests {
         assert_eq!(super::release_rows(pause, Some(640), 7), [pause_row, 3]);
         assert_eq!(super::release_rows(ambient, Some(640), 7), [640]);
         assert_eq!(super::release_rows(ambient, None, 7), [7]);
-    }
-
-    /// `IsObjectBound` (0x007D061F..0x007D0636): an object whose id begins any one of the bind records is bound, the first,
-    /// a middle or the last record alike.
-    #[test]
-    fn is_object_bound_0x007d05b0_finds_the_object_in_any_record() {
-        let records = [3, 9, 14];
-        assert!(super::is_object_bound(&records, 3));
-        assert!(super::is_object_bound(&records, 9));
-        assert!(super::is_object_bound(&records, 14));
-    }
-
-    /// 0x007D062D..0x007D0630: an object no bind record holds is not bound.
-    #[test]
-    fn is_object_bound_0x007d05b0_rejects_an_object_no_record_holds() {
-        assert!(!super::is_object_bound(&[3, 9, 14], 4));
-        assert!(!super::is_object_bound(&[3], 0));
-    }
-
-    /// 0x007D05C0 / 0x007D05E1: with no bind records nothing is bound, not even the empty record's id 0.
-    #[test]
-    fn is_object_bound_0x007d05b0_binds_nothing_without_records() {
-        assert!(!super::is_object_bound(&[], 0));
-        assert!(!super::is_object_bound(&[], 7));
     }
 }
 

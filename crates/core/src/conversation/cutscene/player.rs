@@ -595,7 +595,7 @@ pub fn action_link_to_actor_unlink<E: Copy + Eq + Hash>(
 }
 
 /// `EC::Cutscene::Actor::ActionDrawWeapon::Reset` (0x007D1260): both hands' weapons back on their sheathed nodes, slot 3 by
-/// column 0x7083F7D4 and slot 4 by 0xA4C2C80B (`AttachSlot` 0x007CFDB0, [`super::weapon_node_column`] not drawn), as
+/// column 0x7083F7D4 and slot 4 by 0xA4C2C80B (`AttachSlot` 0x007CFDB0, the sheathed columns), as
 /// `(main drawn, off drawn)`. It is the action's slot +0x8, which `Actor::Reset` (0x007D8920, CALL at 0x007D8A91) runs on
 /// every action of every actor at the cut's teardown (`CutscenePlayer::Teardown` 0x007E10A0), updated or not; a seek's
 /// `ResetActions` (0x007D0B20) calls slot +0xC instead.
@@ -1796,24 +1796,6 @@ mod tests {
         );
         let late = linked_clip_time(1.0, 1.0, &KEYS, 0.0).unwrap();
         assert!((late - KEYS[1]).abs() < 1e-6, "{late}");
-    }
-
-    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 3 is attached by the sheathed column 0x7083F7D4 (PUSH at 0x007D1261), so
-    /// the main hand comes back undrawn.
-    #[test]
-    fn action_draw_weapon_reset_0x007d1260_sheathes_the_main_hand() {
-        let (main, _) = action_draw_weapon_reset();
-        assert!(!main);
-        assert_eq!(super::super::weapon_node_column(true, main), 0x7083_F7D4);
-    }
-
-    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 4 is attached by the sheathed column 0xA4C2C80B (PUSH at 0x007D126F), by
-    /// its own call, so the off hand comes back undrawn too.
-    #[test]
-    fn action_draw_weapon_reset_0x007d1260_sheathes_the_off_hand() {
-        let (_, off) = action_draw_weapon_reset();
-        assert!(!off);
-        assert_eq!(super::super::weapon_node_column(false, off), 0xA4C2_C80B);
     }
 
     /// The teardown's `Actor::Reset` (0x007D8920, slot +0x8 at 0x007D8A91) runs `ActionDrawWeapon::Reset` (0x007D1260): a
