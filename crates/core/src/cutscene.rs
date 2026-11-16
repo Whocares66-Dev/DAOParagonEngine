@@ -1648,6 +1648,33 @@ mod tests {
         assert!(stopped.is_empty() && kept.is_empty());
     }
 
+    /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 (0x007D11E8) keeps the active camera, whatever it is.
+    #[test]
+    fn make_active_camera_keeps_the_camera_for_minus_one() {
+        let ids = [10, 11, -2];
+        assert_eq!(make_active_camera(Some(1), &ids, -1), Some(1));
+        assert_eq!(make_active_camera(Some(0), &ids, -1), Some(0));
+        assert_eq!(make_active_camera(None, &ids, -1), None);
+    }
+
+    /// `ActionMakeActiveCamera::Update` (0x007D11E0): another id replaces the camera with the first actor of that id
+    /// (`FindActorById` CALL 0x007D11F4), from none too.
+    #[test]
+    fn make_active_camera_sets_the_first_actor_of_the_id() {
+        let ids = [10, 11, 11, -2];
+        assert_eq!(make_active_camera(Some(0), &ids, 11), Some(1));
+        assert_eq!(make_active_camera(None, &ids, 10), Some(0));
+        assert_eq!(make_active_camera(Some(1), &ids, -2), Some(3), "only -1 keeps it");
+    }
+
+    /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id no actor has stores `FindActorById`'s null, clearing the camera.
+    #[test]
+    fn make_active_camera_clears_the_camera_for_a_missing_id() {
+        assert_eq!(make_active_camera(Some(1), &[10, 11], 99), None);
+        assert_eq!(make_active_camera(None, &[10, 11], 99), None);
+        assert_eq!(make_active_camera(Some(0), &[], 10), None);
+    }
+
     /// A direct step's record: PlayGad alone, the given delta and turn.
     fn direct_gad(position: Vec3, orientation: Quat) -> AppliedGad {
         AppliedGad {
@@ -3216,9 +3243,6 @@ mod tests {
     #[test]
     fn actor_actions_follow_the_exes_rules() {
         assert!(jump_applies_at_bind(0.0) && !jump_applies_at_bind(0.5));
-        assert_eq!(make_active_camera(Some(1), &[10, 11], -1), Some(1));
-        assert_eq!(make_active_camera(Some(1), &[10, 11], 10), Some(0));
-        assert_eq!(make_active_camera(Some(1), &[10, 11], 99), None);
         assert_eq!(
             trace_ground_height(&[(1.0, false), (5.0, true), (3.0, false)]),
             Some(3.0)

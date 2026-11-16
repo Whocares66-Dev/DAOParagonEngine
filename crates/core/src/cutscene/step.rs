@@ -2505,6 +2505,31 @@ mod tests {
         assert_eq!(state.weapons, Some((true, false)));
     }
 
+    /// `ActionMakeActiveCamera::Update` (0x007D11E0) through the step: the action's id names an actor of the cut, whose id the
+    /// player keeps as its camera (+0x1D8); -1 keeps it; an id no actor has clears it.
+    #[test]
+    fn make_active_camera_sets_the_players_camera() {
+        let named = |id: i32| {
+            let mut camera = action(ActionKind::MakeActiveCamera, 5, 0.0, 0.0);
+            camera.actor = id;
+            [actor(7, vec![camera]), actor(9, Vec::new())]
+        };
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let mut player = PlayerState::default();
+        let step = |id: i32, player: &mut PlayerState| run(&named(id), &host, 0.0, &mut ActorState::default(), player);
+        step(9, &mut player);
+        assert_eq!(player.camera_id, Some(9));
+        step(-1, &mut player);
+        assert_eq!(player.camera_id, Some(9), "-1 keeps it");
+        step(7, &mut player);
+        assert_eq!(player.camera_id, Some(7), "the action's own actor is one of the cut's");
+        step(42, &mut player);
+        assert_eq!(player.camera_id, None);
+    }
+
     /// Fixture: a ChangeVisibility action live from `start` to `stop`, asking `visible`.
     fn change_visibility(start: f32, stop: f32, visible: bool) -> Action {
         let mut x = action(ActionKind::ChangeVisibility, 60, start, stop);
