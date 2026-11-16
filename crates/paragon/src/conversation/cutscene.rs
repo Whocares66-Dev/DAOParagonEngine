@@ -1625,10 +1625,15 @@ fn bind(
     for &i in &playing.bind_order {
         let actor = &playing.cut.actors[i];
         let acted = &mut playing.actors[i];
-        let pair = playing.paired.get(i).copied().unwrap_or_default();
-        let object = pair
-            .object()
-            .or_else(|| rules::player::bound_object(&world.0, &actor.mapping_tag, owner, &mut playing.henchmen));
+        let mut pair = playing.paired.get(i).copied().unwrap_or_default();
+        // An actor LoadCutscene mapped nothing resolves its mapping tag, and what it finds goes through `BindObjectToActor`
+        // (CALL 0x007E3847): a creature or a placeable is bound, any other object leaves the null model.
+        if pair.object().is_none()
+            && let Some(found) = rules::player::bound_object(&world.0, &actor.mapping_tag, owner, &mut playing.henchmen)
+        {
+            rules::player::bind_object_to_actor(&world.0, found, &mut pair);
+        }
+        let object = pair.object();
         if let Some(object) = object
             && let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == object)
         {
@@ -7999,6 +8004,92 @@ mod tests {
             })
             .collect();
         (answers, creature)
+    }
+
+    /// A one-actor cut whose actor's mapping tag is `tag`, at model level `lod`, bound `times` times over a world holding one
+    /// object of `kind` with that tag, drawn by an entity of its own. Answers the cut as played, the world and the object.
+    fn bind_tagged(kind: paragon_core::ObjectType, tag: &str, lod: i32, times: usize) -> (Playing, ScriptWorld, u32) {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = world.0.add(
+            paragon_core::ObjectType::Area,
+            "area",
+            "area",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
+        // The tag is resolved nearest the hero, in the hero's area.
+        let hero = world.0.hero();
+        if let Some(h) = world.0.get_mut(hero) {
+            h.area = area;
+        }
+        let object = world.0.add(kind, tag, tag, area, Vec3::X.core());
+        ecs.spawn((ScriptObject(object), Transform::default()));
+        let cut = Cutscene {
+            actors: vec![CutsceneActor {
+                id: 1,
+                mapping_tag: tag.into(),
+                lod,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let (playing, world) = ecs
+            .run_system_once(
+                move |mut commands: Commands, creatures: Query<(Entity, &ScriptObject, &Transform)>| {
+                    for _ in 0..times {
+                        bind(
+                            &mut commands,
+                            &mut playing,
+                            &mut world,
+                            &mut NoScripts,
+                            &[],
+                            &creatures,
+                            None,
+                        );
+                    }
+                    let empty = Playing::new(String::new(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);
+                    (std::mem::replace(&mut playing, empty), std::mem::take(&mut world))
+                },
+            )
+            .unwrap();
+        (playing, world, object)
+    }
+
+    /// `EC::Cutscene::Actor::Bind` (0x007E36B0): an actor is bound once (+0x1B8 set at 0x007E3CF9, tested at 0x007E36F2): a
+    /// second bind leaves its object bound once, frozen once, and in the bound list once.
+    #[test]
+    fn actor_bind_0x007e36b0_binds_an_actor_once() {
+        let (playing, _, guard) = bind_tagged(paragon_core::ObjectType::Creature, "guard", 0, 2);
+        assert_eq!(playing.actors[0].object, Some(guard));
+        assert_eq!(playing.froze, [guard]);
+        assert_eq!(playing.henchmen.bound, [guard]);
+    }
+
+    /// `EC::Cutscene::Actor::Bind` (0x007E36B0): the bound creature's model is forced to the actor's level (`ForceModelLevel`
+    /// 0x007CD160 at 0x007E39C6) before `BindObject` (0x007E3A00), whose `SaveLodState` therefore keeps the forced levels.
+    #[test]
+    fn actor_bind_0x007e36b0_forces_the_level_before_the_bind_saves_it() {
+        /// Fixture: the actor's model level (CutsceneActorLod).
+        const LOD: i32 = 2;
+        let (_, world, guard) = bind_tagged(paragon_core::ObjectType::Creature, "guard", LOD, 1);
+        let o = world.0.get(guard).unwrap();
+        assert_eq!(o.unavailable_levels, paragon_core::forced_unavailable_levels(LOD));
+        assert_eq!(o.saved_unavailable_levels, paragon_core::forced_unavailable_levels(LOD));
+    }
+
+    /// `EC::Cutscene::Actor::Bind` (0x007E36B0): a mapping tag that resolves to an object neither creature nor placeable leaves
+    /// the actor the null model (`BindObjectToActor` 0x007E30B0, 0x007E32F8) with no bind record, so `BindObject` is not
+    /// called (0x007E39DD): the object is not the actor's, not frozen, and nothing is drawn; it is still taken (0x007E385D).
+    #[test]
+    fn actor_bind_0x007e36b0_a_resolved_waypoint_is_neither_drawn_nor_bound() {
+        let (playing, _, mark) = bind_tagged(paragon_core::ObjectType::Waypoint, "mark", 0, 1);
+        assert_eq!(playing.actors[0].object, None);
+        assert_eq!(playing.actors[0].entity, None);
+        assert!(playing.froze.is_empty());
+        assert_eq!(playing.henchmen.bound, [mark]);
     }
 
     /// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor mapped to an area's creature (+0x1C0 not -1) answers

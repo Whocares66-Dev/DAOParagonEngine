@@ -1266,6 +1266,21 @@ mod tests {
         assert!(!wears_otherwise([], None, helmet_off), "nothing worn");
     }
 
+    /// `Actor::Bind` 0x007E36B0 (0x007E3C07..0x007E3C4F): the mapped creature's look, copied and cleared of the slots the
+    /// actor's inventory byte does not keep (ClearUnmaskedSlots 0x007CD1C0 at 0x007E3C29), is set on it (SetAppearance
+    /// 0x006C1400) only where it differs from what it wears (IsDifferentFrom 0x00747EF0): a byte that keeps every worn slot
+    /// changes nothing; one that takes the worn helmet off does.
+    #[test]
+    fn actor_bind_0x007e36b0_sets_the_look_only_where_the_cut_changes_it() {
+        let worn = [0, 4, 5];
+        assert!(!wears_otherwise(worn, Some(0x3F), None), "every slot kept");
+        assert!(wears_otherwise(worn, Some(0x3F & !0x08), None), "the head taken off");
+        assert!(
+            !wears_otherwise([0, 4], Some(0x3F & !0x08), None),
+            "no helmet worn to take off"
+        );
+    }
+
     /// IsDifferentFrom (0x00747EF0) compares the appearance's seven slots alone: an inventory slot with none
     /// (SlotOfInventorySlot 0x007480D0 answers NO_SLOT: 3, and past the cloak) never makes two looks differ, and the cloak (8),
     /// which no cut's inventory byte takes off (ClearUnmaskedSlots 0x007CD1C0), is the same under any two.

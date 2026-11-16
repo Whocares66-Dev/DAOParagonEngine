@@ -76,8 +76,22 @@ pub fn bind_object_id_to_actor_by_tag(
         actor.null_model = true; // 0x007E3379, then 0x007E32F8
         return true;
     }
-    let Some(found) = world.object(object) else {
+    if world.object(object).is_none() {
         return false; // 0x007E3373
+    }
+    bind_object_to_actor(world, object, actor)
+}
+
+/// `CutscenePlayer::BindObjectToActor` (0x007E30B0) given an object, on what it leaves on the actor (`actor`): a creature
+/// (the object's slot 0x10) is its mapped object (`SetMappedObject` 0x007CD140 at 0x007E3196), a placeable (slot 0x24) its
+/// placeable, whose model it takes (+0x1BC, 0x007E31E4); any other kind makes its model the null one (the `JZ` at
+/// 0x007E312D to 0x007E32F8) and binds nothing: no bind record, so `Actor::Bind` (0x007E36B0) calls no `BindObject` for it
+/// (the record's test at 0x007E39DD). True but for an id that is no object. Its two callers: LoadCutscene's pairs
+/// ([`bind_object_id_to_actor_by_tag`]) and `Actor::Bind` for the object its mapping tag resolved ([`bound_object`], the CALL
+/// at 0x007E3847).
+pub fn bind_object_to_actor(world: &World, object: u32, actor: &mut Paired) -> bool {
+    let Some(found) = world.object(object) else {
+        return false;
     };
     match found.kind {
         ObjectType::Creature => actor.creature = Some(object), // CALL 0x007CD140 at 0x007E3196
@@ -862,6 +876,82 @@ mod tests {
                 "gen00fl_dog"
             ));
         }
+    }
+
+    /// `BindObjectToActor` 0x007E30B0 on the object `Actor::Bind` resolved (CALL at 0x007E3847): a creature is mapped
+    /// (0x007E3196), a placeable gives its model (0x007E31E4), and any other kind leaves the null model (0x007E312D to
+    /// 0x007E32F8) with nothing bound; an id that is no object changes nothing.
+    #[test]
+    fn bind_object_to_actor_0x007e30b0_binds_a_creature_or_a_placeable_and_nulls_any_other() {
+        let (mut world, area, _, _) = resolve_world();
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let waypoint = world.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+        let mut actor = Paired::default();
+        assert!(bind_object_to_actor(&world, creature, &mut actor));
+        assert_eq!(
+            actor,
+            Paired {
+                creature: Some(creature),
+                ..Paired::default()
+            }
+        );
+        let mut actor = Paired::default();
+        assert!(bind_object_to_actor(&world, placeable, &mut actor));
+        assert_eq!(
+            actor,
+            Paired {
+                placeable: Some(placeable),
+                ..Paired::default()
+            }
+        );
+        let mut actor = Paired::default();
+        assert!(bind_object_to_actor(&world, waypoint, &mut actor));
+        assert_eq!(actor.object(), None);
+        assert!(actor.null_model);
+        let mut actor = Paired::default();
+        assert!(!bind_object_to_actor(&world, waypoint + 1000, &mut actor));
+        assert_eq!(actor, Paired::default());
+    }
+
+    /// `Actor::Bind` 0x007E36B0: an actor with no mapping tag (+0x58 zero, the JZ at 0x007E372D) resolves nothing, and nothing
+    /// goes into the bound list.
+    #[test]
+    fn actor_bind_0x007e36b0_an_empty_mapping_tag_resolves_nothing() {
+        let (world, _, _, _) = resolve_world();
+        let mut taken = Henchmen::default();
+        assert_eq!(bound_object(&world, "", &[], &mut taken), None);
+        assert!(taken.bound.is_empty());
+        assert_eq!(taken.counter, 0);
+    }
+
+    /// 0x007E374E: a tag that is not `HENCHMAN` is resolved with index 0, the counter untouched; an object it finds already
+    /// in the bound list (`VectorContains` at 0x007E37D0) is not bound again, by the same actor or another.
+    #[test]
+    fn actor_bind_0x007e36b0_a_plain_tag_binds_its_object_once() {
+        let (mut world, area, _, _) = resolve_world();
+        let guard = world.add(ObjectType::Creature, "guard", "guard", area, Vec3::new(1.0, 0.0, 0.0));
+        let mut taken = Henchmen::default();
+        assert_eq!(bound_object(&world, "guard", &[], &mut taken), Some(guard));
+        assert_eq!(taken.counter, 0);
+        assert_eq!(bound_object(&world, "guard", &[], &mut taken), None);
+        assert_eq!(taken.bound, [guard]);
+    }
+
+    /// 0x007E385D: the resolved object is pushed onto the bound list after `BindObjectToActor`, whatever its kind: a waypoint
+    /// that leaves its actor the null model is still taken, so no later actor binds it.
+    #[test]
+    fn actor_bind_0x007e36b0_any_resolved_object_goes_into_the_bound_list() {
+        let (mut world, area, _, _) = resolve_world();
+        let mark = world.add(ObjectType::Waypoint, "mark", "mark", area, Vec3::new(1.0, 0.0, 0.0));
+        let mut taken = Henchmen::default();
+        let found = bound_object(&world, "mark", &[], &mut taken);
+        assert_eq!(found, Some(mark));
+        let mut actor = Paired::default();
+        bind_object_to_actor(&world, mark, &mut actor);
+        assert!(actor.null_model);
+        assert_eq!(taken.bound, [mark]);
+        assert_eq!(bound_object(&world, "mark", &[], &mut taken), None);
     }
 
     /// The digits of a `HENCHMAN` tag are read as the exe's `wcstol(s, 0, 0)` reads them (0x004C0950), which a script's
