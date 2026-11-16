@@ -525,13 +525,14 @@ def code_changed(wt, r):
 
 
 def owners(wt, done, why):
-    """The functions a failure is given to, the most exact way that finds any: those whose contract's tests it names;
-    those whose commits last changed a line it names (`path:line`, by git blame); those whose commits touch a file it
-    names; all of them. Five functions in one file were each sent the lint's report of one function's two lines, round
-    after round, and one answered `cannot` at its fifth (0x00A35C90)."""
-    by_test = [r for r in done if any(n and re.search(r"\b%s\b" % re.escape(n), why) for n in test_names(r["answer"]))]
-    if by_test:
-        return by_test
+    """The functions a failure is given to, the most exact way that finds any: those whose contract's tests it names
+    together with those whose commits last changed a line it names (`path:line`, by git blame); else those whose commits
+    touch a file it names; else all of them. Five functions in one file were each sent the lint's report of one
+    function's two lines, round after round, and one answered `cannot` at its fifth (0x00A35C90). The named tests and
+    lines are joined, not the first found alone: a report of one function's failing test and another's lint and clippy
+    lines went to the first alone, which failed and was reverted, and the other's lines went on to the train
+    (b7-1115-181845)."""
+    by_test = {i for i, r in enumerate(done) if any(n and re.search(r"\b%s\b" % re.escape(n), why) for n in test_names(r["answer"]))}
     text = why.replace("\\", "/")
     whose = {c: i for i, r in enumerate(done) for c in r["commits"]}
     by_line = set()
@@ -539,7 +540,7 @@ def owners(wt, done, why):
         blamed = sh("git", "blame", "-l", "-s", "-L", "%s,%s" % (line, line), "HEAD", "--", path, cwd=wt)[1].split(" ")[0].lstrip("^")
         if blamed in whose:
             by_line.add(whose[blamed])
-    return [done[i] for i in sorted(by_line)] or [r for r in done if any(f in text for f in files_of(diff_of(wt, r)))] or done
+    return [done[i] for i in sorted(by_test | by_line)] or [r for r in done if any(f in text for f in files_of(diff_of(wt, r)))] or done
 
 
 # The crates whose clippy and tests the batch's check runs itself, each with its package and its test targets: the rules

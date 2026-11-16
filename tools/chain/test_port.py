@@ -247,10 +247,13 @@ class Rules(unittest.TestCase):
             self.assertEqual(port.owners(d, done, lint), [b])  # the line is b's, though a's commit is in the file too
             clippy = "clippy fails:\nerror: needless\n  --> crates\\core\\src\\world.rs:2:1"
             self.assertEqual(port.owners(d, done, clippy), [a])
-            # A line neither wrote: both changed the file. A file neither changed: all. A named test: its function alone.
+            # A line neither wrote: both changed the file. A file neither changed: all. A named test: its function, with
+            # the function of any line the report names besides.
             self.assertEqual(port.owners(d, done, "panicked at crates/core/src/world.rs:1:1"), [a, b])
             self.assertEqual(port.owners(d, done, "panicked at crates/core/tests/items.rs:9:5"), [a, b])
-            self.assertEqual(port.owners(d, done, "test tests::a_keeps_its_rule ... FAILED\ncrates/core/src/world.rs:3"), [a])
+            self.assertEqual(port.owners(d, done, "test tests::a_keeps_its_rule ... FAILED\npanicked at crates/core/src/world.rs:2:1"), [a])
+            # One function's failing test and another's lint line in one report: both are told (b7-1115-181845).
+            self.assertEqual(port.owners(d, done, "test tests::a_keeps_its_rule ... FAILED\n" + lint), [a, b])
 
     def test_a_failed_link_or_build_script_is_the_builds_own_fault_but_for_a_symbol_the_batch_declared(self):
         link = "error: linking with `rust-lld.exe` failed: exit code: 1"
