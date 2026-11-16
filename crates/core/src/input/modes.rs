@@ -717,6 +717,44 @@ mod tests {
         assert!(!modes.is_pushed(c));
     }
 
+    /// `SetAllowAllText` (0x0088E690) sets byte +0x2C, its one call (0x006DE6DA) on MapInputs with 1: that group on, any
+    /// text goes through, one it names nowhere included (`AllowsText` 0x0088F1D0).
+    #[test]
+    fn set_allow_all_text_lets_every_text_through_the_map_inputs_group() {
+        let mut modes = InputModes::default();
+        assert!(!modes.allows_text("SomeMessage"));
+        modes.activate(Slot::Interface, Group::MapInputs);
+        assert!(modes.allows_text("SomeMessage"));
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+        assert!(modes.allows_text(""));
+    }
+
+    /// The byte is read only for texts: `AllowsInput` (0x0088EC00) does not read +0x2C, so MapInputs alone lets no input
+    /// through.
+    #[test]
+    fn set_allow_all_text_allows_no_input() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::Interface, Group::MapInputs);
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+        assert!(!modes.allows_input(NumberedInput::CursorPosition));
+    }
+
+    /// Allowing every text overrides no other group's bar: the walk (0x0088F430) answers no for a text a group on bars,
+    /// yes for the rest.
+    #[test]
+    fn set_allow_all_text_does_not_override_another_groups_bar() {
+        let mut modes = InputModes::default();
+        let bar = modes.create("BarContext");
+        modes.bar_text(bar, "SaveGameMessage -1 2");
+        modes.activate(Slot::Interface, Group::MapInputs);
+        modes.push(bar);
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+        assert!(modes.allows_text("SomeMessage"));
+        // A group barring every text it does not allow bars them all beside MapInputs too.
+        modes.block_game_messages_by_default(bar);
+        assert!(!modes.allows_text("SomeMessage"));
+    }
+
     /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
     /// allows nor bars is barred, even one another group on allows (`BarsText` 0x0088F220; the walk 0x0088F430).
     #[test]
