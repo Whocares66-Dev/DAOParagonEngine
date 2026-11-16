@@ -898,6 +898,181 @@ mod tests {
         );
     }
 
+    /// FillQuadsTangentVertex 0x00550D80: with no particles (`JBE` at 0x00550D9F) nothing is asked of either pool, no quad
+    /// drawn and no box left.
+    #[test]
+    fn a_tangent_fill_with_no_particles_asks_draws_and_boxes_nothing() {
+        let emitter = sized(1.0, 1.0);
+        let mut sim = holding(&emitter, &[]);
+        let mut budget = QuadBudget::default();
+        assert_eq!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, &mut budget), None);
+        assert_eq!(budget.requested, [0, 0]);
+        fill_bounds(&mut sim, &emitter, 1.0, true, 0);
+        assert!(!sim.bounds.boxed);
+    }
+
+    /// 0x00550D80 asks the 68-byte tangent pool (0x00C31A70, `Allocate` 0x00562570), not the 32-byte one: the first quads
+    /// it grants are filled, and when it is spent the fill is refused (0x00550E5C) whatever the 32-byte pool holds.
+    #[test]
+    fn a_tangent_fill_takes_the_tangent_pools_grant() {
+        let emitter = sized(1.0, 1.0);
+        let places: Vec<Vec3> = (0..4).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
+        let sim = holding(&emitter, &places);
+        let mut budget = QuadBudget::default();
+        budget.percentage[1] = 50;
+        let got = quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, &mut budget).expect("granted");
+        assert_eq!(budget.requested, [0, 4], "the tangent pool is asked");
+        assert_eq!(got, sprite_quads(&sim, &emitter, 1.0, 1.0, true)[..2].to_vec());
+
+        let mut budget = QuadBudget::default();
+        budget.used[1] = POOL_QUADS[1];
+        assert_eq!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, &mut budget), None);
+        let mut budget = QuadBudget::default();
+        budget.used[0] = POOL_QUADS[0];
+        assert!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, &mut budget).is_some());
+    }
+
+    /// 0x00550D80 reads the age map at the share of life (0x00550F48-0x00550F8C: 0 for an inverse life of -1, 1 for an
+    /// age below 0, held at 1), times the live colour (+0x39C), scale multipliers (+0x3AC, +0x3B0) and size (+0x28).
+    #[test]
+    fn a_tangent_fills_colour_and_size_are_its_age_maps_times_the_multipliers_and_its_size() {
+        let key = |t: f32, s: f32, r: f32| AgeKey {
+            life_elapsed: t,
+            scale_x: s,
+            scale_y: s,
+            colour: [r, 0.5, 0.5, 0.5],
+        };
+        let emitter = Emitter {
+            life: 1.0,
+            age_map: vec![key(0.0, 1.0, 0.0), key(1.0, 3.0, 0.5)],
+            ..Default::default()
+        };
+        let at = |age: f32, inv_life: f32| {
+            let mut sim = one_at(&emitter, Vec3::ZERO);
+            sim.particles[0].age = age;
+            sim.particles[0].inv_life = inv_life;
+            let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
+            (-q.corners[0].at.x, q.corners[0].colour[0])
+        };
+        assert_eq!(at(0.5, 1.0), (2.0, 0.25), "half its life");
+        assert_eq!(at(0.5, -1.0), (1.0, 0.0), "an inverse life of -1 is never aged");
+        assert_eq!(at(-0.5, 1.0), (3.0, 0.5), "an age below 0 is the end of life");
+        assert_eq!(at(4.0, 1.0), (3.0, 0.5), "past its life, held at 1");
+
+        let mut sim = one_at(&emitter, Vec3::ZERO);
+        sim.particles[0].age = 0.5;
+        sim.particles[0].size = 2.0;
+        sim.live.scale_x = 3.0;
+        sim.live.scale_y = 0.5;
+        sim.live.colour = [2.0, 1.0, 1.0, 1.0];
+        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
+        assert_eq!(q.corners[0].at, Vec3::new(-12.0, -2.0, 0.0));
+        assert_eq!(q.corners[0].colour[0], 0.5);
+    }
+
+    /// 0x00550D80: the alpha is multiplied by the opacity (+0x4F4 * +0x4E0, 0x00550FDE) before Saturate (0x0053DD70).
+    #[test]
+    fn a_tangent_fills_opacity_fades_the_alpha_before_it_is_saturated() {
+        let mut emitter = sized(1.0, 1.0);
+        emitter.age_map[0].colour = [0.5, 0.25, 1.0, 0.8];
+        let mut sim = one_at(&emitter, Vec3::ZERO);
+        sim.live.colour = [2.0, 2.0, 0.5, 2.0];
+        let q = sprite_quads(&sim, &emitter, 1.0, 0.5, true)[0];
+        assert_eq!(q.corners[0].colour, [1.0, 0.5, 0.5, 0.8]);
+        let q = sprite_quads(&sim, &emitter, 1.0, -1.0, true)[0];
+        assert_eq!(q.corners[0].colour[3], 0.0, "a negative alpha is held at 0");
+    }
+
+    /// 0x00550D80 takes no object's scale (no +0x154 call; 0x00551064-0x005510DA): the corners are A times half-size X
+    /// and B times half-size Y alone, and the pad the larger half-size alone.
+    #[test]
+    fn a_tangent_fill_takes_no_objects_scale() {
+        let emitter = sized(1.0, 0.5);
+        let mut sim = one_at(&emitter, Vec3::ZERO);
+        sim.particles[0].axes.a = Vec3::Y;
+        sim.particles[0].axes.b = Vec3::Z;
+        let q = sprite_quads(&sim, &emitter, 2.0, 1.0, true)[0];
+        assert_eq!(q.corners[2].at, Vec3::new(0.0, 1.0, 0.5));
+        fill_bounds(&mut sim, &emitter, 2.0, true, 1);
+        assert_eq!(sim.bounds.bounds, box_of([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]));
+    }
+
+    /// 0x00550D80's corners, in order: P-A-B (0, 0), P+A-B (0, 1), P+A+B (1, 1), P-A+B (1, 0), each with the frame (+0x30)
+    /// and a w of 1 (0x00550EDE-0x00550F2F), and the one colour.
+    #[test]
+    fn a_tangent_quads_corners_run_round_with_a_w_of_one() {
+        let mut emitter = sized(1.0, 2.0);
+        emitter.age_map[0].colour = [0.25, 0.5, 0.75, 1.0];
+        let mut sim = one_at(&emitter, Vec3::new(1.0, 2.0, 3.0));
+        sim.particles[0].frame = 5.0;
+        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
+        let want = [
+            (Vec3::new(0.0, 0.0, 3.0), [0.0, 0.0]),
+            (Vec3::new(2.0, 0.0, 3.0), [0.0, 1.0]),
+            (Vec3::new(2.0, 4.0, 3.0), [1.0, 1.0]),
+            (Vec3::new(0.0, 4.0, 3.0), [1.0, 0.0]),
+        ];
+        for (corner, (at, [u, v])) in q.corners.iter().zip(want) {
+            assert_eq!(corner.at, at);
+            assert_eq!(corner.texcoord, [u, v, 5.0, 1.0]);
+            assert_eq!(corner.colour, [0.25, 0.5, 0.75, 1.0]);
+        }
+    }
+
+    /// 0x00550D80 hands each vertex the particle's raw axes A (+0x40) and B (+0x50), unscaled (SetParticleVertexTangent
+    /// 0x005506B0).
+    #[test]
+    fn a_tangent_quad_carries_the_particles_raw_axes() {
+        let emitter = sized(3.0, 4.0);
+        let mut sim = one_at(&emitter, Vec3::ZERO);
+        sim.particles[0].axes.a = Vec3::Y;
+        sim.particles[0].axes.b = Vec3::Z;
+        let q = sprite_quads(&sim, &emitter, 2.0, 1.0, true)[0];
+        assert_eq!((q.across, q.along), (Vec3::Y, Vec3::Z));
+    }
+
+    /// 0x00550D80's box: the splats' box grown by each granted place (`MAXPS`, `MINPS` at 0x005512B6, 0x005512D6), padded
+    /// by the larger half-size from 0.05 (0x0055126C-0x0055129A): A only when B is under it, taken unless under the pad, so
+    /// a NaN B becomes the pad.
+    #[test]
+    fn a_tangent_fill_grows_the_splats_box_and_pads_it_by_the_larger_half_size() {
+        let emitter = sized(0.5, 2.0);
+        let mut sim = holding(&emitter, &[Vec3::new(1.0, 5.0, 0.0), Vec3::new(-4.0, 0.0, 0.0)]);
+        sim.bounds
+            .splat_spawned([Vec3::new(-2.0, -2.0, -2.0), Vec3::new(2.0, 2.0, 2.0)]);
+        fill_bounds(&mut sim, &emitter, 3.0, true, 2);
+        assert_eq!(sim.bounds.bounds, box_of([-6.0, -4.0, -4.0], [4.0, 7.0, 4.0]));
+
+        let emitter = sized(0.01, 0.01);
+        let mut sim = holding(&emitter, &[Vec3::ZERO]);
+        fill_bounds(&mut sim, &emitter, 1.0, true, 1);
+        let pad = LEAST_BOX_PAD;
+        assert_eq!(sim.bounds.bounds, box_of([-pad, -pad, -pad], [pad, pad, pad]));
+
+        let emitter = sized(f32::NAN, 0.5);
+        let mut sim = holding(&emitter, &[Vec3::ZERO]);
+        fill_bounds(&mut sim, &emitter, 1.0, true, 1);
+        assert_eq!(sim.bounds.bounds, box_of([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]));
+        let emitter = sized(0.5, f32::NAN);
+        let mut sim = holding(&emitter, &[Vec3::ZERO]);
+        fill_bounds(&mut sim, &emitter, 1.0, true, 1);
+        assert!(sim.bounds.bounds.min.is_nan() && sim.bounds.bounds.max.is_nan());
+    }
+
+    /// 0x00550D80 refused by the pool (0x0055130F) still writes the splats' box padded by the least pad, and boxes the
+    /// emitter (0x00551354).
+    #[test]
+    fn a_refused_tangent_fill_boxes_the_splats_padded_by_the_least_pad() {
+        let emitter = sized(0.5, 0.5);
+        let mut sim = holding(&emitter, &[Vec3::new(9.0, 0.0, 0.0)]);
+        sim.bounds
+            .splat_spawned([Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 0.0)]);
+        let splats = sim.bounds.splats;
+        fill_bounds(&mut sim, &emitter, 1.0, true, 0);
+        assert!(sim.bounds.boxed);
+        assert_eq!(sim.bounds.bounds, splats.padded(LEAST_BOX_PAD));
+    }
+
     /// A fill with no particles does nothing (its count is 0), and a ribbon's fill (0x005850E0) leaves no box: neither
     /// boxes the emitter.
     #[test]
