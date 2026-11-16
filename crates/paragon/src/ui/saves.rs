@@ -669,10 +669,24 @@ fn last_played() -> Option<String> {
 }
 
 /// `SaveLoadProxy::CanOpenForRead` (0x006CB910): whether the file opens for reading, as `ECFileAccess::FileAccess` opens it
-/// (GENERIC_READ 0x80000000, OPEN_EXISTING 3: the handle is not -1). A file that is there but cannot be opened fails it.
-fn can_open_for_read(path: &std::path::Path) -> bool {
-    std::fs::File::open(path).is_ok()
+/// (GENERIC_READ 0x80000000, OPEN_EXISTING 3: the handle is not -1), then closes it. A file that is there but cannot be
+/// opened fails it, as does one another handle holds for writing: read access shares reading only (0x004C926B). An empty
+/// path fails (0x004C91DA), as the open of one does.
+pub fn can_open_for_read(path: &std::path::Path) -> bool {
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        open.share_mode(FILE_SHARE_READ);
+    }
+    open.open(path).is_ok()
 }
+
+/// FILE_SHARE_READ: the share mode `ECFileAccess::FileAccess::FileAccess` (0x004C9170) opens a file for reading with
+/// (PUSH 0x1 at 0x004C926B).
+#[cfg(windows)]
+const FILE_SHARE_READ: u32 = 1;
 
 /// Whether a load name's save can be opened (`FindResumePath` 0x006CC8C0 tests the remembered path, and the list's head
 /// when that fails, with `CanOpenForRead` 0x006CB910: the file's existence is not enough).
@@ -1018,5 +1032,66 @@ mod tests {
         inventory_let_go(&mut tree, &mut world);
         assert_eq!(world.interface.open_container, None);
         assert!(world.get(chest).is_some(), "the container itself stays");
+    }
+
+    /// A folder of the test's own under the temp dir, made empty.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("paragon-can-open-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// `CanOpenForRead` 0x006CB910: a file that is there opens for reading (the handle is not -1, 0x006CB931).
+    #[test]
+    fn a_file_that_is_there_can_be_opened_for_read() {
+        let dir = scratch("there");
+        let file = dir.join("savegame.das");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(can_open_for_read(&file));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// OPEN_EXISTING (3): a path naming nothing fails, and nothing is made there.
+    #[test]
+    fn a_missing_file_fails_and_is_not_created() {
+        let dir = scratch("missing");
+        let file = dir.join("savegame.das");
+        assert!(!can_open_for_read(&file));
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An empty path leaves the handle -1 (0x004C91DA): it fails.
+    #[test]
+    fn an_empty_path_fails() {
+        assert!(!can_open_for_read(std::path::Path::new("")));
+    }
+
+    /// The read shares reading only (FILE_SHARE_READ, 0x004C926B): a file held open for writing elsewhere fails.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_writing_fails() {
+        let dir = scratch("held");
+        let file = dir.join("savegame.das");
+        std::fs::write(&file, b"x").unwrap();
+        let writer = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+        assert!(!can_open_for_read(&file));
+        drop(writer);
+        assert!(can_open_for_read(&file));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The handle is closed before the answer (~FileAccess at 0x006CB93D): the file can be written over and deleted after.
+    #[test]
+    fn the_test_leaves_the_file_free() {
+        let dir = scratch("free");
+        let file = dir.join("savegame.das");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(can_open_for_read(&file));
+        std::fs::write(&file, b"y").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert!(!can_open_for_read(&file));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
