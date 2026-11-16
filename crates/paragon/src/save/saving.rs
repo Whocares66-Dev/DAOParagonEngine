@@ -101,7 +101,8 @@ impl Plugin for SavingPlugin {
 /// for the kind (no manual or quick save in combat, a conversation, a cutscene, the death screen, a movie, loading or a
 /// training session; no save but the post-campaign one while a save is asked for or under way, the controller's gate
 /// 0x006CB740 here), and says nothing when it refuses (the player's cue is the greyed Save, `SaveLoad.SavingEnabled`).
-/// `file` names the save's file for the slot given, `name` is the description it is begun with. Once begun, the handler's
+/// `file` names the save's file for the slot given, `name` is the proxy's description (+0x10C), which a manual save alone
+/// is begun with (`screens::save_game_description`). Once begun, the handler's
 /// tail (`Tree::save_game_begun`): the description emptied and the proxy's mode 0. Whether it was asked for.
 pub fn ask(
     world: &mut World,
@@ -126,7 +127,7 @@ pub fn ask(
     let what = SaveAsk {
         kind,
         file: file(slot),
-        name,
+        name: paragon_core::screens::save_game_description(kind, name), // 0x006D1DEC
     };
     if !ask_ignoring_gate(world, what) {
         return false;
@@ -388,6 +389,20 @@ mod tests {
             kind: 0,
             file: "slot_3".into(),
             name: "a name".into(),
+        };
+        assert_eq!(world.resource::<Saving>().asked, Some(want));
+    }
+
+    /// 0x006D1DEC: an autosave is begun at the proxy's autosave slot with an empty description, whatever the proxy held.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_autosave_begun_with_an_empty_description() {
+        let mut world = app_world();
+        let file = |slot: i32| format!("auto_{slot}");
+        assert!(ask(&mut world, 1, -1, 2, file, "a name".into()));
+        let want = SaveAsk {
+            kind: 1,
+            file: "auto_2".into(),
+            name: String::new(),
         };
         assert_eq!(world.resource::<Saving>().asked, Some(want));
     }

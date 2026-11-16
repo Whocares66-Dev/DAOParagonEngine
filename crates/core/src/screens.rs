@@ -384,7 +384,7 @@ pub const SAVE_KIND_POST_CAMPAIGN: i32 = 3;
 /// - The manual and quick saves last need [`saving_enabled`] (+0x5C, `GetByte_0xC` at 0x006D1D11).
 ///
 /// The rest of the handler, once the slot passes, is the caller's: the save begun (`BeginSave` with the message's name and the
-/// proxy's description), then [`crate::gui_tree::Tree::save_game_begun`].
+/// proxy's description, [`save_game_description`]), then [`crate::gui_tree::Tree::save_game_begun`].
 pub fn handle_message_save_game_message(world: &mut World, kind: i32, slot: i32, proxy_slot: i32) -> Option<i32> {
     if kind != SAVE_KIND_POST_CAMPAIGN && !crate::may_autosave(world) {
         return None;
@@ -415,6 +415,19 @@ pub fn handle_message_save_game_message(world: &mut World, kind: i32, slot: i32,
     // The gate again with the +0x5C byte for the manual and quick saves (0x006D1D11); the autosave and the
     // post-campaign save pass as they reached here.
     save_allowed(world, kind).then_some(slot)
+}
+
+/// The description `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60) begins a save of `kind` with (`BeginSave`'s
+/// last argument, the proxy's +0x10C read at 0x006D1DF6): `description`, what the save screen's movie wrote there
+/// ([`crate::gui_tree::Tree::SAVE_NAME`]), for a manual save alone. Any other kind sets it to the empty string first
+/// (`TEST EBX, EBX; JZ` at 0x006D1DD4, slot 0x54 at 0x006D1DEC), so an autosave, a quick save and the post-campaign save
+/// never carry a description left from the screen.
+pub fn save_game_description(kind: i32, description: String) -> String {
+    if kind == SAVE_KIND_MANUAL {
+        description
+    } else {
+        String::new()
+    }
 }
 
 /// What dialogue mode does with the game's pause (`GameModeDialog::Enter` 0x0068FE40, `Leave` 0x006910D0): the enter keeps the
@@ -1802,6 +1815,17 @@ mod tests {
         let mut w = World::default();
         assert_eq!(handle_message_save_game_message(&mut w, 4, 1, 1), None);
         assert!(clicks(&w).is_empty());
+    }
+
+    /// `TEST EBX, EBX; JZ` at 0x006D1DD4, the call at 0x006D1DEC: a manual save is begun with the proxy's description, every
+    /// other kind with the empty string.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_only_a_manual_save_keeps_its_description() {
+        let text = || "Before the Landsmeet".to_owned();
+        assert_eq!(save_game_description(SAVE_KIND_MANUAL, text()), text());
+        for kind in [SAVE_KIND_AUTO, SAVE_KIND_QUICK, SAVE_KIND_POST_CAMPAIGN] {
+            assert_eq!(save_game_description(kind, text()), "", "kind {kind}");
+        }
     }
 
     #[test]
