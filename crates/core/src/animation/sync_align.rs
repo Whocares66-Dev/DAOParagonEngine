@@ -1523,6 +1523,109 @@ mod tests {
         assert!(w.sync_rate_runs(b));
     }
 
+    /// Two creatures each bound to the other and both running; `a`'s link (+4) names `b`, whose record is bound back to `a`.
+    fn both_running() -> (crate::World, u32, u32) {
+        let (mut w, a, b) = pair(HOOK);
+        w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.get_mut(b).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.sync_bind(b, a);
+        on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
+        on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
+        assert_eq!(w.sync_align(a).unwrap().partner, Some(b));
+        assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
+        w.sync_requests.clear();
+        (w, a, b)
+    }
+
+    /// `StopPartnerRate` 0x007C1EA6-0x007C1EA9: a creature whose link names no one (-1) sets no rate anywhere.
+    #[test]
+    fn stop_partner_rate_with_no_link_changes_nothing() {
+        let (mut w, a, b) = both_running();
+        w.sync_align_mut(a).partner = None;
+        let before = (w.sync_align(a).cloned(), w.sync_align(b).cloned());
+        stop_partner_rate(&mut w, a);
+        assert_eq!((w.sync_align(a).cloned(), w.sync_align(b).cloned()), before);
+        assert!(w.sync_requests.is_empty());
+        // A creature with no sync-align made has no link either.
+        let lone = w.add(crate::ObjectType::Creature, "lone", "lone", 0, Vec3::ZERO);
+        stop_partner_rate(&mut w, lone);
+        assert!(w.sync_rate_runs(b) && w.sync_requests.is_empty());
+    }
+
+    /// 0x007C1EB2-0x007C1EB9: a link to an id `GetCreatureById` finds no creature for (an object of another type, or no object)
+    /// changes nothing, even where a sync-align is kept under that id bound back to this one.
+    #[test]
+    fn stop_partner_rate_with_a_link_to_no_creature_changes_nothing() {
+        let (mut w, a, _) = both_running();
+        let thing = w.add(crate::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        {
+            let s = w.sync_align_mut(thing);
+            s.bound = Some(a);
+            let r = s.record_mut();
+            r.creature = Some(a);
+            r.a = Some(1);
+            r.b = Some(1);
+            s.set_rate(RATE);
+        }
+        w.sync_align_mut(a).partner = Some(thing);
+        stop_partner_rate(&mut w, a);
+        assert!(w.sync_align(thing).unwrap().is_rate_positive());
+        assert!(w.sync_requests.is_empty());
+        // An id no object has.
+        let none = thing + 1000;
+        w.sync_align_mut(a).partner = Some(none);
+        stop_partner_rate(&mut w, a);
+        assert!(w.sync_requests.is_empty() && w.sync_rate_runs(a));
+    }
+
+    /// 0x007C1EBB-0x007C1EC3: a linked creature with no record (+0x750 null) changes nothing, and is given none.
+    #[test]
+    fn stop_partner_rate_with_a_linked_creature_without_a_record_changes_nothing() {
+        let (mut w, a, b) = both_running();
+        let bare = w.add(crate::ObjectType::Creature, "bare", "bare", 0, Vec3::ZERO);
+        w.sync_bind(bare, a);
+        w.sync_align_mut(a).partner = Some(bare);
+        stop_partner_rate(&mut w, a);
+        assert!(w.sync_align(bare).unwrap().record().is_none());
+        assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
+        assert!(w.sync_requests.is_empty());
+    }
+
+    /// 0x007C1EC5-0x007C1ECA: a linked creature whose record is bound to some other creature keeps its rate and its creature.
+    #[test]
+    fn stop_partner_rate_leaves_a_partner_bound_to_another() {
+        let (mut w, a, b) = both_running();
+        let other = w.add(crate::ObjectType::Creature, "other", "other", 0, Vec3::ZERO);
+        w.sync_align_mut(b).record_mut().creature = Some(other);
+        stop_partner_rate(&mut w, a);
+        assert!(w.sync_rate_runs(b));
+        assert_eq!(w.sync_align(b).unwrap().record().unwrap().creature, Some(other));
+        assert!(w.sync_requests.is_empty());
+    }
+
+    /// 0x007C1ECC-0x007C1ED8: a linked creature bound back to this one is given `SetRate(0)` on its own sync-align: its rate
+    /// stops, it lets go of this creature (whose link, +0x748, is cleared), and its own root motion's flags are asked cleared;
+    /// this creature's rate runs on.
+    #[test]
+    fn stop_partner_rate_sets_the_bound_partners_rate_to_zero() {
+        let (mut w, a, b) = both_running();
+        stop_partner_rate(&mut w, a);
+        let r = w.sync_align(b).unwrap().record().unwrap();
+        assert_eq!(r.rate, 0.0);
+        assert_eq!(r.creature, None);
+        assert!(!w.sync_rate_runs(b));
+        assert_eq!(
+            w.sync_align(a).unwrap().partner,
+            None,
+            "SetRate(0)'s unlink of the creature it let go"
+        );
+        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(b)]);
+        assert!(w.sync_rate_runs(a));
+        // A second stop finds no link and does nothing more.
+        stop_partner_rate(&mut w, a);
+        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(b)]);
+    }
+
     /// `AdjustRootMotion` (0x007C1B70) through `ApplyRootMotion` (0x006A3324): a positive rate steps the model's root toward the bound creature's hook; at
     /// the goal the pose is the goal.
     #[test]
