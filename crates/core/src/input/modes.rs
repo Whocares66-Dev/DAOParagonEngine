@@ -950,6 +950,62 @@ mod tests {
         assert!(!modes.allows_text("SkipCutsceneMessage"));
     }
 
+    /// `BarsText` (0x0088F220) bars a text found in the group's barred map (+0x5C, 0x0088F249), with byte +0 clear: the
+    /// walk (0x0088F430) refuses it though another group on allows it, and passes that group's other texts.
+    #[test]
+    fn bars_text_bars_a_text_the_group_names() {
+        let mut modes = InputModes::default();
+        let open = modes.create("OpenContext");
+        modes.allow_text(open, "SkipCutsceneMessage");
+        modes.allow_text(open, "SaveGameMessage -1 2");
+        modes.push(open);
+        let bar = modes.create("BarContext");
+        modes.bar_text(bar, "SkipCutsceneMessage");
+        modes.push(bar);
+        assert!(!modes.allows_text("SkipCutsceneMessage"));
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+    }
+
+    /// With byte +0 clear (0x0088F22E skips `AllowsText`), a group bars only what it names, exactly (std::map<wstring>):
+    /// a text it neither allows nor bars, a case variant, a prefix and an extension of its barred text all pass the walk
+    /// when another group allows them.
+    #[test]
+    fn bars_text_without_the_flag_bars_only_the_exact_text_it_names() {
+        let mut modes = InputModes::default();
+        let open = modes.create("OpenContext");
+        for text in [
+            "OtherMessage",
+            "skipcutscenemessage",
+            "SkipCutscene",
+            "SkipCutsceneMessage 1",
+        ] {
+            modes.allow_text(open, text);
+        }
+        modes.push(open);
+        let bar = modes.create("BarContext");
+        modes.bar_text(bar, "SkipCutsceneMessage");
+        modes.push(bar);
+        assert!(modes.allows_text("OtherMessage"));
+        assert!(modes.allows_text("skipcutscenemessage"));
+        assert!(modes.allows_text("SkipCutscene"));
+        assert!(modes.allows_text("SkipCutsceneMessage 1"));
+    }
+
+    /// Byte +0 asks `AllowsText` (0x0088F231), which with byte +0x2C set allows every text: MapInputs blocking by default
+    /// bars nothing, and still bars what it names (0x0088F249).
+    #[test]
+    fn bars_text_with_the_flag_on_a_group_allowing_every_text_bars_only_what_it_names() {
+        let mut modes = InputModes::default();
+        let map_inputs = GroupId::from(Group::MapInputs);
+        modes.block_game_messages_by_default(map_inputs);
+        modes.activate(Slot::Interface, Group::MapInputs);
+        assert!(modes.allows_text("SomeMessage"));
+        assert!(modes.allows_text(""));
+        modes.bar_text(map_inputs, "SomeMessage");
+        assert!(!modes.allows_text("SomeMessage"));
+        assert!(modes.allows_text("OtherMessage"));
+    }
+
     /// Only the named group's byte is set: another group, on alone, lets its texts through as before.
     #[test]
     fn block_game_messages_by_default_changes_only_the_named_group() {
