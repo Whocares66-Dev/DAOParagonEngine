@@ -258,6 +258,51 @@ impl World {
 mod tests {
     use super::*;
 
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    /// `Crc32Wide` (0x004CA9A0): a length of 0 reads no byte (JZ 0x004CA9F9), so the start value 0xFFFFFFFF is inverted to 0.
+    #[test]
+    fn crc_32_wide_of_an_empty_string_is_0() {
+        assert_eq!(crc_32_wide(&[]), 0);
+    }
+
+    /// `Crc32Wide` (0x004CA9A0) is the standard CRC-32 (table 0x00AF07E0) over two bytes per character: one U+0000 is the
+    /// CRC-32 of two zero bytes, 0x41D912FF; the lowered `Spider` is the literal 0x9378FA6A compared at 0x006B6445, which
+    /// only the low byte first (0x004CA9C0, then 0x004CA9CE) gives.
+    #[test]
+    fn crc_32_wide_is_the_crc_32_of_each_characters_two_bytes_low_first() {
+        assert_eq!(crc_32_wide(&[0]), 0x41D9_12FF);
+        assert_eq!(crc_32_wide(&wide("spider")), 0x9378_FA6A);
+        let swapped: Vec<u16> = wide("spider").iter().map(|c| c.swap_bytes()).collect();
+        assert_ne!(crc_32_wide(&swapped), 0x9378_FA6A);
+    }
+
+    /// `Crc32Wide` (0x004CA9A0): the high byte of each character is hashed (0x004CA9CE), so U+0041 and U+0141 differ.
+    #[test]
+    fn crc_32_wide_hashes_a_characters_high_byte() {
+        assert_ne!(crc_32_wide(&[0x0041]), crc_32_wide(&[0x0141]));
+        assert_ne!(crc_32_wide(&[0x0141]), crc_32_wide(&[0x4101]));
+    }
+
+    /// `Crc32Wide` (0x004CA9A0) folds no case: `Spider` is not the lowered name's 0x9378FA6A.
+    #[test]
+    fn crc_32_wide_keeps_case() {
+        assert_ne!(crc_32_wide(&wide("Spider")), 0x9378_FA6A);
+        assert_ne!(crc_32_wide(&wide("Spider")), crc_32_wide(&wide("spider")));
+    }
+
+    /// `Crc32Wide` (0x004CA9A0) counts characters, not stopping at a NUL (0x004CA9C0..0x004CA9F5): an embedded or trailing
+    /// U+0000 changes the hash.
+    #[test]
+    fn crc_32_wide_hashes_every_character_up_to_the_length_nuls_too() {
+        let a = crc_32_wide(&wide("ab"));
+        assert_ne!(crc_32_wide(&[0x61, 0, 0x62]), a);
+        assert_ne!(crc_32_wide(&[0x61, 0x62, 0]), a);
+        assert_ne!(crc_32_wide(&[0x61, 0]), crc_32_wide(&[0x61]));
+    }
+
     /// A pooled creature: made, then given its pool reference (`CreaturePoolRef::Ensure` 0x0069FCC0, available).
     fn pooled_creature(w: &mut World) -> u32 {
         let id = w.add(ObjectType::Creature, "pool_hurlock0", "hurlock", 0, PARKING);
