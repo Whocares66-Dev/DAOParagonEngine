@@ -606,6 +606,33 @@ mod tests {
         assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), Some(5));
     }
 
+    /// `WStringMap::GetFoundValue` 0x005B78D0 (0x005B78F4): a found key's value is that key's own, matched exactly, and
+    /// reading it changes no other key's: the count a load raises (0x005B9689) and an unload lowers (0x005B82EE) is
+    /// the named project's alone, so one held twice outlives one unload while its neighbours keep their own counts.
+    #[test]
+    fn get_found_value_0x005b78d0_a_found_key_gives_its_own_value() {
+        let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
+        assert!(bags.load_project("ss_a", true));
+        assert!(bags.load_project("ss_ab", true));
+        assert!(
+            bags.load_project("ss_a", false),
+            "a held project is found whatever `exists` says"
+        );
+        bags.add_sound_set_entries("ss_a", 1, &[4]);
+        bags.add_sound_set_entries("ss_ab", 1, &[7]);
+        assert!(bags.unload_project("ss_a"));
+        assert!(bags.unload_project("ss_ab"));
+        assert!(!bags.unload_project("ss_ab"), "ss_ab's own count of one let it go");
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_ab", 1), None);
+        assert_eq!(
+            bags.pick_random_sound_set_entry(&mut r, "ss_a", 1),
+            Some(4),
+            "ss_a's count of two kept it"
+        );
+        assert!(bags.unload_project("ss_a"));
+        assert!(!bags.unload_project("ss_a"));
+    }
+
     /// `WStringMap::Find` 0x005B8060 (0x005B8079): a key the map lacks gives nothing and adds nothing, so the
     /// draw finds nothing, and the lookup does not put the key in: `AddSoundSetEntries` 0x005B8970 (0x005B89B8) still
     /// finds no project after it and makes no bag. The bags already held are left whole.
