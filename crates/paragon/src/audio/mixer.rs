@@ -1509,21 +1509,57 @@ mod tests {
         assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO, "").is_none());
     }
 
-    // AnimBase::PlayVoice 0x00A5DB75/0x00A5DB7A: a reverb preset given is the new instance's (SetReverbPresetName 0x005B69A0
-    // stores the name, 0x005B69AC), an empty one included; with none given (null) nothing is set and it keeps its own.
+    // SetReverbPresetName 0x005B69A0, 0x005B69AC: the name is assigned to the instance's +0x54, replacing the one it had; an
+    // empty name (PlayVoice's caller with none, 0x00A5DB7A) replaces it with empty.
     #[test]
-    fn play_voice_0x00a5da60_the_reverb_given_is_the_instances() {
+    fn set_reverb_preset_name_0x005b69a0_the_instance_keeps_the_name_given() {
         let mut m = test_mixer();
-        let (given, untouched) = (
+        let v = test_voice(&mut m, "voconversation");
+        m.set_reverb_preset_name(v, "cave");
+        assert_eq!(m.voices[&v].spec.reverb_preset, "cave");
+        m.set_reverb_preset_name(v, "hall");
+        assert_eq!(m.voices[&v].spec.reverb_preset, "hall", "replaced, not kept");
+        m.set_reverb_preset_name(v, "");
+        assert_eq!(m.voices[&v].spec.reverb_preset, "", "an empty name empties it");
+    }
+
+    // 0x005B69C3: the name goes to the content (slot +0x8C, its +0x70), the preset its reverb send is chosen by
+    // (ApplyReverbInstance 0x005C1B40, core's reverb_send): after the call the send is the group holding the new name's.
+    #[test]
+    fn set_reverb_preset_name_0x005b69a0_the_send_follows_the_new_name() {
+        use paragon_core::audio::{ReverbGroups, ReverbSend, reverb_dry, reverb_send};
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&["hall".into(), "cave".into(), "".into()]);
+        let mut m = test_mixer();
+        let v = test_voice(&mut m, "ambient");
+        m.voices.get_mut(&v).unwrap().spec.reverb_path = "bhm100/amb/drip".into();
+        let send = |m: &Mixer| {
+            let s = &m.voices[&v].spec;
+            reverb_send(
+                &s.reverb_path,
+                &s.reverb_preset,
+                reverb_dry(&s.reverb_path, s.music),
+                &g,
+            )
+        };
+        m.set_reverb_preset_name(v, "cave");
+        assert_eq!(send(&m), ReverbSend::Instance(1), "group 2 holds cave");
+        m.set_reverb_preset_name(v, "");
+        assert_eq!(send(&m), ReverbSend::Instance(0), "no preset of its own: group 1");
+    }
+
+    // The call names one instance (ECX at 0x005B69A6): another instance keeps its own preset.
+    #[test]
+    fn set_reverb_preset_name_0x005b69a0_only_the_instance_called_on_changes() {
+        let mut m = test_mixer();
+        let (given, other) = (
             test_voice(&mut m, "voconversation"),
             test_voice(&mut m, "voconversation"),
         );
-        let own = m.voices[&untouched].spec.reverb_preset.clone();
+        m.set_reverb_preset_name(other, "hall");
         m.set_reverb_preset_name(given, "cave");
         assert_eq!(m.voices[&given].spec.reverb_preset, "cave");
-        m.set_reverb_preset_name(given, "");
-        assert_eq!(m.voices[&given].spec.reverb_preset, "");
-        assert_eq!(m.voices[&untouched].spec.reverb_preset, own);
+        assert_eq!(m.voices[&other].spec.reverb_preset, "hall");
     }
 
     /// An app that runs the mixer's frame over `m`, as the game does.
