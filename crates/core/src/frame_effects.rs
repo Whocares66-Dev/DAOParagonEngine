@@ -558,6 +558,27 @@ mod tests {
         assert_eq!(list.map(|e| e.0), ["e", "b", "d", "c", "a"]);
     }
 
+    /// Sort 0x00457250 hands the whole range to _Sort (0x00457284), and the insertion sort's walk-back (0x00456950) stops
+    /// only at a smaller layer: every list comes out lowest layer first, with the same effects.
+    #[test]
+    fn sort_0x00457250_orders_the_whole_list_by_layer() {
+        let mut list = [("a", 30), ("b", 0), ("c", 20), ("d", 10), ("e", 5), ("f", 40), ("g", 1)];
+        sort_by_layer(&mut list, |e| e.1);
+        assert_eq!(list.map(|e| e.1), [0, 1, 5, 10, 20, 30, 40]);
+        assert_eq!(list.map(|e| e.0), ["b", "g", "e", "d", "c", "a", "f"]);
+    }
+
+    /// An empty or one-element list is left as it is (0x00456909, 0x00456911; _Sort's count check 0x004570F7).
+    #[test]
+    fn sort_0x00457250_leaves_an_empty_or_single_list_alone() {
+        let mut empty: [(&str, i32); 0] = [];
+        sort_by_layer(&mut empty, |e| e.1);
+        assert!(empty.is_empty());
+        let mut one = [("a", 7)];
+        sort_by_layer(&mut one, |e| e.1);
+        assert_eq!(one, [("a", 7)]);
+    }
+
     /// 0x004F88F8: FlipbookCoord (0xF) is the render context's +0xE0.
     #[test]
     fn flipbook_coord_provides_the_render_contexts_frame() {
