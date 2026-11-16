@@ -1011,6 +1011,19 @@ pub fn capture_of_kind(
                 })
                 .collect()
         },
+        // The pins' `LastState` (+0x98, field 0x4199, written by `MapLocation::SaveToStruct` 0x007F6B60 at 0x007F6BF7): those
+        // that are not 0, which the Fade map's movie sets.
+        world_map_pin_last_states: {
+            let wm = &world.interface.world_map;
+            wm.pins
+                .values()
+                .filter(|p| p.last_state != 0)
+                .map(|p| {
+                    let map = wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default();
+                    (map, p.def.tag.clone(), p.last_state)
+                })
+                .collect()
+        },
         // The pins given a name of their own (`SetWorldMapLocationLocName`): the others show their file's.
         world_map_pin_names: {
             let wm = &world.interface.world_map;

@@ -976,6 +976,7 @@ pub fn world_from_save(
         &paragon_core::SavedPinDetails {
             flashing: save.campaign.world_map_flashing.clone(),
             names: save.campaign.world_map_pin_names.clone(),
+            last_states: save.campaign.world_map_pin_last_states.clone(),
             last_pin_clicked: save.campaign.world_map_last_pin,
         },
     );

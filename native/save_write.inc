@@ -1462,12 +1462,13 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
                 continue;
             sv::WorldMapPin made;
             made.tag = tag;
-            made.lastState = static_cast<int8_t>(p.state);
             m.pins.push_back(std::move(made));
             pin_at = m.pins.end() - 1;
         }
         pin_at->state = static_cast<int8_t>(p.state);
         pin_at->activatedPreviously = p.activated != 0 ? 1 : 0;
+        // The pin's LastState (+0x98), field 16793 (0x4199): MapLocation::SaveToStruct 0x007F6B60 writes it (0x007F6BF7).
+        pin_at->lastState = static_cast<int8_t>(p.last_state);
     }
     // Each map's player pin and route, by its tag (MapObject's saver 0x007C61B0 writes them from the map's +0x16C, +0xFC and
     // +0x118).

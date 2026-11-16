@@ -105,6 +105,8 @@ pub struct SavedPinDetails {
     pub flashing: Vec<(String, String)>,
     /// The map tag, pin tag and string reference of each pin saved with a name of non-empty text (field 16798, 0x419E).
     pub names: Vec<(String, String, u32)>,
+    /// The map tag, pin tag and value of each pin saved with a non-zero `LastState` (field 16793, 0x4199).
+    pub last_states: Vec<(String, String, i32)>,
     /// The last pin clicked (field 16791, 0x4197): the index the movie set at `WorldMap` +0xB8.
     pub last_pin_clicked: u32,
 }
@@ -453,9 +455,9 @@ impl World {
     ///
     /// `details` is the rest of what the load reads (0x007F7090 and 0x00701250): each saved pin's flash is set to its saved byte
     /// (0x007F71FE: on for the pins listed, off for the others in `pins`), its name where the saved text was non-empty
-    /// (0x007F7151), and the last pin clicked (0x00701445). The previous status (`Pin::previous`, +0xA4) is not written by the
-    /// load: 0x007F7090 sets only the status (+0x88), and its field 0x4199 goes to another attribute (+0x98) nothing here
-    /// reads, so a pin keeps the previous status it was made with. Field 0x17 (the attribute at +4) is the engine's object id,
+    /// (0x007F7151), its `LastState` (+0x98) from field 0x4199 (0x007F7198, sign-extended: the value listed, 0 for the
+    /// others in `pins`), and the last pin clicked (0x00701445). The previous status (`Pin::previous`, +0xA4) is not written
+    /// by the load: 0x007F7090 sets only the status (+0x88), so a pin keeps the previous status it was made with. Field 0x17 (the attribute at +4) is the engine's object id,
     /// which Paragon's own ids stand in for. The host's load of a save calls it, as `CCModule::ReadFromSave` 0x005FF8B0 calls
     /// `WorldMap::ReadFromSave` 0x00701250 (0x005FFB01) with the campaign's world map struct, when the module has a world map.
     pub fn restore_world_map(
@@ -476,6 +478,11 @@ impl World {
                 if let Some((.., name)) = details.names.iter().find(|(m, t, _)| m == map && t == pin) {
                     p.name = *name;
                 }
+                p.last_state = details
+                    .last_states
+                    .iter()
+                    .find(|(m, t, _)| m == map && t == pin)
+                    .map_or(0, |(.., state)| *state);
                 p.activated = match activated {
                     Some(list) => list.iter().any(|(m, t)| m == map && t == pin),
                     None => *status != LOCATION_NOT_ACTIVE,
@@ -5459,6 +5466,7 @@ mod tests {
             flashing: vec![("wm_a".into(), "p_camp".into())],
             names: vec![("wm_a".into(), "p_camp".into(), 777)],
             last_pin_clicked: 0,
+            ..Default::default()
         };
         w.interface.world_map.pins.get_mut(&far).unwrap().flash = true;
         w.restore_world_map("wm_a", "", 2, &pins, None, &details);
@@ -5475,6 +5483,27 @@ mod tests {
             pins[&camp].previous, 2,
             "the made previous status stands: the load sets only the status"
         );
+    }
+
+    /// `MapLocation::LoadFromSave` 0x007F7090: the pin's `LastState` (+0x98) is the saved byte of field 0x4199, sign-extended
+    /// (MOVSX at 0x007F7198), and a pin the save lists with none is 0, whatever the movie set before.
+    #[test]
+    fn map_location_load_from_save_0x007f7090_restores_the_last_state() {
+        let (mut w, camp) = camp_world();
+        let far = w.by_tag("p_far", 0).unwrap();
+        w.interface.world_map.pins.get_mut(&far).unwrap().last_state = 4;
+        let pins = vec![
+            ("wm_a".to_owned(), "p_camp".to_owned(), 2),
+            ("wm_a".to_owned(), "p_far".to_owned(), 2),
+        ];
+        let details = SavedPinDetails {
+            last_states: vec![("wm_a".into(), "p_camp".into(), -3)],
+            ..Default::default()
+        };
+        w.restore_world_map("wm_a", "", 2, &pins, None, &details);
+        let pins = &w.interface.world_map.pins;
+        assert_eq!(pins[&camp].last_state, -3);
+        assert_eq!(pins[&far].last_state, 0, "saved with none: 0");
     }
 
     /// `MapObject::LoadFromSave` 0x007C7DD0: SetPlayerLocationByArea runs whatever the saved string (0x007C8114), so an empty one

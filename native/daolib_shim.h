@@ -1984,6 +1984,8 @@ extern "C"
         int32_t activated; // field 16792, the pin's "activated once" flag
         int32_t flash; // field 16789 (0x4195) == 1: the pin's flash attribute (+0x1A8, MapLocation::LoadFromSave 0x007F7090)
         uint32_t name_strref; // field 16798 (0x419E): the pin's saved name; 0xFFFFFFFF when its text is empty (not applied)
+        int32_t last_state; // field 16793 (0x4199): the pin's LastState (+0x98), read by MapLocation::LoadFromSave 0x007F7090
+                            // (0x007F7198) and written by MapLocation::SaveToStruct 0x007F6B60 (0x007F6BF7)
     } dl_sv_pin;
 
     typedef struct dl_sv_point

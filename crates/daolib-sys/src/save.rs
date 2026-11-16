@@ -507,6 +507,7 @@ mod sys {
         pub activated: i32,
         pub flash: i32,
         pub name_strref: u32,
+        pub last_state: i32,
     }
 
     #[repr(C)]
@@ -1627,6 +1628,11 @@ pub struct SavedCampaign {
     /// The pins saved with a name of non-empty text (field 16798, 0x419E), by map tag and pin tag, with its string reference.
     #[serde(default)]
     pub world_map_pin_names: Vec<(String, String, u32)>,
+    /// The pins saved with a non-zero `LastState` (field 16793, 0x4199, the pin's +0x98: read by `MapLocation::LoadFromSave`
+    /// 0x007F7090 at 0x007F7198, written by `MapLocation::SaveToStruct` 0x007F6B60 at 0x007F6BF7), by map tag and pin tag,
+    /// with the value. Empty in a save of Paragon's older JSON, which kept none.
+    #[serde(default)]
+    pub world_map_pin_last_states: Vec<(String, String, i32)>,
     /// The last pin clicked (`SavegameWorldmapLastPinClicked` 16791, read into `WorldMap` +0xB8 by 0x00701250).
     #[serde(default)]
     pub world_map_last_pin: u32,
@@ -2203,6 +2209,11 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
             .iter()
             .filter(|p| p.name_strref != u32::MAX)
             .map(|p| (cs(p.map), cs(p.tag), p.name_strref))
+            .collect(),
+        world_map_pin_last_states: list(c.pins, c.pin_count)
+            .iter()
+            .filter(|p| p.last_state != 0)
+            .map(|p| (cs(p.map), cs(p.tag), p.last_state))
             .collect(),
         world_map_last_pin: c.world_map_last_pin,
         world_map_maps: list(c.maps, c.map_count)

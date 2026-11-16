@@ -721,6 +721,11 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
                 .iter()
                 .find(|(m, t, _)| m == map && t == tag)
                 .map_or(u32::MAX, |(.., strref)| *strref),
+            last_state: c
+                .world_map_pin_last_states
+                .iter()
+                .find(|(m, t, _)| m == map && t == tag)
+                .map_or(0, |(.., state)| *state),
         })
         .collect();
     (o.pins, o.pin_count) = a.v(list);

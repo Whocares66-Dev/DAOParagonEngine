@@ -9525,7 +9525,8 @@ dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
     for (const auto &m : c.worldMap.maps)
         for (const auto &p : m.pins)
             pins.push_back({a.Str(m.tag), a.Str(p.tag), p.state, p.activatedPreviously != 0 ? 1 : 0,
-                            p.recentlyActivated == 1 ? 1 : 0, p.nameText.empty() ? 0xFFFFFFFFu : p.nameStrref});
+                            p.recentlyActivated == 1 ? 1 : 0, p.nameText.empty() ? 0xFFFFFFFFu : p.nameStrref,
+                            p.lastState});
     a.Set(o.pins, o.pin_count, std::move(pins));
     std::vector<dl_sv_wm_map> maps;
     for (const auto &m : c.worldMap.maps)
