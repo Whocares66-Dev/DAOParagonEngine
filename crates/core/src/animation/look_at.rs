@@ -758,12 +758,13 @@ pub enum Mode {
 
 /// The seconds `ResetToNeutral` (and `ResetToNeutralNoRestart` 0x006CAB40) hand their `Apply`: the float 0x461C3C00 (9999.0) it pushes at 0x006CABBB, long enough to snap every part.
 const RESET_TO_NEUTRAL_DT: f32 = 9999.0;
-/// The `LookAt::Apply` tail's bound on the leftover rotation's x (the double 0x00B10B98: 0.0001, as [`WRITE_THRESHOLD`]).
-const RETURN_DONE_ABOVE: f32 = 0.0001;
-/// The lower bound on the leftover rotation's w (the double 0x00AFF3D0: 0.9999).
-const RETURN_DONE_W_MIN: f32 = 0.9999;
-/// The upper bound on the leftover rotation's w (the double 0x00B10B90: 1.0001).
-const RETURN_DONE_W_MAX: f32 = 1.0001;
+/// The `LookAt::Apply` tail's bound on the leftover rotation's x (the double 0x00B10B98: 0.0001, as [`WRITE_THRESHOLD`]); the
+/// float x is compared with it in double (0x006CAA68).
+pub const RETURN_DONE_ABOVE: f64 = 0.0001;
+/// The lower bound on the leftover rotation's w (the double 0x00AFF3D0: 0.9999), compared in double (0x006CAA9A).
+pub const RETURN_DONE_W_MIN: f64 = 0.9999;
+/// The upper bound on the leftover rotation's w (the double 0x00B10B90: 1.0001), compared in double (0x006CAA8D).
+pub const RETURN_DONE_W_MAX: f64 = 1.0001;
 
 /// The limit of the aim's yaw and pitch in degrees (the floats at 0x00B10B8C and 0x00B00618: -90 and 90).
 pub const AIM_LIMIT_DEGREES: f32 = 90.0;
@@ -961,11 +962,8 @@ impl Aim {
     /// `Apply` left them until the look-at is resumed. A NaN in either leaves the mode as it is (the unordered compare exits,
     /// 0x006CAA8D's JP, and 0x006CAA75's JNZ on C3).
     pub fn finish_apply(&mut self, rest: Quat) {
-        if self.mode == Mode::Returning
-            && rest.x < RETURN_DONE_ABOVE
-            && RETURN_DONE_W_MIN < rest.w
-            && rest.w < RETURN_DONE_W_MAX
-        {
+        let (x, w) = (f64::from(rest.x), f64::from(rest.w));
+        if self.mode == Mode::Returning && x < RETURN_DONE_ABOVE && RETURN_DONE_W_MIN < w && w < RETURN_DONE_W_MAX {
             self.mode = Mode::Off;
         }
     }
@@ -3476,6 +3474,176 @@ mod look_at_tests {
             ..Quat::IDENTITY
         });
         assert_eq!(returning.mode, Mode::Returning, "a NaN fails the compares");
+    }
+
+    /// Parts with all three clips and all three parts on in the primary set.
+    fn all_on() -> Parts {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        parts.switches.primary = [true; 3];
+        parts
+    }
+
+    /// LookAt::Apply 0x006CA990: in mode 0 it returns at once (0x006CA996), so ResetToNeutralNoRestart's Apply on a look-at that is
+    /// off leaves a turned part where it is; on any other mode it snaps it.
+    #[test]
+    fn look_at_apply_0x006ca990_does_nothing_in_mode_0() {
+        let turned = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0);
+        let after = |mode| {
+            let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+            parts.apply(turned, LONG_FRAME);
+            let held = parts.head.current();
+            assert_ne!(held, Quat::IDENTITY);
+            let mut aim = Aim { mode, ..Aim::default() };
+            aim.reset_to_neutral_no_restart(&mut parts);
+            (held, parts.head.current(), parts.head.angles())
+        };
+        let (held, now, _) = after(Mode::Off);
+        assert_eq!(now, held);
+        let (_, _, angles) = after(Mode::Automatic);
+        assert_eq!(angles, (0.0, 0.0));
+    }
+
+    /// LookAt::Apply 0x006CA990: a dirty aim is rebuilt before the parts are applied (0x006CA9B0 to 0x006CA9B9); a clean one keeps
+    /// the rotation it holds.
+    #[test]
+    fn look_at_apply_0x006ca990_rebuilds_a_dirty_aim_only() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_target_position(Some(Vec3::new(5.0, 5.0, 0.0)));
+        assert!(aim.is_dirty());
+        let first = aim.recompute_target_rotation();
+        assert!(!aim.is_dirty());
+        assert_ne!(first, Quat::IDENTITY);
+        assert_eq!(aim.recompute_target_rotation(), first);
+        aim.set_target_position(Some(Vec3::new(-5.0, 5.0, 0.0)));
+        assert!(aim.is_dirty());
+        assert_ne!(aim.recompute_target_rotation(), first);
+    }
+
+    /// LookAt::Apply 0x006CA990: the body (0x006CAA19), then the head (0x006CAA37), then the eyes (0x006CAA54), each handed the
+    /// running quaternion the one before updated: the target times the conjugate of where that part now is.
+    #[test]
+    fn look_at_apply_0x006ca990_runs_body_head_eyes_each_on_what_the_last_left() {
+        let target = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 20.0, 0.0);
+        let mut parts = all_on();
+        let mut by_hand = parts;
+        let rest = parts.apply(target, SHORT_FRAME * 10.0);
+        let mut left = target;
+        for c in [&mut by_hand.body, &mut by_hand.head, &mut by_hand.eyes] {
+            c.update(SHORT_FRAME * 10.0, left);
+            left = left * c.current().conjugate();
+        }
+        assert_eq!(parts, by_hand);
+        assert_eq!(rest, left);
+        assert_ne!(parts.body.current(), Quat::IDENTITY);
+    }
+
+    /// LookAt::Apply 0x006CA990: the parts' switches are the set at +0xB while a shot is loaded (+0xE), else the set at +8; eyes, head,
+    /// body in that order of bytes (0x006CA9C5 to 0x006CA9CE).
+    #[test]
+    fn look_at_apply_0x006ca990_reads_the_loaded_set_while_a_shot_is_loaded() {
+        let target = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        parts.switches.primary = [false, true, false];
+        parts.switches.alternate = [false, false, true];
+        let mut unloaded = parts;
+        unloaded.apply(target, LONG_FRAME);
+        assert_eq!(unloaded.body.current(), Quat::IDENTITY);
+        assert_ne!(unloaded.head.current(), Quat::IDENTITY);
+        parts.switches.loaded = true;
+        parts.apply(target, LONG_FRAME);
+        assert_ne!(parts.body.current(), Quat::IDENTITY);
+        assert_eq!(parts.head.current(), Quat::IDENTITY);
+        assert_eq!(parts.eyes.current(), Quat::IDENTITY);
+    }
+
+    /// LookAt::Apply 0x006CA990 through ApplyPart 0x006CA150: a part that is off goes back to neutral; one off and at neutral hands
+    /// the target on untouched.
+    #[test]
+    fn look_at_apply_0x006ca990_sends_a_part_that_is_off_to_neutral() {
+        let target = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+        let mut parts = all_on();
+        parts.apply(target, LONG_FRAME);
+        assert_ne!(parts.head.current(), Quat::IDENTITY);
+        parts.switches.primary[Which::Head as usize] = false;
+        parts.apply(target, LONG_FRAME);
+        assert_eq!(parts.head.angles(), (0.0, 0.0));
+        let mut none = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        none.switches.primary = [false; 3];
+        assert_eq!(none.apply(target, LONG_FRAME), target);
+    }
+
+    /// LookAt::Apply 0x006CA990, the tail (0x006CAA59 to 0x006CAAA7): returning ends in off when the leftover's x is under 0.0001 and
+    /// its w between 0.9999 and 1.0001, each float compared with the double: an x of 0.0001 as a float is under the double 0.0001;
+    /// x is signed, so a large negative x passes.
+    #[test]
+    fn look_at_apply_0x006ca990_ends_returning_at_a_leftover_near_neutral_in_double() {
+        let ends = |x: f32, w: f32| {
+            let mut aim = Aim {
+                mode: Mode::Returning,
+                ..Aim::default()
+            };
+            aim.finish_apply(Quat { x, w, ..Quat::IDENTITY });
+            aim.mode == Mode::Off
+        };
+        assert!(ends(0.0, 1.0));
+        assert!(
+            ends(RETURN_DONE_ABOVE as f32, 1.0),
+            "0.0001f32 is below the double 0.0001"
+        );
+        assert!(ends(-0.5, 1.0), "signed, not |x|");
+        assert!(ends(0.0, 0.99995));
+        assert!(ends(0.0, 1.00005));
+        // The y and z are not tested.
+        assert!(ends_with_yz());
+        fn ends_with_yz() -> bool {
+            let mut aim = Aim {
+                mode: Mode::Returning,
+                ..Aim::default()
+            };
+            aim.finish_apply(Quat {
+                x: 0.0,
+                y: 0.5,
+                z: 0.5,
+                w: 1.0,
+            });
+            aim.mode == Mode::Off
+        }
+    }
+
+    /// LookAt::Apply 0x006CA990, the tail: an x at or over the bound, a w outside 0.9999 to 1.0001 (0.9999 and 1.0001 as floats
+    /// are outside the doubles), or a NaN leaves a returning look-at as it is (0x006CAA75, 0x006CAA98, 0x006CAAA5).
+    #[test]
+    fn look_at_apply_0x006ca990_keeps_returning_off_neutral_or_nan() {
+        let stays = |x: f32, w: f32| {
+            let mut aim = Aim {
+                mode: Mode::Returning,
+                ..Aim::default()
+            };
+            aim.finish_apply(Quat { x, w, ..Quat::IDENTITY });
+            aim.mode == Mode::Returning
+        };
+        assert!(stays(0.00011, 1.0));
+        assert!(stays(0.0, 0.9998));
+        assert!(stays(0.0, RETURN_DONE_W_MIN as f32));
+        assert!(stays(0.0, RETURN_DONE_W_MAX as f32));
+        assert!(stays(0.0, 1.0002));
+        assert!(stays(f32::NAN, 1.0));
+        assert!(stays(0.0, f32::NAN));
+    }
+
+    /// LookAt::Apply 0x006CA990: only mode 2 is ended by the tail (`CMP [ESI + 0xDC], 2` at 0x006CAA59); automatic stays automatic
+    /// with the leftover at neutral.
+    #[test]
+    fn look_at_apply_0x006ca990_leaves_automatic_as_it_is() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.finish_apply(Quat::IDENTITY);
+        assert_eq!(aim.mode, Mode::Automatic);
     }
 
     /// PartLookAtController::Update 0x007F53E0, the clips' write (0x007F58AC to 0x007F593C): StartClips' forced write puts the clips at
