@@ -1232,4 +1232,43 @@ mod tests {
     fn is_rate_negative_is_false_for_a_nan_rate() {
         assert!(!with_rate(f32::NAN).is_rate_negative());
     }
+
+    /// The constructor (0x007C1550) stores -1 at +0 (0x007C1556): a new sync-align is bound to no creature.
+    #[test]
+    fn sync_align_starts_bound_to_no_creature() {
+        assert_eq!(SyncAlign::new(1).bound, None);
+    }
+
+    /// The constructor (0x007C1550) stores -1 at +4 (0x007C155C): a new sync-align has no partner.
+    #[test]
+    fn sync_align_starts_with_no_partner() {
+        assert_eq!(SyncAlign::new(1).partner, None);
+    }
+
+    /// The constructor (0x007C1550) stores its argument at +8 (0x007C1552, 0x007C1563): the owner is the id passed in.
+    #[test]
+    fn sync_align_owner_is_the_id_passed_in() {
+        assert_eq!(SyncAlign::new(7).owner, 7);
+        assert_eq!(SyncAlign::new(0).owner, 0);
+    }
+
+    /// The constructor (0x007C1550) stores null at +0xC (0x007C1566): no record, until `GetRecord` (0x007C1570) makes one
+    /// with the record's defaults.
+    #[test]
+    fn sync_align_starts_with_no_record_until_one_is_asked_for() {
+        let mut s = SyncAlign::new(1);
+        assert!(s.record().is_none());
+        assert_eq!(*s.record_mut(), Record::default());
+        assert_eq!(s.record(), Some(&Record::default()));
+    }
+
+    /// `CCCreature::CCCreature` (0x006B9ED0) makes the creature's sync-align with the creature's own id: the world's first ask
+    /// gives the constructor's state, owned by that creature.
+    #[test]
+    fn world_sync_align_is_made_with_the_constructors_state() {
+        let mut w = crate::World::default();
+        assert!(w.sync_align(5).is_none());
+        assert_eq!(*w.sync_align_mut(5), SyncAlign::new(5));
+        assert_eq!(w.sync_align(5).map(|s| s.owner), Some(5));
+    }
 }
