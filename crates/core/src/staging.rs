@@ -811,7 +811,8 @@ mod tests {
     }
 
     /// 0x0068D523 to 0x0068D53F: with no partner each lane of the facing, z too, is its float times the double 0.9 rounded to
-    /// a float, and the creature's eyes are not read: the camera is the feet plus that, swung.
+    /// a float, and the offset stays the zeros written at 0x0068D50B (the `JZ` at 0x0068D543 jumps past `EyesLocal`): the
+    /// camera is the feet plus that, swung.
     #[test]
     fn with_no_partner_each_lane_of_the_facing_is_scaled_by_the_double_and_the_eyes_unread() {
         let facing = Vec3::new(0.0, 0.6, 0.8);
