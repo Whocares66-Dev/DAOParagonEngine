@@ -147,7 +147,7 @@ const SET_FOG: u8 = ActionKind::SetFog as u8;
 /// (SetOrientationInStage, storeBase 1; DAOLib dev/CUTSCENES.md, "The curve's slope").
 #[cfg(test)]
 const ORIENTATION_FOLLOWS_CURVE: u8 = ActionKind::OrientationFollowsCurve as u8;
-/// An animation action the follower animation hack took off its actor's list (0x004A62E0 at 0x007E3592), kept in its place
+/// An animation action the follower animation hack took off its actor's list (0x004A62E0 at 0x007E35E6), kept in its place
 /// so the others' indices stand: of no type played here.
 const STRIPPED: u8 = u8::MAX;
 
@@ -2832,8 +2832,7 @@ fn prepare(
                     .then(|| install.0.tree_node_clip(&tree_name, &x.animation).unwrap_or_default())
             }),
         );
-        let stripping = hack.is_some();
-        if stripping && !acted.state.pose.stripped {
+        if hack.is_some() && !acted.state.pose.stripped {
             // `ApplyFollowerAniHack` (0x007E33C0, at 0x007E3CED) runs before the bind's `UpdatePoseTransition` (0x007E3CF4):
             // the transition is made again from the record as the bind found it, with +0x4DF set.
             let mut found = acted.record_found;
