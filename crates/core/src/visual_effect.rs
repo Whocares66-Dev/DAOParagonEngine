@@ -1030,4 +1030,74 @@ mod tests {
             assert!((v[i] - want[i]).abs() < MEAN_NEAR, "{v:?}");
         }
     }
+
+    /// BlendTreeFloat (0x00544410) with no node: the output is the channel's rest, stored before the loop
+    /// (0x0054441A-0x00544422, the loop skipped at 0x0054442C).
+    #[test]
+    fn blend_tree_float_0x00544410_with_no_clip_is_the_rest() {
+        let rest = [7.0, 1.0, 2.0, 3.0];
+        assert_eq!(channel_value(tag::BIRTH_RATE, rest, &[]), rest);
+    }
+
+    /// 0x0054445B-0x00544470: a leaf whose track has no keys takes the rest (*this), so a lone normal clip that does not
+    /// key the channel leaves it at its rest.
+    #[test]
+    fn blend_tree_float_0x00544410_an_unkeyed_leaf_is_the_rest() {
+        let rest = [7.0, 0.0, 0.0, 0.0];
+        let active = [(None, 1.0, Sampling::Normal)];
+        assert_eq!(channel_value(tag::BIRTH_RATE, rest, &active)[0], 7.0);
+    }
+
+    /// 0x00544469: a keyed leaf is its track sampled at the clip's time (SampleFloatTrack 0x00811330, linear between the
+    /// two keys about the time), and a lone clip's leaf is the channel's value.
+    #[test]
+    fn blend_tree_float_0x00544410_a_keyed_leaf_is_its_sample() {
+        let channel = Channel {
+            item: 0,
+            parameter: tag::BIRTH_RATE,
+            keys: vec![(0.0, [0.0; 4]), (1.0, [4.0, 0.0, 0.0, 0.0])],
+        };
+        let sampled = channel.sample(0.5);
+        assert!((sampled[0] - 2.0).abs() < MEAN_NEAR, "{sampled:?}");
+        let active = [(Some(sampled), 1.0, Sampling::Normal)];
+        let v = channel_value(tag::BIRTH_RATE, [9.0; 4], &active);
+        assert!((v[0] - 2.0).abs() < MEAN_NEAR, "{v:?}");
+    }
+
+    /// 0x0054447D-0x005444C2: the root starts from its first child's value and weight and folds in each further child by
+    /// AccumulateWeightedFloat (0x00810E30), (acc W + v w) / (W + w): the weighted mean, whichever order the clips come.
+    #[test]
+    fn blend_tree_float_0x00544410_the_root_is_the_weighted_mean_of_its_clips() {
+        let a = (lane(2.0), 1.0, Sampling::Normal);
+        let b = (lane(10.0), 3.0, Sampling::Normal);
+        for active in [[a, b], [b, a]] {
+            let v = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
+            assert!((v[0] - 8.0).abs() < MEAN_NEAR, "{v:?}");
+        }
+    }
+
+    /// 0x00544491 with 0x00810E30: a first child of weight 0 starts the total at 0, so the next child's value replaces it
+    /// outright.
+    #[test]
+    fn blend_tree_float_0x00544410_a_first_clip_of_no_weight_drops_out() {
+        let active = [(lane(2.0), 0.0, Sampling::Normal), (lane(10.0), 0.5, Sampling::Normal)];
+        let v = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
+        assert!((v[0] - 10.0).abs() < MEAN_NEAR, "{v:?}");
+    }
+
+    /// 0x005444EC-0x005444FA: the output is the last node, the root over every clip, so the channel is the mean of three
+    /// clips (a keyed, an unkeyed one at the rest), not the first leaf alone.
+    #[test]
+    fn blend_tree_float_0x00544410_the_output_is_the_root_over_every_clip() {
+        let active = [
+            (lane(3.0), 1.0, Sampling::Normal),
+            (None, 1.0, Sampling::Normal),
+            (lane(9.0), 1.0, Sampling::Normal),
+        ];
+        let v = channel_value(tag::BIRTH_RATE, [6.0, 0.0, 0.0, 0.0], &active);
+        assert!((v[0] - 6.0).abs() < MEAN_NEAR, "{v:?}");
+        let active = [(lane(3.0), 1.0, Sampling::Normal), (lane(9.0), 1.0, Sampling::Normal)];
+        let v = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
+        assert!((v[0] - 6.0).abs() < MEAN_NEAR, "{v:?}");
+    }
 }
