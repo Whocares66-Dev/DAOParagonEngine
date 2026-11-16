@@ -721,15 +721,41 @@ mod tests {
         assert_eq!((lm.base.as_str(), lm.extension.as_str()), ("Lm", ".DDS"));
     }
 
-    /// MaterialObjectInstance::SetMaterialObject 0x004F49B0: a valid material object is taken as given (0x004F49EC), an
-    /// invalid one is replaced by the default material object (Default_Miss01.mao, 0x004F6F30's name).
+    /// MaterialObjectInstance::SetMaterialObject 0x004F49B0: a material object whose IsValid flag is set is taken as
+    /// given (0x004F49EC jumps to 0x004F4A2D).
+    #[test]
+    fn set_material_object_0x004f49b0_takes_a_valid_object_as_given() {
+        assert_eq!(set_material_object("a.mao", true), "a.mao");
+    }
+
+    /// MaterialObjectInstance::SetMaterialObject 0x004F49B0: a material object whose IsValid flag is clear is replaced
+    /// by the default material object, GetObject 0x004F78E0 of 0x004F6F30's name (0x004F49EE to 0x004F4A15).
     #[test]
     fn set_material_object_0x004f49b0_replaces_an_invalid_object_by_the_default() {
-        assert_eq!(set_material_object("fvi_brickwall2.mao", true), "fvi_brickwall2.mao");
+        assert_eq!(set_material_object("a.mao", false), DEFAULT_MATERIAL_OBJECT);
+    }
+
+    /// MaterialObjectInstance::SetMaterialObject 0x004F49B0: the replacement is made once. The default object is bound
+    /// whether or not it is valid itself (0x004F4A2B jumps to 0x004F4A38 with no second IsValid test).
+    #[test]
+    fn set_material_object_0x004f49b0_binds_the_default_even_when_it_is_invalid() {
         assert_eq!(
-            set_material_object("fvi_brickwall2.mao", false),
+            set_material_object(DEFAULT_MATERIAL_OBJECT, false),
             DEFAULT_MATERIAL_OBJECT
         );
+        assert_eq!(
+            set_material_object(set_material_object("a.mao", false), false),
+            DEFAULT_MATERIAL_OBJECT
+        );
+    }
+
+    /// MaterialObjectInstance::SetMaterialObject 0x004F49B0 caches the bound object's semantic (+0x74) as the
+    /// instance's +0xC (0x004F4A46), which Render 0x004F5840 reads (0x004F58CE): the instance draws when that semantic
+    /// has a technique, and nothing when it has none (0x004F58FD).
+    #[test]
+    fn set_material_object_0x004f49b0_instance_draws_by_the_bound_objects_semantic() {
+        assert!(instance_draws(true));
+        assert!(!instance_draws(false));
     }
 
     /// MaterialObjectInstance::ApplyPassParameters 0x004F3340 (the pass block's choice by index, 0x004F334F with no block vector and
