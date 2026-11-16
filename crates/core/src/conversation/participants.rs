@@ -41,6 +41,9 @@ struct Participant {
     /// `UpdatePoseTransition` 0x007CE490, see [`Participants::set_ambient`]); -1 from the add, the bind (0x007F1E90) and the
     /// release (0x007F0790 writes -1 after its restore).
     ambient: i32,
+    /// The record's +8 and +0xC: the pose its last cut actor had and that actor's loop time (`UpdatePoseTransition` 0x007CE490,
+    /// `UpdateFollowerAniHack` 0x007D6140); -1 and 0 from the add, the first bind and the release.
+    pose: crate::cutscene::PoseRecord,
 }
 
 #[derive(Default, Debug)]
@@ -60,6 +63,7 @@ impl Participants {
                 bound: false,
                 marked: false,
                 ambient: -1,
+                pose: crate::cutscene::PoseRecord::default(),
             }),
         }
     }
@@ -75,6 +79,7 @@ impl Participants {
         }
         p.bound = true;
         p.ambient = -1;
+        p.pose = crate::cutscene::PoseRecord::default();
         true
     }
 
@@ -85,6 +90,13 @@ impl Participants {
         if let Some(p) = self.find(id) {
             p.ambient = ambient;
         }
+    }
+
+    /// The pose part of a creature's record (+8, +0xC), for its cut actor's bind (`UpdatePoseTransition` 0x007CE490) and its
+    /// loop (`UpdateFollowerAniHack` 0x007D6140 writes +0xC, 0x007D6601); none for a creature without a record
+    /// (`FindConversationParticipant` 0x007CD250).
+    pub fn pose_record(&mut self, id: u32) -> Option<&mut crate::cutscene::PoseRecord> {
+        self.find(id).map(|p| &mut p.pose)
     }
 
     #[cfg(test)]
@@ -119,6 +131,7 @@ impl Participants {
     pub fn release(&mut self, id: u32) -> Option<Released> {
         let p = self.find(id).filter(|p| p.bound)?;
         let ambient = std::mem::replace(&mut p.ambient, -1);
+        p.pose = crate::cutscene::PoseRecord::default();
         p.bound = false;
         p.marked = true;
         Some(Released {
@@ -685,6 +698,32 @@ mod tests {
         let_go(&mut world, &r);
         assert_eq!(world.get(c).unwrap().state, after);
         assert!(!after.contains_key(CUT_WORN));
+    }
+
+    /// The record's pose and loop time (+8, +0xC): -1 and 0 from the add (`AddParticipant` 0x007F19E0), kept across binds of a
+    /// creature already bound, written by its cut actors (`UpdatePoseTransition` 0x007CE490, `UpdateFollowerAniHack` 0x007D6140),
+    /// and -1 and 0 again from the release (`ReleaseParticipant` 0x007F0790) and the bind after it (`BindParticipant` 0x007F1E90).
+    #[test]
+    fn a_participants_pose_and_loop_time_last_until_its_release() {
+        let mut list = Participants::default();
+        list.add_participant(1);
+        assert_eq!(
+            list.pose_record(1).copied(),
+            Some(crate::cutscene::PoseRecord::default())
+        );
+        assert!(list.bind_participant(1));
+        *list.pose_record(1).unwrap() = crate::cutscene::PoseRecord { pose: 4, time: 2.5 };
+        assert!(!list.bind_participant(1), "bound already");
+        assert_eq!(
+            list.pose_record(1).copied(),
+            Some(crate::cutscene::PoseRecord { pose: 4, time: 2.5 })
+        );
+        list.release(1);
+        assert_eq!(
+            list.pose_record(1).copied(),
+            Some(crate::cutscene::PoseRecord::default())
+        );
+        assert!(list.pose_record(2).is_none());
     }
 
     /// A cut actor's ambient pattern reaches the participant's release (`UpdatePoseTransition` 0x007CE490 writes the record's

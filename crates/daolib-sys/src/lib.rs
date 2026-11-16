@@ -246,6 +246,7 @@ pub mod ffi {
         pub transition_delay: f32,
         pub previous_pose: i32,
         pub lod: i32,
+        pub pose_speed: f32,
     }
 
     #[repr(C)]
@@ -310,6 +311,7 @@ pub mod ffi {
         pub blend_gad: u8,
         pub extend_gad: u8,
         pub apply_future_gads: u8,
+        pub link_to_movement: f32,
     }
 
     pub type Ldf = Opaque;
@@ -907,6 +909,13 @@ pub mod ffi {
             capacity: u32,
         ) -> u32;
         pub fn dl_cutscene_action_gad_orientations(
+            cutscene: *const Cutscene,
+            actor: u32,
+            action: u32,
+            out: *mut f32,
+            capacity: u32,
+        ) -> u32;
+        pub fn dl_cutscene_action_link_distances(
             cutscene: *const Cutscene,
             actor: u32,
             action: u32,
@@ -4418,6 +4427,10 @@ pub struct CutsceneActor {
     /// CutsceneActorLod (5224, 0 where unwritten, as stored): the model level `Actor::Bind` forces on the actor's model
     /// (`EC::Cutscene::Actor::Actor` stores it at +0x4E8, 0x007E03F8; `ForceModelLevel` 0x007CD160 reads it, every value).
     pub lod: i32,
+    /// CutsceneActorPoseSpeed (5212, 1 where unwritten): the rate of its pose loop (`EC::Cutscene::Actor::Actor` 0x007DFC60
+    /// stores it at +0x4D4, 0x007E0291; `UpdateFollowerAniHack` 0x007D6140 plays the loop at `((t - length) - delay) * rate +
+    /// offset`). DAOLib #340.
+    pub pose_speed: f32,
     pub actions: Vec<CutsceneAction>,
 }
 
@@ -4490,6 +4503,12 @@ pub struct CutsceneAction {
     pub blend_gad: bool,
     pub extend_gad: bool,
     pub apply_future_gads: bool,
+    /// CutsceneActionAnimLinkToMovement (5407, the action's +0x6C; 0 where unwritten and under PlayGad, DAOLib #340): above 0 the
+    /// clip's time follows [`CutsceneAction::link_distances`], not the clock (`ActionPlayAnimation::Update` 0x007DB400,
+    /// 0x007DB5AD-0x007DB642).
+    pub link_to_movement: f32,
+    /// CutsceneActionAnimLinkToMoveDist (5412, +0xC4/+0xC8): a key each 1/30 s, in the file's order.
+    pub link_distances: Vec<f32>,
     /// GadKeysPos (5408) as (time, x, y, z) and GadKeysOri (5409) as (time, x, y, z, w), flat, in the file's order:
     /// where the clip's root has gone, cumulative from its start. Sampled by [`CutsceneAction::travel_at`].
     pub gad_positions: Vec<f32>,
@@ -4498,7 +4517,7 @@ pub struct CutsceneAction {
     pub parameters: Vec<EffectParameter>,
 }
 
-/// A travel's keys read through the shim: the count asked first, then the keys, `width` floats each.
+/// Keys read through the shim (a travel's, the link's distances): the count asked first, then the keys, `width` floats each.
 fn gad_keys(width: usize, read: impl Fn(*mut f32, u32) -> u32) -> Vec<f32> {
     let count = read(std::ptr::null_mut(), 0) as usize;
     let mut keys = vec![0.0f32; count * width];
@@ -4658,6 +4677,7 @@ impl Cutscene {
                     transition_delay: f.transition_delay,
                     previous_pose: (f.previous_pose != -1).then_some(f.previous_pose),
                     lod: f.lod,
+                    pose_speed: f.pose_speed,
                     actions,
                 })
             })
@@ -4814,6 +4834,10 @@ fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<Cut
         blend_gad: g.blend_gad != 0,
         extend_gad: g.extend_gad != 0,
         apply_future_gads: g.apply_future_gads != 0,
+        link_to_movement: g.link_to_movement,
+        link_distances: gad_keys(1, |out, capacity| unsafe {
+            ffi::dl_cutscene_action_link_distances(raw, actor, at, out, capacity)
+        }),
         gad_positions: gad_keys(4, |out, capacity| unsafe {
             ffi::dl_cutscene_action_gad_positions(raw, actor, at, out, capacity)
         }),

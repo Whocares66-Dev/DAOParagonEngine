@@ -14,9 +14,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00424030,CGameEffect::SetInvalidWord,same,False,,by-hand-1114,0.0,0.0
 0x00451790,Renderer::ShadowMaps::Partition::SetUmbraCameraParameters,changed,True,True,b3-1113-033804-28440,3.03,6.3
 0x004518E0,Renderer::ShadowMaps::BlurPartition,changed,False,,b6-1116-023635-38920,0.4,1.3
+0x00451DB0,Renderer::ShadowMaps::Partition::BuildFrustum,changed,True,,b3-1116-030011-38920,2.59,6.1
+0x004523B0,Renderer::ShadowMaps::Partition::BuildShadowMatrices,changed,False,,b3-1116-030011-38920,0.9,3.0
 0x004524D0,Math::Matrix4x4f::OrthographicOffCenter,changed,False,True,b3-1113-033804-28440,5.39,7.9
 0x00452570,Renderer::ShadowMaps::Partition::AddSphere,changed,False,,b6-1116-023635-38920,0.73,2.1
 0x00452A90,Renderer::ShadowMaps::SetLightDirection,changed,False,,b7-1115-142330-7880,1.16,2.0
+0x00452D40,Renderer::ShadowMaps::StopPartition,changed,False,,b3-1116-030011-38920,0.89,3.0
+0x00452F90,Renderer::ShadowMaps::Partition::SetUpLightCamera,changed,False,,b3-1116-030011-38920,0.38,1.3
 0x00453240,Renderer::ShadowMaps::Partition::FitProjection,changed,True,False,b3-1113-033804-28440,4.54,7.1
 0x00453440,Renderer::ShadowMaps::StartPartition,changed,False,True,b3-1113-033804-28440,3.24,4.4
 0x004534A0,Renderer::ShadowMaps::Partition::ComputeLightSpaceBounds,changed,True,True,b3-1113-033804-28440,2.36,5.4
@@ -24,6 +28,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00453710,Renderer::ShadowMaps::Partition::BeginFrame,changed,True,,b7-1115-142330-7880,1.79,3.8
 0x00453740,Renderer::ShadowMaps::UpdateSplits,changed,True,,b7-1115-142330-7880,1.39,3.4
 0x00453900,Renderer::ShadowMaps::Update,changed,True,,b7-1115-142330-7880,2.76,6.0
+0x00454510,Renderer::ShadowMaps::CreateBlurFilters,cannot,False,,b3-1116-030011-38920,1.57,3.3
 0x00454BD0,Renderer::IPartitionUmbraCommander::MarkObjectInPartition,changed,True,,b7-1115-142330-7880,2.59,5.4
 0x00454D70,Renderer::IPartitionUmbraCommander::MarkNodeInPartition,changed,False,,b7-1115-153513-7880,0.66,1.8
 0x00455580,Renderer::ShadowMaps::Create,changed,False,,b6-1116-023635-38920,0.41,1.3
@@ -45,6 +50,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00458EB0,SetGraphicsDetailLevel,changed,True,,b1-1116-021312-38920,5.4,13.2
 0x004591C0,Renderer::SetLowEndHardwareMode,changed,True,False,b4-1112-215814-10424,1.85,6.7
 0x004597B0,Renderer::SetClearColor,cannot,False,,b6-1116-021316-38920,1.19,2.4
+0x0045BDB0,Renderer::DrawVisible,changed,True,,b9-1116-024726-38920,1.97,4.6
 0x0045C8E0,Renderer::EclipseUmbraCommander::command,same,False,,b9-1115-155630-7880,0.41,1.0
 0x0045D2F0,Renderer::BindTargetToFilter,changed,True,False,b5-1113-034922-28440,2.24,6.8
 0x0045D7B0,Renderer::FBICopyBackbufferToTarget::Execute,changed,False,True,b3-1113-032431-28440,1.04,4.0
@@ -76,6 +82,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00462210,Renderer::LightManagerDefault::ApplyQuality,changed,True,,b10-1115-183840-7880,3.98,7.7
 0x00462290,Renderer::LightManagerDefault::GetShadowDirection,changed,False,,b8-1116-023735-38920,0.31,0.5
 0x00462360,Renderer::LightManagerDefault::PrepareFrame,changed,False,,b8-1116-023735-38920,0.44,1.8
+0x00462470,Renderer::LightManagerDefault::SetSunOf,changed,True,,b9-1116-024726-38920,1.65,4.4
+0x00462520,Renderer::LightManagerDefault::BoundsOf,cannot,False,,b9-1116-024726-38920,5.2,11.7
+0x004625D0,Renderer::LightManagerDefault::GetSun,changed,True,,b9-1116-024726-38920,2.15,4.9
 0x00462790,Renderer::LightList::RefreshBrightness,changed,False,,b10-1116-025223-38920,0.25,1.0
 0x00462800,Renderer::LightManagerDefault::BeginUpdate,changed,False,,b10-1116-025223-38920,0.25,1.0
 0x00463E40,Renderer::LightList::ChooseFor,changed,False,,b10-1115-183840-7880,0.82,2.8
@@ -289,6 +298,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005274C0,Eclipse::IGraphicsInternal::EndPillarbox,changed,False,True,b1-1113-033001-28440,0.7,3.3
 0x005275C0,Eclipse::IGraphicsInternal::CreateModelNode,changed,True,False,b4-1113-021828-40724,2.69,4.9
 0x00527A70,Eclipse::IGraphicsInternal::SetWindowSize,changed,False,True,b1-1113-033001-28440,0.86,3.6
+0x00528640,Eclipse::IGraphicsInternal::DisplayMovies,cannot,False,,b9-1116-024726-38920,3.22,6.8
 0x00529C70,Eclipse::IGraphicsInternal::StartRenderer,changed,True,True,b3-1113-040200-28440,1.73,4.4
 0x0052A470,Eclipse::IGraphicsInternal::UpdateFrame,changed,True,,fork-screens,,
 0x0052AE80,Eclipse::IGraphicsInternal::AdvanceApplicationTime,changed,False,True,b5-1113-103051-30288,0.53,2.8
@@ -302,14 +312,17 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0052D870,GraphicsStructures::SpeedTreeModel::CreateMaterials,changed,True,False,b2-1113-041801-28440,3.66,10.4
 0x0052DE10,GraphicsStructures::SpeedTreeModel::DrawLeafInstance,changed,True,True,b1-1113-040108-28440,1.76,6.1
 0x0052DFA0,GraphicsStructures::SpeedTreeModel::SetInstanceConstants,cannot,False,False,b6-1113-032851-28440,2.75,7.9
+0x0052E260,GraphicsStructures::SpeedTreeInstance::SetLodDistances,changed,True,,b12-1116-025205-38920,1.17,3.6
 0x0052E360,GraphicsStructures::SpeedTreeInstance::UpdateBoundingSphere,changed,False,,b5-1115-150349-7880,0.67,1.7
 0x0052E5A0,GraphicsStructures::SpeedTreeWorld::Update,changed,True,True,b4-1113-031001-28440,1.67,5.7
 0x0052E630,GraphicsStructures::SpeedTreeWorld::WindProxy::WindProxy,changed,True,False,b4-1113-031001-28440,1.38,5.4
 0x0052E6D0,Quaternion::FromYawPitchRoll,changed,True,True,b5-1112-161730-46344,1.76,4.8
+0x0052E8F0,SpeedTree::SetCameraAndLodFactor,changed,True,,b12-1116-025205-38920,1.3,3.3
 0x0052ED90,SpeedTree::UpdateWinds,cannot,False,False,b5-1112-223849-10424,1.58,2.1
 0x00530C20,GraphicsStructures::SpeedTreeModel::DrawInstance,changed,True,False,b2-1113-033632-28440,2.5,7.6
 0x00530DB0,GraphicsStructures::SpeedTreeModel::UpdateShaderConstants,changed,True,False,b1-1113-040108-28440,3.21,8.8
 0x005313E0,GraphicsStructures::SpeedTreeInstance::CreatePhysicsActor,changed,False,True,b3-1112-233836-10424,3.17,10.2
+0x00531D00,GraphicsStructures::SpeedTreeInstance::SpeedTreeInstance,changed,False,,b12-1116-025205-38920,0.35,1.2
 0x00531E90,GraphicsStructures::SpeedTreeInstance::AttachToPhysicsScene,changed,True,False,b1-1113-040108-28440,5.69,9.7
 0x005324E0,GraphicsStructures::SpeedTreeWorld::UpdateWindProxies,changed,True,False,b4-1113-031001-28440,1.82,6.8
 0x005329C0,GraphicsStructures::SpeedTreeWorld::SetWind,changed,False,True,b5-1112-223849-10424,1.26,4.5
@@ -331,6 +344,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005389B0,Graphics::SetFogOverride,changed,False,,b5-1115-182347-7880,0.41,1.5
 0x00539FE0,Graphics::ISceneInstance::ISceneInstance,changed,False,False,b5-1112-215256-10424,1.17,3.1
 0x0053A510,Graphics::ISceneInstance::PlaceModelObject,cannot,False,False,b5-1113-013257-46964,2.84,5.5
+0x0053AB10,Graphics::GraphicsDriver::ApplyBrightnessContrastGamma,changed,True,,b12-1116-025205-38920,3.7,9.9
 0x0053C870,GraphicsStructures::ObjectNodePointLight::Reach,changed,True,True,b2-1113-031251-28440,0.59,1.9
 0x0053C880,GraphicsStructures::ObjectNodePointLight::SetIntensity,changed,False,True,b1-1113-050211-32096,0.42,5.9
 0x0053C890,GraphicsStructures::ObjectNodePointLight::GetExportValue,changed,True,True,b1-1113-050211-32096,2.58,7.2

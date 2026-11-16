@@ -443,6 +443,15 @@ struct Acted {
     /// out.
     clips: HashMap<usize, Clip>,
     pose: Option<Clip>,
+    /// The entering clip (`pose_<previous>`, +0x494) and the transition clip (`transition_<previous>_<pose>`, +0x4B0) where its
+    /// bind names them ([`paragon_core::cutscene::PoseTimer`]) and the cut's tree has them.
+    entering: Option<Clip>,
+    transition: Option<Clip>,
+    /// Its creature's participant record as its bind found it (`UpdatePoseTransition` 0x007CE490 reads it before it writes it),
+    /// for a follower `ApplyFollowerAniHack` strips once its tree is known ([`prepare`]): the bind is made again from it.
+    record_found: Option<paragon_core::cutscene::PoseRecord>,
+    /// Its bind's pose transition made (`UpdatePoseTransition` runs once, at the end of `Actor::Bind`).
+    pose_bound: bool,
     /// The sound events of its clips by node, read for an actor that drives an area's creature, whose clips' sounds the cut
     /// dispatches ([`hear_clips`]).
     sounds: HashMap<AnimationNodeIndex, crate::audio::creature_sound::ClipSounds>,
@@ -543,9 +552,10 @@ fn quat(q: [f32; 4]) -> Quat {
 
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::cutscene::step_times`):
 /// every action's start and stop in [before, t], ascending, once each, and t where none is within 1e-4 below it. `before` is the
-/// time less the step's seconds (`rules::step_window_start`): the cut's first step is by none, so its window is its time alone. Each follower pose's end is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0
-/// at 0x007D8D0B, once per action the actor has, so only an actor with one): the actor's transition delay (the pose's start, read by the constructor 0x007DFC60) plus its pose clip's
-/// length once the actor's update has set it (`Acted::pose_length`), `acted` being the actors as played, in the cut's order.
+/// time less the step's seconds (`rules::step_window_start`): the cut's first step is by none, so its window is its time alone.
+/// Each follower pose's end is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0 at 0x007D8D0B, once per
+/// action the actor has, so only an actor with one): the transition's start as the bind left it plus the transition clip's
+/// length once the actor's update has taken it ([`rules::PoseTimer`]), `acted` being the actors as played, in the cut's order.
 fn step_times(cut: &Cutscene, acted: &[Acted], seeking: bool, before: f32, t: f32) -> Vec<f32> {
     let intervals = cut.actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
     // In the seek's state (5) each action that wants substeps adds the 1/30 s grid (0x007D8D8D); only a head tracking does
@@ -563,8 +573,7 @@ fn step_times(cut: &Cutscene, acted: &[Acted], seeking: bool, before: f32, t: f3
         Vec::new()
     };
     let pose_ends = cut.actors.iter().zip(acted).filter_map(|(actor, acted)| {
-        let length = acted.pose_length;
-        let end = rules::follower_pose_end(actor.pose.is_some(), length, actor.transition_delay);
+        let end = rules::follower_pose_end(actor.pose.is_some(), acted.state.pose.length, acted.state.pose.start);
         end.filter(|_| !actor.actions.is_empty())
     });
     rules::step_times(intervals, pose_ends, &substeps, before, t)
@@ -800,7 +809,18 @@ impl Playing {
             .map(|x| x.start)
             .collect();
         markers.sort_by(f32::total_cmp);
-        let actors = cut.actors.iter().map(|_| Acted::default()).collect();
+        // The pose machinery as the constructor reads it (`EC::Cutscene::Actor::Actor` 0x007DFC60).
+        let actors = cut
+            .actors
+            .iter()
+            .map(|a| Acted {
+                state: step::ActorState {
+                    pose: rules::PoseTimer::constructed(a.pose, a.previous_pose, a.transition_delay, a.pose_speed),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .collect();
         // The player's list order (0x007E3DD8, 0x007E3F45): the henchmen, then the actors with a crust parent (field 5640,
         // read into +0x508 at 0x007E03C3; not -1), moved to its end.
         let tags: Vec<String> = cut.actors.iter().map(|a| a.mapping_tag.clone()).collect();
@@ -1193,7 +1213,13 @@ impl Playing {
             .collect();
         let has_look_at: Vec<bool> = self.actors.iter().map(|a| a.entity.is_some()).collect();
         let mapped: Vec<bool> = self.actors.iter().map(|a| a.object.is_some() && !a.figure).collect();
-        let pose_clip: Vec<Option<f32>> = self.actors.iter().map(|a| a.pose.map(|p| p.length)).collect();
+        // The transition clip's length where it is named and the actor's model has its graph (`UpdateFollowerAniHack`
+        // 0x007D6140 asks the model's tree, +0x470): 0 where the cut's tree has no such clip.
+        let transition_clip: Vec<Option<f32>> = self
+            .actors
+            .iter()
+            .map(|a| (a.state.pose.transition && a.on_graph).then(|| a.transition.map_or(0.0, |c| c.length)))
+            .collect();
         let bound_at: Vec<Option<(paragon_core::math::Vec3, CoreQuat)>> = self
             .actors
             .iter()
@@ -1224,7 +1250,7 @@ impl Playing {
             light_occlusion: self.cut.light_occlusion,
             has_look_at: &has_look_at,
             mapped: &mapped,
-            pose_clip: &pose_clip,
+            transition_clip: &transition_clip,
             bound_at: &bound_at,
             host: &host,
         };
@@ -1264,12 +1290,6 @@ impl Playing {
             step::step_update_room(&ctx, a, before[a], drawn, room_at, &mut self.actors[a].state);
         }
         self.camera_id = player.camera_id;
-        // A pose the step emptied (its clip has no length, 0x007D624C) is no longer played.
-        for acted in &mut self.actors {
-            if std::mem::take(&mut acted.state.pose_emptied) {
-                acted.pose = None;
-            }
-        }
         self.fog_action = player.fog;
         self.fog = player.fog.and_then(|(a, n)| self.cut.actors[a].actions[n].fog);
         self.offset = player.offset.glam();
@@ -1344,7 +1364,9 @@ impl Playing {
             if x.kind_type != ANIMATION {
                 continue;
             }
-            let weighed = rules::player::animation_weight(x.start, x.stop, x.speed, x.start_offset, sample(x, 0, t), t);
+            let link = (x.link_to_movement, x.link_distances.as_slice());
+            let weighed =
+                rules::player::animation_weight(x.start, x.stop, x.speed, x.start_offset, link, sample(x, 0, t), t);
             if let Some((weight, clip_time)) = weighed {
                 out.push((i, weight, clip_time));
             }
@@ -1695,9 +1717,18 @@ fn bind(
             // (0x007F24C5); a participant bound again is not shown again.
             acted.out_of_scene = !world.0.get(object).is_some_and(|o| o.scene.listed());
             // The end of Actor::Bind (UpdatePoseTransition 0x007CE490, called at 0x007E3CF4, once per actor): the creature's
-            // record takes the actor's ambient pattern for the release to restore (0x007F0790).
-            if let Some(p) = participants.as_deref_mut() {
-                p.set_ambient(object, actor.ambient_anim);
+            // record takes the actor's ambient pattern for the release to restore (0x007F0790, the store at 0x007CE4DA), and the
+            // pose before, the loop's offset and the transition come of its pose and loop time
+            // ([`rules::PoseTimer::update_pose_transition`]). Whether `ApplyFollowerAniHack` strips the actor is known once its tree
+            // is ([`prepare`]), which makes the transition again from the record as found here.
+            if !acted.pose_bound {
+                acted.pose_bound = true;
+                let record = participants.as_deref_mut().and_then(|p| {
+                    p.set_ambient(object, actor.ambient_anim);
+                    p.pose_record(object)
+                });
+                acted.record_found = record.as_deref().copied();
+                acted.state.pose.update_pose_transition(record);
             }
             commands.entity(entity).try_insert(Acting);
             // The model's scale (its slot 0xAC at 0x007E3B5F), where the actor's is not 1: core's rule.
@@ -1709,6 +1740,11 @@ fn bind(
                 playing.plain = None;
             }
             continue;
+        }
+        // An actor with no creature of the area's ends its bind the same way, with no participant record.
+        if !acted.pose_bound {
+            acted.pose_bound = true;
+            acted.state.pose.update_pose_transition(None);
         }
         let acts = actor
             .actions
@@ -2714,6 +2750,7 @@ fn prepare(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
     world: Res<ScriptWorld>,
+    mut dialogue: ResMut<crate::conversation::dialogue::Dialogue>,
     mut hacks: Local<Option<HashMap<String, AniHack>>>,
     figures: Query<(&ScriptObject, &crate::world::level::ClipTree)>,
     mut actors: Query<(
@@ -2752,6 +2789,8 @@ fn prepare(
             acted.on_graph = false;
             acted.clips.clear();
             acted.pose = None;
+            acted.entering = None;
+            acted.transition = None;
             acted.sounds.clear();
             acted.heard.clear();
             acted.stop_names.clear();
@@ -2789,6 +2828,18 @@ fn prepare(
                 playing.cut.actors[i].pose_humanoid,
                 plays_humanoid,
             );
+        if stripping && !acted.state.pose.stripped {
+            // `ApplyFollowerAniHack` (0x007E33C0, at 0x007E3CED) runs before the bind's `UpdatePoseTransition` (0x007E3CF4):
+            // the transition is made again from the record as the bind found it, with +0x4DF set.
+            let mut found = acted.record_found;
+            acted.state.pose.strip();
+            acted.state.pose.update_pose_transition(found.as_mut());
+            if let (Some(found), Some(object)) = (found, acted.object)
+                && let Some(record) = dialogue.participants_mut().and_then(|p| p.pose_record(object))
+            {
+                *record = found;
+            }
+        }
         if stripping {
             playing.plain = None;
             for x in &mut playing.cut.actors[i].actions {
@@ -2888,6 +2939,27 @@ fn prepare(
                     }
                 }
                 None => debug!("cutscene {}: {tree_name} has no pose_{pose}", playing.name),
+            }
+        }
+        // The entering and transition clips the bind named (`UpdatePoseTransition` 0x007CE490), from the cut's tree as the pose's.
+        acted.entering = None;
+        acted.transition = None;
+        let named = [acted.state.pose.entering_clip(), acted.state.pose.transition_clip()];
+        for (n, name) in named.into_iter().enumerate() {
+            let Some(name) = name else { continue };
+            let Some(file) = install.0.tree_node_clip(&tree_name, &name) else {
+                debug!("cutscene {}: {tree_name} has no {name}", playing.name);
+                continue;
+            };
+            let clip = node_of(file.clone(), &mut graph);
+            let clip = with_sounds(acted, &install.0, clip, &file);
+            if let Some(c) = clip {
+                acted.stop_names.insert(c.node, name);
+            }
+            if n == 0 {
+                acted.entering = clip;
+            } else {
+                acted.transition = clip;
             }
         }
         player.stop_all();
@@ -3224,11 +3296,11 @@ fn update(
         // in the player's state 5 (0x007CEA56), which `CutscenePlayer::Update` (0x007E3D30) enters only with the +0x99 bit 4,
         // set by none of the player's writers (the constructor, `Start`, `Skip`, `SetBlockingLoad`).
         let Some(mut player) = player else { continue };
-        if acted.clips.is_empty() && acted.pose.is_none() {
+        if acted.clips.is_empty() && acted.pose.is_none() && acted.entering.is_none() && acted.transition.is_none() {
             continue;
         }
-        // The pose takes what the weights leave, overlays not counted (0x007D62A3). Each clip is played at the weight Bevy
-        // takes for its list's (an override clip's share of the pose: `Sampling::layer_weight`).
+        // The pose machinery takes what the weights leave, overlays not counted (+0x4E4, 0x007D62A3). Each clip is played at the
+        // weight Bevy takes for its list's (an override clip's share of the pose: `Sampling::layer_weight`).
         let mut playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)> = Vec::new();
         let mut total = 0.0;
         for &(n, weight, clip_time) in &live[i] {
@@ -3239,11 +3311,32 @@ fn update(
                 playing_now.push((clip.node, clip.sampling.layer_weight(weight), clip_time, clip.length));
             }
         }
-        let rest = (1.0f32 - total).max(0.0);
-        if let Some(pose) = acted.pose
-            && rest > 0.0
-        {
-            playing_now.push((pose.node, rest, playing.clock.t, pose.length));
+        // `UpdateFollowerAniHack` (0x007D6140) for an actor with a pose (+0x450): the entering clip, the transition clip and
+        // the loop as core's step says ([`rules::follower_pose_step`]); a clip of no weight is left unplayed. The loop's time
+        // goes to the creature's participant record (+0xC, 0x007D6601), where the next line's actor takes it up.
+        if playing.cut.actors[i].pose.is_some() {
+            let step = rules::follower_pose_step(playing.clock.t, &acted.state.pose, total);
+            let (enter, transition, idle) = match step {
+                rules::PoseStep::Before { enter } => (Some(enter), None, None),
+                rules::PoseStep::Crossfade { enter, transition } => (enter, Some(transition), None),
+                rules::PoseStep::Idle { idle } => (None, None, Some(idle)),
+            };
+            for (clip, played) in [
+                (acted.entering, enter),
+                (acted.transition, transition),
+                (acted.pose, idle),
+            ] {
+                if let (Some(clip), Some((weight, time))) = (clip, played)
+                    && weight > 0.0
+                {
+                    playing_now.push((clip.node, weight, time, clip.length));
+                }
+            }
+            if let (Some((_, time)), Some(object)) = (idle, acted.object)
+                && let Some(record) = dialogue.participants_mut().and_then(|p| p.pose_record(object))
+            {
+                record.time = time;
+            }
         }
         let wanted: Vec<AnimationNodeIndex> = playing_now.iter().map(|p| p.0).collect();
         let stale: Vec<AnimationNodeIndex> = player
@@ -5524,44 +5617,43 @@ mod tests {
     /// Fixture: the end of the pose test's step.
     const STEP_END: f32 = 4.0;
 
-    /// `Actor::CollectStepTimes` (0x007D8B00, 0x007D8D0B): a follower pose's end, its start plus its length, is a step time; an
-    /// actor whose delay is 0 gives its length alone.
+    /// `Actor::CollectStepTimes` (0x007D8B00, 0x007D8D0B): a follower pose's end, the transition's start plus its length, is a
+    /// step time; an actor whose start is 0 gives its length alone.
     #[test]
     fn collect_step_times_0x007d8b00_adds_the_follower_pose_end() {
-        let acted = [Acted {
-            pose: Some(Clip {
-                node: AnimationNodeIndex::default(),
-                length: POSE_LENGTH,
-                sampling: Sampling::Normal,
-            }),
-            state: step::ActorState {
-                pose_length: POSE_LENGTH,
+        let acted = |start: f32| {
+            [Acted {
+                state: step::ActorState {
+                    pose: rules::PoseTimer {
+                        start,
+                        length: POSE_LENGTH,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
                 ..Default::default()
-            },
-            ..Default::default()
-        }];
-        let actor = |transition_delay: f32| CutsceneActor {
-            pose: Some(1),
-            transition_delay,
-            actions: vec![CutsceneAction {
-                start: ACTION_START,
-                stop: ACTION_STOP,
+            }]
+        };
+        let cut = Cutscene {
+            run_time: CUT_RUN_TIME,
+            actors: vec![CutsceneActor {
+                pose: Some(1),
+                actions: vec![CutsceneAction {
+                    start: ACTION_START,
+                    stop: ACTION_STOP,
+                    ..Default::default()
+                }],
                 ..Default::default()
             }],
             ..Default::default()
         };
-        let cut = |delay: f32| Cutscene {
-            run_time: CUT_RUN_TIME,
-            actors: vec![actor(delay)],
-            ..Default::default()
-        };
         let end = POSE_START + POSE_LENGTH;
         assert_eq!(
-            step_times(&cut(POSE_START), &acted, false, f32::NEG_INFINITY, STEP_END),
+            step_times(&cut, &acted(POSE_START), false, f32::NEG_INFINITY, STEP_END),
             [ACTION_START, ACTION_STOP, end, STEP_END]
         );
         assert_eq!(
-            step_times(&cut(NO_DELAY), &acted, false, f32::NEG_INFINITY, STEP_END),
+            step_times(&cut, &acted(NO_DELAY), false, f32::NEG_INFINITY, STEP_END),
             [ACTION_START, ACTION_STOP, POSE_LENGTH, STEP_END]
         );
     }
@@ -5572,7 +5664,11 @@ mod tests {
     fn collect_step_times_0x007d8b00_an_actor_with_no_action_adds_no_pose_end() {
         let acted = [Acted {
             state: step::ActorState {
-                pose_length: POSE_LENGTH,
+                pose: rules::PoseTimer {
+                    start: POSE_START,
+                    length: POSE_LENGTH,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             ..Default::default()
@@ -5589,13 +5685,16 @@ mod tests {
         assert_eq!(step_times(&cut, &acted, false, f32::NEG_INFINITY, STEP_END), [STEP_END]);
     }
 
-    /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the pose's length is 0
-    /// until the actor's first update, so its end is no step time before it and start + length after.
+    /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the transition clip's
+    /// length is 0 until the actor's first update, so its end is no step time before it and start + length after. The
+    /// transition is the bind's (`UpdatePoseTransition` 0x007CE490): another pose before names it.
     #[test]
     fn update_follower_ani_hack_0x007d6140_sets_the_pose_length_the_step_times_use() {
         let actor = CutsceneActor {
             pose: Some(1),
+            previous_pose: Some(2),
             transition_delay: POSE_START,
+            pose_speed: 1.0,
             actions: vec![CutsceneAction {
                 start: ACTION_START,
                 stop: ACTION_STOP,
@@ -5609,7 +5708,9 @@ mod tests {
             ..Default::default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.actors[0].pose = Some(Clip {
+        playing.actors[0].state.pose.update_pose_transition(None);
+        playing.actors[0].on_graph = true;
+        playing.actors[0].transition = Some(Clip {
             node: AnimationNodeIndex::default(),
             length: POSE_LENGTH,
             sampling: Sampling::Normal,

@@ -413,12 +413,18 @@ const CLIP_END_SLACK: f32 = 0.001;
 /// An animation action's weight and clip time at `t` (`AnimatedAction::Update` 0x007DB400), none where it does not cover it
 /// ([`super::covers`]): the clip is played at its speed (+0x48) times the action's own time, capped at its length less
 /// [`CLIP_END_SLACK`], plus its offset (+0x4C), weighted by its curve 0 (`weight`, its value at `t`) over
-/// [`super::step::WEIGHT_SCALE`].
+/// [`super::step::WEIGHT_SCALE`]. An action linked to movement (`link`, its +0x6C, and `distances`, +0xC4/+0xC8) has its
+/// time from the distances instead ([`linked_clip_time`]).
+///
+/// Not ported: the update's sweep of the clip's own `.evt` events for an actor whose model is its own (+0x154, 0x007DB7D8 to
+/// 0x007DB8D1), which hands each event passed to the model's slot 0x100 (the call at 0x007DB8A8), a function of the model's
+/// class this port leaves to #515.
 pub fn animation_weight(
     start: f32,
     stop: f32,
     speed: f32,
     start_offset: f32,
+    (link, distances): (f32, &[f32]),
     weight: f32,
     t: f32,
 ) -> Option<(f32, f32)> {
@@ -426,10 +432,32 @@ pub fn animation_weight(
         return None;
     }
     let local = (t - start).min(stop - start - CLIP_END_SLACK).max(0.0);
-    Some((
-        (weight / super::step::WEIGHT_SCALE).clamp(0.0, 1.0),
-        speed * local + start_offset,
-    ))
+    let time = linked_clip_time(t - start, link, distances, start_offset).unwrap_or(speed * local + start_offset);
+    Some(((weight / super::step::WEIGHT_SCALE).clamp(0.0, 1.0), time))
+}
+
+/// The time between a link's distance keys: 1/30 s (the double at 0x00B23438, the `FDIV` at 0x007DB5CC).
+const LINK_KEY_STEP: f64 = 1.0 / 30.0;
+
+/// The clip time of an animation action linked to movement (`ActionPlayAnimation::Update` 0x007DB400, 0x007DB5AD-0x007DB642):
+/// where `link` (`CutsceneActionAnimLinkToMovement`, 5407, +0x6C) is above 0 (the `FCOMP` at 0x007DB5AF; NaN is not), with `i`
+/// the action's own time `local` (uncapped, the argument at 0x007DB5BD) over [`LINK_KEY_STEP`] cut toward zero (`_ftol2`
+/// 0x008E34F0) and `f = local - i * step` (0x007DB5E7-0x007DB5F3, a time in seconds, not a fraction), the time is
+/// `link * ((1 - f) * key[i] + f * key[i + 1]) + start_offset` (0x007DB61B-0x007DB642) of the distances
+/// (`CutsceneActionAnimLinkToMoveDist`, 5412). None where there is no link, so the clock's time stands.
+///
+/// The exe reads the two keys with no test of the list's length (`Gff4::ReadFloat` 0x004EBD30 adds the offset to the file's
+/// data, 0x007DB5F7, 0x007DB612): an `i` at or past the last key reads what follows the list in the file. Paragon takes the last
+/// key there, and the clock's time for an empty list (inferred: what lies past the list is not the action's).
+pub fn linked_clip_time(local: f32, link: f32, distances: &[f32], start_offset: f32) -> Option<f32> {
+    if link.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return None;
+    }
+    let last = distances.len().checked_sub(1)?;
+    let i = (f64::from(local) / LINK_KEY_STEP) as i64;
+    let f = (f64::from(local) - i as f64 * LINK_KEY_STEP) as f32;
+    let key = |n: i64| distances[usize::try_from(n).unwrap_or(0).min(last)];
+    Some(link * ((1.0 - f) * key(i) + f * key(i + 1)) + start_offset)
 }
 
 /// Whether a frame buffer effect (AFBE) is in force at `t`: from its start to before its stop. The step updates each action
@@ -1713,10 +1741,56 @@ mod tests {
     /// and 1; an action not covering the time plays nothing.
     #[test]
     fn an_animation_is_weighed_by_its_curve_and_capped_before_its_length() {
-        assert_eq!(animation_weight(1.0, 3.0, 2.0, 0.5, 50.0, 2.0), Some((0.5, 2.5)));
-        assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, 250.0, 1.0), Some((1.0, 0.0)));
-        assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, 50.0, 3.0), None);
-        assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, 50.0, 0.5), None);
+        let none = (0.0, &[][..]);
+        assert_eq!(animation_weight(1.0, 3.0, 2.0, 0.5, none, 50.0, 2.0), Some((0.5, 2.5)));
+        assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, none, 250.0, 1.0), Some((1.0, 0.0)));
+        assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, none, 50.0, 3.0), None);
+        assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, none, 50.0, 0.5), None);
+    }
+
+    /// `ActionPlayAnimation::Update` (0x007DB400, 0x007DB5AD-0x007DB642): an action linked to movement takes its clip time from
+    /// the distance keys, one each 1/30 s: `link * ((1 - f) * key[i] + f * key[i + 1]) + offset`, `i` the action's own time over
+    /// 1/30 cut toward zero and `f` the seconds past that key (not a fraction of the step). The speed and the cap before the
+    /// length play no part.
+    #[test]
+    fn a_clip_linked_to_movement_0x007db400_takes_its_time_from_the_distance_keys() {
+        /// Fixture: three keys, metres moved by each 1/30 s.
+        const KEYS: [f32; 3] = [0.0, 0.1, 0.3];
+        let link = 2.0;
+        let offset = 0.25;
+        // At the action's start: the first key alone.
+        assert_eq!(
+            linked_clip_time(0.0, link, &KEYS, offset),
+            Some(link * KEYS[0] + offset)
+        );
+        // 0.01 s past key 1: f is 0.01, the seconds past it.
+        let past = (1.0 / 30.0 + 0.01) as f32;
+        let f = 0.01;
+        let want = link * ((1.0 - f) * KEYS[1] + f * KEYS[2]) + offset;
+        let time = linked_clip_time(past, link, &KEYS, offset).unwrap();
+        assert!((time - want).abs() < 1e-4, "{time} {want}");
+        // Through the weight rule, the clock's time (speed times the capped time) gives way to it.
+        let (_, through) = animation_weight(1.0, 3.0, 9.0, offset, (link, &KEYS), 100.0, 1.0 + past).unwrap();
+        assert!((through - want).abs() < 1e-4, "{through}");
+    }
+
+    /// `ActionPlayAnimation::Update` (0x007DB400): no link above 0 (0, negative, NaN: the `FCOMP` at 0x007DB5AF) leaves the
+    /// clock's time; Paragon also keeps it for an empty list, and takes the last key past the list's end (the exe reads past it
+    /// unchecked).
+    #[test]
+    fn a_clip_without_a_link_keeps_the_clocks_time_and_a_short_list_holds_its_last_key() {
+        /// Fixture: two keys.
+        const KEYS: [f32; 2] = [0.5, 0.75];
+        for link in [0.0, -1.0, f32::NAN] {
+            assert_eq!(linked_clip_time(0.5, link, &KEYS, 0.0), None);
+        }
+        assert_eq!(linked_clip_time(0.5, 1.0, &[], 0.0), None);
+        assert_eq!(
+            animation_weight(1.0, 3.0, 2.0, 0.5, (0.0, &KEYS), 50.0, 2.0),
+            Some((0.5, 2.5))
+        );
+        let late = linked_clip_time(1.0, 1.0, &KEYS, 0.0).unwrap();
+        assert!((late - KEYS[1]).abs() < 1e-6, "{late}");
     }
 
     /// `ActionDrawWeapon::Reset` (0x007D1260): slot 3 is attached by the sheathed column 0x7083F7D4 (PUSH at 0x007D1261), so

@@ -5432,6 +5432,7 @@ extern "C"
         out->transition_delay = a.transitionDelay;
         out->previous_pose = a.previousPose;
         out->lod = a.lod;
+        out->pose_speed = a.poseSpeed;
         return 1;
     }
 
@@ -5497,6 +5498,7 @@ extern "C"
         out->blend_gad = a->blendGad ? 1 : 0;
         out->extend_gad = a->extendGad ? 1 : 0;
         out->apply_future_gads = a->applyFutureGads ? 1 : 0;
+        out->link_to_movement = a->linkToMovement;
         out->cloth_physics = a->clothPhysics ? 1 : 0;
         out->gore = a->gore;
         if (a->fog.has_value())
@@ -5540,6 +5542,17 @@ extern "C"
             std::memcpy(out + i * 5 + 1, key.orientation.data(), sizeof(float) * 4);
         }
         return static_cast<uint32_t>(a->gadOrientations.size());
+    }
+
+    uint32_t dl_cutscene_action_link_distances(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, float *out,
+                                               uint32_t capacity)
+    {
+        const auto *a = ActionOf(cutscene, actor, action);
+        if (a == nullptr)
+            return 0;
+        for (uint32_t i = 0; i < capacity && i < a->linkToMoveDistance.size(); ++i)
+            out[i] = a->linkToMoveDistance[i];
+        return static_cast<uint32_t>(a->linkToMoveDistance.size());
     }
 
     int dl_gad_keys_position_at(const float *keys, size_t count, float time, float *xyz)

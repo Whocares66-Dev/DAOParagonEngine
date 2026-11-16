@@ -995,6 +995,7 @@ extern "C"
         float transition_delay; // CutsceneActorTransitionDelay (5218): the follower pose's start (+0x4D8, 0x007E02F7); 0 unwritten
         int32_t previous_pose;  // CutsceneActorPreviousPose (5219): the pose before the cut (+0x458); -1 for none
         int32_t lod;            // CutsceneActorLod (5224): the model level Bind forces (+0x4E8, 0x007E03F8); 0 unwritten
+        float pose_speed;       // CutsceneActorPoseSpeed (5212): the pose loop's rate (+0x4D4, 0x007E0291); 1 unwritten
     } dl_cutscene_actor;
     int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out);
 
@@ -1044,6 +1045,9 @@ extern "C"
         float fog_color[3], fog_intensity, fog_cap, fog_zenith;
         // AANI's travel (the cut's own GAD keys, DAOLib #287): PlayGad, BlendGad, ExtendGad, ApplyFutureGads.
         uint8_t play_gad, blend_gad, extend_gad, apply_future_gads;
+        // AANI's CutsceneActionAnimLinkToMovement (5407, +0x6C): above 0 the clip's time follows the distance keys
+        // (dl_cutscene_action_link_distances); 0 unwritten, and 0 under PlayGad as the constructor leaves it (DAOLib #340).
+        float link_to_movement;
     } dl_cutscene_action;
     // An AANI's travel keys, cumulative from the clip's start: GadKeysPos as (time, x, y, z) and GadKeysOri as (time, x, y,
     // z, w), in the file's order. Writes up to `capacity` keys into `out` and answers how many the action has.
@@ -1051,6 +1055,10 @@ extern "C"
                                               uint32_t capacity);
     uint32_t dl_cutscene_action_gad_orientations(const dl_cutscene *cutscene, uint32_t actor, uint32_t action,
                                                  float *out, uint32_t capacity);
+    // An AANI's CutsceneActionAnimLinkToMoveDist (5412, +0xC4/+0xC8): a key each 1/30 s, in the file's order. Writes up to
+    // `capacity` into `out` and answers how many the action has.
+    uint32_t dl_cutscene_action_link_distances(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, float *out,
+                                               uint32_t capacity);
     // Travel keys as above sampled at a time into the clip (core's gad::PositionAt and OrientationAt, which a clip's .gad is
     // sampled by); 0 for no keys.
     int dl_gad_keys_position_at(const float *keys, size_t count, float time, float *xyz);

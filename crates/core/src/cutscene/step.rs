@@ -193,12 +193,12 @@ pub struct ActorState {
     /// gives, else its plain model at +0x154). Nothing sets it back (`SetClothPhysics` has no caller but the action's
     /// update), so the model keeps it after the cut.
     pub cloth_physics: Option<bool>,
-    /// The pose clip's length as the actor holds it (+0x4D0): 0 until `UpdateFollowerAniHack` (0x007D6140) sets it from
-    /// the clip, at the actor's first crossing of category 20 (`UpdateBetweenCategories` 0x007D8610, 0x007D863B).
-    pub pose_length: f32,
-    /// The pose's name emptied because its clip has no length, so the idle takes over (0x007D624C): the host plays no
-    /// pose clip for the actor from then on.
-    pub pose_emptied: bool,
+    /// Its pose machinery (+0x450 to +0x4D8): the clips `UpdateFollowerAniHack` (0x007D6140) plays and their timing, as the
+    /// constructor and the bind leave them ([`super::PoseTimer`]), the transition's length taken at the actor's first crossing
+    /// of category 20 (`UpdateBetweenCategories` 0x007D8610, 0x007D863B).
+    pub pose: super::PoseTimer,
+    /// The pose loop has been played (+0x4DC, set by its first `PlayOrUpdateAnimation` 0x007CE330, at 0x007D6527).
+    pub pose_loop_begun: bool,
     /// The look-at flags `RealignOrientation` keeps for it (`Actor` +0x15E to +0x162).
     pub realign: Realign,
     /// `RealignOrientation` (0x007D0850) ran at a step and its placement of the look-at is due: the host's look-at makes
@@ -287,8 +287,10 @@ pub struct Ctx<'a> {
     pub has_look_at: &'a [bool],
     /// Whether each actor drives a creature of the area (its mapping tag found), not a figure of its own.
     pub mapped: &'a [bool],
-    /// Each actor's pose clip's length, none with no pose clip.
-    pub pose_clip: &'a [Option<f32>],
+    /// Each actor's transition clip's length where its model has an animation tree to find it in (`UpdateFollowerAniHack`
+    /// 0x007D6140 looks only with the tree, +0x470, 0x007D6196), 0 where the tree has no such clip (`FindEntryIndex` 0x00812320
+    /// answering -1 leaves the length 0); none without the tree.
+    pub transition_clip: &'a [Option<f32>],
     /// Where and how each actor's creature stood when it was bound, none for one not bound.
     pub bound_at: &'a [Option<(Vec3, Quat)>],
     pub host: &'a dyn Host,
@@ -442,23 +444,38 @@ pub fn update_between_categories(
 ) {
     let (gads, offset) = super::crossings(from, to);
     if gads {
-        // `UpdateFollowerAniHack` (0x007D6140, 0x007D8610 at 0x007D863B): with a pose clip and no length yet it takes the
-        // clip's.
-        if state.pose_length == 0.0
-            && !state.pose_emptied
-            && let Some(length) = ctx.pose_clip[a]
-        {
-            state.pose_length = length;
-            // A clip still of no length empties the pose's name, so the idle takes over (0x007D624C).
-            if length == 0.0 {
-                state.pose_emptied = true;
-            }
-        }
-        // `UpdateFollowerAniHack` (0x007D6140) for an actor with a pose (+0x450, as [`super::follower_pose_end`] reads
-        // it) drops the clips not covering the time (`RemoveAnimationsNotCovering` CALL 0x007D6279) before the gads are
-        // applied.
+        // `UpdateFollowerAniHack` (0x007D6140, called at 0x007D863B) for an actor with a pose (+0x450, the file's, as
+        // [`super::follower_pose_end`] reads it): with a transition clip named and no length yet it takes the clip's
+        // (0x007D6179-0x007D622C), a clip of no length or none in the tree emptying the name, so the loop takes over at
+        // once (0x007D6241-0x007D6259); it drops the clips not covering the time (`RemoveAnimationsNotCovering` CALL
+        // 0x007D6279) and leaves its look-at flags ([`super::follower_realign`]). The clips it plays are the host's
+        // ([`super::follower_pose_step`]).
         if ctx.actors[a].pose.is_some() {
+            if state.pose.length == 0.0
+                && state.pose.transition
+                && let Some(length) = ctx.transition_clip[a]
+            {
+                state.pose.length = length;
+                if length == 0.0 {
+                    state.pose.transition = false;
+                }
+            }
             remove_animations_not_covering(ctx, a, state, t);
+            let loop_now = !(state.pose.entering && t < state.pose.start)
+                && (state.pose.start + state.pose.length <= t || !state.pose.transition);
+            if loop_now && state.pose.entering {
+                // The loop's offset zeroed once an entering clip is named (0x007D6460).
+                state.pose.offset = 0.0;
+            }
+            let reset = super::follower_realign(
+                t,
+                &state.pose,
+                state.pose_loop_begun,
+                ctx.has_look_at[a],
+                &mut state.realign,
+            );
+            state.reset_to_neutral_due |= reset;
+            state.pose_loop_begun |= loop_now;
         }
         cross_twenty(ctx, a, state);
         // `ResetClipGads` (CALL 0x007D8650): every clip record's applied travel reset, so only an undo in the step that
@@ -482,8 +499,10 @@ pub fn update_between_categories(
                 has_look_at: ctx.has_look_at[a],
                 has_headtracking: super::has_headtracking_action(&kinds),
                 realign_cont_at: super::has_realign_cont_at(&tracks, t),
-                pose: actor.pose,
-                previous_pose: actor.previous_pose,
+                // +0x454 and +0x458 as the bind left them (`UpdatePoseTransition` 0x007CE490, `ApplyFollowerAniHack`
+                // 0x007E33C0).
+                pose: state.pose.pose,
+                previous_pose: state.pose.previous,
             },
         );
         state.reset_to_neutral_due |= crossed.reset_to_neutral;
@@ -1134,7 +1153,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &vec![false; n],
             mapped: &vec![false; n],
-            pose_clip: &vec![None; n],
+            transition_clip: &vec![None; n],
             bound_at: &vec![None; n],
             host,
         };
@@ -1158,7 +1177,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host,
         };
@@ -1437,7 +1456,7 @@ mod tests {
             light_occlusion: true,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host,
         };
@@ -1663,7 +1682,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &vec![false; n],
             mapped: &vec![false; n],
-            pose_clip: &vec![None; n],
+            transition_clip: &vec![None; n],
             bound_at: &vec![None; n],
             host: &Curves,
         };
@@ -1721,7 +1740,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &Curves,
         };
@@ -1759,7 +1778,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &has_look_at,
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &Curves,
         };
@@ -2135,7 +2154,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &host,
         };
@@ -2314,7 +2333,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[bound.is_some()],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[bound.map(|q| (Vec3::ZERO, q))],
             host: &host,
         };
@@ -2447,7 +2466,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[true],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[Some((Vec3::new(4.0, 5.0, 6.0), Quat::IDENTITY))],
             host: &host,
         };
@@ -2557,7 +2576,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[bound.is_some()],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[bound],
             host,
         };
@@ -2775,7 +2794,7 @@ mod tests {
                 light_occlusion: true,
                 has_look_at: &[false],
                 mapped: &[true],
-                pose_clip: &[None],
+                transition_clip: &[None],
                 bound_at: &[Some((Vec3::ZERO, Quat::IDENTITY))],
                 host: &host,
             };
@@ -2822,7 +2841,7 @@ mod tests {
             light_occlusion: occlusion,
             has_look_at: &[false],
             mapped: &[mapped],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &host,
         };
@@ -2900,7 +2919,7 @@ mod tests {
             light_occlusion: true,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &host,
         };
@@ -2945,7 +2964,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &host,
         };
@@ -2998,7 +3017,7 @@ mod tests {
                 light_occlusion: false,
                 has_look_at: &[false],
                 mapped: &[false],
-                pose_clip: &[None],
+                transition_clip: &[None],
                 bound_at: &bound_at,
                 host: &host,
             };
@@ -3141,7 +3160,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host,
         };
@@ -3241,7 +3260,7 @@ mod tests {
             light_occlusion: grid.is_some(),
             has_look_at: &[false],
             mapped: &[bound.is_some()],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[bound],
             host: &host,
         };
@@ -3370,7 +3389,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &host,
         };
@@ -3507,7 +3526,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &host,
         };
@@ -3595,7 +3614,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[bound.is_some()],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[bound],
             host: &host,
         };
@@ -4142,7 +4161,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &host,
         };
@@ -4220,35 +4239,62 @@ mod tests {
     /// 0x007D8610 at 0x007D863B and 0x007D624C: the first crossing of 20 takes the pose clip's length, and a clip of no
     /// length empties the pose.
     #[test]
-    fn the_first_crossing_takes_the_pose_clips_length() {
-        let actors = [actor(7, Vec::new())];
+    fn update_follower_ani_hack_0x007d6140_takes_the_transition_clips_length_at_the_first_crossing() {
+        /// Fixture: a pose row, and the one before it.
+        const POSE: i32 = 4;
+        const BEFORE: i32 = 2;
+        let posed = |pose| Actor {
+            pose,
+            ..actor(7, Vec::new())
+        };
         let host = Flat {
             value: 0.0,
             ground: None,
         };
-        let ctx = |pose_clip: &'static [Option<f32>]| Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            seeking: false,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            pose_clip,
-            bound_at: &[None],
-            host: &host,
+        let run = |actor: Actor, transition_clip: Option<f32>, timer: crate::cutscene::PoseTimer| {
+            let actors = [actor];
+            let clips = [transition_clip];
+            let ctx = Ctx {
+                actors: &actors,
+                stage: (Vec3::ZERO, Quat::IDENTITY),
+                henchman: None,
+                auto_lift: 0.0,
+                conversation: false,
+                incoming: Vec3::ZERO,
+                seeking: false,
+                fps: 30.0,
+                grid: None,
+                light_occlusion: false,
+                has_look_at: &[false],
+                mapped: &[false],
+                transition_clip: &clips,
+                bound_at: &[None],
+                host: &host,
+            };
+            let mut state = ActorState {
+                pose: timer,
+                ..ActorState::default()
+            };
+            advance(&ctx, 0, 0.0, true, &[None], &mut state, &mut PlayerState::default());
+            state
         };
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        advance(&ctx(&[Some(2.5)]), 0, 0.0, true, &[None], &mut state, &mut player);
-        assert_eq!((state.pose_length, state.pose_emptied), (2.5, false));
-        let mut empty = ActorState::default();
-        advance(&ctx(&[Some(0.0)]), 0, 0.0, true, &[None], &mut empty, &mut player);
-        assert_eq!((empty.pose_length, empty.pose_emptied), (0.0, true));
+        let mut transition = crate::cutscene::PoseTimer::constructed(Some(POSE), Some(BEFORE), 1.0, 1.0);
+        transition.update_pose_transition(None);
+        // The transition clip's length is taken (0x007D622C).
+        let state = run(posed(Some(POSE)), Some(2.5), transition);
+        assert_eq!((state.pose.length, state.pose.transition), (2.5, true));
+        // A clip of no length, or none in the tree, empties the name (0x007D6259): the loop takes over.
+        let state = run(posed(Some(POSE)), Some(0.0), transition);
+        assert_eq!((state.pose.length, state.pose.transition), (0.0, false));
+        // Without the tree nothing is looked up (+0x470, 0x007D6196); without a pose the update does nothing (+0x450,
+        // 0x007D616B).
+        assert_eq!(run(posed(Some(POSE)), None, transition).pose, transition);
+        assert_eq!(run(posed(None), Some(2.5), transition).pose, transition);
+        // Before the transition's start the entering clip plays and the loop has not begun.
+        assert!(!run(posed(Some(POSE)), Some(2.5), transition).pose_loop_begun);
+        // With no transition the loop plays from the first crossing.
+        let still = crate::cutscene::PoseTimer::constructed(Some(POSE), None, 0.0, 1.0);
+        assert!(run(posed(Some(POSE)), Some(2.5), still).pose_loop_begun);
     }
 
     /// `SetStageLocalOrientation` (0x007CF6B0): the world turn is stage x local, the stage the first operand of
@@ -4296,7 +4342,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host: &Curves,
         };
@@ -4563,7 +4609,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &bound_at,
             host,
         };
@@ -5260,7 +5306,7 @@ mod tests {
             light_occlusion: false,
             has_look_at: &[false],
             mapped: &[false],
-            pose_clip: &[None],
+            transition_clip: &[None],
             bound_at: &[None],
             host,
         };
