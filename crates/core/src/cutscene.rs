@@ -2046,6 +2046,44 @@ mod tests {
         }
     }
 
+    /// `Curve::GetVertexTime` (0x007D02C0): the vertex at an index answers its own time (field 0x14FA of that element,
+    /// 0x007D02D7 to 0x007D02FE), so `SlopeAt` finds its segment and its span from the times in list order: with uneven
+    /// spans each segment's slope is its own rise over its own span.
+    #[test]
+    fn get_vertex_time_0x007d02c0_answers_each_vertex_its_own_time() {
+        let v = [
+            slope_vertex(0.0, 0.0, 1),
+            slope_vertex(1.0, 10.0, 1),
+            slope_vertex(5.0, 30.0, 1),
+            slope_vertex(7.0, 31.0, 1),
+        ];
+        assert_eq!(slope_at(&v, 0.5), 10.0);
+        assert_eq!(slope_at(&v, 3.0), 5.0);
+        assert_eq!(slope_at(&v, 6.0), 0.5);
+        // The ends are the first and the last vertex's times: a time outside them is put at them.
+        assert_eq!(slope_at(&v, -3.0), 10.0);
+        assert_eq!(slope_at(&v, 9.0), 0.5);
+    }
+
+    /// `Curve::GetVertexTime` (0x007D02C0): a vertex with no time field answers 0.0 (`FLDZ` at 0x007D02C7, returned by
+    /// `ReadFloat` 0x004EBF70 at 0x004EBFAA), so `SlopeAt` takes it as a vertex at time 0.
+    #[test]
+    fn get_vertex_time_0x007d02c0_of_a_vertex_with_no_time_is_zero() {
+        let unset = Vertex {
+            value: 2.0,
+            transition: 1,
+            ..Default::default()
+        };
+        assert_eq!(unset.time, 0.0);
+        let v = [unset, slope_vertex(4.0, 10.0, 1)];
+        // The span runs from 0 to 4: a rise of 8 over it, and a time before 0 is put at the first vertex.
+        assert_eq!(slope_at(&v, 2.0), 2.0);
+        assert_eq!(slope_at(&v, -1.0), 2.0);
+        // As the later vertex it ends a span running backwards from 4 to 0, which has no slope.
+        let v = [slope_vertex(4.0, 10.0, 1), unset];
+        assert_eq!(slope_at(&v, 2.0), 0.0);
+    }
+
     #[test]
     fn slope_at_is_zero_under_two_vertices() {
         assert_eq!(slope_at(&[], 1.0), 0.0);
