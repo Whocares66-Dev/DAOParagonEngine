@@ -715,6 +715,80 @@ mod tests {
         assert_eq!(camera_value(UNSET, false, || None), UNSET);
     }
 
+    /// A portraits table of (Tag, PortraitTint, Expression) rows, any cell possibly missing, and the tint and expression
+    /// `ReadPortraitRow` (0x007F3740) gives a creature of `tag` from it.
+    fn tint_and_expression(rows: &[(Option<&str>, Option<f32>, Option<f32>)], tag: &str) -> (i32, f32) {
+        let pose = Pose::of_rows(
+            rows.len(),
+            |i, column| (column == "Tag").then(|| rows[i].0.map(str::to_owned)).flatten(),
+            |i, column| match column {
+                "PortraitTint" => rows[i].1,
+                "Expression" => rows[i].2,
+                _ => None,
+            },
+            tag,
+            (3, 3),
+            None,
+        );
+        (pose.tint, pose.expression)
+    }
+
+    /// The hero (the tags compared exactly, 0x007F3794) reads nothing: tint 1 and expression 0.0 (0x007F3772-0x007F3790),
+    /// even where a row is tagged `player` or the start row has values.
+    #[test]
+    fn the_hero_keeps_tint_1_and_expression_0_with_no_read() {
+        let rows = [
+            (Some(""), Some(7.0), Some(7.0)),
+            (Some("default"), Some(4.0), Some(0.5)),
+            (Some(TAG_PLAYER), Some(5.0), Some(0.25)),
+        ];
+        assert_eq!(tint_and_expression(&rows, TAG_PLAYER), (1, 0.0));
+        assert_eq!((Pose::DEFAULT.tint, Pose::DEFAULT.expression), (1, 0.0));
+    }
+
+    /// The tint and the expression are the renderer's row's: its Tag's, matched lower-cased (0x007F381A-0x007F3842), from
+    /// index 1 (0x007F38A3-0x007F38C6).
+    #[test]
+    fn the_tint_and_expression_are_the_tag_rows() {
+        let rows = [
+            (Some("Gen00fl_Morrigan"), Some(7.0), Some(7.0)),
+            (Some("default"), Some(4.0), Some(0.5)),
+            (Some("GEN00FL_MORRIGAN"), Some(2.0), Some(1.5)),
+        ];
+        assert_eq!(tint_and_expression(&rows, "gen00fl_morrigan"), (2, 1.5));
+        assert_eq!(
+            tint_and_expression(&rows, "bhm600cr_wolf"),
+            (4, 0.5),
+            "no Tag row: the start row's"
+        );
+    }
+
+    /// A row whose Tag cannot be read is passed over (0x007F3805), and the first match is kept (0x007F3888).
+    #[test]
+    fn an_unreadable_tag_is_passed_over_and_the_first_match_kept() {
+        let rows = [
+            (None, None, None),
+            (None, Some(4.0), Some(0.5)),
+            (Some("x"), Some(2.0), Some(1.0)),
+            (Some("x"), Some(3.0), Some(2.0)),
+        ];
+        assert_eq!(tint_and_expression(&rows, "x"), (2, 1.0));
+        assert_eq!(renderer_row(rows.len(), |i| rows[i].0.map(str::to_owned), "x"), 2);
+    }
+
+    /// A tint or expression cell that cannot be read leaves the starting value, 1 or 0.0 (the reads at 0x007F38AB and
+    /// 0x007F38C6 write nothing on failure).
+    #[test]
+    fn an_unreadable_tint_or_expression_keeps_its_starting_value() {
+        let rows = [
+            (Some(""), None, None),
+            (Some("default"), None, Some(0.5)),
+            (Some("y"), Some(3.0), None),
+        ];
+        assert_eq!(tint_and_expression(&rows, "z"), (1, 0.5));
+        assert_eq!(tint_and_expression(&rows, "y"), (3, 0.0));
+    }
+
     /// A creature whose appearance type is not its original one is forced (`SETNZ` at 0x007F319B), whatever its row, its
     /// type or its tag, the hero's too; one whose type is its original one, on its own Tag row, is not.
     #[test]
