@@ -6315,8 +6315,10 @@ mod tests {
     /// 0x005DD449) none.
     #[test]
     fn return_to_start_menu_0x005dd310_keeps_the_modules_name_for_credits_alone() {
-        let mut w = World::default();
-        w.module_name = "My Campaign".into();
+        let mut w = World {
+            module_name: "My Campaign".into(),
+            ..World::default()
+        };
         w.return_to_start_menu(true);
         assert_eq!(w.interface.pregame_credits_module.as_deref(), Some("My Campaign"));
         w.return_to_start_menu(false);
