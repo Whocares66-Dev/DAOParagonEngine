@@ -2925,6 +2925,89 @@ mod hard_stop_tests {
         assert_eq!(c.path, vec![Vec3::ZERO, Vec3::X]);
         assert_eq!(c.next, 1);
     }
+
+    /// 0x00A6BE13..0x00A6BE1D: from any mode the animation controller ends idle (mode 1) with no transition clip held:
+    /// from a start, a stop or a turn, `SetMode(1, 0)` -> `OnEnterIdleMode` -> `ClearTransition` (0x00A6B6ED) zeroes +0x5C.
+    #[test]
+    fn hard_stop_0x00a6be10_ends_idle_with_no_clip_from_any_mode() {
+        for (motion, kind) in [
+            (Motion::Moving, Kind::Start),
+            (Motion::Stopping, Kind::Stop),
+            (Motion::Turning, Kind::Turn),
+            (Motion::Idle, Kind::Turn),
+        ] {
+            let mut c = MovementController::<()> {
+                motion,
+                held: Some(Held { kind, row: 3, node: () }),
+                ..Default::default()
+            };
+            c.hard_stop();
+            assert_eq!(c.motion, Motion::Idle, "{motion:?}");
+            assert_eq!(c.held, None, "{motion:?} {kind:?}");
+        }
+    }
+
+    /// 0x00A6BE17: already idle (mode 1), `SetMode` is skipped and idle is not entered again: nothing of `EnterIdle`
+    /// (0x00A6ABF0) runs, so its `DeactivateWhenFaded` does not clear the active byte (+0x70), which `HardStop` itself
+    /// never writes; no clip is held and the lean stays at rest.
+    #[test]
+    fn hard_stop_0x00a6be10_does_not_reenter_idle_when_already_idle() {
+        let mut c = MovementController::<()> {
+            anim_active: true,
+            ..Default::default()
+        };
+        c.hard_stop();
+        assert!(c.anim_active, "+0x70 is not written");
+        assert_eq!(c.motion, Motion::Idle);
+        assert_eq!(c.held, None);
+        assert_eq!(c.lean, Lean::default());
+    }
+
+    /// 0x00A6BE24: `ZeroTreeWeights` (0x00A69CF0) runs whatever the mode, after the `JZ` at 0x00A6BE17 joins: an idle
+    /// controller whose tree still stands has its weights zeroed too.
+    #[test]
+    fn hard_stop_0x00a6be10_zeroes_the_weights_even_from_idle() {
+        let mut c = MovementController::<()> {
+            weights: Some(MoveTweens::at(MoveWeights {
+                run: 1.0,
+                straight: 1.0,
+                left: 0.0,
+                right: 0.0,
+            })),
+            ..Default::default()
+        };
+        c.hard_stop();
+        assert!(c.weights.is_none());
+    }
+
+    /// 0x00A6BE2C: `StopLeafClips` (0x00A69AA0) stops the walk and run loops whatever the mode. The app plays them only while
+    /// the controller's speed is past a walk's (walk.rs, `walking`), so a hard stop from any moving state leaves it 0 and the
+    /// loops are stopped as a group.
+    #[test]
+    fn hard_stop_0x00a6be10_leaves_no_speed_for_the_leaf_loops() {
+        for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut c = MovementController::<()> {
+                motion,
+                speed: 5.0,
+                target_speed: 5.0,
+                ..Default::default()
+            };
+            c.hard_stop();
+            assert_eq!((c.speed, c.target_speed), (0.0, 0.0), "{motion:?}");
+        }
+    }
+
+    /// `StopLeafClips` writes only +0x6D and +0x68 (0x00A69AAD, 0x00A69ACA); the phase an event 26 left (`leafStartOffset`,
+    /// which `StartLeafClips` 0x00A69AD0 consumes) is kept for the loops' next start.
+    #[test]
+    fn hard_stop_0x00a6be10_keeps_the_leaf_phase() {
+        let mut c = running();
+        c.leaf_phase.set_from_text("21");
+        let kept = c.leaf_phase;
+        c.hard_stop();
+        assert_eq!(c.leaf_phase, kept);
+        assert_ne!(c.leaf_phase, LeafPhase::default());
+    }
 }
 
 #[cfg(test)]
