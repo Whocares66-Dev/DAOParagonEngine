@@ -1001,16 +1001,19 @@ pub fn invoke_conversation_on_npc_line_finished(loaded: &[&str]) -> Option<Invok
 /// the work the host does in the movies: the Tooltips movie told to follow the pointer (`Tooltips.StartDragging`, and joined
 /// to the manager's drag list, 0x005159A0, which sends it the pointer's moves and releases) and the recorded movie told it
 /// has ended (`Behaviour.DragAndDropable.StopExternalDrag`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalDrag {
     /// `GUI.Dragging`.
     pub active: bool,
+    /// The `StartDraggingMessage`'s two floats (its +4 and +8), which `HandleMessage_StartDraggingMessage` 0x0060F3D0 widens
+    /// to doubles (0x0060F53E-0x0060F554) and hands to `Tooltips.StartDragging` as its two arguments.
+    pub at: (f32, f32),
     /// The movie in front when the drag began; none when no movie was up.
     pub from: Option<String>,
     /// Asked to begin or to end: the host settles them where it has the movies (`settle`).
     pub beginning: bool,
     pub ending: bool,
-    /// Tooltips is to be told `StartDragging` with the pointer.
+    /// Tooltips is to be told `StartDragging` with [`ExternalDrag::at`], after a move to the pointer.
     pub tell_tooltips: bool,
     /// The movie to tell `StopExternalDrag`, if the exe tells one.
     pub end: Option<String>,
@@ -1019,9 +1022,11 @@ pub struct ExternalDrag {
 }
 
 impl ExternalDrag {
-    /// `StartDragging`: the attribute set and the host asked to begin.
-    pub fn start(&mut self) {
+    /// `StartDragging` (`HandleMessage_StartDraggingMessage` 0x0060F3D0): the attribute set (+0x194's slot 0x54 with 1,
+    /// 0x0060F40F), the message's two floats kept for `Tooltips.StartDragging`, and the host asked to begin.
+    pub fn start(&mut self, at: (f32, f32)) {
         self.active = true;
+        self.at = at;
         self.beginning = true;
         self.ending = false;
     }
@@ -4428,7 +4433,7 @@ mod tests {
     #[test]
     fn a_drag_ends_by_telling_the_movie_it_began_in() {
         let mut d = ExternalDrag::default();
-        d.start();
+        d.start((0.0, 0.0));
         assert!(d.active);
         d.settle(Some("inventory".into()));
         assert!(d.tell_tooltips);
@@ -4437,7 +4442,7 @@ mod tests {
         d.settle(None);
         assert_eq!(d.end.as_deref(), Some("inventory"));
         let mut empty = ExternalDrag::default();
-        empty.start();
+        empty.start((0.0, 0.0));
         empty.settle(None);
         empty.stop(false);
         empty.settle(None);
@@ -4502,7 +4507,7 @@ mod tests {
     fn handle_message_stop_dragging_message_clears_the_dragging_attribute() {
         for value in [false, true] {
             let mut d = ExternalDrag::default();
-            d.start();
+            d.start((0.0, 0.0));
             d.settle(Some("inventory".into()));
             d.stop(value);
             assert!(!d.active);
@@ -4516,7 +4521,7 @@ mod tests {
     #[test]
     fn handle_message_stop_dragging_message_tells_the_front_movie_first() {
         let mut d = ExternalDrag::default();
-        d.start();
+        d.start((0.0, 0.0));
         d.settle(Some("inventory".into()));
         d.stop(false);
         d.settle(Some("chargen".into()));
@@ -4527,7 +4532,7 @@ mod tests {
     #[test]
     fn handle_message_stop_dragging_message_tells_the_recorded_movie_when_none_is_in_front() {
         let mut d = ExternalDrag::default();
-        d.start();
+        d.start((0.0, 0.0));
         d.settle(Some("inventory".into()));
         d.stop(true);
         d.settle(None);
@@ -4538,7 +4543,7 @@ mod tests {
     #[test]
     fn handle_message_stop_dragging_message_tells_no_one_without_a_movie() {
         let mut d = ExternalDrag::default();
-        d.start();
+        d.start((0.0, 0.0));
         d.settle(None);
         d.stop(true);
         d.settle(None);
@@ -4549,10 +4554,10 @@ mod tests {
     #[test]
     fn handle_message_stop_dragging_message_keeps_the_messages_bool() {
         let mut d = ExternalDrag::default();
-        d.start();
+        d.start((0.0, 0.0));
         d.stop(true);
         assert!(d.end_value);
-        d.start();
+        d.start((0.0, 0.0));
         d.stop(false);
         assert!(!d.end_value);
     }
@@ -4561,7 +4566,7 @@ mod tests {
     #[test]
     fn handle_message_stop_dragging_message_clears_the_record() {
         let mut d = ExternalDrag::default();
-        d.start();
+        d.start((0.0, 0.0));
         d.settle(Some("inventory".into()));
         d.stop(false);
         d.settle(None);

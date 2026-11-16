@@ -422,7 +422,11 @@ impl Tree {
         let mut words = message.split_whitespace();
         match words.next() {
             Some("GUI.StartDragging" | "StartDragging") => {
-                self.drag.start();
+                // The message's two floats, 0.0 where it has none (as `CreateDefault` 0x00607EA0 makes them).
+                let mut float = || words.next().and_then(|w| w.parse::<f32>().ok()).unwrap_or(0.0);
+                let x = float();
+                let y = float();
+                self.drag.start((x, y));
                 true
             }
             Some("GUI.StopDragging" | "StopDragging") => {
@@ -985,6 +989,76 @@ mod tests {
         assert!(drag.active, "GUI.Dragging set");
         assert!(drag.beginning, "the host asked to begin");
         assert!(!drag.ending);
+    }
+
+    /// `HandleMessage_StartDraggingMessage` 0x0060F3D0 sets `GUI.Dragging` (+0x194's slot 0x54 with 1, 0x0060F40F).
+    #[test]
+    fn handle_message_start_dragging_message_sets_the_dragging_attribute() {
+        let mut tree = Tree::default();
+        assert!(!tree.drag.active);
+        tree.drag_message("GUI.StartDragging 3 4");
+        assert!(tree.drag.active);
+    }
+
+    /// 0x0060F3D0 hands `Tooltips.StartDragging` the message's two floats, +4 then +8 (0x0060F53E-0x0060F554), not the pointer.
+    #[test]
+    fn handle_message_start_dragging_message_keeps_the_messages_two_floats_in_order() {
+        let mut tree = Tree::default();
+        tree.drag_message("GUI.StartDragging 12.5 -3");
+        assert_eq!(tree.drag.at, (12.5, -3.0));
+        tree.drag_message("StartDragging 7 9.25");
+        assert_eq!(tree.drag.at, (7.0, 9.25));
+    }
+
+    /// A StartDragging message without values holds 0.0 and 0.0 (`CreateDefault` 0x00607EA0), so Tooltips is told 0 and 0.
+    #[test]
+    fn handle_message_start_dragging_message_without_values_gives_zeros() {
+        let mut tree = Tree::default();
+        tree.drag_message("GUI.StartDragging 5 6");
+        tree.drag_message("GUI.StartDragging");
+        assert_eq!(tree.drag.at, (0.0, 0.0));
+        tree.drag_message("GUI.StartDragging 8");
+        assert_eq!(tree.drag.at, (8.0, 0.0));
+    }
+
+    /// 0x0060F3D0 answers handled (AL 1 at 0x0060F5BC), whatever the message holds.
+    #[test]
+    fn handle_message_start_dragging_message_is_always_handled() {
+        let mut tree = Tree::default();
+        assert!(tree.drag_message("GUI.StartDragging"));
+        assert!(tree.drag_message("GUI.StartDragging 1 2"));
+        assert!(tree.drag_message("StartDragging x y"));
+    }
+
+    /// 0x0060F3D0 records the movie in front (the hit list's last, +0x80, into +0x234, 0x0060F41F-0x0060F440) and has
+    /// Tooltips told; with no movie in front it records none, and Tooltips is still told and the attribute still set.
+    #[test]
+    fn handle_message_start_dragging_message_records_the_front_movie() {
+        let mut tree = Tree::default();
+        tree.drag_message("GUI.StartDragging 1 2");
+        tree.drag.settle(Some("inventory".into()));
+        assert_eq!(tree.drag.from.as_deref(), Some("inventory"));
+        assert!(tree.drag.tell_tooltips);
+        assert!(!tree.drag.beginning);
+
+        let mut none = Tree::default();
+        none.drag_message("GUI.StartDragging 1 2");
+        none.drag.settle(None);
+        assert_eq!(none.drag.from, None);
+        assert!(none.drag.tell_tooltips);
+        assert!(none.drag.active);
+    }
+
+    /// The drag the handler begins is what the host joins Tooltips to the drag list for (0x005159A0): it lasts while
+    /// `GUI.Dragging` holds, and a StopDragging (0x0060F5E0) ends it.
+    #[test]
+    fn handle_message_start_dragging_message_keeps_the_drag_until_stopped() {
+        let mut tree = Tree::default();
+        tree.drag_message("GUI.StartDragging 1 2");
+        tree.drag.settle(None);
+        assert!(tree.drag.active);
+        tree.drag_message("GUI.StopDragging 0");
+        assert!(!tree.drag.active);
     }
 
     /// 0x0060F9A0 registers the handler for `StartDraggingMessage` alone: another message is not routed to it.

@@ -3350,17 +3350,25 @@ fn drive(
             let start = movie.name == "tooltips" && std::mem::take(&mut t.drag.tell_tooltips);
             let stop = t.drag.end.as_deref() == Some(movie.name.as_str());
             let end_value = t.drag.end_value;
+            let (at_x, at_y) = t.drag.at;
             if stop {
                 t.drag.end = None;
             }
             drop(t);
             if start {
+                // The pointer's move to Tooltips (the view's event and `SendMouseMove`, 0x0060F4F6, 0x0060F51E), a zero-time
+                // step for it to land (`MovieRecord::Step(0, 0, 0)`, 0x0060F532), then the call with the message's two
+                // floats widened to doubles (0x0060F53E-0x0060F56E).
                 let (x, y) = cursor.unwrap_or((0.0, 0.0));
                 gui.mouse_move(x, y);
+                gui.tick(0.0);
                 gui.invoke(
                     "Tooltips",
                     "StartDragging",
-                    &[ExternalValue::Number(x), ExternalValue::Number(y)],
+                    &[
+                        ExternalValue::Number(f64::from(at_x)),
+                        ExternalValue::Number(f64::from(at_y)),
+                    ],
                 );
             }
             if stop {

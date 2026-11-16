@@ -860,7 +860,7 @@ mod tests {
         assert_eq!(set_cursor_name(&made), None);
 
         let mut drag = crate::views::ExternalDrag::default();
-        drag.start();
+        drag.start((0.0, 0.0));
         drag.stop(false);
         assert!(!drag.active);
         assert!(drag.ending);
