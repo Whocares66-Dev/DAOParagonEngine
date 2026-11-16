@@ -1475,6 +1475,18 @@ pub fn is_cut_header(data: &[u8]) -> bool {
     data.len() > 0x1C && &data[0..4] == b"GFF " && &data[4..8] == b"V4.0"
 }
 
+/// `CutscenePlayer::CutscenePlayer` (0x007E26E0): the state (+0x94) the constructor leaves a player of the cut resource
+/// `resource` (none where `Resources::Find` finds nothing, 0x007E29ED) in before any load: [`STATE_FAILED`] (0x007E29F1) for
+/// none or for data [`is_cut_header`] refuses, else [`PLAYER_DEFAULT_STATE`] (0x007E278F), the data then handed to
+/// `CutscenePlayer::Load` (0x007E1910, [`load_state`]) with its resources (`PUSH 1` at 0x007E2A3D).
+pub fn cutscene_player(resource: Option<&[u8]>) -> u32 {
+    if resource.is_some_and(is_cut_header) {
+        PLAYER_DEFAULT_STATE
+    } else {
+        STATE_FAILED
+    }
+}
+
 /// `Actor::DispatchMappedCreatureAnimationSounds` (0x007CE560): a mapped creature's clip events are dispatched, sounds only,
 /// while the player's flag +0x11B is set ([`load_fires_clip_events`]).
 pub fn dispatch_mapped_sounds(mapped: bool, player_flag: bool) -> bool {
@@ -2092,6 +2104,95 @@ mod tests {
         let entry = map.find_follower_ani_hack_entry(Some("dog")).expect("the tag's entry");
         assert_eq!(entry.idle, "idle");
         assert!(!entry.keeps("sit.ani"));
+    }
+
+    /// Fixture: a cut resource of `len` bytes headed `head` (the rest zero).
+    fn cut_bytes(head: &[u8], len: usize) -> Vec<u8> {
+        let mut data = head.to_vec();
+        data.resize(len, 0);
+        data
+    }
+
+    /// 0x007E29ED..0x007E29F1: no resource found, the player is failed (state 6).
+    #[test]
+    fn cutscene_player_0x007e26e0_a_cut_not_found_fails() {
+        assert_eq!(cutscene_player(None), STATE_FAILED);
+    }
+
+    /// `CMP EBP, 0x1C; JBE` at 0x007E2A1C: the data must be longer than 0x1C bytes; 0x1C itself fails, one more loads.
+    #[test]
+    fn cutscene_player_0x007e26e0_a_cut_of_0x1c_bytes_or_fewer_fails() {
+        assert_eq!(
+            cutscene_player(Some(cut_bytes(b"GFF V4.0", 0x1C).as_slice())),
+            STATE_FAILED
+        );
+        assert_eq!(
+            cutscene_player(Some(cut_bytes(b"GFF V4.0", 8).as_slice())),
+            STATE_FAILED
+        );
+        assert_eq!(cutscene_player(Some(&[][..])), STATE_FAILED);
+        assert_eq!(
+            cutscene_player(Some(cut_bytes(b"GFF V4.0", 0x1D).as_slice())),
+            PLAYER_DEFAULT_STATE
+        );
+    }
+
+    /// 0x007E2A1E, 0x007E2A26: the first word must be `GFF ` (0x20464647) and the second `V4.0` (0x302E3456), byte for byte.
+    #[test]
+    fn cutscene_player_0x007e26e0_a_cut_not_headed_gff_v4_0_fails() {
+        for head in [
+            b"GFF V4.1",
+            b"GFF V3.2",
+            b"gff V4.0",
+            b"GFF v4.0",
+            b"ERF V4.0",
+            b"GFFV4.0 ",
+        ] {
+            assert_eq!(
+                cutscene_player(Some(cut_bytes(head, 0x40).as_slice())),
+                STATE_FAILED,
+                "{head:?}"
+            );
+        }
+        assert_eq!(0x2046_4647u32.to_le_bytes(), *b"GFF ");
+        assert_eq!(0x302E_3456u32.to_le_bytes(), *b"V4.0");
+    }
+
+    /// 0x007E2A3D..0x007E2A46: a cut that passes is left in the constructor's state for `Load` 0x007E1910, whose own state
+    /// ([`load_state`]) then stands: loaded, or failed where its area is required and none is current.
+    #[test]
+    fn cutscene_player_0x007e26e0_a_good_cut_is_handed_to_the_load() {
+        let state = cutscene_player(Some(cut_bytes(b"GFF V4.0", 0x40).as_slice()));
+        assert_eq!(state, PLAYER_DEFAULT_STATE);
+        assert_ne!(state, STATE_FAILED);
+        assert_eq!(load_state(true, true), STATE_LOADED);
+        assert_eq!(load_state(true, false), STATE_FAILED);
+    }
+
+    /// 0x007E278F: a new player is in state 2, neither loaded (0), playing, failed nor ending.
+    #[test]
+    fn cutscene_player_0x007e26e0_starts_in_state_2() {
+        assert_eq!(PLAYER_DEFAULT_STATE, 2);
+        for other in [STATE_LOADED, STATE_PLAYING, STATE_SEEKING, STATE_FAILED, STATE_ENDING] {
+            assert_ne!(PLAYER_DEFAULT_STATE, other);
+        }
+    }
+
+    /// 0x007E2783: the view's field of view starts at 45 degrees (the float 0x42340000 at 0x00B1D57C).
+    #[test]
+    fn cutscene_player_0x007e26e0_starts_its_view_at_45_degrees() {
+        assert_eq!(PLAYER_DEFAULT_FOV, f32::from_bits(0x4234_0000));
+        assert_eq!(PLAYER_DEFAULT_FOV, 45.0);
+    }
+
+    /// 0x007E270D, 0x007E2982..0x007E29AA: the frame rate starts at 30 (0x41F00000 at 0x00ADEBCC), replaced by the game's
+    /// +0x254 where that is not 0.
+    #[test]
+    fn cutscene_player_0x007e26e0_starts_at_30_fps_unless_the_game_overrides() {
+        assert_eq!(initial_fps(0.0), f32::from_bits(0x41F0_0000));
+        assert_eq!(initial_fps(-0.0), 30.0, "-0 compares equal to 0 (FCOMP, 0x007E2992)");
+        assert_eq!(initial_fps(24.0), 24.0);
+        assert_eq!(initial_fps(60.0), 60.0);
     }
 
     /// Fixture: a spoken line of the cut's first actor, as made, its file stop `file_stop`.

@@ -2052,6 +2052,19 @@ fn resume_area(world: &mut ScriptWorld, playing: &Playing) {
     }
 }
 
+/// A cut resource read as `CutscenePlayer::CutscenePlayer` (0x007E26E0) reads it: `Resources::Find` of `<stem>.cut`
+/// (0x007E29CA), and only data core's [`rules::cutscene_player`] does not fail is handed to the load; the rest is an error,
+/// the player's state 6.
+fn read_cut(install: &daolib_sys::Index, stem: &str) -> daolib_sys::Result<Cutscene> {
+    let bytes = install.read(&format!("{stem}.cut"));
+    if rules::cutscene_player(bytes.as_deref().ok()) == rules::STATE_FAILED {
+        return Err(bytes
+            .err()
+            .unwrap_or_else(|| daolib_sys::Error("not a GFF V4.0 cut".into())));
+    }
+    Cutscene::parse(&bytes?)
+}
+
 /// A script's LoadCutscene asks (World::ask_cutscene): the player is built before the mode is requested
 /// (`GameModeCutsceneData::Create` 0x00692150), so a cut that fails to load, or needs an area when none is current, asks for
 /// none and nothing happens (no event 60, #367 review 3.4); one that reads asks for mode 5 (`World::load_cutscene`), at once or
@@ -2059,7 +2072,7 @@ fn resume_area(world: &mut ScriptWorld, playing: &Playing) {
 fn take_asked(world: &mut ScriptWorld, install: &daolib_sys::Index, area_shown: bool) {
     for (name, replacements) in std::mem::take(&mut world.0.cutscenes_asked) {
         let stem = name.strip_suffix(".cut").unwrap_or(&name);
-        match install.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b)) {
+        match read_cut(install, stem) {
             Ok(c) if rules::load_state(c.area_required, area_shown) == rules::STATE_FAILED => {
                 warn!("cutscene {stem}: no area current")
             }
@@ -2098,7 +2111,7 @@ pub(crate) fn load(
     if let Some(old) = cutscenes.playing.take() {
         release(&mut commands, old, &mut world, None);
     }
-    let cut = install.0.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b));
+    let cut = read_cut(&install.0, &stem);
     let cut = match cut {
         // Its area required and none current: the player fails to load and nothing happens.
         Ok(c) if rules::load_state(c.area_required, shown.0.is_some()) == rules::STATE_FAILED => {
@@ -2262,7 +2275,7 @@ fn follow_dialogue(
                 .and_then(|b| Cutscene::of_line(&b, at))
         } else {
             let stem = line.cutscene_name.strip_suffix(".cut").unwrap_or(&line.cutscene_name);
-            install.0.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b))
+            read_cut(&install.0, stem)
         };
         match cut {
             Ok(cut) => {
