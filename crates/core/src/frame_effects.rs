@@ -69,6 +69,20 @@ pub fn parse_size(text: &str, width: u32, height: u32) -> u32 {
     }
 }
 
+/// `D3DDriver::D3DGraphicsDriver::SetClearColor` (0x00868490, driver slot 12): the ARGB dword `Clear` uses (+0x104) from
+/// a colour's four floats. Each is multiplied by the double 255 (0x00AF6EA8) at the x87's precision, where a float's
+/// product is exact, and stored with the control word's rounding set to truncate (0xC00), toward zero; its low byte is
+/// the channel: red in bits 16 to 23, green 8 to 15, blue 0 to 7, alpha 24 to 31. So 0.5 is 127 and 0.705 is 179.
+pub fn set_clear_color(red: f32, green: f32, blue: f32, alpha: f32) -> u32 {
+    let byte = |c: f32| u32::from((f64::from(c) * 255.0) as i64 as u8);
+    byte(alpha) << 24 | byte(red) << 16 | byte(green) << 8 | byte(blue)
+}
+
+/// The red, green, blue and alpha of an ARGB dword as [`set_clear_color`] packs it, each of 255.
+pub fn clear_color_channels(argb: u32) -> [f32; 4] {
+    [16, 8, 0, 24].map(|shift| ((argb >> shift) & 0xFF) as f32 / 255.0)
+}
+
 /// A target's flag (+0x4C) for a `format` attribute (0x00461695).
 pub const TARGET_FORMAT: u32 = 0x1;
 /// A target's flag for a `depth` attribute of a depth buffer of its own (0x004616E8).
@@ -462,6 +476,50 @@ pub fn set_current_frame_effects_curve(curve: Option<&str>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SetClearColor 0x00868490 stores each float times 255 with the x87 rounding set to truncate (0xC00): toward
+    /// zero, not to the nearest.
+    #[test]
+    fn a_clear_channel_is_its_float_times_255_truncated() {
+        assert_eq!(set_clear_color(0.0, 0.0, 0.5, 0.0), 127);
+        assert_eq!(set_clear_color(0.0, 0.0, 0.705, 0.0), 179);
+        assert_eq!(set_clear_color(0.0, 0.0, 1.0, 0.0), 255);
+        assert_eq!(set_clear_color(0.0, 0.0, 0.999, 0.0), 254);
+        assert_eq!(set_clear_color(0.0, 0.0, 0.0, 0.0), 0);
+    }
+
+    /// The dword at +0x104 is ARGB: the 4th argument the top byte, then the 1st, the 2nd and the 3rd (0x008684E2 to
+    /// 0x0086853B).
+    #[test]
+    fn the_clear_color_packs_the_fourth_argument_first_then_the_first_three() {
+        assert_eq!(set_clear_color(1.0, 0.0, 0.0, 0.0), 0x00FF_0000);
+        assert_eq!(set_clear_color(0.0, 1.0, 0.0, 0.0), 0x0000_FF00);
+        assert_eq!(set_clear_color(0.0, 0.0, 1.0, 0.0), 0x0000_00FF);
+        assert_eq!(set_clear_color(0.0, 0.0, 0.0, 1.0), 0xFF00_0000);
+        assert_eq!(set_clear_color(0.5, 0.5, 0.5, 0.705), 0xB37F_7F7F);
+    }
+
+    /// Only each product's low byte is kept (MOVZX byte at 0x008684B8, 0x0086850D, 0x00868537; the 4th shifted out
+    /// past bit 31): no clamp, a value out of 0..1 wraps and never reaches a neighbouring channel.
+    #[test]
+    fn a_clear_channel_out_of_range_wraps_to_its_low_byte() {
+        // 2.0 is 510, 0x1FE; -0.1 is -25, 0xE7 as a byte.
+        assert_eq!(set_clear_color(0.0, 2.0, 0.0, 0.0), 0x0000_FE00);
+        assert_eq!(set_clear_color(0.0, 0.0, -0.1, 0.0), 0x0000_00E7);
+        assert_eq!(set_clear_color(0.0, 0.0, 0.0, 2.0), 0xFE00_0000);
+        assert_eq!(set_clear_color(2.0, 0.0, 0.0, 0.0), 0x00FE_0000);
+    }
+
+    /// The channels read back from the packed dword are the arguments' own, in red, green, blue, alpha order, each
+    /// truncated to 255ths.
+    #[test]
+    fn the_clear_channels_read_back_in_the_arguments_order() {
+        let argb = set_clear_color(0.5, 0.25, 1.0, 0.705);
+        assert_eq!(
+            clear_color_channels(argb),
+            [127.0 / 255.0, 63.0 / 255.0, 1.0, 179.0 / 255.0]
+        );
+    }
 
     /// 0x0067B1DA: an area whose curve has a name has that curve loaded (SetAreaColorCurve 0x00458990), so its slot
     /// 0x00C1EB18 is full and GetColorCurveTextureRef 0x004560D0 hands the frame the area's curve (0x004560DE).

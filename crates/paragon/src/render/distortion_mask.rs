@@ -67,16 +67,16 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
+use paragon_core::frame_effects::{clear_color_channels, set_clear_color};
 use std::collections::HashMap;
 
 /// DistortionMask's autoclear (`da_distortion.ffx.xml`).
 const MASK_CLEAR: [f32; 4] = [0.5, 0.5, 0.5, 0.705];
 
 /// What the game's clear stores: `D3DGraphicsDriver::SetClearColor` (slot 12, 0x00868490) packs each float times 255
-/// truncated (the x87 control word's rounding set to zero, 0xC00) into the ARGB dword `Clear` takes, so 0.5 is 127 of
-/// 255 and 0.705 is 179.
+/// truncated into the ARGB dword `Clear` takes ([`set_clear_color`]), so 0.5 is 127 of 255 and 0.705 is 179.
 fn truncated(clear: [f32; 4]) -> [f32; 4] {
-    clear.map(|c| (c * 255.0).trunc() / 255.0)
+    clear_color_channels(set_clear_color(clear[0], clear[1], clear[2], clear[3]))
 }
 /// Distortion.psh's `c3.z`: the mask's offset to the frame's (0.1 of the screen at a mask value of 1).
 const OFFSET_SCALE: f32 = 0.1;
