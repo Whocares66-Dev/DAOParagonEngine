@@ -475,9 +475,11 @@ mod tests {
 
     /// A tree with a book screen (the skills) up in game: `book_up` holds.
     fn book_tree() -> Tree {
-        let mut t = Tree::default();
-        t.front_end = 2;
-        t.screen = Screen::Skills;
+        let t = Tree {
+            front_end: 2,
+            screen: Screen::Skills,
+            ..Tree::default()
+        };
         assert!(t.book_up());
         t
     }
