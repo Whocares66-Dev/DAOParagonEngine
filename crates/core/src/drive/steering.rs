@@ -389,6 +389,138 @@ mod tests {
         assert_eq!(steer.facing, steer.heading);
     }
 
+    /// Fixture: a steering that keeps `direction` at `length`, asked once at `yaw` with the changed flag cleared after, as
+    /// `Update` (0x00764150, 0x007641C3) clears it.
+    fn settled(direction: Vec3, length: f32, yaw: f32) -> PlayerSteering {
+        let mut kept = PlayerSteering::default();
+        kept.keep_direction(direction, length);
+        kept.apply_steering(Some(yaw), false);
+        kept.changed = false;
+        kept
+    }
+
+    /// 0x007636BF jumps to 0x00763712: with free look down the yaw (+0x30) keeps its last value, so a turned camera
+    /// neither turns the heading nor sets the changed flag.
+    #[test]
+    fn apply_steering_free_look_keeps_the_last_yaw() {
+        let mut kept = settled(Vec3::Y, 1.0, 40.0);
+        assert!(kept.apply_steering(None, true).is_none());
+        assert_eq!(kept.yaw, 40.0);
+        assert!(!kept.changed);
+        let steer = kept.apply_steering(None, false).unwrap();
+        assert_eq!(steer.yaw, 40.0);
+        assert!((steer.heading - 40.0).abs() < HEADING_TOLERANCE);
+    }
+
+    /// 0x007636FE..0x0076370A: a yaw that differs from +0x30 is stored and sets the changed flag (+0x25), one equal does not.
+    #[test]
+    fn apply_steering_a_yaw_that_differs_sets_the_changed_flag() {
+        let mut kept = settled(Vec3::Y, 1.0, 40.0);
+        kept.apply_steering(Some(40.0), true);
+        assert!(!kept.changed);
+        kept.apply_steering(Some(41.0), true);
+        assert!(kept.changed);
+        assert_eq!(kept.yaw, 41.0);
+    }
+
+    /// The yaw is wrapped before it is compared: 400 is the 40 kept, no change.
+    #[test]
+    fn apply_steering_the_yaw_is_compared_after_its_wrap() {
+        let mut kept = settled(Vec3::Y, 1.0, 40.0);
+        assert!(kept.apply_steering(Some(400.0), true).is_none());
+        assert!(!kept.changed);
+        assert_eq!(kept.yaw, 40.0);
+    }
+
+    /// 0x00763705: `TEST AH, 0x44` with `JNP` does not jump on unordered, so a NaN yaw is stored and is a change.
+    #[test]
+    fn apply_steering_a_nan_yaw_is_a_change() {
+        let mut kept = settled(Vec3::Y, 1.0, 40.0);
+        assert!(kept.apply_steering(Some(f32::NAN), true).is_some());
+        assert!(kept.yaw.is_nan());
+    }
+
+    /// 0x00763712..0x00763740: the heading is `ToAngle(direction) + yaw` wrapped into 0..360: left (-x, 90) under 300 is 30.
+    #[test]
+    fn apply_steering_the_heading_is_the_direction_turned_by_the_yaw_wrapped() {
+        let mut kept = PlayerSteering::default();
+        kept.keep_direction(-Vec3::X, 1.0);
+        let steer = kept.apply_steering(Some(300.0), false).unwrap();
+        assert!((steer.heading - 30.0).abs() < HEADING_TOLERANCE, "{}", steer.heading);
+        assert_eq!(kept.heading, steer.heading);
+        let mut kept = PlayerSteering::default();
+        kept.keep_direction(Vec3::X, 1.0);
+        let steer = kept.apply_steering(Some(10.0), false).unwrap();
+        assert!((steer.heading - 280.0).abs() < HEADING_TOLERANCE, "{}", steer.heading);
+    }
+
+    /// 0x0076374D..0x0076375C: a heading that differs from +0x34 sets the changed flag, the yaw alone unchanged.
+    #[test]
+    fn apply_steering_a_heading_that_differs_sets_the_changed_flag() {
+        let mut kept = settled(Vec3::Y, 1.0, 40.0);
+        kept.direction = -Vec3::X;
+        let steer = kept.apply_steering(Some(40.0), true).expect("the heading changed");
+        assert!((kept.heading - 130.0).abs() < HEADING_TOLERANCE);
+        assert_eq!(steer.heading, kept.heading);
+    }
+
+    /// 0x0076379E..0x007637B3: the facing (+0x38) is the heading, stored with it.
+    #[test]
+    fn apply_steering_the_facing_is_the_heading() {
+        let mut kept = PlayerSteering::default();
+        kept.keep_direction(-Vec3::Y, 1.0);
+        let steer = kept.apply_steering(Some(20.0), false).unwrap();
+        assert!(
+            (steer.heading - 200.0).abs() < HEADING_TOLERANCE,
+            "S runs toward the camera: {}",
+            steer.heading
+        );
+        assert_eq!(steer.facing, steer.heading);
+        assert_eq!(kept.facing, kept.heading);
+    }
+
+    /// 0x007637BB..0x007637CA: the drive is asked where something changed or the creature is not driven, else not.
+    #[test]
+    fn apply_steering_asks_the_drive_on_a_change_or_when_not_driven() {
+        let mut kept = settled(Vec3::Y, 1.0, 40.0);
+        assert!(kept.apply_steering(Some(40.0), true).is_none());
+        assert!(
+            kept.apply_steering(Some(40.0), false).is_some(),
+            "not driven: asked though unchanged"
+        );
+        kept.changed = true;
+        assert!(
+            kept.apply_steering(Some(40.0), true).is_some(),
+            "changed: asked though driven"
+        );
+    }
+
+    /// 0x007637EB..0x00763805: `SteerDrive` is given +0x34, +0x38 and +0x30 as this call left them.
+    #[test]
+    fn apply_steering_gives_the_drive_the_kept_heading_facing_and_yaw() {
+        let mut kept = settled(Vec3::Y, 1.0, 40.0);
+        kept.direction = Vec3::X;
+        let steer = kept.apply_steering(Some(100.0), true).unwrap();
+        assert_eq!(
+            (steer.heading, steer.facing, steer.yaw),
+            (kept.heading, kept.facing, kept.yaw)
+        );
+        assert_eq!(kept.yaw, 100.0);
+        assert!((kept.heading - 10.0).abs() < HEADING_TOLERANCE);
+    }
+
+    /// 0x007637CC..0x007637E2: the run is the length (+0x20) above 0.95 (0x00B1CEF0), the bound itself a walk.
+    #[test]
+    fn apply_steering_runs_only_above_the_run_length() {
+        use super::super::RUN_LENGTH;
+        let above = f32::from_bits(RUN_LENGTH.to_bits() + 1);
+        for (length, run) in [(RUN_LENGTH, false), (above, true), (0.5, false), (1.0, true)] {
+            let mut kept = PlayerSteering::default();
+            kept.keep_direction(Vec3::Y, length);
+            assert_eq!(kept.apply_steering(Some(0.0), false).unwrap().run, run, "{length}");
+        }
+    }
+
     /// Fixture: `Input::IsDown` answering true for the inputs given.
     fn held(keys: &[NumberedInput]) -> impl Fn(NumberedInput) -> bool + '_ {
         move |input| keys.contains(&input)
