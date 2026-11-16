@@ -2108,6 +2108,87 @@ mod tests {
         assert_eq!(codes(pressed), codes(released));
     }
 
+    /// The presses `EmitKeyPresses` 0x0087F2A0 queues under these new modifiers, through its caller's pair.
+    fn presses(down: &[u16], new: Modifiers) -> Vec<Event> {
+        modifier_change_events(&emit_key_releases(down.iter().copied()), Modifiers::NONE, new)
+            .into_iter()
+            .filter(|e| e.trigger == Trigger::Press)
+            .collect()
+    }
+
+    /// `EmitKeyPresses` 0x0087F2A0: a held key's press is the keyboard word of its scancode with the new modifiers
+    /// ORed in (`MakeKeyboard` 0x00880570), state 0x20000 (0x0087F2DF).
+    #[test]
+    fn emit_key_presses_0x0087f2a0_presses_a_held_key_under_the_new_modifiers() {
+        let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
+        let events = presses(&[FIRST_KEY], shift_alt);
+        assert_eq!(
+            events,
+            vec![Event {
+                word: InputWord::key(FIRST_KEY).with(shift_alt),
+                trigger: Trigger::Press,
+            }]
+        );
+        assert_eq!(events[0].word.0, 0x1000_0000 | 0x0050_0000 | u32::from(FIRST_KEY));
+    }
+
+    /// `EmitKeyPresses` 0x0087F2A0: the pass walks the scancodes from 0 up (0x0087F316), so the presses come in
+    /// scancode order, whatever order the keys are handed in.
+    #[test]
+    fn emit_key_presses_0x0087f2a0_walks_the_scancodes_upward() {
+        let codes: Vec<u16> = presses(&[0xD1, SECOND_KEY, 0x02, 0x9C, FIRST_KEY], Modifiers::CTRL)
+            .iter()
+            .map(|e| e.word.code())
+            .collect();
+        assert_eq!(codes, vec![0x02, FIRST_KEY, SECOND_KEY, 0x9C, 0xD1]);
+    }
+
+    /// `EmitKeyPresses` 0x0087F2A0: the six modifier keys are not pressed by the pass even while down
+    /// (`IsModifierScancode` 0x0087DF60, 0x0087F2C0).
+    #[test]
+    fn emit_key_presses_0x0087f2a0_skips_the_modifier_keys() {
+        assert!(presses(&MODIFIER_SCANCODES, Modifiers::SHIFT).is_empty());
+        let mut down = MODIFIER_SCANCODES.to_vec();
+        down.push(SECOND_KEY);
+        let events = presses(&down, Modifiers::SHIFT);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].word, InputWord::key(SECOND_KEY).with(Modifiers::SHIFT));
+    }
+
+    /// `EmitKeyPresses` 0x0087F2A0: a key up queues nothing (0x0087F2D0); none down, no press.
+    #[test]
+    fn emit_key_presses_0x0087f2a0_queues_nothing_for_no_key_down() {
+        assert!(presses(&[], Modifiers::ALT).is_empty());
+        assert!(presses(&[0x38, 0xB8], Modifiers::ALT).is_empty());
+    }
+
+    /// `EmitKeyPresses` 0x0087F2A0: the pass visits each scancode once, so a key down is pressed once.
+    #[test]
+    fn emit_key_presses_0x0087f2a0_presses_each_key_once() {
+        let events = presses(&[SECOND_KEY, SECOND_KEY, FIRST_KEY, SECOND_KEY], Modifiers::NONE);
+        assert_eq!(
+            events.iter().map(|e| e.word).collect::<Vec<_>>(),
+            vec![InputWord::key(FIRST_KEY), InputWord::key(SECOND_KEY)]
+        );
+    }
+
+    /// `PollKeyboard` 0x0087FCF0 calls `EmitKeyPresses` 0x0087F2A0 straight after `EmitKeyReleases` 0x0087F210 over the
+    /// same key state: every press follows every release, and the n-th press is the n-th release's key with only the
+    /// trigger and the modifiers changed.
+    #[test]
+    fn emit_key_presses_0x0087f2a0_follow_the_releases_key_for_key() {
+        let held = emit_key_releases([0xC8, FIRST_KEY, 0x1D, SECOND_KEY]);
+        let events = modifier_change_events(&held, Modifiers::CTRL, Modifiers::CTRL | Modifiers::SHIFT);
+        assert_eq!(events.len(), 6);
+        let (released, pressed) = events.split_at(3);
+        assert!(released.iter().all(|e| e.trigger == Trigger::Release));
+        assert!(pressed.iter().all(|e| e.trigger == Trigger::Press));
+        for (r, p) in released.iter().zip(pressed) {
+            assert_eq!(p.word, r.word.with(Modifiers::CTRL | Modifiers::SHIFT));
+            assert_eq!(r.word, p.word.with(Modifiers::CTRL));
+        }
+    }
+
     /// The mouse's held buttons as `EmitMouseButtonReleases` 0x0087F330 reads them: the eight codes from 0x0C, in
     /// button order, the first two swapped under `SwapMouseButtons`.
     fn held_buttons(swapped: bool) -> Vec<InputWord> {
