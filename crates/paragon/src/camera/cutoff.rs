@@ -39,10 +39,9 @@ use crate::render::render_path::PathMaterials;
 use bevy::prelude::*;
 use paragon_core::material_instance::{CutoffToMesh, apply_cutoff_to_mesh};
 
-/// The cutoff heights by EnvAreaCutoffHeight (0x00B1D91C), the height otherwise (0x00B1D924), and the roofs' fade's
-/// length (0x00C0E040).
-const CUTOFF_HEIGHTS: [f32; 3] = [3.0, 4.0, 5.5];
-const CUTOFF_DEFAULT: f32 = 5.5;
+#[cfg(test)]
+use paragon_core::camera::ROOF_CUTOFF_HEIGHTS as CUTOFF_HEIGHTS;
+use paragon_core::camera::{ROOF_CUTOFF_DEFAULT as CUTOFF_DEFAULT, get_roof_cutoff_height};
 
 /// The value the cutoff was last given (0x004670C0 stores it in the global 0x00BF73FC before its own switch, +0x4C, is
 /// looked at): the roofs' fade whether or not the level's cutoff system is on, 1 in a conversation or a cutscene. The
@@ -95,13 +94,8 @@ impl Cutoff {
     pub fn of(layout: Option<&daolib_sys::LevelLayout>) -> Self {
         let Some(layout) = layout else { return Self::default() };
         let rooms = !layout.chunked;
-        let height = layout
-            .cutoff_height
-            .and_then(|h| usize::try_from(h).ok())
-            .and_then(|h| CUTOFF_HEIGHTS.get(h))
-            .filter(|_| rooms)
-            .copied()
-            .unwrap_or(CUTOFF_DEFAULT);
+        // The ChunkManager's +0x78: EnvAreaCutoffHeight's dword, 0 where the file gives none (0x005D15D5).
+        let height = get_roof_cutoff_height(rooms, Some(layout.cutoff_height.unwrap_or(0) as u32));
         Self {
             enabled: paragon_core::room_rules::area_layout_load_cutoff_enabled(layout.chunked, layout.cutoff_enabled),
             height,
@@ -422,6 +416,27 @@ mod tests {
         }
     }
 
+    /// `IAreaLayout::Load` reads EnvAreaCutoffHeight with 0 as the default (0x005D15D5 to 0x005D15E4): a level of rooms
+    /// whose file has none takes the first height, 3 m; a chunked one still has the default.
+    #[test]
+    fn a_level_of_rooms_without_a_cutoff_height_takes_the_first() {
+        let height = |chunked: bool| Cutoff::of(Some(&layout(chunked))).height;
+        assert_eq!(layout(false).cutoff_height, None);
+        assert_eq!(height(false), CUTOFF_HEIGHTS[0]);
+        assert_eq!(height(true), CUTOFF_DEFAULT);
+    }
+
+    /// A negative EnvAreaCutoffHeight is a dword past 2 to the unsigned compare (`JA` at 0x0076FD52): the default.
+    #[test]
+    fn a_negative_cutoff_height_has_the_default_height() {
+        let cutoff = Cutoff::of(Some(&daolib_sys::LevelLayout {
+            cutoff_height: Some(-1),
+            ..layout(false)
+        }));
+        assert!(cutoff.rooms());
+        assert_eq!(cutoff.height, CUTOFF_DEFAULT);
+    }
+
     /// A layout chunked or not, giving EnvAreaCutoffHeight 0 and no EnvAreaCutoffSystemEnabled.
     fn layout_with_height(chunked: bool) -> daolib_sys::LevelLayout {
         daolib_sys::LevelLayout {
@@ -460,7 +475,7 @@ mod tests {
     }
 
     /// `SyncZoomToScene` 0x0076FD70 (0x0076FD85, `GetRoofCutoffHeight` 0x0076FD30): in a level of rooms the height is
-    /// EnvAreaCutoffHeight's of 3, 4 and 5.5 m; a chunked level, or one giving no height, has 5.5 m.
+    /// EnvAreaCutoffHeight's of 3, 4 and 5.5 m; a chunked level has 5.5 m.
     #[test]
     fn sync_zoom_to_scene_0x0076fd70_takes_the_roof_cutoff_height() {
         let height = |chunked: bool, cutoff_height: Option<i32>| {
@@ -473,7 +488,6 @@ mod tests {
         assert_eq!(height(false, Some(0)), 3.0);
         assert_eq!(height(false, Some(1)), 4.0);
         assert_eq!(height(false, Some(2)), 5.5);
-        assert_eq!(height(false, None), CUTOFF_DEFAULT);
         for h in [0, 1, 2] {
             assert_eq!(height(true, Some(h)), CUTOFF_DEFAULT);
         }
