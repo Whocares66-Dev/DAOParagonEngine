@@ -900,6 +900,111 @@ mod tests {
     /// The hook the pairs' partners hold, along +x.
     const HOOK: Vec3 = Vec3::new(HOOK_X, 0.0, 0.0);
 
+    /// Two creatures each with a hook 3 and a "root" node, the owner's record bound to the partner with its nodes empty; no
+    /// link (+4) and no record for the partner.
+    fn refresh_pair() -> (crate::World, u32, u32) {
+        let mut w = crate::World::default();
+        let owner = w.add(crate::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
+        let partner = w.add(crate::ObjectType::Creature, "partner", "partner", 0, HOOK);
+        for c in [owner, partner] {
+            let o = w.get_mut(c).unwrap();
+            o.creature.crust_nodes = vec![(HOOK_ID, HOOK)];
+            o.creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        }
+        w.sync_align_mut(owner).record_mut().creature = Some(partner);
+        (w, owner, partner)
+    }
+
+    /// Whether a creature's record has taken both of `UpdateRecord`'s (0x007C17C0) lookups: the hook 3 and the "root" node.
+    fn refreshed(w: &crate::World, creature: u32) -> bool {
+        w.sync_align(creature)
+            .and_then(|s| s.record())
+            .is_some_and(|r| r.a == Some(HOOK_ID as u32) && r.b == Some(ROOT_HANDLE))
+    }
+
+    /// Whether a creature's record is as `refresh_pair` left it: nodes empty.
+    fn untouched(w: &crate::World, creature: u32) -> bool {
+        w.sync_align(creature)
+            .and_then(|s| s.record())
+            .is_none_or(|r| r.a.is_none() && r.b.is_none())
+    }
+
+    /// `RefreshWithPartner` (0x007C1A60): with no link (+4 is -1, the JZ at 0x007C1A69) only the owner's record is refreshed,
+    /// even where the partner's record is bound to it.
+    #[test]
+    fn refresh_with_partner_without_a_link_refreshes_only_the_owner() {
+        let (mut w, owner, partner) = refresh_pair();
+        w.sync_align_mut(partner).record_mut().creature = Some(owner);
+        refresh_with_partner(&mut w, owner);
+        assert!(refreshed(&w, owner));
+        assert!(untouched(&w, partner));
+    }
+
+    /// `RefreshWithPartner`: a linked creature whose record is bound to this owner (0x007C1A85-0x007C1A8A) is refreshed
+    /// (0x007C1A92), and the owner too (0x007C1A9A).
+    #[test]
+    fn refresh_with_partner_refreshes_a_partner_bound_back_and_the_owner() {
+        let (mut w, owner, partner) = refresh_pair();
+        w.sync_align_mut(owner).partner = Some(partner);
+        w.sync_align_mut(partner).record_mut().creature = Some(owner);
+        refresh_with_partner(&mut w, owner);
+        assert!(refreshed(&w, partner));
+        assert!(refreshed(&w, owner));
+    }
+
+    /// `RefreshWithPartner`: a linked creature bound to someone else, or with no record (the null test at 0x007C1A83), is
+    /// left as it is (no record made); the owner is still refreshed.
+    #[test]
+    fn refresh_with_partner_leaves_a_partner_bound_elsewhere_or_without_a_record() {
+        const SOMEONE_ELSE: u32 = 999;
+        let (mut w, owner, partner) = refresh_pair();
+        w.sync_align_mut(owner).partner = Some(partner);
+        w.sync_align_mut(partner).record_mut().creature = Some(SOMEONE_ELSE);
+        refresh_with_partner(&mut w, owner);
+        assert!(untouched(&w, partner));
+        assert!(refreshed(&w, owner));
+
+        let (mut w, owner, partner) = refresh_pair();
+        w.sync_align_mut(owner).partner = Some(partner);
+        refresh_with_partner(&mut w, owner);
+        assert!(
+            w.sync_align(partner).is_none_or(|s| s.record().is_none()),
+            "no record made"
+        );
+        assert!(refreshed(&w, owner));
+    }
+
+    /// `RefreshWithPartner`: a link naming no creature (`GetCreatureById` 0x005D58C0 null, the JZ at 0x007C1A79) refreshes only
+    /// the owner, even where the object it names has a record bound to the owner.
+    #[test]
+    fn refresh_with_partner_with_a_link_to_no_creature_refreshes_only_the_owner() {
+        let (mut w, owner, _) = refresh_pair();
+        let thing = w.add(crate::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        w.get_mut(thing).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.sync_align_mut(thing).record_mut().creature = Some(owner);
+        w.sync_align_mut(owner).partner = Some(thing);
+        refresh_with_partner(&mut w, owner);
+        assert!(untouched(&w, thing));
+        assert!(refreshed(&w, owner));
+    }
+
+    /// `RefreshWithPartner` ends in the owner's `UpdateRecord` (0x007C17C0): its bound record takes the bound creature's hook in
+    /// `a` and its own root in `b`; an owner with no root node takes none in `b`, and an unbound record is left as it is.
+    #[test]
+    fn refresh_with_partner_fills_the_owners_record_from_its_nodes() {
+        let (mut w, owner, _) = refresh_pair();
+        w.get_mut(owner).unwrap().creature.root_node = None;
+        refresh_with_partner(&mut w, owner);
+        let r = w.sync_align(owner).unwrap().record().unwrap();
+        assert_eq!(r.a, Some(HOOK_ID as u32));
+        assert_eq!(r.b, None);
+
+        let (mut w, owner, _) = refresh_pair();
+        w.sync_align_mut(owner).record_mut().creature = None;
+        refresh_with_partner(&mut w, owner);
+        assert!(untouched(&w, owner));
+    }
+
     /// A rate as an event's text gives it.
     fn text(rate: f32) -> String {
         rate.to_string()
