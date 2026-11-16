@@ -1898,6 +1898,55 @@ impl AniHack {
     }
 }
 
+/// The follower animation hack's table, follower_ani_hack_tags (`FindTable` of 0x121 at 0x007E2270).
+pub const FOLLOWER_ANI_HACK_TABLE: i32 = 289;
+
+/// One row of [`FOLLOWER_ANI_HACK_TABLE`] as `FindFollowerAniHackEntry` (0x007E2210) reads it: its Tag (column 0x88578372),
+/// AllowedList (0x30420C44, the name of the table of animations) and IdleAnimation (0x60B54BC5), each as the row writes it,
+/// none where the row's cell gives no string (the slot +0x30 read false).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AniHackRow {
+    pub tag: Option<String>,
+    pub allowed_list: Option<String>,
+    pub idle: Option<String>,
+}
+
+/// The map 0x00C38E10 `FindFollowerAniHackEntry` (0x007E2210) fills once, at its first call (+0x00C38E08 set at 0x007E25AD
+/// whatever it found): an entry by each row's tag **as written** (no lower-casing at 0x007E2389), its idle the row's last
+/// (`operator=` 0x007E2390, so a tag of two rows keeps the later idle and gathers both lists), and each non-empty Animation
+/// (column 0x43C8D895, 0x007E2410) of the row's AllowedList table [`AniHack::add`]ed (0x007E2449..0x007E2505). A row missing
+/// any of its three cells is skipped (0x007E232E..0x007E236E); one whose list table is not there (`FindTableByName` 0x004E0590
+/// null, 0x007E23AF) still makes its entry with its idle. `animations` reads a list table's Animation cells in row order, an
+/// absent table's as none.
+#[derive(Clone, Debug, Default)]
+pub struct AniHacks(std::collections::HashMap<String, AniHack>);
+
+impl AniHacks {
+    /// The map from the table's rows, in row order.
+    pub fn load(rows: impl IntoIterator<Item = AniHackRow>, mut animations: impl FnMut(&str) -> Vec<String>) -> Self {
+        let mut map: std::collections::HashMap<String, AniHack> = std::collections::HashMap::new();
+        for row in rows {
+            let (Some(tag), Some(list), Some(idle)) = (row.tag, row.allowed_list, row.idle) else {
+                continue;
+            };
+            let entry = map.entry(tag).or_default();
+            entry.idle = idle;
+            for animation in animations(&list).iter().filter(|a| !a.is_empty()) {
+                entry.add(animation);
+            }
+        }
+        Self(map)
+    }
+
+    /// `EC::Cutscene::Actor::FindFollowerAniHackEntry` (0x007E2210), past the load: the entry of the actor's mapped creature's
+    /// tag (+0xB8) in lower case (`ToLowerAscii` 0x004C3970 at 0x007E25CC, then `find`); none with no mapped creature
+    /// (`GetMappedCreature` 0x007CDD10 null, 0x007E25BF) or no entry of that key, so a row whose tag has a capital is never
+    /// found.
+    pub fn find_follower_ani_hack_entry(&self, creature_tag: Option<&str>) -> Option<&AniHack> {
+        self.0.get(&creature_tag?.to_ascii_lowercase())
+    }
+}
+
 /// The share of the screen's height each bar takes, in percent, for a window's aspect.
 pub fn letterbox(aspect: f32) -> f32 {
     ((1.0 - aspect / (16.0 / 9.0)) * 50.0).max(0.0)
@@ -1906,6 +1955,144 @@ pub fn letterbox(aspect: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture: a row of table 289 with all three cells.
+    fn hack_row(tag: &str, list: &str, idle: &str) -> AniHackRow {
+        AniHackRow {
+            tag: Some(tag.into()),
+            allowed_list: Some(list.into()),
+            idle: Some(idle.into()),
+        }
+    }
+
+    /// Fixture: the map from rows, the list tables `lists` gives by name (an absent one as none).
+    fn hacks(rows: Vec<AniHackRow>, lists: &[(&str, &[&str])]) -> AniHacks {
+        AniHacks::load(rows, |name| {
+            lists
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, a)| a.iter().map(|s| s.to_string()).collect())
+                .unwrap_or_default()
+        })
+    }
+
+    /// 0x007E25BF: with no mapped creature (`GetMappedCreature` 0x007CDD10 null) there is no entry, even where the map has rows.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_no_mapped_creature_has_no_entry() {
+        let map = hacks(vec![hack_row("gen00fl_alistair", "list", "idle")], &[]);
+        assert!(map.find_follower_ani_hack_entry(None).is_none());
+        assert!(map.find_follower_ani_hack_entry(Some("gen00fl_alistair")).is_some());
+    }
+
+    /// 0x007E25CC: the creature's tag is lower-cased (`ToLowerAscii` 0x004C3970) before the find.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_lowercases_the_creatures_tag() {
+        let map = hacks(vec![hack_row("gen00fl_alistair", "list", "idle")], &[]);
+        let entry = map.find_follower_ani_hack_entry(Some("GEN00FL_Alistair"));
+        assert_eq!(entry.map(|e| e.idle.as_str()), Some("idle"));
+    }
+
+    /// 0x007E2389: a row is keyed by its Tag as written; the lookup's key is lower case, so a tag with a capital is never found,
+    /// whatever case the creature's tag has.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_a_row_tagged_with_a_capital_is_never_found() {
+        let map = hacks(vec![hack_row("Gen00fl_Alistair", "list", "idle")], &[]);
+        for tag in ["Gen00fl_Alistair", "gen00fl_alistair", "GEN00FL_ALISTAIR"] {
+            assert!(map.find_follower_ani_hack_entry(Some(tag)).is_none(), "{tag}");
+        }
+    }
+
+    /// 0x007E260A: a creature whose tag has no row has no entry.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_a_tag_with_no_row_has_no_entry() {
+        let map = hacks(vec![hack_row("gen00fl_alistair", "list", "idle")], &[]);
+        assert!(map.find_follower_ani_hack_entry(Some("gen00fl_morrigan")).is_none());
+        assert!(
+            hacks(vec![], &[])
+                .find_follower_ani_hack_entry(Some("gen00fl_alistair"))
+                .is_none()
+        );
+    }
+
+    /// 0x007E2390: two rows of one tag fill one entry: the later row's idle, both rows' lists.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_rows_of_one_tag_share_an_entry_with_the_later_idle() {
+        let map = hacks(
+            vec![hack_row("dog", "first", "idle_a"), hack_row("dog", "second", "idle_b")],
+            &[("first", &["sit"]), ("second", &["bark"])],
+        );
+        let entry = map.find_follower_ani_hack_entry(Some("dog")).expect("the tag's entry");
+        assert_eq!(entry.idle, "idle_b");
+        assert!(entry.keeps("sit.ani") && entry.keeps("bark.ani"));
+    }
+
+    /// 0x007E24BC..0x007E2505: a name without `*` is lower-cased and given `.ani`, and only that exact clip is kept.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_a_plain_name_keeps_its_ani_exactly() {
+        let map = hacks(vec![hack_row("dog", "list", "idle")], &[("list", &["Dog_Sit"])]);
+        let entry = map.find_follower_ani_hack_entry(Some("dog")).expect("the tag's entry");
+        assert!(entry.keeps("dog_sit.ani"));
+        assert!(!entry.keeps("dog_sit"), "the name is given .ani");
+        assert!(!entry.keeps("dog_sit_long.ani"), "a plain name is no prefix");
+    }
+
+    /// 0x007E244F..0x007E24A0: a name ending in `*` is lower-cased and kept without it as a prefix: any clip beginning so stays.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_a_starred_name_is_a_prefix() {
+        let map = hacks(vec![hack_row("dog", "list", "idle")], &[("list", &["Dog_Bark*"])]);
+        let entry = map.find_follower_ani_hack_entry(Some("dog")).expect("the tag's entry");
+        assert!(entry.keeps("dog_bark_01.ani"));
+        assert!(entry.keeps("dog_bark.ani"));
+        assert!(!entry.keeps("dog_sit.ani"));
+        assert!(
+            !entry.keeps("dog_bar.ani"),
+            "the whole prefix, without the star, must begin the clip"
+        );
+    }
+
+    /// 0x007E2410: an empty Animation cell adds nothing, so no clip named `.ani` is kept and nothing is a prefix of all.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_an_empty_animation_adds_nothing() {
+        let map = hacks(vec![hack_row("dog", "list", "idle")], &[("list", &["", "sit"])]);
+        let entry = map.find_follower_ani_hack_entry(Some("dog")).expect("the tag's entry");
+        assert!(!entry.keeps(".ani"));
+        assert!(!entry.keeps("bark.ani"));
+        assert!(entry.keeps("sit.ani"));
+    }
+
+    /// 0x007E232E, 0x007E234E, 0x007E236E: a row whose Tag, AllowedList or IdleAnimation gives no string makes no entry.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_a_row_missing_a_cell_makes_no_entry() {
+        let full = hack_row("dog", "list", "idle");
+        let missing = [
+            AniHackRow {
+                tag: None,
+                ..full.clone()
+            },
+            AniHackRow {
+                allowed_list: None,
+                ..full.clone()
+            },
+            AniHackRow {
+                idle: None,
+                ..full.clone()
+            },
+        ];
+        for row in missing {
+            let map = hacks(vec![row.clone()], &[("list", &["sit"])]);
+            assert!(map.find_follower_ani_hack_entry(Some("dog")).is_none(), "{row:?}");
+        }
+    }
+
+    /// 0x007E2389 before 0x007E23AF: a row whose AllowedList table is not there still makes its entry, with its idle and
+    /// nothing kept.
+    #[test]
+    fn find_follower_ani_hack_entry_0x007e2210_an_absent_list_table_still_makes_the_entry() {
+        let map = hacks(vec![hack_row("dog", "missing", "idle")], &[]);
+        let entry = map.find_follower_ani_hack_entry(Some("dog")).expect("the tag's entry");
+        assert_eq!(entry.idle, "idle");
+        assert!(!entry.keeps("sit.ani"));
+    }
 
     /// Fixture: a spoken line of the cut's first actor, as made, its file stop `file_stop`.
     fn line_actor(start: f32, file_stop: f32) -> step::Actor {

@@ -371,41 +371,42 @@ pub struct Playing {
     auto_lift: Option<f32>,
 }
 
-/// The map 0x00C38E10, by the tag in lower case.
-fn ani_hacks(install: &daolib_sys::Index) -> HashMap<String, AniHack> {
-    const TABLE: i32 = 289;
+/// The map 0x00C38E10 (core's [`AniHacks::load`]) from the install's table 289 and the list tables its rows name.
+fn ani_hacks(install: &daolib_sys::Index) -> AniHacks {
+    const TABLE: i32 = paragon_core::cutscene::FOLLOWER_ANI_HACK_TABLE;
     let cell = |row: i32, column: &str| {
         install
             .worksheet_cell(TABLE, row, column)
             .ok()
             .and_then(|c| c.text().map(str::to_owned))
     };
-    let mut hacks: HashMap<String, AniHack> = HashMap::default();
-    for row in install.worksheet_rows(TABLE).unwrap_or_default() {
-        let (Some(tag), Some(list), Some(idle)) =
-            (cell(row, "Tag"), cell(row, "AllowedList"), cell(row, "IdleAnimation"))
-        else {
-            continue;
-        };
-        let entry = hacks.entry(tag.to_ascii_lowercase()).or_default();
-        entry.idle = idle;
+    let rows = install
+        .worksheet_rows(TABLE)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| paragon_core::cutscene::AniHackRow {
+            tag: cell(row, "Tag"),
+            allowed_list: cell(row, "AllowedList"),
+            idle: cell(row, "IdleAnimation"),
+        });
+    AniHacks::load(rows, |list| {
         let file = format!("{list}.gda");
-        for id in install.table_rows(&file).unwrap_or_default() {
-            if let Some(animation) = install
-                .table_cell(&file, id, "Animation")
-                .ok()
-                .and_then(|c| c.text().map(str::to_owned))
-                .filter(|a| !a.is_empty())
-            {
-                entry.add(&animation);
-            }
-        }
-    }
-    hacks
+        install
+            .table_rows(&file)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| {
+                install
+                    .table_cell(&file, id, "Animation")
+                    .ok()
+                    .and_then(|c| c.text().map(str::to_owned))
+            })
+            .collect()
+    })
 }
 
 use paragon_core::cutscene::apply_follower_ani_hack;
-use paragon_core::cutscene::{AniHack, letterbox};
+use paragon_core::cutscene::{AniHacks, letterbox};
 
 /// An animation's row by its AnimName, for the hack's idle: the clip of the creature's own trees (the actor's tree name
 /// +0x45C is emptied, 0x007E3618; inferred that an empty one means those).
@@ -2755,7 +2756,7 @@ fn prepare(
     mut clip_assets: crate::audio::creature_sound::NamedClips,
     world: Res<ScriptWorld>,
     mut dialogue: ResMut<crate::conversation::dialogue::Dialogue>,
-    mut hacks: Local<Option<HashMap<String, AniHack>>>,
+    mut hacks: Local<Option<AniHacks>>,
     figures: Query<(&ScriptObject, &crate::world::level::ClipTree)>,
     mut actors: Query<(
         Option<&AnimationGraphHandle>,
@@ -2814,10 +2815,8 @@ fn prepare(
         // Its height, and the follower animation hack, at the end of its Bind (0x007E3CED).
         acted.height = tree.map(|t| crate::world::level::appearance_height(&install.0, t.appearance, t.gender));
         let hacks = hacks.get_or_insert_with(|| ani_hacks(&install.0));
-        let entry = acted
-            .object
-            .and_then(|o| world.0.get(o))
-            .and_then(|o| hacks.get(&o.tag.to_ascii_lowercase()));
+        let entry =
+            hacks.find_follower_ani_hack_entry(acted.object.and_then(|o| world.0.get(o)).map(|o| o.tag.as_str()));
         let plays_humanoid = tree.map(|t| {
             install
                 .0
