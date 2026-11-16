@@ -3033,6 +3033,96 @@ mod tests {
         assert_eq!(offered, None);
     }
 
+    /// `MarkLineSeenInGame` (0x007F1700): a Visibility 2 line spoken has its text's string reference pushed onto the
+    /// party's list (0x007F17B9), and from then on `IsLineAvailable` refuses it.
+    #[test]
+    fn mark_line_seen_in_game_0x007f1700_marks_a_visibility_2_lines_text() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let mut once = HashSet::new();
+        let l = L {
+            visibility: 2,
+            text: 40,
+            ..L::default()
+        };
+        assert!(is_line_available(&mut world, &mut scripts, 0, &once, 0, 3, &l));
+        spoken(&mut world, &mut once, 3, &l);
+        assert_eq!(world.lines_spoken, [40]);
+        assert!(!is_line_available(&mut world, &mut scripts, 0, &once, 0, 3, &l));
+    }
+
+    /// Any Visibility but 2 (`CMP EAX, 2; JNZ` at 0x007F1769) adds nothing to the game's list: 0 (also a missing field's
+    /// default), 1 and others.
+    #[test]
+    fn mark_line_seen_in_game_0x007f1700_marks_no_other_visibility() {
+        for visibility in [0, 1, 3, -1] {
+            let mut world = World::default();
+            let mut once = HashSet::new();
+            let l = L {
+                visibility,
+                text: 40,
+                ..L::default()
+            };
+            spoken(&mut world, &mut once, 3, &l);
+            assert!(world.lines_spoken.is_empty(), "visibility {visibility}");
+        }
+    }
+
+    /// The mark is the text's string reference (`GetLineText` +4 at 0x007F178C), not the index: another Visibility 2 line
+    /// of the same text, at any index or in another conversation, is refused too; one of another text is not.
+    #[test]
+    fn mark_line_seen_in_game_0x007f1700_marks_by_text_not_index() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let mut once = HashSet::new();
+        let line = |text| L {
+            visibility: 2,
+            text,
+            ..L::default()
+        };
+        spoken(&mut world, &mut once, 3, &line(40));
+        assert!(!is_line_available(&mut world, &mut scripts, 0, &once, 0, 8, &line(40)));
+        let fresh = HashSet::new();
+        assert!(
+            !is_line_available(&mut world, &mut scripts, 0, &fresh, 0, 3, &line(40)),
+            "another conversation"
+        );
+        assert!(is_line_available(&mut world, &mut scripts, 0, &once, 0, 3, &line(41)));
+    }
+
+    /// The game's mark leaves the conversation's own record (+0x60, `MarkLineUsedThisConversation` 0x007F1640) as it was.
+    #[test]
+    fn mark_line_seen_in_game_0x007f1700_leaves_the_conversations_record_alone() {
+        let mut world = World::default();
+        let mut once = HashSet::new();
+        let l = L {
+            visibility: 2,
+            text: 40,
+            ..L::default()
+        };
+        spoken(&mut world, &mut once, 3, &l);
+        assert!(once.is_empty());
+    }
+
+    /// `Advance` (0x007F1910) marks the reply taken as seen in the game (0x007F1700) before its action, and the mark
+    /// stays when the action cannot be run.
+    #[test]
+    fn mark_line_seen_in_game_0x007f1700_advance_marks_a_reply_whose_action_fails() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let failing = L {
+            visibility: 2,
+            text: 40,
+            action: scripted("missing"),
+            ..reply(&[2])
+        };
+        let lines = vec![Some(npc(&[1])), Some(failing), Some(npc(&[]))];
+        let mut once = HashSet::new();
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
+        assert_eq!(next, None);
+        assert_eq!(world.lines_spoken, [40]);
+    }
+
     /// `Advance` (0x007F1910) reads the reply taken with GetLine. A reply that is no line ends the conversation, with
     /// no action run and nothing recorded as spoken.
     #[test]
