@@ -940,7 +940,6 @@ fn walk(
         // The controller's time is whole milliseconds, the fraction lost (`CCCreature::UpdateMovement` 0x006BB890, 0x006BB8B0:
         // `ftol(dt x 1000)`): its speed, its turn and its lean take this and no other.
         let ms = controller_ms(gated_dt);
-        let dt = ms_seconds(ms);
         // The byte +0x74 (`CCCreature::SetVisible`) `SetDesiredFacing` 0x00A638B0 reads with the root-motion clip held.
         let drawn = object.is_some_and(|o| paragon_core::controller_drawn(&script.0, o.0));
         // A driven controller steps along its desired direction (`MovementController::Update` 0x00A644E0: `StepPosition` where
@@ -1545,7 +1544,7 @@ fn walk(
                 run_speed,
                 || {
                     paragon_core::movement::motion::compute_run_lean(
-                        lean, lean_clips, combat, &flags, anim_speed, run_speed, dt, heading,
+                        lean, lean_clips, combat, &flags, anim_speed, run_speed, ms, heading,
                     )
                 },
             );

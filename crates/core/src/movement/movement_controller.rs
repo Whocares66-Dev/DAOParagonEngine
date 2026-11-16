@@ -2547,8 +2547,8 @@ mod hard_stop_tests {
     #[test]
     fn hard_stop_0x00a63af0_resets_the_lean() {
         let mut c = running();
-        c.lean.update(0.1, Vec2::X);
-        c.lean.update(0.1, Vec2::Y);
+        c.lean.update(100, Vec2::X);
+        c.lean.update(100, Vec2::Y);
         assert_ne!(c.lean, Lean::default());
         c.hard_stop();
         assert_eq!(c.lean, Lean::default());
