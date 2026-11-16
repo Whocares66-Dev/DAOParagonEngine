@@ -182,12 +182,14 @@ pub fn normalized_to_clip_time(sweep_length: f32, u: f32) -> f32 {
 
 /// The sweep's length `PartLookAtController::StartClips` (0x007F5A20) stores (+0x20) for a part whose centre clip, the row
 /// `center_row`, lasts `center_seconds`. It is the centre clip's length in whole milliseconds (`AnimBase::GetNodeLengthById`
-/// 0x00A5F7A0 at 0x007F5AC8, [`super::get_node_length_by_id`]), in seconds (the double 0.001 at 0x00AE7118), less the
-/// placeholder frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened). It is worked wide and stored as a float once
-/// (0x007F5AD7 to 0x007F5AEE).
+/// 0x00A5F7A0 at 0x007F5AC8, [`super::get_node_length_by_id`]), in seconds (the double 0.001 at 0x00AE7118,
+/// [`crate::ai_slice::SECONDS_PER_MS`]), less the placeholder frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened).
+/// It is worked wide and stored as a float once (0x007F5AD7 to 0x007F5AEE). The length is asked only of a clip the creature
+/// has (the JZ at 0x007F5AB9), so it is the clip's own seconds in whole milliseconds by either of `GetNodeLengthById`'s
+/// ways (`AnimClip::GetLengthMs` 0x00A38ED0, or `GetNodeLengthByName` 0x00A5EE50's truncation at 0x00A5EEA6).
 pub fn start_clips_sweep_length(center_row: i32, center_seconds: f32) -> f32 {
     let ms = super::get_node_length_by_id(center_row, Some(center_seconds), true);
-    (f64::from(ms) * 0.001 - f64::from(FRAME_SECONDS)) as f32
+    (f64::from(ms) * crate::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
 }
 
 /// One part's controller: the exe's `PartLookAtController` (0x44 bytes; `Update` 0x007F53E0). It holds where the part is turned to
@@ -261,9 +263,17 @@ impl Controller {
         self.speed = -1.0;
     }
 
-    /// `PartLookAtController::StartClips` (0x007F5A20) on a controller that has run: where the part has its three clips
-    /// (`HasAnimationById`, +0x18) they are begun again and one update with a dt of 0, the part's own quaternion (+0x20..+0x2C) and the
-    /// write forced (`PUSH 1`, the last argument of the `Update` call) puts them at where the part is. A part without clips does nothing.
+    /// `PartLookAtController::StartClips` (0x007F5A20) on a controller that has run: where the part has its centre clip
+    /// (`HasAnimationById` of the centre row, the byte at +0x1C) the clips are begun again and one update with a dt of 0, the
+    /// part's own quaternion (+0x24 to +0x30, 0x007F5B72) and the write forced (`PUSH 1` at 0x007F5B75, the last argument of
+    /// the `Update` call) puts them at where the part is. A part without clips does nothing (the JZ at 0x007F5AB9).
+    ///
+    /// Left: the exe asks `HasAnimationById` (0x007F5A9C) and the centre clip's length (0x007F5AC8) anew on each call, so a
+    /// tree `CCCreature::ApplyAnimationTree` (0x006B5B30) has just added can give a part its clips or another length. Paragon's
+    /// host reads a creature's look clips once, from its appearance's trees (`make`, crates/paragon/src/creature/lookat.rs),
+    /// so the answer stored at [`Self::new`] is the one read here. The stops and plays of the three clip nodes (slot +0x60
+    /// at 0x007F5A54 to 0x007F5A76, slot +0x58 at 0x007F5B12 to 0x007F5B70: the centre at weight 1, up and down at 0) are
+    /// the host's too, which plays the clips from [`Self::pose`] as the forced update leaves it.
     pub fn start_clips(&mut self) {
         if self.sweep_length.is_some() {
             self.step(0.0, self.current, true);
@@ -4849,17 +4859,22 @@ mod look_at_tests {
     }
 
     /// PartLookAtController::StartClips 0x007F5A20: the part has clips where the creature has its centre clip (HasAnimationById of
-    /// the config's first row, 0x007F5A9C), and the length asked is that row's (GetNodeLengthById at 0x007F5AC8): a centre row
-    /// of 0 has no length (0x00A5F7AD), so its sweep is less than nothing.
+    /// the settings' first row alone, 0x007F5A9C, the byte stored at 0x007F5AA5), and the sweep is from that clip's length
+    /// (GetNodeLengthById of the same row, 0x007F5AC8).
     #[test]
     fn start_clips_0x007f5a20_the_centre_clip_decides() {
         let cfg = PartConfig::shipped()[HEAD];
-        assert!(Controller::new(cfg, Some(6.0)).has_clips());
+        let with = Controller::new(cfg, Some(6.0));
+        assert!(with.has_clips());
         assert!(!Controller::new(cfg, None).has_clips());
-        assert_eq!(start_clips_sweep_length(0, 6.0), -FRAME_SECONDS);
+        // The centre clip's 6 s is the sweep the clips' time runs over.
+        assert_eq!(
+            with.clip_time(),
+            normalized_to_clip_time(start_clips_sweep_length(cfg.rows[0], 6.0), 0.5)
+        );
         assert_eq!(
             start_clips_sweep_length(cfg.rows[0], 6.0),
-            (6000.0 * 0.001 - f64::from(FRAME_SECONDS)) as f32
+            (6000.0 * crate::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
         );
     }
 
@@ -4870,14 +4885,14 @@ mod look_at_tests {
         // 2.0009 s is 2000 ms: the part of a millisecond is dropped.
         assert_eq!(
             start_clips_sweep_length(4, 2.0009),
-            (2000.0 * 0.001 - f64::from(FRAME_SECONDS)) as f32
+            (2000.0 * crate::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
         );
         assert_eq!(start_clips_sweep_length(4, 2.0009), start_clips_sweep_length(4, 2.0));
         for ms in [1000, 1234, 6000, 6667] {
             let seconds = ms as f32 / 1000.0 + 0.0004;
             assert_eq!(
                 start_clips_sweep_length(4, seconds),
-                (f64::from(ms) * 0.001 - f64::from(FRAME_SECONDS)) as f32,
+                (f64::from(ms) * crate::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32,
                 "{ms}"
             );
         }
