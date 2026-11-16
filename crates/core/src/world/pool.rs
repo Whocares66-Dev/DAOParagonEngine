@@ -467,6 +467,92 @@ mod tests {
         assert_eq!(w.pool(there, "genlock"), None);
     }
 
+    /// A world in the loading mode with one area.
+    fn loading_area(w: &mut World) -> u32 {
+        w.interface.game_mode = crate::interface::GameMode::Loading;
+        w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO)
+    }
+
+    /// `CCArea::CreatePool` (0x00687410): outside the loading mode (9, `CMP EAX,9` / `JNZ` at 0x00687453) no pool is made and
+    /// the answer is false.
+    #[test]
+    fn create_pool_0x00687410_refuses_outside_the_loading_mode() {
+        let mut w = World::default();
+        let area = loading_area(&mut w);
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        assert!(!w.create_pool(area, "wolf.utc", 3));
+        assert_eq!(w.pool(area, "wolf.utc"), None);
+    }
+
+    /// `CCArea::CreatePool` (0x00687410): a size of 0 (`JZ` at 0x00687462) makes no pool.
+    #[test]
+    fn create_pool_0x00687410_refuses_a_size_of_0() {
+        let mut w = World::default();
+        let area = loading_area(&mut w);
+        assert!(!w.create_pool(area, "wolf.utc", 0));
+        assert_eq!(w.pool(area, "wolf.utc"), None);
+    }
+
+    /// `CCArea::CreatePool` (0x00687410): a size above 50, compared unsigned (`CMP EBP,0x32` / `JA` at 0x00687468), so a
+    /// negative one too, makes no pool; 1 and 50 are made.
+    #[test]
+    fn create_pool_0x00687410_takes_sizes_1_to_50_only() {
+        let mut w = World::default();
+        let area = loading_area(&mut w);
+        assert!(!w.create_pool(area, "wolf.utc", 51));
+        assert!(!w.create_pool(area, "wolf.utc", -1));
+        assert_eq!(w.pool(area, "wolf.utc"), None);
+        assert!(w.create_pool(area, "wolf.utc", 50));
+        assert_eq!(w.pool(area, "wolf.utc"), Some(&[EMPTY_SLOT; 50][..]));
+        assert!(w.create_pool(area, "bear.utc", 1));
+        assert_eq!(w.pool(area, "bear.utc"), Some(&[EMPTY_SLOT][..]));
+    }
+
+    /// `CCArea::CreatePool` (0x00687410): a key the area's map has (`count` at 0x0068749B, the resource's lower-case text of
+    /// `ResRef::ToString` 0x00A29EE0) refuses, the pool kept as it was; a key without the extension is another pool.
+    #[test]
+    fn create_pool_0x00687410_refuses_a_pooled_template_by_its_lower_case_key() {
+        let mut w = World::default();
+        let area = loading_area(&mut w);
+        assert!(w.create_pool(area, "wolf.utc", 2));
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.ensure_pool_ref(c, "wolf.utc");
+        w.add_pooled_object(area, c);
+        assert!(!w.create_pool(area, "Wolf.UTC", 5));
+        assert!(!w.create_pool(area, "wolf.utc", 1));
+        assert_eq!(w.pool(area, "wolf.utc"), Some(&[EMPTY_SLOT, EMPTY_SLOT, c][..]));
+        assert!(w.create_pool(area, "wolf", 1));
+        assert_eq!(w.pool(area, "wolf"), Some(&[EMPTY_SLOT][..]));
+    }
+
+    /// `CCArea::CreatePool` (0x00687410): otherwise `size` slots, each -1 (the loop 0x006874E3..0x00687514), under the key
+    /// (`Insert` at 0x00687522), and true (`MOV AL,1` at 0x00687538).
+    #[test]
+    fn create_pool_0x00687410_opens_size_empty_slots() {
+        let mut w = World::default();
+        let area = loading_area(&mut w);
+        assert!(w.create_pool(area, "Hurlock.UTC", 4));
+        assert_eq!(w.pool(area, "hurlock.utc"), Some(&[EMPTY_SLOT; 4][..]));
+        assert_eq!(w.first_available_pooled(area, "hurlock.utc"), None);
+    }
+
+    /// `CCArea::CreatePool` (0x00687410): only this area's map (`this`+0x1D0, 0x00687492) changes; another area may pool the
+    /// same template, and the area's other pools are kept.
+    #[test]
+    fn create_pool_0x00687410_changes_only_that_areas_map() {
+        let mut w = World::default();
+        let here = loading_area(&mut w);
+        let there = w.add(ObjectType::Area, "there", "there", w.module(), Vec3::ZERO);
+        assert!(w.create_pool(here, "bear.utc", 1));
+        assert!(w.create_pool(here, "wolf.utc", 3));
+        assert_eq!(w.pool(there, "wolf.utc"), None);
+        assert!(w.create_pool(there, "wolf.utc", 2));
+        assert_eq!(w.pool(here, "wolf.utc"), Some(&[EMPTY_SLOT; 3][..]));
+        assert_eq!(w.pool(there, "wolf.utc"), Some(&[EMPTY_SLOT; 2][..]));
+        assert_eq!(w.pool(here, "bear.utc"), Some(&[EMPTY_SLOT][..]));
+        assert_eq!(w.pool(there, "bear.utc"), None);
+    }
+
     fn creature(w: &mut World) -> u32 {
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         w.add(ObjectType::Creature, "ghoul", "ghoul", area, Vec3::new(1.0, 1.0, 0.0))
