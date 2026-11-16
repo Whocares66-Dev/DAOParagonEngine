@@ -8710,6 +8710,63 @@ mod conversation_end_plot_guid_tests {
         let c = Conversation::parse(&file(&[(b"ROOT", 4, root)], &[0; 4])).expect("a conversation");
         assert_eq!(c.end.test, 1);
     }
+
+    /// The end script's parameter in an action struct (`PUSH 0x3010` at 0x007EF2CD, ConversationFile::EndScriptParameter
+    /// 0x007EF290).
+    const END_SCRIPT_PARAMETER: u32 = 0x3010;
+
+    /// A conversation whose root holds a ConversationEnd struct with the script parameter set to `parameter`.
+    fn with_end_parameter(parameter: i32) -> Conversation {
+        let root: &[Field] = &[(CONVERSATION_END, 1 | (STRUCT << 16), 0)];
+        let end: &[Field] = &[(END_SCRIPT_PARAMETER, S32, 0)];
+        Conversation::parse(&file(
+            &[(b"ROOT", 4, root), (b"END ", 4, end)],
+            &parameter.to_le_bytes(),
+        ))
+        .expect("a conversation")
+    }
+
+    /// EndScriptParameter 0x007EF2CD-0x007EF2F8: the end struct's 0x3010 field, read as a dword, is the end script's
+    /// parameter.
+    #[test]
+    fn end_script_parameter_0x007ef290_the_end_structs_parameter_is_the_end_parameter() {
+        assert_eq!(with_end_parameter(3).end.parameter, 3);
+    }
+
+    /// EndScriptParameter 0x007EF2CB: with no ConversationEnd struct at the root the parameter is 0 (XOR EAX,EAX at
+    /// 0x007EF301).
+    #[test]
+    fn end_script_parameter_0x007ef290_no_end_struct_gives_zero() {
+        let none: &[Field] = &[];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, none)], &[0; 4])).expect("a conversation");
+        assert_eq!(c.end.parameter, 0);
+    }
+
+    /// EndScriptParameter 0x007EF2DB: an end struct without the parameter field reads the default, 0; the struct is still
+    /// read (its flag is there).
+    #[test]
+    fn end_script_parameter_0x007ef290_an_end_struct_without_the_field_gives_zero() {
+        let c = with_end_flag(4);
+        assert_eq!(c.end.parameter, 0);
+        assert_eq!(c.end.flag, 4);
+    }
+
+    /// EndScriptParameter 0x007EF2F8 (ReadDwordAt 0x004EBCF8): the whole 32-bit value is returned, so a parameter past
+    /// 16 bits is kept and a negative one stays negative.
+    #[test]
+    fn end_script_parameter_0x007ef290_the_whole_dword_is_kept() {
+        assert_eq!(with_end_parameter(0x0001_0005).end.parameter, 0x0001_0005);
+        assert_eq!(with_end_parameter(-2).end.parameter, -2);
+    }
+
+    /// EndScriptParameter 0x007EF2D7 looks the parameter up in the struct GetStructField gave (0x007EF2C1): a parameter
+    /// field on the root itself, with no ConversationEnd struct, is not the end parameter.
+    #[test]
+    fn end_script_parameter_0x007ef290_a_parameter_on_the_root_is_not_the_end_parameter() {
+        let root: &[Field] = &[(END_SCRIPT_PARAMETER, S32, 0)];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root)], &9i32.to_le_bytes())).expect("a conversation");
+        assert_eq!(c.end.parameter, 0);
+    }
 }
 
 #[cfg(test)]
