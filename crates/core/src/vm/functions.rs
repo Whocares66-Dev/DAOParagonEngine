@@ -7091,6 +7091,47 @@ mod tests {
         assert_eq!(functions.log.last().map(String::as_str), Some("after"));
     }
 
+    /// LoadScript (0x00A2DC10) lowers the count it raised whenever a load is refused (0x00A2DCE4) and as each run ends: after
+    /// a run that met the ten-slot limit, the next run has all ten again, and its self-executing script nests nine times
+    /// as the first did.
+    #[test]
+    fn load_script_0x00a2dc10_a_refused_load_leaves_the_slots_for_the_next_run() {
+        let mut world = World::default();
+        let dog = world.add(ObjectType::Creature, "dog", "dog", world.module(), Vec3::ZERO);
+        let again = Script::assemble(
+            "again",
+            vec![
+                Op::Const(Value::Object(dog)),
+                s("again"),
+                Op::Action {
+                    command: DEPRECATED_EXECUTE_SCRIPT,
+                    args: 2,
+                },
+                Op::Const(Value::Int(0)),
+                s("back"),
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table([("again".to_owned(), Arc::new(again))].into_iter().collect());
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        let script = execute_then_print(Value::Object(dog), Value::String(Arc::from("again")));
+        for _ in 0..2 {
+            functions.log.clear();
+            Machine::default().run(&script, &mut functions).unwrap();
+            assert_eq!(
+                functions.log.iter().filter(|l| *l == "back").count(),
+                9,
+                "{:?}",
+                functions.log
+            );
+        }
+    }
+
     /// SetEventInteger with -1 empties the list (the exe's unsigned resize); lower indices change
     /// nothing.
     #[test]
