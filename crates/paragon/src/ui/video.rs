@@ -65,7 +65,7 @@ pub enum Origin {
     Script,
     /// A cut's APBM: the cut goes on under it.
     Cutscene,
-    /// The start-up list, before the start menu (the movie mode's own queue, mode 10 asked for at the start); its end goes to the start menu (`Movies::to_start_menu`).
+    /// The start-up list, before the start menu (the movie mode's own queue, mode 10 asked for at the start); its end goes to the start menu (`MovieMode::return_to_start_menu`).
     Startup,
 }
 
@@ -85,9 +85,6 @@ pub struct Movies {
     pub skip: bool,
     /// `[Movies] FirstRun` as the options have it, read once (`Options::first_run`).
     first_run: Option<bool>,
-    /// The start-up list's end goes to the start menu, once (`GameModeMovie` +0x14, set by `PlayStartupMovies` 0x006DC730 and
-    /// cleared by `Finish` 0x006DC040 as it calls `ReturnToStartMenu(0)`).
-    to_start_menu: bool,
     /// What the engine was told of the last movie, for the log and the remote control.
     pub last: Option<String>,
     /// The picture covers the window, cropped, instead of fitting inside it with bars (`MoviePlayerInternal`+0x44, cleared by
@@ -387,13 +384,11 @@ fn start_with(world: &mut World, names: Vec<String>) {
             origin: Origin::Startup,
         });
     }
-    movies.to_start_menu = true;
-    world
-        .resource_mut::<ScriptWorld>()
-        .0
-        .interface
-        // Filed as ForScript_PlayMovie files it for PlayStartupMovies (the CALL at 0x006DC835 to 0x006DC680).
-        .play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
+    let mut script = world.resource_mut::<ScriptWorld>();
+    // The list's end goes to the start menu, once (`GameModeMovie` +0x98, set by `PlayStartupMovies` 0x006DC730).
+    script.0.interface.movie.return_to_start_menu = true;
+    // Filed as ForScript_PlayMovie files it for PlayStartupMovies (the CALL at 0x006DC835 to 0x006DC680).
+    script.0.interface.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
 }
 
 /// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).
@@ -587,15 +582,9 @@ fn play(
         .chain(&movies.queue)
         .any(|r| matches!(r.origin, Origin::Script | Origin::Startup));
     if movie_mode && !script_left {
-        // The start-up list's `Finish` returns to the start menu, once (0x006DC040 calls `ReturnToStartMenu(0)`).
-        if std::mem::take(&mut movies.to_start_menu) {
-            // `Finish` (0x006DC040), queue empty: +0x84 cleared first (0x006DC0F9), then +0x98 cleared and ReturnToStartMenu(0) called
-            // (0x006DC100 not taken); the request is taken by the controller's update (CALL 0x00641F9A, `World::tick`).
-            world.0.interface.movie.finish(); // 0x006DC0F9, Finish 0x006DC040 (CALL 0x006DC2F0)
-            world.0.return_to_start_menu(false); // CALL 0x005DD310
-        } else {
-            world.0.interface.movie.finish(); // 0x006DC0F9: the take is the controller's update (CALL 0x00641F9A)
-        }
+        // The OnMovie ducking stopped, +0x84 cleared, and the start-up list's start menu asked for once; the request is taken
+        // by the controller's update (CALL 0x00641F9A, `World::tick`).
+        world.0.finish_movie(); // CALL 0x006DC040 at 0x006DC2F0
     }
 }
 
@@ -855,7 +844,14 @@ mod start_tests {
             assert!(!world.interface.movie.active);
         }
         assert!(app.world().resource::<Movies>().queue.is_empty());
-        assert!(!app.world().resource::<Movies>().to_start_menu);
+        assert!(
+            !app.world()
+                .resource::<ScriptWorld>()
+                .0
+                .interface
+                .movie
+                .return_to_start_menu
+        );
         // The controller's update takes it (0x00641F9A).
         app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.0);
         let world = &app.world().resource::<ScriptWorld>().0;
@@ -891,6 +887,13 @@ mod start_tests {
         let names: Vec<&str> = movies.queue.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["a.bik", "b.bik"]);
         assert!(movies.queue.iter().all(|r| r.origin == Origin::Startup));
-        assert!(movies.to_start_menu);
+        assert!(
+            app.world()
+                .resource::<ScriptWorld>()
+                .0
+                .interface
+                .movie
+                .return_to_start_menu
+        );
     }
 }

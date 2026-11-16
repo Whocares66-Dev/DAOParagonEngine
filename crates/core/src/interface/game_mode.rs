@@ -444,6 +444,24 @@ mod tests {
         assert_eq!(m.update(false, false), MovieStep::Finish { to_start_menu: false });
     }
 
+    /// `GameModeMovie::Finish` (0x006DC040) with movies still queued (the JNZ at 0x006DC0B8) stops the player and nothing else:
+    /// +0x84 stays set, the start-up list's flag (+0x98) is left, no ducking stop. `Update` (0x006DC200) calls it so when there is
+    /// no player (0x006DC25E) with the queue not empty.
+    #[test]
+    fn movie_finish_0x006dc040_with_a_queue_left_ends_nothing() {
+        use super::{MovieMode, MovieStep};
+        let mut m = MovieMode {
+            active: true,
+            return_to_start_menu: true,
+            ..Default::default()
+        };
+        m.queue_movie("b".into());
+        assert_eq!(m.update(false, false), MovieStep::None);
+        assert!(m.active, "+0x84 not cleared");
+        assert!(m.return_to_start_menu, "+0x98 not touched");
+        assert_eq!(m.queue, ["b"]);
+    }
+
     #[test]
     fn the_fixed_camera_is_six_metres_up() {
         assert_eq!(
@@ -884,8 +902,9 @@ mod game_modes_tests {
             GameMode::Movie,
             "+0x84 still set: IsFinished 0x006DC3A0 false"
         );
-        world.interface.movie.finish();
-        world.return_to_start_menu(false);
+        // The start-up list's Finish: +0x84 cleared (0x006DC0F9), then `ReturnToStartMenu(0)` (0x006DC111).
+        world.interface.movie.return_to_start_menu = true;
+        world.finish_movie();
         world.tick(world.now);
         assert_eq!(world.interface.game_mode, GameMode::Pregame);
         let mut told = Vec::new();
