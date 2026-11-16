@@ -1503,6 +1503,21 @@ mod observer_tests {
         assert_eq!(observers.list[0].id, 5);
     }
 
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0 erases the label `AddTokenObserverWithID` 0x0051A4A0 gave a batch
+    /// observer (its id and "_cb", 0x0051ABE7): `AddTokenObserver` with that label afterwards finds nothing held and makes
+    /// a new observer under its own id.
+    #[test]
+    fn remove_token_observer_by_id_0x0051abc0_frees_a_batch_observers_label() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        observers.remove_token_observer_by_id(5);
+        let id = observers.legacy(Some(tokens::batch_label(5)), "C.D");
+        assert_ne!(id, 5);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].id, id);
+        assert_eq!(observers.list[0].path, "C.D");
+    }
+
     /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: every id of the batch has its observer removed
     /// (0x0051AD3B); the observers whose ids are not in it stay, in their places.
     #[test]
