@@ -141,8 +141,10 @@ mod tests {
         let bytes = build_vignette_mesh().vertex_bytes();
         assert_eq!(bytes.len(), 0xC0);
         let floats: Vec<f32> = bytes
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect();
         // The second vertex, 0x18 bytes in: its position at offset 0, its texture coordinate at 0x10.
         assert_eq!(floats[6..12], [-0.5, 1.0, 0.0, 1.0, 1.0, 0.0]);
@@ -155,8 +157,10 @@ mod tests {
         let bytes = build_vignette_mesh().index_bytes();
         assert_eq!(bytes.len(), 0x18);
         let words: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         assert_eq!(words, [0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
     }

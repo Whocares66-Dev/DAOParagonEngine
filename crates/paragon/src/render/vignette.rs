@@ -27,6 +27,7 @@ use crate::render::frame::GameFrameEffects;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::tonemapping;
+use bevy::mesh::VertexBufferLayout;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::RenderAssets;
@@ -36,8 +37,8 @@ use bevy::render::render_resource::{
     BlendState, Buffer, BufferInitDescriptor, BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites,
     FilterMode, FragmentState, IndexFormat, LoadOp, MipmapFilterMode, Operations, PipelineCache,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
-    SamplerDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType, VertexBufferLayout, VertexFormat,
-    VertexState, VertexStepMode,
+    SamplerDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType, VertexFormat, VertexState,
+    VertexStepMode,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::GpuImage;
