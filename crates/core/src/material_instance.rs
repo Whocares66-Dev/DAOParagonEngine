@@ -85,6 +85,82 @@ pub type Parameters<P> = std::collections::BTreeMap<(ParameterKind, String), P>;
 
 pub mod node;
 
+/// The material categories by name, each with its bit, in the order `Graphics::ParseMaterialCategory` (0x004F6660)
+/// compares a name with them (the wide strings it pushes, 0xAE7D94 for transparent through 0xAE7E58 for LowLOD, and the
+/// bits its returns load in EDX:EAX).
+pub const MATERIAL_CATEGORIES: [(&str, u64); 38] = [
+    ("transparent", 1 << 0),
+    ("additive", 1 << 1),
+    ("opaque", 1 << 2),
+    ("punchthrough", 1 << 3),
+    ("debug", 1 << 4),
+    ("primitive", 1 << 5),
+    ("emitter", 1 << 6),
+    ("vista", 1 << 7),
+    ("Occluder", 1 << 8),
+    ("terrain", 1 << 9),
+    ("character", 1 << 10),
+    ("shadowreceiver", 1 << 11),
+    ("cloth", 1 << 12),
+    ("speedtree", 1 << 13),
+    ("static1", 1 << 14),
+    ("static2", 1 << 15),
+    ("static3", 1 << 16),
+    ("static0", 1 << 17),
+    ("eye", 1 << 18),
+    ("hair", 1 << 19),
+    ("weapon", 1 << 20),
+    ("sky", 1 << 21),
+    ("tooloverlay", 1 << 22),
+    ("3dgui", 1 << 23),
+    ("face", 1 << 24),
+    ("closeup", 1 << 25),
+    ("2dgui", 1 << 26),
+    ("distortion", 1 << 27),
+    ("prop", 1 << 28),
+    ("emittergroup", 1 << 29),
+    ("MultipassHair", 1 << 30),
+    ("Black", 1 << 31),
+    ("distortion_diffuse", 1 << 32),
+    ("emittersplat", 1 << 33),
+    ("water", 1 << 34),
+    ("transparent_body", 1 << 35),
+    ("StaticBlendFlat", 1 << 36),
+    ("LowLOD", 1 << 37),
+];
+
+/// `Graphics::ParseMaterialCategory` (0x004F6660): the bit of the category a name gives, its case ignored
+/// (`_wcsicmp`, which folds only A to Z), or 0 for a name that is none of [`MATERIAL_CATEGORIES`] (0x004F6A51).
+pub fn parse_material_category(token: &str) -> u64 {
+    MATERIAL_CATEGORIES
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(token))
+        .map_or(0, |&(_, bit)| bit)
+}
+
+/// The wide characters of a category list `ParseMaterialCategories` reads: its static buffer's 512 less the
+/// terminator (the CMP with 0x200 and the 0x1FF at 0x004F6B5F to 0x004F6B66); the rest of a longer list is not read.
+pub const MATERIAL_CATEGORIES_MAX_LEN: usize = 0x1FF;
+
+/// `Graphics::ParseMaterialCategories` (0x004F6B40): the categories a list names, the bits of its names or'd together.
+/// The list is split at commas and spaces, empty names between them skipped (`wcstok` with ", ", 0x00AF0C98), and a name
+/// that is no category adds nothing ([`parse_material_category`]). Only its first [`MATERIAL_CATEGORIES_MAX_LEN`] wide
+/// characters are read.
+pub fn parse_material_categories(list: &str) -> u64 {
+    let mut units = 0;
+    let end = list
+        .char_indices()
+        .find(|&(_, c)| {
+            units += c.len_utf16();
+            units > MATERIAL_CATEGORIES_MAX_LEN
+        })
+        .map_or(list.len(), |(at, _)| at);
+    list[..end]
+        .split([',', ' '])
+        .filter(|token| !token.is_empty())
+        .fold(0, |categories, token| categories | parse_material_category(token))
+}
+
 /// `GraphicsStructures::Morph::NodeInfo::ApplyMaterialParams` (0x005696E0): a morph node's material parameters put
 /// on a mesh node's material object instance, or taken off it. Nothing is done for a node with no material object
 /// (`node`, 0x005696E9: `Morph::ReadNode` 0x00588A60 makes one only for a node that lists a texture, a vector or a
@@ -634,6 +710,122 @@ impl TerrainModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x004F6660: each category name gives its own bit, transparent the lowest and LowLOD 1 << 37, the last six in the
+    /// high word (EDX).
+    #[test]
+    fn each_material_category_gives_its_bit() {
+        let expected: [&str; 38] = [
+            "transparent",
+            "additive",
+            "opaque",
+            "punchthrough",
+            "debug",
+            "primitive",
+            "emitter",
+            "vista",
+            "Occluder",
+            "terrain",
+            "character",
+            "shadowreceiver",
+            "cloth",
+            "speedtree",
+            "static1",
+            "static2",
+            "static3",
+            "static0",
+            "eye",
+            "hair",
+            "weapon",
+            "sky",
+            "tooloverlay",
+            "3dgui",
+            "face",
+            "closeup",
+            "2dgui",
+            "distortion",
+            "prop",
+            "emittergroup",
+            "MultipassHair",
+            "Black",
+            "distortion_diffuse",
+            "emittersplat",
+            "water",
+            "transparent_body",
+            "StaticBlendFlat",
+            "LowLOD",
+        ];
+        for (i, name) in expected.iter().enumerate() {
+            assert_eq!(parse_material_category(name), 1u64 << i, "{name}");
+        }
+        assert_eq!(parse_material_category("Black"), 0x8000_0000);
+        assert_eq!(parse_material_category("distortion_diffuse"), 0x1_0000_0000);
+        assert_eq!(parse_material_category("LowLOD"), 0x20_0000_0000);
+    }
+
+    /// `_wcsicmp`: a category's name is matched whatever its case.
+    #[test]
+    fn material_category_ignores_case() {
+        assert_eq!(parse_material_category("OPAQUE"), 4);
+        assert_eq!(parse_material_category("Opaque"), 4);
+        assert_eq!(parse_material_category("occluder"), 0x100);
+        assert_eq!(parse_material_category("lowlod"), 1 << 37);
+        assert_eq!(parse_material_categories("ShadowReceiver"), 0x800);
+    }
+
+    /// 0x004F6A51: a name that is no category gives 0; so does an empty list or one of separators only.
+    #[test]
+    fn unknown_category_and_empty_list_give_nothing() {
+        assert_eq!(parse_material_category("glass"), 0);
+        assert_eq!(parse_material_category(""), 0);
+        assert_eq!(parse_material_category("opaque "), 0);
+        assert_eq!(parse_material_categories(""), 0);
+        assert_eq!(parse_material_categories(" , ,, "), 0);
+    }
+
+    /// `wcstok` with ", ": commas and spaces both split, runs and ends of them add no name, and every name's bits are
+    /// or'd, the high word's with the low's.
+    #[test]
+    fn categories_split_at_commas_and_spaces_and_or_together() {
+        assert_eq!(parse_material_categories("opaque,terrain"), 4 | 0x200);
+        assert_eq!(parse_material_categories("opaque terrain"), 4 | 0x200);
+        assert_eq!(parse_material_categories(" ,opaque ,  ,water, "), 4 | (1 << 34));
+        assert_eq!(
+            parse_material_categories("Black, LowLOD, transparent"),
+            0x8000_0000 | (1 << 37) | 1
+        );
+    }
+
+    /// A name that is no category adds nothing; the names around it still count.
+    #[test]
+    fn unknown_name_in_list_adds_nothing() {
+        assert_eq!(parse_material_categories("opaque, glass, hair"), 4 | 0x80000);
+        assert_eq!(parse_material_categories("opaque-hair"), 0);
+    }
+
+    /// 0x004F6B5F: only the first 0x1FF wide characters are read; a name past them, or cut by the end, is not read whole.
+    #[test]
+    fn categories_list_read_up_to_its_cap() {
+        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - "opaque".len());
+        assert_eq!(parse_material_categories(&format!("{pad}opaque")), 4);
+        assert_eq!(parse_material_categories(&format!("{pad} opaque")), 0);
+        // Cut to "opaq", no category; "eye" read whole just before the end.
+        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - 4);
+        assert_eq!(parse_material_categories(&format!("{pad}opaque")), 0);
+        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - 4);
+        assert_eq!(parse_material_categories(&format!("{pad}eye,hair")), 1 << 18);
+        // A wide character counts as its UTF-16 units: one surrogate pair takes two.
+        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - 2 - "sky".len());
+        assert_eq!(parse_material_categories(&format!("\u{1F600}{pad}sky")), 1 << 21);
+        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - 1 - "sky".len());
+        assert_eq!(parse_material_categories(&format!("\u{1F600}{pad}sky")), 0);
+    }
+
+    /// A category named twice gives its bit once.
+    #[test]
+    fn repeated_category_counts_once() {
+        assert_eq!(parse_material_categories("opaque, OPAQUE, opaque"), 4);
+    }
 
     /// The texture manager's missing name, as a test gives it.
     const MISSING: &str = "default_missing";
