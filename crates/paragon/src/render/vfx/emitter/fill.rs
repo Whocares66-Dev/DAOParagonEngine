@@ -83,7 +83,6 @@ fn facing(quad: &rules::Quad, ribbon: bool) -> (Vec3, Vec4) {
 /// An emitter's quads (the fill, 0x00550860) written into its mesh, the quads it holds past them collapsed. Returns the
 /// quads' bounds and how many were filled, or none where there is nothing to draw: the bounds are the emitter's place for
 /// the transparent sort, which orders emitters farthest first, per emitter (DAOLib EFFECTS.md, "Sorting"; #380).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn fill(
     sim: &mut EmitterSim,
     emitter: &Emitter,

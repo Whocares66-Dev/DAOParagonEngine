@@ -166,7 +166,6 @@ pub struct Quad {
 /// seen (flag 0x20 of slot 0xA4, 0x00585141), whether or not it is updated only when seen. Granted, the ribbon's frame (+0x52C) moves on before its quads take it (0x005853F8): by the
 /// object's frame delta times the flipbook's frames a second over its rows times its columns, the bytes' product as it
 /// is (0x005851E6, unclamped), only with a flipbook type (0x005851AC); a refused fill leaves it.
-#[allow(clippy::too_many_arguments)]
 pub fn quads(
     sim: &mut EmitterSim,
     emitter: &Emitter,
