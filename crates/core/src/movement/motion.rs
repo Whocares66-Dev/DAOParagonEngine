@@ -170,9 +170,10 @@ pub fn motion_class(forward: bool, backward: bool, blend: f32) -> MotionClass {
 /// pi / 2 cut to a float's 24 bits, 1.5707952, not `FRAC_PI_2` (1.5707964; `LeanController::Update` 0x00A6DEE0 divides the
 /// angle by this times the frame's seconds).
 const FULL_TURN: f32 = f64::from_bits(0x3FF9_21FA_2000_0000) as f32;
-/// The rate's caps, per millisecond: toward the turn (0x00B0FC00) and on a reversal or a decay (the double at 0x00AF70B0,
-/// which `Decay` multiplies the milliseconds by as a double, 0x00A6DE05: 0.05 as a float is a hair above it).
-const RATE_CAP: f32 = 0.002;
+/// The rate's caps, per millisecond: toward the turn (the double at 0x00B0FC00, `Update` 0x00A6E162) and on a reversal
+/// or a decay (the double at 0x00AF70B0, which `Update` 0x00A6E144 and `Decay` 0x00A6DE05 multiply the milliseconds by
+/// as doubles: 0.05 as a float is a hair above it).
+const RATE_CAP: f64 = 0.002;
 const RATE_CAP_REVERSE: f64 = 0.05;
 /// The rate's growth a frame (0x00B03BE8).
 const GROWTH: f32 = 1.5;
@@ -192,20 +193,33 @@ pub struct Lean {
 }
 
 impl Lean {
-    /// The controller's update (0x00A6DEE0) with the frame's whole milliseconds and the creature's heading (a unit vector
-    /// in the ground's plane); with no turn this frame, its decay (0x00A6DDC0, [`Self::decay`]). Returns the lean.
+    /// `LeanController::Update` (0x00A6DEE0) with the frame's whole milliseconds and the creature's heading (a unit vector
+    /// in the ground's plane), with its caller's decay folded in (`ComputeRunLean` 0x00A6AA2A..0x00A6AA45: an answer of 0
+    /// with a lean left decays it, [`Self::decay`]). Returns the lean.
+    /// - No heading yet (the stored one all 0, 0x00A6DEEE..0x00A6DF0B): the heading kept, the lean (0: only a reset or a
+    ///   new controller has none) answered.
+    /// - The angle from the old heading (`acos` of their dot, taken wide and clamped to [-1, 1], 0x00A6DF2B..0x00A6DFA3,
+    ///   kept as a float) in thousandths flooring to 0 (0x00A6DFCC..0x00A6DFE7): the heading kept, the decay.
+    /// - Else the target is the angle over [`FULL_TURN`] times the frame's seconds (the product not rounded, 0x00A6E02A;
+    ///   0 ms divides to infinity), clamped to [0, 1], negated where the z of old x new is above 0 (a left turn,
+    ///   0x00A6E0CF); the heading kept. A target equal to the lean zeroes the step (+0x24, 0x00A6E1D9) and answers it.
+    ///   Else the step is the frame's seconds where it was 0, else half as much again (as a double), on a reversal (the
+    ///   lean and target of opposite signs, 0x00A6E11A..0x00A6E13E) no less than [`RATE_CAP_REVERSE`] a millisecond, else
+    ///   no more than [`RATE_CAP`] (0x00A6E144..0x00A6E180); the lean moves toward the target by it, stored as the target
+    ///   where it would reach or pass it (0x00A6E183..0x00A6E1CB).
+    ///
+    /// The exe's +2^32 on a millisecond count below 0 (0x00A6E000) is not ported, as in [`Self::decay`].
     pub fn update(&mut self, ms: i32, heading: Vec2) -> f32 {
         let Some(prev) = self.heading.replace(heading) else {
             return self.value;
         };
-        let angle = prev.dot(heading).clamp(-1.0, 1.0).acos();
-        // No turn this frame (the angle in thousandths floors to 0, 0x00A6DFCC): the decay.
+        let dot = (f64::from(prev.x) * f64::from(heading.x) + f64::from(prev.y) * f64::from(heading.y)) as f32;
+        let angle = f64::from(dot.clamp(-1.0, 1.0)).acos() as f32;
         if (angle * 1000.0).floor() == 0.0 {
             return self.decay(ms);
         }
         let dt = frame_seconds(ms);
-        let mut target = (angle / (FULL_TURN * dt.max(1e-6))).clamp(0.0, 1.0);
-        // The z of prev x cur: positive is a turn to the left, a negative lean.
+        let mut target = ((f64::from(angle) / (f64::from(FULL_TURN) * f64::from(dt))) as f32).clamp(0.0, 1.0);
         if prev.cross(heading) > 0.0 {
             target = -target;
         }
@@ -213,15 +227,22 @@ impl Lean {
             self.rate = 0.0;
             return self.value;
         }
-        let ms = ms as f32;
         self.rate = if self.rate == 0.0 {
             dt
-        } else if self.value * target < 0.0 {
-            (self.rate * GROWTH).max(ms * RATE_CAP_REVERSE as f32)
         } else {
-            (self.rate * GROWTH).min(ms * RATE_CAP)
+            let grown = f64::from(self.rate) * f64::from(GROWTH);
+            let reversal = (self.value > 0.0 && target < 0.0) || (self.value < 0.0 && target > 0.0);
+            (if reversal {
+                grown.max(f64::from(ms) * RATE_CAP_REVERSE)
+            } else {
+                grown.min(f64::from(ms) * RATE_CAP)
+            }) as f32
         };
-        self.value += (target - self.value).clamp(-self.rate, self.rate);
+        self.value = if self.value < target {
+            (self.value + self.rate).min(target)
+        } else {
+            (self.value - self.rate).max(target)
+        };
         self.value
     }
 
@@ -817,6 +838,151 @@ mod tests {
         let decayed = expected.decay(20);
         assert_eq!(lean.update(20, heading_at(a)), decayed);
         assert_eq!(lean.rate, rate * GROWTH);
+    }
+
+    /// A lean controller holding `value` with the step `rate`, its last heading +y.
+    fn lean_from(value: f32, rate: f32) -> Lean {
+        Lean {
+            heading: Some(heading_at(0.0)),
+            value,
+            rate,
+        }
+    }
+
+    /// 0x00A6DEEE..0x00A6DF23: with no heading yet, the heading is stored and 0 answered; the lean and step untouched.
+    #[test]
+    fn update_with_no_heading_records_it_and_answers_zero() {
+        let mut lean = Lean::default();
+        assert_eq!(lean.update(20, heading_at(0.3)), 0.0);
+        assert_eq!(lean.heading, Some(heading_at(0.3)));
+        assert_eq!((lean.value, lean.rate), (0.0, 0.0));
+        let mut stepped = lean_of(0.0, 0.3);
+        assert_eq!(stepped.update(20, heading_at(0.3)), 0.0);
+        assert_eq!(stepped.rate, 0.3);
+    }
+
+    /// 0x00A6DFCC..0x00A6DFF5 with the caller's decay (0x00A6AA2A..0x00A6AA45): a turn under a thousandth of a radian
+    /// stores the heading and decays the lean; with no lean it answers 0, the step kept.
+    #[test]
+    fn update_below_a_thousandth_of_a_radian_decays() {
+        let mut lean = lean_from(0.5, 0.04);
+        let mut expected = lean_from(0.5, 0.04);
+        let decayed = expected.decay(20);
+        assert_eq!(lean.update(20, heading_at(0.0009)), decayed);
+        assert_eq!((lean.value, lean.rate), (expected.value, expected.rate));
+        assert_eq!(lean.heading, Some(heading_at(0.0009)));
+        let mut still = lean_from(0.0, 0.3);
+        assert_eq!(still.update(20, heading_at(0.0009)), 0.0);
+        assert_eq!(still.rate, 0.3);
+    }
+
+    /// 0x00A6E01C..0x00A6E08F: the target is the angle over FULL_TURN times the frame's seconds, clamped to 1; a 0 ms
+    /// frame's target is a full lean.
+    #[test]
+    fn update_target_is_the_angle_over_full_turn_seconds_clamped() {
+        // A 1 s frame's first step is 1: the lean reaches the target, 0.5 / FULL_TURN.
+        let mut lean = lean_from(0.0, 0.0);
+        let got = lean.update(1000, heading_at(-0.5));
+        assert!((got - 0.5 / FULL_TURN).abs() < 1e-5, "{got}");
+        // 1 rad in half a second: past a full lean, clamped to 1 (the step 1, the cap 500 x 0.002).
+        let mut fast = lean_from(0.0, 1.0);
+        assert_eq!(fast.update(500, heading_at(1.0)), -1.0);
+        // 0 ms: the target -1, a reversal from 0.5, the step 0.4 x 1.5 kept over the cap of 0.
+        let mut none = lean_from(0.5, 0.4);
+        assert_eq!(none.update(0, heading_at(0.5)), 0.5 - (f64::from(0.4f32) * 1.5) as f32);
+    }
+
+    /// 0x00A6E0B2..0x00A6E0E6: a left turn (old x new above 0) leans negative, a right one positive.
+    #[test]
+    fn update_left_turn_leans_negative_and_right_turn_positive() {
+        let mut left = lean_from(0.0, 0.0);
+        assert_eq!(left.update(20, heading_at(0.01)), -frame_seconds(20));
+        let mut right = lean_from(0.0, 0.0);
+        assert_eq!(right.update(20, heading_at(-0.01)), frame_seconds(20));
+    }
+
+    /// 0x00A6E0E8: after a turn the new heading is stored, the next turn measured from it.
+    #[test]
+    fn update_stores_the_new_heading_after_a_turn() {
+        let mut lean = lean_from(0.0, 0.0);
+        lean.update(20, heading_at(0.01));
+        assert_eq!(lean.heading, Some(heading_at(0.01)));
+        lean.update(20, heading_at(0.0105));
+        // 0.0005 rad from the stored heading: no turn, so a decay of the lean toward 0.
+        assert!(lean.value > -frame_seconds(20), "{}", lean.value);
+    }
+
+    /// 0x00A6E0EF..0x00A6E0FB, 0x00A6E1D9: a target equal to the lean zeroes the step and answers the lean.
+    #[test]
+    fn update_target_equal_to_the_lean_zeroes_the_step() {
+        let mut lean = lean_from(-1.0, 0.3);
+        assert_eq!(lean.update(20, heading_at(1.0)), -1.0);
+        assert_eq!(lean.rate, 0.0);
+    }
+
+    /// 0x00A6E101..0x00A6E114: a step of 0 becomes the frame's seconds.
+    #[test]
+    fn update_first_step_is_the_frames_seconds() {
+        let mut lean = lean_from(0.0, 0.0);
+        lean.update(20, heading_at(0.01));
+        assert_eq!(lean.rate.to_bits(), 0.02f32.to_bits());
+        assert_eq!(lean.value, -0.02);
+    }
+
+    /// 0x00A6E11A..0x00A6E13E, 0x00A6E144..0x00A6E180: on a reversal the step is the larger of 1.5 x step and 0.05 x ms.
+    #[test]
+    fn update_reversal_step_is_at_least_the_reverse_cap() {
+        // Grown 0.6 under the cap 1.0: the cap.
+        let mut under = lean_from(0.5, 0.4);
+        under.update(20, heading_at(0.01));
+        assert_eq!(under.rate, (20.0 * RATE_CAP_REVERSE) as f32);
+        // Grown 1.2 over the cap 0.5: the grown step; a negative lean turning right too.
+        let mut over = lean_from(-0.5, 0.8);
+        over.update(10, heading_at(-0.01));
+        assert_eq!(over.rate, (f64::from(0.8f32) * 1.5) as f32);
+    }
+
+    /// 0x00A6E162..0x00A6E180: no reversal (or a lean of 0) takes the smaller of 1.5 x step and 0.002 x ms.
+    #[test]
+    fn update_same_side_step_is_at_most_the_cap() {
+        let mut grown = lean_from(-0.1, 0.02);
+        grown.update(20, heading_at(0.01));
+        assert_eq!(grown.rate, (f64::from(0.02f32) * 1.5) as f32);
+        let mut capped = lean_from(-0.1, 0.04);
+        capped.update(20, heading_at(0.01));
+        assert_eq!(capped.rate, (20.0 * RATE_CAP) as f32);
+        // A lean of 0 is no reversal: the cap 0.04, not 0.05 x 20.
+        let mut zero = lean_from(0.0, 0.4);
+        zero.update(20, heading_at(0.01));
+        assert_eq!(zero.rate, (20.0 * RATE_CAP) as f32);
+    }
+
+    /// 0x00A6E183..0x00A6E1CB: the lean moves toward the target by the step, set to the target itself where the step
+    /// reaches or passes it, either way; the answer is the lean stored.
+    #[test]
+    fn update_moves_toward_the_target_and_stops_on_it() {
+        // Up by the step 0.15 toward a target of 1.
+        let mut up = lean_from(0.3, 0.1);
+        assert_eq!(
+            up.update(1000, heading_at(-2.0)),
+            0.3 + (f64::from(0.1f32) * 1.5) as f32
+        );
+        // Passing the target 1: set to it.
+        let mut past = lean_from(0.9, 0.1);
+        assert_eq!(past.update(1000, heading_at(-2.0)), 1.0);
+        let mut left = lean_from(-0.9, 0.1);
+        assert_eq!(left.update(1000, heading_at(2.0)), -1.0);
+        // Down by the step toward a small target.
+        let mut down = lean_from(0.9, 0.1);
+        assert_eq!(
+            down.update(1000, heading_at(-0.002)),
+            0.9 - (f64::from(0.1f32) * 1.5) as f32
+        );
+        // Down past it: the target, small and positive.
+        let mut onto = lean_from(0.1, 0.1);
+        let got = onto.update(1000, heading_at(-0.002));
+        assert!(got > 0.0 && got < 0.0013, "{got}");
+        assert_eq!(got, onto.value);
     }
 
     /// A heading turned by `degrees` from +y, anticlockwise (to the left) positive.
