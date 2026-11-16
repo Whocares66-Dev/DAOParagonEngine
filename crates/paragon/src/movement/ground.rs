@@ -46,6 +46,7 @@
 
 use crate::vector::ToCore;
 use paragon_core::movement::controller;
+use paragon_core::movement::walkgrid::{WALK_SEGMENT_LIFT, walk_segment};
 use paragon_core::physics_scene::raycast_all_segment_casts;
 
 use bevy::platform::collections::HashMap;
@@ -88,11 +89,6 @@ const LIFT: f32 = 3.0;
 const RAY2_LIFT: f32 = 100.0;
 /// The most hits ray 2 of GroundHeight keeps (the engine's vector is unbounded; a ray down through a level meets few).
 const RAY2_HITS: usize = SOUND_RAY_HITS;
-/// WalkSegment's (0x00685790) lift: how far its segment's start and end are raised, the 0.5 RequestPath passes (0x00B1B7B4)
-/// through WalkLine (0x00685920).
-const WALK_SEGMENT_LIFT: f32 = 0.5;
-/// The height WalkSegment (0x00685790) asks GroundHeight about above the segment's end: twice its lift of 0.5.
-const WALK_PROBE_RAISE: f32 = 2.0 * WALK_SEGMENT_LIFT;
 const REACH: f32 = 100_000.0;
 /// The mask of the creature's capsule controller's moves.
 const WALK_MASK: u32 = controller::MOVE_MASK;
@@ -733,17 +729,13 @@ impl Ground {
     /// (`Vector4::Normalized` 0x00451A30) turned to (-dy, dx), times `radius`, divided by 2.0 (0x004D47E0 with
     /// 0x00AE1998).
     ///
-    /// A segment (0x00685790, lift 0.5: the 0x00B1B7B4 RequestPath passes) runs from the start raised 0.5 to the ground
-    /// under the end raised 0.5: GroundHeight (0x00685430) asked at the end's z + 1.0 (twice the lift), the end's own z
-    /// where it meets nothing; a higher end is brought down to the start's height plus `clearance`, the walk grid's
-    /// AreaGridClearance (grid +0x34 through 0x0067C950 and 0x00A46830; 1.0 with no grid). The segment is then cast
-    /// through `RaycastAllSegment` (PhysicsScene slot 6, 0x0082E420, from 0x006851D0) under the groups filter AND 0x24
-    /// (0x00828400), the level's static geometry and the placeables (a shut door's shapes; an open one's are Items only,
-    /// DAOLib dev/COLLISION.md), as the eye-to-eye ray's: any hit answers 0 and fails it, and a segment too short to cast
-    /// ([`raycast_all_segment`]) meets nothing. One cast a line: with no hit the
-    /// segment's end is its target, so 0x00685790's done test holds after the first pass, answering 1.
+    /// A segment is `CCArea::WalkSegment`'s ([`walk_segment`], 0x00685790) with the lift RequestPath passes
+    /// ([`WALK_SEGMENT_LIFT`]) and `clearance`, the walk grid's AreaGridClearance. This scene gives it its two answers:
+    /// GroundHeight (0x00685430, [`Ground::ground_height`]) and the cast of 0x006851D0, `RaycastAllSegment`
+    /// (PhysicsScene slot 6, 0x0082E420) under the groups filter AND 0x24 (0x00828400), the level's static geometry and
+    /// the placeables (a shut door's shapes; an open one's are Items only, DAOLib dev/COLLISION.md), as the eye-to-eye
+    /// ray's: any hit answers 0 and fails it, and a segment too short to cast ([`raycast_all_segment`]) meets nothing.
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
-        const LIFT: f32 = WALK_SEGMENT_LIFT;
         let side = {
             let paragon_core::math::Vec3 { x, y, .. } =
                 Vec3::new(to.x - from.x, to.y - from.y, 0.0).core().normalized();
@@ -751,21 +743,19 @@ impl Ground {
             Vec2::new(x, y).perp() * radius / 2.0
         };
         [Vec2::ZERO, side, -side].into_iter().all(|o| {
-            let (a, b) = (from + o.extend(0.0), to + o.extend(0.0));
-            let start = a.z + LIFT;
-            // GroundHeight asked at the end's z + 2 * lift; where it meets nothing the segment ends at the end's own z + lift
-            // (0x00685829: found == 0 uses the original to.z, not the raised probe's).
-            let mut end = self
-                .ground_height([b.x, b.y, b.z + WALK_PROBE_RAISE])
-                .map_or(b.z, |h| h.point.into_iter().last().unwrap_or(b.z))
-                + LIFT;
-            if start < end && clearance < end - start {
-                end = start + clearance;
-            }
-            self.0
-                .collision
-                .read()
-                .is_ok_and(|c| raycast_all_segment(&c, [a.x, a.y, start], [b.x, b.y, end], SIGHT_MASK, 1).is_empty())
+            walk_segment(
+                (from + o.extend(0.0)).to_array(),
+                (to + o.extend(0.0)).to_array(),
+                WALK_SEGMENT_LIFT,
+                clearance,
+                |at| self.ground_height(at).map(|h| h.point[2]),
+                |start, end| {
+                    self.0
+                        .collision
+                        .read()
+                        .is_ok_and(|c| raycast_all_segment(&c, start, end, SIGHT_MASK, 1).is_empty())
+                },
+            )
         })
     }
 
@@ -2962,7 +2952,7 @@ mod tests {
     /// 0.6 is passed.
     #[test]
     fn walk_segment_ends_at_its_own_z_where_no_ground_is_met() {
-        let mid_if_probe_z = (WALK_SEGMENT_LIFT + WALK_PROBE_RAISE + WALK_SEGMENT_LIFT) / 2.0;
+        let mid_if_probe_z = (WALK_SEGMENT_LIFT + 2.0 * WALK_SEGMENT_LIFT + WALK_SEGMENT_LIFT) / 2.0;
         assert!(walks_over(&[], &[0.6], 10.0));
         assert!(mid_if_probe_z > 0.6, "the probe's z would have met the post");
         assert!(!walks_over(&[], &[0.4], 10.0), "the line at 0.5 meets a post from 0.4");
@@ -2994,7 +2984,6 @@ mod tests {
     /// standing at its middle's height.
     #[test]
     fn walk_segment_asks_the_ground_twice_the_lift_over_its_end() {
-        assert_eq!(WALK_PROBE_RAISE, 2.0 * WALK_SEGMENT_LIFT);
         let floor = [WALK_REACH, 0.0, 3.7 - HALF_EXTENT];
         // End 3.7 + 0.5 = 4.2; start 0.5; middle 2.35.
         assert!(

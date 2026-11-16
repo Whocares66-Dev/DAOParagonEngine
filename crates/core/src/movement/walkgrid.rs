@@ -287,6 +287,48 @@ pub trait Scene {
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool;
 }
 
+/// The lift RequestPath passes WalkLine (0x00685920) for its segments: the float at 0x00B1B7B4, pushed at 0x0073EED4 and
+/// handed on to each `CCArea::WalkSegment` (0x00685790).
+pub const WALK_SEGMENT_LIFT: f32 = 0.5;
+
+/// `CCArea::WalkSegment` (0x00685790): whether the segment from `from` to `to`, raised by `lift`, meets none of the
+/// level's shapes. The host owns the physics scene and gives its two answers: `ground_height`, GroundHeight's
+/// (0x00685430) height under a point, none where its found flag stays clear, and `clear`, whether
+/// `CCArea::RaycastAllSegmentWalk` (0x006851D0) meets nothing between two points.
+///
+/// The segment starts at `from` with its z raised by `lift` (0x006857F4..0x0068580E). Its end is `to` with its z the
+/// ground's height under `to`, asked from `to`'s z raised by twice the lift (0x00685812..0x0068581C), or `to`'s own z
+/// where no ground is met (0x00685821..0x0068582E), plus the lift (0x0068583A). An end above the start by more than
+/// `clearance` (`CCArea::GetGridClearance` 0x0067C950, which reads the area's grid and not the point it is passed:
+/// the grid's +0x34 through `Pathfinding::Grid::GetClearance` 0x00A46830, 1.0 with no grid) is brought down to the
+/// start's z plus `clearance` (0x0068584D..0x00685871: both compares strict, an end level with or below the start
+/// kept). A hit answers the exe's -1 (0x00685902), no hit its 1: false and true here, as WalkLine, the one caller,
+/// tests the answer against 1 alone.
+///
+/// Left: the loop back to 0x006857EC where the done test fails (0x0068589E..0x006858F2). 0x006851D0 copies the
+/// segment's end into the output the test reads (0x0068520E..0x00685211) and rewrites it only on a hit, which leaves
+/// at 0x00685902 before the test: with no hit the output's x and y are the end's own and the test holds on the first
+/// pass, unless an end's x or y is a NaN, which WalkLine's caller (RequestPath 0x0073EEFF: a creature's position and
+/// its command's) never passes. The fifth argument (0x0068587B) is 0x006851D0's hit detail, written only on a hit
+/// (0x00685309) and not read here.
+pub fn walk_segment(
+    from: [f32; 3],
+    to: [f32; 3],
+    lift: f32,
+    clearance: f32,
+    ground_height: impl FnOnce([f32; 3]) -> Option<f32>,
+    clear: impl FnOnce([f32; 3], [f32; 3]) -> bool,
+) -> bool {
+    let [fx, fy, fz] = from;
+    let [tx, ty, tz] = to;
+    let start = fz + lift;
+    let mut end = ground_height([tx, ty, lift + lift + tz]).unwrap_or(tz) + lift;
+    if start < end && clearance < end - start {
+        end = clearance + start;
+    }
+    clear([fx, fy, start], [tx, ty, end])
+}
+
 /// A path as RequestPath's calls end with it, for a walk no creature makes ([`WalkGrid::find_route_on`]).
 #[derive(Clone, Debug)]
 pub struct Route {
@@ -11683,5 +11725,137 @@ pub(crate) mod tests {
         for w in chain.windows(2) {
             assert!(adjacent(w[0], w[1]), "{chain:?}");
         }
+    }
+
+    /// What `walk_segment` asks of its host for one segment: the point GroundHeight is asked at, and the cast's two
+    /// ends. `ground` is GroundHeight's answer (none: its found flag clear); the cast meets nothing.
+    fn walk_segment_asks(
+        from: [f32; 3],
+        to: [f32; 3],
+        lift: f32,
+        clearance: f32,
+        ground: Option<f32>,
+    ) -> ([f32; 3], [f32; 3], [f32; 3]) {
+        let mut asked = None;
+        let mut cast = None;
+        let clear = walk_segment(
+            from,
+            to,
+            lift,
+            clearance,
+            |at| {
+                asked = Some(at);
+                ground
+            },
+            |a, b| {
+                cast = Some((a, b));
+                true
+            },
+        );
+        assert!(clear);
+        let (a, b) = cast.expect("one cast");
+        (asked.expect("one ground query"), a, b)
+    }
+
+    /// `CCArea::WalkSegment` 0x00685790, 0x006857F4..0x0068580E: the cast starts at the start point, x and y as given
+    /// and z raised by the lift, here the lift RequestPath passes.
+    #[test]
+    fn walk_segment_starts_at_the_start_raised_by_the_lift() {
+        let (_, start, _) = walk_segment_asks([1.0, 2.0, 3.0], [9.0, 8.0, 3.0], WALK_SEGMENT_LIFT, 1.0, None);
+        assert_eq!(start, [1.0, 2.0, 3.0 + WALK_SEGMENT_LIFT]);
+        let (_, start, _) = walk_segment_asks([1.0, 2.0, -4.0], [9.0, 8.0, 3.0], 0.25, 1.0, Some(7.0));
+        assert_eq!(start, [1.0, 2.0, -3.75]);
+    }
+
+    /// 0x00685812..0x0068581C: GroundHeight is asked at the end's x and y, its z raised by twice the lift.
+    #[test]
+    fn walk_segment_asks_the_ground_twice_the_lift_over_its_end() {
+        let (asked, ..) = walk_segment_asks([1.0, 2.0, 3.0], [9.0, 8.0, 5.0], WALK_SEGMENT_LIFT, 1.0, None);
+        assert_eq!(asked, [9.0, 8.0, 5.0 + 2.0 * WALK_SEGMENT_LIFT]);
+        let (asked, ..) = walk_segment_asks([1.0, 2.0, 3.0], [9.0, 8.0, 5.0], 2.0, 1.0, Some(0.0));
+        assert_eq!(asked, [9.0, 8.0, 9.0]);
+    }
+
+    /// 0x00685825, 0x00685832..0x00685840: where GroundHeight finds ground the end's z is the ground's plus the lift,
+    /// below the end's own z or above it (the climb here within the clearance).
+    #[test]
+    fn walk_segment_ends_on_the_ground_under_its_end_raised_by_the_lift() {
+        let (_, _, end) = walk_segment_asks([0.0, 0.0, 0.0], [9.0, 8.0, 0.0], WALK_SEGMENT_LIFT, 1.0, Some(-2.0));
+        assert_eq!(end, [9.0, 8.0, -2.0 + WALK_SEGMENT_LIFT]);
+        let (_, _, end) = walk_segment_asks([0.0, 0.0, 0.0], [9.0, 8.0, 0.0], WALK_SEGMENT_LIFT, 1.0, Some(0.75));
+        assert_eq!(end, [9.0, 8.0, 0.75 + WALK_SEGMENT_LIFT]);
+    }
+
+    /// 0x00685829..0x0068583A: where GroundHeight's found flag stays clear the end's z is the end's own plus the
+    /// lift, not the raised z the ground was asked at.
+    #[test]
+    fn walk_segment_ends_at_its_own_z_where_no_ground_is_met() {
+        let (asked, _, end) = walk_segment_asks([0.0, 0.0, 4.0], [9.0, 8.0, 4.0], WALK_SEGMENT_LIFT, 1.0, None);
+        assert_eq!(end, [9.0, 8.0, 4.0 + WALK_SEGMENT_LIFT]);
+        assert_ne!(end[2], asked[2] + WALK_SEGMENT_LIFT);
+    }
+
+    /// 0x0068584D..0x00685871: an end over the start by more than the clearance is brought down to the start's z plus
+    /// the clearance. Both compares are strict: an end exactly the clearance over the start, level with it or below
+    /// it is kept, a lower end even with a clearance of 0 or less.
+    #[test]
+    fn walk_segment_caps_a_climb_over_the_clearance() {
+        let end = |ground: f32, clearance: f32| {
+            let (_, start, end) = walk_segment_asks([0.0, 0.0, 1.0], [9.0, 8.0, 1.0], 0.5, clearance, Some(ground));
+            assert_eq!(start[2], 1.5);
+            end
+        };
+        // Ground 4: the end is 4.5, 3 over the start.
+        assert_eq!(end(4.0, 1.75), [9.0, 8.0, 3.25], "capped: start + clearance");
+        assert_eq!(end(4.0, 0.0), [9.0, 8.0, 1.5], "clearance 0: level with the start");
+        assert_eq!(end(4.0, 3.0), [9.0, 8.0, 4.5], "exactly the clearance over: kept");
+        assert_eq!(end(4.0, 10.0), [9.0, 8.0, 4.5], "within the clearance: kept");
+        assert_eq!(end(1.0, 0.0), [9.0, 8.0, 1.5], "level: kept");
+        assert_eq!(end(-3.0, 0.0), [9.0, 8.0, -2.5], "below: kept");
+        assert_eq!(end(-3.0, -8.0), [9.0, 8.0, -2.5], "below: kept whatever the clearance");
+        // With no ground met the end's own z is capped the same way.
+        let (_, _, own) = walk_segment_asks([0.0, 0.0, 1.0], [9.0, 8.0, 5.0], 0.5, 1.0, None);
+        assert_eq!(own, [9.0, 8.0, 2.5]);
+    }
+
+    /// 0x0068587B..0x00685895: the cast is given the raised start and the computed end, the end's x and y as given,
+    /// after the ground is asked (0x0068581C before 0x00685895), once each.
+    #[test]
+    fn walk_segment_casts_from_the_raised_start_to_the_computed_end() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        walk_segment(
+            [1.0, 2.0, 3.0],
+            [-9.0, 8.0, 3.0],
+            0.5,
+            1.0,
+            |_| {
+                calls.borrow_mut().push("ground");
+                Some(3.25)
+            },
+            |a, b| {
+                calls.borrow_mut().push("cast");
+                assert_eq!((a, b), ([1.0, 2.0, 3.5], [-9.0, 8.0, 3.75]));
+                true
+            },
+        );
+        assert_eq!(*calls.borrow(), ["ground", "cast"]);
+    }
+
+    /// 0x0068589A..0x00685902 and 0x0068590E: the answer is the cast's, clear (the exe's 1) where it meets nothing and
+    /// not clear (its -1) where it meets anything.
+    #[test]
+    fn walk_segment_answers_whether_the_cast_meets_nothing() {
+        let answer = |clear: bool| {
+            walk_segment(
+                [0.0; 3],
+                [1.0, 0.0, 0.0],
+                WALK_SEGMENT_LIFT,
+                1.0,
+                |_| None,
+                |_, _| clear,
+            )
+        };
+        assert!(answer(true));
+        assert!(!answer(false));
     }
 }
