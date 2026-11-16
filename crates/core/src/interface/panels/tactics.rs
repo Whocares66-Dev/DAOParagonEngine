@@ -648,17 +648,15 @@ pub fn load_preset(t: &mut TacticsData, index: i32, kind: i32) -> LoadedPreset {
     }
 }
 
-/// The id `GetObjectNameByID` asks for before its stream gives one (0xFFFFFFFF stored at 0x00716158), no object there is.
-const GET_OBJECT_NAME_NO_OBJECT: u32 = u32::MAX;
-
 /// `GuiFSCommand::GetObjectNameByID` 0x007160B0, a movie's "<id>": the id read from a wide stringstream as an unsigned int
-/// ([`crate::read_unsigned`], 0x00716160), left [`GET_OBJECT_NAME_NO_OBJECT`] where the stream gives none; the object of that
-/// id (`CClientExoApp::GetObjectById` 0x005D5BE0) answers the text of its name attribute (+0xD4, `LocString::GetText`
-/// 0x004D1EB0), no object the empty string (0x00716175, 0x00716192), the movie getting it as a string (type 5, 0x007161D2).
+/// ([`crate::read_unsigned`], 0x00716160), left its preset [`crate::OBJECT_INVALID`] (0xFFFFFFFF stored at 0x00716158)
+/// where the stream gives none; the object of that id (`CClientExoApp::GetObjectById` 0x005D5BE0) answers the text of its
+/// name attribute (+0xD4, `LocString::GetText` 0x004D1EB0), no object the empty string (0x00716175, 0x00716192), the movie
+/// getting it as a string (type 5, 0x007161D2).
 /// The host gives the `names` of the objects the screen can ask about (the pool's and those its rows name); an id not among
 /// them is blank.
 pub fn gui_fs_command_get_object_name_by_id(names: &[(u32, String)], args: &str) -> String {
-    let id = crate::read_unsigned(&mut { args }).unwrap_or(GET_OBJECT_NAME_NO_OBJECT);
+    let id = crate::read_unsigned(&mut { args }).unwrap_or(crate::OBJECT_INVALID);
     names
         .iter()
         .find(|(m, _)| *m == id)
@@ -699,7 +697,7 @@ mod tests {
         assert_eq!(gui_fs_command_get_object_name_by_id(&names, ""), "");
         assert_eq!(gui_fs_command_get_object_name_by_id(&names, "abc"), "");
         // The preset is the id asked for: an object of that id would be named.
-        names.push((GET_OBJECT_NAME_NO_OBJECT, "Preset".to_owned()));
+        names.push((crate::OBJECT_INVALID, "Preset".to_owned()));
         assert_eq!(gui_fs_command_get_object_name_by_id(&names, "abc"), "Preset");
     }
 
