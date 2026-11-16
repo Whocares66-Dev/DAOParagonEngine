@@ -1154,6 +1154,18 @@ mod tests {
         assert_eq!(get_ground_delta(Vec3::new(3.0, 4.0, -7.0), stage, |_, _| None), 0.0);
     }
 
+    /// 0x007D3600 under 0x007DC890: a place the stage lacks is the stage-local origin (the out vector zeroed), so the
+    /// trace is asked at the stage's own position, however the stage is turned, and the delta is against the stage's z.
+    #[test]
+    fn get_ground_delta_of_a_place_the_stage_lacks_is_the_grounds_at_the_stage() {
+        let stage = (
+            Vec3::new(4.0, -6.0, 2.0),
+            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+        );
+        let ground = |p: Vec3, _: f32| near(p, Vec3::new(4.0, -6.0, 2.0)).then_some(2.75);
+        assert!((get_ground_delta(Vec3::ZERO, stage, ground) - 0.75).abs() < 1e-5);
+    }
+
     /// 0x007DA4F0 under 0x007DC890: the near ray (from [`SNAP_NEAR_RANGE`] above) wins over the far one; the far ray (from
     /// [`SNAP_FAR_RANGE`]) only counts where the near one meets nothing.
     #[test]
