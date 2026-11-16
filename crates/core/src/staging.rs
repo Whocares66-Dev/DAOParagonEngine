@@ -1111,6 +1111,59 @@ mod tests {
         );
     }
 
+    /// `BeginConversation` 0x006913E0, 0x0069157B-0x0069158C: a controlled creature has its controller set to state 0 whatever
+    /// else is there; with none (0x00691582 `jz`), nothing is done for it, and the owner's steps still follow.
+    #[test]
+    fn begin_conversation_0x006913e0_stops_the_controlled_creature_only_when_there_is_one() {
+        assert_eq!(entry_steps(true, None, None), [EntryStep::StopControlled]);
+        assert!(entry_steps(false, None, None).is_empty());
+        let steps = entry_steps(false, Some(Vec3::ZERO), Some(Vec3::new(3.0, 0.0, 0.0)));
+        assert!(!steps.contains(&EntryStep::StopControlled));
+        assert_eq!(steps.len(), 4, "the owner's four steps, without the controlled one's");
+    }
+
+    /// `BeginConversation` 0x006913E0, 0x0069157B against 0x00691779: the controlled creature is stopped first, before the
+    /// owner's clear, pause, stop and turn, in that order.
+    #[test]
+    fn begin_conversation_0x006913e0_does_the_steps_in_the_exes_order() {
+        let steps = entry_steps(true, Some(Vec3::ZERO), Some(Vec3::new(0.0, 4.0, 0.0)));
+        assert_eq!(
+            steps,
+            [
+                EntryStep::StopControlled,
+                EntryStep::ClearCommands,
+                EntryStep::PlayPause,
+                EntryStep::HardStop,
+                EntryStep::Face(Vec3::new(0.0, 1.0, 0.0)),
+            ]
+        );
+    }
+
+    /// `BeginConversation` 0x006913E0, 0x00691755 (no partner) and 0x00691771 (no owner) jump past the owner's steps: neither
+    /// missing one gets any clear, pause, stop or turn, and the partner is never given one of its own.
+    #[test]
+    fn begin_conversation_0x006913e0_turns_no_one_without_both_owner_and_partner() {
+        let owners_steps = |s: &[EntryStep]| s.iter().any(|s| *s != EntryStep::StopControlled);
+        assert!(!owners_steps(&entry_steps(true, Some(Vec3::ZERO), None)));
+        assert!(!owners_steps(&entry_steps(true, None, Some(Vec3::ZERO))));
+        let both = entry_steps(false, Some(Vec3::ZERO), Some(Vec3::new(-2.0, 0.0, 0.0)));
+        let faces: Vec<_> = both.iter().filter(|s| matches!(s, EntryStep::Face(_))).collect();
+        assert_eq!(
+            faces,
+            [&EntryStep::Face(Vec3::new(-1.0, 0.0, 0.0))],
+            "one turn, the owner's, toward the partner"
+        );
+    }
+
+    /// `BeginConversation` 0x006913E0, 0x00691732-0x00691736 (`fldz; fstp [+0x258]`): a conversation starts with the post-skip
+    /// lockout at 0, so its first reply is taken at once.
+    #[test]
+    fn begin_conversation_0x006913e0_starts_with_no_skip_lockout() {
+        let playing = crate::conversation::playing::Playing::new(9, "", "c", 0, Default::default(), false);
+        assert_eq!(playing.lockout.left(), 0.0);
+        assert!(!playing.lockout.locked());
+    }
+
     /// 0x0067CEB6: the entry nearest the leader in xy, the height ignored.
     #[test]
     fn the_stage_is_the_entry_nearest_the_leader_on_the_flat() {

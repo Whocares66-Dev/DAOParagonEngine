@@ -197,6 +197,15 @@ mod tests {
         }
     }
 
+    /// `GameModeDialog::BeginConversation` (0x006913E0): `InputModes::Activate` (0x00691716) of the group named
+    /// "GameModeDialog" (0x00B0E600), with or without a level-up under way.
+    #[test]
+    fn begin_conversation_0x006913e0_activates_the_game_mode_dialog_group() {
+        assert_eq!(mode_group(GameMode::Dialog, false), Some(Group::GameModeDialog));
+        assert_eq!(mode_group(GameMode::Dialog, true), Some(Group::GameModeDialog));
+        assert_eq!(Group::GameModeDialog.name(), "GameModeDialog");
+    }
+
     fn block_by_default(name: &str) -> ContextCommand {
         ContextCommand::parse("BlockGameMessagesByDefault", name).unwrap()
     }

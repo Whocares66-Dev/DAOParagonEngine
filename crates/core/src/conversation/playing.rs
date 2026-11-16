@@ -863,6 +863,50 @@ mod tests {
         assert!(run.world.frozen.is_empty());
     }
 
+    /// `GameModeDialog::BeginConversation` (0x006913E0), from `BeginOnce` (0x007EED30): the first line shown begins dialogue
+    /// mode, and with it opens one journal record (`BeginConversationRecord`, 0x0069156F) before the line is added to it
+    /// (`ShowLine` 0x0068E3D4); later lines neither begin it again nor open another record, and each is shown (the answer 1,
+    /// 0x006918BD).
+    #[test]
+    fn begin_conversation_0x006913e0_begins_once_and_opens_one_journal_record() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let mut scripts = Ran::default();
+        let lines = vec![
+            Some(L {
+                text: 5,
+                ..Default::default()
+            }),
+            Some(L {
+                text: 6,
+                ..Default::default()
+            }),
+        ];
+        let mut playing = playing_of(owner, world.hero());
+        let mut cleared = Cleared::default();
+        let mut run = Run {
+            world: &mut world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner,
+            passed: 0,
+        };
+        assert!(run.world.journal.conversations.is_empty());
+        assert!(playing.show_line(&mut run, &lines, 0, &mut cleared));
+        assert!(playing.begun && playing.begin_due);
+        assert_eq!(run.world.journal.conversations.len(), 1, "one record opened");
+        assert_eq!(run.world.journal.conversations[0].len(), 1, "the first line in it");
+        playing.begin_due = false;
+        assert!(
+            playing.show_line(&mut run, &lines, 1, &mut cleared),
+            "a later line is shown"
+        );
+        assert!(!playing.begin_due, "not begun again");
+        assert_eq!(run.world.journal.conversations.len(), 1, "no second record");
+        assert_eq!(run.world.journal.conversations[0].len(), 2);
+    }
+
     /// PlayLine's ambient switch (0x007F2000..0x007F2069): an ambient line releases the participants, takes the player off the
     /// list and makes the conversation ambient; its marks and its action wait for the ambient manager's request, so nothing
     /// of it runs here.
