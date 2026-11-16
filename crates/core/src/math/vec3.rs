@@ -274,7 +274,9 @@ impl Add for Vec3 {
     }
 }
 
-/// `Math::Vector4f::ScaledXYZ` (0x00462010): each of x, y and z times the float (`MULPS` at 0x00462050).
+/// `Math::Vector4f::ScaledXYZ` (0x00462010): each of x, y and z times the float (`MULPS` at 0x00462050). Also
+/// `Vector3::Scale3` (0x008D8B00): each x87 product of two floats is exact and stored as a float once (`FSTP` at
+/// 0x008D8B14, 0x008D8B1B, 0x008D8B21), which is the f32 product.
 impl Mul<f32> for Vec3 {
     type Output = Self;
     fn mul(self, s: f32) -> Self {
@@ -1095,5 +1097,27 @@ mod lerp_tests {
         let moved = Vec3::new(1.0, 100.0, 3.0).lerp(Vec3::new(5.0, -50.0, 7.0), 0.25);
         assert_eq!((moved.x, moved.z), (base.x, base.z));
         assert_eq!(base, Vec3::new(2.0, 3.0, 4.0));
+    }
+
+    /// `Vector3::Scale3` (0x008D8B00): each of x, y and z times the scalar, the exact product rounded once to a float
+    /// (`FSTP float` at 0x008D8B14, 0x008D8B1B and 0x008D8B21).
+    #[test]
+    fn scale3_0x008d8b00_scales_each_component_rounded_once_to_a_float() {
+        assert_eq!(Vec3::new(1.0, -2.0, 3.0) * 2.5, Vec3::new(2.5, -5.0, 7.5));
+        let (v, s) = (Vec3::new(1.1, 2.2, -3.3), 0.7_f32);
+        let once = |c: f32| (f64::from(c) * f64::from(s)) as f32;
+        assert_eq!(v * s, Vec3::new(once(v.x), once(v.y), once(v.z)));
+        assert_eq!(Vec3::new(1.0, 2.0, 3.0) * 0.0, Vec3::ZERO);
+    }
+
+    /// 0x008D8B00 with `out` the same vector as `v`: each part is read (0x008D8B04, 0x008D8B16, 0x008D8B1E) before its
+    /// own store, so scaling in place gives what scaling into a fresh vector does.
+    #[test]
+    fn scale3_0x008d8b00_in_place_matches_a_fresh_vector() {
+        let v = Vec3::new(1.1, 2.2, -3.3);
+        let mut in_place = v;
+        in_place *= 0.7;
+        assert_eq!(in_place, v * 0.7);
+        assert_eq!(in_place.to_array(), [1.1_f32 * 0.7, 2.2_f32 * 0.7, -3.3_f32 * 0.7]);
     }
 }
