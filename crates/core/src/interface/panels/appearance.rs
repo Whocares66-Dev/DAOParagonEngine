@@ -2105,6 +2105,264 @@ mod tests {
         }
     }
 
+    /// A built slider by its id.
+    fn entry(s: &[Slider], id: u8) -> &Slider {
+        s.iter()
+            .find(|s| s.id == id)
+            .unwrap_or_else(|| panic!("slider {id:#x} is built"))
+    }
+
+    /// A built slider's (label, min, max, integral).
+    fn spec(s: &[Slider], id: u8) -> (String, f32, f32, bool) {
+        let e = entry(s, id);
+        (e.name.clone(), e.min, e.max, e.integral)
+    }
+
+    /// The heroes of every race and gender, with a background each.
+    const HEROES: [(i32, i32, i32); 6] = [(3, 1, 5), (3, 2, 5), (2, 1, 3), (2, 2, 1), (1, 1, 4), (1, 2, 2)];
+
+    /// 0x0080ADD1 to 0x0080BC08: the morph sliders run -1 (the float at 0x00AE2E00) to 1, not whole numbers, each with its
+    /// own label, whatever the hero.
+    #[test]
+    fn build_slider_entries_morph_sliders_run_minus_one_to_one() {
+        let c = config();
+        let morphs: [(u8, u32); 25] = [
+            (0, 374732),
+            (1, 374733),
+            (2, 374734),
+            (3, 374735),
+            (4, 374716),
+            (5, 374717),
+            (6, 374714),
+            (0xB, 374737),
+            (0xC, 374739),
+            (0xE, 374741),
+            (0x10, 374719),
+            (0x11, 374720),
+            (0x12, 374742),
+            (0x13, 374743),
+            (0x14, 374744),
+            (0x15, 374745),
+            (0x16, 374727),
+            (0x17, 374728),
+            (0x18, 374725),
+            (0x19, 374724),
+            (0x1A, 374729),
+            (0x1B, 374723),
+            (0x1C, 374730),
+            (0x1D, 374726),
+            (0x1F, 374747),
+        ];
+        for (race, gender, background) in HEROES {
+            let s = built(&c, race, gender, background, 0.0);
+            for (id, label) in morphs.into_iter().chain([(0x20, 374748), (0x21, 374749)]) {
+                assert_eq!(spec(&s, id), (label.to_string(), -1.0, 1.0, false), "slider {id:#x}");
+            }
+        }
+    }
+
+    /// FLDZ at 0x0080B2F4 and 0x0080B3CE: Cheek Shallow/Full (0xD) and Cheek Width (0xF) run 0 to 1, not -1.
+    #[test]
+    fn build_slider_entries_cheek_width_and_fullness_run_zero_to_one() {
+        let s = built(&config(), 3, 1, 5, 0.0);
+        assert_eq!(spec(&s, 0xD), ("374740".into(), 0.0, 1.0, false));
+        assert_eq!(spec(&s, 0xF), ("374738".into(), 0.0, 1.0, false));
+    }
+
+    /// 0x0080AFA3: Eye Shape (0xA) runs 0 to 4 (the float at 0x00ADEF1C), whole numbers.
+    #[test]
+    fn build_slider_entries_eye_shape_runs_zero_to_four() {
+        for (race, gender, background) in HEROES {
+            let s = built(&config(), race, gender, background, 0.0);
+            assert_eq!(spec(&s, 0xA), ("374713".into(), 0.0, 4.0, true));
+        }
+    }
+
+    /// 0x0080B6BF: Nose Shape (0x1E) runs 0 to the race and gender's nose shape count itself (`GetNoseShapeCount`
+    /// 0x007FE610), with no 1 taken off as the list sliders have.
+    #[test]
+    fn build_slider_entries_nose_shape_runs_to_the_shape_count() {
+        for (race, gender, background) in HEROES {
+            let s = built(&config(), race, gender, background, 0.0);
+            let count = get_nose_shape_count(race_gender(race, gender)) as f32;
+            assert!(count > 0.0);
+            assert_eq!(spec(&s, 0x1E), ("374722".into(), 0.0, count, true));
+        }
+    }
+
+    /// 0x0080B1CF and the like: a list slider runs 0 to its config list's count less 1, whole numbers: each list's own,
+    /// the preset's and the hair's the race and gender's.
+    #[test]
+    fn build_slider_entries_list_sliders_run_to_their_lists_last_entry() {
+        let mut c = config();
+        // The human female's heads and hairs made different from every other race and gender's.
+        for (kind, rg, names) in &mut c.lists {
+            if *rg == Some(race_gender(3, 2)) && (kind == "heads" || kind == "hairs") {
+                names.truncate(if kind == "heads" { 4 } else { 3 });
+            }
+        }
+        let s = built(&c, 3, 2, 5, 0.0);
+        for (id, label, top) in [
+            (7, "374718", 10.0),
+            (0x23, "374702", 14.0),
+            (0x28, "", 3.0),
+            (0x29, "374704", 2.0),
+            (0x2B, "374707", 8.0),
+            (0x27, "374711", 8.0),
+            (0x2C, "374693", 5.0),
+            (0x2D, "374694", 6.0),
+        ] {
+            assert_eq!(spec(&s, id), (label.to_owned(), 0.0, top, true), "slider {id:#x}");
+        }
+        let male = built(&c, 3, 1, 5, 0.0);
+        assert_eq!(entry(&male, 0x28).max, 8.0);
+        assert_eq!(entry(&male, 0x29).max, 18.0);
+    }
+
+    /// 0x0080BD94: Tattoo Intensity (0x24) runs 0.4 (the float at 0x00B169EC) to 1, not whole numbers.
+    #[test]
+    fn build_slider_entries_tattoo_intensity_runs_from_four_tenths() {
+        for (race, gender, background) in HEROES {
+            let s = built(&config(), race, gender, background, 0.0);
+            assert_eq!(spec(&s, 0x24), ("374703".into(), 0.4, 1.0, false));
+        }
+    }
+
+    /// 0x0080BE18: Eyebrows (0x25) runs -1 to 3 (0x00AE7130), whole numbers.
+    #[test]
+    fn build_slider_entries_eyebrows_run_minus_one_to_three() {
+        for (race, gender, background) in HEROES {
+            let s = built(&config(), race, gender, background, 0.0);
+            assert_eq!(spec(&s, 0x25), ("374708".into(), -1.0, 3.0, true));
+        }
+    }
+
+    /// 0x0080C043 to 0x0080C35B: the portrait's camera sliders run their fixed ranges, not whole numbers; the backdrop 1 to
+    /// 20, whole numbers.
+    #[test]
+    fn build_slider_entries_portrait_ranges() {
+        let s = built(&config(), 3, 2, 5, 0.0);
+        assert_eq!(spec(&s, 0x32), ("374751".into(), -30.0, 30.0, false));
+        assert_eq!(spec(&s, 0x33), ("374752".into(), -45.0, 45.0, false));
+        assert_eq!(spec(&s, 0x34), ("374753".into(), 0.5, 0.72, false));
+        assert_eq!(spec(&s, 0x35), ("374754".into(), -0.036, 0.036, false));
+        assert_eq!(spec(&s, 0x36), ("374755".into(), -0.02, 0.1, false));
+        assert_eq!(spec(&s, 0x38), ("374756".into(), 1.0, 20.0, true));
+    }
+
+    /// 0x0080C49E: a man whose race and gender has beards gets the Beard slider, 0 to the beards' count less 1, and the
+    /// hair colour is labelled Hair / Beard Color (374706).
+    #[test]
+    fn build_slider_entries_a_man_with_beards_gets_the_beard() {
+        let c = config();
+        for (race, background) in [(3, 5), (1, 4)] {
+            let s = built(&c, race, 1, background, 0.0);
+            assert_eq!(spec(&s, 0x2A), ("374705".into(), 0.0, 6.0, true));
+            assert_eq!(entry(&s, 0x2B).name, "374706");
+        }
+    }
+
+    /// 0x0080C435 / 0x0080C453: a man whose race and gender's beards list is empty gets no Beard slider, and the hair colour
+    /// is labelled Hair Color (374707), whatever his race.
+    #[test]
+    fn build_slider_entries_a_man_with_no_beards_gets_no_beard() {
+        let mut c = config();
+        for (kind, rg, names) in &mut c.lists {
+            if kind == "beards" && *rg == Some(race_gender(1, 1)) {
+                names.clear();
+            }
+        }
+        for (race, background) in [(1, 4), (2, 3)] {
+            let s = built(&c, race, 1, background, 0.0);
+            assert!(!s.iter().any(|s| s.id == 0x2A), "race {race}");
+            assert_eq!(entry(&s, 0x2B).name, "374707");
+        }
+        // The dwarf without beards still takes the stubble: the two choices are apart.
+        assert_eq!(entry(&built(&c, 1, 1, 4, 0.0), 0x26).max, 15.0);
+    }
+
+    /// 0x0080C6C4: a man of any race but the elf gets Stubble (0x26), 0 to 15, whole numbers, and the eyebrow colour is
+    /// labelled Eyebrow / Stubble Color (374710).
+    #[test]
+    fn build_slider_entries_a_man_not_an_elf_gets_the_stubble() {
+        for (race, background) in [(3, 5), (1, 4), (1, 2)] {
+            let s = built(&config(), race, 1, background, 0.0);
+            assert_eq!(spec(&s, 0x26), ("374709".into(), 0.0, 15.0, true));
+            assert_eq!(entry(&s, 0x27).name, "374710");
+        }
+    }
+
+    /// 0x0080C7FB: an elf man (racial type 2) gets no Stubble, and the eyebrow colour is labelled Eyebrow Color (374711),
+    /// even with a beards list.
+    #[test]
+    fn build_slider_entries_an_elf_man_gets_no_stubble() {
+        let mut c = config();
+        for (kind, rg, names) in &mut c.lists {
+            if kind == "beards" && *rg == Some(race_gender(2, 1)) {
+                *names = vec!["b0".into(), "b1".into()];
+            }
+        }
+        for background in [1, 3] {
+            let s = built(&c, 2, 1, background, 0.0);
+            assert!(!s.iter().any(|s| s.id == 0x26));
+            assert_eq!(entry(&s, 0x27).name, "374711");
+            assert_eq!(entry(&s, 0x2A).max, 1.0);
+        }
+    }
+
+    /// 0x0080C40E: any gender but 1 (`GetGender` 0x006A3650) takes the other branch: no beard and no stubble, Hair Color
+    /// (374707) and Eyebrow Color (374711), whatever the race or the beards list.
+    #[test]
+    fn build_slider_entries_any_gender_but_one_gets_no_beard_or_stubble() {
+        let c = config();
+        for gender in [0, 2] {
+            for race in [1, 2, 3] {
+                let s = built(&c, race, gender, 5, 0.0);
+                assert!(
+                    !s.iter().any(|s| s.id == 0x2A || s.id == 0x26),
+                    "race {race} gender {gender}"
+                );
+                assert_eq!(entry(&s, 0x2B).name, "374707");
+                assert_eq!(entry(&s, 0x27).name, "374711");
+            }
+        }
+    }
+
+    /// 0x0080C973 to 0x0080CD27: any gender but 1 gets the make-up: each colour 0 to its list's count less 1, whole numbers,
+    /// each intensity 0 to 1, not whole numbers.
+    #[test]
+    fn build_slider_entries_any_gender_but_one_gets_the_make_up() {
+        let c = config();
+        for gender in [0, 2] {
+            let s = built(&c, 3, gender, 5, 0.0);
+            assert_eq!(spec(&s, 0x2E), ("374695".into(), 0.0, 24.0, true));
+            assert_eq!(spec(&s, 0x2F), ("374696".into(), 0.0, 1.0, false));
+            assert_eq!(spec(&s, 0x30), ("374697".into(), 0.0, 24.0, true));
+            assert_eq!(spec(&s, 0x31), ("374698".into(), 0.0, 1.0, false));
+            assert_eq!(spec(&s, 8), ("374699".into(), 0.0, 30.0, true));
+            assert_eq!(spec(&s, 9), ("374700".into(), 0.0, 1.0, false));
+        }
+    }
+
+    /// Outside the gender branch every hero gets the same sliders: 0 to 7, 0xA to 0x25, 0x28, 0x29, 0x2B, 0x27, 0x2C, 0x2D
+    /// and 0x32 to 0x39, but never 0x37.
+    #[test]
+    fn build_slider_entries_every_hero_gets_the_common_set() {
+        let c = config();
+        let common: Vec<u8> = (0..=7)
+            .chain(0xA..=0x25)
+            .chain([0x27, 0x28, 0x29, 0x2B, 0x2C, 0x2D])
+            .chain([0x32, 0x33, 0x34, 0x35, 0x36, 0x38, 0x39])
+            .collect();
+        for (race, gender, background) in HEROES {
+            let s = built(&c, race, gender, background, 0.0);
+            for id in &common {
+                assert_eq!(s.iter().filter(|s| s.id == *id).count(), 1, "slider {id:#x}");
+            }
+            assert!(!s.iter().any(|s| s.id == 0x37));
+        }
+    }
+
     /// `AddAppearanceSlider` 0x00739B10: each defined id adds one slider at the list's end (0x00739CB1 / 0x00739CD8), so the
     /// sliders run in the caller's call order (0x00739D20), each in the group the call gives (0x00739C23).
     #[test]
