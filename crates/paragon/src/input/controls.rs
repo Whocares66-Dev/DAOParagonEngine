@@ -1090,27 +1090,16 @@ pub(crate) fn drag_box(
             let w = &world.0;
             let mut taken: Vec<u32> = Vec::new();
             if let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) {
-                let inside: Vec<u32> = creatures
-                    .iter()
-                    .filter_map(|(o, place)| {
-                        let p = camera.world_to_viewport(eye, place.translation()).ok()?;
-                        // The exe's test is all in ints (0x007123B4): the box's left, top, width and height in the
-                        // window's physical pixels and the projection's whole pixel, so width + left is the far corner
-                        // itself, with no rounding. Whole numbers keep the floats' sums as exact.
-                        let corner = from.min(at);
-                        let size = (from.max(at) - corner).as_vec2().to_array();
-                        paragon_core::camera::contains_point_with_margin(
-                            corner.as_vec2().to_array(),
-                            size,
-                            pointer.pixel(p).to_array(),
-                            [0.0; 2],
-                        )
-                        .then_some(o.0)
-                    })
-                    .collect();
+                // The creature's origin projected to the window's whole physical pixel, as the exe's test takes it
+                // (0x007123B4, all ints); none behind the camera.
+                let project = |m: u32| {
+                    let (_, place) = creatures.iter().find(|(o, _)| o.0 == m)?;
+                    let p = camera.world_to_viewport(eye, place.translation()).ok()?;
+                    Some(pointer.pixel(p).to_array())
+                };
                 // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
                 let inclusive = inputs.is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
-                taken = paragon_core::rebuild_drag_selection(w, |m| inside.contains(&m), inclusive);
+                taken = paragon_core::rebuild_drag_selection(w, from.to_array(), at.to_array(), project, inclusive);
             }
             drag.taken = taken;
             if let Ok((mut node, mut shown)) = outline.single_mut() {

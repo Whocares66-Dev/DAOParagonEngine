@@ -41,12 +41,28 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
 }
 
 /// The box select's list while a drag lasts (`GameModeExplore::RebuildDragSelection` 0x007121E0): the living members of the
-/// active party, in its order (+0x234; `ForScript_IsDead` false, no controllable test), that `in_box` says the screen
-/// rectangle holds (the host's projection of the creature's origin: a point behind the camera is in no box), and with
-/// `inclusive` (input 49, `InclusiveDragSelect`: IsDown at 0x0071220F) also those already selected
+/// active party, in its order (+0x234; `ForScript_IsDead` false, no controllable test), whose origin (+0x120), as `project`
+/// puts it on the screen in whole pixels (the camera's slot +0x48 at 0x0071238E; `None` for a point the camera does not
+/// see, which is in no box), is in the box between the drag's `start` (`s_dragSelectStart` 0x00C36010) and the `cursor`
+/// (`AxisPair(CursorPosition)` at 0x0071224C): its left and top the two points' least, its width and height their spans
+/// (0x00712251-0x00712297), half-open ([`crate::camera::contains_point_with_margin`] with no margin, 0x007123B4). With
+/// `inclusive` (input 49, `InclusiveDragSelect`: IsDown at 0x0071220F) those already selected are taken too
 /// (`ForScript_IsControlled` 0x007123D0, a vector-contains on the selection), wherever they are. The host marks each one for
 /// the glow (`SetDragSelectHighlight` 0x0070C900).
-pub fn rebuild_drag_selection(world: &World, in_box: impl Fn(u32) -> bool, inclusive: bool) -> Vec<u32> {
+pub fn rebuild_drag_selection(
+    world: &World,
+    start: [i32; 2],
+    cursor: [i32; 2],
+    project: impl Fn(u32) -> Option<[f32; 2]>,
+    inclusive: bool,
+) -> Vec<u32> {
+    let corner = [start[0].min(cursor[0]), start[1].min(cursor[1])];
+    let size = [
+        (start[0].max(cursor[0]) - corner[0]) as f32,
+        (start[1].max(cursor[1]) - corner[1]) as f32,
+    ];
+    let corner = [corner[0] as f32, corner[1] as f32];
+    let in_box = |m| project(m).is_some_and(|p| crate::camera::contains_point_with_margin(corner, size, p, [0.0; 2]));
     let selected = super::selection(world);
     super::members_in_order(world)
         .into_iter()
@@ -831,18 +847,130 @@ mod tests {
         assert!(super::super::selection(&w).is_empty());
     }
 
-    /// A drag's list keeps the living members in the party's order that the box holds; the inclusive key keeps the selected
-    /// ones too, wherever they are, and a dead one is never taken (0x007121E0).
+    /// A projection of the listed creatures to the given pixels; any other is unseen.
+    fn seen_at(points: &[(u32, [f32; 2])]) -> impl Fn(u32) -> Option<[f32; 2]> + '_ {
+        move |m| points.iter().find(|(o, _)| *o == m).map(|(_, p)| *p)
+    }
+
+    /// 0x0071222E clears the list before it is filled: with no member in the box and no inclusive key, the list is empty.
     #[test]
-    fn a_drag_takes_the_living_members_in_the_box_and_the_inclusive_key_keeps_the_selected() {
+    fn rebuild_drag_selection_0x007121e0_with_none_in_the_box_is_empty() {
         let (mut w, hero, a, b) = party_of_three();
-        assert_eq!(rebuild_drag_selection(&w, |m| m == b || m == hero, false), [hero, b]);
-        assert!(set_selection_list(&mut w, &[a], true));
-        assert_eq!(rebuild_drag_selection(&w, |m| m == b, false), [b]);
+        assert!(set_selection_list(&mut w, &[hero, a, b], true));
+        let far = [(hero, [500.0, 500.0]), (a, [600.0, 600.0]), (b, [700.0, 700.0])];
+        assert!(rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&far), false).is_empty());
+    }
+
+    /// The members come in the party's order (+0x234), not the order they are projected or selected, each once.
+    #[test]
+    fn rebuild_drag_selection_0x007121e0_keeps_the_partys_order_once_each() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[b, a], true));
+        let points = [(b, [10.0, 10.0]), (a, [20.0, 20.0]), (hero, [30.0, 30.0])];
         assert_eq!(
-            rebuild_drag_selection(&w, |m| m == b, true),
-            [a, b],
-            "party order, a kept off the box"
+            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
+            [hero, a, b]
+        );
+    }
+
+    /// A dead member (ForScript_IsDead, 0x00712338) is never taken: not in the box, not selected with the inclusive key.
+    #[test]
+    fn rebuild_drag_selection_0x007121e0_never_takes_a_dead_member() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[a], true));
+        w.set_dead_for_test(a, true);
+        w.set_dead_for_test(b, true);
+        let points = [(hero, [10.0, 10.0]), (a, [10.0, 10.0]), (b, [10.0, 10.0])];
+        assert_eq!(
+            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
+            [hero]
+        );
+    }
+
+    /// The box is the two points' least corner and their spans (0x00712251-0x00712297): a drag in any direction makes it.
+    #[test]
+    fn rebuild_drag_selection_0x007121e0_makes_the_same_box_in_every_direction() {
+        let (w, hero, a, b) = party_of_three();
+        let points = [(hero, [50.0, 50.0]), (a, [5.0, 50.0]), (b, [50.0, 150.0])];
+        for (start, cursor) in [
+            ([10, 20], [90, 120]),
+            ([90, 120], [10, 20]),
+            ([10, 120], [90, 20]),
+            ([90, 20], [10, 120]),
+        ] {
+            assert_eq!(
+                rebuild_drag_selection(&w, start, cursor, seen_at(&points), false),
+                [hero],
+                "{start:?} to {cursor:?}"
+            );
+        }
+    }
+
+    /// The box is half-open (0x007123B4, no margin): the left and top edges are in it, left + width and top + height not.
+    #[test]
+    fn rebuild_drag_selection_0x007121e0_box_is_half_open() {
+        let (w, hero, a, b) = party_of_three();
+        let edges = [(hero, [10.0, 20.0]), (a, [90.0, 50.0]), (b, [50.0, 120.0])];
+        assert_eq!(
+            rebuild_drag_selection(&w, [90, 120], [10, 20], seen_at(&edges), false),
+            [hero]
+        );
+        let inside = [(a, [89.0, 119.0]), (b, [89.5, 20.0])];
+        assert_eq!(
+            rebuild_drag_selection(&w, [10, 20], [90, 120], seen_at(&inside), false),
+            [a, b]
+        );
+    }
+
+    /// A member the camera does not see (the projection's flag false, 0x007123A5) is in no box, wherever the box is.
+    #[test]
+    fn rebuild_drag_selection_0x007121e0_an_unseen_member_is_in_no_box() {
+        let (w, hero, a, _) = party_of_three();
+        let points = [(hero, [10.0, 10.0])];
+        assert_eq!(
+            rebuild_drag_selection(
+                &w,
+                [i32::MIN / 2, i32::MIN / 2],
+                [i32::MAX / 2, i32::MAX / 2],
+                seen_at(&points),
+                false
+            ),
+            [hero]
+        );
+        assert!(!rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), false).contains(&a));
+    }
+
+    /// With the inclusive input (49, 0x00712220) a selected member is kept off the box or unseen (ForScript_IsControlled,
+    /// 0x007123EA); without it, it is not.
+    #[test]
+    fn rebuild_drag_selection_0x007121e0_the_inclusive_input_keeps_the_selected() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[a, b], true));
+        let points = [(hero, [10.0, 10.0]), (a, [500.0, 500.0])];
+        assert_eq!(
+            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), false),
+            [hero]
+        );
+        assert_eq!(
+            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
+            [hero, a, b],
+            "a off the box, b unseen"
+        );
+    }
+
+    /// A member neither selected nor in the box is not taken, with the inclusive input or without.
+    #[test]
+    fn rebuild_drag_selection_0x007121e0_skips_an_unselected_member_off_the_box() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[hero], true));
+        let points = [(hero, [500.0, 500.0]), (a, [500.0, 500.0]), (b, [10.0, 10.0])];
+        for inclusive in [false, true] {
+            let got = rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), inclusive);
+            assert!(!got.contains(&a), "inclusive {inclusive}");
+        }
+        assert_eq!(
+            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
+            [hero, b]
         );
     }
 
