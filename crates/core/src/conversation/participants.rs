@@ -1175,6 +1175,88 @@ mod tests {
         assert_eq!(list.ids(), [2, 3]);
     }
 
+    /// RemoveParticipant (0x007F1370): a bound record is released first (ReleaseParticipant 0x007F0790 at 0x007F137B), with
+    /// the ambient pattern it held, then erased (0x007F13DC).
+    #[test]
+    fn remove_participant_releases_a_bound_one_then_erases_it() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(1));
+        list.set_ambient(1, 4);
+        assert_eq!(
+            list.remove(1),
+            (
+                Some(Released {
+                    id: 1,
+                    froze: false,
+                    ambient: 4,
+                }),
+                true
+            )
+        );
+        assert!(list.ids().is_empty());
+    }
+
+    /// 0x007F137B releases nothing for a record that is not bound, but the loop still erases it.
+    #[test]
+    fn remove_participant_erases_an_unbound_one_without_a_release() {
+        let mut list = Participants::default();
+        list.add_participant(1);
+        assert_eq!(list.remove(1), (None, true));
+        assert!(list.ids().is_empty());
+        // One released already (unbound and marked) is not released again.
+        assert!(list.bind_participant(2));
+        assert!(list.release(2).is_some());
+        assert_eq!(list.remove(2), (None, true));
+        assert!(list.ids().is_empty());
+    }
+
+    /// A creature with no record: ReleaseParticipant finds none and the loop matches none, so the list is as it was.
+    #[test]
+    fn remove_participant_of_an_unlisted_creature_changes_nothing() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(1));
+        list.add_participant(2);
+        list.mark(2);
+        assert_eq!(list.remove(9), (None, false));
+        assert_eq!(list.ids(), [1, 2]);
+        assert!(list.is_bound(1));
+        assert_eq!(list.remove_marked(), (Vec::new(), vec![2]), "2 still marked, 1 not");
+    }
+
+    /// 0x007F13D5: only the record whose id is the creature's is erased; the others keep their order, binding and mark.
+    #[test]
+    fn remove_participant_erases_that_record_alone() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(1));
+        assert!(list.bind_participant(2));
+        list.add_participant(3);
+        assert!(list.bind_participant(4));
+        list.mark(4);
+        assert_eq!(ids(&list.remove(2).0.into_iter().collect::<Vec<_>>()), [2]);
+        assert_eq!(list.ids(), [1, 3, 4]);
+        assert!(list.is_bound(1) && !list.is_bound(3) && list.is_bound(4));
+        let (released, erased) = list.remove_marked();
+        assert_eq!(ids(&released), [4]);
+        assert_eq!(erased, [4]);
+    }
+
+    /// An erased record is no longer a participant (HasParticipant 0x007F0930), so no longer frozen, and a later bind binds
+    /// it afresh (BindParticipant 0x007F1E90).
+    #[test]
+    fn remove_participant_unfreezes_and_a_later_bind_binds_afresh() {
+        let mut world = crate::World::default();
+        let mut list = Participants::default();
+        admit(&mut world, &mut list, 1);
+        admit(&mut world, &mut list, 2);
+        assert!(list.bind_participant(1));
+        let (_, listed) = list.remove(1);
+        assert!(listed);
+        erase(&mut world, &[1]);
+        assert!(!world.frozen.contains(&1));
+        assert!(world.frozen.contains(&2));
+        assert!(list.bind_participant(1));
+    }
+
     /// 0x007F0960: a StageAtCurrentLocation cut lets go of every participant but the speaker and the player.
     #[test]
     fn a_stage_at_current_location_cut_keeps_the_speaker_and_the_player() {
