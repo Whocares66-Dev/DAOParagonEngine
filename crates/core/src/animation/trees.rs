@@ -3,7 +3,7 @@
 //!
 //! - **The order is the priority.** `AnimBase` keeps its trees' names in a list (+0x64) and finds a node (`GetNodeById`,
 //!   0x00A5E3F0, and `HasAnimation`'s test, 0x00A5E390) in the first tree, from index 0, that has it. `MoveTree`
-//!   (0x00A60810) takes a name (its `.anb` cut off) and a position: 0 puts it first, `0x7FFFFFFF` last (the combat set's
+//!   (0x00A60810) takes a name (its `.anb` cut off, then found with case) and a position: 0 puts it first, `0x7FFFFFFF` last (the combat set's
 //!   mark: lowest, not highest), any other the index; a name the list lacks, or one already where it is asked to be, does
 //!   nothing (0x00A608D4, 0x00A608E9, 0x00A60907, 0x00A60923).
 //! - **The facade** (`Object` slots 9 to 32, 0x00546EB0 to 0x00547FC0) takes a tree name and a node name. A tree name is
@@ -272,9 +272,19 @@ impl TreeSet {
         }
     }
 
-    /// `MoveTree` (0x00A60810): the tree to position `to` (0 first, [`LAST`] last, else that index).
+    /// `AnimBase::MoveTreeToPosition` (0x00A60810): the tree to position `to` (0 first, [`LAST`] last, else that index). An
+    /// empty name does nothing (its length at +0x14 tested, 0x00A60846). The name asked is cut of an `.anb` that ends it
+    /// (an ends-with without case, `FUN_004C0F10` at 0x00A60882, the four erased by `FUN_004C3F90`), then found in the
+    /// list by `Core::VectorIndexOf` (0x0051F550, a `std::find` with `operator==`, 0x004C53C0): with case, against the
+    /// names as the list holds them (`AddTree` has cut their extensions).
     pub fn move_tree(&mut self, name: &str, to: i32) {
-        let Some(from) = self.index_of(name) else { return };
+        if name.is_empty() {
+            return;
+        }
+        let wanted = bare(name);
+        let Some(from) = self.names.iter().position(|n| n == wanted) else {
+            return;
+        };
         let before = self.names.clone();
         match to {
             0 => {
@@ -703,20 +713,116 @@ mod tests {
         set.names().collect()
     }
 
+    /// 0x00A60846: an empty name skips the whole function.
     #[test]
-    fn moving_a_tree_first_or_last_or_to_an_index() {
-        let mut s = set(&["a.anb", "b", "c", "d"]);
+    fn move_tree_to_position_0x00a60810_an_empty_name_moves_nothing() {
+        let mut s = set(&["a", "b", ""]);
+        let stamp = s.stamp();
+        s.move_tree("", 0);
+        assert_eq!(order(&s), ["a", "b", ""]);
+        assert_eq!(s.stamp(), stamp);
+    }
+
+    /// 0x00A60882 and 0x00A608A7: a trailing `.anb` is cut off, its case not minded, before the tree is looked up.
+    #[test]
+    fn move_tree_to_position_0x00a60810_cuts_an_anb_of_any_case() {
+        let mut s = set(&["a", "b", "C"]);
         s.move_tree("C.ANB", 0);
-        assert_eq!(order(&s), ["c", "a.anb", "b", "d"]);
-        s.move_tree("c", LAST);
-        assert_eq!(order(&s), ["a.anb", "b", "d", "c"]);
-        s.move_tree("a", 2);
-        assert_eq!(order(&s), ["b", "d", "a.anb", "c"]);
-        // Already there, or not in the set: nothing.
-        s.move_tree("c", LAST);
+        assert_eq!(order(&s), ["C", "a", "b"]);
+        s.move_tree("b.Anb", 0);
+        assert_eq!(order(&s), ["b", "C", "a"]);
+    }
+
+    /// 0x0051F550 (`std::find` with `operator==`, 0x004C53C0): the list is searched with case.
+    #[test]
+    fn move_tree_to_position_0x00a60810_finds_the_tree_with_case() {
+        let mut s = set(&["a", "b", "C"]);
+        s.move_tree("c", 0);
+        s.move_tree("c.anb", 0);
+        s.move_tree("A", LAST);
+        assert_eq!(order(&s), ["a", "b", "C"]);
+    }
+
+    /// 0x0051F550 compares the asked name, `.anb` cut, with the names as the list holds them: a name held with its
+    /// `.anb` (none `AddTree` keeps) is not found by its stem.
+    #[test]
+    fn move_tree_to_position_0x00a60810_does_not_cut_the_held_names() {
+        let mut s = set(&["a", "b.anb"]);
         s.move_tree("b", 0);
+        s.move_tree("b.anb", 0);
+        assert_eq!(order(&s), ["a", "b.anb"]);
+    }
+
+    /// 0x00A608D4: a name the list lacks moves nothing and the arrangement is the same.
+    #[test]
+    fn move_tree_to_position_0x00a60810_a_missing_tree_moves_nothing() {
+        let mut s = set(&["a", "b"]);
+        let stamp = s.stamp();
         s.move_tree("zz", 0);
-        assert_eq!(order(&s), ["b", "d", "a.anb", "c"]);
+        s.move_tree("zz", LAST);
+        s.move_tree("zz", 1);
+        assert_eq!(order(&s), ["a", "b"]);
+        assert_eq!(s.stamp(), stamp);
+    }
+
+    /// 0x00A60921 to 0x00A60936: position 0 puts the tree first, the others in their order; one already first stays.
+    #[test]
+    fn move_tree_to_position_0x00a60810_zero_puts_it_first() {
+        let mut s = set(&["a", "b", "c", "d"]);
+        s.move_tree("c", 0);
+        assert_eq!(order(&s), ["c", "a", "b", "d"]);
+        let stamp = s.stamp();
+        s.move_tree("c", 0);
+        assert_eq!(order(&s), ["c", "a", "b", "d"]);
+        assert_eq!(s.stamp(), stamp);
+    }
+
+    /// 0x00A608FD to 0x00A6091A: the 0x7FFFFFFF mark puts the tree last, the others in their order; one already last stays.
+    #[test]
+    fn move_tree_to_position_0x00a60810_the_last_mark_puts_it_last() {
+        let mut s = set(&["a", "b", "c", "d"]);
+        s.move_tree("b", LAST);
+        assert_eq!(order(&s), ["a", "c", "d", "b"]);
+        let stamp = s.stamp();
+        s.move_tree("b", LAST);
+        assert_eq!(order(&s), ["a", "c", "d", "b"]);
+        assert_eq!(s.stamp(), stamp);
+    }
+
+    /// 0x00A608E9 to 0x00A60936: any other position takes the tree out and inserts it at that index; one already there stays.
+    #[test]
+    fn move_tree_to_position_0x00a60810_another_position_is_the_index() {
+        let mut s = set(&["a", "b", "c", "d"]);
+        s.move_tree("a", 2);
+        assert_eq!(order(&s), ["b", "c", "a", "d"]);
+        s.move_tree("d", 1);
+        assert_eq!(order(&s), ["b", "d", "c", "a"]);
+        let stamp = s.stamp();
+        s.move_tree("d", 1);
+        assert_eq!(order(&s), ["b", "d", "c", "a"]);
+        assert_eq!(s.stamp(), stamp);
+    }
+
+    /// A move changes only the order: the same names, each once, before and after.
+    #[test]
+    fn move_tree_to_position_0x00a60810_keeps_the_names() {
+        let mut s = set(&["a", "b", "c"]);
+        for (name, to) in [("c", 0), ("a", LAST), ("b", 1), ("c.ANB", 2)] {
+            s.move_tree(name, to);
+            let mut held = order(&s);
+            held.sort_unstable();
+            assert_eq!(held, ["a", "b", "c"]);
+        }
+    }
+
+    /// `ApplyAnimationTree` kind 1 (0x006B5CB4): `AddTree` cuts the extension of any case and the move finds the cut name.
+    #[test]
+    fn apply_first_moves_the_added_tree_first_through_move_tree_to_position_0x00a60810() {
+        let mut s = TreeSet::default();
+        s.apply(APPLY, "a.anb", None);
+        s.apply(APPLY, "b.anb", None);
+        s.apply(APPLY_FIRST, "b.ANB", None);
+        assert_eq!(order(&s), ["b", "a"]);
     }
 
     fn has_in(trees: &'static [(&'static str, i32)]) -> impl Fn(&str, i32) -> bool {
