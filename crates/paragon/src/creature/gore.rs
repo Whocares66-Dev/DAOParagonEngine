@@ -85,13 +85,25 @@ pub fn drive_gore(
             continue;
         }
         last.insert(entity, wanted);
-        for mesh in std::iter::once(entity).chain(children.iter_descendants(entity)) {
-            if paths
-                .get(mesh)
-                .is_ok_and(|p| matches!(p.vanilla, crate::render::render_path::Vanilla::Character(_)))
-            {
-                commands.entity(mesh).try_insert(mesh_tag(wanted));
-            }
+        set_model_gore_threshold(&mut commands, entity, wanted, &children, &paths);
+    }
+}
+
+/// `SetModelGoreThreshold` (0x006B1BC0): the level, as given and unclamped (core's [`tag`]), on every mesh of the model's
+/// tree the character shader draws, as the game sets `mml_fGoreThreshold` on each of the model's meshes and its weapons'.
+pub fn set_model_gore_threshold(
+    commands: &mut Commands,
+    model: Entity,
+    threshold: f32,
+    children: &Query<&Children>,
+    paths: &Query<&crate::render::render_path::PathMaterials>,
+) {
+    for mesh in std::iter::once(model).chain(children.iter_descendants(model)) {
+        if paths
+            .get(mesh)
+            .is_ok_and(|p| matches!(p.vanilla, crate::render::render_path::Vanilla::Character(_)))
+        {
+            commands.entity(mesh).try_insert(mesh_tag(threshold));
         }
     }
 }

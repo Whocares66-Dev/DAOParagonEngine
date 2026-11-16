@@ -2234,21 +2234,35 @@ fn follow_dialogue(
 /// creature's own level is what the model then draws (`creature/gore.rs`). Every live update, so here whenever the cut's value
 /// reaches the actor. At the cut's end `Actor::Reset` (0x007D8920) calls every action's slot 2, updated or not: the SetGore
 /// action's (0x007CFD00, at 0x007CFD10) sets 0.0 through the same setter, so every creature bound to an actor with a SetGore
-/// action is clean after, whatever it had before the cut and whether or not its action ran (DAOLib dev/CUTSCENES.md). A
-/// creature of the script world only (a figure the cut makes has no level).
+/// action is clean after, whatever it had before the cut and whether or not its action ran (DAOLib dev/CUTSCENES.md).
+///
+/// An actor with no mapped creature (`GetMappedCreature` 0x007CDD10 null, the JZ at 0x007CFCB0) has its own model, the one
+/// `Actor::GetEntity` (0x007CF410, at 0x007CFCDE) gives, take the level straight (`SetModelGoreThreshold` at 0x007CFCEF:
+/// unclamped, and with no `ShowGore` test, for no appearance's getter is asked): here its figure's meshes, every update while
+/// its action has given it one. Its Reset's 0.0 (0x007CFD4B) falls on a model the cut's end then despawns.
 fn drive_gore(
+    mut commands: Commands,
     cutscenes: Res<Cutscenes>,
     mut world: ResMut<ScriptWorld>,
     mut driven: Local<std::collections::HashSet<u32>>,
+    children: Query<&Children>,
+    paths: Query<&crate::render::render_path::PathMaterials>,
 ) {
     let mut asked: HashMap<u32, f32> = HashMap::new();
     let mut reset_due: std::collections::HashSet<u32> = std::collections::HashSet::new();
     if let Some(playing) = cutscenes.playing.as_ref() {
         for (acted, actor) in playing.actors.iter().zip(&playing.cut.actors) {
-            let Some(object) = acted.object else { continue };
             if !actor.actions.iter().any(|x| x.kind_type == SET_GORE) {
                 continue;
             }
+            let Some(object) = acted.object else {
+                if acted.figure
+                    && let (Some(model), Some(gore)) = (acted.entity, acted.gore)
+                {
+                    crate::creature::gore::set_model_gore_threshold(&mut commands, model, gore, &children, &paths);
+                }
+                continue;
+            };
             reset_due.insert(object);
             if let Some(gore) = acted.gore {
                 asked.insert(object, gore);
@@ -6177,6 +6191,150 @@ mod tests {
         app.update();
         assert_eq!(gore_of(&app, ran), 0.0);
         assert_eq!(gore_of(&app, waiting), 0.0, "reset though its action never ran");
+    }
+
+    /// An app running [`drive_gore`] over a cut of one actor with a SetGore action, playing, with `world` as the script world.
+    fn gore_app(world: paragon_core::World) -> App {
+        let mut app = App::new();
+        app.insert_resource(crate::scripting::ScriptWorld(world))
+            .init_resource::<Cutscenes>()
+            .add_systems(Update, drive_gore);
+        let cut = Cutscene {
+            run_time: 100.0,
+            actors: vec![CutsceneActor {
+                actions: vec![CutsceneAction {
+                    kind_type: SET_GORE,
+                    stop: 100.0,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        app
+    }
+
+    /// The actor's state in the playing cut of [`gore_app`].
+    fn gore_actor(app: &mut App) -> Mut<'_, Acted> {
+        app.world_mut()
+            .resource_mut::<Cutscenes>()
+            .map_unchanged(|c| &mut c.playing.as_mut().unwrap().actors[0])
+    }
+
+    fn gore_of_object(app: &App, o: u32) -> f32 {
+        app.world()
+            .resource::<crate::scripting::ScriptWorld>()
+            .0
+            .get(o)
+            .unwrap()
+            .gore
+    }
+
+    /// 0x007CFCA0 hands the action's level to `CAppearance::SetGore` (0x00747C40): one within 0 and 1 is stored as given,
+    /// one below 0 as 0.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_stores_a_level_within_the_range_as_given_and_one_below_as_zero() {
+        let mut world = paragon_core::World::default();
+        let area = world.module();
+        let c = world.add(paragon_core::ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
+        let mut app = gore_app(world);
+        gore_actor(&mut app).object = Some(c);
+        gore_actor(&mut app).gore = Some(0.25);
+        app.update();
+        assert_eq!(gore_of_object(&app, c), 0.25);
+        gore_actor(&mut app).gore = Some(-0.5);
+        app.update();
+        assert_eq!(gore_of_object(&app, c), 0.0, "clamped at 0 by the setter");
+    }
+
+    /// 0x007CFCA0 runs every live update: a later level replaces the one before, lower or higher.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_each_update_replaces_the_level() {
+        let mut world = paragon_core::World::default();
+        let area = world.module();
+        let c = world.add(paragon_core::ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
+        let mut app = gore_app(world);
+        gore_actor(&mut app).object = Some(c);
+        gore_actor(&mut app).gore = Some(0.75);
+        app.update();
+        assert_eq!(gore_of_object(&app, c), 0.75);
+        gore_actor(&mut app).gore = Some(0.1);
+        app.update();
+        assert_eq!(gore_of_object(&app, c), 0.1);
+        gore_actor(&mut app).gore = Some(0.5);
+        app.update();
+        assert_eq!(gore_of_object(&app, c), 0.5);
+    }
+
+    /// An actor with no mapped creature has its own model (`GetEntity` 0x007CF410) take the level through
+    /// `SetModelGoreThreshold` (0x006B1BC0, at 0x007CFCEF): no appearance's getter is asked, so the `ShowGore` option off does
+    /// not hide it, and only the character meshes of its tree carry it.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_an_unmapped_actors_model_takes_the_level_straight() {
+        use crate::render::render_path::{PathMaterials, Vanilla};
+        let mut world = paragon_core::World::default();
+        world.interface.show_gore = false;
+        let mut app = gore_app(world);
+        let mesh = app
+            .world_mut()
+            .spawn(PathMaterials {
+                vanilla: Vanilla::Character(Handle::default()),
+                instance: None,
+            })
+            .id();
+        let other = app
+            .world_mut()
+            .spawn(PathMaterials {
+                vanilla: Vanilla::Standard(Handle::default()),
+                instance: None,
+            })
+            .id();
+        let figure = app.world_mut().spawn_empty().add_children(&[mesh, other]).id();
+        gore_actor(&mut app).figure = true;
+        gore_actor(&mut app).entity = Some(figure);
+        gore_actor(&mut app).gore = Some(0.25);
+        app.update();
+        let tag = app.world().get::<bevy::mesh::MeshTag>(mesh).map(|t| t.value);
+        assert_eq!(
+            tag,
+            Some(paragon_core::gore::tag(0.25)),
+            "the level as given, ShowGore off"
+        );
+        assert_ne!(tag, Some(paragon_core::gore::tag(0.0)));
+        assert!(
+            app.world().get::<bevy::mesh::MeshTag>(other).is_none(),
+            "not a character mesh"
+        );
+        gore_actor(&mut app).gore = Some(0.1);
+        app.update();
+        let tag = app.world().get::<bevy::mesh::MeshTag>(mesh).map(|t| t.value);
+        assert_eq!(tag, Some(paragon_core::gore::tag(0.1)), "every live update");
+    }
+
+    /// An unmapped actor with no model (`GetEntity` null, the JZ at 0x007CFCE5) changes nothing; nor does one whose action
+    /// has not updated.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_an_unmapped_actor_without_a_model_or_a_level_changes_nothing() {
+        use crate::render::render_path::{PathMaterials, Vanilla};
+        let mut app = gore_app(paragon_core::World::default());
+        let mesh = app
+            .world_mut()
+            .spawn(PathMaterials {
+                vanilla: Vanilla::Character(Handle::default()),
+                instance: None,
+            })
+            .id();
+        let figure = app.world_mut().spawn_empty().add_child(mesh).id();
+        gore_actor(&mut app).figure = true;
+        gore_actor(&mut app).gore = Some(0.5);
+        app.update();
+        assert!(app.world().get::<bevy::mesh::MeshTag>(mesh).is_none(), "no model");
+        gore_actor(&mut app).entity = Some(figure);
+        gore_actor(&mut app).gore = None;
+        app.update();
+        assert!(app.world().get::<bevy::mesh::MeshTag>(mesh).is_none(), "no level yet");
     }
 
     /// `ActionTogglePhysics::Update` (0x007CFC90) switches the cloth of the model `Actor::GetEntity` (0x007CF410) gives, its
