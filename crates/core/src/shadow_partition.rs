@@ -632,6 +632,60 @@ mod tests {
         assert!(flipped > 0.0);
     }
 
+    /// BuildLightSpaceHull 0x00453680 (0x00453689 to 0x0045369D): the margin is the hull's own depth toward the sun
+    /// (+0x288 less +0x298) times [`NEAR_MARGIN`] (+0x6AC), under a slanted sun as under a straight one.
+    #[test]
+    fn build_light_space_hull_0x00453680_gives_the_hulls_depth_times_the_near_margin() {
+        let axes = set_light_direction(Vec3::new(1.0, -1.0, -2.0));
+        let (hull, margin) = build_light_space_hull(&axes, &slice_corners());
+        let depth = hull.max.z - hull.min.z;
+        assert!(
+            depth > 2.0,
+            "the slanted sun sees the slice deeper than its 2 m: {depth}"
+        );
+        assert_eq!(margin, depth * NEAR_MARGIN);
+    }
+
+    /// BuildLightSpaceHull 0x00453680 (FABS at 0x004536AB): the margin is never negative, whichever way the sun's frame
+    /// faces the slice, and a slice flat toward the sun gives none.
+    #[test]
+    fn build_light_space_hull_0x00453680_makes_the_margin_positive() {
+        let corners = slice_corners();
+        for going in [
+            Vec3::new(0.3, 0.2, -1.0),
+            Vec3::new(-0.3, 0.5, 1.0),
+            Vec3::new(2.0, -1.0, -0.5),
+        ] {
+            let (hull, margin) = build_light_space_hull(&set_light_direction(going), &corners);
+            assert!(margin >= 0.0, "{going:?}");
+            assert_eq!(margin, ((hull.max.z - hull.min.z) * NEAR_MARGIN).abs());
+        }
+        let flat = corners.map(|c| Vec3::new(c.x, c.y, 0.0));
+        let (_, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &flat);
+        assert_eq!(margin, 0.0);
+    }
+
+    /// BuildLightSpaceHull 0x00453680 (0x004536BB to 0x004536F8, the floats at 0x00AE7124 and 0x00AE7120): the casters'
+    /// box starts inverted at 1e33, x and y and the far side of z (+0x518) high, the maxes and z's sun side (+0x508) low.
+    #[test]
+    fn build_light_space_hull_0x00453680_starts_the_casters_box_empty() {
+        assert_eq!(EMPTY.min, splat(1.0e33));
+        assert_eq!(EMPTY.max, splat(-1.0e33));
+    }
+
+    /// BuildLightSpaceHull 0x00453680 then AddSphere 0x00452570 (0x00452768 reads +0x6B0): the frame's margin is how far
+    /// the casters' sun side may pass the hull, and no further.
+    #[test]
+    fn build_light_space_hull_0x00453680_gives_add_sphere_its_margin() {
+        let (hull, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &slice_corners());
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &hull, margin, Vec3::new(2.0, 0.0, 50.0), 1.0);
+        assert_eq!(box_.max.z, hull.max.z + margin);
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &hull, margin, Vec3::new(2.0, 0.0, 2.0), 1.0);
+        assert_eq!(box_.max.z, 3.0, "within the margin the sphere's own side");
+    }
+
     /// 0x004536BB to 0x004536F8: the casters' box starts at inverted extremes of 1e33, so the first sphere inside the hull
     /// is the box, exactly.
     #[test]
