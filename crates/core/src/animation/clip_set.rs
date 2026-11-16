@@ -976,4 +976,160 @@ mod tests {
             assert!(t != WeightTween::at(1.0), "blend {blend}: not set at once");
         }
     }
+
+    /// A blend curve that is the line y = x over 0.3 s: its x and y both 0.3 s.
+    const LINE: [(f32, f32); 4] = [(0.0, 0.0), (0.1, 0.1), (0.2, 0.2), (0.3, 0.3)];
+    /// A blend curve whose time is the smoothstep of s over 0.3 s (x = 0.3 (3 s s - 2 s s s)) and whose weight is 0.3 s, so the
+    /// search's answer depends on its bracket.
+    const EASED_TIME: [(f32, f32); 4] = [(0.0, 0.0), (0.0, 0.1), (0.3, 0.2), (0.3, 0.3)];
+    /// Fixture: the tolerance of a curve's weight.
+    const CURVE_EPSILON: f32 = 1e-5;
+
+    /// 0x008151F7: a tween at rest returns its weight, however long the step.
+    #[test]
+    fn update_0x008151f0_at_rest_the_weight_stays() {
+        let mut t = WeightTween::at(0.4);
+        assert_eq!(t.update(1.0), 0.4);
+        assert_eq!(t.update(100.0), 0.4);
+        assert_eq!(t, WeightTween::at(0.4));
+    }
+
+    /// 0x0081546D: mode 1 is (1 - u) start + u target, u the elapsed time times the rate.
+    #[test]
+    fn update_0x008151f0_a_linear_fade_is_the_line_at_the_share_of_time() {
+        let mut up = WeightTween::at(0.0);
+        up.set_linear_rate(1.0, 1.0);
+        assert!((up.update(0.25) - 0.25).abs() < EPSILON);
+        let mut down = WeightTween::at(1.0);
+        down.set_linear_rate(0.5, 1.0);
+        assert!((down.update(0.25) - 0.75).abs() < EPSILON);
+    }
+
+    /// 0x00815451: mode 2 shapes u by (3 - 2u) u u: slow at both ends, half way at half the time.
+    #[test]
+    fn update_0x008151f0_an_eased_fade_is_the_smoothstep() {
+        let mut t = WeightTween::at(0.0);
+        t.set_eased(1.0, 1.0);
+        assert!((t.update(QUARTER) - QUARTER_SHAPED).abs() < EPSILON);
+        assert!((t.update(QUARTER) - 0.5).abs() < EPSILON);
+        assert!((t.update(QUARTER) - (1.0 - QUARTER_SHAPED)).abs() < EPSILON);
+    }
+
+    /// 0x00815435, 0x00815440: a share of 1 or more is `SetImmediate` of the target, exactly, and held at rest.
+    #[test]
+    fn update_0x008151f0_a_share_of_one_sets_the_target_at_rest() {
+        let mut linear = WeightTween::at(0.0);
+        linear.set_linear_rate(1.0, 2.0);
+        assert_eq!(linear.update(1.0), 1.0, "no overshoot past the share of 1");
+        assert_eq!(linear, WeightTween::at(1.0));
+        assert_eq!(linear.update(1.0), 1.0);
+
+        let mut eased = WeightTween::at(0.0);
+        eased.set_eased(1.0, 1.0);
+        assert_eq!(eased.update(1.0), 1.0, "a share of exactly 1");
+        assert_eq!(eased, WeightTween::at(1.0));
+    }
+
+    /// 0x0081542A: a share of 0 or below leaves the weight: no time stepped, or a rate of 0 or below.
+    #[test]
+    fn update_0x008151f0_a_share_of_zero_or_below_leaves_the_weight() {
+        let mut t = WeightTween::at(0.25);
+        t.set_linear_rate(1.0, 1.0);
+        assert_eq!(t.update(0.0), 0.25);
+        let mut e = WeightTween::at(0.25);
+        e.set_eased(1.0, 1.0);
+        assert_eq!(e.update(0.0), 0.25);
+        for blend in [0.0, -1.0] {
+            let mut l = WeightTween::at(0.25);
+            l.set_linear_rate(1.0, blend);
+            assert_eq!(l.update(1.0), 0.25, "linear, blend {blend}");
+            let mut e = WeightTween::at(0.25);
+            e.set_eased(1.0, blend);
+            assert_eq!(e.update(1.0), 0.25, "eased, blend {blend}");
+        }
+    }
+
+    /// 0x00815239: a curve with no time gone moves nothing.
+    #[test]
+    fn update_0x008151f0_a_curve_moves_only_after_time() {
+        let mut t = WeightTween::at(0.5);
+        t.set_curve(SLOPE, false);
+        assert_eq!(t.update(0.0), 0.5);
+        assert_eq!(t.update(0.0), 0.5);
+        assert_eq!(t.update(SMALL_STEP), 0.8, "time gone: the curve's weight");
+    }
+
+    /// 0x0081524C, 0x00815259, 0x00815279: from the last point's time on, the weight is that point's, one minus it for the
+    /// incoming clip, at rest and held.
+    #[test]
+    fn update_0x008151f0_a_curve_ended_is_its_last_weight_at_rest() {
+        let mut out = WeightTween::at(1.0);
+        out.set_curve(SLOPE, false);
+        assert_eq!(out.update(1.0), 0.2, "at the last point's time exactly");
+        assert_eq!(out, WeightTween::at(0.2));
+        assert_eq!(out.update(5.0), 0.2);
+        let mut inc = WeightTween::at(0.0);
+        inc.set_curve(SLOPE, true);
+        assert_eq!(inc.update(2.0), 1.0 - 0.2);
+        assert_eq!(inc, WeightTween::at(1.0 - 0.2));
+    }
+
+    /// 0x0081528D on: before its end a curve's weight is y(s) for the s the false-position search finds for x(s) = the time,
+    /// its bracket from s = 0 at `time - dt` to s = 1 at the last x, a miss above 0 moving the low end; one minus it incoming.
+    #[test]
+    fn update_0x008151f0_a_curve_is_searched_by_false_position() {
+        let mut line = WeightTween::at(0.0);
+        line.set_curve(LINE, false);
+        assert!(
+            (line.update(0.15) - 0.15).abs() < CURVE_EPSILON,
+            "x = 0.15 is s = 0.5, y = 0.15"
+        );
+        let mut inc = WeightTween::at(0.0);
+        inc.set_curve(LINE, true);
+        assert!((inc.update(0.15) - 0.85).abs() < CURVE_EPSILON);
+
+        // 0.05 then 0.1: the bracket's low x is 0.15 - 0.1 = 0.05 (not the curve's 0), so the first guess is s = 0.4 at
+        // x = 0.1056, a miss of 0.0444 that moves the low end; the second, s = 0.537037 at x = 0.166636, misses by less than
+        // the threshold, and the weight is 0.3 s.
+        let mut t = WeightTween::at(0.0);
+        t.set_curve(EASED_TIME, false);
+        assert!((t.update(0.05) - 0.05).abs() < CURVE_EPSILON);
+        let w = t.update(0.1);
+        assert!((w - 0.161_111).abs() < CURVE_EPSILON, "{w}");
+    }
+
+    /// 0x008152C8 and 0x00C12420: the search runs only for a step above [`CURVE_SEARCH_THRESHOLD`]; one no longer gives the
+    /// weight at s = 0, the first point's.
+    #[test]
+    fn update_0x008151f0_a_short_step_does_not_search_the_curve() {
+        let mut short = WeightTween::at(0.0);
+        short.set_curve(SLOPE, false);
+        assert_eq!(short.update(CURVE_SEARCH_THRESHOLD), 0.8, "the first point's weight");
+        let mut line = WeightTween::at(0.5);
+        line.set_curve(LINE, false);
+        assert_eq!(line.update(CURVE_SEARCH_THRESHOLD), 0.0, "y at s = 0, not at x = 1/30");
+        let mut long = WeightTween::at(0.5);
+        long.set_curve(LINE, false);
+        assert!(
+            (long.update(0.05) - 0.05).abs() < CURVE_EPSILON,
+            "a longer step searches"
+        );
+    }
+
+    /// 0x00815215: the elapsed time adds up over the steps; the share and the curve's time are from the fade's start.
+    #[test]
+    fn update_0x008151f0_the_elapsed_time_adds_up() {
+        let mut e = WeightTween::at(0.0);
+        e.set_eased(1.0, 1.0);
+        e.update(QUARTER);
+        assert!(
+            (e.update(QUARTER) - 0.5).abs() < EPSILON,
+            "the smoothstep at a half, not two quarters' shares"
+        );
+        let mut c = WeightTween::at(0.0);
+        c.set_curve(LINE, false);
+        assert!((c.update(0.15) - 0.15).abs() < CURVE_EPSILON);
+        assert_eq!(c.update(0.15), 0.3, "0.3 s in all: the curve's end");
+        assert_eq!(c, WeightTween::at(0.3));
+    }
 }
