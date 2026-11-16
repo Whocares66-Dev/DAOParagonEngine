@@ -315,30 +315,41 @@ fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let (kind_number, file) = if kind == "manual" {
-            let slot = param(&params, "slot").and_then(Value::as_i64).unwrap_or(1);
-            (0, format!("slot_{slot}"))
+        let slot = param(&params, "slot").and_then(Value::as_i64).unwrap_or(1) as i32;
+        let character = {
+            let w = &world.resource::<ScriptWorld>().0;
+            w.get(w.hero())
+                .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+                .unwrap_or_default()
+        };
+        // The manual save's message carries its slot; the autosave's is the proxy's (+0x7C), given here.
+        let manual = kind == "manual";
+        let kind_number = if manual {
+            paragon_core::screens::SAVE_KIND_MANUAL
         } else {
-            let character = {
-                let w = &world.resource::<ScriptWorld>().0;
-                w.get(w.hero())
-                    .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
-                    .unwrap_or_default()
-            };
-            let slot = param(&params, "slot").and_then(Value::as_u64).unwrap_or(1) as u32;
-            (1, paragon_core::panels::saves::autosave_name(&character, slot))
+            paragon_core::screens::SAVE_KIND_AUTO
         };
-        let what = crate::save::saving::SaveAsk {
-            kind: kind_number,
-            file: file.clone(),
-            name,
+        let file_of = |slot: i32| {
+            if manual {
+                paragon_core::panels::saves::stem(slot)
+            } else {
+                paragon_core::panels::saves::autosave_name(&character, slot as u32)
+            }
         };
+        let file = file_of(slot);
         // As the game's handler does (0x006D1C60), a save its gate refuses is not taken (and said so here); `ignore_save_gate`
         // takes it anyway, for tests of a state the game never offers a save in.
         let taken = if param(&params, "ignore_save_gate").and_then(Value::as_bool) == Some(true) {
+            let what = crate::save::saving::SaveAsk {
+                kind: kind_number,
+                file: file.clone(),
+                name,
+            };
             crate::save::saving::ask_ignoring_gate(world, what)
+        } else if manual {
+            crate::save::saving::ask(world, kind_number, slot, -1, file_of, name)
         } else {
-            crate::save::saving::ask(world, what)
+            crate::save::saving::ask(world, kind_number, -1, slot, file_of, name)
         };
         return Ok(json!({
             "asked": kind, "file": file, "taken": taken,

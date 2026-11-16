@@ -96,20 +96,46 @@ impl Plugin for SavingPlugin {
     }
 }
 
-/// A save asked for: `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60) gates it (`screens::save_allowed`: no manual
-/// or quick save in combat, a conversation, a cutscene, the death screen, a movie, loading or a training session; no save of
-/// the first three kinds while a switch to loading waits or a save is under way) and says nothing when it refuses (the
-/// player's cue is the greyed Save, `SaveLoad.SavingEnabled`). Whether it was asked for.
-pub fn ask(world: &mut World, what: SaveAsk) -> bool {
-    paragon_core::screens::handle_message_save_game_message(&mut world.resource_mut::<ScriptWorld>().0, what.kind);
-    if !paragon_core::screens::save_allowed(&world.resource::<ScriptWorld>().0, what.kind) {
-        info!(
-            "save: {} refused (kind {}): the game does not allow it now",
-            what.file, what.kind
-        );
+/// A `SaveGameMessage` of `kind` and `slot` sent to the proxy: `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60,
+/// core's `screens::handle_message_save_game_message`) gates it and gives the slot from `slot` or the proxy's `proxy_slot`
+/// for the kind (no manual or quick save in combat, a conversation, a cutscene, the death screen, a movie, loading or a
+/// training session; no save but the post-campaign one while a save is asked for or under way, the controller's gate
+/// 0x006CB740 here), and says nothing when it refuses (the player's cue is the greyed Save, `SaveLoad.SavingEnabled`).
+/// `file` names the save's file for the slot given, `name` is the description it is begun with. Once begun, the handler's
+/// tail (`Tree::save_game_begun`): the description emptied and the proxy's mode 0. Whether it was asked for.
+pub fn ask(
+    world: &mut World,
+    kind: i32,
+    slot: i32,
+    proxy_slot: i32,
+    file: impl FnOnce(i32) -> String,
+    name: String,
+) -> bool {
+    if kind != paragon_core::screens::SAVE_KIND_POST_CAMPAIGN && world.resource::<Saving>().busy() {
+        info!("save: refused (kind {kind}), a save is under way");
         return false;
     }
-    ask_ignoring_gate(world, what)
+    let begun = {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        paragon_core::screens::handle_message_save_game_message(&mut script.0, kind, slot, proxy_slot)
+    };
+    let Some(slot) = begun else {
+        info!("save: refused (kind {kind}, slot {slot}): the game does not allow it now");
+        return false;
+    };
+    let what = SaveAsk {
+        kind,
+        file: file(slot),
+        name,
+    };
+    if !ask_ignoring_gate(world, what) {
+        return false;
+    }
+    #[cfg(feature = "gui")]
+    if let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() {
+        tree.0.lock().unwrap().save_game_begun(); // 0x006D1E1D, SetMode(0) at 0x006D1E23
+    }
+    true
 }
 
 /// [`ask`] without the handler's gate, for the remote control's tests (`paragon/save` with `ignore_save_gate`): a save in a
@@ -302,7 +328,9 @@ fn write_json(world: &mut World, run: &Run) {
 #[cfg_attr(not(any(feature = "gui", feature = "remote")), allow(dead_code))]
 pub fn quicksave(world: &mut World) -> bool {
     let what = quicksave_ask(world);
-    ask(world, what)
+    // The proxy's +0x8C as its listing leaves it: the quicksave's one slot.
+    let one = paragon_core::screens::SINGLE_SAVE_SLOT;
+    ask(world, what.kind, -1, one, |_| what.file, what.name)
 }
 
 /// [`quicksave`] without the gate ([`ask_ignoring_gate`]).
@@ -348,6 +376,29 @@ mod tests {
             file: "slot".into(),
             name: "a name".into(),
         }
+    }
+
+    /// 0x006D1CF6 and 0x006D1E0C: a manual save of slot -1 is begun at the open slot, with the description it was given.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_manual_save_begun_at_the_open_slot_with_its_name() {
+        let mut world = app_world();
+        let file = paragon_core::panels::saves::stem;
+        assert!(ask(&mut world, 0, -1, 3, file, "a name".into()));
+        let want = SaveAsk {
+            kind: 0,
+            file: "slot_3".into(),
+            name: "a name".into(),
+        };
+        assert_eq!(world.resource::<Saving>().asked, Some(want));
+    }
+
+    /// 0x006D1D02: a refused save is not begun, and nothing is asked of the loading mode.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_refused_save_is_not_begun() {
+        let mut world = app_world();
+        let file = paragon_core::panels::saves::stem;
+        assert!(!ask(&mut world, 0, -1, -1, file, "a name".into()));
+        assert!(world.resource::<Saving>().asked.is_none());
     }
 
     /// 0x005D8004 before 0x005D8056: the presave runs while the save has not begun. BeginSave only files the request

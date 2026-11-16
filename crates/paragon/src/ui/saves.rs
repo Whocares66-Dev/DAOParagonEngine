@@ -530,7 +530,8 @@ pub struct SaveJob {
     load: Option<String>,
     /// The character, slot and kind the load is of, where the message gave them (`LoadGameFromSlot`'s arguments).
     load_as: Option<(String, i32, i32)>,
-    save: Option<(i32, String)>,
+    /// The `SaveGameMessage`'s slot, the proxy's open slot (+0x6C) and the description, for a manual save.
+    save: Option<(i32, i32, String)>,
     /// An own save's stem.
     delete: Option<String>,
     /// An own save of the original's format, by its load name (`own:<hero>/<slot>`).
@@ -624,22 +625,17 @@ pub fn message(
                 None => warn!("save screen: no save at slot {slot} kind {kind}"),
             }
         }
-        // `<slot>`: -1 a new one; the name is what the movie wrote to `SaveLoad.SaveName`.
+        // `<slot>`: -1 a new one, which takes the open slot; the name is what the movie wrote to `SaveLoad.SaveName`. The
+        // handler's rules (0x006D1C60) are `saving::ask`'s.
         "SaveLoad.SaveGame" => {
             let slot = n.first().copied().unwrap_or(-1);
-            let (open, text) = {
-                let t = tree.0.lock().unwrap();
-                (
-                    t.saves.open_slot,
-                    t.written.get("SaveLoad.SaveName").cloned().unwrap_or_default(),
-                )
-            };
-            let slot = if slot < 0 { open } else { slot };
-            if slot <= 0 {
-                warn!("save screen: no free slot");
-            } else {
-                job.save = Some((slot, text));
-            }
+            let t = tree.0.lock().unwrap();
+            let text = t
+                .written
+                .get(paragon_core::gui_tree::Tree::SAVE_NAME)
+                .cloned()
+                .unwrap_or_default();
+            job.save = Some((slot, t.saves.open_slot, text));
         }
         "SaveLoad.DeleteSaveGame" => {
             let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
@@ -788,18 +784,11 @@ pub fn run_jobs(world: &mut World) {
         delete_own_slot(&load);
         refresh_world(world);
     }
-    if let Some((slot, text)) = job.save {
-        // A save with no name of its own lists as its area (`list_name`). The handler's own refusals (saving off in GM_DEAD)
-        // are made as it is written.
+    if let Some((slot, open, text)) = job.save {
+        // A save with no name of its own lists as its area (`list_name`).
         close_screens(world);
-        crate::save::saving::ask(
-            world,
-            crate::save::saving::SaveAsk {
-                kind: 0,
-                file: stem(slot),
-                name: text,
-            },
-        );
+        let manual = paragon_core::screens::SAVE_KIND_MANUAL;
+        crate::save::saving::ask(world, manual, slot, open, stem, text);
     }
     if let Some(name) = job.load {
         close_screens(world);

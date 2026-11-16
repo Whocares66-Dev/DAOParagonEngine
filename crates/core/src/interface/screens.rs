@@ -447,6 +447,20 @@ impl Tree {
         true
     }
 
+    /// The save screen's description as the movie wrote it (`SaveLoad.SaveName`, the proxy's +0x10C): the name a manual save
+    /// is begun with.
+    pub const SAVE_NAME: &str = "SaveLoad.SaveName";
+
+    /// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60) once its save is begun
+    /// ([`crate::screens::handle_message_save_game_message`] gave the slot, `BeginSave` 0x005D7FC0 called at 0x006D1E0C):
+    /// the description (+0x10C, [`Tree::SAVE_NAME`]) set to the empty string (slot 0x54 at 0x006D1E1D), then
+    /// `SetMode(0)` (0x006D1A50, the CALL at 0x006D1E23: the mode 0 and the saves cleared). A kind other than 0 also empties
+    /// the description before the save (0x006D1DEC), which is why only a manual save is begun with one.
+    pub fn save_game_begun(&mut self) {
+        self.written.insert(Self::SAVE_NAME.to_owned(), String::new());
+        self.saves.set_mode(crate::panels::saves::MODE_NONE, None, |_| {});
+    }
+
     /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
     /// world they were over: the loot panel's container, the store, the party picker, the Chanter's board.
     pub fn close_screens(&mut self) {
@@ -1846,5 +1860,24 @@ mod tests {
         assert!(!t.any_screen());
         assert!(t.store.is_none() && t.container.is_none() && t.picker.is_none() && t.chanters.is_none());
         assert_eq!(t.saves.mode, 0);
+    }
+
+    /// `HandleMessage_SaveGameMessage` (0x006D1C60) once its save is begun: the description emptied (0x006D1E1D), then
+    /// `SetMode(0)` (0x006D1E23): the mode 0, the list emptied and the open slot -1. The hero chosen stays.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_begun_empties_the_name_and_sets_mode_0() {
+        let mut t = Tree::default();
+        t.written
+            .insert(Tree::SAVE_NAME.to_owned(), "Before the Landsmeet".to_owned());
+        t.saves.mode = crate::panels::saves::MODE_SAVE;
+        t.saves.open_slot = 4;
+        t.saves.hero = "Surana".to_owned();
+        t.saves.files.push(crate::views::SaveEntry::default());
+        t.save_game_begun();
+        assert_eq!(t.written.get(Tree::SAVE_NAME).map(String::as_str), Some(""));
+        assert_eq!(t.saves.mode, crate::panels::saves::MODE_NONE);
+        assert!(t.saves.files.is_empty());
+        assert_eq!(t.saves.open_slot, crate::views::SaveView::CLEARED_SLOT);
+        assert_eq!(t.saves.hero, "Surana");
     }
 }

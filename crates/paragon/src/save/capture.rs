@@ -1550,13 +1550,14 @@ pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
             .unwrap_or_default()
     };
     if world.get_resource::<crate::save::saving::Saving>().is_some() {
+        // SaveGameMessage slot -1, kind 3 (`case 3` of 0x006D1C60); the proxy's +0x9C as its listing leaves it, the one slot.
         crate::save::saving::ask(
             world,
-            crate::save::saving::SaveAsk {
-                kind: 3, // SaveGameMessage kind 3, `case 3` of 0x006D1C60
-                file: post_campaign_name(&character),
-                name: String::new(),
-            },
+            paragon_core::screens::SAVE_KIND_POST_CAMPAIGN,
+            -1,
+            paragon_core::screens::SINGLE_SAVE_SLOT,
+            |_| post_campaign_name(&character),
+            String::new(),
         );
     }
 }
@@ -1608,15 +1609,16 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
                 .unwrap_or_default()
         }
     };
-    let name = autosave_name(&character, autosave_slot(&character, file));
+    // The proxy's +0x7C as its listing leaves it (0x006D0A50).
+    let slot = autosave_slot(&character, file) as i32;
     if world.get_resource::<crate::save::saving::Saving>().is_some() {
         crate::save::saving::ask(
             world,
-            crate::save::saving::SaveAsk {
-                kind: 1,
-                file: name,
-                name: String::new(),
-            },
+            paragon_core::screens::SAVE_KIND_AUTO,
+            -1,
+            slot,
+            |slot| autosave_name(&character, slot as u32),
+            String::new(),
         );
     }
 }

@@ -354,29 +354,67 @@ pub const MANUAL_SAVE_CLICK: i32 = 0x46;
 pub const QUICK_SAVE_CLICK: i32 = 0x47;
 /// A `SaveGameMessage`'s kind for a manual save: case 0 of the handler's switch (`JMP [EBX*4 + 0x6D1E4C]` at 0x006D1CB3).
 pub const SAVE_KIND_MANUAL: i32 = 0;
+/// A `SaveGameMessage`'s kind for an autosave: case 1 of the handler's switch (`JMP [EBX*4 + 0x6D1E4C]` at 0x006D1CB3).
+pub const SAVE_KIND_AUTO: i32 = 1;
 /// A `SaveGameMessage`'s kind for a quick save: case 2 of the handler's switch (`JMP [EBX*4 + 0x6D1E4C]` at 0x006D1CB3).
 pub const SAVE_KIND_QUICK: i32 = 2;
+/// The last slot a manual save may go to (`CMP EBP, 0x1F4; JA` at 0x006D1D02, unsigned): a slot of 0 is taken (the free
+/// slot [`crate::panels::saves::free_manual_slot`] leaves where all 500 are used), a negative one is not.
+pub const MANUAL_SAVE_SLOT_MAX: u32 = 0x1F4;
+/// The one slot of the quick save and of the post-campaign save: the proxy's +0x8C must be it (`LEA EDX, [EBP - 1]` at
+/// 0x006D1D9D) and its +0x9C too (0x006D1DBB), and kind 3 saves at it whatever +0x9C held.
+pub const SINGLE_SAVE_SLOT: i32 = 1;
 /// A `SaveGameMessage`'s kind for the post-campaign save (`SaveGamePostCampaign`, case 3 of the handler's switch), which
 /// `CCModule::WriteToSave` tests in the loading mode's data (`CMP dword ptr [EAX + 0xc], 0x3` at 0x005FED7A).
 pub const SAVE_KIND_POST_CAMPAIGN: i32 = 3;
 
-/// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60)'s click: once the controller's gate lets saves and loads
-/// ([`crate::may_autosave`], `CanSaveOrLoad` 0x006CB740), a manual save (0) or a quick save (2) plays `sound_gui`'s "Click"
-/// before any of its own tests, so the click is heard even where the save is then refused (saving turned off in combat or a
-/// conversation). An autosave (1) and the post-campaign save (3) play none.
-pub fn handle_message_save_game_message(world: &mut World, kind: i32) {
-    if !crate::may_autosave(world) {
-        return;
+/// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60): the slot `CClientExoApp::BeginSave` (0x005D7FC0, the CALL
+/// at 0x006D1E0C) is given for a `SaveGameMessage` of `kind` and `slot`, none where the save is refused. `proxy_slot` is the
+/// proxy's slot attribute the kind reads once its saves are listed (`ChooseHeroAndRefreshSaves` 0x006D15D0 for the kinds 1
+/// to 3): the open slot (+0x6C, [`crate::views::SaveView::open_slot`]) for kind 0, the autosave's (+0x7C) for 1, the
+/// quicksave's (+0x8C) for 2 and the post-campaign save's (+0x9C) for 3.
+/// - Every kind but 3 asks the controller's gate first ([`crate::may_autosave`], `CanSaveOrLoad` 0x006CB740, the `JNZ` at
+///   0x006D1CA1): shut, nothing, not even the click.
+/// - A manual save (0) and a quick save (2) then play `sound_gui`'s "Click" (rows [`MANUAL_SAVE_CLICK`] and
+///   [`QUICK_SAVE_CLICK`]) before any of their own tests, so the click is heard where the save is then refused.
+/// - Kind 0 takes the message's slot, or the open slot for a negative one (`JGE` at 0x006D1CF6), up to
+///   [`MANUAL_SAVE_SLOT_MAX`] compared unsigned; kind 1 the autosave slot, 1 to [`crate::panels::saves::AUTOSAVE_SLOTS`]
+///   (0x006D1D38, 0x006D1D41); kind 2 the quicksave slot, which must be [`SINGLE_SAVE_SLOT`]; kind 3 that slot as well, where
+///   +0x9C is it. Another kind does nothing (`JA` at 0x006D1CAD).
+/// - The manual and quick saves last need [`saving_enabled`] (+0x5C, `GetByte_0xC` at 0x006D1D11).
+///
+/// The rest of the handler, once the slot passes, is the caller's: the save begun (`BeginSave` with the message's name and the
+/// proxy's description), then [`crate::gui_tree::Tree::save_game_begun`].
+pub fn handle_message_save_game_message(world: &mut World, kind: i32, slot: i32, proxy_slot: i32) -> Option<i32> {
+    if kind != SAVE_KIND_POST_CAMPAIGN && !crate::may_autosave(world) {
+        return None;
     }
-    let row = match kind {
-        SAVE_KIND_MANUAL => MANUAL_SAVE_CLICK,
-        SAVE_KIND_QUICK => QUICK_SAVE_CLICK,
-        _ => return,
+    let click = match kind {
+        SAVE_KIND_MANUAL => Some(MANUAL_SAVE_CLICK),
+        SAVE_KIND_QUICK => Some(QUICK_SAVE_CLICK),
+        _ => None,
     };
-    world
-        .interface
-        .sounds
-        .push(crate::interface::sound::SoundRequest::Gui { row, column: "Click" });
+    if let Some(row) = click {
+        world
+            .interface
+            .sounds
+            .push(crate::interface::sound::SoundRequest::Gui { row, column: "Click" });
+    }
+    let slot = match kind {
+        SAVE_KIND_MANUAL => {
+            let slot = if slot < 0 { proxy_slot } else { slot };
+            (slot as u32 <= MANUAL_SAVE_SLOT_MAX).then_some(slot)
+        }
+        SAVE_KIND_AUTO => {
+            let slots = 1..=crate::panels::saves::AUTOSAVE_SLOTS as i32;
+            slots.contains(&proxy_slot).then_some(proxy_slot)
+        }
+        SAVE_KIND_QUICK | SAVE_KIND_POST_CAMPAIGN => (proxy_slot == SINGLE_SAVE_SLOT).then_some(SINGLE_SAVE_SLOT),
+        _ => None,
+    }?;
+    // The gate again with the +0x5C byte for the manual and quick saves (0x006D1D11); the autosave and the
+    // post-campaign save pass as they reached here.
+    save_allowed(world, kind).then_some(slot)
 }
 
 /// What dialogue mode does with the game's pause (`GameModeDialog::Enter` 0x0068FE40, `Leave` 0x006910D0): the enter keeps the
@@ -1249,8 +1287,8 @@ mod tests {
             assert!(save_allowed(&w, 1) && save_allowed(&w, 3), "{mode:?}");
             // The click comes first, past the controller's gate alone: a manual save refused here is still heard.
             w.interface.sounds.clear();
-            handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL);
-            handle_message_save_game_message(&mut w, 1);
+            assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, -1, 1), None);
+            assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_AUTO, -1, 1), Some(1));
             assert_eq!(
                 w.interface.sounds,
                 [crate::interface::sound::SoundRequest::Gui {
@@ -1590,6 +1628,180 @@ mod tests {
         w.begin_loading(3);
         assert!(!save_allowed(&w, 0) && !save_allowed(&w, 1) && !save_allowed(&w, 2));
         assert!(save_allowed(&w, 3));
+    }
+
+    fn clicks(w: &World) -> Vec<i32> {
+        w.interface
+            .sounds
+            .iter()
+            .filter_map(|s| match s {
+                crate::interface::sound::SoundRequest::Gui { row, column: "Click" } => Some(*row),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 0x006D1C9C / 0x006D1CA1: a shut gate (a save under way) leaves kinds 0 to 2 with no save and no click.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_shut_gate_does_nothing_for_kinds_0_to_2() {
+        let mut w = World::default();
+        w.begin_loading(3);
+        for kind in [SAVE_KIND_MANUAL, SAVE_KIND_AUTO, SAVE_KIND_QUICK] {
+            assert_eq!(
+                handle_message_save_game_message(&mut w, kind, 1, 1),
+                None,
+                "kind {kind}"
+            );
+        }
+        assert!(clicks(&w).is_empty());
+    }
+
+    /// `CMP EBX, 3` at 0x006D1C9E: the post-campaign save passes a shut gate and is begun at slot 1.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_post_campaign_save_skips_the_gate() {
+        let mut w = World::default();
+        w.begin_loading(3);
+        let got = handle_message_save_game_message(&mut w, SAVE_KIND_POST_CAMPAIGN, -1, SINGLE_SAVE_SLOT);
+        assert_eq!(got, Some(SINGLE_SAVE_SLOT));
+        assert!(clicks(&w).is_empty());
+    }
+
+    /// 0x006D1CCD: the manual save's click comes before its tests: heard for a refused slot and with saving off.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_manual_save_clicks_before_its_tests() {
+        let mut w = World::default();
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, -1, -1), None);
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Combat, true);
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, 3, 1), None);
+        assert_eq!(clicks(&w), [MANUAL_SAVE_CLICK, MANUAL_SAVE_CLICK]);
+    }
+
+    /// 0x006D1D62: the quick save's click comes before its tests; the autosave and the post-campaign save play none.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_quick_save_clicks_and_others_do_not() {
+        let mut w = World::default();
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_QUICK, -1, -1), None);
+        assert_eq!(clicks(&w), [QUICK_SAVE_CLICK]);
+        w.interface.sounds.clear();
+        handle_message_save_game_message(&mut w, SAVE_KIND_AUTO, -1, 2);
+        handle_message_save_game_message(&mut w, SAVE_KIND_POST_CAMPAIGN, -1, 1);
+        assert!(clicks(&w).is_empty());
+    }
+
+    /// `JGE` at 0x006D1CF6: the message's slot from 0 up is used as given; a negative one takes the open slot (+0x6C).
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_manual_slot_or_the_open_slot() {
+        let mut w = World::default();
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, 7, 3),
+            Some(7)
+        );
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, 0, 3),
+            Some(0)
+        );
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, -1, 3),
+            Some(3)
+        );
+    }
+
+    /// `CMP EBP, 0x1F4; JA` at 0x006D1D02, unsigned: 0 to 500 pass, 501 and a negative open slot do not.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_manual_slot_up_to_500_unsigned() {
+        let mut w = World::default();
+        let max = MANUAL_SAVE_SLOT_MAX as i32;
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, max, 1),
+            Some(max)
+        );
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, max + 1, 1),
+            None
+        );
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, -1, 0),
+            Some(0)
+        );
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, -1, -1), None);
+    }
+
+    /// 0x006D1D11: the manual and quick saves need SavingEnabled (+0x5C); combat and training turn it off.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_manual_and_quick_need_saving_enabled() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Combat, true);
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, 1, 1), None);
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_QUICK, -1, 1), None);
+        let mut w = World::default();
+        w.interface.training_mode = 3;
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, 1, 1), None);
+        w.interface.training_mode = 0;
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, 1, 1),
+            Some(1)
+        );
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_QUICK, -1, 1),
+            Some(1)
+        );
+    }
+
+    /// 0x006D1D38, 0x006D1D41: the autosave takes +0x7C, 1 to 4, whatever SavingEnabled says.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_autosave_slot_1_to_4() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Combat, true);
+        for slot in 1..=crate::panels::saves::AUTOSAVE_SLOTS as i32 {
+            assert_eq!(
+                handle_message_save_game_message(&mut w, SAVE_KIND_AUTO, -1, slot),
+                Some(slot)
+            );
+        }
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_AUTO, -1, 0), None);
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_AUTO, -1, 5), None);
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_AUTO, -1, -1), None);
+    }
+
+    /// 0x006D1D9D: the quick save only where +0x8C is 1, at slot 1, whatever the message's slot.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_quick_save_only_at_slot_1() {
+        let mut w = World::default();
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_QUICK, 9, 1),
+            Some(SINGLE_SAVE_SLOT)
+        );
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_QUICK, -1, 2), None);
+        assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_QUICK, -1, -1), None);
+    }
+
+    /// 0x006D1DBB: the post-campaign save only where +0x9C is 1, at slot 1.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_post_campaign_only_where_its_slot_is_1() {
+        let mut w = World::default();
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_POST_CAMPAIGN, 7, 1),
+            Some(SINGLE_SAVE_SLOT)
+        );
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_POST_CAMPAIGN, -1, -1),
+            None
+        );
+        assert_eq!(
+            handle_message_save_game_message(&mut w, SAVE_KIND_POST_CAMPAIGN, -1, 2),
+            None
+        );
+    }
+
+    /// `JA` at 0x006D1CAD: a kind above 3 does nothing, not even a click.
+    #[test]
+    fn handle_message_save_game_message_0x006d1c60_kind_above_3_does_nothing() {
+        let mut w = World::default();
+        assert_eq!(handle_message_save_game_message(&mut w, 4, 1, 1), None);
+        assert!(clicks(&w).is_empty());
     }
 
     #[test]
