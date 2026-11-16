@@ -178,7 +178,8 @@ pub fn step_emitter_over(
     // A mesh emitter's update (`ObjectNodeEmitterMesh<MeshParticle>::Update` 0x00583F80) writes no +0x3D0: its particles'
     // update reads it (`MeshParticle::Update` 0x005AC5E0, params +0xA0 with the params at +0x330, 0x005843DB) as the node's
     // constructor left it, 0 (`EmitterParameters` 0x0053E280, 0x0053E2C0), the maker copying the blueprint's into +0x3C0
-    // alone (0x00560AEC); only the sprite's update fills +0x3D0 from +0x3C0 (0x00553074-0x005530BE).
+    // alone (0x00560AEC); only the sprite's update (0x00553074-0x005530BE) and the physics emitter's (0x00553844-0x0055388E)
+    // fill +0x3D0 from +0x3C0.
     let mesh = is_mesh_emitter(emitter);
     let acceleration = if mesh {
         Vec3::ZERO
@@ -257,7 +258,10 @@ pub fn step_emitter_over(
                 // argument; PhysX 5's `PxActorFlag::eDISABLE_GRAVITY` set on the actor); otherwise the actor falls under
                 // the scene's gravity, whatever the value.
                 let gravity = if live.gravity <= 0.0 { 0.0 } else { 1.0 };
-                let world = live.world_acceleration + Vec3::new(0.0, 0.0, -PARTICLE_GRAVITY * gravity);
+                // `UpdateFromPhysics` (0x00554220) adds the params' +0xA0 (the node's +0x3D0, the params at +0x330 from
+                // 0x005524D2) in mode 5 (`PUSH 0x5` at 0x00554243, NX_ACCELERATION): the world acceleration as the physics
+                // emitter's update turned it by the object's orientation where it is object-space (0x00553844-0x0055388E).
+                let world = acceleration + Vec3::new(0.0, 0.0, -PARTICLE_GRAVITY * gravity);
                 let v = p.body + world * h;
                 let to = p.position + v * h;
                 let radius = set_actor_radius(&emitter.age_map, &live, p, scale);
@@ -2214,6 +2218,83 @@ mod tests {
         );
         assert!((p.body.z + PARTICLE_GRAVITY * 0.25).abs() < 1e-5, "{}", p.body.z);
         assert!((p.angle - 0.25 * std::f32::consts::TAU).abs() < 1e-5, "{}", p.angle);
+    }
+
+    /// Fixture: one step of 0.5 of a physics emitter with no gravity and a world axis acceleration of 1 along x, object
+    /// space where `object_space`, its object turned by `orientation`, over one particle of `size` aged 1, at rest, its
+    /// birth velocity 3 along z; the particle after it.
+    fn accelerated(object_space: bool, orientation: Quat, size: f32) -> Particle {
+        let emitter = Emitter {
+            world_axis_acceleration: [1.0, 0.0, 0.0],
+            object_space_acceleration: object_space,
+            ..physics_emitter()
+        };
+        let mut p = tagged(0.01, false);
+        p.age = 1.0;
+        p.size = size;
+        p.velocity = Vec3::new(0.0, 0.0, 3.0);
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles = vec![p];
+        let a = Default::default();
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.5,
+            a,
+            a,
+            a.pose(),
+            a.pose(),
+            orientation,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &EYE,
+        );
+        sim.particles[0]
+    }
+
+    /// `UpdateFromPhysics` 0x00554220 (`PUSH 0x5` at 0x00554243, NX_ACCELERATION): the world acceleration is added to the
+    /// actor as an acceleration, so its body gains it times the step, whatever the particle's size.
+    #[test]
+    fn update_from_physics_adds_the_world_acceleration_as_an_acceleration() {
+        let small = accelerated(false, Quat::IDENTITY, 1.0);
+        assert_eq!(small.body, Vec3::new(0.5, 0.0, 0.0));
+        let large = accelerated(false, Quat::IDENTITY, 4.0);
+        assert_eq!(large.body, small.body);
+    }
+
+    /// `UpdateFromPhysics` 0x00554220 adds the node's +0x3D0, which the physics emitter's update fills from +0x3C0 turned
+    /// by the object's orientation for an object-space acceleration (0x00553844-0x0055388E), as it is otherwise.
+    #[test]
+    fn update_from_physics_turns_an_object_space_acceleration() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let turned = accelerated(true, quarter, 1.0);
+        assert!(
+            (turned.body - Vec3::new(0.0, 0.5, 0.0)).length() < 1e-6,
+            "{:?}",
+            turned.body
+        );
+        let world = accelerated(false, quarter, 1.0);
+        assert_eq!(world.body, Vec3::new(0.5, 0.0, 0.0));
+    }
+
+    /// `UpdateFromPhysics` 0x00554220 (slot 0x8 at 0x0055425E, `GetTranslationDivW` 0x0053CA70): the particle's place is
+    /// the actor's, which its body carries: from rest, the step's new body times the step.
+    #[test]
+    fn update_from_physics_takes_the_place_from_the_actor() {
+        let p = accelerated(false, Quat::IDENTITY, 1.0);
+        assert_eq!(p.position, Vec3::new(0.25, 0.0, 0.0));
+    }
+
+    /// `UpdateFromPhysics` 0x00554220 reads back only the pose: the particle's velocity keeps its birth value while the
+    /// body's changes.
+    #[test]
+    fn update_from_physics_leaves_the_velocity_at_its_birth_value() {
+        let p = accelerated(false, Quat::IDENTITY, 1.0);
+        assert_eq!(p.velocity, Vec3::new(0.0, 0.0, 3.0));
+        assert_ne!(p.body, Vec3::ZERO);
     }
 
     /// A sprite spawn with 256 alive does nothing (`SpawnParticle`'s full test, 0x00552AFE); below it, one is born. The
