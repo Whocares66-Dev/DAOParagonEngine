@@ -1736,6 +1736,85 @@ mod tests {
         }
     }
 
+    /// The groups that allow the input (0x0088F750), by the rules `RegisterInputMessages` (0x006DC900) gives.
+    fn allowing(input: NumberedInput) -> Vec<Group> {
+        GROUP_RULES
+            .iter()
+            .filter(|(_, r)| *r == Rule::AllowInput(input))
+            .map(|(g, _)| *g)
+            .collect()
+    }
+
+    /// `BarInput` (0x0088F7B0) puts the input in the group's barred map (+0x18), which `BarsInput` (0x0088EC40) reads
+    /// before any allowing: with the group on, the input is stopped though every group that allows it is on too.
+    #[test]
+    fn bar_input_0x0088f7b0_stops_the_input_over_every_group_allowing_it() {
+        let mut barred = 0;
+        for (group, rule) in GROUP_RULES {
+            let Rule::BarInput(input) = *rule else { continue };
+            barred += 1;
+            let allowers = allowing(input);
+            assert!(!allowers.is_empty(), "{input:?}");
+            let without = on(&allowers);
+            assert!(without.allows_input(input), "{group:?} {input:?}");
+            let mut with = allowers.clone();
+            with.push(*group);
+            assert!(!on(&with).allows_input(input), "{group:?} {input:?}");
+        }
+        assert!(barred > 0);
+    }
+
+    /// Barring is membership, not a count: the insert (0x00842950) leaves a key already there as it was. Both effect
+    /// groups bar `MoveCharacterForward`; with both on, taking either off leaves it barred, and taking both off lets the
+    /// explore mode's allowing through again.
+    #[test]
+    fn bar_input_0x0088f7b0_barred_once_or_twice_is_barred_the_same() {
+        let input = NumberedInput::MoveCharacterForward;
+        for g in [Group::EffectDisableInput, Group::EffectDisableMovement] {
+            assert_eq!(
+                GROUP_RULES.iter().filter(|r| **r == (g, Rule::BarInput(input))).count(),
+                1,
+                "{g:?}"
+            );
+        }
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.push(Group::EffectDisableInput);
+        modes.push(Group::EffectDisableMovement);
+        assert!(!modes.allows_input(input));
+        modes.pop(Group::EffectDisableInput);
+        assert!(!modes.allows_input(input));
+        modes.push(Group::EffectDisableInput);
+        modes.pop(Group::EffectDisableMovement);
+        assert!(!modes.allows_input(input));
+        modes.pop(Group::EffectDisableInput);
+        assert!(modes.allows_input(input));
+    }
+
+    /// `BarInput` (0x0088F7B0) touches only the barred map: the group's allowed map (+4) and its byte +1 are left as
+    /// they were, so with the explore mode on, a barring group without byte +1 changes only the inputs it bars.
+    #[test]
+    fn bar_input_0x0088f7b0_leaves_the_groups_other_inputs() {
+        for group in Group::ALL {
+            let bars: Vec<NumberedInput> = GROUP_RULES
+                .iter()
+                .filter_map(|(g, r)| match r {
+                    Rule::BarInput(i) if *g == group => Some(*i),
+                    _ => None,
+                })
+                .collect();
+            if bars.is_empty() || GROUP_RULES.contains(&(group, Rule::BarOtherInputs)) {
+                continue;
+            }
+            let without = on(&[Group::GameModeExplore]);
+            let with = on(&[Group::GameModeExplore, group]);
+            for i in NumberedInput::ALL {
+                let expected = !bars.contains(&i) && (without.allows_input(i) || allowing(i).contains(&group));
+                assert_eq!(with.allows_input(i), expected, "{group:?} {i:?}");
+            }
+        }
+    }
+
     /// PostCutsceneInputFilter bars the main menu's toggle (made from a narrow string, 0x006E1598); TrainingTutorialMode
     /// bars the quicksave.
     #[test]

@@ -3083,11 +3083,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A6490,CSSubActionHandler::ShotPending,changed,True,,b11-1115-082204-49640,1.71,4.7
 0x007A66A0,CSSubActionHandler::Conjure,changed,True,,b5-1115-061314-49640,4.34,10.6
 0x007A69E0,CSSubActionHandler::TurnToObject,changed,True,,b11-1115-082204-49640,3.3,6.4
+0x007A6AF0,CSSubActionHandler::TurnToPoint,changed,True,,b4-1115-212505-7880,2.18,4.1
 0x007A6BA0,CSSubActionHandler::Turn,changed,True,,b11-1115-020320-44076,2.91,5.4
 0x007A6CA0,CSSubActionHandler::SetApproachGoal,changed,True,True,b5-1114-104351-26000,2.28,5.1
 0x007A6DA0,CSSubActionHandler::SyncEffectPlacement,changed,True,,b1-1114-213501-44076,2.81,5.4
 0x007A6EA0,CSSubActionHandler::InteractWithObject,changed,True,,b7-1115-011632-44076,3.11,7.1
 0x007A7290,CSSubActionHandler::PlayEffectOneShotPlaced,changed,True,,b6-1114-171342-32464,3.44,6.9
+0x007A7300,CSSubActionHandler::Execute,changed,False,,b4-1115-212505-7880,0.46,1.7
 0x007A7440,CSSubActionHandler::UseAbility,changed,True,,b6-1115-130708-39804,5.63,10.2
 0x007A78F0,CSSubActionHandler::UseObject,changed,True,,b5-1115-072737-49640,2.69,4.8
 0x007A83C0,CCItem::AddReservationIfAbsent,changed,False,,b8-1114-220224-44076,0.6,2.4
@@ -3476,6 +3478,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007F53C0,PartLookAtController::NormalizedToClipTime,changed,True,,b8-1115-201515-7880,1.25,3.1
 0x007F53E0,PartLookAtController::Update,changed,True,,b8-1115-201515-7880,6.35,13.7
 0x007F5A20,PartLookAtController::StartClips,changed,True,,b8-1115-201515-7880,3.2,5.1
+0x007F5BC0,PartLookAtController::PartLookAtController,changed,False,,b6-1115-212855-7880,0.44,1.2
+0x007F5C40,LookAt::PartConfig::Load,changed,False,,b6-1115-212855-7880,0.65,2.0
+0x007F62F0,LookAt::EnsureConfigsLoaded,changed,False,,b6-1115-212855-7880,0.53,1.8
+0x007F6350,LookAt::GetPartConfig,changed,False,,b6-1115-212855-7880,0.26,0.8
 0x007F6370,Orders::OrderReceived,same,False,,by-hand-1114,0.0,0.0
 0x007F6410,Orders::Attack,same,False,,by-hand-1114,0.0,0.0
 0x007F64C0,Orders::Talk,same,False,,by-hand-1114,0.0,0.0
@@ -3575,6 +3581,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0082E830,Physics::PhysicsScene::RaycastAllRay,changed,False,,b7-1115-155545-7880,1.14,2.6
 0x0082E980,Physics::PhysicsScene::OverlapSphere,changed,True,False,b5-1113-021815-40724,2.71,5.6
 0x0082EC20,Physics::PhysicsScene::OverlapCapsule,cannot,False,False,b4-1112-231042-10424,1.48,2.2
+0x0082F600,Physics::PhysicsScene::SweepCapsule,changed,False,,b4-1115-212505-7880,0.87,2.6
 0x008304F0,Physics::PhysicsCloth::AttachToShapes,cannot,False,False,b4-1113-041541-28440,0.95,1.2
 0x00838210,Stub::GetByte_0xC,changed,True,True,b4-1112-184847-48028,1.35,2.9
 0x00839080,Physics::PhysicsObject::GetGroupsMask,changed,True,False,b2-1112-172229-48472,9.28,23.8
@@ -3591,6 +3598,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x008663A0,Core::VectorContains<unsigned int>,changed,False,True,b1-1112-173210-48472,0.81,2.7
 0x00866E00,D3DDriver::D3DGraphicsDriverManager::FitCreationParametersToMode,changed,True,,fork-497-fullscreen,,
 0x00869C30,D3DDriver::D3DGraphicsDriver::SetGammaRamp,changed,True,True,b4-1113-041541-28440,0.81,5.4
+0x0086A500,D3DDriver::D3DGraphicsDriver::UpdateAspectCorrection,changed,True,,b4-1115-212505-7880,1.67,4.3
 0x0086ADF0,D3DDriver::D3DGraphicsDriver::SetDisplayMode,changed,True,,fork-497-fullscreen,,
 0x0086B510,D3DDriver::D3DGraphicsDriver::SetMaxAnisotropy,changed,True,False,b2-1113-145652-18144,0.88,3.8
 0x0086B520,D3DDriver::D3DGraphicsDriver::GetMaxAnisotropy,changed,True,False,b2-1113-145652-18144,0.56,2.6
@@ -3606,10 +3614,20 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00880610,InputWord::GetCode,changed,False,,b2-1115-200530-7880,0.14,0.5
 0x00880620,InputWord::GetModifiers,changed,False,,b2-1115-200530-7880,0.32,1.1
 0x00882070,InputNames::NameOf,changed,False,,b7-1115-202023-7880,0.52,0.9
+0x008823C0,InputWord::Parse,changed,True,,b12-1115-213156-7880,2.17,4.7
+0x00882680,InputMapper::BuildKeyNames,changed,False,,b12-1115-213156-7880,2.75,1.9
+0x0088E560,InputWord::ToIniText,changed,False,,b12-1115-213156-7880,0.48,0.8
 0x0088E690,InputModeGroup::SetAllowAllText,changed,False,,b4-1115-200448-7880,1.23,1.2
 0x0088EC00,InputModeGroup::AllowsInput,changed,False,,b4-1115-200448-7880,0.32,1.0
 0x0088EC40,InputModeGroup::BarsInput,changed,False,,b4-1115-200448-7880,0.28,1.3
 0x0088EDE0,InputModes::AllowsInput,changed,False,,b4-1115-200448-7880,0.29,1.0
+0x0088F1D0,InputModeGroup::AllowsText,changed,False,,b3-1115-213144-7880,0.2,0.8
+0x0088F220,InputModeGroup::BarsText,changed,False,,b3-1115-213144-7880,0.23,0.8
+0x0088F430,InputModes::AllowsText,changed,False,,b3-1115-213144-7880,0.24,0.9
+0x0088F750,InputModeGroup::AllowInput,same,False,,b12-1115-213156-7880,0.32,1.0
+0x0088F7B0,InputModeGroup::BarInput,changed,False,,b12-1115-213156-7880,0.5,1.5
+0x0088F810,InputModeGroup::Allow,changed,False,,b3-1115-213144-7880,0.19,0.8
+0x0088F860,InputModeGroup::Bar,changed,False,,b3-1115-213144-7880,0.17,0.6
 0x0088F8B0,InputModes::Pop,changed,False,,b2-1115-200530-7880,0.38,1.1
 0x00890D40,InputModes::Push,changed,False,,b9-1115-200932-7880,0.38,1.1
 0x00894710,Eclipse::GroupedInputMappings::GetKeyText,changed,False,,b3-1115-002105-44076,0.41,1.2
@@ -3806,6 +3824,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A5B950,CDataArrays::SetObject,changed,True,True,b3-1112-225827-10424,4.13,5.1
 0x00A5BA10,CDataArrays::SetString,changed,True,False,b3-1112-232147-10424,1.75,3.9
 0x00A5CB10,AnimBase::UnavailableLevels,same,False,,b1-1115-113511-49640,0.26,1.1
+0x00A5D360,AnimBase::StopVoice,same,False,,b6-1115-212855-7880,1.67,3.6
 0x00A5D5D0,AnimBase::LodLevelFromBand,changed,True,,b1-1115-113511-49640,2.12,5.0
 0x00A5D730,AnimBase::SetTintColor,changed,True,,b4-1114-214119-44076,1.09,3.3
 0x00A5DA60,AnimBase::PlayVoice,changed,True,,b1-1115-153503-7880,6.02,13.9
