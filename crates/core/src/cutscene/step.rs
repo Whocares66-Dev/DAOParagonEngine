@@ -1702,6 +1702,20 @@ mod tests {
         assert!(near(got, Vec3::new(0.0, 1.0, 0.0)), "{got:?}");
     }
 
+    /// 0x007D3C80 reads the henchman's turn as its model has it now (`GetOrientation` 0x007CDEA0): once a track or
+    /// action has turned a bound henchman, that turn is the one used, not the one it was bound with.
+    #[test]
+    fn rotate_gad_delta_0x007d3c80_a_turn_set_since_binding_is_the_one_used() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let state = ActorState {
+            orientation: Some(quarter),
+            ..ActorState::default()
+        };
+        let bound = Some(Quat::from_rotation_z(std::f32::consts::PI));
+        let got = gad_delta(true, Quat::IDENTITY, bound, &state, Vec3::new(1.0, 0.0, 0.0));
+        assert!(near(got, Vec3::new(0.0, 1.0, 0.0)), "{got:?}");
+    }
+
     /// 0x007D3C80 only rotates (`Quaternion::RotateVector` 0x004CB6D0, twice): the delta keeps its length.
     #[test]
     fn rotate_gad_delta_0x007d3c80_keeps_the_deltas_length() {

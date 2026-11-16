@@ -2241,6 +2241,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00709C30,GUI::GUIPopupLayer::GUIPopupLayer,changed,True,True,b4-1112-213158-10424,4.38,6.2
 0x0070A9B0,Rect::ContainsPointWithMargin,changed,True,False,b1-1112-204903-10424,14.67,11.5
 0x0070B540,GameModeExplore::vfunction17,changed,False,,b6-1115-034521-33612,0.27,1.1
+0x0070B6C0,GameModeExplore::UpdateCamera,changed,False,,b8-1115-201515-7880,0.86,2.4
 0x0070BA30,GameModeExplore::BeginTargeting,changed,True,,b9-1115-122620-40452,1.47,3.4
 0x0070BD70,GameModeExplore::HandleMessage_CameraZoomInMessage,changed,False,,b8-1115-084108-49640,1.21,2.4
 0x0070BD90,GameModeExplore::HandleMessage_CameraZoomOutMessage,changed,False,,b1-1115-092735-49640,0.32,1.8
@@ -3290,6 +3291,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007D0470,CutscenePlayer::FindActorById,changed,False,,b2-1115-202910-7880,1.28,1.2
 0x007D0510,CutscenePlayer::FindActorByTag,changed,False,,b6-1115-191840-7880,0.19,0.7
 0x007D0660,EC::Cutscene::Actor::SetStagePlace,changed,True,,b8-1115-182717-7880,2.27,4.7
+0x007D07A0,EC::Cutscene::Actor::GetModelPlacement,changed,True,,b8-1115-201515-7880,3.53,6.6
 0x007D0850,EC::Cutscene::Actor::RealignOrientation,changed,False,,b2-1115-202910-7880,0.87,2.2
 0x007D0B80,EC::Cutscene::Actor::SetLightRadius,changed,False,,b12-1115-191914-7880,0.37,1.1
 0x007D0C00,EC::Cutscene::Actor::SetLightColor,changed,False,,b12-1115-191914-7880,0.2,0.6
@@ -3303,13 +3305,18 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007D2AA0,CutscenePlayer::SetStageByTag,changed,True,,b4-1115-000617-44076,2.43,7.1
 0x007D2CF0,CutscenePlayer::SampleLodPosition,changed,True,,b6-1115-191840-7880,0.96,2.4
 0x007D30B0,EC::Cutscene::Actor::Action::EvalCurve,changed,False,,b1-1115-182323-7880,0.51,1.7
+0x007D3520,EC::Cutscene::Actor::ActionLightRadius::Update,changed,False,,b7-1115-204142-7880,0.49,1.3
+0x007D3550,EC::Cutscene::Actor::ActionLightIntensity::Update,changed,False,,b7-1115-204142-7880,0.36,0.9
+0x007D3580,EC::Cutscene::Actor::ActionLightColor::Update,changed,False,,b7-1115-204142-7880,0.32,0.9
 0x007D35F0,EC::Cutscene::Actor::ActionLinkToActor::Reset,changed,True,,b12-1115-005329-44076,1.61,3.7
 0x007D3A10,CutscenePlayer::UpdateLodPositions,changed,False,,b5-1115-170844-7880,0.36,1.3
+0x007D3C80,EC::Cutscene::Actor::ActionPlayAnimation::RotateGadDelta,changed,True,,b7-1115-204142-7880,1.31,2.9
 0x007D3CF0,EC::Cutscene::Actor::ActionLinkToActor::Update,changed,True,,b12-1115-005329-44076,3.06,7.1
 0x007D4220,EC::Cutscene::Actor::SetVisible,changed,False,,b12-1115-005329-44076,0.64,2.4
 0x007D44C0,EC::Cutscene::Actor::ActionChangeVisibility::Update,changed,True,,b12-1115-005329-44076,1.72,3.8
 0x007D44D0,EC::Cutscene::Actor::ActionChangeVisibility::Reset,changed,True,,b12-1115-005329-44076,2.04,4.7
 0x007D4500,EC::Cutscene::Actor::ActionFrameBufferEffect::Update,changed,True,,b12-1115-171944-7880,6.35,10.9
+0x007D6080,EC::Cutscene::Actor::RemoveAnimationsNotCovering,changed,False,,b7-1115-204142-7880,0.54,1.6
 0x007D8920,EC::Cutscene::Actor::Reset,changed,True,,b8-1115-191729-7880,5.28,9.8
 0x007DA990,EC::Cutscene::Actor::ActionShake::ActionShake,changed,True,,b1-1115-182323-7880,2.48,5.1
 0x007E3390,CutscenePlayer::BindObjectIdToActorByTag,changed,True,,b9-1115-094312-49640,7.96,13.0
@@ -3394,6 +3401,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007EE7E0,CameraControllerBase::Zoom,changed,False,,b4-1115-194327-7880,0.17,0.6
 0x007EE840,CameraControllerBase::SetTarget,same,False,,b4-1115-194327-7880,0.94,2.4
 0x007EE880,CameraControllerBase::TurnBehind,changed,True,,b4-1115-194327-7880,1.62,3.3
+0x007EE980,CameraControllerBase::SyncZoomToScene,changed,False,,b11-1115-202756-7880,0.48,1.2
+0x007EE9A0,CameraControllerBase::ResetBehind,same,False,,b11-1115-202756-7880,0.17,0.4
+0x007EE9B0,CameraControllerBase::CameraControllerBase,changed,True,,b11-1115-202756-7880,3.15,9.3
+0x007EEA70,CameraControllerBase::UpdateTargetHeight,changed,True,,b11-1115-202756-7880,2.05,5.2
+0x007EEB70,CameraControllerBase::Update,changed,False,,b11-1115-202756-7880,1.27,3.1
 0x007EED00,CameraControllerBase::SetObjectFollowed,changed,False,,b4-1115-072546-49640,0.39,1.5
 0x007EEF90,ConversationFile::EndPlotGuid,changed,True,,b3-1115-200412-7880,1.47,4.0
 0x007EF010,ConversationFile::EndScript,changed,False,,b3-1115-200412-7880,0.33,1.5
@@ -3412,6 +3424,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007F4D10,AnimWeightRequests::SetRequest,changed,False,True,b5-1112-173450-48472,0.51,2.8
 0x007F4E70,SlotItemIteratorImpl::Key,changed,False,,b11-1114-222715-44076,0.38,1.0
 0x007F4EA0,SlotItemLocation::ItemIn,same,False,,by-hand-1114,0.0,0.0
+0x007F53C0,PartLookAtController::NormalizedToClipTime,changed,True,,b8-1115-201515-7880,1.25,3.1
+0x007F53E0,PartLookAtController::Update,changed,True,,b8-1115-201515-7880,6.35,13.7
+0x007F5A20,PartLookAtController::StartClips,changed,True,,b8-1115-201515-7880,3.2,5.1
 0x007F6370,Orders::OrderReceived,same,False,,by-hand-1114,0.0,0.0
 0x007F6410,Orders::Attack,same,False,,by-hand-1114,0.0,0.0
 0x007F64C0,Orders::Talk,same,False,,by-hand-1114,0.0,0.0
