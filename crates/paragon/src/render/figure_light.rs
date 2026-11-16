@@ -234,6 +234,13 @@ impl Default for LightLayout {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldSubset(pub i32);
 
+/// The room a cut gave the model of a figure of its own (`EC::Cutscene::Actor::UpdateRoom` 0x007D06C0 through
+/// `GraphicsStructures::Object::SetRoom` 0x00548D50, at the end of `CutscenePlayer::Step` 0x007DD4C0): the figure's lights
+/// are chosen by it in place of the room under where it stands, since the step finds the room again only where it moved
+/// the actor along all three axes (`paragon_core::cutscene::step::step_updates_room`).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldRoom(pub i32);
+
 /// What a figure is lit by in its place: its room and the share of the sun its cell gives it.
 #[derive(Clone, Copy)]
 struct Place {
@@ -257,6 +264,7 @@ fn light_figures(
             Option<&crate::scripting::ScriptObject>,
             Option<&SunShare>,
             Option<&HeldSubset>,
+            Option<&HeldRoom>,
         ),
         Or<(With<DrawnAs>, With<Player>)>,
     >,
@@ -297,12 +305,13 @@ fn light_figures(
             continue;
         };
         let place = *places.entry(figure).or_insert_with(|| {
-            let Ok((transform, object, share, held)) = figures.get(figure) else {
+            let Ok((transform, object, share, held, held_room)) = figures.get(figure) else {
                 return Place { room: None, share: 1.0 };
             };
             let at = transform.translation;
-            let room = ground.as_ref().and_then(|g| match (object, &script) {
-                (Some(object), Some(script)) => g.room_of(&script.0, object.0),
+            let room = ground.as_ref().and_then(|g| match (held_room, object, &script) {
+                (Some(held), ..) => Some(held.0),
+                (None, Some(object), Some(script)) => g.room_of(&script.0, object.0),
                 _ => g.room_at(at.to_array()),
             });
             let shaded = lights.sun_occluded_char

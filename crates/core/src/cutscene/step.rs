@@ -140,6 +140,9 @@ pub struct ActorState {
     pub orientation: Option<Quat>,
     /// The light subset its model holds (`Actor::SetModelPlace` 0x007CF450).
     pub subset: CutActorSubset,
+    /// The room it was last found in (`Actor` +0x20, the id of the room `Actor::UpdateRoom` 0x007D06C0 gave its model):
+    /// none is the constructor's -1 (0x007DFCA6), until the first step that finds one ([`step_update_room`]).
+    pub room: Option<i32>,
     /// Its field of view as a camera (degrees), from its CameraFOV.
     pub fov: Option<f32>,
     /// The velocity its position track last stored (actor +0x70), which OrientationFollowsCurve turns it by.
@@ -725,6 +728,62 @@ fn standing(ctx: &Ctx, a: usize, state: &ActorState) -> (Vec3, Quat) {
         state.position.or(bound.map(|b| b.0)).unwrap_or(drawn.0),
         state.orientation.or(bound.map(|b| b.1)).unwrap_or(drawn.1),
     )
+}
+
+/// How far an actor has to move along an axis in a step for the step to find its room again: the float 0.001 at
+/// 0x00AE7110, which `CutscenePlayer::Step` loads at 0x007DD82B.
+pub const ROOM_MOVE_EPSILON: f32 = 0.001;
+
+/// `EC::Cutscene::Actor::GetPosition` (0x007CDD30) as `CutscenePlayer::Step` (0x007DD4C0) asks it of each actor before
+/// its times (the CALL at 0x007DD593, kept at the actor's +0xD0) and after them (0x007DD80C): where the actor stands
+/// ([`standing`]).
+pub fn get_position(ctx: &Ctx, a: usize, state: &ActorState) -> Vec3 {
+    standing(ctx, a, state).0
+}
+
+/// Whether the end of `CutscenePlayer::Step` (0x007DD4C0, 0x007DD7B2..0x007DD882) finds an actor's room again. It does
+/// for one with no room yet (+0x20 is -1, 0x007DD7B2), and for one that the step moved by more than
+/// [`ROOM_MOVE_EPSILON`] along every one of the three axes, `before` being its place before the step's times (+0xD0)
+/// and `after` its place now. A move within the epsilon along any one axis skips it (the three compares at 0x007DD831,
+/// 0x007DD856 and 0x007DD875 each leave for the next actor unless the difference is strictly greater), so an actor that
+/// crosses level ground keeps the room it had.
+pub fn step_updates_room(room: Option<i32>, before: Vec3, after: Vec3) -> bool {
+    let moved = |from: f32, to: f32| (from - to).abs() > ROOM_MOVE_EPSILON;
+    room.is_none() || (moved(before.x, after.x) && moved(before.y, after.y) && moved(before.z, after.z))
+}
+
+/// `EC::Cutscene::Actor::UpdateRoom` (0x007D06C0): the room at the actor's place (`CCArea::RoomAt` 0x0067B3A0 of
+/// `GetPosition`, 0x007D0702 and 0x007D070A; `room_at` here) becomes its model's (`GraphicsStructures::Object::SetRoom`
+/// 0x00548D50, the entity's slot +0x3C or the plain model's +0x94, 0x007D072F), which is the room its meshes' lights
+/// are chosen by, and its id the actor's own (+0x20, 0x007D0738). `drawn` is whether the actor has an entity or a model
+/// (`GetEntity` 0x007CF410, `GetModelHandle` 0x007D0640): one with neither is left (0x007D06F1).
+///
+/// Left: the area with no layout (`RoomAt` answers null, 0x0067B3C4), where the model's room is cleared and the
+/// actor's id kept: `room_at` answers none only where the host has no ground, and nothing is lit by rooms there.
+pub fn update_room(drawn: bool, place: Vec3, room_at: impl FnOnce(Vec3) -> Option<i32>, state: &mut ActorState) {
+    if !drawn {
+        return;
+    }
+    if let Some(room) = room_at(place) {
+        state.room = Some(room);
+    }
+}
+
+/// The end of `CutscenePlayer::Step` (0x007DD4C0, the loop at 0x007DD770) for one actor: [`update_room`] where
+/// [`step_updates_room`] asks for it, at the place the step left the actor ([`get_position`], the CALL at 0x007DD80C).
+/// `before` is that place as it was before the step's times.
+pub fn step_update_room(
+    ctx: &Ctx,
+    a: usize,
+    before: Vec3,
+    drawn: bool,
+    room_at: impl FnOnce(Vec3) -> Option<i32>,
+    state: &mut ActorState,
+) {
+    let after = get_position(ctx, a, state);
+    if step_updates_room(state.room, before, after) {
+        update_room(drawn, after, room_at, state);
+    }
 }
 
 /// `EC::Cutscene::Actor::ActionTogglePhysics::Update` (0x007CFC90): every live update, the action's switch (the byte at
@@ -2536,6 +2595,222 @@ mod tests {
         update_action(&ctx, 0, 0, 0.5, &mut state, &mut player);
         assert_eq!(state.position, Some(Vec3::new(0.5, 0.5, 0.5)));
         assert_eq!(state.subset.held, Some(4));
+    }
+
+    /// Fixture: the room an actor already has.
+    const ROOM_HAD: i32 = 3;
+    /// Fixture: the room found at the actor's place.
+    const ROOM_FOUND: i32 = 8;
+    /// Fixture: where an actor stood before a step's times.
+    const STOOD: Vec3 = Vec3::new(10.0, 20.0, 30.0);
+
+    /// The room pass of a step's end for one drawn actor with no action, origin and stage at the origin: it stood at
+    /// `before` when the step began, the step left it at `after`, and the room at any place is `found`. The actor's
+    /// room afterwards, and the place the room was asked at.
+    fn room_passed(
+        room: Option<i32>,
+        before: Vec3,
+        after: Vec3,
+        drawn: bool,
+        found: Option<i32>,
+    ) -> (Option<i32>, Option<Vec3>) {
+        let actors = [actor(1, Vec::new())];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host: &host,
+        };
+        let mut state = ActorState {
+            position: Some(after),
+            room,
+            ..ActorState::default()
+        };
+        let mut asked = None;
+        step_update_room(
+            &ctx,
+            0,
+            before,
+            drawn,
+            |at| {
+                asked = Some(at);
+                found
+            },
+            &mut state,
+        );
+        (state.room, asked)
+    }
+
+    /// `CutscenePlayer::Step` 0x007DD593: the place kept before the times is `Actor::GetPosition` (0x007CDD30), what an
+    /// action last set, else where the actor's creature was bound, else where its origin draws it on the stage.
+    #[test]
+    fn step_0x007dd4c0_keeps_where_each_actor_stands_before_its_times() {
+        let origin = Vec3::new(1.0, 2.0, 3.0);
+        let stage = Vec3::new(100.0, 0.0, 0.0);
+        let bound = Vec3::new(-4.0, -5.0, -6.0);
+        let mut drawn = actor(1, Vec::new());
+        drawn.origin_position = origin;
+        let actors = [drawn];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let at = |bound_at: Option<(Vec3, Quat)>, state: &ActorState| {
+            let bound_at = [bound_at];
+            let ctx = Ctx {
+                actors: &actors,
+                stage: (stage, Quat::IDENTITY),
+                henchman: None,
+                auto_lift: 0.0,
+                conversation: false,
+                incoming: Vec3::ZERO,
+                seeking: false,
+                fps: 30.0,
+                grid: None,
+                light_occlusion: false,
+                has_look_at: &[false],
+                mapped: &[false],
+                pose_clip: &[None],
+                bound_at: &bound_at,
+                host: &host,
+            };
+            get_position(&ctx, 0, state)
+        };
+        let unplaced = ActorState::default();
+        assert_eq!(at(None, &unplaced), stage + origin);
+        assert_eq!(at(Some((bound, Quat::IDENTITY)), &unplaced), bound);
+        let set = ActorState {
+            position: Some(STOOD),
+            ..ActorState::default()
+        };
+        assert_eq!(at(Some((bound, Quat::IDENTITY)), &set), STOOD);
+    }
+
+    /// 0x007DD7B2: an actor whose room is -1 has it found at the step's end though it has not moved at all.
+    #[test]
+    fn step_0x007dd4c0_finds_the_room_of_an_actor_with_none_though_it_stood_still() {
+        assert!(step_updates_room(None, STOOD, STOOD));
+        assert_eq!(
+            room_passed(None, STOOD, STOOD, true, Some(ROOM_FOUND)).0,
+            Some(ROOM_FOUND)
+        );
+    }
+
+    /// 0x007DD831, 0x007DD856, 0x007DD875: an actor with a room has it found again where the step moved it by more than
+    /// 0.001 (0x00AE7110) along x, y and z, in either direction.
+    #[test]
+    fn step_0x007dd4c0_finds_the_room_again_of_an_actor_moved_along_all_three_axes() {
+        let far = ROOM_MOVE_EPSILON * 2.0;
+        for sign in [1.0, -1.0] {
+            let after = STOOD + Vec3::new(far, far, far) * sign;
+            assert!(step_updates_room(Some(ROOM_HAD), STOOD, after));
+            assert_eq!(
+                room_passed(Some(ROOM_HAD), STOOD, after, true, Some(ROOM_FOUND)).0,
+                Some(ROOM_FOUND)
+            );
+        }
+    }
+
+    /// The same three compares: a move within 0.001 along any one axis leaves the room, however far the actor went along
+    /// the other two (across level ground, z the same, it keeps the room it had), and nothing is asked of the area.
+    #[test]
+    fn step_0x007dd4c0_keeps_the_room_of_an_actor_still_along_any_one_axis() {
+        let far = 50.0;
+        for still in 0..3 {
+            let mut moved = [far; 3];
+            moved[still] = 0.0;
+            let after = STOOD + Vec3::from_array(moved);
+            assert!(!step_updates_room(Some(ROOM_HAD), STOOD, after), "axis {still}");
+            assert_eq!(
+                room_passed(Some(ROOM_HAD), STOOD, after, true, Some(ROOM_FOUND)),
+                (Some(ROOM_HAD), None),
+                "axis {still}"
+            );
+        }
+    }
+
+    /// The compares are strict (`TEST AH, 0x5; JP` at 0x007DD837, `TEST AH, 0x41; JNZ` at 0x007DD85A): a difference of
+    /// exactly the float 0.001 along an axis is not a move, the next float above it is.
+    #[test]
+    fn step_0x007dd4c0_takes_only_a_move_strictly_above_the_epsilon() {
+        let far = Vec3::new(1.0, 1.0, 1.0);
+        let above = f32::from_bits(ROOM_MOVE_EPSILON.to_bits() + 1);
+        for axis in 0..3 {
+            let (mut exact, mut over) = (far.to_array(), far.to_array());
+            exact[axis] = ROOM_MOVE_EPSILON;
+            over[axis] = above;
+            assert!(
+                !step_updates_room(Some(ROOM_HAD), Vec3::ZERO, Vec3::from_array(exact)),
+                "axis {axis}"
+            );
+            assert!(
+                step_updates_room(Some(ROOM_HAD), Vec3::ZERO, Vec3::from_array(over)),
+                "axis {axis}"
+            );
+        }
+    }
+
+    /// 0x007DD59D against 0x007DD80C: the place compared is the one kept before the step's times, not one the actor
+    /// passed through. An actor back where it began keeps its room, whatever the times between did.
+    #[test]
+    fn step_0x007dd4c0_compares_with_the_place_before_the_whole_step() {
+        assert_eq!(
+            room_passed(Some(ROOM_HAD), STOOD, STOOD, true, Some(ROOM_FOUND)),
+            (Some(ROOM_HAD), None)
+        );
+    }
+
+    /// `Actor::UpdateRoom` 0x007D0702 and 0x007D070A: the room is the one at the actor's place after the step, and its
+    /// id becomes the actor's (0x007D0738).
+    #[test]
+    fn update_room_0x007d06c0_takes_the_room_at_the_place_the_step_left_the_actor() {
+        let after = STOOD + Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(
+            room_passed(Some(ROOM_HAD), STOOD, after, true, Some(ROOM_FOUND)),
+            (Some(ROOM_FOUND), Some(after))
+        );
+        let mut state = ActorState::default();
+        update_room(true, after, |_| Some(ROOM_FOUND), &mut state);
+        assert_eq!(state.room, Some(ROOM_FOUND));
+    }
+
+    /// 0x007D06F1: an actor with neither an entity nor a model is left, the area not asked; it still has no room, so the
+    /// next step tries it again (0x007DD7B2), and finds it once the actor is drawn.
+    #[test]
+    fn update_room_0x007d06c0_leaves_an_actor_with_no_model_to_be_tried_again() {
+        assert_eq!(room_passed(None, STOOD, STOOD, false, Some(ROOM_FOUND)), (None, None));
+        let mut state = ActorState::default();
+        update_room(false, STOOD, |_| Some(ROOM_FOUND), &mut state);
+        assert!(step_updates_room(state.room, STOOD, STOOD));
+        update_room(true, STOOD, |_| Some(ROOM_FOUND), &mut state);
+        assert_eq!(state.room, Some(ROOM_FOUND));
+    }
+
+    /// The loop at 0x007DD770 takes each actor on its own saved place and room: one that moved is found again and one
+    /// that did not keeps its room, in the same step.
+    #[test]
+    fn step_0x007dd4c0_passes_each_actors_room_on_its_own() {
+        let moved = STOOD + Vec3::new(1.0, 1.0, 1.0);
+        let rooms: Vec<Option<i32>> = [moved, STOOD]
+            .into_iter()
+            .map(|after| room_passed(Some(ROOM_HAD), STOOD, after, true, Some(ROOM_FOUND)).0)
+            .collect();
+        assert_eq!(rooms, [Some(ROOM_FOUND), Some(ROOM_HAD)]);
     }
 
     /// One actor's step at `t` on a stage, with a lift for AutoAdjustHeight and the place already set.

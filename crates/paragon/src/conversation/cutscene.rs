@@ -1137,6 +1137,19 @@ impl Playing {
     /// The step (`0x007DD4C0`): every action's start and stop in (the time before, t] and t itself, each time in turn, each
     /// actor advanced through it (`Actor::Advance` 0x007DA1E0); then what the whole of it shows: the camera, and the frame
     /// effects live at t. An actor's state carries from one step to the next: its place and turn are what the actions last set.
+    /// At its end each actor's room is found again where it has none or the step moved it (0x007DD770, core's
+    /// `step::step_update_room`); a figure of the cut's own is lit by that room (`figure_light::HeldRoom`, set in `update`).
+    ///
+    /// Left:
+    /// - The time since the time before that `Step` hands `Advance` with each time (`*it - previous`, 0x007DD673, the
+    ///   first previous being the clock's time less the step's own `dt`, 0x007DD5D2): core's `step::advance` takes none,
+    ///   and what reads it is `Advance`'s (0x007DA481).
+    /// - `SoundManager::FlushListenerPosition` (0x005B6440) and `SoundManager::Update(5, dt)` (0x005BD880) in cutscene mode
+    ///   (0x007DD739): the host's mixer places its listener from the cut's camera and updates every frame
+    ///   (audio/mixer.rs `place_listener`).
+    /// - The room of an actor that drives an area's creature: its model's room is also its creature's own
+    ///   (`CCObject::UpdateRoom` 0x00695D70), which the host works out from the creature's place (`Ground::room_of`); the
+    ///   cut's is kept in the actor's state and not put over it.
     ///
     /// `play_all` is `Step`'s flag (0x007DD4C0's second argument, `playAll`): set for a frame's step, clear for a
     /// seek's (`seek_marker`), which leaves out the actions that skip when seeking ([`rules::skips_when_seeking`]).
@@ -1196,6 +1209,10 @@ impl Playing {
             fog: self.fog_action,
             offset: self.offset.core(),
         };
+        // `Step` keeps where each actor stands before its times (+0xD0, 0x007DD59D), for the room pass at its end.
+        let before: Vec<paragon_core::math::Vec3> = (0..self.actors.len())
+            .map(|a| step::get_position(&ctx, a, &self.actors[a].state))
+            .collect();
         // `Step` clears each actor's applied-look flag before its times (0x007DD4C0, the store of +0x162 at the head of the function).
         for acted in &mut self.actors {
             acted.realign.step();
@@ -1215,6 +1232,12 @@ impl Playing {
                     &mut player,
                 );
             }
+        }
+        // The room pass (0x007DD770): each actor's room found again where it has none or the step moved it.
+        for &a in &self.step_order {
+            let drawn = self.actors[a].entity.is_some();
+            let room_at = |at: paragon_core::math::Vec3| host.ground.as_ref().and_then(|g| g.room_at(at.to_array()));
+            step::step_update_room(&ctx, a, before[a], drawn, room_at, &mut self.actors[a].state);
         }
         self.camera_id = player.camera_id;
         // A pose the step emptied (its clip has no length, 0x007D624C) is no longer played.
@@ -1852,6 +1875,7 @@ fn release(
         e.try_remove::<Acting>()
             .try_remove::<CutHidden>()
             .try_remove::<crate::render::figure_light::HeldSubset>()
+            .try_remove::<crate::render::figure_light::HeldRoom>()
             .try_insert(Released);
         if let Some(mut back) = back {
             // Put on the ground as a run-time SetPosition puts a creature (its snap 0x006B1790, for a
@@ -3077,6 +3101,13 @@ fn update(
             commands
                 .entity(entity)
                 .try_insert(crate::render::figure_light::HeldSubset(held));
+        }
+        // The room `Actor::UpdateRoom` (0x007D06C0) gave the model of a figure of the cut's own, which nothing else gives one.
+        let own = acted.figure || acted.object.is_none();
+        if let (Some(entity), Some(room), true) = (acted.entity, acted.room, own) {
+            commands
+                .entity(entity)
+                .try_insert(crate::render::figure_light::HeldRoom(room));
         }
     }
     let live: Vec<Vec<(usize, f32, f32)>> = (0..playing.actors.len()).map(|i| playing.weights(i)).collect();
