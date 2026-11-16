@@ -429,6 +429,28 @@ mod tests {
         }
     }
 
+    /// `CClientExoApp::GetGameMode` (0x005D5E70) answers the controller's current mode (0x00640060 reading its +0x5C): the
+    /// mode a new world starts in, then each mode a switch enters, by its script number.
+    #[test]
+    fn get_game_mode_0x005d5e70_answers_the_mode_the_last_switch_entered() {
+        let mut world = crate::world::World::default();
+        assert_eq!(i32::from(world.interface.game_mode), 0);
+        world.switch_mode(GameMode::Combat, false);
+        assert_eq!(world.interface.game_mode, GameMode::Combat);
+        assert_eq!(i32::from(world.interface.game_mode), 1);
+        world.switch_mode(GameMode::Explore, false);
+        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert_eq!(i32::from(world.interface.game_mode), 0);
+    }
+
+    /// 0x0064006B: with no current mode object the answer is -1 (`OR EAX,0xffffffff`), GM_INVALID, which a caller reads
+    /// back as [`GameMode::Invalid`].
+    #[test]
+    fn get_game_mode_0x005d5e70_answers_minus_one_with_no_mode() {
+        assert_eq!(i32::from(GameMode::Invalid), -1);
+        assert_eq!(GameMode::try_from(-1), Ok(GameMode::Invalid));
+    }
+
     #[test]
     fn a_mode_goes_to_its_number_and_back() {
         for (n, mode) in (-1..=12).zip(GameMode::ALL) {
