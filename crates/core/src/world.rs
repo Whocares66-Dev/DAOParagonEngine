@@ -9490,8 +9490,10 @@ mod tests {
     /// interruptible byte (+0x148, 0x006C5966) and the LOD gate (+0x14B, 0x006C5953) again.
     #[test]
     fn game_mode_loading_enter_0x006c5950_runs_the_base_enter_each_time() {
-        let mut w = World::default();
-        w.band_pass_due = false;
+        let mut w = World {
+            band_pass_due: false,
+            ..World::default()
+        };
         let entries = w.interface.mode_entries;
         w.switch_mode(GameMode::Loading, true);
         assert_eq!(w.interface.game_mode, GameMode::Loading);
