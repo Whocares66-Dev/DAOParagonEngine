@@ -674,6 +674,55 @@ mod tests {
         assert!(!world.get(c).unwrap().state.contains_key(CUT_WORN));
     }
 
+    /// MarkParticipantForRemoval (0x007F0770) sets the found record's +5 alone (0x007F077E): it stays listed and bound with
+    /// its ambient, the other record is untouched, and RemoveMarked then releases (with that ambient) and erases it only.
+    #[test]
+    fn mark_participant_for_removal_marks_the_record_alone() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(1));
+        assert!(list.bind_participant(2));
+        list.set_ambient(1, 3);
+        list.mark(1);
+        assert_eq!(list.ids(), [1, 2]);
+        assert!(list.is_bound(1) && list.is_bound(2));
+        assert_eq!(list.ambient(1), Some(3));
+        let (released, erased) = list.remove_marked();
+        assert_eq!(
+            released,
+            [Released {
+                id: 1,
+                froze: false,
+                ambient: 3,
+            }]
+        );
+        assert_eq!(erased, [1]);
+        assert_eq!(list.ids(), [2]);
+        assert!(list.is_bound(2));
+    }
+
+    /// 0x007F077E tests nothing but the record found: an unbound record is marked too, so RemoveMarked erases it (with
+    /// nothing to release).
+    #[test]
+    fn mark_participant_for_removal_marks_an_unbound_record() {
+        let mut list = Participants::default();
+        list.add_participant(1);
+        list.mark(1);
+        assert!(!list.is_bound(1));
+        assert_eq!(list.remove_marked(), (Vec::new(), vec![1]));
+    }
+
+    /// A second mark stores 1 again (0x007F077E): the record stays marked.
+    #[test]
+    fn mark_participant_for_removal_twice_keeps_it_marked() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(1));
+        list.mark(1);
+        list.mark(1);
+        let (released, erased) = list.remove_marked();
+        assert_eq!(ids(&released), [1]);
+        assert_eq!(erased, [1]);
+    }
+
     fn ids(released: &[Released]) -> Vec<u32> {
         released.iter().map(|r| r.id).collect()
     }
