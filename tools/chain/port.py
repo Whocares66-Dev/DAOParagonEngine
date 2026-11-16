@@ -555,6 +555,7 @@ def owners(wt, done, why):
 # until that folder is one binary. The bindings' suite reads the install and stays the batch's own tests.
 APP = "crates/paragon/"  # the app's folder: a batch that touches it has the app linted at its check
 GUI = "crates/paragon-gui/"  # the interface crate: linted where touched, as the app (a warning there failed train 043437)
+FEATURES = {"paragon": ("--features", "remote"), "paragon-gui": ("--features", "ruffle")}  # each linted as the train builds it
 CHECKED = {"crates/core/": ("paragon-core", ("--lib",), True),
            "crates/daolib-sys/": ("daolib-sys", ("--lib", "--tests"), False)}
 
@@ -641,7 +642,9 @@ def batch_check(wt, env, log, tests, since):
     for p in packages:
         # The app with the train's features (gate.sh: --features paragon/remote): linted without them, the code only the
         # remote control calls (scripting.rs's queue_player_order) is dead, and every batch touching the app failed on it.
-        clippy = ("clippy", "--keep-going", "-p", p, "--all-targets") + (("--features", "remote") if p == "paragon" else ())
+        # The interface crate with `ruffle`, as the app's default `gui` feature builds it in the train: without it the Flash
+        # player (player.rs, behind the feature) was not compiled, and its warning was met first at train 071152.
+        clippy = ("clippy", "--keep-going", "-p", p, "--all-targets") + FEATURES.get(p, ())
         rc, out = cargo(*clippy, cwd=wt, env=env)
         if rc:
             compiled = False
