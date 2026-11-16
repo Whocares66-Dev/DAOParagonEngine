@@ -21,7 +21,8 @@ use bevy::prelude::*;
 use paragon_core::GameMode;
 use paragon_core::input::contexts::ContextCommand;
 use paragon_core::input::contexts::{
-    POST_CUTSCENE_FILTER_SECONDS, apply, explore_enter_clears_cursor, mode_group, training_group, update_input_context,
+    ExploreCursor, POST_CUTSCENE_FILTER_SECONDS, apply, explore_enter_clears_cursor, explore_update_input_context,
+    mode_group, training_group, update_input_context,
 };
 use paragon_core::input::modes::Slot;
 use paragon_core::input::tables::Group;
@@ -178,12 +179,9 @@ pub fn effect_groups(
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
 /// others).
 ///
-/// It also writes the pre-move byte `s_movePressed` as the exe does: cleared while the camera looks (0x0071016C) or a box is
-/// dragged (0x00710191), while an ability is aimed (0x007101B6), and, after any other choice, when the pick's ground record
-/// (+0xD0) is not there or not walkable (+0xD4: 0x007108D9), as [`UnderCursor::Ground`] says it is.
-///
-/// A creature's byte (+0x4E8)+0xC is read as its hostility to the controlled creature, and the interface's slot 0x11C as the
-/// pointer being over it.
+/// The explore and combat modes' rule, and its writes to the pre-move byte `s_movePressed`, are core's
+/// [`explore_update_input_context`]: the pick's ground record as [`UnderCursor::Ground`] says it is, the interface's slot
+/// 0x11C as the pointer being over it.
 pub fn cursor(
     world: Res<ScriptWorld>,
     under: Res<UnderCursor>,
@@ -200,80 +198,29 @@ pub fn cursor(
         update_input_context(&mut modes.0, over.over);
         return;
     }
-    let object = match *under {
-        UnderCursor::Object(id) => w.get(id).map(|o| (id, o)),
-        _ => None,
+    // The rule is core's (`explore_update_input_context`); here its inputs are read and its answers applied.
+    let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
+    let scene = ExploreCursor {
+        look: orbit.latched,
+        dragging: drag.dragging(),
+        over_gui: over.over,
+        object: match *under {
+            UnderCursor::Object(id) => Some(id),
+            _ => None,
+        },
+        walkable_ground: matches!(*under, UnderCursor::Ground { walkable: true, .. }),
+        // `AimRecordValid` (0x0070F030) is the aim's own (aim.rs `record_valid`).
+        aim: targeting
+            .aim
+            .as_ref()
+            .map(|aim| (pick.record_valid(w, aim, portrait), aim.target_type)),
     };
-    // The two early exits (0x00710161, 0x007101C1) clear the byte and leave it so; the rest end with the ground test below.
-    let early = orbit.latched || drag.dragging();
-    if early || targeting.is_in_targeting_mode() {
-        // 0x0071016C, 0x00710191 and 0x007101B6: `s_movePressed = 0`.
+    let context = explore_update_input_context(w, &scene);
+    if context.disarm {
         orbit.disarm();
     }
-    let group = if orbit.latched {
-        Group::CursorLookMode
-    } else if drag.dragging() {
-        Group::DragSelectMode
-    } else if over.over && object.is_none() {
-        if targeting.is_in_targeting_mode() {
-            Group::TargetingModeOverGUI
-        } else {
-            Group::CursorOverGUI
-        }
-    } else if let Some(aim) = targeting.aim.as_ref() {
-        // 0x007102F6: `AimRecordValid(pick record, TargetType)` first (walkable ground with the ground bit, or an object taken),
-        // then `ValidTarget(object, TargetType)` (0x00710319).
-        let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-        let valid = pick.record_valid(w, aim, portrait)
-            || object.is_some_and(|(id, _)| paragon_core::targeting_rules::valid_target(w, id, aim.target_type));
-        if valid {
-            Group::TargetingModeOverValidTarget
-        } else {
-            Group::TargetingModeOverInvalidTarget
-        }
-    } else {
-        match object {
-            None => match *under {
-                UnderCursor::Ground { walkable: true, .. } => Group::CursorOverStaticGeometry,
-                _ => Group::CursorOverNull,
-            },
-            Some((id, o)) if o.kind == paragon_core::ObjectType::Creature => {
-                let controlled = paragon_core::controlled(w);
-                // 0x0071049D: a creature that is not the controlled one and is dead (slot 0x1D0, `CCCreature::IsDead`) is
-                // `CursorOverUsableObject`, before the party and the hostility are asked.
-                let party = id == controlled || paragon_core::members_in_order(w).contains(&id);
-                if id != controlled && w.creature_dead(id) {
-                    Group::CursorOverUsableObject
-                } else if party {
-                    if over.over {
-                        Group::CursorOverPortrait
-                    } else {
-                        Group::CursorOverPartyMember
-                    }
-                } else if paragon_core::hostile_to(w, controlled, id) {
-                    Group::CursorOverHostileNPC
-                } else {
-                    Group::CursorOverFriendlyNPC
-                }
-            }
-            Some((_, o)) if o.kind == paragon_core::ObjectType::Placeable => {
-                // 0x00710712: the placeable's byte +0x42C, which every object's constructor makes 1 (0x006999AF `MOV byte ptr
-                // [ESI+0x42c], 1`) until a template or a script gives it another.
-                if o.state.get("interactive").copied().unwrap_or(1) != 0 {
-                    Group::CursorOverUsableObject
-                } else {
-                    Group::CursorOverNull
-                }
-            }
-            Some(_) => Group::CursorOverNull,
-        }
-    };
-    orbit.move_context = matches!(group, Group::CursorOverNull | Group::CursorOverStaticGeometry);
-    // 0x007108D9: `s_movePressed = 0` unless both the ground record (+0xD0) and its walkable byte (+0xD4) are set.
-    if !early && !matches!(*under, UnderCursor::Ground { walkable: true, .. }) {
-        orbit.disarm();
-    }
-    modes.activate(Slot::Cursor, group);
+    orbit.move_context = matches!(context.group, Group::CursorOverNull | Group::CursorOverStaticGeometry);
+    modes.activate(Slot::Cursor, context.group);
 }
 
 #[cfg(test)]

@@ -167,12 +167,425 @@ pub fn update_input_context(modes: &mut InputModes, over_gui: bool) {
     }
 }
 
+/// What the explore mode's cursor context is chosen from, each frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ExploreCursor {
+    /// The camera's look latched (the explore camera controller's +0x10 is 1, 0x0071015D).
+    pub look: bool,
+    /// A drag-select box up (`s_dragSelecting` 0x00C35E75).
+    pub dragging: bool,
+    /// The pointer over the interface (its slot 0x11C).
+    pub over_gui: bool,
+    /// The cursor object (+0xCC), a portrait's creature among them; one with no object counts as none (`GetObjectById`).
+    pub object: Option<u32>,
+    /// The pick's ground record there (+0xD0) and walkable (+0xD4).
+    pub walkable_ground: bool,
+    /// While an ability is aimed (`g_abilityTargeting`): `AimRecordValid`'s answer for the ground record (0x0070F030) and
+    /// the aim's target type (`GetAimTargetType` 0x0070ABE0).
+    pub aim: Option<(bool, i32)>,
+}
+
+/// The cursor's group and whether `s_movePressed` (0x00C35E77) is cleared this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CursorContext {
+    pub group: Group,
+    pub disarm: bool,
+}
+
+/// `GameModeExplore::UpdateInputContext` (0x00710120), the combat mode's too: the cursor's group, the first that holds of
+///
+/// - the camera's look, `CursorLookMode`, and a box dragged, `DragSelectMode`: both clear the pre-move byte and end there
+///   (0x0071016C, 0x007101CC, the JMPs to 0x007108EB);
+/// - the interface with no cursor object: `TargetingModeOverGUI` while aiming, else `CursorOverGUI` (0x0071025B);
+/// - the aim: `TargetingModeOverValidTarget` where `AimRecordValid` takes the ground record or `ValidTarget` the cursor object
+///   (0x00710312, 0x00710329), else `TargetingModeOverInvalidTarget`;
+/// - no object: `CursorOverStaticGeometry` over walkable ground, else `CursorOverNull` (0x0071082F);
+/// - a creature (type 6): the controlled one, then a living party member (`IsInParty` 0x00631830), `CursorOverPortrait` over
+///   the interface else `CursorOverPartyMember`; any other dead one (slot 0x1D0) `CursorOverUsableObject`; a hostile one
+///   (its +0x4E8 byte) `CursorOverHostileNPC`, else `CursorOverFriendlyNPC`;
+/// - a placeable (type 10): `CursorOverUsableObject` with its interactive byte (+0x42C, which the object's constructor
+///   makes 1 at 0x006999AF until a template or a script changes it), else `CursorOverNull`; any other object `CursorOverNull`.
+///
+/// An aim clears the byte (0x00710228), and every choice but the first two clears it unless the ground is walkable
+/// (0x007108D2-0x007108E4). The byte is never set here.
+pub fn explore_update_input_context(w: &crate::World, c: &ExploreCursor) -> CursorContext {
+    if c.look || c.dragging {
+        let group = if c.look {
+            Group::CursorLookMode
+        } else {
+            Group::DragSelectMode
+        };
+        return CursorContext { group, disarm: true };
+    }
+    let object = c.object.and_then(|id| w.get(id).map(|o| (id, o)));
+    let group = if c.over_gui && object.is_none() {
+        if c.aim.is_some() {
+            Group::TargetingModeOverGUI
+        } else {
+            Group::CursorOverGUI
+        }
+    } else if let Some((record_valid, target_type)) = c.aim {
+        let valid = record_valid
+            || object.is_some_and(|(id, _)| crate::interface::explore_targeting::valid_target(w, id, target_type));
+        if valid {
+            Group::TargetingModeOverValidTarget
+        } else {
+            Group::TargetingModeOverInvalidTarget
+        }
+    } else {
+        match object {
+            None if c.walkable_ground => Group::CursorOverStaticGeometry,
+            None => Group::CursorOverNull,
+            Some((id, o)) if o.kind == crate::ObjectType::Creature => {
+                let controlled = crate::controlled(w);
+                let party_group = if c.over_gui {
+                    Group::CursorOverPortrait
+                } else {
+                    Group::CursorOverPartyMember
+                };
+                if id == controlled {
+                    party_group
+                } else if w.creature_dead(id) {
+                    Group::CursorOverUsableObject
+                } else if crate::members_in_order(w).contains(&id) {
+                    party_group
+                } else if crate::hostile_to(w, controlled, id) {
+                    Group::CursorOverHostileNPC
+                } else {
+                    Group::CursorOverFriendlyNPC
+                }
+            }
+            Some((_, o)) if o.kind == crate::ObjectType::Placeable => {
+                if o.state.get("interactive").copied().unwrap_or(1) != 0 {
+                    Group::CursorOverUsableObject
+                } else {
+                    Group::CursorOverNull
+                }
+            }
+            Some(_) => Group::CursorOverNull,
+        }
+    };
+    CursorContext {
+        group,
+        disarm: c.aim.is_some() || !c.walkable_ground,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Fixture: a tutorial session's number.
     const SESSION: i32 = 3;
+
+    /// A world with a living controlled hero, a living party member, a living friend, a living foe (another group with a
+    /// hostile reaction), a dead stranger and a placeable.
+    struct Cast {
+        w: crate::World,
+        hero: u32,
+        member: u32,
+        friend: u32,
+        foe: u32,
+        corpse: u32,
+        placeable: u32,
+    }
+
+    fn cast() -> Cast {
+        use crate::ObjectType::{Creature, Placeable};
+        let mut w = crate::World::default();
+        let area = w.module();
+        let at = crate::math::Vec3::ZERO;
+        let hero = w.add(Creature, "hero", "hero", area, at);
+        crate::party::set_follower_state(&mut w, hero, 1);
+        crate::set_selection_list(&mut w, &[hero], true);
+        let member = w.add(Creature, "member", "member", area, at);
+        crate::party::set_follower_state(&mut w, member, 1);
+        let friend = w.add(Creature, "friend", "friend", area, at);
+        let foe = w.add(Creature, "foe", "foe", area, at);
+        let foe_state = &mut w.get_mut(foe).unwrap().state;
+        foe_state.insert("group".into(), 1);
+        foe_state.insert("reaction_override".into(), 1);
+        let corpse = w.add(Creature, "corpse", "corpse", area, at);
+        for living in [hero, member, friend, foe] {
+            w.set_dead_for_test(living, false);
+        }
+        w.set_dead_for_test(corpse, true);
+        let placeable = w.add(Placeable, "p", "p", area, at);
+        Cast {
+            w,
+            hero,
+            member,
+            friend,
+            foe,
+            corpse,
+            placeable,
+        }
+    }
+
+    fn over(object: u32) -> ExploreCursor {
+        ExploreCursor {
+            object: Some(object),
+            ..Default::default()
+        }
+    }
+
+    fn group(w: &crate::World, c: ExploreCursor) -> Group {
+        explore_update_input_context(w, &c).group
+    }
+
+    /// 0x0071015D-0x007101B5: the camera's look is `CursorLookMode` and clears the pre-move byte, before the drag, the
+    /// interface, the aim or the object are asked.
+    #[test]
+    fn update_input_context_0x00710120_the_look_comes_first() {
+        let c = cast();
+        let look = ExploreCursor {
+            look: true,
+            dragging: true,
+            over_gui: true,
+            object: Some(c.foe),
+            aim: Some((true, 0)),
+            ..Default::default()
+        };
+        assert_eq!(
+            explore_update_input_context(&c.w, &look),
+            CursorContext {
+                group: Group::CursorLookMode,
+                disarm: true
+            }
+        );
+    }
+
+    /// 0x007101BA-0x00710215: a drag-select box with no look is `DragSelectMode` and clears the byte.
+    #[test]
+    fn update_input_context_0x00710120_a_drag_is_drag_select_mode() {
+        let c = cast();
+        let drag = ExploreCursor {
+            dragging: true,
+            over_gui: true,
+            aim: Some((true, 0)),
+            ..Default::default()
+        };
+        assert_eq!(
+            explore_update_input_context(&c.w, &drag),
+            CursorContext {
+                group: Group::DragSelectMode,
+                disarm: true
+            }
+        );
+    }
+
+    /// The JMPs to 0x007108EB at 0x007101B5 and 0x00710215: the look and the drag skip the closing ground test, so they clear
+    /// the byte even over walkable ground.
+    #[test]
+    fn update_input_context_0x00710120_the_early_exits_clear_the_byte_over_walkable_ground() {
+        let c = cast();
+        for (look, dragging) in [(true, false), (false, true)] {
+            let scene = ExploreCursor {
+                look,
+                dragging,
+                walkable_ground: true,
+                ..Default::default()
+            };
+            assert!(explore_update_input_context(&c.w, &scene).disarm);
+        }
+    }
+
+    /// 0x00710224-0x00710228: an aim clears the byte, even over walkable ground; without the aim walkable ground keeps it.
+    #[test]
+    fn update_input_context_0x00710120_an_aim_clears_the_byte_over_walkable_ground() {
+        let c = cast();
+        let ground = ExploreCursor {
+            walkable_ground: true,
+            ..Default::default()
+        };
+        assert!(!explore_update_input_context(&c.w, &ground).disarm);
+        let aimed = ExploreCursor {
+            aim: Some((true, 0)),
+            ..ground
+        };
+        assert!(explore_update_input_context(&c.w, &aimed).disarm);
+    }
+
+    /// 0x0071025B-0x007102ED: over the interface with no cursor object, `TargetingModeOverGUI` while aiming, else
+    /// `CursorOverGUI`; an id with no object counts as none.
+    #[test]
+    fn update_input_context_0x00710120_the_interface_with_no_object() {
+        let c = cast();
+        let gui = ExploreCursor {
+            over_gui: true,
+            walkable_ground: true,
+            ..Default::default()
+        };
+        assert_eq!(group(&c.w, gui), Group::CursorOverGUI);
+        assert_eq!(
+            group(
+                &c.w,
+                ExploreCursor {
+                    aim: Some((true, 0)),
+                    ..gui
+                }
+            ),
+            Group::TargetingModeOverGUI
+        );
+        assert_eq!(
+            group(
+                &c.w,
+                ExploreCursor {
+                    object: Some(9999),
+                    ..gui
+                }
+            ),
+            Group::CursorOverGUI
+        );
+    }
+
+    /// 0x00710263: over the interface a cursor object (a portrait's creature) decides as it would elsewhere.
+    #[test]
+    fn update_input_context_0x00710120_a_portraits_creature_over_the_interface_is_judged() {
+        let c = cast();
+        let portrait = ExploreCursor {
+            over_gui: true,
+            ..over(c.member)
+        };
+        assert_eq!(group(&c.w, portrait), Group::CursorOverPortrait);
+        let aimed = ExploreCursor {
+            aim: Some((false, crate::interface::explore_targeting::TARGET_FRIENDLY)),
+            ..portrait
+        };
+        assert_eq!(group(&c.w, aimed), Group::TargetingModeOverValidTarget);
+    }
+
+    /// 0x00710304-0x007103AD: while aiming, valid when `AimRecordValid` takes the ground record or `ValidTarget` the cursor
+    /// object, else invalid.
+    #[test]
+    fn update_input_context_0x00710120_the_aim_judges_the_record_then_the_object() {
+        use crate::interface::explore_targeting::{TARGET_HOSTILE, TARGET_PLACEABLE};
+        let c = cast();
+        let aim = |record: bool, target_type: i32, object: Option<u32>| ExploreCursor {
+            aim: Some((record, target_type)),
+            object,
+            ..Default::default()
+        };
+        assert_eq!(group(&c.w, aim(true, 0, None)), Group::TargetingModeOverValidTarget);
+        assert_eq!(group(&c.w, aim(false, 0, None)), Group::TargetingModeOverInvalidTarget);
+        assert_eq!(
+            group(&c.w, aim(false, TARGET_PLACEABLE, Some(c.placeable))),
+            Group::TargetingModeOverValidTarget
+        );
+        assert_eq!(
+            group(&c.w, aim(false, TARGET_HOSTILE, Some(c.placeable))),
+            Group::TargetingModeOverInvalidTarget
+        );
+        assert_eq!(
+            group(&c.w, aim(true, TARGET_HOSTILE, Some(c.placeable))),
+            Group::TargetingModeOverValidTarget
+        );
+    }
+
+    /// 0x0071082F-0x007108BB: no aim and no object: walkable ground is `CursorOverStaticGeometry`, else `CursorOverNull`.
+    #[test]
+    fn update_input_context_0x00710120_no_object_is_static_geometry_over_walkable_ground() {
+        let c = cast();
+        let ground = ExploreCursor {
+            walkable_ground: true,
+            ..Default::default()
+        };
+        assert_eq!(group(&c.w, ground), Group::CursorOverStaticGeometry);
+        assert_eq!(group(&c.w, ExploreCursor::default()), Group::CursorOverNull);
+    }
+
+    /// 0x007103DC-0x00710481: the controlled creature is a party member, a portrait over the interface, even dead.
+    #[test]
+    fn update_input_context_0x00710120_the_controlled_creature_is_a_party_member_even_dead() {
+        let mut c = cast();
+        assert_eq!(group(&c.w, over(c.hero)), Group::CursorOverPartyMember);
+        let portrait = ExploreCursor {
+            over_gui: true,
+            ..over(c.hero)
+        };
+        assert_eq!(group(&c.w, portrait), Group::CursorOverPortrait);
+        c.w.set_dead_for_test(c.hero, true);
+        assert_eq!(group(&c.w, over(c.hero)), Group::CursorOverPartyMember);
+    }
+
+    /// 0x0071049B-0x007104E3: any other dead creature is `CursorOverUsableObject`, a party member too.
+    #[test]
+    fn update_input_context_0x00710120_another_dead_creature_is_usable() {
+        let mut c = cast();
+        assert_eq!(group(&c.w, over(c.corpse)), Group::CursorOverUsableObject);
+        c.w.set_dead_for_test(c.member, true);
+        assert_eq!(group(&c.w, over(c.member)), Group::CursorOverUsableObject);
+    }
+
+    /// 0x00710503-0x007105B2: a living party member not controlled is a party member, a portrait over the interface.
+    #[test]
+    fn update_input_context_0x00710120_a_living_member_is_a_party_member() {
+        let c = cast();
+        assert_eq!(group(&c.w, over(c.member)), Group::CursorOverPartyMember);
+        let portrait = ExploreCursor {
+            over_gui: true,
+            ..over(c.member)
+        };
+        assert_eq!(group(&c.w, portrait), Group::CursorOverPortrait);
+    }
+
+    /// 0x007105CB-0x00710674: a living creature outside the party is hostile or friendly by its hostility.
+    #[test]
+    fn update_input_context_0x00710120_a_stranger_is_hostile_or_friendly() {
+        let c = cast();
+        assert_eq!(group(&c.w, over(c.foe)), Group::CursorOverHostileNPC);
+        assert_eq!(group(&c.w, over(c.friend)), Group::CursorOverFriendlyNPC);
+    }
+
+    /// 0x0071070B-0x007107A1: a placeable is usable with its interactive byte (1 from the constructor), else nothing.
+    #[test]
+    fn update_input_context_0x00710120_a_placeable_is_usable_by_its_interactive_byte() {
+        let mut c = cast();
+        assert_eq!(group(&c.w, over(c.placeable)), Group::CursorOverUsableObject);
+        c.w.get_mut(c.placeable).unwrap().state.insert("interactive".into(), 0);
+        assert_eq!(group(&c.w, over(c.placeable)), Group::CursorOverNull);
+    }
+
+    /// 0x007106C2, 0x007107A6, 0x007107EF: an object neither a creature nor a placeable is `CursorOverNull`, walkable ground
+    /// or not.
+    #[test]
+    fn update_input_context_0x00710120_any_other_object_is_null() {
+        let mut c = cast();
+        let area = c.w.module();
+        let item =
+            c.w.add(crate::ObjectType::Item, "i", "i", area, crate::math::Vec3::ZERO);
+        let trigger =
+            c.w.add(crate::ObjectType::Trigger, "t", "t", area, crate::math::Vec3::ZERO);
+        for id in [item, trigger] {
+            let scene = ExploreCursor {
+                walkable_ground: true,
+                ..over(id)
+            };
+            assert_eq!(group(&c.w, scene), Group::CursorOverNull);
+        }
+    }
+
+    /// 0x007108D2-0x007108E4: after any choice but the look and the drag, the byte is cleared unless the ground is walkable;
+    /// it is never set.
+    #[test]
+    fn update_input_context_0x00710120_closes_by_clearing_the_byte_off_walkable_ground() {
+        let c = cast();
+        for object in [None, Some(c.foe), Some(c.placeable)] {
+            for over_gui in [false, true] {
+                let scene = ExploreCursor {
+                    over_gui,
+                    object,
+                    ..Default::default()
+                };
+                assert!(explore_update_input_context(&c.w, &scene).disarm);
+                let walkable = ExploreCursor {
+                    walkable_ground: true,
+                    ..scene
+                };
+                assert!(!explore_update_input_context(&c.w, &walkable).disarm);
+            }
+        }
+    }
 
     /// The movies' commands applied to the gate as the app's interface system applies them at a frame's start.
     fn apply(mut modes: InputModes, commands: Vec<ContextCommand>) -> InputModes {
