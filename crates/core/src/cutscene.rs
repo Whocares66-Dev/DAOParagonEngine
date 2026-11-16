@@ -163,6 +163,15 @@ pub const ACTION_SPEAK_LINE_STOP: f32 = 1e10;
 /// string reference in the bank of field 5563, which only a line with a Text field builds and only an event that resolves
 /// plays (`SoundEventInstance::Resolve` 0x005BA530, its instance freed where it does not, 0x007DC385), on the actor's emitter
 /// (`SoundEmitter::AttachInstance` 0x005B9520).
+///
+/// Left to the host: the event that does not resolve (0x007DC383) is the host's voice lookup finding no clip, and the
+/// emitter (0x007DC3B0) the speaker its request names, both over the bank's files. The line's face name (+0x28: field
+/// 5562's string at 0x007DC214, overwritten at 0x007DC334 with `BuildVoiceOverName`'s line name, `<strref>` with the
+/// event's own `_f` or `_m`) is the host's from the clip it found, whose name ends the same; its load by the face manager
+/// (slot 0x20 at 0x007DC3CC) is a prefetch the host's lookup by name does when the face plays. The bank's project
+/// (`CutscenePlayer::LoadSoundProject` 0x007D8140 at 0x007DC2FA) is not loaded: the host plays a cut's events from the
+/// whole bank. The head move (field 5564, +0x68) and the begun bytes (+0x60..+0x62, cleared at 0x007DC27A) are the
+/// reader's and the step's.
 pub fn action_speak_line(kind_type: u8, stop: f32) -> f32 {
     if kind_type == ActionKind::SpeakLine as u8 {
         ACTION_SPEAK_LINE_STOP
