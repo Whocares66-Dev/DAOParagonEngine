@@ -362,8 +362,16 @@ pub enum CursorPick {
 ///   brought back to `reach` (abi_base `Range`'s ranges.gda `PrimaryRange`, 0x00711841 and 0x00711860) from the caster
 ///   where its ground distance (`Distance2D` 0x0067A000) is above it (`FCOM`, `TEST AH,5` / `JP` at 0x00711898: not on
 ///   equal nor on a NaN): the caster's position plus the 3D way to the point made unit (`Vector3::Normalized` 0x00451A30)
-///   and scaled (`Vector3::Scale3` 0x008D8B00) to the reach (0x0071189D to 0x007118DA). No caster, as a script's request
-///   has none: the point as picked (0x00711878).
+///   and scaled (`Vector3::Scale3` 0x008D8B00) to the reach (0x0071189D to 0x007118DA). A caster `GetObjectById` does
+///   not find: the point as picked (0x00711878). A script's request is never a cone (`BeginScriptTargeting` 0x0070BB70
+///   makes a circle or leaves the creature's shape), so its point is always as picked.
+///
+/// Left: the handled answer (`MOV AL, 1` at 0x00711745, 0x00711909 and 0x00711937 on every path), which only stops the
+/// message being passed on, the host's click being its one binding; the zero vector pushed as an object's point
+/// (0x00711713, 0x007117A9), which the host gives as no point and the command reads as zero; the table reads and the
+/// second `UseAbility` test after a cursor object's use (0x00711829 to 0x007118EA), which find the aim reset; the
+/// `GetObjectById` null at 0x007117E6, which `AimObjectValid` has already refused (0x0070F0A3); the aligned frame and
+/// saved registers, the compiler's.
 pub fn perform_ability_on_target_under_cursor_message(
     w: &World,
     target_type: i32,
