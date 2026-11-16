@@ -481,14 +481,17 @@ mod tests {
     }
 
     /// 0x004EE570: the bearing is atan2(-x, y) in degrees: +y is 0, -x is 90, +x is -90, -y is a half turn. The negation
-    /// (FCHS 0x004EE576) makes an x of +0 a -0, so (0, -1) is -180 and (-0, -1) is 180.
+    /// (FCHS 0x004EE576) makes an x of +0 a -0, so (0, -1) is minus the half turn and (-0, -1) the half turn: pi as a
+    /// float times the double at 0x00AF0E50, a little over 180 since that double is over 180 / pi.
     #[test]
     fn to_angle_is_the_bearing_atan2_of_minus_x_over_y() {
         assert_eq!(Vec3::Y.to_angle(), 0.0);
-        assert!((Vec3::new(-1.0, 0.0, 0.0).to_angle() - 90.0).abs() < 1e-4);
-        assert!((Vec3::X.to_angle() + 90.0).abs() < 1e-4);
-        assert!((Vec3::new(0.0, -1.0, 0.0).to_angle() + 180.0).abs() < 1e-4);
-        assert!((Vec3::new(-0.0, -1.0, 0.0).to_angle() - 180.0).abs() < 1e-4);
+        assert!((Vec3::new(-1.0, 0.0, 0.0).to_angle() - 90.0).abs() < 1e-3);
+        assert!((Vec3::X.to_angle() + 90.0).abs() < 1e-3);
+        let half_turn = (f64::from(std::f32::consts::PI) * DEGREES_PER_RADIAN) as f32;
+        assert!(half_turn > 180.0);
+        assert_eq!(Vec3::new(0.0, -1.0, 0.0).to_angle(), -half_turn);
+        assert_eq!(Vec3::new(-0.0, -1.0, 0.0).to_angle(), half_turn);
         assert!((Vec3::new(-1.0, 1.0, 0.0).to_angle() - 45.0).abs() < 1e-4);
     }
 
