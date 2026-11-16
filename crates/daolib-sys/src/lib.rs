@@ -8660,6 +8660,56 @@ mod conversation_end_plot_guid_tests {
     fn end_plot_flag_0x007ef190_the_whole_dword_is_kept() {
         assert_eq!(with_end_flag(0x0001_0005).end.flag, 0x0001_0005);
     }
+
+    /// The end plot test in an action struct (`PUSH 0x300e` at 0x007EF24D, ConversationFile::EndPlotTest 0x007EF210).
+    const END_PLOT_TEST: u32 = 0x300E;
+    /// A GFF4 field's type: an unsigned byte (DAOLib dao/core/Gff4.h `Type::U8`), what ReadByte (0x004EBFC0) reads.
+    const U8: u32 = 0;
+
+    /// A conversation whose root holds a ConversationEnd struct with the plot test set to `test`.
+    fn with_end_test(test: u8) -> Conversation {
+        let root: &[Field] = &[(CONVERSATION_END, 1 | (STRUCT << 16), 0)];
+        let end: &[Field] = &[(END_PLOT_TEST, U8, 0)];
+        Conversation::parse(&file(&[(b"ROOT", 4, root), (b"END ", 4, end)], &[test, 0, 0, 0])).expect("a conversation")
+    }
+
+    /// EndPlotTest 0x007EF24D-0x007EF276: the end struct's 0x300E byte is the end action's test; 1 is true.
+    #[test]
+    fn end_plot_test_0x007ef210_the_end_structs_byte_is_the_end_test() {
+        assert_eq!(with_end_test(1).end.test, 1);
+    }
+
+    /// EndPlotTest 0x007EF276: a 0 byte in the end struct is returned as it is, so the flag is to be cleared.
+    #[test]
+    fn end_plot_test_0x007ef210_a_zero_byte_gives_false() {
+        assert_eq!(with_end_test(0).end.test, 0);
+    }
+
+    /// EndPlotTest 0x007EF24B: with no ConversationEnd struct at the root the test is true (MOV AL,1 at 0x007EF27F).
+    #[test]
+    fn end_plot_test_0x007ef210_no_end_struct_gives_true() {
+        let none: &[Field] = &[];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, none)], &[0; 4])).expect("a conversation");
+        assert_eq!(c.end.test, 1);
+    }
+
+    /// EndPlotTest 0x007EF25B: an end struct without the test field reads ReadByte's default, 1, so true; the struct is
+    /// still read (its flag is there).
+    #[test]
+    fn end_plot_test_0x007ef210_an_end_struct_without_the_field_gives_true() {
+        let c = with_end_flag(4);
+        assert_eq!(c.end.test, 1);
+        assert_eq!(c.end.flag, 4);
+    }
+
+    /// EndPlotTest 0x007EF272 reads through the struct GetStructField gave (0x007EF241): a 0 test field on the root itself,
+    /// with no ConversationEnd struct, leaves the test true.
+    #[test]
+    fn end_plot_test_0x007ef210_a_test_on_the_root_is_not_the_end_test() {
+        let root: &[Field] = &[(END_PLOT_TEST, U8, 0)];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root)], &[0; 4])).expect("a conversation");
+        assert_eq!(c.end.test, 1);
+    }
 }
 
 #[cfg(test)]
