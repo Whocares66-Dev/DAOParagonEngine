@@ -61,6 +61,9 @@ impl TreeLodFactor {
     /// the game is not rendering (0x0052E9C3), else the detail factor squared in explore and combat (0x0052E9DC,
     /// 0x0052E9E1), else the detail factor times min(3, 1 / (fov / 60 degrees)), squared (0x0052EA0E: the cap holds when
     /// 3 is greater than the value or the comparison is unordered, so a zero fov, whose reciprocal is infinite, is 3, 0x0052E9EF).
+    ///
+    /// Rounded as the exe rounds it: fov / 60 degrees is stored as a float (0x0052E9F5), its reciprocal, capped, is
+    /// stored as a float (0x0052EA16), times the detail factor stored as a float (0x0052EA22), and that squared.
     pub fn set_camera_and_lod_factor(&mut self, fov: Option<f32>, mode: GameMode) {
         if self.capture_movie {
             return;
@@ -73,13 +76,14 @@ impl TreeLodFactor {
         } else if matches!(mode, GameMode::Explore | GameMode::Combat) {
             self.detail * self.detail
         } else {
-            let multiplier = 1.0 / (f64::from(fov) / SIXTY_DEGREES);
-            let capped = if CAP > multiplier || multiplier.is_nan() {
+            let share = (f64::from(fov) / SIXTY_DEGREES) as f32;
+            let multiplier = 1.0 / f64::from(share);
+            let capped = (if CAP > multiplier || multiplier.is_nan() {
                 multiplier
             } else {
                 CAP
-            };
-            let factor = (capped * f64::from(self.detail)) as f32;
+            }) as f32;
+            let factor = capped * self.detail;
             factor * factor
         };
     }
@@ -294,6 +298,79 @@ mod tests {
         lod.set_camera_and_lod_factor(Some(0.2), GameMode::Explore);
         assert_eq!(lod.squared, 2.25);
         assert_eq!(TreeLodFactor::default().squared, 1.0);
+    }
+
+    /// 0x0052E90D: a camera of kind 3 returns before anything, so the factor keeps its value (the caller passes no fov).
+    #[test]
+    fn set_camera_and_lod_factor_0x0052e8f0_a_camera_of_kind_3_keeps_the_factor() {
+        let mut lod = factor(1.5);
+        lod.squared = 0.7;
+        lod.set_camera_and_lod_factor(None, GameMode::Explore);
+        assert_eq!(lod.squared, 0.7);
+    }
+
+    /// 0x0052E951 (a kind-2 camera whose wrapped camera is null returns) and 0x0052E94A, 0x0052E9AB (another kind leaves
+    /// the camera null and the factor is skipped): no camera chosen keeps the factor, in any mode and whether rendering.
+    #[test]
+    fn set_camera_and_lod_factor_0x0052e8f0_no_camera_chosen_keeps_the_factor() {
+        for mode in [GameMode::Explore, GameMode::Dialog, GameMode::Invalid] {
+            for rendering_enabled in [true, false] {
+                let mut lod = TreeLodFactor {
+                    squared: 0.3,
+                    detail: 1.2,
+                    rendering_enabled,
+                    capture_movie: false,
+                };
+                lod.set_camera_and_lod_factor(None, mode);
+                assert_eq!(lod.squared, 0.3);
+            }
+        }
+    }
+
+    /// 0x0052E9A3: while a movie is captured the factor keeps its value, whatever the camera, mode, detail or rendering.
+    #[test]
+    fn set_camera_and_lod_factor_0x0052e8f0_a_captured_movie_keeps_the_factor() {
+        for mode in [GameMode::Explore, GameMode::Cutscene] {
+            for rendering_enabled in [true, false] {
+                let mut lod = TreeLodFactor {
+                    squared: 0.3,
+                    detail: 1.5,
+                    rendering_enabled,
+                    capture_movie: true,
+                };
+                lod.set_camera_and_lod_factor(Some(0.2), mode);
+                assert_eq!(lod.squared, 0.3);
+            }
+        }
+    }
+
+    /// 0x0052EA0E: a reciprocal at or past the cap (0x00AF0C38) is the cap; one below it is kept, a negative fov's
+    /// negative one too (its square is the detail's); an unordered comparison (a NaN fov) keeps the NaN.
+    #[test]
+    fn set_camera_and_lod_factor_0x0052e8f0_the_cap_holds_at_3_and_keeps_what_is_below() {
+        let mut lod = factor(2.0);
+        lod.set_camera_and_lod_factor(Some(10f32.to_radians()), GameMode::Dialog);
+        assert_eq!(lod.squared, (CAP as f32 * 2.0) * (CAP as f32 * 2.0));
+        lod.set_camera_and_lod_factor(Some(1e-6), GameMode::Dialog);
+        assert_eq!(lod.squared, 36.0);
+        lod.set_camera_and_lod_factor(Some(-SIXTY_DEGREES as f32), GameMode::Dialog);
+        assert!((lod.squared - 4.0).abs() < 1e-5, "{}", lod.squared);
+        lod.set_camera_and_lod_factor(Some(f32::NAN), GameMode::Dialog);
+        assert!(lod.squared.is_nan());
+    }
+
+    /// 0x0052E9EF..0x0052EA38: fov / 60 degrees stored as a float, its reciprocal capped and stored as a float, times the
+    /// detail stored as a float, squared as a float.
+    #[test]
+    fn set_camera_and_lod_factor_0x0052e8f0_rounds_as_the_exe_rounds() {
+        for (fov, detail) in [(0.9f32, 1.2f32), (0.7, 0.5), (1.3, 1.5), (0.41, 1.0)] {
+            let share = (f64::from(fov) / SIXTY_DEGREES) as f32;
+            let capped = (1.0 / f64::from(share)).min(CAP) as f32;
+            let product = capped * detail;
+            let mut lod = factor(detail);
+            lod.set_camera_and_lod_factor(Some(fov), GameMode::Cutscene);
+            assert_eq!(lod.squared.to_bits(), (product * product).to_bits(), "fov {fov}");
+        }
     }
 
     /// UpdateBoundingSphere 0x0052E360 (0x0052E42B..0x0052E479): the size is the root of the scaled half box's squares.
