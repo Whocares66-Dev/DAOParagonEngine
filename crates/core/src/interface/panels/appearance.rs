@@ -2592,6 +2592,123 @@ mod tests {
         }
     }
 
+    /// `GetNoseShapeTarget` (0x007FE650): the human man's (index 0) shapes 0 to 5.
+    #[test]
+    fn get_nose_shape_target_human_man() {
+        assert_eq!(
+            NOSE_SHAPES[0],
+            [
+                ("UH_CHM_04a_0", 0.8),
+                ("UH_CHM_02a_0", 0.8),
+                ("UH_CHM_01a_0", 0.8),
+                ("UH_CHM_03a_0", 0.8),
+                ("UH_CHM_05a_0", 1.0),
+                ("UH_CHM_06a_0", 1.0),
+            ]
+        );
+    }
+
+    /// `GetNoseShapeTarget` (0x007FE650): the human woman's (index 1) shapes 0 to 3.
+    #[test]
+    fn get_nose_shape_target_human_woman() {
+        assert_eq!(
+            NOSE_SHAPES[1],
+            [
+                ("UH_CHF_02a_0", 0.9),
+                ("UH_CHF_04a_0", 0.7),
+                ("UH_CHF_01a_0", 0.8),
+                ("UH_CHF_03a_0", 0.7),
+            ]
+        );
+    }
+
+    /// `GetNoseShapeTarget` (0x007FE650): the dwarf man's (index 2) shapes 0 to 5.
+    #[test]
+    fn get_nose_shape_target_dwarf_man() {
+        assert_eq!(
+            NOSE_SHAPES[2],
+            [
+                ("UH_CDM_04a_0", 0.6),
+                ("UH_CDM_03a_0", 0.8),
+                ("UH_CDM_08a_0", 0.6),
+                ("UH_CDM_09a_0", 0.7),
+                ("UH_CDM_01a_0", 1.0),
+                ("UH_CDM_02a_0", 0.7),
+            ]
+        );
+    }
+
+    /// `GetNoseShapeTarget` (0x007FE650): the dwarf woman's (index 3) shapes 0 to 5, UH_CDF_01a_0 named twice with two
+    /// weights.
+    #[test]
+    fn get_nose_shape_target_dwarf_woman() {
+        assert_eq!(
+            NOSE_SHAPES[3],
+            [
+                ("UH_CDF_06a_0", 0.1),
+                ("UH_CDF_03a_0", 0.6),
+                ("UH_CDF_05a_0", 0.5),
+                ("UH_CDF_01a_0", 0.7),
+                ("UH_CDF_01a_0", 0.5),
+                ("UH_CDF_04a_0", 0.6),
+            ]
+        );
+    }
+
+    /// `GetNoseShapeTarget` (0x007FE650): the elf man's (index 4) shapes 0 to 4.
+    #[test]
+    fn get_nose_shape_target_elf_man() {
+        assert_eq!(
+            NOSE_SHAPES[4],
+            [
+                ("UH_CEM_04a_0", 0.7),
+                ("UH_CEM_03a_0", 0.8),
+                ("UH_CEM_05a_0", 0.8),
+                ("UH_CEM_02a_0", 0.8),
+                ("UH_CEM_01a_0", 0.6),
+            ]
+        );
+    }
+
+    /// `GetNoseShapeTarget` (0x007FE650): the elf woman's (index 5) shapes 0 to 5.
+    #[test]
+    fn get_nose_shape_target_elf_woman() {
+        assert_eq!(
+            NOSE_SHAPES[5],
+            [
+                ("UH_CEF_03a_0", 0.6),
+                ("UH_CEF_02a_0", 0.7),
+                ("UH_CEF_06a_0", 0.7),
+                ("UH_CEF_01a_0", 0.8),
+                ("UH_CEF_04a_0", 0.8),
+                ("UH_CEF_05a_0", 0.8),
+            ]
+        );
+    }
+
+    /// `GetNoseShapeTarget` (0x007FE650) picks its list by the hero's race and gender index (`GetHeroRaceGenderIndex`
+    /// 0x007FDCF0, at 0x007FE8B3 and 0x007FE8D8): shape 0 is a different target for each race and gender.
+    #[test]
+    fn get_nose_shape_target_by_hero_race_and_gender() {
+        let first = |race: i32, gender: i32| NOSE_SHAPES[usize::from(race_gender(race, gender))][0];
+        assert_eq!(first(3, 1), ("UH_CHM_04a_0", 0.8));
+        assert_eq!(first(3, 2), ("UH_CHF_02a_0", 0.9));
+        assert_eq!(first(1, 1), ("UH_CDM_04a_0", 0.6));
+        assert_eq!(first(1, 2), ("UH_CDF_06a_0", 0.1));
+        assert_eq!(first(2, 1), ("UH_CEM_04a_0", 0.7));
+        assert_eq!(first(2, 2), ("UH_CEF_03a_0", 0.6));
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00805F20) reads the nose back as the first of 0x007FE650's shapes whose target weighs, so
+    /// the dwarf woman's fifth shape, which names the fourth's target again, reads back as the fourth (4).
+    #[test]
+    fn get_nose_shape_target_dwarf_woman_twice_named_reads_back_first() {
+        let (name, w) = NOSE_SHAPES[3][4];
+        let read = read_back(3, &[(name.to_owned(), w)]);
+        let nose = read.iter().find(|(id, _)| *id == 0x1E).map(|(_, v)| *v);
+        assert_eq!(nose, Some(4.0));
+    }
+
     /// `GetEyeShapeTargets` (0x007FE330) takes entry shape + index * 4 of its 24: four codes a race and gender, the face's
     /// target `UHM_<code>_0` and the lashes' `ULM_<code>_0`.
     #[test]
