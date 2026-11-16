@@ -8949,6 +8949,101 @@ mod script_command_tests {
         assert!(!locals.strings.contains_key("UNDECLARED"));
     }
 
+    /// SetLocalFloat (SETLOCALFLOAT 0x00656420 into ForScript_SetLocalFloat 0x00703DF0, create 0 and flag 1) run by a
+    /// script on the hero, with the locals declared first.
+    fn set_local_float(world: &mut World, name: &str, value: f32) {
+        let hero = world.hero();
+        let ops = vec![
+            Op::Const(Value::Float(value)),
+            Op::Const(text(name)),
+            Op::Const(Value::Object(hero)),
+            Op::Action {
+                command: SET_LOCAL_FLOAT,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = hero;
+        let mut functions = Functions::new(world);
+        functions.data = Some(&Declared);
+        machine.run(&script, &mut functions).unwrap();
+    }
+
+    /// ForScript_SetLocalFloat (0x00703DF0): a float set on a name the float table holds replaces its value
+    /// (`MOV [EAX+0xC], ECX` at 0x00703E0E).
+    #[test]
+    fn for_script_set_local_float_0x00703df0_replaces_a_held_value() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().locals.floats.declare("F".into(), 1.0);
+        set_local_float(&mut world, "F", 4.5);
+        assert_eq!(world.get(hero).unwrap().locals.floats.get("F"), Some(&4.5));
+    }
+
+    /// ForScript_SetLocalFloat (0x00703DF0) with create 0 (`PUSH 0x0` at 0x0065654B): a name the float table lacks is
+    /// not made and nothing is written (`JZ` at 0x00703E03).
+    #[test]
+    fn for_script_set_local_float_0x00703df0_makes_nothing_with_create_0() {
+        let mut world = World::default();
+        let hero = world.hero();
+        set_local_float(&mut world, "MISSING", 4.5);
+        let floats = &world.get(hero).unwrap().locals.floats;
+        assert!(!floats.contains_key("MISSING"));
+        assert!(!floats.is_changed("MISSING"));
+    }
+
+    /// ForScript_SetLocalFloat (0x00703DF0) with create 1, as the VarTable reader (0x00704240) calls it: a name the float
+    /// table lacks is made and takes the value.
+    #[test]
+    fn for_script_set_local_float_0x00703df0_makes_a_missing_name_with_create_1() {
+        let mut locals = crate::world::Locals::default();
+        locals.floats.set_local("NEW".into(), 2.5, false);
+        assert_eq!(locals.floats.get("NEW"), Some(&2.5));
+    }
+
+    /// ForScript_SetLocalFloat (0x00703DF0) looks in the float table alone (`PUSH 0x2` at 0x00703DF9): a name declared
+    /// only as an int is missing for the float set, which writes nothing, the int untouched.
+    #[test]
+    fn for_script_set_local_float_0x00703df0_reads_the_float_table_alone() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().locals.ints.declare("N".into(), 3);
+        set_local_float(&mut world, "N", 4.5);
+        let locals = &world.get(hero).unwrap().locals;
+        assert!(!locals.floats.contains_key("N"));
+        assert_eq!(locals.ints.get("N"), Some(&3));
+        assert!(!locals.ints.is_changed("N"));
+    }
+
+    /// ForScript_SetLocalFloat (0x00703DF0): a non-zero flag sets the record's changed byte (`MOV byte [EAX+0x10], 1` at
+    /// 0x00703E13); SETLOCALFLOAT passes 1 (`PUSH 0x1` at 0x00656549), so a script's set marks a declared variable changed.
+    #[test]
+    fn for_script_set_local_float_0x00703df0_flag_1_sets_the_changed_byte() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().locals.floats.declare("F".into(), 1.0);
+        assert!(!world.get(hero).unwrap().locals.floats.is_changed("F"));
+        set_local_float(&mut world, "F", 4.5);
+        assert!(world.get(hero).unwrap().locals.floats.is_changed("F"));
+    }
+
+    /// ForScript_SetLocalFloat (0x00703DF0): a flag of 0 stores the value and leaves the changed byte as it was (`JZ` at
+    /// 0x00703E11): clear stays clear, set stays set.
+    #[test]
+    fn for_script_set_local_float_0x00703df0_flag_0_leaves_the_changed_byte() {
+        let mut locals = crate::world::Locals::default();
+        locals.floats.declare("CLEAR".into(), 1.0);
+        locals.floats.insert("SET".into(), 1.0);
+        locals.floats.set_local("CLEAR".into(), 2.0, false);
+        locals.floats.set_local("SET".into(), 3.0, false);
+        assert_eq!(locals.floats.get("CLEAR"), Some(&2.0));
+        assert_eq!(locals.floats.get("SET"), Some(&3.0));
+        assert!(!locals.floats.is_changed("CLEAR"));
+        assert!(locals.floats.is_changed("SET"));
+    }
+
     /// Runs `SetLocalObject(object, name, value)` by `caller` under a host whose locals are declared first, then
     /// `GetLocalObject(object, name)`: what the read answers.
     fn set_then_get_local_object(world: &mut World, object: u32, name: &str, value: u32) -> Vec<Value> {
