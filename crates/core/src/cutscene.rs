@@ -3215,6 +3215,32 @@ mod tests {
         assert_eq!(deps[0], vec![1, 1]);
     }
 
+    /// `ActionLinkToActor::CollectDependencies` (0x007D7210): a link adds the actor of its target id (+0x28, `FindActorById`
+    /// 0x007D0470) to its actor's dependencies.
+    #[test]
+    fn link_to_actor_collect_dependencies_adds_the_linked_actor() {
+        let ids = [7, 8];
+        let deps = actor_dependencies(&ids, &[None, None], &[vec![], vec![7]]);
+        assert_eq!(deps, vec![vec![], vec![0]]);
+    }
+
+    /// `ActionLinkToActor::CollectDependencies` (0x007D7210): a link to an id no actor has adds nothing (the JZ at 0x007D7228).
+    #[test]
+    fn link_to_actor_collect_dependencies_adds_nothing_for_a_missing_id() {
+        let ids = [7, 8];
+        let deps = actor_dependencies(&ids, &[None, None], &[vec![9], vec![]]);
+        assert_eq!(deps[0], Vec::<usize>::new());
+    }
+
+    /// `ActionLinkToActor::CollectDependencies` (0x007D7210): a link to an id two actors share adds the first of them
+    /// (`FindActorById` 0x007D0470).
+    #[test]
+    fn link_to_actor_collect_dependencies_takes_the_first_actor_of_a_shared_id() {
+        let ids = [1, 5, 5];
+        let deps = actor_dependencies(&ids, &[None, None, None], &[vec![5], vec![], vec![]]);
+        assert_eq!(deps[0], vec![1]);
+    }
+
     /// `CutscenePlayer::SortActors` (0x007E2D70) over `CollectDependencies` (0x007D7180): an actor comes after the one its
     /// camera aims at and the one it is linked to.
     #[test]
