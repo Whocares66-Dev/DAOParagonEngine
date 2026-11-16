@@ -113,6 +113,20 @@ impl Playing {
         }
     }
 
+    /// Whether the line shown is staged (`GameModeDialog::ShowLine` 0x0068E250, `cmp byte [esi+0x20D], 0` at 0x0068E476): only
+    /// where the conversation is not forced (a slideshow's) does it make the line's cut (`MakeLineCutscene`, 0x0068E53C) or,
+    /// with none, add the speaker and the camera partner, set their look-ats, place the camera and keep walkers out; a
+    /// slideshow's line has its text and picture alone (0x0068E48B-0x0068E50F).
+    pub fn stages_line(&self) -> bool {
+        !self.slideshow
+    }
+
+    /// Whether the line `l` shown plays its cut: the line is staged ([`Self::stages_line`]) and has one, and is not a Skip line
+    /// (`PlayLine` 0x007F1EF0 passes those over before `ShowLine`, 0x007F20EC).
+    pub fn plays_cut<L: Line>(&self, l: &L) -> bool {
+        self.stages_line() && l.has_cutscene() && !l.skip()
+    }
+
     /// Whether the first reply offered is the empty "continue" (`Skip` 0x0068DC10 and the update's lone-reply test, 0x0068DDD0).
     pub fn first_reply_empty<L: Line>(&self, lines: &[Option<L>], text_empty: &dyn Fn(u32) -> bool) -> bool {
         self.replies
@@ -264,8 +278,9 @@ impl Playing {
         super::spoken(run.world, &mut self.once, npc, l);
         self.line = npc;
         // A line with a cut: `ShowLine` writes the cut's length to the timer (0x0068E5FF); the host makes the cut after the
-        // line is shown ([`Playing::cut_line_shown`]), so until then the timer stands at 0, offering nothing.
-        if l.has_cutscene() && !l.skip() {
+        // line is shown ([`Playing::cut_line_shown`]), so until then the timer stands at 0, offering nothing. A slideshow's line
+        // makes no cut and writes no length (0x0068E485).
+        if self.plays_cut(l) {
             self.timer = Default::default();
         }
         if !super::run_action(run.world, &mut *run.scripts, run.owner, l.action(), false) {
@@ -341,7 +356,7 @@ impl Playing {
     /// its replies are not yet offered (`GameModeDialog::Update`'s cut path, 0x0068DE4E, runs no voice's end; the movie shows
     /// no reply before the offer).
     pub fn cut_holds_replies<L: Line>(&self, shown: Option<&L>) -> bool {
-        shown.is_some_and(|l| l.has_cutscene() && !l.skip()) && !self.timer.offered()
+        shown.is_some_and(|l| self.plays_cut(l)) && !self.timer.offered()
     }
 
     /// The line's cut was made: `ShowLine`'s cut branch writes its length to the line's timer, less the lead
@@ -611,6 +626,72 @@ mod tests {
         assert!(!next.timer.offered());
         next.replies = vec![3];
         assert!(!next.offering(false), "nothing offered before a line is shown");
+    }
+
+    /// Shows the line 0 of `lines` in `owner`'s conversation `playing` (`PlayLine` 0x007F1EF0, its `ShowLine`).
+    fn show_first(world: &mut World, owner: u32, playing: &mut Playing, lines: &[Option<L>]) -> bool {
+        let mut scripts = Ran::default();
+        let mut run = Run {
+            world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner,
+            passed: 0,
+        };
+        playing.show_line(&mut run, lines, 0, &mut Cleared::default())
+    }
+
+    /// `GameModeDialog::ShowLine` 0x0068E250: a forced conversation's line (a slideshow's, +0x20D tested at 0x0068E476) is not
+    /// staged: no cut is made for it, so the timer is not zeroed to wait on one and no cut holds its replies, and with no length
+    /// written the common tail takes the lead off what the timer held (0x0068EBFC). A conversation not forced makes the line's
+    /// cut, whose replies wait on it.
+    #[test]
+    fn game_mode_dialog_show_line_0x0068e250_stages_nothing_for_a_slideshow() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let lines = vec![Some(L {
+            text: 5,
+            cutscene: true,
+            ..Default::default()
+        })];
+        let shown = lines[0].as_ref();
+        let mut slides = Playing::new(owner, "", "", 0, HashSet::new(), true);
+        slides.timer.show(Some(2.3));
+        assert!(show_first(&mut world, owner, &mut slides, &lines));
+        assert!(!slides.stages_line());
+        assert!(!slides.plays_cut(shown.unwrap()));
+        assert!((slides.timer.seconds() - 2.0).abs() < 1e-6, "no cut waited on");
+        assert!(!slides.cut_holds_replies(shown));
+        slides.timer.show(None);
+        assert!((slides.timer.seconds() - 1.7).abs() < 1e-6, "the lead off what it held");
+        let mut talk = playing_of(owner, crate::OBJECT_INVALID);
+        talk.timer.show(Some(2.3));
+        assert!(show_first(&mut world, owner, &mut talk, &lines));
+        assert!(talk.stages_line());
+        assert!(talk.plays_cut(shown.unwrap()));
+        assert_eq!(talk.timer.seconds(), 0.0, "waiting on the cut");
+        assert!(talk.cut_holds_replies(shown));
+    }
+
+    /// `GameModeDialog::ShowLine` 0x0068E250, a line's cut (0x0068E5BE-0x0068E5FF, then the tail 0x0068EBFC): the timer is the cut's
+    /// run time, or [`crate::staging::NO_VOICE_SECONDS`] where the cut plays until its voice and the line is NoVOIngame, less
+    /// [`crate::staging::LINE_LEAD`], none below 0.
+    #[test]
+    fn game_mode_dialog_show_line_0x0068e250_times_a_line_cut_by_its_run_time() {
+        use crate::staging::{LINE_LEAD, NO_VOICE_SECONDS, cut_line_length};
+        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        playing.cut_line_shown(cut_line_length(4.3, false, false));
+        assert!((playing.timer.seconds() - (4.3 - LINE_LEAD)).abs() < 1e-6);
+        playing.cut_line_shown(cut_line_length(4.3, true, true));
+        assert!((playing.timer.seconds() - (NO_VOICE_SECONDS - LINE_LEAD)).abs() < 1e-6);
+        playing.cut_line_shown(cut_line_length(4.3, true, false));
+        assert!((playing.timer.seconds() - (4.3 - LINE_LEAD)).abs() < 1e-6);
+        playing.cut_line_shown(cut_line_length(4.3, false, true));
+        assert!((playing.timer.seconds() - (4.3 - LINE_LEAD)).abs() < 1e-6);
+        playing.cut_line_shown(cut_line_length(0.1, false, false));
+        assert_eq!(playing.timer.seconds(), 0.0, "none below 0");
+        assert!(!playing.timer.offered());
     }
 
     /// Ends `owner`'s conversation `playing`, begun, through its destructor's leave (`Playing::close`); the effects asked for.

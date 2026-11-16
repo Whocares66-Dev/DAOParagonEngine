@@ -2046,8 +2046,11 @@ fn follow_dialogue(
     }
     let new_line = key.is_some() && *shown_line != key;
     *shown_line = key.clone();
-    // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5).
+    // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5), nor does a slideshow's line stage anything, cut
+    // or none (`ShowLine` 0x0068E476, core's `Playing::stages_line`).
+    let staged = dialogue.stages_line();
     if let Some((ref file, at, ref line, owner)) = current
+        && staged
         && line.cutscene
         && !line.skip
         && cutscenes.playing.is_none()
@@ -2168,6 +2171,7 @@ fn follow_dialogue(
     // (0x0068E250) adds the line's speaker and the camera partner (GetCameraPartner 0x0068D270), then removes the marked
     // participants and releases all the rest (0x007F12E0, 0x007F0870). The ones it adds are frozen from then.
     if new_line
+        && staged
         && cutscenes.playing.is_none()
         && let Some((_, _, line, owner)) = &current
     {

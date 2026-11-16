@@ -567,6 +567,29 @@ mod tests {
         assert!(list.bind_participant(1));
     }
 
+    /// `GameModeDialog::ShowLine` 0x0068E250 (0x0068E614-0x0068E654): a line with no cut adds its speaker and the camera partner
+    /// (clearing the mark the last cut's teardown left on one), then removes the marked and releases all the rest: the speaker and
+    /// the partner stay listed, so frozen; the last cut's other actors are released and erased.
+    #[test]
+    fn game_mode_dialog_show_line_keeps_its_speaker_and_partner_listed() {
+        let mut world = crate::World::default();
+        let mut list = Participants::default();
+        // The last line's cut, torn down: its actors 1, 2 and 3 bound and marked.
+        for id in [1, 2, 3] {
+            assert!(list.bind_participant(id));
+            list.mark(id);
+        }
+        // The speaker 1, and the partner 4.
+        admit(&mut world, &mut list, 1);
+        admit(&mut world, &mut list, 4);
+        let (mut released, erased) = list.remove_marked();
+        assert_eq!(erased, [2, 3]);
+        released.extend(list.release_all(false));
+        assert_eq!(ids(&released), [2, 3, 1]);
+        assert_eq!(list.ids(), [1, 4]);
+        assert!(world.frozen.contains(&1) && world.frozen.contains(&4));
+    }
+
     /// 0x007F0960: a StageAtCurrentLocation cut lets go of every participant but the speaker and the player.
     #[test]
     fn a_stage_at_current_location_cut_keeps_the_speaker_and_the_player() {

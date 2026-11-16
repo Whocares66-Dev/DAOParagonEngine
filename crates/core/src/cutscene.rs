@@ -1993,6 +1993,31 @@ mod tests {
         assert_eq!(keep.kept, [2].into());
     }
 
+    /// `GameModeDialog::ShowLine` 0x0068E250, 0x0068EA0A-0x0068EA77: a line with no cut boxes its speaker's place and its camera
+    /// partner's (MINPS, MAXPS), then takes a metre off each minimum and puts one on each maximum, in x and y.
+    #[test]
+    fn game_mode_dialog_show_line_boxes_the_speaker_and_partner_widened_by_a_metre() {
+        let mut keep = KeepOut::default();
+        keep.around(Vec3::new(3.0, -1.0, 5.0), Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!((keep.min, keep.max), (Vec2::new(0.0, -2.0), Vec2::new(4.0, 3.0)));
+    }
+
+    /// `GameModeDialog::ShowLine` 0x0068E250 (`GetStageBounds` called at 0x0068E5B9 into +0x2D0 and +0x2E0): a line cut's stage
+    /// writes the box as the stage gives it; a stage that gives none leaves the box as it was.
+    #[test]
+    fn game_mode_dialog_show_line_sets_the_box_from_a_line_cuts_stage() {
+        let mut keep = KeepOut::default();
+        keep.around(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0));
+        keep.from_stage(None);
+        assert_eq!((keep.min, keep.max), (Vec2::new(-1.0, -1.0), Vec2::new(2.0, 2.0)));
+        keep.from_stage(stage_bounds(
+            &[Vec3::new(4.0, 2.0, 1.0)],
+            Vec3::new(10.0, 0.0, 0.0),
+            Quat::IDENTITY,
+        ));
+        assert_eq!((keep.min, keep.max), (Vec2::new(13.0, 1.0), Vec2::new(15.0, 3.0)));
+    }
+
     /// A stage's box is its points' extent plus a metre; a stage with no points has none.
     #[test]
     fn stage_bounds_is_the_points_extent_widened_by_a_metre() {

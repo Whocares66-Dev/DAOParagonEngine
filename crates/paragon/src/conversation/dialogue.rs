@@ -370,6 +370,11 @@ impl Dialogue {
         Some((playing.file.clone(), playing.line, l, playing.owner))
     }
 
+    /// Whether the line shown is staged (core's `Playing::stages_line`): not a slideshow's.
+    pub fn stages_line(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.state.stages_line())
+    }
+
     /// What the conversation movie shows (`gui_tree::ConversationView`): the NPC line's text, the replies offered with their
     /// icons, whether they are offered yet (not while the line's cut holds them back). `cut_runs_on` is a line cut that
     /// does not wait on its voice (PlayUntilVo 0): it takes away an empty reply's "(Continue.)" (ShowResponses 0x00690B70
@@ -1722,7 +1727,7 @@ fn choose(
     // What the update does of a voice that has ended, a line with no cut (0x0068DDD0): the lone continue of a speaker that has a
     // voice is queued, with the lockout started; with other replies the movie is told, each such frame. The offered replies are
     // those of the last offer (the vector, 0x0068DE0C's test), so before the offer there is none.
-    let line_cut = line(&playing.conversation, playing.line).is_some_and(|l| l.cutscene && !l.skip);
+    let line_cut = line(&playing.conversation, playing.line).is_some_and(|l| playing.state.plays_cut(&LineRef::new(l)));
     if line_cut {
         playing.voice_over = playing.voice_until.is_some_and(|t| now >= t);
     } else {
@@ -1901,7 +1906,7 @@ fn voice_line(
     }
     // A line's cut has the voice, from its speak-line action (cutscene.rs `advance`), and the line's own isn't played; a Skip
     // line's cut never plays (DAOLib dev/PLOTS.md, "A line's cut"). Until then the last line's stops.
-    let by_cut = line(&playing.conversation, playing.line).is_some_and(|l| l.cutscene && !l.skip);
+    let by_cut = line(&playing.conversation, playing.line).is_some_and(|l| playing.state.plays_cut(&LineRef::new(l)));
     let voice = line(&playing.conversation, playing.line)
         .filter(|_| by_cut || speaks.is_some())
         .and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
