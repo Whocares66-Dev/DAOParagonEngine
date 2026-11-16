@@ -691,8 +691,6 @@ mod tests {
         s
     }
 
-    /// A rate of zero lets go of the partner and leaves nothing running; the record can then take a rate again only once it is
-    /// attached (`SetRate` 0x007C1690).
     /// `UpdateRecord` (0x007C17C0): a bound record takes the host's two lookups; an unbound or absent one takes none.
     #[test]
     fn update_record_fills_a_bound_record_only() {
@@ -715,6 +713,8 @@ mod tests {
         assert!(s.record().is_some_and(|r| r.a == Some(SLOT) && r.b == Some(ROOT)));
     }
 
+    /// A rate of zero lets go of the partner and leaves nothing running; the record can then take a rate again only once it is
+    /// attached (`SetRate` 0x007C1690).
     #[test]
     fn stopping_lets_go_of_the_partner() {
         let mut s = bound(1, 2);
@@ -1533,5 +1533,88 @@ mod tests {
         let fx = s.set_rate(-EPS * 2.0);
         assert!(fx.rebase_root_motion && !fx.clear_root_motion_flags && fx.unlink.is_none());
         assert_eq!(s.record().unwrap().rate, -EPS * 2.0);
+    }
+
+    /// `UpdateRecord` (0x007C17C0): with no record (+0xC null, JZ at 0x007C17EB) nothing is asked and no record is made.
+    #[test]
+    fn update_record_without_a_record_makes_none() {
+        let mut s = SyncAlign::new(1);
+        s.bound = Some(2);
+        s.update_record(|_| panic!("slot asked"), |_| panic!("root asked"));
+        assert!(s.record().is_none());
+        let (mut w, owner, _) = pair(Vec3::ZERO);
+        update_record(&mut w, owner);
+        assert!(w.sync_align(owner).unwrap().record().is_none());
+    }
+
+    /// `UpdateRecord` (0x007C17C0): a record bound to no creature (+0 null, JZ at 0x007C17F0) keeps the a and b it held; nothing
+    /// is asked.
+    #[test]
+    fn update_record_on_an_unbound_record_keeps_a_and_b() {
+        let mut s = SyncAlign::new(1);
+        s.record_mut().a = Some(5);
+        s.record_mut().b = Some(6);
+        s.update_record(|_| panic!("slot asked"), |_| panic!("root asked"));
+        let r = s.record().unwrap();
+        assert_eq!((r.a, r.b), (Some(5), Some(6)));
+    }
+
+    /// `UpdateRecord` (0x007C17C0): a bound record's a (+4, 0x007C1811) is the bound creature's answer to slot 0x7C asked with
+    /// [`HOOK_ID`] (0x007C180A), asked of the bound creature (not the owner or the `bound` id), none overwriting an earlier a.
+    #[test]
+    fn update_record_a_is_the_bound_creatures_hook() {
+        let mut s = SyncAlign::new(1);
+        s.bound = Some(9);
+        s.record_mut().creature = Some(2);
+        s.update_record(|c| (c == 2).then_some(7), |_| None);
+        assert_eq!(s.record().unwrap().a, Some(7));
+        s.update_record(|_| None, |_| None);
+        assert_eq!(s.record().unwrap().a, None);
+        // The world's host: the hook node 3 of the bound creature's model, none once it has none.
+        let (mut w, owner, partner) = pair(Vec3::ZERO);
+        attach_record(&mut w, owner, true);
+        assert_eq!(w.sync_align(owner).unwrap().record().unwrap().a, Some(HOOK_ID as u32));
+        w.get_mut(partner).unwrap().creature.crust_nodes.clear();
+        update_record(&mut w, owner);
+        assert_eq!(w.sync_align(owner).unwrap().record().unwrap().a, None);
+    }
+
+    /// `UpdateRecord` (0x007C17C0): a bound record's b (+8, 0x007C1856) is the owner's [`ROOT_NODE`] (`FindRootNodeByName`
+    /// 0x005426E0), asked of the owner; none where the model has none (0x005426EC), overwriting an earlier b.
+    #[test]
+    fn update_record_b_is_the_owners_root_node() {
+        let mut s = SyncAlign::new(1);
+        s.record_mut().creature = Some(2);
+        s.update_record(|_| None, |o| (o == 1).then_some(4));
+        assert_eq!(s.record().unwrap().b, Some(4));
+        s.update_record(|_| None, |_| None);
+        assert_eq!(s.record().unwrap().b, None);
+        let (mut w, owner, _) = pair(Vec3::ZERO);
+        attach_record(&mut w, owner, true);
+        assert!(w.sync_align(owner).unwrap().record().unwrap().b.is_some());
+        w.get_mut(owner).unwrap().creature.root_node = None;
+        update_record(&mut w, owner);
+        assert_eq!(w.sync_align(owner).unwrap().record().unwrap().b, None);
+    }
+
+    /// `UpdateRecord` (0x007C17C0) stores only +4 and +8: the creature, rate, reached, attacker and dwarf offset are kept.
+    #[test]
+    fn update_record_changes_only_a_and_b() {
+        let mut s = SyncAlign::new(1);
+        {
+            let r = s.record_mut();
+            r.creature = Some(2);
+            r.rate = 2.5;
+            r.reached = true;
+            r.attacker = true;
+            r.dwarf_offset = 0.5;
+        }
+        s.update_record(|_| Some(3), |_| Some(4));
+        let r = s.record().unwrap();
+        assert_eq!(r.creature, Some(2));
+        assert_eq!(r.rate, 2.5);
+        assert!(r.reached && r.attacker);
+        assert_eq!(r.dwarf_offset, 0.5);
+        assert_eq!((r.a, r.b), (Some(3), Some(4)));
     }
 }
