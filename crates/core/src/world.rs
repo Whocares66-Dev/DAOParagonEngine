@@ -9325,6 +9325,41 @@ mod tests {
         w
     }
 
+    /// `CompareTimes` (0x00A35BE0) orders different days by the day alone (JNZ at 0x00A35C06, SETG at 0x00A35C29): the end
+    /// of one day is earlier than the start of the next, so SubtractTimes (0x00A35ED0) answers a difference one way only.
+    #[test]
+    fn compare_times_0x00a35be0_orders_different_days_by_the_day() {
+        let late = DAY_MS as i32 - 1;
+        assert_eq!(subtract_times((5, 0), (4, late)), Some((0, 1)));
+        assert_eq!(subtract_times((4, late), (5, 0)), None);
+        assert_eq!(subtract_times((7, 3), (5, late)), Some((1, 4)));
+    }
+
+    /// On the same day the milliseconds order the times (0x00A35C08..0x00A35C19).
+    #[test]
+    fn compare_times_0x00a35be0_orders_one_days_times_by_the_milliseconds() {
+        assert_eq!(subtract_times((5, 10), (5, 20)), None);
+        assert_eq!(subtract_times((5, 20), (5, 10)), Some((0, 10)));
+    }
+
+    /// Equal times compare 0 (SETGE at 0x00A35C19 then SUB 1 gives 0): SubtractTimes goes on and answers no difference.
+    #[test]
+    fn compare_times_0x00a35be0_equal_times_compare_equal() {
+        assert_eq!(subtract_times((5, 1_234), (5, 1_234)), Some((0, 0)));
+        assert_eq!(subtract_times((0, 0), (0, 0)), Some((0, 0)));
+    }
+
+    /// An earlier world time answers -1, which SubtractTimes turns into -2 and no difference (0x00A35EEF): an object timer
+    /// stamped later reports 0 ms, and takes the earlier time as its stamp.
+    #[test]
+    fn compare_times_0x00a35be0_an_earlier_time_gives_the_object_timer_nothing() {
+        let mut timer = ObjectTimer::default();
+        assert_eq!(timer.update((5, 100)), 0);
+        assert_eq!(timer.update((5, 50)), 0);
+        assert_eq!(timer.update((4, 7_000)), 0);
+        assert_eq!(timer.update((4, 7_010)), 10);
+    }
+
     /// `WorldTime` (0x00A35AF0) on a frozen timer (0x00A35AFB) answers the kept pair as it is (+0x38/+0x3C): not reduced,
     /// even with milliseconds below zero.
     #[test]
