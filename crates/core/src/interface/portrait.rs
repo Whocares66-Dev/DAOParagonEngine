@@ -9,6 +9,13 @@ use crate::math::angle::degrees_to_radians;
 /// The camera's vertical view in degrees outside character creation (`s_fovOutsideChargen` 0x00C0FD78).
 pub const FOV: f32 = 40.0;
 
+/// The near plane `UpdateCamera` (0x007B38A0) gives its scene's camera in the paperdoll's mode 0, metres (the float at
+/// 0x00AE7BD8, the first of the two handed to the camera's slot +0x18 at 0x007B41A8).
+pub const NEAR: f32 = 0.1;
+
+/// The far plane given with [`NEAR`], metres (the float at 0x00B219B4, `FLD` at 0x007B418D).
+pub const FAR: f32 = 200.0;
+
 /// The margin over the distance that fits the subject (`s_fitMargin` 0x00C0FD64).
 pub const FIT_MARGIN: f32 = 1.1;
 
@@ -461,6 +468,15 @@ mod tests {
         let tall = framing(DEFAULT_APPEARANCE_HEIGHT, false, true);
         assert_eq!((tall.half, tall.offset), (TYPE_E_SUBJECT_HEIGHT * 0.5, 0.0));
         assert!(tall.distance > shale.distance);
+    }
+
+    /// `UpdateCamera` 0x007B38A0 in mode 0 hands the scene's camera 0.1 and 200 as its near and far planes (0x007B41A8:
+    /// the floats 0x3DCCCCCD and 0x43480000), and a 40 degree view outside creation (0x007B3920).
+    #[test]
+    fn update_camera_0x007b38a0_gives_the_scene_camera_its_near_and_far_planes() {
+        assert_eq!(NEAR.to_bits(), 0x3DCC_CCCD);
+        assert_eq!(FAR.to_bits(), 0x4348_0000);
+        assert_eq!(FOV, 40.0);
     }
 
     /// Render (0x007F46E0) searches the portraits table from row index 1 (0x007F47A7): row 0 is never examined, even when its
