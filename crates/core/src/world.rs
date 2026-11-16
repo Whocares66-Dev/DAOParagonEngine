@@ -9226,6 +9226,29 @@ mod tests {
         assert!(w.band_pass_due, "a mode entered asks the band pass");
     }
 
+    /// `GameModeLoading::Enter` (0x006C5950) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x006C595A): entering the loading
+    /// mode asks the band pass and seeds the mode's idle cursor, and a forced re-entry does both again and clears the
+    /// interruptible byte (+0x148, 0x006C5966) and the LOD gate (+0x14B, 0x006C5953) again.
+    #[test]
+    fn game_mode_loading_enter_0x006c5950_runs_the_base_enter_each_time() {
+        let mut w = World::default();
+        w.band_pass_due = false;
+        let entries = w.interface.mode_entries;
+        w.switch_mode(GameMode::Loading, true);
+        assert_eq!(w.interface.game_mode, GameMode::Loading);
+        assert!(w.band_pass_due, "the base enter asks the band pass");
+        assert_eq!(w.interface.mode_entries, entries.wrapping_add(1));
+
+        w.band_pass_due = false;
+        w.interface.loading.interruptible = true;
+        w.set_loading_lod();
+        w.switch_mode(GameMode::Loading, true);
+        assert!(w.band_pass_due, "a forced re-entry enters again");
+        assert_eq!(w.interface.mode_entries, entries.wrapping_add(2));
+        assert!(!w.interface.loading.interruptible);
+        assert!(!w.interface.loading_lod);
+    }
+
     /// `GameMode::Enter` (0x00694AE0): a mode whose +0x68 is set turns the save proxy's flag off (0x00694BB0), whatever
     /// it was.
     #[test]

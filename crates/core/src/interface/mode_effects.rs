@@ -779,6 +779,36 @@ mod tests {
         ));
     }
 
+    /// `GameModeLoading::Enter` (0x006C5950): the kind test (+0x84 against 3, 0x006C5991) and the left mode's test (5 or 4,
+    /// 0x006C59AD and 0x006C59B2) must both hold; every other kind and every other left mode leaves the camera's target.
+    #[test]
+    fn game_mode_loading_enter_0x006c5950_leaves_the_target_for_any_other_kind_or_mode() {
+        for left in [
+            GameMode::Invalid,
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Gui,
+            GameMode::Dead,
+            GameMode::Pregame,
+            GameMode::Loading,
+            GameMode::Movie,
+            GameMode::CharGen,
+            GameMode::PartyPicker,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+        ] {
+            assert!(
+                !loading_enter_retargets_camera(left, LOADING_KIND_RETARGETING),
+                "{left:?}"
+            );
+        }
+        for kind in [0, 2, 4, 5, 6, 7, 8] {
+            for left in [GameMode::Dialog, GameMode::Cutscene] {
+                assert!(!loading_enter_retargets_camera(left, kind), "kind {kind} from {left:?}");
+            }
+        }
+    }
+
     #[test]
     fn each_load_kind_runs_its_routine() {
         let routines: Vec<_> = (1..=9).map(|n| LoadKind::from_i32(n).map(LoadKind::routine)).collect();
