@@ -5435,6 +5435,52 @@ mod tests {
         assert_ne!(m.player, none);
     }
 
+    /// 0x007C7DD0: a saved pin whose tag no pin of the map has (FindPinByTag null, `JZ` at 0x007C7EEA) is passed over, and
+    /// the pins saved after it are still loaded.
+    #[test]
+    fn map_object_load_from_save_0x007c7dd0_skips_a_pin_the_map_lacks() {
+        let (mut w, _, (camp, lot)) = saved_maps();
+        let camp_status = w.interface.world_map.pins[&camp].status;
+        w.restore_world_map(
+            "wm_a",
+            "",
+            WM_GUI_STATUS_USE,
+            &[
+                ("wm_a".into(), "p_missing".into(), 5),
+                ("wm_a".into(), "p_lot".into(), 4),
+            ],
+            None,
+            &SavedPinDetails::default(),
+        );
+        let pins = &w.interface.world_map.pins;
+        assert_eq!(pins[&lot].status, 4);
+        assert_eq!(pins[&camp].status, camp_status);
+    }
+
+    /// 0x007C7F29 empties the list before the encounter (+0xFC), then 0x007C7F60..0x007C7FDB appends each saved point of
+    /// list 0x419C in order: the points it held are gone.
+    #[test]
+    fn map_object_load_from_save_0x007c7dd0_replaces_the_list_before_the_encounter_in_order() {
+        let (mut w, (a, _), _) = saved_maps();
+        w.interface.world_map.maps.get_mut(&a).unwrap().before = vec![(9.0, 9.0), (8.0, 8.0)];
+        let saved = vec![(1.5, 2.5), (3.0, 4.0), (-5.0, 6.25)];
+        w.restore_world_map_routes(&[("wm_a".into(), "".into(), saved.clone(), vec![])]);
+        assert_eq!(w.interface.world_map.maps[&a].before, saved);
+    }
+
+    /// 0x007C7FFC empties the list after the encounter (+0x118), then 0x007C8035..0x007C80FB appends each saved point of
+    /// list 0x419D in order: the points it held are gone.
+    #[test]
+    fn map_object_load_from_save_0x007c7dd0_replaces_the_list_after_the_encounter_in_order() {
+        let (mut w, (a, _), _) = saved_maps();
+        w.interface.world_map.maps.get_mut(&a).unwrap().after = vec![(7.0, 7.0)];
+        let saved = vec![(10.0, 20.0), (30.0, 40.0)];
+        w.restore_world_map_routes(&[("wm_a".into(), "".into(), vec![], saved.clone())]);
+        let m = &w.interface.world_map.maps[&a];
+        assert_eq!(m.after, saved);
+        assert!(m.before.is_empty());
+    }
+
     /// `SetWorldMapLocationStatus` (0x0066DC90, command 753) with 2 arguments pops no suppress flag (`0066dcd2 CMP argc,2 / JLE`).
     #[test]
     fn set_world_map_location_status_0x0066dc90_pops_the_flag_only_for_three_arguments() {
