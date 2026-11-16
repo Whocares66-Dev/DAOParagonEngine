@@ -360,7 +360,7 @@ const ROOM_MATCH_TOLERANCE: f32 = 1e-6;
 
 /// Whether `b` lies within `tolerance` of `a`, the ends included, as `Math::IsWithinTolerance` (0x004EDDE0) compares on the
 /// x87 stack: `b <= a + tolerance` and `b >= a - tolerance`, the sums wider than a float.
-fn within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
+pub(crate) fn within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
     let (a, b, t) = (f64::from(a), f64::from(b), f64::from(tolerance));
     b <= a + t && b >= a - t
 }

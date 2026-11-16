@@ -1568,12 +1568,15 @@ pub fn shown_in_room(world: &crate::world::World, creature: u32) -> bool {
 ///   0x0069A7F5: its model and its two wielded weapons) and on each of its effects' ([`holder_emits`]). With the flag cleared
 ///   the object's nodes leave the visibility query (DAOLib dev/COLLISION.md, "Show"), so the creature is not drawn in a room
 ///   seen before or never seen. Its scripts and AI run on.
+/// - A placeable by its flag (+0x23C) as its update makes it from its rooms' state (`CCPlaceable::AIUpdate` 0x0074D8C0,
+///   [`crate::placeable_ai_update`]) and `CCPlaceable::SetShownInRoom` (0x0074BDC0) applies it: drawn in a room in view or
+///   seen before.
 /// - Any other object by its room (`rooms.hidden`, the app's world/rooms.rs): not drawn in a room the party has never seen.
 pub fn shown_in_its_room(world: &crate::world::World, rooms: &crate::room_rules::RoomVisibility, object: u32) -> bool {
-    if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
-        shown_in_room(world, object)
-    } else {
-        !rooms.hidden.contains(&object)
+    match world.get(object).map(|o| o.kind) {
+        Some(ObjectType::Creature) => shown_in_room(world, object),
+        Some(ObjectType::Placeable) => world.get(object).is_some_and(|o| o.shown_in_room),
+        _ => !rooms.hidden.contains(&object),
     }
 }
 
@@ -1584,11 +1587,13 @@ pub fn shown_in_its_room(world: &crate::world::World, rooms: &crate::room_rules:
 /// (`RefreshIsInParty` 0x006BD4D0, below 0.7), so a creature's effects stop their births in a room seen before or never seen,
 /// and a stealthed creature's outside the party; a cut sets it on its own (`SuspendForCutscene` 0x0067C980: off for the party,
 /// on for the rest, then on for each object the cut binds; `ResumeAfterCutscene` 0x0067CAD0 on for all). What is alive goes
-/// on ageing. Not ported: any other object's flag, which the world does not keep (a placeable's is its rooms' state,
-/// `CCPlaceable::UpdateRoomVisibility` 0x0074D8C0 through slot +0x134, 0x0074BDC0), so the effects of one emit always.
+/// on ageing. A placeable's is its flag (+0x23C) as its update makes it from its rooms' state (`CCPlaceable::AIUpdate`
+/// 0x0074D8C0 through slot +0x134, 0x0074BDC0, [`crate::placeable_ai_update`]): its effects emit in a room in view or seen
+/// before. Not ported: any other object's flag, which the world does not keep, so the effects of one emit always.
 pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
-    match holder.and_then(|h| world.get(h).map(|o| (h, o.kind))) {
-        Some((h, ObjectType::Creature)) => shown_in_room(world, h),
+    match holder.and_then(|h| world.get(h).map(|o| (h, o))) {
+        Some((h, o)) if o.kind == ObjectType::Creature => shown_in_room(world, h),
+        Some((_, o)) if o.kind == ObjectType::Placeable => o.shown_in_room,
         _ => true,
     }
 }
@@ -1601,11 +1606,10 @@ pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
 /// The same slot of a placeable is `CCPlaceable::SetShownInRoom` (0x0074BDC0): the byte is written (0x0074BDC4) and applied
 /// (`ApplyShownInRoomFlag`, CALL at 0x0074BDCA) with no test of the old value, which ends as the guarded write does, the apply
 /// only setting or clearing flags; it stores no wake-up value, so nothing but a creature answers turned on (the other kinds'
-/// slot is `CCObject::SetShownInRoom` itself, which stores none either). Not ported: the apply of a placeable's byte to its
-/// model and effects. The exe makes that byte again every update from the placeable's rooms
-/// (`CCPlaceable::UpdateRoomVisibility` 0x0074D8C0, its calls of this slot at 0x0074D9F7 and 0x0074DA10), which Paragon
-/// lacks, so the byte kept here is only what a cut last wrote; [`holder_emits`] and [`shown_in_its_room`] answer for a
-/// placeable without it (its effects emit always, its model is drawn by its rooms).
+/// slot is `CCObject::SetShownInRoom` itself, which stores none either). The apply of a placeable's byte is read where it is
+/// drawn and emits ([`shown_in_its_room`], [`holder_emits`]). Its update makes that byte again every frame from the placeable's
+/// rooms (`CCPlaceable::AIUpdate` 0x0074D8C0, its calls of this slot at 0x0074D9F7 and 0x0074DA10,
+/// [`crate::placeable_ai_update`]), over what a cut wrote.
 pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: bool) -> bool {
     match world.get_mut(creature) {
         Some(o) if o.shown_in_room != shown => {
@@ -9627,11 +9631,13 @@ mod shown_in_its_room_tests {
 
     /// `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) shows a creature's models by `GetShownInRoom` (vtable +0x138), which the
     /// client update makes from its room's darkness (`RefreshIsInParty` 0x006BD4D0, below 0.7): a creature in a room seen before
-    /// (0.7) is not drawn, as one never seen (1.0) is not; one in view is. Any other object goes by its room's seen state alone.
+    /// (0.7) is not drawn, as one never seen (1.0) is not; one in view is. A placeable goes by its own flag, which its update
+    /// sets for a room seen before (`CCPlaceable::AIUpdate` 0x0074D8C0).
     #[test]
     fn a_creature_in_a_room_seen_before_is_not_drawn_and_a_placeable_is() {
         let (mut world, creature, placeable) = creature_and_placeable();
         let rooms = RoomVisibility::default();
+        set_shown_in_room(&mut world, placeable, true);
         for (darkness, drawn) in [
             (Some(0.0), true),
             (Some(DARK_SEEN_BEFORE), false),
@@ -9648,9 +9654,8 @@ mod shown_in_its_room_tests {
                 "a placeable in a room seen is drawn"
             );
         }
-        let mut never_seen = RoomVisibility::default();
-        never_seen.hidden.insert(placeable);
-        assert!(!shown_in_its_room(&world, &never_seen, placeable));
+        set_shown_in_room(&mut world, placeable, false);
+        assert!(!shown_in_its_room(&world, &rooms, placeable));
     }
 
     /// `CCCreature::GetShownInRoom` (0x006A0E70), which `ApplyShownInRoomFlag` asks: a stealthed creature outside the party is not
@@ -9688,6 +9693,7 @@ mod shown_in_its_room_tests {
             refresh_shown_in_room(&mut world, creature, darkness);
             assert_eq!(holder_emits(&world, Some(creature)), emits, "darkness {darkness:?}");
         }
+        set_shown_in_room(&mut world, placeable, true);
         assert!(holder_emits(&world, Some(placeable)));
         assert!(holder_emits(&world, None));
     }

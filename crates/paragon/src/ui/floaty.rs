@@ -148,7 +148,7 @@ struct Frame<'a> {
     room_level: bool,
     /// Where the rooms of the objects are cast ([`crate::movement::ground::Ground::room_of`]).
     ground: Option<&'a crate::movement::ground::Ground>,
-    /// The rooms' states, a placeable's in view standing for its +0x23C ([`crate::input::controls::placeable_in_view`]).
+    /// The rooms' states.
     rooms: &'a crate::world::rooms::RoomVisibility,
 }
 
@@ -212,11 +212,8 @@ impl paragon_core::floaty_layer::Frame for Frame<'_> {
         match o.kind {
             // `CCCreature::CanGlow` 0x006AD200 (slot 0x19C at 0x006A532D).
             paragon_core::ObjectType::Creature => crate::render::glow::creature_can_glow(self.w, self.install, id),
-            // `CCPlaceable::CanGlow` 0x0074BCF0 (slot 0x19C at 0x0074CA9B): +0x23C taken as its rooms in view.
-            _ => paragon_core::use_rules::can_glow(
-                o,
-                crate::input::controls::placeable_in_view(self.w, self.ground, self.rooms, id),
-            ),
+            // `CCPlaceable::CanGlow` 0x0074BCF0 (slot 0x19C at 0x0074CA9B) of its +0x23C.
+            _ => paragon_core::use_rules::can_glow(o, o.shown_in_room),
         }
     }
 

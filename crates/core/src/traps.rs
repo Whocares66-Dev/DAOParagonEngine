@@ -66,7 +66,7 @@ pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
 /// enter alone, so a creature standing in a box raises the event once until it leaves and enters again. Only the
 /// controlled creature counts, and only while its movement controller's state is not 0 (walking, running, stopping,
 /// turning in place: creature +0xB20 = controller +0xF0). The placeable is tested for nothing but the repeat byte
-/// (+0x6CD), which the raise sets and `ClientAIMaster::Update` (0x0064A2D0) clears, through `UpdateRoomVisibility`
+/// (+0x6CD), which the raise sets and `ClientAIMaster::Update` (0x0064A2D0) clears, through `CCPlaceable::AIUpdate`
 /// (0x0074D8C0), every unpaused frame: so one placeable raises once a frame, though two of its boxes are entered
 /// together.
 ///

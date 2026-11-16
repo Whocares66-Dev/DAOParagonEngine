@@ -853,7 +853,7 @@ fn cursor_pick_traced(
         scene.flag_b(),
         last,
         hidden_room,
-        |id| object_verdict(w, install, collision, &scene.rooms, skips, aim_target_type, id),
+        |id| object_verdict(w, install, skips, aim_target_type, id),
         |id| !w.creature_dead(id), // slot 0x1D0 (`CCCreature::IsDead` 0x006A3660) at 0, 0x0070ECDE
     )
 }
@@ -862,8 +862,9 @@ fn cursor_pick_traced(
 ///
 /// - none by its id (`GetObjectById`): the walk ends with it, nothing picked;
 /// - passed over unless its byte +0x23C is set and its slot 0x190 answers true. A placeable's +0x23C is set by
-///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0) when its rooms are seen, and its slot 0x190 (0x00750ED0)
-///   is its interactive byte +0x42C with its rooms' state +0x6E4 (0x0074BDE0, the same update) 1, in view. A
+///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0, `paragon_core::placeable_ai_update`) when its rooms are seen,
+///   and its slot 0x190 (0x00750ED0) is its interactive byte +0x42C with its rooms' state +0x6E4 (0x0074BDE0, the same
+///   update) 1, in view (`paragon_core::room_rules::placeable_room_in_view`). A
 ///   creature's +0x23C is its own (in a room under 0.7 dark, DAOLib dev/EFFECTS.md), here its being drawn (the bodies),
 ///   and its slot 0x190 (0x006BA810) `(+0x42C && !stealth +0x7F0) || +0x4F8`. So a placeable that is not interactive
 ///   is passed over, and the ray goes on through it to what is behind;
@@ -874,39 +875,9 @@ fn cursor_pick_traced(
 ///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
 ///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `PLACEABLE_TRANSITION`, kept in the
 ///   core and read through `paragon_core::is_usable_now`.
-///
-/// The rooms of a placeable (0x0074D8C0): its RoomIDs' with +0x610 clear, any in view; with +0x610 set, the room it
-/// stands in. +0x610 is set at 0x0074EC9A and cleared by SetLocation (0x00750B10) when the model has a physics
-/// object. INFERRED (#169): taken as clear for a placeable with RoomIDs and set for one with none, and a room Paragon
-/// does not know (or a placeable over no room) taken as in view.
-/// A placeable's rooms' state +0x6E4 is 1, in view (0x0074D8C0; see [`object_verdict`]): any of its RoomIDs in view,
-/// or with none the room it stands in; a room Paragon does not know, or a level with no collision scene, in view.
-pub fn placeable_in_view(
-    w: &paragon_core::World,
-    scene: Option<&crate::movement::ground::Ground>,
-    rooms: &crate::world::rooms::RoomVisibility,
-    id: u32,
-) -> bool {
-    let Some(o) = w.get(id) else { return false };
-    let in_view = |room: i32| {
-        rooms
-            .state_of(room)
-            .is_none_or(paragon_core::room_rules::is_room_in_view)
-    };
-    let ids = [paragon_core::room_rules::ROOM_1, paragon_core::room_rules::ROOM_2]
-        .map(|k| o.state.get(k).copied().unwrap_or(-1));
-    if ids.iter().any(|r| *r != -1) {
-        ids.iter().filter(|r| **r != -1).any(|r| in_view(*r))
-    } else {
-        scene.and_then(|s| s.room_of(w, id)).is_none_or(in_view)
-    }
-}
-
 fn object_verdict(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
-    scene: &crate::movement::ground::Ground,
-    rooms: &crate::world::rooms::RoomVisibility,
     skips: u32,
     aim_target_type: i32,
     id: u32,
@@ -919,7 +890,7 @@ fn object_verdict(
         }),
         paragon_core::ObjectType::Placeable => {
             let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
-            if interactive && placeable_in_view(w, Some(scene), rooms, id) {
+            if o.shown_in_room && interactive && paragon_core::room_rules::placeable_room_in_view(o) {
                 // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
                 // false and the walk ends with nothing picked.
                 let usable = paragon_core::is_usable_now(o); // 0x00750F90, called at 0x0070ED90

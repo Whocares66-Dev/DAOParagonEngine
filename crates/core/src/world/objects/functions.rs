@@ -3722,7 +3722,7 @@ mod orientation_tests {
     }
 
     /// `ScriptBackend::SetFacing` (0x00655170) on an active placeable gives it `CCPlaceable::SetFacingAngle` (0x0074BB10), and
-    /// `CCPlaceable::UpdateTurn` (0x0074CE50, from `UpdateRoomVisibility` 0x0074D8C0 at 0x0074DA28) turns it each update at its
+    /// `CCPlaceable::UpdateTurn` (0x0074CE50, from `CCPlaceable::AIUpdate` 0x0074D8C0 at 0x0074DA28) turns it each update at its
     /// placeable_types TurnRate (Ballista 2's 20 degrees a second): not at once, never past the angle. A type with no rate takes
     /// the angle at once (0x0074CEF2).
     #[test]

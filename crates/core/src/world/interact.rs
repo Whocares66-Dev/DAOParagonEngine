@@ -92,10 +92,10 @@ pub fn interactive(o: &Object) -> bool {
 /// test of `CCCreature::CanGlow` 0x006AD200): the shown-in-room byte (+0x23C) set, then the +0x70 holder's slot 0x6C
 /// (`CCObject::IsActive` 0x00699FA0, [`Object::is_active`]) true, then the interactive byte (+0x42C, [`interactive`]) set.
 /// `shown_in_room` is +0x23C as its owner keeps it: [`Object::shown_in_room`], which a creature's update makes from its room;
-/// a placeable's is made by `CCPlaceable::UpdateRoomVisibility` (0x0074D8C0, through `SetShownInRoom` 0x0074BDC0) from its
-/// rooms' state, set for a state in view or seen before. Not ported: that update, so the world keeps no flag for a placeable
-/// and the app gives its rooms in view (`placeable_in_view`), which leaves out a placeable whose rooms were seen before. Its
-/// glow asks slot 0x1A4 (in view) besides, so only the pad's pending target (0x0070C7D0) can tell the two apart.
+/// a placeable's is made by `CCPlaceable::AIUpdate` (0x0074D8C0, through `SetShownInRoom` 0x0074BDC0,
+/// [`crate::placeable_ai_update`]) from its rooms' state, set for a state in view or seen before. Its glow asks slot 0x1A4
+/// (in view, [`crate::room_rules::placeable_room_in_view`]) besides, so only the pad's pending target (0x0070C7D0) can tell
+/// the two apart.
 pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
     shown_in_room && o.is_active() && interactive(o)
 }

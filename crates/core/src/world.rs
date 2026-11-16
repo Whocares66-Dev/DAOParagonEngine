@@ -793,7 +793,7 @@ pub struct Object {
     pub fade_scale: f32,
     /// `CCObject` +0x23C, the object's shown-in-room flag (`SetShownInRoom` 0x0069B640, read by `GetShownInRoom` 0x006951C0 and
     /// `GETISVISIBLE`): the constructor's 0 (0x006998B3) until a creature's client update sets it from its room
-    /// ([`crate::refresh_shown_in_room`]).
+    /// ([`crate::refresh_shown_in_room`]), or a placeable's from its rooms' state ([`crate::placeable_ai_update`]).
     pub shown_in_room: bool,
     /// `CCObject` +0x23D: whether the client update keeps +0x23C from the room (the constructor's 1; a cut's suspension clears it
     /// for the party and the release sets it again, `CCArea::SuspendForCutscene` 0x0067C980, `ResumeAfterCutscene` 0x0067CAD0).

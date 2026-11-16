@@ -34,7 +34,8 @@
 //!
 //! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha (the
 //! room's darkness or the fade) kept. Slot 0x19C's `CCObject::CanGlow` is the core's
-//! (`paragon_core::use_rules::can_glow`), a creature's +0x23C its own flag and a placeable's its rooms in view.
+//! (`paragon_core::use_rules::can_glow`), a creature's +0x23C its own flag and a placeable's the one its update makes
+//! (`paragon_core::placeable_ai_update`).
 //! INFERRED (#169): the drawn colour's +0x4E8 as hostile to the controlled creature. The aimed ability's area (+0x42E) is
 //! aim.rs's (#340). Not ported: the families with no tint here (trees, water).
 
@@ -68,7 +69,7 @@ struct Glowing(Vec3);
 
 /// A mesh whose vanilla material was made its own for the glow (a placeable's are shared by key).
 #[derive(Component)]
-struct GlowOwn;
+pub(crate) struct GlowOwn;
 
 pub struct GlowPlugin;
 
@@ -163,8 +164,6 @@ pub(crate) fn creature_can_glow(w: &paragon_core::World, install: &daolib_sys::I
 fn colour_of(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
-    ground: Option<&crate::movement::ground::Ground>,
-    rooms: &crate::world::rooms::RoomVisibility,
     glow: &ObjectGlow,
     drag: &[u32],
     aimed: &[u32],
@@ -185,13 +184,13 @@ fn colour_of(
     };
     match o.kind {
         paragon_core::ObjectType::Placeable => {
-            // Slot 0x19C, `CCObject::CanGlow` (0x00695640), and slot 0x1A4 (0x0074CA70), its rooms' state in view
-            // (0x0074D8C0 makes it and +0x23C, set from the same state when it is in view or seen before).
-            let in_view = crate::input::controls::placeable_in_view(w, ground, rooms, id);
+            // Slot 0x19C, `CCObject::CanGlow` (0x00695640) of +0x23C, and slot 0x1A4 (0x0074CA70), its rooms' state in view
+            // (`CCPlaceable::AIUpdate` 0x0074D8C0 makes both, `paragon_core::placeable_ai_update`).
+            let in_view = paragon_core::room_rules::placeable_room_in_view(o);
             // Slot 0x1B8, `placeable_set_glow` (0x0074BD00).
             Vec3::from_array(paragon_core::use_rules::placeable_set_glow(update_glow(
                 o,
-                can_glow(o, in_view),
+                can_glow(o, o.shown_in_room),
                 in_view,
                 marks,
             )))
@@ -219,6 +218,62 @@ fn set_tint_color(tint: Vec4, colour: Vec3) -> Option<Vec4> {
     Some(Vec4::from_array(applied))
 }
 
+/// The tint `make` gives from each mesh's own (`mml_vTintColor`) to the vanilla Static and Character materials under
+/// `entity`, each mesh's material first made its own (a placeable's are shared by key); a mesh `make` answers none for is
+/// left as it is. The glow's colour and a placeable's room darkness (world/rooms.rs) are written through it.
+pub(crate) fn tint_meshes(
+    commands: &mut Commands,
+    entity: Entity,
+    children: &Query<&Children>,
+    meshes: &mut Query<(&mut PathMaterials, Has<GlowOwn>)>,
+    statics: &mut Assets<crate::render::material::DaoStatic>,
+    characters: &mut Assets<crate::render::material::DaoCharacter>,
+    make: impl Fn(Vec4) -> Option<Vec4>,
+) {
+    for part in children.iter_descendants(entity) {
+        let Ok((mut materials, own)) = meshes.get_mut(part) else {
+            continue;
+        };
+        let current = match &materials.vanilla {
+            Vanilla::Static(h) => statics.get(h).map(|m| m.params.tint),
+            Vanilla::Character(h) => characters.get(h).map(|m| m.params.tint),
+            _ => None,
+        };
+        let Some(tint) = current.and_then(&make) else {
+            continue;
+        };
+        if !own {
+            match &materials.vanilla {
+                Vanilla::Static(h) => {
+                    if let Some(copy) = statics.get(h).cloned() {
+                        materials.vanilla = Vanilla::Static(statics.add(copy));
+                    }
+                }
+                Vanilla::Character(h) => {
+                    if let Some(copy) = characters.get(h).cloned() {
+                        materials.vanilla = Vanilla::Character(characters.add(copy));
+                    }
+                }
+                _ => {}
+            }
+            commands.entity(part).insert(GlowOwn);
+        }
+        match &materials.vanilla {
+            Vanilla::Static(h) => {
+                if let Some(mut m) = statics.get_mut(h) {
+                    m.params.tint = tint;
+                }
+            }
+            Vanilla::Character(h) => {
+                if let Some(mut m) = characters.get_mut(h) {
+                    m.params.tint = tint;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.
 fn draw(
     mut commands: Commands,
@@ -227,8 +282,6 @@ fn draw(
     aimed: Res<crate::input::aim::AimArea>,
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    rooms: Res<crate::world::rooms::RoomVisibility>,
     objects: Query<(Entity, &ScriptObject, Option<&Glowing>)>,
     children: Query<&Children>,
     mut meshes: Query<(&mut PathMaterials, Has<GlowOwn>)>,
@@ -238,61 +291,19 @@ fn draw(
     let w = &world.0;
     // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).
     for (entity, object, glowing) in &objects {
-        let colour = colour_of(
-            w,
-            &install.0,
-            ground.as_deref(),
-            &rooms,
-            &glow,
-            drag.inside(),
-            &aimed.inside,
-            object.0,
-        );
+        let colour = colour_of(w, &install.0, &glow, drag.inside(), &aimed.inside, object.0);
         if colour == Vec3::ZERO && glowing.is_none() {
             continue;
         }
-        for part in children.iter_descendants(entity) {
-            let Ok((mut materials, own)) = meshes.get_mut(part) else {
-                continue;
-            };
-            let current = match &materials.vanilla {
-                Vanilla::Static(h) => statics.get(h).map(|m| m.params.tint),
-                Vanilla::Character(h) => characters.get(h).map(|m| m.params.tint),
-                _ => None,
-            };
-            let Some(tint) = current.and_then(|t| set_tint_color(t, colour)) else {
-                continue;
-            };
-            if !own {
-                match &materials.vanilla {
-                    Vanilla::Static(h) => {
-                        if let Some(copy) = statics.get(h).cloned() {
-                            materials.vanilla = Vanilla::Static(statics.add(copy));
-                        }
-                    }
-                    Vanilla::Character(h) => {
-                        if let Some(copy) = characters.get(h).cloned() {
-                            materials.vanilla = Vanilla::Character(characters.add(copy));
-                        }
-                    }
-                    _ => {}
-                }
-                commands.entity(part).insert(GlowOwn);
-            }
-            match &materials.vanilla {
-                Vanilla::Static(h) => {
-                    if let Some(mut m) = statics.get_mut(h) {
-                        m.params.tint = tint;
-                    }
-                }
-                Vanilla::Character(h) => {
-                    if let Some(mut m) = characters.get_mut(h) {
-                        m.params.tint = tint;
-                    }
-                }
-                _ => {}
-            }
-        }
+        tint_meshes(
+            &mut commands,
+            entity,
+            &children,
+            &mut meshes,
+            &mut statics,
+            &mut characters,
+            |t| set_tint_color(t, colour),
+        );
         if colour == Vec3::ZERO {
             commands.entity(entity).remove::<Glowing>();
         } else if glowing.is_none_or(|g| g.0 != colour) {

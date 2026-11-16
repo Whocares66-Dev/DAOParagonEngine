@@ -338,8 +338,9 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
     use crate::world::ObjectType;
     match f.world.get(id).map(|o| o.kind) {
         Some(ObjectType::Placeable) => {
-            // Its turn toward the angle `SetFacingAngle` was given (`UpdateTurn` 0x0074CE50, called by `UpdateRoomVisibility`
-            // 0x0074D8C0 at 0x0074DA28 with the frame's seconds; the exe's is the client pass's, here the object's own turn).
+            // Its turn toward the angle `SetFacingAngle` was given (`UpdateTurn` 0x0074CE50, called by `CCPlaceable::AIUpdate`
+            // 0x0074D8C0 at 0x0074DA28 with the frame's seconds; the exe's is the client pass's, here the object's own turn; the
+            // rest of that update is `placeable_ai_update`, the app's client pass).
             crate::world::objects::placeables::placeable_update_turn(
                 f.world,
                 f.data,

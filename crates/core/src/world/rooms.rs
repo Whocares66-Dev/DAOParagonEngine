@@ -19,6 +19,25 @@ pub fn is_room_in_view(state: u8) -> bool {
     state == IN_VIEW
 }
 
+/// The script object state key of a placeable's rooms' state (`CCPlaceable` +0x6E4), which its update stores each frame
+/// (`CCPlaceable::SetRoomSeenState` 0x0074BDE0, called by `CCPlaceable::AIUpdate` 0x0074D8C0 at 0x0074DA19,
+/// [`crate::placeable_ai_update`]).
+pub const ROOM_SEEN_STATE: &str = "room_seen_state";
+
+/// A placeable's rooms' state (+0x6E4) as its last update stored it: [`NEVER_SEEN`] before its first.
+pub fn room_seen_state(o: &Object) -> u8 {
+    o.state
+        .get(ROOM_SEEN_STATE)
+        .and_then(|s| u8::try_from(*s).ok())
+        .unwrap_or(NEVER_SEEN)
+}
+
+/// A placeable's slot 0x1A4 (`IsRoomInView` 0x0074CA70, [`is_room_in_view`]) of the state its update stored
+/// ([`room_seen_state`]).
+pub fn placeable_room_in_view(o: &Object) -> bool {
+    is_room_in_view(room_seen_state(o))
+}
+
 /// A room's darkness once seen before (0xB58750) and the time it takes to fade (0xAFFFAC).
 pub const DARK_SEEN_BEFORE: f32 = 0.7;
 pub const FADE_SECONDS: f32 = 0.7;

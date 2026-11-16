@@ -25,8 +25,10 @@
 //!   model, its wielded weapons and its effects (`paragon_core::shown_in_its_room`, drawn by scripting/commands.rs
 //!   `show_active`; `paragon_core::holder_emits`, render/vfx/emitter.rs). So a creature in a room seen before is not
 //!   drawn, as one in a room never seen is not. Their scripts and AI run on.
-//! - **Other objects** (placeables) in a never-seen room are not drawn (the observed result; their own flag, a placeable's
-//!   `UpdateRoomVisibility` 0x0074D8C0, is not ported).
+//! - **Placeables** are drawn, and their effects emit, by the same flag, which their update makes from their rooms' state
+//!   (`CCPlaceable::AIUpdate` 0x0074D8C0, `paragon_core::placeable_ai_update`, run here each unpaused frame): on in a room
+//!   in view or seen before, off in one never seen.
+//! - **Other objects** in a never-seen room are not drawn (the observed result; their own flag is not ported).
 //! - **A cut suspends the area** (CCArea::SuspendForCutscene 0x0067C980, from the cut player's step to state 2,
 //!   0x007E3F76, a script's cut and a line's alike: Start 0x007CD0D0 from 0x00692B63 and 0x0068E5A0): every room in view
 //!   at once (slots 0x58(1, 1), 0x7C(1), 0x5C(0)), the area's update, which runs RoomsSeen, stopped (+0x3FC cleared) and
@@ -73,7 +75,7 @@ impl Plugin for RoomsPlugin {
             .init_resource::<RoomLook>()
             .add_systems(
                 Update,
-                (update_rooms, apply_rooms)
+                (update_rooms, placeable_ai_updates, apply_rooms)
                     .chain()
                     .before(crate::scripting::commands::show_active),
             );
@@ -240,15 +242,17 @@ pub(crate) fn update_rooms(
         }
     }
     vis.advance_fades(time.delta_secs());
-    // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature is not among them: it is drawn by
-    // its shown-in-room flag, which its update makes from its room's darkness (`paragon_core::shown_in_its_room`).
+    // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature or a placeable is not among them:
+    // each is drawn by its shown-in-room flag, which its update makes from its room's darkness or its rooms' state
+    // (`paragon_core::shown_in_its_room`).
     let mut hidden = std::collections::HashSet::new();
     for object in &objects {
-        let Some(o) = script
-            .0
-            .get(object.0)
-            .filter(|o| o.kind != paragon_core::ObjectType::Creature)
-        else {
+        let Some(o) = script.0.get(object.0).filter(|o| {
+            !matches!(
+                o.kind,
+                paragon_core::ObjectType::Creature | paragon_core::ObjectType::Placeable
+            )
+        }) else {
             continue;
         };
         let rooms = o
@@ -262,6 +266,60 @@ pub(crate) fn update_rooms(
         }
     }
     vis.hidden = hidden;
+}
+
+/// The client pass's update of each placeable (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160: `CCPlaceable::AIUpdate`
+/// 0x0074D8C0, `paragon_core::placeable_ai_update`), every unpaused frame, after the rooms' states are worked out: the room
+/// it stands in is the one its place casts into (`Ground::room_of`). A darkness it answers is its model's tint alpha
+/// (`Object::SetTintAlpha` 0x00546970: the alpha given, the colour the mesh's own; `ObjectNodeMesh::SetTintColor` 0x0055A970).
+#[allow(clippy::too_many_arguments)]
+fn placeable_ai_updates(
+    mut commands: Commands,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    mut script: ResMut<ScriptWorld>,
+    objects: Query<(Entity, &ScriptObject)>,
+    vis: Res<RoomVisibility>,
+    children: Query<&Children>,
+    mut meshes: Query<(&mut PathMaterials, Has<crate::render::glow::GlowOwn>)>,
+    mut statics: ResMut<Assets<DaoStatic>>,
+    mut characters: ResMut<Assets<DaoCharacter>>,
+) {
+    // `GameModeController::Update` (0x00641F90) runs the client pass only in a mode that runs the world, unpaused, and not
+    // while a cut holds it (as the creatures' pass, creature/update_gate.rs).
+    let w = &script.0;
+    if !w.interface.game_mode.runs_world() || w.paused() || w.world_held() {
+        return;
+    }
+    for (entity, object) in &objects {
+        if !script
+            .0
+            .get(object.0)
+            .is_some_and(|o| o.kind == paragon_core::ObjectType::Placeable)
+        {
+            continue;
+        }
+        let stands_in = ground.as_deref().and_then(|g| g.room_of(&script.0, object.0));
+        let Some(alpha) = paragon_core::placeable_ai_update(&mut script.0, &vis, object.0, stands_in) else {
+            continue;
+        };
+        crate::render::glow::tint_meshes(
+            &mut commands,
+            entity,
+            &children,
+            &mut meshes,
+            &mut statics,
+            &mut characters,
+            |tint| {
+                let mut t = paragon_core::scene_object::ObjectTint {
+                    rgb: tint.truncate().to_array(),
+                    alpha: tint.w,
+                };
+                let mut applied = t.set_tint_alpha(alpha);
+                paragon_core::object_node::set_tint_color(&mut applied);
+                Some(Vec4::from_array(applied))
+            },
+        );
+    }
 }
 
 /// The clones of a room's materials that carry its darkness.

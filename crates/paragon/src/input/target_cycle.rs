@@ -18,8 +18,8 @@
 //!
 //! The primary action kind (0x0070CAD0) of an object is the core's, through [`creature_kind`]; the slot 0x6C of its +0x70
 //! holder is `CCObject::IsActive` (0x00699FA0, `Object::is_active`); +0x23C is its shown-in-room flag
-//! (`Object::shown_in_room`), a placeable's given as its rooms in view ([`crate::input::controls::placeable_in_view`]:
-//! `CCPlaceable::UpdateRoomVisibility` 0x0074D8C0 is not ported, see `paragon_core::use_rules::can_glow`).
+//! (`Object::shown_in_room`), a placeable's made by its update from its rooms (`CCPlaceable::AIUpdate` 0x0074D8C0,
+//! `paragon_core::placeable_ai_update`).
 //! INFERRED (#169): the object's position taken as its origin. Not ported of
 //! `SelectTarget`: the byte +0x6EC kept while input 0x46 or 0x3D is down, which nothing reads (it is written by `SelectTarget` and the
 //! constructor and the mode's copy, and is read by no function of the mode). `SelectTarget`'s other
@@ -70,21 +70,11 @@ pub fn track_pending_target(
 }
 
 /// The pending target's slot 0x19C as `GetTargetingStartObjectId` (0x0070C7F3) asks it: `CanGlow` for a creature
-/// (0x006AD200: [`crate::render::glow::creature_can_glow`]); else `CCObject::CanGlow` 0x00695640, a placeable's +0x23C taken
-/// as its rooms in view, see [`paragon_core::use_rules::can_glow`].
-fn pending_can_glow(
-    w: &paragon_core::World,
-    install: &daolib_sys::Index,
-    ground: Option<&crate::movement::ground::Ground>,
-    rooms: &crate::world::rooms::RoomVisibility,
-    id: u32,
-    o: &paragon_core::Object,
-) -> bool {
+/// (0x006AD200: [`crate::render::glow::creature_can_glow`]); else `CCObject::CanGlow` 0x00695640 of its +0x23C, see
+/// [`paragon_core::use_rules::can_glow`].
+fn pending_can_glow(w: &paragon_core::World, install: &daolib_sys::Index, id: u32, o: &paragon_core::Object) -> bool {
     match o.kind {
         paragon_core::ObjectType::Creature => crate::render::glow::creature_can_glow(w, install, id),
-        paragon_core::ObjectType::Placeable => {
-            paragon_core::use_rules::can_glow(o, crate::input::controls::placeable_in_view(w, ground, rooms, id))
-        }
         _ => paragon_core::use_rules::can_glow(o, o.shown_in_room),
     }
 }
@@ -116,8 +106,6 @@ pub fn cycle(
     objects: Query<(&ScriptObject, &GlobalTransform)>,
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    rooms: Res<crate::world::rooms::RoomVisibility>,
     mut selected: ResMut<SelectedTarget>,
 ) {
     let asks: Vec<(TargetRule, i32)> = messages
@@ -168,13 +156,8 @@ pub fn cycle(
                 .map_or(0, |(p, _)| p.x as i32),
             is_creature,
             has_primary_action,
-            // +0x23C (0x0070BFBB, 0x0070EF42, 0x0070EFC8): the shown-in-room flag, a placeable's as its rooms in view.
-            flag_23c: match o.kind {
-                paragon_core::ObjectType::Placeable => {
-                    crate::input::controls::placeable_in_view(w, ground.as_deref(), &rooms, id)
-                }
-                _ => o.shown_in_room,
-            },
+            // +0x23C (0x0070BFBB, 0x0070EF42, 0x0070EFC8): the shown-in-room flag.
+            flag_23c: o.shown_in_room,
             // Slot 0x6C of the +0x70 holder (0x0070BFCD, 0x0070EF54, 0x0070EFDA): `CCObject::IsActive` (0x00699FA0).
             selectable: o.is_active(),
             distance_to_camera: eye.translation().distance(position),
@@ -237,8 +220,6 @@ pub fn perform_actions(
     mut selected: ResMut<SelectedTarget>,
     pending: Res<PendingTarget>,
     install: Res<crate::world::level::Install>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    rooms: Res<crate::world::rooms::RoomVisibility>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
@@ -250,8 +231,7 @@ pub fn perform_actions(
             // (0x0070D680, [`paragon_core::handle_message_activate_analog_target_mode_message`]).
             KeyMessage::Other(text @ ("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage")) => {
                 let w = &world.0;
-                let can_glow =
-                    |id, o: &paragon_core::Object| pending_can_glow(w, &install.0, ground.as_deref(), &rooms, id, o);
+                let can_glow = |id, o: &paragon_core::Object| pending_can_glow(w, &install.0, id, o);
                 let line = if *text == "ActivateLinearTargetModeMessage" {
                     paragon_core::handle_message_activate_linear_target_mode_message(
                         w,
