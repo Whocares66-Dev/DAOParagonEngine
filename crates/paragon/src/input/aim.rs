@@ -135,6 +135,12 @@ impl AbilityTargeting {
         self.aim.is_some()
     }
 
+    /// `GameModeExplore::GetAimTargetType` (0x0070ABE0): the aimed ability's TargetType (+0x4C) or the script request's
+    /// mask (+0x54), which the aim keeps as one; 0 with no aim (`ResetAbilityTargeting` 0x0070AB60 clears both).
+    pub fn aim_target_type(&self) -> i32 {
+        self.aim.as_ref().map_or(0, |aim| aim.target_type)
+    }
+
     /// `GameModeExplore::EndTargeting` (0x007113F0), core's `end_targeting`: the aim ended and the cursor it sets kept for
     /// the GUI system, whether or not an aim was up.
     pub fn end(&mut self) {
@@ -1140,5 +1146,55 @@ mod tests {
             TARGET_TYPE,
         );
         assert!(targeting.is_in_targeting_mode());
+    }
+
+    /// An ability's aim begun with `TARGET_TYPE`.
+    fn ability_aim(targeting: &mut AbilityTargeting) {
+        let mut interface = paragon_core::Interface::default();
+        begin_targeting_from(&mut interface, &no_cells, targeting, ABILITY, CASTER, ITEM, TARGET_TYPE);
+    }
+
+    /// `GetAimTargetType` 0x0070ABE0: with an ability aimed (+0x40 not 0) it answers the ability's TargetType (+0x4C,
+    /// 0x0070ABE6).
+    #[test]
+    fn get_aim_target_type_0x0070abe0_answers_the_abilitys_target_type() {
+        let mut targeting = AbilityTargeting::default();
+        ability_aim(&mut targeting);
+        assert_eq!(targeting.aim_target_type(), TARGET_TYPE);
+    }
+
+    /// 0x0070ABE0: with a script's request (no ability, +0x40 is 0) it answers the script's mask (+0x54, 0x0070ABEA).
+    #[test]
+    fn get_aim_target_type_0x0070abe0_answers_a_scripts_mask() {
+        let mut targeting = AbilityTargeting::default();
+        begin_script_targeting(&mut targeting, request_of(SIZE));
+        assert_eq!(targeting.aim_target_type(), TARGET_GROUND);
+    }
+
+    /// 0x0070ABE0: with no aim up it answers 0 (`ResetAbilityTargeting` 0x0070AB60 clears +0x40 and +0x54), before any aim
+    /// and after an ability's or a script's ends.
+    #[test]
+    fn get_aim_target_type_0x0070abe0_is_0_with_no_aim() {
+        let mut targeting = AbilityTargeting::default();
+        assert_eq!(targeting.aim_target_type(), 0);
+        ability_aim(&mut targeting);
+        targeting.end();
+        assert_eq!(targeting.aim_target_type(), 0);
+        begin_script_targeting(&mut targeting, request_of(SIZE));
+        targeting.end();
+        assert_eq!(targeting.aim_target_type(), 0);
+    }
+
+    /// 0x0070ABE0 after `BeginScriptTargeting` 0x0070BB70 replaced an ability's aim: the reset there zeroed +0x40, so the
+    /// script's mask is answered, not the earlier ability's TargetType; and an ability's aim after a script's answers the
+    /// ability's.
+    #[test]
+    fn get_aim_target_type_0x0070abe0_follows_the_aim_that_replaced_another() {
+        let mut targeting = AbilityTargeting::default();
+        ability_aim(&mut targeting);
+        begin_script_targeting(&mut targeting, request_of(SIZE));
+        assert_eq!(targeting.aim_target_type(), TARGET_GROUND);
+        ability_aim(&mut targeting);
+        assert_eq!(targeting.aim_target_type(), TARGET_TYPE);
     }
 }

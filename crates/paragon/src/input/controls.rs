@@ -642,13 +642,9 @@ impl PickScene<'_, '_> {
         paragon_core::gui_rules::pick_skips(w, tactical, aiming)
     }
 
-    /// `GameModeExplore::GetAimTargetType` (0x0070ABE0): the aimed ability's TargetType (+0x4C) or the script request's
-    /// mask (+0x54), which the aim keeps as one; 0 with no aim (`ResetAbilityTargeting` 0x0070AB60 clears both).
+    /// `GameModeExplore::GetAimTargetType` (0x0070ABE0, aim.rs `AbilityTargeting::aim_target_type`); 0 with no aim resource.
     fn aim_target_type(&self) -> i32 {
-        self.aim
-            .as_ref()
-            .and_then(|a| a.aim.as_ref())
-            .map_or(0, |aim| aim.target_type)
+        self.aim.as_ref().map_or(0, |a| a.aim_target_type())
     }
 }
 
