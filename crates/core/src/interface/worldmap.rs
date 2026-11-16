@@ -4249,6 +4249,111 @@ mod tests {
         assert_eq!(sent[0].strings[1], "lot");
     }
 
+    /// `MapObject::FindPinByString` 0x007C5E30: the pin whose area string (+0x158) is the one given is found, and the click's
+    /// event names it as the source: object 0 the pin, string 0 its area, int 0 its terrain.
+    #[test]
+    fn find_pin_by_string_0x007c5e30_finds_the_pin_of_the_area() {
+        let mut den = fixture_pin("a_den", "den");
+        den.terrain = 4;
+        let mut w = travel_world(vec![fixture_map(
+            "wm_a",
+            vec![fixture_pin("a_camp", "camp"), den, fixture_pin("a_lot", "lot")],
+        )]);
+        let den = w.by_tag("a_den", 0).unwrap();
+        assert!(w.world_map_travel("den", 2));
+        let sent = begin_travels(&mut w);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].objects, [den]);
+        assert_eq!(sent[0].strings[0], "den");
+        assert_eq!(sent[0].ints[0], 4);
+    }
+
+    /// 0x007C5E30 scans from index 0 and returns at the first match (`JNZ` at 0x007C5E96): of pins sharing the area, the
+    /// first listed, wherever the second stands.
+    #[test]
+    fn find_pin_by_string_0x007c5e30_returns_the_first_pin_of_the_area() {
+        let mut w = travel_world(vec![fixture_map(
+            "wm_a",
+            vec![
+                fixture_pin("a_lot", "lot"),
+                fixture_pin("a_camp1", "camp"),
+                fixture_pin("a_den", "den"),
+                fixture_pin("a_camp2", "camp"),
+            ],
+        )]);
+        let first = w.by_tag("a_camp1", 0).unwrap();
+        assert!(w.world_map_travel("camp", 0));
+        assert_eq!(begin_travels(&mut w)[0].objects, [first]);
+    }
+
+    /// 0x007C5E30 compares by `std::operator==` (0x004C0DE0): exactly, so a string differing in case or by a space finds no
+    /// pin, and the source is the empty location.
+    #[test]
+    fn find_pin_by_string_0x007c5e30_compares_exactly() {
+        let mut w = travel_world(vec![fixture_map(
+            "wm_a",
+            vec![fixture_pin("a_camp", "camp"), fixture_pin("a_lot", "lot")],
+        )]);
+        let camp = w.by_tag("a_camp", 0).unwrap();
+        for other in ["CAMP", "Camp", "camp ", " camp"] {
+            assert!(w.world_map_travel(other, 1), "{other:?}");
+            assert_eq!(begin_travels(&mut w)[0].objects, [OBJECT_INVALID], "{other:?}");
+        }
+        assert!(w.world_map_travel("camp", 1));
+        assert_eq!(begin_travels(&mut w)[0].objects, [camp]);
+    }
+
+    /// 0x007C5E30 with no pin of the string returns null (`XOR EAX` at 0x007C5EA2); its caller 0x00700CA0 sends the empty
+    /// location all the same: object 0 invalid, string 0 empty, int 0 zero; the destination is still sent.
+    #[test]
+    fn find_pin_by_string_0x007c5e30_finds_none_and_the_empty_location_is_sent() {
+        let mut camp = fixture_pin("a_camp", "camp");
+        camp.terrain = 5;
+        let mut lot = fixture_pin("a_lot", "lot");
+        lot.terrain = 6;
+        let mut w = travel_world(vec![fixture_map("wm_a", vec![camp, lot])]);
+        let lot = w.by_tag("a_lot", 0).unwrap();
+        assert!(w.world_map_travel("nowhere", 1));
+        let sent = begin_travels(&mut w);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].objects, [OBJECT_INVALID]);
+        assert_eq!(sent[0].strings[0], "");
+        assert_eq!(sent[0].ints[0], 0);
+        assert_eq!((sent[0].strings[1].as_str(), sent[0].ints[1]), ("lot", 6));
+        assert_eq!(w.interface.world_map.travel.destination, lot);
+    }
+
+    /// 0x00700CA0 calls 0x007C5E30 on the primary map (0x00700D11): a pin of the string on another map is not the source,
+    /// and the primary's own is.
+    #[test]
+    fn find_pin_by_string_0x007c5e30_searches_only_the_primary_map() {
+        let mut w = travel_world(vec![
+            fixture_map("wm_a", vec![fixture_pin("a_camp", "camp"), fixture_pin("a_lot", "lot")]),
+            fixture_map("wm_b", vec![fixture_pin("b_den", "den"), fixture_pin("b_camp", "camp")]),
+        ]);
+        let a_camp = w.by_tag("a_camp", 0).unwrap();
+        assert!(w.world_map_travel("den", 1));
+        assert_eq!(begin_travels(&mut w)[0].objects, [OBJECT_INVALID]);
+        assert!(w.world_map_travel("camp", 1));
+        assert_eq!(begin_travels(&mut w)[0].objects, [a_camp]);
+    }
+
+    /// 0x007C5E30 searches whatever the string: an empty one finds a pin whose area string is empty.
+    #[test]
+    fn find_pin_by_string_0x007c5e30_finds_a_pin_of_an_empty_area() {
+        let mut w = travel_world(vec![fixture_map(
+            "wm_a",
+            vec![
+                fixture_pin("a_camp", "camp"),
+                fixture_pin("a_none", ""),
+                fixture_pin("a_lot", "lot"),
+            ],
+        )]);
+        let none = w.by_tag("a_none", 0).unwrap();
+        assert!(w.world_map_travel("", 2));
+        assert_eq!(begin_travels(&mut w)[0].objects, [none]);
+    }
+
     /// 0x007C5E30 (called at 0x00700D11): the source is the FIRST pin of the primary map whose area equals the string.
     #[test]
     fn begin_travel_from_area_transition_0x00700ca0_takes_the_first_pin_of_the_source_string() {
