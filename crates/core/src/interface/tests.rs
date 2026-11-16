@@ -1965,6 +1965,32 @@ fn can_save_or_load_0x006cb740_a_loading_request_shuts_it_in_an_open_loading_kin
     assert!(!crate::interface::may_autosave(&world));
 }
 
+/// `GameModeLoading::GetLoadKind` (0x006C58D0, `MOV AX,[ECX+0x84]; RET`) answers the kind last set, as stored, and changes
+/// nothing: the gate that reads it (0x006CB740) leaves it as it was, and asking twice answers the same.
+#[test]
+fn get_load_kind_0x006c58d0_answers_the_kind_last_set_and_changes_nothing() {
+    use crate::LoadKind;
+    for kind in [
+        LoadKind::GameLoad,
+        LoadKind::Save,
+        LoadKind::AreaTransition,
+        LoadKind::NewGame,
+    ] {
+        let mut world = World::default();
+        world.begin_loading(kind as i32);
+        assert_eq!(world.interface.loading_kind, kind as i32);
+        let first = crate::interface::may_autosave(&world);
+        assert_eq!(crate::interface::may_autosave(&world), first, "kind {kind:?}");
+        assert_eq!(world.interface.loading_kind, kind as i32);
+        assert_eq!(LoadKind::from_i32(world.interface.loading_kind), Some(kind));
+    }
+    let mut world = World::default();
+    world.begin_loading(LoadKind::Save as i32);
+    world.set_load_kind(LoadKind::AreaTransition as i32);
+    assert_eq!(world.interface.loading_kind, LoadKind::AreaTransition as i32);
+    assert!(crate::interface::may_autosave(&world));
+}
+
 /// Only a request for 9 counts (`CMP dword ptr [EAX], 0x9` at 0x006403A7): a cutscene's, a movie's or the party picker's
 /// waiting on the stack leaves the gate open.
 #[test]
