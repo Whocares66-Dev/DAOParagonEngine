@@ -1049,6 +1049,13 @@ pub fn get_stage_local_position(world: Vec3, stage_position: Vec3, stage_orienta
     stage_orientation.conjugate().rotate(world - stage_position)
 }
 
+/// `Actor::SetStagePlace` (0x007D0660): the world place of a stage-local one, the stage's place plus the local place turned
+/// by the stage's orientation (`RotateVector` CALL 0x007D0683, `ADDPS` at 0x007D069D), which the caller hands on as the
+/// model's place (`SetModelPlace` 0x007CF450, [`step::set_model_place`]).
+pub fn set_stage_place(local: Vec3, stage_position: Vec3, stage_orientation: Quat) -> Vec3 {
+    stage_position + stage_orientation.rotate(local)
+}
+
 /// `Actor::GetStageLocalOrientation` (0x007CF6F0): `conj(stage orientation) x world orientation`.
 pub fn get_stage_local_orientation(world: Quat, stage_orientation: Quat) -> Quat {
     stage_orientation.conjugate() * world
@@ -1402,6 +1409,43 @@ mod tests {
         let local = get_stage_local_orientation(world, stage);
         let doubled = Quat::from_xyzw(world.x * 2.0, world.y * 2.0, world.z * 2.0, world.w * 2.0);
         assert!(near_turn(local, doubled), "{local:?}");
+    }
+
+    /// `SetStagePlace` (0x007D0660): the stage's place plus the local place turned by the stage's orientation.
+    #[test]
+    fn set_stage_place_is_stage_plus_turned_local() {
+        let stage = Vec3::new(1.0, -2.0, 3.0);
+        let turn = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
+        let local = Vec3::new(2.0, 0.5, -1.0);
+        assert_eq!(set_stage_place(local, stage, turn), stage + turn.rotate(local));
+        assert_eq!(set_stage_place(local, stage, Quat::IDENTITY), Vec3::new(3.0, -1.5, 2.0));
+    }
+
+    /// The local place is turned and the stage's place added after, untouched by the turn.
+    #[test]
+    fn set_stage_place_turns_local_then_adds_stage() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let stage = Vec3::new(1.0, 0.0, 0.0);
+        let world = set_stage_place(Vec3::new(2.0, 0.0, 0.0), stage, quarter);
+        assert!(near(world, Vec3::new(1.0, 2.0, 0.0)), "{world:?}");
+        assert!(!near(world, quarter.rotate(Vec3::new(3.0, 0.0, 0.0))), "{world:?}");
+    }
+
+    /// The inverse of `GetStageLocalPosition` (0x007CF640), both ways.
+    #[test]
+    fn set_stage_place_undoes_get_stage_local_position() {
+        let stage = Vec3::new(10.0, -4.0, 2.5);
+        let turn = Quat::from_yaw_pitch_roll(70.0, -20.0, 10.0);
+        let world = Vec3::new(3.0, 7.0, -1.0);
+        assert!(near(
+            set_stage_place(get_stage_local_position(world, stage, turn), stage, turn),
+            world
+        ));
+        let local = Vec3::new(-2.0, 1.0, 4.0);
+        assert!(near(
+            get_stage_local_position(set_stage_place(local, stage, turn), stage, turn),
+            local
+        ));
     }
 
     #[test]

@@ -727,9 +727,11 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         // AutoAdjustHeight (0x007D1280): each live update the place goes up by the lift, from wherever the actor stands
         // (the place read by the CALL at 0x007D1294 and set back by the one at 0x007D12B2): one no track or place has set
         // yet is lifted from its own place, a bound creature's where it was bound, a figure's where its origin drew it.
+        // The lift is added to the stage-local place (`ADDPS` at 0x007D12AA), so it goes up the stage's z.
         AUTO_ADJUST_HEIGHT => {
             let (standing, _) = standing(ctx, a, state);
-            state.position = Some(standing + Vec3::Z * ctx.auto_lift);
+            let local = super::get_stage_local_position(standing, s, q);
+            state.position = Some(super::set_stage_place(local + Vec3::Z * ctx.auto_lift, s, q));
             set_model_place(ctx, a, state); // AutoAdjustHeight's SetStagePlace CALL 0x007D12B2
         }
         // `ActionJumpToPlace::Update` (0x007DC720), once (the done byte +0x48), every update putting the actor there
@@ -790,11 +792,14 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         SHAKE => shake(ctx, a, n, t, state, player),
         // ActionSnapToWalkmesh::Update (0x007DCD50): each live update, the place on the ground (where the area has one).
         // The trace's ranges 2.0 then 100000.0 and the place moved by the snapped delta, from the `JZ` at 0x007DCD78 on.
+        // The world delta is added to the stage-local place (`ADDPS` at 0x007DCDE7) and `SetStagePlace` turns it by the
+        // stage, so on a stage turned off the vertical the actor moves along the stage's z, not the world's.
         SNAP_TO_WALKMESH => {
             if let Some(p) = state.position
                 && let Some(snapped) = snap_to_walkmesh(p, |at, range| ctx.host.trace_ground_height(at, range))
             {
-                state.position = Some(snapped);
+                let local = super::get_stage_local_position(p, s, q);
+                state.position = Some(super::set_stage_place(local + (snapped - p), s, q));
                 set_model_place(ctx, a, state); // SnapToWalkmesh's SetStagePlace CALLs 0x007DCDDD and 0x007DCDFB
             }
         }
@@ -1113,6 +1118,77 @@ mod tests {
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         advance(&ctx, 0, 1.0, true, &[None], &mut state, &mut player);
         assert_eq!(state.position, Some(Vec3::new(4.0, 5.0, 6.25)));
+    }
+
+    /// One actor's step at `t` on a stage, with a lift for AutoAdjustHeight and the place already set.
+    fn step_placed(actors: &[Actor], host: &Flat, stage: (Vec3, Quat), lift: f32, place: Vec3) -> ActorState {
+        let ctx = Ctx {
+            actors,
+            stage,
+            henchman: None,
+            auto_lift: lift,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host,
+        };
+        let mut state = ActorState {
+            position: Some(place),
+            ..ActorState::default()
+        };
+        let mut player = PlayerState::default();
+        advance(&ctx, 0, 0.5, true, &[None], &mut state, &mut player);
+        state
+    }
+
+    /// 0x007D1280: the lift goes on the stage-local place (`ADDPS` at 0x007D12AA) and `SetStagePlace` (0x007D0660, CALL
+    /// 0x007D12B2) turns it by the stage: on a stage rolled a quarter about x the actor moves along the stage's z.
+    #[test]
+    fn the_height_adjust_lifts_along_the_stage_z() {
+        let actors = [actor(7, vec![action(ActionKind::AutoAdjustHeight, 30, 0.0, 1.0)])];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let q = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let stage = (Vec3::new(1.0, 2.0, 3.0), q);
+        let place = Vec3::new(4.0, 5.0, 6.0);
+        let lifted = step_placed(&actors, &host, stage, 0.25, place).position.unwrap();
+        assert!(near(lifted, place + q.rotate(Vec3::new(0.0, 0.0, 0.25))), "{lifted:?}");
+        assert!(!near(lifted, place + Vec3::new(0.0, 0.0, 0.25)), "{lifted:?}");
+        // On an unturned stage it rises by the lift.
+        let flat = step_placed(&actors, &host, (Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY), 0.25, place);
+        assert!(near(flat.position.unwrap(), Vec3::new(4.0, 5.0, 6.25)));
+    }
+
+    /// 0x007DCD50: the snapped world delta goes on the stage-local place (`ADDPS` at 0x007DCDE7) and `SetStagePlace`
+    /// (0x007D0660) turns it by the stage; on an unturned stage the actor lands on the ground.
+    #[test]
+    fn the_walkmesh_snap_moves_by_the_delta_turned_by_the_stage() {
+        let actors = [actor(7, vec![action(ActionKind::SnapToWalkmesh, 60, 0.0, 1.0)])];
+        let host = Flat {
+            value: 0.0,
+            ground: Some(0.5),
+        };
+        let place = Vec3::new(1.0, 2.0, 9.0);
+        let q = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let snapped = step_placed(&actors, &host, (Vec3::new(3.0, 0.0, 1.0), q), 0.0, place)
+            .position
+            .unwrap();
+        assert!(
+            near(snapped, place + q.rotate(Vec3::new(0.0, 0.0, -8.5))),
+            "{snapped:?}"
+        );
+        assert!(!near(snapped, Vec3::new(1.0, 2.0, 0.5)), "{snapped:?}");
+        let flat = step_placed(&actors, &host, (Vec3::new(3.0, 0.0, 1.0), Quat::IDENTITY), 0.0, place);
+        assert!(near(flat.position.unwrap(), Vec3::new(1.0, 2.0, 0.5)));
     }
 
     /// Fixture: the id of a link's target actor.
@@ -1661,11 +1737,6 @@ mod tests {
         let mut empty = ActorState::default();
         advance(&ctx(&[Some(0.0)]), 0, 0.0, true, &[None], &mut empty, &mut player);
         assert_eq!((empty.pose_length, empty.pose_emptied), (0.0, true));
-    }
-
-    /// Whether two turns agree to within float rounding.
-    fn same_turn(a: Quat, b: Quat) -> bool {
-        (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5 && (a.w - b.w).abs() < 1e-5
     }
 
     /// `SetStageLocalOrientation` (0x007CF6B0): the world turn is stage x local, the stage the first operand of
