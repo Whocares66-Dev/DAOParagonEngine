@@ -1348,6 +1348,52 @@ pub fn letterbox(aspect: f32) -> f32 {
 mod tests {
     use super::*;
 
+    /// Whether two vectors agree to within float rounding.
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5
+    }
+
+    #[test]
+    fn stage_local_position_unturned_stage_is_world_less_stage() {
+        let local = get_stage_local_position(Vec3::new(5.0, -2.0, 7.0), Vec3::new(1.0, 3.0, 2.0), Quat::IDENTITY);
+        assert_eq!(local, Vec3::new(4.0, -5.0, 5.0));
+    }
+
+    #[test]
+    fn stage_local_position_at_stage_is_origin_whatever_turn() {
+        let stage = Vec3::new(10.0, -4.0, 2.5);
+        for turn in [
+            Quat::IDENTITY,
+            Quat::from_rotation_z(1.0),
+            Quat::from_yaw_pitch_roll(30.0, 20.0, 10.0),
+        ] {
+            assert!(near(get_stage_local_position(stage, stage, turn), Vec3::ZERO));
+        }
+    }
+
+    #[test]
+    fn stage_local_position_turns_back_by_stage_orientation() {
+        // A stage turned a quarter about Z: what lies along its local +X lies along world +Y, so +Y comes back as +X.
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let local = get_stage_local_position(Vec3::new(0.0, 2.0, 0.0), Vec3::ZERO, quarter);
+        assert!(near(local, Vec3::new(2.0, 0.0, 0.0)), "{local:?}");
+        // Not turned forward: the conjugate, not the stage's own turn (that would give -X).
+        assert!(!near(local, quarter.rotate(Vec3::new(0.0, 2.0, 0.0))));
+    }
+
+    #[test]
+    fn stage_local_position_subtracts_before_turning() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let stage = Vec3::new(1.0, 0.0, 0.0);
+        let world = Vec3::new(1.0, 3.0, 4.0);
+        let local = get_stage_local_position(world, stage, quarter);
+        assert!(near(local, Vec3::new(3.0, 0.0, 4.0)), "{local:?}");
+        // The stage's place turned back on gives the world place again.
+        assert!(near(stage + quarter.rotate(local), world));
+        // Turning first and subtracting after would give another place.
+        assert!(!near(local, quarter.conjugate().rotate(world) - stage));
+    }
+
     /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0): a world with one object of `kind` in an area, its active
     /// byte and its pending deactivation as given.
     fn reset_world(kind: crate::ObjectType, active: bool, deactivating: bool) -> (crate::World, u32) {
