@@ -623,6 +623,48 @@ mod tests {
         assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), Some(3));
     }
 
+    /// `Core::MapTryFind<int,?>` 0x005B7A10 (0x005B7A57..0x005B7A61): an entry the map holds gives that entry's own
+    /// value: the bag (+0x24, called at 0x005B88D1 and 0x005B89C9) and the last played (+0x38, 0x005B8A19) of entry 2
+    /// are found under 2, not under the entry beside it.
+    #[test]
+    fn map_try_find_0x005b7a10_a_held_key_gives_its_own_entry() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        bags.add_sound_set_entries("ss_x", 1, &[5]);
+        bags.add_sound_set_entries("ss_x", 2, &[6]);
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 2), Some(6));
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 2), None);
+        // Entry 2's last played (6) is found under 2 and left out; entry 1's bag is found whole under 1.
+        bags.add_sound_set_entries("ss_x", 2, &[6, 7]);
+        drain_expecting(&mut bags, &mut r, "ss_x", 2, &[7]);
+        drain_expecting(&mut bags, &mut r, "ss_x", 1, &[5]);
+    }
+
+    /// `Core::MapTryFind<int,?>` 0x005B7A10 (0x005B7A29..0x005B7A36, JZ at 0x005B7A59): an entry the map lacks gives
+    /// nothing: no bag gives no line and draws nothing (0x005B88D6), and no last played leaves out `NO_LAST_PLAYED`
+    /// (kept at 0x005B8A23).
+    #[test]
+    fn map_try_find_0x005b7a10_a_missing_key_gives_nothing() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        bags.add_sound_set_entries("ss_x", 1, &[4]);
+        let before = r;
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 3), None);
+        assert_eq!(r, before);
+        bags.add_sound_set_entries("ss_x", 3, &[NO_LAST_PLAYED, 8]);
+        drain_expecting(&mut bags, &mut r, "ss_x", 3, &[8]);
+    }
+
+    /// `Core::MapTryFind<int,?>` 0x005B7A10 looks up by `find` (0x0062AAF0), which puts nothing in: a draw on an entry
+    /// with no bag (0x005B88D1) leaves it with none, so `AddSoundSetEntries` (0x005B89C9) then makes a new bag rather
+    /// than keeping an empty one, and a missed last played (0x005B8A19) stays missing for the next refill.
+    #[test]
+    fn map_try_find_0x005b7a10_a_lookup_does_not_put_the_key_in() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), None);
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), None);
+        bags.add_sound_set_entries("ss_x", 1, &[NO_LAST_PLAYED, 2, 3]);
+        drain_expecting(&mut bags, &mut r, "ss_x", 1, &[2, 3]);
+    }
+
     /// 0x005B82BC: a name the manager holds no project for answers false (0x005B8324), a project whose load failed
     /// (0x005B96C8, never put in the map) included, and the projects held keep their count and their bags.
     #[test]
