@@ -633,6 +633,32 @@ mod tests {
         assert_ne!(stage.orientation, turn * stored, "the order matters with a pitch");
     }
 
+    /// 0x007B2310 copies the product into +0x120..+0x12C as it comes (0x007B2367..0x007B2380) and hands it to
+    /// `SetOrientation` (0x007B2383): a stored turn not of unit length gives a product not normalized, and the next
+    /// frame's turn is multiplied onto that product.
+    #[test]
+    fn rotate_paperdoll_left_0x007b2310_stores_the_product_unnormalized_for_the_next_turn() {
+        let mut stage = doll();
+        let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
+        stage.set_orientation(given);
+        assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
+        let turn = Quat::from_yaw_pitch_roll(TURN_SPEED, 0.0, 0.0);
+        let once = given * turn;
+        assert_eq!(stage.orientation, once);
+        let o = stage.orientation;
+        let length_squared = o.x * o.x + o.y * o.y + o.z * o.z + o.w * o.w;
+        assert!(
+            (length_squared - 2.0).abs() < 1e-4,
+            "the length is kept, not made one: {o:?}"
+        );
+        assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
+        assert_eq!(
+            stage.orientation,
+            once * turn,
+            "the second turn builds on the product stored"
+        );
+    }
+
     /// 0x007B23A0 negates the frame's time (`FCHS` at 0x007B23B7), then multiplies by the speed (+0x11C) and the double
     /// 0.001 and rounds to a float once (0x007B23D2): a second's frame turns exactly the speed the other way.
     #[test]
