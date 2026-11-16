@@ -58,3 +58,56 @@ pub fn get(tree: &Tree, path: &str) -> Option<String> {
     let rest: Vec<&str> = parts.collect();
     tree.chain(list, n)?.field(&rest)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::combat::abilities::SKILL;
+    use crate::views::Member;
+
+    fn member(class_has_mana: bool) -> Member {
+        Member {
+            id: 7,
+            class_has_mana,
+            ..Member::default()
+        }
+    }
+
+    /// `GUISkills::OnShow` (0x0072FBB0) writes 3, the skills, to the GUI system's +0x248 (`GUI.AbilityScene`; the PUSH 0x3
+    /// at 0x0072FC2C to its setter, slot +0x54): the Skills screen reads it as the skills' list.
+    #[test]
+    fn gui_skills_on_show_0x0072fbb0_sets_ability_scene_to_skills() {
+        let mut tree = Tree::default();
+        tree.show_screen(Screen::Skills);
+        assert_eq!(kind(&tree), Some(SKILL));
+        assert_eq!(tree.get("GUI.AbilityScene"), Some(SKILL.to_string()));
+    }
+
+    /// Skills' show writes its 3 with no test of the creature the party has selected, unlike SpellsTalents' (0x0072FF10,
+    /// `ClassHasMana`): a mage, a warrior or no creature at all all read the skills.
+    #[test]
+    fn gui_skills_on_show_0x0072fbb0_skills_whatever_the_creature() {
+        for members in [vec![], vec![member(true)], vec![member(false)]] {
+            let mut tree = Tree::default();
+            tree.members = members.clone();
+            tree.selected = 0;
+            tree.show_screen(Screen::Skills);
+            assert_eq!(kind(&tree), Some(SKILL), "{} members", members.len());
+            assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SKILL.to_string()));
+        }
+    }
+
+    /// The skills and the spells share the movie, and the movie tells them apart only by `GUI.AbilityScene`: Skills' 3
+    /// is never what the spells' scene writes for the same creature (2 or 1).
+    #[test]
+    fn gui_skills_on_show_0x0072fbb0_differs_from_the_spells_scene() {
+        for mana in [true, false] {
+            let mut tree = Tree::default();
+            tree.members = vec![member(mana)];
+            tree.show_screen(Screen::Skills);
+            let skills = kind(&tree);
+            tree.show_screen(Screen::SpellsTalents);
+            assert_ne!(kind(&tree), skills, "class has mana: {mana}");
+        }
+    }
+}
