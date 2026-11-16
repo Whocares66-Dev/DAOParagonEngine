@@ -2673,6 +2673,46 @@ mod tests {
         assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (150, 25, 500, 200));
     }
 
+    /// `GetRawDword` (0x0047C8E0): a field the struct lists answers its stored value (0x0047C912-0x0047C91D), not the
+    /// default, even when that value is 0.
+    #[test]
+    fn get_raw_dword_0x0047c8e0_a_listed_field_holding_zero_is_taken() {
+        let mut s = scene(stock_of(&[], |d| {
+            d.gold = 500;
+            d.max_buy_price = 200;
+        }));
+        let store = s.store;
+        let saved = SavedStoreState {
+            markdown: Some(0),
+            markup: Some(0),
+            gold: Some(0),
+            max_buy_price: Some(0),
+            ..SavedStoreState::default()
+        };
+        s.with(|f| store_load_from_struct(f, store, &saved));
+        let d = data_of(&s);
+        assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (0, 0, 0, 0));
+    }
+
+    /// `GetRawDword` (0x0047C8E0): a field the struct does not list answers the caller's default (0x0047C929), each field
+    /// on its own: the ones the save lacks keep their value while the ones it has are taken.
+    #[test]
+    fn get_raw_dword_0x0047c8e0_an_unlisted_field_answers_the_default() {
+        let mut s = scene(stock_of(&[], |d| {
+            d.gold = 500;
+            d.max_buy_price = 200;
+        }));
+        let store = s.store;
+        let saved = SavedStoreState {
+            markup: Some(110),
+            gold: Some(9),
+            ..SavedStoreState::default()
+        };
+        s.with(|f| store_load_from_struct(f, store, &saved));
+        let d = data_of(&s);
+        assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (110, 25, 9, 200));
+    }
+
     /// 0x007EC194-0x007EC1BC, 0x007EC200-0x007EC277: the saved rows after the template's, each list its own.
     #[test]
     fn store_load_from_struct_0x007ec0b0_adds_the_saved_rows_after_the_templates() {
