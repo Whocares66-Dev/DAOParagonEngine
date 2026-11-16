@@ -8970,6 +8970,86 @@ mod gff4_root_ref_tests {
 }
 
 #[cfg(test)]
+mod gff4_get_uint8_tests {
+    //! `Gff4::BlockRef::GetUInt8` (0x0062AB60): a field the struct's template lists answers its byte in the struct's
+    //! data; one it does not list answers the caller's default. Here the reader is [`Gff4Node::int`](super::Gff4Node::int)
+    //! and the caller gives the default where it answers `None`, as [`get_uint8`] does.
+    use super::gff4_has_field_tests::{Field, file};
+    use super::{Gff4, Gff4Node};
+
+    /// A GFF4 field's type flag: the field holds a struct (DAOLib dao/core/Gff4.h `kStruct`).
+    const STRUCT: u32 = 0x4000;
+    /// A GFF4 field's type: an unsigned byte (`Element::U8`).
+    const U8: u32 = super::Element::U8 as u32;
+
+    /// The read as the exe's callers make it: the field's byte, or the default handed in.
+    fn get_uint8(node: &Gff4Node<'_>, field: u32, default: u8) -> u8 {
+        node.int(field).map_or(default, |v| v as u8)
+    }
+
+    /// The top struct lists byte fields 100, 101 and 102 at offsets 0, 1 and 3, and at offset 4 field 200, a struct of
+    /// template 1, which lists byte fields 100, 103 and 104 at offsets 0, 2 and 3 of its own.
+    fn sample() -> Gff4 {
+        let root: &[Field] = &[(100, U8, 0), (101, U8, 1), (102, U8, 3), (200, 1 | (STRUCT << 16), 4)];
+        let item: &[Field] = &[(100, U8, 0), (103, U8, 2), (104, U8, 3)];
+        let data = [0x11, 0x22, 0x00, 0x33, 0x44, 0x00, 0x55, 0xFF];
+        Gff4::parse(&file(&[(b"ROOT", 8, root), (b"ITEM", 4, item)], &data)).expect("a GFF4 file")
+    }
+
+    /// A listed field answers the byte stored for it (0x0062AB8A to 0x0062AB9D), whatever default the caller passed and
+    /// wherever the field sits in the template.
+    #[test]
+    fn get_uint8_0x0062ab60_a_listed_field_answers_its_byte() {
+        let gff = sample();
+        let root = gff.root().expect("the top struct");
+        assert_eq!(get_uint8(&root, 100, 9), 0x11);
+        assert_eq!(get_uint8(&root, 101, 9), 0x22);
+        assert_eq!(get_uint8(&root, 102, 9), 0x33);
+    }
+
+    /// A field the template does not list answers the caller's default (`JZ` at 0x0062AB88, the byte read at
+    /// 0x0062ABAD), whichever default that is, even next to fields the template lists.
+    #[test]
+    fn get_uint8_0x0062ab60_an_unlisted_field_answers_the_default() {
+        let gff = sample();
+        let root = gff.root().expect("the top struct");
+        assert_eq!(get_uint8(&root, 103, 9), 9);
+        assert_eq!(get_uint8(&root, 99, 0), 0);
+        assert_eq!(get_uint8(&root, 99, 0xFF), 0xFF);
+    }
+
+    /// The byte is read at the struct's own offset plus the field's (`ADD ECX,EAX` at 0x0062AB98): a struct that starts
+    /// 4 bytes into the data reads its fields from there, not from the top struct's bytes, and by its own template.
+    #[test]
+    fn get_uint8_0x0062ab60_the_byte_is_at_the_structs_offset_plus_the_fields() {
+        let gff = sample();
+        let item = gff.root().and_then(|r| r.child(200)).expect("the inner struct");
+        assert_eq!(get_uint8(&item, 100, 9), 0x44);
+        assert_eq!(get_uint8(&item, 103, 9), 0x55);
+        // 101 is the top struct's field, not this template's.
+        assert_eq!(get_uint8(&item, 101, 9), 9);
+    }
+
+    /// The answer is the template's, then the data's: a listed field holding 0 answers 0, not the default (the default
+    /// is read only on the `JZ` at 0x0062AB88).
+    #[test]
+    fn get_uint8_0x0062ab60_a_listed_field_holding_zero_answers_zero() {
+        let zero: &[Field] = &[(100, U8, 0)];
+        let gff = Gff4::parse(&file(&[(b"ROOT", 4, zero)], &[0, 7, 7, 7])).expect("a GFF4 file");
+        assert_eq!(get_uint8(&gff.root().expect("the top struct"), 100, 9), 0);
+    }
+
+    /// The byte is unsigned (`uchar`, `MOV AL` at 0x0062A1AB): 0xFF answers 255, not -1.
+    #[test]
+    fn get_uint8_0x0062ab60_the_byte_is_unsigned() {
+        let gff = sample();
+        let item = gff.root().and_then(|r| r.child(200)).expect("the inner struct");
+        assert_eq!(item.int(104), Some(255));
+        assert_eq!(get_uint8(&item, 104, 9), 0xFF);
+    }
+}
+
+#[cfg(test)]
 mod conversation_line_has_cut_tests {
     //! `Conversation::LineHasCut` (0x007EFC30): a line has a cut where its ConversationLineCut reference is not -1.
     use super::Conversation;
