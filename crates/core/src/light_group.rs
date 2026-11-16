@@ -257,6 +257,9 @@ impl LightGroup {
             } else if self.slots.len() < self.capacity {
                 let fade = freed > 0 && !force && !marked;
                 freed = freed.saturating_sub(1);
+                // `LightSlotVector::AddLight` (0x0046B150) through `LightSlot::LightSlot` (0x0046B0E0): the light held
+                // by id (its weak `SafePointer`), the time 0 (0x0046B127), the chosen flag at +0x10 (0x0046B130) and the
+                // fade 2 - fadingIn (0x0046B12E..0x0046B13A): state 1 (in) when fading in, else 2 (full).
                 self.slots.push(Slot {
                     id: candidate.id,
                     fade: if fade { Fade::In } else { Fade::Full },
@@ -1389,5 +1392,77 @@ mod tests {
         assert_eq!(order(&group), [0, 1]);
         group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, f32::NAN)], false, 0.0);
         assert_eq!(order(&group), [0, 1]);
+    }
+
+    /// The held slot of that light.
+    fn held(group: &LightGroup, id: usize) -> Slot {
+        *group.slots().iter().find(|s| s.id == id).expect("held")
+    }
+
+    /// A group holding lamp 0 at full strength that then lets it go: its slot fades out with time 0.
+    fn group_letting_go_of_lamp_0(capacity: usize) -> LightGroup {
+        let mut group = LightGroup::new(capacity);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0)], false, 0.0);
+        assert_eq!(held(&group, 0).fade, Fade::Out);
+        group
+    }
+
+    /// `LightSlot::LightSlot` (0x0046B0E0), through `AddLight` (0x0046B150): the SafePointer copied from `ref`
+    /// (0x0046B10D) is the light of the new slot, the candidate chosen.
+    #[test]
+    fn light_slot_0x0046b0e0_holds_the_light_it_is_made_for() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(4, 0, 1.0), lamp(9, 0, 0.0)], false, 0.0);
+        assert_eq!(order(&group), [4]);
+    }
+
+    /// 0x0046B121..0x0046B127: a new slot's time is 0, so on the call that adds it a slot fading in weighs 0 and a
+    /// full one 1.
+    #[test]
+    fn light_slot_0x0046b0e0_starts_its_time_at_zero() {
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        let full = held(&group, 0);
+        assert_eq!((full.fade, full.time, full.weight()), (Fade::Full, 0.0, 1.0));
+
+        let mut group = group_letting_go_of_lamp_0(1);
+        // Lamp 0's fade out ends in this call's advance (0.5 past FADE_SECONDS), freeing its place for lamp 1.
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.5);
+        let fading = held(&group, 1);
+        assert_eq!((fading.fade, fading.time, fading.weight()), (Fade::In, 0.0, 0.0));
+    }
+
+    /// 0x0046B12E..0x0046B13A: the fade is 2 - (fadingIn != 0), state 1 (in) when fading in and 2 (full) otherwise.
+    /// `ChooseFor` asks a newcomer to fade in only for each slot freed this call (0x0046411A): the first newcomer
+    /// takes the freed place fading in, the next appears full.
+    #[test]
+    fn light_slot_0x0046b0e0_fades_in_when_asked_and_is_full_otherwise() {
+        let mut group = group_letting_go_of_lamp_0(2);
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 2.0), lamp(2, 0, 1.0)], false, 0.5);
+        assert_eq!(order(&group), [1, 2]);
+        assert_eq!(held(&group, 1).fade, Fade::In, "the freed place: fading in");
+        assert_eq!(held(&group, 2).fade, Fade::Full, "no place freed for it: full");
+    }
+
+    /// A choice that is forced frees nothing by fading (the group is cleared, 0x00464058 not taken), so its newcomer
+    /// is made with fadingIn 0 and is full (0x0046B137).
+    #[test]
+    fn light_slot_0x0046b0e0_a_forced_newcomer_is_full() {
+        let mut group = group_letting_go_of_lamp_0(1);
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], true, 0.5);
+        assert_eq!(order(&group), [1]);
+        assert_eq!(held(&group, 1).fade, Fade::Full);
+    }
+
+    /// 0x0046B130: the new slot keeps the flag `AddLight` passes at +0x10, the chosen mark, so a newcomer is not turned to
+    /// fade out in the call that adds it, while a held light the call does not choose is.
+    #[test]
+    fn light_slot_0x0046b0e0_a_newcomer_is_marked_chosen() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.0);
+        assert_eq!(held(&group, 1).fade, Fade::Full, "the newcomer: chosen, left full");
+        assert_eq!(held(&group, 0).fade, Fade::Out, "lamp 0: not chosen, fading out");
     }
 }
