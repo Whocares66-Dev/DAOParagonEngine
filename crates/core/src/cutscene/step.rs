@@ -1545,6 +1545,129 @@ mod tests {
         assert_eq!(shaken(SHAKE_TURNS), None);
     }
 
+    /// Fixture: a walk grid of two 1 m cells along x from the origin, the first of subset 4, the second of none (0xFF).
+    fn two_cell_grid() -> WalkGrid {
+        WalkGrid::new(crate::movement::walkgrid::Grid {
+            columns: 2,
+            rows: 1,
+            cell_size: 1.0,
+            padding: 0.5,
+            cells: vec![0; 2],
+            heights: vec![0; 2],
+            sounds: vec![0; 2],
+            light_subsets: vec![4, 0xFF],
+            ..Default::default()
+        })
+    }
+
+    /// `set_model_place` for one actor at `place`, driving a creature or not, under the cut's occlusion, over `grid`.
+    fn model_placed(mapped: bool, occlusion: bool, grid: Option<&WalkGrid>, place: Vec3) -> ActorState {
+        let actors = [actor(1, Vec::new())];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid,
+            light_occlusion: occlusion,
+            has_look_at: &[false],
+            mapped: &[mapped],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host: &host,
+        };
+        let mut state = ActorState {
+            position: Some(place),
+            ..ActorState::default()
+        };
+        set_model_place(&ctx, 0, &mut state);
+        state
+    }
+
+    /// `GetCellData` (0x00A46870, out parameter from `GetLightSubset` 0x00A49010): the subset is the walk grid's under the
+    /// place; a found cell with no subset gives -1, and an area with no grid finds no cell (0x007CF4C5).
+    #[test]
+    fn set_model_place_takes_the_walk_grids_subset_under_the_place() {
+        let grid = two_cell_grid();
+        let at = |x: f32| Vec3::new(x, 0.5, 7.0);
+        assert_eq!(model_placed(true, true, Some(&grid), at(0.5)).subset.held, Some(4));
+        assert_eq!(
+            model_placed(true, true, Some(&grid), at(1.5)).subset.held,
+            Some(NO_CELL_SUBSET)
+        );
+        assert_eq!(model_placed(false, true, Some(&grid), at(0.5)).subset.held, Some(4));
+        assert_eq!(
+            model_placed(false, true, Some(&grid), at(1.5)).subset.held,
+            Some(NO_CELL_SUBSET),
+            "a found cell without a subset is a found cell: -1 differs from the start's cache"
+        );
+        assert_eq!(
+            model_placed(true, true, None, at(0.5)).subset.held,
+            Some(NO_CELL_SUBSET)
+        );
+        assert_eq!(
+            model_placed(false, true, None, at(0.5)).subset.held,
+            None,
+            "no grid: a model's subset is left"
+        );
+        assert_eq!(
+            model_placed(true, false, Some(&grid), at(0.5)).subset.held,
+            None,
+            "occlusion off"
+        );
+    }
+
+    /// 0x007CF622: the actor's place is the one given, `SetModelPlace` leaving it as it is.
+    #[test]
+    fn set_model_place_keeps_the_place_it_is_given() {
+        let place = Vec3::new(0.5, 0.5, 7.0);
+        assert_eq!(
+            model_placed(true, true, Some(&two_cell_grid()), place).position,
+            Some(place)
+        );
+    }
+
+    /// `MoveSpline` (0x007D32F0) through `SetStagePlace` (CALL 0x007D06A8): the track's place is the actor's, and its model
+    /// takes the subset of the cell under that place.
+    #[test]
+    fn a_position_track_places_the_actor_and_its_models_subset() {
+        let grid = two_cell_grid();
+        let actors = [actor(1, vec![action(ActionKind::MoveSpline, 0, 0.0, 1.0)])];
+        let host = Flat {
+            value: 0.5,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: Some(&grid),
+            light_occlusion: true,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host: &host,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        update_action(&ctx, 0, 0, 0.5, &mut state, &mut player);
+        assert_eq!(state.position, Some(Vec3::splat(0.5)));
+        assert_eq!(state.subset.held, Some(4));
+    }
+
     /// One actor's step at `t` on a stage, with a lift for AutoAdjustHeight and the place already set.
     fn step_placed(actors: &[Actor], host: &Flat, stage: (Vec3, Quat), lift: f32, place: Vec3) -> ActorState {
         let ctx = Ctx {

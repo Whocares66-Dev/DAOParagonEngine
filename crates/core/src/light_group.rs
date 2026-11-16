@@ -537,36 +537,101 @@ mod tests {
         assert_eq!(stamp, LayoutStamp(LAYOUT_STAMP_START));
     }
 
-    /// `SetModelPlace` (0x007CF450): a creature's actor sets the cell's subset while the cut's light occlusion is on, none while it is off;
-    /// a model's actor sets it where the cell is found and is not the one last set (the cache starts at -2, 0x007DFC60).
+    /// `SetModelPlace` (0x007CF450): a creature-driving actor (+0x1C0 not -1) gives its creature the cell's subset while the cut's
+    /// light occlusion is on (0x007CF524, `SetLightSubsetIndex` CALL 0x007CF532), each time, with no cache to stop it.
     #[test]
-    fn set_model_place_0x007cf450_sets_the_cells_subset_by_the_cuts_occlusion() {
-        /// Fixture: a cell's subset.
-        const CELL: i32 = 3;
+    fn set_model_place_0x007cf450_gives_a_creature_the_cells_subset_while_occlusion_is_on() {
         let mut creature = CutActorSubset::default();
-        creature.set_model_place(true, false, Some(CELL));
-        assert_eq!(creature.held, None, "occlusion off: the creature keeps its own");
-        creature.set_model_place(true, true, Some(CELL));
-        assert_eq!(creature.held, Some(CELL));
-        creature.set_model_place(true, true, None);
-        assert_eq!(creature.held, Some(NO_CELL_SUBSET), "no cell: -1");
+        creature.set_model_place(true, true, Some(3));
+        assert_eq!(creature.held, Some(3));
+        creature.set_model_place(true, true, Some(5));
+        assert_eq!(creature.held, Some(5));
+        creature.held = None;
+        creature.set_model_place(true, true, Some(5));
+        assert_eq!(
+            creature.held,
+            Some(5),
+            "the same subset again is set again: the creature's branch keeps no cache"
+        );
+    }
 
+    /// 0x007CF48B: a creature-driving actor placed where no cell is found gives its creature -1, the local's start, while
+    /// occlusion is on.
+    #[test]
+    fn set_model_place_0x007cf450_gives_a_creature_minus_one_where_no_cell_is_found() {
+        let mut creature = CutActorSubset::default();
+        creature.set_model_place(true, true, None);
+        assert_eq!(creature.held, Some(NO_CELL_SUBSET));
+        let mut placed = CutActorSubset::default();
+        placed.set_model_place(true, true, Some(3));
+        placed.set_model_place(true, true, None);
+        assert_eq!(placed.held, Some(NO_CELL_SUBSET), "a held subset is replaced by -1");
+    }
+
+    /// 0x007CF493, 0x007CF529, 0x007CF575, 0x007CF5A7: with the cut's light occlusion off no actor's subset is set, the
+    /// creature's or the model's, whatever cell it stands in.
+    #[test]
+    fn set_model_place_0x007cf450_sets_no_subset_while_occlusion_is_off() {
+        for mapped in [true, false] {
+            let mut actor = CutActorSubset::default();
+            actor.set_model_place(mapped, false, Some(3));
+            actor.set_model_place(mapped, false, None);
+            assert_eq!(actor.held, None, "mapped {mapped}");
+            actor.set_model_place(mapped, true, Some(3));
+            actor.set_model_place(mapped, false, Some(4));
+            assert_eq!(
+                actor.held,
+                Some(3),
+                "mapped {mapped}: off keeps what an earlier placement set"
+            );
+        }
+    }
+
+    /// 0x007CF4E6, 0x007CF5CA: an actor with a model of its own gives it a found cell's subset that differs from its cache,
+    /// and the cache takes it; the first placement differs from the constructor's -2 (0x007DFC60), even a cell's -1.
+    #[test]
+    fn set_model_place_0x007cf450_gives_a_model_a_found_cells_subset_that_differs_from_its_cache() {
+        let mut model = CutActorSubset::default();
+        model.set_model_place(false, true, Some(3));
+        assert_eq!(model.held, Some(3));
+        model.set_model_place(false, true, Some(4));
+        assert_eq!(model.held, Some(4));
+        let mut fresh = CutActorSubset::default();
+        fresh.set_model_place(false, true, Some(NO_CELL_SUBSET));
+        assert_eq!(
+            fresh.held,
+            Some(NO_CELL_SUBSET),
+            "a found cell without a subset differs from the start's -2"
+        );
+    }
+
+    /// 0x007CF5AE, 0x007CF57C: a model placed again in a cell of its cached subset is not set again; the cache is the last set
+    /// one, so a third cell back to the first sets it again.
+    #[test]
+    fn set_model_place_0x007cf450_does_not_set_a_models_cached_subset_again() {
+        let mut model = CutActorSubset::default();
+        model.set_model_place(false, true, Some(3));
+        model.held = None;
+        model.set_model_place(false, true, Some(3));
+        assert_eq!(model.held, None, "the cached subset: not set");
+        model.set_model_place(false, true, Some(4));
+        model.held = None;
+        model.set_model_place(false, true, Some(3));
+        assert_eq!(model.held, Some(3), "the cache moved on to 4");
+    }
+
+    /// 0x007CF4DA, 0x007CF4C5: a model's actor placed where no cell is found keeps its subset and its cache.
+    #[test]
+    fn set_model_place_0x007cf450_leaves_a_models_subset_and_cache_where_no_cell_is_found() {
         let mut model = CutActorSubset::default();
         model.set_model_place(false, true, None);
-        assert_eq!(model.held, None, "no cell found: nothing set");
-        model.set_model_place(false, true, Some(CELL));
-        assert_eq!(model.held, Some(CELL));
+        assert_eq!(model.held, None);
+        model.set_model_place(false, true, Some(3));
+        model.set_model_place(false, true, None);
+        assert_eq!(model.held, Some(3), "kept");
         model.held = None;
-        model.set_model_place(false, true, Some(CELL));
-        assert_eq!(model.held, None, "the same cell as the last: not set again");
-        model.set_model_place(false, false, Some(CELL + 1));
-        assert_eq!(model.held, None, "occlusion off");
-        model.set_model_place(false, true, Some(NO_CELL_SUBSET));
-        assert_eq!(
-            model.held,
-            Some(NO_CELL_SUBSET),
-            "a found cell with no subset differs from the start's -2"
-        );
+        model.set_model_place(false, true, Some(3));
+        assert_eq!(model.held, None, "the cache still holds 3");
     }
 
     /// Fixture: a held light in that fade, its fade having run `time` seconds.
