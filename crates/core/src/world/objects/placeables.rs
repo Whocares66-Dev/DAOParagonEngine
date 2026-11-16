@@ -77,7 +77,7 @@ impl Functions<'_> {
         p.state.insert(PLACEABLE_STATE, state);
         p.state.insert(PLACEABLE_STATE_BEFORE, old);
         if row.is_some_and(|r| r[0] == 0 && r[3] == 0) {
-            p.state.insert("interactive", 0);
+            self.set_object_interactive(o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         }
         // The state's end: `RefreshActionLabels(true)` (0x0074FBAA).
         self.refresh_action_labels(o, true);
@@ -479,25 +479,22 @@ impl Functions<'_> {
     /// (0x0074DBC3): a placeable already dead has no patch to take out, one alive loses it. Either way a dead one of a
     /// removed type has none after, which is what the host reads.
     pub(super) fn set_placeable_current_health(&mut self, o: u32, health: i32) {
-        let Some(p) = self.world.get_mut(o) else { return };
+        let Some(p) = self.world.get(o) else { return };
         if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
-            p.state.insert("interactive", 0);
+            self.set_object_interactive(o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         }
-        p.state.insert("health", health);
+        if let Some(p) = self.world.get_mut(o) {
+            p.state.insert("health", health);
+        }
     }
 
     /// Part of `CCPlaceable::OnItemAdded`: `CCPlaceable::OnItemAdded` (0x0074BE00): after `ItemPossessor::OnItemAdded` (0x00763390: the item's holder noted, INVENTORY_ADDED
-    /// raised, both the caller's `inventory_event`) the placeable is made interactive again (`SetObjectInteractive(1)`), so a
-    /// container that went quiet empty answers to a use once it holds something. Nothing for any other possessor.
+    /// raised, both the caller's `inventory_event`) the placeable is made interactive again (`CCObject::SetObjectInteractive(1)`
+    /// 0x0069BA70: the byte, then its marker by its slot 0x94), so a container that went quiet empty answers to a use once
+    /// it holds something, and shows the marker where its state offers the opening. Nothing for any other possessor.
     pub(crate) fn placeable_on_item_added(&mut self, to: u32) {
-        // An absent flag already reads as interactive (world::interact::interactive), so only a set one is written over.
-        if let Some(flag) = self
-            .world
-            .get_mut(to)
-            .filter(|p| p.kind == ObjectType::Placeable)
-            .and_then(|p| p.state.get_mut("interactive"))
-        {
-            *flag = 1;
+        if self.world.get(to).is_some_and(|p| p.kind == ObjectType::Placeable) {
+            self.set_object_interactive(to, true);
         }
     }
 }

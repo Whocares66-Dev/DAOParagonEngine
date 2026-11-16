@@ -600,7 +600,7 @@ impl Functions<'_> {
                         f.move_into(item, chest);
                     }
                 });
-                self.set_interactive(chest); // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
+                self.set_object_interactive(chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
             }
             // StoreFollowerInventory 0x00665D50: handler (DAOLib dev/script_commands)
             STORE_FOLLOWER_INVENTORY => {
@@ -635,7 +635,7 @@ impl Functions<'_> {
                     );
                     self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
                 }
-                self.set_interactive(chest);
+                self.set_object_interactive(chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70
             }
             // RestorePartyInventory 0x00665DF0: handler (DAOLib dev/script_commands)
             RESTORE_PARTY_INVENTORY => {

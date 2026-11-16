@@ -424,8 +424,8 @@ impl Functions<'_> {
                         crate::game::commands::queue::queue_new_command(self, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
                         if let Some(x) = self.world.get_mut(o) {
                             x.deactivating = true;
-                            x.state.insert("interactive", 0); // SetObjectInteractive(0), 0x0069BA70
                         }
+                        self.set_object_interactive(o, false); // SetObjectInteractive(0), 0x0069BA70
                     } else {
                         // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
                         // clears its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib
@@ -2888,6 +2888,38 @@ mod tests {
 
     /// Fixture: the animation SetObjectActive is given.
     const DEACTIVATE_ANIMATION: i32 = 600;
+
+    /// SetObjectActive(o, FALSE, animation) that plays its animation makes the object non-interactive through
+    /// `CCObject::SetObjectInteractive(0)` (0x0069BA70, from 0x00661AA8), the whole function: with the byte clear no slot 0x94
+    /// answers yes, so the object's interactive marker (its innate type 2 effects) is ended (`RemoveInnateType2Effects`
+    /// 0x0069B830) and no script or player sees it on an object that is going away.
+    #[test]
+    fn set_object_active_0x006618b0_an_animated_deactivation_ends_the_interactive_marker() {
+        use crate::scripting::commands::SET_OBJECT_ACTIVE;
+        const MARKER: i32 = crate::game::combat::INTERACTIVE_EFFECT_TYPE;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().effects = vec![crate::game::effects::EffectData {
+            id: 1,
+            kind: MARKER,
+            duration_type: crate::game::effects::DURATION_INNATE,
+            ..Default::default()
+        }];
+        let args = [
+            Value::Object(c),
+            Value::Int(0),
+            Value::Int(DEACTIVATE_ANIMATION),
+            Value::Int(0),
+        ];
+        crate::test_support::call(&mut w, c, SET_OBJECT_ACTIVE, &args);
+        let o = w.get(c).unwrap();
+        assert!(o.deactivating, "the animation plays");
+        assert_eq!(o.state["interactive"], 0);
+        assert!(
+            o.effects.iter().all(|e| e.kind != MARKER || e.invalid),
+            "the marker ended"
+        );
+    }
 
     /// SetObjectActive(c, FALSE, animation) (0x006618B0) on an active creature holding `effects`: it reads
     /// `GetTopEffectAnimationPriority` (0x0079F270, at 0x00661977) and plays the animation only with that at or below 0

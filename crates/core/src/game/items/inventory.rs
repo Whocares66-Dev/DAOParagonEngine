@@ -405,7 +405,7 @@ impl Functions<'_> {
         // The target's placeable cast (its slot 0x24, `CALL EAX` at 0x0067388C) not null: `SetObjectInteractive(1)`
         // (0x0069BA70, CALL at 0x00673896), so a chest given items is offered for looting.
         if self.is_placeable(target) {
-            self.set_interactive(target);
+            self.set_object_interactive(target, true);
         }
         // The id the handler reads after the add (0x0067385E): for copper a freed item's, [I] its old id.
         last
@@ -538,13 +538,6 @@ impl Functions<'_> {
 
     pub(super) fn is_placeable(&self, o: u32) -> bool {
         self.world.get(o).is_some_and(|o| o.kind == ObjectType::Placeable)
-    }
-
-    /// `CCObject::SetObjectInteractive(placeable, 1)`, as the stores do.
-    pub(super) fn set_interactive(&mut self, o: u32) {
-        if let Some(o) = self.world.get_mut(o) {
-            o.state.insert("interactive", 1);
-        }
     }
 
     /// A placeable's items the party's map (+0x434, `PartyData::stored_items`) notes as stored for `owner`.

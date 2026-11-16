@@ -13535,3 +13535,91 @@ fn set_object_property_0x0066be50_item_damaged_leaves_a_worn_item() {
     crate::test_support::call(&mut w, c, SET_ITEM_DAMAGED, &[O(i), I(1)]);
     assert!(!w.get(i).unwrap().item.as_ref().unwrap().damaged);
 }
+
+/// The object's valid innate effects of type 2, the interactive marker (`AddInteractiveEffect` 0x0069B900 adds one,
+/// `RemoveInnateType2Effects` 0x0069B830 ends them).
+fn interactive_markers(w: &World, o: u32) -> usize {
+    let innate = crate::game::effects::DURATION_INNATE;
+    let marker = crate::game::combat::INTERACTIVE_EFFECT_TYPE;
+    let listed = &w.get(o).unwrap().effects;
+    listed
+        .iter()
+        .filter(|e| e.kind == marker && e.duration_type == innate && !e.invalid)
+        .count()
+}
+
+/// A stale interactive marker: an innate effect of type 2 listed with no visual made.
+fn stale_marker() -> crate::game::effects::EffectData {
+    crate::game::effects::EffectData {
+        id: 9001,
+        kind: crate::game::combat::INTERACTIVE_EFFECT_TYPE,
+        duration_type: crate::game::effects::DURATION_INNATE,
+        ..Default::default()
+    }
+}
+
+/// Whether the chest's slot 0x94 answers that it shows the marker (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940).
+fn chest_shows(w: &World, data: &Tables, chest: u32) -> bool {
+    crate::world::objects::placeables::placeable_should_show_interactive_effect(w, Some(data), chest)
+}
+
+/// The store's last call is `CCObject::SetObjectInteractive(1)` (0x0069BA70, CALL at 0x00638E85), the whole function: after
+/// the byte the chest's slot 0x94 is asked, and the marker is added where it answers yes (`AddInteractiveEffect` 0x0069B900)
+/// and its innate type 2 effects ended where it answers no (`RemoveInnateType2Effects` 0x0069B830). So after the store
+/// the chest carries the marker exactly where its slot says so, whether it carried one before or not.
+#[test]
+fn store_party_inventory_0x00638d10_leaves_the_chests_marker_as_its_slot_0x94_answers() {
+    for stale in [false, true] {
+        let (mut w, data, hero, chest) = store_party_fixture();
+        give(&mut w, &data, hero, "sword");
+        if stale {
+            w.get_mut(chest).unwrap().effects = vec![stale_marker()];
+        }
+        call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
+        let shows = chest_shows(&w, &data, chest);
+        assert_eq!(
+            interactive_markers(&w, chest),
+            usize::from(shows),
+            "a marker before: {stale}"
+        );
+    }
+}
+
+/// StoreFollowerInventory ends the same way (`SetObjectInteractive(1)` 0x0069BA70 on the chest).
+#[test]
+fn store_follower_inventory_leaves_the_chests_marker_as_its_slot_0x94_answers() {
+    for stale in [false, true] {
+        let (mut w, data, hero, chest) = store_party_fixture();
+        let follower = creature(&mut w);
+        give(&mut w, &data, follower, "sword");
+        if stale {
+            w.get_mut(chest).unwrap().effects = vec![stale_marker()];
+        }
+        call(&mut w, &data, hero, STORE_FOLLOWER_INVENTORY, &[O(follower), O(chest)]);
+        let shows = chest_shows(&w, &data, chest);
+        assert_eq!(
+            interactive_markers(&w, chest),
+            usize::from(shows),
+            "a marker before: {stale}"
+        );
+    }
+}
+
+/// CreateItemOnObject onto a placeable ends in `SetObjectInteractive(1)` (0x0069BA70, CALL at 0x00673896): the chest
+/// given items carries the marker exactly where its slot 0x94 says so.
+#[test]
+fn create_item_on_object_leaves_a_placeables_marker_as_its_slot_0x94_answers() {
+    for stale in [false, true] {
+        let (mut w, data, _, chest) = store_party_fixture();
+        if stale {
+            w.get_mut(chest).unwrap().effects = vec![stale_marker()];
+        }
+        give(&mut w, &data, chest, "sword");
+        let shows = chest_shows(&w, &data, chest);
+        assert_eq!(
+            interactive_markers(&w, chest),
+            usize::from(shows),
+            "a marker before: {stale}"
+        );
+    }
+}

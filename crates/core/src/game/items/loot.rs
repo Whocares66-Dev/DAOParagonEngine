@@ -222,11 +222,9 @@ impl Functions<'_> {
     /// `SetDecayDelay(0)` (0x0069F360).
     fn handle_emptied_body_bag(&mut self, creature: u32, coin_bag: bool) {
         crate::game::combat::remove_innate_type_2_effects(self, creature);
-        if let Some(c) = self.world.get_mut(creature) {
-            c.state.insert("interactive", 0);
-            if coin_bag {
-                c.state.remove("body_bag");
-            }
+        self.set_object_interactive(creature, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
+        if coin_bag && let Some(c) = self.world.get_mut(creature) {
+            c.state.remove("body_bag");
         }
         if crate::game::combat::decay::decayable(self, creature) {
             crate::game::combat::decay::set_decay_delay(self.world, creature, 0.0);
@@ -260,9 +258,7 @@ impl Functions<'_> {
         });
         let Some(o) = self.world.get(container) else { return };
         let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
-        if let Some(o) = self.world.get_mut(container) {
-            o.state.insert("interactive", 0);
-        }
+        self.set_object_interactive(container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         if let Some(creature) = creature.filter(|&c| self.world.get(c).is_some()) {
             self.handle_emptied_body_bag(creature, coin_bag);
         }
