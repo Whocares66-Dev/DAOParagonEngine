@@ -1342,6 +1342,50 @@ mod date_tests {
         assert_eq!(crate::ai_slice::secs_of_ms(client.update((10, 3_250)) as f32), 2.0);
     }
 
+    /// `ObjectTimer::Update` (0x006FA1D0): a timer not yet set is only stamped (0x006FA211, +8 unwritten) and gives 0; the
+    /// next update counts from that stamp.
+    #[test]
+    fn object_timer_update_0x006fa1d0_first_update_only_stamps() {
+        let mut timer = ObjectTimer::default();
+        assert_eq!(timer.update((10, 1_000)), 0);
+        assert_eq!(timer.update((10, 1_300)), 300);
+    }
+
+    /// `ObjectTimer::Update` (0x006FA1D0): a set timer gives the milliseconds since its stamp (`SubtractTimes` at 0x006FA240,
+    /// +8 at 0x006FA252) and is stamped again with now (0x006FA255..0x006FA258).
+    #[test]
+    fn object_timer_update_0x006fa1d0_gives_the_time_since_its_stamp_and_restamps() {
+        let mut timer = ObjectTimer::default();
+        timer.update((10, 1_000));
+        assert_eq!(timer.update((10, 1_250)), 250);
+        assert_eq!(timer.update((10, 1_250)), 0);
+        assert_eq!(timer.update((10, 2_000)), 750);
+    }
+
+    /// `ObjectTimer::Update` (0x006FA1D0) keeps only `SubtractTimes`' milliseconds (outMs, 0x006FA252): whole days apart drop
+    /// out, and a time past midnight borrows a day and gives all its milliseconds.
+    #[test]
+    fn object_timer_update_0x006fa1d0_drops_whole_days() {
+        let mut timer = ObjectTimer::default();
+        timer.update((10, 1_000));
+        assert_eq!(timer.update((12, 1_500)), 500);
+        assert_eq!(timer.update((13, 1_500)), 0);
+        timer.update((13, DAY_MS as i32 - 100));
+        assert_eq!(timer.update((14, 50)), 150);
+    }
+
+    /// `ObjectTimer::Update` (0x006FA1D0): a world time earlier than the stamp makes `SubtractTimes` answer -2 and write
+    /// nothing, so +8 is the zeroed local (0x006FA1EF): 0. The timer is stamped with the earlier time all the same.
+    #[test]
+    fn object_timer_update_0x006fa1d0_gives_0_for_an_earlier_time_and_restamps() {
+        let mut timer = ObjectTimer::default();
+        timer.update((10, 5_000));
+        assert_eq!(timer.update((10, 4_000)), 0);
+        assert_eq!(timer.update((10, 4_100)), 100);
+        timer.update((11, 0));
+        assert_eq!(timer.update((10, 9_000)), 0, "an earlier day");
+    }
+
     /// `SubtractTimes` (0x00A35ED0): a negative difference of milliseconds borrows a day; a later day with fewer milliseconds
     /// is still later; an earlier time answers none.
     #[test]

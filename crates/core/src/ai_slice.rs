@@ -392,13 +392,15 @@ impl SliceState {
     ///
     /// Answers what it writes to +8, the whole milliseconds since the timer was last set (`SubtractTimes` 0x00A35ED0 at
     /// 0x006FA240), which the creature's update out of the pass reads (0x006BE59A, [`crate::world_update::update_out_of_turn`]);
-    /// 0 for a timer not yet set, whose first branch writes no +8 (0x006FA211).
+    /// 0 for a timer not yet set, whose first branch writes no +8 (0x006FA211). Only the milliseconds of `SubtractTimes`'
+    /// (day, ms) difference are kept (+8 takes its `outMs` alone, 0x006FA252): whole world-timer days ([`crate::world::DAY_MS`])
+    /// apart drop out, as [`crate::world::ObjectTimer::update`] has them. The world clock here never runs back, so its
+    /// earlier-time answer (-2) is not reached.
     pub fn object_timer_update(&mut self, id: u32) -> f32 {
         let now = self.clock_ms;
-        let dt = self
-            .last_ms
-            .get(&id)
-            .map_or(0.0, |last| (now.floor() - last.floor()) as f32);
+        let dt = self.last_ms.get(&id).map_or(0.0, |last| {
+            (now.floor() - last.floor()).rem_euclid(crate::world::DAY_MS as f64) as f32
+        });
         self.last_ms.insert(id, now);
         dt
     }
@@ -630,12 +632,7 @@ pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
     state.due.get_or_insert_with(Default::default).insert(id);
     state.order.push(id);
     if !world.is_frozen(id) {
-        let now = state.clock_ms;
-        let dt = state
-            .last_ms
-            .get(&id)
-            .map_or(0.0, |last| (now.floor() - last.floor()) as f32);
-        state.last_ms.insert(id, now);
+        let dt = state.object_timer_update(id);
         state.dt_ms.insert(id, dt);
     }
     if state.report.is_some() {
@@ -1284,6 +1281,28 @@ mod tests {
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.update_ms(away, 16.0), 64.0);
         assert_eq!(w.update_ms(asleep, 16.0), 16.0);
+    }
+
+    /// `ObjectTimer::Update` (0x006FA1D0) keeps only `SubtractTimes`' milliseconds (outMs to +8 at 0x006FA252): a creature's
+    /// update after a world-timer day and 250 ms is given 250, in the pass and out of it alike.
+    #[test]
+    fn object_timer_update_0x006fa1d0_drops_whole_days() {
+        let mut w = crate::world::World::default();
+        fake_clock(&mut w);
+        let ids = creatures(&mut w, 1, 2);
+        let (in_pass, out_of_turn) = (ids[0], ids[1]);
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
+        assert_eq!(w.update_ms(in_pass, 16.0), 0.0, "the first update only sets the timer");
+        // Held from here, so that only the out-of-turn call reads its timer.
+        w.frozen.insert(out_of_turn);
+        run_pass(&mut w, (crate::world::DAY_MS + 250) as f32, false, &mut |_, _| {});
+        assert_eq!(w.update_ms(in_pass, 16.0), 250.0);
+        assert_eq!(w.slice.object_timer_update(out_of_turn), 250.0);
+        assert_eq!(
+            w.slice.object_timer_update(out_of_turn),
+            0.0,
+            "set again: the next counts from here"
+        );
     }
 
     /// `ObjectTimer::Update` (0x006FA1D0) hands out whole milliseconds of the world clock, and `UpdateMovement` (0x006BB890)
