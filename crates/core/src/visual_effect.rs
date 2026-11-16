@@ -413,6 +413,40 @@ impl EffectObjects {
     pub fn is_of(&self, object: u32) -> bool {
         self.owner == Some(object) || self.crust_target == Some(object)
     }
+
+    /// `VfxManager::RemoveEffectsOfObject` (0x0079EC20) over the removals asked since the last frame, each an object and its
+    /// `stopGracefully`: how the effect ends, where any of them is its object ([`Self::is_of`]), else none.
+    pub fn remove_effects_of_object(&self, removals: &[(u32, bool)]) -> Option<EffectRemoval> {
+        EffectRemoval::of(
+            removals
+                .iter()
+                .filter(|&&(object, _)| self.is_of(object))
+                .map(|&(_, gracefully)| gracefully),
+        )
+    }
+}
+
+/// How `VfxManager::RemoveEffectsOfObject` (0x0079EC20) ends an effect of the object, by its `stopGracefully` (the
+/// `TEST BL,BL` at 0x0079EC74). Ordered so the stronger wins: an effect asked both ways ends at once, as the exe's calls do
+/// in either order (destroyed first, the graceful call finds it gone; stopped first, the destroy still takes it at once).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EffectRemoval {
+    /// `stopGracefully` true: `Remove(handle, 0)` (0x0079EAE0, the call at 0x0079EC85), which `StopEffect` (0x0079E3E0)
+    /// takes as not immediate: its cessation plays.
+    Stop,
+    /// `stopGracefully` false: `DestroyEffect` (0x0079DF10, the call at 0x0079EC8F), at once, no cessation.
+    Destroy,
+}
+
+impl EffectRemoval {
+    /// The ending of an effect matched by removals with these `stopGracefully`s: a destroy wins over a stop; none, no
+    /// ending.
+    pub fn of(stop_gracefully: impl IntoIterator<Item = bool>) -> Option<Self> {
+        stop_gracefully
+            .into_iter()
+            .map(|gracefully| if gracefully { Self::Stop } else { Self::Destroy })
+            .max()
+    }
 }
 
 #[cfg(test)]
@@ -741,6 +775,99 @@ mod tests {
     #[test]
     fn an_effect_of_no_object_is_none_of_theirs() {
         assert!(!EffectObjects::default().is_of(WEARER));
+    }
+
+    /// 0x0079EC64: an effect whose owner (+0x450) is the object is ended by its removal.
+    #[test]
+    fn remove_effects_of_object_0x0079ec20_ends_the_owners_effect() {
+        let e = EffectObjects::create(WEARER, false, None);
+        assert_eq!(e.remove_effects_of_object(&[(WEARER, true)]), Some(EffectRemoval::Stop));
+        assert_eq!(
+            e.remove_effects_of_object(&[(WEARER, false)]),
+            Some(EffectRemoval::Destroy)
+        );
+    }
+
+    /// 0x0079EC6C: an effect whose crust target (+0x454) is the object is ended by its removal though another object owns it:
+    /// a wielded weapon's crust effect ends with its wearer.
+    #[test]
+    fn remove_effects_of_object_0x0079ec20_ends_the_crust_targets_effect() {
+        let e = EffectObjects::create(
+            ITEM,
+            true,
+            model_object_id(ITEM, ModelOf::Item { wearer: Some(WEARER) }),
+        );
+        assert_eq!(e.remove_effects_of_object(&[(WEARER, true)]), Some(EffectRemoval::Stop));
+        assert_eq!(
+            e.remove_effects_of_object(&[(WEARER, false)]),
+            Some(EffectRemoval::Destroy)
+        );
+    }
+
+    /// 0x0079EC72: an effect neither owned by nor crusted over the object is passed over, gracefully or not.
+    #[test]
+    fn remove_effects_of_object_0x0079ec20_leaves_another_objects_effect() {
+        let e = EffectObjects::create(ITEM, true, Some(OTHER));
+        assert_eq!(e.remove_effects_of_object(&[(WEARER, true), (WEARER, false)]), None);
+        assert_eq!(
+            EffectObjects::default().remove_effects_of_object(&[(WEARER, false)]),
+            None
+        );
+        assert_eq!(e.remove_effects_of_object(&[]), None);
+    }
+
+    /// 0x0079EC74-0x0079EC85: `stopGracefully` true stops the effect through `Remove(handle, 0)`, its cessation played.
+    #[test]
+    fn remove_effects_of_object_0x0079ec20_gracefully_stops_the_effect() {
+        let e = EffectObjects::create(WEARER, false, None);
+        assert_eq!(e.remove_effects_of_object(&[(WEARER, true)]), Some(EffectRemoval::Stop));
+        assert_eq!(EffectRemoval::of([true]), Some(EffectRemoval::Stop));
+    }
+
+    /// 0x0079EC8F: `stopGracefully` false destroys the effect at once (`DestroyEffect` 0x0079DF10), no cessation.
+    #[test]
+    fn remove_effects_of_object_0x0079ec20_not_gracefully_destroys_the_effect() {
+        let e = EffectObjects::create(WEARER, false, None);
+        assert_eq!(
+            e.remove_effects_of_object(&[(WEARER, false)]),
+            Some(EffectRemoval::Destroy)
+        );
+        assert_eq!(EffectRemoval::of([false]), Some(EffectRemoval::Destroy));
+    }
+
+    /// 0x0079EC40-0x0079EC96: the walk takes every effect of the object, not the first alone: the item's own effect and the
+    /// wearer's crust effect over it both end with the wearer, and an unrelated one stays.
+    #[test]
+    fn remove_effects_of_object_0x0079ec20_ends_every_effect_of_the_object() {
+        let effects = [
+            EffectObjects::create(WEARER, false, None),
+            EffectObjects::create(ITEM, true, Some(WEARER)),
+            EffectObjects::create(OTHER, false, None),
+        ];
+        let ended: Vec<_> = effects
+            .iter()
+            .map(|e| e.remove_effects_of_object(&[(WEARER, true)]))
+            .collect();
+        assert_eq!(ended, [Some(EffectRemoval::Stop), Some(EffectRemoval::Stop), None]);
+    }
+
+    /// The calls together: an effect asked to end both gracefully and at once ends at once, in either order (destroyed
+    /// first, the graceful call finds nothing; stopped first, `DestroyEffect` still takes it), so the cessation never plays.
+    #[test]
+    fn remove_effects_of_object_0x0079ec20_a_destroy_wins_over_a_stop() {
+        let e = EffectObjects::create(ITEM, true, Some(WEARER));
+        assert_eq!(
+            e.remove_effects_of_object(&[(WEARER, true), (ITEM, false)]),
+            Some(EffectRemoval::Destroy)
+        );
+        assert_eq!(
+            e.remove_effects_of_object(&[(ITEM, false), (WEARER, true)]),
+            Some(EffectRemoval::Destroy)
+        );
+        assert_eq!(
+            e.remove_effects_of_object(&[(OTHER, false), (WEARER, true)]),
+            Some(EffectRemoval::Stop)
+        );
     }
 
     #[test]

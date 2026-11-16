@@ -25,7 +25,7 @@ use bevy::prelude::*;
 use paragon_core::effect_light::LightSim;
 use paragon_core::held_pictures;
 use paragon_core::visual_effect::{
-    DURATION, EffectObjects, ItemModelObject, ModelOf, WearerModel, get_model_object, model_object_id,
+    DURATION, EffectObjects, EffectRemoval, ItemModelObject, ModelOf, WearerModel, get_model_object, model_object_id,
 };
 use std::sync::Arc;
 
@@ -572,15 +572,15 @@ pub(crate) fn start_effects(
         // entity it is drawn on.
         let held_by = effect.objects;
         let owner = effect.owner;
-        let destroyed = |gracefully: bool| {
-            removed_owners.contains(&(owner, gracefully))
-                || removals.iter().any(|&(id, g)| g == gracefully && held_by.is_of(id))
-        };
-        if destroyed(false) {
+        let by_entity = removed_owners.iter().filter(|r| r.0 == owner).map(|r| r.1);
+        let removal = held_by
+            .remove_effects_of_object(&removals)
+            .max(EffectRemoval::of(by_entity));
+        if removal == Some(EffectRemoval::Destroy) {
             end(&mut commands, entity); // 0x0079EC8F: `DestroyEffect`, its cessation not played
             continue;
         }
-        if destroyed(true) && !effect.stopping {
+        if removal == Some(EffectRemoval::Stop) && !effect.stopping {
             effect.removed = true;
             stop(&mut commands, entity, &mut effect); // 0x0079EC20: the stop RemoveEffectsOfObject asks
             continue;
