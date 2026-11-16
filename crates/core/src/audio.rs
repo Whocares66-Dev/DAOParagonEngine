@@ -6638,19 +6638,20 @@ mod tests {
         assert_eq!((g.fade_progress(2), g.fade_progress(3)), (None, None));
     }
 
-    // The blends take `1 - remaining` straight off the x87 stack (0x005BFC0E, 0x005BFC4A), never stored as a float:
-    // from 0.5 left, a step of 2^-25 of the fade leaves 0.5 - 2^-25 (a float), and the progress 0.5 + 2^-25, which a
-    // float would round back to 0.5.
+    // Each frame takes dt over the group's +0x19C (REVERB_BLEND_S) off the fade (0x005C09C9..0x005C09DD): the frames
+    // add up, uneven or not, a frame of no time takes nothing, and the fade is over when they come to REVERB_BLEND_S.
     #[test]
-    fn update_fade_hands_on_the_progress_unrounded() {
+    fn update_fade_takes_dt_over_the_blend_time_off_the_fade() {
         let mut g = ReverbGroups::default();
         g.set_reverb_channel_group_preset(2, "x", -1.0);
+        assert_eq!(g.update_fade(0.0), vec![(2, 0.0)]);
         assert_eq!(g.update_fade(REVERB_BLEND_S / 2.0), vec![(2, 0.5)]);
-        let tiny = (-25f64).exp2();
-        let sent = g.update_fade(REVERB_BLEND_S * tiny as f32);
-        assert_eq!(sent, vec![(2, 0.5 + tiny)]);
-        assert_eq!(g.fade_progress(2), Some(0.5 + tiny));
-        assert_eq!((0.5 + tiny) as f32, 0.5);
+        assert_eq!(g.update_fade(REVERB_BLEND_S / 8.0), vec![(2, 0.625)]);
+        assert_eq!(g.update_fade(0.0), vec![(2, 0.625)]);
+        assert_eq!(g.update_fade(REVERB_BLEND_S / 8.0), vec![(2, 0.75)]);
+        assert_eq!(g.fade_progress(2), Some(0.75));
+        assert_eq!(g.update_fade(REVERB_BLEND_S / 4.0), vec![(2, 1.0)]);
+        assert_eq!(g.fade_progress(2), None);
     }
 
     // Every accepted set starts the group's fade anew (+0x198 = 1 at 0x005C26FA, before the gate is tested): the
