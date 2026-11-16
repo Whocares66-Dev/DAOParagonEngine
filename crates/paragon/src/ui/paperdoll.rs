@@ -403,7 +403,8 @@ fn paperdoll(
         }
         return;
     }
-    // The camera in front of the figure, turned by the buttons and the drag, looking at the middle of its height.
+    // The camera in front of the figure, looking at the middle of its height; the figure's turn (the constructor's 30
+    // degrees, 0x007BFE10, then the buttons' and the drag's) is taken as the camera's about it.
     let pose = Pose {
         pitch: 0.0,
         rotation: stage.yaw(),

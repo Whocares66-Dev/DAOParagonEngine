@@ -276,9 +276,10 @@ pub struct Paperdoll {
     pub recamera: bool,
     /// A `Paperdoll.UpdatePortrait` came (0x007BC6C0) and the portrait has not been rendered again yet.
     pub reportrait: bool,
-    /// The figure's turn (+0x120): its first ([`first_turn`]), then the buttons' and the drag's multiplied on.
+    /// The figure's turn (+0x120): the constructor's ([`CONSTRUCTED_YAW`]) or, in creation, its waypoint's
+    /// ([`first_turn`]), then the buttons' and the drag's multiplied on.
     pub orientation: Quat,
-    /// The figure's place (+0x130), its waypoint's.
+    /// The figure's place (+0x130): the origin, or in creation its waypoint's.
     pub position: Vec3,
     /// The seconds to the next twitch (+0x1CC).
     pub twitch_in: f32,
@@ -291,6 +292,16 @@ impl Paperdoll {
     /// pitch at [`PITCH`] (+0x164, 0x007BFFF5) and its first call due (+0x1C4 = 1, 0x007C0071). The wait to the first
     /// twitch is drawn as `Update` draws each later one: `rand() % 0x28` + 10 seconds (the C runtime's `rand` at
     /// 0x007C007B, stored to +0x1CC at 0x007C00AE). Creation's `Setup` then puts it at its waypoint ([`Self::opened`]).
+    /// The buttons' speed it stores at +0x11C is [`TURN_SPEED`].
+    ///
+    /// Left:
+    /// - the `FADD` of 2^32 for a negative remainder (0x007C0095): the remainder of an unsigned `DIV` by 0x28 is never
+    ///   negative;
+    /// - the target's size (+0x2D4, +0x2D8, 0x007C00FB), its callers' value: the app's `SIZE` (ui/paperdoll.rs);
+    /// - the `EquipmentChangedMessage` notifier on `GUI.SelectedChar.Equipment` (+0x8C, 0x007BFEF3): the app's book
+    ///   paperdoll copies the figure again when its meshes change, with no subscription;
+    /// - `ResetMorphEditor` (0x00808040 at 0x007C016E), a function of its own (`panels::appearance`);
+    /// - the empty containers, pointers and attributes the rest of it zeroes, state this struct does not hold.
     pub fn new(mut rand: impl FnMut() -> u32) -> Self {
         Self {
             preset: 0,

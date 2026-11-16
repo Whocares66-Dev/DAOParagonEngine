@@ -59,8 +59,6 @@ fn waypoint(at: Vec3, turn: Quat) -> (paragon_core::math::Vec3, paragon_core::ma
 #[derive(Resource)]
 pub struct Stage {
     doll: paragon_core::gui_paperdoll::Paperdoll,
-    /// The figure's first turn, which the inventory's paperdoll reads the buttons' and the drag's turn against ([`Stage::yaw`]).
-    first: paragon_core::math::Quat,
     /// The creation screen was up last frame.
     was_open: bool,
     /// The twitch under way: the seconds left of it, when the pause is put back.
@@ -74,7 +72,6 @@ impl FromWorld for Stage {
         let doll = paragon_core::gui_paperdoll::Paperdoll::new(|| script.0.random.crt_rand());
         Self {
             doll,
-            first: paragon_core::math::Quat::IDENTITY,
             was_open: false,
             twitching: None,
         }
@@ -98,11 +95,9 @@ impl std::ops::DerefMut for Stage {
 impl Stage {
     /// A screen with a paperdoll shows: the screen's `OnShow` makes its paperdoll anew (0x007BFE10, from creation's
     /// 0x007354D0, the inventory's 0x00731280 and the record's 0x0073C1D0; one is up at a time), its first twitch's
-    /// wait drawn from `rand`. Its turn is read against none ([`Stage::yaw`] from the identity), so the book's figure
-    /// stands at the constructor's turn until it is turned.
+    /// wait drawn from `rand`.
     pub fn construct(&mut self, rand: impl FnMut() -> u32) {
         self.doll = paragon_core::gui_paperdoll::Paperdoll::new(rand);
-        self.first = paragon_core::math::Quat::IDENTITY;
         self.twitching = None;
     }
 
@@ -111,10 +106,12 @@ impl Stage {
         self.doll.orientation.glam()
     }
 
-    /// The buttons' and the drag's turn about the vertical since the figure's first, degrees: what is left of its
-    /// orientation with the first turn taken off (`Quaternion::Yaw` 0x004EE310 of the two's quotient).
+    /// The book's figure's turn about the vertical, degrees (`Quaternion::Yaw` 0x004EE310 of its orientation): the
+    /// constructor's ([`paragon_core::gui_paperdoll::CONSTRUCTED_YAW`], which the book's `Setup` 0x007BB890 in mode 0
+    /// leaves and `RefreshPaperCreature` hands the paper creature's model, 0x007B8762), then the buttons' and the
+    /// drag's. The book's page makes its paperdoll as it shows ([`Stage::construct`]), so creation's turn is never read.
     pub fn yaw(&self) -> f32 {
-        (self.first.conjugate() * self.doll.orientation).yaw()
+        self.doll.orientation.yaw()
     }
 }
 
@@ -215,8 +212,6 @@ fn keep_figure(
             .or_else(|| Some(waypoint(MARK, MARK_TURN)));
         stage.construct(|| world.0.random.crt_rand());
         stage.opened(mark);
-        let first = stage.orientation;
-        stage.first = first;
         // The creature the screen is given is default_player's: a human man in the common clothes, which the game shows
         // from the first page (the template's race, gender, appearance and equipment).
         let hero = world.0.hero();
