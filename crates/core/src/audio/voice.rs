@@ -89,6 +89,19 @@ pub fn ambient_vo_full(limit: Option<usize>, playing: usize, others: usize) -> b
     limit.is_some_and(|limit| playing + others >= limit)
 }
 
+/// `SoundManager::Update`'s recount (0x005BD880) of the ambient VO playing, the manager's +0x58: zeroed before the walk
+/// over the instances (0x005BD8EE), then one more for each instance that is playing whose category is one of
+/// [`AMBIENT_VO`] (`VOambient` 0x00AFEB60, `VOambient_ss` 0x00AFEB44, `CRambient_ss` 0x00AFECF4; `ADD [EBX + 0x58], EBP` at
+/// 0x005BDBC1, EBP holding 1). It counts instances, not what each sounds: `playing` gives, for every voice playing, its
+/// category (lower case) and the instance it is of, and an instance of several voices is counted once.
+pub fn update_ambient_vo_count<'a, I: Ord>(playing: impl Iterator<Item = (&'a str, I)>) -> usize {
+    playing
+        .filter(|(category, _)| AMBIENT_VO.contains(category))
+        .map(|(_, instance)| instance)
+        .collect::<std::collections::BTreeSet<I>>()
+        .len()
+}
+
 /// Whether an event is refused at its start: a voice event (its path holds `/VO/`, `CContent_FMOD` slot +0xAC 0x005C32D0)
 /// of the ambient VO categories while those playing have reached row 1's limit (`full`, [`ambient_vo_full`]; the resolver,
 /// 0x005BA66C..0x005BA691; silently). The count is of those three categories alone (the recount zeroes it at 0x005BD8EE
@@ -200,6 +213,40 @@ mod tests {
         assert!(
             !refuses_ambient_vo("a/VO/1_m", "VOconversation", true),
             "not an ambient category"
+        );
+    }
+
+    /// `SoundManager::Update` 0x005BD8EE..0x005BDBC1: the count starts from 0 each call and takes one for each playing
+    /// instance of the three categories, however many sounds the instance plays; another category adds nothing.
+    #[test]
+    fn update_0x005bd880_counts_each_playing_ambient_vo_instance_once() {
+        assert_eq!(
+            update_ambient_vo_count(std::iter::empty::<(&str, u64)>()),
+            0,
+            "0x005BD8EE"
+        );
+        let playing = [
+            (AMBIENT_VO[0], 1u64),
+            (AMBIENT_VO[0], 1),
+            (AMBIENT_VO[1], 2),
+            (AMBIENT_VO[2], 3),
+            ("voconversation", 4),
+            ("vfx", 5),
+        ];
+        assert_eq!(
+            update_ambient_vo_count(playing.into_iter()),
+            3,
+            "the instance of two sounds is one"
+        );
+        assert_eq!(
+            update_ambient_vo_count([("voambient_ss_x", 1u64), ("ambient", 2)].into_iter()),
+            0,
+            "0x005BDB94..0x005BDBB8: the whole name is compared"
+        );
+        assert_eq!(
+            update_ambient_vo_count([(AMBIENT_VO[2], 7u64), (AMBIENT_VO[2], 8)].into_iter()),
+            2,
+            "two instances of one category are two"
         );
     }
 

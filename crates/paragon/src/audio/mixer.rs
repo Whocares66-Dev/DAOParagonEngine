@@ -361,6 +361,9 @@ struct Entry {
     /// The name of the event instance the voice plays (`SoundEventInstance::GetProjectName` 0x005B6860), set as the event
     /// starts ([`Mixer::on_start`]); none for a voice of no event.
     event: Option<String>,
+    /// The event instance the voice is of, by the instance's first voice ([`Mixer::on_start`]); its own id for a voice of
+    /// no event. The manager counts instances (`SoundManager::Update` 0x005BD880), and an event of several parts is one.
+    instance: VoiceId,
 }
 
 /// Every voice, and the sound files they come from.
@@ -373,8 +376,9 @@ pub struct Mixer {
     pub off: bool,
     /// The ducks on the categories now (ducking.rs), by lower-case name: the gain a category's voices are given.
     pub ducks: std::collections::HashMap<String, f32>,
-    /// The voices of the ambient VO categories counted at the end of the last frame (the manager's +0x58, recounted by
-    /// 0x005BD880 each frame), which the start of another is judged against ([`Mixer::refuses_ambient_vo`]).
+    /// The event instances of the ambient VO categories counted at the end of the last frame (the manager's +0x58,
+    /// recounted by 0x005BD880 each frame, [`voice::update_ambient_vo_count`]), which the start of another is judged
+    /// against ([`Mixer::refuses_ambient_vo`]).
     pub ambient_vo: usize,
     /// The sound settings table's rows the mixer applies.
     pub settings: SoundSettings,
@@ -466,6 +470,7 @@ impl Mixer {
         for v in voices {
             if let Some(e) = self.voices.get_mut(v) {
                 e.event = Some(event.project_name());
+                e.instance = voices[0];
             }
         }
         if let Some(&first) = voices.first()
@@ -637,6 +642,7 @@ impl Mixer {
                 state: State::Loading(task),
                 stop_after: None,
                 event: None,
+                instance: id,
             },
         );
         id
@@ -930,6 +936,32 @@ fn place_listener(
 }
 
 /// Polls the loads, starts what has loaded, and sets every voice's gain for the frame.
+///
+/// It is the mixer's share of `SoundManager::Update` (0x005BD880), whose walk over the manager's instances (+0xAC) is, per
+/// instance: the cutscene's wider reach undone once the mode is neither 4 nor 5 ([`Mixer::restore_scales`], 0x005BD970);
+/// for one that plays (`IsPlaying(1)`, 0x005BD9DD) the ambient VO count (the end of this system,
+/// [`voice::update_ambient_vo_count`]) and its volume and pitch set again from its category's and its own
+/// (`ApplyVolumeAndPitch` 0x005B6630, the gains computed here each frame); for one that does not, `OnStop` (0x005BDA0C,
+/// [`Mixer::end_voice`], as the voice ends). The rest of the function is other systems': the mode ([`track_mode`]), the
+/// ducks (ducking.rs, 0x005BD8DE), the occlusion (occlusion.rs: the cache's reset 0x005BD8E9, `SmoothOcclusion` 0x005BD952,
+/// `TestOcclusion` 0x005BDBEB), the playback limits (0x005BDC26), the emitters' places handed to their sounds
+/// (creature_sound.rs, 0x005BDC7B) and the music's controller (music.rs, 0x005BDC98).
+///
+/// A voice still loading is counted as playing: the exe's start is FMOD's own and answers `IsPlaying` at once
+/// (`Start` 0x005BAEB9 asks it), the load's delay is this mixer's.
+///
+/// Left:
+/// - The `cutscene` parameter set back to 0.0 with the reach (`SetParameter`, 0x005BD993..0x005BD9BB), and the stop of an
+///   instance the manager owns (+0xBE, set by `PinProject` 0x005BAF30) once it has played 3 s past the end of its `time`
+///   parameter's range (+0x20, `Resolve` 0x005BAA4A; the range's end is the info's +0xC, `getRange` at 0x005BF7E4;
+///   0x005BDB2F..0x005BDB6A). Both act on a parameter FMOD moves while the event plays; this mixer picks an event's parts
+///   from its parameters once, at its start, runs no `time`, and a voice ends with its wave.
+/// - The owned instance's deletion (0x005BDA13..0x005BDB23): one that no longer plays is deleted once it has played and
+///   been started (+0xC and +0x8 at 0 or more), or 2 s after a start that never played (0x00AE1998), unless its `time`
+///   has not run out, a duck of its is not done (state 4) or it still holds a paused category. A voice here is its
+///   instance and is let go as it ends, for every owner; what the exe keeps the object for is not heard (the ducks hold and
+///   release after it, ducking.rs), and the 2 s are FMOD's load, which this mixer's own stands for.
+/// - The backend's own update (the manager's +0x90, slot +0xC, 0x005BDCB3): FMOD's.
 fn drive(
     time: Res<Time<Real>>,
     listener: Res<Listener>,
@@ -1067,12 +1099,13 @@ fn drive(
     for id in ended {
         mixer.end_voice(id);
     }
-    // The manager's recount of the ambient VO voices (0x005BD880), for the next frame's starts.
-    mixer.ambient_vo = mixer
-        .voices
-        .values()
-        .filter(|e| voice::AMBIENT_VO.contains(&e.spec.category.as_str()))
-        .count();
+    // The manager's recount of the ambient VO instances (0x005BD8EE..0x005BDBC1), for the next frame's starts. Without a
+    // backend (the `JZ` at 0x005BD8CB; here the mixer off) the count is left as it was.
+    if mixer.off {
+        return;
+    }
+    mixer.ambient_vo =
+        voice::update_ambient_vo_count(mixer.voices.values().map(|e| (e.spec.category.as_str(), e.instance)));
 }
 
 /// The reverb instance a voice sends to ([`NO_SEND`] for none), by `ApplyReverbInstance` (0x005C1B40) and
@@ -1783,6 +1816,144 @@ mod tests {
         m.mode = GameMode::Explore;
         m.restore_scales();
         assert_eq!(reach(&m), 10.0);
+    }
+
+    /// A voice of `category` that sounds, its entity made in the app's own world, with `seconds` of wave left to play.
+    fn sounding_in(app: &mut App, category: &str, seconds: f32) -> VoiceId {
+        let entity = app.world_mut().spawn_empty().id();
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        let id = test_voice(&mut m, category);
+        m.voices.get_mut(&id).unwrap().state = State::Live(Live {
+            entity,
+            start: 0.0,
+            lead: 0.0,
+            controls: Arc::new(Controls::default()),
+            seconds,
+            age: 0.0,
+            fade: 1.0,
+            target: 1.0,
+            rate: f32::INFINITY,
+            stopping: false,
+        });
+        id
+    }
+
+    /// The gains the frame gave a sounding voice.
+    fn gains(app: &App, id: VoiceId) -> [f32; 2] {
+        live(app.world().resource::<Mixer>(), id).controls.get()
+    }
+
+    // SoundManager::Update 0x005BD8BB..0x005BD8C8: the manager's mode (+0x5C) is the one each call is given, whatever it was.
+    #[test]
+    fn update_0x005bd880_takes_the_mode_each_frame_gives() {
+        let mut app = App::new();
+        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::World::default()))
+            .insert_resource(test_mixer())
+            .add_systems(Update, track_mode);
+        for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Explore] {
+            app.world_mut()
+                .resource_mut::<crate::scripting::ScriptWorld>()
+                .0
+                .interface
+                .game_mode = mode;
+            app.update();
+            assert_eq!(app.world().resource::<Mixer>().mode, mode);
+        }
+    }
+
+    // SoundManager::Update 0x005BD8DE: the ducks are updated before the instances are walked, so a duck that stands as the
+    // call begins is in the volume the walk applies in that same call (0x005BDBF2).
+    #[test]
+    fn update_0x005bd880_the_frames_ducks_reach_the_instances_it_walks() {
+        let mut app = driven(test_mixer());
+        let ducked = sounding_in(&mut app, "vfx", 60.0);
+        let other = sounding_in(&mut app, "ambient", 60.0);
+        app.world_mut().resource_mut::<Mixer>().ducks.insert("vfx".into(), 0.25);
+        app.update();
+        assert_eq!(gains(&app, ducked), [0.25, 0.25]);
+        assert_eq!(
+            gains(&app, other),
+            [1.0, 1.0],
+            "another category's instance is not ducked"
+        );
+    }
+
+    // SoundManager::Update 0x005BDBF2: a playing instance has its volume applied again each call (ApplyVolumeAndPitch
+    // 0x005C3D10: its category's volume times its own), so a change to either is heard from the next call.
+    #[test]
+    fn update_0x005bd880_applies_a_playing_instances_volume_again_each_frame() {
+        let mut app = driven(test_mixer());
+        let id = sounding_in(&mut app, "vfx", 60.0);
+        app.update();
+        assert_eq!(gains(&app, id), [1.0, 1.0]);
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        m.voices.get_mut(&id).unwrap().spec.gain = 0.5;
+        m.ducks.insert("vfx".into(), 0.5);
+        app.update();
+        assert_eq!(gains(&app, id), [0.25, 0.25], "its own volume times its category's");
+        app.world_mut().resource_mut::<Mixer>().ducks.clear();
+        app.update();
+        assert_eq!(gains(&app, id), [0.5, 0.5]);
+    }
+
+    // SoundManager::Update 0x005BD8EE..0x005BDBC1: the count is zeroed and raised by one per playing instance of VOambient,
+    // VOambient_ss or CRambient_ss: an event of two sounds is one instance, an instance of another category is none.
+    #[test]
+    fn update_0x005bd880_recounts_the_ambient_vo_by_instance() {
+        let mut app = driven(test_mixer());
+        let (a, b) = (
+            sounding_in(&mut app, voice::AMBIENT_VO[0], 60.0),
+            sounding_in(&mut app, voice::AMBIENT_VO[0], 60.0),
+        );
+        sounding_in(&mut app, voice::AMBIENT_VO[1], 60.0);
+        sounding_in(&mut app, "voconversation", 60.0);
+        // Its wave is over: the walk finds it no longer playing.
+        let ended = sounding_in(&mut app, voice::AMBIENT_VO[2], 0.0);
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        m.on_start(&[a, b], &event_named("ss_test/VO/1_m", &[]));
+        m.ambient_vo = 9;
+        app.update();
+        let m = app.world().resource::<Mixer>();
+        assert!(!m.alive(ended));
+        assert_eq!(
+            m.ambient_vo, 2,
+            "from 0: the event of two sounds once and the lone voice, not the one that stopped or another category's"
+        );
+    }
+
+    // SoundManager::Update 0x005BD9E4..0x005BDA0C: an instance found no longer playing gets OnStop (0x005B9250): the
+    // categories it paused are resumed and its ducks are let go; one that still plays keeps its pauses.
+    #[test]
+    fn update_0x005bd880_an_instance_that_stopped_playing_gets_on_stop() {
+        let mut app = driven(test_mixer());
+        let ending = sounding_in(&mut app, "cutscene", 0.0);
+        let playing = sounding_in(&mut app, "cutscene", 60.0);
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        m.on_start(
+            &[ending],
+            &event_named("test/ending", &["#pause:movement", "#duck:music,1,1,1,-6"]),
+        );
+        m.on_start(&[playing], &event_named("test/playing", &["#pause:ambient"]));
+        assert_eq!(m.ducking_events().len(), 1);
+        app.update();
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        assert!(!m.alive(ending));
+        assert!(!m.category_held("movement"), "0x005B930F: resumed by OnStop");
+        assert!(m.ducking_events().is_empty(), "its ducks are told the instance stopped");
+        assert!(m.alive(playing));
+        assert!(m.category_held("ambient"), "a playing instance gets no OnStop");
+    }
+
+    // SoundManager::Update 0x005BD8CB: without a backend (+0x90 null; here the mixer off) no instance is walked and the
+    // ambient VO count is left as it was.
+    #[test]
+    fn update_0x005bd880_without_a_backend_walks_nothing() {
+        let mut m = test_mixer();
+        m.off = true;
+        m.ambient_vo = 2;
+        let mut app = driven(m);
+        app.update();
+        assert_eq!(app.world().resource::<Mixer>().ambient_vo, 2);
     }
 
     // A paused voice sounds nothing and keeps its place.

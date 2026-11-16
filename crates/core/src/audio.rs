@@ -2964,6 +2964,60 @@ mod occlusion_tests {
         assert_eq!(s.applied(), 0.2, "no snap was set: the result only becomes the target");
     }
 
+    // SoundManager::Update 0x005BD952 then 0x005BDBEB: each call smooths the instance by its dt first and tests it after, so
+    // the test's answer is only the target of the next call's glide.
+    #[test]
+    fn update_0x005bd880_smooths_an_instance_by_dt_before_it_tests_it() {
+        let mut s = occlusion_at(0.0, 1.0);
+        s.smooth_occlusion(0.25);
+        let after_one = glided(0.0, 0.25, true);
+        assert_eq!(s.applied(), after_one, "0x005BD952: by the call's dt");
+        s.store(0.0);
+        assert_eq!(s.applied(), after_one, "the test after it moves nothing this call");
+        s.smooth_occlusion(0.5);
+        assert_eq!(
+            s.applied(),
+            0.0,
+            "the next call glides to the new target and stops on it"
+        );
+        // An instance that never played is smoothed as well (the call is before `IsPlaying`): at its target, nothing moves.
+        let mut idle = OcclusionState::default();
+        idle.smooth_occlusion(0.25);
+        assert_eq!(idle.applied(), 0.0);
+    }
+
+    // SoundManager::Update 0x005BDBE3: the walk's test passes `atStart` false (PUSH 0x0), so a playing instance beyond the
+    // start's reach is still tested, and an inaudible one is not.
+    #[test]
+    fn update_0x005bd880_tests_a_playing_instance_as_past_its_start() {
+        let mut s = OcclusionState::default();
+        assert!(s.take_start(), "the start's own test, 0x005BAE11");
+        let at_start = s.take_start();
+        assert!(!at_start, "every call of the walk after it");
+        let far = TestInputs {
+            start_distance: 30.0,
+            ..inputs()
+        };
+        assert_eq!(s.test_occlusion(at_start, &far), Verdict::Query);
+        let quiet = TestInputs {
+            audibility: 0.0,
+            ..inputs()
+        };
+        assert_eq!(s.test_occlusion(at_start, &quiet), Verdict::Return);
+    }
+
+    // SoundManager::Update 0x005BD9EC: an instance that is not playing has its snap byte (+0xC1) set, so the first test once
+    // it plays lands at once instead of gliding.
+    #[test]
+    fn update_0x005bd880_an_instance_that_was_not_playing_snaps_at_its_next_test() {
+        let mut s = OcclusionState::default();
+        s.smooth_occlusion(1.0);
+        s.store(0.75);
+        assert_eq!(s.applied(), 0.75, "the first result is applied whole");
+        s.store(0.25);
+        assert_eq!(s.applied(), 0.75, "while it plays on, a result only moves the target");
+    }
+
     // 0x005B73C7: the snap flag is read when the result is stored, and cleared.
     #[test]
     fn the_snap_flag_is_cleared_once_a_result_lands() {
