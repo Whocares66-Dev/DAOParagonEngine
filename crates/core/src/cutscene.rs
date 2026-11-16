@@ -3418,6 +3418,56 @@ mod tests {
         assert!(!skip(2.0, 1.0).set_skipped);
     }
 
+    /// Builds the tag list `move_henchman_actors_to_end` takes.
+    fn tags(list: &[&str]) -> Vec<String> {
+        list.iter().map(|t| t.to_string()).collect()
+    }
+
+    /// `MoveHenchmanActorsToEnd` (0x007D7E00): each actor whose tag starts `HENCHMAN ` is pushed to the end (0x007D7E88) and
+    /// removed from its slot (0x007D7E90), so every henchman comes after every other actor.
+    #[test]
+    fn move_henchman_actors_to_end_0x007d7e00_puts_henchmen_after_the_rest() {
+        let tags = tags(&["HENCHMAN 1", "a", "HENCHMAN 2", "b"]);
+        assert_eq!(move_henchman_actors_to_end(&tags), [1, 3, 0, 2]);
+        assert_eq!(
+            move_henchman_actors_to_end(&self::tags(&["a", "b"])),
+            [0, 1],
+            "no henchman, nothing moves"
+        );
+    }
+
+    /// 0x007D7E95..0x007D7E9E: after a removal the index steps back, so the actor moved up into the slot is checked too; two
+    /// henchmen side by side both go, and the other actors keep their order.
+    #[test]
+    fn move_henchman_actors_to_end_0x007d7e00_keeps_the_others_in_order() {
+        let tags = tags(&["x", "HENCHMAN 1", "HENCHMAN 2", "y", "z"]);
+        assert_eq!(move_henchman_actors_to_end(&tags), [0, 3, 4, 1, 2]);
+    }
+
+    /// StartsWith (0x004C2E50) with `HENCHMAN `, 9: the prefix is matched case for case and with its space; a tag of just the
+    /// nine characters matches, one shorter or spelled otherwise stays where it is.
+    #[test]
+    fn move_henchman_actors_to_end_0x007d7e00_matches_the_exact_prefix() {
+        let tags = tags(&["henchman 1", "HENCHMAN1", "HENCHMAN_1", "HENCHMAN", "HENCHMAN ", "pc"]);
+        assert_eq!(move_henchman_actors_to_end(&tags), [0, 1, 2, 3, 5, 4]);
+    }
+
+    /// 0x007D7F4F..0x007D7FD6: the henchmen are put in ascending order of the tag's tenth unit alone; a nine-unit tag reads its
+    /// terminator there, 0, and comes first; `HENCHMAN 19` goes before `HENCHMAN 2` (its tenth unit is `1`).
+    #[test]
+    fn move_henchman_actors_to_end_0x007d7e00_orders_henchmen_by_the_tenth_unit() {
+        let tags = tags(&["HENCHMAN 3", "HENCHMAN ", "HENCHMAN 19", "HENCHMAN 2"]);
+        assert_eq!(move_henchman_actors_to_end(&tags), [1, 2, 3, 0]);
+    }
+
+    /// 0x007D7FD9: slot i is swapped with each later slot j whose key is strictly smaller, not a stable sort: of `2a`, `2b`,
+    /// `1`, the `1` swaps with `2a` (the first slot), which lands after `2b`.
+    #[test]
+    fn move_henchman_actors_to_end_0x007d7e00_swaps_a_smaller_key_into_place() {
+        let tags = tags(&["HENCHMAN 2a", "HENCHMAN 2b", "HENCHMAN 1"]);
+        assert_eq!(move_henchman_actors_to_end(&tags), [2, 1, 0]);
+    }
+
     /// `HasHeadtrackingAction` (0x007D09C0): any action of kind 28 (0x007D0A10), first, last or among others, is a head tracking.
     #[test]
     fn has_headtracking_action_finds_one_anywhere_in_the_list() {
