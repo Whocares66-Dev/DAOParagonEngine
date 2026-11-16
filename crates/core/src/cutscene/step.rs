@@ -342,7 +342,8 @@ pub fn heading_turn(velocity: Vec3, stage: (Vec3, Quat)) -> Quat {
 
 /// Where `ActionJumpToPlace::Update` (0x007DC720) puts its actor, the stage at `s` turned by `q`. The constructor leaves
 /// the place at the origin and the orientation the identity (0x007DC580). With the stage's file (its buffer checked at
-/// 0x007DC74B..0x007DC76E): the `tag` place's pose where it's found (`GetPlacePose`), and where a `look_at` place is
+/// 0x007DC74B..0x007DC76E): the `tag` place's pose where it's found (`GetPlacePose` 0x007D1D40, its quaternion as the file
+/// stores it, copied at 0x007D1DDA..0x007D1DF2 and never normalised), and where a `look_at` place is
 /// named and found, the orientation is replaced by the yaw of the stage-local offset from the place to it (`SUBPS` at
 /// 0x007DC7E6, `ToAngle`, `FromAxisAngle` about z), even for no offset; then, place found or not (the jump at
 /// 0x007DC78A), the place is turned by the stage, moved to it and snapped (`RotateVector`, `SnapToWalkmesh`). Without the
@@ -361,7 +362,7 @@ pub fn jump_to_place_pose(
         return (Vec3::ZERO, q);
     }
     let found = place(tag);
-    let (at, mut turn) = found.map_or((Vec3::ZERO, Quat::IDENTITY), |(p, o)| (p, o.normalize()));
+    let (at, mut turn) = found.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
     if found.is_some()
         && !look_at.is_empty()
         && let Some((look, _)) = place(look_at)
@@ -1342,6 +1343,196 @@ mod tests {
         assert!(facing.yaw().abs() < 1e-3);
         let (missing, unturned) = jump_to_place_pose(true, places, "none", "b", s, Quat::IDENTITY, |p| p);
         assert_eq!((missing, unturned), (s, Quat::IDENTITY));
+    }
+
+    /// A host with a stage file holding the place "a" at (0.5, 0.5, 0) turned a quarter about z, and ground at `ground`.
+    struct Staged {
+        ground: Option<f32>,
+    }
+
+    impl Host for Staged {
+        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
+            0.0
+        }
+        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
+            (None, None)
+        }
+        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
+            (None, None)
+        }
+        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
+            Vec::new()
+        }
+        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
+            self.ground
+        }
+        fn has_stage_file(&self) -> bool {
+            true
+        }
+        fn stage_place(&self, tag: &str) -> Option<(Vec3, Quat)> {
+            (tag == "a").then(|| {
+                (
+                    Vec3::new(0.5, 0.5, 0.0),
+                    Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                )
+            })
+        }
+        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
+            None
+        }
+        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
+            false
+        }
+    }
+
+    /// A JumpToPlace to the place "a", updated at `t` on `stage` over [`Staged`] and the two-cell grid, from `state`.
+    fn jump_at(host: &Staged, stage: (Vec3, Quat), t: f32, state: &mut ActorState) {
+        let mut x = action(ActionKind::JumpToPlace, 10, 0.0, 4.0);
+        x.tag = "a".into();
+        let actors = [actor(7, vec![x])];
+        let grid = two_cell_grid();
+        let ctx = Ctx {
+            actors: &actors,
+            stage,
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: Some(&grid),
+            light_occlusion: true,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host,
+        };
+        let mut player = PlayerState::default();
+        update_action(&ctx, 0, 0, t, state, &mut player);
+    }
+
+    /// 0x007DC72D and 0x007DC856: the pose is found by the first update alone; a later one, with the stage moved and the
+    /// ground changed, puts the actor at the stored pose again.
+    #[test]
+    fn action_jump_to_place_update_0x007dc720_finds_the_pose_once() {
+        let mut state = ActorState::default();
+        jump_at(
+            &Staged { ground: Some(2.0) },
+            (Vec3::ZERO, Quat::IDENTITY),
+            1.0,
+            &mut state,
+        );
+        let first = (state.position, state.orientation);
+        assert_eq!(first.0, Some(Vec3::new(0.5, 0.5, 2.0)));
+        jump_at(
+            &Staged { ground: Some(7.0) },
+            (Vec3::new(9.0, 0.0, 0.0), Quat::from_rotation_z(1.0)),
+            2.0,
+            &mut state,
+        );
+        assert_eq!((state.position, state.orientation), first);
+    }
+
+    /// 0x007DC851 (`SnapToWalkmesh` 0x007DA4F0): the place is put on the ground where a trace meets it, and left where it is
+    /// where neither does.
+    #[test]
+    fn action_jump_to_place_update_0x007dc720_snaps_where_ground_is_met() {
+        let mut snapped = ActorState::default();
+        jump_at(
+            &Staged { ground: Some(2.0) },
+            (Vec3::ZERO, Quat::IDENTITY),
+            1.0,
+            &mut snapped,
+        );
+        assert_eq!(snapped.position, Some(Vec3::new(0.5, 0.5, 2.0)));
+        let mut unsnapped = ActorState::default();
+        jump_at(
+            &Staged { ground: None },
+            (Vec3::ZERO, Quat::IDENTITY),
+            1.0,
+            &mut unsnapped,
+        );
+        assert_eq!(unsnapped.position, Some(Vec3::new(0.5, 0.5, 0.0)));
+    }
+
+    /// 0x007DC863: each update puts the model at the place (`SetModelPlace` 0x007CF450), so its light subset is the cell's
+    /// there, and the turn is the place's turned by the stage (0x007DC874).
+    #[test]
+    fn action_jump_to_place_update_0x007dc720_places_the_model_and_turns_it() {
+        let mut state = ActorState::default();
+        jump_at(&Staged { ground: None }, (Vec3::ZERO, Quat::IDENTITY), 1.0, &mut state);
+        assert_eq!(state.subset.held, Some(4));
+        let turn = state.orientation.expect("the jump turns the actor");
+        assert!(
+            same_turn(turn, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+            "{turn:?}"
+        );
+    }
+
+    /// 0x007DC835..0x007DC847 and 0x007DC874: on a turned stage a place found is turned by the stage and moved by its
+    /// place, and its turn has the stage's on the left; a place not found is the origin through the stage (the stage's
+    /// place), its turn the stage's alone.
+    #[test]
+    fn action_jump_to_place_update_0x007dc720_places_through_a_turned_stage() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let own = Quat::from_rotation_x(0.5);
+        let places = |tag: &str| (tag == "a").then_some((Vec3::new(1.0, 0.0, 0.0), own));
+        let s = Vec3::new(10.0, 0.0, 3.0);
+        let (at, turn) = jump_to_place_pose(true, places, "a", "", s, quarter, |p| p);
+        assert!(near(at, Vec3::new(10.0, 1.0, 3.0)), "{at:?}");
+        assert!(same_turn(turn, quarter * own), "{turn:?}");
+        assert!(!same_turn(turn, own * quarter), "{turn:?}");
+        let (missing, unturned) = jump_to_place_pose(true, places, "none", "", s, quarter, |p| p);
+        assert_eq!(missing, s);
+        assert!(same_turn(unturned, quarter), "{unturned:?}");
+    }
+
+    /// `GetPlacePose` (0x007D1D40) copies the file's quaternion as it is (0x007D1DDA..0x007D1DF2) and the jump hands it on:
+    /// a quaternion not of unit length is not normalised.
+    #[test]
+    fn action_jump_to_place_update_0x007dc720_takes_the_places_turn_as_stored() {
+        let raw = Quat::from_xyzw(0.0, 0.0, 0.0, 2.0);
+        let (_, turn) = jump_to_place_pose(
+            true,
+            |_| Some((Vec3::ZERO, raw)),
+            "a",
+            "",
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            |p| p,
+        );
+        assert_eq!(turn.to_array(), [0.0, 0.0, 0.0, 2.0]);
+    }
+
+    /// 0x007DC7E6..0x007DC81A: a look-at place found replaces the turn by the yaw about z of `ToAngle` (0x004EE570) of the
+    /// look-at less the place, both as the file has them: along +x is -90 degrees. The stage then turns it on the left.
+    #[test]
+    fn action_jump_to_place_update_0x007dc720_faces_the_look_at_by_its_file_offset() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let places = |tag: &str| match tag {
+            "a" => Some((Vec3::new(1.0, 1.0, 0.0), Quat::from_rotation_x(0.5))),
+            "b" => Some((Vec3::new(4.0, 1.0, 0.0), Quat::IDENTITY)),
+            _ => None,
+        };
+        let (_, turn) = jump_to_place_pose(true, places, "a", "b", Vec3::ZERO, quarter, |p| p);
+        let yaw = Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
+        assert!(same_turn(turn, quarter * yaw), "{turn:?}");
+        assert!(
+            near(turn.rotate(Vec3::Y), Vec3::Y),
+            "the stage's quarter on the file's -90: {turn:?}"
+        );
+    }
+
+    /// 0x007DC790 and 0x007DC7CC: a look-at named but not found, or none named, leaves the place's own turn.
+    #[test]
+    fn action_jump_to_place_update_0x007dc720_keeps_its_turn_without_a_look_at_found() {
+        let own = Quat::from_rotation_z(1.0);
+        let places = |tag: &str| (tag == "a").then_some((Vec3::ZERO, own));
+        let (_, missing) = jump_to_place_pose(true, places, "a", "nowhere", Vec3::ZERO, Quat::IDENTITY, |p| p);
+        assert!(same_turn(missing, own), "{missing:?}");
+        let (_, none) = jump_to_place_pose(true, places, "a", "", Vec3::ZERO, Quat::IDENTITY, |p| p);
+        assert!(same_turn(none, own), "{none:?}");
     }
 
     /// 0x007D32F0 and 0x007D1280: a track sets the place absolutely each update; AutoAdjustHeight adds its lift to
