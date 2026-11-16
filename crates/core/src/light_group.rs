@@ -14,10 +14,9 @@
 //!   lights, one probe; at graphics detail 0 one static lamp and no dynamic light);
 //!   a slot still chosen stays, one fading out turns to fade in (`SetFadeState` 0x0046A430); a slot not chosen turns to
 //!   fade out (0x00464106);
+//! - the held slots are then ordered by their lights' `LightBefore` (`LightSlotVector::Sort` 0x0046AE60, at 0x004641D7),
+//!   best first;
 //! - only a forced or marked choice advances the fades at its end (0x00464135).
-//!
-//! The order of the slots (`LightSlotVector::Sort` sorts the slot pointers by address, the default
-//! comparison) is not a thing a player sees: the registers a state fills add their lights' colours.
 
 /// A slot's fade, the engine's state 1, 2 and 3 (`LightSlot` +0x8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,10 +270,49 @@ impl LightGroup {
                 slot.set_fade_state(Fade::Out);
             }
         }
+        self.sort(candidates); // CALL 0x0046AE60 at 0x004641D7, the group holding more than one slot (0x004641D3)
         if marked || force {
             self.advance_fades(force, dt);
         }
     }
+
+    /// `LightSlotVector::Sort` (0x0046AE60): the held slots ordered by their lights' [`light_before`], with the
+    /// `std::sort` (0x0046AC50) it calls. A group is at most three slots ([`apply_quality`]), never past the sort's 32
+    /// (`CMP EAX, 0x20` at 0x0046AC66), so it is always the insertion sort (0x0046AAA0): each slot in turn goes to the
+    /// front when its light is before the first's (0x0046AADF), else back past each slot its light is before
+    /// (0x0046AB28, 0x0046AB52), so of lights neither before the other the earlier slot stays first. A slot's light is
+    /// its candidate here (`SafePointer::Get` 0x004621C0, its +0x18): every light of the list is a candidate.
+    fn sort(&mut self, candidates: &[Candidate]) {
+        let light = |slot: &Slot| candidates.iter().find(|c| c.id == slot.id);
+        let before = |a: &Slot, b: &Slot| match (light(a), light(b)) {
+            (Some(a), Some(b)) => light_before(a, b),
+            _ => false,
+        };
+        for i in 1..self.slots.len() {
+            if before(&self.slots[i], &self.slots[0]) {
+                self.slots[..=i].rotate_right(1);
+                continue;
+            }
+            let mut j = i;
+            while before(&self.slots[i], &self.slots[j - 1]) {
+                j -= 1;
+            }
+            self.slots[j..=i].rotate_right(1);
+        }
+    }
+}
+
+/// `LightList::LightBefore` (0x00461EB0): whether light `a` goes before `b`. A marked light (+0x194) before an unmarked
+/// one (0x00461EC1..0x00461ECA), an unmarked never before a marked (0x00461EDB); else the lower `Version` (+0x197,
+/// 0x00461EEB), and of the same the higher score (+0x184, 0x00461EFB: false where either is NaN).
+pub fn light_before(a: &Candidate, b: &Candidate) -> bool {
+    if a.marked && !b.marked {
+        return true;
+    }
+    if !a.marked && b.marked {
+        return false;
+    }
+    a.version < b.version || (a.version == b.version && b.score < a.score)
 }
 
 /// The light subset a cut actor's model holds, which `LightSubsetOf` (0x004622C0) gives a figure while the manager's switch is on and which
@@ -769,8 +807,8 @@ mod tests {
         }
     }
 
-    /// The held lights' ids in ascending order: the exe sorts the slots by their pointers (`LightSlotVector::Sort`), an
-    /// order of its own that no rule depends on.
+    /// The held lights' ids in ascending order, for a test that pins which lights are held and not their order
+    /// (`LightSlotVector::Sort` 0x0046AE60's order is pinned by [`order`]).
     fn ids(group: &LightGroup) -> Vec<usize> {
         let mut ids: Vec<usize> = group.slots().iter().map(|s| s.id).collect();
         ids.sort_unstable();
@@ -1238,5 +1276,118 @@ mod tests {
     #[test]
     fn advance_fades_0x0046ad90_an_empty_group_frees_nothing() {
         assert_eq!(LightGroup::new(3).advance_fades(false, 1.0), 0);
+    }
+
+    /// The held lights' ids in the slots' order.
+    fn order(group: &LightGroup) -> Vec<usize> {
+        group.slots().iter().map(|s| s.id).collect()
+    }
+
+    fn marked(id: usize, version: u8, score: f32) -> Candidate {
+        Candidate {
+            marked: true,
+            ..lamp(id, version, score)
+        }
+    }
+
+    /// LightBefore 0x00461EB0, as the slot sort's insertion sort (0x0046AAA0) asks it: a marked light is before an
+    /// unmarked one whatever their Versions and scores (0x00461EC1..0x00461ECA), an unmarked never before a marked
+    /// (0x00461EDB); two marked lights go on to the Version and the score.
+    #[test]
+    fn light_slot_vector_sort_0x0046ae60_a_marked_light_goes_first() {
+        assert!(light_before(&marked(0, 1, 0.5), &lamp(1, 0, 9.0)));
+        assert!(!light_before(&lamp(1, 0, 9.0), &marked(0, 1, 0.5)));
+        assert!(light_before(&marked(0, 0, 1.0), &marked(1, 1, 9.0)));
+        assert!(light_before(&marked(0, 0, 2.0), &marked(1, 0, 1.0)));
+        assert!(!light_before(&marked(0, 0, 1.0), &marked(1, 0, 2.0)));
+    }
+
+    /// LightSlotVector::Sort 0x0046AE60 (CALL at 0x004641D7): a slot added after another is moved before it when its
+    /// light has the lower Version (0x00461EEB), though its score is lower.
+    #[test]
+    fn light_slot_vector_sort_0x0046ae60_the_lower_version_goes_first() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 1, 5.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 1, 5.0), lamp(1, 0, 1.0)], false, 0.0);
+        assert_eq!(order(&group), [1, 0]);
+    }
+
+    /// 0x0046AE60: of the same mark and Version, the slot whose light scores higher this call goes first (0x00461EFB),
+    /// not the one held first.
+    #[test]
+    fn light_slot_vector_sort_0x0046ae60_the_higher_score_goes_first() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        assert_eq!(order(&group), [0]);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 2.0)], false, 0.0);
+        assert_eq!(order(&group), [1, 0]);
+        // The scores change: the order follows them this call.
+        group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
+        assert_eq!(order(&group), [0, 1]);
+    }
+
+    /// 0x0046AE60's insertion sort (0x0046AB28, 0x0046AB52) moves a slot only past one its light is strictly before:
+    /// of equal lights the slot held first stays first, though its light is later in the list.
+    #[test]
+    fn light_slot_vector_sort_0x0046ae60_equal_lights_keep_their_order() {
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 2.0)], false, 0.0);
+        assert_eq!(order(&group), [1]);
+        group.set_limits(2);
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, 2.0)], false, 0.0);
+        assert_eq!(order(&group), [1, 0]);
+    }
+
+    /// 0x0046AE60 moves the slots only (0x0046AE94 hands the sort the vector's begin and end): a newcomer fading in that
+    /// goes first keeps its fade and time, and the full slot it passes keeps its own.
+    #[test]
+    fn light_slot_vector_sort_0x0046ae60_moves_slots_with_their_fades() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, 0.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, 0.0), lamp(2, 0, 3.0)], false, 0.3);
+        let slots = group.slots();
+        assert_eq!(order(&group), [2, 0]);
+        assert_eq!((slots[0].fade, slots[0].time), (Fade::In, 0.0));
+        assert_eq!((slots[1].fade, slots[1].time), (Fade::Full, 0.0));
+    }
+
+    /// 0x0046AE60 sorts a slot fading out by its light's score this call (+0x184) like any other: a held light dropped to
+    /// 0 goes after the chosen one, keeping its fade and the time it has run.
+    #[test]
+    fn light_slot_vector_sort_0x0046ae60_a_fading_out_slot_sorts_by_its_score_now() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 2.0)], false, 0.0);
+        assert_eq!(order(&group), [1, 0]);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 0.0)], false, 0.0);
+        assert_eq!(order(&group), [0, 1]);
+        assert_eq!((group.slots()[1].fade, group.slots()[1].time), (Fade::Out, 0.0));
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 0.0)], false, 0.1);
+        assert_eq!(order(&group), [0, 1]);
+        assert_eq!((group.slots()[1].fade, group.slots()[1].time), (Fade::Out, 0.1));
+    }
+
+    /// 0x0046AE60 runs on a forced choice too, before its final advance (0x004641D7 before 0x004641F6): the slots are
+    /// best first and the advance that ends their fades leaves that order.
+    #[test]
+    fn light_slot_vector_sort_0x0046ae60_a_forced_choice_is_best_first() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 1, 5.0), lamp(2, 0, 2.0)], true, 0.016);
+        assert_eq!(order(&group), [2, 0, 1]);
+        assert!(group.slots().iter().all(|s| s.fade == Fade::Full));
+    }
+
+    /// LightBefore 0x00461EB0's score test is an FCOMPP (0x00461EFB) that is false on a NaN either way, so 0x0046AE60
+    /// leaves a slot whose light scores NaN behind the slot held before it, whatever that one's score.
+    #[test]
+    fn light_slot_vector_sort_0x0046ae60_a_nan_score_is_not_before_another() {
+        assert!(!light_before(&lamp(0, 0, f32::NAN), &lamp(1, 0, 1.0)));
+        assert!(!light_before(&lamp(1, 0, 1.0), &lamp(0, 0, f32::NAN)));
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, 1.0)], false, 0.0);
+        assert_eq!(order(&group), [0, 1]);
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, f32::NAN)], false, 0.0);
+        assert_eq!(order(&group), [0, 1]);
     }
 }
