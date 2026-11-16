@@ -165,10 +165,12 @@ impl ObjectType {
     }
 
     /// Whether the exe's object is a `CCObject`, which `CClientExoApp::GetObjectById` (0x005D5BE0) answers through the
-    /// object's slot +0x18 cast (0x005D5C11): everything but the module, an area, the party, a world map and a pin (DAOLib
-    /// dev/script_commands/objects.md; a map and a pin are found by their own type bytes 0x13 and 0x11, `IsObjectValid`
-    /// 0x00659423..0x00659434, their slot +0x18 answering null as `GetLocalEffect`'s `JZ` at 0x00657755 shows). The
-    /// handlers that look an object up with it treat those as invalid.
+    /// object's slot +0x18 cast (0x005D5C11): everything but the module, an area, the party, a world map and a pin.
+    /// `CCObject`'s vtable (0x00B0EE9C) and those of its classes hold `Stub::ReturnThis` (0x0079AF30) in the slot; the
+    /// five others keep `CGameObject`'s `Stub::ReturnZero` (0x004137B0): `CCModule` 0x00B01E5C, `CCArea` 0x00B0DE04,
+    /// `CCParty` 0x00B05E84, and `MapObject` 0x00B22E04 and `MapLocation` 0x00B24814, each built straight on
+    /// `CGameObject` with the type bytes 0x13 and 0x11 (0x007C8A21, 0x007F7B14). The handlers that look an object up
+    /// with it treat those as invalid.
     pub fn is_object(self) -> bool {
         !matches!(
             self,
@@ -1001,7 +1003,7 @@ impl Object {
 
     /// Whether a destroy event destroys it (+0x2BC): as `SetDestroyable` or the host (the
     /// template's IsDestroyable) set it, else TRUE, `CCObject`'s constructor's (0x00699AFD); never
-    /// the module, an area or the party, which are not `CCObject`s.
+    /// the module, an area, the party, a world map or a pin, which are not `CCObject`s.
     pub fn destroyable(&self) -> bool {
         self.kind.is_object() && self.state.get("destroyable").is_none_or(|&v| v != 0)
     }
@@ -2435,7 +2437,7 @@ impl World {
 
     /// An object's area as the script's GetArea (0x00655000) answers it: the object found by `GetObjectById`, and its own
     /// stored area dword (`MOV ESI, [EAX+0x254]` at 0x00655048, reached by the `JNZ` at 0x00655046 for command 0xDF), read directly and for an item too, with no call to the
-    /// holder. OBJECT_INVALID for an id `GetObjectById` does not find (an area, the module, the party).
+    /// holder. OBJECT_INVALID for an id `GetObjectById` does not find (an area, the module, the party, a world map, a pin).
     pub fn area_of(&self, id: u32) -> u32 {
         self.object(id).map_or(OBJECT_INVALID, |o| o.area)
     }
@@ -2452,6 +2454,7 @@ impl World {
         self.get(area).filter(|a| a.kind == ObjectType::Area).map(|_| area)
     }
 
+    /// [`World::object`], to change it.
     pub fn object_mut(&mut self, id: u32) -> Option<&mut Object> {
         self.get_mut(id).filter(|o| o.kind.is_object())
     }
