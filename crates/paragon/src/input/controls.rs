@@ -1095,7 +1095,7 @@ pub(crate) fn drag_box(
                 let project = |m: u32| {
                     let (_, place) = creatures.iter().find(|(o, _)| o.0 == m)?;
                     let p = camera.world_to_viewport(eye, place.translation()).ok()?;
-                    Some(pointer.pixel(p).to_array())
+                    Some(pointer.pixel(p).as_ivec2().to_array())
                 };
                 // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
                 let inclusive = inputs.is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
