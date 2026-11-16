@@ -40,11 +40,11 @@ fn camera_angle(yaw: f32) -> f32 {
 /// The keys let go: `PlayerSteering::Update` (0x00764150), its steering gone to nothing while the creature is driven (+0xB24),
 /// calls `StopMoving` (0x00763810), which asks the movement controller for state 3 (`SetState(3)` when it is neither 0 nor
 /// 3): the controller's own stop, with the stop clip a run names and the pause to follow, the drive's sub-action (0x007A8C20)
-/// ending when the controller is idle again. Here that is `stop_movement`, the one place that drops a walk and asks for the
-/// stop, so the controller never keeps a state with no path. A way ahead that cannot be walked is met by the capsule
-/// controller as any step is (`StepPosition`), the drive going on against it as the exe's does.
+/// ending when the controller is idle again. Here that is core's `stop_moving`, which also drops the drive's direction, so
+/// the controller never keeps a state with no way. A way ahead that cannot be walked is met by the capsule controller as any
+/// step is (`StepPosition`), the drive going on against it as the exe's does.
 fn stop_drive(walker: &mut crate::world::level::Walker) {
-    walker.stop_movement(true);
+    walker.stop_moving();
 }
 
 // `GameModeExplore::UpdatePlayerSteering` (0x0070BE60, from the mode's update at 0x00713161): `PlayerSteering::Update` for the controlled
