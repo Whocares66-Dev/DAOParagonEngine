@@ -2068,6 +2068,66 @@ mod tests {
         assert_eq!(keys.get(Action::SwapWeaponSets, 1), j);
     }
 
+    /// `ClearKeys` 0x00893D70 (the CALL at 0x006E9546 of `SetDefaultKeyBindings` 0x006E9510): every action's two slots
+    /// set to no key first, so a key the defaults do not give is held by no action after, and a slot the defaults do not
+    /// set is none.
+    #[test]
+    fn clear_keys_0x00893d70_leaves_no_key_the_defaults_do_not_give() {
+        let odd = InputWord::key(F1).with(Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT);
+        assert!(
+            DEFAULT_KEYS.iter().all(|(_, key, _)| *key != odd),
+            "the fixture's key is no default"
+        );
+        let defaulted = |action: Action, slot: usize| {
+            DEFAULT_KEYS.iter().any(|(a, _, s)| *a == action && *s == slot)
+                || matches!(
+                    (action, slot),
+                    (Action::PerformPrimaryAction | Action::PerformSecondaryAction, 0)
+                )
+        };
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 1, odd).is_some());
+        assert!(keys.set_key(Action::SwapWeaponSets, 1, InputWord::key(J)).is_some());
+        keys.set_default_key_bindings();
+        let mut bare = 0;
+        for action in Action::ALL {
+            for slot in 0..2 {
+                assert_ne!(keys.get(action, slot), odd, "{action:?} {slot}");
+                if !defaulted(action, slot) {
+                    assert_eq!(keys.get(action, slot), InputWord::NONE, "{action:?} {slot}");
+                    bare += 1;
+                }
+            }
+        }
+        assert!(bare > 0, "some slot has no default");
+    }
+
+    /// `ClearKeys` 0x00893D70: every action's two slots are marked changed (`GroupedInputs::SetKey` 0x00893A40, +0x138
+    /// `|= 1 << slot`), so the save after the defaults writes every shown action's both slots, those without a default
+    /// `(UNASSIGNED)`.
+    #[test]
+    fn clear_keys_0x00893d70_marks_every_slot_changed() {
+        let mut keys = ActionKeys::default();
+        let cleared = keys.save_to_config("");
+        assert!(
+            ini_value(&cleared, INI_SECTION, "ToggleJournal_1").is_none(),
+            "nothing changed yet"
+        );
+        keys.set_default_key_bindings();
+        let written = keys.save_to_config("");
+        let defaulted = |action: Action, slot: usize| DEFAULT_KEYS.iter().any(|(a, _, s)| *a == action && *s == slot);
+        for action in Action::ALL.iter().copied().filter(|a| !a.flags().1) {
+            for slot in 0..2 {
+                let label = format!("{}_{slot}", action.name());
+                let value = ini_value(&written, INI_SECTION, &label);
+                assert!(value.is_some(), "{label} written");
+                if !defaulted(action, slot) {
+                    assert_eq!(value, Some(UNASSIGNED), "{label}");
+                }
+            }
+        }
+    }
+
     /// `ResetKeys` 0x006EA9F0 then `LoadFromConfig` 0x00895580: a keymap row's key goes over the default's, the debug
     /// teleport's row is passed over, and the ini's key is taken from the action that held it; an empty ini value leaves
     /// the key as it was (0x0089571F) and `(UNASSIGNED)` clears it.
