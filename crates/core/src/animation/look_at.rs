@@ -4956,6 +4956,74 @@ mod look_at_tests {
         }
     }
 
+    /// PartLookAtController::PartLookAtController 0x007F5BC0: the speeds are the settings' own (+0x24 and +0x28 copied at
+    /// 0x007F5C15 to 0x007F5C1E, the multiplier at +8 1.0): a far target is turned toward at the most speed, a near one at the
+    /// least, as a part given a multiplier of 1 turns.
+    #[test]
+    fn part_look_at_controller_0x007f5bc0_turns_at_the_settings_speeds() {
+        let cfg = config_of(10.0, 100.0);
+        let far = turn_of((60f32.to_radians(), 0.0));
+        let near = turn_of((5f32.to_radians(), 0.0));
+        let mut c = Controller::new(cfg, Some(6.0));
+        c.update(0.1, far);
+        assert!((yaw_degrees(&c) - 10.0).abs() < 0.02, "{}", yaw_degrees(&c));
+        let mut c = Controller::new(cfg, Some(6.0));
+        c.update(0.1, near);
+        assert!((yaw_degrees(&c) - 1.0).abs() < 0.01, "{}", yaw_degrees(&c));
+        for target in [far, near] {
+            let mut new = Controller::new(cfg, Some(6.0));
+            let mut once = Controller::new(cfg, Some(6.0));
+            once.set_turn_speed_multiplier(1.0);
+            new.update(0.1, target);
+            once.update(0.1, target);
+            assert_eq!(new.current(), once.current());
+        }
+    }
+
+    /// PartLookAtController::PartLookAtController 0x007F5BC0: the turn speed starts at -1 (0x007F5C21), no turn begun, so the
+    /// first update's speed is the one its angle calls for, even the least.
+    #[test]
+    fn part_look_at_controller_0x007f5bc0_no_turn_is_begun() {
+        let mut c = Controller::new(config_of(10.0, 100.0), Some(6.0));
+        c.update(0.1, turn_of((2f32.to_radians(), 0.0)));
+        assert!((yaw_degrees(&c) - 1.0).abs() < 0.01, "{}", yaw_degrees(&c));
+        // A speed of 0 is taken too: the part does not move.
+        let mut still = Controller::new(config_of(0.0, 0.0), Some(6.0));
+        still.update(0.1, turn_of((2f32.to_radians(), 0.0)));
+        assert_eq!(still.current(), Quat::IDENTITY);
+    }
+
+    /// PartLookAtController::PartLookAtController 0x007F5BC0: the part stands at the identity (+0x24 to +0x30 = 0, 0, 0, 1,
+    /// 0x007F5BF1 to 0x007F5BFC), with clips or without.
+    #[test]
+    fn part_look_at_controller_0x007f5bc0_stands_at_the_identity() {
+        let cfg = PartConfig::shipped();
+        for part in cfg {
+            for clips in [Some(6.0), None] {
+                let c = Controller::new(part, clips);
+                assert_eq!(c.current(), Quat::IDENTITY);
+                assert_eq!(c.angles(), (0.0, 0.0));
+            }
+        }
+    }
+
+    /// PartLookAtController::PartLookAtController 0x007F5BC0: with no owner (the JZ at 0x007F5C24) or no centre clip (StartClips'
+    /// JZ at 0x007F5AB9) nothing is written: the pose stays all 0 (+0x34 to +0x40, 0x007F5C09 to 0x007F5C12) and the part has no
+    /// clips.
+    #[test]
+    fn part_look_at_controller_0x007f5bc0_without_clips_writes_nothing() {
+        for part in PartConfig::shipped() {
+            let c = Controller::new(part, None);
+            assert_eq!(c.pose(), Pose::default());
+            assert_eq!(c.clip_time(), 0.0);
+            assert!(!c.has_clips());
+        }
+        let parts = Parts::new(PartConfig::shipped(), [None; 3]);
+        for part in [&parts.eyes, &parts.head, &parts.body] {
+            assert_eq!(part.pose(), Pose::default());
+        }
+    }
+
     /// Fixture: a row with the range and limits of 90 degrees every way, the given speeds (degrees a second), a slow angle of
     /// 10 degrees and a fast one of 25.
     fn raw_row_of(min_speed: f32, max_speed: f32) -> RawRow {
