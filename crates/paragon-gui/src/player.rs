@@ -103,10 +103,16 @@ impl Observers {
         }
         self.next_legacy += 1;
         let id = 0x7FFF_FFFF - self.next_legacy;
-        self.add(id, path.to_owned(), 0.0);
-        if let Some(o) = self.list.iter_mut().find(|o| o.id == id) {
-            o.label = label;
-        }
+        // A new observer under its own label and id, no delay (0x0051A440 to 0x0051A483). Not through `add`: that is
+        // `AddTokenObserverWithID` 0x0051A4A0, which writes the label map under "_cb" and the id, as this function does not.
+        self.list.push(Observer {
+            id,
+            label,
+            path: path.to_owned(),
+            last: None,
+            delay: 0.0,
+            waited: 0.0,
+        });
         id
     }
 
@@ -191,11 +197,21 @@ impl Observers {
         Some(ids)
     }
 
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held (`HasTokenObserverWithID` 0x005191E0, 0x0051A4DC) keeps
+    /// its observer, label, delay and wait, takes the new path (0x0051A59D; the delay argument is not read on this side)
+    /// and is refreshed (0x0051A5A4), so its value is told again. An id not held gets a new observer of the path and
+    /// delay (0x0051A538), put in the label map under "_cb" and the id (0x0051A550) and in the id map (0x0051A569), and
+    /// refreshed (0x0051A56B). The label map's `operator[]` overwrites the entry: an observer `AddTokenObserver`
+    /// 0x0051A3C0 had put under that same label is no longer found by it, and stays held under its own id. Here the
+    /// one list is both maps, so that observer's `label` is taken from it.
+    ///
+    /// Not ported: the id returned (0x0051A5A9), which neither caller reads (`ProcessAddTokenObserverBatch` 0x0051A8B0
+    /// overwrites EAX after 0x0051AAE4, `GuiExternal::AddTokenObserverWithID` 0x0051CEA0 answers its own copy). The
+    /// null observer of a failed `operator new` (0x0051A521) and the null check on a held one (0x0051A597), which only
+    /// that failure could store: Rust aborts there. An observer whose label was taken over still carries the label's
+    /// text in the engine (+0x80), so `RemoveTokenObserverByID` 0x0051ABC0 on it erases the new observer's label entry
+    /// (0x0051ABE7): that is that function's, and no text is kept here for it.
     fn add(&mut self, id: i64, path: String, delay: f32) {
-        // `AddTokenObserverWithID` 0x0051A4A0: an id held keeps its observer, delay and wait, takes the new path (the delay argument
-        // is ignored, 0x0051A59D) and refreshes, so its value is told again; a new id is registered under the label "_cb" and
-        // the id (0x0051A550), and refreshed. The label map's `operator[]` overwrites the entry: an observer `AddTokenObserver`
-        // 0x0051A3C0 had put under that same label is no longer found by it (it stays under its own id).
         match self.list.iter_mut().find(|o| o.id == id) {
             Some(entry) => {
                 entry.path = path;
@@ -1958,6 +1974,19 @@ mod observer_tests {
         observers.remove_token_observer(&tokens::batch_label(5));
         let ids: Vec<i64> = observers.list.iter().map(|o| o.id).collect();
         assert_eq!(ids, [old]);
+    }
+
+    /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0 alone writes the label map under "_cb" and the id (0x0051A550):
+    /// `AddTokenObserver` 0x0051A3C0 writes it under its own label only (0x0051A468), so a new observer of its, whatever
+    /// id the count gives it, leaves an observer held under "_cb" and that id's digits found by its label.
+    #[test]
+    fn add_token_observer_with_id_0x0051a4a0_is_the_only_one_to_take_a_cb_label() {
+        let mut observers = Observers::default();
+        let second = 0x7FFF_FFFD;
+        let first = observers.legacy(Some(tokens::batch_label(second)), "A.B");
+        assert_eq!(observers.legacy(Some("x".into()), "C.D"), second);
+        assert_eq!(observers.legacy(Some(tokens::batch_label(second)), "E.F"), first);
+        assert_eq!(observers.list.len(), 2);
     }
 
     /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: a new observer is refreshed at once (`Refresh` 0x005C7CE0, 0x0051A56B):
