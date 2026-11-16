@@ -368,7 +368,7 @@ pub use party::{
     take_items_alert, take_level_up_notices, take_post_campaign_save,
 };
 pub use store::{Refused, SavedStoreState, StoreData, StoreStock, StoreTemplate, store_load_from_struct};
-pub use tables::{TABLE_APPEARANCE, TABLE_GLOBAL, global_float, number_text};
+pub use tables::{TABLE_APPEARANCE, TABLE_GLOBAL, global_float, gui_get_2da_cell_as_string, number_text};
 pub use vm::commands as script_commands;
 pub use vm::decode::{Fields, op_of};
 pub use vm::events::{

@@ -23,6 +23,18 @@ pub fn number_text(value: f64, float: bool) -> String {
     }
 }
 
+/// `Gui_Get2DACellAsString` 0x0051C580: a table cell's text, by its column's type. A number is an int (type 1,
+/// `ForScript_IntToString` 0x004C2B10 at 0x0051C5D2), a bool (type 3, 0 or 1, 0x0051C631) or, with `float`, a float (type
+/// 2, `ForScript_FloatToString` 0x004C2B80 at 0x0051C603, `%f`) ([`number_text`]). A text is a string or a resource (types 0
+/// and 4, slot +0x30 at 0x0051C656), unchanged. A cell of neither, any other type, writes nothing (0x0051C646).
+pub fn gui_get_2da_cell_as_string(number: Option<f64>, text: Option<&str>, float: bool) -> Option<String> {
+    match (number, text) {
+        (Some(v), _) => Some(number_text(v, float)),
+        (_, Some(t)) => Some(t.to_owned()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,11 +89,78 @@ mod tests {
         assert_eq!(global_float(Some(&data), 3, 8, 0.0), 0.0);
     }
 
-    /// `Gui_Get2DACellAsString` 0x0051C580: a float column's cell is written with `%f` (0x0051C603), an int's in decimal.
+    /// `Gui_Get2DACellAsString` 0x0051C580: an int cell (type 1) is written by `ForScript_IntToString` (0x0051C5D2) as plain
+    /// signed decimal: no padding, no '+', no decimals.
+    #[test]
+    fn gui_get_2da_cell_as_string_writes_an_int_in_decimal() {
+        assert_eq!(
+            gui_get_2da_cell_as_string(Some(42.0), None, false).as_deref(),
+            Some("42")
+        );
+        assert_eq!(
+            gui_get_2da_cell_as_string(Some(-7.0), None, false).as_deref(),
+            Some("-7")
+        );
+        assert_eq!(gui_get_2da_cell_as_string(Some(0.0), None, false).as_deref(), Some("0"));
+    }
+
+    /// `Gui_Get2DACellAsString` 0x0051C580: a float cell (type 2) is written by `ForScript_FloatToString` with `%f`
+    /// (0x0051C603): '-' only when negative, exactly six decimals, a whole value included.
     #[test]
     fn gui_get_2da_cell_as_string_writes_a_float_with_six_decimals() {
-        assert_eq!(number_text(1.5, true), "1.500000");
-        assert_eq!(number_text(2.0, true), "2.000000");
-        assert_eq!(number_text(2.0, false), "2");
+        assert_eq!(
+            gui_get_2da_cell_as_string(Some(1.5), None, true).as_deref(),
+            Some("1.500000")
+        );
+        assert_eq!(
+            gui_get_2da_cell_as_string(Some(2.0), None, true).as_deref(),
+            Some("2.000000")
+        );
+        assert_eq!(
+            gui_get_2da_cell_as_string(Some(-0.25), None, true).as_deref(),
+            Some("-0.250000")
+        );
+    }
+
+    /// `Gui_Get2DACellAsString` 0x0051C580: a bool cell (type 3) is written as "1" when set and "0" when not (SETNZ at
+    /// 0x0051C631, then `ForScript_IntToString`).
+    #[test]
+    fn gui_get_2da_cell_as_string_writes_a_bool_as_one_or_zero() {
+        assert_eq!(gui_get_2da_cell_as_string(Some(1.0), None, false).as_deref(), Some("1"));
+        assert_eq!(gui_get_2da_cell_as_string(Some(0.0), None, false).as_deref(), Some("0"));
+    }
+
+    /// `Gui_Get2DACellAsString` 0x0051C580: a string or resource cell (types 0 and 4, slot +0x30 at 0x0051C656) is written as
+    /// its own text, unchanged: spaces, case and a numeric-looking text kept.
+    #[test]
+    fn gui_get_2da_cell_as_string_writes_a_text_as_it_is() {
+        assert_eq!(
+            gui_get_2da_cell_as_string(None, Some("Gen_Im Sword"), false).as_deref(),
+            Some("Gen_Im Sword")
+        );
+        assert_eq!(
+            gui_get_2da_cell_as_string(None, Some("1.5"), false).as_deref(),
+            Some("1.5")
+        );
+        assert_eq!(gui_get_2da_cell_as_string(None, Some(""), false).as_deref(), Some(""));
+    }
+
+    /// `Gui_Get2DACellAsString` 0x0051C580: the column's type, not the value, decides the text (0x0051C5AC, 0x0051C5DC): the
+    /// same whole value is "3" in an int column and "3.000000" in a float column.
+    #[test]
+    fn gui_get_2da_cell_as_string_writes_by_the_column_type_not_the_value() {
+        assert_eq!(gui_get_2da_cell_as_string(Some(3.0), None, false).as_deref(), Some("3"));
+        assert_eq!(
+            gui_get_2da_cell_as_string(Some(3.0), None, true).as_deref(),
+            Some("3.000000")
+        );
+    }
+
+    /// `Gui_Get2DACellAsString` 0x0051C580: a cell of no known type (preset -1 at 0x0051C59E, or past 4) writes nothing
+    /// (the JNZ at 0x0051C646 to the return).
+    #[test]
+    fn gui_get_2da_cell_as_string_writes_nothing_for_another_type() {
+        assert_eq!(gui_get_2da_cell_as_string(None, None, false), None);
+        assert_eq!(gui_get_2da_cell_as_string(None, None, true), None);
     }
 }

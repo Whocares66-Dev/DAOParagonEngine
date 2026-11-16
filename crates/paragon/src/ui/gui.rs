@@ -1888,12 +1888,12 @@ fn cell_as_string(
 ) -> Option<ExternalValue> {
     match (cell.number(), cell.text()) {
         (Some(v), _) if number => Some(ExternalValue::Number(v)),
-        (Some(v), _) => Some(ExternalValue::String(paragon_core::number_text(
-            v,
-            install.worksheet_cell_is_float(table, row, column),
-        ))),
-        (_, Some(t)) => Some(ExternalValue::String(t.to_owned())),
-        _ => None,
+        (n, t) => paragon_core::gui_get_2da_cell_as_string(
+            n,
+            t,
+            n.is_some() && install.worksheet_cell_is_float(table, row, column),
+        )
+        .map(ExternalValue::String),
     }
 }
 
