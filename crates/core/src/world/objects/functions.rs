@@ -5839,6 +5839,18 @@ mod get_local_player_tests {
         }
     }
 
+    /// CopyGameDefinedStructure (0x00674AF0): a player handle (type 5) is answered as it is (`SETNZ DL / SUB EDX,1 /
+    /// AND EDX,[ESP+0x20]` at 0x00674BF8), -1 included, so the handle GetLocalPlayer pushes reaches the script unchanged.
+    #[test]
+    fn copy_game_defined_structure_0x00674af0_passes_a_player_handle_through() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, c, "P", player(5));
+        assert_eq!(get_local_player(&mut w, c, "P"), player(5));
+        let o = w.add(ObjectType::Party, "x", "x", OBJECT_INVALID, Vec3::ZERO);
+        assert_eq!(get_local_player(&mut w, o, "P"), player(NO_TABLE_PLAYER));
+    }
+
     /// 0x00656FA1: an id `GetGameObjectById` (0x005D5840) does not find gives the handle -1, not 0.
     #[test]
     fn get_local_player_is_minus_1_for_an_id_not_there() {

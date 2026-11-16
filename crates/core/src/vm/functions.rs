@@ -9489,6 +9489,28 @@ mod script_command_tests {
         assert_eq!(get_event_integer(&mut world, stack[0].clone(), I(0)), Ok(vec![I(-1)]));
     }
 
+    /// CopyGameDefinedStructure (0x00674AF0): a null event (type 0) copies as null (`JZ 0x00674c5b` at 0x00674B20,
+    /// `XOR EAX,EAX` at 0x00674C5B), so the handle a setter pushes back is the null one, not a default event.
+    #[test]
+    fn copy_game_defined_structure_0x00674af0_copies_the_null_event_as_null() {
+        let mut world = World::default();
+        let null = Value::Engine(Engine { kind: EVENT, id: 0 });
+        let stack = set_event_integer(&mut world, null.clone(), I(1), I(7)).unwrap();
+        assert_eq!(stack, vec![null]);
+    }
+
+    /// CopyGameDefinedStructure (0x00674AF0): an event (type 0) is copied whole into new memory (CScriptEvent_copy
+    /// 0x0069CB10, called at 0x00674B47): a change to the copy leaves the original's values as they were.
+    #[test]
+    fn copy_game_defined_structure_0x00674af0_copies_an_event_apart_from_the_original() {
+        let mut world = World::default();
+        let original = kept_event(&mut world, vec![5, 6]);
+        let stack = set_event_integer(&mut world, original.clone(), I(0), I(9)).unwrap();
+        assert_eq!(event_of(&world, &stack[0]).unwrap().ints, vec![9, 6]);
+        assert_eq!(event_of(&world, &original).unwrap().ints, vec![5, 6]);
+        assert_eq!(get_event_integer(&mut world, original, I(0)), Ok(vec![I(5)]));
+    }
+
     /// 0x006507C0: a valid event's copy is pushed with the value at the index, its type, creator, target and other lists
     /// as they were.
     #[test]

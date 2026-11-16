@@ -3698,6 +3698,19 @@ mod tests {
             assert_eq!(set(&mut w, SET_EFFECT_STRING, null_effect(), 0, s("x")), null_effect());
         }
 
+        /// CopyGameDefinedStructure (0x00674AF0): an effect (type 3) is copied whole into new memory (CGameEffect_copy
+        /// 0x00A65130, called at 0x00674C42): a change to the copy leaves the original effect as it was.
+        #[test]
+        fn copy_game_defined_structure_0x00674af0_copies_an_effect_apart_from_the_original() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let before = read(&w, &e);
+            let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(42));
+            assert_eq!(read(&w, &out).ints, [42, 6]);
+            assert_eq!(read(&w, &e), before);
+            assert_eq!(read(&w, &e).ints, [5, 6]);
+        }
+
         /// Each command writes its own array alone.
         #[test]
         fn set_effect_value_0x00651430_writes_only_its_own_array() {
