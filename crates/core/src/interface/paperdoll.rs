@@ -1849,7 +1849,7 @@ mod tests {
     fn update_char_gen_screenshot_0x007c0190_target_is_256_by_512_cleared_transparent_keeping_alpha() {
         assert_eq!(CHAR_GEN_SCREENSHOT_SIZE, (256, 512));
         assert_eq!(CHAR_GEN_SCREENSHOT_CLEAR_COLOR, [0.0, 0.0, 0.0, 0.0]);
-        assert!(CHAR_GEN_SCREENSHOT_KEEPS_ALPHA);
+        assert!(std::hint::black_box(CHAR_GEN_SCREENSHOT_KEEPS_ALPHA));
     }
 
     /// `SetCreature` (0x007BC110 at 0x007C03FC) ends in `UpdateCamera(0)` (0x007BC5B1) on a paperdoll in mode 0: the
