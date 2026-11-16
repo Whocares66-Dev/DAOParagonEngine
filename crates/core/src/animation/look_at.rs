@@ -404,6 +404,10 @@ impl Switches {
     }
 }
 
+/// The |w| from which a part that is off counts as at neutral and is left as it is (`ApplyPart` 0x006CA150: the double at
+/// 0x00AFF3D0, 0.9999, that the part's float |w| is compared with at 0x006CA1C3, so the test is made in double; a NaN is left too).
+const AT_NEUTRAL_W: f64 = 0.9999;
+
 /// The body, the head and the eyes of a creature: the three controllers `LookAt::Apply` (0x006CA990) runs in turn, each handed
 /// what the one before left: the target times the conjugate of where that part now is (`ApplyPart` 0x006CA150).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -469,7 +473,7 @@ impl Parts {
         ] {
             if on {
                 c.update(dt, rest);
-            } else if c.current.w.abs() < 0.9999 {
+            } else if f64::from(c.current.w.abs()) < AT_NEUTRAL_W {
                 c.update(dt, Quat::IDENTITY);
             } else {
                 continue;
@@ -1991,6 +1995,105 @@ mod tests {
         run(&mut p, (30f32.to_radians(), 0.0), 3.0);
         assert!((p.body.angles().0 - 30f32.to_radians()).abs() < 2e-3);
         assert!(p.head.angles().0.abs() < 0.03);
+    }
+
+    /// Fixture for `ApplyPart` (0x006CA150): a controller of 10 degrees a second with room every way, snapped to `at` (a step of 100
+    /// degrees passes the right angle).
+    fn controller_at(at: Quat) -> Controller {
+        let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
+        c.update(10.0, at);
+        c
+    }
+
+    /// Fixture for `ApplyPart` (0x006CA150): three parts with the eyes and the head off and at neutral (so `Apply` passes them by
+    /// and hands the target on whole), and the body, switched `on` or off, at `at`.
+    fn body_alone(on: bool, at: Quat) -> Parts {
+        let mut p = Parts::new([speed_config(10.0, 10.0); 3], [Some(6.0); 3]);
+        p.switches.primary = [false, false, on];
+        p.body = controller_at(at);
+        p
+    }
+
+    /// `ApplyPart` (0x006CA150): a part that is on is updated toward the target it is handed (`PartLookAtController::Update`
+    /// 0x007F53E0 at 0x006CA192 with the dt): 1 degree in 0.1 s at 10 degrees a second, as the controller alone turns.
+    #[test]
+    fn apply_part_0x006ca150_turns_a_part_that_is_on_toward_its_target() {
+        let target = turn_of((30f32.to_radians(), 0.0));
+        let mut p = body_alone(true, Quat::IDENTITY);
+        p.apply(target, 0.1);
+        let mut alone = controller_at(Quat::IDENTITY);
+        alone.update(0.1, target);
+        assert_eq!(p.body.current(), alone.current());
+        assert!((yaw_degrees(&p.body) - 1.0).abs() < 1e-2, "{}", yaw_degrees(&p.body));
+    }
+
+    /// `ApplyPart` (0x006CA150): after the update the target is replaced by the target times the conjugate of where the part now
+    /// is (`Quaternion::Multiply` 0x004CB640 at 0x006CA220, the target first), not of where it was.
+    #[test]
+    fn apply_part_0x006ca150_hands_on_the_target_times_the_conjugate_of_the_part() {
+        let target = turn_of((30f32.to_radians(), 10f32.to_radians()));
+        let start = turn_of((5f32.to_radians(), 0.0));
+        let mut p = body_alone(true, start);
+        let rest = p.apply(target, 0.1);
+        let now = p.body.current();
+        assert_ne!(now, start);
+        assert_eq!(rest, target * now.conjugate());
+        assert_ne!(rest, target * start.conjugate(), "where the part is after the update");
+        assert_ne!(rest, now.conjugate() * target, "the target on the left");
+    }
+
+    /// `ApplyPart` (0x006CA150): a part that is off with |w| at least 0.9999 ([`AT_NEUTRAL_W`], 0x006CA1C3) is left as it is, and
+    /// the target goes on unchanged.
+    #[test]
+    fn apply_part_0x006ca150_leaves_a_part_that_is_off_at_neutral() {
+        let near = turn_of((1f32.to_radians(), 0.0));
+        let target = turn_of((30f32.to_radians(), 10f32.to_radians()));
+        for at in [Quat::IDENTITY, near] {
+            let mut p = body_alone(false, at);
+            let before = p.body;
+            assert!(f64::from(before.current().w.abs()) >= AT_NEUTRAL_W);
+            let rest = p.apply(target, 0.1);
+            assert_eq!(p.body, before, "not updated");
+            assert_eq!(rest, target, "nothing taken from the target");
+        }
+    }
+
+    /// `ApplyPart` (0x006CA150): a part that is off and not at neutral is updated toward the identity (`UnitW`, the update at
+    /// 0x006CA203), and the target it was handed, not the identity, is then times the conjugate of where the part is.
+    #[test]
+    fn apply_part_0x006ca150_sends_a_part_that_is_off_back_and_takes_it_from_the_target() {
+        let start = turn_of((30f32.to_radians(), 0.0));
+        let target = turn_of((-20f32.to_radians(), 10f32.to_radians()));
+        let mut p = body_alone(false, start);
+        let rest = p.apply(target, 0.1);
+        let mut alone = controller_at(start);
+        alone.update(0.1, Quat::IDENTITY);
+        assert_eq!(p.body.current(), alone.current());
+        assert!((yaw_degrees(&p.body) - 29.0).abs() < 1e-2, "{}", yaw_degrees(&p.body));
+        assert_eq!(rest, target * p.body.current().conjugate());
+        assert_ne!(
+            rest,
+            p.body.current().conjugate(),
+            "the target handed, not the identity"
+        );
+    }
+
+    /// `ApplyPart` (0x006CA150): the at-neutral test is the part's float |w| against the double 0.9999 ([`AT_NEUTRAL_W`], FCOMP
+    /// double at 0x006CA1C3), so a part whose |w| is the f32 nearest 0.9999, just under it, is not at neutral and is sent back.
+    #[test]
+    fn apply_part_0x006ca150_tests_neutral_against_the_double() {
+        let nearest = AT_NEUTRAL_W as f32;
+        assert!(f64::from(nearest) < AT_NEUTRAL_W);
+        let half = (AT_NEUTRAL_W.acos() * 2.0) as f32;
+        let at = (-20_000..20_000)
+            .map(|i| controller_at(turn_of((half + i as f32 * 1e-8, 0.0))))
+            .find(|c| c.current().w.abs() == nearest)
+            .expect("a yaw whose quaternion has w the f32 nearest 0.9999");
+        let mut p = body_alone(false, Quat::IDENTITY);
+        p.body = at;
+        p.apply(Quat::IDENTITY, 10.0);
+        assert_ne!(p.body.current(), at.current(), "sent back");
+        assert!(yaw_degrees(&p.body).abs() < 1e-4, "{}", yaw_degrees(&p.body));
     }
 
     /// The clips' pose: the yaw sets the time in the clips from -45 degrees at their start to +45 at their end, the pitch the
