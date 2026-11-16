@@ -487,7 +487,10 @@ pub const RESET_FACIAL_HAIR_COMPONENT: i32 = 4;
 
 /// `GUI::GUIPaperdoll::ResetMorphEditor` (0x00808040): what the editor's reset leaves in a new recipe (`HeadPreset`, made at
 /// 0x008080A7 in place of the old, 6 parts and 12 tints), as edits made only where the preset file loaded after it (`file`,
-/// what it alone composes; none for no preset) has no value, the file's own taking over:
+/// what it alone composes; none for no preset) has no value, the file's own standing. The host parses the file first and
+/// makes these edits on it, where the exe resets first and loads over the reset (`LoadHeadPresetFile` 0x00809F50: a tint
+/// only where the file's is not empty, its material values and vectors pushed after the reset's without a look for one
+/// already there), so a material value counts as the file's where the file's parameter reaches its vector:
 /// - the tattoo colour, `SetTattooColor(0)` (0x0080812D, core's [`set_tattoo_color`] over `tattoo_colors`) into each of
 ///   [`TATTOO_TINT_SLOTS`];
 /// - FaceM1's [`TATTOO_PARAMETERS`] vectors [`RESET_TATTOO_VECTORS`] (1, 1, 1, 1) and [`FACIAL_HAIR_COLOUR`]'s vector 0
@@ -501,6 +504,12 @@ pub const RESET_FACIAL_HAIR_COMPONENT: i32 = 4;
 /// +0x28C and their colour +0x294 made -1) is read back from the recipe after the load (`ReadSlidersFromRecipe` 0x00805F20,
 /// core's [`sliders`]); the building byte (+0xD8) set around the colour keeps it from queueing a head, which the host makes
 /// once the load is done.
+///
+/// Left: a file that itself names the stubble's component [`RESET_FACIAL_HAIR_COMPONENT`] has in the exe two entries of
+/// it, the reset's 0 first, and the read-back finds the first (`FindMorphMaterialParam` 0x007FF760, the stubble's bits at
+/// 0x0080731B): the Stubble slider's bit 0 reads clear whatever the file says. Here the file's value is read. That is the
+/// read-back's rule (0x00805F20, [`sliders`]) over a recipe holding both entries, which the host's parsed preset, one
+/// value to an index, cannot hold.
 pub fn reset_morph_editor(file: Option<&PresetHead>, tattoo_colors: &[String]) -> Vec<Edit> {
     let mut edits = Vec::new();
     let colour = set_tattoo_color(0.0, tattoo_colors);
