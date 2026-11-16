@@ -177,7 +177,7 @@ impl Observers {
     }
 
     /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: `TokenManager.AddTokenObserverBatchData` read as whole triples of
-    /// id, token path and delay (its size divided by 3, 0x0051A90F to 0x0051A91C; a part triple at the end is not read). Each
+    /// id, token path and delay (its size divided by 3, rounded down, 0x0051A90F to 0x0051A91C, is the loop's count). Each
     /// triple whose path is a string (type 4, 0x0051AA65) adds or updates its observer (`AddTokenObserverWithID` 0x0051A4A0,
     /// 0x0051AAE4), the id cut toward zero (the FPU's rounding set to chop, 0x0051AA2F) and the delay made a float
     /// (0x0051AAD3); the others are passed over. Answers the ids added, in order, and so that the batch is emptied after
@@ -197,7 +197,8 @@ impl Observers {
             return None;
         }
         let mut ids = Vec::new();
-        for triple in batch.chunks_exact(3) {
+        let (triples, _) = batch.as_chunks::<3>();
+        for triple in triples {
             if let [Value::Number(id), Value::String(path), delay] = triple {
                 let id = id.trunc() as i64;
                 self.add(id, path.clone(), delay_of(delay));
