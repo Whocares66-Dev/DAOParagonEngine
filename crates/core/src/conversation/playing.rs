@@ -4,7 +4,7 @@
 //! barks under way through [`ClearBarks`]. The app (crates/paragon/src/conversation/dialogue.rs) keeps the file, the voice,
 //! the camera and the movie.
 
-use super::participants::{Participants, admit, erase, release_effects};
+use super::participants::{Participants, Released, admit, erase, release_effects};
 use super::{Check, Line, Scripts};
 use crate::math::Vec3;
 use crate::staging::{CancelFade, LineTimer, Lockout};
@@ -576,6 +576,26 @@ pub fn hero_female(world: &World) -> bool {
     world
         .get(world.hero())
         .is_some_and(|h| h.state.get("gender") == Some(&VOICE_FEMALE_GENDER))
+}
+
+impl Playing {
+    /// `Conversation::MakeLineCutscene` (0x007F0960), what it does to the participants once the line's cut is built (the null
+    /// test at 0x007F0AFE returns before it): for a StageAtCurrentLocation line (0x007F0B5C) every participant but the line's
+    /// `speaker` (`LineSpeaker` 0x007F0210) and the conversation's own player (+0x30, read from `this` at 0x007F0C15: the
+    /// start line's, none after the ambient switch, not the party's leader of now) is released
+    /// ([`Participants::release_others`]); any other line's cut releases no one. Answers the released, for the caller's
+    /// `release_effects`.
+    ///
+    /// The cut itself is the app's (crates/paragon/src/conversation/cutscene.rs `follow_dialogue`): the choice of the named
+    /// `.cut` or the line's own (0x007F09D0), the camera offset handed on (0x007F0B19) and the stage speaker (0x007F0B71)
+    /// are read from the install there. Not ported: the player's back-pointers (0x007F0B04) and its blocking load
+    /// (0x007F0B2B), which are the exe's object links and resource streaming.
+    pub fn make_line_cutscene(&mut self, stage_at_current_location: bool, speaker: u32) -> Vec<Released> {
+        if !stage_at_current_location {
+            return Vec::new();
+        }
+        self.participants.release_others(speaker, self.player)
+    }
 }
 
 #[cfg(test)]
@@ -1717,5 +1737,38 @@ mod tests {
         assert!(voice_female(&world));
         world.get_mut(leader).unwrap().state.insert("gender", 1);
         assert!(!voice_female(&world));
+    }
+
+    /// 0x007F0C15 compares each record against the conversation's own +0x30, read from `this`: the player the start line
+    /// set is kept bound, and the party's leader of now, where that is someone else, is released like any other.
+    #[test]
+    fn make_line_cutscene_0x007f0960_keeps_the_conversations_player_not_the_leader_of_now() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let player = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
+        let leader = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+        world.party_state.leader = leader;
+        assert_eq!(crate::leader(&world), leader);
+        let mut playing = playing_of(owner, player);
+        for id in [owner, player, leader] {
+            playing.participants.bind_participant(id);
+        }
+        let released = playing.make_line_cutscene(true, owner);
+        assert_eq!(released.iter().map(|r| r.id).collect::<Vec<_>>(), [leader]);
+        assert_eq!(playing.participants.bound_ids(), [owner, player]);
+    }
+
+    /// 0x007F0B5C: a cut whose line is not StageAtCurrentLocation returns before the loop, so no participant is released
+    /// or marked.
+    #[test]
+    fn make_line_cutscene_0x007f0960_releases_no_one_unless_staged_at_the_current_location() {
+        let mut playing = playing_of(1, 2);
+        for id in [1, 2, 3] {
+            playing.participants.bind_participant(id);
+        }
+        assert!(playing.make_line_cutscene(false, 1).is_empty());
+        assert_eq!(playing.participants.bound_ids(), [1, 2, 3]);
+        assert_eq!(playing.participants.remove_marked(), (Vec::new(), Vec::new()));
     }
 }

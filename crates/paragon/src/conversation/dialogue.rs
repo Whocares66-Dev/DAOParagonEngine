@@ -50,7 +50,7 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
 use paragon_core::conversation::bark_seconds;
-use paragon_core::conversation::participants::{Participants, admit, erase};
+use paragon_core::conversation::participants::{Participants, Released, admit, erase};
 use paragon_core::conversation::{self as rules, Request};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -360,9 +360,12 @@ impl Dialogue {
         self.0.as_ref().map_or_else(Vec::new, |p| p.participants.bound_ids())
     }
 
-    /// The conversation's player participant (+0x30, core's `Playing::player`), none where no conversation plays.
-    pub fn player(&self) -> u32 {
-        self.0.as_ref().map_or(paragon_core::OBJECT_INVALID, |p| p.player)
+    /// `Conversation::MakeLineCutscene`'s release for a line's cut that was built (0x007F0960, core's
+    /// `Playing::make_line_cutscene`); no one where no conversation plays.
+    pub fn make_line_cutscene(&mut self, stage_at_current_location: bool, speaker: u32) -> Vec<Released> {
+        self.0.as_mut().map_or_else(Vec::new, |p| {
+            p.state.make_line_cutscene(stage_at_current_location, speaker)
+        })
     }
 
     /// The participants its line cuts bind and let go (cutscene.rs).

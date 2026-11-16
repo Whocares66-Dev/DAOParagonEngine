@@ -2154,12 +2154,9 @@ fn follow_dialogue(
                 // and is staged at the current location (0x007F0B5C) lets go of every participant but the line's speaker and
                 // the conversation's player (its +0x30, set by the start line, read at 0x007F0C15; not the leader of now), before
                 // its own are bound; a cut that won't load releases no one.
-                let player = dialogue.player();
-                if line.stage_at_speaker
-                    && let Some(participants) = dialogue.participants_mut()
-                {
-                    let speaker = paragon_core::conversation::speaker_of(&world.0, owner, &line.speaker);
-                    let released = participants.release_others(speaker, player); // CALL 0x007F0C29
+                let speaker = paragon_core::conversation::speaker_of(&world.0, owner, &line.speaker);
+                let released = dialogue.make_line_cutscene(line.stage_at_speaker, speaker); // CALL 0x007F0C29
+                if !released.is_empty() {
                     let mut scripts = crate::conversation::dialogue::Installed {
                         install: &install.0,
                         cache: &mut cache,
