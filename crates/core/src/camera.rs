@@ -7358,6 +7358,88 @@ mod tests {
         assert_eq!(far.setting, -1.0);
     }
 
+    /// `ApplyZoomDelta` (0x007EDBD0): a delta of zero with the scene's flag (+0x26) down returns at 0x007EDC08 before
+    /// `OnZoomChanged`, so a setting at the maximum sends no tutorial event and a block stands.
+    #[test]
+    fn apply_zoom_delta_0x007edbd0_a_zero_delta_with_the_flag_down_does_nothing() {
+        let mut cam = Camera {
+            view_blocked: true,
+            ..close_zoom(1.0)
+        };
+        cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert_eq!(cam.setting, 1.0);
+        assert!(!cam.take_zoom_event());
+        assert!(cam.view_blocked);
+        assert!(!cam.zoom_blocked);
+    }
+
+    /// A nonzero delta moves the setting (+0x48) by delta x step (+0x4C, MouseZoomSensitivity x 0.05: the FMUL at
+    /// 0x007EDBE7 and the FADD at 0x007EDBFA), and `OnZoomChanged` then clamps it to [-1, 1].
+    #[test]
+    fn apply_zoom_delta_0x007edbd0_a_delta_moves_the_setting_by_the_step() {
+        let mut cam = close_zoom(0.2);
+        cam.zoom_frame(
+            ZoomInput {
+                notches: 1.0,
+                sensitivity: 3.0,
+                ..NO_INPUT
+            },
+            None,
+            1.0 / 60.0,
+        );
+        assert_eq!(cam.setting, 0.2 + 1.0 * 3.0 * ZOOM_STEP);
+        let mut two = close_zoom(0.2);
+        two.zoom_frame(notches(2.0), None, 1.0 / 60.0);
+        assert_eq!(two.setting, 0.2 + change_of(2.0));
+        let mut past = close_zoom(0.95);
+        past.zoom_frame(notches(1.0), None, 1.0 / 60.0);
+        assert_eq!(past.setting, 1.0);
+    }
+
+    /// A delta of zero with the scene's flag up still runs (the CMP at 0x007EDBE1 falls through): the setting moves by
+    /// nothing, and `OnZoomChanged` runs with a change of 0. It clears the flag and, at the maximum, sends the event.
+    #[test]
+    fn apply_zoom_delta_0x007edbd0_a_zero_delta_with_the_flag_up_still_calls_on_zoom_changed() {
+        let mut cam = Camera {
+            zoom_blocked: true,
+            ..close_zoom(1.0)
+        };
+        cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert_eq!(cam.setting, 1.0);
+        assert!(!cam.zoom_blocked);
+        assert!(cam.take_zoom_event());
+    }
+
+    /// `OnZoomChanged` gets the scaled change (the FSTP [ESP] at 0x007EDC00), not the raw delta: notches at a
+    /// sensitivity of zero are a change of zero, which neither sends the event nor lifts a block, while a notch out at a
+    /// real sensitivity asks the scene whether the tactical view is clear.
+    #[test]
+    fn apply_zoom_delta_0x007edbd0_on_zoom_changed_gets_the_scaled_change() {
+        let scene = Spheres::new(true);
+        let mut cam = Camera {
+            view_blocked: true,
+            ..close_zoom(0.2)
+        };
+        cam.zoom_frame(
+            ZoomInput {
+                notches: 1.0,
+                sensitivity: 0.0,
+                ..NO_INPUT
+            },
+            Some(&scene),
+            1.0 / 60.0,
+        );
+        assert_eq!(cam.setting, 0.2);
+        assert!(!cam.take_zoom_event());
+        assert!(cam.view_blocked);
+        assert!(scene.asked.borrow().is_empty());
+        let out_scene = Spheres::new(true);
+        let mut out = close_zoom(0.2);
+        out.zoom_frame(notches(-1.0), Some(&out_scene), 1.0 / 60.0);
+        assert!(!out_scene.asked.borrow().is_empty());
+        assert!(!out.take_zoom_event());
+    }
+
     /// The tactical scene mode (`UpdateTacticalCollision` 0x006C3180) flags the controller only when the camera's place is in
     /// the level and the level is not of rooms.
     #[test]
