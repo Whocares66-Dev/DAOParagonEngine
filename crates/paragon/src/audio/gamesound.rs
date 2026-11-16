@@ -249,7 +249,7 @@ struct CutsceneVoices(Vec<(VoiceId, bool, usize)>);
 /// A cutscene's sound actions (cutscene.rs, ACSP): the event played as the cut started it (0x005BAC80 with the
 /// cutscene's scale 1), 3-D at its actor where the event is 3-D, its `#music:` order given to the music (the cuts'
 /// switch events, `music/cutscene/arl220_connor_intro_swt`, have no sound of their own), played out to its end; a loop
-/// is let go with its cut (what 0x005BAF30's pin does to a looping event is unread). The start's cutscene
+/// is let go with its cut (core's `action_sound_destructor`, 0x007D91A0, says why). The start's cutscene
 /// block is the event's (`start_event`: the `cutscene` parameter at 1 and `sound_settings` row 14's widening of the custom
 /// rolloff, 0x005BAC80); a late start begins where the cut is (`SetPlaybackPositionMs`, 0x007D32B7). Its `#duck:` and `#pause:`
 /// orders are its start's (`Mixer::on_start`, 0x005B9170).
@@ -337,9 +337,11 @@ fn cutscene_sounds(
                 }
             }
             // The cut let go (each `ActionSound`'s destructor, 0x007D91A0): stopped where the player's +0x1B4 is set, else
-            // left to play out.
+            // left to play out, the cut's no more: a later cut does not move, seek or stop them.
             crate::conversation::cutscene::CutsceneSound::Release { stop } => {
-                for (v, _, _) in paragon_core::cutscene::action_sound_destructor(&mut kept.0, *stop) {
+                let stopped =
+                    paragon_core::cutscene::action_sound_destructor(&mut kept.0, *stop, |&(_, looping, _)| looping);
+                for (v, _, _) in stopped {
                     // `~SoundEventInstance` (CALL 0x007D9220) stops it by `Stop(this, 0)`: the event's own fade (0x005BA350).
                     mixer.stop_event(v);
                 }

@@ -1291,14 +1291,30 @@ pub fn action_animate_face_destructor(skipped: bool, stop_on_release: bool) -> F
     }
 }
 
-/// `EC::Cutscene::Actor::ActionSound::~ActionSound` (0x007D91A0), for every sound action of a cut let go: the instances to
-/// stop, taken out of `kept` (the cut's sounds). Each action holding an instance (+0x28, the JZ at 0x007D91DE) takes it off
-/// its actor's list (`VectorRemoveValue` at 0x007D91F4) and drops it (0x007D922E). Where the player's +0x1B4 byte is set
-/// (`stop`, the "(Continue.)" flag, [`player::shows_continue`]; the JNZ at 0x007D9209) the instance is destroyed
-/// (`~SoundEventInstance` 0x005BA350, which stops it with the event's fade); where it is clear its project is pinned
-/// (`PinProject(true)` 0x005BAF30) and it plays out to its end, so none is stopped and `kept` keeps them.
-pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool) -> Vec<T> {
-    if stop { std::mem::take(kept) } else { Vec::new() }
+/// `EC::Cutscene::Actor::ActionSound::~ActionSound` (0x007D91A0), for every sound action of a cut let go: `kept` (the
+/// cut's sounds) is emptied and the instances to stop are answered. Each action holding an instance (+0x28, the JZ at
+/// 0x007D91DE) takes it off its actor's list (`VectorRemoveValue` at 0x007D91F4) and lets go of it (0x007D922E) on both
+/// branches, so the cut holds none after and a later cut's seek, release or emitter never reaches a sound of this one.
+/// Where the player's +0x1B4 byte is set (`stop`, the "(Continue.)" flag, [`player::shows_continue`]; the JNZ at
+/// 0x007D9209) the instance is destroyed (`~SoundEventInstance` 0x005BA350, which stops it with the event's fade): every
+/// sound is answered. Where it is clear the instance is pinned (`PinProject(true)` 0x005BAF30: its +0xBE byte, by which
+/// `SoundManager::Update` 0x005BD880 destroys it once it has stopped) and plays out with no owner: none is answered but
+/// the host's loops.
+///
+/// `loops` is the host's, not the exe's: a pinned instance still playing is stopped by the manager only 3 s past the
+/// maximum of its +0x20 parameter (0x005BD880), a parameter moving as the event plays, which the host's mixer has none
+/// of; so a looping sound, which would not end, is stopped with its cut.
+///
+/// Left: the second null test of +0x28 (0x007D921A), the field tested at 0x007D91D4 and not written between; the
+/// project `PinProject` loads (`SoundManager::LoadProject` at 0x005BAFF3), the host playing a cut's events from the whole
+/// bank ([`crate::sound_set`]'s `load_project`); the path's string (0x007D923D) and the base's destructor (0x007D9040),
+/// which ownership does.
+pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool, loops: impl Fn(&T) -> bool) -> Vec<T> {
+    let mut stopped = std::mem::take(kept); // CALL 0x007D91F4, MOV dword ptr [ESI + 0x28], 0x0 at 0x007D922E
+    if !stop {
+        stopped.retain(loops); // JNZ 0x007D9209 not taken: pinned (CALL 0x007D9210), left playing
+    }
+    stopped
 }
 
 /// `EC::Cutscene::Actor::ActionChangeVisibility::Reset` (0x007D44D0), run by the action's destructor (0x007DBAE0): the
@@ -1571,49 +1587,60 @@ mod tests {
     #[test]
     fn action_sound_destructor_with_no_instance_stops_nothing() {
         for stop in [false, true] {
-            let mut kept: Vec<u32> = Vec::new();
-            assert!(action_sound_destructor(&mut kept, stop).is_empty());
+            let mut kept: Vec<(u32, bool)> = Vec::new();
+            assert!(action_sound_destructor(&mut kept, stop, |s| s.1).is_empty());
             assert!(kept.is_empty());
         }
     }
 
     /// 0x007D9209 taken (+0x1B4 set): each instance is destroyed (`~SoundEventInstance` 0x005BA350, its stop): every
-    /// sound is answered to be stopped.
+    /// sound is answered to be stopped, a loop or not, in the cut's order.
     #[test]
     fn action_sound_destructor_with_the_byte_set_stops_every_sound() {
-        let mut kept = vec![1u32, 2, 3];
-        assert_eq!(action_sound_destructor(&mut kept, true), vec![1, 2, 3]);
+        let mut kept = vec![(1u32, false), (2, true), (3, false)];
+        assert_eq!(
+            action_sound_destructor(&mut kept, true, |s| s.1),
+            vec![(1, false), (2, true), (3, false)]
+        );
     }
 
-    /// 0x007D9209 not taken (+0x1B4 clear): `PinProject(true)` (0x005BAF30) and no stop: none is answered, each is left
-    /// to play out.
+    /// 0x007D9209 not taken (+0x1B4 clear): `PinProject(true)` (CALL 0x007D9210) and no stop: no sound that ends by
+    /// itself is answered, each plays out. Only the host's loops, which would not end, are stopped with the cut.
     #[test]
     fn action_sound_destructor_with_the_byte_clear_pins_and_stops_none() {
-        let mut kept = vec![1u32, 2];
-        assert!(action_sound_destructor(&mut kept, false).is_empty());
-        assert_eq!(kept, vec![1, 2], "left playing, to play out");
+        let mut kept = vec![(1u32, false), (2, false)];
+        assert!(action_sound_destructor(&mut kept, false, |s| s.1).is_empty());
+        let mut kept = vec![(1u32, false), (2, true), (3, false)];
+        assert_eq!(action_sound_destructor(&mut kept, false, |s| s.1), vec![(2, true)]);
     }
 
-    /// The stopped instances leave their list (`VectorRemoveValue` 0x007D91F4, +0x28 zeroed at 0x007D922E): the cut holds
-    /// none of them after, so none is stopped twice.
+    /// The instance leaves the cut on both branches (`VectorRemoveValue` 0x007D91F4 before the +0x1B4 test, +0x28 zeroed
+    /// at 0x007D922E after either): the cut holds none after, the pinned ones too, so a second release stops nothing
+    /// and a later cut's release, with the byte set, does not reach a sound an earlier cut left playing.
     #[test]
-    fn action_sound_destructor_takes_the_stopped_off_the_cuts_list() {
-        let mut kept = vec![7u32, 8];
-        assert_eq!(action_sound_destructor(&mut kept, true).len(), 2);
+    fn action_sound_destructor_takes_every_sound_off_the_cuts_list() {
+        let mut kept = vec![(7u32, false), (8, false)];
+        assert_eq!(action_sound_destructor(&mut kept, true, |s| s.1).len(), 2);
         assert!(kept.is_empty());
-        assert!(action_sound_destructor(&mut kept, true).is_empty());
+        assert!(action_sound_destructor(&mut kept, true, |s| s.1).is_empty());
+
+        let mut kept = vec![(7u32, false), (8, false)];
+        assert!(action_sound_destructor(&mut kept, false, |s| s.1).is_empty());
+        assert!(kept.is_empty(), "pinned: playing, but the cut's no more");
+        kept.push((9, false)); // the next cut's sound
+        assert_eq!(action_sound_destructor(&mut kept, true, |s| s.1), vec![(9, false)]);
     }
 
     /// One byte decides for all of a cut's sounds: each action's destructor reads the same player's +0x1B4 (0x007D91FC),
-    /// so a cut's sounds are all stopped or all left, never some of each.
+    /// so a cut's sounds are all stopped or all left playing, never some of each.
     #[test]
     fn action_sound_destructor_decides_alike_for_every_sound() {
-        let mut kept = vec![1u32, 2, 3, 4];
-        let stopped = action_sound_destructor(&mut kept, true);
+        let mut kept = vec![(1u32, false), (2, false), (3, false), (4, false)];
+        let stopped = action_sound_destructor(&mut kept, true, |s| s.1);
         assert!(stopped.len() == 4 && kept.is_empty());
-        let mut kept = vec![1u32, 2, 3, 4];
-        let stopped = action_sound_destructor(&mut kept, false);
-        assert!(stopped.is_empty() && kept.len() == 4);
+        let mut kept = vec![(1u32, false), (2, false), (3, false), (4, false)];
+        let stopped = action_sound_destructor(&mut kept, false, |s| s.1);
+        assert!(stopped.is_empty() && kept.is_empty());
     }
 
     /// `GetStageLocalOrientation` (0x007CF6F0): conj(stage) x world, the conjugate the first operand of `Multiply`.
