@@ -6477,6 +6477,62 @@ mod tests {
         assert_eq!(g.find_reverb_channel_group_index("two"), Some(2));
     }
 
+    // ReverbChannelGroup_CreateGroupAndDSP 0x005BFB40 stores the group's index (+0x1A0, 0x005BFB53) whatever order the
+    // groups are made or set in: a preset on group g sends to FMOD reverb instance g - 1.
+    #[test]
+    fn create_group_and_dsp_keeps_each_groups_index_as_its_reverb_instance() {
+        let mut g = ReverbGroups::default();
+        for (group, preset) in [(3, "c"), (1, "a"), (2, "b")] {
+            assert!(
+                g.set_reverb_channel_group_preset(group, preset, 0.0).is_some(),
+                "{group}"
+            );
+        }
+        assert_eq!(reverb_send("amb/x", "a", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("amb/x", "b", false, &g), ReverbSend::Instance(1));
+        assert_eq!(reverb_send("amb/x", "c", false, &g), ReverbSend::Instance(2));
+        assert_eq!(g.find_reverb_channel_group_index("c"), Some(3));
+    }
+
+    // 0x005BFB40 with no parent and no DSP (0x005BFB59/0x005BFB5D) takes FMOD's master channel group itself
+    // (getMasterChannelGroup, 0x005BFB6B): group 0, `0_master`, is no reverb. It takes no preset, and an event whose
+    // preset nothing else holds goes to group 1's instance, never to the master.
+    #[test]
+    fn create_group_and_dsp_makes_group_nought_the_master_and_no_reverb() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&["a".to_owned(), "b".to_owned(), "c".to_owned()]);
+        assert_eq!(g.set_reverb_channel_group_preset(0, "master", 0.0), None);
+        assert_eq!(g.set_reverb_channel_group_preset(0, "master", -1.0), None);
+        assert_eq!(g.name(0), "");
+        assert_eq!(g.fade_progress(0), None);
+        assert_eq!(g.last_set(0), ReverbSet::default());
+        assert_eq!(g.find_reverb_channel_group_index("master"), None);
+        assert_eq!(reverb_send("amb/x", "master", false, &g), ReverbSend::Instance(0));
+        assert!(g.update_fade(0.01).iter().all(|&(group, _)| group != 0));
+    }
+
+    // 0x005BFB40 makes its reverb DSP only when the last argument is set (0x005BFBA0), and CreateReverbChannelGroup
+    // 0x005C4140 always passes 0 (0x005C41DA): no group carries a DSP of the game's, and the only reverb an event reaches
+    // is one of FMOD's global instances, one for each of groups 1 to 3.
+    #[test]
+    fn create_group_and_dsp_gives_no_group_a_dsp_so_every_send_is_one_of_fmods_instances() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&["a".to_owned(), "b".to_owned(), "c".to_owned()]);
+        let instances = (REVERB_GROUPS - 1) as u8;
+        for preset in ["", "a", "b", "c", "none"] {
+            match reverb_send("amb/x", preset, false, &g) {
+                ReverbSend::Instance(i) => assert!(i < instances, "{preset}: {i}"),
+                other => panic!("{preset}: {other:?}"),
+            }
+        }
+        let mut reached: Vec<_> = ["a", "b", "c"]
+            .iter()
+            .map(|p| reverb_send("amb/x", p, false, &g))
+            .collect();
+        reached.dedup();
+        assert_eq!(reached.len(), REVERB_GROUPS - 1);
+    }
+
     // Init starts the event system with the settings' +0x1C as maxchannels (0x005C5841; the retries read it again,
     // 0x005C5876 and 0x005C58A8): the "Virtual Channels" value whole, and no bound where the table lacks the row.
     #[test]
