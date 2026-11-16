@@ -1338,4 +1338,53 @@ mod tests {
         assert_eq!(s.record_mut().rate, 2.5);
         assert_eq!(s.record_mut().dwarf_offset, 0.5);
     }
+
+    /// `SetDwarfOffset` (0x007C15C0) gets the record through `GetRecord` (CALL 0x007C1570 at 0x007C15C1): with no record one is
+    /// made, with the defaults, before the store.
+    #[test]
+    fn set_dwarf_offset_makes_the_record_when_there_is_none() {
+        let mut s = SyncAlign::new(1);
+        assert!(s.record().is_none());
+        s.set_dwarf_offset(1.5);
+        let r = s.record().expect("record made");
+        assert_eq!(r.creature, None);
+        assert_eq!(r.rate, 0.0);
+        assert!(!r.reached && !r.attacker);
+    }
+
+    /// `SetDwarfOffset` (0x007C15C0): the argument (FLD [ESP+8] at 0x007C15F3) is stored at the record's +0x14 (0x007C15F7),
+    /// the override global being 1.0; a later call replaces it, and a value below 1.0 or of zero is stored as it is.
+    #[test]
+    fn set_dwarf_offset_stores_the_offset_passed_in() {
+        let mut s = SyncAlign::new(1);
+        s.set_dwarf_offset(1.5);
+        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(1.5));
+        s.set_dwarf_offset(0.25);
+        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.25));
+        s.set_dwarf_offset(0.0);
+        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.0));
+    }
+
+    /// `SetDwarfOffset` (0x007C15C0) makes one store (0x007C15F7): an existing record keeps every other field.
+    #[test]
+    fn set_dwarf_offset_leaves_the_rest_of_the_record_alone() {
+        let mut s = SyncAlign::new(1);
+        {
+            let r = s.record_mut();
+            r.creature = Some(2);
+            r.a = Some(3);
+            r.b = Some(4);
+            r.rate = 2.5;
+            r.reached = true;
+            r.attacker = true;
+        }
+        s.set_dwarf_offset(0.75);
+        let r = s.record().expect("record kept");
+        assert_eq!(r.creature, Some(2));
+        assert_eq!(r.a, Some(3));
+        assert_eq!(r.b, Some(4));
+        assert_eq!(r.rate, 2.5);
+        assert!(r.reached && r.attacker);
+        assert_eq!(r.dwarf_offset, 0.75);
+    }
 }
