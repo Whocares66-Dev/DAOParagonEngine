@@ -1226,6 +1226,18 @@ pub fn slider_side_weight(value: f32, positive: bool) -> f32 {
 /// 0x00808C21 and 0x008096D0 do. Then each slider of [`PAIRS`] puts its value on its two sides ([`slider_side_weight`]), and
 /// the eye and nose shape values, cut toward zero (`FISTP` under a truncating control word, 0x00808CE3, 0x00809750), pick
 /// shape n - 1 of [`EYE_SHAPES`] (face and lashes) and [`NOSE_SHAPES`] with its weight; 0 picks none.
+///
+/// The build's call (`BuildMorphRecipe` 0x00809980, 0x008099BC) passes keep true, which sets each target without giving
+/// its old weight back to the base (0x00807F9D): the old weight is 0 there, the kept targets having had the sliders' taken
+/// out, so the writes here, each made with keep false after the zeroing, end at the same weights.
+///
+/// Left as they are:
+/// - The exe's order (the sliders 0 to 6, the eye shapes, 0xB to 0x1D, the nose shapes, 0x1F to 0x21, and the positive
+///   side first for 0xE, 0x10, 0x11, 0x19, 0x1C, 0x1D and 0x20) is not kept: every target is zeroed first, and the weights
+///   each target and base end at do not depend on the order.
+/// - A shape value below 0 or past the list (the low dword of the `FISTP` taken unsigned, only 0 skipped at 0x00808CF5 and
+///   0x00809762) picks none here; the shape sliders are whole numbers from 0 to the list's count
+///   (`BuildSliderEntries` 0x0080ADA0), so the game gives no other.
 pub fn apply_slider_values(race_gender: u8, value: impl Fn(u8) -> Option<f32>) -> Vec<(&'static str, f32)> {
     let shapes = &EYE_SHAPES[usize::from(race_gender.min(5))];
     let noses = NOSE_SHAPES[usize::from(race_gender.min(5))];
