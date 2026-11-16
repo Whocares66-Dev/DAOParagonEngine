@@ -346,6 +346,11 @@ impl Platform {
     /// 0x00414630 read with GetClipCursor or `ClipCursorToWindow` wrote while held) is given back, else none
     /// (0x00414709-0x00414717); the cursor is shown and the hold cleared (0x00414737-0x0041473F). Not held, nothing
     /// (0x00414703). The grab mode to apply, if any: the cursor is shown exactly when one is returned.
+    ///
+    /// Left to the window: the raw input device's point written back from +0x94, the last WM_MOUSEMOVE client point
+    /// (`SetHeldCursorPoint` 0x0087DF00 on the device `Input::DeviceStates::Get` 0x00402C30 and `GetRawInputDevice`
+    /// 0x004145A0 find, 0x0041471D-0x00414732). The window's cursor is that point, and
+    /// [`crate::input::bindings::held_cursor_point`] answers it again once `held` is clear, so no copy is kept here.
     pub fn release_cursor(&self, held: &mut bool) -> Option<CursorClip> {
         std::mem::take(held).then_some(if self.clipped {
             CursorClip::Confined
@@ -10513,6 +10518,17 @@ mod tests {
         assert_eq!(p.pump_cursor(true), None);
         let mut held = true;
         assert_eq!(p.release_cursor(&mut held), Some(CursorClip::Confined));
+    }
+
+    /// A clip `UnclipCursor` (0x004139A0) let go of while held (+0x5D cleared at 0x004139B7, no `ClipCursor`) is not
+    /// given back: the release reads the mark, not the rect kept at +0x34, and frees the cursor (0x00414715).
+    #[test]
+    fn a_clip_let_go_while_held_is_not_given_back_by_the_release() {
+        let mut p = platform(false, true);
+        let mut held = true;
+        assert_eq!(p.pump_cursor(held), None);
+        assert_eq!(p.release_cursor(&mut held), Some(CursorClip::None));
+        assert!(!held);
     }
 
     /// WM_MOVE, WM_SIZE and WM_SETFOCUS on a full-screen platform: vtable +0x2C (0x00414B70-0x00414B81), the cursor
