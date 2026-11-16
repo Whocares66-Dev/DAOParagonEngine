@@ -563,7 +563,13 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
     match name {
         "UnselectPartyMember" | "UnselectPartyMemberMessage" => {
             if let Ok(slot) = args.trim().parse::<usize>()
-                && !crate::screens::picker_unselect_slot(world, &mut picker.chosen, status, slot)
+                && !crate::screens::handle_message_unselect_party_member_message(
+                    world,
+                    &mut picker.chosen,
+                    &picker.locked,
+                    status,
+                    slot,
+                )
             {
                 // Nothing deselected: the Click (0x00767100).
                 t.gui_sounds.push(crate::screens::PICKER_CLICK);
@@ -571,7 +577,7 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
         }
         "ClearPartyPicker" | "ClearPartyPickerMessage" => {
             // A Click for each slot that deselected nothing (0x00767284).
-            let clicks = crate::screens::picker_clear(world, &mut picker.chosen, status);
+            let clicks = crate::screens::picker_clear(world, &mut picker.chosen, &picker.locked, status);
             t.gui_sounds
                 .extend(std::iter::repeat_n(crate::screens::PICKER_CLICK, clicks));
         }
@@ -1144,6 +1150,64 @@ mod tests {
         assert!(world.take_due_for_test().is_empty());
         let covers = t.pushed.iter().filter(|s| **s == Screen::FadeToBlackLoading).count();
         assert_eq!(covers, 1);
+    }
+
+    /// A picker whose chosen are the hero and one ACTIVE follower (slot 1), with the status given.
+    fn unselect_scene(status: i32) -> (World, Tree, u32) {
+        let mut world = World::default();
+        let area = world.module();
+        let follower = world.add(
+            crate::world::ObjectType::Creature,
+            "morrigan",
+            "morrigan",
+            area,
+            Vec3::ZERO,
+        );
+        crate::party::set_follower_state(&mut world, follower, crate::party::ACTIVE);
+        world.interface.party_picker = status;
+        let t = Tree {
+            picker: Some(PickerView {
+                chosen: vec![world.hero(), follower],
+                locked: vec![world.hero()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        (world, t, follower)
+    }
+
+    fn unselect(t: &mut Tree, world: &mut World, slot: usize) -> bool {
+        message(
+            &format!("GameModeController.UnselectPartyMemberMessage {slot}"),
+            t,
+            world,
+            &mut Vec::new(),
+        )
+    }
+
+    /// 0x007671D0 then 0x00767214: a deselect plays no Click, and the message is handled.
+    #[test]
+    fn unselect_party_member_0x00767100_deselect_plays_no_click() {
+        let (mut world, mut t, _) = unselect_scene(crate::screens::PP_GUI_STATUS_USE);
+        assert!(unselect(&mut t, &mut world, 1));
+        assert!(t.gui_sounds.is_empty());
+        assert_eq!(t.picker.as_ref().unwrap().chosen, [world.hero()]);
+    }
+
+    /// 0x007671DA to 0x007671FE: where nothing is deselected (the status not USE, a free slot, the leader's) the Click
+    /// (`PlayGUISound(0x40, "Click")`) plays, and the message is still handled (`MOV AL, 0x1` at 0x00767214).
+    #[test]
+    fn unselect_party_member_0x00767100_clicks_where_nothing_is_deselected_and_is_handled() {
+        for (status, slot) in [
+            (1, 1),
+            (crate::screens::PP_GUI_STATUS_USE, 2),
+            (crate::screens::PP_GUI_STATUS_USE, 0),
+        ] {
+            let (mut world, mut t, follower) = unselect_scene(status);
+            assert!(unselect(&mut t, &mut world, slot));
+            assert_eq!(t.gui_sounds, [crate::screens::PICKER_CLICK]);
+            assert_eq!(t.picker.as_ref().unwrap().chosen, [world.hero(), follower]);
+        }
     }
 
     /// The picker's own messages are taken only while its view is up; `ShowPartyPicker` always is, its handler (0x007183A0)

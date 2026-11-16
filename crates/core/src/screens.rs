@@ -161,15 +161,26 @@ pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who:
     if status != PP_GUI_STATUS_USE || !togglable(world, who) {
         return false;
     }
-    if let Some(at) = chosen.iter().position(|&c| c == who) {
-        chosen[at] = PICKER_FREE;
-        while chosen.last() == Some(&PICKER_FREE) {
-            chosen.pop();
-        }
-        true
+    if chosen.contains(&who) {
+        deselect_entry(chosen, who)
     } else {
         select_entry(world, chosen, who)
     }
+}
+
+/// `GameModePartyPicker::DeselectEntry` (0x007661B0): a chosen entry (its +8 of 1, 0x007661CE) made available (2), its slot of
+/// the four given -1 ([`PICKER_FREE`]; the slots after it do not move, and free slots at the end are past the chosen
+/// list's end) and the count (+0xA2) one less. Whether it was chosen. The pose, the sound set and the tint follow the entry's
+/// state on the host's stage.
+fn deselect_entry(chosen: &mut Vec<u32>, who: u32) -> bool {
+    let Some(at) = chosen.iter().position(|&c| c == who) else {
+        return false;
+    };
+    chosen[at] = PICKER_FREE;
+    while chosen.last() == Some(&PICKER_FREE) {
+        chosen.pop();
+    }
+    true
 }
 
 /// `GameModePartyPicker::SelectEntry` (0x00766040): nothing where four are chosen already (the count +0xA2, `JGE` at
@@ -194,10 +205,31 @@ pub fn select_entry(world: &mut World, chosen: &mut Vec<u32>, who: u32) -> bool 
     true
 }
 
-/// A portrait's click (UnselectPartyMember `slot`): the one in that slot.
-pub fn picker_unselect_slot(world: &mut World, chosen: &mut Vec<u32>, status: i32, slot: usize) -> bool {
+/// `GameModePartyPicker::HandleMessage_UnselectPartyMemberMessage` (0x00767100), a portrait's click (UnselectPartyMember
+/// `slot`): only while the status (`Party.PartyPickerGUIStatus`, party +0x74) is [`PP_GUI_STATUS_USE`] (0x0076713E), the
+/// entry whose slot (+0x24) is the message's (+4, 0x007671B1), when it is not the party leader's (the entry's +0x10,
+/// 0x007671BC, [`crate::party::leader`] as `BuildEntries` marks it) and its state (+8) is chosen (1, 0x007671C2: not
+/// locked, [`picker_state`]), is deselected ([`deselect_entry`], `DeselectEntry` at 0x007671D3). True where one was; where
+/// none was the handler plays [`PICKER_CLICK`] (0x007671FE), which the caller does. The handler answers handled either way
+/// (`MOV AL, 0x1` at 0x00767214).
+pub fn handle_message_unselect_party_member_message(
+    world: &World,
+    chosen: &mut Vec<u32>,
+    locked: &[u32],
+    status: i32,
+    slot: usize,
+) -> bool {
+    if status != PP_GUI_STATUS_USE {
+        return false;
+    }
     match chosen.get(slot).copied() {
-        Some(who) if who != PICKER_FREE => picker_toggle(world, chosen, status, who),
+        Some(who)
+            if who != PICKER_FREE
+                && who != crate::party::leader(world)
+                && picker_state(world, chosen, locked, who) == ACTIVE =>
+        {
+            deselect_entry(chosen, who)
+        }
         _ => false,
     }
 }
@@ -209,9 +241,9 @@ pub const PICKER_CLICK: i32 = 0x40;
 /// Remove All (`HandleMessage_ClearPartyPickerMessage` 0x00767230): the unselect of slots 0 to 3 in turn; the hero and the
 /// locked stay, and the others' slots are left free. Answers how many slots deselected nothing, each of which plays
 /// [`PICKER_CLICK`] (the unselect handler's, called per slot at 0x00767284).
-pub fn picker_clear(world: &mut World, chosen: &mut Vec<u32>, status: i32) -> usize {
+pub fn picker_clear(world: &World, chosen: &mut Vec<u32>, locked: &[u32], status: i32) -> usize {
     (0..PICKER_MOST)
-        .filter(|&slot| !picker_unselect_slot(world, chosen, status, slot))
+        .filter(|&slot| !handle_message_unselect_party_member_message(world, chosen, locked, status, slot))
         .count()
 }
 
@@ -571,7 +603,7 @@ mod tests {
     #[test]
     fn a_click_toggles_states_1_and_2_only_while_the_status_is_use() {
         let (mut w, hero, [alistair, morrigan, leliana, sten, jowan]) = scene();
-        let (mut chosen, _) = picker_start(&w);
+        let (mut chosen, locked) = picker_start(&w);
         for never in [alistair, hero, jowan] {
             assert!(!picker_toggle(&mut w, &mut chosen, 2, never));
         }
@@ -587,8 +619,14 @@ mod tests {
         assert_eq!(chosen.len(), 4);
         assert!(!picker_toggle(&mut w, &mut chosen, 2, sten));
         // A portrait's click, and Remove All leaving the hero and the locked.
-        assert!(picker_unselect_slot(&mut w, &mut chosen, 2, 2));
-        picker_clear(&mut w, &mut chosen, 2);
+        assert!(handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            2,
+            2
+        ));
+        picker_clear(&w, &mut chosen, &locked, 2);
         assert_eq!(chosen, [hero, alistair]);
     }
 
@@ -596,16 +634,28 @@ mod tests {
     fn a_deselected_slot_stays_free_and_the_next_selected_takes_it() {
         // SelectEntry 0x00766040 takes the first free of four slots; DeselectEntry 0x007661B0 writes -1 and moves nothing.
         let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
-        let (mut chosen, _) = picker_start(&w);
+        let (mut chosen, locked) = picker_start(&w);
         assert_eq!(chosen, [hero, alistair, morrigan]);
         assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
         assert!(picker_toggle(&mut w, &mut chosen, 2, leliana));
         assert!(picker_toggle(&mut w, &mut chosen, 2, sten));
         assert_eq!(chosen, [hero, alistair, leliana, sten]);
         // Leliana goes: her slot stays, and Morrigan, chosen again, takes it, not the end.
-        assert!(picker_unselect_slot(&mut w, &mut chosen, 2, 2));
+        assert!(handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            2,
+            2
+        ));
         assert_eq!(chosen, [hero, alistair, PICKER_FREE, sten]);
-        assert!(!picker_unselect_slot(&mut w, &mut chosen, 2, 2));
+        assert!(!handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            2,
+            2
+        ));
         assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
         assert_eq!(chosen, [hero, alistair, morrigan, sten]);
     }
@@ -734,13 +784,19 @@ mod tests {
     #[test]
     fn deselect_entry_0x007661b0_makes_room_for_the_next_selection_in_its_slot() {
         let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
-        let (mut chosen, _) = picker_start(&w);
+        let (mut chosen, locked) = picker_start(&w);
         assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
         assert!(
             !picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, sten),
             "four chosen"
         );
-        assert!(picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 2));
+        assert!(handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            2
+        ));
         assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, sten));
         assert_eq!(chosen, [hero, alistair, sten, leliana]);
         assert!(!chosen.contains(&morrigan));
@@ -750,11 +806,29 @@ mod tests {
     #[test]
     fn deselect_entry_0x007661b0_leaves_a_slot_with_no_chosen_entry_alone() {
         let (mut w, hero, [alistair, morrigan, _, _, _]) = scene();
-        let (mut chosen, _) = picker_start(&w);
-        assert!(picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 2));
+        let (mut chosen, locked) = picker_start(&w);
+        assert!(handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            2
+        ));
         assert_eq!(chosen, [hero, alistair]);
-        assert!(!picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 2));
-        assert!(!picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 3));
+        assert!(!handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            2
+        ));
+        assert!(!handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            3
+        ));
         assert_eq!(chosen, [hero, alistair]);
         assert!(!chosen.contains(&morrigan));
     }
@@ -765,13 +839,163 @@ mod tests {
     fn deselect_entry_0x007661b0_renders_no_portrait() {
         let (mut w, _, [alistair, morrigan, leliana, _, _]) = scene();
         assert!(!crate::party::in_camp(&w));
-        let (mut chosen, _) = picker_start(&w);
+        let (mut chosen, locked) = picker_start(&w);
         assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
         w.interface.portraits_to_render.clear();
         assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
-        assert!(picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 3));
+        assert!(handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            3
+        ));
         assert!(w.interface.portraits_to_render.is_empty());
         assert!(!chosen.contains(&leliana) && chosen.contains(&alistair));
+    }
+
+    /// 0x0076713E: while the status is not USE (2) nothing is deselected, a chosen follower's slot included.
+    #[test]
+    fn unselect_party_member_0x00767100_deselects_nothing_unless_the_status_is_use() {
+        let (w, hero, [alistair, morrigan, _, _, _]) = scene();
+        let (mut chosen, locked) = picker_start(&w);
+        for status in [0, 1, 3] {
+            assert!(!handle_message_unselect_party_member_message(
+                &w,
+                &mut chosen,
+                &locked,
+                status,
+                2
+            ));
+        }
+        assert_eq!(chosen, [hero, alistair, morrigan]);
+    }
+
+    /// 0x007671B1 to 0x007671D3: the entry in the message's slot, chosen and not the leader's, is deselected (DeselectEntry):
+    /// its slot is freed and the slots after it do not move.
+    #[test]
+    fn unselect_party_member_0x00767100_deselects_the_chosen_entry_in_the_slot() {
+        let (mut w, hero, [alistair, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, locked) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
+        assert_eq!(chosen, [hero, alistair, morrigan, leliana]);
+        assert!(handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            2
+        ));
+        assert_eq!(chosen, [hero, alistair, PICKER_FREE, leliana]);
+    }
+
+    /// The loop at 0x00767150 finds no entry in a free slot or one past the chosen: nothing is deselected.
+    #[test]
+    fn unselect_party_member_0x00767100_deselects_nothing_in_an_empty_slot() {
+        let (w, hero, [alistair, morrigan, _, _, _]) = scene();
+        let (mut chosen, locked) = picker_start(&w);
+        assert!(!handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            3
+        ));
+        assert!(handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            2
+        ));
+        assert!(!handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            2
+        ));
+        assert_eq!(chosen, [hero, alistair]);
+        assert!(!chosen.contains(&morrigan));
+    }
+
+    /// 0x007671BC: the party leader's entry (its +0x10, set from GetPartyLeader) is never deselected; the hero is not
+    /// spared by being the hero when another leads.
+    #[test]
+    fn unselect_party_member_0x00767100_spares_the_leader_not_the_hero() {
+        let (mut w, hero, [alistair, morrigan, _, _, _]) = scene();
+        // The hero leads: its slot deselects nothing.
+        let (mut chosen, locked) = picker_start(&w);
+        assert!(!handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            0
+        ));
+        assert_eq!(chosen[0], hero);
+        // Morrigan leads: her slot deselects nothing, the hero's does.
+        w.party_state.leader = morrigan;
+        let mut chosen = vec![hero, alistair, morrigan];
+        let locked = [alistair];
+        assert!(!handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            2
+        ));
+        assert!(handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            0
+        ));
+        assert_eq!(chosen, [PICKER_FREE, alistair, morrigan]);
+    }
+
+    /// 0x007671C2: a locked entry (state 7, not 1) is never deselected.
+    #[test]
+    fn unselect_party_member_0x00767100_spares_a_locked_entry() {
+        let (w, hero, [alistair, morrigan, _, _, _]) = scene();
+        let (mut chosen, locked) = picker_start(&w);
+        assert!(locked.contains(&alistair));
+        assert!(!handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            1
+        ));
+        assert_eq!(chosen, [hero, alistair, morrigan]);
+    }
+
+    /// DeselectEntry writes only the picker's copy (+8): the follower's own state is unchanged and no portrait is rendered.
+    #[test]
+    fn unselect_party_member_0x00767100_changes_only_the_pickers_choice() {
+        let (mut w, _, [_, morrigan, _, _, _]) = scene();
+        let (mut chosen, locked) = picker_start(&w);
+        w.interface.portraits_to_render.clear();
+        assert!(handle_message_unselect_party_member_message(
+            &w,
+            &mut chosen,
+            &locked,
+            PP_GUI_STATUS_USE,
+            2
+        ));
+        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// Remove All (0x00767230) runs this handler for slots 0 to 3: the hero (the leader) and the locked stay, and the
+    /// three slots that deselect nothing are the clicks.
+    #[test]
+    fn clear_party_picker_0x00767230_runs_the_unselect_for_each_slot() {
+        let (w, hero, [alistair, _, _, _, _]) = scene();
+        let (mut chosen, locked) = picker_start(&w);
+        assert_eq!(picker_clear(&w, &mut chosen, &locked, PP_GUI_STATUS_USE), 3);
+        assert_eq!(chosen, [hero, alistair]);
     }
 
     fn tags(t: &[&str]) -> Vec<String> {

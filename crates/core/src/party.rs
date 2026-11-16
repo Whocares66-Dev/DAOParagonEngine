@@ -12734,8 +12734,8 @@ mod party_tests {
     #[test]
     fn clear_party_picker_0x00767230_clicks_for_each_slot_left_alone() {
         let (mut w, _) = world();
-        let (mut chosen, _) = crate::screens::picker_start(&w);
-        assert_eq!(crate::screens::picker_clear(&mut w, &mut chosen, 1), 4);
+        let (mut chosen, locked) = crate::screens::picker_start(&w);
+        assert_eq!(crate::screens::picker_clear(&w, &mut chosen, &locked, 1), 4);
         assert_eq!(crate::screens::PICKER_CLICK, 0x40);
     }
 
