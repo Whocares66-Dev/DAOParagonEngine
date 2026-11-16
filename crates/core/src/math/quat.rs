@@ -308,8 +308,9 @@ impl Quat {
     /// off-diagonal term a doubled sum or difference of two products and each diagonal one 1 less a doubled sum of two
     /// squares. The quaternion is taken as given, not normalised: one that is not unit scales as well as turns. The nine
     /// products of two components are each stored as a float (0x004CB6DB to 0x004CB729); the sums, doublings and products
-    /// with `v` after stay in the x87's width, each row summed x term, y term, z term (z, x, y for the last row), and each
-    /// component is rounded to a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2).
+    /// with `v` after stay in the x87's width, the doubling by the double at 0x00AE7108 before the product with `v`. Each
+    /// row is summed in the exe's order (x: the `v.x`, `v.y`, `v.z` terms; y: `v.y`, `v.x`, `v.z`; z: `v.x`, `v.y`,
+    /// `v.z`) and each component is rounded to a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2).
     pub fn rotate(self, v: Vec3) -> Vec3 {
         let Self { x, y, z, w } = self;
         let wide = |a: f32, b: f32| f64::from(a * b);
@@ -865,8 +866,7 @@ mod tests {
     }
 
     /// 0x004CB6D0: the products of two components each stored as a float (0x004CB6DB..0x004CB729), the rest in the x87's
-    /// width, each row summed in the exe's order and stored as a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2). Its
-    /// axes are those `GetXAxis`, `GetYAxis` and `GetZAxis` give (0x004CBCE0, 0x004CBD30, 0x004CBD80).
+    /// width, each row summed in the exe's order and stored as a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2).
     #[test]
     fn rotate_vector_is_the_matrix_rounded_once_in_the_exes_order() {
         let q = Quat::from_xyzw(0.1, -0.7, 0.3, 0.64);
@@ -884,6 +884,12 @@ mod tests {
             [r.x.to_bits(), r.y.to_bits(), r.z.to_bits()],
             [x.to_bits(), y.to_bits(), z.to_bits()]
         );
+    }
+
+    /// 0x004CB6D0: the unit axes turned are the matrix's columns, the ones `GetXAxis`, `GetYAxis` and `GetZAxis` give
+    /// (0x004CBCE0, 0x004CBD30, 0x004CBD80).
+    #[test]
+    fn rotate_vector_of_the_unit_axes_gives_the_quaternions_axes() {
         let unit = Quat::from_yaw_pitch_roll(40.0, -25.0, 10.0);
         assert!((unit.rotate(Vec3::X) - unit.x_axis()).length() < 1e-6);
         assert!((unit.rotate(Vec3::Y) - unit.y_axis()).length() < 1e-6);
