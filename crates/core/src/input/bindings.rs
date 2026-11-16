@@ -1787,6 +1787,57 @@ mod tests {
         assert_eq!(keys.get(Action::ToggleJournal, 0), j);
     }
 
+    /// A refused key (0x00894D30) marks no slot changed: `SaveToConfig` 0x00895980 after it writes nothing.
+    #[test]
+    fn set_key_0x00894cc0_refusal_marks_nothing_changed() {
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, InputWord::key(J)).is_some());
+        let saved = keys.save_to_config("");
+        assert_eq!(
+            keys.set_key(Action::ToggleJournal, 1, InputWord::mouse(mouse::MOVE_X)),
+            None
+        );
+        assert_eq!(keys.get(Action::ToggleJournal, 1), InputWord::NONE);
+        assert_eq!(keys.save_to_config(&saved), saved, "nothing changed");
+    }
+
+    /// A key taken (0x00894D59): the given slot holds it and is marked changed (`GroupedInputs::SetKey` 0x00893A40), the
+    /// other slot is left; SetKey answers true (0x00894E9A).
+    #[test]
+    fn set_key_0x00894cc0_sets_the_slot_and_marks_it_changed() {
+        let mut keys = ActionKeys::default();
+        let (j, f1) = (InputWord::key(J), InputWord::key(F1));
+        assert!(keys.set_key(Action::ToggleJournal, 0, f1).is_some());
+        let saved = keys.save_to_config("");
+        assert!(keys.set_key(Action::ToggleJournal, 1, j).is_some());
+        assert_eq!(keys.get(Action::ToggleJournal, 1), j);
+        assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
+        assert_eq!(
+            keys.save_to_config(&saved),
+            write_ini_value(&saved, INI_SECTION, "ToggleJournal_1", &ini_text(j)),
+            "only the slot set is written"
+        );
+    }
+
+    /// The report reaches `RemappingError` only through `HandleRawInput` 0x00894ED0, which asks for it (0x00894D5E): a set
+    /// key records it and ends the remapping; a refused key records nothing and leaves it waiting.
+    #[test]
+    fn set_key_0x00894cc0_report_goes_to_remapping_error_only_when_set() {
+        let mut keys = ActionKeys::default();
+        let f1 = InputWord::key(F1);
+        assert!(keys.set_key(Action::SelectPartyMember1, 0, f1).is_some());
+        let mut remap = Remapping::default();
+        remap.enable(Action::ToggleJournal, 0);
+        assert!(!remap.raw_input(&mut keys, InputWord::mouse(mouse::MOVE_X)));
+        assert_eq!(remap.error, None);
+        assert!(remap.is_on());
+        assert!(remap.raw_input(&mut keys, f1));
+        assert_eq!(remap.error, Some(Report::Cleared(Action::SelectPartyMember1)));
+        assert!(!remap.is_on());
+        assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
+        assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
+    }
+
     /// The report's text (0x00894E1E): the losing action's description, a space (0x00AF0CA4) and "cleared" (0x5EAB5); else
     /// "Key remapped" (0x5EAB4).
     #[test]
