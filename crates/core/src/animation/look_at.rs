@@ -2362,16 +2362,16 @@ mod tests {
     /// past either end, it is the sweep's start or its end.
     #[test]
     fn normalized_to_clip_time_0x007f53c0_update_hands_it_the_yaws_place() {
+        let cfg = PartConfig::shipped()[HEAD];
+        // The sweep the controller holds for 6 s clips (`StartClips` 0x007F5A20).
+        let sweep = start_clips_sweep_length(cfg.rows[0], 6.0);
         let at = |yaw: f32| {
-            let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+            let mut c = Controller::new(cfg, Some(6.0));
             c.update(10.0, turn_of((yaw.to_radians(), 0.0)));
             c.clip_time()
         };
-        assert_eq!(at(0.0), normalized_to_clip_time(sweep_of_six(), 0.5));
-        let (start, end) = (
-            normalized_to_clip_time(sweep_of_six(), 0.0),
-            normalized_to_clip_time(sweep_of_six(), 1.0),
-        );
+        assert_eq!(at(0.0), normalized_to_clip_time(sweep, 0.5));
+        let (start, end) = (normalized_to_clip_time(sweep, 0.0), normalized_to_clip_time(sweep, 1.0));
         let (left, right) = (at(-90.0), at(90.0));
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
         assert!(
