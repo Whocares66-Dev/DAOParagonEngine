@@ -72,7 +72,7 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::OBJECT_INVALID;
 use paragon_core::targeting_rules::valid_target;
-use paragon_core::targeting_rules::{Order, on_caster, order_off_caster};
+use paragon_core::targeting_rules::{CursorPick, Order, on_caster, order_off_caster};
 
 /// abi_* (Abilities), ranges.gda and vfx_persistent: their worksheets (m2da_base).
 const ABILITIES: i32 = 1;
@@ -620,32 +620,31 @@ fn click(
     if over.over && portrait.is_none() {
         return;
     }
-    let talks = talks.as_deref();
-    let use_on =
-        |world: &mut ScriptWorld,
-         cache: &mut crate::scripting::ScriptCache,
-         targeting: &mut AbilityTargeting,
-         target: u32,
-         point: Option<Vec3>| { pick_for_aim(world, &install.0, cache, talks, targeting, &aim, target, point) };
-    if let Some(id) = portrait {
-        if valid_target(w, id, aim.target_type) {
-            use_on(&mut world, &mut cache, &mut targeting, id, None);
-        }
-        return;
-    }
-    if let Some(id) = pick.object().filter(|id| valid_target(w, *id, aim.target_type)) {
-        use_on(&mut world, &mut cache, &mut targeting, id, None);
-        return;
-    }
-    let Some(mut point) = pick.point(w) else { return };
-    if aim.shape == AimShape::Cone
-        && let Some(from) = w.get(aim.caster).map(|o| o.position.glam())
-        // CALL 0x0067A000 at 0x00711886.
-        && paragon_core::distance_2d(point.core(), from.core()) > aim.reach
-    {
-        point = from + (point - from).normalize_or_zero() * aim.reach;
-    }
-    use_on(&mut world, &mut cache, &mut targeting, OBJECT_INVALID, Some(point));
+    let picked = paragon_core::targeting_rules::perform_ability_on_target_under_cursor_message(
+        w,
+        aim.target_type,
+        aim.shape,
+        aim.caster,
+        aim.reach,
+        portrait,
+        pick.object(),
+        pick.point(w).map(|p| p.core()),
+    );
+    let (target, point) = match picked {
+        Some(CursorPick::Object(id)) => (id, None),
+        Some(CursorPick::Point(p)) => (OBJECT_INVALID, Some(p.glam())),
+        None => return,
+    };
+    pick_for_aim(
+        &mut world,
+        &install.0,
+        &mut cache,
+        talks.as_deref(),
+        &mut targeting,
+        &aim,
+        target,
+        point,
+    );
 }
 
 /// `UpdateAim` (0x00710F80) and 0x00710B90: the mark, and what is inside the area.

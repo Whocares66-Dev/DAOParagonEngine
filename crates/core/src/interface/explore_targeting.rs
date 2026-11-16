@@ -318,6 +318,55 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
     crate::input::cursor::STANDARD
 }
 
+/// What the aim's click picks ([`perform_ability_on_target_under_cursor_message`]): an object, which the ability is used on
+/// (its point the zero vector) or the script's event is delivered with (its position, +0x120); or a point on nothing,
+/// target -1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CursorPick {
+    Object(u32),
+    Point(Vec3),
+}
+
+/// `GameModeExplore::HandleMessage_PerformAbilityOnTargetUnderCursorMessage` (0x007116C0): what the aim's click picks,
+/// which the host then uses (`UseAbility` 0x00711680) or delivers (`DeliverTargetEvent` 0x0070D8D0, then `EndTargeting`).
+///
+/// - A portrait's creature (`GUITargetedPlayer` 0x00C35FF0) that `GetObjectById` finds decides alone: picked where
+///   [`valid_target`] (0x0070D550) takes it for `target_type` (`GetAimTargetType` 0x0070ABE0), else nothing (0x00711703).
+/// - Else the cursor object (+0xCC) where `AimObjectValid` (0x0070F090, [`valid_target`]) takes it. The exe goes on to the
+///   point after (0x00711800), but the use's or the delivery's end has reset the aim (`ResetAbilityTargeting` 0x0070AB60
+///   zeroes the ability +0x40, the request +0x54 and the shape +0x14), so the point is used for nothing.
+/// - Else the pick's point (+0xD0), none with nothing under the cursor (0x00711802). A cone's (`shape` 2, 0x00711808) is
+///   brought back to `reach` (abi_base `Range`'s ranges.gda `PrimaryRange`, 0x00711841 and 0x00711860) from the caster
+///   where its ground distance (`Distance2D` 0x0067A000) is above it (`FCOM`, `TEST AH,5` / `JP` at 0x00711898: not on
+///   equal nor on a NaN): the caster's position plus the 3D way to the point made unit (`Vector3::Normalized` 0x00451A30)
+///   and scaled (`Vector3::Scale3` 0x008D8B00) to the reach (0x0071189D to 0x007118DA). No caster, as a script's request
+///   has none: the point as picked (0x00711878).
+pub fn perform_ability_on_target_under_cursor_message(
+    w: &World,
+    target_type: i32,
+    shape: AimShape,
+    caster: u32,
+    reach: f32,
+    portrait: Option<u32>,
+    cursor: Option<u32>,
+    point: Option<Vec3>,
+) -> Option<CursorPick> {
+    if let Some(id) = portrait.filter(|id| w.get(*id).is_some()) {
+        return valid_target(w, id, target_type).then_some(CursorPick::Object(id));
+    }
+    if let Some(id) = cursor.filter(|id| valid_target(w, *id, target_type)) {
+        return Some(CursorPick::Object(id));
+    }
+    let point = point?;
+    let from = (shape == AimShape::Cone)
+        .then(|| w.get(caster).map(|o| o.position))
+        .flatten();
+    Some(CursorPick::Point(match from {
+        Some(from) if crate::distance_2d(point, from) > reach => from + (point - from).normalized() * reach,
+        _ => point,
+    }))
+}
+
 /// Where `UpdateAim` (0x00710F80) puts the aim's mark (`g_aimRing` 0x00C0679C): its visual-effect row, its centre
 /// (0x00C35F80) and, a cone's, its direction (0x00C35F90).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1234,5 +1283,200 @@ mod tests {
         assert_eq!(on_me.direction, Some(Vec3::X));
         let near = update_aim(true, AimShape::Cone, Vec3::new(2.0005, 3.0, 0.0), me, None).unwrap();
         assert_eq!(near.direction, Some(Vec3::X));
+    }
+
+    /// A world with a caster creature at (1, 1, 0) and two placeables, which [`TARGET_PLACEABLE`] takes and
+    /// [`TARGET_HOSTILE`] does not.
+    fn click_world() -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let area = w.module();
+        let caster = w.add(ObjectType::Creature, "caster", "caster", area, Vec3::new(1.0, 1.0, 0.0));
+        let a = w.add(ObjectType::Placeable, "a", "a", area, Vec3::new(4.0, 0.0, 0.0));
+        let b = w.add(ObjectType::Placeable, "b", "b", area, Vec3::new(0.0, 4.0, 0.0));
+        (w, caster, a, b)
+    }
+
+    /// The click (0x007116C0) with a circle's aim of reach 5 for `caster`.
+    fn clicked(
+        w: &World,
+        target_type: i32,
+        caster: u32,
+        portrait: Option<u32>,
+        cursor: Option<u32>,
+        point: Option<Vec3>,
+    ) -> Option<CursorPick> {
+        perform_ability_on_target_under_cursor_message(
+            w,
+            target_type,
+            AimShape::Circle,
+            caster,
+            5.0,
+            portrait,
+            cursor,
+            point,
+        )
+    }
+
+    /// 0x007116D3 to 0x00711740: a portrait's creature that ValidTarget takes is picked, before the cursor object and
+    /// the point.
+    #[test]
+    fn perform_ability_on_target_under_cursor_message_0x007116c0_picks_a_taken_portrait_first() {
+        let (w, caster, a, b) = click_world();
+        let point = Some(Vec3::new(2.0, 2.0, 0.0));
+        assert_eq!(
+            clicked(&w, TARGET_PLACEABLE, caster, Some(a), Some(b), point),
+            Some(CursorPick::Object(a))
+        );
+    }
+
+    /// 0x00711703: a portrait's creature that ValidTarget refuses picks nothing; the cursor object and the point, both
+    /// good, are not looked at.
+    #[test]
+    fn perform_ability_on_target_under_cursor_message_0x007116c0_a_refused_portrait_picks_nothing() {
+        let (mut w, caster, a, _) = click_world();
+        let area = w.module();
+        let ground = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+        let point = Some(Vec3::new(2.0, 2.0, 0.0));
+        assert_eq!(clicked(&w, TARGET_HOSTILE, caster, Some(a), Some(ground), point), None);
+    }
+
+    /// 0x0071175D: a script's request (no ability, no caster, no reach) takes the same portrait pick, the host delivering
+    /// it with the object's position. A portrait id that finds no object (`GetObjectById` null, 0x007116E8) is passed over
+    /// to the cursor object.
+    #[test]
+    fn perform_ability_on_target_under_cursor_message_0x007116c0_a_scripts_request_picks_the_portrait_alike() {
+        let (w, _, a, b) = click_world();
+        let script = |portrait| {
+            perform_ability_on_target_under_cursor_message(
+                &w,
+                TARGET_PLACEABLE,
+                AimShape::Creature,
+                OBJECT_INVALID,
+                0.0,
+                portrait,
+                Some(b),
+                Some(Vec3::new(2.0, 2.0, 0.0)),
+            )
+        };
+        assert_eq!(script(Some(a)), Some(CursorPick::Object(a)));
+        assert_eq!(script(Some(9999)), Some(CursorPick::Object(b)));
+    }
+
+    /// 0x00711772 to 0x007117C8: with no portrait the cursor object AimObjectValid takes is picked, not the point; one it
+    /// refuses gives way to the point.
+    #[test]
+    fn perform_ability_on_target_under_cursor_message_0x007116c0_picks_a_taken_cursor_object_over_the_point() {
+        let (w, caster, a, _) = click_world();
+        let point = Vec3::new(2.0, 2.0, 0.0);
+        assert_eq!(
+            clicked(&w, TARGET_PLACEABLE, caster, None, Some(a), Some(point)),
+            Some(CursorPick::Object(a))
+        );
+        assert_eq!(
+            clicked(&w, TARGET_HOSTILE, caster, None, Some(a), Some(point)),
+            Some(CursorPick::Point(point))
+        );
+    }
+
+    /// 0x00711800 to 0x00711904: with no portrait and no cursor object taken, the pick's point with no target.
+    #[test]
+    fn perform_ability_on_target_under_cursor_message_0x007116c0_falls_to_the_picks_point() {
+        let (w, caster, _, _) = click_world();
+        let point = Vec3::new(2.0, 3.0, 0.5);
+        assert_eq!(
+            clicked(&w, TARGET_PLACEABLE, caster, None, None, Some(point)),
+            Some(CursorPick::Point(point))
+        );
+    }
+
+    /// 0x0071189D to 0x007118DA: a cone's point beyond its reach on the ground is brought back along the 3D way from the
+    /// caster to the reach: caster (1, 1, 0), point (1, 11, 0) and reach 4 give (1, 5, 0); the height is in the way.
+    #[test]
+    fn perform_ability_on_target_under_cursor_message_0x007116c0_brings_a_cones_far_point_to_its_reach() {
+        let (w, caster, _, _) = click_world();
+        let cone = |point: Vec3| {
+            perform_ability_on_target_under_cursor_message(
+                &w,
+                TARGET_PLACEABLE,
+                AimShape::Cone,
+                caster,
+                4.0,
+                None,
+                None,
+                Some(point),
+            )
+        };
+        assert_eq!(
+            cone(Vec3::new(1.0, 11.0, 0.0)),
+            Some(CursorPick::Point(Vec3::new(1.0, 5.0, 0.0)))
+        );
+        // 3D: (0, 3, 4) from the caster, 2D distance 3 above a reach of 2: two fifths of the way, (0, 1.2, 1.6).
+        let Some(CursorPick::Point(p)) = perform_ability_on_target_under_cursor_message(
+            &w,
+            TARGET_PLACEABLE,
+            AimShape::Cone,
+            caster,
+            2.0,
+            None,
+            None,
+            Some(Vec3::new(1.0, 4.0, 4.0)),
+        ) else {
+            panic!("a point");
+        };
+        assert!((p - Vec3::new(1.0, 2.2, 1.6)).length() < 1e-5, "{p:?}");
+    }
+
+    /// TEST AH,5 / JP at 0x00711898: a cone's point within its reach, or at it exactly, is kept as picked; a cone with no
+    /// caster (0x00711878) too.
+    #[test]
+    fn perform_ability_on_target_under_cursor_message_0x007116c0_keeps_a_cones_point_within_or_at_reach() {
+        let (w, caster, _, _) = click_world();
+        let cone = |caster: u32, point: Vec3| {
+            perform_ability_on_target_under_cursor_message(
+                &w,
+                TARGET_PLACEABLE,
+                AimShape::Cone,
+                caster,
+                4.0,
+                None,
+                None,
+                Some(point),
+            )
+        };
+        for point in [Vec3::new(1.0, 3.0, 9.0), Vec3::new(1.0, 5.0, 0.0)] {
+            assert_eq!(cone(caster, point), Some(CursorPick::Point(point)));
+        }
+        let far = Vec3::new(1.0, 50.0, 0.0);
+        assert_eq!(cone(OBJECT_INVALID, far), Some(CursorPick::Point(far)));
+    }
+
+    /// 0x00711823: only a cone (shape 2) is brought to its reach; a circle's or a creature-shaped aim's far point is kept.
+    #[test]
+    fn perform_ability_on_target_under_cursor_message_0x007116c0_keeps_a_circles_or_creatures_far_point() {
+        let (w, caster, _, _) = click_world();
+        let far = Vec3::new(1.0, 50.0, 0.0);
+        for shape in [AimShape::Circle, AimShape::Creature] {
+            assert_eq!(
+                perform_ability_on_target_under_cursor_message(
+                    &w,
+                    TARGET_PLACEABLE,
+                    shape,
+                    caster,
+                    4.0,
+                    None,
+                    None,
+                    Some(far)
+                ),
+                Some(CursorPick::Point(far))
+            );
+        }
+    }
+
+    /// 0x00711802: nothing under the cursor (no portrait, no cursor object taken, no pick record) picks nothing.
+    #[test]
+    fn perform_ability_on_target_under_cursor_message_0x007116c0_nothing_under_the_cursor_picks_nothing() {
+        let (w, caster, a, _) = click_world();
+        assert_eq!(clicked(&w, TARGET_PLACEABLE, caster, None, None, None), None);
+        assert_eq!(clicked(&w, TARGET_HOSTILE, caster, None, Some(a), None), None);
     }
 }
