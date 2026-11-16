@@ -2987,6 +2987,38 @@ mod tests {
         assert!(!default_tattoo(2, 2) && !default_tattoo(3, 1));
     }
 
+    /// 0x0080AA9A to 0x0080AAE6: the tattoo is given only for background 1 with racial type 2, or background 2 with racial
+    /// type 1; every other race and background, the human's included, goes on to 0x0080AB03 with none.
+    #[test]
+    fn load_head_preset_file_race_rule_takes_only_the_two_pairings() {
+        for race in [0, RACIAL_DWARF, RACIAL_ELF, RACIAL_HUMAN, 4, -1] {
+            for background in -1..=8 {
+                let want = (race == RACIAL_ELF && background == 1) || (race == RACIAL_DWARF && background == 2);
+                assert_eq!(
+                    default_tattoo(race, background),
+                    want,
+                    "race {race} background {background}"
+                );
+            }
+        }
+    }
+
+    /// The race rule's `SetTattoo(1.0)` (0x0080AAF7) comes after the list is rebuilt for the hero (`BuildTattooList`
+    /// 0x0080AA8F), so it wears entry 1 of the hero's own list: the Dalish elf's ED1 at component 2, the dwarf commoner's
+    /// PMT_001 at component 3, whatever the config's tattoos.
+    #[test]
+    fn load_head_preset_file_race_rule_wears_entry_one_of_the_rebuilt_list() {
+        for (race, background, mask, component) in [
+            (RACIAL_ELF, 1, "UH_TAT_ED1_0T", 2),
+            (RACIAL_DWARF, 2, "UH_PMT_001_0T", 3),
+        ] {
+            assert!(default_tattoo(race, background));
+            let list = tattoo_list(race, background, &config_ab());
+            assert_eq!(pairs(&list[1..2]), [(mask, component)]);
+            assert_eq!(set_tattoo_intensity(1.0, &list), Some(component));
+        }
+    }
+
     /// A list's (mask, component) pairs.
     fn pairs(list: &[TattooEntry]) -> Vec<(&str, i32)> {
         list.iter().map(|e| (e.mask.as_str(), e.component)).collect()
