@@ -959,7 +959,8 @@ pub(crate) fn run_scripts(
         cache: &mut cache.0,
     };
     let data = InstallData::new(&install.0, talks.as_deref());
-    // AIMaster::Update's drain (0x0064AE30): within its time budget, the rest left for the next frame.
+    // AIMaster::Update's drain (0x0064AE30): within its time budget, the rest left for the next frame; none in a frame
+    // whose world update the exe does not run (a pause, a cutscene's hold, a mode that does not run the world).
     let was_paused = world.0.paused();
     let done = paragon_core::scripting::events::dispatch_budgeted(&mut world.0, &mut scripts, Some(&data));
     // A pause an event's script set or lifted (`CClientExoApp::SetPaused` 0x005D6740 from ToggleGamePause 0x0066A7A0 or

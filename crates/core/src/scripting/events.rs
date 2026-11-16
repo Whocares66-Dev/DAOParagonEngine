@@ -179,21 +179,24 @@ const BUDGET_BASE_US: i64 = 1000;
 /// (`Clock::Microseconds`, [`crate::ai::ai_slice::SliceState::now_us`]) is read and the drain stops once the time since it
 /// began is strictly past the budget: the rest wait for the next frame. No budget in the loading mode (9, the area load's
 /// own world update) or with more than 500 queued, nor in a world whose frame the host does not run (a test).
+///
+/// The drain is made only where the exe's frame makes it ([`frame_drains`]): nothing is delivered, and every queued event
+/// waits, while the world clocks are stopped or the mode does not run the world.
 pub fn dispatch_budgeted(
     world: &mut World,
     scripts: &mut dyn Scripts,
     data: Option<&dyn crate::world::game::Data>,
 ) -> Dispatched {
-    // `World_Update` (0x0064B010) tests the app's hold byte (+0x100) first and returns at once (`JNZ` 0x0064B027) when it is set:
-    // the drain is never reached, the events stay queued until the hold ends.
-    if world.world_held() {
+    let mode = world.interface.game_mode;
+    let stopped = world.interface.animation_pause.clocks_are_stopped();
+    if !frame_drains(mode, stopped, world.world_held()) {
         return Dispatched::default();
     }
-    // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call is unbudgeted); 0x0064AE4A `CMP EAX, [0x00C0137C]; JBE`
-    // (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 + 1000`.
+    // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call and character creation's are unbudgeted); 0x0064AE4A
+    // `CMP EAX, [0x00C0137C]; JBE` (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 + 1000`.
     let n = world.queue_len();
     let budgeted = world.slice.has_pass()
-        && world.interface.game_mode != crate::gui::GameMode::Loading
+        && !matches!(mode, crate::gui::GameMode::Loading | crate::gui::GameMode::CharGen)
         && n <= UNBOUNDED_QUEUE_LENGTH;
     let budget = budgeted.then(|| {
         (
@@ -202,6 +205,26 @@ pub fn dispatch_budgeted(
         )
     });
     dispatch_within(world, scripts, data, budget)
+}
+
+/// Whether a frame in `mode` drains the AI events, by who calls `AIMaster::Update` (0x0064AF00) in the exe's frame:
+/// - a mode that runs the world (its slot +0x48 true, [`crate::gui::GameMode::runs_world`]): `GameModeController::Update`
+///   (0x00641F90, the slot asked at 0x00641FA8) calls `World_Update` (0x0064B010), which returns at once while the app's
+///   stopped byte (+0x100) is set (0x0064B01C, `JNZ` 0x0064B027) and else drains (0x0064B047). `stopped` is that byte
+///   (`CClientExoApp::SetWorldClocksStopped` 0x005D5540, set by the game's pause and by a cutscene's enter alike);
+/// - character creation: its slot is false, and `GameModeCharGen::Update` (0x007193C0) calls `AIMaster::Update(0)` itself
+///   every frame, with no test of the byte;
+/// - the loading mode: its slot is false, and its own steps call the drain (`GameModeLoading::AreaLoadSteps` 0x006C8EF0,
+///   `UpdateGameLoad` 0x006C76F0, `UpdateAreaListSwap` 0x006C8800), which the host's frame stands for here while the mode
+///   lasts, a cutscene's hold (`held`) alone stopping it;
+/// - any other mode (a cutscene, a movie, the party picker, the fixed camera: slot +0x48 `Stub::ReturnFalse` 0x005C5E80), and
+///   no mode at all (`JZ` 0x00641FA4): nothing calls it, and the events wait for a mode that does.
+pub fn frame_drains(mode: crate::gui::GameMode, stopped: bool, held: bool) -> bool {
+    match mode {
+        crate::gui::GameMode::CharGen => true,
+        crate::gui::GameMode::Loading => !held,
+        mode => mode.runs_world() && !stopped,
+    }
 }
 
 /// [`dispatch`], stopping before an event past the budget (its start and its microseconds) where one is given.
@@ -1831,6 +1854,61 @@ mod tests {
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 1);
         world.set_held(false);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 0);
+    }
+
+    /// `World_Update` (0x0064B010) does nothing at all while the app's stopped byte (+0x100) is set (`CMP byte [ECX+0x100], 0`
+    /// at 0x0064B01C, `JNZ` to the return at 0x0064B027), and `CClientExoApp::SetPaused` (0x005D6740) sets that byte as a
+    /// cutscene's enter does (`SetWorldClocksStopped` 0x005D5540): an event due when the player pauses is not delivered
+    /// while the pause lasts, and is by the first frame after it.
+    #[test]
+    fn world_update_0x0064b010_drains_no_events_while_the_game_is_paused() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.queue_delayed(delayed(hero, 0.0));
+        assert!(world.set_paused(true));
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 1, "paused: the event waits");
+        assert!(world.set_paused(false));
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 0, "unpaused: the frame delivers it");
+    }
+
+    /// `GameModeController::Update` (0x00641F90) calls `World_Update` only where the current mode's slot +0x48 answers true
+    /// (`CALL EDX` at 0x00641FAB, `JZ` 0x00641FAF past both masters' updates), and with no current mode not at all (`JZ`
+    /// 0x00641FA4). The slot is `Stub::ReturnFalse` (0x005C5E80) in the vftables of the cutscene, fixed-camera, loading,
+    /// movie, character-creation and party-picker modes and `Stub::ReturnTrue` (0x004137C0) in every other: in a movie, the
+    /// party picker or the fixed camera a due event waits for a mode that runs the world.
+    #[test]
+    fn game_mode_controller_update_0x00641f90_drains_no_events_in_a_mode_that_does_not_run_the_world() {
+        use crate::gui::GameMode;
+        for mode in [
+            GameMode::Movie,
+            GameMode::PartyPicker,
+            GameMode::Fixed,
+            GameMode::Invalid,
+        ] {
+            let mut world = World::default();
+            let hero = world.hero();
+            world.queue_delayed(delayed(hero, 0.0));
+            world.interface.game_mode = mode;
+            dispatch_budgeted(&mut world, &mut table(), None);
+            assert_eq!(world.queue_len(), 1, "{mode:?}: the event waits");
+            world.interface.game_mode = GameMode::Explore;
+            dispatch_budgeted(&mut world, &mut table(), None);
+            assert_eq!(world.queue_len(), 0, "explore after {mode:?}: the frame delivers it");
+        }
+    }
+
+    /// `GameModeCharGen::Update` (0x007193C0) calls `AIMaster::Update(0)` itself, first thing, every frame: character
+    /// creation does not run the world (its slot +0x48 is false) yet drains the queue, with no test of the stopped byte and
+    /// no budget (the flag 0 makes `UpdateState` 0x0064AE30 unbounded, `JZ` 0x0064AE40).
+    #[test]
+    fn game_mode_char_gen_update_0x007193c0_drains_every_due_event_each_frame() {
+        let mut world = budgeted_world(20, vec![0, 1_000_000]);
+        world.interface.game_mode = crate::gui::GameMode::CharGen;
+        assert!(world.set_paused(true));
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 0);
     }

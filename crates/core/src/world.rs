@@ -1602,7 +1602,7 @@ pub struct World {
     held: bool,
     /// The game paused (`CClientExoApp::SetPaused` 0x005D6740, which calls SetWorldClocksStopped 0x005D5540 as the cut's
     /// enter does): no creature is updated, so no command begins ([`Self::update_held`]). The host sets it from its clock
-    /// ([`Self::set_paused`]); the delayed events' wait in a pause is not modelled.
+    /// ([`Self::set_paused`]), and the frame drains no event (`events::frame_drains`).
     paused: bool,
     /// How far `now` is behind the host's clock: the seconds the world has been held so far ([`Self::tick`]).
     held_for: f64,

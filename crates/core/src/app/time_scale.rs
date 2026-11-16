@@ -140,6 +140,11 @@ impl AnimationPause {
         true
     }
 
+    /// The world clocks' state (the app's +0x100), which `World_Update` (0x0064B010) tests first (0x0064B01C).
+    pub fn clocks_are_stopped(&self) -> bool {
+        self.clocks_stopped
+    }
+
     /// `AnimationManager::SetPaused` (0x00810300) called directly, as creation's enter does with 0.
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
