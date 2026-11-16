@@ -380,6 +380,9 @@ fn read_word<'a>(rest: &mut &'a str) -> &'a str {
 ///   0x00521027) and an unsigned int (0x00521039); the column's place by the hash (slot +0x18, 0x00521071).
 /// - `GetM2DAValueByIndex` 0x00520870, "<table> <row index> <column hash>": two ints (0x00520906, 0x00520918) and an
 ///   unsigned int (0x0052092A), the column a hash, not a place; the cell typed.
+/// - `GetM2DAValue` 0x00520AD0, "<table> <row ID> <column hash>": two ints (0x00520B66, 0x00520B78) and an unsigned int
+///   (0x00520B8A); the cell by the row's ID and the column's hash (the table's slots +0x50 for its type, 0x00520BEA, then
+///   +0x28 int, +0x24 float, +0x2C bool, +0x20 text), typed.
 ///
 /// None for another command.
 pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellAsk<'a>> {
@@ -388,6 +391,7 @@ pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellA
         "Get2DAValueByRowIndexColumnName" => (true, true, false),
         "Get2DAValueByRowIndexColumnHash" => (true, false, false),
         "GetM2DAValueByIndex" => (true, false, true),
+        "GetM2DAValue" => (false, false, true),
         _ => return None,
     };
     let mut rest = args;
@@ -414,6 +418,40 @@ pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellA
         column,
         typed,
     })
+}
+
+/// A table cell found by an M2DA fscommand, by its column's type as the table's slot +0x50 answers it (0x00520BEA): a
+/// string (type 0) or resource (type 4), an int (type 1), a float (type 2) or a bool (type 3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum M2daCell<'a> {
+    Text(&'a str),
+    Int(i32),
+    Float(f32),
+    Bool(bool),
+}
+
+/// What an M2DA fscommand hands the movie (`GuiMovie::SetFSCommandReturnValue` 0x00518830, the value's type at +0):
+/// null (type 1), a bool (type 2), a number (type 3) or a string (type 5).
+#[derive(Clone, Debug, PartialEq)]
+pub enum M2daValue {
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(String),
+}
+
+/// The answer of `GuiFSCommand::GetM2DAValue` 0x00520AD0 (and `GetM2DAValueByIndex` 0x00520870) for the cell found:
+/// null where there is no table or no cell of a known type (type 1, preset at 0x00520BA5); an int as a number (`FILD`,
+/// 0x00520C0D), a float widened to a number (`FLD float`, 0x00520C41), a bool as a bool (type 2, 0x00520C74), a string or
+/// resource as its text (type 5, 0x00520CBA). An answer is always set (0x00520CCD).
+pub fn gui_fs_command_get_m2da_value(cell: Option<M2daCell>) -> M2daValue {
+    match cell {
+        None => M2daValue::Null,
+        Some(M2daCell::Int(v)) => M2daValue::Number(f64::from(v)),
+        Some(M2daCell::Float(v)) => M2daValue::Number(f64::from(v)),
+        Some(M2daCell::Bool(v)) => M2daValue::Bool(v),
+        Some(M2daCell::Text(t)) => M2daValue::String(t.to_owned()),
+    }
 }
 
 /// `GUI::DragonAgeGUISystem::HandleMessage_GoToGuiWithFollowerMessage` (0x0060B430), from the message's text
@@ -1071,6 +1109,101 @@ mod tests {
                 column: CellColumn::Hash(0xDEAD_BEEF),
                 typed: true
             }
+        );
+    }
+
+    /// 0x00520AD0: "<table> <row ID> <column hash>": an int, an int and an unsigned int (0x00520B66, 0x00520B78,
+    /// 0x00520B8A); a hash past i32 is read whole, and the cell is typed. What the stream does not give stays its preset
+    /// 0 (0x00520B62, 0x00520B74, 0x00520B86), and after a failed read nothing more is read.
+    #[test]
+    fn get_m2da_value_0x00520ad0_reads_table_row_and_hash() {
+        let ask = gui_fs_command_cell_ask("GetM2DAValue", "89 7 3735928559").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (89, 7, CellColumn::Hash(0xDEAD_BEEF)));
+        assert!(ask.typed);
+        let ask = gui_fs_command_cell_ask("GetM2DAValue", "89").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (89, 0, CellColumn::Hash(0)));
+        let ask = gui_fs_command_cell_ask("GetM2DAValue", "89 x 5").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (89, 0, CellColumn::Hash(0)));
+        let ask = gui_fs_command_cell_ask("GetM2DAValue", "").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Hash(0)));
+    }
+
+    /// 0x00520AD0: the row is the row's ID, not its place among the rows (unlike `GetM2DAValueByIndex` 0x00520870).
+    #[test]
+    fn get_m2da_value_0x00520ad0_takes_the_row_as_an_id() {
+        let by_id = gui_fs_command_cell_ask("GetM2DAValue", "89 2 5").unwrap();
+        let by_index = gui_fs_command_cell_ask("GetM2DAValueByIndex", "89 2 5").unwrap();
+        assert!(!by_id.row_is_index);
+        assert!(by_index.row_is_index);
+        assert_eq!(by_id.row, 2);
+    }
+
+    /// 0x00520AD0: no table (the JZ at 0x00520BC6) or no cell of a known type (the type left -1, 0x00520BE2) answers null
+    /// (type 1, preset at 0x00520BA5), not the empty string.
+    #[test]
+    fn get_m2da_value_0x00520ad0_answers_null_without_a_cell() {
+        assert_eq!(gui_fs_command_get_m2da_value(None), M2daValue::Null);
+    }
+
+    /// 0x00520AD0: an int column's cell (type 1) is a number (`FILD`, 0x00520C0D), negatives included.
+    #[test]
+    fn get_m2da_value_0x00520ad0_answers_an_int_as_a_number() {
+        assert_eq!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Int(42))),
+            M2daValue::Number(42.0)
+        );
+        assert_eq!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Int(-3))),
+            M2daValue::Number(-3.0)
+        );
+    }
+
+    /// 0x00520AD0: a float column's cell (type 2) is its single float widened (`FLD float`, 0x00520C41): 0.1 answers
+    /// the f32's value, not the double 0.1.
+    #[test]
+    fn get_m2da_value_0x00520ad0_answers_a_float_widened() {
+        assert_eq!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Float(1.5))),
+            M2daValue::Number(1.5)
+        );
+        assert_eq!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Float(0.1))),
+            M2daValue::Number(f64::from(0.1f32))
+        );
+        assert_ne!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Float(0.1))),
+            M2daValue::Number(0.1)
+        );
+    }
+
+    /// 0x00520AD0: a bool column's cell (type 3) is a bool (type 2, 0x00520C74), not the number 0 or 1.
+    #[test]
+    fn get_m2da_value_0x00520ad0_answers_a_bool_as_a_bool() {
+        assert_eq!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Bool(true))),
+            M2daValue::Bool(true)
+        );
+        assert_eq!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Bool(false))),
+            M2daValue::Bool(false)
+        );
+    }
+
+    /// 0x00520AD0: a string or resource column's cell (types 0 and 4) is its text as it is (type 5, 0x00520CBA), a
+    /// numeric-looking text and the empty text included.
+    #[test]
+    fn get_m2da_value_0x00520ad0_answers_a_text_as_a_string() {
+        assert_eq!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Text("Gen_Im Sword"))),
+            M2daValue::String("Gen_Im Sword".to_owned())
+        );
+        assert_eq!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Text("12"))),
+            M2daValue::String("12".to_owned())
+        );
+        assert_eq!(
+            gui_fs_command_get_m2da_value(Some(M2daCell::Text(""))),
+            M2daValue::String(String::new())
         );
     }
 
