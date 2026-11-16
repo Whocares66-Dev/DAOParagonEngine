@@ -171,15 +171,17 @@ pub fn gui_crafting_on_show(
 
 /// `GUI::GUICrafting::HandleMessage_CountIngredientsMessage` (0x007262D0): each listed ingredient's Have is the party
 /// backpack's count of its tag ([`Functions::backpack_count`]); HaveAllIngredients follows from the counts
-/// ([`RecipeView::have_all`](crate::interface::panels::crafting::RecipeView::have_all)). Without the party's `Inventory`
-/// (+0x20C) nothing is counted (0x007262F5).
+/// ([`RecipeView::have_all`](crate::interface::panels::crafting::RecipeView::have_all): the exe sets it 1 per recipe and
+/// clears it at an ingredient whose Need is above its Have).
+///
+/// Not ported: the early return where the party `Inventory`'s backpack (its +8) is null (0x007262F5). Both callers have
+/// already returned without the `Inventory` (0x00727738 in OnShow, 0x0072646A in CraftItemMessage), and an `Inventory`
+/// always holds its backpack: the craft reads it unchecked (0x0073FF6C). The return value is read by neither caller
+/// (0x00727B9E, 0x0072651D).
 pub fn handle_message_count_ingredients_message(
     f: &Functions<'_>,
     recipes: &mut [crate::interface::panels::crafting::RecipeView],
 ) {
-    if f.world.get(f.world.party()).is_none() {
-        return;
-    }
     for i in recipes.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
         i.have = f.backpack_count(&i.tag);
     }
@@ -706,20 +708,6 @@ mod tests {
             .collect()
     }
 
-    /// 0x007262F5: without the party's `Inventory` the handler returns before any recipe: each Have stays as it was.
-    #[test]
-    fn count_ingredients_message_0x007262d0_without_the_party_counts_nothing() {
-        let mut world = World::default();
-        let party = world.party();
-        world.destroy(party);
-        let f = Functions::new(&mut world);
-        let mut r = recipes(&[&[("elfroot", 1)]]);
-        r[0].ingredients[0].have = 4;
-        handle_message_count_ingredients_message(&f, &mut r);
-        assert_eq!(haves(&r), vec![vec![4]]);
-        assert!(r[0].have_all());
-    }
-
     /// Every ingredient of every recipe gets the backpack's count of its tag (0x007615F0), a tag not held 0.
     #[test]
     fn count_ingredients_message_0x007262d0_counts_every_ingredient_of_every_recipe() {
@@ -775,6 +763,26 @@ mod tests {
         handle_message_count_ingredients_message(&Functions::new(&mut world), &mut r);
         assert_eq!(haves(&r), vec![vec![2]]);
         assert!(r[0].have_all());
+    }
+
+    /// Only Have is written (the ingredient's +0xD4): with every Have put back, the recipes are as they were before the
+    /// call, their tags, Needs, order and number.
+    #[test]
+    fn count_ingredients_message_0x007262d0_changes_only_have() {
+        let mut world = World::default();
+        carry(&mut world, "elfroot");
+        carry(&mut world, "flask");
+        let f = Functions::new(&mut world);
+        let mut r = recipes(&[&[("elfroot", 3), ("flask", 1)], &[], &[("flask", 2)]]);
+        r[0].id = 7;
+        r[2].name = "Salve".to_owned();
+        let before = r.clone();
+        handle_message_count_ingredients_message(&f, &mut r);
+        assert_eq!(haves(&r), vec![vec![1, 1], vec![], vec![1]]);
+        for i in r.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
+            i.have = 0;
+        }
+        assert_eq!(r, before);
     }
 
     /// `Tables` with recipe 1's Count3 (its trigger) 0.
