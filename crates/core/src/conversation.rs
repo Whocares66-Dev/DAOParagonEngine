@@ -856,6 +856,15 @@ pub fn begin_once(entered: &mut bool, has_controller: bool) -> BeginOnce {
     BeginOnce { begin, answer: true }
 }
 
+/// `Conversation::Start` (0x007F2210) with a start strref (+0x40 not -1), as `CAmbientDialogManager::Update` (0x006FF570,
+/// 0x006FF873) sets it for a restored bark: the first line of the list (0x2EE2) whose text strref is it, a player's line or
+/// an NPC's alike (`GetLineText` at each index in turn, the loop to 0x007F22E0), becomes the current line (+0x3C) that
+/// `PlayStartLine` (0x007F2370) plays; none where no line has that text (+0x3C stays -1). `texts` is each line's text strref
+/// in the list's order, none for a line the list does not hold.
+pub fn start_line_of_text(texts: impl IntoIterator<Item = Option<u32>>, strref: u32) -> Option<u32> {
+    texts.into_iter().position(|t| t == Some(strref)).map(|i| i as u32)
+}
+
 /// What `Conversation::Start`'s probe (0x007F2210 with +0x40 = -1) found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartProbe {
@@ -1035,6 +1044,19 @@ pub struct BarkEntry {
     pub pending: bool,
     pub revert_animation: bool,
     pub started: f64,
+}
+
+impl BarkEntry {
+    /// What the line its conversation went on to leaves on the entry, which `Update` (0x006FF570) reads at its next end:
+    /// armed, the speaker (+4, `Arm` 0x006FF3EB) and whether it reverts its animation (+0x24, `PlayLine` 0x006FE7C8);
+    /// unarmed (`armed` none), neither is written, so the last armed line's speaker is the one whose voice the entry waits
+    /// on and, where that line reverts, whose animation is reverted again (0x006FF75E to 0x006FF78F).
+    pub fn take_line(&mut self, armed: Option<(u32, bool)>) {
+        if let Some((speaker, revert_animation)) = armed {
+            self.speaker = speaker;
+            self.revert_animation = revert_animation;
+        }
+    }
 }
 
 /// One saved bark.
@@ -2993,6 +3015,129 @@ mod tests {
                 "{speaker}"
             );
         }
+    }
+
+    /// `Update` (0x006FF570): stopped (0x006FF5B0, 0x006FF5C4), it answers that nothing runs; the first stopped update zeroes
+    /// the timers (0x006FF62B) and raises the flag (0x006FF630), the next leaves them.
+    #[test]
+    fn update_0x006ff570_stopped_zeroes_the_timers_once_and_runs_nothing() {
+        let mut m = AmbientManager::default();
+        let mut timers = [1.5, 2.5];
+        assert!(!m.update(false, &mut timers));
+        assert_eq!(timers, [0.0, 0.0]);
+        assert!(m.paused);
+        timers = [0.5, 0.75];
+        assert!(!m.update(false, &mut timers));
+        assert_eq!(timers, [0.5, 0.75]);
+    }
+
+    /// `Update` (0x006FF570): a running update clears the flag (0x006FF5D4) and runs the entries, its timers untouched by
+    /// the manager; the next stop zeroes them again.
+    #[test]
+    fn update_0x006ff570_running_clears_the_flag_and_runs() {
+        let mut m = AmbientManager::default();
+        let mut timers = [3.0];
+        assert!(!m.update(false, &mut timers));
+        timers = [3.0];
+        assert!(m.update(true, &mut timers));
+        assert!(!m.paused);
+        assert_eq!(timers, [3.0]);
+        assert!(!m.update(false, &mut timers));
+        assert_eq!(timers, [0.0]);
+    }
+
+    /// `Update` (0x006FF570): an entry not waiting has dt taken off its timer (0x006FF6EB) and waits while it is above 0.
+    #[test]
+    fn update_0x006ff570_counts_the_timer_down() {
+        let mut e = ambient_entry(false);
+        assert_eq!(bark_tick(&mut e, 1.5, false, None), BarkTick::Wait);
+        assert_eq!(e.timer, 2.5);
+        assert_eq!(bark_tick(&mut e, 2.0, false, None), BarkTick::Wait);
+        assert_eq!(e.timer, 0.5);
+    }
+
+    /// `Update` (0x006FF570): only a timer above 0 waits (`fldz; fcomp [timer]; test ah, 1` at 0x006FF71A): exactly 0 ends the
+    /// line.
+    #[test]
+    fn update_0x006ff570_a_timer_at_zero_ends_the_line() {
+        let mut e = ambient_entry(false);
+        e.timer = 1.0;
+        assert_eq!(bark_tick(&mut e, 1.0, false, None), BarkTick::Advance { revert: false });
+        assert_eq!(e.timer, 0.0);
+    }
+
+    /// `Update` (0x006FF570): at 0 or below a speaker whose voice is not finished (HasVoice 0x00A5C9D0, IsVoiceFinished
+    /// 0x00A5D440, the jump at 0x006FF748) keeps the entry waiting, and its timer goes on down; a finished voice ends the line.
+    #[test]
+    fn update_0x006ff570_waits_on_the_speakers_voice() {
+        let mut e = ambient_entry(false);
+        e.timer = 0.5;
+        assert_eq!(bark_tick(&mut e, 1.0, false, Some(false)), BarkTick::Wait);
+        assert_eq!(e.timer, -0.5);
+        assert_eq!(bark_tick(&mut e, 1.0, false, Some(false)), BarkTick::Wait);
+        assert_eq!(e.timer, -1.5);
+        assert_eq!(
+            bark_tick(&mut e, 1.0, false, Some(true)),
+            BarkTick::Advance { revert: false }
+        );
+    }
+
+    /// `Update` (0x006FF570): the line over carries the entry's +0x24, whether the speaker's animation is reverted (slot 0xB0
+    /// at 0x006FF78F) before `Advance(-1)`.
+    #[test]
+    fn update_0x006ff570_a_line_over_reverts_where_the_entry_says() {
+        let mut e = ambient_entry(false);
+        e.timer = 0.0;
+        e.revert_animation = true;
+        assert_eq!(bark_tick(&mut e, 0.1, false, None), BarkTick::Advance { revert: true });
+        e.revert_animation = false;
+        assert_eq!(bark_tick(&mut e, 0.1, false, None), BarkTick::Advance { revert: false });
+    }
+
+    /// `Update` (0x006FF570): an armed entry waiting (+0x2C) is not counted down; it plays once `IsReady` (0x006FF6B3).
+    #[test]
+    fn update_0x006ff570_a_waiting_entry_is_not_counted_down() {
+        let mut e = ambient_entry(true);
+        assert_eq!(bark_tick(&mut e, 3.0, false, None), BarkTick::Wait);
+        assert_eq!(e.timer, 4.0);
+        assert_eq!(bark_tick(&mut e, 3.0, true, None), BarkTick::PlayLine);
+        assert_eq!(e.timer, 4.0);
+    }
+
+    /// Only `Arm` (+4, 0x006FF3EB) and `PlayLine` (+0x24, 0x006FE7C8) write the speaker and the revert flag: a line not armed
+    /// leaves the last armed line's, which `Update` (0x006FF570) then waits on and reverts again.
+    #[test]
+    fn update_0x006ff570_an_unarmed_line_keeps_the_last_speaker() {
+        let mut e = ambient_entry(false);
+        e.take_line(Some((7, true)));
+        assert_eq!((e.speaker, e.revert_animation), (7, true));
+        e.take_line(None);
+        assert_eq!((e.speaker, e.revert_animation), (7, true), "unarmed");
+        e.take_line(Some((8, false)));
+        assert_eq!((e.speaker, e.revert_animation), (8, false));
+    }
+
+    /// `Update` (0x006FF570): a restored record opens its conversation by the saved name for the saved owner, the saved
+    /// speaker as `Open`'s other (0x006FF865), the start strref the saved line (+0x40, 0x006FF873).
+    #[test]
+    fn update_0x006ff570_restores_with_the_saved_fields() {
+        let save = BarkSave {
+            owner: 10,
+            speaker: 20,
+            conversation: "gate".into(),
+            line_text: 30,
+        };
+        assert_eq!(restored_start(&save), (10, 20, Some("gate.dlg".to_string()), 30));
+    }
+
+    /// `Conversation::Start` (0x007F2210) with +0x40 set, as `Update` (0x006FF570) restores: the first line of that text, a
+    /// player's as well as an NPC's; a line the list lacks matches nothing; no line of that text, no start.
+    #[test]
+    fn update_0x006ff570_restarts_at_the_first_line_of_the_saved_text() {
+        assert_eq!(start_line_of_text([Some(5), Some(9), Some(9)], 9), Some(1));
+        assert_eq!(start_line_of_text([None, Some(9)], 9), Some(1));
+        assert_eq!(start_line_of_text([Some(5), Some(6)], 9), None);
+        assert_eq!(start_line_of_text(Vec::<Option<u32>>::new(), 9), None);
     }
 }
 

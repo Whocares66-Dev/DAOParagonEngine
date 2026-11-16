@@ -2193,12 +2193,8 @@ fn bark_on(
         }
         let Some((_, l)) = next else { continue };
         let armed = played == BarkLine::Armed;
-        bark.entry.speaker = if armed {
-            rules::speaker_of(&run.world.0, owner, &l.speaker)
-        } else {
-            paragon_core::OBJECT_INVALID
-        };
-        bark.entry.revert_animation = armed && l.revert_animation;
+        bark.entry
+            .take_line(armed.then(|| (rules::speaker_of(&run.world.0, owner, &l.speaker), l.revert_animation)));
         let voice = armed
             .then(|| voice_of(&voices, run.world, &bark.conversation, &l))
             .flatten();
@@ -2269,8 +2265,9 @@ pub(crate) fn saved_barks(world: &bevy::ecs::world::World) -> Vec<daolib_sys::sa
 /// The barks a loaded save had under way, made again (`CAmbientDialogManager::ReadFromSave` 0x006FED90 queues them, and the
 /// manager's next running `Update` 0x006FF570 takes them in `restore_order`): each its conversation opened for the saved
 /// owner, started at the line of the saved text (`Start` with the start strref, then `PlayStartLine`), as a bark. A load
-/// lets the barks under way go (the world they ran in is gone). INFERRED (#169): the line is the conversation's first NPC
-/// line of that text, and the speaker is the line's own (the saved one is not given to the line).
+/// lets the barks under way go (the world they ran in is gone). The line is the conversation's first line of that text,
+/// a player's or an NPC's ([`rules::start_line_of_text`], `Start` 0x007F2210). INFERRED (#169): the speaker is the line's
+/// own (the saved one is `Open`'s other, +0x2C, not given to the line).
 fn restore_barks(
     mut commands: Commands,
     loaded: Option<Res<crate::save::savegame::LoadedGame>>,
@@ -2323,10 +2320,7 @@ fn restore_barks(
             warn!("saved bark {}: no conversation", saved.conversation);
             continue;
         };
-        let Some(at) = conversation
-            .lines
-            .iter()
-            .position(|l| l.as_ref().is_some_and(|l| !l.player && l.text == text))
+        let Some(at) = rules::start_line_of_text(conversation.lines.iter().map(|l| l.as_ref().map(|l| l.text)), text)
         else {
             warn!("saved bark {}: no line {text}", saved.conversation);
             continue;
@@ -2358,7 +2352,7 @@ fn restore_barks(
             owner_tag,
             file: saved.conversation.trim_end_matches(".dlg").to_owned(),
             conversation,
-            line: at as u32,
+            line: at,
             once: HashSet::new(),
             end,
             act: true,
