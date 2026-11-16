@@ -2822,6 +2822,80 @@ mod tests {
         }
     }
 
+    /// `LineCondPlotFlag` (0x007EF740) answers the flag as stored (ReadDword at 0x007EF7AE), and `IsLineAvailable`
+    /// (0x007F0D30) asks that very flag of the plot: another flag of the same plot set does not make it hold.
+    #[test]
+    fn line_cond_plot_flag_0x007ef740_asks_the_stored_flag_of_the_plot() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let l = L {
+            condition: C {
+                plot: "p".into(),
+                flag: 7,
+                test: 1,
+                ..C::default()
+            },
+            ..L::default()
+        };
+        scripts.flags.push(("p".into(), 6, true));
+        assert!(!plot_holds(&mut world, &mut scripts, 0, &l));
+        assert!(!is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            0,
+            0,
+            &l
+        ));
+        scripts.flags.push(("p".into(), 7, true));
+        assert!(plot_holds(&mut world, &mut scripts, 0, &l));
+        assert!(is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            0,
+            0,
+            &l
+        ));
+    }
+
+    /// A condition without its flag field reads 0 (`LineCondPlotFlag` 0x007EF740, the default at 0x007EF790), and flag 0 is
+    /// asked like any other: GetPlotFlag's answer for flag 0, against the test, decides.
+    #[test]
+    fn line_cond_plot_flag_0x007ef740_a_missing_flag_asks_flag_0() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let line = |test| L {
+            condition: C {
+                plot: "p".into(),
+                test,
+                ..C::default()
+            },
+            ..L::default()
+        };
+        assert_eq!(line(1).condition().flag(), 0);
+        assert!(!plot_holds(&mut world, &mut scripts, 0, &line(1)));
+        assert!(plot_holds(&mut world, &mut scripts, 0, &line(0)));
+        scripts.flags.push(("p".into(), 0, true));
+        assert!(plot_holds(&mut world, &mut scripts, 0, &line(1)));
+        assert!(!plot_holds(&mut world, &mut scripts, 0, &line(0)));
+    }
+
+    /// A line without a condition struct reads flag 0 (`LineCondPlotFlag` 0x007EF740, 0x007EF7B9) and plot "" (0x007EF6B0):
+    /// its plot condition holds even where flag 0 of some plot is set or unset.
+    #[test]
+    fn line_cond_plot_flag_0x007ef740_a_line_without_a_condition_holds_whatever_flag_0_is() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let l = L::default();
+        assert_eq!((l.condition().plot(), l.condition().flag()), ("", 0));
+        assert!(plot_holds(&mut world, &mut scripts, 0, &l));
+        scripts.flags.push(("".into(), 0, true));
+        assert!(plot_holds(&mut world, &mut scripts, 0, &l));
+    }
+
     /// Conversation::Start's probe (0x007F2210, PlayLine 0x007F1EF0 with +0x3C = -1): a blank opening with worded replies refuses
     /// the conversation; a blank one with none is spoken (its action run, its own start switches not applied) and the probe goes
     /// on to the line below. Covers 0x007F1F2B (the probe's branch, no switches), 0x007F1F76/0x007F1F82 (passed over), 0x007F2177
