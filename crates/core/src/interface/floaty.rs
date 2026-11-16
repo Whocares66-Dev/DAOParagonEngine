@@ -1489,6 +1489,42 @@ mod tests {
         assert!(!layer.floaties.contains_key(&id));
     }
 
+    /// 0x00764AC5-0x00764ACC: made with announce set (AddFloaty's `Init(1, owner, id)`), an icon queues its create once,
+    /// with its id and the icon symbol, the kind less one.
+    #[test]
+    fn icon_floaty_init_0x00764ab0_queues_its_create_with_the_icon_symbol() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        layer.show_floaty_icon(4, "PlotGiver");
+        let id = layer.find(4, Kind::Icon).unwrap();
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.create_ids, [id]);
+        assert_eq!(b.create_symbols, [Kind::Icon.symbol()]);
+        assert_eq!(Kind::Icon.symbol(), 2);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.create_ids.is_empty(), "queued once");
+    }
+
+    /// 0x00764AC0 (`Floaty::Init` 0x00764580), nothing set after it: the icon has the owner it was given, is not shown until
+    /// its own update shows it, and never runs out.
+    #[test]
+    fn icon_floaty_init_0x00764ab0_starts_as_a_base_floaty() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        layer.show_floaty_icon(4, "PlotGiver");
+        let id = layer.find(4, Kind::Icon).unwrap();
+        assert_eq!(layer.floaties[&id].owner, 4);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.show_ids.is_empty(), "not shown the frame it is made");
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [id], "shown by its update");
+        for _ in 0..5 {
+            let b = layer.pass(1000.0, &scene);
+            assert!(b.destroy_ids.is_empty(), "never runs out");
+        }
+        assert_eq!(layer.find(4, Kind::Icon), Some(id));
+    }
+
     /// 0x0063E5B0: a floaty is not placed the frame it is made; then an owner's messages stack from N (the oldest) to 1 (the
     /// newest), sent with their place, scale and alpha; nothing again until something changes; an expired one goes (hidden,
     /// destroyed) and the others' offsets follow.
