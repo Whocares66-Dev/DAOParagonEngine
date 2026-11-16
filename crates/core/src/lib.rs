@@ -267,10 +267,9 @@ pub use commands::saved::{DataArrays, LiveSubactions, SavedCommand};
 pub use interface::explore_actions::{
     AbilityOrder, ActionHost, CURSOR_ATTACK, CURSOR_CHEST, CURSOR_CONVERSE, CURSOR_EXAMINE, CURSOR_INVALID,
     CURSOR_PRESSED_SUFFIX, CURSOR_STANDARD, KIND_ATTACK, KIND_DESELECT, KIND_INVALID, KIND_ITEM, KIND_NONE,
-    KIND_SELECT, KIND_TALK, KIND_USE, PLACEABLE_CURSOR_COLUMN, PLACEABLE_DISABLED_CURSOR_COLUMN, creature_cursor_kind,
-    creature_cursor_name, get_primary_action_kind, get_secondary_action_kind, hostile_target_of_creature, is_hostile,
-    perform_action_on_target, perform_primary_action, perform_secondary_action, perform_use_object,
-    placeable_cursor_column, pressed_cursor_name, select_hostile_under_cursor, use_ability,
+    KIND_SELECT, KIND_TALK, KIND_USE, creature_cursor_name, get_object_cursor_name, get_primary_action_kind,
+    get_secondary_action_kind, hostile_target_of_creature, is_hostile, perform_action_on_target,
+    perform_primary_action, perform_secondary_action, perform_use_object, select_hostile_under_cursor, use_ability,
 };
 pub use interface::explore_targeting::{ScriptTarget, auto_level_up_party};
 pub use interface::functions::set_load_hint;

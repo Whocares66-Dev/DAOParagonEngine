@@ -278,9 +278,15 @@ fn choose(
                             let secondary =
                                 inputs.is_down(paragon_core::input::tables::NumberedInput::ShowSecondaryInteraction);
                             let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
-                            let name = object_cursor(w, &install.0, id, secondary, dialog);
-                            Some(Request::Name(paragon_core::pressed_cursor_name(
-                                name,
+                            // The creature's conversation byte (+0x860) the click's kind asks for.
+                            let talkers = if dialog { vec![id] } else { Vec::new() };
+                            let host = crate::input::controls::ClickHost::new(&install.0, talkers);
+                            // 0x0070CDA0, core's `get_object_cursor_name`.
+                            Some(Request::Name(paragon_core::get_object_cursor_name(
+                                w,
+                                &host,
+                                id,
+                                secondary,
                                 mouse.pressed(buttons.act),
                             )))
                         }
@@ -336,55 +342,6 @@ fn choose(
 pub(crate) fn panning(mouse: &ButtonInput<MouseButton>, camera: Option<&crate::camera::GameCamera>) -> Option<bool> {
     (mouse.pressed(MouseButton::Middle) && camera.is_some_and(|c| c.is_on() && c.is_tactical_view()))
         .then(|| camera.is_some_and(|c| c.grabbing()))
-}
-
-/// 0x0070CDA0's name for an object under the cursor: a creature's by the click's kind, an interactive placeable's by its
-/// action's row of `placeable_interactions`, else "standard" (the "_pressed" is the caller's).
-fn object_cursor(
-    w: &mut paragon_core::World,
-    install: &daolib_sys::Index,
-    id: u32,
-    secondary: bool,
-    has_dialog: bool,
-) -> String {
-    let Some(o) = w.get(id) else {
-        return STANDARD.to_owned();
-    };
-    match o.kind {
-        paragon_core::ObjectType::Creature => {
-            // The kind the click would carry out: the secondary's (0x0070CC50) with Shift held, else the primary's (0x0070CAD0).
-            let host = crate::input::controls::ClickHost::new(install, if has_dialog { vec![id] } else { Vec::new() });
-            let kind = paragon_core::creature_cursor_kind(w, &host, id, secondary);
-            // 0x0070CDA0's creature half, core's `creature_cursor_name`.
-            let data = crate::scripting::install_data::InstallData::new(install, None);
-            paragon_core::creature_cursor_name(w, Some(&data as &dyn paragon_core::Data), id, kind).to_owned()
-        }
-        paragon_core::ObjectType::Placeable => {
-            let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
-            let action = crate::world::interact::placeable_action_of(install, o, u8::from(secondary));
-            // The controlled creature's `CanPerformPlaceableAction` (0x006A8860), which also refreshes the labels, asked only
-            // without the secondary key (core's `placeable_cursor_column`).
-            let data = crate::scripting::install_data::InstallData::new(install, None);
-            let controlled = paragon_core::controlled(w);
-            let Some(column) = paragon_core::placeable_cursor_column(interactive, secondary, || {
-                paragon_core::can_perform_placeable_action(
-                    w,
-                    Some(&data as &dyn paragon_core::Data),
-                    controlled,
-                    id,
-                    action,
-                )
-            }) else {
-                return STANDARD.to_owned();
-            };
-            install
-                .table_cell("placeable_interactions.gda", action, column)
-                .ok()
-                .and_then(|c| c.text().map(str::to_owned))
-                .unwrap_or_default()
-        }
-        _ => STANDARD.to_owned(),
-    }
 }
 
 #[cfg(test)]
