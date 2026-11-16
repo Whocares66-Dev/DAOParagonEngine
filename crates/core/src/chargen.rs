@@ -2794,7 +2794,7 @@ mod tests {
     /// A world whose party's hero is a creature of that name.
     fn world_with_named_hero(name: &str) -> crate::World {
         let (mut world, hero) = world_with_hero(1);
-        world.get_mut(hero).unwrap().strings.insert("name".into(), name.into());
+        world.get_mut(hero).unwrap().strings.insert("name", name.into());
         world
     }
 

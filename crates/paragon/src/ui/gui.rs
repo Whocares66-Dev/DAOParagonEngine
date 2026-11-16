@@ -3841,22 +3841,34 @@ fn hero_and_save(tokens: &[&str]) -> (usize, usize) {
     (n.next().unwrap_or(0), n.next().unwrap_or(0))
 }
 
+/// What `SaveLoadProxy::ImportHeroFromSave` (0x006D1850) is asked: the hero's and the save's places in their lists, whether
+/// the saves are listed again first, and whether the looks alone are taken.
+#[derive(Clone, Copy)]
+struct HeroImport {
+    hero: usize,
+    save: usize,
+    refresh: bool,
+    appearance_only: bool,
+}
+
 /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850, core's `SaveView::import_hero_from_save`) with the host's save reading:
 /// the saves listed again with the hero's class where `refresh`, then the save opened and its hero put on creation's hero,
 /// the looks alone where `appearance_only`. True where the hero was imported.
-#[allow(clippy::too_many_arguments)]
 fn import_hero_from_save(
     saves: &mut paragon_core::views::SaveView,
     members: &[Member],
     party_hero: u32,
     world: &mut paragon_core::World,
-    hero: usize,
-    save: usize,
-    refresh: bool,
-    appearance_only: bool,
+    asked: HeroImport,
     install: &daolib_sys::Index,
     talks: &Talks,
 ) -> bool {
+    let HeroImport {
+        hero,
+        save,
+        refresh,
+        appearance_only,
+    } = asked;
     let class_id = members
         .iter()
         .find(|m| m.id == party_hero)
@@ -4103,7 +4115,13 @@ fn chargen_message(
             let tree = &mut *tree;
             let import = paragon_core::chargen::handle_message_import_hero_message(&mut world.0, true, |w| {
                 let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
-                import_hero_from_save(saves, members, party_hero, w, hero, save, true, false, install, talks)
+                let asked = HeroImport {
+                    hero,
+                    save,
+                    refresh: true,
+                    appearance_only: false,
+                };
+                import_hero_from_save(saves, members, party_hero, w, asked, install, talks)
             });
             for step in import.steps {
                 match step {
@@ -4130,7 +4148,13 @@ fn chargen_message(
                 refresh_word,
                 |w, refresh| {
                     let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
-                    import_hero_from_save(saves, members, party_hero, w, hero, save, refresh, true, install, talks)
+                    let asked = HeroImport {
+                        hero,
+                        save,
+                        refresh,
+                        appearance_only: true,
+                    };
+                    import_hero_from_save(saves, members, party_hero, w, asked, install, talks)
                 },
             );
             for step in update.steps {
