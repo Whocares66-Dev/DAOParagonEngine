@@ -4376,7 +4376,7 @@ pub struct Cutscene {
     pub light_occlusion: bool,
     /// The cut's field 5012 (0x1394) as the file has it, a byte; None where unwritten. `CutscenePlayer::Load` (0x007E1910)
     /// reads it into the player's +0x11B, whether its clips' events are fired (core's `cutscene::load_fires_clip_events`).
-    /// Core's CutsceneOf does not read it, so it is read from the file by its label.
+    /// `parse` and `of_line` take it from the file by its label, through the generic reader ([`Gff4`]).
     pub clip_events: Option<u8>,
     /// CutsceneHenchmanActions (5051): actions added to the henchman's actor, read as an actor's are.
     pub henchman_actions: Vec<CutsceneAction>,
