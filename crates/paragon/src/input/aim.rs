@@ -914,6 +914,85 @@ mod tests {
         begin_script_targeting(targeting, request, CASTER);
     }
 
+    /// `ResetAbilityTargeting` 0x0070AB60 (from `EndTargeting` 0x007113F0): slot +0x54 called with 0 (0x0070AB75) sets the
+    /// targeting attribute to 0, so `IsInTargetingMode` (0x0070B4E0) is false after it.
+    #[test]
+    fn reset_ability_targeting_0x0070ab60_ends_targeting_mode() {
+        let mut interface = paragon_core::Interface::default();
+        let mut targeting = AbilityTargeting::default();
+        begin_targeting_from(
+            &mut interface,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        assert!(targeting.is_in_targeting_mode());
+        targeting.end();
+        assert!(!targeting.is_in_targeting_mode());
+        assert!(targeting.aim.is_none());
+    }
+
+    /// 0x0070AB60 clears the ability (+0x40), its type (+0x44) and target type (+0x4C), and sets the caster (+0x50) to -1:
+    /// an aim begun after it (a script's, 0x0070BB70) has no ability or item of the earlier one, only its own caster and type.
+    #[test]
+    fn reset_ability_targeting_0x0070ab60_leaves_no_abilitys_aim() {
+        let mut interface = paragon_core::Interface::default();
+        let mut targeting = AbilityTargeting::default();
+        begin_targeting_from(
+            &mut interface,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        targeting.end();
+        let other_caster = CASTER + 1;
+        let request = paragon_core::ScriptTarget {
+            target_type: TARGET_GROUND,
+            event: 1,
+            caller: OBJECT_INVALID,
+            receiver: OBJECT_INVALID,
+            text: String::new(),
+            size: 0.0,
+        };
+        begin_script_targeting(&mut targeting, request, other_caster);
+        let aim = targeting.aim.as_ref().unwrap();
+        assert_eq!(aim.ability, 0);
+        assert_eq!(aim.item, OBJECT_INVALID);
+        assert_eq!(aim.caster, other_caster);
+        assert_eq!(aim.target_type, TARGET_GROUND);
+    }
+
+    /// 0x0070AB60 zeroes the script's slots (+0x54, +0x5C) and empties its string (+0x68, 0x0070ABD2): a script's request
+    /// ended is gone, and an ability's aim begun after carries no script.
+    #[test]
+    fn reset_ability_targeting_0x0070ab60_drops_a_scripts_request() {
+        let mut interface = paragon_core::Interface::default();
+        let mut targeting = AbilityTargeting::default();
+        script_aim(&mut targeting);
+        assert!(targeting.aim.as_ref().unwrap().script.is_some());
+        targeting.end();
+        assert!(targeting.aim.is_none());
+        begin_targeting_from(
+            &mut interface,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        let aim = targeting.aim.as_ref().unwrap();
+        assert!(aim.script.is_none());
+        assert_eq!(aim.ability, ABILITY);
+        assert_eq!(aim.target_type, TARGET_TYPE);
+    }
+
     /// `GameModeExplore::BeginTargeting` 0x0070BA30, the JZ at 0x0070BA69 not taken: with ClientOptions +0x614 set it shows
     /// "Target Required" and returns before `ResetAbilityTargeting` (0x0070BAC6), so the aim already up stays as it was.
     #[test]
