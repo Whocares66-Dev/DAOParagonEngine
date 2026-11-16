@@ -1443,8 +1443,9 @@ mod explore_mode_tests {
         assert_eq!(get_secondary_action_kind(&w, &host, hero), KIND_NONE);
     }
 
-    /// 0x0070CCB8..0x0070CCBE: a member of the party gives -1, out of combat as in it, a talker, hostile or dead: unlike the
-    /// primary, the controlled creature's combat word is not read.
+    /// 0x0070CCB8..0x0070CCBE: a member of the party gives -1 (`CMP EAX,0x1 / JNZ / OR EAX,0xffffffff` straight after
+    /// `CCParty::IsInParty`), out of combat as in it, a talker, hostile or dead; the primary's test of the controlled
+    /// creature's combat word (0x0070CB47) has no counterpart here.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_a_member_is_always_invalid() {
         use crate::{KIND_INVALID, get_secondary_action_kind};
