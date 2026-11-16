@@ -164,12 +164,16 @@ impl ObjectType {
         }
     }
 
-    /// Whether the exe's object is a `CCObject`, which `CClientExoApp::GetObjectById`
-    /// (0x005D5BE0) answers: everything but the module, an area and the party (DAOLib
-    /// dev/script_commands/objects.md). The handlers that look an object up with it treat those
-    /// three as invalid.
+    /// Whether the exe's object is a `CCObject`, which `CClientExoApp::GetObjectById` (0x005D5BE0) answers through the
+    /// object's slot +0x18 cast (0x005D5C11): everything but the module, an area, the party, a world map and a pin (DAOLib
+    /// dev/script_commands/objects.md; a map and a pin are found by their own type bytes 0x13 and 0x11, `IsObjectValid`
+    /// 0x00659423..0x00659434, their slot +0x18 answering null as `GetLocalEffect`'s `JZ` at 0x00657755 shows). The
+    /// handlers that look an object up with it treat those as invalid.
     pub fn is_object(self) -> bool {
-        !matches!(self, ObjectType::Module | ObjectType::Area | ObjectType::Party)
+        !matches!(
+            self,
+            ObjectType::Module | ObjectType::Area | ObjectType::Party | ObjectType::Map | ObjectType::MapPatch
+        )
     }
 }
 
@@ -2423,8 +2427,8 @@ impl World {
         &self.visible_order
     }
 
-    /// An object as `CClientExoApp::GetObjectById` (0x005D5BE0) finds it: none for the module, an
-    /// area or the party (`ObjectType::is_object`).
+    /// An object as `CClientExoApp::GetObjectById` (0x005D5BE0) finds it: none for an id naming no object (0x005D5C03,
+    /// 0x005D5C0A) and for the module, an area, the party, a world map or a pin (`ObjectType::is_object`).
     pub fn object(&self, id: u32) -> Option<&Object> {
         self.get(id).filter(|o| o.kind.is_object())
     }
@@ -5723,6 +5727,74 @@ mod tests {
             kind != crate::LoadKind::AreaLoadSteps as i32
         );
         w
+    }
+
+    /// `CClientExoApp::GetObjectById` (0x005D5BE0): an id naming a `CCObject` gives that object, its slot +0x18 cast
+    /// (0x005D5C11) answering itself.
+    #[test]
+    fn get_object_by_id_0x005d5be0_gives_a_ccobject() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        for kind in [
+            ObjectType::Creature,
+            ObjectType::Placeable,
+            ObjectType::Item,
+            ObjectType::Trigger,
+            ObjectType::Waypoint,
+            ObjectType::Store,
+            ObjectType::Sound,
+            ObjectType::Projectile,
+            ObjectType::AreaOfEffect,
+        ] {
+            let id = w.add(kind, "o", "o", area, Vec3::ZERO);
+            assert_eq!(w.object(id).map(|o| o.kind), Some(kind), "{kind:?}");
+            assert!(w.object_mut(id).is_some(), "{kind:?}");
+        }
+    }
+
+    /// `CClientExoApp::GetObjectById` (0x005D5BE0): the module, an area, the party, a world map and a pin are found by the
+    /// array but are no `CCObject`; their slot +0x18 cast (0x005D5C11) answers null, so none.
+    #[test]
+    fn get_object_by_id_0x005d5be0_gives_none_for_what_is_no_ccobject() {
+        let mut w = World::default();
+        let module = w.module();
+        let area = w.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let party = w.party();
+        let map = w.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
+        let pin = w.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
+        for id in [module, area, party, map, pin] {
+            assert!(w.get(id).is_some(), "{id:#x}: in the array");
+            assert!(w.object(id).is_none(), "{id:#x}");
+            assert!(w.object_mut(id).is_none(), "{id:#x}");
+        }
+    }
+
+    /// `CClientExoApp::GetObjectById` (0x005D5BE0, `JNZ` at 0x005D5C03, `JZ` at 0x005D5C0A): an id naming no object,
+    /// OBJECT_INVALID or one never given, gives none.
+    #[test]
+    fn get_object_by_id_0x005d5be0_gives_none_for_an_id_naming_no_object() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for id in [OBJECT_INVALID, c + 1000] {
+            assert!(w.object(id).is_none(), "{id:#x}");
+            assert!(w.object_mut(id).is_none(), "{id:#x}");
+        }
+    }
+
+    /// A caller of `GetObjectById` (0x005D5BE0): GetArea (0x00655000) answers OBJECT_INVALID for a world map and a pin
+    /// as for an area, though each is held in an area or the module; a placeable answers its own.
+    #[test]
+    fn get_area_0x00655000_answers_no_area_for_a_map_or_a_pin() {
+        let mut w = World::default();
+        let module = w.module();
+        let area = w.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let map = w.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
+        let pin = w.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "pl", "pl", area, Vec3::ZERO);
+        assert_eq!(w.area_of(map), OBJECT_INVALID);
+        assert_eq!(w.area_of(pin), OBJECT_INVALID);
+        assert_eq!(w.area_of(p), area);
     }
 
     /// `GameModeLoading::FailLoad` (0x006C5A60), the jump table at 0x006C5AB5 on the kind read through slot +0x34: the
