@@ -362,20 +362,29 @@ pub struct AimedArea {
 
 /// `GameModeExplore::MarkAimedArea` (0x00710B90): what is inside the aimed area, the objects whose +0x42E it sets (the rest
 /// it clears), for `UpdateGlow`. `good` is the aim's judgement of what is under the cursor (`AimObjectValid` 0x0070F090 or
-/// `AimRecordValid` 0x0070F030); `query` the room mask of the room at the centre (`CCArea::RoomAt` 0x0067B3A0, its +0x278),
-/// `None` for no room; `personal_space` a creature's slot 0x9C (`CCCreature::PersonalSpace` 0x006A21A0, PerSpace).
+/// `AimRecordValid` 0x0070F030, [`aim_good`]); `query` the room mask of the room at the centre (`CCArea::RoomAt`
+/// 0x0067B3A0, its +0x278), `None` for no room; `data` the tables a creature's slot 0x9C reads
+/// (`CCCreature::PersonalSpace` 0x006A21A0, [`crate::per_space_of`]).
 ///
-/// Nothing with no good aim, or a creature's shape. Else, first, every placeable of the controlled creature's area (the
-/// exe tests every object that is no creature; only a placeable can glow), active or not, by its position alone (slot 0x9C is `Stub::ReturnZeroFloat` 0x0083A430 for those); then the
+/// Nothing with no good aim, or a creature's shape (0x00710BEA: the shape 0 is no good aim). Else, first, every placeable
+/// of the controlled creature's area (the exe tests every object that is no creature, 0x00710C83; only a placeable can
+/// glow), active or not, by its position alone (slot 0x9C is `Stub::ReturnZeroFloat` 0x0083A430 for those); then the
 /// creatures of the room query about the centre (`SpatialQuerySphere` 0x00686F70, the radius or length and
 /// [`AIM_QUERY_MARGIN`]), by their personal space, interactive (+0x42C) and not the controlled creature. A circle takes what
 /// its disc meets on the ground (`WithinRadius2D` 0x004EB340), a cone what [`crate::in_cone_2d`] takes (0x004EB3B0).
+///
+/// Left, as the game cannot reach them or they change nothing here: with no controlled creature's area the exe returns
+/// with the old marks kept (0x00710BD1; `UpdateAim` 0x00710F80 runs only in the explore and combat modes, which have one),
+/// where this marks nothing; the writes skipped where the byte already holds the value (0x00710D4F, 0x00710D61,
+/// 0x00710F3E), which only spare `UpdateGlow` a call; the checked iterator's guards (0x00710E42) and a null in the query's
+/// result (0x00710E74), which the tree's leaves never hold; an index past the object list (0x00710C45), bounded by its
+/// own size.
 pub fn mark_aimed_area(
     w: &World,
     good: bool,
     area: &AimedArea,
     query: Option<crate::RoomMask>,
-    personal_space: &mut dyn FnMut(&crate::Object) -> f32,
+    data: Option<&dyn crate::world::game::Data>,
 ) -> Vec<u32> {
     if !good || area.shape == AimShape::Creature {
         return Vec::new();
@@ -411,7 +420,7 @@ pub fn mark_aimed_area(
     for id in queried {
         let Some(o) = w.get(id) else { continue };
         let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
-        if id != controlled && interactive && hit(o, personal_space(o)) && !inside.contains(&id) {
+        if id != controlled && interactive && hit(o, crate::per_space_of(data, o.appearance)) && !inside.contains(&id) {
             inside.push(id);
         }
     }
@@ -865,8 +874,24 @@ mod tests {
         }
     }
 
+    /// Tables whose every apr_base row has this `PerSpace`, and nothing else.
+    struct Spaces(f32);
+
+    impl crate::world::game::Data for Spaces {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            (table == crate::tables::TABLE_APPEARANCE && column == "PerSpace").then_some(self.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// What is marked where every creature's personal space is `space`.
     fn marked(w: &World, good: bool, area: &AimedArea, query: Option<crate::RoomMask>, space: f32) -> Vec<u32> {
-        mark_aimed_area(w, good, area, query, &mut |_| space)
+        mark_aimed_area(w, good, area, query, Some(&Spaces(space)))
     }
 
     /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710C21, 0x00710D8F): with no good aim nothing is marked, the
@@ -996,15 +1021,26 @@ mod tests {
     }
 
     /// 0x00710EDD, 0x00710F0D: a creature counts by its personal space (slot 0x9C, `CCCreature::PersonalSpace` 0x006A21A0):
-    /// one whose centre is outside the circle is marked when its space reaches it.
+    /// one whose centre is outside the circle is marked when its space reaches it. The space is its appearance's
+    /// `PerSpace`, and where the row has none the record's preset ([`crate::APPEARANCE_RADIUS`]), not 0.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_counts_by_its_personal_space() {
         let (mut w, area, _) = aimed_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(2.5, 0.0, 0.0));
+        let beyond = w.add(
+            ObjectType::Creature,
+            "d",
+            "d",
+            area,
+            Vec3::new(circle().size + crate::APPEARANCE_RADIUS + 0.1, 0.0, 0.0),
+        );
         build_trees(&mut w);
         let all = Some(crate::RoomMask::ALL);
         assert_eq!(marked(&w, true, &circle(), all, 0.5), vec![c]);
         assert!(marked(&w, true, &circle(), all, 0.4).is_empty());
+        let preset = mark_aimed_area(&w, true, &circle(), all, None);
+        assert!(preset.contains(&c), "no PerSpace cell: the preset reaches 2.5");
+        assert!(!preset.contains(&beyond), "and not 2.7");
     }
 
     /// 0x00710F26: a creature that is not interactive (+0x42C clear) is not marked, though inside.

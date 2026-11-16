@@ -69,15 +69,13 @@
 use crate::input::controls::UnderCursor;
 use crate::scripting::ScriptWorld;
 use crate::vector::{ToCore, ToGlam};
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::OBJECT_INVALID;
 use paragon_core::targeting_rules::valid_target;
 use paragon_core::targeting_rules::{Order, on_caster, order_off_caster};
 
-/// abi_* (Abilities), ranges.gda, apr_* (Appearances) and vfx_persistent: their worksheets (m2da_base).
+/// abi_* (Abilities), ranges.gda and vfx_persistent: their worksheets (m2da_base).
 const ABILITIES: i32 = 1;
-const APPEARANCES: i32 = 2;
 const PERSISTENT: i32 = 96;
 const RANGES: i32 = 134;
 
@@ -649,10 +647,11 @@ fn update_aim(
     pick: PickPoint,
     targeting: Res<AbilityTargeting>,
     mut area: ResMut<AimArea>,
-    mut spaces: Local<HashMap<i32, f32>>,
     ground: Option<Res<crate::movement::ground::Ground>>,
 ) {
     let w = &world.0;
+    // The tables a creature's personal space is read from (core's `per_space_of`, slot 0x9C).
+    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
     let (mark, inside) = targeting
         .aim
         .as_ref()
@@ -693,13 +692,7 @@ fn update_aim(
                 centre: mark.at.core(),
                 direction: placed.direction.unwrap_or_default(),
             };
-            // Slot 0x9C, `CCCreature::PersonalSpace` (0x006A21A0): the appearance row's PerSpace.
-            let mut personal_space = |o: &paragon_core::Object| {
-                *spaces
-                    .entry(o.appearance)
-                    .or_insert_with(|| number(&install.0, APPEARANCES, o.appearance, "PerSpace").unwrap_or(0.0))
-            };
-            let inside = paragon_core::targeting_rules::mark_aimed_area(w, good, &aimed, query, &mut personal_space);
+            let inside = paragon_core::targeting_rules::mark_aimed_area(w, good, &aimed, query, Some(&data));
             Some((mark, inside))
         })
         .unzip();
