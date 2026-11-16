@@ -2727,6 +2727,75 @@ mod tests {
         g
     }
 
+    /// Fixture: a segment along x, from the origin to 20 m out.
+    const SEGMENT: ([f32; 3], [f32; 3]) = ([0.0; 3], [20.0, 0.0, 0.0]);
+
+    /// `CCArea::IsSegmentClear` (0x0067C530): the scene's closest-hit ray under 0x24 (PUSH 0x24 at 0x0067C5C7) meeting
+    /// nothing between the ends is clear (0x0067C5E0): an empty scene, and boxes off the segment or past its end.
+    #[test]
+    fn is_segment_clear_0x0067c530_a_segment_meeting_nothing_is_clear() {
+        assert_eq!(SIGHT_MASK, 0x24);
+        assert!(scene(&[]).clear(SEGMENT.0, SEGMENT.1));
+        let aside = boxes_at(&[(OWNER, [10.0, 5.0, 0.0]), (8, [30.0, 0.0, 0.0])]);
+        assert!(aside.clear(SEGMENT.0, SEGMENT.1));
+    }
+
+    /// 0x0067C5DE: a placeable's shape (group 0x4) or static geometry (group 0x20: a tree's collision object, mask
+    /// 0x01001020) on the segment makes it not clear, from either end.
+    #[test]
+    fn is_segment_clear_0x0067c530_a_placeable_or_static_geometry_blocks() {
+        let placeable = boxes_at(&[(OWNER, [10.0, 0.0, 0.0])]);
+        assert!(!placeable.clear(SEGMENT.0, SEGMENT.1));
+        assert!(!placeable.clear(SEGMENT.1, SEGMENT.0));
+        let level = scene(&[]);
+        assert!(level.clear(SEGMENT.0, SEGMENT.1));
+        assert!(level.add_trees(&one_tree()) > 0);
+        assert!(!level.clear(SEGMENT.0, SEGMENT.1));
+    }
+
+    /// PUSH 0x24 at 0x0067C5C7: a shape in neither group 0x4 nor 0x20 (here a creature's group 0x2 with Walkable
+    /// 0x02000000) does not block the segment; the same shape put in the Placeables group does.
+    #[test]
+    fn is_segment_clear_0x0067c530_a_shape_outside_the_mask_does_not_block() {
+        let g = scene(&[]);
+        let prop = g
+            .add_placeable(
+                OWNER,
+                &phy_of_actors(&[[0.0; 3]]),
+                &[],
+                [10.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+                true,
+                true,
+            )
+            .expect("a prop");
+        let set = |mask: u32| g.0.collision.write().unwrap().set_prop_mask(prop, mask);
+        set(0x2 | 0x0200_0000);
+        assert!(g.clear(SEGMENT.0, SEGMENT.1));
+        set(PLACEABLES_GROUP);
+        assert!(!g.clear(SEGMENT.0, SEGMENT.1));
+    }
+
+    /// FindPerceptionNewcomers (0x006B8540) casts it between the two creatures' eyes, each `EYE_HEIGHT` (1.8) above its
+    /// place (`Ground::sees`): a box low between them, its top under the eyes, does not block; one at eye height does.
+    #[test]
+    fn is_segment_clear_0x0067c530_the_perception_ray_runs_between_the_eyes() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        let a = w.add(ObjectType::Creature, "a", "a", area, paragon_core::math::Vec3::ZERO);
+        let b = w.add(
+            ObjectType::Creature,
+            "b",
+            "b",
+            area,
+            paragon_core::math::Vec3::new(20.0, 0.0, 0.0),
+        );
+        let low = boxes_at(&[(OWNER, [10.0, 0.0, 0.0])]);
+        assert!(low.sees(&w, a, b));
+        let at_eye = boxes_at(&[(OWNER, [10.0, 0.0, paragon_core::EYE_HEIGHT])]);
+        assert!(!at_eye.sees(&w, a, b));
+    }
+
     /// Fixture: a box's centre height for the ground trace tests.
     const BOX_HIGH: f32 = 5.0;
     /// Fixture: a lower box's centre height.
