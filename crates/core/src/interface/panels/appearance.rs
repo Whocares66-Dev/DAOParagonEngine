@@ -2547,6 +2547,75 @@ mod tests {
         assert_eq!(of(0xA), Some(2.0));
         assert_eq!(of(0x1E), Some(0.0));
     }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    /// `SliderValueFromWeight` (0x007FE9E0), signed, below -0.001: the weight over lo, floored at -1 (0x007FEA31). The human
+    /// man's 6 has lo 0.5.
+    #[test]
+    fn slider_value_from_weight_signed_negative_half() {
+        assert!(near(shown(0, 6, -0.25), -0.5));
+        assert!(near(shown(0, 6, -0.5), -1.0));
+        assert_eq!(shown(0, 6, -2.0), -1.0);
+        assert!(near(shown(0, 6, -0.0015), -0.003));
+    }
+
+    /// `SliderValueFromWeight` (0x007FE9E0), signed, above 0.001: the weight over hi, capped at 1 (0x007FEA87). The human
+    /// man's 6 has hi 0.3.
+    #[test]
+    fn slider_value_from_weight_signed_positive_half() {
+        assert!(near(shown(0, 6, 0.15), 0.5));
+        assert!(near(shown(0, 6, 0.3), 1.0));
+        assert_eq!(shown(0, 6, 0.9), 1.0);
+        assert!(near(shown(0, 6, 0.0015), 0.005));
+    }
+
+    /// `SliderValueFromWeight` (0x007FE9E0), signed, from -0.001 to 0.001 both ends taken (0x007FEA12, 0x007FEA69): 0, or 1
+    /// for the inverted Cheek Shallow / Full (0xD).
+    #[test]
+    fn slider_value_from_weight_signed_dead_zone() {
+        for w in [-0.001f32, -0.0005, 0.0, 0.0005, 0.001] {
+            assert_eq!(shown(0, 6, w), 0.0, "w {w}");
+            assert_eq!(shown(1, 0xD, w), 1.0, "w {w}");
+        }
+    }
+
+    /// `SliderValueFromWeight` (0x007FE9E0), signed and inverted (0xD; the human woman's scales 1.0 and 0.7): the weight is
+    /// taken from its half's scale first (0x007FEA21, 0x007FEA77), so lo or hi shows as 0; the negative half is only floored
+    /// at -1 and the positive only capped at 1, so they run past 1 and below -1.
+    #[test]
+    fn slider_value_from_weight_signed_inverted() {
+        assert!(near(shown(1, 0xD, 0.7), 0.0));
+        assert!(near(shown(1, 0xD, 0.35), 0.5));
+        assert!(near(shown(1, 0xD, 2.0), (0.7 - 2.0) / 0.7));
+        assert!(near(shown(1, 0xD, -0.5), 1.5));
+        assert!(near(shown(1, 0xD, -1.0), 2.0));
+    }
+
+    /// `SliderValueFromWeight` (0x007FE9E0), unsigned (Ear Size, 0x20; the human man's scales 0.2 and 1.0):
+    /// 2 * (weight + lo) / (lo + hi) - 1 clamped to -1..1 (0x007FEB12 to 0x007FEB94).
+    #[test]
+    fn slider_value_from_weight_unsigned() {
+        assert!(near(shown(0, 0x20, -0.2), -1.0));
+        assert!(near(shown(0, 0x20, 0.4), 0.0));
+        assert!(near(shown(0, 0x20, 1.0), 1.0));
+        assert!(near(shown(0, 0x20, 0.1), -0.5));
+        assert_eq!(shown(0, 0x20, -0.5), -1.0);
+        assert_eq!(shown(0, 0x20, 2.0), 1.0);
+    }
+
+    /// `SliderValueFromWeight` (0x007FE9E0) takes the hero's race and gender's scales (`GetMorphSliderScales` 0x007FDD00 at
+    /// 0x007FE9EF): the same weight shows differently for the human man (6: lo 0.5; 0x20: 0.2 and 1.0) and the dwarf woman
+    /// (6: lo 0.6) or the elf man (0x20: 0.4 and 1.0).
+    #[test]
+    fn slider_value_from_weight_takes_the_race_and_genders_scales() {
+        assert!(near(shown(0, 6, -0.3), -0.6));
+        assert!(near(shown(3, 6, -0.3), -0.5));
+        assert!(near(shown(0, 0x20, -0.2), -1.0));
+        assert!(near(shown(4, 0x20, -0.2), 2.0 * 0.2 / 1.4 - 1.0));
+    }
     /// `GetNoseShapeCount` (0x007FE610): 6, 4, 6, 6, 5, 6 shapes for the race and gender indexes 0 to 5 (the jump table at
     /// 0x007FE61A), none for an index past 5 (0x007FE633).
     #[test]
