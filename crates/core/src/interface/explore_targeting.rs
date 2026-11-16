@@ -786,22 +786,95 @@ mod tests {
         assert!(plain.own_script().is_none());
     }
 
-    /// Only a member that can level up and has auto level-up on is sent; the rest are left to the player.
-    #[test]
-    fn only_members_with_auto_level_up_on_are_levelled_on_entering() {
+    /// A world with `n` creatures made active members of the party, in that order.
+    fn with_members(n: usize) -> (World, Vec<u32>) {
         let mut w = World::default();
         let area = w.module();
-        let mut member = |tag: &str| {
-            let c = w.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
-            crate::party::set_follower_state(&mut w, c, 1);
-            c
-        };
-        let (a, b, c) = (member("a"), member("b"), member("c"));
-        w.interface.can_level_up.extend([a, b]);
-        w.interface.auto_level_up.insert(a, 2);
-        w.interface.auto_level_up.insert(b, 0);
-        w.interface.auto_level_up.insert(c, 1);
-        assert_eq!(auto_level_up_party(&w), vec![a]);
+        let members = (0..n)
+            .map(|i| {
+                let tag = format!("m{i}");
+                let c = w.add(ObjectType::Creature, &tag, &tag, area, Vec3::ZERO);
+                crate::party::set_follower_state(&mut w, c, 1);
+                c
+            })
+            .collect::<Vec<_>>();
+        (w, members)
+    }
+
+    /// 0x0070D7FA-0x0070D82C: a member is sent only with its can-level-up flag (+0xB84) set and its auto level-up not 0.
+    #[test]
+    fn auto_level_up_party_0x0070d760_needs_both_the_flag_and_the_setting() {
+        let (mut w, m) = with_members(4);
+        let (both, flag_only, setting_only, neither) = (m[0], m[1], m[2], m[3]);
+        w.interface.can_level_up.extend([both, flag_only]);
+        w.interface.auto_level_up.insert(both, 1);
+        w.interface.auto_level_up.insert(flag_only, 0);
+        w.interface.auto_level_up.insert(setting_only, 1);
+        assert!(!w.interface.can_level_up.contains(&neither));
+        assert_eq!(auto_level_up_party(&w), vec![both]);
+    }
+
+    /// 0x0070D82A and 0x0071A1F8: any setting not 0 sends (2 as 1 does); a member with no setting reads 0 and is not sent.
+    #[test]
+    fn auto_level_up_party_0x0070d760_any_nonzero_setting_sends_and_none_is_zero() {
+        let (mut w, m) = with_members(3);
+        w.interface.can_level_up.extend(m.iter().copied());
+        w.interface.auto_level_up.insert(m[0], 2);
+        w.interface.auto_level_up.insert(m[1], 1);
+        assert!(!w.interface.auto_level_up.contains_key(&m[2]));
+        assert_eq!(auto_level_up_party(&w), vec![m[0], m[1]]);
+    }
+
+    /// 0x0070D7A4: only the party's active list is walked: a creature outside it is not sent with both flags set.
+    #[test]
+    fn auto_level_up_party_0x0070d760_walks_the_active_party_alone() {
+        let (mut w, m) = with_members(1);
+        let area = w.module();
+        let outsider = w.add(ObjectType::Creature, "out", "out", area, Vec3::ZERO);
+        for c in [m[0], outsider] {
+            w.interface.can_level_up.insert(c);
+            w.interface.auto_level_up.insert(c, 1);
+        }
+        assert!(!crate::members_in_order(&w).contains(&outsider));
+        assert_eq!(auto_level_up_party(&w), vec![m[0]]);
+    }
+
+    /// 0x0070D7B7-0x0070D8B1: the members are sent in the list's order, each once, the leader moved to its head too.
+    #[test]
+    fn auto_level_up_party_0x0070d760_sends_in_the_partys_order_each_once() {
+        let (mut w, m) = with_members(3);
+        for &c in &m {
+            w.interface.can_level_up.insert(c);
+            w.interface.auto_level_up.insert(c, 1);
+        }
+        assert_eq!(auto_level_up_party(&w), m);
+        crate::party::set_leader(&mut w, m[2]);
+        let order: Vec<u32> = crate::members_in_order(&w)
+            .into_iter()
+            .filter(|c| m.contains(c))
+            .collect();
+        assert_eq!(order[0], m[2]);
+        assert_eq!(order.len(), 3);
+        assert_eq!(auto_level_up_party(&w), order);
+    }
+
+    /// 0x0070D83F with 0x007FCF60: each member sent is the creature of a CHARGEN_AUTOLEVEL event on the module.
+    #[test]
+    fn auto_level_up_party_0x0070d760_each_member_is_an_autolevel_event_on_the_module() {
+        let (mut w, m) = with_members(2);
+        for &c in &m {
+            w.interface.can_level_up.insert(c);
+            w.interface.auto_level_up.insert(c, 1);
+        }
+        let module = w.module();
+        for (sent, &c) in auto_level_up_party(&w).into_iter().zip(&m) {
+            let e = crate::chargen::handle_message_auto_level_up_message(module, sent);
+            assert_eq!(
+                (e.kind, e.creator, e.target),
+                (crate::CHARGEN_AUTOLEVEL, module, module)
+            );
+            assert_eq!(e.objects, vec![c]);
+        }
     }
 
     /// 0x00711B50: the self bit alone is the caster; ForceSelfTarget held takes any target type with the self bit (here
