@@ -306,14 +306,21 @@ impl Quat {
 
     /// `Quaternion::RotateVector` (0x004CB6D0): `v` turned by the rotation, through the rotation's matrix written out, each
     /// off-diagonal term a doubled sum or difference of two products and each diagonal one 1 less a doubled sum of two
-    /// squares. The quaternion is taken as given, not normalised: one that is not unit scales as well as turns.
+    /// squares. The quaternion is taken as given, not normalised: one that is not unit scales as well as turns. The nine
+    /// products of two components are each stored as a float (0x004CB6DB to 0x004CB729); the sums, doublings and products
+    /// with `v` after stay in the x87's width, each row summed x term, y term, z term (z, x, y for the last row), and each
+    /// component is rounded to a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2).
     pub fn rotate(self, v: Vec3) -> Vec3 {
         let Self { x, y, z, w } = self;
-        let (xx, yy, zz) = (x * x, y * y, z * z);
+        let wide = |a: f32, b: f32| f64::from(a * b);
+        let (xx, yy, zz) = (wide(x, x), wide(y, y), wide(z, z));
+        let (xy, xz, xw) = (wide(y, x), wide(z, x), wide(w, x));
+        let (yz, yw, zw) = (wide(z, y), wide(w, y), wide(z, w));
+        let [vx, vy, vz] = v.to_array().map(f64::from);
         Vec3::new(
-            (w * y + z * x) * 2.0 * v.z + (y * x - z * w) * 2.0 * v.y + v.x * (1.0 - (yy + zz) * 2.0),
-            (z * y - w * x) * 2.0 * v.z + (z * w + y * x) * 2.0 * v.x + (1.0 - (xx + zz) * 2.0) * v.y,
-            (w * x + z * y) * 2.0 * v.y + (z * x - w * y) * 2.0 * v.x + v.z * (1.0 - (yy + xx) * 2.0),
+            ((1.0 - (yy + zz) * 2.0) * vx + (xy - zw) * 2.0 * vy + (yw + xz) * 2.0 * vz) as f32,
+            ((1.0 - (xx + zz) * 2.0) * vy + (xy + zw) * 2.0 * vx + (yz - xw) * 2.0 * vz) as f32,
+            ((xz - yw) * 2.0 * vx + (yz + xw) * 2.0 * vy + (1.0 - (xx + yy) * 2.0) * vz) as f32,
         )
     }
 
@@ -677,32 +684,83 @@ mod tests {
         );
     }
 
-    /// 0x004CB6D0: the rotation's matrix applied; the axes it gives are 0x004CBCE0's, 0x004CBD30's and 0x004CBD80's, and a
-    /// quaternion of length 2 scales by 4 less the identity's part (it is not normalised first).
+    /// 0x004CB6D0: a unit quaternion turns right-handed, a quarter turn about +Z taking +X to +Y, and keeps the length.
     #[test]
-    fn rotate_vector_is_the_matrix_of_the_quaternion_as_given() {
+    fn rotate_vector_turns_right_handed_and_keeps_the_length() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let quarter_z = Quat::from_xyzw(0.0, 0.0, s, s);
+        let turned = quarter_z.rotate(Vec3::X);
+        assert!((turned - Vec3::Y).length() < 1e-6, "{turned:?}");
+        let turned = quarter_z.rotate(Vec3::Y);
+        assert!((turned + Vec3::X).length() < 1e-6, "{turned:?}");
         let q = Quat::from_yaw_pitch_roll(40.0, -25.0, 10.0);
-        assert!((q.rotate(Vec3::X) - q.x_axis()).length() < 1e-6);
-        assert!((q.rotate(Vec3::Y) - q.y_axis()).length() < 1e-6);
-        assert!((q.rotate(Vec3::Z) - q.z_axis()).length() < 1e-6);
         let v = Vec3::new(0.3, -2.0, 1.5);
-        assert!(
-            (q.rotate(v).length() - v.length()).abs() < 1e-5,
-            "a unit quaternion keeps the length"
-        );
-        assert!(
-            (q.conjugate().rotate(q.rotate(v)) - v).length() < 1e-5,
-            "the conjugate turns back"
-        );
+        assert!((q.rotate(v).length() - v.length()).abs() < 1e-5);
+    }
+
+    /// 0x004CB6D0: the identity's matrix is the identity, to the bit.
+    #[test]
+    fn rotate_vector_by_the_identity_is_the_vector() {
+        let v = Vec3::new(0.3, -2.0, 1.5);
         assert_eq!(Quat::IDENTITY.rotate(v), v);
-        let doubled = Quat::from_xyzw(0.0, 0.0, 0.0, 2.0);
-        assert_eq!(doubled.rotate(v), v, "w alone never enters the diagonal: 1 - 2(0 + 0)");
-        let long_z = Quat::from_xyzw(0.0, 0.0, 2.0, 0.0);
+    }
+
+    /// 0x004CB6D0: the products of two components each stored as a float (0x004CB6DB..0x004CB729), the rest in the x87's
+    /// width, each row summed in the exe's order and stored as a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2). Its
+    /// axes are those `GetXAxis`, `GetYAxis` and `GetZAxis` give (0x004CBCE0, 0x004CBD30, 0x004CBD80).
+    #[test]
+    fn rotate_vector_is_the_matrix_rounded_once_in_the_exes_order() {
+        let q = Quat::from_xyzw(0.1, -0.7, 0.3, 0.64);
+        let v = Vec3::new(0.3, -2.0, 1.5);
+        let p = |a: f32, b: f32| f64::from(a * b);
+        let (xx, yy, zz) = (p(q.x, q.x), p(q.y, q.y), p(q.z, q.z));
+        let (xy, xz, xw) = (p(q.y, q.x), p(q.z, q.x), p(q.w, q.x));
+        let (yz, yw, zw) = (p(q.z, q.y), p(q.w, q.y), p(q.z, q.w));
+        let (vx, vy, vz) = (f64::from(v.x), f64::from(v.y), f64::from(v.z));
+        let x = ((1.0 - (yy + zz) * 2.0) * vx + (xy - zw) * 2.0 * vy + (yw + xz) * 2.0 * vz) as f32;
+        let y = ((1.0 - (xx + zz) * 2.0) * vy + (xy + zw) * 2.0 * vx + (yz - xw) * 2.0 * vz) as f32;
+        let z = ((xz - yw) * 2.0 * vx + (yz + xw) * 2.0 * vy + (1.0 - (xx + yy) * 2.0) * vz) as f32;
+        let r = q.rotate(v);
         assert_eq!(
-            long_z.rotate(Vec3::X),
-            Vec3::new(-7.0, 0.0, 0.0),
-            "1 - 2(0 + 4): not normalised first"
+            [r.x.to_bits(), r.y.to_bits(), r.z.to_bits()],
+            [x.to_bits(), y.to_bits(), z.to_bits()]
         );
+        let unit = Quat::from_yaw_pitch_roll(40.0, -25.0, 10.0);
+        assert!((unit.rotate(Vec3::X) - unit.x_axis()).length() < 1e-6);
+        assert!((unit.rotate(Vec3::Y) - unit.y_axis()).length() < 1e-6);
+        assert!((unit.rotate(Vec3::Z) - unit.z_axis()).length() < 1e-6);
+    }
+
+    /// 0x004CB6D0 does not normalise: w alone never enters the diagonal, and a long x scales 1 - 2x² into y.
+    #[test]
+    fn rotate_vector_takes_the_quaternion_as_given() {
+        let v = Vec3::new(0.3, -2.0, 1.5);
+        assert_eq!(Quat::from_xyzw(0.0, 0.0, 0.0, 2.0).rotate(v), v);
+        assert_eq!(
+            Quat::from_xyzw(2.0, 0.0, 0.0, 0.0).rotate(Vec3::Y),
+            Vec3::new(0.0, -7.0, 0.0)
+        );
+        assert_eq!(
+            Quat::from_xyzw(0.0, 0.0, 2.0, 0.0).rotate(Vec3::X),
+            Vec3::new(-7.0, 0.0, 0.0)
+        );
+    }
+
+    /// 0x004CB6D0: every term a product of two components, so q and -q turn alike, to the bit.
+    #[test]
+    fn rotate_vector_by_the_negated_quaternion_is_the_same() {
+        let q = Quat::from_xyzw(0.1, -0.7, 0.3, 0.64);
+        let minus = Quat::from_xyzw(-q.x, -q.y, -q.z, -q.w);
+        let v = Vec3::new(0.3, -2.0, 1.5);
+        assert_eq!(q.rotate(v), minus.rotate(v));
+    }
+
+    /// 0x004CB6D0 with `Conjugate` (0x004CBCB0): the conjugate of a unit quaternion turns back.
+    #[test]
+    fn rotate_vector_by_the_conjugate_turns_back() {
+        let q = Quat::from_yaw_pitch_roll(40.0, -25.0, 10.0);
+        let v = Vec3::new(0.3, -2.0, 1.5);
+        assert!((q.conjugate().rotate(q.rotate(v)) - v).length() < 1e-5);
     }
 
     /// 0x004CBCB0: x, y and z negated, w kept.
