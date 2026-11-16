@@ -83,6 +83,21 @@ impl Functions<'_> {
         self.refresh_action_labels(o, true);
     }
 
+    /// `CCPlaceable::SnapToCurrentState` (0x0074FBC0): the stored state (+0x658) applied again with the instant flag
+    /// (`PUSH 0x1` at 0x0074FBC7, [`Functions::for_script_set_placeable_state`]), as `Conversation::ReleaseLookAt`
+    /// (0x007F2800) does for a placeable a scene lets go: no transition, the state's own idle at once, a dead one of a type
+    /// removed when dead destroyed, a state with no action not interactive, the labels made again.
+    pub(crate) fn snap_to_current_state(&mut self, o: u32) {
+        let Some(state) = self
+            .world
+            .get(o)
+            .map(|p| p.state.get(PLACEABLE_STATE).copied().unwrap_or(0))
+        else {
+            return;
+        };
+        self.for_script_set_placeable_state(o, state, true);
+    }
+
     /// `CCPlaceable::RefreshActionLabels` (0x0074C760): the two texts the pointer shows for the actions its state offers
     /// (`GetAction` 0 and 1), kept in the placeable's strings as `action_label` and `action_label_2`. Each is the
     /// text of its row of placeable_interactions (table 100): the `StrRef` (the `DisabledStrRef` for the first when
@@ -3110,6 +3125,34 @@ mod placeable_rule_tests {
             set_state(&mut w, doomed, 1, true);
             assert_eq!(destroy::due_at(&w, doomed), Some(7.0), "health {health}");
         }
+    }
+
+    /// `Conversation::ReleaseLookAt` (0x007F2800) on a placeable (0x007F2B2E..0x007F2B57): `SnapToCurrentState` (0x0074FBC0)
+    /// applies the state it holds again with the instant flag (`PUSH 0x1` at 0x0074FBC7). The state stays, one with no action
+    /// is made not interactive (a script's same-state set would do nothing), a dead one of a type removed when dead is
+    /// destroyed at once, and nothing of a creature's release is made for it.
+    #[test]
+    fn release_look_at_0x007f2800_snaps_a_placeable_to_the_state_it_holds() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        let doomed = placeable(&mut w, area, 5);
+        let o = w.get_mut(doomed).unwrap();
+        o.state.insert(PLACEABLE_STATE, 1);
+        o.state.insert("health", 0);
+        w.now = 7.0;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&States);
+        assert_eq!(f.release_look_at(p, None), None);
+        assert_eq!(f.release_look_at(doomed, None), None);
+        assert_eq!(stored(&w, p), Some(2));
+        assert_eq!(interactive(&w, p), Some(0));
+        assert_eq!(transition(&w, p), None, "no transition is played");
+        assert!(!w.get(p).unwrap().destroy_pending);
+        assert_eq!(stored(&w, doomed), Some(1));
+        assert_eq!(labels(&w, doomed).1.as_deref(), Some("s20"), "the labels made again");
+        assert_eq!(destroy::due_at(&w, doomed), Some(7.0));
+        assert!(w.release_shown.is_empty());
     }
 
     /// 0x0074FAB9 JG, 0x0074FAC4 JZ: instant, a dead placeable kept when dead and a living one removed when dead both stay.

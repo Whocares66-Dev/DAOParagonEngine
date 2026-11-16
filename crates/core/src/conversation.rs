@@ -919,8 +919,18 @@ pub struct ReleaseShown {
 }
 
 impl crate::vm::functions::Functions<'_> {
-    /// `Conversation::ReleaseLookAt` (0x007F2800) on a creature, as far as the world holds it (the look-at, the physics
-    /// controller, the light subset and the appearance's rebuild at 0x007F2881 are the host's):
+    /// `Conversation::ReleaseLookAt` (0x007F2800): `CCObject::RestoreLodState` (0x006952C0) for any object, then the release
+    /// of a creature (slot 0x10's cast) or a placeable (slot 0x24's, 0x007F2850); any other object has nothing more
+    /// (0x007F285C).
+    ///
+    /// A placeable (0x007F2B2E..0x007F2B57) has its `ObjectTimer` set to now (0x007F2B50) and is snapped to the state it
+    /// holds (`CCPlaceable::SnapToCurrentState` 0x0074FBC0, [`crate::vm::functions::Functions::snap_to_current_state`]); it
+    /// answers none. Left to the host: its animation's slot 0x68 and its model put at its place and facing
+    /// (0x007F2A71..0x007F2A8A), which act on the drawn model.
+    ///
+    /// A creature, as far as the world holds it (the look-at, the physics controller, the light subset and the appearance's
+    /// rebuild at 0x007F2881 are the host's; a creature with no `AnimBase`, 0x007F2871, would skip the placing and the
+    /// ambient choice, and every creature the world holds has one):
     /// - With a controlled creature's area (0x005D6B30 at 0x007F288C): a party-pool member (`CCParty::IsInPartyPool`
     ///   0x006316F0) is put at `CCArea::GetSafeLocation(its place, 20.0 [0x00AE72FC], its mover, reachable 1, &out, snap 1,
     ///   creatureCheck 0, 0.0)` (0x007F28B8..0x007F2902), and left where it stands when none is found (`cmp eax, 1`); any other
@@ -942,6 +952,11 @@ impl crate::vm::functions::Functions<'_> {
     pub fn release_look_at(&mut self, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
         // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
         self.world.restore_lod_state(creature);
+        if self.world.get(creature)?.kind == crate::ObjectType::Placeable {
+            self.world.slice.object_timer_update(creature); // 0x007F2B50
+            self.snap_to_current_state(creature); // 0x007F2B57
+            return None;
+        }
         let o = self
             .world
             .get(creature)
@@ -2056,6 +2071,40 @@ mod tests {
         crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
         assert_eq!(world.update_ms(released, 16.0), 16.0, "counted from the release");
         assert_eq!(world.update_ms(held, 16.0), 96.0, "the held time handed back");
+    }
+
+    /// A placeable's `ObjectTimer` is set to the world clock at its release too (`ObjectTimer::Update` at 0x007F2B50): its
+    /// next reading counts from the release; one not released counts from when its timer was last set.
+    #[test]
+    fn release_look_at_0x007f2800_restarts_a_placeables_timer() {
+        let mut world = World::default();
+        world.slice.set_clock(|| 0);
+        let area = world.get(world.hero()).unwrap().area;
+        let [released, kept]: [u32; 2] = std::array::from_fn(|i| {
+            let id = world.add(ObjectType::Placeable, &format!("p{i}"), "", area, Vec3::ZERO);
+            world.get_mut(id).unwrap().active = true;
+            id
+        });
+        // Their updates held, so that no pass reads the timers between.
+        world.frozen.extend([released, kept]);
+        crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+        for p in [released, kept] {
+            assert_eq!(world.slice.object_timer_update(p), 0.0, "a timer not yet set");
+        }
+        for _ in 0..3 {
+            crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+        }
+        assert_eq!(
+            crate::vm::functions::Functions::new(&mut world).release_look_at(released, None),
+            None
+        );
+        crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+        assert_eq!(
+            world.slice.object_timer_update(released),
+            16.0,
+            "counted from the release"
+        );
+        assert_eq!(world.slice.object_timer_update(kept), 64.0);
     }
 
     /// Fixture: one frame of the world's clock, in milliseconds.
