@@ -1910,7 +1910,8 @@ impl AniHack {
     }
 }
 
-/// The follower animation hack's table, follower_ani_hack_tags (`FindTable` of 0x121 at 0x007E2270).
+/// The table `FindFollowerAniHackEntry` (0x007E2210) reads its tags, allowed lists and idles from: `FindTable` of 0x121 at
+/// 0x007E2270.
 pub const FOLLOWER_ANI_HACK_TABLE: i32 = 289;
 
 /// One row of [`FOLLOWER_ANI_HACK_TABLE`] as `FindFollowerAniHackEntry` (0x007E2210) reads it: its Tag (column 0x88578372),
