@@ -844,59 +844,147 @@ mod tests {
         assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.5));
     }
 
-    /// The root is walked to a goal that puts the creature's node where the partner's is (less the dwarf offset's scaling of the
-    /// way between), and faces away from the partner's facing unless it is the attacker, which takes the nodes' yaws; once there,
-    /// the goal is the pose.
-    #[test]
-    fn the_root_is_walked_to_its_goal_and_then_held_on_it() {
-        let node = |x: f32, yaw: f32| NodePlace {
-            position: Vec3::new(x, 0.0, 0.0),
-            rotation: Quat::from_rotation_z(yaw),
-        };
-        let mut s = bound(1, 2);
+    /// A node at `position` turned by `yaw` degrees about z, as the animation host gives it.
+    fn node_at(position: Vec3, yaw: f32) -> NodePlace {
+        NodePlace {
+            position,
+            rotation: Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0),
+        }
+    }
+
+    /// A record bound to a partner as its victim (attacker byte +0x11 clear), its nodes filled so a rate can be set.
+    fn victim(owner: u32, partner: u32) -> SyncAlign {
+        let mut s = SyncAlign::new(owner);
+        s.bound = Some(partner);
         s.attach_record(false, true);
-        s.record_mut().a = Some(1);
-        // The defender faces the negated facing vector.
-        let (at, rot) = s.goal_pose(
-            (Vec3::ZERO, Quat::IDENTITY),
-            node(1.0, 0.0),
-            node(3.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-        );
-        assert_eq!(at, Vec3::new(-2.0, 0.0, 0.0), "own - 1 * (partner - root)");
-        let forward = rot.rotate(Vec3::new(0.0, 1.0, 0.0));
-        assert!(forward.y < -0.999, "turned about: {forward:?}");
-        // The dwarf offset scales the way between.
-        s.set_dwarf_offset(0.5);
-        let (at, _) = s.goal_pose(
-            (Vec3::ZERO, Quat::IDENTITY),
-            node(1.0, 0.0),
-            node(3.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-        );
-        assert_eq!(at, Vec3::new(-0.5, 0.0, 0.0));
-        // The attacker's yaw is its node's less the partner's plus the root's.
-        s.attach_record(true, true);
-        s.record_mut().a = Some(1);
+        let r = s.record_mut();
+        r.a = Some(1);
+        r.b = Some(1);
+        s
+    }
+
+    fn quat_near(a: Quat, b: Quat) -> bool {
+        // q and -q are the same turn.
+        let dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+        (dot.abs() - 1.0).abs() <= TOLERANCE
+    }
+
+    /// `AdjustRootMotion` 0x007C1BD6-0x007C1C33: a victim's goal turn is `Vector3::ToAngle` of the bound creature's facing (+0x130)
+    /// negated, as a yaw only (`FromYawPitchRoll` with no pitch or roll); the nodes' turns do not enter it.
+    #[test]
+    fn adjust_root_motion_turns_a_victim_away_from_its_partners_facing() {
+        let s = victim(1, 2);
+        // Facing +x, negated -x: a bearing of 90 degrees (to_angle is atan2(-x, y)).
         let (_, rot) = s.goal_pose(
-            (Vec3::ZERO, Quat::from_rotation_z(0.1)),
-            node(0.0, 0.5),
-            node(0.0, 0.2),
-            Vec3::new(0.0, 1.0, 0.0),
+            (Vec3::ZERO, Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0)),
+            node_at(Vec3::ZERO, 50.0),
+            node_at(Vec3::ZERO, 20.0),
+            Vec3::X,
         );
-        // 0.5 - (0.2 - 0.1) radians of turn about z, read back as `Quaternion::Yaw`'s degrees.
-        assert!((rot.yaw() - 0.4f32.to_degrees()).abs() < 1e-3);
-        // Stepping: at the record's rate, then held at the goal.
+        assert!(quat_near(rot, Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0)), "{rot:?}");
+        assert!((rot.yaw() - 90.0).abs() < 1e-3);
+        // Facing +y: turned about to 180.
+        let (_, rot) = s.goal_pose(
+            (Vec3::ZERO, Quat::IDENTITY),
+            node_at(Vec3::ZERO, 0.0),
+            node_at(Vec3::ZERO, 0.0),
+            Vec3::Y,
+        );
+        assert!(quat_near(rot, Quat::from_yaw_pitch_roll(180.0, 0.0, 0.0)), "{rot:?}");
+    }
+
+    /// 0x007C1C38-0x007C1CBB: an attacker's goal yaw is its own (hook) node's yaw less the partner (root) node's plus the root's
+    /// own (argument c), own - (partner - root); the facing does not enter it, and there is no pitch or roll.
+    #[test]
+    fn adjust_root_motion_gives_an_attacker_the_nodes_yaw_difference() {
+        let s = bound(1, 2);
+        let (_, rot) = s.goal_pose(
+            (Vec3::ZERO, Quat::from_yaw_pitch_roll(10.0, 0.0, 0.0)),
+            node_at(Vec3::ZERO, 50.0),
+            node_at(Vec3::ZERO, 20.0),
+            Vec3::X,
+        );
+        assert!((rot.yaw() - 40.0).abs() < 1e-3, "{}", rot.yaw());
+        assert!(quat_near(rot, Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0)), "{rot:?}");
+    }
+
+    /// 0x007C1D5F-0x007C1DDF: the goal's place is the own (hook) node's position less the partner node's offset from the root
+    /// place (b) times the dwarf offset (+0x14): own - dwarf * (partner - b), for victim and attacker alike.
+    #[test]
+    fn adjust_root_motion_places_the_goal_by_the_dwarf_scaled_offset() {
+        let root = (Vec3::new(0.5, 0.0, 0.0), Quat::IDENTITY);
+        let own = node_at(Vec3::new(1.0, 2.0, 0.0), 0.0);
+        let partner = node_at(Vec3::new(3.0, 1.0, 0.0), 0.0);
+        let mut s = bound(1, 2);
+        // A dwarf offset of 1 (the record's default).
+        let (at, _) = s.goal_pose(root, own, partner, Vec3::Y);
+        assert_eq!(at, Vec3::new(-1.5, 1.0, 0.0));
+        s.set_dwarf_offset(2.0);
+        let (at, _) = s.goal_pose(root, own, partner, Vec3::Y);
+        assert_eq!(at, Vec3::new(-4.0, 0.0, 0.0));
+        let mut v = victim(1, 2);
+        v.set_dwarf_offset(2.0);
+        assert_eq!(v.goal_pose(root, own, partner, Vec3::Y).0, Vec3::new(-4.0, 0.0, 0.0));
+    }
+
+    /// 0x007C1E0A-0x007C1E52: a record that has reached its goal (+0x10) is given the goal's place and turn whole, however far the
+    /// root is, and stays reached.
+    #[test]
+    fn adjust_root_motion_once_reached_gives_the_goal_itself() {
+        let mut s = victim(1, 2);
         s.set_rate(1.0);
-        let start = (Vec3::ZERO, Quat::IDENTITY);
-        let (p, _) = s.adjust_root_motion(0.5, start, node(2.0, 0.0), node(0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-        assert!(near(p.x, walked(SHORT_STEP, GOAL_DISTANCE)) && !s.record().unwrap().reached);
-        let (p, r) = s.adjust_root_motion(10.0, start, node(2.0, 0.0), node(0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-        assert!(near(p.x, walked(GOAL_DISTANCE, GOAL_DISTANCE)));
-        let _ = r;
         s.record_mut().reached = true;
-        let (p, _) = s.adjust_root_motion(0.1, start, node(5.0, 0.0), node(0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        let root = (Vec3::ZERO, Quat::IDENTITY);
+        let own = node_at(Vec3::new(5.0, 0.0, 0.0), 0.0);
+        let partner = node_at(Vec3::ZERO, 0.0);
+        let goal = s.goal_pose(root, own, partner, Vec3::X);
+        let (p, r) = s.adjust_root_motion(0.1, root, own, partner, Vec3::X);
+        assert_eq!((p, r), goal);
         assert_eq!(p, Vec3::new(5.0, 0.0, 0.0));
+        assert!(s.record().unwrap().reached);
+    }
+
+    /// 0x007C1E5E-0x007C1E83: a record not yet at its goal steps the root (b, c) toward it with `StepToGoal` at a scale of 1.0
+    /// over dt (a): forward, at the record's rate.
+    #[test]
+    fn adjust_root_motion_steps_toward_the_goal_at_a_scale_of_one() {
+        let mut s = victim(1, 2);
+        s.set_rate(1.0);
+        let root = (Vec3::ZERO, Quat::IDENTITY);
+        let own = node_at(Vec3::new(GOAL_DISTANCE, 0.0, 0.0), 0.0);
+        let partner = node_at(Vec3::ZERO, 0.0);
+        let goal = s.goal_pose(root, own, partner, Vec3::X);
+        let (want_p, want_r, _) = s.step_to_goal(SHORT_STEP, root, goal, 1.0);
+        let (p, r) = s.adjust_root_motion(SHORT_STEP, root, own, partner, Vec3::X);
+        assert_eq!((p, r), (want_p, want_r));
+        assert!(near(p.x, walked(SHORT_STEP, GOAL_DISTANCE)), "{p:?}");
+        assert!(p.x > 0.0, "a scale of 1 walks toward the goal");
+    }
+
+    /// 0x007C1E8D: after the step the reached byte (+0x10) takes `StepToGoal`'s answer: clear while the root is beyond the goal's
+    /// radius, set once it is within it.
+    #[test]
+    fn adjust_root_motion_sets_reached_from_the_steps_answer() {
+        let mut s = victim(1, 2);
+        s.set_rate(1.0);
+        let own = node_at(Vec3::new(GOAL_DISTANCE, 0.0, 0.0), 0.0);
+        let partner = node_at(Vec3::ZERO, 0.0);
+        s.adjust_root_motion(SHORT_STEP, (Vec3::ZERO, Quat::IDENTITY), own, partner, Vec3::X);
+        assert!(!s.record().unwrap().reached);
+        // The root within the radius of the goal: partner at the root, so the goal is own's place.
+        let near_root = Vec3::new(GOAL_DISTANCE - GOAL_RADIUS * 0.5, 0.0, 0.0);
+        let (_, r) = s.adjust_root_motion(
+            SHORT_STEP,
+            (near_root, Quat::IDENTITY),
+            own,
+            node_at(near_root, 0.0),
+            Vec3::X,
+        );
+        assert!(s.record().unwrap().reached);
+        assert!(
+            quat_near(r, Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0)),
+            "the goal's turn: {r:?}"
+        );
     }
 
     /// Two creatures, the owner bound to the partner; the partner's hook 3 at `hook` and the owner's "root" node at the origin, as the host
@@ -1450,6 +1538,24 @@ mod tests {
             .sync_root_pose(owner, f32::EPSILON, model, Vec3::ZERO, Vec3::Y)
             .unwrap();
         assert!(near(step.goal.x, HOOK.x));
+    }
+
+    /// `AdjustRootMotion` 0x007C1BD6: a victim's goal turn is read from the bound creature's facing (+0x130 of the record's creature),
+    /// negated: a victim bound to a partner facing +x is turned to face -x.
+    #[test]
+    fn a_victims_turn_is_its_bound_partners_facing_negated() {
+        let (mut w, owner, partner) = pair(HOOK);
+        w.get_mut(partner).unwrap().orientation = Vec3::X;
+        w.get_mut(owner).unwrap().orientation = Vec3::Y;
+        on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, &text(AT_ONCE + 1.0));
+        assert!(!w.sync_align(owner).unwrap().record().unwrap().attacker);
+        let model = (Vec3::ZERO, Quat::IDENTITY);
+        let step = w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, Vec3::Y).unwrap();
+        assert!(
+            near(step.orientation.x, -1.0) && near(step.orientation.y, 0.0),
+            "{:?}",
+            step.orientation
+        );
     }
 
     /// A negative rate (`ReverseIfPositive`, 0x007C1A30): the root is stepped back toward the creature's own place (`StepToGoal` at a scale of
