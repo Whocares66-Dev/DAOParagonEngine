@@ -175,6 +175,10 @@ pub fn lod_size(half_extent: Vec3, scale: f32) -> f32 {
 /// its size ([`lod_size`]), between 2 and 30, takes near from 15 to 20 m and far from 35 to 120 m,
 /// each times its draw distance's factor (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1,
 /// 1.5, 2, 0.004). The graphics detail's factor is not in them: it is in [`TreeLodFactor`]'s squared factor.
+///
+/// Rounded as the exe rounds them: the share of the size is stored as a float (0x0052E2D8), and each distance is the
+/// share times (most - least) plus the least, worked unrounded and stored as a float (0x0052E2F6, 0x0052E31C), before
+/// its factor multiplies it (0x0052E2FC, 0x0052E322). The caller squares them (0x0052E32F, 0x0052E33A) into +0x118 and +0x11C.
 pub fn lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
     let (near_factor, far_factor) = match draw_distance {
         1 => (1.5, 1.5),
@@ -182,13 +186,14 @@ pub fn lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
         3 => (0.001, 0.004),
         _ => (1.0, 1.0),
     };
-    let t = (size.clamp(2.0, 30.0) - 2.0) / 28.0;
+    let t = f64::from((size.clamp(2.0, 30.0) - 2.0) / 28.0);
+    let lerp = |least: f64, most: f64| (t * (most - least) + least) as f32;
     (
         // Near: between the least 15 and the most 20 (0x00BF73E0, 0x00BF73E4) by the size (0x0052E260), times the draw
         // distance's factor (0x00AF6E50).
-        (15.0 + (20.0 - 15.0) * t) * near_factor,
+        lerp(15.0, 20.0) * near_factor,
         // Far: between 35 and 120 (0x00BF73E8, 0x00BF73EC), times its factor (0x00AF6E60).
-        (35.0 + (120.0 - 35.0) * t) * far_factor,
+        lerp(35.0, 120.0) * far_factor,
     )
 }
 
@@ -325,6 +330,67 @@ mod tests {
         assert_eq!(lod_distances(lod_size(half, 2.0), 0), (20.0, 120.0));
         assert_eq!(lod_distances(lod_size(half, 0.1), 0), (15.0, 35.0));
         assert_eq!(lod_distances(lod_size(half, 2.0), 2), (40.0, 240.0));
+    }
+
+    /// SetLodDistances 0x0052E260 (0x0052E275..0x0052E2A5): a size at or below 2 is 2, so near and far are the least,
+    /// 15 and 35 m, times the draw distance's factors.
+    #[test]
+    fn set_lod_distances_0x0052e260_a_size_at_or_below_2_is_the_least() {
+        for size in [2.0, 1.0, 0.0] {
+            assert_eq!(lod_distances(size, 0), (15.0, 35.0));
+        }
+        assert_eq!(lod_distances(0.5, 1), (22.5, 52.5));
+    }
+
+    /// 0x0052E28D..0x0052E2B7: a size at or above 30 is 30, so near and far are the most, 20 and 120 m.
+    #[test]
+    fn set_lod_distances_0x0052e260_a_size_at_or_above_30_is_the_most() {
+        for size in [30.0, 31.0, 1000.0] {
+            assert_eq!(lod_distances(size, 0), (20.0, 120.0));
+        }
+        assert_eq!(lod_distances(50.0, 2), (40.0, 240.0));
+    }
+
+    /// 0x0052E2C1..0x0052E31C: between 2 and 30 the share (size - 2) / 28 takes near from 15 to 20 m and far from 35 to
+    /// 120 m: a size of 16 is halfway, 9 a quarter of the way.
+    #[test]
+    fn set_lod_distances_0x0052e260_between_2_and_30_is_linear_in_the_size() {
+        assert_eq!(lod_distances(16.0, 0), (17.5, 77.5));
+        assert_eq!(lod_distances(9.0, 0), (16.25, 56.25));
+    }
+
+    /// The draw distance's factors (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1, 1.5, 2, 0.004), indexed by the
+    /// byte at +0x116 (0x0052E2C7): at 3 near and far are scaled apart.
+    #[test]
+    fn set_lod_distances_0x0052e260_the_draw_distance_picks_the_factors() {
+        assert_eq!(lod_distances(16.0, 0), (17.5, 77.5));
+        assert_eq!(lod_distances(16.0, 1), (17.5 * 1.5, 77.5 * 1.5));
+        assert_eq!(lod_distances(16.0, 2), (35.0, 155.0));
+        let (near, far) = lod_distances(16.0, 3);
+        assert_eq!(near.to_bits(), (17.5f32 * 0.001f32).to_bits());
+        assert_eq!(far.to_bits(), (77.5f32 * 0.004f32).to_bits());
+    }
+
+    /// 0x0052E2D8: the share stored as a float; 0x0052E2F6, 0x0052E31C: share x (most - least) + least worked unrounded
+    /// and stored once as a float; 0x0052E302, 0x0052E328: times the factor, stored as a float.
+    #[test]
+    fn set_lod_distances_0x0052e260_rounds_as_the_exe_rounds() {
+        for size in [2.1f32, 3.3, 7.7, 12.345, 17.9, 23.456_7, 29.99] {
+            let t = ((f64::from(size) - 2.0) / 28.0) as f32;
+            let near = ((f64::from(t) * (20.0 - 15.0) + 15.0) as f32 * 1.5f32).to_bits();
+            let far = ((f64::from(t) * (120.0 - 35.0) + 35.0) as f32 * 1.5f32).to_bits();
+            let (n, f) = lod_distances(size, 1);
+            assert_eq!((n.to_bits(), f.to_bits()), (near, far), "size {size}");
+        }
+    }
+
+    /// 0x0052E32F..0x0052E33C: what the instance keeps (+0x118, +0x11C) is near and far each times itself, as floats.
+    #[test]
+    fn set_lod_distances_0x0052e260_keeps_near_and_far_squared() {
+        let (near, far) = lod_distances(16.0, 0);
+        assert_eq!((near * near, far * far), (306.25, 6006.25));
+        let (near, far) = lod_distances(30.0, 2);
+        assert_eq!((near * near, far * far), (1600.0, 57600.0));
     }
 
     #[test]
