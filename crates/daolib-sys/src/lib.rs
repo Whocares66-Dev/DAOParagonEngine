@@ -8772,6 +8772,118 @@ mod conversation_get_line_active_count_tests {
 }
 
 #[cfg(test)]
+mod conversation_get_line_active_key_tag_tests {
+    //! `Conversation::GetLineActiveKeyTag` (0x007EFEF0): a line's switch `index` acts on the tag of entry `index` of its
+    //! ConversationLineActive list.
+    use super::Conversation;
+    use super::conversation_end_plot_guid_tests::{Field, file, text};
+
+    /// ConversationLineActive, the line's list of switches (`PUSH 0x30d4` at 0x007EFF0D).
+    const LINE_ACTIVE: u32 = 0x30D4;
+    /// A switch's tag, the object it acts on (`PUSH 0x2f46` at 0x007EFF45).
+    const SWITCH_TAG: u32 = 0x2F46;
+    /// A switch's value, when it acts (DAOLib dao/core/Conversation.h `kSwitchValue`).
+    const SWITCH_VALUE: u32 = 12103;
+    /// The root's list of lines (DAOLib dao/core/Conversation.h `kLineList`).
+    const LINE_LIST: u32 = 12002;
+    /// A GFF4 field's flags: a list, a struct, and a reference whose slot is an offset into the data (DAOLib dao/core/Gff4.h
+    /// `kList`, `kStruct`, `kReference`).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const REFERENCE: u32 = 0x2000;
+    /// A GFF4 field's types: a signed 32-bit number and a string, its slot an offset into the data (DAOLib dao/core/Gff4.h
+    /// `Type::S32`, `Type::String`).
+    const S32: u32 = 5;
+    const STRING: u32 = 14;
+    /// The templates' indices in the file [`with_tags`] writes.
+    const NTRY: u32 = 1;
+    const SWCH: u32 = 2;
+
+    /// A conversation of NPC lines, each with a ConversationLineActive list of (tag, value) switches. With `tagged` false
+    /// the switch template has no tag field, and the tags given are not written.
+    fn with_tags(lines: &[Vec<(&str, i32)>], tagged: bool) -> Conversation {
+        let root: &[Field] = &[(LINE_LIST, NTRY | ((LIST | STRUCT | REFERENCE) << 16), 0)];
+        let line: &[Field] = &[(LINE_ACTIVE, SWCH | ((LIST | STRUCT) << 16), 0)];
+        let both: &[Field] = &[(SWITCH_TAG, STRING, 0), (SWITCH_VALUE, S32, 4)];
+        let value_only: &[Field] = &[(SWITCH_VALUE, S32, 4)];
+        let switch = if tagged { both } else { value_only };
+        let n = lines.len() as u32;
+        let lines_at = 8 + 4 * n;
+        let lists_at = lines_at + 4 * n;
+        let mut strings_at = lists_at + lines.iter().map(|l| 4 + 8 * l.len() as u32).sum::<u32>();
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(n.to_le_bytes());
+        for i in 0..n {
+            data.extend((lines_at + 4 * i).to_le_bytes());
+        }
+        let mut list_at = lists_at;
+        for l in lines {
+            data.extend(list_at.to_le_bytes());
+            list_at += 4 + 8 * l.len() as u32;
+        }
+        let mut strings = Vec::new();
+        for l in lines {
+            data.extend((l.len() as u32).to_le_bytes());
+            for (tag, value) in l {
+                let t = text(tag);
+                data.extend(strings_at.to_le_bytes());
+                strings_at += t.len() as u32;
+                strings.extend(t);
+                data.extend(value.to_le_bytes());
+            }
+        }
+        data.extend(strings);
+        Conversation::parse(&file(
+            &[(b"ROOT", 4, root), (b"NTRY", 4, line), (b"SWCH", 8, switch)],
+            &data,
+        ))
+        .expect("a conversation")
+    }
+
+    /// Each line's switches, tag and value.
+    fn switches(c: &Conversation) -> Vec<Vec<(String, i32)>> {
+        c.lines
+            .iter()
+            .map(|l| l.as_ref().expect("a line").switches.clone())
+            .collect()
+    }
+
+    /// The entry's 0x2F46 string is its tag (ReadStringPtr at 0x007EFF67 on GetStructElement's entry).
+    #[test]
+    fn get_line_active_key_tag_0x007efef0_is_the_entrys_tag() {
+        let c = with_tags(&[vec![("gate", 1)]], true);
+        assert_eq!(switches(&c), [vec![("gate".to_string(), 1)]]);
+    }
+
+    /// An entry without the tag field has the empty string (the out pointer starts at 0x00ADEF14, 0x007EFEFE).
+    #[test]
+    fn get_line_active_key_tag_0x007efef0_an_entry_without_a_tag_has_the_empty_tag() {
+        let c = with_tags(&[vec![("gate", 1), ("door", 3)]], false);
+        assert_eq!(switches(&c), [vec![(String::new(), 1), (String::new(), 3)]]);
+    }
+
+    /// Tag `index` is entry `index`'s (GetStructElement at 0x007EFF40), so it goes with that entry's value.
+    #[test]
+    fn get_line_active_key_tag_0x007efef0_each_entry_has_its_own_tag() {
+        let c = with_tags(&[vec![("a", 1), ("b", 2), ("c", 4)]], true);
+        assert_eq!(
+            switches(&c),
+            [vec![("a".to_string(), 1), ("b".to_string(), 2), ("c".to_string(), 4)]]
+        );
+    }
+
+    /// Each line's tags are its own list's (GetLine 0x0068D840 at 0x007EFF06).
+    #[test]
+    fn get_line_active_key_tag_0x007efef0_each_line_has_its_own_tags() {
+        let c = with_tags(&[vec![("a", 1)], vec![], vec![("b", 3)]], true);
+        assert_eq!(
+            switches(&c),
+            [vec![("a".to_string(), 1)], vec![], vec![("b".to_string(), 3)]]
+        );
+    }
+}
+
+#[cfg(test)]
 mod conversation_end_plot_guid_tests {
     //! `ConversationFile::EndPlotGuid` (0x007EEF90): the end action's plot, read from the root's ConversationEnd struct.
     use super::Conversation;
