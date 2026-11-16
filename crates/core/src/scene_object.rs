@@ -1095,6 +1095,87 @@ mod tests {
         assert_eq!(f.get_flags(), 0x100 | PROXY_ONLY);
     }
 
+    /// `SetFlagBits` (0x00549640) ORs the mask into the word (0x00549648, 0x00549650): its bits go on and no bit
+    /// already on goes off, whatever the mask lacks.
+    #[test]
+    fn set_flag_bits_ors_the_mask_into_the_word() {
+        let mut f = ObjectFlags(0x8000_0101);
+        f.set_flag_bits(0x0000_0110);
+        assert_eq!(f.get_flags(), 0x8000_0111);
+        f.set_flag_bits(0);
+        assert_eq!(f.get_flags(), 0x8000_0111);
+    }
+
+    /// `SetFlagBits` jumps to `OnFlagsChanged` (0x00549659) with no test of a change, and gives it the word from before
+    /// the OR: a mask whose bits are all on already asks it, and the answer is empty.
+    #[test]
+    fn set_flag_bits_asks_even_when_nothing_changes() {
+        let empty = FlagsChanged {
+            nodes_hidden: None,
+            sync_proxy: false,
+        };
+        let mut f = ObjectFlags(SHOWN | SUPPRESSED | PROXY_ONLY);
+        assert_eq!(f.set_flag_bits(SHOWN | SUPPRESSED | PROXY_ONLY), empty);
+        assert_eq!(f.get_flags(), SHOWN | SUPPRESSED | PROXY_ONLY);
+    }
+
+    /// Setting flag 1 or 2 where it was off gives the nodes a verdict, read from the whole new word (hidden unless it
+    /// has 1 and lacks 2), and syncs the proxy.
+    #[test]
+    fn set_flag_bits_of_shown_or_suppressed_gives_the_nodes_verdict() {
+        let mut f = ObjectFlags(0);
+        assert_eq!(
+            f.set_flag_bits(SHOWN),
+            FlagsChanged {
+                nodes_hidden: Some(false),
+                sync_proxy: true
+            }
+        );
+        let mut g = ObjectFlags(SUPPRESSED);
+        assert_eq!(
+            g.set_flag_bits(SHOWN),
+            FlagsChanged {
+                nodes_hidden: Some(true),
+                sync_proxy: true
+            }
+        );
+        let mut h = ObjectFlags(SHOWN);
+        assert_eq!(
+            h.set_flag_bits(SUPPRESSED),
+            FlagsChanged {
+                nodes_hidden: Some(true),
+                sync_proxy: true
+            }
+        );
+    }
+
+    /// Setting only flag 0x4000, flags 1 and 2 as they were, syncs the proxy and gives the nodes no verdict.
+    #[test]
+    fn set_flag_bits_of_proxy_only_syncs_only_the_proxy() {
+        let mut f = ObjectFlags(SHOWN);
+        assert_eq!(
+            f.set_flag_bits(PROXY_ONLY),
+            FlagsChanged {
+                nodes_hidden: None,
+                sync_proxy: true
+            }
+        );
+        assert_eq!(f.get_flags(), SHOWN | PROXY_ONLY);
+    }
+
+    /// Setting a bit `OnFlagsChanged` does not read (the seen bit, 0x100) asks for nothing.
+    #[test]
+    fn set_flag_bits_of_another_bit_asks_nothing() {
+        let empty = FlagsChanged {
+            nodes_hidden: None,
+            sync_proxy: false,
+        };
+        let mut f = ObjectFlags(SHOWN);
+        assert_eq!(f.set_flag_bits(VISIBLE), empty);
+        assert_eq!(f.set_flag_bits(FLAG_0X100), empty);
+        assert_eq!(f.get_flags(), SHOWN | VISIBLE | FLAG_0X100);
+    }
+
     /// An object flagged new or swapped says so (`TakeNewOrSwappedFlag` 0x00542A70: the test at 0x00542A81).
     #[test]
     fn take_new_or_swapped_flag_says_yes_when_the_flag_is_set() {
