@@ -1859,39 +1859,6 @@ mod tests {
         assert!(!world_map_refused(None, 0));
     }
 
-    /// 0x0060B260 sets the mode's screen (`GameModeGUI::SetScreen` 0x007183C0) whatever the mode: under a conversation or a
-    /// cutscene the screen is kept and not shown, and shown once the mode is the GUI's; a later request overwrites it.
-    #[test]
-    fn handle_message_set_full_screen_gui_message_0x0060b260_keeps_the_screen_while_the_mode_waits() {
-        use super::super::mode_effects::gui_screen_to_show;
-        for mode in [GameMode::Dialog, GameMode::Cutscene] {
-            let mut t = Tree {
-                front_end: 2,
-                game_mode: mode,
-                screen: Screen::Inventory,
-                ..Tree::default()
-            };
-            assert!(t.keep_full_screen_request("Journal", 0), "{mode:?}");
-            assert_eq!(t.pending_screen.as_deref(), Some("Journal"));
-            // Kept, not shown: the screen up is as it was.
-            assert_eq!(t.top(), Screen::Inventory);
-            assert_eq!(gui_screen_to_show(mode, scenes::def(Screen::Journal).id), None);
-            // A later request overwrites the mode's screen.
-            assert!(t.keep_full_screen_request("WorldMap", 1));
-            assert_eq!(t.pending_screen.as_deref(), Some("WorldMap"));
-        }
-        // In the GUI mode nothing waits: the screen is shown.
-        let mut t = Tree {
-            front_end: 2,
-            game_mode: GameMode::Gui,
-            ..Tree::default()
-        };
-        assert!(!t.keep_full_screen_request("Journal", 0));
-        assert_eq!(t.pending_screen, None);
-        let journal = scenes::def(Screen::Journal).id;
-        assert_eq!(gui_screen_to_show(GameMode::Gui, journal), Some(journal));
-    }
-
     /// 0x0060B260: the refusal (`JZ` at 0x0060B299) jumps over the mode's request (0x0060B2A7) and the screen's store
     /// (0x0060B2C2), so a refused world map asked while a screen waits leaves that screen waiting.
     #[test]

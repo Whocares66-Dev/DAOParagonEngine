@@ -37,7 +37,7 @@ pub mod floaty_stats;
 mod tests;
 pub mod tutorials;
 
-pub use game_mode::{FlyCam, GameMode, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
+pub use game_mode::{GameMode, ModeSlots, MovieMode};
 use quickbar::Quickbar;
 use sound::SoundRequest;
 use std::collections::{HashMap, HashSet};
