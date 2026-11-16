@@ -1459,20 +1459,56 @@ mod start_restart_tests {
         assert_eq!(w.anim_target_speed, 0.0);
     }
 
-    /// `OnEnterStartMode` (0x00A6B710) forgets the stop clip named and the loops' phase; the start's lock (+0x6E) and the
-    /// standing ask are not its.
+    /// `OnEnterStartMode` (0x00A6B710, 0x00A6B714..0x00A6B719): the loops' phase an event 26 left is zeroed, so the loops'
+    /// next restart is at 0; the start's lock (+0x6E) and the standing ask are not its.
     #[test]
-    fn on_enter_start_mode_0x00a6b710_forgets_the_stop_and_the_phase() {
+    fn on_enter_start_mode_0x00a6b710_zeroes_the_loops_phase() {
         let mut w = walker();
-        w.stop_row = STOP_ROW;
         w.leaf_phase.set_from_text("21");
         w.start_locked = true;
         w.turning = Some(Vec3::X);
         w.enter_start_mode();
-        assert_eq!(w.stop_row, 0);
         assert_eq!(w.leaf_phase, LeafPhase::default());
+        assert_eq!(w.leaf_phase.restart(false, 0.0, 0.0), Some(0.0));
         assert!(w.start_locked);
         assert_eq!(w.turning, Some(Vec3::X));
+    }
+
+    /// `OnEnterStartMode` (0x00A6B710, 0x00A6B71F): the stop row named (+0x60) is forgotten, so the chooser has none.
+    #[test]
+    fn on_enter_start_mode_0x00a6b710_forgets_the_stop_row() {
+        let mut w = walker();
+        w.stop_row = STOP_ROW;
+        w.enter_start_mode();
+        assert_eq!(w.stop_row, 0);
+        assert_eq!(crate::movement::transition::stop_row(w.stop_row), None);
+    }
+
+    /// Setting off from idle (`UpdateMotion` 0x00A6BDA2: mode 1 to 4) enters the start: the phase and the stop row go with
+    /// the state's change to moving.
+    #[test]
+    fn on_enter_start_mode_0x00a6b710_setting_off_from_idle_enters_it() {
+        let mut w = walker();
+        w.stop_row = STOP_ROW;
+        w.leaf_phase.set_from_text("34");
+        w.set_off();
+        assert_eq!(w.motion, Motion::Moving);
+        assert_eq!(w.stop_row, 0);
+        assert_eq!(w.leaf_phase, LeafPhase::default());
+    }
+
+    /// A start begun again from a start (mode 4 to 4, `UpdateMotion` 0x00A6BDF5) enters it too: a phase or a stop row named
+    /// under the first start is cleared, the state left moving.
+    #[test]
+    fn on_enter_start_mode_0x00a6b710_a_start_begun_again_clears_them_too() {
+        let mut w = walker();
+        w.set_off();
+        w.stop_row = STOP_ROW;
+        w.leaf_phase.set_from_text("4");
+        w.enter_start_mode();
+        assert_eq!(w.motion, Motion::Moving);
+        assert_eq!(w.stop_row, 0);
+        assert_eq!(w.leaf_phase, LeafPhase::default());
     }
 
     /// `UpdateMotion`'s head (0x00A6BD88..0x00A6BD98): a move that turns from forward to backward forgets the stop clip
