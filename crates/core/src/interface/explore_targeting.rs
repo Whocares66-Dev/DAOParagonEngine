@@ -737,20 +737,14 @@ mod tests {
 
     const WALKABLE: Pointed = Pointed::Ground { walkable: true };
 
-    /// 0x0070F04D-0x0070F054: walkable ground is good for an ability with the ground bit, alone or among others.
+    /// 0x0070F04D-0x0070F054: walkable ground is good for an ability with the ground bit, alone or among others; only
+    /// bit 5 is read (0x0070F051), so every other bit set leaves it bad.
     #[test]
-    fn aim_record_valid_walkable_ground_is_good_with_the_ground_bit() {
+    fn aim_record_valid_walkable_ground_is_good_by_the_ground_bit_alone() {
         let w = World::default();
         let ground = crate::combat::ability::TARGET_GROUND;
         assert!(aim_record_valid(&w, ground, WALKABLE, None));
         assert!(aim_record_valid(&w, ground | TARGET_HOSTILE, WALKABLE, None));
-    }
-
-    /// 0x0070F051: only bit 5 is read; every other bit set leaves walkable ground bad.
-    #[test]
-    fn aim_record_valid_walkable_ground_is_bad_without_the_ground_bit() {
-        let w = World::default();
-        let ground = crate::combat::ability::TARGET_GROUND;
         assert!(!aim_record_valid(&w, 0, WALKABLE, None));
         assert!(!aim_record_valid(&w, !ground, WALKABLE, None));
     }
