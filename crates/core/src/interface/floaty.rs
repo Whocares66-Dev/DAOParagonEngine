@@ -978,7 +978,9 @@ impl FloatyLayer {
         }
         // `UpdateInteractionMarkers` (0x0070D340) walks the objects only for a controlled creature in an area
         // (`GetControlledCreature` 0x0070D343, `CCObject::Area` 0x0070D352): with none, no object has its marker's call. The
-        // frame's area may stand on the hero's where none is controlled; the markers do not.
+        // frame's area may stand on the hero's where none is controlled; the markers do not. The exe's second exit, a
+        // controlled creature whose area is no object (0x0070D357), is not ported: the explore update (0x00712F90) runs only
+        // with the area loaded and the controlled creature in it.
         let controlled_area = w.get(crate::party::controlled(w)).map(|c| c.area);
         let explore = w.interface.game_mode.is_explore_or_combat() && controlled_area.is_some();
         let eye = f.eye();
