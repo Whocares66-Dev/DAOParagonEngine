@@ -37,7 +37,9 @@ pub enum SceneLayout {
 }
 
 /// `Math::Vector4f::NormalizeW` (0x004D4650): the vector over its w, unless w is 0 (the constant the compare reads, at
-/// 0x00B190A4, is 0 in the database).
+/// 0x00B190A4, is 0 in the database). 0x004D4668 compares -|w| with it and 0x004D4673 takes w when below or unordered, so
+/// only a w of ±0 is replaced by 1 (0x004D4675 `FLD1`); any other, a NaN too, is divided by. All four lanes are multiplied
+/// by the float reciprocal (0x004D468B `FDIVRP`, stored as a float at 0x004D468D, then `MULPS` at 0x004D46AA), not divided.
 pub fn normalize_w(v: Vec4) -> Vec4 {
     let w = if v[3] != 0.0 { v[3] } else { 1.0 };
     let f = 1.0 / w;
@@ -256,6 +258,47 @@ pub struct Sun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `NormalizeW` (0x004D4650): a w that is not 0 is loaded (0x004D4679) and all four lanes, w too, are multiplied
+    /// by its reciprocal, so w comes out 1.
+    #[test]
+    fn normalize_w_0x004d4650_puts_all_four_lanes_over_w() {
+        assert_eq!(normalize_w([2.0, 4.0, -6.0, 2.0]), [1.0, 2.0, -3.0, 1.0]);
+        assert_eq!(normalize_w([1.0, -2.0, 3.0, -0.5]), [-2.0, 4.0, -6.0, 1.0]);
+    }
+
+    /// `NormalizeW` (0x004D4650): -|w| < 0.0 (0x004D4668, the 0.0 at 0x00B190A4) fails for +0 and -0, so 1 is
+    /// loaded (0x004D4675 `FLD1`) and the vector is left as it is, its w still 0.
+    #[test]
+    fn normalize_w_0x004d4650_leaves_a_zero_w_vector_as_it_is() {
+        assert_eq!(normalize_w([2.0, 4.0, 6.0, 0.0]), [2.0, 4.0, 6.0, 0.0]);
+        let out = normalize_w([2.0, 4.0, 6.0, -0.0]);
+        assert_eq!(out, [2.0, 4.0, 6.0, 0.0]);
+        assert!(out[3].is_sign_negative());
+    }
+
+    /// `NormalizeW` (0x004D4650): a NaN w compares unordered (0x004D4668), the `JNZ` at 0x004D4673 is taken and the
+    /// NaN is the divisor, so every lane comes out NaN; it is not taken as 1.
+    #[test]
+    fn normalize_w_0x004d4650_divides_by_a_nan_w() {
+        assert!(normalize_w([2.0, 4.0, 6.0, f32::NAN]).iter().all(|v| v.is_nan()));
+    }
+
+    /// `NormalizeW` (0x004D4650): the reciprocal is stored as a float (0x004D468D) and multiplied in (`MULPS`,
+    /// 0x004D46AA); the lanes are not divided by w, which for some values differs in the last bit.
+    #[test]
+    fn normalize_w_0x004d4650_multiplies_by_the_float_reciprocal() {
+        let w = 49.0f32;
+        let k = 1.0 / w;
+        let mut differs = false;
+        for i in 1..2000 {
+            let x = i as f32 * 0.37;
+            let out = normalize_w([x, -x, x * 3.0, w]);
+            assert_eq!(out, [x * k, -x * k, x * 3.0 * k, w * k]);
+            differs |= x * k != x / w;
+        }
+        assert!(differs, "some lane must tell the product from the quotient");
+    }
 
     fn terrain(level_colour: Vec4, figure_colour: Vec4, occludable: bool) -> SunLayout {
         SunLayout::Terrain(LayoutSun {

@@ -71,12 +71,10 @@ impl Mat4 {
 
     /// A point through the matrix, as `ObjectNodeEmitter::Birth` places a spawn volume's sample (0x0053F980):
     /// [`Self::multiply_vector4`] of (p, 1), then `Math::Vector4f::NormalizeW` (0x004D4650), which divides all four by the
-    /// w unless the w is 0 (then by 1; a NaN w divides by 1 too, as `-|w| < 0` fails).
+    /// w unless the w is 0 ([`crate::light::normalize_w`]).
     pub fn transform_point(&self, p: Vec3) -> Vec3 {
-        let [x, y, z, w] = self.multiply_vector4([p.x, p.y, p.z, 1.0]);
-        let divisor = if -w.abs() < 0.0 { w } else { 1.0 };
-        let k = 1.0 / divisor;
-        Vec3::new(x * k, y * k, z * k)
+        let [x, y, z, _] = crate::light::normalize_w(self.multiply_vector4([p.x, p.y, p.z, 1.0]));
+        Vec3::new(x, y, z)
     }
 
     /// A direction through the matrix, as `ObjectNodeEmitter::Birth` turns unit z where no direction is given
@@ -155,7 +153,8 @@ mod tests {
         assert_eq!(m.transform_vector(Vec3::new(1.0, 2.0, 3.0)), Vec3::new(4.0, 8.0, 12.0));
     }
 
-    /// 0x004D4650: the point's four floats are divided by its w, except a w of 0, which divides by 1.
+    /// 0x004D4650: the point's four floats are divided by its w, except a w of 0, which divides by 1; a NaN w is
+    /// divided by (the unordered compare at 0x004D4668 takes the `JNZ` at 0x004D4673), so the point is NaN.
     #[test]
     fn a_point_is_divided_by_its_w_unless_that_is_zero() {
         let mut m = Mat4::IDENTITY;
@@ -163,5 +162,8 @@ mod tests {
         assert_eq!(m.transform_point(Vec3::new(2.0, 4.0, 6.0)), Vec3::new(1.0, 2.0, 3.0));
         m.rows[3] = [0.0, 0.0, 0.0, 0.0];
         assert_eq!(m.transform_point(Vec3::new(2.0, 4.0, 6.0)), Vec3::new(2.0, 4.0, 6.0));
+        m.rows[3] = [0.0, 0.0, 0.0, f32::NAN];
+        let p = m.transform_point(Vec3::new(2.0, 4.0, 6.0));
+        assert!(p.x.is_nan() && p.y.is_nan() && p.z.is_nan(), "{p:?}");
     }
 }

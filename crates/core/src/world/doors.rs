@@ -14,14 +14,11 @@ use crate::world::Object;
 /// ([`crate::combat::attack::placeable_strike_point`] finds the node).
 pub fn aim_point(position: Vec3, node: Option<[f32; 4]>) -> Vec3 {
     match node {
-        // `Vector4f::NormalizeW` 0x004D4650: 0x004D4668 `FCOMP float [0x00b190a4]` (0.0) of -|w|, 0x004D4673 `JNZ` when below it or
-        // unordered: only a w of 0 is replaced by 1 (0x004D4675 `FLD1`), so the point is kept; any other (a NaN too) scales it
-        // by the float reciprocal (0x004D468B `FDIVRP`, 0x004D46AA `MULPS`).
-        Some([x, y, z, w]) if w != 0.0 => {
-            let k = 1.0 / w;
-            Vec3::new(x * k, y * k, z * k)
+        // `Vector4f::NormalizeW` 0x004D4650 ([`crate::light::normalize_w`]).
+        Some(node) => {
+            let [x, y, z, _] = crate::light::normalize_w(node);
+            Vec3::new(x, y, z)
         }
-        Some([x, y, z, _]) => Vec3::new(x, y, z),
         None => position,
     }
 }
