@@ -1648,6 +1648,78 @@ mod tests {
         assert!(stopped.is_empty() && kept.is_empty());
     }
 
+    /// A direct step's record: PlayGad alone, the given delta and turn.
+    fn direct_gad(position: Vec3, orientation: Quat) -> AppliedGad {
+        AppliedGad {
+            play_gad: true,
+            blend_gad: false,
+            extend_gad: false,
+            position,
+            orientation,
+        }
+    }
+
+    /// `UndoAppliedGad` (0x007D10B0): only PlayGad with neither BlendGad nor ExtendGad is undone (0x007D10C3, 0x007D10CC,
+    /// 0x007D10D5); every other combination leaves the actor as it is.
+    #[test]
+    fn undo_applied_gad_only_for_play_gad_alone() {
+        let g = direct_gad(Vec3::new(1.0, 0.0, 0.0), Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0));
+        let (place, turn) = (Vec3::new(3.0, 3.0, 3.0), Quat::IDENTITY);
+        assert!(undo_applied_gad(&g, place, turn).is_some());
+        for (play_gad, blend_gad, extend_gad) in [
+            (false, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, false),
+            (true, false, true),
+            (true, true, true),
+        ] {
+            let g = AppliedGad {
+                play_gad,
+                blend_gad,
+                extend_gad,
+                ..g
+            };
+            assert!(
+                undo_applied_gad(&g, place, turn).is_none(),
+                "{play_gad} {blend_gad} {extend_gad}"
+            );
+        }
+    }
+
+    /// `UndoAppliedGad` (0x007D10B0): the place less the applied delta (`SUBPS` at 0x007D10F8), every component.
+    #[test]
+    fn undo_applied_gad_takes_the_delta_off_the_place() {
+        let g = direct_gad(Vec3::new(1.0, -2.0, 0.5), Quat::IDENTITY);
+        let (place, _) = undo_applied_gad(&g, Vec3::new(3.0, 3.0, 3.0), Quat::IDENTITY).unwrap();
+        assert_eq!(place, Vec3::new(2.0, 5.0, 2.5));
+    }
+
+    /// `UndoAppliedGad` (0x007D10B0): the turn is `cur x conj(applied)`, the current turn the left operand of `Multiply`
+    /// (CALL 0x007D112B), so it undoes a step that multiplied the applied turn on the right.
+    #[test]
+    fn undo_applied_gad_multiplies_the_conjugate_on_the_right() {
+        let before = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
+        let applied = Quat::from_yaw_pitch_roll(25.0, -15.0, 20.0);
+        let g = direct_gad(Vec3::ZERO, applied);
+        let (_, turn) = undo_applied_gad(&g, Vec3::ZERO, before * applied).unwrap();
+        assert!(near_turn(turn, before), "{turn:?}");
+        assert_eq!(turn, (before * applied) * applied.conjugate());
+        let swapped = applied.conjugate() * (before * applied);
+        assert!(!near_turn(turn, swapped), "the current turn is the left operand");
+    }
+
+    /// `UndoAppliedGad` (0x007D10B0) takes the turn back by `Quaternion::Conjugate` (0x004CBCB0, x, y and z negated), not the
+    /// inverse: an applied turn that is not unit is not cancelled, the result scaled by its squared length.
+    #[test]
+    fn undo_applied_gad_uses_the_conjugate_not_the_inverse() {
+        let g = direct_gad(Vec3::ZERO, Quat::from_xyzw(0.0, 0.0, 0.0, 2.0));
+        let before = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
+        let (_, turn) = undo_applied_gad(&g, Vec3::ZERO, before).unwrap();
+        let doubled = Quat::from_xyzw(before.x * 2.0, before.y * 2.0, before.z * 2.0, before.w * 2.0);
+        assert!(near_turn(turn, doubled), "{turn:?}");
+    }
+
     /// `GetStageLocalOrientation` (0x007CF6F0): conj(stage) x world, the conjugate the first operand of `Multiply`.
     #[test]
     fn stage_local_orientation_is_conjugate_times_world() {
@@ -3161,22 +3233,6 @@ mod tests {
         .unwrap();
         assert_eq!((base, local), (Vec3::new(1.0, 1.0, 2.0), Vec3::new(0.0, 0.0, 2.0)));
         assert!(snap_to_walkmesh(Vec3::ZERO, None, Vec3::ZERO, Vec3::ZERO).is_none());
-        let g = AppliedGad {
-            play_gad: true,
-            blend_gad: false,
-            extend_gad: false,
-            position: Vec3::new(1.0, 0.0, 0.0),
-            orientation: Quat::IDENTITY,
-        };
-        assert_eq!(
-            undo_applied_gad(&g, Vec3::new(3.0, 0.0, 0.0), Quat::IDENTITY)
-                .unwrap()
-                .0,
-            Vec3::new(2.0, 0.0, 0.0)
-        );
-        /// Fixture: an actor's place.
-        const PLACE: Vec3 = Vec3::new(3.0, 3.0, 3.0);
-        assert!(undo_applied_gad(&AppliedGad { blend_gad: true, ..g }, PLACE, Quat::IDENTITY).is_none());
         let local = get_stage_local_position(Vec3::new(5.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
         assert_eq!(local, Vec3::new(4.0, 0.0, 0.0));
         // A link's offset: the place less the origin's, turned back by the origin's orientation; a link ends at its length.

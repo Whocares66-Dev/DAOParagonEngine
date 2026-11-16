@@ -2836,6 +2836,54 @@ mod tests {
         assert_eq!(state.position, Some(Vec3::new(1.0, 0.0, 0.0)));
     }
 
+    /// `UndoAppliedGad` (0x007D10B0) from `RemoveAnimationsNotCovering` (0x007D6080): a clip left behind gives back the
+    /// travel it last applied directly, and the record is reset after (`ResetAppliedGad` CALL 0x007D113E), so a second
+    /// pass gives nothing back.
+    #[test]
+    fn undo_applied_gad_gives_the_travel_back_once() {
+        let mut clip = action(ActionKind::PlayAnimation, 20, 0.0, 1.0);
+        clip.play_gad = true;
+        let actors = [actor(7, vec![clip])];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.25,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host: &host,
+        };
+        let mut state = ActorState {
+            position: Some(Vec3::new(3.0, 0.0, 0.0)),
+            orientation: Some(Quat::IDENTITY),
+            recorded: vec![0],
+            ..ActorState::default()
+        };
+        state.applied.insert(0, (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY));
+        remove_animations_not_covering(&ctx, 0, &mut state, 2.0);
+        assert_eq!(state.position, Some(Vec3::new(2.0, 0.0, 0.0)));
+        assert!(state.applied.is_empty() && state.recorded.is_empty());
+        state.recorded = vec![0];
+        remove_animations_not_covering(&ctx, 0, &mut state, 2.0);
+        assert_eq!(
+            state.position,
+            Some(Vec3::new(2.0, 0.0, 0.0)),
+            "nothing given back twice"
+        );
+    }
+
     /// 0x007D0ED0: a move adds the table's value to the place while the action lasts; a turn multiplies onto the turn.
     #[test]
     fn a_shake_moves_or_turns_its_actor() {
