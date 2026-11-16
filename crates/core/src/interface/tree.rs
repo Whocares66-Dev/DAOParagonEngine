@@ -2047,6 +2047,29 @@ mod tests {
         assert_eq!(Tree::default().get("GUIStore.StoreView.0.Item.ID"), None);
     }
 
+    /// `FilteredGroupedItemView::GetEntryCount` (0x007F89C0): the count is the number of entries built, (end - begin)
+    /// / 0x88, so items folded into one group count once.
+    #[test]
+    fn get_entry_count_0x007f89c0_counts_entries_not_items() {
+        let tree = store(vec![stacked(11, 0), stacked(12, 3), stacked(13, 3), stacked(14, 0)]);
+        assert_eq!(tree.count("GUIStore.StoreView"), 3);
+        assert!(tree.get("GUIStore.StoreView.2.Item.ID").is_some());
+        assert_eq!(tree.get("GUIStore.StoreView.3.Item.ID"), None);
+        let tree = store(vec![stacked(11, 0), stacked(12, 0)]);
+        assert_eq!(tree.count("GUIStore.StoreView"), 2);
+        let tree = backpack(vec![stacked(1, 7), stacked(2, 7), stacked(3, 7), stacked(4, 0)]);
+        assert_eq!(tree.count("GUIInventory.PartyBackpackView"), 2);
+        assert_eq!(tree.count("GUIStore.PartyBackpackView"), 2);
+    }
+
+    /// `GetEntryCount` (0x007F89C0): a list with no buffer (begin null, JNZ at 0x007F89C5 not taken) counts 0.
+    #[test]
+    fn get_entry_count_0x007f89c0_a_list_without_a_buffer_counts_zero() {
+        assert_eq!(Tree::default().count("GUIStore.StoreView"), 0);
+        assert_eq!(store(Vec::new()).count("GUIStore.StoreView"), 0);
+        assert_eq!(backpack(Vec::new()).count("GUIInventory.PartyBackpackView"), 0);
+    }
+
     /// `Entry::Entry` (0x007F8800) builds its `GroupSize` member (+0x68, 0x00403510) from the count `Refresh` passes:
     /// one for an item alone, one more for each item folded into its group.
     #[test]
