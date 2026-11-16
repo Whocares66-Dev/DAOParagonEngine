@@ -264,9 +264,14 @@ pub trait Host {
     }
 }
 
-/// How many instructions a run may take before it is stopped: the exe's loop fails a run at
-/// 0x20000 (DAOLib dev/NCS.md).
+/// How many instructions the outermost run and every run nested in it may count together: the exe's loop adds one to
+/// the machine's count before each instruction and fails the run when the count has reached 0x20000 (`ADD [ESI+0x60],1;
+/// CMP [ESI+0x60],0x20000; JGE 0x00A31B95` at 0x00A3029B, the code -632), so 0x1FFFF instructions run.
 const BUDGET: u64 = 0x20000;
+
+/// How many return addresses every script running may hold together, the -1 that ends each run among them: the push
+/// fails once the depth has reached 0x80 (`CVirtualMachine::PushBasePointer` 0x00A2D180, `CMP ECX,0x80` at 0x00A2D1A0).
+const RETURNS_MAX: usize = 0x80;
 
 /// How many scripts may be running at once, one inside another: the exe has ten slots, and neither loading a script
 /// nor resuming one takes an eleventh (`CVirtualMachine::LoadScript` 0x00A2DDB0, `PushScript` 0x00A2DE20, its -0x279).
@@ -275,9 +280,17 @@ const MAX_NESTED: u32 = 10;
 thread_local! {
     /// The scripts running now on this thread, all the machines' (the exe's one machine's count, +0x64).
     static NESTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The instructions counted since the outermost run began, by it and by every run nested in it (the exe's one
+    /// machine's count, +0x60).
+    static SPENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The return addresses held now by every script running (the exe's one machine's depth, +0x1750).
+    static RETURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A run counted among the scripts running, or refused, not begun, past the limit.
+/// A run counted among the scripts running, or refused, not begun, past the limit. The outermost run begins a new
+/// instruction count and an empty return stack (`CVirtualMachine::RunScript` 0x00A31E70 zeroes +0x60 and +0x1750 only
+/// at nesting level -1, 0x00A31EDB and 0x00A31EDE); a nested one goes on with the outer run's. When a run ends, the
+/// return stack is as deep as when it began (a balanced end, or `RunLoadedScript`'s restore at 0x00A31E12).
 fn nested(script: &str, run: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
     let depth = NESTED.get();
     if depth >= MAX_NESTED {
@@ -287,9 +300,15 @@ fn nested(script: &str, run: impl FnOnce() -> Result<(), Error>) -> Result<(), E
             what: format!("{depth} scripts are already running"),
         });
     }
+    if depth == 0 {
+        SPENT.set(0);
+        RETURNS.set(0);
+    }
+    let returns = RETURNS.get();
     NESTED.set(depth + 1);
     let result = run();
     NESTED.set(depth);
+    RETURNS.set(returns);
     result
 }
 
@@ -363,7 +382,11 @@ impl Machine {
         self.bp = 0;
         self.calls.clear();
         self.delayed = false;
-        let result = nested(&script.name, || self.execute(script, 0, host));
+        let result = nested(&script.name, || {
+            // The -1 that ends the run is a return address like any other, pushed with no test (0x00A31D66).
+            RETURNS.set(RETURNS.get() + 1);
+            self.execute(script, 0, host)
+        });
         self.run_loaded_script(0, 0, &result); // 0x00A31FAE, RunScript's call
         result
     }
@@ -395,7 +418,13 @@ impl Machine {
         self.delayed = false;
         let script = saved.script;
         let (entry_len, entry_bp) = (self.stack.len(), self.bp);
-        let result = nested(&script.name, || self.execute(&script, saved.resume, host));
+        let result = nested(&script.name, || {
+            // `RunScriptSituation` 0x00A320B0 begins a new instruction count (0x00A32114) and takes the state's return
+            // addresses for the machine's (0x00A32146), the -1 of the run the state was cut from among them.
+            SPENT.set(0);
+            RETURNS.set(self.calls.len() + 1);
+            self.execute(&script, saved.resume, host)
+        });
         self.run_loaded_script(entry_len, entry_bp, &result); // 0x00A321ED, RunScriptSituation's call
         result
     }
@@ -564,14 +593,17 @@ impl Machine {
 
     fn execute(&mut self, script: &Arc<Script>, mut at: usize, host: &mut dyn Host) -> Result<(), Error> {
         self.script.clone_from(&script.name);
-        let mut spent = 0u64;
         loop {
             let Some(instruction) = script.code.get(at) else {
                 return Err(self.fail(script, script.code.last().map_or(0, |c| c.offset), "ran off the end"));
             };
-            spent += 1;
-            if spent > self.budget {
-                return Err(self.fail(script, instruction.offset, "out of instructions (a loop?)"));
+            // One count for the outermost run and all inside it, added before the instruction and tested at once
+            // (0x00A3029B): the instruction that brings it to the limit is not run. A nested run that ends so leaves the
+            // count there, and the run that started it fails at its own next instruction.
+            let spent = SPENT.get() + 1;
+            SPENT.set(spent);
+            if spent >= self.budget {
+                return Err(self.fail(script, instruction.offset, "out of instructions (a loop?) (-632)"));
             }
             match self.step(script, at, host) {
                 Ok(Some(next)) => at = next,
@@ -698,7 +730,14 @@ impl Machine {
             }
             Op::Jmp(by) => return Self::jump(script, instruction.offset, *by).map(Some),
             Op::Jsr(by) => {
+                // `PushBasePointer` 0x00A2D180 stores the address, then answers whether the depth is still below 0x80; JSR
+                // ends the run with -638 when it is not (`JZ 0x00A31BBA` at 0x00A30A75).
                 self.calls.push(next);
+                let depth = RETURNS.get() + 1;
+                RETURNS.set(depth);
+                if depth >= RETURNS_MAX {
+                    return Err(format!("{RETURNS_MAX} return addresses (-638)"));
+                }
                 return Self::jump(script, instruction.offset, *by).map(Some);
             }
             Op::Jz(by) => {
@@ -711,7 +750,10 @@ impl Machine {
                     return Self::jump(script, instruction.offset, *by).map(Some);
                 }
             }
-            Op::Retn => return Ok(self.calls.pop()),
+            Op::Retn => {
+                RETURNS.set(RETURNS.get().saturating_sub(1)); // `PopBasePointer` 0x00A2D140
+                return Ok(self.calls.pop());
+            }
             Op::Destruct {
                 size,
                 keep_offset,
@@ -1460,6 +1502,131 @@ mod tests {
         let floats: Vec<f32> = machine.stack().iter().map(|v| v.float().unwrap()).collect();
         assert!(floats[0].is_nan(), "7 / NaN is made, not refused");
         assert_eq!(floats[1..], [1.0, 2.0, 3.0, 0.5, 1.0, 1.5]);
+    }
+
+    /// A host whose every command runs `inner` in a machine of its own, nested in the run that called it, and goes on
+    /// whatever came of it (as HandleEvent does, 0x006586D0).
+    struct Nester {
+        inner: Arc<Script>,
+        finished: u32,
+        failed: Vec<Error>,
+    }
+
+    impl Nester {
+        fn new(inner: Script) -> Self {
+            Self {
+                inner: Arc::new(inner),
+                finished: 0,
+                failed: Vec::new(),
+            }
+        }
+    }
+
+    impl Host for Nester {
+        fn call(&mut self, _: &mut Machine, _: u16, _: u8) -> Result<(), String> {
+            let inner = self.inner.clone();
+            match Machine::default().run(&inner, self) {
+                Ok(()) => self.finished += 1,
+                Err(error) => self.failed.push(error),
+            }
+            Ok(())
+        }
+    }
+
+    /// The instruction limit is one count for the outermost run and everything it nests (the machine's +0x60, added to
+    /// and tested at 0x00A3029B, zeroed by `RunScript` 0x00A31E70 only at nesting level -1, 0x00A31EDB): a script that
+    /// hands on to another again and again is stopped once the two together have counted 0x20000, though neither
+    /// alone comes near it. The nested run that reaches the limit fails, and the run that started it fails at its
+    /// next instruction. The next outermost run begins a new count.
+    #[test]
+    fn the_instruction_limit_counts_the_outermost_run_and_every_run_nested_in_it() {
+        /// Fixture: the nested script's instructions, its RETN among them.
+        const INNER: u64 = 1001;
+        /// The outer loop's own instructions each time round: the ACTION and the JMP back.
+        const OUTER: u64 = 2;
+        let inner = [vec![Op::Nop; INNER as usize - 1], vec![Op::Retn]].concat();
+        let action = Op::Action {
+            command: PRINT_VECTOR,
+            args: 0,
+        };
+        let back = -(action.encoded_size() as i32);
+        let outer = Arc::new(Script::assemble("outer", vec![action, Op::Jmp(back)]));
+        // The limit is reached inside the nested run of the round after the last whole one.
+        let whole_rounds = (BUDGET - 1) / (INNER + OUTER);
+        for _ in 0..2 {
+            let mut host = Nester::new(Script::assemble("inner", inner.clone()));
+            let error = Machine::default().run(&outer, &mut host).unwrap_err();
+            assert!(error.what.contains("(-632)"), "{error}");
+            assert_eq!(error.script, "outer");
+            assert_eq!(u64::from(host.finished), whole_rounds);
+            assert_eq!(host.failed.len(), 1, "the nested run that reached the limit");
+            assert!(host.failed[0].what.contains("(-632)"), "{}", host.failed[0]);
+        }
+    }
+
+    /// The count is added to before an instruction and the run fails when it has reached the limit (`JGE 0x00A31B95`
+    /// at 0x00A302A6): a run of as many instructions as the limit fails at its last, one of fewer ends.
+    #[test]
+    fn the_instruction_that_brings_the_count_to_the_limit_is_not_run() {
+        let run_of = |instructions: usize| {
+            let ops = [vec![Op::Nop; instructions - 1], vec![Op::Retn]].concat();
+            let mut machine = Machine {
+                budget: 5,
+                ..Machine::default()
+            };
+            machine.run(&Arc::new(Script::assemble("counted", ops)), &mut Recorder::default())
+        };
+        assert!(run_of(4).is_ok());
+        assert!(run_of(5).unwrap_err().what.contains("(-632)"));
+    }
+
+    /// A script of `depth` calls one inside another, `body` run in the innermost: each JSR jumps over the RETN its
+    /// call returns to.
+    fn calls_deep(name: &str, depth: usize, body: Vec<Op>) -> Script {
+        let over = (Op::Jsr(0).encoded_size() + Op::Retn.encoded_size()) as i32;
+        let mut ops = Vec::new();
+        for _ in 0..depth {
+            ops.extend([Op::Jsr(over), Op::Retn]);
+        }
+        ops.extend(body);
+        ops.push(Op::Retn);
+        Script::assemble(name, ops)
+    }
+
+    /// The return stack holds 0x80 addresses, the -1 that ends the run among them, and the JSR whose push brings the
+    /// depth to 0x80 ends the run with -638 (`PushBasePointer` 0x00A2D180, `CMP ECX,0x80` at 0x00A2D1A0; `JZ
+    /// 0x00A31BBA` at 0x00A30A75): 126 calls one inside another run, the 127th fails.
+    #[test]
+    fn the_return_stack_takes_fewer_than_0x80_addresses() {
+        let run_of =
+            |depth| Machine::default().run(&Arc::new(calls_deep("deep", depth, vec![])), &mut Recorder::default());
+        assert!(run_of(RETURNS_MAX - 2).is_ok());
+        let error = run_of(RETURNS_MAX - 1).unwrap_err();
+        assert!(error.what.contains("(-638)"), "{error}");
+    }
+
+    /// The return stack is one for every script running (the machine's +0x1750, zeroed by `RunScript` 0x00A31E70 only
+    /// at nesting level -1, 0x00A31EDE): a nested run begins at the depth of the run that started it. Its failure puts
+    /// the depth back where it began (0x00A31E12) and the outer script returns from all its calls.
+    #[test]
+    fn a_nested_run_shares_the_return_stack_of_the_run_that_started_it() {
+        /// Fixture: the outer script's calls when it starts the nested run.
+        const OUTER_CALLS: usize = 100;
+        // Held when the nested script makes its first call: the outer run's -1 and calls, and the nested run's -1.
+        let held = 1 + OUTER_CALLS + 1;
+        let action = Op::Action {
+            command: PRINT_VECTOR,
+            args: 0,
+        };
+        let outer = Arc::new(calls_deep("outer", OUTER_CALLS, vec![action]));
+        let fits = RETURNS_MAX - 1 - held;
+        let mut host = Nester::new(calls_deep("inner", fits, vec![]));
+        Machine::default().run(&outer, &mut host).unwrap();
+        assert_eq!((host.finished, host.failed.len()), (1, 0));
+        let mut host = Nester::new(calls_deep("inner", fits + 1, vec![]));
+        Machine::default().run(&outer, &mut host).unwrap();
+        assert_eq!(host.finished, 0);
+        assert!(host.failed[0].what.contains("(-638)"), "{}", host.failed[0]);
     }
 
     #[test]
