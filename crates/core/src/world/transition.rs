@@ -294,14 +294,12 @@ pub fn place_party(
         .filter(|m| world.get(*m).is_some())
         .collect();
     let controlled = crate::party::controlled(world);
-    // The loop walks the whole pool, the hero too: when the hero is the controlled creature it is put at the arrival point and
-    // then run through GetSafeLocation as any active member is (0x006C762F, the CALL at 0x006C7636's fall-through). The app has
-    // put it on the point already (`put_hero`), so it is moved only where the search finds another spot.
-    let members: Vec<u32> = plays
-        .iter()
-        .copied()
-        .filter(|m| *m != hero || controlled == hero)
-        .collect();
+    // The loop walks the whole pool, the hero too (0x006C7476): the controlled creature is put at the arrival point (its id
+    // against `GetControlledCreatureId`'s, 0x006C7588) and every other member of the party at its slot (0x006C75BF), the hero
+    // among them where another creature is controlled; each is then run through GetSafeLocation as any active member is
+    // (0x006C762F, the CALL at 0x006C7636's fall-through). The app has put the hero on the point already (`put_hero`), so a
+    // controlled hero is moved only where the search finds another spot.
+    let members = plays.clone();
     let rest: Vec<u32> = crate::party::pool(world)
         .into_iter()
         .filter(|m| *m != hero && !members.contains(m))
@@ -323,7 +321,7 @@ pub fn place_party(
         };
         let mut spot = arrival.at + arrival.right * x + arrival.ahead * y;
         // `GetSafeLocation` is run for a creature that `IsActive` (slot 0x6C, 0x006C762F).
-        let mut moved = member != hero;
+        let mut moved = member != hero || member != controlled;
         if world.get(member).is_some_and(|o| o.is_active())
             && let Some(found) = safe(world, member, spot)
         {
@@ -810,6 +808,108 @@ mod tests {
         });
         assert_eq!(world.get(hero).unwrap().position, Vec3::new(13.0, 20.0, 0.5));
         assert!(world.placed.contains(&hero), "the app moves the drawn hero to it");
+    }
+
+    /// The spot of `member`'s arrival slot behind `leader` about [`arrival`] (the arrival table, the sides not swapped).
+    fn slot_spot(world: &World, member: u32, leader: u32) -> Vec3 {
+        use crate::party::follow::{SLOTS, slot_of, slot_offset};
+        let a = arrival();
+        let (x, y) = slot_offset(slot_of(world, member, leader).unwrap_or(SLOTS), true, false);
+        a.at + a.right * x + a.ahead * y
+    }
+
+    /// 0x006C7599 / 0x006C75BF: a member of the party other than the controlled creature goes to its arrival slot,
+    /// counted behind the controlled creature (GetFollowerSlot 0x00631D90), facing the arrival's way, in the new area.
+    #[test]
+    fn place_party_0x006c75bf_puts_a_member_at_its_arrival_slot() {
+        let (mut world, hero, ally) = world_with_party();
+        let area = world.get(hero).unwrap().area;
+        let at = slot_spot(&world, ally, hero);
+        assert_ne!(at, arrival().at);
+        let a = Arrival {
+            facing: 90.0,
+            ..arrival()
+        };
+        place_party(&mut world, a, |_, _, spot| Some(spot));
+        let o = world.get(ally).unwrap();
+        assert_eq!((o.area, o.position), (area, at));
+        assert!((o.facing() - 90.0).abs() < 1e-3, "{}", o.facing());
+        assert!(world.placed.contains(&ally));
+    }
+
+    /// 0x006C7476 / 0x006C7588: with another creature controlled, that creature takes the arrival point and the hero, a pool
+    /// member like any other, its own slot behind it, not the point.
+    #[test]
+    fn place_party_0x006c7588_puts_the_hero_at_its_slot_when_another_is_controlled() {
+        let (mut world, hero, ally) = world_with_party();
+        crate::party::set_selection(&mut world, ally, false);
+        assert_eq!(crate::party::controlled(&world), ally);
+        let hero_at = slot_spot(&world, hero, ally);
+        assert_ne!(hero_at, arrival().at);
+        let mut asked = Vec::new();
+        place_party(&mut world, arrival(), |_, member, spot| {
+            asked.push(member);
+            Some(spot)
+        });
+        assert_eq!(world.get(ally).unwrap().position, arrival().at);
+        assert_eq!(world.get(hero).unwrap().position, hero_at);
+        assert!(world.placed.contains(&hero), "the app moves the drawn hero to its slot");
+        assert!(asked.contains(&hero) && asked.contains(&ally));
+    }
+
+    /// 0x006C7608 / 0x006C760A: a pool member outside the active party is deactivated, comes into the new area, and keeps its
+    /// own place and facing; no safe place is asked for it (inactive, 0x006C762F).
+    #[test]
+    fn place_party_0x006c7608_deactivates_a_pool_member_outside_the_party_at_its_place() {
+        let (mut world, hero, _) = world_with_party();
+        let area = world.get(hero).unwrap().area;
+        let old = world.add(ObjectType::Area, "old3", "old3", world.module(), Vec3::ZERO);
+        let away = world.add(ObjectType::Creature, "away", "away", old, Vec3::new(1.0, 2.0, 0.0));
+        crate::party::set_follower_state(&mut world, away, 3);
+        world.get_mut(away).unwrap().set_facing(45.0);
+        let mut asked = Vec::new();
+        place_party(&mut world, arrival(), |_, member, spot| {
+            asked.push(member);
+            Some(spot)
+        });
+        let o = world.get(away).unwrap();
+        assert!(!o.is_active());
+        assert_eq!((o.area, o.position), (area, Vec3::new(1.0, 2.0, 0.0)));
+        assert!((o.facing() - 45.0).abs() < 1e-3, "{}", o.facing());
+        assert!(!asked.contains(&away));
+    }
+
+    /// 0x006C7664 / 0x006C766B: an active member takes the point GetSafeLocation finds, and keeps its slot's spot where it finds
+    /// none; the search is asked at the slot's spot.
+    #[test]
+    fn place_party_0x006c766b_takes_the_safe_point_or_keeps_the_slot() {
+        let (mut world, hero, ally) = world_with_party();
+        let at = slot_spot(&world, ally, hero);
+        place_party(&mut world, arrival(), |_, member, spot| {
+            (member == ally).then(|| {
+                assert_eq!(spot, at);
+                Vec3::new(50.0, 60.0, 0.0)
+            })
+        });
+        assert_eq!(world.get(ally).unwrap().position, Vec3::new(50.0, 60.0, 0.0));
+        let (mut world, hero, ally) = world_with_party();
+        let at = slot_spot(&world, ally, hero);
+        place_party(&mut world, arrival(), |_, _, _| None);
+        assert_eq!(world.get(ally).unwrap().position, at);
+    }
+
+    /// 0x006C74C9 / 0x006C74D7: each placed member's movement is stopped and its path cleared: it arrives with no order
+    /// under way.
+    #[test]
+    fn place_party_0x006c74c9_stops_each_member() {
+        let (mut world, _, ally) = world_with_party();
+        let o = world.get_mut(ally).unwrap();
+        o.commands.push_back(crate::commands::CommandData::default());
+        o.current = Some(crate::commands::CommandData::default());
+        place_party(&mut world, arrival(), |_, _, spot| Some(spot));
+        let o = world.get(ally).unwrap();
+        assert!(o.commands.is_empty());
+        assert!(o.current.is_none());
     }
 
     /// The light loading's kind (`GameModeLoading::UpdateLightLoading` 0x006C8420, the routine of kind 5).
