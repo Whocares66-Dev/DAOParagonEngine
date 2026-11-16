@@ -4010,26 +4010,37 @@ fn chargen_message(
                 }
             }
         }
-        // `CharGenResetCreature` (HandleMessage_CharGenResetCreatureMessage 0x00738410), which the movie sends as its first
-        // scene, the choice between a new hero and an imported one, starts (CharGen.as StartScene_CharacterGeneration):
-        // `CharGenCreature` cleared, the player reset for creation (`ResetForCharGen` 0x0069E120, the player there always,
-        // 0x0073848A not taken), and the new hero kept as the screen's creature (+0xC0, the world's hero) and given to the
-        // paperdoll (`GUIPaperdoll::Refresh(hero, 1, 1)` at 0x007384C4: its preset reloaded, the slider at 0, so the sliders
-        // go back to the first preset's values; the figure follows the hero's looks, stage.rs), then `CharGenCreature`
-        // published again as the new hero (0x007384CB: the tree's `chargen_creature`, the world's hero each frame).
+        // `CharGenResetCreature` (0x00738410, core's `handle_message_char_gen_reset_creature_message`), which the movie sends
+        // as its first scene, the choice between a new hero and an imported one, starts (CharGen.as
+        // StartScene_CharacterGeneration). The template is laid over the new hero here, with the install's script. The
+        // screen's creature (+0xC0) is the world's hero; the paperdoll's refresh is the slider put back at 0 and the
+        // sliders made again from that preset (the figure follows the hero's looks, stage.rs); `CharGenCreature` is
+        // republished from the world's hero each frame (`chargen_creature` above), so its publication has nothing to do.
         "GUICharGen.CharGenResetCreature" => {
-            let hero = paragon_core::chargen::reset_for_char_gen(&mut world.0, |w, hero| {
-                let template = paragon_core::hero_template(None);
-                if !crate::scripting::hero_template_script(w, install, hero, &template) {
-                    return false;
+            use paragon_core::chargen::ResetCreatureStep;
+            let steps =
+                paragon_core::chargen::handle_message_char_gen_reset_creature_message(&mut world.0, |w, hero| {
+                    let template = paragon_core::hero_template(None);
+                    if !crate::scripting::hero_template_script(w, install, hero, &template) {
+                        return false;
+                    }
+                    crate::ui::stage::dress_as_default_player(w, install, hero);
+                    true
+                });
+            for step in steps {
+                match step {
+                    ResetCreatureStep::ClearCharGenCreature => tree.chargen_creature = None,
+                    ResetCreatureStep::RefreshPaperdoll(Some(hero)) => {
+                        state.preset_at = 0.0;
+                        appearance_sliders(state, &mut tree, install, talks);
+                        info!("character creation: the hero made again ({hero})");
+                    }
+                    ResetCreatureStep::RefreshPaperdoll(None) => {
+                        warn!("character creation: the hero could not be made again");
+                    }
+                    ResetCreatureStep::SetCharGenCreature(_) => {}
                 }
-                crate::ui::stage::dress_as_default_player(w, install, hero);
-                true
-            });
-            tree.chargen_creature = None;
-            state.preset_at = 0.0;
-            appearance_sliders(state, &mut tree, install, talks);
-            info!("character creation: the hero made again ({hero})");
+            }
         }
         // The import page's two (HeroImportScene.as): `ImportHero <hero> <save>` as the page is left with Import
         // (HandleMessage_ImportHeroMessage 0x007386B0: the whole hero, the saves listed again, the call at 0x00738744) and
