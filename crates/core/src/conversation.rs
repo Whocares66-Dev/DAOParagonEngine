@@ -1136,6 +1136,23 @@ pub struct BarkEntry {
 }
 
 impl BarkEntry {
+    /// `AmbientDialogEntry::AmbientDialogEntry` (0x006FE200), as `StartAmbient` (0x006FF9E0) makes it for the conversation of
+    /// `owner`: keyed by the owner (+0), its timer 0 (0x006FE233), no speaker (+4 = -1, 0x006FE24A), not reverting (+0x24,
+    /// 0x006FE253) and not armed (+0x2C, 0x006FE259), made at `now` (+0x18, 0x006FE23F: the game's clock, EclipseGame +0xB4's
+    /// slot 0x14 at 0x006FFA42). `conversation` and `line_text` are what a save keeps of it.
+    pub fn ambient_dialog_entry(owner: u32, conversation: String, line_text: u32, now: f64) -> Self {
+        Self {
+            owner,
+            speaker: crate::OBJECT_INVALID,
+            conversation,
+            line_text,
+            timer: 0.0,
+            pending: false,
+            revert_animation: false,
+            started: now,
+        }
+    }
+
     /// What the line its conversation went on to leaves on the entry, which `Update` (0x006FF570) reads at its next end:
     /// armed, the speaker (+4, `Arm` 0x006FF3EB) and whether it reverts its animation (+0x24, `PlayLine` 0x006FE7C8);
     /// unarmed (`armed` none), neither is written, so the last armed line's speaker is the one whose voice the entry waits
@@ -1332,6 +1349,107 @@ mod tests {
     fn play_line_0x006fe4a0_times_a_bark_two_seconds_voiced_and_seven_without() {
         assert_eq!(bark_seconds(false), BARK_SECONDS);
         assert_eq!(bark_seconds(true), VOICED_BARK_SECONDS);
+    }
+
+    /// `StartAmbient` (0x006FF9E0) first calls `Clear(owner, 0, 0)` (0x006FFA0C to 0x006FFA11): the entries keyed by the owner
+    /// or whose conversation has it as a participant end, the speaker's face easing to rest (flag 0); the others stay.
+    #[test]
+    fn start_ambient_0x006ff9e0_clears_the_owners_barks_letting_the_face_ease() {
+        let clear = BarkClear::of(7, false);
+        assert!(!clear.cancel_fade, "the flag pushed at 0x006FFA0C is 0");
+        let held = [
+            ActiveBark {
+                owner: 7,
+                participants: &[],
+                started: 0.0,
+            },
+            ActiveBark {
+                owner: 3,
+                participants: &[3, 7],
+                started: 0.0,
+            },
+            ActiveBark {
+                owner: 4,
+                participants: &[4, 8],
+                started: 0.0,
+            },
+        ];
+        assert_eq!(clear.ended(&held, &BarkBuckets::default()), [1, 0]);
+    }
+
+    /// The entry `StartAmbient` (0x006FF9E0) makes (0x006FE200 at 0x006FFA52): keyed by the owner, its timer 0, no speaker,
+    /// not reverting, not armed, made at the game's clock now (0x006FFA42).
+    #[test]
+    fn start_ambient_0x006ff9e0_makes_an_unarmed_entry_of_the_owner_at_now() {
+        let e = BarkEntry::ambient_dialog_entry(7, "c".into(), 5, 12.5);
+        assert_eq!(e.owner, 7);
+        assert_eq!(e.speaker, crate::OBJECT_INVALID);
+        assert_eq!(e.timer, 0.0);
+        assert!(!e.pending);
+        assert!(!e.revert_animation);
+        assert_eq!(e.started, 12.5);
+        assert_eq!((e.conversation.as_str(), e.line_text), ("c", 5));
+    }
+
+    /// Made at now, the entry `StartAmbient` (0x006FF9E0) makes is newer than every live one: its first line's `Arm`
+    /// (0x006FF190, through `RequestLine` 0x006FFAA0) ends an older entry of the speaker (0x006FF32A) instead of being refused
+    /// by it (0x006FF31A).
+    #[test]
+    fn start_ambient_0x006ff9e0_entry_outranks_the_speakers_older_barks() {
+        let older = [ActiveBark {
+            owner: 3,
+            participants: &[3, 9],
+            started: 2.0,
+        }];
+        let e = BarkEntry::ambient_dialog_entry(7, "c".into(), 5, 4.0);
+        let (request, ended) = arm_ambient_dialog(false, 9, e.owner, e.started, &older, true);
+        assert_eq!(request, Request::Plays);
+        assert_eq!(ended, [0]);
+    }
+
+    /// Left unarmed (no line armed it), the entry `StartAmbient` (0x006FF9E0) makes, with its timer 0 and no speaker to wait
+    /// on, is advanced by the manager's next update (`Update` 0x006FF570).
+    #[test]
+    fn start_ambient_0x006ff9e0_unarmed_entry_advances_at_the_next_update() {
+        let mut e = BarkEntry::ambient_dialog_entry(7, "c".into(), 5, 0.0);
+        assert_eq!(bark_tick(&mut e, 0.0, false, None), BarkTick::Advance { revert: false });
+    }
+
+    /// `StartAmbient` (0x006FF9E0) inserts its entry (0x004D5FD0 at 0x006FFA7F) after the clear: the map's growth counts the
+    /// entries the clear left. Four held, the owner's one cleared: the insert over three takes no bucket, where one over
+    /// four would.
+    #[test]
+    fn start_ambient_0x006ff9e0_inserts_over_the_entries_the_clear_left() {
+        let held = [
+            ActiveBark {
+                owner: 7,
+                participants: &[],
+                started: 0.0,
+            },
+            ActiveBark {
+                owner: 2,
+                participants: &[],
+                started: 0.0,
+            },
+            ActiveBark {
+                owner: 4,
+                participants: &[],
+                started: 0.0,
+            },
+            ActiveBark {
+                owner: 6,
+                participants: &[],
+                started: 0.0,
+            },
+        ];
+        let buckets = BarkBuckets::default();
+        let left = held.len() - BarkClear::of(7, false).ended(&held, &buckets).len();
+        let mut after = buckets;
+        after.insert(left);
+        assert_eq!(after, BarkBuckets::default(), "three held: no bucket taken");
+        let mut before = buckets;
+        before.insert(held.len());
+        assert_ne!(before, BarkBuckets::default(), "four held would take one");
     }
     use crate::world::ObjectType;
 

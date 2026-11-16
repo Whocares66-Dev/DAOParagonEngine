@@ -1592,18 +1592,14 @@ fn begin_bark(
     } else {
         String::new()
     };
+    let mut entry = rules::BarkEntry::ambient_dialog_entry(b.owner, b.file, opening.text, started);
+    if armed {
+        entry.take_line(Some((speaker, opening.revert_animation)));
+        entry.timer = bark_seconds(voice.is_some()); // CALL 0x006FFAE7
+    }
     let bark = out.commands.spawn((
         Bark {
-            entry: rules::BarkEntry {
-                owner: b.owner,
-                speaker: if armed { speaker } else { paragon_core::OBJECT_INVALID },
-                conversation: b.file,
-                line_text: opening.text,
-                timer: if armed { bark_seconds(voice.is_some()) } else { 0.0 }, // CALL 0x006FFAE7
-                pending: false,
-                revert_animation: armed && opening.revert_animation,
-                started,
-            },
+            entry,
             other: b.other,
             owner_tag: b.owner_tag,
             conversation: b.conversation,
