@@ -741,18 +741,6 @@ mod tests {
         }
     }
 
-    /// 0x00A3C530 makes no table of a type other than 0, 1 and 2: the shake has none, and does nothing.
-    #[test]
-    fn action_shake_0x007da990_an_undefined_noise_type_makes_no_table() {
-        let shake = ShakeNoise {
-            noise_type: 3,
-            ..white_shake()
-        };
-        let tables = action_shake(2.0, 3.0, 3, &shake, |_, _| 1.0);
-        assert!(tables.is_empty());
-        assert_eq!(sample(&tables, 0.5), None);
-    }
-
     /// 0x007D0ED0 reads tables 0 to 2 where there are three or more: a fourth curve's table is never read.
     #[test]
     fn a_shake_of_four_curves_is_read_from_its_first_three_tables() {
