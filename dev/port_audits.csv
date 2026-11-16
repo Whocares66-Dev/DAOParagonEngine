@@ -2159,8 +2159,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070D680,GameModeExplore::HandleMessage_ActivateAnalogTargetModeMessage,changed,True,,b3-1115-155639-7880,1.2,2.4
 0x0070E820,GameModeExplore::Enter,changed,True,,b1-1115-101455-49640,6.74,15.1
 0x0070EE10,GameModeExplore::HandleMessage_SelectNextCreatureTargetMessage,changed,True,,b3-1115-155639-7880,1.17,2.4
+0x0070EE90,GameModeExplore::HandleMessage_SelectPreviousCreatureTargetMessage,changed,True,,b6-1115-165738-7880,1.35,2.7
 0x0070EF20,GameModeExplore::IsHostileTargetCandidate,changed,True,,b10-1115-161126-7880,2.58,4.8
 0x0070EFA0,GameModeExplore::IsUsableObjectCandidate,changed,False,,b10-1115-161126-7880,0.18,0.6
+0x0070F400,GameModeExplore::HandleMessage_SelectNextHostileTargetMessage,changed,True,,b6-1115-165738-7880,1.08,2.2
+0x0070F480,GameModeExplore::HandleMessage_SelectPreviousHostileTargetMessage,changed,True,,b6-1115-165738-7880,1.07,2.0
+0x0070F500,GameModeExplore::HandleMessage_SelectNextUsableObjectMessage,changed,True,,b6-1115-165738-7880,1.18,2.4
+0x0070F580,GameModeExplore::HandleMessage_SelectPreviousUsableObjectMessage,changed,True,,b6-1115-165738-7880,1.27,2.4
 0x00711480,GameModeExplore::Leave,changed,True,,by-hand-1114,0.0,0.0
 0x00713F00,GuiExternal::IgnoreItemRequirements,changed,True,,fork-fscommand,,
 0x00713FE0,GuiExternal::CanLevelUpFromCharacterSheet,changed,True,,fork-fscommand,,

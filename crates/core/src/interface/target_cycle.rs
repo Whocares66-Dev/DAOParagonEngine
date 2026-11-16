@@ -1337,7 +1337,8 @@ mod tests {
     }
 
     /// 0x0070F566 (`MOV AL, 1`): the message is always taken. Whatever the selection, the handler steps and selects:
-    /// it ends on `step_sorted_target(Usable, .., 1)`'s answer every time.
+    /// it ends on the usable object one to the right every time, the leftmost from none, a creature or a gone id, the
+    /// rightmost from itself.
     #[test]
     fn handle_message_select_next_usable_object_message_0x0070f500_always_takes_the_message() {
         let (w, _, _) = targeting_world();
@@ -1347,11 +1348,18 @@ mod tests {
             usable_at(3, 200),
             creature(4, 250),
         ];
-        for before in [None, Some(1), Some(2), Some(3), Some(4), Some(99)] {
+        let cases = [
+            (None, 2),
+            (Some(1), 1),
+            (Some(2), 3),
+            (Some(3), 1),
+            (Some(4), 2),
+            (Some(99), 2),
+        ];
+        for (before, after) in cases {
             let mut selected = before;
-            let expected = step_sorted_target(&cs, TargetRule::Usable, before, 1);
             handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-            assert_eq!(selected, expected);
+            assert_eq!(selected, Some(after), "from {before:?}");
         }
     }
 

@@ -381,7 +381,12 @@ fn rays_inside_solids_keep_exits_but_cursor_rays_reject_them() {
 fn a_ray_from_far_off_steps_past_each_hit() {
     let scene = level("", BOX, IDENTITY);
     assert_eq!(scene.cast_all([-50_000.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8).len(), 2);
-    assert_eq!(scene.cast_all_front([-50_000.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8).len(), 1);
+    assert_eq!(
+        scene
+            .cast_all_front([-50_000.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8)
+            .len(),
+        1
+    );
 }
 
 #[test]
