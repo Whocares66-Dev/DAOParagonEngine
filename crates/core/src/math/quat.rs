@@ -709,6 +709,101 @@ mod tests {
         );
     }
 
+    /// 0x004EE000, 0x004EE015: both vectors are made unit by `Vector3::NormalizedOrXAxis` (0x004EDE50) first, so a vector's
+    /// length does not matter and a zero vector is +x.
+    #[test]
+    fn from_to_normalizes_both_vectors_first_and_a_zero_one_is_x() {
+        assert_eq!(
+            Quat::from_to(Vec3::new(0.0, 0.0, 3.0), Vec3::new(4.0, 0.0, 0.0)),
+            Quat::from_to(Vec3::Z, Vec3::X)
+        );
+        assert_eq!(Quat::from_to(Vec3::ZERO, Vec3::Y), Quat::from_to(Vec3::X, Vec3::Y));
+        assert_eq!(Quat::from_to(Vec3::Y, Vec3::ZERO), Quat::from_to(Vec3::Y, Vec3::X));
+        // A zero `from` is +x, so against -x the two are opposite, and being no UnitY, the half turn is about +y.
+        assert_eq!(
+            Quat::from_to(Vec3::ZERO, Vec3::new(-1.0, 0.0, 0.0)),
+            Quat::from_xyzw(0.0, 1.0, 0.0, 0.0)
+        );
+    }
+
+    /// 0x004EE105-0x004EE1F6: off the opposite case, (from x to) / sqrt(2(dot + 1)) and w = sqrt(2(dot + 1)) / 2, a unit
+    /// turn with w not negative that takes the unit `from` onto the unit `to`.
+    #[test]
+    fn from_to_is_the_shortest_arc_taking_from_onto_to() {
+        for (from, to) in [
+            (Vec3::new(1.0, 2.0, 3.0), Vec3::new(-2.0, 0.5, 1.0)),
+            (Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.3, -0.4, 0.8)),
+            (Vec3::new(-1.0, 0.2, 0.0), Vec3::new(0.9, 0.1, -0.5)),
+        ] {
+            let q = Quat::from_to(from, to);
+            let (f, t) = (from.normalized_or_x_axis(), to.normalized_or_x_axis());
+            let turned = q.rotate(f);
+            assert!((turned - t).length() < 1e-5, "{from:?} {to:?}: {turned:?}");
+            assert!((q.dot(q) - 1.0).abs() < 1e-5, "unit: {q:?}");
+            let d = f64::from(f.dot(t));
+            let scale = (2.0 * (d + 1.0)).sqrt();
+            assert!((f64::from(q.w) - scale / 2.0).abs() < 1e-6, "w: {q:?}");
+            let cross = f.cross(t);
+            for (got, c) in [(q.x, cross.x), (q.y, cross.y), (q.z, cross.z)] {
+                assert!((f64::from(got) - f64::from(c) / scale).abs() < 1e-6, "{q:?}");
+            }
+        }
+    }
+
+    /// 0x004EE142-0x004EE16C: the cross is (fy tz - ty fz, fz tx - fx tz, ty fx - fy tx), so +x onto +y is a quarter turn
+    /// counter-clockwise about +z, not about -z.
+    #[test]
+    fn from_to_x_onto_y_is_a_quarter_turn_about_plus_z() {
+        let q = Quat::from_to(Vec3::X, Vec3::Y);
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        assert_eq!((q.x, q.y), (0.0, 0.0));
+        assert!((q.z - half).abs() < 1e-6 && (q.w - half).abs() < 1e-6, "{q:?}");
+        let q = Quat::from_to(Vec3::Y, Vec3::Z);
+        assert!(
+            (q.x - half).abs() < 1e-6 && q.y == 0.0 && q.z == 0.0,
+            "+y onto +z is about +x: {q:?}"
+        );
+    }
+
+    /// 0x004EE105: the same direction is dot 1, f 4, a zero cross: the identity, to the bit where both are unit exactly.
+    #[test]
+    fn from_to_the_same_direction_is_the_identity() {
+        assert_eq!(Quat::from_to(Vec3::Z, Vec3::new(0.0, 0.0, 5.0)), Quat::IDENTITY);
+        assert_eq!(Quat::from_to(Vec3::X, Vec3::X), Quat::IDENTITY);
+        assert!(close(
+            Quat::from_to(Vec3::new(1.0, 2.0, 3.0), Vec3::new(2.0, 4.0, 6.0)),
+            Quat::IDENTITY
+        ));
+    }
+
+    /// 0x004EE069-0x004EE095: within `FROM_TO_OPPOSITE_TOLERANCE` of `FROM_TO_OPPOSITE_DOT` the two are opposite and the
+    /// result is a fixed half turn; a dot further off -1 is turned onto as usual.
+    #[test]
+    fn from_to_is_opposite_only_within_the_tolerance_of_minus_one() {
+        assert_eq!(FROM_TO_OPPOSITE_DOT, -1.0);
+        assert_eq!(FROM_TO_OPPOSITE_TOLERANCE, 1e-6);
+        // dot about -1 + 5e-9: within the tolerance, so the half turn about +y, not a turn onto `to`.
+        assert_eq!(
+            Quat::from_to(Vec3::X, Vec3::new(-1.0, 1e-4, 0.0)),
+            Quat::from_xyzw(0.0, 1.0, 0.0, 0.0)
+        );
+        // dot about -1 + 5e-5: outside it, so a turn about +z that takes +x onto `to`.
+        let to = Vec3::new(-1.0, 0.01, 0.0);
+        let q = Quat::from_to(Vec3::X, to);
+        assert!(q.z > 0.9 && q.x == 0.0 && q.y == 0.0, "{q:?}");
+        assert!((q.rotate(Vec3::X) - to.normalized_or_x_axis()).length() < 1e-3);
+    }
+
+    /// 0x004EE0CF: `Vector3::Equals` (0x004D4EB0) against `UnitY` compares floats, so a -0 x is still +y: the half turn about
+    /// +z.
+    #[test]
+    fn from_to_opposite_from_minus_zero_y_is_still_unit_y() {
+        assert_eq!(
+            Quat::from_to(Vec3::new(-0.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0)),
+            Quat::from_xyzw(0.0, 0.0, 1.0, 0.0)
+        );
+    }
+
     fn near(a: Quat, b: Quat, tolerance: f32) -> bool {
         [a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w]
             .iter()
