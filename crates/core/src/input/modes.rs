@@ -950,4 +950,69 @@ mod tests {
         modes.push(popup);
         assert!(!modes.allows_text("SaveGameMessage -1 2"));
     }
+
+    /// `Push` (0x00890D40) finds the name first (`FindName` 0x0088ECA0). If no group has it, the end node fails the
+    /// compare at 0x00890D6C and the push returns: no group is made and none is turned on.
+    #[test]
+    fn push_of_a_name_no_group_has_changes_nothing() {
+        use crate::input::contexts::{ContextCommand, apply};
+        let mut modes = InputModes::default();
+        apply(&mut modes, ContextCommand::Activate("GhostContext".into()));
+        assert_eq!(modes.named("GhostContext"), None);
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+    }
+
+    /// The loop at 0x00890D83..0x00890D90 checks all three slots (+0xB0, +0xB4, +0xB8). A group in any of them is not
+    /// pushed, so emptying the slot turns it off.
+    #[test]
+    fn push_refuses_a_group_held_in_any_slot() {
+        for slot in [Slot::GameMode, Slot::Interface, Slot::Cursor] {
+            let mut modes = InputModes::default();
+            modes.activate(slot, Group::GameModeExplore);
+            modes.push(Group::GameModeExplore);
+            assert!(!modes.is_pushed(Group::GameModeExplore), "{slot:?}");
+            assert_eq!(modes.slot(slot), Some(Group::GameModeExplore.into()));
+            modes.deactivate(slot, Group::GameModeExplore);
+            assert!(!modes.allows_text("SaveGameMessage -1 2"), "{slot:?}");
+        }
+    }
+
+    /// Otherwise the group goes into the set (`operator[]` 0x0051FE10 at 0x00890D99, the store at 0x00890D9E), and the
+    /// gate counts it as on. Another group in a slot does not block it, and the push leaves the slots as they were.
+    #[test]
+    fn push_puts_a_group_in_no_slot_into_the_set() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeCutscene);
+        modes.push(Group::GameModeExplore);
+        assert!(modes.is_pushed(Group::GameModeExplore));
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeCutscene.into()));
+        modes.deactivate(Slot::GameMode, Group::GameModeCutscene);
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+        assert_eq!(modes.slot(Slot::Interface), None);
+        assert_eq!(modes.slot(Slot::Cursor), None);
+    }
+
+    /// The set is a map from the name to its group: pushing a group twice overwrites the one entry, so a single `Pop`
+    /// (0x0088F8B0) takes it off.
+    #[test]
+    fn push_twice_keeps_one_entry_and_one_pop_removes_it() {
+        let mut modes = InputModes::default();
+        modes.push(Group::GameModeExplore);
+        modes.push(Group::GameModeExplore);
+        modes.pop(Group::GameModeExplore);
+        assert!(!modes.is_pushed(Group::GameModeExplore));
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+    }
+
+    /// Through `ActivateContext`, a name a group has is pushed: the movie's group made by `CreateContext` goes on.
+    #[test]
+    fn push_by_a_movies_name_turns_its_group_on() {
+        use crate::input::contexts::{ContextCommand, apply};
+        let mut modes = InputModes::default();
+        let a = context(&mut modes, "AContext", "AMessage");
+        apply(&mut modes, ContextCommand::Activate("AContext".into()));
+        assert!(modes.is_pushed(a));
+        assert!(modes.allows_text("AMessage"));
+    }
 }
