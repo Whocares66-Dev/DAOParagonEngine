@@ -1662,4 +1662,76 @@ mod tests {
         advance(&ctx(&[Some(0.0)]), 0, 0.0, true, &[None], &mut empty, &mut player);
         assert_eq!((empty.pose_length, empty.pose_emptied), (0.0, true));
     }
+
+    /// Whether two turns agree to within float rounding.
+    fn same_turn(a: Quat, b: Quat) -> bool {
+        (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5 && (a.w - b.w).abs() < 1e-5
+    }
+
+    /// `SetStageLocalOrientation` (0x007CF6B0): the world turn is stage x local, the stage the first operand of
+    /// `Quaternion::Multiply` (0x004CB640, CALL 0x007CF6D2); an orientation track's local turn is origin x curves.
+    #[test]
+    fn set_stage_local_orientation_world_is_stage_times_local() {
+        let mut a = actor(1, Vec::new());
+        a.origin_orientation = Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0);
+        let stage = (Vec3::new(4.0, 2.0, 0.0), Quat::from_yaw_pitch_roll(45.0, 10.0, 0.0));
+        let turn = track_orientation(&a, Vec3::new(30.0, 15.0, 5.0), stage);
+        let local = a.origin_orientation * crate::cutscene::euler(30.0, 15.0, 5.0);
+        assert!(same_turn(turn, stage.1 * local), "{turn:?}");
+    }
+
+    /// The stage is the left operand: stage x local, not local x stage.
+    #[test]
+    fn set_stage_local_orientation_stage_is_left_operand() {
+        let stage_turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let local = crate::cutscene::euler(0.0, 90.0, 0.0);
+        let stage = (Vec3::ZERO, stage_turn);
+        let turn = track_orientation(&actor(1, Vec::new()), Vec3::new(0.0, 90.0, 0.0), stage);
+        assert!(same_turn(turn, stage_turn * local), "{turn:?}");
+        assert!(!same_turn(turn, local * stage_turn), "{turn:?}");
+    }
+
+    /// An unturned stage leaves the local turn as it is; a local identity stands turned as the stage (a jump with no
+    /// stage file).
+    #[test]
+    fn set_stage_local_orientation_identity_either_side() {
+        let local = crate::cutscene::euler(30.0, 15.0, 5.0);
+        let turn = track_orientation(
+            &actor(1, Vec::new()),
+            Vec3::new(30.0, 15.0, 5.0),
+            (Vec3::ZERO, Quat::IDENTITY),
+        );
+        assert!(same_turn(turn, local), "{turn:?}");
+        let q = Quat::from_yaw_pitch_roll(60.0, 0.0, 0.0);
+        let (_, jumped) = jump_to_place_pose(false, |_| None, "a", "", Vec3::ZERO, q, |p| p);
+        assert_eq!(jumped, q);
+    }
+
+    /// Set then read back by `GetStageLocalOrientation` (0x007CF6F0, conj(stage) x world): the local turn again.
+    #[test]
+    fn set_stage_local_orientation_round_trips_through_get() {
+        let stage = (Vec3::ZERO, Quat::from_yaw_pitch_roll(70.0, -20.0, 10.0));
+        let angles = Vec3::new(30.0, 15.0, 5.0);
+        let turn = track_orientation(&actor(1, Vec::new()), angles, stage);
+        let back = crate::cutscene::get_stage_local_orientation(turn, stage.1);
+        assert!(
+            same_turn(back, crate::cutscene::euler(angles.x, angles.y, angles.z)),
+            "{back:?}"
+        );
+    }
+
+    /// `ActionOrientationFollowsCurve::Update` (0x007CFD60): the stage's turn times the yaw of the stored velocity's heading.
+    #[test]
+    fn orientation_follows_curve_is_stage_times_heading() {
+        let stage = (Vec3::ZERO, Quat::from_yaw_pitch_roll(25.0, 0.0, 0.0));
+        let velocity = Vec3::new(-1.0, 1.0, 0.0);
+        let heading = crate::cutscene::heading_degrees(velocity.xy());
+        let turn = heading_turn(velocity, stage);
+        assert!(
+            same_turn(turn, stage.1 * crate::cutscene::euler(heading, 0.0, 0.0)),
+            "{turn:?}"
+        );
+        // Along +y the heading is 0: the turn is the stage's own.
+        assert!(same_turn(heading_turn(Vec3::new(0.0, 2.0, 0.0), stage), stage.1));
+    }
 }
