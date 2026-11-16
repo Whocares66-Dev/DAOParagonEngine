@@ -3255,6 +3255,31 @@ mod tests {
         assert_eq!(cam.target_was, Some(Vec2::new(4.0, 6.0)));
     }
 
+    /// `OnTargetChanged` 0x007709B0 chooses by the view flag (+0x90 against 1, 0x007709C7..0x007709CE) and nothing else:
+    /// the same camera and creatures write the pan and begin no ease with it set, begin the ease and leave the pan with
+    /// it clear, whatever the zoom.
+    #[test]
+    fn on_target_changed_0x007709b0_the_view_flag_chooses_the_branch() {
+        for zoom in [-1.0, 1.0] {
+            for tactical_view in [true, false] {
+                let mut cam = Camera {
+                    tactical_view,
+                    zoom,
+                    setting: zoom,
+                    ..tactical_focused()
+                };
+                cam.target_switched(Vec3::ZERO, Vec3::new(4.0, 6.0, 1.0));
+                let wrote_pan = cam.pan == Vec2::new(6.0, 4.0) && cam.pan_rise == 0.0;
+                let kept_pan = cam.pan == Vec2::new(1.0, 2.0) && cam.pan_rise == 0.5;
+                assert_eq!(
+                    (wrote_pan, kept_pan, cam.easing.is_some()),
+                    (tactical_view, !tactical_view, !tactical_view),
+                    "tactical {tactical_view}, zoom {zoom}"
+                );
+            }
+        }
+    }
+
     /// `UpdateViewSwitch` (0x0076FBF0): the setting below 0.5 waits for the eased zoom; a notch back up before then keeps the
     /// close view; under 0.5 it snaps to -1 once, and the pitch is kept; coming in, it never stops under 0.5.
     #[test]
