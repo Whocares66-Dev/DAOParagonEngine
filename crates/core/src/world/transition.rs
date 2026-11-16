@@ -658,7 +658,7 @@ mod tests {
         let mut w = with_waypoints(&[("wp_arrive", at)]);
         let id = w.get_waypoint_id_by_tag("wp_arrive").unwrap();
         w.get_mut(id).unwrap().rotation = turn;
-        assert_eq!(find_waypoint(&w, "WP_Arrive"), Some((at, turn)));
+        assert_eq!(find_waypoint(&w, "wp_Arrive"), Some((at, turn)));
     }
 
     /// 0x006C7288 / 0x006C728E to 0x006C7316: an empty tag (+0x74 zero) or one no waypoint has finds none, and the arrival

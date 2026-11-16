@@ -11634,14 +11634,15 @@ mod tests {
     }
 
     /// EqualsNoCase at 0x005FF65B, the type at 0x005FF6C8, the entry's id at 0x005FF6F0: an object of the tag in another
-    /// case and of the type asked is found.
+    /// case and of the type asked is found. The asked tag sorts just before the waypoint's, no other tag between them (the
+    /// world's hero, "player", sorts before both), so the walk reaches it (0x005FF662).
     #[test]
     fn cc_module_get_object_id_by_tag_0x005ff580_finds_the_tag_without_case_and_the_type() {
         let mut w = World::default();
         let m = w.module();
         let wp = w.add(ObjectType::Waypoint, "wp_gate", "", m, Vec3::ZERO);
         assert_eq!(w.get_object_id_by_tag("wp_gate", ObjectType::Waypoint, 0), Some(wp));
-        assert_eq!(w.get_object_id_by_tag("WP_gate", ObjectType::Waypoint, 0), Some(wp));
+        assert_eq!(w.get_object_id_by_tag("wp_GATE", ObjectType::Waypoint, 0), Some(wp));
     }
 
     /// OR EAX, -1 at 0x005FF71C: a tag no object has, or one only another type has, finds none.
@@ -11761,7 +11762,7 @@ mod tests {
         let m = w.module();
         let older = w.add(ObjectType::Waypoint, "wp", "", m, Vec3::ZERO);
         let newest = w.add(ObjectType::Waypoint, "wp", "", m, Vec3::ZERO);
-        assert_eq!(w.get_waypoint_id_by_tag("WP"), Some(newest));
+        assert_eq!(w.get_waypoint_id_by_tag("wP"), Some(newest));
         assert_eq!(w.get_waypoint_id_by_tag("wp"), Some(newest));
         w.retag(older, "wp");
         assert_eq!(w.get_waypoint_id_by_tag("wp"), Some(older));
