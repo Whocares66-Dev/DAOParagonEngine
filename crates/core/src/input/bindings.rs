@@ -2597,6 +2597,147 @@ mod tests {
         assert_eq!(keys.get(Action::SwapWeaponSets, 1), j);
     }
 
+    /// The fixtures' keys, each a name the tables know.
+    fn ini_keys() -> [InputWord; 3] {
+        let keys = ["Keyboard::Button_F1", "Keyboard::Button_F2", "Keyboard::Button_F3"].map(parse);
+        assert!(keys.iter().all(|k| !k.is_none()), "the fixture's keys parse");
+        keys
+    }
+
+    /// `LoadFromConfig` 0x00895580: `<Action>_0` is slot 0's key and `<Action>_1` slot 1's, in "Key Bindings"
+    /// (`GroupedInputs::SetKey` at 0x00895783 and 0x008958AA).
+    #[test]
+    fn load_from_config_0x00895580_reads_each_slot_under_its_label() {
+        let [f1, f2, _] = ini_keys();
+        let mut keys = ActionKeys::default();
+        keys.load_from_config(
+            "[Key Bindings]\nToggleJournal_0=Keyboard::Button_F1\nToggleJournal_1=Keyboard::Button_F2\n",
+        );
+        assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
+        assert_eq!(keys.get(Action::ToggleJournal, 1), f2);
+        let mut other = ActionKeys::default();
+        other.load_from_config("[Other]\nToggleJournal_0=Keyboard::Button_F1\n");
+        assert_eq!(other.get(Action::ToggleJournal, 0), InputWord::NONE, "another section");
+    }
+
+    /// `LoadFromConfig` 0x00895580: the actions given in code (+0x119, the test at 0x00895620) are passed over, their
+    /// keys left and the file's key not taken from its holder.
+    #[test]
+    fn load_from_config_0x00895580_passes_over_the_actions_given_in_code() {
+        let [f1, _, _] = ini_keys();
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::SwapWeaponSets, 0, f1).is_some());
+        keys.load_from_config("[Key Bindings]\nPerformPrimaryAction_0=Keyboard::Button_F1\n");
+        assert_eq!(keys.get(Action::PerformPrimaryAction, 0), InputWord::NONE);
+        assert_eq!(keys.get(Action::SwapWeaponSets, 0), f1, "not taken");
+    }
+
+    /// `LoadFromConfig` 0x00895580: a slot whose entry is absent or empty (`ReadIniString` 0x004E1BF0 false for a zero
+    /// length) keeps its key, and stays marked changed.
+    #[test]
+    fn load_from_config_0x00895580_keeps_a_slot_the_file_lacks() {
+        let [f1, f2, _] = ini_keys();
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, f1).is_some());
+        assert!(keys.set_key(Action::ToggleJournal, 1, f2).is_some());
+        keys.load_from_config("[Key Bindings]\nToggleJournal_0=\n");
+        assert_eq!(keys.get(Action::ToggleJournal, 0), f1, "empty");
+        assert_eq!(keys.get(Action::ToggleJournal, 1), f2, "absent");
+        let saved = keys.save_to_config("");
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_0"),
+            Some("Keyboard::Button_F1")
+        );
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_1"),
+            Some("Keyboard::Button_F2")
+        );
+    }
+
+    /// `LoadFromConfig` 0x00895580: `(UNASSIGNED)` reads as the empty text (`ReadIniString` 0x004E1C8B) but is present:
+    /// the slot gets no key, and its changed bit is clear.
+    #[test]
+    fn load_from_config_0x00895580_reads_unassigned_as_no_key() {
+        let [f1, _, _] = ini_keys();
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, f1).is_some());
+        keys.load_from_config(&format!("[Key Bindings]\nToggleJournal_0={UNASSIGNED}\n"));
+        assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
+        let saved = keys.save_to_config("");
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_0"),
+            None,
+            "the file had it"
+        );
+        assert_eq!(ini_value(&saved, INI_SECTION, "ToggleJournal_1"), Some(UNASSIGNED));
+    }
+
+    /// `LoadFromConfig` 0x00895580: the file's key is taken from every action that held it (`TakeKey` at 0x0089573A and
+    /// 0x00895863) before it is set.
+    #[test]
+    fn load_from_config_0x00895580_takes_the_key_from_its_holder() {
+        let [f1, f2, _] = ini_keys();
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleMap, 1, f1).is_some());
+        assert!(keys.set_key(Action::SwapWeaponSets, 0, f2).is_some());
+        keys.load_from_config(
+            "[Key Bindings]\nToggleJournal_0=Keyboard::Button_F1\nToggleJournal_1=Keyboard::Button_F2\n",
+        );
+        assert_eq!(keys.get(Action::ToggleMap, 1), InputWord::NONE);
+        assert_eq!(keys.get(Action::SwapWeaponSets, 0), InputWord::NONE);
+        assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
+        assert_eq!(keys.get(Action::ToggleJournal, 1), f2);
+    }
+
+    /// `LoadFromConfig` 0x00895580: each shown action's changed bits are set to the slots the file lacks (0x0089578A,
+    /// 0x008958B1, stored at 0x008958DF), not ORed: a slot changed before and read from the file is no longer changed.
+    #[test]
+    fn load_from_config_0x00895580_marks_changed_only_the_slots_the_file_lacks() {
+        let [f1, f2, _] = ini_keys();
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, f1).is_some());
+        assert!(keys.set_key(Action::ToggleJournal, 1, f2).is_some());
+        keys.load_from_config("[Key Bindings]\nToggleJournal_1=Keyboard::Button_F3\n");
+        let saved = keys.save_to_config("");
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_0"),
+            Some("Keyboard::Button_F1")
+        );
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_1"),
+            None,
+            "the file had it"
+        );
+    }
+
+    /// `LoadFromConfig` 0x00895580: the bits are stored once per action, as the loop reaches it (0x008958DF), so a key
+    /// a later action's slot takes from an earlier action leaves the earlier one's slot marked changed.
+    #[test]
+    fn load_from_config_0x00895580_leaves_changed_a_slot_taken_by_a_later_action() {
+        let [f1, f2, f3] = ini_keys();
+        let mut keys = ActionKeys::default();
+        let swap = Action::ALL.iter().position(|a| *a == Action::SwapWeaponSets);
+        let journal = Action::ALL.iter().position(|a| *a == Action::ToggleJournal);
+        assert!(swap < journal, "the fixture's earlier action");
+        keys.load_from_config(
+            "[Key Bindings]\nSwapWeaponSets_0=Keyboard::Button_F1\nSwapWeaponSets_1=Keyboard::Button_F2\n\
+             ToggleJournal_0=Keyboard::Button_F1\nToggleJournal_1=Keyboard::Button_F3\n",
+        );
+        assert_eq!(keys.get(Action::SwapWeaponSets, 0), InputWord::NONE);
+        assert_eq!(keys.get(Action::SwapWeaponSets, 1), f2);
+        assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
+        assert_eq!(keys.get(Action::ToggleJournal, 1), f3);
+        let saved = keys.save_to_config("");
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "SwapWeaponSets_0"),
+            Some(UNASSIGNED),
+            "taken after its store"
+        );
+        assert_eq!(ini_value(&saved, INI_SECTION, "SwapWeaponSets_1"), None);
+        assert_eq!(ini_value(&saved, INI_SECTION, "ToggleJournal_0"), None);
+        assert_eq!(ini_value(&saved, INI_SECTION, "ToggleJournal_1"), None);
+    }
+
     /// `ClearKeys` 0x00893D70 (the CALL at 0x006E9546 of `SetDefaultKeyBindings` 0x006E9510): every action's two slots
     /// set to no key first, so a key the defaults do not give is held by no action after, and a slot the defaults do not
     /// set is none.
