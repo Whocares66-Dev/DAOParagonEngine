@@ -1768,6 +1768,60 @@ mod tests {
         assert_eq!(hover.update(0.016, None, &globals, &mut rng), None);
     }
 
+    /// A hover remembering object 7, its look already given.
+    fn hover_looking_at_7() -> CursorHover {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut hover = CursorHover::default();
+        hover.update(0.016, Some((7, false)), &globals, &mut rng);
+        for _ in 0..40 {
+            hover.update(0.016, Some((7, false)), &globals, &mut rng);
+        }
+        hover
+    }
+
+    /// 0x0070BF2C: the remembered object goes to -1, so a second call finds nothing, and the same object hovered again is a new
+    /// one with a fresh delay rather than a look at once.
+    #[test]
+    fn clear_cursor_look_target_0x0070bf00_forgets_the_remembered_object() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut hover = hover_looking_at_7();
+        assert_eq!(hover.clear_cursor_look_target(), Some(Slot2::Clear));
+        assert_eq!(hover.hovered, None);
+        assert_eq!(hover.clear_cursor_look_target(), None);
+        assert_eq!(hover.update(0.016, Some((7, false)), &globals, &mut rng), None);
+        assert!((250..500).contains(&hover.countdown), "{}", hover.countdown);
+    }
+
+    /// 0x0070BF80: with an object remembered, slot 2 is cleared (`SetLookAtTarget(-1, 2)`), whether the look was given or the
+    /// delay is still running.
+    #[test]
+    fn clear_cursor_look_target_0x0070bf00_clears_slot_2_when_an_object_is_remembered() {
+        let mut given = hover_looking_at_7();
+        assert_eq!(given.clear_cursor_look_target(), Some(Slot2::Clear));
+        let mut waiting = CursorHover::default();
+        waiting.update(0.016, Some((9, false)), &Globals::shipped(), &mut Randoms::default());
+        assert_eq!(waiting.clear_cursor_look_target(), Some(Slot2::Clear));
+    }
+
+    /// 0x0070BF64: the cursor is set to "standard" exactly when the clear happens, which the caller reads from the clear being
+    /// returned (the app's `ResetCursor`): once for a remembered object, not again for the same call repeated.
+    #[test]
+    fn clear_cursor_look_target_0x0070bf00_reports_the_clear_that_resets_the_cursor() {
+        let mut hover = hover_looking_at_7();
+        let resets = (0..3).filter(|_| hover.clear_cursor_look_target().is_some()).count();
+        assert_eq!(resets, 1);
+    }
+
+    /// 0x0070BF2A: with nothing remembered, nothing happens: no clear of slot 2 (a `SelectTarget` look stays) and no cursor set.
+    #[test]
+    fn clear_cursor_look_target_0x0070bf00_with_nothing_remembered_does_nothing() {
+        let mut hover = CursorHover::default();
+        assert_eq!(hover.clear_cursor_look_target(), None);
+        assert_eq!(hover, CursorHover::default());
+    }
+
     fn parts(has_clips: [bool; 3]) -> Parts {
         Parts::new(PartConfig::shipped(), has_clips.map(|h| h.then_some(6.0)))
     }
