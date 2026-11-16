@@ -984,11 +984,20 @@ impl BookBack {
     }
 
     /// `HideBookBackMessage` (0x00717120): hides scene 0x3B unless `GetShowBookBack` (0x00610B50) is true, as it is while a
-    /// book screen is up.
+    /// book screen is up; the hide runs the scene's close ([`Self::close`]).
     pub fn hide_book_back(&mut self, show_book_back: bool) {
         if !show_book_back {
-            self.back_up = false;
+            self.close();
         }
+    }
+
+    /// `GUI::GUIBookback::Close` (0x00717090): the base close takes scene 0x3B down (`GUIScene::Close` 0x00A55910) and
+    /// ShowContents (+0xC0) goes to 0 (0x007170BB). Its third step, the blur behind the book off (`ScreenFade::SetBlurState`
+    /// mode 2, 0x007170A5), is the frame effects' and follows the back's going down
+    /// ([`crate::frame_effects::lists::FrameEffects::book_blur`]).
+    pub fn close(&mut self) {
+        self.back_up = false;
+        self.show_contents = false;
     }
 }
 
@@ -1461,6 +1470,74 @@ mod tests {
     }
 
     use super::*;
+
+    /// `GUIBookback::Close` (0x00717090) takes scene 0x3B down (the base close, 0x00717093 into 0x00A55910).
+    #[test]
+    fn close_0x00717090_takes_the_back_down() {
+        let mut b = BookBack::default();
+        b.book_shown();
+        b.close();
+        assert!(!b.back_up);
+    }
+
+    /// The close puts ShowContents (+0xC0) to 0 (0x007170BB), whatever ShowBookContents had set.
+    #[test]
+    fn close_0x00717090_hides_the_contents() {
+        for contents in [false, true] {
+            let mut b = BookBack {
+                show_contents: contents,
+                back_up: true,
+                ..BookBack::default()
+            };
+            b.close();
+            assert!(!b.show_contents);
+        }
+    }
+
+    /// The close touches the base close, the blur and +0xC0 alone: ShowBlack (+0xD0) and the front scene 0x3C stay.
+    #[test]
+    fn close_0x00717090_leaves_show_black_and_the_front() {
+        for (black, front) in [(false, false), (true, true), (true, false), (false, true)] {
+            let mut b = BookBack {
+                show_contents: true,
+                show_black: black,
+                front_up: front,
+                back_up: true,
+            };
+            b.close();
+            assert_eq!((b.show_black, b.front_up), (black, front));
+        }
+    }
+
+    /// `HideBookBack` (0x00717120) runs the close only with ShowBookBack clear: held, the back and its contents stay.
+    #[test]
+    fn close_0x00717090_is_reached_from_hide_book_back_only_when_not_held() {
+        let up = BookBack {
+            show_contents: true,
+            back_up: true,
+            ..BookBack::default()
+        };
+        let mut held = up;
+        held.hide_book_back(true);
+        assert_eq!(held, up);
+        let mut let_go = up;
+        let_go.hide_book_back(false);
+        assert!(!let_go.back_up && !let_go.show_contents);
+    }
+
+    /// A second close leaves the scene and its contents down.
+    #[test]
+    fn close_0x00717090_twice_keeps_them_down() {
+        let mut b = BookBack {
+            show_contents: true,
+            back_up: true,
+            ..BookBack::default()
+        };
+        b.close();
+        let once = b;
+        b.close();
+        assert_eq!(b, once);
+    }
 
     /// `HeroInfo::ReadMetaName` (0x006CC090) reads the `.das.met`'s character name (field 0x41A7) into the hero's Name: the
     /// list shows the name as typed, not the folder the character is saved under.

@@ -1212,9 +1212,11 @@ mod tests {
         assert_eq!(effects.last[0].time, 0.0);
         effects.begin_frame(0.5, false);
         effects.set_blur_state(1);
+        // Faded out it stays on, past its 1 s, until the book back's close turns it off (`GUIBookback::Close` 0x00717090).
         effects.begin_frame(0.5, false);
+        effects.begin_frame(1.5, false);
         assert!(effects.last[0].enabled);
-        effects.begin_frame(0.5, false);
+        effects.set_blur_state(2);
         assert!(!effects.last[0].enabled);
     }
 

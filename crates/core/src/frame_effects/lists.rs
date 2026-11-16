@@ -777,6 +777,22 @@ impl<F: EffectFiles> FrameEffects<F> {
         self.book_state = mode;
     }
 
+    /// The blur behind the book on the interface's switches, given whether a book screen is up (`book_up`) and whether the
+    /// book's back scene 0x3B is shown (`back_up`), with their values at the last call kept by the caller: a book screen
+    /// coming up or going fades the blur in or out (`SetShowBookBack` 0x0060B1A0, mode 0 or 1 at 0x0060B1EF), and the back
+    /// scene's close turns it off (`GUIBookback::Close` 0x00717090, mode [`BLUR_OFF`] at 0x007170A5), at the end of the
+    /// book's outro (`HideBookBack` 0x00717120).
+    pub fn book_blur(&mut self, book_up: bool, was_up: &mut bool, back_up: bool, was_back: &mut bool) {
+        if book_up != *was_up {
+            *was_up = book_up;
+            self.set_blur_state(u8::from(!book_up));
+        }
+        if *was_back && !back_up {
+            self.set_blur_state(BLUR_OFF);
+        }
+        *was_back = back_up;
+    }
+
     /// The conversation's own da_dof (GameModeDialog's instance): in the last list on a line with no cut (0x0068E6EB), out
     /// otherwise (0x0068E2A5); its values set once, with SetValue, so unclamped.
     pub fn set_dialogue(&mut self, parameters: Option<&[(String, f32)]>) {
@@ -855,13 +871,6 @@ impl<F: EffectFiles> FrameEffects<F> {
                     }
                 }
             }
-        }
-        // INFERRED: mode 2 (GUIBookback::Close, its movie's outro over): once the fade-out has drawn itself away.
-        if self.book_state == 1
-            && let Some(book) = self.book()
-            && book.time - book.get("FadeOutStart") >= 1.0
-        {
-            self.set_blur_state(2);
         }
     }
 
@@ -1005,6 +1014,81 @@ mod tests {
             targets: Vec::new(),
             steps: Vec::new(),
         })
+    }
+
+    /// The blur behind the book, off, with the two floats ScreenFade drives.
+    fn book_effects() -> Effects {
+        let mut effects = Effects::default();
+        let program = Arc::new(Program {
+            id: "da_blurdesaturate".to_owned(),
+            layer: 0,
+            min_lod: 0,
+            available: true,
+            floats: ["FadeDirection", "FadeOutStart"]
+                .map(|name| FloatResource {
+                    name: name.to_owned(),
+                    value: 0.0,
+                })
+                .to_vec(),
+            vectors: Vec::new(),
+            requires: Vec::new(),
+            targets: Vec::new(),
+            steps: Vec::new(),
+        });
+        let mut blur = Instance::new(program, Owner::Book);
+        blur.enabled = false;
+        effects.last.push(blur);
+        effects
+    }
+
+    /// `GUIBookback::Close` (0x00717090) turns the blur off (SetBlurState mode 2, 0x007170A5) at the back's close, and not
+    /// before: faded out and past its 1 s, it stays on until then.
+    #[test]
+    fn close_0x00717090_turns_the_blur_off_at_the_close() {
+        let mut e = book_effects();
+        let (mut was_up, mut was_back) = (false, false);
+        e.book_blur(true, &mut was_up, true, &mut was_back);
+        assert!(e.last[0].enabled);
+        e.begin_frame(0.5, false);
+        e.book_blur(false, &mut was_up, true, &mut was_back);
+        assert_eq!(e.last[0].get("FadeDirection"), 1.0);
+        e.begin_frame(0.5, false);
+        e.begin_frame(1.5, false);
+        e.book_blur(false, &mut was_up, true, &mut was_back);
+        assert!(e.last[0].enabled, "no close yet: the blur stays");
+        e.book_blur(false, &mut was_up, false, &mut was_back);
+        assert!(!e.last[0].enabled);
+        assert_eq!(e.book_state, BLUR_OFF);
+    }
+
+    /// While a book screen is up the back is held (no close): the blur keeps its fade-in state.
+    #[test]
+    fn close_0x00717090_none_while_the_book_is_up_keeps_the_blur() {
+        let mut e = book_effects();
+        let (mut was_up, mut was_back) = (false, false);
+        e.book_blur(true, &mut was_up, true, &mut was_back);
+        e.begin_frame(2.0, false);
+        e.book_blur(true, &mut was_up, true, &mut was_back);
+        assert!(e.last[0].enabled);
+        assert_eq!(e.book_state, 0);
+    }
+
+    /// A second close with the blur off changes nothing (0x0064C51F skips SetEnabled at state 2): a blur enabled since by
+    /// hand is not touched by mode 2 again, only stored.
+    #[test]
+    fn close_0x00717090_twice_does_nothing_more() {
+        let mut e = book_effects();
+        let (mut was_up, mut was_back) = (false, false);
+        e.book_blur(true, &mut was_up, true, &mut was_back);
+        e.book_blur(false, &mut was_up, true, &mut was_back);
+        e.book_blur(false, &mut was_up, false, &mut was_back);
+        assert!(!e.last[0].enabled);
+        e.last[0].enabled = true;
+        e.set_blur_state(BLUR_OFF);
+        assert!(e.last[0].enabled);
+        assert_eq!(e.book_state, BLUR_OFF);
+        e.book_blur(false, &mut was_up, false, &mut was_back);
+        assert!(e.last[0].enabled, "no fall of the back: no second close");
     }
 
     /// SetEnabled 0x0045FA10: the Start event (effect_time to 0) on a rising edge only, and only where the effect runs.

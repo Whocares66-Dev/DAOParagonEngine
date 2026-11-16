@@ -729,19 +729,20 @@ const GUI_FRAME_STEP_LIMIT: f32 = 0.1;
 pub(crate) struct MovieNode(pub(crate) String);
 
 /// The world behind a full-screen screen blurred and desaturated (da_blurdesaturate, switched on by the scene's book-frame
-/// bit): in over 0.25 s, out over 1 s (lib-agent-2).
+/// bit): in over 0.25 s, out over 1 s (lib-agent-2), off on the book back's close (`GUIBookback::Close` 0x00717090), the rule
+/// [`paragon_core::frame_effects::lists::FrameEffects::book_blur`].
 fn book_blur(
     tree: Res<SharedTree>,
     mut was_up: Local<bool>,
+    mut was_back: Local<bool>,
     effects: Option<ResMut<crate::render::frame::FrameEffects>>,
 ) {
     let Some(mut effects) = effects else { return };
-    let up = tree.0.lock().unwrap().book_up();
-    if up != *was_up {
-        *was_up = up;
-        // SetShowBookBack's on or off (0x0060B1EF): ScreenFade's mode 0 or 1.
-        effects.set_blur_state(u8::from(!up));
-    }
+    let (up, back_up) = {
+        let t = tree.0.lock().unwrap();
+        (t.book_up(), t.bookback.back_up)
+    };
+    effects.book_blur(up, &mut was_up, back_up, &mut was_back);
 }
 
 fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {

@@ -532,6 +532,24 @@ mod tests {
         assert!(t.bookback.show_contents && t.bookback.back_up);
     }
 
+    /// `HideBookBack` (0x00717120) with no book screen up runs `GUIBookback::Close` (0x00717090): the back goes down and the
+    /// movie reads ShowContents 0; with the book up the message closes nothing.
+    #[test]
+    fn close_0x00717090_from_the_hide_book_back_message() {
+        let mut t = book_tree();
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        t.book_message("ShowBookContents", 0);
+        assert!(t.book_message("GUIBookback.HideBookBack", 0));
+        assert!(t.bookback.back_up && t.bookback.show_contents, "the book up: held");
+        t.front_end = 0;
+        assert!(!t.book_up());
+        t.bookback.show_contents = true;
+        assert!(t.book_message("GUIBookback.HideBookBack", 0));
+        assert!(!t.bookback.back_up);
+        assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+    }
+
     /// The contents hidden by a show come back only on `ShowBookContents` (0x00716A40) after it: shown, the book's
     /// frame 2 message sets ShowContents to 1.
     #[test]
