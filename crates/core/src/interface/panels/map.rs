@@ -821,20 +821,14 @@ mod area_transition_tests {
     }
 
     /// `GameModeGUI::HandleMessage_AreaTransitionMessage` 0x007180E0: the answer is 1 whatever the travel did (MOV AL, 1 at
-    /// 0x00718102): a click on an index of no pin, or outside GUI mode, is taken all the same, and no travel begins.
+    /// 0x00718102): in GUI mode a click on an index of no pin of the primary map is taken all the same, and no travel
+    /// begins (0x00700D38). The handler is not called in another mode, so its answer says nothing of one.
     #[test]
     fn area_transition_0x007180e0_is_handled_whatever_the_travel() {
         let (mut w, ..) = world();
         let (mut t, mut log) = (Tree::default(), Vec::new());
         assert!(message(
             "GameModeController.AreaTransition camp 2",
-            &mut t,
-            &mut w,
-            &mut log
-        ));
-        w.interface.game_mode = GameMode::Explore;
-        assert!(message(
-            "GameModeController.AreaTransition camp 1",
             &mut t,
             &mut w,
             &mut log
