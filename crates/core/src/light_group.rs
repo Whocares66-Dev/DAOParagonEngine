@@ -552,6 +552,25 @@ mod tests {
         assert_eq!(ids(&statics), [0, 1, 2]);
     }
 
+    /// SetGraphicsDetailLevel 0x00458EB0: the graphics object's slot +0x14 (0x00458FF4, `ApplyLightQuality` 0x00528450)
+    /// runs after the level's store (0x00458ED3), so the lists' limits are the applied level's: one static lamp and no
+    /// dynamic light once the level is 0, three and two at any other.
+    #[test]
+    fn set_graphics_detail_level_0x00458eb0_applies_the_light_limits_of_the_level_stored() {
+        let mut maps = crate::shadow_maps::ShadowMaps::at_start(&Default::default());
+        for level in [3, 0, 1, 2, 0] {
+            maps.set_graphics_detail_level(level);
+            let limits = apply_quality(maps.detail());
+            let want = if level == 0 {
+                (LOW_DETAIL_STATIC_LIMIT, LOW_DETAIL_DYNAMIC_LIMIT)
+            } else {
+                (STATIC_LIMIT, DYNAMIC_LIMIT)
+            };
+            assert_eq!((limits.statics, limits.dynamic), want, "level {level}");
+            assert_eq!((limits.probes, limits.ambient), (ONE_LIMIT, ONE_LIMIT), "level {level}");
+        }
+    }
+
     #[test]
     fn the_brightest_ambient_light_is_the_levels_whatever_its_room() {
         let dim = [0.1, 0.1, 0.1];
