@@ -11725,16 +11725,42 @@ mod tests {
         assert_eq!(w.get_object_id_by_tag(&stem[1..], ObjectType::Waypoint, 0), None);
     }
 
-    /// GetWaypointIdByTag 0x005FF890 pushes the waypoint type and skip 0: the newest waypoint of the tag, never a newer
-    /// object of another type.
+    /// PUSH 0x0 at 0x005FF89B: none skipped, so of the waypoints of a tag (matched without case) the newest registered is
+    /// answered, and a SetTag to the same tag makes an older one the newest.
     #[test]
-    fn cc_module_get_waypoint_id_by_tag_0x005ff890_finds_the_first_waypoint() {
+    fn cc_module_get_waypoint_id_by_tag_0x005ff890_finds_the_newest_waypoint_of_the_tag() {
         let mut w = World::default();
         let m = w.module();
-        w.add(ObjectType::Waypoint, "wp", "", m, Vec3::ZERO);
+        let older = w.add(ObjectType::Waypoint, "wp", "", m, Vec3::ZERO);
         let newest = w.add(ObjectType::Waypoint, "wp", "", m, Vec3::ZERO);
-        w.add(ObjectType::Placeable, "wp", "", m, Vec3::ZERO);
         assert_eq!(w.get_waypoint_id_by_tag("WP"), Some(newest));
+        assert_eq!(w.get_waypoint_id_by_tag("wp"), Some(newest));
+        w.retag(older, "wp");
+        assert_eq!(w.get_waypoint_id_by_tag("wp"), Some(older));
+    }
+
+    /// The type byte from 0x00B59402 at 0x005FF890: only a waypoint is answered; a newer object of another type with the
+    /// tag is passed over, and a tag only other types have finds none.
+    #[test]
+    fn cc_module_get_waypoint_id_by_tag_0x005ff890_only_a_waypoint_is_answered() {
+        let mut w = World::default();
+        let m = w.module();
+        let wp = w.add(ObjectType::Waypoint, "spot", "", m, Vec3::ZERO);
+        w.add(ObjectType::Placeable, "spot", "", m, Vec3::ZERO);
+        w.add(ObjectType::Trigger, "spot", "", m, Vec3::ZERO);
+        assert_eq!(w.get_waypoint_id_by_tag("spot"), Some(wp));
+        w.add(ObjectType::Placeable, "chest", "", m, Vec3::ZERO);
+        assert_eq!(w.get_waypoint_id_by_tag("chest"), None);
+    }
+
+    /// CALL 0x005FF580 then RET 0x4: GetObjectIdByTag's none is passed through for a tag no waypoint has.
+    #[test]
+    fn cc_module_get_waypoint_id_by_tag_0x005ff890_no_waypoint_of_the_tag_is_none() {
+        let mut w = World::default();
+        assert_eq!(w.get_waypoint_id_by_tag("wp_gate"), None);
+        let m = w.module();
+        w.add(ObjectType::Waypoint, "wp_other", "", m, Vec3::ZERO);
+        assert_eq!(w.get_waypoint_id_by_tag("wp_gate"), None);
     }
 
     /// The index holds a tag cut to its first `TAG_INDEX_UNITS` units and GetObjectByTag (0x005FF450) cuts the asked one the
