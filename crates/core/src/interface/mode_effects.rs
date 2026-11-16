@@ -1692,7 +1692,7 @@ mod tests {
     }
 
     /// The run (the pick at 0x0076C927 to the area's update at 0x0076CC60) is reached with neither flag only: +0xA0 (0x0076C771)
-    /// and +0xA1 (0x0076C8AE) each branch away from it; +0x98 is not read.
+    /// and +0xA1 (0x0076C8AE) each branch away from it. The function tests no other byte: +0x98 is only written (0x0076C919).
     #[test]
     fn update_0x0076c720_runs_the_picker_with_neither_flag_only() {
         assert!(PartyPickerPhase::default().runs());
