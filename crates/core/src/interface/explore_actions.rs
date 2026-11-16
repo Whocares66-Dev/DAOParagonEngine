@@ -1715,6 +1715,32 @@ mod explore_mode_tests {
         assert_eq!(hostile_target_of_creature(&w, hero), None);
     }
 
+    /// GameModeExplore::GetHostileTargetOfCreatureId 0x00710B60 (0x00710B75 → 0x00710B83): an id that finds no creature, -1
+    /// or one with no object, gives none.
+    #[test]
+    fn get_hostile_target_of_creature_id_0x00710b60_no_creature_is_none() {
+        use crate::{OBJECT_INVALID, hostile_target_of_creature};
+        let (w, _) = controlled_world();
+        assert_eq!(hostile_target_of_creature(&w, OBJECT_INVALID), None);
+        assert_eq!(hostile_target_of_creature(&w, 0x0BAD_0001), None);
+    }
+
+    /// 0x00710B7A: an id that finds a creature gives `GetHostileTargetOfCreature`'s answer for that creature's own commands:
+    /// of two creatures, only the one attacking a hostile has a target, and a dead one has none.
+    #[test]
+    fn get_hostile_target_of_creature_id_0x00710b60_answers_for_the_creature_the_id_names() {
+        use crate::{ATTACK, hostile_target_of_creature};
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let enemy = foe(&mut w, area);
+        let other = bystander(&mut w, area);
+        w.get_mut(other).unwrap().commands.push_back(on(ATTACK, enemy));
+        assert_eq!(hostile_target_of_creature(&w, other), Some(enemy));
+        assert_eq!(hostile_target_of_creature(&w, hero), None);
+        w.set_dead_for_test(other, true);
+        assert_eq!(hostile_target_of_creature(&w, other), None);
+    }
+
     /// The placeable's first action label, none where `RefreshActionLabels` never wrote it.
     fn label(w: &crate::World, p: u32) -> Option<String> {
         w.get(p).unwrap().strings.get("action_label").cloned()
