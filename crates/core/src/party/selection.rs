@@ -800,10 +800,9 @@ mod tests {
         assert_eq!(w.interface.marked_target, Some(y));
     }
 
-    /// 0x007127BA (the targets differ), 0x00712775 (no one selected): the common target is -1, the old mark is cleared and
-    /// none is set.
+    /// 0x007127BA (the targets differ): the common target is -1, the old mark is cleared and none is set.
     #[test]
-    fn update_selected_target_marker_0x00712700_differing_targets_or_no_selection_clear_the_mark() {
+    fn update_selected_target_marker_0x00712700_differing_targets_clear_the_mark() {
         let (mut w, hero, a, _, x, y) = marker_party();
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
@@ -812,10 +811,16 @@ mod tests {
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x) && !marked(&w, y), "they differ");
         assert_eq!(w.interface.marked_target, None);
+    }
 
+    /// 0x00712775 (no one selected): the common target is -1, the old mark is cleared and none is set.
+    #[test]
+    fn update_selected_target_marker_0x00712700_no_selection_clears_the_mark() {
+        let (mut w, hero, a, _, x, _) = marker_party();
+        attack(&mut w, hero, x);
         attack(&mut w, a, x);
         update_selected_target_marker(&mut w, None);
-        assert!(marked(&w, x), "fixture: marked again");
+        assert!(marked(&w, x), "fixture: marked");
         w.party_state.selection.clear();
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x), "no one selected");
