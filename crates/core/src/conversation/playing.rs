@@ -2782,6 +2782,13 @@ mod tests {
         fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
     }
 
+    /// A creature tagged "owner" in the area of `o`, at its place: a conversation's owner, which its lines' tags are resolved
+    /// from (`ResolveObjectTag` 0x007F2D80).
+    fn owner_by(world: &mut World, o: u32) -> u32 {
+        let area = world.get(o).unwrap().area;
+        world.add(ObjectType::Creature, "owner", "owner", area, Vec3::ZERO)
+    }
+
     /// A world with an area, a creature tagged "o" that speaks and a creature tagged "guard", inactive: (world, o, guard).
     fn guard_world() -> (World, u32, u32) {
         let mut world = World::default();
@@ -2833,7 +2840,8 @@ mod tests {
             switches: vec![("guard".into(), 1)],
             ..said(false, 5)
         };
-        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let owner = owner_by(&mut world, o);
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
         playing.ambient = true;
         let (answer, _, cleared, ran) = play(&mut world, &mut playing, &[Some(line)], 0);
         assert!(!answer);
@@ -2878,7 +2886,8 @@ mod tests {
     fn play_line_0x007f1ef0_a_dialogue_line_clears_its_speakers_barks() {
         for text in [5, 0] {
             let (mut world, o, _) = guard_world();
-            let mut playing = playing_of(9, crate::OBJECT_INVALID);
+            let owner = owner_by(&mut world, o);
+            let mut playing = playing_of(owner, crate::OBJECT_INVALID);
             let (_, _, cleared, _) = play(&mut world, &mut playing, &[Some(said(false, text))], 0);
             assert_eq!(cleared, [o], "text {text}");
         }

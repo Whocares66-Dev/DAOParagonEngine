@@ -716,7 +716,6 @@ impl BarkLine {
 /// to the conversation's `participants` (`AddParticipant` CALL at 0x007F1FEB), whatever the line; the release of every
 /// participant for an ambient line (0x007F2000) acts on bound records alone, and a bark's are never bound. A line not ambient
 /// then fails (0x007F20BC `cmp byte [esi+0x35], 0; jnz fail`); an ambient one goes on as [`request_bark_line`].
-#[allow(clippy::too_many_arguments)]
 pub fn play_bark_line<L: Line>(
     world: &mut World,
     scripts: &mut dyn Scripts,
@@ -756,7 +755,6 @@ pub fn play_bark_line<L: Line>(
 /// Left:
 /// - `StartAmbient`'s flag (0x007F2062: +0x34 as it was, the entry's +0x2D at 0x006FFA5F) is the manager's entry's, and
 ///   [`BarkEntry`] has no reader of it.
-#[allow(clippy::too_many_arguments)]
 pub fn request_bark_line<L: Line>(
     world: &mut World,
     scripts: &mut dyn Scripts,

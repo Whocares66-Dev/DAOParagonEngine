@@ -2305,7 +2305,7 @@ fn bark_on(
             // not run): `Update` 0x006FF570 ends the entry (`EndEntry(entry, 0)` at 0x006FF6DB and 0x006FF7A8), deleting the
             // conversation, its end action run.
             run_action(&mut run, &bark.end, true);
-            end_entry(&mut commands, &mut bark_voice, &mut run.world.0, entity, &bark, false);
+            end_entry(&mut commands, &mut bark_voice, &mut run.world.0, entity, bark, false);
             ended.insert(entity);
             debug!("bark of {} ends", bark.owner_tag);
             continue;
