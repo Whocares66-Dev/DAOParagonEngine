@@ -1506,6 +1506,174 @@ mod tests {
         assert_eq!(shut.ask, LoadGameAsk::Nothing);
     }
 
+    /// 0x006D1E8D: with `CanSaveOrLoad` shut (a loading request, or a game load in the loading mode) the handler plays no
+    /// click, chooses no hero and loads nothing, whatever the slot and kind.
+    #[test]
+    fn load_game_message_0x006d1e60_a_shut_gate_does_nothing_at_all() {
+        use crate::panels::saves::{MODE_LOAD, MODE_SAVE};
+        let mut w = World::default();
+        w.area_transition = Some(("a".into(), "b".into()));
+        for mode in [0, MODE_SAVE, MODE_LOAD] {
+            for (slot, kind) in [(3, 0), (2, 1), (-1, 2), (0, 2), (1, 3), (0, 9)] {
+                let r = load_game_message(&w, mode, slot, kind);
+                assert_eq!(
+                    r,
+                    LoadGameMessage {
+                        click: false,
+                        choose_hero: false,
+                        ask: LoadGameAsk::Nothing
+                    },
+                    "mode {mode} slot {slot} kind {kind}"
+                );
+            }
+        }
+        let mut w = World::default();
+        w.switch_mode(GameMode::Loading, true);
+        w.interface.loading_kind = 3;
+        let r = load_game_message(&w, 0, 3, 0);
+        assert!(!r.click && !r.choose_hero && r.ask == LoadGameAsk::Nothing);
+    }
+
+    /// 0x006D1EB7: with the gate open the "Click" plays for every message, one whose slot is out of its kind's or whose
+    /// kind is unknown too.
+    #[test]
+    fn load_game_message_0x006d1e60_an_open_gate_clicks_even_for_a_load_that_does_nothing() {
+        let w = World::default();
+        for (slot, kind) in [(3, 0), (501, 0), (-1, 0), (5, 1), (2, 2), (-1, 3), (0, 9), (0, -1)] {
+            assert!(load_game_message(&w, 0, slot, kind).click, "slot {slot} kind {kind}");
+        }
+    }
+
+    /// 0x006D1ED8: the hero is chosen again and the saves listed again in every mode but 2 (the load screen's), whether or
+    /// not the slot then loads.
+    #[test]
+    fn load_game_message_0x006d1e60_chooses_the_hero_unless_the_mode_is_load() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        let w = World::default();
+        for (slot, kind) in [(3, 0), (501, 0), (-1, 2), (0, 9)] {
+            assert!(load_game_message(&w, MODE_NONE, slot, kind).choose_hero);
+            assert!(load_game_message(&w, MODE_SAVE, slot, kind).choose_hero);
+            assert!(load_game_message(&w, 7, slot, kind).choose_hero);
+            assert!(!load_game_message(&w, MODE_LOAD, slot, kind).choose_hero);
+        }
+    }
+
+    /// 0x006D1EF3 to 0x006D1F1C: kind 2 with slot -1 is the proxy's ResumeGame, not a slot load; slot -1 of another kind
+    /// is nothing.
+    #[test]
+    fn load_game_message_0x006d1e60_quick_slot_minus_one_resumes() {
+        let w = World::default();
+        assert_eq!(load_game_message(&w, 0, -1, 2).ask, LoadGameAsk::Resume);
+        assert_eq!(load_game_message(&w, 2, -1, 2).ask, LoadGameAsk::Resume);
+        for kind in [0, 1, 3] {
+            assert_eq!(
+                load_game_message(&w, 0, -1, kind).ask,
+                LoadGameAsk::Nothing,
+                "kind {kind}"
+            );
+        }
+    }
+
+    /// 0x006D1F4B, 0x006D1F53 (CMP 0x1F5): a manual load (kind 0) takes slots 0 to 500.
+    #[test]
+    fn load_game_message_0x006d1e60_manual_slots_are_0_to_500() {
+        let w = World::default();
+        for slot in [0, 1, 250, 500] {
+            assert_eq!(load_game_message(&w, 0, slot, 0).ask, LoadGameAsk::Slot(slot, 0));
+        }
+        for slot in [-2, -1, 501, 10_000] {
+            assert_eq!(
+                load_game_message(&w, 0, slot, 0).ask,
+                LoadGameAsk::Nothing,
+                "slot {slot}"
+            );
+        }
+    }
+
+    /// 0x006D1F74, 0x006D1F78 (CMP 5): an autosave load (kind 1) takes slots 0 to 4.
+    #[test]
+    fn load_game_message_0x006d1e60_auto_slots_are_0_to_4() {
+        let w = World::default();
+        for slot in 0..=4 {
+            assert_eq!(load_game_message(&w, 0, slot, 1).ask, LoadGameAsk::Slot(slot, 1));
+        }
+        for slot in [-1, 5, 500] {
+            assert_eq!(
+                load_game_message(&w, 0, slot, 1).ask,
+                LoadGameAsk::Nothing,
+                "slot {slot}"
+            );
+        }
+    }
+
+    /// 0x006D1F92, 0x006D1F96 (CMP 2): a quick load (kind 2) takes slots 0 and 1; a negative slot other than -1 is nothing.
+    #[test]
+    fn load_game_message_0x006d1e60_quick_slots_are_0_and_1() {
+        let w = World::default();
+        for slot in [0, 1] {
+            assert_eq!(load_game_message(&w, 0, slot, 2).ask, LoadGameAsk::Slot(slot, 2));
+        }
+        for slot in [-2, 2, 4] {
+            assert_eq!(
+                load_game_message(&w, 0, slot, 2).ask,
+                LoadGameAsk::Nothing,
+                "slot {slot}"
+            );
+        }
+    }
+
+    /// 0x006D1FB0 to 0x006D1FB8 (JA, unsigned): kind 3 takes slots 0 and 1, a negative slot being nothing; any kind other
+    /// than 0 to 3 is nothing (JNZ at 0x006D1FB3).
+    #[test]
+    fn load_game_message_0x006d1e60_kind_3_takes_0_and_1_and_other_kinds_nothing() {
+        let w = World::default();
+        for slot in [0, 1] {
+            assert_eq!(load_game_message(&w, 0, slot, 3).ask, LoadGameAsk::Slot(slot, 3));
+        }
+        for slot in [-1, 2, i32::MIN] {
+            assert_eq!(
+                load_game_message(&w, 0, slot, 3).ask,
+                LoadGameAsk::Nothing,
+                "slot {slot}"
+            );
+        }
+        for kind in [-1, 4, 9] {
+            for slot in [-1, 0, 1] {
+                assert_eq!(
+                    load_game_message(&w, 0, slot, kind).ask,
+                    LoadGameAsk::Nothing,
+                    "kind {kind}"
+                );
+            }
+        }
+    }
+
+    /// 0x006D1FDB: a slot that loads is followed by the proxy's SetMode(0), which stores mode 0 and clears the saves
+    /// (open slot back to -1, list empty) while the hero chosen stays.
+    #[test]
+    fn load_game_message_0x006d1e60_a_loaded_slot_sets_mode_0_and_clears_the_saves() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+        use crate::views::{SaveEntry, SaveView};
+        let w = World::default();
+        let mut saves = SaveView {
+            mode: MODE_LOAD,
+            hero: "Hero".into(),
+            files: vec![SaveEntry::default(), SaveEntry::default()],
+            open_slot: 3,
+            ..SaveView::default()
+        };
+        let r = load_game_message(&w, saves.mode, 1, 0);
+        assert_eq!(r.ask, LoadGameAsk::Slot(1, 0));
+        // What the app does once LoadGameFromSlot answered true.
+        let mut listed = false;
+        saves.set_mode(MODE_NONE, None, |_| listed = true);
+        assert_eq!(saves.mode, MODE_NONE);
+        assert!(saves.files.is_empty());
+        assert_eq!(saves.open_slot, SaveView::CLEARED_SLOT);
+        assert_eq!(saves.hero, "Hero");
+        assert!(!listed, "mode 0 lists nothing");
+    }
+
     /// `BuildEntries` 0x0076C4F6 to 0x0076C537: an entry in state LOCKEDACTIVE or the leader's goes in the locked list, once
     /// (`IndexOf` -1 at 0x0076C530): a leader in state 7 is listed once.
     #[test]

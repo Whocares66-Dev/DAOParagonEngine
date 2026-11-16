@@ -825,14 +825,15 @@ pub fn run_jobs(world: &mut World) {
         match loaded {
             Ok(area) => {
                 into_game(world);
-                // The proxy's mode goes to 0 once the slot was loaded (SetMode(0), 0x006D1E60).
+                // Once the slot was loaded, the proxy's SetMode(0) (0x006D1A50, the call at 0x006D1FDB) stores mode 0
+                // and clears the saves; mode 0 neither chooses a hero nor lists the saves.
                 world
                     .resource::<crate::ui::gui::SharedTree>()
                     .0
                     .lock()
                     .unwrap()
                     .saves
-                    .mode = 0;
+                    .set_mode(paragon_core::panels::saves::MODE_NONE, None, |_| {});
                 info!("loaded {name} at {area}");
             }
             Err(e) => error!("save screen: loading {name}: {e}"),
