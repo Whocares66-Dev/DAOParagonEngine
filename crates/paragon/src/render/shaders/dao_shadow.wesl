@@ -57,7 +57,8 @@ fn cover(layer: i32, texel: vec2<i32>) -> f32 {
 }
 
 // One pass of twopassblurshadows.psh: the place and three taps each way at 2, 3 and 4 times
-// fBlurWidth / fWindowWidth (0.35 of a texel: 0.7, 1.05, 1.4 texels), their y summed to s and
+// fBlurWidth / fWindowWidth (0.35 of a texel: 0.7, 1.05, 1.4 texels; `ShadowMaps::CreateBlurFilters` 0x00454510 gives
+// both passes `s_initialBlurWidth`, 0.35 by the floats at 0x00BF2084 and 0x00BF20AC), their y summed to s and
 // written as saturate(s^2 / 7). Read linearly from a texel's centre, the seven taps weigh the
 // texel 1.6, its neighbours 2.25 and the next ones 0.45. The x is the place's own, untouched.
 fn blur_once(s: f32) -> f32 {
