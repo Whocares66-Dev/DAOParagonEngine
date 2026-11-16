@@ -22,20 +22,41 @@
 //! The lists are made as the level-up's are (paragon-core's `ability_chains`, the one rule), in spellbook mode, for the
 //! creature selected, ahead of the movie's read (`gui::levelup_chains`).
 
+use crate::combat::abilities::{SKILL, SPELL, TALENT};
 use crate::interface::tree::{Screen, Tree};
+use crate::views::Member;
 
 /// FindAbilityChains' mode for the book (`SharedLibrary.Ability.DISPLAYMODE_SPELLBOOK`).
 pub const SPELLBOOK: i32 = 4;
 
-/// The list the screen shows: 3 skills; for the spells' scene 2 spells for a creature whose class uses mana, else 1
-/// talents (GUISpellsTalents' show, 0x0072FF10).
+/// `GUI.AbilityScene`, the list the screen's show writes: 3 skills (`GUISkills::OnShow` 0x0072FBB0); for the spells' scene
+/// (`GUISpellsTalents::OnShow` 0x0072FF10) the controlled creature's (`GetControlledCreatureId` 0x005D5CA0 at 0x0072FF58,
+/// not the screens' selected one) by [`spells_or_talents`]. The exe writes it once, as the scene shows; control does not
+/// move while the book is up, so reading it from the controlled creature now is the same value.
 pub fn kind(tree: &Tree) -> Option<i32> {
     match tree.screen {
-        Screen::Skills => Some(3),
+        Screen::Skills => Some(SKILL),
         Screen::SpellsTalents => {
-            let m = tree.members.get(tree.selected)?;
-            Some(if m.class_has_mana { 2 } else { 1 })
+            let m = tree.members.iter().find(|m| m.id == tree.last_controlled)?;
+            Some(spells_or_talents(m))
         }
+        _ => None,
+    }
+}
+
+/// The spells' scene's choice for a creature (0x0072FFA6 to 0x0072FFC8): 2 spells when its class uses mana
+/// (`CCCreatureStats::ClassHasMana` 0x0071A060 over its stats, +0x7C4), else 1 talents.
+pub fn spells_or_talents(creature: &Member) -> i32 {
+    if creature.class_has_mana { SPELL } else { TALENT }
+}
+
+/// The list the movie asks for the creature its arrows select: Skills' 3, else the movie's `GetAbilityType`, the same
+/// choice as [`spells_or_talents`] for the selected creature (`Attributes.27`, the class table's `bUsesMana`).
+pub fn kind_of_selected(tree: &Tree) -> Option<(u32, i32)> {
+    let m = tree.members.get(tree.selected)?;
+    match tree.screen {
+        Screen::Skills => Some((m.id, SKILL)),
+        Screen::SpellsTalents => Some((m.id, spells_or_talents(m))),
         _ => None,
     }
 }
@@ -104,10 +125,83 @@ mod tests {
         for mana in [true, false] {
             let mut tree = Tree::default();
             tree.members = vec![member(mana)];
+            tree.last_controlled = 7;
             tree.show_screen(Screen::Skills);
             let skills = kind(&tree);
             tree.show_screen(Screen::SpellsTalents);
+            assert!(kind(&tree).is_some());
             assert_ne!(kind(&tree), skills, "class has mana: {mana}");
         }
+    }
+
+    fn party(controlled_has_mana: bool, other_has_mana: bool) -> Tree {
+        let mut tree = Tree::default();
+        tree.members = vec![
+            Member {
+                id: 7,
+                class_has_mana: controlled_has_mana,
+                ..Member::default()
+            },
+            Member {
+                id: 8,
+                class_has_mana: other_has_mana,
+                ..Member::default()
+            },
+        ];
+        tree.last_controlled = 7;
+        tree.selected = 0;
+        tree
+    }
+
+    /// `GUISpellsTalents::OnShow` (0x0072FF10): the controlled creature's class uses mana (`ClassHasMana` 0x0071A060 true,
+    /// the `JZ` at 0x0072FFBA not taken), so it writes 2, the spells (PUSH 0x2 at 0x0072FFC0).
+    #[test]
+    fn gui_spells_talents_on_show_0x0072ff10_mana_class_reads_spells() {
+        let mut tree = party(true, false);
+        tree.show_screen(Screen::SpellsTalents);
+        assert_eq!(kind(&tree), Some(SPELL));
+        assert_eq!(tree.get("GUI.AbilityScene"), Some(SPELL.to_string()));
+    }
+
+    /// A class without mana: 1, the talents (PUSH 0x1 at 0x0072FFC8).
+    #[test]
+    fn gui_spells_talents_on_show_0x0072ff10_class_without_mana_reads_talents() {
+        let mut tree = party(false, true);
+        tree.show_screen(Screen::SpellsTalents);
+        assert_eq!(kind(&tree), Some(TALENT));
+        assert_eq!(tree.get("GUI.AbilityScene"), Some(TALENT.to_string()));
+    }
+
+    /// The creature tested is the controlled one (`GetControlledCreatureId` 0x005D5CA0 at 0x0072FF58), not the screens'
+    /// selected character: with a follower of the other kind selected, the list is still the controlled creature's.
+    #[test]
+    fn gui_spells_talents_on_show_0x0072ff10_follows_the_controlled_creature_not_the_selected() {
+        for (controlled, follower, want) in [(true, false, SPELL), (false, true, TALENT)] {
+            let mut tree = party(controlled, follower);
+            tree.show_screen(Screen::SpellsTalents);
+            tree.set_selected_char(Some(8));
+            assert_eq!(tree.selected, 1);
+            assert_eq!(kind(&tree), Some(want), "controlled has mana: {controlled}");
+            assert_eq!(get(&tree, "GUI.AbilityScene"), Some(want.to_string()));
+        }
+    }
+
+    /// The choice the show makes for one creature (0x0072FFA6 to 0x0072FFC8): 2 for a class with mana, 1 without.
+    #[test]
+    fn gui_spells_talents_on_show_0x0072ff10_spells_or_talents_by_class_has_mana() {
+        assert_eq!(spells_or_talents(&member(true)), SPELL);
+        assert_eq!(spells_or_talents(&member(false)), TALENT);
+    }
+
+    /// The chains made ahead of the movie's read follow the creature its arrows select, by the same choice (the movie's
+    /// `GetAbilityType`), while `GUI.AbilityScene` keeps the controlled creature's.
+    #[test]
+    fn gui_spells_talents_on_show_0x0072ff10_chains_follow_the_selected_creature() {
+        let mut tree = party(true, false);
+        tree.show_screen(Screen::SpellsTalents);
+        assert_eq!(kind_of_selected(&tree), Some((7, SPELL)));
+        tree.set_selected_char(Some(8));
+        assert_eq!(kind_of_selected(&tree), Some((8, TALENT)));
+        assert_eq!(kind(&tree), Some(SPELL));
     }
 }

@@ -4801,10 +4801,8 @@ fn levelup_chains(
         let tree = tree.0.lock().unwrap();
         if tree.screen == Screen::LevelUp {
             (tree.levelup, 2, vec![1, 2, 3])
-        } else if let Some(kind) = paragon_core::panels::abilities::kind(&tree)
-            && let Some(m) = tree.members.get(tree.selected)
-        {
-            (m.id, paragon_core::panels::abilities::SPELLBOOK, vec![kind])
+        } else if let Some((id, kind)) = paragon_core::panels::abilities::kind_of_selected(&tree) {
+            (id, paragon_core::panels::abilities::SPELLBOOK, vec![kind])
         } else {
             *last = None;
             return;
