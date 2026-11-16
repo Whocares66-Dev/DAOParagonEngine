@@ -2218,40 +2218,71 @@ mod clear_transition_tests {
     /// Fixture: the lunge's rate.
     const RATE: f32 = 1.0;
 
-    fn clear(held: Option<Held<AnimationNodeIndex>>, motion: RootMotion) -> (bool, bool) {
+    /// What a `ClearTransition` left: whether the root motion runs, whether a clip is held, and whether the held clip's node
+    /// is being faded out (let go over the blend).
+    #[derive(Debug, PartialEq)]
+    struct Cleared {
+        root_motion: bool,
+        held: bool,
+        fading: bool,
+    }
+
+    /// Runs `clear_transition` on a walker holding `held`, with `motion` as its root motion (none for no root motion) and a
+    /// player playing the held clip's node beside no main clip.
+    fn clear(held: Option<Held<AnimationNodeIndex>>, motion: Option<RootMotion>) -> Cleared {
         let mut world = World::new();
-        let entity = world
-            .spawn((
-                motion,
-                Walker {
-                    controller: paragon_core::movement::movement_controller::MovementController {
-                        held,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-            ))
-            .id();
+        let mut player = AnimationPlayer::default();
+        player.start(node());
+        let walker = Walker {
+            controller: paragon_core::movement::movement_controller::MovementController {
+                held,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut spawned = world.spawn((walker, player, ClipSet::new()));
+        if let Some(motion) = motion {
+            spawned.insert(motion);
+        }
+        let entity = spawned.id();
         world
             .run_system_once(
-                move |mut commands: Commands, mut walkers: Query<(&mut Walker, Option<Mut<RootMotion>>)>| {
-                    let (mut walker, mut root) = walkers.get_mut(entity).unwrap();
-                    clear_transition(&mut commands, entity, &mut walker, &mut root, None, None);
+                move |mut commands: Commands,
+                      mut walkers: Query<(
+                    &mut Walker,
+                    Option<Mut<RootMotion>>,
+                    &AnimationPlayer,
+                    &mut ClipSet,
+                )>| {
+                    let (mut walker, mut root, player, mut transitions) = walkers.get_mut(entity).unwrap();
+                    clear_transition(
+                        &mut commands,
+                        entity,
+                        &mut walker,
+                        &mut root,
+                        Some(player),
+                        Some(&mut transitions),
+                    );
                 },
             )
             .unwrap();
         let entity = world.entity(entity);
-        (
-            entity.contains::<RootMotion>(),
-            entity.get::<Walker>().unwrap().held.is_some(),
-        )
+        Cleared {
+            root_motion: entity.contains::<RootMotion>(),
+            held: entity.get::<Walker>().unwrap().held.is_some(),
+            fading: entity.get::<ClipSet>().unwrap().is_releasing(node()),
+        }
+    }
+
+    fn node() -> AnimationNodeIndex {
+        AnimationNodeIndex::new(HELD_NODE as usize)
     }
 
     fn held() -> Held<AnimationNodeIndex> {
         Held {
             kind: Kind::Stop,
             row: HELD_ROW,
-            node: AnimationNodeIndex::new(HELD_NODE as usize),
+            node: node(),
         }
     }
 
@@ -2269,14 +2300,54 @@ mod clear_transition_tests {
         }
     }
 
-    /// `MovementAnimController::ClearTransition` 0x00A6A2B0: the root motion is reset only when its clip is the held row
-    /// (0x00A6A2C7, 0x00A6A2CA), and the hold is let go; with no clip held (0x00A6A2B8) nothing is done.
+    /// `MovementAnimController::ClearTransition` 0x00A6A2B0 with no clip held (+0x5C 0, the JZ at 0x00A6A2B8): nothing is
+    /// done, not even to a root motion of the row, and no clip is faded.
     #[test]
-    fn clear_transition_resets_the_root_motion_of_the_held_row_only() {
-        assert_eq!(clear(Some(held()), motion(Some(HELD_ROW))), (false, false));
-        assert_eq!(clear(Some(held()), motion(Some(OTHER_ROW))), (true, false));
-        assert_eq!(clear(Some(held()), motion(None)), (true, false));
-        assert_eq!(clear(None, motion(Some(HELD_ROW))), (true, false));
+    fn clear_transition_with_no_clip_held_does_nothing() {
+        let left = clear(None, Some(motion(Some(HELD_ROW))));
+        assert_eq!(
+            left,
+            Cleared {
+                root_motion: true,
+                held: false,
+                fading: false
+            }
+        );
+    }
+
+    /// 0x00A6A2C7, 0x00A6A2CA: the root motion whose clip is the held row is reset (`RootMotion::Reset` at 0x00A6A2D2).
+    #[test]
+    fn clear_transition_resets_the_root_motion_of_the_held_row() {
+        assert!(!clear(Some(held()), Some(motion(Some(HELD_ROW)))).root_motion);
+    }
+
+    /// 0x00A6A2CA: a root motion of another clip (a swing's), or one with no clip (a lunge's), is not the held row's and is
+    /// left to run; with no root motion (+0xC0 null, 0x00A6A2C5) nothing is reset.
+    #[test]
+    fn clear_transition_leaves_another_clips_root_motion_running() {
+        assert!(clear(Some(held()), Some(motion(Some(OTHER_ROW)))).root_motion);
+        assert!(clear(Some(held()), Some(motion(None))).root_motion);
+        assert!(!clear(Some(held()), None).root_motion);
+    }
+
+    /// 0x00A6A2EF, 0x00A6A2F4: the held clip's weight goes to 0 over the blend and +0x5C is zeroed, whether or not the root
+    /// motion was reset.
+    #[test]
+    fn clear_transition_fades_the_held_clip_and_forgets_it() {
+        let let_go = Cleared {
+            root_motion: false,
+            held: false,
+            fading: true,
+        };
+        assert_eq!(clear(Some(held()), Some(motion(Some(HELD_ROW)))), let_go);
+        assert_eq!(
+            clear(Some(held()), Some(motion(Some(OTHER_ROW)))),
+            Cleared {
+                root_motion: true,
+                ..let_go
+            }
+        );
+        assert_eq!(clear(Some(held()), None), let_go);
     }
 }
 
