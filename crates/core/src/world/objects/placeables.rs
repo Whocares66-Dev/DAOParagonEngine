@@ -1558,6 +1558,56 @@ mod rules {
         assert_eq!(last(&state, "trap_detection_difficulty"), Some(70000));
     }
 
+    /// `ReadFieldINT` (0x00A37050) answers an INT field the struct has with its value (0x00A37088), not the default: each
+    /// of the template's INTs is set as read.
+    #[test]
+    fn read_field_int_0x00a37050_a_field_present_gives_its_value() {
+        let state = read(&[
+            ("Health", 1),
+            ("PickLock", 25),
+            ("TrapDisarm", 40),
+            ("TrapDetection", 35),
+            ("Rank", 3),
+            ("TreasureCategory", 12),
+        ]);
+        assert_eq!(last(&state, "pick_lock_level"), Some(25));
+        assert_eq!(last(&state, "trap_disarm_difficulty"), Some(40));
+        assert_eq!(last(&state, "trap_detection_difficulty"), Some(35));
+        assert_eq!(last(&state, "rank"), Some(3));
+        assert_eq!(last(&state, "treasure_category"), Some(12));
+    }
+
+    /// `ReadFieldINT` (0x00A37050) answers a label the struct lacks with the caller's default (0x00A3708F), the object's
+    /// own value: none of the INT states is set, while the ones the struct has still are.
+    #[test]
+    fn read_field_int_0x00a37050_a_field_absent_keeps_the_default() {
+        let state = read(&[("Health", 1), ("PickLock", 25)]);
+        assert_eq!(last(&state, "pick_lock_level"), Some(25));
+        for key in [
+            "trap_disarm_difficulty",
+            "trap_detection_difficulty",
+            "rank",
+            "treasure_category",
+        ] {
+            assert_eq!(last(&state, key), None, "{key}");
+        }
+    }
+
+    /// `ReadFieldINT` (0x00A37050) gives the field's 32 bits as a signed int (`MOV EAX,[EAX+8]` at 0x00A37088): 0xFFFFFFFF
+    /// is -1, and a 0 the struct holds is read and set, not taken for an absent field.
+    #[test]
+    fn read_field_int_0x00a37050_reads_the_32_bits_signed_and_keeps_a_zero() {
+        let state = read(&[
+            ("Health", 1),
+            ("PickLock", 0xFFFF_FFFF),
+            ("Rank", 0),
+            ("TreasureCategory", 0),
+        ]);
+        assert_eq!(last(&state, "pick_lock_level"), Some(-1));
+        assert_eq!(last(&state, "rank"), Some(0));
+        assert_eq!(last(&state, "treasure_category"), Some(0));
+    }
+
     /// Health and MaxHealth are signed 16-bit (MOVSX at 0x00750485 and 0x007504B9).
     #[test]
     fn read_fields_0x00750370_health_and_max_health_are_signed_words() {

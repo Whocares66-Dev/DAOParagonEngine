@@ -439,6 +439,16 @@ mod tests {
         assert_eq!(NO_TEMPLATE_ABILITY, -1);
     }
 
+    /// `ReadFieldINT` (0x00A37050) with the default -1 pushed at 0x0071ED66: an entry without the number and one holding -1
+    /// read the same and are passed over, while every other number, 0 among them, is kept in the list's order.
+    #[test]
+    fn read_field_int_0x00a37050_default_of_no_ability_skips_absent_and_minus_one_alike() {
+        let entries = [Some(0), None, Some(7), Some(NO_TEMPLATE_ABILITY), Some(3)];
+        let read = entries.map(|field| field.unwrap_or(NO_TEMPLATE_ABILITY));
+        let given: Vec<i32> = load_template_ability_list(read).collect();
+        assert_eq!(given, [0, 7, 3]);
+    }
+
     /// 0x0071ED36: without the list (GetList failing) the loop is not entered: no abilities of that kind.
     #[test]
     fn load_template_ability_list_without_the_list_gives_none() {
