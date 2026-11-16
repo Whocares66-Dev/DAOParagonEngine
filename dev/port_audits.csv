@@ -1554,8 +1554,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0068DDD0,GameModeDialog::Update,changed,False,,b11-1115-152322-7880,1.98,2.9
 0x0068E250,GameModeDialog::ShowLine,changed,True,,b5-1115-163314-7880,4.94,8.2
 0x0068F420,GameModeDialog::ResetConversationState,changed,False,,b3-1115-103231-49640,0.77,1.9
+0x0068F470,GameModeDialog::AbortConversation,changed,False,,b9-1116-000943-38920,0.4,1.1
+0x0068F640,GameModeDialog::EndConversation,changed,False,,b9-1116-000943-38920,0.87,3.5
 0x0068F6B0,GameModeDialog::DeactivateHostiles,changed,True,,b3-1115-112943-49640,1.45,3.7
 0x0068F7A0,GameModeDialog::ReactivateHostiles,changed,True,,b1-1115-083101-49640,1.47,2.9
+0x0068F820,GameModeDialog::AddKeptCreature,same,False,,b9-1116-000943-38920,0.18,0.3
 0x0068FA70,GameModeDialog::InitDepthOfField,changed,True,,b3-1115-223851-7880,3.8,7.2
 0x0068FDA0,GameModeDialog::AcceptData,changed,False,,b4-1115-190131-7880,0.62,2.2
 0x0068FE40,GameModeDialog::Enter,changed,True,,b2-1115-102348-49640,2.44,6.8
@@ -2089,6 +2092,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C51E0,GameModeLoading::IsFinished,changed,False,,b12-1115-102409-49640,0.17,1.1
 0x006C58C0,GameModeLoading::IsInterruptible,changed,True,,b2-1115-220855-7880,1.25,3.0
 0x006C58D0,GameModeLoading::GetLoadKind,changed,False,,b3-1115-203816-7880,0.2,0.6
+0x006C58E0,GameModeLoading::ShouldUpdateLod,changed,True,,b9-1116-000943-38920,1.04,2.2
 0x006C5950,GameModeLoading::Enter,changed,False,,b3-1115-203816-7880,2.61,1.9
 0x006C5A60,GameModeLoading::FailLoad,changed,True,,b3-1115-203816-7880,5.86,8.1
 0x006C5FE0,GameModeLoading::SetScreen,same,False,,b3-1115-141615-7880,4.14,8.4
@@ -2239,6 +2243,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006FDA30,ArmyControl::LoadArmyInfosFromGda,changed,True,,b11-1115-004414-44076,2.55,4.9
 0x006FDB40,ScriptBackend::ForScript_SetPlotActionSet,changed,False,,b11-1115-004414-44076,1.31,1.9
 0x006FDCF0,ArmyControl::ReadFromSave,changed,True,,b8-1115-013117-44076,2.04,4.3
+0x006FE4A0,CAmbientDialogManager::PlayLine,changed,True,,b9-1116-000943-38920,7.19,9.5
 0x006FE8A0,CAmbientDialogManager::ResetEntryTimers,changed,False,,b7-1115-194547-7880,0.35,1.2
 0x006FE900,CAmbientDialogManager::WriteToSave,changed,False,,b7-1115-194547-7880,0.43,1.7
 0x006FED90,CAmbientDialogManager::ReadFromSave,changed,False,,b7-1115-194547-7880,0.42,1.4
@@ -3439,7 +3444,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007D44D0,EC::Cutscene::Actor::ActionChangeVisibility::Reset,changed,True,,b12-1115-005329-44076,2.04,4.7
 0x007D4500,EC::Cutscene::Actor::ActionFrameBufferEffect::Update,changed,True,,b12-1115-171944-7880,6.35,10.9
 0x007D6080,EC::Cutscene::Actor::RemoveAnimationsNotCovering,changed,False,,b7-1115-204142-7880,0.54,1.6
-0x007D6140,EC::Cutscene::Actor::UpdateFollowerAniHack,cannot,False,,b4-1115-220022-7880,4.15,7.4
+0x007D6140,EC::Cutscene::Actor::UpdateFollowerAniHack,changed,True,,by-hand-1114,0.0,0.0
 0x007D7180,EC::Cutscene::Actor::CollectDependencies,changed,False,,b4-1115-220022-7880,0.38,0.9
 0x007D7210,EC::Cutscene::Actor::ActionLinkToActor::CollectDependencies,changed,False,,b4-1115-220022-7880,0.29,0.6
 0x007D7E00,CutscenePlayer::MoveHenchmanActorsToEnd,changed,False,,b11-1115-230309-7880,0.43,1.4
@@ -3457,7 +3462,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007DA670,EC::Cutscene::Actor::ActionSound::ActionSound,changed,False,,b4-1115-203631-7880,0.69,1.5
 0x007DA820,EC::Cutscene::Actor::ActionHeadtracking::ActionHeadtracking,changed,False,,b2-1115-213010-7880,2.39,4.7
 0x007DA990,EC::Cutscene::Actor::ActionShake::ActionShake,changed,True,,b1-1115-182323-7880,2.48,5.1
-0x007DB400,EC::Cutscene::Actor::ActionPlayAnimation::Update,cannot,False,,b4-1115-203631-7880,2.57,4.5
+0x007DB400,EC::Cutscene::Actor::ActionPlayAnimation::Update,changed,True,,by-hand-1114,0.0,0.0
 0x007DBAE0,EC::Cutscene::Actor::ActionChangeVisibility::~ActionChangeVisibility,same,False,,b4-1115-203631-7880,0.27,0.6
 0x007DC0D0,EC::Cutscene::Actor::ActionSpeakLine::ActionSpeakLine,changed,True,,b7-1115-214153-7880,3.44,7.7
 0x007DC450,EC::Cutscene::Actor::ActionJumpToCamera::ActionJumpToCamera,changed,False,,b8-1115-223539-7880,0.64,2.0
@@ -3665,6 +3670,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00810340,Animation::AnimationManager::GetFrameDelta,changed,False,,b5-1115-185816-7880,0.17,0.5
 0x00810E30,Animation::AccumulateWeightedFloat,changed,False,,b5-1114-220510-44076,0.36,1.2
 0x00811130,Animation::AccumulateWeightedRotation,changed,True,,b7-1116-000019-38920,1.0,2.5
+0x008111E0,Animation::ComposeAdditiveRotation,changed,True,,b1-1116-000027-38920,1.24,2.5
 0x00813740,Animation::ModelAnimationTree::SetWeight,changed,True,True,b5-1112-173450-48472,1.23,4.5
 0x008137E0,Animation::ModelAnimationTree::SetWeightEased,changed,True,,b7-1116-000019-38920,0.98,2.0
 0x00813860,Animation::ModelAnimationTree::SetWeightCurve,changed,True,,b6-1115-172807-7880,1.6,2.9
@@ -3682,6 +3688,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00815190,Animation::WeightTween::SetEased,changed,False,,b2-1115-182046-7880,0.24,1.0
 0x008151F0,Animation::WeightTween::Update,changed,False,,b2-1115-182046-7880,0.72,2.8
 0x008154D0,Animation::AnimationTask::Execute,changed,True,,b5-1115-185816-7880,1.58,3.4
+0x008155F0,Animation::RandomWaveController<float>::RandomWaveController,changed,True,,b1-1116-000027-38920,0.97,2.7
+0x008156E0,Animation::RandomWaveController<float>::Update,changed,True,,b1-1116-000027-38920,1.16,3.1
 0x008164C0,Animation::ModelAnimation::BindTracks,changed,False,,b2-1115-171405-7880,0.4,1.5
 0x008187E0,Physics::GetGeodesicSphere,changed,True,True,b5-1112-194432-21452,2.65,4.5
 0x0081B420,Physics::ShapePrototype::GetLocalPose,failed,False,,b5-1116-000039-38920,0.66,2.4
@@ -4095,6 +4103,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A6B710,MovementAnimController::OnEnterStartMode,changed,False,,b10-1115-173553-7880,0.51,1.1
 0x00A6B7A0,MovementAnimController::UpdateMotionWeights,changed,True,False,b1-1113-030040-28440,3.91,14.1
 0x00A6B9B0,MovementAnimController::UpdateStrafeWeights,changed,True,,b6-1115-183359-7880,1.23,2.9
+0x00A6BCC0,MovementAnimController::UpdateNoMotion,changed,True,,b1-1116-000027-38920,4.74,9.1
 0x00A6BD80,MovementAnimController::UpdateMotion,changed,False,,b7-1115-191659-7880,0.62,1.6
 0x00A6BE10,MovementAnimController::HardStop,changed,False,,b6-1115-183359-7880,0.83,2.5
 0x00A6BF70,MovementAnimController::EndTransition,changed,True,,b7-1115-191659-7880,1.96,2.7

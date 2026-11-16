@@ -1213,7 +1213,8 @@ mod tests {
             update_no_motion(AnimMode::Idle, Motion::Turning, false, true, false),
             NoMotion::Turn
         );
-        // The start's lock is not read in mode 1.
+        // Mode 1's branch loads +0x6C, +0x40 and +0x13C alone (0x00A6BD02, 0x00A6BD08, 0x00A6BD0E): the start's lock
+        // (+0x6E) set changes nothing.
         assert_eq!(
             update_no_motion(AnimMode::Idle, Motion::Turning, false, true, true),
             NoMotion::Turn
@@ -1256,7 +1257,8 @@ mod tests {
         }
     }
 
-    /// 0x00A6BD66..0x00A6BD78: a turn goes to the pause in state 0 and stays in any other, the turn bits not read.
+    /// 0x00A6BD66..0x00A6BD78: a turn goes to the pause in state 0 and stays in any other. The branch
+    /// loads the state (+0x13C, 0x00A6BD6B) alone: a turn bit set in the flags changes nothing.
     #[test]
     fn update_no_motion_0x00a6bcc0_a_turn_goes_to_the_pause_in_state_0() {
         let turn = AnimMode::Transition(Kind::Turn);
@@ -1271,9 +1273,10 @@ mod tests {
     }
 
     fn holding(kind: Kind) -> MovementController {
-        let mut w = MovementController::<()>::default();
-        w.held = Some(Held { kind, row: 1, node: () });
-        w
+        MovementController {
+            held: Some(Held { kind, row: 1, node: () }),
+            ..Default::default()
+        }
     }
 
     /// `CCCreature::DropWalk` (0x006A2A20) sets state 0 under a stop or turn clip: the anim controller's next frame lets it
