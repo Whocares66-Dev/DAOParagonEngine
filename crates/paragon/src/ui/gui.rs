@@ -1265,18 +1265,10 @@ fn refresh_tree(
             .iter()
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
             .collect();
-        let mut inactive = Vec::new();
-        for id in paragon_core::party_pool(w) {
-            let Some(o) = w.get(id) else { continue };
-            let active = o.state.get("weapon_set").copied().unwrap_or(0);
-            for (&(set, _), &item) in &o.weapon_sets {
-                if set != active
-                    && let Some(v) = item_view(w, &install.0, &talks, &mut item_names, item)
-                {
-                    inactive.push((v, id));
-                }
-            }
-        }
+        let inactive = paragon_core::panels::upgrade::gui_item_upgrade_on_show(w)
+            .into_iter()
+            .filter_map(|(item, owner)| Some((item_view(w, &install.0, &talks, &mut item_names, item)?, owner)))
+            .collect();
         paragon_core::panels::upgrade::UpgradeView { backpack, inactive }
     });
     tree.money = w

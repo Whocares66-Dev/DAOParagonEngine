@@ -12,6 +12,36 @@ pub struct UpgradeView {
     pub inactive: Vec<(ItemView, u32)>,
 }
 
+/// `GUI::GUIItemUpgrade::OnShow` (0x00730280): `GUIItemUpgrade.InactiveWeaponSetItems` and `.InactiveWeaponSetOwners` as
+/// the show fills them, each item with its owner at the same index. Both start empty (0x007302B6, 0x007302BE) and stay so
+/// with no party (`GetParty` null, 0x007302D0). Each creature of the party's pool (+0x244), in its order, appends its stored
+/// items (`Equipment::GetStoredItemIds` 0x00798190: set by set, slot by slot), and its own id until the owners are as many
+/// (0x00730380). The stored items are the weapon sets' not active: `SwitchToSet` (0x007977D0) takes the incoming set's items
+/// out of its `EquipmentSet`, so the active one's is empty.
+pub fn gui_item_upgrade_on_show(world: &crate::World) -> Vec<(u32, u32)> {
+    if world.get(world.party()).is_none() {
+        return Vec::new();
+    }
+    let mut lists = Vec::new();
+    for owner in crate::party::pool(world) {
+        // `GetCreatureById` (0x005D58C0): an id that is no creature stores nothing (0x0073033B).
+        let Some(o) = world
+            .get(owner)
+            .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        else {
+            continue;
+        };
+        let active = o.state.get(crate::world::WEAPON_SET).copied().unwrap_or(0);
+        lists.extend(
+            o.weapon_sets
+                .iter()
+                .filter(|((set, _), _)| *set != active)
+                .map(|(_, &item)| (item, owner)),
+        );
+    }
+    lists
+}
+
 fn index(n: &str) -> Option<usize> {
     n.parse().ok()
 }
@@ -219,6 +249,118 @@ mod tests {
         view_changed(&mut tree, "Party.Members.0.Equipment.0.AttachRuneToItem 21 0");
         assert_eq!(tree.get("Party.Members.0.Equipment.0.RuneSlots.0"), Some("20".into()));
         assert_eq!(tree.count("Party.Backpack"), 1);
+    }
+
+    use crate::math::Vec3;
+    use crate::party::{ACTIVE, AVAILABLE, set_follower_state};
+    use crate::world::{ObjectType, WEAPON_SET};
+    use crate::{SLOT_MAIN, World};
+
+    /// A creature of the pool, its follower state given.
+    fn follower(w: &mut World, tag: &str, state: i32) -> u32 {
+        let area = w.module();
+        let o = w.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
+        set_follower_state(w, o, state);
+        o
+    }
+
+    /// An item stored in a creature's weapon set `set` at `slot`.
+    fn stored(w: &mut World, owner: u32, set: i32, slot: i32) -> u32 {
+        let item = w.add(ObjectType::Item, "sword", "sword", crate::OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(owner).unwrap().weapon_sets.insert((set, slot), item);
+        item
+    }
+
+    /// 0x007302B6 and 0x007302BE: each show starts both lists empty; what a show lists is the world's as it is now, nothing kept.
+    #[test]
+    fn gui_item_upgrade_on_show_0x00730280_starts_each_show_empty() {
+        let mut w = World::default();
+        let a = follower(&mut w, "alistair", ACTIVE);
+        let sword = stored(&mut w, a, 1, SLOT_MAIN);
+        assert_eq!(gui_item_upgrade_on_show(&w), [(sword, a)]);
+        w.get_mut(a).unwrap().weapon_sets.clear();
+        assert_eq!(gui_item_upgrade_on_show(&w), []);
+    }
+
+    /// 0x007302D0: with no party (`GetParty` null) both lists stay empty, whatever the creatures store.
+    #[test]
+    fn gui_item_upgrade_on_show_0x00730280_lists_nothing_without_a_party() {
+        let mut w = World::default();
+        let a = follower(&mut w, "alistair", ACTIVE);
+        stored(&mut w, a, 1, SLOT_MAIN);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(gui_item_upgrade_on_show(&w), []);
+    }
+
+    /// The loop 0x0073030A to 0x007303FB: the pool's creatures in the pool's order, each one's items after the ones before.
+    #[test]
+    fn gui_item_upgrade_on_show_0x00730280_walks_the_pool_in_its_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = follower(&mut w, "alistair", ACTIVE);
+        let b = follower(&mut w, "leliana", AVAILABLE);
+        let from_b = stored(&mut w, b, 1, SLOT_MAIN);
+        let from_hero = stored(&mut w, hero, 1, SLOT_MAIN);
+        let from_a = stored(&mut w, a, 1, SLOT_MAIN);
+        assert_eq!(crate::party::pool(&w), [hero, a, b]);
+        assert_eq!(
+            gui_item_upgrade_on_show(&w),
+            [(from_hero, hero), (from_a, a), (from_b, b)]
+        );
+    }
+
+    /// 0x00730337 and 0x0073033B: only creatures are walked (`GetCreatureById`); an object that is no creature, given a
+    /// follower state and stored items, adds nothing to either list.
+    #[test]
+    fn gui_item_upgrade_on_show_0x00730280_lists_only_creatures() {
+        let mut w = World::default();
+        let area = w.module();
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        w.get_mut(chest).unwrap().state.insert("follower_state", ACTIVE);
+        stored(&mut w, chest, 1, SLOT_MAIN);
+        assert_eq!(gui_item_upgrade_on_show(&w), []);
+    }
+
+    /// `Equipment::GetStoredItemIds` (0x00798190): set by set, slot by slot, every stored item; the active set's own are
+    /// equipped, not stored, and are not listed.
+    #[test]
+    fn gui_item_upgrade_on_show_0x00730280_lists_the_sets_not_active_by_set_then_slot() {
+        let mut w = World::default();
+        let a = follower(&mut w, "alistair", ACTIVE);
+        w.get_mut(a).unwrap().state.insert(WEAPON_SET, 1);
+        let set2_main = stored(&mut w, a, 2, SLOT_MAIN);
+        let set0_off = stored(&mut w, a, 0, SLOT_MAIN + 1);
+        stored(&mut w, a, 1, SLOT_MAIN);
+        let set0_main = stored(&mut w, a, 0, SLOT_MAIN);
+        assert_eq!(
+            gui_item_upgrade_on_show(&w),
+            [(set0_main, a), (set0_off, a), (set2_main, a)]
+        );
+    }
+
+    /// The loop at 0x00730380: an owner for each item at the same index, so the two lists are always as long.
+    #[test]
+    fn gui_item_upgrade_on_show_0x00730280_gives_each_item_its_owner() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = follower(&mut w, "alistair", ACTIVE);
+        let h1 = stored(&mut w, hero, 1, SLOT_MAIN);
+        let h2 = stored(&mut w, hero, 1, SLOT_MAIN + 1);
+        let a1 = stored(&mut w, a, 1, SLOT_MAIN);
+        assert_eq!(gui_item_upgrade_on_show(&w), [(h1, hero), (h2, hero), (a1, a)]);
+    }
+
+    /// 0x00730378: a creature that stores nothing adds no owner, so the next one's items keep their own.
+    #[test]
+    fn gui_item_upgrade_on_show_0x00730280_a_creature_storing_nothing_adds_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = follower(&mut w, "alistair", ACTIVE);
+        let sword = stored(&mut w, a, 1, SLOT_MAIN);
+        let lists = gui_item_upgrade_on_show(&w);
+        assert_eq!(lists, [(sword, a)]);
+        assert!(lists.iter().all(|(_, owner)| *owner != hero));
     }
 
     fn upgrade_tree(inactive: Vec<(ItemView, u32)>) -> Tree {
