@@ -25,6 +25,23 @@ pub fn instance_draws(own_semantic_valid: bool) -> bool {
     own_semantic_valid
 }
 
+/// The opacity at which `MaterialObjectInstance::Render` draws none of a faded instance's passes: the FLDZ at
+/// 0x004F58DD, compared for equality with the override's mml_fOpacityMultiplier (0x004F58DF to 0x004F58E6).
+pub const SKIPPED_OPACITY: f32 = 0.0;
+
+/// `MaterialObjectInstance::Render` (0x004F5840): whether an instance with a semantic draws its technique's passes, the
+/// fade considered. `override_applied` is whether its `MaterialStateOverride` put its states on the passes this frame
+/// (+0xD1, the override's +0x1D, which `MaterialStateOverride::Apply` 0x004F5720 sets while the fade is on, +0xD0).
+/// `opacity` is the override's mml_fOpacityMultiplier (+0xDC, the parameter `SetOpacity` 0x004F43C0 writes the fade's
+/// opacity to), `None` before any opacity was set. A faded instance at an opacity of exactly 0 draws nothing (0x004F58E8:
+/// Render returns at once). An opacity of -0 counts as 0, and a NaN is drawn: the FCOMP is unordered, and the JP at
+/// 0x004F58E6 takes the draw. Any other opacity draws its passes under the override's states (0x004F58EF, the flag the
+/// passes are given). An instance with no fade on draws them too. Whether it has a semantic at all is
+/// [`instance_draws`].
+pub fn render(override_applied: bool, opacity: Option<f32>) -> bool {
+    !(override_applied && opacity == Some(SKIPPED_OPACITY))
+}
+
 /// `ApplyPassParameters` (0x004F3340): the value each of a pass's `requests` is given, in the pass's order. Nothing
 /// is applied to an instance whose material object is not enabled (`enabled`, 0x004F3347). Each request asks the
 /// instance's own value first (`ProvideParameter` 0x004F3050: its texture, float, vector, vector array and matrix
@@ -756,6 +773,55 @@ mod tests {
     fn set_material_object_0x004f49b0_instance_draws_by_the_bound_objects_semantic() {
         assert!(instance_draws(true));
         assert!(!instance_draws(false));
+    }
+
+    /// MaterialObjectInstance::Render 0x004F5840: an instance whose fade override is applied (+0xD1) at an opacity of
+    /// exactly 0 draws none of its passes (0x004F58DD to 0x004F58EA). -0 is equal to the FLDZ too.
+    #[test]
+    fn render_0x004f5840_draws_nothing_faded_to_exactly_zero() {
+        assert!(!render(true, Some(SKIPPED_OPACITY)));
+        assert!(!render(true, Some(-0.0)));
+    }
+
+    /// MaterialObjectInstance::Render 0x004F5840: a faded instance at any other opacity is drawn (0x004F58EF), a NaN
+    /// included (the unordered FCOMP takes the JP at 0x004F58E6), as is one just above 0.
+    #[test]
+    fn render_0x004f5840_draws_a_faded_instance_at_any_other_opacity() {
+        for opacity in [0.5, 1.0, f32::MIN_POSITIVE, -0.25, f32::NAN] {
+            assert!(render(true, Some(opacity)), "{opacity}");
+        }
+    }
+
+    /// MaterialObjectInstance::Render 0x004F5840: with the override not applied (+0xD1 clear, 0x004F58D1) the opacity
+    /// is not looked at, 0 included. An applied one with no opacity parameter (+0xDC null, 0x004F58DB) is drawn too.
+    #[test]
+    fn render_0x004f5840_draws_an_instance_not_faded_or_with_no_opacity() {
+        assert!(render(false, Some(SKIPPED_OPACITY)));
+        assert!(render(false, None));
+        assert!(render(false, Some(0.5)));
+        assert!(render(true, None));
+    }
+
+    /// MaterialObjectInstance::Render 0x004F5840: an instance whose semantic is null draws nothing (0x004F58FD), whatever
+    /// its fade says: the semantic and the fade must both allow the draw.
+    #[test]
+    fn render_0x004f5840_draws_nothing_with_no_semantic() {
+        for (semantic, applied, opacity) in [(false, false, None), (false, true, Some(0.5))] {
+            assert!(!(instance_draws(semantic) && render(applied, opacity)));
+        }
+        assert!(instance_draws(true) && render(true, Some(0.5)));
+    }
+
+    /// MaterialObjectInstance::Render 0x004F5840: the exact-0 skip (0x004F58E8) is the only way out before the pass loop.
+    /// Of every combination of applied, no opacity, 0 and not 0, only the applied one at 0 is not drawn.
+    #[test]
+    fn render_0x004f5840_skips_the_passes_only_faded_to_zero() {
+        for applied in [false, true] {
+            for opacity in [None, Some(SKIPPED_OPACITY), Some(0.5)] {
+                let skipped = applied && opacity == Some(SKIPPED_OPACITY);
+                assert_eq!(render(applied, opacity), !skipped, "{applied} {opacity:?}");
+            }
+        }
     }
 
     /// MaterialObjectInstance::ApplyPassParameters 0x004F3340 (the pass block's choice by index, 0x004F334F with no block vector and

@@ -4,9 +4,10 @@
 
 use crate::render::material::{DaoCharacter, DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::render::state::Draw;
 pub(crate) use crate::render::state::FadeMode;
 use bevy::prelude::*;
-use paragon_core::material_instance::{ModelOpacity, apply_model_opacity, set_model_opacity};
+use paragon_core::material_instance::{ModelOpacity, apply_model_opacity, render, set_model_opacity};
 
 /// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
 #[derive(Component)]
@@ -144,7 +145,7 @@ impl FadeAssets<'_> {
                 };
                 if let Some(mut m) = self.statics.get_mut(h) {
                     m.params.misc.x = multiplier(alpha);
-                    m.state = if alpha.is_some() { state.faded(mode) } else { state };
+                    m.state = faded_state(state, alpha, mode);
                 }
             }
             (Vanilla::Character(h), Vanilla::Character(o)) => {
@@ -153,11 +154,23 @@ impl FadeAssets<'_> {
                 };
                 if let Some(mut m) = self.characters.get_mut(h) {
                     m.params.misc.x = multiplier(alpha);
-                    m.state = if alpha.is_some() { state.faded(mode) } else { state };
+                    m.state = faded_state(state, alpha, mode);
                 }
             }
             _ => {}
         }
+    }
+}
+
+/// The state a pass is drawn under with the fade at `alpha` (none: a model's, ended). The pass's own state at the end.
+/// While faded, the mode's state, and one that draws nothing where core's [`render`] says the instance's passes are not
+/// drawn (`MaterialObjectInstance::Render` 0x004F5840 at an opacity of exactly 0). The fade's override is applied
+/// whenever the mesh is faded.
+fn faded_state(state: Draw, alpha: Option<f32>, mode: FadeMode) -> Draw {
+    match alpha {
+        None => state,
+        Some(alpha) if render(true, Some(alpha)) => state.faded(mode),
+        Some(_) => state.faded(mode).skipped(),
     }
 }
 
@@ -494,17 +507,40 @@ mod tests {
         }
     }
 
-    /// 0x005CC894: an opacity away from 1 is not clamped: 0 is drawn at 0, still blended.
+    /// 0x005CC894: an opacity away from 1 is not clamped, so 0 is written as 0. `MaterialObjectInstance::Render` 0x004F5840
+    /// then draws none of the faded instance's passes at exactly 0 (0x004F58E8): the state writes neither colour nor
+    /// depth.
     #[test]
-    fn a_tile_faded_to_zero_is_drawn_at_zero() {
+    fn a_tile_faded_to_zero_draws_nothing() {
         let mut world = world();
         let material = material(&mut world, 1.0);
         let part = mesh(&mut world, &material);
         fade(&mut world, part, 0.0, FadeMode::Tile { biased: false });
         assert_eq!(
             drawn(&world, part),
-            (0.0, pass().faded(FadeMode::Tile { biased: false }))
+            (0.0, pass().faded(FadeMode::Tile { biased: false }).skipped())
         );
+    }
+
+    /// `MaterialObjectInstance::Render` 0x004F5840: a model faded to 0 (below 0 too, raised to it by 0x00A612E0) draws
+    /// nothing, where its pass would have written depth. At a small opacity above 0 it is drawn, and faded back up it
+    /// draws again.
+    #[test]
+    fn a_model_faded_to_zero_draws_nothing_until_faded_up() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let part = mesh(&mut world, &material);
+        for zero in [0.0, -0.5] {
+            fade(&mut world, part, zero, FadeMode::Model);
+            let (_, state) = drawn(&world, part);
+            assert_eq!(state, pass().faded(FadeMode::Model).skipped());
+            assert!(!state.depth_write && state.color_write_mask == 0);
+        }
+        fade(&mut world, part, 0.01, FadeMode::Model);
+        assert_eq!(drawn(&world, part), (0.01, pass().faded(FadeMode::Model)));
+        fade(&mut world, part, 0.0, FadeMode::Model);
+        fade(&mut world, part, 1.0, FadeMode::Model);
+        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
     }
 
     /// The unordered FCOMP at 0x005CC81E: a NaN fades the tile rather than ending it, the mesh blended under mode 5.

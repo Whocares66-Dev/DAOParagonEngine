@@ -176,6 +176,16 @@ impl Draw {
         }
     }
 
+    /// The state of a pass not drawn (`MaterialObjectInstance::Render` 0x004F5840 returning before its passes, core's
+    /// `material_instance::render`): no colour and no depth written, the rest as it was.
+    pub fn skipped(self) -> Self {
+        Self {
+            color_write_mask: 0,
+            depth_write: false,
+            ..self
+        }
+    }
+
     /// `Graphics::MaterialStateManager::ApplyState` (0x004FBFF0), its last step: in a scene whose alpha is kept, the
     /// pass's alpha is blended on its own, ONE and ONE by MAX, whatever the pass's state says (SEPARATEALPHABLENDENABLE
     /// 1, BLENDOPALPHA, SRCBLENDALPHA, DESTBLENDALPHA at 0x004FC267-0x004FC2A5, set after the state's values and the
