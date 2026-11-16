@@ -287,6 +287,13 @@ impl Paperdoll {
         true
     }
 
+    /// Whether an `UpdateCamera` (0x007B38A0) that has run hides the figure's weapons: any preset but the whole body's ends in
+    /// `SetModelParts3And4Flag(false)` (0x007B3A9D, the `preset == 0` test's else branch at 0x007B392C); the body's leaves
+    /// them as they are.
+    pub fn hides_weapons(&self) -> bool {
+        self.preset != 0
+    }
+
     /// `GUIPaperdoll::SetOrientation` (0x007B22A0): the figure's turn stored as it is given, its four floats copied with no
     /// normalizing (+0x120 to +0x12C, 0x007B22A4 to 0x007B22C4), then handed to the paper creature's model where there is
     /// a creature (`CCObject::GetModelObject` 0x006958D0, the model's slot +0x1C, 0x007B22EE). The app's figure is that
@@ -587,9 +594,101 @@ mod tests {
         let t = target_of(mark(), 1, Some(head)).unwrap();
         let forward = t.orientation.rotate(Vec3::Y);
         let right = t.orientation.rotate(Vec3::X);
-        let expect = head + Vec3::Z * -0.05 - forward * 0.65 + right * 0.19;
+        let expect = head + Vec3::Z * HEAD_HEIGHT_OFFSET - forward * HEAD_DISTANCE - right * HEAD_SIDE_OFFSET;
         assert!(near(t.place, expect, 1e-5));
         assert_eq!(t.pivot, head);
+    }
+
+    /// 0x007B38F7: every `UpdateCamera` stores `s_pitchDegrees` at +0x164 first, whichever preset it is for.
+    #[test]
+    fn update_camera_0x007b38a0_sets_the_pitch_back_first() {
+        let mut stage = doll();
+        stage.camera.pitch = 5.0;
+        assert!(stage.update_camera(None));
+        assert_eq!(stage.camera.pitch, PITCH);
+    }
+
+    /// 0x007B397F and 0x007B3E97: both presets' orientation (+0x1B0) is `FromYawPitchRoll(s_yawDegrees, pitch, 0)`.
+    #[test]
+    fn update_camera_0x007b38a0_orients_both_presets_by_the_yaw_and_the_pitch() {
+        let expect = Quat::from_yaw_pitch_roll(YAW, PITCH, 0.0);
+        assert_eq!(target_of(mark(), 0, None).unwrap().orientation, expect);
+        assert_eq!(
+            target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4)))
+                .unwrap()
+                .orientation,
+            expect
+        );
+    }
+
+    /// 0x007B3AD0..0x007B3F99, character creation: the subject 1.9 m; the camera at the place's x and y and half the
+    /// height over its z (with `s_cameraHeightOffset`), `RotateVector(0, fit, 0)` taken off, then `GetXAxis` times
+    /// `s_bodyShiftScale`; the pivot the place raised by half the height.
+    #[test]
+    fn update_camera_0x007b38a0_places_the_body_preset_by_the_fit_and_the_shift() {
+        let position = mark();
+        let t = target_of(position, 0, None).unwrap();
+        let half = SUBJECT_HEIGHT * 0.5;
+        let o = Quat::from_yaw_pitch_roll(YAW, PITCH, 0.0);
+        let expect = Vec3::new(position.x, position.y, CAMERA_HEIGHT_OFFSET + half + position.z)
+            - o.rotate(Vec3::new(0.0, fit_distance(half, FOV), 0.0))
+            - o.x_axis() * BODY_SHIFT;
+        assert!(near(t.place, expect, 1e-5), "{:?} {expect:?}", t.place);
+        assert_eq!(t.pivot, Vec3::new(position.x, position.y, half + position.z));
+    }
+
+    /// 0x007B3A9D: only the head's preset ends in `SetModelParts3And4Flag(false)`.
+    #[test]
+    fn update_camera_0x007b38a0_hides_the_weapons_in_the_head_preset_only() {
+        let mut stage = doll();
+        assert!(!stage.hides_weapons());
+        stage.preset = HEAD_PRESET;
+        assert!(stage.hides_weapons());
+    }
+
+    /// 0x007B3FCC: in mode 1 the field of view is set at once, 45 degrees in character creation, on the first call and on
+    /// a later one alike (the later one blends the place, not the view).
+    #[test]
+    fn update_camera_0x007b38a0_sets_the_field_of_view_at_once_on_every_call() {
+        let mut cam = PaperdollCamera::default();
+        cam.rig.fov = 10.0;
+        cam.set_camera_target(target_of(mark(), 0, None).unwrap());
+        assert_eq!(cam.rig.fov, FOV);
+        cam.rig.fov = 10.0;
+        cam.set_camera_target(target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4))).unwrap());
+        assert_eq!(cam.rig.fov, FOV, "set at once, not blended");
+    }
+
+    /// 0x007B3FD9..0x007B404D: the first call makes the target the current place and orientation and gives the rig both
+    /// with 0 seconds; no blend is under way.
+    #[test]
+    fn update_camera_0x007b38a0_first_call_puts_the_camera_at_its_target() {
+        let mut cam = PaperdollCamera::default();
+        let body = target_of(mark(), 0, None).unwrap();
+        cam.set_camera_target(body);
+        assert_eq!(cam.view().0, body.place);
+        assert!(cam.rig.orientation.dot(body.orientation).abs() > 1.0 - 1e-6);
+        assert!(!cam.blending());
+    }
+
+    /// 0x007B4057: a later call begins the blend at 0 seconds (+0x1C0 = 1, +0x1C8 = 0) and leaves the camera where it is.
+    #[test]
+    fn update_camera_0x007b38a0_later_call_begins_the_blend_from_where_the_camera_is() {
+        let mut cam = PaperdollCamera::default();
+        let body = target_of(mark(), 0, None).unwrap();
+        cam.set_camera_target(body);
+        let head = target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4))).unwrap();
+        cam.set_camera_target(head);
+        assert!(cam.blending());
+        assert_eq!(cam.view().0, body.place);
+        assert!(cam.rig.orientation.dot(body.orientation).abs() > 1.0 - 1e-6);
+        // 0 seconds elapsed: the first step's fraction is dt over the blend's seconds.
+        cam.update(1.0);
+        assert!(near(
+            cam.view().0,
+            body.place.lerp(head.place, 1.0 / BLEND_SECONDS),
+            1e-5
+        ));
     }
 
     /// 0x007B38A0, the head's branch: the camera's x and y start from the paperdoll's own place (+0x130 copied to +0x180);

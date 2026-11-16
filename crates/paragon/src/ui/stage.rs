@@ -429,7 +429,7 @@ fn camera(
         stage.recamera = !done;
         // `UpdateCamera` for a preset other than the whole body's ends in `SetModelParts3And4Flag(false)` (0x007B38A0's
         // `preset == 0` else branch): the figure's weapons as they stand are hidden.
-        if done && stage.preset != 0 {
+        if done && stage.hides_weapons() {
             for (wielded, of) in &weapons {
                 if figures.contains(of.0) {
                     set_model_parts_3_and_4_hidden(wielded, &mut commands);

@@ -63,6 +63,10 @@ const SIZE: (u32, u32) = (270, 459);
 pub(crate) const PICTURE: &str = "paperdoll";
 /// The camera's pitch in degrees (`s_pitchDegrees` 0x00C0FD80): it looks down.
 const PITCH_DEGREES: f32 = -10.0;
+/// The camera's near and far planes, metres: what `UpdateCamera` (0x007B38A0, mode 0) gives its scene's camera
+/// (`SceneCamera::SetNearFar` 0x00537780, the slot +0x18 called at 0x007B41A8 with the floats at 0x00AE7BD8 and 0x00B219B4).
+const NEAR: f32 = 0.1;
+const FAR: f32 = 200.0;
 /// The appearance type with its own subject height (the compare with 0xE at 0x007B3B28).
 const TYPE_E: i32 = 0xE;
 /// The tag `UpdateCamera` compares the creature's with (`gen00fl_shale`).
@@ -266,8 +270,8 @@ fn paperdoll(
                 bevy::render::view::DebandDither::Disabled,
                 Projection::Perspective(PerspectiveProjection {
                     fov: FOV.to_radians(),
-                    near: 0.2,
-                    far: 60.0,
+                    near: NEAR,
+                    far: FAR,
                     ..default()
                 }),
                 Transform::default(),
@@ -459,6 +463,14 @@ mod tests {
         let size = FigureTarget::descriptor().size;
         assert_eq!((size.width, size.height), SIZE);
         assert_eq!(size.depth_or_array_layers, 1);
+    }
+
+    /// `UpdateCamera` 0x007B38A0 in mode 0 gives the scene's camera `SetNearFar(0.1, 200)` (0x007B41A8: 0x3DCCCCCD and
+    /// 0x43480000).
+    #[test]
+    fn update_camera_0x007b38a0_gives_the_scene_camera_its_near_and_far_planes() {
+        assert_eq!(NEAR.to_bits(), 0x3DCC_CCCD);
+        assert_eq!(FAR.to_bits(), 0x4348_0000);
     }
 
     /// `GUIPaperdoll::BindToMovie` 0x007BC600 binds the movie's picture named `paperdoll` (the wide string at 0x00AECC9C,
