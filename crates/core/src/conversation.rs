@@ -2346,6 +2346,126 @@ mod tests {
         assert!(world.get(guard).unwrap().active);
     }
 
+    /// Scripts whose every plot flag gives one answer, and which record each GetPlotFlag asked: plot, flag, owner.
+    struct Asked {
+        answer: bool,
+        asked: Vec<(String, i32, u32)>,
+    }
+    impl Scripts for Asked {
+        fn run(&mut self, _: &mut World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Err("no scripts".into())
+        }
+        fn plot_flag(&mut self, _: &mut World, plot: &str, flag: i32, owner: u32) -> bool {
+            self.asked.push((plot.to_string(), flag, owner));
+            self.answer
+        }
+        fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    fn plot_line(plot: &str, flag: i32, test: u8) -> L {
+        L {
+            condition: C {
+                plot: plot.into(),
+                flag,
+                test,
+                ..C::default()
+            },
+            ..L::default()
+        }
+    }
+
+    /// `PlotConditionHolds` (0x007EF090): a condition with no plot (length +0x14 zero, 0x007EF095) holds at once, and
+    /// GetPlotFlag is not asked, whatever the test.
+    #[test]
+    fn plot_condition_holds_0x007ef090_no_plot_holds_unasked() {
+        let mut world = World::default();
+        for test in [0, 1] {
+            let mut scripts = Asked {
+                answer: false,
+                asked: Vec::new(),
+            };
+            assert!(plot_holds(&mut world, &mut scripts, 7, &plot_line("", 3, test)));
+            assert!(scripts.asked.is_empty());
+        }
+    }
+
+    /// `PlotConditionHolds` (0x007EF090): a set flag holds where the test expects it set (0x007EF0D7..0x007EF0E0).
+    #[test]
+    fn plot_condition_holds_0x007ef090_set_flag_meets_set_test() {
+        let mut world = World::default();
+        let mut scripts = Asked {
+            answer: true,
+            asked: Vec::new(),
+        };
+        assert!(plot_holds(&mut world, &mut scripts, 7, &plot_line("p", 3, 1)));
+    }
+
+    /// `PlotConditionHolds` (0x007EF090): a clear flag holds where the test expects it clear, and the answer and the test
+    /// differing fails either way.
+    #[test]
+    fn plot_condition_holds_0x007ef090_clear_flag_meets_clear_test_and_a_mismatch_fails() {
+        let mut world = World::default();
+        let mut clear = Asked {
+            answer: false,
+            asked: Vec::new(),
+        };
+        assert!(plot_holds(&mut world, &mut clear, 7, &plot_line("p", 3, 0)));
+        assert!(!plot_holds(&mut world, &mut clear, 7, &plot_line("p", 3, 1)));
+        let mut set = Asked {
+            answer: true,
+            asked: Vec::new(),
+        };
+        assert!(!plot_holds(&mut world, &mut set, 7, &plot_line("p", 3, 0)));
+    }
+
+    /// `PlotConditionHolds` (0x007EF090): GetPlotFlag is asked once, for the line's own plot and flag, with the
+    /// conversation's owner (this+0x28, 0x007EF0C6).
+    #[test]
+    fn plot_condition_holds_0x007ef090_asks_the_lines_plot_and_flag_for_the_owner() {
+        let mut world = World::default();
+        let mut scripts = Asked {
+            answer: true,
+            asked: Vec::new(),
+        };
+        plot_holds(&mut world, &mut scripts, 42, &plot_line("plot_guid", 130, 1));
+        assert_eq!(scripts.asked, vec![("plot_guid".to_string(), 130, 42)]);
+    }
+
+    /// `PlotConditionHolds` (0x007EF090) tests no flag value: 0 and -1 are asked as any other, and the answer decides.
+    #[test]
+    fn plot_condition_holds_0x007ef090_any_flag_is_asked() {
+        let mut world = World::default();
+        for flag in [0, -1] {
+            let mut scripts = Asked {
+                answer: true,
+                asked: Vec::new(),
+            };
+            assert!(plot_holds(&mut world, &mut scripts, 7, &plot_line("p", flag, 1)));
+            assert_eq!(scripts.asked, vec![("p".to_string(), flag, 7)]);
+        }
+    }
+
+    /// `IsLineAvailable` (0x007F0D30) hands `PlotConditionHolds` the line's test byte as 0 or 1 (`TEST AL,AL; SETNZ AL` at
+    /// 0x007F0DAA): a test of 255 expects the flag set, as 1 does.
+    #[test]
+    fn plot_condition_holds_0x007ef090_a_test_of_255_expects_set() {
+        let mut world = World::default();
+        let mut set = Asked {
+            answer: true,
+            asked: Vec::new(),
+        };
+        assert!(plot_holds(&mut world, &mut set, 7, &plot_line("p", 3, 255)));
+        let mut clear = Asked {
+            answer: false,
+            asked: Vec::new(),
+        };
+        assert!(!plot_holds(&mut world, &mut clear, 7, &plot_line("p", 3, 255)));
+    }
+
     /// `GameModeDialog::AcceptData` (0x0068FDA0) refuses a conversation `Conversation::Start` (0x007F2210) refuses: no start
     /// line holds (`FirstAvailableStart` answers -1), whether the list is empty or every start's condition fails.
     #[test]
