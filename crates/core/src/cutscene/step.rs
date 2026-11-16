@@ -5371,6 +5371,195 @@ mod tests {
         assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
     }
 
+    /// `Actor::Advance` (0x007DA1E0) of actor 0 of `actors` at `t` over `host`, on an unturned stage with no look-ats,
+    /// `play_all` the step's flag.
+    fn advance_at(actors: &[Actor], host: &dyn Host, t: f32, play_all: bool, state: &mut ActorState) {
+        let n = actors.len();
+        let scene = between(n);
+        let ctx = Ctx {
+            actors,
+            stage: scene.stage,
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: !play_all,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: scene.has_look_at,
+            mapped: &vec![false; n],
+            transition_clip: &vec![None; n],
+            bound_at: scene.bound,
+            host,
+        };
+        advance(&ctx, 0, t, play_all, &vec![None; n], state, &mut PlayerState::default());
+    }
+
+    /// A host whose every curve reads `value`, with no travel.
+    fn curves_at(value: f32) -> Travel {
+        Travel {
+            weight: value,
+            ..still()
+        }
+    }
+
+    /// The stores at 0x007DA24E, 0x007DA255 and 0x007DA25C: the offset, skip and realign-start flags a step before left
+    /// are cleared, and nothing in this advance sets them again for an actor with no look-at.
+    #[test]
+    fn actor_advance_0x007da1e0_clears_the_look_at_flags_first() {
+        let actors = [actor(7, vec![action(ActionKind::CameraFov, 10, 0.0, 5.0)])];
+        let mut state = ActorState::default();
+        state.realign.offset = true;
+        state.realign.skip_test = true;
+        state.realign.start = true;
+        advance_at(&actors, &still(), 1.0, true, &mut state);
+        assert!(!state.realign.offset && !state.realign.skip_test && !state.realign.start);
+    }
+
+    /// 0x007DA1F5..0x007DA23F: the link pose is released at each advance; with no LinkToActor live none holds after it.
+    #[test]
+    fn actor_advance_0x007da1e0_releases_the_link_each_time() {
+        let actors = [actor(7, vec![action(ActionKind::CameraFov, 10, 0.0, 5.0)])];
+        let mut state = ActorState {
+            link: Some(Link {
+                target: 8,
+                node: -1,
+                crust: false,
+                offset: None,
+            }),
+            ..ActorState::default()
+        };
+        advance_at(&actors, &still(), 1.0, true, &mut state);
+        assert_eq!(state.link, None);
+    }
+
+    /// The crossing before each action (CALL 0x007DA354, from -1 first) and the last one to 0x7FFFFFFF (CALL 0x007DA4DC):
+    /// a direct extended entry crosses 20 before a category-30 track sets the place, which the track then replaces, but
+    /// after a category-10 track, which it then moves on; an actor with no actions crosses all the same.
+    #[test]
+    fn actor_advance_0x007da1e0_crosses_between_the_actions_in_file_order() {
+        let host = curves_at(2.0);
+        let track = Vec3::new(2.0, 2.0, 2.0);
+        for (category, expected) in [(30, track), (10, track + Vec3::new(1.0, 0.0, 0.0))] {
+            let actors = [actor(7, vec![action(ActionKind::MoveSpline, category, 0.0, 5.0)])];
+            let mut state = with_direct_entry();
+            advance_at(&actors, &host, 1.0, true, &mut state);
+            assert_eq!(state.position, Some(expected), "category {category}");
+        }
+        // A list that runs back below 20 crosses again: 30, 10, 30 crosses at the first and the third.
+        let actors = [actor(
+            7,
+            vec![
+                action(ActionKind::CameraFov, 30, 0.0, 5.0),
+                action(ActionKind::CameraFov, 10, 0.0, 5.0),
+                action(ActionKind::CameraFov, 30, 0.0, 5.0),
+            ],
+        )];
+        let mut state = with_direct_entry();
+        advance_at(&actors, &host, 1.0, true, &mut state);
+        assert_eq!(state.position, Some(Vec3::new(2.0, 0.0, 0.0)), "two crossings of 20");
+        let mut idle = with_direct_entry();
+        advance_at(&[actor(7, vec![])], &host, 1.0, true, &mut idle);
+        assert_eq!(
+            idle.position,
+            Some(Vec3::new(1.0, 0.0, 0.0)),
+            "-1 to the end crosses 20"
+        );
+    }
+
+    /// 0x007DA382..0x007DA395: an action whose start is past the time plus 1e-4 is not updated; at its start it is.
+    #[test]
+    fn actor_advance_0x007da1e0_updates_no_action_before_its_start() {
+        let host = curves_at(45.0);
+        for (start, updated) in [(1.0, true), (1.000_09, true), (1.0001, false), (2.0, false)] {
+            let actors = [actor(7, vec![action(ActionKind::CameraFov, 10, start, 5.0)])];
+            let mut state = ActorState::default();
+            advance_at(&actors, &host, 1.0, true, &mut state);
+            assert_eq!(state.fov.is_some(), updated, "start {start}");
+        }
+    }
+
+    /// 0x007DA3C2..0x007DA3D5: an action is updated at its stop and within 1e-4 past it, not later.
+    #[test]
+    fn actor_advance_0x007da1e0_updates_an_action_up_to_its_stop() {
+        let host = curves_at(45.0);
+        let actors = [actor(7, vec![action(ActionKind::CameraFov, 10, 0.0, 1.0)])];
+        for (t, updated) in [(1.0, true), (1.000_09, true), (1.0001, false), (1.5, false)] {
+            let mut state = ActorState::default();
+            advance_at(&actors, &host, t, true, &mut state);
+            assert_eq!(state.fov.is_some(), updated, "t {t}");
+        }
+    }
+
+    /// 0x007DA392 and 0x007DA3D5: a NaN start, stop or time is not live, so the action is not updated.
+    #[test]
+    fn actor_advance_0x007da1e0_updates_nothing_at_a_nan() {
+        let host = curves_at(45.0);
+        for (start, stop, t) in [(f32::NAN, 5.0, 1.0), (0.0, f32::NAN, 1.0), (0.0, 5.0, f32::NAN)] {
+            let actors = [actor(7, vec![action(ActionKind::CameraFov, 10, start, stop)])];
+            let mut state = ActorState::default();
+            advance_at(&actors, &host, t, true, &mut state);
+            assert_eq!(state.fov, None);
+            assert!(state.updated.is_empty());
+        }
+    }
+
+    /// 0x007DA3DB..0x007DA413: with the flag clear a Sound (slot 0x18 true) is left out and a CameraFov still updated;
+    /// with it set both are.
+    #[test]
+    fn actor_advance_0x007da1e0_a_seek_leaves_out_the_kinds_that_skip_when_seeking() {
+        let host = curves_at(45.0);
+        let actors = [actor(
+            7,
+            vec![
+                action(ActionKind::Sound, 10, 0.0, 5.0),
+                action(ActionKind::CameraFov, 10, 0.0, 5.0),
+            ],
+        )];
+        let mut seek = ActorState::default();
+        advance_at(&actors, &host, 1.0, false, &mut seek);
+        assert_eq!(seek.updated, [1].into_iter().collect());
+        assert_eq!(seek.fov, Some(45.0));
+        let mut play = ActorState::default();
+        advance_at(&actors, &host, 1.0, true, &mut play);
+        assert_eq!(play.updated, [0, 1].into_iter().collect());
+    }
+
+    /// FSUB [EAX+0x4] at 0x007DA468: an update runs on its own time since its start. A shake from 1 reads its tables at
+    /// 0.5 s at the cut's 1.5 s, the 50th entry of a ramp, not the 150th.
+    #[test]
+    fn actor_advance_0x007da1e0_hands_each_update_its_time_since_its_start() {
+        let mut x = action(ActionKind::Shake, 60, 1.0, 3.0);
+        x.shake_type = SHAKE_MOVES;
+        let actors = [actor(7, vec![x])];
+        let ramp: Vec<f32> = (0..300u16).map(f32::from).collect();
+        let host = Noisy(vec![ramp, vec![0.0; 300], vec![0.0; 300]]);
+        let mut state = ActorState::default();
+        advance_at(&actors, &host, 1.5, true, &mut state);
+        let x = state.position.expect("shaken").x;
+        assert!((49.0..=51.0).contains(&x), "{x}");
+    }
+
+    /// 0x007DA4AA: the first-update byte is cleared only for an action updated: one not live yet keeps it, and is first
+    /// updated at a later advance.
+    #[test]
+    fn actor_advance_0x007da1e0_marks_only_the_updated_actions() {
+        let host = curves_at(45.0);
+        let actors = [actor(
+            7,
+            vec![
+                action(ActionKind::CameraFov, 10, 0.0, 5.0),
+                action(ActionKind::CameraFov, 10, 3.0, 5.0),
+            ],
+        )];
+        let mut state = ActorState::default();
+        advance_at(&actors, &host, 1.0, true, &mut state);
+        assert_eq!(state.updated, [0].into_iter().collect());
+        advance_at(&actors, &host, 3.0, true, &mut state);
+        assert_eq!(state.updated, [0, 1].into_iter().collect());
+    }
+
     /// A direct step (`ApplyGadStep` 0x007D92E0, no BlendGad) at the cut's time 1 of a clip from 0 to 2 of the actor
     /// `who`, over `host`, on the stage `stage`, the actor bound standing at `bound`.
     fn direct_step(

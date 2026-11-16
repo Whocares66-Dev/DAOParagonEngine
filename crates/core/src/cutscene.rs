@@ -146,9 +146,14 @@ pub fn frame_time(seconds: f32, fps: f32) -> f32 {
     (seconds * fps + 0.5).floor() / fps
 }
 
-/// Whether an action is live at a time: within [`NEAR`] of its interval.
+/// Whether an action is live at a time, as `Actor::Advance` (0x007DA1E0) tests it before its update: its start no later
+/// than the time plus the double [`SEEK_NEAR`] (`FADD double ptr [0x00B10B98]` at 0x007DA388, `FCOMPP`, the C0 test at
+/// 0x007DA392) and its stop no earlier than the time less it (`FSUB` at 0x007DA3C8, `TEST AH, 0x41` at 0x007DA3D2: equal
+/// counts). The sums are the x87's, of a float and a double, not the float's: a time a hair past the edge in float
+/// arithmetic is out. A NaN anywhere is not live (both compares unordered).
 pub fn live(start: f32, stop: f32, t: f32) -> bool {
-    start - NEAR <= t && t <= stop + NEAR
+    let t = f64::from(t);
+    f64::from(start) <= t + SEEK_NEAR && t - SEEK_NEAR <= f64::from(stop)
 }
 
 /// The stop a spoken line's constructor gives it: the float 1e10 at 0x00B1FD44 (FLD at 0x007DC3DF), past any cut's end.
@@ -573,7 +578,8 @@ pub fn has_realign_cont_at(tracks: &[(bool, f32, f32)], time: f32) -> bool {
 }
 
 /// The double 1e-4 at 0x00B10B98 a time is compared with for the cut's start (`UpdateBetweenCategories` 0x007D8687, 0x007D86D0),
-/// and the margin a step's own time must clear past its last other time to be added (`CutscenePlayer::CollectStepTimes` 0x007DA1B7).
+/// the margin a step's own time must clear past its last other time to be added (`CutscenePlayer::CollectStepTimes` 0x007DA1B7),
+/// and an action's liveness margin either side of its interval (`Actor::Advance` 0x007DA388 and 0x007DA3C8, [`live`]).
 pub const SEEK_NEAR: f64 = 1e-4;
 
 /// The angle `RealignOrientation` (0x007D0850) holds the offset to, in degrees: the float at 0x00C111DC (10.0 in the exe's image,
@@ -3214,6 +3220,39 @@ mod tests {
             r.offset && r.skip_test && r.start,
             "ActionHeadtracking::Update (0x007D0D84, 0x007D0D8E, 0x007D0D98)"
         );
+    }
+
+    /// `Actor::Advance` 0x007DA388..0x007DA395: the start must be no later than the time plus the double at 0x00B10B98,
+    /// summed as the x87 does: 1.0001 as a float is past 1.0 + 1e-4, though the float sum would let it in.
+    #[test]
+    fn actor_advance_0x007da1e0_a_start_past_the_time_and_its_margin_is_not_live() {
+        assert!(live(1.0, 5.0, 1.0), "a start at the time");
+        assert!(live(1.000_09, 5.0, 1.0), "a start inside the margin");
+        assert!(!live(1.0001, 5.0, 1.0), "the float 1.0001 is past 1.0 + 1e-4");
+        assert!(!live(1.0, 5.0, 0.9999), "the float 0.9999 plus 1e-4 falls short of 1.0");
+        assert!(f64::from(1.0001f32) > 1.0 + SEEK_NEAR);
+    }
+
+    /// `Actor::Advance` 0x007DA3C2..0x007DA3D5: the stop must be no earlier than the time less the double 1e-4, equality
+    /// counting: at the stop and a hair past it the action is live, at the float 1.0001 past a stop of 1 it is not.
+    #[test]
+    fn actor_advance_0x007da1e0_a_stop_is_live_up_to_the_time_less_its_margin() {
+        assert!(live(0.0, 1.0, 1.0), "at the stop");
+        assert!(live(0.0, 1.0, 1.000_09), "inside the margin past it");
+        assert!(!live(0.0, 1.0, 1.0001), "the float 1.0001 less 1e-4 is past 1.0");
+        assert!(!live(0.0, 1.0, 1.01));
+        // Equality counts: a stop exactly the time less the margin, where both are exact.
+        let t = 0.5f32;
+        let stop = (f64::from(t) - SEEK_NEAR) as f32;
+        assert_eq!(f64::from(stop) <= f64::from(t) - SEEK_NEAR, live(0.0, stop, t));
+    }
+
+    /// `Actor::Advance` 0x007DA392 and 0x007DA3D5: a NaN anywhere makes both compares unordered, and the action is not live.
+    #[test]
+    fn actor_advance_0x007da1e0_a_nan_is_not_live() {
+        assert!(!live(f32::NAN, 1.0, 0.5));
+        assert!(!live(0.0, f32::NAN, 0.5));
+        assert!(!live(0.0, 1.0, f32::NAN));
     }
 
     /// The file's 27 action kinds are told apart by number, and a number outside them makes no action (`CreateAction`).
