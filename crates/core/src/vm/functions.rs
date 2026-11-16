@@ -3838,6 +3838,7 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
         world.get_mut(c).unwrap().locals.floats.insert("F".to_owned(), 1.0);
         assert_eq!(call(&mut world, a, GET_LOCAL_FLOAT, &[O(c), st("X")]), [F(0.0)]);
+        assert_eq!(call(&mut world, a, GET_LOCAL_FLOAT, &[O(c), st("")]), [F(0.0)]);
     }
 
     /// GetLocalFloat (0x00656290): the float table alone (FindVariable with type 2); a name held only as another type
