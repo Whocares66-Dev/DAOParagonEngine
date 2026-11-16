@@ -1764,6 +1764,109 @@ mod tests {
         assert_eq!(weight_of(&from_held, "UH_MTH_14a_0"), 0.0);
     }
 
+    /// `KeepNonSliderTargets` 0x0080AB30: `ApplySliderValues` with every value 0 (the 200 bytes cleared at 0x0080AB4B) and
+    /// keep false (0x0080AB53), from a preset's targets `start`.
+    fn kept(rg: u8, start: &[(&str, f32)]) -> Vec<(String, f32)> {
+        let zeros: Vec<(u8, f32)> = PAIRS
+            .iter()
+            .map(|(id, _, _)| (*id, 0.0))
+            .chain([(EYE_SHAPE_SLIDER, 0.0), (NOSE_SHAPE_SLIDER, 0.0)])
+            .collect();
+        applied_for(rg, start, &zeros)
+    }
+
+    #[test]
+    fn keep_non_slider_targets_sets_every_slider_target_to_zero() {
+        let start: Vec<(&str, f32)> = PAIRS
+            .iter()
+            .flat_map(|(_, n, p)| n.iter().chain(p.iter()))
+            .map(|name| (*name, 0.5))
+            .collect();
+        let m = kept(0, &start);
+        for (name, _) in &start {
+            assert_eq!(weight_of(&m, name), 0.0, "{name}");
+        }
+    }
+
+    #[test]
+    fn keep_non_slider_targets_sets_every_eye_and_nose_shape_to_zero() {
+        for rg in 0..6u8 {
+            let mut start: Vec<(&str, f32)> = Vec::new();
+            for (face, lashes, _) in &EYE_SHAPES[usize::from(rg)] {
+                start.push((*face, 0.5));
+                start.push((*lashes, 0.5));
+            }
+            for (face, _) in NOSE_SHAPES[usize::from(rg)] {
+                start.push((*face, 0.5));
+            }
+            let m = kept(rg, &start);
+            for (name, _) in &start {
+                assert_eq!(weight_of(&m, name), 0.0, "{rg} {name}");
+            }
+            // A shape value of 0 picks no shape: none is given its weight.
+            let clean = kept(rg, &[]);
+            for (name, _) in &start {
+                assert_eq!(weight_of(&clean, name), 0.0, "{rg} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn keep_non_slider_targets_gives_the_slider_weights_back_to_their_bases() {
+        let start = [
+            ("UH_UHM_BASa_0", 1.0),
+            ("UH_UEM_BASa_0", 2.0),
+            ("UH_ULM_BASa_0", 3.0),
+            ("UH_MTH_14a_0", 0.25),
+            ("UHM_EYE_08a_0", 0.5),
+            ("UEM_EYE_08a_0", 0.125),
+            ("ULM_EYE_08a_0", 0.75),
+        ];
+        let m = kept(0, &start);
+        assert_eq!(weight_of(&m, "UH_UHM_BASa_0"), 1.0 + 0.25 + 0.5);
+        assert_eq!(weight_of(&m, "UH_UEM_BASa_0"), 2.0 + 0.125);
+        assert_eq!(weight_of(&m, "UH_ULM_BASa_0"), 3.0 + 0.75);
+    }
+
+    #[test]
+    fn keep_non_slider_targets_leaves_the_presets_other_targets() {
+        let start = [("UH_HED_01a_0", 0.4), ("UH_MTH_14a_0", 0.25)];
+        let m = kept(0, &start);
+        assert_eq!(weight_of(&m, "UH_HED_01a_0"), 0.4);
+    }
+
+    /// The build after the keep: `ApplySliderValues` with keep true copies the kept targets back (0x0080855F) and writes
+    /// with `SetSliderTargetWeight` keep true, which skips the give-back (0x00807F9D) but lowers the base by the new weight
+    /// (0x00808001). That is the head Paragon makes by writing with keep false from the preset itself.
+    #[test]
+    fn keep_non_slider_targets_then_a_keep_true_build_makes_the_head_of_a_clean_preset() {
+        let start = [("UH_UHM_BASa_0", -0.3), ("UH_MTH_14a_0", 0.3), ("UH_HED_01a_0", 0.4)];
+        let values = [(0, -0.5), (1, 0.25), (EYE_SHAPE_SLIDER, 2.0)];
+        let mut exe = kept(0, &start);
+        let writes = apply_slider_values(0, |id| values.iter().find(|(i, _)| *i == id).map(|(_, v)| *v));
+        for (name, w) in &writes {
+            let base = slider_base_of(name);
+            let held = weight_of(&exe, base);
+            match exe.iter_mut().find(|e| e.0 == base) {
+                Some(e) => e.1 = held - w,
+                None => exe.push((base.to_owned(), -w)),
+            }
+            match exe.iter_mut().find(|e| e.0 == *name) {
+                Some(e) => e.1 = *w,
+                None => exe.push(((*name).to_owned(), *w)),
+            }
+        }
+        let paragon = applied_for(0, &start, &values);
+        for (name, w) in &paragon {
+            assert!((weight_of(&exe, name) - w).abs() < 1e-6, "{name}");
+        }
+        for (name, w) in &exe {
+            assert!((weight_of(&paragon, name) - w).abs() < 1e-6, "{name}");
+        }
+        assert_eq!(weight_of(&exe, "UH_HED_01a_0"), 0.4);
+        assert_eq!(weight_of(&exe, "UH_MTH_14a_0"), 0.0);
+    }
+
     /// A morph config's lists as daolib-sys's `MorphConfig` keeps them: by kind, the race and gender for the lists kept per
     /// race (none for a list for all), the entries.
     struct Config {
