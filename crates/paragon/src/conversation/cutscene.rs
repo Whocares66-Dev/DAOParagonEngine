@@ -6193,6 +6193,46 @@ mod tests {
         assert_eq!(gore_of(&app, waiting), 0.0, "reset though its action never ran");
     }
 
+    /// `ActionSetGore::Reset` (0x007CFD00) is a SetGore action's own: at the cut's end the creature of an actor with no
+    /// SetGore action keeps its gore, while the one beside it with the action is cleared.
+    #[test]
+    fn action_set_gore_reset_0x007cfd00_leaves_an_actor_without_the_action_be() {
+        let mut world = paragon_core::World::default();
+        let area = world.module();
+        let with = world.add(paragon_core::ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
+        let without = world.add(paragon_core::ObjectType::Creature, "b", "b", area, Vec3::ZERO.core());
+        world.get_mut(with).unwrap().gore = 0.4;
+        world.get_mut(without).unwrap().gore = 0.6;
+        let mut app = App::new();
+        app.insert_resource(crate::scripting::ScriptWorld(world))
+            .init_resource::<Cutscenes>()
+            .add_systems(Update, drive_gore);
+        let cut = Cutscene {
+            run_time: 100.0,
+            actors: vec![
+                CutsceneActor {
+                    actions: vec![CutsceneAction {
+                        kind_type: SET_GORE,
+                        stop: 100.0,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                CutsceneActor::default(),
+            ],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.actors[0].object = Some(with);
+        playing.actors[1].object = Some(without);
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        app.update();
+        app.world_mut().resource_mut::<Cutscenes>().playing = None;
+        app.update();
+        assert_eq!(gore_of_object(&app, with), 0.0, "reset by its action");
+        assert_eq!(gore_of_object(&app, without), 0.6, "no SetGore action, no reset");
+    }
+
     /// An app running [`drive_gore`] over a cut of one actor with a SetGore action, playing, with `world` as the script world.
     fn gore_app(world: paragon_core::World) -> App {
         let mut app = App::new();
