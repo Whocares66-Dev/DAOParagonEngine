@@ -12,8 +12,8 @@
 //! weapons and its helmet taken off (0x007F4440 sets the appearance's slots 3, 4 and 5 to none, 0x00747D10 and
 //! 0x00747D50, so the hair a helmet hides is there), in a scene of its own: a root of the studio's, the game's axes, the
 //! figure at its origin turned by the row's rotation (`SetOrientation` with (sin(-rot), cos(-rot), 0), 0x007F35CD), held in
-//! the portrait expression clip at the row's Expression (anim_base 677 or 678, 0x007F4440's SetTime), nothing else moving
-//! it. The camera is PlaceCamera's (0x007F3130): from the figure's `head` node, (0, 3 d, 0) turned by the pitch about X,
+//! the portrait expression clip at the row's Expression (anim_base 677 or 678, 0x007F4440's SetTime) where its appearance
+//! is its original one and a humanoid's (`refresh_clone`), nothing else moving it. The camera is PlaceCamera's (0x007F3130): from the figure's `head` node, (0, 3 d, 0) turned by the pitch about X,
 //! the X and Z adjusts along the camera's own right and up, looking back along the pitched line; 10 degrees of view, near
 //! 0.15 and far 40. The lights are the rig's (el_lr_new_day2.mmh's three figure lights) at the row's LightX/Y/Z in the
 //! scene's frame, no ambient, no sun, no fog. The hero and the paperdoll are framed by the creature's own record (Render
@@ -51,7 +51,7 @@ use daolib_sys::Clip;
 use paragon_core::gui_tree::Tree;
 use paragon_core::portrait::paper_moves;
 use paragon_core::portrait::{
-    GENDER_FEMALE, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_NEAR, Pose, TAG_PAPERDOLL, expression_clip, rendering_moves,
+    GENDER_FEMALE, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_NEAR, Pose, TAG_PAPERDOLL, refresh_clone, rendering_moves,
     static_portrait,
 };
 use paragon_gui::gfx::Image as Picture;
@@ -663,15 +663,21 @@ fn make(
             ChildOf(scene),
         ))
         .id();
-    // The clip it is posed by (anim_base 677 male, 678 female, the portrait expression; for the appearance as it stands,
-    // the clip behind it by the name pattern if the table's row has no file).
-    let clip = install
-        .0
-        .anim_clip(appearance, gender, expression_clip(gender))
-        .or_else(|| Some(format!("default.{}_exp.ani", if female { "hf" } else { "hm" })))
+    // The clip it is posed by (`refresh_clone`: anim_base 677 male, 678 female, the portrait expression, where the
+    // appearance is its original one and a humanoid's; for the appearance as it stands, the clip behind it by the name
+    // pattern if the table's row has no file).
+    let humanoid = crate::scripting::install_data::body_states(&install.0, appearance)[0].1 != 0;
+    let posed = refresh_clone(appearance, original, humanoid, gender);
+    let clip = posed
+        .and_then(|id| {
+            install
+                .0
+                .anim_clip(appearance, gender, id)
+                .or_else(|| Some(format!("default.{}_exp.ani", if female { "hf" } else { "hm" })))
+        })
         .and_then(|file| install.0.read(&file).ok())
         .and_then(|b| Clip::parse(&b).ok());
-    if clip.is_none() {
+    if posed.is_some() && clip.is_none() {
         warn!("portrait: no expression clip for {tag}: the figure keeps its bind pose");
     }
     // For the materials Bevy lights (the stand-ins): a light from the camera, on the camera's layer alone.

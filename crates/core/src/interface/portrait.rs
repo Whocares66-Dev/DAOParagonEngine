@@ -282,6 +282,15 @@ pub fn expression_clip(gender: i32) -> i32 {
     }
 }
 
+/// `PortraitRenderer::RefreshClone` (0x007F4440): the expression clip the renderer's clone is held in, where it is held in
+/// one. The clone is posed only where the creature's appearance type (+0x58) is its original one (+0x5A, `CMP CX, AX` at
+/// 0x007F45F0) and it is a humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x007F45FF, `humanoid`); the clip is then
+/// [`expression_clip`] of its gender (0x007F4612-0x007F4623), held at the record's expression time (+0x7C, 0x007F4681:
+/// [`Pose::expression`]). A creature changed into another shape, or no humanoid, is given no clip.
+pub fn refresh_clone(appearance: i32, original: i32, humanoid: bool, gender: i32) -> Option<i32> {
+    (appearance == original && humanoid).then(|| expression_clip(gender))
+}
+
 /// The Background slider's id, as `CharGenStartAppearanceScene` adds it to the screen (`PUSH 0x38`, 0x0073A438).
 pub const BACKGROUND_SLIDER: u8 = 0x38;
 
@@ -1717,5 +1726,70 @@ mod pose_tests {
         assert!(framed_by_record("player"));
         assert!(!framed_by_record("gen00fl_alistair"));
         assert!(!framed_by_record(""));
+    }
+
+    /// RefreshClone (0x007F4440) poses the clone where its appearance type (+0x58) is its original one (+0x5A, 0x007F45F0)
+    /// and it is a humanoid (0x007F45FF): a creature in its own shape and humanoid is given the expression clip.
+    #[test]
+    fn refresh_clone_poses_a_humanoid_in_its_own_shape() {
+        assert_eq!(refresh_clone(1, 1, true, 1), Some(EXPRESSION_CLIP_MALE));
+        assert_eq!(refresh_clone(15, 15, true, GENDER_FEMALE), Some(EXPRESSION_CLIP_FEMALE));
+    }
+
+    /// RefreshClone (0x007F4440): a creature whose type is not its original one (a shapechanged mage) is given no clip
+    /// (`JNZ 0x007F469D` at 0x007F45F3), even a humanoid one, either way round.
+    #[test]
+    fn refresh_clone_does_not_pose_a_changed_shape() {
+        assert_eq!(refresh_clone(2, 1, true, 1), None);
+        assert_eq!(refresh_clone(1, 2, true, GENDER_FEMALE), None);
+    }
+
+    /// RefreshClone (0x007F4440): a creature that is no humanoid is given no clip (`JZ 0x007F469D` at 0x007F4606), even
+    /// in its own shape.
+    #[test]
+    fn refresh_clone_does_not_pose_a_creature_that_is_no_humanoid() {
+        assert_eq!(refresh_clone(3, 3, false, 1), None);
+        assert_eq!(refresh_clone(3, 3, false, GENDER_FEMALE), None);
+    }
+
+    /// RefreshClone (0x007F4440): the clip is 0x2A6 for gender 2 and 0x2A5 for any other (0x007F4612-0x007F4623), the
+    /// gender read of the creature.
+    #[test]
+    fn refresh_clone_takes_the_female_clip_for_gender_2_alone() {
+        assert_eq!(refresh_clone(1, 1, true, GENDER_FEMALE), Some(EXPRESSION_CLIP_FEMALE));
+        for gender in [0, 1, 3] {
+            assert_eq!(
+                refresh_clone(1, 1, true, gender),
+                Some(EXPRESSION_CLIP_MALE),
+                "gender {gender}"
+            );
+        }
+    }
+
+    /// RefreshClone (0x007F4440) empties appearance slots 5, 3 and 4 of the copy (0x007F44B2-0x007F4514): the inventory's
+    /// main hand (0), off hand (1), ranged ammo (2) and head (5) are the items drawn there
+    /// (`CAppearance::SlotOfInventorySlot` 0x007480D0), so the clone wears none of them.
+    #[test]
+    fn refresh_clone_empties_the_weapons_and_the_helmet() {
+        use crate::animation::character::slot_of_inventory_slot;
+        for inventory in [0, 1, 2, 5] {
+            assert!(
+                [3, 4, 5].contains(&slot_of_inventory_slot(inventory)),
+                "inventory slot {inventory}"
+            );
+        }
+    }
+
+    /// RefreshClone (0x007F4440) empties slots 3, 4 and 5 alone: the items drawn in every other appearance slot (the
+    /// chest, the gloves, the boots, the cloak) stay on the clone.
+    #[test]
+    fn refresh_clone_keeps_every_other_item() {
+        use crate::animation::character::slot_of_inventory_slot;
+        for inventory in [4, 6, 7, 8] {
+            assert!(
+                !([3, 4, 5].contains(&slot_of_inventory_slot(inventory))),
+                "inventory slot {inventory}"
+            );
+        }
     }
 }
