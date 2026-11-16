@@ -2664,6 +2664,109 @@ mod tests {
         assert_eq!(found, Some(2));
     }
 
+    /// An NPC line whose condition runs `script`.
+    fn npc_if(script: &str) -> L {
+        L {
+            condition: scripted(script),
+            ..L::default()
+        }
+    }
+
+    /// `FirstAvailable` (0x007F1100) walks the candidates in their list's order (EBX from 0, 0x007F11CA) and answers the
+    /// first NPC line whose `IsLineAvailable` holds (0x007F11E5): the list's order counts, not the lines' indices.
+    #[test]
+    fn first_available_0x007f1100_answers_the_first_available_in_list_order() {
+        let mut world = World::default();
+        let lines = vec![Some(npc_if("no")), Some(npc_if("yes")), Some(npc_if("yes"))];
+        let once = HashSet::new();
+        let mut scripts = Recorder::default();
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], false, &once, 0);
+        assert_eq!(found, Some(1));
+        let mut scripts = Recorder::default();
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[2, 1], false, &once, 0);
+        assert_eq!(found, Some(2));
+    }
+
+    /// Only an NPC line ('NTRY', `CMP EAX, 0x5952544E` at 0x007F11B5) is answered: a player reply whose condition would
+    /// hold is passed over, and the search goes on to the next candidate.
+    #[test]
+    fn first_available_0x007f1100_passes_over_a_reply() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let held = L {
+            condition: scripted("yes"),
+            ..reply(&[])
+        };
+        let lines = vec![Some(held), Some(npc(&[]))];
+        let once = HashSet::new();
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], false, &once, 0);
+        assert_eq!(found, Some(1));
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[0], false, &once, 0);
+        assert_eq!(found, None);
+    }
+
+    /// The label test (0x007F11B5) comes before `IsLineAvailable` (0x007F11C1): a reply or a candidate that is no line
+    /// never has its condition script run nor its plot asked.
+    #[test]
+    fn first_available_0x007f1100_runs_no_condition_of_a_reply_or_no_line() {
+        let mut world = World::default();
+        let mut scripts = Asks::default();
+        let held = L {
+            player: true,
+            ..conditioned("yes", Some(0))
+        };
+        let lines = vec![Some(held), None, Some(L::default())];
+        let once = HashSet::new();
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], false, &once, 0);
+        assert_eq!(found, Some(2));
+        assert!(scripts.log.is_empty(), "{:?}", scripts.log);
+    }
+
+    /// The search stops at the first available line (`JNZ 0x007F11E4` at 0x007F11C8): the candidates after it are not
+    /// evaluated, their conditions not run; the ones before it that failed had theirs run, in order.
+    #[test]
+    fn first_available_0x007f1100_evaluates_nothing_after_the_one_found() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let lines = vec![Some(npc_if("no")), Some(npc_if("yes")), Some(npc_if("no"))];
+        let once = HashSet::new();
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], false, &once, 0);
+        assert_eq!(found, Some(1));
+        assert_eq!(scripts.ran, ["no", "yes"]);
+    }
+
+    /// No candidate available, or none at all (`JBE` at 0x007F1111), answers -1 (`OR EAX, -1` at 0x007F11DA): none.
+    #[test]
+    fn first_available_0x007f1100_answers_none_when_nothing_is_available() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let lines = vec![Some(npc_if("no")), Some(npc_if("missing"))];
+        let once = HashSet::new();
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], false, &once, 0);
+        assert_eq!(found, None);
+        assert_eq!(scripts.ran, ["no", "missing"]);
+        let mut scripts = Recorder::default();
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[], false, &once, 0);
+        assert_eq!(found, None);
+        assert!(scripts.ran.is_empty());
+    }
+
+    /// `IsLineAvailable` is asked with the candidate's own index: a Visibility 1 line used in this conversation is passed
+    /// over, and the next line is answered.
+    #[test]
+    fn first_available_0x007f1100_asks_availability_by_the_candidates_index() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let once_line = L {
+            visibility: 1,
+            ..L::default()
+        };
+        let lines = vec![Some(once_line.clone()), Some(once_line)];
+        let once = HashSet::from([0]);
+        let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], false, &once, 0);
+        assert_eq!(found, Some(1));
+    }
+
     /// `Advance` (0x007F1910) reads the reply taken with GetLine. A reply that is no line ends the conversation, with
     /// no action run and nothing recorded as spoken.
     #[test]
