@@ -229,10 +229,11 @@ mod tests {
     /// within the interval of it and makes no second jump; with the frame due still one past the frame shown before, it would.
     #[test]
     fn the_step_after_a_jump_is_no_longer_behind() {
-        let h = every_ten();
+        let h = BinkHeader::parse(&bik(100, 10, 1, 0, &[1, 11, 21, 31, 41, 51, 61, 71])).unwrap();
         assert_eq!(update(&h, 3.0, 2, 2), Some(31));
         assert_eq!(update(&h, 3.1, 31, 31), None);
-        assert_eq!(update(&h, 3.1, 3, 31), Some(41));
+        // 31 asked, 3 due: 28 behind, past 31 + 28 = 59.
+        assert_eq!(update(&h, 3.1, 3, 31), Some(61));
     }
 
     /// 0x00468739 with 0x81: a target that is itself a key frame jumps to the next one (31 to 41).
