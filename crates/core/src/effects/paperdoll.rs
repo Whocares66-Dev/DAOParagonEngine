@@ -25,10 +25,7 @@ pub fn paper_copy_flags(flags: u32) -> u32 {
     word.get_flags()
 }
 
-/// The attachment kind of an emitter born on the owner's physics shapes, which 0x007B8950 hides on the figure: the
-/// `CMP dword ptr [ESI + 0x414], 0x1` at 0x007B8C7A.
-pub const PAPER_HIDDEN_ATTACHMENT: u32 = 1;
-/// The time each other emitter of a copy is presimulated: the 2.0 (float at 0x00AE1998) handed to the emitter's slot
+/// The time each emitter of a copy that is not a burst is presimulated: the 2.0 (float at 0x00AE1998) handed to the emitter's slot
 /// +0x88 with 1 at 0x007B8CCF.
 pub const PAPER_PRESIMULATE: f32 = 2.0;
 
@@ -41,11 +38,13 @@ pub enum PaperEmitter {
     Presimulated(f32),
 }
 
-/// One emitter of a copy on the figure, by its attachment kind (`None` for an emitter with none, the exe's 0): hidden
-/// when born on the owner's physics shapes ([`PAPER_HIDDEN_ATTACHMENT`]), else presimulated [`PAPER_PRESIMULATE`]
-/// seconds (0x007B8C7A-0x007B8CCF).
-pub fn paper_emitter(attachment: Option<u32>) -> PaperEmitter {
-    if attachment == Some(PAPER_HIDDEN_ATTACHMENT) {
+/// One emitter of a copy on the figure, by its emit type (the emitter's +0x414, the `CMP dword ptr [ESI + 0x414], 0x1` at
+/// 0x007B8C7A; the word `ComputeSpawnCount` 0x0053EC80 reads at 0x0053EC9D): a burst emitter
+/// ([`crate::scene_object::BURST_EMIT_TYPE`], one that spawns only when an event arms it) is hidden, any other is
+/// presimulated [`PAPER_PRESIMULATE`] seconds (0x007B8C7A-0x007B8CCF). What the emitter is born on (its attachment) is
+/// not read.
+pub fn paper_emitter(emit_type: u32) -> PaperEmitter {
+    if emit_type == crate::scene_object::BURST_EMIT_TYPE {
         PaperEmitter::Hidden
     } else {
         PaperEmitter::Presimulated(PAPER_PRESIMULATE)
@@ -71,7 +70,7 @@ pub fn paperdoll_effect_rows(held: &[i64], shown: impl Fn(i64) -> bool, appearan
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene_object::{PAUSE_ANIMATE, SHOWN, VISIBLE};
+    use crate::scene_object::{BURST_EMIT_TYPE, PAUSE_ANIMATE, SHOWN, VISIBLE};
 
     /// 0x007B89D5-0x007B89EA: a hero with no effects gives the figure none, not even the crust for its appearance.
     #[test]
@@ -146,18 +145,44 @@ mod tests {
         assert_eq!(paper_copy_flags(PAPER_COPY_FLAGS), PAPER_COPY_FLAGS);
     }
 
-    /// 0x007B8C7A-0x007B8CAE: an emitter born on the owner's physics shapes is hidden on the figure.
+    /// 0x007B8BD2 with `Object::GetFrameDelta` 0x005502D0: a copy whose row has no PauseAnimate is stepped by the real
+    /// clock once flagged, so it plays on while the game's clock stands still; unflagged it would take the game's.
     #[test]
-    fn an_emitter_on_the_physics_shapes_is_hidden() {
-        assert_eq!(paper_emitter(Some(PAPER_HIDDEN_ATTACHMENT)), PaperEmitter::Hidden);
+    fn a_flagged_copy_is_stepped_by_the_real_clock() {
+        use crate::scene_object::{ANIMATION_SPEED, frame_delta};
+        assert_eq!(frame_delta(0, 0.0, 0.25, ANIMATION_SPEED), 0.0);
+        assert_eq!(frame_delta(paper_copy_flags(0), 0.0, 0.25, ANIMATION_SPEED), 0.25);
     }
 
-    /// 0x007B8CBB-0x007B8CCF: every other emitter, one with no attachment too, is presimulated 2 s.
+    /// 0x007B8C7A-0x007B8CAE: a burst emitter (emit type 1 at +0x414) is hidden on the figure, and not presimulated.
+    #[test]
+    fn a_burst_emitter_is_hidden() {
+        assert_eq!(paper_emitter(1), PaperEmitter::Hidden);
+        assert_eq!(paper_emitter(BURST_EMIT_TYPE), PaperEmitter::Hidden);
+    }
+
+    /// 0x007B8CBB-0x007B8CCF: every other emitter, the rate emitter (0) and any other type, is presimulated 2 s (the
+    /// float at 0x00AE1998).
     #[test]
     fn every_other_emitter_is_presimulated() {
-        assert_eq!(paper_emitter(None), PaperEmitter::Presimulated(PAPER_PRESIMULATE));
-        assert_eq!(paper_emitter(Some(0)), PaperEmitter::Presimulated(PAPER_PRESIMULATE));
-        assert_eq!(paper_emitter(Some(4)), PaperEmitter::Presimulated(PAPER_PRESIMULATE));
+        assert_eq!(paper_emitter(0), PaperEmitter::Presimulated(PAPER_PRESIMULATE));
+        assert_eq!(paper_emitter(2), PaperEmitter::Presimulated(PAPER_PRESIMULATE));
+        assert_eq!(paper_emitter(4), PaperEmitter::Presimulated(PAPER_PRESIMULATE));
+        assert_eq!(paper_emitter(u32::MAX), PaperEmitter::Presimulated(PAPER_PRESIMULATE));
         assert_eq!(PAPER_PRESIMULATE, 2.0);
+    }
+
+    /// 0x007B8C7A with `TriggerEmitterBurst` 0x00549800: the emitters hidden on the figure are exactly those a burst
+    /// event arms, the word at +0x414 read alike by both.
+    #[test]
+    fn the_hidden_emitters_are_the_ones_a_burst_event_arms() {
+        let types = [0u32, 1, 2, 1];
+        let armed: Vec<usize> =
+            crate::scene_object::trigger_emitter_burst(types.iter().map(|&t| (t, "spark")), "").collect();
+        let hidden: Vec<usize> = (0..types.len())
+            .filter(|&at| paper_emitter(types[at]) == PaperEmitter::Hidden)
+            .collect();
+        assert_eq!(hidden, armed);
+        assert_eq!(hidden, vec![1, 3]);
     }
 }

@@ -219,8 +219,8 @@ pub use effects::holder::{
     SUMMON_LINK, has_effect_of_type, is_summoned_creature, saved_effects, summon_effect_object, summon_redirect,
 };
 pub use effects::paperdoll::{
-    FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, PAPER_COPY_FLAGS, PAPER_HIDDEN_ATTACHMENT, PAPER_PRESIMULATE, PaperEmitter,
-    paper_copy_flags, paper_emitter, paperdoll_effect_rows,
+    FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, PAPER_COPY_FLAGS, PAPER_PRESIMULATE, PaperEmitter, paper_copy_flags,
+    paper_emitter, paperdoll_effect_rows,
 };
 pub use effects::projectiles::{
     Projectile, ProjectileArrival, StickHooks, arrive, attach_to_hold_node, drawn_projectile, fly_projectiles,

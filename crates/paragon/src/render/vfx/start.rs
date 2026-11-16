@@ -902,9 +902,9 @@ pub struct PaperEffects(pub Vec<i64>);
 pub(crate) struct PaperEffectsStarted;
 
 /// Starts the effects the paperdoll's figure wears, once, each held on the figure (`DuplicateAttachedEffects` copies
-/// them to the figure as they play on the hero). The copies' emitters born on the owner's physics shapes
-/// (attachment 1) are hidden (the second loop of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`); the other emitters
-/// are presimulated for 2 s (slot +0x88 with (1, 2.0), 0x007B8CCF).
+/// them to the figure as they play on the hero). The copies' burst emitters (emit type 1) are hidden (the second loop
+/// of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`): they are not drawn, so the host drops them. The
+/// other emitters are presimulated for 2 s (slot +0x88 with (1, 2.0), 0x007B8CCF): [`paragon_core::paper_emitter`].
 pub(crate) fn start_paperdoll_effects(
     mut commands: Commands,
     install: Res<Install>,
@@ -974,7 +974,7 @@ pub(crate) fn start_paperdoll_effects(
                 items[sim.item]
                     .emitter
                     .as_ref()
-                    .map(|e| paragon_core::paper_emitter(e.attachment.map(|a| a.kind)))
+                    .map(|e| paragon_core::paper_emitter(e.kind))
                     == Some(paragon_core::PaperEmitter::Hidden)
             });
             for sim in hidden {
@@ -986,7 +986,7 @@ pub(crate) fn start_paperdoll_effects(
             // The copy's model is given flags 0x3020 (slot 0x9C at 0x007B8BD2): PauseAnimate among them, so it plays on
             // the real clock whatever its row says.
             effect.object_flags = paragon_core::paper_copy_flags(effect.object_flags);
-            // Each emitter not born on the owner's physics shapes starts presimulated for 2 s (0x007B8CCF: slot 0x88(1, 2.0)).
+            // Each emitter that is not a burst starts presimulated for 2 s (0x007B8CCF: slot 0x88(1, 2.0)).
             effect.presimulate = paragon_core::PAPER_PRESIMULATE;
             if effect.asset.phases[DURATION].is_some() {
                 effect.phase = DURATION;
