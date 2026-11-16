@@ -1081,9 +1081,9 @@ impl ReverbGroups {
     /// How far the group's fade has come, 1 less its +0x198 (0 just set, 1 done), while one runs; `None` when none
     /// does, the group then holding its target (`ReverbChannelGroup_UpdateFade` copies it at the fade's end,
     /// 0x005C0CE7).
-    pub fn fade_progress(&self, group: usize) -> Option<f32> {
+    pub fn fade_progress(&self, group: usize) -> Option<f64> {
         let remaining = *self.remaining.get(group)?;
-        (remaining > 0.0).then_some(1.0 - remaining)
+        (remaining > 0.0).then_some(1.0 - f64::from(remaining))
     }
 
     /// `FindReverbChannelGroupIndex` (0x005C18C0): the first group whose name equals `name` exactly, from group 0.
@@ -1165,20 +1165,22 @@ impl ReverbGroups {
         true
     }
 
-    /// Part of `ReverbChannelGroup_UpdateFade`: `ReverbChannelGroup_UpdateFade` (0x005C09A0) for every group, each frame: a running fade loses `dt / 0.33`.
-    /// Returns the groups to send to FMOD this frame and how far each has come (0 at the start, 1 done; the fields
-    /// are `start + (target - start) * progress`, see [`blend`]): the whole preset goes every frame of the fade.
-    pub fn update_fade(&mut self, dt: f32) -> Vec<(usize, f32)> {
+    /// `ReverbChannelGroup_UpdateFade` (0x005C09A0) for every group, each frame. Only a group whose +0x198 is above 0
+    /// runs (0x005C09B0). It loses `dt / 0.33` (the group's +0x19C), worked at the x87's double precision and rounded
+    /// to a float once as it is stored (0x005C09DD). Then either it is still above 0 and the fields are blended at
+    /// `1 - remaining` (0x005C0A10), or the fade is over: +0x198 becomes 0 and the group takes its target whole
+    /// (0x005C0CE7). Either way the group goes to FMOD this frame (0x005C0D42). Returns those groups and how far each
+    /// has come: 0 at the start, 1 when done. The progress stays unrounded, as on the x87 stack the blends read it
+    /// from; see [`blend`].
+    pub fn update_fade(&mut self, dt: f32) -> Vec<(usize, f64)> {
         let mut sent = Vec::new();
         for g in 1..REVERB_GROUPS {
             if self.remaining[g] <= 0.0 {
                 continue;
             }
-            self.remaining[g] -= dt / REVERB_BLEND_S;
-            if self.remaining[g] <= 0.0 {
-                self.remaining[g] = 0.0;
-            }
-            sent.push((g, 1.0 - self.remaining[g]));
+            let remaining = (f64::from(self.remaining[g]) - f64::from(dt) / f64::from(REVERB_BLEND_S)) as f32;
+            self.remaining[g] = if remaining <= 0.0 { 0.0 } else { remaining };
+            sent.push((g, 1.0 - f64::from(self.remaining[g])));
         }
         sent
     }
@@ -1186,18 +1188,20 @@ impl ReverbGroups {
 
 /// One numeric field of a preset mid-fade (`ReverbChannelGroup_BlendFloat` 0x005BFC40): `start + (target - start) *
 /// progress`, worked on the x87 stack at double precision and rounded to a float once as it is stored (0x005BFC60).
+/// The progress is `1 - remaining`, computed on the stack and never rounded to a float (0x005BFC4C).
 /// The integer fields are [`blend_int`] (`BlendInt` 0x005BFC00).
-pub fn blend(start: f32, target: f32, progress: f32) -> f32 {
+pub fn blend(start: f32, target: f32, progress: f64) -> f32 {
     let start = f64::from(start);
-    (start + (f64::from(target) - start) * f64::from(progress)) as f32
+    (start + (f64::from(target) - start) * progress) as f32
 }
 
 /// `ReverbChannelGroup_BlendInt` (0x005BFC00): `start + (target - start) * progress`, truncated toward zero (`_ftol2_sse`
 /// 0x008E34F0). Only `start` is rounded to a float first (0x005BFC04); `target` is loaded as it is (0x005BFC12), the sum
-/// is worked at the x87's double precision and rounded to a float once (0x005BFC24) before it is truncated.
-pub fn blend_int(start: i32, target: i32, progress: f32) -> i32 {
+/// is worked at the x87's double precision and rounded to a float once (0x005BFC24) before it is truncated. The
+/// progress is `1 - remaining` as it stands on the stack (0x005BFC10).
+pub fn blend_int(start: i32, target: i32, progress: f64) -> i32 {
     let start = f64::from(start as f32);
-    let blended = (start + (f64::from(target) - start) * f64::from(progress)) as f32;
+    let blended = (start + (f64::from(target) - start) * progress) as f32;
     blended as i32
 }
 
@@ -6179,7 +6183,7 @@ mod tests {
     // 1 - 2^-48, which the float rounds to 1; a target rounded to 2^24 first would give 1 - 2^-24, cut to 0.
     #[test]
     fn blend_int_takes_the_target_exactly() {
-        let progress = ((1u32 << 24) - 1) as f32 / (1u64 << 48) as f32;
+        let progress = ((1u32 << 24) - 1) as f64 / (1u64 << 48) as f64;
         assert_eq!(blend_int(0, (1 << 24) + 1, progress), 1);
     }
 
@@ -6604,6 +6608,37 @@ mod tests {
             assert!(g.update_fade(REVERB_BLEND_S).is_empty(), "{time}");
             assert_eq!(g.fade_progress(3), None, "{time}");
         }
+    }
+
+    // ReverbChannelGroup_UpdateFade 0x005C09A0 runs only for a group whose +0x198 is above 0 (0x005C09B0): one never
+    // set, or whose fade has ended, is not sent and its fade stays ended, however long the frame.
+    #[test]
+    fn update_fade_leaves_a_group_with_no_fade_alone() {
+        let mut g = ReverbGroups::default();
+        assert!(g.update_fade(0.1).is_empty());
+        assert!(g.update_fade(10.0).is_empty());
+        g.set_reverb_channel_group_preset(1, "x", -1.0);
+        assert_eq!(g.update_fade(REVERB_BLEND_S), vec![(1, 1.0)]);
+        for dt in [0.0, 0.1, 10.0] {
+            assert!(g.update_fade(dt).is_empty(), "{dt}");
+            assert_eq!(g.fade_progress(1), None, "{dt}");
+        }
+        assert_eq!((g.fade_progress(2), g.fade_progress(3)), (None, None));
+    }
+
+    // The blends take `1 - remaining` straight off the x87 stack (0x005BFC0E, 0x005BFC4A), never stored as a float:
+    // from 0.5 left, a step of 2^-25 of the fade leaves 0.5 - 2^-25 (a float), and the progress 0.5 + 2^-25, which a
+    // float would round back to 0.5.
+    #[test]
+    fn update_fade_hands_on_the_progress_unrounded() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_channel_group_preset(2, "x", -1.0);
+        assert_eq!(g.update_fade(REVERB_BLEND_S / 2.0), vec![(2, 0.5)]);
+        let tiny = (-25f64).exp2();
+        let sent = g.update_fade(REVERB_BLEND_S * tiny as f32);
+        assert_eq!(sent, vec![(2, 0.5 + tiny)]);
+        assert_eq!(g.fade_progress(2), Some(0.5 + tiny));
+        assert_eq!((0.5 + tiny) as f32, 0.5);
     }
 
     // Every accepted set starts the group's fade anew (+0x198 = 1 at 0x005C26FA, before the gate is tested): the

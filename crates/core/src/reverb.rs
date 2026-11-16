@@ -115,7 +115,7 @@ impl ReverbProps {
 
     /// The preset part-way from `start` to `target` (`ReverbChannelGroup_UpdateFade` 0x005C09A0): every numeric field
     /// `start + (target - start) * progress`, the integers truncated ([`crate::audio::blend_int`]).
-    pub fn blend(start: &Self, target: &Self, progress: f32) -> Self {
+    pub fn blend(start: &Self, target: &Self, progress: f64) -> Self {
         use crate::audio::{blend, blend_int};
         let p = progress.clamp(0.0, 1.0);
         Self {
@@ -366,6 +366,91 @@ mod group_tests {
         assert!((p[0].room - (-5500)).abs() <= 1, "{}", p[0].room);
         groups.update_fade(0.2);
         assert_eq!(props.step(&groups, &presets)[0], ReverbProps::OFF);
+    }
+
+    // ReverbChannelGroup_UpdateFade 0x005C09A0 mid-fade (0x005C0A16..0x005C0CC6): each field is start + (target - start)
+    // * (1 - remaining). A quarter of the fade run is a quarter of the way, and the integers are cut toward zero.
+    #[test]
+    fn update_fade_blends_each_field_at_one_less_the_fade_still_to_run() {
+        let mut presets = ReverbPresets::default();
+        let a = ReverbProps {
+            room: 0,
+            reverb: -5,
+            decay_time: 1.0,
+            ..ReverbProps::OFF
+        };
+        let b = ReverbProps {
+            room: -10,
+            reverb: 5,
+            decay_time: 3.0,
+            ..ReverbProps::OFF
+        };
+        presets.by_name.insert("a".into(), a);
+        presets.by_name.insert("b".into(), b);
+        let mut groups = ReverbGroups::default();
+        let mut held = GroupProps::default();
+        groups.set_reverb_channel_group_preset(1, "a", 0.0);
+        groups.update_fade(REVERB_BLEND_S);
+        assert_eq!(held.step(&groups, &presets)[0], a);
+        groups.set_reverb_channel_group_preset(1, "b", -1.0);
+        assert_eq!(groups.update_fade(REVERB_BLEND_S / 4.0), vec![(1, 0.25)]);
+        let p = held.step(&groups, &presets)[0];
+        assert_eq!((p.room, p.reverb, p.decay_time), (-2, -2, 1.5));
+        assert_eq!(p.room_hf, a.room_hf);
+        assert_eq!(p.diffusion, a.diffusion);
+    }
+
+    // When the step takes +0x198 to 0 or below it becomes 0 and the target is copied whole (0x005C0CD0..0x005C0CE7),
+    // not blended at 1: from 1e30 to 1e-30 the blend at 1 is 0, while the group ends on 1e-30.
+    #[test]
+    fn update_fade_ends_on_the_target_whole_not_a_blend() {
+        let mut presets = ReverbPresets::default();
+        let a = ReverbProps {
+            reflect_delay: 1.0e30,
+            ..ReverbProps::OFF
+        };
+        let b = ReverbProps {
+            reflect_delay: 1.0e-30,
+            ..ReverbProps::OFF
+        };
+        presets.by_name.insert("a".into(), a);
+        presets.by_name.insert("b".into(), b);
+        assert_ne!(ReverbProps::blend(&a, &b, 1.0), b);
+        let mut groups = ReverbGroups::default();
+        let mut held = GroupProps::default();
+        groups.set_reverb_channel_group_preset(3, "a", 0.0);
+        groups.update_fade(REVERB_BLEND_S);
+        assert_eq!(held.step(&groups, &presets)[2], a);
+        groups.set_reverb_channel_group_preset(3, "b", -1.0);
+        assert_eq!(held.step(&groups, &presets)[2], a);
+        // More than the fade had left: 0, not below.
+        assert_eq!(groups.update_fade(REVERB_BLEND_S * 3.0), vec![(3, 1.0)]);
+        assert_eq!(groups.fade_progress(3), None);
+        assert_eq!(held.step(&groups, &presets)[2], b);
+        assert!(groups.update_fade(REVERB_BLEND_S).is_empty());
+        assert_eq!(held.step(&groups, &presets)[2], b);
+    }
+
+    // Every frame of a fade, the last included, the group's current properties go to FMOD instance group - 1 (+0x11C set
+    // to +0x1A0 - 1, vtable +0x5C, 0x005C0D2A..0x005C0D42); the other instances keep theirs.
+    #[test]
+    fn update_fade_sends_the_group_to_instance_group_minus_one_every_frame_including_the_last() {
+        let (presets, hall, cave) = hall_and_cave();
+        let mut groups = ReverbGroups::default();
+        let mut held = GroupProps::default();
+        groups.set_reverb_channel_group_preset(2, "hall", 0.0);
+        groups.update_fade(REVERB_BLEND_S);
+        let before = held.step(&groups, &presets);
+        assert_eq!(before[1], hall);
+        groups.set_reverb_channel_group_preset(2, "cave", -1.0);
+        for (progress, room) in [(0.25, -1250), (0.5, -1500), (0.75, -1750), (1.0, -2000)] {
+            assert_eq!(groups.update_fade(REVERB_BLEND_S / 4.0), vec![(2, progress)]);
+            let sent = held.step(&groups, &presets);
+            assert_eq!(sent[1].room, room, "{progress}");
+            assert_eq!((sent[0], sent[2]), (before[0], before[2]), "{progress}");
+        }
+        assert_eq!(held.step(&groups, &presets)[1], cave);
+        assert!(groups.update_fade(REVERB_BLEND_S / 4.0).is_empty());
     }
 
     fn hall_and_cave() -> (ReverbPresets, ReverbProps, ReverbProps) {
