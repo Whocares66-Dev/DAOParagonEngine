@@ -930,6 +930,64 @@ fn read_meta_save_name_0x006cc1d0_gives_empty_without_a_name() {
     assert_eq!(Meta::parse(&bytes).expect("reads").name, "");
 }
 
+/// The metadata's journal story field, SavegameJournalStoryText (`ReadMetaStoryText` 0x006CC270 reads it, PUSH 0x407F at
+/// 0x006CC29D).
+const STORY_TEXT: u32 = 0x407F;
+
+/// `bytes`, a GFF V4.0 file, with the top struct's string field `label` set to `text`: the string is appended to the data
+/// (its count of UTF-16 units with the NUL, the units, the NUL) and the field's slot given its offset.
+fn with_root_string(mut bytes: Vec<u8>, label: u32, text: &str) -> Vec<u8> {
+    let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    assert_eq!(&bytes[0..8], b"GFF V4.0");
+    let data = u32_at(&bytes, 24) as usize;
+    // The top struct's template is the first, right after the header (label, field count, fields' offset, size).
+    let (count, fields) = (u32_at(&bytes, 28 + 4) as usize, u32_at(&bytes, 28 + 8) as usize);
+    let slot = (0..count)
+        .map(|j| fields + 12 * j)
+        .find(|&f| u32_at(&bytes, f) == label)
+        .map(|f| data + u32_at(&bytes, f + 8) as usize)
+        .expect("the field is in the template");
+    let offset = (bytes.len() - data) as u32;
+    let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    bytes.extend_from_slice(&(units.len() as u32).to_le_bytes());
+    for u in units {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    bytes[slot..slot + 4].copy_from_slice(&offset.to_le_bytes());
+    bytes
+}
+
+/// `SaveLoadProxy::ReadMetaStoryText` (0x006CC270): the story is the metadata's string 0x407F (16511), read as written,
+/// and not the save's name or area.
+#[test]
+fn read_meta_story_text_0x006cc270_reads_the_story_string() {
+    let meta = Meta {
+        name: "Before the tower".into(),
+        area: "Lothering".into(),
+        ..Default::default()
+    };
+    let bytes = with_root_string(meta.write(None).expect("written"), STORY_TEXT, "The Blight has come.");
+    let back = Meta::parse(&bytes).expect("reads");
+    assert_eq!(back.story, "The Blight has come.");
+    assert_eq!(
+        (back.name.as_str(), back.area.as_str()),
+        ("Before the tower", "Lothering")
+    );
+}
+
+/// `SaveLoadProxy::ReadMetaStoryText` (0x006CC270): with no story the default, an empty string (0x006CC297), is given:
+/// core's blank metadata leaves 16511 null.
+#[test]
+fn read_meta_story_text_0x006cc270_gives_empty_without_a_story() {
+    let meta = Meta {
+        name: "Before the tower".into(),
+        area: "Lothering".into(),
+        ..Default::default()
+    };
+    let bytes = meta.write(None).expect("written");
+    assert_eq!(Meta::parse(&bytes).expect("reads").story, "");
+}
+
 /// `SaveGame::WriteMetadata` (0x00648110, 0x41A9 and 0x41AA): the module lists given are written together, an empty override
 /// list too; with no module list the file's ride along.
 #[test]
