@@ -164,7 +164,7 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
     let first = |id: u8| head.sliders.iter().find(|s| s.id == id);
     // The value a slider stands at (the editor's): the movie's made the editor's, else the one read back. A beard's zeroing of
     // the thirteen mouth, cheek, chin and jaw sliders comes after the head's sliders are applied (`BuildMorphRecipe` 0x00809980:
-    // `ApplySliderValues` at 0x00809A4A first, the setters at 0x00809B1D onward store the zero in the slider and queue an update,
+    // `ApplySliderValues` at 0x008099BC first, the setters at 0x00809B1D onward store the zero in the slider and queue an update,
     // not rewriting the targets), so the head is composed from the values the sliders stand at, and only the eighteen targets
     // below are taken out of it.
     let stored = |id: u8| -> Option<f32> {
