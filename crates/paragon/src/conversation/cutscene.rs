@@ -70,7 +70,7 @@
 //!   clips' times, firing the events they passed, and dispatches the sounds among them to the creature (0x007DB400 into
 //!   0x007CE560; [`hear_clips`]). A figure's, and every other kind of event, are dropped with the frame's list.
 //!
-//! Not yet: cloth physics (36) (carried from core, with nothing to act on); effects' models (fxm_, fxa_: #28).
+//! Not yet: effects' models (fxm_, fxa_: #28).
 //!
 //! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
 //! observes `Cutscene.SubtitleText`), not the Cutscene scene (0x05, cutscene.gfx): GameModeCutscene's enter shows scene 4
@@ -135,8 +135,8 @@ const CHANGE_VISIBILITY: u8 = ActionKind::ChangeVisibility as u8;
 #[cfg(test)]
 const DRAW_WEAPON: u8 = ActionKind::DrawWeapon as u8;
 /// ActionShake (`ASHK`, constructor 0x007DA990, update 0x007D0ED0), ActionSnapToWalkmesh (update 0x007CCD50), ActionSetGore (update
-/// 0x007CFCA0) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0) and TogglePhysics (36, 0x007CFC90) are carried by core and the shim but have nothing here to act
-/// on (no cloth switch); LinkToActor is [`drive_links`].
+/// 0x007CFCA0) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0) is [`drive_links`]; TogglePhysics (36,
+/// 0x007CFC90) is [`drive_cloth_physics`].
 /// ActionLinkToActor (`ALNK`, update 0x007D3CF0, Unlink 0x007D1150, Reset 0x007D35F0): the actor's model on another actor's node.
 const LINK_TO_ACTOR: u8 = ActionKind::LinkToActor as u8;
 #[cfg(test)]
@@ -173,6 +173,7 @@ impl Plugin for CutscenePlugin {
                     drive_links,
                     drive_weapons,
                     drive_gore,
+                    drive_cloth_physics,
                     hold_replies,
                     show_subtitle,
                     set_fog_override,
@@ -614,6 +615,7 @@ fn plain_actors(cut: &Cutscene) -> Vec<step::Actor> {
                     shake_type: x.shake_type,
                     link_is_target_crust: x.link_is_target_crust,
                     link_use_offset: x.link_use_offset,
+                    cloth_physics: x.cloth_physics,
                     gore: x.gore,
                     fog: x.fog.is_some_and(|f| f.enabled),
                     play_gad: x.play_gad,
@@ -2265,6 +2267,25 @@ fn drive_gore(
         }
     }
     *driven = reset_due;
+}
+
+/// TogglePhysics (36; `ActionTogglePhysics::Update` 0x007CFC90, core's `action_toggle_physics_update`): the switch the cut's
+/// latest live update gave the actor put on its model's cloth, `Actor::SetClothPhysics` (0x007CF800) on the model
+/// `Actor::GetEntity` (0x007CF410) gives: a mapped actor's bound creature's, else its own figure's
+/// ([`crate::render::cloth::set_cloth_simulation_in_tree`]). Nothing switches it back at the cut's end.
+fn drive_cloth_physics(
+    cutscenes: Res<Cutscenes>,
+    children: Query<&Children>,
+    mut cloths: Query<&mut crate::render::cloth::ClothNode>,
+) {
+    let Some(playing) = cutscenes.playing.as_ref() else {
+        return;
+    };
+    for acted in &playing.actors {
+        if let (Some(entity), Some(enable)) = (acted.entity, acted.cloth_physics) {
+            crate::render::cloth::set_cloth_simulation_in_tree(entity, enable, &children, &mut cloths);
+        }
+    }
 }
 
 /// `weaponparts.gda` (table 91): its `AttachNode` column names the node of the target's skeleton an ActionLinkToActor row hangs on.
@@ -6156,6 +6177,84 @@ mod tests {
         app.update();
         assert_eq!(gore_of(&app, ran), 0.0);
         assert_eq!(gore_of(&app, waiting), 0.0, "reset though its action never ran");
+    }
+
+    /// `ActionTogglePhysics::Update` (0x007CFC90) switches the cloth of the model `Actor::GetEntity` (0x007CF410) gives, its
+    /// own actor's alone, through `SetClothPhysics` (0x007CF800); nothing switches it back when the cut is let go.
+    #[test]
+    fn action_toggle_physics_update_0x007cfc90_switches_its_own_actors_model_and_keeps_after_the_cut() {
+        let cloth = || daolib_sys::Cloth {
+            material: String::new(),
+            stretching_stiffness: 1.0,
+            bending_stiffness: 0.1,
+            damping: 0.0,
+            density: 1.0,
+            solver_iterations: 5,
+            external_acceleration: [0.0; 3],
+            flags: daolib_sys::Cloth::GRAVITY,
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
+            uvs: vec![[0.0, 0.0]; 3],
+            indices: vec![0, 1, 2],
+            attachments: Vec::new(),
+        };
+        let mut app = App::new();
+        app.init_resource::<Cutscenes>()
+            .add_systems(Update, drive_cloth_physics);
+        let switched = app.world_mut().spawn_empty().id();
+        let cape = app
+            .world_mut()
+            .spawn((
+                crate::render::cloth::ClothNode::new(&cloth(), Handle::default()),
+                ChildOf(switched),
+            ))
+            .id();
+        let other = app.world_mut().spawn_empty().id();
+        let banner = app
+            .world_mut()
+            .spawn((
+                crate::render::cloth::ClothNode::new(&cloth(), Handle::default()),
+                ChildOf(other),
+            ))
+            .id();
+        let toggle = || CutsceneAction {
+            kind_type: ActionKind::TogglePhysics as u8,
+            stop: 10.0,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 10.0,
+            actors: vec![
+                CutsceneActor {
+                    actions: vec![toggle()],
+                    ..Default::default()
+                },
+                CutsceneActor {
+                    actions: vec![toggle()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.actors[0].entity = Some(switched);
+        playing.actors[0].cloth_physics = Some(false);
+        playing.actors[1].entity = Some(other);
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        app.update();
+        let simulating = |app: &App, e: Entity| {
+            app.world()
+                .get::<crate::render::cloth::ClothNode>(e)
+                .expect("cloth")
+                .simulating()
+        };
+        assert!(!simulating(&app, cape));
+        assert!(
+            simulating(&app, banner),
+            "an actor whose action has not updated keeps its cloth's own"
+        );
+        app.world_mut().resource_mut::<Cutscenes>().playing = None;
+        app.update();
+        assert!(!simulating(&app, cape), "no reset at the cut's end");
     }
 
     /// `ActionAnimateFace::Update` (0x007CE9A0): the face is asked for only at a run in its first-run window (0x007CE9B3 to

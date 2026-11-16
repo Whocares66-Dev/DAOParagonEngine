@@ -8,8 +8,9 @@
 //!   object. The wind is the level's: each cloth takes the `.wnd`'s cloth block once, at its first update (the sample
 //!   interval is 10000 s, 0x00AFB900), and runs [`GustTrain`] (`ClothWind::Update`) from then on, handing the cloth
 //!   `direction * strength` as its wind acceleration (0x005865B0, 0x00563CA3).
-//! - **The run gate** (0x00563A3A-0x00563B93): the cloth steps only while its centre is within 100 m of the camera
-//!   (`d^2 <= 10000.0`, 0x00BF87B0) and its object is shown; otherwise it is made static and keeps its last pose, and
+//! - **The run gate** (0x00563A3A-0x00563B93): the cloth steps only while its simulation is on (a cut's TogglePhysics
+//!   turns it off and on), its centre is within 100 m of the camera (`d^2 <= 10000.0`, 0x00BF87B0) and its object is
+//!   shown (core's `cloth_runs`); otherwise it is made static and keeps its last pose, and
 //!   steps again when the test passes.
 //! - **Here**: a position-based sheet (stretch along every edge, bending across every shared edge, the top row held)
 //!   stands for PhysX's solver, which Paragon does not step (its scene only answers queries). The mesh is rewritten
@@ -34,7 +35,7 @@ use bevy::transform::TransformSystems;
 use daolib_sys::Cloth;
 use paragon_core::cloth_wind::ClothWindBlock;
 use paragon_core::cloth_wind::GustTrain;
-use paragon_core::cloth_wind::{bounding_sphere_centre, is_near};
+use paragon_core::cloth_wind::{bounding_sphere_centre, cloth_runs, is_near};
 
 /// The time step the sheet is solved at.
 const STEP: f32 = 1.0 / 60.0;
@@ -210,6 +211,27 @@ pub struct ClothNode {
     /// Whether the camera was last measured farther than [`RUN_DISTANCE_SQUARED`] from the sheet's centre (+0x5AD,
     /// clear in a new node, 0x0056507A); kept while there is no camera to measure from (0x005639EF, 0x00563A0A).
     far: bool,
+    /// Whether its simulation is on (+0x447): on from the constructor (0x00564EB0, at 0x00564FF3), switched by a cut's
+    /// TogglePhysics on the model's cloth ([`set_cloth_simulation_in_tree`]).
+    simulating: bool,
+}
+
+/// `GraphicsStructures::Object::SetClothSimulationInTree` (0x005429E0): every cloth node under `root`, `root` itself
+/// included, has its simulation turned on (`ObjectNodeCloth::EnableSimulation` 0x00563570) or off (`DisableSimulation`
+/// 0x00563590).
+pub fn set_cloth_simulation_in_tree(
+    root: Entity,
+    enable: bool,
+    children: &Query<&Children>,
+    cloths: &mut Query<&mut ClothNode>,
+) {
+    for node in std::iter::once(root).chain(children.iter_descendants(root)) {
+        if let Ok(mut cloth) = cloths.get_mut(node)
+            && cloth.simulating != enable
+        {
+            cloth.simulating = enable;
+        }
+    }
 }
 
 /// The level's `.wnd` cloth block, when the area has a wind file.
@@ -243,7 +265,13 @@ impl ClothNode {
             sheet: None,
             owed: 0.0,
             far: false,
+            simulating: true,
         }
+    }
+
+    /// Whether its simulation is on (+0x447).
+    pub fn simulating(&self) -> bool {
+        self.simulating
     }
 }
 
@@ -315,7 +343,7 @@ fn simulate_cloth(
             };
             cloth.far = !is_near(eye_game.core() - centre);
         }
-        let runs = shown.get() && !cloth.far;
+        let runs = cloth_runs(cloth.simulating, shown.get(), cloth.far);
         let mut moved = sheet_born;
         if runs {
             // The wind runs once a frame on the frame's time and is handed to the cloth for its steps
@@ -585,6 +613,77 @@ mod tests {
             .iter()
             .zip(&rest)
             .any(|(now, was)| now.distance(*was) > 1e-3)
+    }
+
+    /// `set_cloth_simulation_in_tree` (0x005429E0) run once on `root` with `enable`.
+    fn switch_tree(app: &mut App, root: Entity, enable: bool) {
+        use bevy::ecs::system::RunSystemOnce;
+        app.world_mut()
+            .run_system_once(move |children: Query<&Children>, mut cloths: Query<&mut ClothNode>| {
+                set_cloth_simulation_in_tree(root, enable, &children, &mut cloths);
+            })
+            .expect("the switch runs");
+    }
+
+    fn simulating(app: &App, cloth: Entity) -> bool {
+        app.world().get::<ClothNode>(cloth).expect("cloth").simulating()
+    }
+
+    /// `ObjectNodeCloth::ObjectNodeCloth` (0x00564EB0) sets the simulation byte +0x447 to 1 (0x00564FF3): a new cloth
+    /// simulates and steps with no switch ever given.
+    #[test]
+    fn object_node_cloth_0x00564eb0_a_new_cloth_simulates() {
+        let mut app = world_with(Some(block()));
+        let cloth = banner_at(&mut app, Vec3::new(50.0, 0.0, 0.0));
+        assert!(simulating(&app, cloth));
+        for _ in 0..5 {
+            frame(&mut app, 0.05);
+        }
+        assert!(moved_from_rest(&app, cloth));
+    }
+
+    /// `SetClothSimulationInTree` (0x005429E0) recurses through every child (0x00542A0F to 0x00542A3A): the root and each
+    /// cloth at any depth below it are switched, a cloth outside the tree is not.
+    #[test]
+    fn set_cloth_simulation_in_tree_0x005429e0_reaches_every_cloth_at_any_depth() {
+        let mut app = world_with(None);
+        let root = spawn_cloth(&mut app);
+        let middle = app.world_mut().spawn(ChildOf(root)).id();
+        let child = spawn_cloth(&mut app);
+        app.world_mut().entity_mut(child).insert(ChildOf(root));
+        let grandchild = spawn_cloth(&mut app);
+        app.world_mut().entity_mut(grandchild).insert(ChildOf(middle));
+        let outside = spawn_cloth(&mut app);
+        switch_tree(&mut app, root, false);
+        assert!(!simulating(&app, root), "the root itself");
+        assert!(!simulating(&app, child));
+        assert!(!simulating(&app, grandchild), "under a node that is no cloth");
+        assert!(simulating(&app, outside));
+        switch_tree(&mut app, middle, true);
+        assert!(simulating(&app, grandchild));
+        assert!(!simulating(&app, root), "only the subtree asked");
+        assert!(!simulating(&app, child));
+    }
+
+    /// `ObjectNodeCloth::Update` (0x00563950): with +0x447 clear (`DisableSimulation` 0x00563590) the update leaves at
+    /// 0x00563AD3 before the wind and the steps, so the cloth keeps its pose and its wind does not run; switched on again
+    /// (`EnableSimulation` 0x00563570) it steps.
+    #[test]
+    fn object_node_cloth_0x00563950_a_cloth_switched_off_keeps_its_pose_until_switched_on() {
+        let mut app = world_with(Some(block()));
+        let cloth = banner_at(&mut app, Vec3::new(50.0, 0.0, 0.0));
+        switch_tree(&mut app, cloth, false);
+        for _ in 0..5 {
+            frame(&mut app, 0.05);
+        }
+        assert!(!wind_ran(&app));
+        assert!(!moved_from_rest(&app, cloth));
+        switch_tree(&mut app, cloth, true);
+        for _ in 0..5 {
+            frame(&mut app, 0.05);
+        }
+        assert!(wind_ran(&app));
+        assert!(moved_from_rest(&app, cloth));
     }
 
     /// 0x00563A1A-0x00563A6C: a cloth whose centre is within the run distance of the camera steps and blows.

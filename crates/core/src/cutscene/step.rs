@@ -32,6 +32,7 @@ const LIGHT_INTENSITY: u8 = ActionKind::LightIntensity as u8;
 const LIGHT_COLOUR: u8 = ActionKind::LightColor as u8;
 const SNAP_TO_WALKMESH: u8 = ActionKind::SnapToWalkmesh as u8;
 const SET_GORE: u8 = ActionKind::SetGore as u8;
+const TOGGLE_PHYSICS: u8 = ActionKind::TogglePhysics as u8;
 const SET_FOG: u8 = ActionKind::SetFog as u8;
 const ORIENTATION_FOLLOWS_CURVE: u8 = ActionKind::OrientationFollowsCurve as u8;
 
@@ -81,6 +82,8 @@ pub struct Action {
     pub shake_type: u8,
     pub link_is_target_crust: bool,
     pub link_use_offset: bool,
+    /// A TogglePhysics's switch (`ACTP`, the byte at the action's +0x28): cloth simulation on, or off.
+    pub cloth_physics: bool,
     pub gore: f32,
     /// A SetFog whose fog is there and enabled.
     pub fog: bool,
@@ -171,6 +174,10 @@ pub struct ActorState {
     pub shakes: HashMap<usize, Vec<Vec<f32>>>,
     /// The gore level its latest SetGore (45) gave it (field 5750), none until the action has updated.
     pub gore: Option<f32>,
+    /// The cloth switch its latest TogglePhysics (36) gave its model, none until the action has updated: whether the
+    /// cloth nodes of the model `Actor::GetEntity` (0x007CF410) gives simulate. Nothing sets it back (the action has no
+    /// reset of its own), so the model keeps it after the cut.
+    pub cloth_physics: Option<bool>,
     /// The pose clip's length as the actor holds it (+0x4D0): 0 until `UpdateFollowerAniHack` (0x007D6140) sets it from
     /// the clip, at the actor's first crossing of category 20 (`UpdateBetweenCategories` 0x007D8610, 0x007D863B).
     pub pose_length: f32,
@@ -707,6 +714,15 @@ fn standing(ctx: &Ctx, a: usize, state: &ActorState) -> (Vec3, Quat) {
     )
 }
 
+/// `EC::Cutscene::Actor::ActionTogglePhysics::Update` (0x007CFC90): every live update, the action's switch (the byte at
+/// +0x28) handed to `Actor::SetClothPhysics` (0x007CF800), which turns the simulation of every cloth node in the tree of
+/// the model `Actor::GetEntity` (0x007CF410) gives on or off (`Object::SetClothSimulationInTree` 0x005429E0, through
+/// `ObjectNodeCloth::EnableSimulation` 0x00563570 and `DisableSimulation` 0x00563590). The host puts the switch on the
+/// model's cloth.
+pub fn action_toggle_physics_update(x: &Action, state: &mut ActorState) {
+    state.cloth_physics = Some(x.cloth_physics);
+}
+
 /// An action's `Update` at a time, for what it does to its actor's state and the player's.
 pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, player: &mut PlayerState) {
     let actor = &ctx.actors[a];
@@ -805,6 +821,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             }
         }
         SET_GORE => state.gore = Some(x.gore),
+        TOGGLE_PHYSICS => action_toggle_physics_update(x, state),
         // The light actions, each `Actor::SetLight*` on the point lights of the actor's model every live update: the radius
         // (update 0x007D3520), the intensity (0x007D3550), the colour (0x007D3580).
         LIGHT_RADIUS => state.light.radius = Some(ctx.sample(a, n, 0, t)),
@@ -1755,6 +1772,73 @@ mod tests {
         value: 0.0,
         ground: None,
     };
+
+    /// Fixture: a TogglePhysics action live from `start` to `stop`, its switch `on`.
+    fn toggle_physics(start: f32, stop: f32, on: bool) -> Action {
+        let mut x = action(ActionKind::TogglePhysics, 60, start, stop);
+        x.cloth_physics = on;
+        x
+    }
+
+    /// `ActionTogglePhysics::Update` (0x007CFC90): a live update hands the action's byte (+0x28, `MOVZX` at 0x007CFC90) to
+    /// `SetClothPhysics` on its actor (+0x10): the actor's switch is the action's, on or off.
+    #[test]
+    fn action_toggle_physics_update_0x007cfc90_a_live_update_gives_the_actor_its_switch() {
+        for on in [false, true] {
+            let actors = [actor(7, vec![toggle_physics(0.0, 2.0, on)])];
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            run(&actors, &FLAT, 1.0, &mut state, &mut player);
+            assert_eq!(state.cloth_physics, Some(on));
+        }
+    }
+
+    /// `ActionTogglePhysics::Update` (0x007CFC90) reads neither dt nor tLocal (its five instructions read +0x28 and +0x10
+    /// alone): the switch is the same at every time of its window.
+    #[test]
+    fn action_toggle_physics_update_0x007cfc90_the_time_does_not_change_the_switch() {
+        let actors = [actor(7, vec![toggle_physics(0.0, 4.0, false)])];
+        for t in [0.0, 1.0, 2.5, 4.0] {
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            run(&actors, &FLAT, t, &mut state, &mut player);
+            assert_eq!(state.cloth_physics, Some(false), "at {t}");
+        }
+    }
+
+    /// `ActionTogglePhysics::Update` (0x007CFC90) runs only while its action is live: before its start the actor has no
+    /// switch from the cut, and its model's cloth keeps its own.
+    #[test]
+    fn action_toggle_physics_update_0x007cfc90_no_switch_before_its_first_update() {
+        let actors = [actor(7, vec![toggle_physics(1.0, 2.0, false)])];
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(&actors, &FLAT, 0.5, &mut state, &mut player);
+        assert_eq!(state.cloth_physics, None);
+    }
+
+    /// `ActionTogglePhysics::Update` (0x007CFC90): each update writes the switch afresh, so of two updates the later wins,
+    /// in the order the step reaches them.
+    #[test]
+    fn action_toggle_physics_update_0x007cfc90_the_latest_update_wins() {
+        let actors = [actor(
+            7,
+            vec![toggle_physics(0.0, 1.0, false), toggle_physics(1.0, 2.0, true)],
+        )];
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(&actors, &FLAT, 0.5, &mut state, &mut player);
+        assert_eq!(state.cloth_physics, Some(false));
+        run(&actors, &FLAT, 1.5, &mut state, &mut player);
+        assert_eq!(state.cloth_physics, Some(true));
+    }
+
+    /// `ActionTogglePhysics::Update` (0x007CFC90) only sets the switch, and the action has no reset of its own: past its
+    /// stop the actor keeps what the latest update gave it.
+    #[test]
+    fn action_toggle_physics_update_0x007cfc90_the_switch_stands_after_its_stop() {
+        let actors = [actor(7, vec![toggle_physics(1.0, 2.0, false)])];
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(&actors, &FLAT, 1.5, &mut state, &mut player);
+        run(&actors, &FLAT, 9.0, &mut state, &mut player);
+        assert_eq!(state.cloth_physics, Some(false));
+    }
 
     /// `ActionChangeVisibility::Update` (0x007D44C0): a live update calls `Actor::SetVisible` once (CALL at 0x007D44C8)
     /// with the action's visible byte (+0x28): a hide asks false, a show true.

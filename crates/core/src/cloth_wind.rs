@@ -259,9 +259,30 @@ pub fn is_near(apart: Vec3) -> bool {
     squared.partial_cmp(&RUN_DISTANCE_SQUARED) != Some(std::cmp::Ordering::Greater)
 }
 
+/// Whether a cloth steps this frame (`ObjectNodeCloth::Update` 0x00563950): only while its simulation is on (the node's
+/// +0x447, read at 0x00563AC3; on from its constructor 0x00564EB0, at 0x00564FF3, and switched by `EnableSimulation`
+/// 0x00563570 and `DisableSimulation` 0x00563590), and then only while its object is shown and the camera is not far
+/// (0x00563B6A-0x00563B93). A cloth whose simulation is off leaves its update there, its wind not advanced, and keeps its
+/// pose; the far flag is measured before that test either way (0x00563A63, 0x00563A6C).
+pub fn cloth_runs(simulating: bool, shown: bool, far: bool) -> bool {
+    simulating && shown && !far
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ObjectNodeCloth::Update` (0x00563950): a cloth whose simulation byte is clear leaves at 0x00563AC3 whatever its
+    /// distance and showing; with it set, it runs only when shown and near (0x00563B6A-0x00563B93).
+    #[test]
+    fn cloth_runs_0x00563950_a_cloth_switched_off_never_runs() {
+        for shown in [false, true] {
+            for far in [false, true] {
+                assert!(!cloth_runs(false, shown, far), "shown {shown}, far {far}");
+                assert_eq!(cloth_runs(true, shown, far), shown && !far, "shown {shown}, far {far}");
+            }
+        }
+    }
 
     /// The run gate (0x00563A5E): `TEST AH, 0x41` takes equal as near and an unordered compare (a NaN distance) too; the
     /// squares are summed above float precision and only the sum is rounded (0x00563A2E-0x00563A56).
