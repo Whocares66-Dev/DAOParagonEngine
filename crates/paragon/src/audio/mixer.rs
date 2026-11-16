@@ -1408,6 +1408,67 @@ mod tests {
         }
     }
 
+    // OnStart 0x005B9170, 0x005B917A..0x005B91BF: every `#duck:` order of the instance starts as it does (SoundDuck::OnStart
+    // 0x005B6240), its ducks run while it sounds, the first voice standing for the instance.
+    #[test]
+    fn on_start_0x005b9170_starts_the_events_ducks() {
+        let mut m = test_mixer();
+        let event = event_named(
+            "x/vo/1_m",
+            &["#duck:music,500,0,2000,-6", "#duck:ambient,500,0,2000,-3"],
+        );
+        let (a, b) = (
+            test_voice(&mut m, "voconversation"),
+            test_voice(&mut m, "voconversation"),
+        );
+        m.on_start(&[a, b], &event);
+        let running: Vec<VoiceId> = m.ducking_events().iter().map(|(v, _)| *v).collect();
+        assert_eq!(running, [a]);
+        assert_eq!(
+            m.ducking_events()[0].1.event().parameters.len(),
+            2,
+            "both orders, the event's own"
+        );
+    }
+
+    // 0x005B91C1..0x005B9242: each category of the event's `#pause:` orders is paused (SetCategoryPaused(name, true)).
+    #[test]
+    fn on_start_0x005b9170_pauses_each_category_its_orders_name() {
+        let mut m = test_mixer();
+        let event = event_named("x/cs/score", &["#pause:movement", "volume", "#pause:VOambient,1,2"]);
+        let steps = test_voice(&mut m, "movement");
+        let speech = test_voice(&mut m, "voambient");
+        let other = test_voice(&mut m, "footsteps");
+        let v = test_voice(&mut m, "cutscene");
+        m.on_start(&[v], &event);
+        assert!(m.is_held(steps) && m.is_held(speech));
+        assert!(!m.is_held(other), "a category no order names plays on");
+    }
+
+    // The list at +0x8C holds each name once (ParseEventParameters' FindOrAppend), so OnStart pauses a twice-named category
+    // once, and OnStop gives it back once.
+    #[test]
+    fn on_start_0x005b9170_pauses_a_category_named_twice_once() {
+        let event = event_named("x/cs/score", &["#pause:movement", "#pause:movement,1"]);
+        assert_eq!(pause_orders(&event), ["movement"]);
+        let mut m = test_mixer();
+        let v = test_voice(&mut m, "cutscene");
+        m.on_start(&[v], &event);
+        m.end_voice(v);
+        assert!(m.paused_categories.is_empty());
+    }
+
+    // 0x005B918F and 0x005B91EE: an event with no orders walks two empty lists: no duck started, no category paused.
+    #[test]
+    fn on_start_0x005b9170_with_no_orders_changes_nothing() {
+        let mut m = test_mixer();
+        let event = event_named("glo_gui/gui/click", &["volume", "#music:"]);
+        let v = test_voice(&mut m, "gui");
+        m.on_start(&[v], &event);
+        assert!(m.ducking_events().is_empty());
+        assert!(m.paused_categories.is_empty());
+    }
+
     // SoundEventInstance::Start 0x005BACD2..0x005BAD02: OnStart (the ducks, the pauses), then a non-empty track to PlayTrack,
     // whoever started the event and with no voice sounding (an event out of earshot, a cut's switch event of no sound).
     #[test]
