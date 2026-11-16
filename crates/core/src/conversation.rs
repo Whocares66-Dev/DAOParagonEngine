@@ -1031,10 +1031,12 @@ pub fn probe_start<L: Line>(
     }
 }
 
-/// `Conversation::LineListener` (0x007F02F0): the line's listener tag resolved against the conversation's owner (the resolver,
-/// 0x007F2D80, `speaker_of`'s sibling); an unresolved one (-1) is the conversation's other party (+0x2C).
-pub fn listener_of(resolved: Option<u32>, other: u32) -> u32 {
-    resolved.unwrap_or(other)
+/// `Conversation::LineListener` (0x007F02F0): the line's listener tag (field 0x2FAB, the empty string where it has none)
+/// resolved against the conversation's `owner` (+0x28) by [`resolve_object_tag`] with includeInactive 0 (0x007F0369),
+/// `speaker_of`'s sibling; an unresolved one (-1, 0x007F0394) is the conversation's `other` party (+0x2C, 0x007F0399), not
+/// the owner as a speaker's is.
+pub fn listener_of(world: &World, owner: u32, tag: &str, other: u32) -> u32 {
+    resolve_object_tag(world, tag, owner, false).unwrap_or(other)
 }
 
 /// What `Conversation::LeaveDialogueMode` (0x007EED70) does: with `end` the mode's `EndConversation` (0x0068F640, which hands the
@@ -1405,7 +1407,7 @@ mod tests {
         let area = world.get(speaker).unwrap().area;
         let initiator = world.add(ObjectType::Creature, "initiator", "i", area, Vec3::new(6.0, 0.0, 0.0));
         // The line names its listener: that one, not the other party.
-        let named = listener_of(resolve_object_tag(&world, "listener", speaker, false), initiator);
+        let named = listener_of(&world, speaker, "listener", initiator);
         assert_eq!(named, listener);
         play_line_look_ats(&mut world, speaker, named);
         assert_eq!(
@@ -1414,7 +1416,7 @@ mod tests {
         );
         world.talk_look_ats.clear();
         // A tag that resolves to no one: the other party.
-        let fallen = listener_of(resolve_object_tag(&world, "nobody", speaker, false), initiator);
+        let fallen = listener_of(&world, speaker, "nobody", initiator);
         assert_eq!(fallen, initiator);
         play_line_look_ats(&mut world, speaker, fallen);
         assert_eq!(
@@ -1431,7 +1433,7 @@ mod tests {
         let (mut world, speaker, ..) = bark_pair_world();
         let playing = playing::Playing::new(speaker, "speaker", "c", 0, HashSet::new(), false);
         assert_eq!(playing.other, crate::OBJECT_INVALID);
-        let listener = listener_of(resolve_object_tag(&world, "nobody", speaker, false), playing.other);
+        let listener = listener_of(&world, speaker, "nobody", playing.other);
         play_line_look_ats(&mut world, speaker, listener);
         assert!(world.talk_look_ats.is_empty());
     }
@@ -2382,6 +2384,70 @@ mod tests {
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let _unnamed = world.add(ObjectType::Creature, "", "u", area, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(speaker_of(&world, owner, ""), owner);
+    }
+
+    /// The listener is what the line's tag resolves to (ResolveObjectTag 0x007F2D80 at 0x007F0379) against the owner (+0x28
+    /// at 0x007F0362), not the other party: OWNER the owner, PLAYER the leader, a plain tag its object nearest the owner.
+    #[test]
+    fn line_listener_0x007f02f0_is_the_tags_object_resolved_against_the_owner() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let other = world.add(ObjectType::Creature, "p", "p", area, Vec3::new(10.0, 0.0, 0.0));
+        let near_owner = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(1.0, 0.0, 0.0));
+        let _near_other = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(9.0, 0.0, 0.0));
+        assert_eq!(listener_of(&world, owner, "OWNER", other), owner);
+        assert_eq!(listener_of(&world, owner, "PLAYER", other), crate::leader(&world));
+        assert_eq!(listener_of(&world, owner, "guard", other), near_owner);
+    }
+
+    /// Inactive objects are passed over (includeInactive 0 pushed at 0x007F0369): an inactive object of the tag is no
+    /// listener, the other party listens.
+    #[test]
+    fn line_listener_0x007f02f0_passes_over_inactive_objects() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let other = world.add(ObjectType::Creature, "p", "p", area, Vec3::new(10.0, 0.0, 0.0));
+        let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(1.0, 0.0, 0.0));
+        world.get_mut(guard).unwrap().active = false;
+        assert_eq!(listener_of(&world, owner, "guard", other), other);
+    }
+
+    /// A tag that resolves to none (-1, 0x007F0394) gives the other party (+0x2C at 0x007F0399), where a speaker's gives the
+    /// owner (+0x28, LineSpeaker 0x007F02B9).
+    #[test]
+    fn line_listener_0x007f02f0_a_tag_found_by_none_is_the_other_party_not_the_owner() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let other = world.add(ObjectType::Creature, "p", "p", area, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(listener_of(&world, owner, "nobody", other), other);
+        assert_eq!(speaker_of(&world, owner, "nobody"), owner);
+    }
+
+    /// No tag is the empty string (0x00ADEF14 at 0x007F0324), which resolves to none: the other party listens.
+    #[test]
+    fn line_listener_0x007f02f0_no_tag_is_the_other_party() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let other = world.add(ObjectType::Creature, "p", "p", area, Vec3::new(10.0, 0.0, 0.0));
+        let _unnamed = world.add(ObjectType::Creature, "", "u", area, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(listener_of(&world, owner, "", other), other);
+    }
+
+    /// With no other party (-1, as Conversation::Conversation leaves +0x2C at 0x007F18A0) and no tag that resolves, the
+    /// listener is none.
+    #[test]
+    fn line_listener_0x007f02f0_no_other_party_and_no_tag_is_none() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        assert_eq!(
+            listener_of(&world, owner, "", crate::OBJECT_INVALID),
+            crate::OBJECT_INVALID
+        );
     }
 
     /// ResolveObjectTag (0x007F2D80) and FindNearestByTag (0x006973B0): a tag shared by several creatures names the one nearest
@@ -4216,7 +4282,7 @@ mod tests {
             &[Some(true), None],
             0
         ));
-        assert_eq!(listener_of(None, 5), 5);
+        assert_eq!(listener_of(&World::default(), 0, "", 5), 5);
     }
 
     /// LeaveDialogueMode 0x007EED70 with endConversation: the mode's EndConversation (CALL at 0x007EED8C), +0x34 untouched.

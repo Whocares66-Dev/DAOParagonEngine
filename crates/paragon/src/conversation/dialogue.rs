@@ -705,7 +705,7 @@ impl Bark {
     /// given (`LineListener` 0x007F02F0 at 0x007F2085: the line's Listener tag resolved against the owner, else the
     /// conversation's other party), and the two turned to each other (core's `play_line_look_ats`).
     fn play_line_look_ats(world: &mut paragon_core::World, owner: u32, other: u32, speaker: u32, l: &ConversationLine) {
-        let listener = rules::listener_of(rules::resolve_object_tag(world, &l.listener, owner, false), other);
+        let listener = rules::listener_of(world, owner, &l.listener, other);
         rules::play_line_look_ats(world, speaker, listener);
     }
 }
