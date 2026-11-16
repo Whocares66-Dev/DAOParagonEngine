@@ -2008,6 +2008,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C1BF0,CCCreature::RebuildAppearanceFromEquipment,changed,True,,b7-1114-211148-44076,2.19,4.2
 0x006C1E30,CCCreature::ForScript_LoadItemsFromTemplate,same,False,,b12-1115-001929-44076,4.12,7.9
 0x006C2010,CCCreature::OnCreated,changed,True,,b11-1115-002054-44076,3.79,8.1
+0x006C21C0,CameraRig::GetYawDegrees,same,False,,b12-1115-201710-7880,3.08,5.5
 0x006C2220,CameraRig::UpdateScalarBlend,changed,False,,b5-1115-193232-7880,0.52,1.7
 0x006C2350,CameraRig::ClearPullIn,changed,False,,b6-1115-071318-49640,0.15,0.6
 0x006C2390,CameraRig::StartShake,changed,False,True,b1-1112-195647-49168,4.8,5.0
@@ -2036,6 +2037,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C4430,CameraRig::AddBehaviour,changed,False,True,b3-1112-180823-48028,1.33,3.3
 0x006C45F0,CameraRig::SetPosition,changed,False,,b5-1115-193232-7880,0.38,1.3
 0x006C4A00,CameraRig::StartLookAt,changed,False,True,b3-1112-180823-48028,0.91,2.3
+0x006C4B20,CameraRig::SetFOV,changed,False,,b12-1115-201710-7880,0.4,1.2
 0x006C4C60,CameraRig::Update,changed,True,,b8-1115-084108-49640,2.39,4.6
 0x006C4EC0,CameraRig::SetOrientation,changed,False,,b3-1115-134206-7880,0.66,2.1
 0x006C51E0,GameModeLoading::IsFinished,changed,False,,b12-1115-102409-49640,0.17,1.1
@@ -2067,8 +2069,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006CB6F0,SaveLoadProxy::PublishSavingEnabled,changed,False,,b2-1115-102348-49640,0.29,1.3
 0x006CB740,SaveLoadProxy::CanSaveOrLoad,changed,True,,b8-1115-114251-49640,2.59,4.5
 0x006CB7A0,SaveLoadProxy::ScreenshotPath,changed,True,,b3-1115-141615-7880,1.39,3.3
+0x006CB910,SaveLoadProxy::CanOpenForRead,changed,True,,b6-1115-202036-7880,1.15,2.6
 0x006CBA90,SaveLoadProxy::SetFlag_0x170,changed,True,True,b5-1112-163542-48472,1.5,6.8
 0x006CC090,HeroInfo::ReadMetaName,changed,True,False,b6-1112-213836-10424,3.44,8.6
+0x006CC130,SaveLoadProxy::ReadMetaAreaName,changed,False,,b6-1115-202036-7880,0.51,2.1
+0x006CC1D0,SaveLoadProxy::ReadMetaSaveName,changed,False,,b6-1115-202036-7880,0.18,0.5
+0x006CC270,SaveLoadProxy::ReadMetaStoryText,changed,False,,b6-1115-202036-7880,0.5,1.2
+0x006CC300,SaveLoadProxy::ReadMetaClass,changed,True,,b6-1115-202036-7880,1.45,2.9
 0x006CC440,HeroInfo::ReadMetaRace,cannot,False,False,b1-1113-123818-18144,1.21,2.9
 0x006CC570,HeroInfo::ReadMetaGender,changed,True,False,b1-1113-123818-18144,1.53,5.5
 0x006CC6A0,HeroInfo::ReadMetaBackground,changed,True,False,b1-1113-123818-18144,2.14,8.2
@@ -2093,7 +2100,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006DC200,GameModeMovie::Update,changed,False,,b2-1115-191944-7880,0.65,1.2
 0x006DC660,GameModeMovie::QueueMovie,changed,False,,b10-1115-080655-49640,0.7,1.4
 0x006DC680,ScriptBackend::ForScript_PlayMovie,changed,True,,b10-1115-080655-49640,3.52,4.7
+0x006DC880,Input::AllowModes,changed,False,,b7-1115-202023-7880,0.42,1.6
+0x006DC8C0,Input::AllowInputModes,changed,False,,b7-1115-202023-7880,0.42,1.6
+0x006DC900,Input::RegisterInputMessages,changed,False,,b7-1115-202023-7880,2.76,3.9
 0x006E2FD0,Input::SetPerformActionKeys,changed,False,,b5-1115-195459-7880,0.67,1.6
+0x006E30D0,Input::RegisterActions,changed,False,,b7-1115-202023-7880,2.91,2.4
 0x006E9510,Input::SetDefaultKeyBindings,changed,True,,b5-1115-195459-7880,2.69,3.4
 0x006EA9F0,Input::ResetKeys,changed,True,,b5-1115-195459-7880,2.1,3.7
 0x006EB5C0,PlotGroup::AssignIdIfUnset,changed,False,,b7-1114-153159-32464,0.23,1.0
@@ -2762,8 +2773,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007633F0,ScriptBackend::ForScript_MoveItem,changed,False,,b7-1115-103838-49640,0.37,1.2
 0x007634B0,ScriptBackend::ForScript_MoveItemList,changed,False,,b3-1115-043020-49640,0.92,2.1
 0x00763570,ScriptBackend::ForScript_MoveAllItems,changed,True,,b8-1115-091519-49640,3.56,6.1
+0x007636A0,PlayerSteering::ApplySteering,changed,False,,b12-1115-201710-7880,0.69,1.9
 0x00763810,PlayerSteering::StopMoving,changed,True,,b10-1115-173553-7880,2.32,4.6
 0x00763830,PlayerSteering::Reset,changed,False,,b10-1115-173553-7880,0.34,1.0
+0x00763850,PlayerSteering::LimitTurnRate,changed,False,,b12-1115-201710-7880,0.41,1.6
 0x00763A00,PlayerSteering::ReadInput,changed,True,,b7-1115-002102-44076,1.7,4.0
 0x00763C10,PlayerSteering::ReadAnalogAxes,changed,False,,b10-1115-001349-44076,0.22,0.6
 0x00763C90,PlayerSteering::StopIfNoInput,changed,False,,b10-1115-173553-7880,0.29,0.8
@@ -2816,6 +2829,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0076EF50,CameraControllerExplore::IsTacticalCamera,changed,False,,b4-1115-100714-49640,0.33,1.5
 0x0076EFA0,CameraControllerExplore::ApplyOrbit,changed,True,,b4-1115-100714-49640,5.14,10.7
 0x0076F0B0,CameraControllerExplore::UpdateCollisionMode,changed,True,,b6-1115-105653-49640,3.4,7.6
+0x0076F120,CameraControllerExplore::UpdateFieldOfView,changed,True,,b12-1115-201710-7880,2.25,4.4
 0x0076F1B0,CameraControllerExplore::UpdatePitch,changed,True,,b6-1115-105653-49640,2.18,5.4
 0x0076F380,CameraControllerExplore::IsTacticalViewClear,changed,False,,b6-1115-105653-49640,0.92,3.2
 0x0076F420,CameraControllerExplore::PanClearsLevel,changed,False,,b6-1115-105653-49640,0.5,1.6
@@ -3518,6 +3532,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0087F330,ECInput::RawInputWin32::EmitMouseButtonReleases,changed,False,,b2-1115-200530-7880,0.66,1.8
 0x00880610,InputWord::GetCode,changed,False,,b2-1115-200530-7880,0.14,0.5
 0x00880620,InputWord::GetModifiers,changed,False,,b2-1115-200530-7880,0.32,1.1
+0x00882070,InputNames::NameOf,changed,False,,b7-1115-202023-7880,0.52,0.9
 0x0088E690,InputModeGroup::SetAllowAllText,changed,False,,b4-1115-200448-7880,1.23,1.2
 0x0088EC00,InputModeGroup::AllowsInput,changed,False,,b4-1115-200448-7880,0.32,1.0
 0x0088EC40,InputModeGroup::BarsInput,changed,False,,b4-1115-200448-7880,0.28,1.3
