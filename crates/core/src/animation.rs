@@ -805,19 +805,12 @@ mod tests {
     }
 
     /// 0x00A38F0B: the float times the double 1000.0 is exact, then truncated: a length whose exact milliseconds fall a
-    /// hair under a whole one answers the one below, though a float product would round up to it.
+    /// hair under a whole one answers the one below, though a float product would round up to it. The float 5.001 is
+    /// 10487857 / 2^21, whose milliseconds are 5001 - 19 / 2^18: 5000, where the float product rounds to 5001.
     #[test]
     fn get_node_length_by_id_0x00a5f7a0_truncates_the_exact_product() {
-        let (seconds, ms) = (1..10_000)
-            .find_map(|n: i32| {
-                let at = n as f32 / 1000.0;
-                [f32::from_bits(at.to_bits() - 1), at]
-                    .into_iter()
-                    .find(|&s| f64::from(s) * 1000.0 < f64::from(n) && (s * 1000.0) as i32 == n)
-                    .map(|s| (s, n))
-            })
-            .expect("a float the f32 product rounds up");
-        assert_eq!(get_node_length_by_id(ROW, Some(seconds), false), ms - 1);
+        assert_eq!(get_node_length_by_id(ROW, Some(5.001), false), 5000);
+        assert_eq!(get_node_length_by_id(ROW, Some(0.0009), true), 0);
     }
 
     /// 0x00A5F7FB not taken, 0x00A5F800: no own node and an AnimName is `GetNodeLengthByName`'s `MISSING_NODE_MS`.
