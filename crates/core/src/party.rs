@@ -12733,7 +12733,7 @@ mod party_tests {
     /// 0x00767100): while the picker's status is not 2, all four.
     #[test]
     fn clear_party_picker_0x00767230_clicks_for_each_slot_left_alone() {
-        let (mut w, _) = world();
+        let (w, _) = world();
         let (mut chosen, locked) = crate::screens::picker_start(&w);
         assert_eq!(crate::screens::picker_clear(&w, &mut chosen, &locked, 1), 4);
         assert_eq!(crate::screens::PICKER_CLICK, 0x40);

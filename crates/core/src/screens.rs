@@ -805,7 +805,7 @@ mod tests {
     /// The JNZ at 0x007661D2: a slot with no chosen entry (freed, or past the chosen) is left alone.
     #[test]
     fn deselect_entry_0x007661b0_leaves_a_slot_with_no_chosen_entry_alone() {
-        let (mut w, hero, [alistair, morrigan, _, _, _]) = scene();
+        let (w, hero, [alistair, morrigan, _, _, _]) = scene();
         let (mut chosen, locked) = picker_start(&w);
         assert!(handle_message_unselect_party_member_message(
             &w,
