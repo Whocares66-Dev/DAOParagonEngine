@@ -646,6 +646,57 @@ mod tests {
         assert_eq!(Quat::from_axis_angle(Vec3::X, 0.0), Quat::IDENTITY);
     }
 
+    /// 0x004CBC40: (x, y, z) is the axis times the sine of the half angle.
+    #[test]
+    fn from_axis_angle_vector_part_is_the_axis_times_the_half_sine() {
+        let axis = Vec3::new(0.6, 0.0, -0.8);
+        let q = Quat::from_axis_angle(axis, 1.0);
+        let s = 0.5f32.sin();
+        assert!(
+            (q.x - 0.6 * s).abs() < 1e-6 && q.y == 0.0 && (q.z + 0.8 * s).abs() < 1e-6,
+            "{q:?}"
+        );
+        let quarter = Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2);
+        assert!((quarter.z - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-7 && quarter.x == 0.0 && quarter.y == 0.0);
+    }
+
+    /// 0x004CBC40: w is the cosine of the angle halved by the double at 0x00AE70F8, in radians.
+    #[test]
+    fn from_axis_angle_w_is_the_cosine_of_the_half_angle() {
+        for angle in [0.0f32, 0.5, 1.0, 2.0, -3.0, std::f32::consts::PI] {
+            let q = Quat::from_axis_angle(Vec3::new(0.3, -0.4, 0.5), angle);
+            assert_eq!(q.w, (f64::from(angle) * HALF_ANGLE).cos() as f32, "{angle}");
+        }
+        assert!(Quat::from_axis_angle(Vec3::Z, std::f32::consts::PI).w.abs() < 1e-7);
+    }
+
+    /// 0x004CBC40: the sine and cosine each stored as a float (0x004CBC6D, 0x004CBC73) and each axis component times the
+    /// float sine rounded once (0x004CBC8C, 0x004CBC93, 0x004CBC99), to the bit.
+    #[test]
+    fn from_axis_angle_rounds_the_sine_before_scaling_the_axis() {
+        let (axis, angle) = (Vec3::new(0.3, -0.7, 1.9), 1.3f32);
+        let (s, c) = (f64::from(angle) * HALF_ANGLE).sin_cos();
+        let (s, c) = (s as f32, c as f32);
+        let q = Quat::from_axis_angle(axis, angle);
+        assert_eq!(
+            q.to_array().map(f32::to_bits),
+            [s * axis.x, s * axis.y, s * axis.z, c].map(f32::to_bits)
+        );
+    }
+
+    /// 0x004CBC40 with `RotateVector` (0x004CB6D0): a positive angle about +Z turns +X towards +Y, right-handed.
+    #[test]
+    fn from_axis_angle_turns_right_handed() {
+        let q = Quat::from_axis_angle(Vec3::Z, 0.5);
+        let turned = q.rotate(Vec3::X);
+        assert!(
+            (turned - Vec3::new(0.5f32.cos(), 0.5f32.sin(), 0.0)).length() < 1e-6,
+            "{turned:?}"
+        );
+        let turned = Quat::from_axis_angle(Vec3::X, std::f32::consts::FRAC_PI_2).rotate(Vec3::Y);
+        assert!((turned - Vec3::Z).length() < 1e-6, "{turned:?}");
+    }
+
     /// 0x004CB640: the right operand's turn first; a quarter turn about z after one about x is not the other order.
     #[test]
     fn multiply_applies_the_right_operand_first() {
