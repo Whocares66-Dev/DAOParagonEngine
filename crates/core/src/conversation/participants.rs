@@ -617,6 +617,63 @@ mod tests {
         assert!(world.bark_clears.is_empty());
     }
 
+    /// UnbindObject (0x007CF3D0) with a conversation marks only (MarkParticipantForRemoval 0x007F0770, +5 set at 0x007F077E):
+    /// the creature stays bound, listed and frozen, nothing is released, and the next RemoveMarked releases and erases it.
+    #[test]
+    fn unbind_object_with_a_conversation_marks_only() {
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let mut list = Participants::default();
+        bind_object(&mut world, &mut Told::default(), Some(&mut list), c);
+        list.mark(c);
+        assert!(list.is_bound(c), "still bound");
+        assert_eq!(list.ids(), [c], "still listed");
+        assert!(world.frozen.contains(&c), "still frozen");
+        let (released, erased) = list.remove_marked();
+        assert_eq!(ids(&released), [c]);
+        assert_eq!(erased, [c]);
+        assert!(list.ids().is_empty());
+    }
+
+    /// MarkParticipantForRemoval (0x007F0770) finds the record (0x007F0775) and marks nothing when there is none (JZ at
+    /// 0x007F077C): no record is made.
+    #[test]
+    fn unbind_object_of_an_unlisted_object_adds_nothing() {
+        let mut list = Participants::default();
+        list.mark(7);
+        assert!(list.ids().is_empty());
+        list.add_participant(8);
+        list.mark(7);
+        assert_eq!(list.ids(), [8]);
+        assert_eq!(
+            list.remove_marked(),
+            (Vec::new(), Vec::new()),
+            "the other record is not marked"
+        );
+    }
+
+    /// UnbindObject (0x007CF3D0) without a conversation lets the object go (ReleaseLookAt 0x007F2800 at 0x007CF3F8): the
+    /// hold its bind put on its update lifted, the cut's worn-set dropped.
+    #[test]
+    fn unbind_object_without_a_conversation_lets_it_go() {
+        use crate::animation::character::CUT_WORN;
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let froze = bind_object(&mut world, &mut Told::default(), None, c);
+        assert!(froze);
+        world.get_mut(c).unwrap().state.insert(CUT_WORN, 1);
+        let_go(
+            &mut world,
+            &Released {
+                id: c,
+                froze,
+                ambient: -1,
+            },
+        );
+        assert!(!world.frozen.contains(&c));
+        assert!(!world.get(c).unwrap().state.contains_key(CUT_WORN));
+    }
+
     fn ids(released: &[Released]) -> Vec<u32> {
         released.iter().map(|r| r.id).collect()
     }
