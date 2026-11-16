@@ -1193,7 +1193,8 @@ impl Camera {
 
     /// #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0), the view not reset
     /// behind the new creature, the old creature having been at `from` and the new at `live`. In the tactical view the pan
-    /// becomes the focus less the new creature's place, so the view stays where it was; in the close view, within 15 m the
+    /// becomes the focus less the new creature's place, so the view stays where it was (its height, [`Camera::pan_rise`],
+    /// zeroed; a grab's drag kept over it); in the close view, within 15 m the
     /// pivot eases from the old creature over max(0.3, 0.6 (1 - d / 15)) s (`BeginFocusEase` 0x007707D0), beyond it cuts.
     /// The pivot's height ramps with it over the same time (`FloatRamp::Begin` 0x0045E0C0 at +0x190): from the camera's
     /// height (+0x2C), or with an ease running from the ramp's value (+0x19C), toward the camera's height as it eases (the
@@ -1206,8 +1207,19 @@ impl Camera {
             // ease; a running ease and its height ramp are not touched (+0x188, +0x190..+0x1AC). With no focus yet the
             // pan is left as it is.
             if let Some(focus) = self.focus {
+                // The focus (+0x70) less the creature's place, all lanes (`SUBPS` 0x007709DD), into the pan's own lanes
+                // (+0x100, 0x007709E0); its height (+0x108) then zeroed (0x007709E7). A grab's drag (+0xF0) is not
+                // touched, so it stays over the new pan the grab now holds.
                 let off = focus - live;
-                self.pan = Vec2::new(off.x, off.y);
+                let own = Vec2::new(off.x, off.y);
+                match &mut self.grab {
+                    Some((_, held)) => {
+                        self.pan = own + (self.pan - *held);
+                        *held = own;
+                    }
+                    None => self.pan = own,
+                }
+                self.pan_rise = 0.0;
             }
         } else {
             let running = self.easing.is_some();
@@ -2905,7 +2917,7 @@ mod tests {
     /// A camera with an ease running: from `(9, 9, 9)`, 0.1 s of 0.5 s gone, its place at `eased`, its ramp at 0.9.
     fn easing_at(eased: Vec3) -> Camera {
         Camera {
-            easing: Some((Vec3::splat(9.0), 0.1, 0.5)),
+            easing: Some((Vec3::new(9.0, 9.0, 9.0), 0.1, 0.5)),
             eased_at: Some(eased),
             height_ramp: Some((2.0, 0.1, 0.5)),
             ramped: 0.9,
@@ -2923,7 +2935,7 @@ mod tests {
             ..easing_at(Vec3::ZERO)
         };
         cam.target_switched(Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0));
-        assert_eq!(cam.easing, Some((Vec3::splat(9.0), 0.1, 0.5)));
+        assert_eq!(cam.easing, Some((Vec3::new(9.0, 9.0, 9.0), 0.1, 0.5)));
         assert_eq!(cam.eased_at, Some(Vec3::ZERO));
         assert_eq!((cam.height_ramp, cam.ramped), (Some((2.0, 0.1, 0.5)), 0.9));
         let mut cam = Camera {
@@ -3076,6 +3088,111 @@ mod tests {
         };
         cam.target_switched(ORIGIN, FIXTURE_NEAR);
         assert!(cam.easing.is_none() && cam.height_ramp.is_none());
+    }
+
+    /// A tactical camera with its focus at (10, 10, 2), a pan of (1, 2) and a pan height of 0.5.
+    fn tactical_focused() -> Camera {
+        Camera {
+            tactical_view: true,
+            focus: Some(Vec3::new(10.0, 10.0, 2.0)),
+            pan: Vec2::new(1.0, 2.0),
+            pan_rise: 0.5,
+            ..Camera::default()
+        }
+    }
+
+    /// `OnTargetChanged` 0x007709B0 in the tactical view: the pan is the focus (+0x70) less the new creature's place
+    /// (0x007709D0..0x007709E0), so the view stays where it was.
+    #[test]
+    fn on_target_changed_0x007709b0_tactical_pan_is_focus_less_creature() {
+        let mut cam = tactical_focused();
+        cam.target_switched(Vec3::ZERO, Vec3::new(4.0, 6.0, 1.0));
+        assert_eq!(cam.pan, Vec2::new(6.0, 4.0));
+    }
+
+    /// `OnTargetChanged` 0x007709B0 in the tactical view: the pan's height (+0x108) is zeroed (0x007709E7), not the focus's
+    /// height less the creature's.
+    #[test]
+    fn on_target_changed_0x007709b0_tactical_zeroes_the_pan_height() {
+        let mut cam = tactical_focused();
+        cam.target_switched(Vec3::ZERO, Vec3::new(4.0, 6.0, 1.0));
+        assert_eq!(cam.pan_rise, 0.0);
+    }
+
+    /// `OnTargetChanged` 0x007709B0 in the tactical view with a grab on: the offset goes into the pan's own lanes (+0x100,
+    /// the grab's held pan) and the drag (+0xF0) stays over it; the grab's pixel is kept.
+    #[test]
+    fn on_target_changed_0x007709b0_tactical_keeps_a_grabs_drag() {
+        let mut cam = Camera {
+            // Held pan (1, 2), drag (0.5, -1): the pan seen is (1.5, 1).
+            pan: Vec2::new(1.5, 1.0),
+            grab: Some(([100, 200], Vec2::new(1.0, 2.0))),
+            ..tactical_focused()
+        };
+        cam.target_switched(Vec3::ZERO, Vec3::new(4.0, 6.0, 1.0));
+        assert_eq!(cam.grab, Some(([100, 200], Vec2::new(6.0, 4.0))));
+        assert_eq!(cam.pan, Vec2::new(6.5, 3.0));
+    }
+
+    /// `OnTargetChanged` 0x007709B0 in the close view: the pan and its height are not touched, and `BeginFocusEase`
+    /// (0x007709F5) eases from the old creature.
+    #[test]
+    fn on_target_changed_0x007709b0_close_view_eases_and_leaves_the_pan() {
+        let mut cam = Camera {
+            tactical_view: false,
+            ..tactical_focused()
+        };
+        cam.target_switched(Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0));
+        assert_eq!((cam.pan, cam.pan_rise), (Vec2::new(1.0, 2.0), 0.5));
+        assert_eq!(cam.easing.map(|e| (e.0, e.1)), Some((Vec3::ZERO, 0.0)));
+    }
+
+    /// `OnTargetChanged` 0x007709B0: both views store the new creature's place as the last target's (+0x80,
+    /// 0x007709FA..0x00770A01), the close view also when the creature is too far to ease.
+    #[test]
+    fn on_target_changed_0x007709b0_stores_the_new_creatures_place() {
+        let live = Vec3::new(40.0, -3.0, 1.0);
+        for tactical_view in [false, true] {
+            let mut cam = Camera {
+                tactical_view,
+                ..tactical_focused()
+            };
+            cam.target_switched(Vec3::ZERO, live);
+            assert_eq!(cam.target_was, Some(Vec2::new(40.0, -3.0)), "tactical {tactical_view}");
+        }
+    }
+
+    /// `OnTargetChanged` 0x007709B0 in the tactical view: no ease begins (`BeginFocusEase` is jumped over, 0x007709ED),
+    /// and a running one, its place and its ramp go on.
+    #[test]
+    fn on_target_changed_0x007709b0_tactical_begins_no_ease() {
+        let mut cam = tactical_focused();
+        cam.target_switched(Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0));
+        assert_eq!((cam.easing, cam.eased_at, cam.height_ramp), (None, None, None));
+        let mut cam = Camera {
+            tactical_view: true,
+            focus: Some(Vec3::ZERO),
+            ..easing_at(Vec3::new(1.0, 1.0, 1.0))
+        };
+        cam.target_switched(Vec3::ZERO, Vec3::new(30.0, 0.0, 0.0));
+        assert_eq!(cam.easing, Some((Vec3::new(9.0, 9.0, 9.0), 0.1, 0.5)));
+        assert_eq!(
+            (cam.eased_at, cam.height_ramp),
+            (Some(Vec3::new(1.0, 1.0, 1.0)), Some((2.0, 0.1, 0.5)))
+        );
+    }
+
+    /// `OnTargetChanged` 0x007709B0 in the tactical view before any focus: the pan and its height are left, and the new
+    /// creature's place is still stored.
+    #[test]
+    fn on_target_changed_0x007709b0_tactical_without_focus_leaves_the_pan() {
+        let mut cam = Camera {
+            focus: None,
+            ..tactical_focused()
+        };
+        cam.target_switched(Vec3::ZERO, Vec3::new(4.0, 6.0, 1.0));
+        assert_eq!((cam.pan, cam.pan_rise), (Vec2::new(1.0, 2.0), 0.5));
+        assert_eq!(cam.target_was, Some(Vec2::new(4.0, 6.0)));
     }
 
     /// `UpdateViewSwitch` (0x0076FBF0): the setting below 0.5 waits for the eased zoom; a notch back up before then keeps the
