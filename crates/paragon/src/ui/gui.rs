@@ -4096,8 +4096,7 @@ fn chargen_message(
         // `ImportHero <hero> <save>` (HeroImportScene.as), as the import page is left with Import (0x007386B0, core's
         // `handle_message_import_hero_message`): the whole hero, the saves listed again. Creation's screen always has its
         // paperdoll, whose refresh keeps the preset (the figure follows the hero's looks, stage.rs); `CharGenCreature` is
-        // republished from the world's hero each frame (`chargen_creature` above). A failed import, or one leaving no
-        // hero, is unhandled.
+        // republished from the world's hero each frame (`chargen_creature` above). A failed import is unhandled.
         "GUICharGen.ImportHero" => {
             use paragon_core::chargen::ImportHeroStep;
             let (hero, save) = hero_and_save(&tokens);

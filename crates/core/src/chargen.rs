@@ -1523,25 +1523,35 @@ pub struct ImportHero {
 /// `CharGenCreature` cleared, then the picked save's whole hero put in creation's place (`import`:
 /// `SaveLoadProxy::ImportHeroFromSave(hero, save, 0, 1)` 0x006D1850 at 0x00738744, not the looks alone, `PUSH 0x0` at
 /// 0x00738740, and the saves always listed again, `PUSH 0x1` at 0x0073873E). A failed import (`JNZ` at 0x0073874B not
-/// taken), or one that leaves the party no hero creature (`CCParty::GetHero` 0x0062F390, `GetCreatureById` 0x005D58C0 null,
-/// `JZ` at 0x00738774), ends it unhandled with the token left cleared. Else the hero is given to the screen's paperdoll
-/// where it has one (+0x110, `JZ` at 0x0073877E: `paperdoll`) and registered as `CharGenCreature`, and the message is
-/// handled (`MOV AL,1` at 0x0073883D).
+/// taken) ends it unhandled with the token left cleared. Else the party's hero (`CCParty::GetHero` 0x0062F390 at
+/// 0x00738763, `GetCreatureById` 0x005D58C0) is given to the screen's paperdoll where it has one (+0x110, `JZ` at
+/// 0x0073877E: `paperdoll`) and registered as `CharGenCreature`, and the message is handled (`MOV AL,1` at 0x0073883D).
 ///
-/// Left: the online telemetry ('GAME' 'PIMP' with the hero's name, `ForScript_SendOnlineTelemetry` 0x0047D4D0 at
-/// 0x0073880E, only with an `EclipseGame`, 0x007387C9) changes no game state. And in game mode 0xB the hero's model is
-/// allowed to be built (hero +0x7B4 set at 0x00738836): the script world keeps no such byte, its creatures' models may
-/// always be built (as in [`commit_head_morph`]).
+/// Left:
+/// - No hero creature after a done import (`JZ` at 0x00738774, unhandled): the game cannot reach it. The import is done
+///   only where `CCPlayer::CreateHeroFromChargen` (0x0069DF10) made the hero and the party names that very creature
+///   (`JZ` at 0x0069E060, `JNZ` at 0x0069E068, else it answers 0); the events it then raises are queued, not run
+///   (`AddEventDeltaTime`, 0x0069E0F3), and nothing between its answer and the read at 0x00738763 deletes the hero. The
+///   steps so carry the world's hero as it stands after the import.
+/// - No party on the client (`GetParty` 0x005D57C0 null without a player, 0x005D57C6): the answer is used untested at
+///   0x00738763, and the client holds its player throughout creation.
+/// - The online telemetry ('GAME' 'PIMP' with the hero's name, `ForScript_SendOnlineTelemetry` 0x0047D4D0 at
+///   0x0073880E, only with an `EclipseGame`, 0x007387C9) changes no game state.
+/// - In game mode 0xB the hero's model is allowed to be built (hero +0x7B4 set at 0x00738836): the script world keeps
+///   no such byte, its creatures' models may always be built (as in [`commit_head_morph`]).
+///
+/// The token's name looked up for the clear (slot +0x18 at 0x00738712) is the token manager's bookkeeping: the host keeps
+/// the token as one value.
 pub fn handle_message_import_hero_message(
     world: &mut crate::World,
     paperdoll: bool,
     import: impl FnOnce(&mut crate::World) -> bool,
 ) -> ImportHero {
     let mut steps = vec![ImportHeroStep::ClearCharGenCreature];
-    let imported = import(world);
-    let Some(hero) = Some(world.hero()).filter(|h| imported && world.get(*h).is_some()) else {
+    if !import(world) {
         return ImportHero { steps, handled: false };
-    };
+    }
+    let hero = world.hero();
     if paperdoll {
         steps.push(ImportHeroStep::RefreshPaperdoll(hero));
     }
@@ -5591,19 +5601,45 @@ mod chargen_tests {
         assert_eq!(import.steps, [ImportHeroStep::ClearCharGenCreature]);
     }
 
-    /// `ImportHero` (0x007386B0): an import that answers done but leaves the party no hero creature (`GetCreatureById`
-    /// null, `JZ` at 0x00738774) is unhandled too, with nothing past the token's clearing.
+    /// `ImportHero` (0x007386B0) over `CreateHeroFromChargen` (0x0069DF10, reached through the call at 0x00738744 as a
+    /// whole import, `PUSH 0x0` at 0x00738740): the hero the import made in the old one's place is the one refreshed and
+    /// registered, the save's party is loaded and the module is told (IMPORT_HERO queued, 0x0069E0F3). An import whose
+    /// save lacks the party's record (0x0069DF70) leaves the old hero and the message unhandled.
     #[test]
-    fn import_hero_0x00738774_no_hero_creature_is_unhandled() {
+    fn import_hero_0x00738744_carries_the_hero_create_hero_from_chargen_made() {
         use crate::chargen::{ImportHeroStep, handle_message_import_hero_message};
         let mut w = World::default();
+        let old = w.hero();
+        let mut party_loaded = false;
         let import = handle_message_import_hero_message(&mut w, true, |w| {
-            let hero = w.hero();
-            w.destroy(hero);
-            true
+            create_hero_from_chargen(w, saved(), false, |_, _| true, |_| party_loaded = true)
+        });
+        let hero = w.hero();
+        assert_ne!(hero, old);
+        assert!(w.get(old).is_none() && w.get(hero).is_some());
+        assert!(import.handled);
+        assert_eq!(
+            import.steps[1..],
+            [
+                ImportHeroStep::RefreshPaperdoll(hero),
+                ImportHeroStep::SetCharGenCreature(hero),
+            ]
+        );
+        assert!(party_loaded);
+        assert!(w.has_queued(IMPORT_HERO));
+
+        let mut w = World::default();
+        let old = w.hero();
+        let no_party = SavedHero {
+            has_hero: true,
+            has_party: false,
+        };
+        let import = handle_message_import_hero_message(&mut w, true, |w| {
+            create_hero_from_chargen(w, no_party, false, |_, _| true, |_| {})
         });
         assert!(!import.handled);
         assert_eq!(import.steps, [ImportHeroStep::ClearCharGenCreature]);
+        assert_eq!(w.hero(), old);
     }
 
     /// `ImportHero` (0x007386B0): the paperdoll is refreshed with the party's hero as the import left it (`CCParty::GetHero`
@@ -5642,9 +5678,9 @@ mod chargen_tests {
     }
 
     /// `ImportHero` (0x007386B0): `CharGenCreature` is registered as the party's hero after the import (`RegisterToken`
-    /// at 0x007387B0), not the hero there before.
+    /// at 0x007387B0), not the hero there before, and after the paperdoll's refresh (0x00738785): clear, refresh, register.
     #[test]
-    fn import_hero_0x007387b0_registers_the_imported_hero() {
+    fn import_hero_0x007387b0_registers_the_imported_hero_after_the_refresh() {
         use crate::chargen::{ImportHeroStep, handle_message_import_hero_message};
         let mut w = World::default();
         let old = w.hero();
@@ -5655,7 +5691,14 @@ mod chargen_tests {
         });
         let imported = imported.unwrap();
         assert_ne!(imported, old);
-        assert_eq!(import.steps.last(), Some(&ImportHeroStep::SetCharGenCreature(imported)));
+        assert_eq!(
+            import.steps,
+            [
+                ImportHeroStep::ClearCharGenCreature,
+                ImportHeroStep::RefreshPaperdoll(imported),
+                ImportHeroStep::SetCharGenCreature(imported),
+            ]
+        );
     }
 
     /// `ImportHero` (0x007386B0): a done import with its hero answers the message handled (`MOV AL,1` at 0x0073883D).
