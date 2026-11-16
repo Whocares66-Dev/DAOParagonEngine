@@ -22,10 +22,11 @@ pub struct MeshParticleLook {
 }
 
 /// `GraphicsStructures::ObjectNodeEmitterMesh<MeshParticle>::Render` (0x00583640), how many of `count` particles are
-/// drawn: all of them, in order (0x0058370C-0x00583912), with the opacity (+0x360) over 0, else none (`FCOMP` /
-/// `TEST AH, 0x1` at 0x00583676: 0, below 0 or a NaN draws nothing).
+/// drawn: none with the opacity (+0x360) at 0 or below, else all of them, in order (0x0058370C-0x00583912). The test is
+/// 0 against the opacity (`FLDZ` / `FCOMP` / `TEST AH, 0x1` / `JZ` at 0x00583674-0x00583681): only C0 clear leaves, so
+/// an opacity that is not a number, comparing unordered with C0 set, is not turned away.
 pub fn object_node_emitter_mesh_shown(opacity: f32, count: usize) -> usize {
-    if opacity > 0.0 { count } else { 0 }
+    if opacity <= 0.0 { 0 } else { count }
 }
 
 /// `GraphicsStructures::ObjectNodeEmitterMesh<MeshParticle>::Render` (0x00583640), one particle's look:
@@ -956,20 +957,23 @@ mod tests {
         .scale
     }
 
-    /// 0x00583676 (RenderPasses 0x00583996): the opacity (+0x360) must be over 0; 0, below 0 or a NaN draws none.
+    /// 0x00583674-0x00583681 (RenderPasses 0x00583994-0x005839A1): an opacity (+0x360) of 0 or below draws none.
     #[test]
-    fn nothing_is_drawn_unless_the_opacity_is_over_0() {
+    fn nothing_is_drawn_with_an_opacity_of_0_or_below() {
         assert_eq!(object_node_emitter_mesh_shown(0.0, 3), 0);
+        assert_eq!(object_node_emitter_mesh_shown(-0.0, 3), 0);
         assert_eq!(object_node_emitter_mesh_shown(-0.5, 3), 0);
-        assert_eq!(object_node_emitter_mesh_shown(f32::NAN, 3), 0);
     }
 
     /// 0x0058370C-0x00583912 (RenderPasses 0x00583A2C-0x00583C32): with an opacity over 0, every particle, 0 to
-    /// count - 1.
+    /// count - 1; none of a count of 0 (0x00583691). The gate's `TEST AH, 0x1` / `JZ` (0x0058367E, RenderPasses
+    /// 0x0058399E) leaves only with C0 clear, and an unordered compare sets it: an opacity that is not a number is not
+    /// turned away.
     #[test]
     fn every_particle_is_drawn_with_an_opacity_over_0() {
         assert_eq!(object_node_emitter_mesh_shown(0.25, 3), 3);
         assert_eq!(object_node_emitter_mesh_shown(1.0, 0), 0);
+        assert_eq!(object_node_emitter_mesh_shown(f32::NAN, 3), 3);
     }
 
     /// 0x00583769-0x00583789 (RenderPasses 0x00583A89-0x00583AA9): an inverse life of exactly -1 is a share of 0,

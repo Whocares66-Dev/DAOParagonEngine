@@ -12,9 +12,10 @@ use paragon_core::mesh_particle::{object_node_emitter_mesh_render, object_node_e
 
 /// A mesh emitter's particles (`ObjectNodeEmitterMesh<MeshParticle>`: 0x00583640, 0x00583960, no vertex fill): the model
 /// re-posed for each, its place, turn (OrientationBehavior unused), one uniform scale and colour
-/// [`object_node_emitter_mesh_render`]'s, those drawn [`object_node_emitter_mesh_shown`]'s (the colour written to the submission's +0xD0; that it is the shader's
-/// `aur_vExternalColor` is inferred, DAOLib EFFECTS.md). A particle's roll is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read:
-/// 0x005AC9EE-0x005ACA09), as [`birth`] draws an angle; its own streams (0x00C32230, 0x00C323A4) are this one's here.
+/// [`object_node_emitter_mesh_render`]'s, those drawn [`object_node_emitter_mesh_shown`]'s (the colour written to the
+/// submission's +0xD0; that it is the shader's `aur_vExternalColor` is inferred, DAOLib EFFECTS.md). A particle's roll
+/// is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read: 0x005AC9EE-0x005ACA09), as [`birth`] draws an
+/// angle; its own streams (0x00C32230, 0x00C323A4) are this one's here.
 /// The frame (ctx+0xE0) is left: no reader of it is read.
 pub(crate) fn draw_mesh_particles(
     commands: &mut Commands,
