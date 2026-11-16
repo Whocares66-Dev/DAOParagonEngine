@@ -1351,6 +1351,148 @@ mod tests {
         assert_eq!(aged(false, false, 0.25), (0.5, 6));
     }
 
+    /// An emitter carried with its own frame (inheritance 1), born nothing.
+    fn inheriting() -> Emitter {
+        Emitter {
+            life: 10.0,
+            particle_inheritance: 1,
+            ..Emitter::default()
+        }
+    }
+
+    /// A still particle at `x` on the x axis, young and long lived.
+    fn still_at(x: f32) -> Particle {
+        aged_particle(0.0, 0.1).at(Vec3::new(x, 0.0, 0.0))
+    }
+
+    trait At {
+        fn at(self, position: Vec3) -> Self;
+    }
+
+    impl At for Particle {
+        fn at(mut self, position: Vec3) -> Self {
+            self.position = position;
+            self
+        }
+    }
+
+    /// One running update of `emitter` at `now`, of a half second, with a fresh draw state.
+    fn run(sim: &mut EmitterSim, emitter: &Emitter, input: UpdateInput) {
+        update(sim, emitter, input, None, 1.0, &mut Lcg::default(), &Eye::default());
+    }
+
+    /// UpdateMotionFrames 0x00542440 with no reset (from Update 0x00552D7F): the place before (+0x460) is the one the last
+    /// update left (0x0054245B), so a step's births are laid along the whole move since it, a draw over 32767 of the way,
+    /// and the place now is kept for the next.
+    #[test]
+    fn update_motion_frames_without_a_reset_spans_the_move_since_the_last_update() {
+        let emitter = emitting();
+        let mut sim = EmitterSim::bare(&emitter);
+        run(&mut sim, &emitter, input(1.0, 0.5, at(0.0)));
+        assert_eq!(sim.particles.len(), 5);
+        run(&mut sim, &emitter, input(1.0, 0.5, at(10.0)));
+        assert_eq!(sim.particles.len(), 10);
+        let first = sim.particles[5].position.x;
+        assert!((first - 10.0 * 41.0 / 32767.0).abs() < 1e-5, "{first}");
+        for p in &sim.particles[5..] {
+            assert!((0.0..=10.0).contains(&p.position.x), "{:?}", p.position);
+        }
+        assert_eq!(
+            sim.previous.map(|(p, f)| (p.matrix.translation().x, f.position.x)),
+            Some((10.0, 10.0))
+        );
+    }
+
+    /// UpdateMotionFrames 0x00542440 with a reset (`SetPlaceTeleport` 0x00547940): the frames before are made the new ones
+    /// (0x005425A0-0x005425E5), so the step spans no move: every birth is on the new place and nothing is carried.
+    #[test]
+    fn update_motion_frames_with_a_reset_spans_no_move_and_carries_nothing() {
+        let emitter = Emitter {
+            particle_inheritance: 1,
+            ..emitting()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.previous = Some((at(0.0), at(0.0).pose()));
+        sim.particles.push(still_at(1.0));
+        let teleport = UpdateInput {
+            teleported: true,
+            ..input(1.0, 0.5, at(10.0))
+        };
+        run(&mut sim, &emitter, teleport);
+        assert_eq!(sim.particles[0].position.x, 1.0, "not carried");
+        assert_eq!(sim.particles.len(), 6);
+        for p in &sim.particles[1..] {
+            assert_eq!(p.position.x, 10.0);
+        }
+        // The same move without the teleport carries the particle with the frame.
+        let mut sim = EmitterSim::bare(&inheriting());
+        sim.previous = Some((at(0.0), at(0.0).pose()));
+        sim.particles.push(still_at(1.0));
+        run(&mut sim, &inheriting(), input(1.0, 0.5, at(10.0)));
+        assert!(
+            (sim.particles[0].position.x - 11.0).abs() < 1e-5,
+            "{:?}",
+            sim.particles[0].position
+        );
+    }
+
+    /// An emitter's first update has no frames before it: it takes the ones now, as a reset does, so it is born on its
+    /// place and carries nothing.
+    #[test]
+    fn update_motion_frames_at_the_first_update_takes_the_frames_now() {
+        let emitter = Emitter {
+            particle_inheritance: 1,
+            ..emitting()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles.push(still_at(1.0));
+        run(&mut sim, &emitter, input(1.0, 0.5, at(10.0)));
+        assert_eq!(sim.particles[0].position.x, 1.0, "not carried");
+        assert_eq!(sim.particles.len(), 6);
+        for p in &sim.particles[1..] {
+            assert_eq!(p.position.x, 10.0);
+        }
+        assert_eq!(sim.previous.map(|(p, _)| p.matrix.translation().x), Some(10.0));
+    }
+
+    /// UpdateMotionFrames 0x00542440 keeps the conjugate of the frame's orientation before (`Quaternion::Conjugate`
+    /// 0x004CBCB0 into +0x4B0), and a particle goes to R_now conj(R_before) (p - place before) + place now: turned back out
+    /// of the old frame, then into the new.
+    #[test]
+    fn update_motion_frames_carries_by_the_conjugate_of_the_orientation_before() {
+        let emitter = inheriting();
+        let mut sim = EmitterSim::bare(&emitter);
+        let turned: NodeFrame = from_rotation_z(std::f32::consts::FRAC_PI_2);
+        sim.previous = Some((turned, turned.pose()));
+        sim.particles.push(still_at(1.0));
+        run(
+            &mut sim,
+            &emitter,
+            UpdateInput {
+                emit: false,
+                ..input(1.0, 0.5, at(10.0))
+            },
+        );
+        // (1, 0, 0) turned back a quarter about z is (0, -1, 0), then placed at 10.
+        let p = sim.particles[0].position;
+        assert!((p - Vec3::new(10.0, -1.0, 0.0)).abs().max_element() < 1e-5, "{p:?}");
+        assert_eq!(sim.previous.map(|(_, f)| f.orientation), Some(Quat::IDENTITY));
+    }
+
+    /// UpdateMotionFrames 0x00542440, inheritance 1 (0x00542504-0x00542525): the frame is the node's own place (+0x450
+    /// into +0x470) and orientation (+0x490 into +0x4A0), and no scale of its matrix.
+    #[test]
+    fn update_motion_frames_inheritance_1_takes_the_nodes_own_place_and_orientation() {
+        let turn = Quat::from_rotation_z(0.5);
+        let node: NodeFrame = from_scale_rotation_translation(Vec3::new(2.0, 3.0, 4.0), turn, Vec3::new(3.0, 4.0, 5.0));
+        let frame = node.pose();
+        assert!(
+            (frame.position - Vec3::new(3.0, 4.0, 5.0)).abs().max_element() < 1e-5,
+            "{frame:?}"
+        );
+        assert_eq!(frame.orientation, turn);
+    }
+
     /// A particle at rest at the origin, at `age` with the inverse life `inv_life`.
     fn aged_particle(age: f32, inv_life: f32) -> Particle {
         Particle {
