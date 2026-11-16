@@ -860,6 +860,70 @@ mod tests {
         assert!(creature(1, 0).accepts(TargetRule::Hostile));
     }
 
+    /// A placeable-like candidate: not a creature, with a primary action, passing every other check.
+    fn usable(id: u32) -> Candidate {
+        Candidate {
+            is_creature: false,
+            ..creature(id, 0)
+        }
+    }
+
+    /// 0x0070EFC0: a primary action kind of 0 rejects.
+    #[test]
+    fn usable_rule_rejects_no_primary_action() {
+        let mut c = usable(1);
+        c.has_primary_action = false;
+        assert!(!c.accepts(TargetRule::Usable));
+    }
+
+    /// 0x0070EFC6: a creature is never a usable object, whatever else it passes.
+    #[test]
+    fn usable_rule_rejects_a_creature() {
+        let mut c = usable(1);
+        c.is_creature = true;
+        assert!(!c.accepts(TargetRule::Usable));
+    }
+
+    /// 0x0070EFCF: the flag at +0x23C clear rejects.
+    #[test]
+    fn usable_rule_rejects_flag_23c_clear() {
+        let mut c = usable(1);
+        c.flag_23c = false;
+        assert!(!c.accepts(TargetRule::Usable));
+    }
+
+    /// 0x0070EFDE: slot 0x6C answering false rejects.
+    #[test]
+    fn usable_rule_rejects_unselectable() {
+        let mut c = usable(1);
+        c.selectable = false;
+        assert!(!c.accepts(TargetRule::Usable));
+    }
+
+    /// 0x0070EFFB: rejected only when the radius is less than the distance; exactly at it is accepted.
+    #[test]
+    fn usable_rule_accepts_up_to_the_target_radius() {
+        let mut c = usable(1);
+        c.distance_to_camera = TARGET_RADIUS;
+        assert!(c.accepts(TargetRule::Usable));
+        c.distance_to_camera = TARGET_RADIUS + 0.01;
+        assert!(!c.accepts(TargetRule::Usable));
+    }
+
+    /// 0x0070F00E: off screen rejects.
+    #[test]
+    fn usable_rule_rejects_off_screen() {
+        let mut c = usable(1);
+        c.on_screen = false;
+        assert!(!c.accepts(TargetRule::Usable));
+    }
+
+    /// 0x0070F011: a non-creature with a primary action passing every check is accepted.
+    #[test]
+    fn usable_rule_accepts_when_every_check_passes() {
+        assert!(usable(1).accepts(TargetRule::Usable));
+    }
+
     struct NoData;
     impl crate::interface::explore_actions::ActionHost for NoData {
         fn data(&self) -> Option<&dyn crate::world::game::Data> {
