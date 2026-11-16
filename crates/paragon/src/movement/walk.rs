@@ -2674,8 +2674,13 @@ mod play_transition_tests {
     #[test]
     fn enter_stop_0x00a6ad50_forgets_the_stop_row_with_no_clip() {
         let mut world = World::new();
-        let mut walker = Walker::default();
-        walker.stop_row = 74;
+        let walker = Walker {
+            controller: paragon_core::movement::movement_controller::MovementController {
+                stop_row: 74,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let entity = world.spawn((walker, AnimationPlayer::default(), ClipSet::new())).id();
         let began = world
             .run_system_once(

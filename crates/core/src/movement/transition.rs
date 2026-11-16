@@ -543,7 +543,7 @@ mod tests {
     }
 
     /// 0x00A6AD83..0x00A6AD90: with less than 0 left (the -1 of a stop asked from outside) or a NaN distance, the scale stays
-    /// 1 (0x00A6AD7D) and the travel is not read.
+    /// 1 (0x00A6AD7D): the jump at 0x00A6AD90 goes past the clip's lookup and the division to `PlayTransition` (0x00A6ADF0).
     #[test]
     fn enter_stop_0x00a6ad50_keeps_1_with_less_than_nothing_left() {
         assert_eq!(stop_translation_scale(-1.0, 2.0), 1.0);
