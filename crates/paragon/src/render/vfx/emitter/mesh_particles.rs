@@ -8,16 +8,12 @@ use crate::vector::ToGlam;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
 use paragon_core::emitter::blueprint::Emitter;
-use paragon_core::emitter::fill::evaluate_age_map;
-use paragon_core::emitter::sim::life_share;
-use paragon_core::mesh_particle::get_orientation;
+use paragon_core::mesh_particle::{object_node_emitter_mesh_render, object_node_emitter_mesh_shown};
 
 /// A mesh emitter's particles (`ObjectNodeEmitterMesh<MeshParticle>`: 0x00583640, 0x00583960, no vertex fill): the model
-/// re-posed for each, at its place, turned as [`get_orientation`] gives (`GetOrientation` 0x005ACA20, the call at
-/// 0x005838BC with the emitter's +0x280; OrientationBehavior unused). One uniform scale, the age map's
-/// ScaleX by its multiplier and the particle's size, no owner's scale. Its colour the age map's by the multiplier, its
-/// alpha by the emitter's opacity (written to the submission's +0xD0; that it is the shader's `aur_vExternalColor` is
-/// inferred, DAOLib EFFECTS.md). A particle's roll is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read:
+/// re-posed for each, its place, turn (OrientationBehavior unused), one uniform scale and colour
+/// [`object_node_emitter_mesh_render`]'s, those drawn [`object_node_emitter_mesh_shown`]'s (the colour written to the submission's +0xD0; that it is the shader's
+/// `aur_vExternalColor` is inferred, DAOLib EFFECTS.md). A particle's roll is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read:
 /// 0x005AC9EE-0x005ACA09), as [`birth`] draws an angle; its own streams (0x00C32230, 0x00C323A4) are this one's here.
 /// The frame (ctx+0xE0) is left: no reader of it is read.
 pub(crate) fn draw_mesh_particles(
@@ -32,8 +28,8 @@ pub(crate) fn draw_mesh_particles(
     effect: Entity,
     materials: &mut Assets<DaoVfxMesh>,
 ) {
-    let up = emitter.mesh_up_axis;
-    let shown = if opacity > 0.0 { sim.particles.len() } else { 0 };
+    let up = paragon_core::math::Vec3::from_array(emitter.mesh_up_axis);
+    let shown = object_node_emitter_mesh_shown(opacity, sim.particles.len());
     while sim.chunky.len() < shown {
         let Some(material) = materials.get(base).cloned().map(|m| materials.add(m)) else {
             return;
@@ -65,21 +61,17 @@ pub(crate) fn draw_mesh_particles(
             commands.entity(*slot).try_insert(Visibility::Hidden);
             continue;
         };
-        // The call at 0x00583802; the mesh emitter's RenderPasses also calls it, and its readings do not agree.
-        let (colour, scale_x, _) = evaluate_age_map(&emitter.age_map, life_share(p));
-        // Not saturated (0x00583807); the owner's colour only with UseVariationTint.
-        let mut colour = Vec4::from_array(colour) * Vec4::from_array(live.colour) * tint.unwrap_or(Vec4::ONE);
-        colour.w *= opacity;
+        // The mesh emitter's RenderPasses also reads the age map, and its readings do not agree.
+        let look = object_node_emitter_mesh_render(&emitter.age_map, up, live, p, opacity, tint.map(Vec4::to_array));
         if let Some(mut m) = materials.get_mut(material) {
-            m.params.external_colour = colour;
+            m.params.external_colour = Vec4::from_array(look.colour);
         }
-        let turn = get_orientation(p.velocity, paragon_core::math::Vec3::from_array(up), p.axes.a, p.angle).glam();
         commands.entity(*slot).try_insert((
             Visibility::Inherited,
             Transform {
-                translation: p.position.glam(),
-                rotation: turn,
-                scale: Vec3::splat(scale_x * live.scale_x * p.size),
+                translation: look.at.glam(),
+                rotation: look.turn.glam(),
+                scale: Vec3::splat(look.scale),
             },
         ));
     }

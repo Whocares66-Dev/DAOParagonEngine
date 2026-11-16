@@ -3,7 +3,60 @@
 //! A mesh particle's step (`MeshParticle::Update` 0x005AC5E0, from `ObjectNodeEmitterMesh<MeshParticle>::Update`
 //! 0x00583F80 after the particle has aged).
 
+use crate::emitter::blueprint::AgeKey;
+use crate::emitter::fill::{Colour, evaluate_age_map};
+use crate::emitter::sim::{Live, Particle, life_share};
 use crate::math::{Quat, Vec3};
+
+/// How a mesh emitter's particle is drawn: its model's colour, one uniform scale, place and turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshParticleLook {
+    /// The submission's +0xD0.
+    pub colour: Colour,
+    /// The model's scale (the +0xAC call at 0x005838E1).
+    pub scale: f32,
+    /// The particle's place (slot +0x14 with the particle, 0x005838AA).
+    pub at: Vec3,
+    /// The model's turn (slot +0x1C, 0x005838CD).
+    pub turn: Quat,
+}
+
+/// `GraphicsStructures::ObjectNodeEmitterMesh<MeshParticle>::Render` (0x00583640), how many of `count` particles are
+/// drawn: all of them, in order (0x0058370C-0x00583912), with the opacity (+0x360) over 0, else none (`FCOMP` /
+/// `TEST AH, 0x1` at 0x00583676: 0, below 0 or a NaN draws nothing).
+pub fn object_node_emitter_mesh_shown(opacity: f32, count: usize) -> usize {
+    if opacity > 0.0 { count } else { 0 }
+}
+
+/// `GraphicsStructures::ObjectNodeEmitterMesh<MeshParticle>::Render` (0x00583640), one particle's look:
+/// - The particle's share of life as `GetPercentLifeElapsed` gives it, inlined (0x00583769-0x005837B5, [`life_share`]).
+/// - The age map there ([`evaluate_age_map`], the call at 0x00583802), its tail (0x0056098A) multiplying the colour by
+///   the emitter's colour multiplier (+0x21C) and ScaleX by its multiplier (+0x22C), then by the particle's size (+0x28);
+///   ScaleY is not read.
+/// - The alpha times the opacity (0x00583807), not saturated; then, where the blueprint answers its slot +0x28 (its
+///   UseVariationTint), every channel times the owner's tint (+0x2D4, 0x00583826-0x00583859), after the opacity.
+/// - Its place the particle's, its turn [`get_orientation`] with the emitter's up axis (+0x280, 0x005838BC).
+pub fn object_node_emitter_mesh_render(
+    age_map: &[AgeKey],
+    up_axis: Vec3,
+    live: &Live,
+    p: &Particle,
+    opacity: f32,
+    tint: Option<Colour>,
+) -> MeshParticleLook {
+    let (key, scale_x, _) = evaluate_age_map(age_map, life_share(p));
+    let mut colour: Colour = std::array::from_fn(|i| live.colour[i] * key[i]);
+    colour[3] *= opacity;
+    if let Some(tint) = tint {
+        colour = std::array::from_fn(|i| tint[i] * colour[i]);
+    }
+    MeshParticleLook {
+        colour,
+        scale: scale_x * live.scale_x * p.size,
+        at: p.position,
+        turn: get_orientation(p.velocity, up_axis, p.axes.a, p.angle),
+    }
+}
 
 /// `GraphicsStructures::MeshParticle::GetOrientation` (0x005ACA20): the turn of a mesh particle's model. Where its velocity's
 /// squared length (y² + x² + z² on the x87 stack, stored as a float, 0x005ACA3E) is over 0 the emitter's up axis is turned
@@ -845,5 +898,183 @@ mod tests {
         assert_eq!(hit(-1.5, true), MESH_PARTICLE_EVERYWHERE);
         assert_eq!(hit(-2.0, true), 0.5, "equal is no hit");
         assert_eq!(hit(-1.5, false), 0.5);
+    }
+
+    // ObjectNodeEmitterMesh<MeshParticle>::Render 0x00583640.
+
+    fn live_with(colour: [f32; 4], scale_x: f32) -> Live {
+        Live::of(&crate::emitter::blueprint::Emitter {
+            age_map_colour_multiplier: colour,
+            age_map_scale_x_multiplier: scale_x,
+            age_map_scale_y_multiplier: 7.0,
+            ..Default::default()
+        })
+    }
+
+    fn mesh_particle(age: f32, inv_life: f32, size: f32) -> Particle {
+        Particle {
+            position: Vec3::new(1.0, 2.0, 3.0),
+            velocity: Vec3::new(0.0, 1.0, 0.0),
+            body: Vec3::ZERO,
+            age,
+            inv_life,
+            size,
+            spin: 0.0,
+            angle: 0.5,
+            frame: 4.0,
+            axes: crate::particle_orientation::Axes {
+                a: Vec3::Z,
+                b: Vec3::X,
+                normal: Vec3::ZERO,
+            },
+        }
+    }
+
+    fn key(life_elapsed: f32, scale_x: f32, colour: [f32; 4]) -> AgeKey {
+        AgeKey {
+            life_elapsed,
+            scale_x,
+            scale_y: 100.0,
+            colour,
+        }
+    }
+
+    /// An age map whose ScaleX is 1 + 2 x the share between 0 and 1, so the scale reads the share back.
+    fn ramp() -> [AgeKey; 2] {
+        [key(0.0, 1.0, [1.0; 4]), key(1.0, 3.0, [1.0; 4])]
+    }
+
+    fn scale_at(age: f32, inv_life: f32) -> f32 {
+        object_node_emitter_mesh_render(
+            &ramp(),
+            Vec3::Z,
+            &live_with([1.0; 4], 1.0),
+            &mesh_particle(age, inv_life, 1.0),
+            1.0,
+            None,
+        )
+        .scale
+    }
+
+    /// 0x00583676: the opacity (+0x360) must be over 0; 0, below 0 or a NaN draws none.
+    #[test]
+    fn nothing_is_drawn_unless_the_opacity_is_over_0() {
+        assert_eq!(object_node_emitter_mesh_shown(0.0, 3), 0);
+        assert_eq!(object_node_emitter_mesh_shown(-0.5, 3), 0);
+        assert_eq!(object_node_emitter_mesh_shown(f32::NAN, 3), 0);
+    }
+
+    /// 0x0058370C-0x00583912: with an opacity over 0, every particle, 0 to count - 1.
+    #[test]
+    fn every_particle_is_drawn_with_an_opacity_over_0() {
+        assert_eq!(object_node_emitter_mesh_shown(0.25, 3), 3);
+        assert_eq!(object_node_emitter_mesh_shown(1.0, 0), 0);
+    }
+
+    /// 0x00583769-0x00583789: an inverse life of exactly -1 is a share of 0, tested before the age.
+    #[test]
+    fn an_inverse_life_of_minus_1_is_a_share_of_0() {
+        assert_eq!(scale_at(0.75, -1.0), 1.0);
+        assert_eq!(scale_at(-0.5, -1.0), 1.0);
+    }
+
+    /// 0x0058378F-0x0058379E, 0x00583944: a negative age is a share of 1.
+    #[test]
+    fn a_negative_age_is_a_share_of_1() {
+        assert_eq!(scale_at(-0.5, 0.5), 3.0);
+    }
+
+    /// 0x005837A4-0x005837B5, 0x00583946: the share is age x inverse life, held at 1 from 1 up; a negative inverse life
+    /// (not -1) gives a negative share, read as key 0; a NaN share is passed on, and the age map reads its last key.
+    #[test]
+    fn the_share_is_age_times_inverse_life_held_at_1() {
+        assert_eq!(scale_at(0.25, 2.0), 2.0);
+        assert_eq!(scale_at(1.0, 2.0), 3.0);
+        assert_eq!(scale_at(0.5, -0.5), 1.0);
+        assert_eq!(scale_at(f32::NAN, 0.5), 3.0);
+    }
+
+    /// The EvaluateAgeMap tail 0x0056098A: the age map's colour times the colour multiplier, channel by channel, not
+    /// clamped.
+    #[test]
+    fn the_colour_is_the_age_maps_times_the_multiplier_unclamped() {
+        let map = [key(0.0, 1.0, [2.0, 0.5, 1.0, 1.0])];
+        let look = object_node_emitter_mesh_render(
+            &map,
+            Vec3::Z,
+            &live_with([2.0, 3.0, 0.5, 4.0], 1.0),
+            &mesh_particle(0.0, 1.0, 1.0),
+            1.0,
+            None,
+        );
+        assert_eq!(look.colour, [4.0, 1.5, 0.5, 4.0]);
+    }
+
+    /// 0x00583807-0x00583817: only the alpha takes the opacity.
+    #[test]
+    fn only_the_alpha_takes_the_opacity() {
+        let look = object_node_emitter_mesh_render(
+            &ramp(),
+            Vec3::Z,
+            &live_with([1.0; 4], 1.0),
+            &mesh_particle(0.0, 1.0, 1.0),
+            0.5,
+            None,
+        );
+        assert_eq!(look.colour, [1.0, 1.0, 1.0, 0.5]);
+    }
+
+    /// 0x00583820-0x00583859: with UseVariationTint every channel is times the owner's tint, after the opacity; without
+    /// it the colour stands.
+    #[test]
+    fn the_tint_multiplies_every_channel_after_the_opacity() {
+        let (a, opacity, tint) = (0.1_f32, 0.3_f32, 0.7_f32);
+        let map = [key(0.0, 1.0, [1.0, 1.0, 1.0, a])];
+        let live = live_with([1.0; 4], 1.0);
+        let p = mesh_particle(0.0, 1.0, 1.0);
+        let tinted = object_node_emitter_mesh_render(&map, Vec3::Z, &live, &p, opacity, Some([0.5, 2.0, 4.0, tint]));
+        assert_eq!(tinted.colour, [0.5, 2.0, 4.0, tint * (a * opacity)]);
+        let plain = object_node_emitter_mesh_render(&map, Vec3::Z, &live, &p, opacity, None);
+        assert_eq!(plain.colour, [1.0, 1.0, 1.0, a * opacity]);
+    }
+
+    /// 0x005609AE-0x005609CC, 0x005838CF-0x005838E1: one scale, the age map's ScaleX x its multiplier x the particle's
+    /// size; ScaleY (key or multiplier) is not read.
+    #[test]
+    fn the_scale_is_scale_x_times_its_multiplier_times_the_size() {
+        let map = [key(0.0, 2.0, [1.0; 4])];
+        let look = object_node_emitter_mesh_render(
+            &map,
+            Vec3::Z,
+            &live_with([1.0; 4], 3.0),
+            &mesh_particle(0.0, 1.0, 0.5),
+            1.0,
+            None,
+        );
+        assert_eq!(look.scale, 3.0);
+    }
+
+    /// 0x005838AC-0x005838BC: the turn is GetOrientation of the particle's velocity, the emitter's up axis (+0x280), and
+    /// the particle's roll axis and angle.
+    #[test]
+    fn the_turn_is_get_orientation_with_the_emitters_up_axis() {
+        let up = Vec3::X;
+        let p = mesh_particle(0.0, 1.0, 1.0);
+        let look = object_node_emitter_mesh_render(&ramp(), up, &live_with([1.0; 4], 1.0), &p, 1.0, None);
+        assert_eq!(look.turn, get_orientation(p.velocity, up, p.axes.a, p.angle));
+        let still = Particle {
+            velocity: Vec3::ZERO,
+            ..p
+        };
+        let look = object_node_emitter_mesh_render(&ramp(), up, &live_with([1.0; 4], 1.0), &still, 1.0, None);
+        assert_eq!(look.turn, get_orientation(Vec3::ZERO, up, p.axes.a, p.angle));
+    }
+
+    /// 0x005838AA: the model is placed at the particle's position.
+    #[test]
+    fn the_model_is_placed_at_the_particle() {
+        let p = mesh_particle(0.0, 1.0, 1.0);
+        let look = object_node_emitter_mesh_render(&ramp(), Vec3::Z, &live_with([1.0; 4], 1.0), &p, 1.0, None);
+        assert_eq!(look.at, Vec3::new(1.0, 2.0, 3.0));
     }
 }
