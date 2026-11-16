@@ -1005,6 +1005,84 @@ mod tests {
         );
     }
 
+    /// A host whose curve number c reads, at a time, 100 c plus that time: the value tells which curve was read and when.
+    struct Curves;
+
+    impl Host for Curves {
+        fn value(&self, _: usize, _: usize, curve: usize, time: f32) -> f32 {
+            100.0 * curve as f32 + time
+        }
+        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
+            (None, None)
+        }
+        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
+            (None, None)
+        }
+        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
+            Vec::new()
+        }
+        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
+            None
+        }
+        fn has_stage_file(&self) -> bool {
+            false
+        }
+        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
+            None
+        }
+        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
+            None
+        }
+        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
+            false
+        }
+    }
+
+    /// One action's update at the cut's time `t` over a [`Curves`] host, the stage at the origin unturned.
+    fn update_with_curves(actors: &[Actor], t: f32) -> ActorState {
+        let n = actors.len();
+        let ctx = Ctx {
+            actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &vec![false; n],
+            mapped: &vec![false; n],
+            pose_clip: &vec![None; n],
+            bound_at: &vec![None; n],
+            host: &Curves,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        update_action(&ctx, 0, 0, t, &mut state, &mut player);
+        state
+    }
+
+    /// 0x007D30B0: `EvalCurve(i, tLocal)` reads the action's own curve number i (0x007D30CD), so MoveSpline's three
+    /// calls (0, 1, 2) give x, y and z from three different curves.
+    #[test]
+    fn eval_curve_0x007d30b0_reads_the_curve_of_the_number_asked() {
+        let actors = [actor(7, vec![action(ActionKind::MoveSpline, 10, 0.0, 4.0)])];
+        let state = update_with_curves(&actors, 1.0);
+        assert_eq!(state.position, Some(Vec3::new(1.0, 101.0, 201.0)));
+    }
+
+    /// 0x007D30B0: the curve is read at the action's start plus tLocal (0x007D30D7 to 0x007D30DB), so at the cut's
+    /// time, not at the time into the action: an action from 3 updated at the cut's 5 reads its curve at 5, not 2.
+    #[test]
+    fn eval_curve_0x007d30b0_reads_at_the_start_plus_the_local_time() {
+        let actors = [actor(7, vec![action(ActionKind::CameraFov, 10, 3.0, 9.0)])];
+        let state = update_with_curves(&actors, 5.0);
+        assert_eq!(state.fov, Some(5.0));
+        let actors = [actor(7, vec![action(ActionKind::LightRadius, 10, 3.0, 9.0)])];
+        assert_eq!(update_with_curves(&actors, 5.0).light.radius, Some(5.0));
+    }
+
     /// 0x007D1280: with no place set yet the lift starts from where the creature was bound, else from the origin on the
     /// stage.
     #[test]
