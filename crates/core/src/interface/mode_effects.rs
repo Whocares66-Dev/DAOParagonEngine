@@ -916,18 +916,158 @@ mod tests {
         assert_eq!(fail_load(0, FAIL_LOAD_AREA).string, 0);
     }
 
+    /// Every mode the controller can stand in.
+    const ALL_MODES: [GameMode; 14] = [
+        GameMode::Invalid,
+        GameMode::Explore,
+        GameMode::Combat,
+        GameMode::Dead,
+        GameMode::Gui,
+        GameMode::Dialog,
+        GameMode::Cutscene,
+        GameMode::FlyCam,
+        GameMode::Fixed,
+        GameMode::Pregame,
+        GameMode::Loading,
+        GameMode::Movie,
+        GameMode::CharGen,
+        GameMode::PartyPicker,
+    ];
+
+    fn save(save_kind: i32) -> LoadRequest {
+        LoadRequest::for_kind(LoadKind::Save as i32, save_kind)
+    }
+
+    /// `AcceptData` (0x006C6D90): kinds 2 and 8 go to the case at 0x006C6E12 and return true, with no test of the mode or
+    /// the stack.
     #[test]
-    fn a_save_is_taken_only_over_explore_and_an_empty_stack() {
-        let save = |save_kind| LoadRequest::Save { save_kind };
-        assert!(accepts_load_request(save(0), GameMode::Explore, false));
-        assert!(!accepts_load_request(save(0), GameMode::Combat, false));
-        assert!(!accepts_load_request(save(1), GameMode::Explore, true));
-        // The post-campaign save passes the stack's test but not the base mode's.
-        assert!(accepts_load_request(save(3), GameMode::Explore, true));
-        assert!(!accepts_load_request(save(3), GameMode::Dead, true));
-        // Loads and area changes are always taken.
-        assert!(accepts_load_request(LoadRequest::Game, GameMode::Combat, true));
-        assert!(accepts_load_request(LoadRequest::Area, GameMode::Gui, true));
+    fn accept_data_always_takes_a_game_load_or_a_new_game() {
+        for kind in [LoadKind::GameLoad, LoadKind::NewGame] {
+            let request = LoadRequest::for_kind(kind as i32, 0);
+            for mode in ALL_MODES {
+                for waiting in [false, true] {
+                    assert!(
+                        accepts_load_request(request, mode, waiting),
+                        "{kind:?} {mode:?} {waiting}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `AcceptData` (0x006C6D90): kinds 4, 5 and 7 go to the case at 0x006C6E42 and return true, with no test of the mode
+    /// or the stack.
+    #[test]
+    fn accept_data_always_takes_an_area_change() {
+        for kind in [LoadKind::AreaListSwap, LoadKind::LightLoading, LoadKind::AreaTransition] {
+            let request = LoadRequest::for_kind(kind as i32, 0);
+            for mode in ALL_MODES {
+                for waiting in [false, true] {
+                    assert!(
+                        accepts_load_request(request, mode, waiting),
+                        "{kind:?} {mode:?} {waiting}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `AcceptData` (0x006C6D90): with nothing waiting, a save is taken where the current mode's +0x69 is set (explore
+    /// alone) and refused in every other mode (0x006C6DFE).
+    #[test]
+    fn accept_data_takes_a_save_in_explore_alone_with_an_empty_stack() {
+        for mode in ALL_MODES {
+            for save_kind in [
+                crate::screens::SAVE_KIND_MANUAL,
+                SAVE_KIND_AUTO,
+                crate::screens::SAVE_KIND_QUICK,
+                crate::screens::SAVE_KIND_POST_CAMPAIGN,
+            ] {
+                assert_eq!(
+                    accepts_load_request(save(save_kind), mode, false),
+                    mode == GameMode::Explore,
+                    "{mode:?} save kind {save_kind}"
+                );
+            }
+        }
+    }
+
+    /// `AcceptData` (0x006C6D90): requests on the controller's stack (+0xA0 to +0xA4 not empty) refuse a save that is not
+    /// the post-campaign one (CMP/JNZ at 0x006C6DEC), even in explore.
+    #[test]
+    fn accept_data_refuses_a_save_while_requests_wait() {
+        for save_kind in [
+            crate::screens::SAVE_KIND_MANUAL,
+            SAVE_KIND_AUTO,
+            crate::screens::SAVE_KIND_QUICK,
+        ] {
+            assert!(
+                !accepts_load_request(save(save_kind), GameMode::Explore, true),
+                "save kind {save_kind}"
+            );
+            assert!(
+                accepts_load_request(save(save_kind), GameMode::Explore, false),
+                "save kind {save_kind}"
+            );
+        }
+    }
+
+    /// `AcceptData` (0x006C6D90): the post-campaign save passes the stack's test (0x006C6DEC falls to 0x006C6DEE) but
+    /// still meets the mode's (0x006C6DFE).
+    #[test]
+    fn accept_data_takes_the_post_campaign_save_over_waiting_requests_but_not_in_a_mode_without_saving() {
+        let post = save(crate::screens::SAVE_KIND_POST_CAMPAIGN);
+        assert!(accepts_load_request(post, GameMode::Explore, true));
+        for mode in [GameMode::Dead, GameMode::Combat, GameMode::Gui, GameMode::Movie] {
+            assert!(!accepts_load_request(post, mode, true), "{mode:?}");
+        }
+    }
+
+    /// `AcceptData` (0x006C6D90) reads the controller's current mode (+0x8C at 0x006C6DEE), so a save asked from a GUI
+    /// standing over explore is refused, and one asked in explore taken.
+    #[test]
+    fn accept_data_judges_a_save_by_the_current_mode_not_the_base() {
+        let mut world = crate::World::default();
+        world.switch_mode(GameMode::Explore, true);
+        world.switch_mode(GameMode::Gui, true);
+        assert_eq!(world.interface.game_mode, GameMode::Gui);
+        assert_eq!(world.interface.base_mode, GameMode::Explore);
+        let current = world.interface.game_mode;
+        assert!(!accepts_load_request(
+            save(crate::screens::SAVE_KIND_MANUAL),
+            current,
+            false
+        ));
+        assert!(accepts_load_request(
+            save(crate::screens::SAVE_KIND_MANUAL),
+            world.interface.base_mode,
+            false
+        ));
+    }
+
+    /// `AcceptData` (0x006C6D90): a taken request calls slot 0x38, `SetLoadKind` (0x006C63F0), with its kind: the loading
+    /// mode's kind is the request's.
+    #[test]
+    fn accept_data_sets_the_load_kind_to_the_taken_requests() {
+        for kind in [
+            LoadKind::GameLoad,
+            LoadKind::Save,
+            LoadKind::AreaListSwap,
+            LoadKind::LightLoading,
+            LoadKind::AreaTransition,
+            LoadKind::NewGame,
+        ] {
+            let mut world = crate::World::default();
+            world.switch_mode(GameMode::Explore, true);
+            let request = LoadRequest::for_kind(kind as i32, crate::screens::SAVE_KIND_MANUAL);
+            assert!(
+                accepts_load_request(request, world.interface.game_mode, false),
+                "{kind:?}"
+            );
+            world.begin_loading(kind as i32);
+            assert_eq!(world.interface.game_mode, GameMode::Loading);
+            assert_eq!(world.interface.loading_kind, kind as i32, "{kind:?}");
+        }
     }
 
     /// Fixture: a kind no `LoadKind` has, below the table.
