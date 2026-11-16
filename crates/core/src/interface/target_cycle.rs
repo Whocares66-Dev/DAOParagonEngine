@@ -24,9 +24,10 @@ pub struct Candidate {
     pub is_creature: bool,
     /// `GetPrimaryActionKind` (0x0070CAD0) is not 0: a click on it does something.
     pub has_primary_action: bool,
-    /// The object's flag at `+0x23C`.
+    /// The object's flag at `+0x23C`, shown in its room ([`crate::world::Object::shown_in_room`]).
     pub flag_23c: bool,
-    /// Its vtable slot 0x6C answers true (selectable now).
+    /// The slot 0x6C of its `+0x70` holder answers true: `CCObject::IsActive` (0x00699FA0,
+    /// [`crate::world::Object::is_active`]).
     pub selectable: bool,
     /// `World::DistanceToCamera` (0x007C4E20).
     pub distance_to_camera: f32,
@@ -901,6 +902,45 @@ mod tests {
     #[test]
     fn hostile_rule_accepts_when_every_check_passes() {
         assert!(creature(1, 0).accepts(TargetRule::Hostile));
+    }
+
+    /// 0x0070EF3E tests the kind against 0 alone, and no type byte follows: an item, whose kind `GetPrimaryActionKind`
+    /// (0x0070CAD0) gives as 7, is a hostile candidate.
+    #[test]
+    fn hostile_rule_takes_an_item_by_its_kind() {
+        use crate::interface::explore_actions::{KIND_ITEM, get_primary_action_kind};
+        use crate::world::ObjectType;
+        let mut w = crate::World::default();
+        let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let kind = get_primary_action_kind(&w, &NoData, item);
+        assert_eq!(kind, KIND_ITEM);
+        let mut c = creature(item, 0);
+        c.is_creature = false;
+        c.has_primary_action = kind != 0;
+        assert!(c.accepts(TargetRule::Hostile));
+    }
+
+    /// 0x0070EF54 calls slot 0x6C of the +0x70 holder, `CCObject::IsActive` (0x00699FA0): an object not active, or active
+    /// with its deactivation pending, is no candidate, whatever its kind.
+    #[test]
+    fn hostile_rule_asks_is_active_of_the_object() {
+        use crate::world::ObjectType;
+        let mut w = crate::World::default();
+        let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let id = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let candidate = |w: &crate::World| Candidate {
+            selectable: w.get(id).unwrap().is_active(),
+            ..creature(id, 0)
+        };
+        w.get_mut(id).unwrap().active = true;
+        w.get_mut(id).unwrap().deactivating = false;
+        assert!(candidate(&w).accepts(TargetRule::Hostile));
+        w.get_mut(id).unwrap().deactivating = true;
+        assert!(!candidate(&w).accepts(TargetRule::Hostile));
+        w.get_mut(id).unwrap().deactivating = false;
+        w.get_mut(id).unwrap().active = false;
+        assert!(!candidate(&w).accepts(TargetRule::Hostile));
     }
 
     /// A placeable-like candidate: not a creature, with a primary action, passing every other check.

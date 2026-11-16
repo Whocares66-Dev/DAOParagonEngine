@@ -16,9 +16,11 @@
 //! No key sends these messages: neither keymap.gda nor `RegisterActions` binds one of the six (Tab is `HighlightObjects`),
 //! so they come from whatever writes a [`KeyMessage`] (the remote control, the interface's messages, a pad's binding).
 //!
-//! The primary action kind (0x0070CAD0) of a creature or a placeable is the core's, through [`creature_kind`].
-//! INFERRED (#169): the object's slot 0x6C ("selectable now") taken as
-//! active and interactive; +0x23C as not hidden; the object's position taken as its origin. Not ported of
+//! The primary action kind (0x0070CAD0) of an object is the core's, through [`creature_kind`]; the slot 0x6C of its +0x70
+//! holder is `CCObject::IsActive` (0x00699FA0, `Object::is_active`); +0x23C is its shown-in-room flag
+//! (`Object::shown_in_room`), a placeable's given as its rooms in view ([`crate::input::controls::placeable_in_view`]:
+//! `CCPlaceable::UpdateRoomVisibility` 0x0074D8C0 is not ported, see `paragon_core::use_rules::can_glow`).
+//! INFERRED (#169): the object's position taken as its origin. Not ported of
 //! `SelectTarget`: the byte +0x6EC kept while input 0x46 or 0x3D is down, which nothing reads (it is written by `SelectTarget` and the
 //! constructor and the mode's copy, and is read by no function of the mode). `SelectTarget`'s other
 //! effects are [`select_target`]'s: the "targeted" console line (logged, as the console is: there is no console window), the hover
@@ -121,9 +123,11 @@ fn request(text: &str) -> Option<(TargetRule, i32)> {
 pub fn cycle(
     mut messages: MessageReader<KeyMessage>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
-    objects: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    objects: Query<(&ScriptObject, &GlobalTransform)>,
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    rooms: Res<crate::world::rooms::RoomVisibility>,
     mut selected: ResMut<SelectedTarget>,
 ) {
     let asks: Vec<(TargetRule, i32)> = messages
@@ -146,19 +150,17 @@ pub fn cycle(
     // `AreaObjectsIterator::CollectCandidates` (0x007C5430): only the controlled creature's area's objects.
     let in_area = paragon_core::AreaObjectsIterator::new(w).collect_candidates(w);
     let mut candidates: Vec<Candidate> = Vec::new();
-    for (object, at, visibility) in &objects {
+    for (object, at) in &objects {
         let id = object.0;
         if !in_area.contains(&id) || candidates.iter().any(|c| c.id == id) {
             continue;
         }
         let Some(o) = w.get(id) else { continue };
+        // The rules ask the type themselves where they ask it: the hostile's (0x0070EF20) reads no type byte, so whatever
+        // has a primary action kind is its candidate.
         let is_creature = o.kind == paragon_core::ObjectType::Creature;
-        if !is_creature && o.kind != paragon_core::ObjectType::Placeable {
-            continue;
-        }
-        let interactive = crate::render::glow::interactive(o);
-        // `GetPrimaryActionKind` (0x0070CAD0, called at 0x0070EF2A and 0x0070EFAA) is not 0: the core's kind for either type,
-        // a placeable's 8 only where it is active and offers an action.
+        // `GetPrimaryActionKind` (0x0070CAD0, called at 0x0070EF2A and 0x0070EFAA) is not 0: the core's kind for any type,
+        // a placeable's 8 only where it is interactive and offers an action.
         let dialog = is_creature && paragon_core::conversation::conversation_resref(w, id).is_some();
         let has_primary_action = creature_kind(w, &install.0, id, dialog) != 0;
         let position = at.translation();
@@ -176,8 +178,15 @@ pub fn cycle(
                 .map_or(0, |(p, _)| p.x as i32),
             is_creature,
             has_primary_action,
-            flag_23c: *visibility != Visibility::Hidden,
-            selectable: interactive,
+            // +0x23C (0x0070BFBB, 0x0070EF42, 0x0070EFC8): the shown-in-room flag, a placeable's as its rooms in view.
+            flag_23c: match o.kind {
+                paragon_core::ObjectType::Placeable => {
+                    crate::input::controls::placeable_in_view(w, ground.as_deref(), &rooms, id)
+                }
+                _ => o.shown_in_room,
+            },
+            // Slot 0x6C of the +0x70 holder (0x0070BFCD, 0x0070EF54, 0x0070EFDA): `CCObject::IsActive` (0x00699FA0).
+            selectable: o.is_active(),
             distance_to_camera: eye.translation().distance(position),
             on_screen,
         });
