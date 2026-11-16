@@ -4223,6 +4223,91 @@ mod tests {
         assert_eq!(w.get(hero).unwrap().locals.ints.get("moved"), Some(&1));
     }
 
+    /// The events a move click queued, as (kind, creator, target), in order (no scripts given: `order_received`'s event
+    /// waits on the queue).
+    fn click_events(w: &mut World, point: Vec3) -> Vec<(i32, u32, u32)> {
+        w.take_due_for_test();
+        move_click(&mut commands(w), point, None);
+        w.take_due_for_test()
+            .into_iter()
+            .map(|(_, e)| (e.kind, e.creator, e.target))
+            .collect()
+    }
+
+    /// `GameModeExplore::MoveTo` (0x0070BE80): no creature behind the id (`GetCreatureById` null, `0070beac JZ 0x0070beea`)
+    /// is no move and no order received.
+    #[test]
+    fn move_to_0x0070be80_no_creature_does_nothing() {
+        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        w.party_state.selection.clear();
+        let events = click_events(&mut w, Vec3::new(0.0, 10.0, 0.0));
+        assert!(events.is_empty());
+        assert_eq!(goal(&w, w.hero()), None);
+        assert_eq!(goal(&w, f[0]), None);
+    }
+
+    /// `GameModeExplore::MoveTo` (0x0070BE80): a dead creature (slot 0x1D0 answering nonzero, `0070bebc JNZ 0x0070beea`) is
+    /// given no move, nor any of the party, and no ORDER_RECEIVED runs.
+    #[test]
+    fn move_to_0x0070be80_a_dead_creature_does_nothing() {
+        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.set_dead_for_test(hero, true);
+        let events = click_events(&mut w, Vec3::new(0.0, 10.0, 0.0));
+        assert!(events.is_empty());
+        assert_eq!(goal(&w, hero), None);
+        assert_eq!(goal(&w, f[0]), None);
+    }
+
+    /// `GameModeExplore::MoveTo` (0x0070BE80) -> `PlayerSteering::MoveToPoint` (`0070becd CALL 0x00764020`): a living
+    /// controlled creature is ordered to the point, run 1 (0x00764122).
+    #[test]
+    fn move_to_0x0070be80_a_living_creature_is_moved_to_the_point_running() {
+        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let p = Vec3::new(0.0, 10.0, 0.0);
+        click_events(&mut w, p);
+        let c = w.get(hero).unwrap().commands.front().unwrap().clone();
+        assert_eq!(c.kind, MOVE_TO_LOCATION);
+        assert_eq!(c.location.unwrap().position, p);
+        assert!(c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN));
+    }
+
+    /// `GameModeExplore::MoveTo` (0x0070BE80): `Orders::OrderReceived(creature, -1)` (`0070bed7 CALL 0x007f6370`) follows the
+    /// steering's move whatever it answered: a repeat the steering drops (the same point within the second, 0x0076406F) still
+    /// raises ORDER_RECEIVED, creator the creature, target none.
+    #[test]
+    fn move_to_0x0070be80_the_order_is_received_even_when_the_steering_drops_the_click() {
+        use crate::interface::explore_actions::ORDER_RECEIVED;
+        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let p = Vec3::new(0.0, 10.0, 0.0);
+        let received = (ORDER_RECEIVED, hero, crate::vm::value::OBJECT_INVALID);
+        assert!(click_events(&mut w, p).contains(&received));
+        w.get_mut(hero).unwrap().commands.clear();
+        w.get_mut(hero).unwrap().current = None;
+        let again = click_events(&mut w, p);
+        assert_eq!(goal(&w, hero), None, "the repeat ordered nothing");
+        assert_eq!(again, [received]);
+    }
+
+    /// `GameModeExplore::MoveTo` (0x0070BE80): the steering's move (`0070becd`) comes before the order received (`0070bed7`):
+    /// the move's PLAYER_COMMAND_ADDED is raised ahead of ORDER_RECEIVED.
+    #[test]
+    fn move_to_0x0070be80_the_move_is_queued_before_the_order_is_received() {
+        use crate::interface::explore_actions::ORDER_RECEIVED;
+        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let kinds: Vec<i32> = click_events(&mut w, Vec3::new(0.0, 10.0, 0.0))
+            .into_iter()
+            .filter(|e| e.1 == hero || e.2 == hero)
+            .map(|e| e.0)
+            .collect();
+        let added = kinds.iter().position(|&k| k == crate::PLAYER_COMMAND_ADDED);
+        let received = kinds.iter().position(|&k| k == ORDER_RECEIVED);
+        assert!(added.is_some() && received.is_some() && added < received, "{kinds:?}");
+    }
+
     /// A click in a world of one follower, all selected, the hero standing at the origin: its order, if any.
     fn clicked(w: &mut World, point: Vec3) -> Option<(i32, Vec3, bool)> {
         let hero = w.hero();
