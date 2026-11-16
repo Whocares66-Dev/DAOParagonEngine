@@ -378,6 +378,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005534C0,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::PhysicsSpriteParticle>::Update,changed,True,False,b4-1113-094026-17176,10.56,17.3
 0x00554280,GraphicsStructures::PhysicsSpriteParticle::OnContact,changed,True,False,b4-1113-094026-17176,3.28,8.6
 0x00555820,GraphicsStructures::CreateWithRenderDevice,same,False,False,b1-1113-014920-46964,0.48,0.9
+0x0055A970,GraphicsStructures::ObjectNodeMesh::SetTintColor,changed,True,,b10-1115-222340-7880,2.92,6.4
 0x0055B450,Stub::GetByte_0x48,changed,False,False,b2-1112-234550-10424,0.79,2.8
 0x0055B460,Stub::GetByte_0x1C9,changed,True,False,b5-1113-021815-40724,1.06,2.0
 0x0055B540,GraphicsStructures::ObjectNodeMesh::ApplyMorph,changed,True,True,b2-1113-145652-18144,2.41,11.9
@@ -588,6 +589,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0060BA20,GUI::DragonAgeGUISystem::HandleMessage_TestSoundSetMessage,changed,True,,fork-guisystem,,
 0x0060BA80,GUI::DragonAgeGUISystem::ShowPendingDialogBox,changed,True,False,b4-1112-213158-10424,5.66,10.4
 0x0060BB60,GUI::DragonAgeGUISystem::HandleMessage_ShowDialogBoxMessage,same,False,,fork-guisystem,,
+0x0060BBC0,GUI::DragonAgeGUISystem::SetDefaultCursorName,changed,True,,b3-1115-223851-7880,0.97,2.2
 0x0060BC60,GUI::DragonAgeGUISystem::OnGameModeChanged,changed,False,,b9-1115-152555-7880,0.46,1.6
 0x0060BDE0,GUI::DragonAgeGUISystem::ClampToMapRadius,changed,True,False,b2-1112-205952-10424,2.18,8.0
 0x0060C670,GUI::DragonAgeGUISystem::HandleMessage_ShowContainerGUIMessage,changed,True,False,b5-1112-204331-10424,2.18,4.8
@@ -1530,6 +1532,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0068CC60,GUI::InvokeConversationOnNPCLineFinished,changed,True,,b9-1115-185903-7880,1.66,3.1
 0x0068CCF0,GameModeDialog::IsPointInBounds,changed,False,,b9-1115-182057-7880,2.89,1.1
 0x0068CD50,GameModeDialog::UpdateCursorShape,changed,False,,b11-1115-193923-7880,0.2,0.7
+0x0068CD80,GameModeDialog::GetReplyIconLabel,changed,False,,b3-1115-223851-7880,0.28,1.0
 0x0068CEE0,GameModeDialogData::Create,changed,False,,b9-1115-122620-40452,1.0,1.9
 0x0068CFA0,GetHeroCreature,changed,False,,b11-1115-152322-7880,4.43,1.5
 0x0068D020,GameModeDialog::QueueReply,changed,True,,b9-1115-185903-7880,8.95,3.1
@@ -1545,8 +1548,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0068F420,GameModeDialog::ResetConversationState,changed,False,,b3-1115-103231-49640,0.77,1.9
 0x0068F6B0,GameModeDialog::DeactivateHostiles,changed,True,,b3-1115-112943-49640,1.45,3.7
 0x0068F7A0,GameModeDialog::ReactivateHostiles,changed,True,,b1-1115-083101-49640,1.47,2.9
+0x0068FA70,GameModeDialog::InitDepthOfField,changed,True,,b3-1115-223851-7880,3.8,7.2
 0x0068FDA0,GameModeDialog::AcceptData,changed,False,,b4-1115-190131-7880,0.62,2.2
 0x0068FE40,GameModeDialog::Enter,changed,True,,b2-1115-102348-49640,2.44,6.8
+0x00690810,GameModeDialog::AddResponse,changed,False,,b3-1115-223851-7880,0.38,1.2
 0x00690B70,GameModeDialog::ShowResponses,changed,True,,b4-1115-190131-7880,2.08,5.1
 0x006910D0,GameModeDialog::Leave,changed,False,,b1-1115-083101-49640,1.7,5.1
 0x006913E0,GameModeDialog::BeginConversation,changed,False,,b4-1115-190131-7880,1.14,2.3
@@ -1568,6 +1573,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006946E0,GameMode::OnPausedChanged,same,False,,b4-1115-092328-49640,0.28,0.7
 0x00694730,GameMode::UpdateInputContext,changed,True,,b9-1115-200932-7880,1.04,2.3
 0x00694800,GameMode::UpdateCursorShape,changed,True,,b11-1115-193923-7880,1.15,2.7
+0x00694880,GameMode::UpdateIdleCursor,changed,False,,b3-1115-223851-7880,0.65,1.2
 0x00694990,GetControlledCreature,changed,False,,b2-1115-102348-49640,0.23,1.3
 0x006949C0,GameModeController::RequestCameraReset,changed,False,,b2-1115-220855-7880,0.39,1.2
 0x00694AE0,GameMode::Enter,changed,True,,b2-1115-102348-49640,3.56,8.5
@@ -2311,6 +2317,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070BE80,GameModeExplore::MoveTo,changed,False,,b12-1115-163341-7880,0.87,2.2
 0x0070BF00,GameModeExplore::ClearCursorLookTarget,changed,False,,b11-1115-193923-7880,0.27,1.0
 0x0070BFA0,GameModeExplore::IsCreatureTargetCandidate,changed,False,,b10-1115-161126-7880,0.23,0.8
+0x0070C040,GameModeExplore::SetHoverObject,changed,False,,b10-1115-222340-7880,0.82,2.1
 0x0070C0E0,GameModeExplore::HandleMessage_CenterOnMainPartyMemberMessage,changed,False,,b8-1115-211005-7880,0.27,1.1
 0x0070C100,GameModeExplore::HandleMessage_CenterOnObjectUnderCursorMessage,changed,True,,b8-1115-211005-7880,0.92,2.6
 0x0070C140,GameModeExplore::HandleMessage_CenterOnObjectMessage,changed,False,,b8-1115-211005-7880,0.21,0.7
@@ -2323,6 +2330,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070CC50,GameModeExplore::GetSecondaryActionKind,changed,True,,b12-1115-220136-7880,1.59,2.9
 0x0070CDA0,GameModeExplore::GetObjectCursorName,changed,True,,b11-1115-193923-7880,6.09,12.0
 0x0070D030,GameModeExplore::SelectTarget,changed,True,,b3-1115-155639-7880,1.62,3.1
+0x0070D170,GameModeExplore::UpdateHoverObject,changed,True,,b10-1115-222340-7880,3.03,5.2
+0x0070D2B0,GameModeExplore::RefreshObjectGlow,changed,False,,b10-1115-222340-7880,1.14,2.4
+0x0070D410,GameModeExplore::ClearAllGlow,changed,False,,b10-1115-222340-7880,1.25,4.6
 0x0070D650,GameModeExplore::HandleMessage_ActivateLinearTargetModeMessage,changed,True,,b3-1115-155639-7880,1.07,2.1
 0x0070D680,GameModeExplore::HandleMessage_ActivateAnalogTargetModeMessage,changed,True,,b3-1115-155639-7880,1.2,2.4
 0x0070E820,GameModeExplore::Enter,changed,True,,b1-1115-101455-49640,6.74,15.1

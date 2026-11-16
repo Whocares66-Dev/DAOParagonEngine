@@ -695,6 +695,8 @@ mod tests {
     fn update_idle_cursor_0x00694880_keeps_hiding_every_still_frame() {
         let mut idle = Idle::default();
         idle.enter(1, (9, 9));
+        // The enter seeds the idle time with exactly the hide time (0x00694BE0): one frame takes it over.
+        assert_eq!(idle.step((9, 9), 0.1), Some("hidden_cursor"));
         for _ in 0..5 {
             assert_eq!(idle.step((9, 9), 0.0), Some("hidden_cursor"));
         }
