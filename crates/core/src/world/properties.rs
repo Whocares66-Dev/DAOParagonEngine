@@ -290,12 +290,6 @@ fn loads_own_property(world: &World, property: i32) -> bool {
             .is_some_and(|rows| holds_no_property(rows, property))
 }
 
-/// Whether a property id is in the creature's own first vector (below 1000), as a save's list 0x3FDE keeps it; the heroic ones
-/// (1000 and up) are the list 0x3FDF's.
-pub fn is_own_property(property: i32) -> bool {
-    property < HEROIC_FIRST
-}
-
 /// The three property vectors `CreatureProperties::WriteToSave` (0x00797000) hands `WriteToSaveList`, each with its list
 /// of the save: the creature's own (list 0x3FDE), its heroic one (+0x10, list 0x3FDF) and, for the hero alone, the
 /// party-wide `s_partyProperties` (0x00C3896C, list 0x3FE0).
