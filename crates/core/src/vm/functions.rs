@@ -7198,7 +7198,9 @@ mod tests {
         assert_eq!(world.get(module).map(|o| o.kind), Some(ObjectType::Module));
     }
 
-    /// The command object's caller (+8) is not read: every caller is answered the same id.
+    /// The id comes from `CClientExoApp::GetModule` (0x0066985A) and the module's +4 attribute (0x00669866) alone; the
+    /// handler takes nothing from its command object (ECX is loaded from 0x00C327EC at 0x00669850): every caller is
+    /// answered the same id.
     #[test]
     fn get_module_0x00669850_is_the_same_whoever_calls() {
         let (mut w, area) = crate::test_support::world();

@@ -8484,7 +8484,8 @@ mod get_m2da_rows_tests {
         assert_eq!(got, [Value::Int(99), objects(&[c])]);
     }
 
-    /// 0x0066E5EC-0x0066E610: a popped mask is its highest set bit's type, floor(log2) + 1; the lower bits are not read.
+    /// 0x0066E5EC-0x0066E610: a popped mask becomes the type truncate(ln(mask) / ln(2)) + 1, its highest set bit's, so a
+    /// mask with a lower bit added asks for the same type as its highest bit alone.
     #[test]
     fn get_team_0x0066e570_a_combined_mask_asks_for_its_highest_type() {
         let (mut w, area) = world();
