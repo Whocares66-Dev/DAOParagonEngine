@@ -224,9 +224,16 @@ impl Quat {
     }
 
     /// `Quaternion::Yaw` (0x004EE310), degrees: atan2(-2(xy - wz), 1 - 2(x² + z²)) (the double -2.0 at 0x00AF2660), the
-    /// bearing of the turned +Y, as `Vector3::ToAngle` of `GetYAxis`.
+    /// bearing of the turned +Y. Unlike `GetYAxis` (0x004CBD30) the exe keeps the products, the difference and the sum on
+    /// the x87 stack and rounds each argument to a float only once (0x004EE32C, 0x004EE346); the atan2 (`_CIatan2`
+    /// 0x008E893A) is rounded to a float (0x004EE353), then multiplied by the double at 0x00AF0E50
+    /// ([`DEGREES_PER_RADIAN`]) and rounded again (0x004EE361).
     pub fn yaw(self) -> f32 {
-        self.y_axis().to_angle()
+        let [x, y, z, w] = [self.x, self.y, self.z, self.w].map(f64::from);
+        let across = ((x * y - w * z) * -2.0) as f32;
+        let along = (1.0 - (x * x + z * z) * 2.0) as f32;
+        let radians = f64::from(across).atan2(f64::from(along)) as f32;
+        (f64::from(radians) * DEGREES_PER_RADIAN) as f32
     }
 
     /// `Quaternion::Pitch` (0x004EE370), degrees: the elevation of the turned +Y (`GetYAxis` 0x004CBD30, then atan2(z,
@@ -1031,5 +1038,69 @@ mod tests {
             -0.5 * nan.w + a.w * 0.5,
             "a dot that does not compare takes the straight line, its end negated"
         );
+    }
+
+    /// `Quaternion::Yaw` 0x004EE310 as the exe computes it: each atan2 argument kept wide and rounded to a float once
+    /// (0x004EE32C, 0x004EE346), the atan2 rounded to a float (0x004EE353), times the double at 0x00AF0E50 rounded again.
+    fn exe_yaw(q: Quat) -> f32 {
+        let [x, y, z, w] = [q.x, q.y, q.z, q.w].map(f64::from);
+        let across = ((x * y - w * z) * -2.0) as f32;
+        let along = (1.0 - (x * x + z * z) * 2.0) as f32;
+        let radians = f64::from(across).atan2(f64::from(along)) as f32;
+        (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+    }
+
+    /// 0x004EE310: the identity has no yaw.
+    #[test]
+    fn the_identity_has_no_yaw() {
+        assert_eq!(Quat::IDENTITY.yaw(), 0.0);
+    }
+
+    /// 0x004EE310: a turn about +z alone is its own yaw in degrees, counterclockwise positive.
+    #[test]
+    fn a_turn_about_z_alone_is_its_yaw() {
+        for a in [90.0_f32, -90.0, 30.0, -150.0, 179.0] {
+            let q = Quat::from_rotation_z(degrees_to_radians(a));
+            assert!((q.yaw() - a).abs() < 1e-3, "{a}: {}", q.yaw());
+        }
+    }
+
+    /// 0x004EE310: atan2(-2(xy - wz), 1 - 2(x² + z²)) times [`DEGREES_PER_RADIAN`], with the exe's roundings.
+    #[test]
+    fn the_yaw_rounds_each_argument_once_then_the_atan2_then_the_degrees() {
+        for q in [
+            Quat::from_xyzw(0.3, -0.2, 0.5, 0.78).normalize(),
+            Quat::from_xyzw(0.1, 0.7, -0.3, 0.2).normalize(),
+            Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44),
+            Quat::from_yaw_pitch_roll(33.3, -12.7, 81.9),
+        ] {
+            assert_eq!(q.yaw(), exe_yaw(q), "{q:?}");
+        }
+    }
+
+    /// 0x004EE310 does not normalize: (0, 0, 1, 1) reads atan2(2, -1), not the 90 degrees of its unit form.
+    #[test]
+    fn the_yaw_is_taken_of_the_quaternion_as_given() {
+        let raw = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
+        let radians = 2.0f64.atan2(-1.0) as f32;
+        assert_eq!(raw.yaw(), (f64::from(radians) * DEGREES_PER_RADIAN) as f32);
+        assert!((raw.normalize().yaw() - 90.0).abs() < 1e-3);
+    }
+
+    /// 0x004EE310 reads the bearing of the turned +y: a pitch inside a quarter turn and any roll after the yaw
+    /// (`FromYawPitchRoll` 0x004EE200) leave it.
+    #[test]
+    fn a_pitch_and_a_roll_after_the_yaw_leave_it() {
+        for (yaw, pitch, roll) in [(30.0, 20.0, 10.0), (-150.0, -60.0, 75.0), (100.0, 85.0, -120.0)] {
+            let q = Quat::from_yaw_pitch_roll(yaw, pitch, roll);
+            assert!((q.yaw() - yaw).abs() < 1e-2, "{yaw} {pitch} {roll}: {}", q.yaw());
+        }
+    }
+
+    /// 0x004EE310: a half turn about +z gives xy - wz = +0, times -2.0 (0x00AF2660) a -0, so atan2(-0, -1) is -180 degrees.
+    #[test]
+    fn a_half_turn_about_z_is_minus_a_half_turn() {
+        let half = (std::f64::consts::PI as f32 as f64 * DEGREES_PER_RADIAN) as f32;
+        assert_eq!(Quat::from_xyzw(0.0, 0.0, 1.0, 0.0).yaw(), -half);
     }
 }
