@@ -5042,11 +5042,11 @@ mod tests {
 
     /// Fixture: a table 289 entry keeping `exact` (its AllowedList name), any clip under `prefix*`, and idling on `idle`.
     fn hack_entry(exact: &str, prefix: &str, idle: &str) -> AniHack {
-        let mut hack = AniHack::default();
-        hack.add(exact);
-        hack.add(&format!("{prefix}*"));
-        hack.idle = idle.to_owned();
-        hack
+        let mut entry = AniHack::default();
+        entry.add(exact);
+        entry.add(&format!("{prefix}*"));
+        entry.idle = idle.to_owned();
+        entry
     }
 
     /// Fixture: the actions' clips as `apply_follower_ani_hack` takes them, None for an action that is not an animation.
@@ -5058,8 +5058,8 @@ mod tests {
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_strips_an_actor_with_an_entry_whatever_its_pose() {
         let entry = hack_entry("a", "b", "idle");
-        let hack = apply_follower_ani_hack(Some(&entry), false, false, None, clips(&[Some("x.ani")]));
-        assert_eq!(hack.map(|h| h.removed), Some(vec![true]));
+        let applied = apply_follower_ani_hack(Some(&entry), false, false, None, clips(&[Some("x.ani")]));
+        assert_eq!(applied.map(|h| h.removed), Some(vec![true]));
     }
 
     /// `ApplyFollowerAniHack` (0x007E33C0): with no entry, only an actor with a pose (+0x450), PoseHumanoid (+0x451) and an
@@ -5082,14 +5082,14 @@ mod tests {
     /// (0x007E34ED to `RemoveAt` 0x007E35E6), and no action of another type.
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_with_no_entry_removes_every_animation() {
-        let hack = apply_follower_ani_hack(
+        let applied = apply_follower_ani_hack(
             None,
             true,
             true,
             Some(false),
             clips(&[Some("a.ani"), None, Some("cs_b.ani")]),
         );
-        assert_eq!(hack.unwrap().removed, vec![true, false, true]);
+        assert_eq!(applied.unwrap().removed, vec![true, false, true]);
     }
 
     /// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip is exactly an allowed name, lower-cased with
@@ -5097,14 +5097,14 @@ mod tests {
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_keeps_an_exact_allowed_clip() {
         let entry = hack_entry("MH.Wave", "zz", "idle");
-        let hack = apply_follower_ani_hack(
+        let applied = apply_follower_ani_hack(
             Some(&entry),
             false,
             false,
             None,
             clips(&[Some("mh.wave.ani"), Some("MH.Wave.ani"), Some("mh.wave")]),
         );
-        assert_eq!(hack.unwrap().removed, vec![false, true, true]);
+        assert_eq!(applied.unwrap().removed, vec![false, true, true]);
     }
 
     /// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip begins with one of its prefixes in any case
@@ -5113,14 +5113,14 @@ mod tests {
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_keeps_a_clip_under_a_prefix_in_any_case() {
         let entry = hack_entry("zz", "cs_", "idle");
-        let hack = apply_follower_ani_hack(
+        let applied = apply_follower_ani_hack(
             Some(&entry),
             false,
             false,
             None,
             clips(&[Some("CS_shale.ani"), Some("cs"), Some("x_cs_a.ani")]),
         );
-        assert_eq!(hack.unwrap().removed, vec![false, true, true]);
+        assert_eq!(applied.unwrap().removed, vec![false, true, true]);
     }
 
     /// `ApplyFollowerAniHack` (0x007E33C0): with an entry, every other animation is removed (0x007E35DB to `RemoveAt`), and the
@@ -5128,7 +5128,7 @@ mod tests {
     #[test]
     fn apply_follower_ani_hack_0x007e33c0_with_an_entry_removes_the_rest_of_the_animations() {
         let entry = hack_entry("wave", "cs_", "idle");
-        let hack = apply_follower_ani_hack(
+        let applied = apply_follower_ani_hack(
             Some(&entry),
             false,
             false,
@@ -5141,7 +5141,7 @@ mod tests {
                 Some("more.ani"),
             ]),
         );
-        assert_eq!(hack.unwrap().removed, vec![true, false, false, false, true]);
+        assert_eq!(applied.unwrap().removed, vec![true, false, false, false, true]);
     }
 
     /// `ApplyFollowerAniHack` (0x007E33C0): the stripped actor's loop (+0x478) is its entry's IdleAnimation, else `pause`

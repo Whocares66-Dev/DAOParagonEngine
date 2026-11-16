@@ -147,7 +147,7 @@ const SET_FOG: u8 = ActionKind::SetFog as u8;
 /// (SetOrientationInStage, storeBase 1; DAOLib dev/CUTSCENES.md, "The curve's slope").
 #[cfg(test)]
 const ORIENTATION_FOLLOWS_CURVE: u8 = ActionKind::OrientationFollowsCurve as u8;
-/// An animation action the follower animation hack took off its actor's list (0x004A62E0 at 0x007E35E6), kept in its place
+/// An animation action `ApplyFollowerAniHack` took off its actor's list (0x004A62E0 at 0x007E35E6), kept in its place
 /// so the others' indices stand: of no type played here.
 const STRIPPED: u8 = u8::MAX;
 
@@ -2826,7 +2826,7 @@ fn prepare(
                 .and_then(|c| c.number())
                 .is_some_and(|p| p != 0.0)
         });
-        let hack = apply_follower_ani_hack(
+        let applied = apply_follower_ani_hack(
             entry,
             playing.cut.actors[i].pose.is_some(),
             playing.cut.actors[i].pose_humanoid,
@@ -2836,7 +2836,7 @@ fn prepare(
                     .then(|| install.0.tree_node_clip(&tree_name, &x.animation).unwrap_or_default())
             }),
         );
-        if hack.is_some() && !acted.state.pose.stripped {
+        if applied.is_some() && !acted.state.pose.stripped {
             // `ApplyFollowerAniHack` (0x007E33C0, at 0x007E3CED) runs before the bind's `UpdatePoseTransition` (0x007E3CF4):
             // the transition is made again from the record as the bind found it, with +0x4DF set.
             let mut found = acted.record_found;
@@ -2848,9 +2848,9 @@ fn prepare(
                 *record = found;
             }
         }
-        if let Some(hack) = &hack {
+        if let Some(applied) = &applied {
             playing.plain = None;
-            for (x, &removed) in playing.cut.actors[i].actions.iter_mut().zip(&hack.removed) {
+            for (x, &removed) in playing.cut.actors[i].actions.iter_mut().zip(&applied.removed) {
                 if removed {
                     x.kind_type = STRIPPED;
                 }
@@ -2921,9 +2921,9 @@ fn prepare(
                 None => warn!("cutscene {}: {tree_name} has no {}", playing.name, x.animation),
             }
         }
-        if let Some(hack) = &hack {
+        if let Some(applied) = &applied {
             // Its pose gives way to the entry's IdleAnimation, `pause` with none (0x007E360C-0x007E3647).
-            let idle = hack.idle.as_str();
+            let idle = applied.idle.as_str();
             if let Some(file) = tree.and_then(|t| idle_clip(&install.0, t, idle)) {
                 let clip = node_of(file.clone(), &mut graph);
                 acted.pose = with_sounds(acted, &install.0, clip, &file);

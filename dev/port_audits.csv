@@ -441,7 +441,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00550030,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::GetKind,changed,False,False,b3-1113-043641-28440,4.62,8.7
 0x005502D0,GraphicsStructures::Object::GetFrameDelta,changed,False,,b5-1115-185816-7880,0.29,0.9
 0x00550370,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::RegisterPhysics,changed,True,True,b6-1113-044301-28440,2.26,15.2
-0x005506B0,GraphicsStructures::SetParticleVertexTangent,changed,True,,b8-1116-035840-38920,3.81,7.0
 0x00550860,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::FillQuadsStandardVertex,changed,True,,b9-1116-015402-38920,2.66,5.3
 0x00550D80,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::FillQuadsTangentVertex,changed,True,,b9-1116-015402-38920,2.53,2.4
 0x00551450,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::PhysicsSpriteParticle>::FillQuadsStandardVertex,changed,True,False,b3-1113-043641-28440,6.3,12.2
@@ -3884,7 +3883,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x008042D0,GUI::CharGenMorphConfig::Get,failed,True,False,b2-1113-013544-46964,2.49,10.0
 0x00804390,GUI::GUIPaperdoll::BuildTattooList,changed,False,True,b4-1112-201614-10424,1.93,3.9
 0x00804F60,GUI::GUIPaperdoll::SetTattooColor,changed,True,True,b4-1113-110947-18144,1.46,6.1
-0x00805F20,GUI::GUIPaperdoll::ReadSlidersFromRecipe,changed,True,,b11-1116-043218-38920,8.56,12.8
 0x00808040,GUI::GUIPaperdoll::ResetMorphEditor,changed,True,,b1-1116-035943-38920,5.29,9.3
 0x00808510,GUI::GUIPaperdoll::ApplySliderValues,changed,True,,b1-1116-035943-38920,3.72,6.8
 0x00809980,GUI::GUIPaperdoll::BuildMorphRecipe,changed,True,,b1-1116-035943-38920,3.56,6.8
