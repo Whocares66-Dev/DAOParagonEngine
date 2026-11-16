@@ -300,17 +300,12 @@ pub fn blend_value(parameter: u32, acc: [f32; 4], v: [f32; 4], total: f32, w: f3
 /// A colour byte's greatest value, which a tint's channels are shares of.
 const BYTE_MOST: f32 = 255.0;
 
-/// vfx_base's Tint as the row loader takes it (0x007E9EF2, 0x007EA5D5): `wcstoul(s, 0, 0)`, so decimal, `0x` hex or `0`
-/// octal, read as 0xAARRGGBB and made (R, G, B, A) / 255; none for 0.
+/// vfx_base's Tint as `CCVisualEffect::LoadFromRow` (0x007EA550) reads the text the row loader kept (0x007E9EF2):
+/// `String::WideToLong` (0x004C0990, CALL 0x007EA5C8; [`crate::vm::strings::wcstoul`]), so decimal, `0x` hex or `0`
+/// octal as far as its digits go, read as 0xAARRGGBB and made (R, G, B, A) / 255 (0x007EA5D5-0x007EA678); none for 0
+/// (JZ at 0x007EA5CF).
 pub fn tint_of(text: &str) -> Option<[f32; 4]> {
-    let s = text.trim();
-    let value = if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        u32::from_str_radix(hex, 16).ok()?
-    } else if s.len() > 1 && s.starts_with('0') {
-        u32::from_str_radix(&s[1..], 8).ok()?
-    } else {
-        s.parse::<u32>().ok()?
-    };
+    let value = crate::vm::strings::wcstoul(text);
     (value != 0).then(|| {
         let [a, r, g, b] = value.to_be_bytes();
         [r, g, b, a].map(|channel| f32::from(channel) / BYTE_MOST)
@@ -984,8 +979,34 @@ mod tests {
     #[test]
     fn load_from_row_0x007ea550_the_rows_tint_is_argb_over_255() {
         assert_eq!(tint_of("0x80FF0033"), Some([1.0, 0.0, 0.2, 128.0 / 255.0]));
-        assert_eq!(tint_of("0"), None);
-        assert_eq!(tint_of("0x0"), None);
+        assert_eq!(
+            tint_of("0xFF000000"),
+            Some([0.0, 0.0, 0.0, 1.0]),
+            "alpha alone is a tint"
+        );
+    }
+
+    /// 0x007EA5CF: a Tint read as 0 is none: a zero in any base, the empty text, and a text with no digits.
+    #[test]
+    fn load_from_row_0x007ea550_a_tint_of_zero_is_none() {
+        for text in ["0", "0x0", "00", "", "  ", "none"] {
+            assert_eq!(tint_of(text), None, "{text:?}");
+        }
+    }
+
+    /// 0x007EA5C8: the Tint text is read by `String::WideToLong` (0x004C0990, `wcstoul` of base 0): blanks skipped, decimal,
+    /// `0x` hex or `0` octal, as far as the digits go; a minus sign wraps and a value past 32 bits is the greatest.
+    #[test]
+    fn load_from_row_0x007ea550_the_rows_tint_is_read_as_wide_to_long() {
+        let blue = Some([0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(tint_of("255"), blue, "decimal");
+        assert_eq!(tint_of("0xff"), blue, "hex");
+        assert_eq!(tint_of("0XFF"), blue, "hex, capital prefix");
+        assert_eq!(tint_of("0377"), blue, "octal");
+        assert_eq!(tint_of(" \t255"), blue, "blanks before");
+        assert_eq!(tint_of("255 rest"), blue, "as far as the digits go");
+        assert_eq!(tint_of("-1"), Some([1.0; 4]), "a minus sign wraps");
+        assert_eq!(tint_of("4294967296"), Some([1.0; 4]), "past 32 bits");
     }
 
     /// 0x007EA5B4, 0x007EAA6E, 0x007EAA84: the params' tint wins over the row's; without it the row's; with neither none.
