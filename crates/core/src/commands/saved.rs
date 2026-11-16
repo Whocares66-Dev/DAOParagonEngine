@@ -935,6 +935,97 @@ mod tests {
         assert_eq!(world.get(hero).unwrap().resumed, Some(vec![sub]));
     }
 
+    /// The sub-action of a hero's wait loaded from `sub`, as the hero then holds it.
+    fn read_back(sub: Subaction) -> Subaction {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.load_commands(hero, Some(&saved_wait(3000)), &[], Some(vec![sub]));
+        let mut resumed = world.get(hero).unwrap().resumed.clone().expect("the list");
+        assert_eq!(resumed.len(), 1);
+        resumed.remove(0)
+    }
+
+    /// `SubAction::Read` (0x00744FC0) reads the type, field 0x415B, raw (GetRawDword at 0x00744FFE into +0x0).
+    #[test]
+    fn subaction_read_0x00744fc0_keeps_the_type_as_saved() {
+        for kind in [SUBACTION_WAIT, 0, 99] {
+            let sub = Subaction {
+                kind,
+                ..Subaction::default()
+            };
+            assert_eq!(read_back(sub).kind, kind);
+        }
+    }
+
+    /// `SubAction::Read` (0x00744FC0) makes the core byte, field 0x415C, a bool (SETNZ at 0x00745024): set and clear are kept.
+    #[test]
+    fn subaction_read_0x00744fc0_keeps_the_core_byte_as_a_bool() {
+        for flag in [true, false] {
+            let sub = Subaction {
+                flag,
+                ..Subaction::default()
+            };
+            assert_eq!(read_back(sub).flag, flag);
+        }
+    }
+
+    /// `SubAction::Read` (0x00744FC0) widens the interruptable byte, field 0x415D, with no sign (MOVZX at 0x0074503F): a
+    /// high byte stays the same unsigned value.
+    #[test]
+    fn subaction_read_0x00744fc0_keeps_the_interruptable_byte_unsigned() {
+        for interruptable in [0, 1, 200, 255] {
+            let sub = Subaction {
+                interruptable,
+                ..Subaction::default()
+            };
+            assert_eq!(read_back(sub).interruptable, interruptable);
+        }
+    }
+
+    /// `SubAction::Read` (0x00744FC0) reads the four millisecond dwords, fields 0x415E-0x4161, raw: none is rebased against
+    /// a clock, a negative one included.
+    #[test]
+    fn subaction_read_0x00744fc0_keeps_the_four_ms_fields_raw() {
+        let sub = Subaction {
+            elapsed_ms: 7,
+            last_ms: -3,
+            length_ms: 0,
+            delay_ms: 123_456,
+            ..Subaction::default()
+        };
+        let back = read_back(sub);
+        assert_eq!(
+            (back.elapsed_ms, back.last_ms, back.length_ms, back.delay_ms),
+            (7, -3, 0, 123_456)
+        );
+    }
+
+    /// `SubAction::Read` (0x00744FC0) reads the data, struct 0x4162, as saved where the save has it (`ReadFromSave` at
+    /// 0x007450E7), and leaves none where it has not (the JZ at 0x007450A3).
+    #[test]
+    fn subaction_read_0x00744fc0_reads_the_data_only_where_saved() {
+        let with = Subaction {
+            kind: SUBACTION_WAIT,
+            ints: vec![3000, 4],
+            flags: vec![false, true],
+            floats: vec![0.5],
+            objects: vec![9],
+            strings: vec!["a".into()],
+            vectors: vec![crate::math::Vec3::new(1.0, 2.0, 3.0)],
+            quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
+            ..Subaction::default()
+        };
+        assert_eq!(read_back(with.clone()), with);
+        let without = Subaction {
+            kind: SUBACTION_WAIT,
+            ..Subaction::default()
+        };
+        let back = read_back(without);
+        assert!(back.ints.is_empty() && back.flags.is_empty() && back.floats.is_empty());
+        assert!(back.objects.is_empty() && back.strings.is_empty());
+        assert!(back.vectors.is_empty() && back.quaternions.is_empty());
+    }
+
     /// `CurrentActionQueue::Read` (0x00747100) reads no command where reference 0x4150 is null (0x0074712C): none is under
     /// way, and the saved queue is all the object has.
     #[test]
