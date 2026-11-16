@@ -188,10 +188,38 @@ mod tests {
         assert!(!t.on && t.fading && t.fade == 0.0);
     }
 
+    /// Duration x 120 truncated (rounding control 0xC00 at 0x005B1C06, `FISTP` at 0x005B1C2B): 0.35 as a float is just
+    /// under, so 41 where a round makes 42; 0.5 is 60 exactly.
     #[test]
     fn a_durations_entries_are_chopped() {
-        // 0.35 as a float is just under, so 41 where a round makes 42 (0x005B1C06).
-        assert_eq!(WeaponTrail::new(0.35, 1.0).entries.len(), 41);
+        assert_eq!(WeaponTrail::new(0.35, 1.0).entries().len(), 41);
+        assert_eq!(WeaponTrail::new(0.5, 1.0).entries().len(), (0.5 * RATE) as usize);
+        assert_eq!(WeaponTrail::new(0.0, 1.0).entries().len(), 0);
+    }
+
+    /// The edge's length is the blueprint's segment length as given (0x005B1AFE-0x005B1B04).
+    #[test]
+    fn the_length_is_the_segment_length() {
+        assert_eq!(WeaponTrail::new(0.5, 0.75).length(), 0.75);
+    }
+
+    /// Every entry's two points start at zero (0x005B1CA3-0x005B1CC9).
+    #[test]
+    fn a_new_trails_entries_are_zero() {
+        let t = WeaponTrail::new(0.1, 1.0);
+        assert!(!t.entries().is_empty());
+        assert!(t.entries().iter().all(|e| *e == [Vec3::ZERO; 2]));
+    }
+
+    /// A new trail is off and not fading, so not drawn, until a switch turns it on (0x005B1A00).
+    #[test]
+    fn a_new_trail_starts_off() {
+        let mut t = WeaponTrail::new(0.1, 1.0);
+        assert!(!t.drawn_now());
+        t.switch(false, false);
+        assert!(!t.drawn_now(), "a switch off of an off trail does nothing");
+        t.switch(true, false);
+        assert!(t.drawn_now());
     }
 
     #[test]
