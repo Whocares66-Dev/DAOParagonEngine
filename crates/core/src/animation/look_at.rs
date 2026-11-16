@@ -1524,6 +1524,110 @@ mod tests {
         assert!(slow.angles().0 < yaw);
     }
 
+    /// Fixture: a part's settings with a range and limits of 90 degrees every way, the given speeds in degrees a second, a slow
+    /// angle of 10 degrees and a fast one of 25.
+    fn speed_config(min_speed: f32, max_speed: f32) -> PartConfig {
+        PartConfig::from_row(RawRow {
+            rows: [1, 2, 3],
+            min_yaw: -90.0,
+            max_yaw: 90.0,
+            min_pitch: -90.0,
+            max_pitch: 90.0,
+            min_speed,
+            max_speed,
+            slow_angle: 10.0,
+            fast_angle: 25.0,
+            max_allowed_yaw: 90.0,
+            max_allowed_pitch: 90.0,
+        })
+    }
+
+    /// The yaw a controller is at, in degrees.
+    fn yaw_degrees(c: &Controller) -> f32 {
+        c.angles().0.to_degrees()
+    }
+
+    /// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): each of the three controllers takes its own settings' MinSpeed and MaxSpeed
+    /// (settings +0x24, +0x28) times the multiplier (0x006C9F1A, 0x006C9F3B, 0x006C9F5E): the eyes, the head and the body,
+    /// flat at 10, 20 and 30 degrees a second, turn 10, 20 and 30 degrees in half a second at a multiplier of 2. A part whose
+    /// speeds differ has both scaled: its slow speed for a small turn, its fast one for a big one.
+    #[test]
+    fn set_turn_speed_multiplier_0x006c9f10_scales_each_parts_own_speeds() {
+        let mut p = Parts::new(
+            [
+                speed_config(10.0, 10.0),
+                speed_config(20.0, 20.0),
+                speed_config(30.0, 30.0),
+            ],
+            [Some(6.0); 3],
+        );
+        p.set_turn_speed_multiplier(2.0);
+        let target = turn_of((60f32.to_radians(), 0.0));
+        for (c, turned) in [(&mut p.eyes, 10.0), (&mut p.head, 20.0), (&mut p.body, 30.0)] {
+            c.update(0.5, target);
+            assert!(
+                (yaw_degrees(c) - turned).abs() < 1e-2,
+                "{} for {turned}",
+                yaw_degrees(c)
+            );
+        }
+        // Slow 10, fast 40: a 2 degree turn (inside the slow angle) goes at the slow speed, a 60 degree one (past the fast angle) at
+        // the fast speed, both doubled.
+        let mut small = Controller::new(speed_config(10.0, 40.0), Some(6.0));
+        small.set_turn_speed_multiplier(2.0);
+        small.update(0.01, turn_of((2f32.to_radians(), 0.0)));
+        assert!(
+            (yaw_degrees(&small) - 0.2).abs() < 5e-3,
+            "slow: {}",
+            yaw_degrees(&small)
+        );
+        let mut big = Controller::new(speed_config(10.0, 40.0), Some(6.0));
+        big.set_turn_speed_multiplier(2.0);
+        big.update(0.25, target);
+        assert!((yaw_degrees(&big) - 20.0).abs() < 1e-2, "fast: {}", yaw_degrees(&big));
+    }
+
+    /// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): the speeds are the settings' (read from [controller + 4] each call) times
+    /// the multiplier, so a second call replaces the first: 2 then 3 turns a 10 degree a second part 30 degrees in a second, not 60.
+    #[test]
+    fn set_turn_speed_multiplier_0x006c9f10_does_not_compound() {
+        let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
+        c.set_turn_speed_multiplier(2.0);
+        c.set_turn_speed_multiplier(3.0);
+        c.update(1.0, turn_of((60f32.to_radians(), 0.0)));
+        assert!((yaw_degrees(&c) - 30.0).abs() < 1e-2, "{}", yaw_degrees(&c));
+    }
+
+    /// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): each part's turn speed goes back to -1.0 (0x006C9F30, 0x006C9F4D,
+    /// 0x006C9F72), so the next update takes the speed its angle gives even below what the turn had reached: a part that reached
+    /// its fast 40 degrees a second goes on at its slow 10 for a small turn after the call, and at 40 without it.
+    #[test]
+    fn set_turn_speed_multiplier_0x006c9f10_forgets_the_turn_in_hand() {
+        let started = || {
+            let mut c = Controller::new(speed_config(10.0, 40.0), Some(6.0));
+            c.update(0.25, turn_of((60f32.to_radians(), 0.0)));
+            assert!((yaw_degrees(&c) - 10.0).abs() < 1e-2, "{}", yaw_degrees(&c));
+            c
+        };
+        let near = turn_of((12f32.to_radians(), 0.0));
+        let mut reset = started();
+        reset.set_turn_speed_multiplier(1.0);
+        reset.update(0.01, near);
+        let mut kept = started();
+        kept.update(0.01, near);
+        let start = yaw_degrees(&started());
+        assert!(
+            (yaw_degrees(&reset) - start - 0.1).abs() < 5e-3,
+            "reset: {}",
+            yaw_degrees(&reset) - start
+        );
+        assert!(
+            (yaw_degrees(&kept) - start - 0.4).abs() < 5e-3,
+            "kept: {}",
+            yaw_degrees(&kept) - start
+        );
+    }
+
     /// The body turns first, takes what its limits allow (45 degrees of yaw), and hands the rest to the head, which hands what it
     /// cannot take to the eyes: the three add up to the target.
     #[test]
