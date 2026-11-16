@@ -980,8 +980,8 @@ pub fn creature_kind(w: &paragon_core::World, install: &daolib_sys::Index, targe
 /// never deselects). Under 4 pixels it is a click (hud.rs `pick`). The outline is GraphicsStructures::SelectionBox, an
 /// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle (the GUI system keeps it at +0xDC, made by its constructor 0x00524240
 /// with the arguments 255, 204, 0, 255 and given out by `GUISystem::GetSelectionBox` 0x00524650). The list is the core's `rebuild_drag_selection`
-/// (`RebuildDragSelection` 0x007121E0); the press arms the drag as `BeginDragSelect` (0x0070BDB0) does (the dragging flag
-/// and the moved flag cleared, the box's corners both at the press). Inferred (#169): the colour's channel order; the gate at slot
+/// (`RebuildDragSelection` 0x007121E0); the 4 pixels across begin it as the core's `begin_drag_select` (`BeginDragSelect`
+/// 0x0070BDB0: the dragging flag set), its corners the core's `drag_select_corners`. Inferred (#169): the colour's channel order; the gate at slot
 /// 0x40 of [[app+0x114]+0x60] not ported.
 #[derive(Resource, Default)]
 pub struct DragBox {
@@ -1094,15 +1094,12 @@ pub(crate) fn drag_box(
     if let Some(at) = cursor
         && held
     {
-        // 0x00712450: begun when twice the horizontal distance exceeds 7 (4 pixels), the vertical not read.
-        drag.on |= (at.x - from.x).abs() * 2 > 7;
+        // `BeginDragSelect` (0x0070BDB0) from 0x00712594: the dragging flag, held until the release.
+        drag.on |= paragon_core::begin_drag_select(from.to_array(), at.to_array());
         if drag.on {
-            // The box's corners are the min and the max of the two points (0x00712450), ints; the outline and
-            // the projection take the window's logical pixels.
-            let (low, high) = (
-                pointer.logical(from.x.min(at.x), from.y.min(at.y)),
-                pointer.logical(from.x.max(at.x), from.y.max(at.y)),
-            );
+            // The box's corners (0x007126F2), ints; the outline and the projection take the window's logical pixels.
+            let ([lx, ly], [hx, hy]) = paragon_core::drag_select_corners(from.to_array(), at.to_array());
+            let (low, high) = (pointer.logical(lx, ly), pointer.logical(hx, hy));
             let w = &world.0;
             let mut taken: Vec<u32> = Vec::new();
             if let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) {

@@ -346,11 +346,12 @@ pub use party::names::{
     BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, PartyNames, background_defaults_index, set_hero as set_party_hero,
 };
 pub use party::selection::{
-    CHAR_RECORD_OPENED, DEFAULT_PLAYER, PARTY_MONEY_CHANGED, PICKER_TINT_COLOUR, PICKER_UNAVAILABLE_TINT, PickerEntry,
-    STAGE_NO_ROW_KEY, StoredItem, adjacent_member, announce_money, append_to_selection, attack_target,
-    char_record_opened, common_attack_target, controlled_area, create_hero, crust_step, current_area, event_passed,
-    forget_stored_item, gui_character_record_on_show, hero_template, is_object_in_member_room, load_from_savegame,
-    member_rooms, order_stage_entries, party_picker_entries, raise_entry_events, rebuild_drag_selection, refresh_tint,
+    CHAR_RECORD_OPENED, DEFAULT_PLAYER, DRAG_SELECT_BEGIN, PARTY_MONEY_CHANGED, PICKER_TINT_COLOUR,
+    PICKER_UNAVAILABLE_TINT, PickerEntry, STAGE_NO_ROW_KEY, StoredItem, adjacent_member, announce_money,
+    append_to_selection, attack_target, begin_drag_select, char_record_opened, common_attack_target, controlled_area,
+    create_hero, crust_step, current_area, drag_select_corners, event_passed, forget_stored_item,
+    gui_character_record_on_show, hero_template, is_object_in_member_room, load_from_savegame, member_rooms,
+    order_stage_entries, party_picker_entries, raise_entry_events, rebuild_drag_selection, refresh_tint,
     select_adjacent_character, select_all_controllable, selection_filtered, set_opening_poses, set_selection_list,
     set_tint, take_money_changed, update_selected_target_marker,
 };

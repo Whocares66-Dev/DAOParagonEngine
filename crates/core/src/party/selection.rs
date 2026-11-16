@@ -80,6 +80,33 @@ pub fn rebuild_drag_selection(
         .collect()
 }
 
+/// The most twice the select hold's horizontal distance from its start may be without a box (`UpdateDragSelect`
+/// 0x00712450: `CMP EAX, 0x7` at 0x00712589, `JLE` past the call at 0x0071258C).
+pub const DRAG_SELECT_BEGIN: i32 = 7;
+
+/// Whether the select hold, begun at `start` (`s_dragSelectStart` 0x00C36010) and now at `cursor`
+/// (`AxisPair(CursorPosition)` at 0x00712575), begins the box: `UpdateDragSelect` (0x00712450) calls
+/// `GameModeExplore::BeginDragSelect` (0x0070BDB0) once twice the horizontal distance exceeds [`DRAG_SELECT_BEGIN`] (4
+/// pixels); the vertical is not read (0x0071257A). BeginDragSelect sets the dragging flag (0x00C35E75), which holds until
+/// the release (0x00712613); the box it puts at the start (0x0070BDE3) is given its corners ([`drag_select_corners`]) in the
+/// same frame (0x00712654 -> 0x007126F2).
+///
+/// Left: the moved flag 0x00C35E76 it clears (0x0070BDBC), read only to set itself (0x007126B4-0x007126DF); the null box
+/// test (0x0070BDD5), its one caller having returned on a null box (0x00712470).
+pub fn begin_drag_select(start: [i32; 2], cursor: [i32; 2]) -> bool {
+    (cursor[0] - start[0]).abs() * 2 > DRAG_SELECT_BEGIN
+}
+
+/// The drag box's corners while it lasts (`UpdateDragSelect` 0x00712450, 0x0071267C-0x007126BF, handed
+/// `SelectionBox::SetCorners` 0x00554E80 at 0x007126F2): the least and the greatest of the drag's `start` and the `cursor`
+/// on each axis, top-left then bottom-right.
+pub fn drag_select_corners(start: [i32; 2], cursor: [i32; 2]) -> ([i32; 2], [i32; 2]) {
+    (
+        [start[0].min(cursor[0]), start[1].min(cursor[1])],
+        [start[0].max(cursor[0]), start[1].max(cursor[1])],
+    )
+}
+
 /// One creature appended to the selection unless it is there (`CCParty::AppendToSelection` 0x006355A0): false for an id
 /// with no creature. Control stays with the first selected.
 pub fn append_to_selection(world: &mut World, o: u32) -> bool {
@@ -1061,6 +1088,50 @@ mod tests {
         let (mut w, _, _, _) = party_of_three();
         w.party_state.selection.clear();
         assert!(super::super::selection(&w).is_empty());
+    }
+
+    /// 0x00712589: the box begins once twice the horizontal distance exceeds 7, 4 pixels either way across.
+    #[test]
+    fn begin_drag_select_0x0070bdb0_begins_four_pixels_across() {
+        assert_eq!(DRAG_SELECT_BEGIN, 7);
+        assert!(begin_drag_select([100, 50], [104, 50]));
+        assert!(begin_drag_select([100, 50], [96, 50]));
+        assert!(begin_drag_select([100, 50], [140, 90]));
+    }
+
+    /// 0x0071258C: three pixels across (twice is 6) is no drag, and the vertical distance is never read (0x0071257A).
+    #[test]
+    fn begin_drag_select_0x0070bdb0_not_under_four_pixels_nor_up_or_down() {
+        assert!(!begin_drag_select([100, 50], [100, 50]));
+        assert!(!begin_drag_select([100, 50], [103, 50]));
+        assert!(!begin_drag_select([100, 50], [97, 50]));
+        assert!(!begin_drag_select([100, 50], [100, 500]));
+        assert!(!begin_drag_select([100, 50], [103, -400]));
+    }
+
+    /// The box begun is given its corners the same frame (0x007126F2): the least and greatest of the start and the cursor,
+    /// whichever way the drag goes, not the zero-size box at the start BeginDragSelect sets (0x0070BDE3).
+    #[test]
+    fn begin_drag_select_0x0070bdb0_box_spans_the_start_and_cursor_the_same_frame() {
+        let (start, cursor) = ([100, 50], [104, 20]);
+        assert!(begin_drag_select(start, cursor));
+        assert_eq!(drag_select_corners(start, cursor), ([100, 20], [104, 50]));
+        assert_eq!(drag_select_corners([10, 90], [60, 30]), ([10, 30], [60, 90]));
+        assert_eq!(drag_select_corners([60, 30], [10, 90]), ([10, 30], [60, 90]));
+    }
+
+    /// The box the drag begins holds what `RebuildDragSelection` (0x007121E0) takes between the same two points.
+    #[test]
+    fn begin_drag_select_0x0070bdb0_box_is_the_one_the_list_is_built_from() {
+        let (w, hero, a, b) = party_of_three();
+        let (start, cursor) = ([90, 120], [10, 20]);
+        assert!(begin_drag_select(start, cursor));
+        let (low, high) = drag_select_corners(start, cursor);
+        let points = [(hero, low), (a, [high[0] - 1, high[1] - 1]), (b, high)];
+        assert_eq!(
+            rebuild_drag_selection(&w, start, cursor, seen_at(&points), false),
+            [hero, a]
+        );
     }
 
     /// A projection of the listed creatures to the given pixels; any other is unseen.
