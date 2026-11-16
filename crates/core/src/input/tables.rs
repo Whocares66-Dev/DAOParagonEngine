@@ -4153,6 +4153,64 @@ mod tests {
         }
     }
 
+    /// `InputWord::ToIniText` 0x0088E560: a word of 0 is the empty text (0x0088E59E, 0x0088E5AE).
+    #[test]
+    fn input_word_to_ini_text_0x0088e560_no_word_is_empty() {
+        assert_eq!(ini_text(InputWord::NONE), "");
+    }
+
+    /// 0x0088E560: each modifier bit adds its own prefix and no other (Shift 0x100000 at 0x0088E5C1, Alt 0x400000 at
+    /// 0x0088E5DF, Control 0x200000 at 0x0088E5F5).
+    #[test]
+    fn input_word_to_ini_text_0x0088e560_each_bit_adds_its_prefix() {
+        let f1 = f1();
+        let name = key_name(f1);
+        assert_eq!(ini_text(f1), name);
+        assert_eq!(ini_text(InputWord(f1.0 | 0x100000)), format!("{INI_SHIFT}{name}"));
+        assert_eq!(ini_text(InputWord(f1.0 | 0x400000)), format!("{INI_ALT}{name}"));
+        assert_eq!(ini_text(InputWord(f1.0 | 0x200000)), format!("{INI_CONTROL}{name}"));
+    }
+
+    /// 0x0088E560: the prefixes are tested Shift, Alt, Control, in that order whatever the bits, and the name comes after
+    /// them (0x0088E633).
+    #[test]
+    fn input_word_to_ini_text_0x0088e560_prefixes_go_shift_alt_control() {
+        let f1 = f1();
+        let name = key_name(f1);
+        assert_eq!(
+            ini_text(f1.with(Modifiers::CTRL | Modifiers::SHIFT)),
+            format!("{INI_SHIFT}{INI_CONTROL}{name}")
+        );
+        assert_eq!(
+            ini_text(f1.with(Modifiers::CTRL | Modifiers::ALT)),
+            format!("{INI_ALT}{INI_CONTROL}{name}")
+        );
+        assert_eq!(
+            ini_text(f1.with(Modifiers::ALT | Modifiers::CTRL | Modifiers::SHIFT)),
+            format!("{INI_SHIFT}{INI_ALT}{INI_CONTROL}{name}")
+        );
+    }
+
+    /// 0x0088E560: the name is `NameOf` 0x00882070 of the word stripped of its modifiers (`StripModifiers` 0x008805F0,
+    /// AND 0xF00FFFFF): a modified word writes its bare key's own name.
+    #[test]
+    fn input_word_to_ini_text_0x0088e560_names_the_bare_key() {
+        let a = key_named("Keyboard::Button_A").unwrap();
+        assert_eq!(ini_text(a.with(Modifiers::ALT)), format!("{INI_ALT}Keyboard::Button_A"));
+        assert_eq!(key_name(a.with(Modifiers::SHIFT)), "Keyboard::Button_A");
+    }
+
+    /// 0x0088E560: a word whose bare form has no name writes its prefixes, then `NameOf`'s unregistered text (0x00B2ED38).
+    #[test]
+    fn input_word_to_ini_text_0x0088e560_unnamed_key_is_unregistered() {
+        let unnamed = InputWord::key(UNBOUND_CODE);
+        assert_eq!(ini_text(unnamed), UNREGISTERED_NAME);
+        assert_eq!(
+            ini_text(unnamed.with(Modifiers::SHIFT)),
+            format!("{INI_SHIFT}{UNREGISTERED_NAME}")
+        );
+    }
+
     /// `ToIniText` 0x0088E560 then 0x008823C0: every combination of modifiers on a named key reads back as written.
     #[test]
     fn input_word_parse_0x008823c0_reads_back_every_ini_text() {
