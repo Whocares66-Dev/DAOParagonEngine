@@ -4022,6 +4022,56 @@ mod tests {
         assert_eq!(order, vec![1, 2, 0]);
     }
 
+    /// `CutscenePlayer::SortActors` (0x007E2D70): each round takes an actor with nothing left to wait for and drops it from
+    /// the others' lists (0x007E2E41..0x007E2FD8), so a chain comes out target first.
+    #[test]
+    fn sort_actors_0x007e2d70_puts_each_actor_after_what_it_depends_on() {
+        assert_eq!(sort_actors(&[vec![1], vec![2], vec![]], &[false; 3]), vec![2, 1, 0]);
+    }
+
+    /// `CutscenePlayer::SortActors` (0x007E2D70): the walk stops at the first remaining entry with an empty list
+    /// (0x007E2E61), so free actors keep their order and a freed one waits behind earlier free ones.
+    #[test]
+    fn sort_actors_0x007e2d70_takes_the_first_free_actor() {
+        assert_eq!(sort_actors(&[vec![], vec![], vec![]], &[false; 3]), vec![0, 1, 2]);
+        assert_eq!(sort_actors(&[vec![2], vec![], vec![]], &[false; 3]), vec![1, 2, 0]);
+    }
+
+    /// `CutscenePlayer::SortActors` (0x007E2D70): when every remaining actor still waits (a cycle, or an actor waiting on
+    /// itself), the first remaining one is taken (0x007E2ECB/0x007E2F05) and every actor still comes out once.
+    #[test]
+    fn sort_actors_0x007e2d70_breaks_a_cycle_with_the_first_remaining_actor() {
+        assert_eq!(sort_actors(&[vec![1], vec![0], vec![]], &[false; 3]), vec![2, 0, 1]);
+        assert_eq!(sort_actors(&[vec![0], vec![]], &[false; 2]), vec![1, 0]);
+        assert_eq!(sort_actors(&[vec![0]], &[false]), vec![0]);
+    }
+
+    /// `CutscenePlayer::SortActors` (0x007E2D70): the placed actor is removed from the lists by value
+    /// (`ListRemoveValue` 0x00745230 -> `std::list::remove` 0x00744D50, which removes every copy), so an actor that waits
+    /// twice on one actor is free as soon as that one is placed.
+    #[test]
+    fn sort_actors_0x007e2d70_removes_every_copy_of_a_placed_actor() {
+        assert_eq!(sort_actors(&[vec![1, 1], vec![], vec![]], &[false; 3]), vec![1, 0, 2]);
+    }
+
+    /// `CutscenePlayer::SortActors` (0x007E2D70): after the sort, the first Master actor (+0x24) in the sorted order is moved
+    /// to the front (`RemoveAt`, then `InsertAt` 0, 0x007E2FE6..0x007E3058); a later Master stays where it is.
+    #[test]
+    fn sort_actors_0x007e2d70_moves_the_first_master_in_sorted_order_to_the_front() {
+        // Sorted: [0, 2, 1]; actor 2 is the first Master in that order, though actor 1 has the lower index.
+        assert_eq!(
+            sort_actors(&[vec![], vec![2], vec![]], &[false, true, true]),
+            vec![2, 0, 1]
+        );
+    }
+
+    /// `CutscenePlayer::SortActors` (0x007E2D70): with no Master actor the search runs off the list's end (0x007E2FF9) and the
+    /// sorted order stands.
+    #[test]
+    fn sort_actors_0x007e2d70_keeps_the_sorted_order_with_no_master() {
+        assert_eq!(sort_actors(&[vec![1], vec![], vec![]], &[false; 3]), vec![1, 0, 2]);
+    }
+
     /// `GetExtendedGadOrientation` (0x007D3A90): with no extended entries the answer is the identity (`UnitW`, 0x007D3A99),
     /// the loop never entered (0x007D3AC4).
     #[test]
