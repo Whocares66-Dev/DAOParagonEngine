@@ -2176,7 +2176,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006FF020,CAmbientDialogManager::EndEntry,changed,True,,b4-1115-190131-7880,2.22,5.7
 0x006FF190,CAmbientDialogManager::Arm,changed,True,,b7-1115-194547-7880,3.31,6.2
 0x006FF570,CAmbientDialogManager::Update,changed,True,,b7-1115-194547-7880,3.4,6.7
-0x006FF9E0,CAmbientDialogManager::StartAmbient,changed,True,,b3-1115-200412-7880,1.94,4.3
 0x006FFB00,ScriptBackend::ForScript_SetWorldMapGuiStatus,changed,False,,b5-1115-114226-49640,0.4,1.0
 0x006FFB20,WorldMap::IsTravelInProgress,changed,False,,b5-1115-114226-49640,0.23,0.7
 0x006FFF40,ScriptBackend::ForScript_OpenPrimaryWorldMap,changed,False,,b5-1115-134319-7880,0.31,1.0
@@ -3285,8 +3284,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CFD00,EC::Cutscene::Actor::ActionSetGore::Reset,changed,False,,b8-1115-191729-7880,0.28,1.0
 0x007CFD60,EC::Cutscene::Actor::ActionOrientationFollowsCurve::Update,changed,False,,b8-1115-191729-7880,0.74,2.1
 0x007CFDB0,EC::Cutscene::Actor::ActionDrawWeapon::AttachSlot,changed,False,,b10-1115-191704-7880,0.97,2.0
+0x007D02C0,EC::Cutscene::Curve::GetVertexTime,changed,False,,b2-1115-202910-7880,1.34,3.4
+0x007D0310,EC::Cutscene::Curve::GetVertexValue,changed,False,,b2-1115-202910-7880,0.93,2.1
+0x007D0360,CutscenePlayer::FindActorJumpedToPlaceAt,changed,False,,b2-1115-202910-7880,0.32,1.2
+0x007D0470,CutscenePlayer::FindActorById,changed,False,,b2-1115-202910-7880,1.28,1.2
 0x007D0510,CutscenePlayer::FindActorByTag,changed,False,,b6-1115-191840-7880,0.19,0.7
 0x007D0660,EC::Cutscene::Actor::SetStagePlace,changed,True,,b8-1115-182717-7880,2.27,4.7
+0x007D0850,EC::Cutscene::Actor::RealignOrientation,changed,False,,b2-1115-202910-7880,0.87,2.2
 0x007D0B80,EC::Cutscene::Actor::SetLightRadius,changed,False,,b12-1115-191914-7880,0.37,1.1
 0x007D0C00,EC::Cutscene::Actor::SetLightColor,changed,False,,b12-1115-191914-7880,0.2,0.6
 0x007D0C80,EC::Cutscene::Actor::SetLightIntensity,changed,False,,b12-1115-191914-7880,0.2,0.6

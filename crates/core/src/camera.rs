@@ -858,6 +858,10 @@ impl Camera {
     /// (the `FCOMPP` at 0x0076F137, `TEST AH,0x41`); under it, or for a NaN, it is `(1 - t) x FOV_CLOSE + FOV_TACTICAL x t`,
     /// `t` being `GetViewBlend(true)` ([`get_view_blend`], 0 for a NaN), worked wide and rounded once to a float
     /// (0x0076F17A..0x0076F194).
+    ///
+    /// Left: `SetFOV` with 0 seconds also removes the rig's field-of-view blend (`RemoveBehaviour(5, 3)`, 0x006C4B3E).
+    /// The explore camera keeps no blend records here (the app places it from this state each frame, and the only timed
+    /// field-of-view blends, the paperdoll's 0x007B38A0, are a separate render's), so there is none to remove.
     pub fn update_field_of_view(&mut self) {
         self.fov = if self.zoom >= CLOSE_VIEW_ZOOM {
             FOV_CLOSE
@@ -9926,6 +9930,8 @@ mod tests {
             "{}",
             fov_at(0.0)
         );
+        // At zoom -0.25, t = 1 - 0.75 / 1.5 = 1/2: the mean of the two.
+        assert!((fov_at(-0.25) - 51.25).abs() < 1e-4, "{}", fov_at(-0.25));
     }
 
     /// At the tactical end (-1, t = 1) the tactical field of view (0x00C0E004); just under the close view's zoom, all but
