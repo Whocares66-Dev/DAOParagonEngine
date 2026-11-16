@@ -4210,7 +4210,8 @@ mod tests {
             let v = read.iter().find(|(i, _)| *i == id).map(|(_, w)| *w).unwrap();
             assert!(near(v, 0.5), "slider {id:#x}: {v}");
         }
-        // The eyes' and lashes' meshes' targets are not read.
+        // Slider 4 is read from UHM_EYE_08a_0 and UHM_EYE_03a_0 alone (the strings 0x00806158 and 0x0080614A
+        // construct): the eye mesh's UEM_ and lash mesh's ULM_ targets of the same shape give it 0.
         let models = vec![("UEM_EYE_08a_0".to_owned(), 0.7), ("ULM_EYE_03a_0".to_owned(), 0.2)];
         let read = read_back(0, &models);
         assert_eq!(read.iter().find(|(i, _)| *i == 4).map(|(_, w)| *w), Some(0.0));

@@ -142,6 +142,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x004A62E0,ECBase::ECDynArray<unsigned int>::RemoveAt,changed,False,True,b1-1113-002858-46964,0.68,2.7
 0x004BFFF0,Clock::Microseconds,changed,True,True,b1-1112-173210-48472,0.82,3.6
 0x004C0950,ScriptBackend::ForScript_StringToInt,changed,False,,b8-1115-081337-49640,0.25,1.0
+0x004C0990,String::WideToLong,changed,False,,b1-1116-072318-47444,0.24,1.0
 0x004C09D0,ScriptBackend::ForScript_StringToFloat,same,False,,b7-1115-034234-33612,1.07,2.9
 0x004C0A50,ECBase::ECString::EqualsNoCase,changed,True,True,b2-1112-214109-10424,1.97,3.4
 0x004C0AA0,ECBase::ECString::EqualsNoCase,changed,False,True,b3-1112-232147-10424,0.69,2.7
@@ -162,12 +163,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x004C5E40,ECResMan::ResMan::HasResource,cannot,False,,b8-1116-070924-47444,2.02,9.2
 0x004CA9A0,Crc32Wide,changed,False,,b7-1116-055715-47444,0.28,1.1
 0x004CB240,EC::ITimer::GetDeltaMilliseconds,changed,True,True,b4-1112-215814-10424,3.57,5.8
+0x004CB640,Quaternion::Multiply,changed,True,,b4-1116-072015-47444,2.59,6.7
+0x004CB6D0,Quaternion::RotateVector,changed,True,,b4-1116-072015-47444,1.27,3.3
 0x004CBC10,Quaternion::Slerp,cannot,False,False,b2-1113-041801-28440,0.51,1.3
+0x004CBC40,Quaternion::FromAxisAngle,changed,False,,b4-1116-072015-47444,0.37,0.9
 0x004D1E90,LocString::EnsureResolved,changed,True,False,b3-1113-023713-28440,1.82,6.8
 0x004D1ED0,LocString::HasText,changed,True,True,b4-1112-233757-10424,0.99,4.7
 0x004D20C0,Messages::Send,changed,False,,b7-1116-010849-38920,0.71,1.2
 0x004D3A60,Math::Matrix4x4f::PerspectiveFovRH,changed,False,False,b4-1113-014805-46964,0.88,2.6
 0x004D4300,Math::Plane::IntersectSegment,cannot,False,False,b5-1113-112805-18144,1.73,7.5
+0x004D4650,Math::Vector4f::NormalizeW,changed,True,,b1-1116-072318-47444,1.07,2.5
 0x004D47E0,Vector3::DivideScalar,changed,False,True,b3-1113-025814-28440,1.36,5.2
 0x004D4990,Vector3::FromSpherical,changed,True,False,b3-1113-013456-46964,2.81,7.7
 0x004D4C20,Vector3::AngleBetweenRadians,changed,True,True,b4-1112-231042-10424,1.42,5.4
@@ -194,13 +199,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x004E7510,RandomGenerator::RandomGenerator,changed,True,False,b5-1112-220644-10424,1.8,4.4
 0x004E8960,ScriptVariableKey::ScriptVariableKey_wstring,changed,False,True,b6-1115-130708-39804,1.02,2.3
 0x004E9640,Core::VectorRemoveValue<void *>,changed,False,True,b1-1112-173210-48472,0.8,2.4
+0x004EAE30,Vector3::FromAngle,changed,False,,b1-1116-072318-47444,0.26,1.0
 0x004EAF10,Geometry::FootOnSegment,changed,True,True,b6-1112-232439-10424,5.17,9.3
 0x004EB100,Geometry::PointInPolygon2D,changed,True,False,b4-1112-231042-10424,1.37,5.4
 0x004EB340,Geometry::WithinRadius2D,changed,True,False,b4-1112-190824-48028,4.18,10.6
 0x004EB3B0,Geometry::InCone2D,changed,True,False,b6-1112-232439-10424,5.8,14.3
 0x004ECA10,M2DA::MergePart,cannot,False,False,b5-1113-110832-18144,1.32,2.5
 0x004EDD70,Angle::Wrap,changed,False,,b9-1116-065254-47444,0.34,1.6
+0x004EE200,Quaternion::FromYawPitchRoll,changed,False,,b4-1116-072015-47444,0.53,1.4
 0x004EE420,Quaternion::Roll,changed,True,True,b5-1112-173450-48472,1.59,5.8
+0x004EE570,Vector3::ToAngle,changed,False,,b1-1116-072318-47444,0.68,2.1
 0x004EE610,Geometry::ProjectOnLine,changed,True,True,b4-1112-195647-49168,2.39,6.6
 0x004EE730,Geometry::SegmentSphereIntersections,changed,True,True,b4-1112-195647-49168,2.26,7.0
 0x004EED50,Geometry::NearestPointOnSegment,changed,True,True,b4-1112-183212-48028,1.81,7.2
@@ -250,6 +258,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00515A70,GUI::ScaleformManager::LoadAtlasDescriptors,changed,True,True,b4-1113-004741-46964,2.67,6.5
 0x00516760,GUI::ScaleformManager::Update,changed,False,,b7-1116-010849-38920,0.89,2.3
 0x00518860,GuiMovie::SendMouseMove,changed,False,,b7-1116-061458-47444,0.46,1.1
+0x00518A50,GuiMovie::MouseUp,changed,True,,b5-1116-070657-47444,1.53,3.5
+0x00518CD0,GuiMovie::FinishSceneFromGame,changed,True,,b5-1116-070657-47444,1.33,3.1
 0x00519340,GuiMovie::HasTokenObserver,changed,True,True,b6-1113-005748-46964,0.73,7.0
 0x00519AA0,GuiMovie::QueueTokenValue,changed,True,True,b1-1113-005838-46964,0.73,4.7
 0x00519B00,GuiMovie::DeliverTokens,changed,False,,b3-1116-041038-38920,0.47,1.7
@@ -3977,6 +3987,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x008042D0,GUI::CharGenMorphConfig::Get,failed,True,False,b2-1113-013544-46964,2.49,10.0
 0x00804390,GUI::GUIPaperdoll::BuildTattooList,changed,False,True,b4-1112-201614-10424,1.93,3.9
 0x00804F60,GUI::GUIPaperdoll::SetTattooColor,changed,True,True,b4-1113-110947-18144,1.46,6.1
+0x00805F20,GUI::GUIPaperdoll::ReadSlidersFromRecipe,changed,False,,b5-1116-070657-47444,1.89,3.9
 0x00808040,GUI::GUIPaperdoll::ResetMorphEditor,changed,True,,b1-1116-035943-38920,5.29,9.3
 0x00808510,GUI::GUIPaperdoll::ApplySliderValues,changed,True,,b1-1116-035943-38920,3.72,6.8
 0x00809980,GUI::GUIPaperdoll::BuildMorphRecipe,changed,True,,b1-1116-035943-38920,3.56,6.8
