@@ -2992,6 +2992,91 @@ mod tests {
         Bindings::build(&keys)
     }
 
+    /// Fixture: whether `input` is down with `keys` held and no modifiers.
+    fn input_down(bindings: &Bindings, keys: Vec<u16>, input: NumberedInput) -> bool {
+        let held = Held {
+            keys,
+            ..Held::default()
+        };
+        down_with(bindings, &held, Modifiers::NONE, input)
+    }
+
+    /// `AddInputMapping` (0x00894C40): two bindings are appended to the input (`AppendBinding` 0x00892210, CALLs at
+    /// 0x00894C60 and 0x00894C7E) and tied to the action's slot 0 and slot 1 (`AddInputBindingEntries` 0x008944E0), so
+    /// the input is down while either slot's key is, and not with neither.
+    #[test]
+    fn add_input_mapping_0x00894c40_drives_the_input_by_both_of_the_actions_keys() {
+        let bindings = camera_right(Some(InputWord::key(0x21)));
+        assert!(
+            input_down(&bindings, vec![0x20], NumberedInput::MoveCameraRight),
+            "slot 0"
+        );
+        assert!(
+            input_down(&bindings, vec![0x21], NumberedInput::MoveCameraRight),
+            "slot 1"
+        );
+        assert!(
+            !input_down(&bindings, vec![0x22], NumberedInput::MoveCameraRight),
+            "no slot's key"
+        );
+    }
+
+    /// `AddInputMapping` (0x00894C40): the bindings start with no key (the 0 stored at 0x00894C51 and 0x00894C6F), and a
+    /// slot left empty is never down, whatever is held.
+    #[test]
+    fn add_input_mapping_0x00894c40_an_empty_slot_is_never_down() {
+        let bindings = Bindings::build(&ActionKeys::default());
+        let held = Held {
+            keys: vec![0x20, 0x21, 0x2A],
+            buttons: vec![mouse::LEFT],
+        };
+        for m in Modifiers::every() {
+            assert!(!down_with(&bindings, &held, m, NumberedInput::MoveCameraRight), "{m:?}");
+        }
+        let one = camera_right(None);
+        assert!(
+            !input_down(&one, vec![0x21], NumberedInput::MoveCameraRight),
+            "slot 1 empty"
+        );
+    }
+
+    /// `AddInputMapping` (0x00894C40): each call appends the action's bindings to its input after those it has, so an
+    /// action mapped to two inputs (`HighlightObjects`, `ObjectGlowEnabled` then `DisplayHealthBarFloaties`) drives both,
+    /// and neither mapping takes the other's place.
+    #[test]
+    fn add_input_mapping_0x00894c40_appends_to_each_input_mapped() {
+        let mut keys = ActionKeys::default();
+        assert!(
+            keys.set_key(Action::HighlightObjects, 0, InputWord::key(0x20))
+                .is_some()
+        );
+        let bindings = Bindings::build(&keys);
+        assert!(input_down(&bindings, vec![0x20], NumberedInput::ObjectGlowEnabled));
+        assert!(input_down(
+            &bindings,
+            vec![0x20],
+            NumberedInput::DisplayHealthBarFloaties
+        ));
+    }
+
+    /// `AddInputMapping` (0x00894C40): the action holds the bindings' indices (`AddInputBindingEntries` 0x008944E0), so
+    /// the input follows the action's keys: a key changed in a slot drives the input in the old one's place, and a key
+    /// taken by another action (`TakeKey` 0x00893BA0) leaves the binding empty.
+    #[test]
+    fn add_input_mapping_0x00894c40_follows_the_actions_keys() {
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::MoveCameraRight, 0, InputWord::key(0x20)).is_some());
+        assert!(keys.set_key(Action::MoveCameraRight, 0, InputWord::key(0x21)).is_some());
+        let changed = Bindings::build(&keys);
+        assert!(input_down(&changed, vec![0x21], NumberedInput::MoveCameraRight));
+        assert!(!input_down(&changed, vec![0x20], NumberedInput::MoveCameraRight));
+
+        assert!(keys.set_key(Action::MoveCameraLeft, 0, InputWord::key(0x21)).is_some());
+        let taken = Bindings::build(&keys);
+        assert!(!input_down(&taken, vec![0x21], NumberedInput::MoveCameraRight));
+        assert!(input_down(&taken, vec![0x21], NumberedInput::MoveCameraLeft));
+    }
+
     /// `IsDown` 0x00892340: an input the groups bar (`AllowsInput` 0x0088EDE0 false, the return at 0x00892360) is not
     /// down even with its key held.
     #[test]
