@@ -3008,7 +3008,7 @@ impl World {
     ///
     /// Left to the host: the requests `ReadArrivalPoint` answers false for (the area the party is in, 0x006C7246; an area
     /// the module has no row for, 0x006C7112) the app's transition drops before it enters the loading mode
-    /// ([`crate::transition::is_current_area`], the area's file not read), so its call always finds the arrival and the
+    /// ([`crate::transition::is_current_area`], or the area's file failing to open), so its call always finds the arrival and the
     /// kind 1 is set by no host call: the mode is not entered and left about such a request as the exe's is.
     pub fn update_area_transition(
         &mut self,
@@ -5538,12 +5538,17 @@ mod tests {
         FAIL_BAD_SAVE, FAIL_CHARACTER, FAIL_LOAD_AREA, FAIL_NO_IFO, FAIL_POPUP_BUTTON, FAIL_POPUP_EVENT, FAIL_VERSION,
     };
 
-    /// A world in the loading mode, its load of `kind` under way.
+    /// A world in the loading mode, its load of `kind` begun: every kind with a routine begins the loading state but the
+    /// area load steps' (6), whose case of `SetLoadKind` (0x006C63F0) is `BeginFade` alone (0x006C64C4), with no
+    /// `GameModeLoadingState::Begin` (0x006C50B0).
     fn loading(kind: i32) -> World {
         let mut w = World::default();
         w.begin_loading(kind);
         assert_eq!(w.interface.game_mode, GameMode::Loading);
-        assert!(w.interface.loading.active);
+        assert_eq!(
+            w.interface.loading.active,
+            kind != crate::LoadKind::AreaLoadSteps as i32
+        );
         w
     }
 
@@ -5573,7 +5578,7 @@ mod tests {
     }
 
     /// `UpdateAreaTransition` (0x006C7380), `JNZ` at 0x006C738C: a load whose state has an error already is left alone: the
-    /// arrival point is not read, the load not failed, the kind kept.
+    /// `ReadArrivalPoint` is not called, the load not failed, the kind kept.
     #[test]
     fn update_area_transition_0x006c7380_does_nothing_once_the_load_has_failed() {
         let mut w = loading(crate::LoadKind::AreaTransition as i32);
@@ -5596,7 +5601,7 @@ mod tests {
     }
 
     /// `UpdateAreaTransition` (0x006C7380), `JZ` at 0x006C7395: a request naming no area fails the load with 0x12
-    /// (`FailLoad` at 0x006C73B8), the kind 7's box (0x609F8), and the arrival point is not read.
+    /// (`FailLoad` at 0x006C73B8), the kind 7's box (0x609F8), and `ReadArrivalPoint` is not called.
     #[test]
     fn update_area_transition_0x006c7380_fails_a_request_naming_no_area() {
         let mut w = loading(crate::LoadKind::AreaTransition as i32);
