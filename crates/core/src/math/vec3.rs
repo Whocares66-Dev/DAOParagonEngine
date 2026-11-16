@@ -434,15 +434,49 @@ mod tests {
         assert!((unit.length() - 1.0).abs() < 1e-6);
     }
 
-    /// 0x004EAE30 is 0x004EE570's inverse: bearing 0 is +y, 90 is -x.
+    /// 0x004EAE30: x is the sine of the negated bearing, y its cosine: 0 is +y, 90 is -x, 180 is -y, 270 is +x.
     #[test]
-    fn from_angle_is_to_angles_inverse() {
+    fn from_angle_is_minus_sine_and_cosine_of_the_bearing() {
         assert_eq!(Vec3::from_angle(0.0), Vec3::Y);
-        let west = Vec3::from_angle(90.0);
-        // The exe's factor is a little under pi / 180, so a quarter turn's cosine is 1.2e-6, not 0.
-        assert!((west.x + 1.0).abs() < 1e-6 && west.y.abs() < 2e-6 && west.z == 0.0);
+        let near = |v: Vec3, x: f32, y: f32| (v.x - x).abs() < 1e-5 && (v.y - y).abs() < 1e-5;
+        // The exe's factor is a little under pi / 180, so a quarter turn's cosine is about 1e-6, not 0.
+        assert!(near(Vec3::from_angle(90.0), -1.0, 0.0));
+        assert!(near(Vec3::from_angle(180.0), 0.0, -1.0));
+        assert!(near(Vec3::from_angle(270.0), 1.0, 0.0));
+        let a = 30.0f32.to_radians();
+        assert!(near(Vec3::from_angle(30.0), -a.sin(), a.cos()));
+    }
+
+    /// 0x004EAE76: z is always exactly 0.
+    #[test]
+    fn from_angle_lies_on_the_ground() {
+        for degrees in [-720.0f32, -90.0, 0.0, 45.0, 123.4, 359.0, 10000.0] {
+            assert_eq!(Vec3::from_angle(degrees).z, 0.0);
+        }
+    }
+
+    /// 0x004EAE40/0x004EAE4F: the radians are -degrees times the double at 0x00AF14C0, rounded to a float, before
+    /// the sine and cosine are taken; each is then rounded to a float.
+    #[test]
+    fn from_angle_rounds_the_exes_radians_to_a_float_first() {
+        for degrees in [0.0f32, 1.0, 90.0, 137.5, -63.25, 300.0] {
+            let radians = (f64::from(-degrees) * RADIANS_PER_DEGREE) as f32;
+            let v = Vec3::from_angle(degrees);
+            assert_eq!(v.x, f64::from(radians).sin() as f32);
+            assert_eq!(v.y, f64::from(radians).cos() as f32);
+        }
+        // Not pi / 180: a quarter turn's cosine is the exe factor's shortfall, not the exact 0's rounding.
+        let exact = (f64::from(-90.0f32) * std::f64::consts::PI / 180.0) as f32;
+        assert_ne!(Vec3::from_angle(90.0).y, f64::from(exact).cos() as f32);
+    }
+
+    /// 0x004EAE30 makes a unit vector on the ground, and 0x004EE570 of it gives the bearing back.
+    #[test]
+    fn from_angle_is_unit_and_to_angles_inverse() {
         for degrees in [-170.0f32, -45.0, 10.0, 135.0] {
-            assert!((Vec3::from_angle(degrees).to_angle() - degrees).abs() < 1e-3);
+            let v = Vec3::from_angle(degrees);
+            assert!((v.x * v.x + v.y * v.y - 1.0).abs() < 1e-6);
+            assert!((v.to_angle() - degrees).abs() < 1e-3);
         }
     }
 
