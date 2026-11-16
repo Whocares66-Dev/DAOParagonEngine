@@ -1310,8 +1310,9 @@ pub enum TeardownPlace {
 
 /// `CutscenePlayer::Teardown` (0x007E10A0), the choice for a bound object: `put_back` its record's byte, `bound` the place and
 /// facing the record kept (none: taken as unmoved), the object's own as the world holds them now. None for an object
-/// that is neither a creature nor a placeable (both casts null, the `JZ` at 0x007E1359): the teardown passes it by, nor
-/// unbinds it.
+/// that is neither a creature nor a placeable (both casts null, the `JZ` at 0x007E1359): the teardown passes it by. The
+/// exe keeps a record for no such object (`BindObjectToActor` 0x007E30B0 makes one only where a cast answers, the `JZ` at
+/// 0x007E312D), so its teardown never meets one.
 pub fn teardown_place(
     world: &crate::World,
     object: u32,
@@ -1328,6 +1329,23 @@ pub fn teardown_place(
         }),
         _ => None,
     }
+}
+
+/// `CutscenePlayer::Teardown` (0x007E10A0), [`TeardownPlace::Stage`] (0x007E1402..0x007E14CA): the world place and facing in
+/// degrees of the bind record's stage end place (+0x1C and +0x28: the actor's FinalPos and FinalOri, fields 5221 and 5222,
+/// which `BindObjectToActor` copies from its +0x100 and +0x110 at 0x007E3292, zero and no turn in a file without them).
+/// The place is the stage's (+0xA0) plus the end place turned by the stage's orientation (+0xB0; `RotateVector` CALL
+/// 0x007E142D, `ADDPS` at 0x007E144C). The orientation is the stage's times the end turn (`Multiply` CALL 0x007E1455)
+/// turning the forward axis (0, 1, 0), its z dropped (0x007E14A0) and the rest normalized (0x007E14A5): a direction on the
+/// ground, here its bearing (`Vector3::ToAngle` 0x004EE570), as the world holds a facing. Whether a track moved the actor
+/// is not asked.
+pub fn teardown_stage_place(stage: (Vec3, Quat), final_position: Vec3, final_orientation: Quat) -> (Vec3, f32) {
+    let (stage_position, stage_orientation) = stage;
+    let forward = (stage_orientation * final_orientation).rotate(Vec3::Y);
+    (
+        set_stage_place(final_position, stage_position, stage_orientation),
+        Vec3::new(forward.x, forward.y, 0.0).to_angle(),
+    )
 }
 
 /// `CutscenePlayer::AddActor` (0x007E0D20): an actor whose id (+0x1C) is -1 is dropped at once (destroyed, none answered), any
@@ -5367,6 +5385,36 @@ mod teardown_tests {
             Some(TeardownPlace::Stage)
         );
         assert_eq!(teardown_place(&w, c, false, None), Some(TeardownPlace::Stage));
+    }
+
+    /// 0x007E142D..0x007E14A5: the stage end place is the stage's place plus FinalPos turned by the stage's orientation; the
+    /// facing is the bearing of the forward axis (0, 1, 0) turned by stage x FinalOri with its z dropped, so a FinalOri pitched
+    /// up adds nothing to it. On an identity stage the place is the stage's plus FinalPos and the facing FinalOri's own turn.
+    #[test]
+    fn teardown_0x007e10a0_stage_place_is_on_the_stage_and_its_facing_flat() {
+        let quarter_z = Quat::from_xyzw(
+            0.0,
+            0.0,
+            std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        );
+        let pitch = 30f32.to_radians() / 2.0;
+        let pitched = Quat::from_xyzw(pitch.sin(), 0.0, 0.0, pitch.cos());
+        let (at, facing) = teardown_stage_place(
+            (Vec3::new(100.0, 0.0, 5.0), quarter_z),
+            Vec3::new(10.0, 0.0, 2.0),
+            pitched,
+        );
+        let want = Vec3::new(100.0, 10.0, 7.0);
+        assert!((at.x - want.x).abs() < 1e-4 && (at.y - want.y).abs() < 1e-4 && (at.z - want.z).abs() < 1e-4);
+        assert!((facing - 90.0).abs() < 1e-3, "{facing}");
+        let (at, facing) = teardown_stage_place(
+            (Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY),
+            Vec3::new(10.0, 0.0, 0.0),
+            quarter_z,
+        );
+        assert_eq!(at, Vec3::new(11.0, 2.0, 3.0));
+        assert!((facing - 90.0).abs() < 1e-3, "{facing}");
     }
 
     /// `Vector3::Equals` (0x004D4EB0) of the place, then of the orientation: a difference in either leaves the creature where

@@ -52,7 +52,7 @@
 //! - A line's cut holds its last frame until the conversation's next line; the replies wait for
 //!   the line's timer (RunTime - 0.3 s; dialogue.rs's `RepliesHeld`), and Space seeks to its next
 //!   skip marker, else offers them at once (0x0068DC10). Its end script never runs. As it is let
-//!   go each creature a track moved is left at its FinalPos and FinalOri on the stage, flattened
+//!   go each creature is left at its FinalPos and FinalOri on the stage, flattened
 //!   (the hero, with StageAtCurrentLocation, back where it was; 0x007E10A0).
 //! - A stage place (JumpToPlace, 25) puts its actor at the .stg's place of its tag on the stage
 //!   (0x007DC720), on the ground, facing the place's turn or its look-at place; a stage camera
@@ -1747,8 +1747,8 @@ fn set_visible(world: &mut paragon_core::World, actors: &[CutsceneActor], i: usi
 }
 
 /// A cutscene let go: its figures gone, its creatures put back (a script's where they were bound; a
-/// line's at their final places on the stage, flattened, where a track moved them, but one a script
-/// moved since binding where the script put it) and given back their own update.
+/// line's at their final places on the stage, flattened, but one a script moved since binding where
+/// the script put it) and given back their own update.
 ///
 /// The teardown (0x007E10A0, at 0x007E1396-0x007E1511; DAOLib dev/CUTSCENES.md, 172313c): a line cut's
 /// creature (put back 0) whose place and facing both equal the bind record's (0x004D4EB0, exact float
@@ -1849,27 +1849,25 @@ fn release(
             let put_back = rules::bind_put_back(playing.line.is_some(), playing.at_speaker, leader, o);
             rules::teardown_place(&world.0, o, put_back, acted.bound_place)
         });
-        let current = acted
-            .object
-            .and_then(|o| world.0.get(o))
-            .map(|o| (o.position, o.facing()));
-        let back = if acted.object.is_none() || place == Some(rules::TeardownPlace::Bound) {
-            acted.bound_at
-        } else if let (Some(rules::TeardownPlace::Current), Some((p, facing))) = (place, current) {
+        let at = |(p, facing): (paragon_core::math::Vec3, f32)| {
             acted.bound_at.map(|b| {
                 b.with_translation(p.glam())
                     .with_rotation(Quat::from_rotation_z(facing.to_radians()))
             })
-        } else if place == Some(rules::TeardownPlace::Stage) && acted.position.is_some() {
-            let (s, q) = playing.stage;
-            let at = s + q * Vec3::from_array(actor.final_position);
-            let f = q * quat(actor.final_orientation) * Vec3::Y;
-            let yaw = (-f.x).atan2(f.y);
-            acted
-                .bound_at
-                .map(|b| b.with_translation(at).with_rotation(Quat::from_rotation_z(yaw)))
-        } else {
-            None
+        };
+        let back = match place {
+            Some(rules::TeardownPlace::Bound) => acted.bound_at,
+            Some(rules::TeardownPlace::Current) => acted
+                .object
+                .and_then(|o| world.0.get(o))
+                .map(|o| (o.position, o.facing()))
+                .and_then(at),
+            Some(rules::TeardownPlace::Stage) => at(rules::teardown_stage_place(
+                (playing.stage.0.core(), playing.stage.1.core()),
+                Vec3::from_array(actor.final_position).core(),
+                quat(actor.final_orientation).core(),
+            )),
+            None => None,
         };
         let mut e = commands.entity(entity);
         e.try_remove::<Acting>()
@@ -4089,6 +4087,80 @@ mod tests {
         }
         release_now(&mut ecs, playing, &mut world, Some(&mut participants));
         assert_eq!(participants.remove_marked().1, vec![bound[0].1, bound[1].1]);
+    }
+
+    /// 0x007E1402: a creature not put back that still stands as bound goes to its stage end place whether or not a track of the
+    /// cut ever placed its actor: the record's FinalPos (+0x1C) is read with no such test.
+    #[test]
+    fn teardown_0x007e10a0_sends_an_unmoved_creature_no_track_placed_to_its_stage_end_place() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let (mut playing, bound) = bound_cut(
+            &mut ecs,
+            &mut world,
+            area,
+            &[paragon_core::ObjectType::Creature],
+            Some(("c".into(), 1)),
+        );
+        playing.actors[0].position = None;
+        release_now(&mut ecs, playing, &mut world, None);
+        assert_eq!(ecs.get::<Transform>(bound[0].0).unwrap().translation, FINAL_AT);
+        assert_eq!(world.0.get(bound[0].1).unwrap().position, FINAL_AT.core());
+    }
+
+    /// 0x007E142D..0x007E14CA: the stage end place is the stage's place plus FinalPos turned by the stage's orientation, and the
+    /// creature faces the way the stage turns FinalOri's forward axis: on a stage a quarter turn about z, FinalPos (10, 0, 0)
+    /// lies along the world's y and the facing is the quarter turn.
+    #[test]
+    fn teardown_0x007e10a0_places_a_creature_on_a_turned_stage() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let (mut playing, bound) = bound_cut(
+            &mut ecs,
+            &mut world,
+            area,
+            &[paragon_core::ObjectType::Creature],
+            Some(("c".into(), 1)),
+        );
+        let stage_at = Vec3::new(100.0, 0.0, 0.0);
+        playing.stage = (stage_at, Quat::from_rotation_z(90f32.to_radians()));
+        release_now(&mut ecs, playing, &mut world, None);
+        let drawn = ecs.get::<Transform>(bound[0].0).unwrap();
+        assert!(drawn.translation.distance(stage_at + Vec3::Y * FINAL_AT.x) < 1e-4);
+        assert!((drawn.rotation * Vec3::Y).distance(Vec3::NEG_X) < 1e-4);
+        assert!((world.0.get(bound[0].1).unwrap().facing() - 90.0).abs() < 1e-3);
+    }
+
+    /// 0x007E1124 and 0x007E11B1: every actor is reset (`Actor::Reset` 0x007D8920: a bound creature's look-at told, one that is
+    /// no participant of a conversation here) and destroyed (`~Actor` 0x007E04E0: a figure of the cut's own is gone); the
+    /// creature is no longer the cut's (the player's state 7, 0x007E10E3: `release` takes the cut whole).
+    #[test]
+    fn teardown_0x007e10a0_resets_each_actor_and_removes_the_cuts_own_figures() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let (mut playing, bound) = bound_cut(
+            &mut ecs,
+            &mut world,
+            area,
+            &[paragon_core::ObjectType::Creature, paragon_core::ObjectType::Creature],
+            None,
+        );
+        playing.actors[1].object = None;
+        playing.actors[1].figure = true;
+        ecs.entity_mut(bound[0].0).insert(Acting);
+        release_now(&mut ecs, playing, &mut world, None);
+        assert!(ecs.get_entity(bound[1].0).is_err(), "the figure");
+        let creature = ecs.entity(bound[0].0);
+        assert!(
+            creature
+                .get::<crate::creature::lookat::ActorReset>()
+                .is_some_and(|r| !r.participant)
+        );
+        assert!(!creature.contains::<Acting>());
+        assert!(creature.contains::<Released>());
     }
 
     /// `CutscenePlayer::Start` (0x007CD0D0) sets +0x99 bit 1, with which Update's state 2 suspends the current area
