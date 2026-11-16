@@ -920,6 +920,8 @@ impl crate::vm::functions::Functions<'_> {
     /// - The ambient choice (0x007F294D..0x007F2A35): a creature whose AMBIENT_SYSTEM_STATE has ENABLED and which is not in
     ///   the party pool is sent AMBIENT_CONTINUE (`SendAmbientContinue` 0x007F26F0); any other has the pause made current
     ///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game always has.
+    /// - The creature's `ObjectTimer` set to now (`ObjectTimer::Update` 0x006FA1D0 at 0x007F2B0B,
+    ///   [`crate::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update.
     /// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
     ///
     /// What it plays is handed to the host in `World::release_shown`, with `current`, the creature's row before the release
@@ -972,6 +974,9 @@ impl crate::vm::functions::Functions<'_> {
         // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above: its
         // snap still found the controller off (`MovementController::IsMoving` 0x00A630E0).
         self.world.movement_off.remove(&creature);
+        // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
+        // counts from the release, not from before it was held.
+        self.world.slice.object_timer_update(creature);
         let play_pause = self.spawn_dead(creature);
         let shown = ReleaseShown {
             pause: !ambient,
@@ -1907,6 +1912,138 @@ mod tests {
     fn snap_to_ground_0x006a5de0_puts_the_creature_on_the_ground_under_its_x_and_y() {
         assert_eq!(release_at(Vec3::new(4.0, 3.0, 9.0), true), Vec3::new(4.0, 3.0, 2.0));
         assert_eq!(release_at(Vec3::new(6.0, -1.0, -5.0), true), Vec3::new(6.0, -1.0, 3.0));
+    }
+
+    /// A host whose `GetSafeLocation` answers `found` (none: no spot, its answer not 1), recording the radius it was asked
+    /// with.
+    struct Safe {
+        found: Option<Vec3>,
+        radius: std::cell::Cell<Option<f32>>,
+    }
+    impl crate::world::game::Data for Safe {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, _: Vec3) -> Option<f32> {
+            Some(-50.0)
+        }
+        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+            Some(false)
+        }
+        fn controllers_overlap(&self, _: crate::Placed, _: crate::Placed) -> Option<bool> {
+            Some(false)
+        }
+        fn safe_location(&self, _: Vec3, max_radius: f32, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+            self.radius.set(Some(max_radius));
+            Some(self.found)
+        }
+    }
+
+    /// The hero's place after a release with the controlled creature's area there, the safe search answering `found`, and
+    /// the radius it was asked with.
+    fn release_pooled(found: Option<Vec3>) -> (Vec3, Option<f32>) {
+        let (mut world, _) = released(Vec3::ZERO, true);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().position = Vec3::new(4.0, 3.0, 9.0);
+        let safe = Safe {
+            found,
+            radius: std::cell::Cell::new(None),
+        };
+        let mut f = crate::vm::functions::Functions::new(&mut world);
+        f.data = Some(&safe);
+        f.release_look_at(hero, None).unwrap();
+        (world.get(hero).unwrap().position, safe.radius.get())
+    }
+
+    /// `ReleaseLookAt` (0x007F2800): a party-pool member is put where `GetSafeLocation` finds a spot within 20.0 (0x00AE72FC,
+    /// 0x007F28E5), not snapped to the ground under it.
+    #[test]
+    fn release_look_at_0x007f2800_puts_a_pool_member_at_the_safe_spot() {
+        let (at, radius) = release_pooled(Some(Vec3::new(7.0, 8.0, 1.0)));
+        assert_eq!(at, Vec3::new(7.0, 8.0, 1.0));
+        assert_eq!(radius, Some(20.0));
+    }
+
+    /// Where `GetSafeLocation` finds no spot (`cmp eax, 1; jnz` at 0x007F2907), the pool member is left where it stands:
+    /// no `SetPosition`, and no ground snap in its place.
+    #[test]
+    fn release_look_at_0x007f2800_leaves_a_pool_member_with_no_safe_spot_where_it_is() {
+        assert_eq!(release_pooled(None).0, Vec3::new(4.0, 3.0, 9.0));
+    }
+
+    /// With no controlled creature's area (`GetControlledCreatureArea` null, `jz` at 0x007F2893), nothing is placed: a
+    /// creature in an area keeps its place, the ground under it notwithstanding.
+    #[test]
+    fn release_look_at_0x007f2800_places_nothing_without_a_controlled_area() {
+        let (mut world, npc) = released(Vec3::new(4.0, 3.0, 9.0), true);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = crate::OBJECT_INVALID;
+        let mut f = crate::vm::functions::Functions::new(&mut world);
+        f.data = Some(&Slope);
+        f.release_look_at(npc, None).unwrap();
+        assert_eq!(world.get(npc).unwrap().position, Vec3::new(4.0, 3.0, 9.0));
+    }
+
+    /// The release turns the creature's movement controller on again (`mov byte [esi+0xAA5], 1` at 0x007F2A9D).
+    #[test]
+    fn release_look_at_0x007f2800_enables_the_movement_controller() {
+        let (mut world, npc) = released(Vec3::ZERO, true);
+        world.movement_off.insert(npc);
+        assert!(!world.movement_enabled(npc));
+        crate::vm::functions::Functions::new(&mut world).release_look_at(npc, None);
+        assert!(world.movement_enabled(npc));
+    }
+
+    /// `RestoreLodState` (0x006952C0) runs first, for any object (0x007F2839): a placeable has its kept levels back, and
+    /// nothing of the creature's release is done for it (no shown result).
+    #[test]
+    fn release_look_at_0x007f2800_restores_any_objects_lod_state_first() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        let o = world.get_mut(door).unwrap();
+        o.unavailable_levels = 0b1110;
+        o.saved_unavailable_levels = 0b0100;
+        let shown = crate::vm::functions::Functions::new(&mut world).release_look_at(door, None);
+        assert_eq!(shown, None);
+        assert_eq!(world.get(door).unwrap().unavailable_levels, 0b0100);
+        assert!(world.release_shown.is_empty());
+    }
+
+    /// `ObjectTimer::Update` on the creature (0x007F2B0B): a creature held through some frames (its update returning before
+    /// its timer, 0x006BE51C) is given one frame at its first update after the release, not the time it was held; one held
+    /// as long and let go without the release is given all of it.
+    #[test]
+    fn release_look_at_0x007f2800_restarts_the_creatures_timer() {
+        let mut world = World::default();
+        world.slice.set_clock(|| 0);
+        let area = world.get(world.hero()).unwrap().area;
+        let [released, held]: [u32; 2] = std::array::from_fn(|i| {
+            let id = world.add(ObjectType::Creature, &format!("c{i}"), "", area, Vec3::ZERO);
+            let o = world.get_mut(id).unwrap();
+            o.active = true;
+            o.state.insert("ai_level".into(), 1);
+            id
+        });
+        for _ in 0..2 {
+            crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+        }
+        assert_eq!(world.update_ms(released, 16.0), 16.0);
+        world.frozen.extend([released, held]);
+        for _ in 0..5 {
+            crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+        }
+        world.frozen.clear();
+        crate::vm::functions::Functions::new(&mut world).release_look_at(released, None);
+        crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+        assert_eq!(world.update_ms(released, 16.0), 16.0, "counted from the release");
+        assert_eq!(world.update_ms(held, 16.0), 96.0, "the held time handed back");
     }
 
     /// The ground is asked from the creature's own z (+0x128 stored into the place at 0x006A5E4C), which `GroundHeight`

@@ -384,6 +384,14 @@ impl SliceState {
         }
     }
 
+    /// `ObjectTimer::Update` (0x006FA1D0) out of the creature's own update, as `Conversation::ReleaseLookAt` (0x007F2800)
+    /// calls it at 0x007F2B0B on the creature's timer (+0x2B8): the timer is set to the world clock now (its first branch sets
+    /// it the same way), so the creature's next update counts from here and is not handed the time it was held. What it
+    /// writes to +8 is not read before that update writes it again (0x006BE58D), so this frame's grant is left as it is.
+    pub fn object_timer_update(&mut self, id: u32) {
+        self.last_ms.insert(id, self.clock_ms);
+    }
+
     /// [`SliceState::update_ms`] in seconds ([`secs_of_ms`]), the frame's when no pass has been made.
     pub fn update_secs(&self, id: u32, frame_secs: f32) -> f32 {
         match self.due {
