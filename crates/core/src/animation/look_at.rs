@@ -1417,6 +1417,183 @@ mod tests {
         let half = (f64::from(degrees_to_radians(SLOW)) * 0.5) as f32;
         assert_eq!(c.cos_slow, f64::from(half).cos() as f32);
     }
+
+    /// Fixture: a look-at table's one row, `row`, its clip rows and its float columns by name.
+    struct LookAtRow {
+        row: i32,
+        ints: [(&'static str, i32); 3],
+        floats: Vec<(&'static str, f32)>,
+    }
+
+    impl Data for LookAtRow {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != TABLE_LOOK_AT || row != self.row {
+                return None;
+            }
+            self.ints.iter().find(|c| c.0 == column).map(|c| c.1)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            if table != TABLE_LOOK_AT || row != self.row {
+                return None;
+            }
+            self.floats.iter().find(|c| c.0 == column).map(|c| c.1)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Fixture: a row of plain values, the range 45 degrees either way.
+    fn plain_row() -> RawRow {
+        RawRow {
+            rows: [0; 3],
+            min_yaw: -RANGE,
+            max_yaw: RANGE,
+            min_pitch: -RANGE,
+            max_pitch: RANGE,
+            min_speed: 30.0,
+            max_speed: 150.0,
+            slow_angle: SLOW,
+            fast_angle: FAST,
+            max_allowed_yaw: ALLOWED_YAW,
+            max_allowed_pitch: ALLOWED_PITCH,
+        }
+    }
+
+    /// LookAt::PartConfig::Load 0x007F5C40: the centre, up and down clip rows are the part's row's integers (slot +0x28 at
+    /// 0x007F5C5F, 0x007F5C72, 0x007F5C85, into +0, +4, +8), kept as they are; the floats are read from the same row.
+    #[test]
+    fn part_config_load_0x007f5c40_reads_the_clip_rows_as_integers() {
+        let data = LookAtRow {
+            row: Which::Head as i32,
+            ints: [
+                ("LookCenterAnimation", 41),
+                ("LookupAnimation", 42),
+                ("LookDownAnimation", 43),
+            ],
+            floats: vec![
+                ("MinAnimationYaw", -30.0),
+                ("MaxAnimationYaw", 30.0),
+                ("MinAnimationPitch", -20.0),
+                ("MaxAnimationPitch", 20.0),
+                ("MinSpeed", 10.0),
+                ("MaxSpeed", 50.0),
+                ("SlowAngle", 5.0),
+                ("FastAngle", 15.0),
+                ("MaxAllowedYaw", 25.0),
+                ("MaxAllowedPitch", 12.0),
+            ],
+        };
+        let c = PartConfig::load_part_config(&data, Which::Head).expect("the head's row");
+        assert_eq!(c.rows, [41, 42, 43]);
+        assert_eq!(c.min_yaw, degrees_to_radians(-30.0));
+        assert_eq!(c.max_pitch, degrees_to_radians(20.0));
+        assert_eq!(c.max_speed, degrees_to_radians(50.0));
+        assert_eq!(c.allowed_yaw, degrees_to_radians(25.0));
+        assert_eq!(c.allowed_pitch, degrees_to_radians(12.0));
+        // The eyes' row is another row: this table has none.
+        assert!(PartConfig::load_part_config(&data, Which::Eyes).is_none());
+    }
+
+    /// LookAt::PartConfig::Load 0x007F5C40: the range ends and the speeds are each the degrees times the double at 0x00AF14C0
+    /// (not pi / 180), rounded to a float once (0x007F5D69 to 0x007F5DE5).
+    #[test]
+    fn part_config_load_0x007f5c40_turns_degrees_to_radians_by_the_exes_constant() {
+        assert_ne!(RADIANS_PER_DEGREE, std::f64::consts::PI / 180.0);
+        let row = RawRow {
+            min_yaw: -33.0,
+            max_yaw: 47.0,
+            min_pitch: -21.0,
+            max_pitch: 38.0,
+            min_speed: 17.0,
+            max_speed: 263.0,
+            ..plain_row()
+        };
+        let c = PartConfig::from_row(row);
+        let rad = |d: f32| (f64::from(d) * RADIANS_PER_DEGREE) as f32;
+        assert_eq!(
+            [c.min_yaw, c.max_yaw, c.min_pitch, c.max_pitch, c.min_speed, c.max_speed],
+            [rad(-33.0), rad(47.0), rad(-21.0), rad(38.0), rad(17.0), rad(263.0)]
+        );
+    }
+
+    /// LookAt::PartConfig::Load 0x007F5C40: the slow and fast angles are cos(a / 2): radians stored as a float, halved by the
+    /// double 0.5 at 0x00AE70F8 and stored as a float, the cosine (_CIcos 0x008E6020) stored as a float (0x007F5DEB to
+    /// 0x007F5E41).
+    #[test]
+    fn part_config_load_0x007f5c40_keeps_the_cosine_of_half_the_slow_and_fast_angles() {
+        let c = PartConfig::from_row(RawRow {
+            slow_angle: 17.0,
+            fast_angle: 61.0,
+            ..plain_row()
+        });
+        let cos_half = |d: f32| {
+            let half = (f64::from(degrees_to_radians(d)) * 0.5) as f32;
+            f64::from(half).cos() as f32
+        };
+        assert_eq!(c.cos_slow, cos_half(17.0));
+        assert_eq!(c.cos_fast, cos_half(61.0));
+        assert!((c.cos_slow - 8.5f32.to_radians().cos()).abs() < 1e-6);
+        assert!(c.cos_slow > c.cos_fast);
+    }
+
+    /// LookAt::PartConfig::Load 0x007F5C40: the allowed yaw is min(max(allowed, 0), end), then min(max(that, 0), -start)
+    /// (0x007F5E43 to 0x007F5EE3): inside the range it is kept, past the end it is the end, below 0 it is 0, past the start
+    /// negated it is that, even where that is below 0.
+    #[test]
+    fn part_config_load_0x007f5c40_holds_the_allowed_yaw_to_the_yaw_range() {
+        let allowed = |max_allowed_yaw: f32, min_yaw: f32, max_yaw: f32| {
+            PartConfig::from_row(RawRow {
+                min_yaw,
+                max_yaw,
+                max_allowed_yaw,
+                ..plain_row()
+            })
+            .allowed_yaw
+        };
+        let rad = degrees_to_radians;
+        assert_eq!(allowed(20.0, -45.0, 45.0), rad(20.0));
+        assert_eq!(allowed(60.0, -45.0, 45.0), rad(45.0));
+        assert_eq!(allowed(-5.0, -45.0, 45.0), 0.0);
+        assert_eq!(allowed(20.0, -45.0, -10.0), 0.0);
+        assert_eq!(allowed(20.0, -8.0, 45.0), rad(8.0));
+        // A range wholly to one side: the start negated is below 0 and is taken.
+        assert_eq!(allowed(20.0, 10.0, 45.0), -rad(10.0));
+        // The pitch is not touched by the yaw's range.
+        let c = PartConfig::from_row(RawRow {
+            max_yaw: 5.0,
+            ..plain_row()
+        });
+        assert_eq!(c.allowed_pitch, rad(ALLOWED_PITCH));
+    }
+
+    /// LookAt::PartConfig::Load 0x007F5C40: the allowed pitch is held to the pitch range by the same rule (0x007F5EE5 to
+    /// 0x007F5F9F).
+    #[test]
+    fn part_config_load_0x007f5c40_holds_the_allowed_pitch_to_the_pitch_range() {
+        let allowed = |max_allowed_pitch: f32, min_pitch: f32, max_pitch: f32| {
+            PartConfig::from_row(RawRow {
+                min_pitch,
+                max_pitch,
+                max_allowed_pitch,
+                ..plain_row()
+            })
+            .allowed_pitch
+        };
+        let rad = degrees_to_radians;
+        assert_eq!(allowed(10.0, -45.0, 45.0), rad(10.0));
+        assert_eq!(allowed(60.0, -45.0, 30.0), rad(30.0));
+        assert_eq!(allowed(-5.0, -45.0, 45.0), 0.0);
+        assert_eq!(allowed(10.0, -45.0, -10.0), 0.0);
+        assert_eq!(allowed(10.0, -4.0, 45.0), rad(4.0));
+        assert_eq!(allowed(10.0, 15.0, 45.0), -rad(15.0));
+        // The yaw is not touched by the pitch's range.
+        let c = PartConfig::from_row(RawRow {
+            max_pitch: 5.0,
+            ..plain_row()
+        });
+        assert_eq!(c.allowed_yaw, rad(ALLOWED_YAW));
+    }
     pub(super) const HEAD: usize = 1;
 
     /// The camera's heading and pitch minus the creature's facing, in degrees: nothing under free look or with no rig, nothing at
