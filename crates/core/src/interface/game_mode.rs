@@ -258,7 +258,8 @@ impl FlyCam {
     }
 
     /// The keys' step in the camera's own frame (x right, y forward, z 0), 15 m/s times the scale, which the update turns by the
-    /// rig's orientation and adds to its position; `None` with no step key held (the update then moves nothing).
+    /// rig's orientation and adds to its position ([`Self::update`]); `None` where the step is zero, with no step key held
+    /// or each held against its opposite (the update then moves nothing).
     pub fn key_step(&self, dt: f32) -> Option<Vec3> {
         let d = dt * 15.0 * self.scale();
         let axis = |plus: bool, minus: bool| (if plus { d } else { 0.0 }) - (if minus { d } else { 0.0 });
@@ -306,6 +307,35 @@ impl FlyCam {
         let [x, y, z, w] = rig.place;
         rig.set_position([x + moved.x, y + moved.y, z + moved.z, w], 0.0, 0);
         true
+    }
+
+    /// `GameModeFlyCam::Update` (0x0076DDF0): one frame of the fly camera on the mode's rig. `waiting` is the mode's word
+    /// +0x64: while it is set nothing moves, and it is cleared in the frame the rig is found not blending its position
+    /// (`CameraRig::IsPositionBlending` 0x006C3240, the store at 0x0076DE13); the keys and the mouse are first read the
+    /// frame after. Otherwise the keys' step ([`Self::key_step`]), where it is not zero (`Vector3::NotEquals` 0x004D4EF0),
+    /// is turned by the rig's orientation (`Quaternion::RotateVector` 0x004CB6D0) and added to its place at once
+    /// (`CameraRig::SetPosition` 0x006C45F0, no seconds), and then the mouse has its share ([`Self::update_mouse_look`],
+    /// the call at 0x0076DFB1), which reads the place and the turn the keys left. Answers the mouse's answer, none while
+    /// waiting, when the mouse is not asked. `GameMode::Update` (0x00694640, the call at 0x0076DFCF) ends the update either
+    /// way: the camera, the LOD pass and the module are the host's frame after this.
+    /// Left out: `GameModeFlyCam::UpdateAnalogInput` (0x0076D950, the call at 0x0076DFC1), the gamepad's sticks through
+    /// `Input::FloatValue` (0x008925B0) of inputs 0x27 to 0x2A, bound to the gamepad's words 0x40000020 to 0x40000023 alone
+    /// (input/tables.rs). Paragon has no gamepad and its inputs carry no float value for a numbered input, so each reads 0,
+    /// and with all four 0 that function neither turns nor moves the rig (the jumps at 0x0076DA3D, 0x0076DAAD and
+    /// 0x0076DC55).
+    pub fn update(&self, rig: &mut Rig, waiting: &mut bool, dt: f32) -> Option<bool> {
+        if *waiting {
+            if !rig.is_position_blending() {
+                *waiting = false;
+            }
+            return None;
+        }
+        if let Some(step) = self.key_step(dt) {
+            let moved = rig.orientation.rotate(step);
+            let [x, y, z, w] = rig.place;
+            rig.set_position([x + moved.x, y + moved.y, z + moved.z, w], 0.0, 0);
+        }
+        Some(self.update_mouse_look(rig))
     }
 }
 
@@ -690,6 +720,282 @@ mod tests {
         assert!(cam.update_mouse_look(&mut rig));
         assert!(place_near(rig.place, [1.0, 3.0, 3.0, 7.0]), "{:?}", rig.place);
         assert_eq!(rig.orientation, turn);
+    }
+
+    /// A fly camera with every step key and pan mode held and the mouse moved: a frame that would move the rig.
+    fn busy_cam() -> super::FlyCam {
+        super::FlyCam {
+            right: true,
+            forward: true,
+            pan: true,
+            yaw: 8,
+            pitch: -4,
+            ..super::FlyCam::default()
+        }
+    }
+
+    /// Update 0x0076DDF0: with the +0x64 word set and the rig blending its position (the JNZ at 0x0076DE0D), nothing is
+    /// read or moved, the word stays set and the mouse is not asked.
+    #[test]
+    fn update_0x0076ddf0_waits_while_the_rig_blends_its_position() {
+        use crate::math::Quat;
+        let mut rig = rig_at(Quat::IDENTITY);
+        rig.set_position([5.0, 6.0, 7.0, 7.0], 2.0, 0);
+        assert!(rig.is_position_blending());
+        let before = rig.clone();
+        let mut waiting = true;
+        assert_eq!(busy_cam().update(&mut rig, &mut waiting, 0.1), None);
+        assert!(waiting);
+        assert_eq!(rig, before);
+    }
+
+    /// Update 0x0076DDF0: with the word set and the rig not blending, the word is cleared (0x0076DE13) and the frame still
+    /// moves nothing and asks no mouse (the JMP at 0x0076DE1A); the next frame reads the keys and the mouse.
+    #[test]
+    fn update_0x0076ddf0_clears_the_wait_once_the_blend_is_over_and_moves_a_frame_later() {
+        use crate::math::Quat;
+        let mut rig = rig_at(Quat::IDENTITY);
+        let before = rig.clone();
+        let mut waiting = true;
+        assert_eq!(busy_cam().update(&mut rig, &mut waiting, 0.1), None);
+        assert!(!waiting);
+        assert_eq!(rig, before);
+        assert_eq!(busy_cam().update(&mut rig, &mut waiting, 0.1), Some(true));
+        assert!(!waiting);
+        assert_ne!(rig.place, before.place);
+    }
+
+    /// Update 0x0076DDF0: with no step key held the step equals zero (NotEquals 0x004D4EF0 false, the JZ at 0x0076DF6F)
+    /// and the rig is not touched.
+    #[test]
+    fn update_0x0076ddf0_with_no_step_key_moves_nothing() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let mut rig = rig_at(Quat::IDENTITY);
+        let before = rig.clone();
+        let mut waiting = false;
+        let cam = FlyCam {
+            fast: true,
+            ..FlyCam::default()
+        };
+        assert_eq!(cam.update(&mut rig, &mut waiting, 0.1), Some(false));
+        assert_eq!(rig, before);
+        assert!(!waiting);
+    }
+
+    /// Update 0x0076DDF0: each step key adds dt x 15 x scale in the camera's frame, left -x (0x0076DE9E), right +x
+    /// (0x0076DED2), forward +y (0x0076DF04), back -y (0x0076DF36), z 0; the place is set at once (SetPosition 0x006C45F0
+    /// with 0 seconds). A tenth of a second at scale 1 is 1.5 m.
+    #[test]
+    fn update_0x0076ddf0_steps_the_rig_by_its_keys_at_once() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let none = FlyCam::default();
+        let cases = [
+            (FlyCam { left: true, ..none }, [-0.5, 2.0, 3.0, 7.0]),
+            (FlyCam { right: true, ..none }, [2.5, 2.0, 3.0, 7.0]),
+            (FlyCam { forward: true, ..none }, [1.0, 3.5, 3.0, 7.0]),
+            (FlyCam { back: true, ..none }, [1.0, 0.5, 3.0, 7.0]),
+            (
+                FlyCam {
+                    right: true,
+                    back: true,
+                    ..none
+                },
+                [2.5, 0.5, 3.0, 7.0],
+            ),
+        ];
+        for (cam, want) in cases {
+            let mut rig = rig_at(Quat::IDENTITY);
+            let mut waiting = false;
+            assert_eq!(cam.update(&mut rig, &mut waiting, 0.1), Some(false));
+            assert!(place_near(rig.place, want), "{cam:?}: {:?}", rig.place);
+            assert!(!rig.is_position_blending(), "{cam:?}");
+        }
+    }
+
+    /// Update 0x0076DDF0: a key held against its opposite cancels (the one step subtracted, the other added): both pairs
+    /// give a zero step and the rig is untouched; one cancelled pair leaves the other axis' step.
+    #[test]
+    fn update_0x0076ddf0_opposite_keys_cancel() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let all = FlyCam {
+            left: true,
+            right: true,
+            forward: true,
+            back: true,
+            ..FlyCam::default()
+        };
+        let mut rig = rig_at(Quat::IDENTITY);
+        let before = rig.clone();
+        let mut waiting = false;
+        assert_eq!(all.update(&mut rig, &mut waiting, 0.1), Some(false));
+        assert_eq!(rig, before);
+        let forward_only = FlyCam { back: false, ..all };
+        assert_eq!(forward_only.update(&mut rig, &mut waiting, 0.1), Some(false));
+        assert!(place_near(rig.place, [1.0, 3.5, 3.0, 7.0]), "{:?}", rig.place);
+    }
+
+    /// Update 0x0076DDF0: the step's scale is 1, 22 with the fast key (0x22, the float at 0x00B1D69C), 0.03 with the slow
+    /// key (0x23, the float at 0x00B1D698), the slow key tested after the fast one and winning (0x0076DE77).
+    #[test]
+    fn update_0x0076ddf0_scales_the_step_by_fast_and_slow() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        for (fast, slow, step) in [
+            (false, false, 1.5),
+            (true, false, 33.0),
+            (false, true, 0.045),
+            (true, true, 0.045),
+        ] {
+            let mut rig = rig_at(Quat::IDENTITY);
+            let mut waiting = false;
+            let cam = FlyCam {
+                fast,
+                slow,
+                forward: true,
+                ..FlyCam::default()
+            };
+            cam.update(&mut rig, &mut waiting, 0.1);
+            assert!(
+                place_near(rig.place, [1.0, 2.0 + step, 3.0, 7.0]),
+                "{fast} {slow}: {:?}",
+                rig.place
+            );
+        }
+    }
+
+    /// Update 0x0076DDF0: the keys' step is turned by the rig's orientation (RotateVector 0x004CB6D0 with rig+0x90, the
+    /// call at 0x0076DF85) before it is added to the place. A quarter turn about z carries forward (+y) onto -x and right
+    /// (+x) onto +y.
+    #[test]
+    fn update_0x0076ddf0_turns_the_step_by_the_rig() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let none = FlyCam::default();
+        for (cam, want) in [
+            (FlyCam { forward: true, ..none }, [-0.5, 2.0, 3.0, 7.0]),
+            (FlyCam { right: true, ..none }, [1.0, 3.5, 3.0, 7.0]),
+        ] {
+            let mut rig = rig_at(turn);
+            let mut waiting = false;
+            cam.update(&mut rig, &mut waiting, 0.1);
+            assert!(place_near(rig.place, want), "{cam:?}: {:?}", rig.place);
+        }
+    }
+
+    /// Update 0x0076DDF0: the mouse's share (UpdateMouseLook 0x0076D620, the call at 0x0076DFB1) runs every frame the mode
+    /// is not waiting, key step or none, and its answer is the frame's: true with look, pan or dolly mode held, false with
+    /// none.
+    #[test]
+    fn update_0x0076ddf0_asks_the_mouse_every_frame_and_gives_its_answer() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let none = FlyCam::default();
+        for forward in [false, true] {
+            for (cam, want) in [
+                (FlyCam { forward, ..none }, false),
+                (
+                    FlyCam {
+                        forward,
+                        look_mode: true,
+                        ..none
+                    },
+                    true,
+                ),
+                (
+                    FlyCam {
+                        forward,
+                        pan: true,
+                        ..none
+                    },
+                    true,
+                ),
+                (
+                    FlyCam {
+                        forward,
+                        dolly: true,
+                        ..none
+                    },
+                    true,
+                ),
+            ] {
+                let mut rig = rig_at(Quat::IDENTITY);
+                let mut waiting = false;
+                assert_eq!(cam.update(&mut rig, &mut waiting, 0.1), Some(want), "{cam:?}");
+            }
+        }
+        // Look mode's turn is made in the update: 20 counts of yaw are 10 degrees off the rig's yaw.
+        let mut rig = rig_at(Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0));
+        let cam = FlyCam {
+            look_mode: true,
+            yaw: 20,
+            ..none
+        };
+        assert_eq!(cam.update(&mut rig, &mut false, 0.1), Some(true));
+        assert!(
+            quat_near(rig.orientation, Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0)),
+            "{:?}",
+            rig.orientation
+        );
+    }
+
+    /// Update 0x0076DDF0: the mouse's share comes after the keys' step on the same rig (0x0076DFAC then 0x0076DFB3): with
+    /// right and pan held, the keys' 1.5 m and the pan's 1 m (8 yaw counts) both land along x in the one frame.
+    #[test]
+    fn update_0x0076ddf0_the_mouse_moves_from_where_the_keys_left_the_rig() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let mut rig = rig_at(Quat::IDENTITY);
+        let cam = FlyCam {
+            right: true,
+            pan: true,
+            yaw: 8,
+            ..FlyCam::default()
+        };
+        assert_eq!(cam.update(&mut rig, &mut false, 0.1), Some(true));
+        assert!(place_near(rig.place, [3.5, 2.0, 3.0, 7.0]), "{:?}", rig.place);
+        assert!(!rig.is_position_blending());
+    }
+
+    /// Update 0x0076DDF0: the keys move the rig and do not turn it: with step keys and no mouse mode the orientation is
+    /// the one it had.
+    #[test]
+    fn update_0x0076ddf0_the_keys_do_not_turn_the_rig() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let turn = Quat::from_yaw_pitch_roll(40.0, 15.0, 0.0);
+        let mut rig = rig_at(turn);
+        let cam = FlyCam {
+            left: true,
+            forward: true,
+            yaw: 30,
+            pitch: 30,
+            ..FlyCam::default()
+        };
+        assert_eq!(cam.update(&mut rig, &mut false, 0.1), Some(false));
+        assert_eq!(rig.orientation, turn);
+        assert_ne!(rig.place, [1.0, 2.0, 3.0, 7.0]);
+    }
+
+    /// Update 0x0076DDF0: the step is dt x 15 x scale, so a frame of no time gives a zero step and moves nothing, and
+    /// twice the time moves twice as far.
+    #[test]
+    fn update_0x0076ddf0_the_step_grows_with_the_frame_time() {
+        use super::FlyCam;
+        use crate::math::Quat;
+        let cam = FlyCam {
+            forward: true,
+            ..FlyCam::default()
+        };
+        let mut rig = rig_at(Quat::IDENTITY);
+        let before = rig.clone();
+        assert_eq!(cam.update(&mut rig, &mut false, 0.0), Some(false));
+        assert_eq!(rig, before);
+        cam.update(&mut rig, &mut false, 0.2);
+        assert!(place_near(rig.place, [1.0, 5.0, 3.0, 7.0]), "{:?}", rig.place);
     }
 
     #[test]
