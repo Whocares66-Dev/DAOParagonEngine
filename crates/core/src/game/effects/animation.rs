@@ -55,9 +55,9 @@ pub fn try_start_effect_animation(
     is_not_deathblowing(world, holder)
 }
 
-/// `CCObject::IsNotDeathblowing` (0x006953C0): the type of the command at the head of the object's list
-/// (`GetCurrentCommandType` 0x0073C600, [`crate::game::commands::current_command_type`]: the one under way or, with none begun,
-/// the next queued; 0 for none) is not the deathblow's ([`crate::game::commands::DEATHBLOW`], `CMP EAX, 0x26` at 0x006953C8).
+/// `CCObject::IsNotDeathblowing` (0x006953C0): the type of the command the object is doing (`GetCurrentCommandType`
+/// 0x0073C600, [`crate::game::commands::current_command_type`]: the one under way; 0 for none, a queued one not counted) is
+/// not the deathblow's ([`crate::game::commands::DEATHBLOW`], `CMP EAX, 0x26` at 0x006953C8).
 pub fn is_not_deathblowing(world: &World, o: u32) -> bool {
     crate::game::commands::current_command_type(world, o) != crate::game::commands::DEATHBLOW
 }
@@ -1363,8 +1363,8 @@ mod tests {
     }
 
     /// Past its tests `TryStartEffectAnimation` (0x0079F180) answers the holder's slot 0x68 (tail `JMP EDX` at 0x0079F1D0),
-    /// `CCObject::IsNotDeathblowing` (0x006953C0): the deathblow at the head of the list refuses, whether under way or queued
-    /// next with none begun (`GetCurrentCommandType` 0x0073C600); one queued behind another command under way does not.
+    /// `CCObject::IsNotDeathblowing` (0x006953C0): the deathblow under way refuses (`GetCurrentCommandType` 0x0073C600 reads
+    /// the command under way alone); one queued, with none begun or behind another command, does not.
     #[test]
     fn try_start_effect_animation_0x0079f180_answers_is_not_deathblowing() {
         use crate::game::commands::{DEATHBLOW, WAIT};
@@ -1374,7 +1374,7 @@ mod tests {
         assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
         world.get_mut(holder).unwrap().current = None;
         world.get_mut(holder).unwrap().commands.push_back(command(DEATHBLOW));
-        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        assert!(try_start_effect_animation(&world, &TryStartRows, holder, &new));
         world.get_mut(holder).unwrap().current = Some(command(WAIT));
         assert!(try_start_effect_animation(&world, &TryStartRows, holder, &new));
     }
@@ -1402,10 +1402,10 @@ mod tests {
         assert!(!is_not_deathblowing(&world, c));
     }
 
-    /// The type read is the head of the list (+0x2DC, `GetCurrentCommandType` 0x0073C600): with none begun, a deathblow queued
-    /// next is it.
+    /// The type read is the command under way's (the `CurrentActionQueue`'s first word, +0x2DC, `GetCurrentCommandType`
+    /// 0x0073C600): a deathblow queued next with none begun is not it.
     #[test]
-    fn is_not_deathblowing_0x006953c0_is_false_with_the_deathblow_queued_next_and_none_begun() {
+    fn is_not_deathblowing_0x006953c0_is_true_with_the_deathblow_queued_next_and_none_begun() {
         let mut world = World::default();
         let c = idle(&mut world);
         world
@@ -1413,10 +1413,10 @@ mod tests {
             .unwrap()
             .commands
             .push_back(command(crate::game::commands::DEATHBLOW));
-        assert!(!is_not_deathblowing(&world, c));
+        assert!(is_not_deathblowing(&world, c));
     }
 
-    /// Another type at the head is not deathblowing, a deathblow queued behind it included.
+    /// Another type under way is not deathblowing, a deathblow queued behind it included.
     #[test]
     fn is_not_deathblowing_0x006953c0_is_true_with_another_command_at_the_head() {
         let mut world = World::default();

@@ -5337,15 +5337,16 @@ fn get_current_command_type_0x0073c600_answers_the_command_under_way() {
     assert_eq!(current_command_type(&w, c), WAIT);
 }
 
-/// 0x0073C606: the list holds the queued commands too, so with none begun its head is the first queued, not the last.
+/// 0x0073C606: the word read is the command under way (the `CurrentActionQueue`'s first, +0x2DC), not the waiting list
+/// (+0x2CC): with commands queued and none begun the answer is 0.
 #[test]
-fn get_current_command_type_0x0073c600_answers_the_first_queued_with_none_begun() {
+fn get_current_command_type_0x0073c600_answers_0_with_commands_queued_and_none_begun() {
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().commands.push_back(of_kind(MOVE_TO_LOCATION));
     w.get_mut(c).unwrap().commands.push_back(of_kind(ATTACK));
     assert!(w.get(c).unwrap().current.is_none());
-    assert_eq!(current_command_type(&w, c), MOVE_TO_LOCATION);
+    assert_eq!(current_command_type(&w, c), 0);
 }
 
 /// 0x0073C600..0x0073C613 read and write nothing: the commands are as they were after the answer.
@@ -5353,13 +5354,13 @@ fn get_current_command_type_0x0073c600_answers_the_first_queued_with_none_begun(
 fn get_current_command_type_0x0073c600_changes_nothing() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().commands.push_back(of_kind(WAIT));
+    w.get_mut(c).unwrap().current = Some(of_kind(WAIT));
     w.get_mut(c).unwrap().commands.push_back(of_kind(ATTACK));
     let before: Vec<CommandData> = w.get(c).unwrap().commands.iter().cloned().collect();
     assert_eq!(current_command_type(&w, c), WAIT);
     assert_eq!(current_command_type(&w, c), WAIT);
     let o = w.get(c).unwrap();
-    assert!(o.current.is_none());
+    assert_eq!(o.current.as_ref().map(|q| q.kind), Some(WAIT));
     assert_eq!(o.commands.iter().cloned().collect::<Vec<_>>(), before);
 }
 

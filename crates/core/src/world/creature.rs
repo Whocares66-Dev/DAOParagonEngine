@@ -485,8 +485,8 @@ pub(crate) const HEALTH_MINIMUM: &str = "health_minimum";
 
 /// `IsImmortal` (219, main-vtable slot +0x168, objects.md): the immortal int as stored (+0x2C0)
 /// for an object not a creature, so 5 set gives 5; for a creature (0x006A3750) 1 when it is
-/// non-zero or the command at the head of its list (`GetCurrentCommandType` 0x0073C600: the one under way or, with
-/// none begun, the next queued) is a deathblow (COMMAND_TYPE_DEATHBLOW, 38), else
+/// non-zero or the command it is doing (`GetCurrentCommandType` 0x0073C600: the one under way, a queued one not
+/// counted) is a deathblow (COMMAND_TYPE_DEATHBLOW, 38), else
 /// 0. No object, an area, the module or the party: 0.
 pub(crate) fn is_immortal(world: &crate::world::World, o: u32) -> i32 {
     let Some(x) = world.object(o) else { return 0 };
@@ -4990,10 +4990,11 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
     }
 
-    /// `CCCreature::IsImmortal` (0x006A3750) reads `GetCurrentCommandType` (0x0073C600), the head of the list (+0x2DC):
-    /// with no command begun, a deathblow queued next makes an immortal-0 creature immortal.
+    /// `CCCreature::IsImmortal` (0x006A3750) reads `GetCurrentCommandType` (0x0073C600), the command under way alone (the
+    /// `CurrentActionQueue`'s first word, +0x2DC): with no command begun, a deathblow queued next leaves an immortal-0
+    /// creature mortal.
     #[test]
-    fn is_immortal_a_deathblow_queued_next_counts() {
+    fn is_immortal_a_deathblow_queued_next_does_not_count() {
         let mut w = World::default();
         let c = creature_immortal(&mut w, 0);
         w.get_mut(c)
@@ -5005,7 +5006,7 @@ mod tests {
             .commands
             .push_back(command(crate::game::commands::WAIT));
         assert!(w.get(c).unwrap().current.is_none());
-        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
     }
 
     /// `CCCreature::IsImmortal` (0x006A3750): immortal 0 and a head command that is no deathblow, or an empty list

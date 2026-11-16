@@ -6744,19 +6744,40 @@ fn set_combat_state_0x006ae0a0_the_scripts_hard_clear_after_it_frees_the_draw() 
     assert_eq!(kinds, [crate::game::commands::WAIT]);
 }
 
-/// `EnterCombat` (0x006ABA40) queues nothing for a humanoid with a command at the head of its list (`GetCurrentCommandType`
-/// not 0, 0x006ABA8F: a command queued and not yet begun counts) or with its weapons drawn (0x006ABA80).
+/// `EnterCombat` (0x006ABA40) asks for the command under way (`GetCurrentCommandType` 0x0073C600 at 0x006ABA8F, which reads
+/// the `CurrentActionQueue`'s first word and not the waiting list): a script that queues a command and sets the combat state
+/// before the creature's next step finds none under way, so the draw is queued behind that command.
 #[test]
-fn set_combat_state_0x006ae0a0_queues_no_draw_with_a_command_or_drawn_weapons() {
+fn set_combat_state_0x006ae0a0_queues_the_draw_behind_a_command_queued_and_not_begun() {
     use crate::scripting::commands::{ADD_COMMAND, COMMAND_WAIT};
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("humanoid", 1);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
+    assert!(w.get(c).unwrap().current.is_none());
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
-    assert_eq!(kinds, [crate::game::commands::WAIT]);
+    assert_eq!(kinds, [crate::game::commands::WAIT, crate::game::commands::SHEATHING]);
+}
+
+/// `EnterCombat` (0x006ABA40) queues nothing for a humanoid with a command under way (`GetCurrentCommandType` not 0,
+/// 0x006ABA8F) or with its weapons drawn (0x006ABA80).
+#[test]
+fn set_combat_state_0x006ae0a0_queues_no_draw_with_a_command_under_way_or_drawn_weapons() {
+    use crate::scripting::commands::{ADD_COMMAND, COMMAND_WAIT};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("humanoid", 1);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
+    assert!(w.start_next(c).is_some(), "the creature's step starts the wait");
+    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
+    assert!(w.get(c).unwrap().commands.is_empty());
+    assert_eq!(
+        w.get(c).unwrap().current.as_ref().map(|q| q.kind),
+        Some(crate::game::commands::WAIT)
+    );
     let d = creature(&mut w);
     w.get_mut(d).unwrap().state.insert("humanoid", 1);
     crate::world::creature::set_weapons_drawn(w.get_mut(d).unwrap(), true, crate::world::creature::DrawnHand::Both);

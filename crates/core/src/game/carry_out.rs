@@ -128,7 +128,7 @@ pub fn enter_combat(seen: CombatSeen, active: impl Fn(i32) -> bool) -> CombatCha
 pub struct Entered {
     /// `ScriptBackend::ForScript_IsHumanoid` (0x006A25A0).
     pub humanoid: bool,
-    /// `CCObject::GetCurrentCommandType` (0x0073C600) was not 0: a command under way or queued at the head.
+    /// `CCObject::GetCurrentCommandType` (0x0073C600) was not 0: a command under way (one queued and not begun is not counted).
     pub had_current: bool,
 }
 

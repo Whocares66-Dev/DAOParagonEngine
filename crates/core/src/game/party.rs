@@ -12422,9 +12422,9 @@ mod party_tests {
         );
     }
 
-    /// `PartyFollow::ShouldMove` 0x00760AFC: the leader's Deathblow holds the party while it is the head of the leader's
-    /// command list (`GetCurrentCommandType` 0x0073C600: under way, or the next queued with none begun); one queued behind
-    /// the command under way does not.
+    /// `PartyFollow::ShouldMove` 0x00760AFC: the leader's Deathblow holds the party while it is the command under way
+    /// (`GetCurrentCommandType` 0x0073C600 alone; the queue's first is read only for the follower's own type, 0x00760AD0 on);
+    /// one queued, with none begun or behind the command under way, does not.
     #[test]
     fn party_follow_should_move_0x00760980_holds_for_the_leaders_head_deathblow() {
         let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
@@ -12435,7 +12435,7 @@ mod party_tests {
         };
         w.get_mut(hero).unwrap().commands.push_back(deathblow.clone());
         assert!(
-            !should_move(&Functions::new(&mut w), members[0], hero, 0),
+            should_move(&Functions::new(&mut w), members[0], hero, 0),
             "queued at the head, none begun"
         );
         w.get_mut(hero).unwrap().current = Some(CommandData {

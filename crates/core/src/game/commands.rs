@@ -191,14 +191,14 @@ pub const SUBACTION_PENDING: u32 = 50;
 /// ExecuteEffect's, which shows a creature's top effect (0x007AAC10).
 pub const SUBACTION_EXECUTE_EFFECT: u32 = 51;
 
-/// `CCObject::GetCurrentCommandType` (0x0073C600): the type of the command at the head of the object's list (+0x2DC),
-/// the one it is doing or, with none begun, the next queued (the list holds both); 0 for an empty list (0x0073C60A) or
-/// no object.
+/// `CCObject::GetCurrentCommandType` (0x0073C600): the type of the command the object is doing, 0 with none under way
+/// (0x0073C60A) or no object. The exe reads the first word of the object's `CurrentActionQueue` (+0x2DC, two loads at
+/// 0x0073C600 and 0x0073C606), which `CSCommandHandler::Start` (0x00742DA0) writes when the object's own step starts a
+/// command (`StartNextCommand` 0x0073C7D0 from `StepCommands` 0x0073D320). The commands waiting are another list
+/// (+0x2CC), which this function leaves alone: between `QueueCommand` (0x0073CD10) and the owner's next step a command
+/// is queued, none is under way, and the answer is 0.
 pub fn current_command_type(world: &crate::world::World, o: u32) -> i32 {
-    world
-        .get(o)
-        .and_then(|o| o.current.as_ref().or(o.commands.front()))
-        .map_or(0, |c| c.kind)
+    world.get(o).and_then(|o| o.current.as_ref()).map_or(0, |c| c.kind)
 }
 
 /// A command: its type and its arguments, each kind by index as the constructor took them (an

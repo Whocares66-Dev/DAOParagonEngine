@@ -454,8 +454,9 @@ pub fn arrival_reach(
     }
 }
 
-/// What a creature is doing as the follow reads it: its current command, else its queue's first
-/// (0x0073C600); none for idle.
+/// What a follower is doing as `PartyFollow::ShouldMove` (0x00760980) reads it: its command under way
+/// (`GetCurrentCommandType` 0x0073C600) or, with none, its queue's first (the list at +0x2CC, read by the caller itself
+/// where the type came back 0); none for idle.
 fn doing(world: &World, o: u32) -> Option<&CommandData> {
     world.get(o).and_then(|o| o.current.as_ref().or(o.commands.front()))
 }
@@ -500,8 +501,8 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     if distance_2d(o.position, reference) < start {
         return false;
     }
-    // The head of the leader's command list (`GetCurrentCommandType` 0x0073C600 at 0x00760AFC; it returns the head's type, 0x0073C60A): the command under way or,
-    // with none begun, the next queued. A Deathblow behind another command does not hold the party.
+    // The leader's command under way (`GetCurrentCommandType` 0x0073C600 at 0x00760AFC, which reads the current record
+    // alone): a Deathblow queued, with none begun or behind another command, does not hold the party.
     if crate::game::commands::current_command_type(world, leader) == DEATHBLOW {
         return false;
     }

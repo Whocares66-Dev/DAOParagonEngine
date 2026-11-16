@@ -281,22 +281,21 @@ pub fn turning_camera(act: bool, free_look: bool, mouse_x: i32, camera_left: boo
 
 /// `CCCreature::TurnToAngle` (0x006ADE40): the creature turned to the engine angle `angle` (degrees), the way given as
 /// `Vector3::FromAngle` (-sin a, cos a, 0; the `FSINCOS` at 0x006ADE71). A turn it already has takes the new way instead
-/// of a second one being queued: where the command at the
-/// head of its list (+0x2DC) is not a turn (0x29, 0x006ADEA3), the first queued turn (the list +0x2CC, 0x006ADF35) has its
-/// vector 0 set (`SetVector(0)`, 0x006ADEFF). Where the head is a turn, the exe looks among its sub-actions for a 0x28
-/// (0x006ADED4); a turn runs a 0x2A (`TurnStart` 0x00742200), so none is found and nothing is turned. Else
-/// [`queue_turn_command`] (0x006A22D0, CALL 0x006ADF5F).
+/// of a second one being queued: where the command under way (the `CurrentActionQueue`'s first word, +0x2DC) is none or
+/// not a turn (0x29, 0x006ADEA3), the first queued turn (the list +0x2CC, 0x006ADF35) has its vector 0 set
+/// (`SetVector(0)`, 0x006ADEFF). Where a turn is under way, the exe looks among its sub-actions for a 0x28 (0x006ADED4);
+/// a turn runs a 0x2A (`TurnStart` 0x00742200), so none is found and nothing is turned. Else [`queue_turn_command`]
+/// (0x006A22D0, CALL 0x006ADF5F).
 pub fn turn_to_angle(f: &mut crate::scripting::functions::Functions, o: u32, angle: f32) {
     let way = Vec3::from_angle(angle);
     let Some(object) = f.world.get_mut(o) else {
         return;
     };
-    let head_turns = object
+    let turning = object
         .current
         .as_ref()
-        .or(object.commands.front())
         .is_some_and(|c| c.kind == crate::game::commands::TURN);
-    if !head_turns
+    if !turning
         && let Some(queued) = object
             .commands
             .iter_mut()
@@ -1062,32 +1061,45 @@ mod tests {
         assert!(near(o.commands[1].vectors[0], camera_way(-45.0)));
     }
 
-    /// 0x006ADEA3..0x006ADF56 then 0x006A2307: a turn at the head is not re-aimed (its sub-action is 0x2A, not 0x28), and
-    /// with a command at the head no turn is queued.
+    /// 0x006ADEA3..0x006ADF56 then 0x006A2307: a turn under way is not re-aimed (its sub-action is 0x2A, not 0x28), and
+    /// with a command under way no turn is queued.
     #[test]
-    fn turn_to_angle_leaves_a_turn_at_the_head_and_a_busy_creature() {
+    fn turn_to_angle_leaves_a_turn_under_way_and_a_busy_creature() {
         let (mut w, c) = turn_world();
         let first = crate::game::commands::command_turn(0.0);
-        w.get_mut(c).unwrap().commands.push_back(first.clone());
+        w.get_mut(c).unwrap().current = Some(first.clone());
         let mut f = crate::scripting::functions::Functions::new(&mut w);
         turn_to_angle(&mut f, c, 90.0);
         let o = w.get(c).unwrap();
-        assert_eq!(o.commands.len(), 1);
-        assert_eq!(o.commands[0].vectors, first.vectors);
+        assert!(o.commands.is_empty());
+        assert_eq!(o.current.as_ref().map(|q| q.vectors.clone()), Some(first.vectors));
 
+        let (mut w, c) = turn_world();
+        w.get_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
+            kind: crate::game::commands::WAIT,
+            ..Default::default()
+        });
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        turn_to_angle(&mut f, c, 90.0);
+        let o = w.get(c).unwrap();
+        assert!(o.commands.is_empty());
+        assert_eq!(o.current.as_ref().map(|q| q.kind), Some(crate::game::commands::WAIT));
+    }
+
+    /// 0x006ADEA3: the test is of the command under way (+0x2DC), so a turn queued first with none begun is the queue's
+    /// first turn (0x006ADF35) and takes the new way.
+    #[test]
+    fn turn_to_angle_re_aims_a_turn_queued_first_with_none_begun() {
         let (mut w, c) = turn_world();
         w.get_mut(c)
             .unwrap()
             .commands
-            .push_back(crate::game::commands::CommandData {
-                kind: crate::game::commands::WAIT,
-                ..Default::default()
-            });
+            .push_back(crate::game::commands::command_turn(0.0));
         let mut f = crate::scripting::functions::Functions::new(&mut w);
         turn_to_angle(&mut f, c, 90.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
-        assert_eq!(o.commands[0].kind, crate::game::commands::WAIT);
+        assert!(near(o.commands[0].vectors[0], camera_way(90.0)));
     }
 
     fn wait() -> crate::game::commands::CommandData {
@@ -1190,7 +1202,7 @@ mod tests {
         assert!(turns_to_camera(0.0, -179.0));
     }
 
-    /// 0x006A2307: a creature that already has a command is given no turn, and the answer is false.
+    /// 0x006A2307: a creature with a command under way is given no turn, and the answer is false.
     #[test]
     fn queue_turn_command_queues_nothing_for_a_busy_creature() {
         let (mut w, c) = turn_world();
@@ -1198,13 +1210,28 @@ mod tests {
             kind: crate::game::commands::WAIT,
             ..Default::default()
         };
-        w.get_mut(c).unwrap().commands.push_back(wait.clone());
+        w.get_mut(c).unwrap().current = Some(wait.clone());
         let mut f = crate::scripting::functions::Functions::new(&mut w);
         assert!(!queue_turn_command(&mut f, c, 30.0));
         let o = w.get(c).unwrap();
-        assert_eq!(o.commands.len(), 1);
-        assert_eq!(o.commands[0], wait);
-        assert!(o.current.is_none());
+        assert!(o.commands.is_empty());
+        assert_eq!(o.current.as_ref(), Some(&wait));
+    }
+
+    /// 0x006A2307 reads the command under way alone (`GetCurrentCommandType` 0x0073C600): a command queued and not begun
+    /// does not stop the turn, which is queued behind it.
+    #[test]
+    fn queue_turn_command_queues_a_turn_behind_a_command_queued_and_not_begun() {
+        let (mut w, c) = turn_world();
+        let wait = crate::game::commands::CommandData {
+            kind: crate::game::commands::WAIT,
+            ..Default::default()
+        };
+        w.get_mut(c).unwrap().commands.push_back(wait);
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        assert!(queue_turn_command(&mut f, c, 30.0));
+        let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
+        assert_eq!(kinds, [crate::game::commands::WAIT, crate::game::commands::TURN]);
     }
 
     /// 0x006A23AA, 0x006A23C5: a creature with no command is given one turn (0x29), and the answer is true.
@@ -1216,10 +1243,8 @@ mod tests {
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
         assert_eq!(o.commands[0].kind, crate::game::commands::TURN);
-        assert_eq!(
-            crate::game::commands::current_command_type(&w, c),
-            crate::game::commands::TURN
-        );
+        // The turn waits in the queue: none is under way until the creature's step starts it.
+        assert_eq!(crate::game::commands::current_command_type(&w, c), 0);
     }
 
     /// 0x006A230D..0x006A238C: vector 0 is `FromAngle` of the engine angle worked inline: the negated angle times the

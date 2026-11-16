@@ -1845,8 +1845,8 @@ mod tests {
         assert!(o.commands.is_empty());
     }
 
-    /// 0x006AB390: any other command, or none, is left as it is, the one under way and the queue; with none under way the
-    /// head of the queue is the type asked (`GetCurrentCommandType` 0x0073C600), so a queued attack is cleared.
+    /// 0x006AB390: any other command, or none, is left as it is, the one under way and the queue; the type asked is the
+    /// command under way's alone (`GetCurrentCommandType` 0x0073C600), so an attack queued and not begun clears nothing.
     #[test]
     fn handle_message_switch_weapon_set_message_0x006ab380_leaves_other_commands() {
         let mut r = Rig::new();
@@ -1870,9 +1870,10 @@ mod tests {
         ]
         .into();
         r.switch();
-        assert!(
-            r.w.get(r.hero).unwrap().commands.is_empty(),
-            "a queued attack at the head is cleared"
+        assert_eq!(
+            r.w.get(r.hero).unwrap().commands.len(),
+            2,
+            "an attack queued and not begun is not the command under way"
         );
     }
 

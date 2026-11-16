@@ -1144,8 +1144,9 @@ mod tests {
 
     #[test]
     fn use_ability_0x007f6690_switches_a_mode_on_off_and_queues_nothing() {
-        // VectorContains over the stats' +0xF8 (0x007F671A) to SwitchModalAbilityOff (0x006B9970): the mode's tree taken off, no
-        // USE_ABILITY queued and the queue not cleared, and the item check not reached (a broken item does not stop it).
+        // VectorContains over the stats' +0xF8 (0x007F671A) to SwitchModalAbilityOff (0x006B9970): the mode's tree taken off (by
+        // a static command queued in front of what waits, none being under way), no USE_ABILITY queued and the queue not cleared, and the
+        // item check not reached (a broken item does not stop it).
         let (mut w, hero) = living();
         w.get_mut(hero).unwrap().creature.modal.push(STANCE);
         w.get_mut(hero).unwrap().commands.push_back(CommandData {
@@ -1154,7 +1155,8 @@ mod tests {
         });
         let broken = an_item(&mut w, true);
         assert_eq!(order(&mut w, STANCE, hero, broken, hero, None), AbilityOrder::ModeOff);
-        assert_eq!(trees_off(&w, hero), [TREE]);
+        assert!(trees_off(&w, hero).is_empty());
+        assert_eq!(w.get(hero).unwrap().commands[0].strings, [TREE]);
         let events = due(&mut w);
         assert_eq!(events[0].kind, ORDER_RECEIVED);
         assert!(
@@ -1162,7 +1164,10 @@ mod tests {
                 .iter()
                 .any(|e| e.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
         );
-        assert_eq!(kinds(&w, hero), [crate::game::commands::WAIT]);
+        assert_eq!(
+            kinds(&w, hero),
+            [crate::game::commands::PLAY_ANIMATION, crate::game::commands::WAIT]
+        );
     }
 
     #[test]
@@ -1340,14 +1345,25 @@ mod tests {
             order(&mut w, STRIKE, hero, OBJECT_INVALID, hero, None),
             AbilityOrder::Queued
         );
-        assert_eq!(kinds(&w, hero), [crate::game::commands::USE_ABILITY]);
-        assert!(w.get(hero).unwrap().commands[0].player_issued);
+        // The mode's tree comes off by a command of its own, queued (none is under way), then the order.
+        assert_eq!(
+            kinds(&w, hero),
+            [
+                crate::game::commands::PLAY_ANIMATION,
+                crate::game::commands::USE_ABILITY
+            ]
+        );
+        assert_eq!(w.get(hero).unwrap().commands[0].strings, [TREE]);
+        assert!(w.get(hero).unwrap().commands[1].player_issued);
         assert!(
             due(&mut w)
                 .iter()
                 .any(|e| e.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
         );
-        assert_eq!(trees_off(&w, hero), [TREE], "the mode of the same group switched off");
+        assert!(
+            trees_off(&w, hero).is_empty(),
+            "the mode of the same group switched off by the queued command"
+        );
         assert!(w.queued_abilities.is_empty(), "the check ran inside the order");
     }
 }

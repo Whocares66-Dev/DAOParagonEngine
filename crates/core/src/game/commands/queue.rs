@@ -1033,12 +1033,12 @@ mod commands_tests {
         world::World,
     };
 
-    /// `GetCurrentCommandType` (0x0073C600) reads the type of the command at the head of the object's list (+0x2DC), which holds
-    /// a command not yet begun as well as one under way: a creature with an attack queued and none begun answers ATTACK (so the
-    /// weapon-set swap clears it, and a modal ability's blend tree comes off at once); only an empty list answers 0
-    /// (0x0073C60A).
+    /// `GetCurrentCommandType` (0x0073C600) reads the command under way alone (the first word of the object's
+    /// `CurrentActionQueue`, +0x2DC, which `CSCommandHandler::Start` 0x00742DA0 writes): a creature with an attack queued
+    /// (the list at +0x2CC) and none begun answers 0 until its own step starts it (`StartNextCommand` 0x0073C7D0), and
+    /// ATTACK from then.
     #[test]
-    fn get_current_command_type_0x0073c600_counts_a_queued_head() {
+    fn get_current_command_type_0x0073c600_answers_0_for_a_command_queued_and_not_begun() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(current_command_type(&w, c), 0);
@@ -1047,6 +1047,9 @@ mod commands_tests {
             ..CommandData::default()
         });
         assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(current_command_type(&w, c), 0);
+        let begun = w.get_mut(c).unwrap().commands.pop_front();
+        w.get_mut(c).unwrap().current = begun;
         assert_eq!(current_command_type(&w, c), ATTACK);
     }
 
