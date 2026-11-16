@@ -330,6 +330,7 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
         seconds: clip.length,
         channels,
         events,
+        sampling: paragon_core::animation::clip_set::Sampling::of(clip.additive, clip.is_override),
     })
 }
 

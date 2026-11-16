@@ -754,6 +754,7 @@ mod tests {
                 seconds: 1.0,
                 channels: Vec::new(),
                 events: Vec::new(),
+                sampling: Default::default(),
             })
         };
         let phases = || [None, None, clip(), clip()];

@@ -2,6 +2,7 @@
 //! visual makes it last, and what a phase's clip gives a channel at a time. The effect's nodes, emitters and drawing are
 //! the app's (render/vfx).
 
+use crate::animation::clip_set::Sampling;
 use crate::emitter::tag;
 use crate::math::Quat;
 
@@ -84,6 +85,8 @@ pub struct PhaseClip {
     /// Event 16's bursts: when, and the emitter name the event's text gives (empty: every burst emitter), matched as it
     /// fires ([`crate::scene_object::trigger_emitter_burst`]).
     pub events: Vec<(f32, String)>,
+    /// The list its flags put it in (`Sampling::of`, 0x008149D0): the normal tree, the override list or the additive one.
+    pub sampling: Sampling,
 }
 
 impl PhaseClip {
@@ -132,6 +135,76 @@ impl Channel {
         }
         std::array::from_fn(|i| a.1[i] + (b.1[i] - a.1[i]) * s)
     }
+}
+
+/// `Animation::AccumulateWeightedFloat` (0x00810E30): the accumulated value at its total weight and a new one at its
+/// weight make their weighted mean, (acc W + v w) / (W + w).
+fn accumulate_weighted_float(acc: f32, total: f32, v: f32, w: f32) -> f32 {
+    (acc * total + v * w) / (total + w)
+}
+
+/// `Animation::UpdateFloatController` (0x00544F30), one float: `normal` is the normal tree's blend (0x00544410), and the
+/// override and additive lists' entries are (value, weight) of each clip that keys the channel. The override entries of a
+/// weight above 0 make their weighted mean `Vo` of total `Wo` (`AccumulateOverrideFloat` 0x005442B0); at `Wo` of 1 or more
+/// `Vo` is the value, else the normal blend and `Vo` are meant at 1 - `Wo` and `Wo` (0x00810E30), the normal value alone
+/// with no override. Each additive entry of a weight above 0 then adds its value times its weight (`ApplyAdditiveFloat`
+/// 0x00544370, `AddScaledFloat` 0x00810E70).
+pub fn update_float_controller(
+    normal: f32,
+    overrides: impl IntoIterator<Item = (f32, f32)>,
+    additive: impl IntoIterator<Item = (f32, f32)>,
+) -> f32 {
+    let (mut over, mut total) = (0.0, 0.0);
+    for (v, w) in overrides.into_iter().filter(|&(_, w)| w > 0.0) {
+        over = accumulate_weighted_float(over, total, v, w);
+        total += w;
+    }
+    let mut value = if total >= 1.0 {
+        over
+    } else if total > 0.0 {
+        accumulate_weighted_float(normal, 1.0 - total, over, total)
+    } else {
+        normal
+    };
+    for (v, w) in additive.into_iter().filter(|&(_, w)| w > 0.0) {
+        value += v * w;
+    }
+    value
+}
+
+/// A bound channel's value this frame from the active clips (heaviest last), each as its value where it keys the
+/// channel, its weight and its list. The normal tree is their weighted mean (0x00544410), a clip that does not key the
+/// channel counting as its `rest`, as nothing active does. A float channel's lanes are each the float controller's
+/// ([`update_float_controller`], 0x00544F30), its override and additive clips over the normal tree's; a rotation's keeps
+/// every clip in the tree's mean.
+pub fn channel_value(parameter: u32, rest: [f32; 4], active: &[(Option<[f32; 4]>, f32, Sampling)]) -> [f32; 4] {
+    let rotation = matches!(parameter, tag::ROTATION | tag::GOB_ROTATION);
+    let (mut normal, mut total) = (rest, 0.0);
+    for &(v, w, _) in active.iter().filter(|a| rotation || a.2 == Sampling::Normal) {
+        let v = v.unwrap_or(rest);
+        normal = if total > 0.0 {
+            blend_value(parameter, normal, v, total, w)
+        } else {
+            v
+        };
+        total += w;
+    }
+    if rotation {
+        return normal;
+    }
+    let list = |sampling: Sampling, lane: usize| {
+        active
+            .iter()
+            .filter(move |a| a.2 == sampling)
+            .filter_map(move |&(v, w, _)| v.map(|v| (v[lane], w)))
+    };
+    std::array::from_fn(|lane| {
+        update_float_controller(
+            normal[lane],
+            list(Sampling::Override, lane),
+            list(Sampling::Additive, lane),
+        )
+    })
 }
 
 /// One step of the tree's weighted mean of a channel (0x00810E30: (acc W + v w) / (W + w); a rotation's by the running
@@ -861,6 +934,97 @@ mod tests {
             0.25,
         );
         let want = [5.0, 1.0, 2.0, 3.0];
+        for i in 0..4 {
+            assert!((v[i] - want[i]).abs() < MEAN_NEAR, "{v:?}");
+        }
+    }
+
+    /// No entries for either list: `update_float_controller` lane by lane over nothing.
+    fn none() -> std::iter::Empty<(f32, f32)> {
+        std::iter::empty()
+    }
+
+    /// A float channel's value in its first lane, the other lanes 0.
+    fn lane(v: f32) -> Option<[f32; 4]> {
+        Some([v, 0.0, 0.0, 0.0])
+    }
+
+    /// `UpdateFloatController` (0x00544F30) with no override and no additive entry is the normal tree's blend (0x00544410).
+    #[test]
+    fn update_float_controller_0x00544f30_without_overrides_is_the_normal_blend() {
+        assert_eq!(update_float_controller(3.5, none(), none()), 3.5);
+        let active = [(lane(2.0), 1.0, Sampling::Normal), (lane(6.0), 1.0, Sampling::Normal)];
+        let v = channel_value(tag::BIRTH_RATE, [9.0; 4], &active);
+        assert!((v[0] - 4.0).abs() < MEAN_NEAR, "{v:?}");
+    }
+
+    /// The override entries above 0 make their weighted mean (0x005442B0 through 0x00810E30); one at 0 or below, or NaN,
+    /// is skipped (0x00544303-0x0054430E).
+    #[test]
+    fn update_float_controller_0x00544f30_means_the_override_entries_above_0() {
+        let v = update_float_controller(0.0, [(2.0, 1.0), (8.0, 2.0)], none());
+        assert!((v - 6.0).abs() < MEAN_NEAR, "{v}");
+        let skipped = [(2.0, 1.0), (100.0, 0.0), (-50.0, -1.0), (7.0, f32::NAN), (8.0, 2.0)];
+        let v = update_float_controller(0.0, skipped, none());
+        assert!((v - 6.0).abs() < MEAN_NEAR, "{v}");
+    }
+
+    /// At an override total of 1 or more the override mean is the value, the normal blend left out (0x00544F99).
+    #[test]
+    fn update_float_controller_0x00544f30_at_override_weight_1_or_more_is_the_override_alone() {
+        assert_eq!(update_float_controller(10.0, [(4.0, 1.0)], none()), 4.0);
+        let v = update_float_controller(10.0, [(2.0, 0.75), (6.0, 0.75)], none());
+        assert!((v - 4.0).abs() < MEAN_NEAR, "{v}");
+    }
+
+    /// Below 1 the normal blend and the override mean are meant at 1 - Wo and Wo (0x00544FC4-0x00544FE3).
+    #[test]
+    fn update_float_controller_0x00544f30_below_1_blends_the_override_by_its_weight() {
+        let v = update_float_controller(10.0, [(2.0, 0.25)], none());
+        assert!((v - 8.0).abs() < MEAN_NEAR, "{v}");
+        let v = update_float_controller(10.0, [(0.0, 0.25), (4.0, 0.25)], none());
+        assert!((v - 6.0).abs() < MEAN_NEAR, "{v}");
+    }
+
+    /// Each additive entry above 0 adds its value times its weight (0x00544370, 0x00810E70), after the override, on
+    /// whichever value that gave; one at 0 or below adds nothing.
+    #[test]
+    fn update_float_controller_0x00544f30_adds_the_additive_entries_after() {
+        let v = update_float_controller(10.0, none(), [(4.0, 0.5), (1.0, 2.0), (100.0, 0.0), (100.0, -1.0)]);
+        assert!((v - 14.0).abs() < MEAN_NEAR, "{v}");
+        let v = update_float_controller(10.0, [(4.0, 1.0)], [(2.0, 0.5)]);
+        assert!((v - 5.0).abs() < MEAN_NEAR, "on the override's value: {v}");
+        let v = update_float_controller(10.0, [(2.0, 0.25)], [(2.0, 0.5)]);
+        assert!((v - 9.0).abs() < MEAN_NEAR, "on the blend's value: {v}");
+    }
+
+    /// An override or additive clip that does not key the channel adds nothing (0x0054431A, 0x005443C3), where a normal
+    /// clip that does not key it counts as the channel's rest (0x00544410).
+    #[test]
+    fn a_channel_unkeyed_by_an_override_or_additive_clip_is_the_normal_blend() {
+        let rest = [10.0, 0.0, 0.0, 0.0];
+        let active = [
+            (lane(2.0), 1.0, Sampling::Normal),
+            (None, 1.0, Sampling::Override),
+            (None, 1.0, Sampling::Additive),
+        ];
+        assert_eq!(channel_value(tag::BIRTH_RATE, rest, &active)[0], 2.0);
+        let unkeyed_normal = [(lane(2.0), 1.0, Sampling::Normal), (None, 1.0, Sampling::Normal)];
+        let v = channel_value(tag::BIRTH_RATE, rest, &unkeyed_normal);
+        assert!((v[0] - 6.0).abs() < MEAN_NEAR, "the rest counted: {v:?}");
+    }
+
+    /// Through `channel_value`: the override clip is not in the normal tree's mean but over it, and the additive clip is
+    /// added after; each lane alone (0x00810E30 is one float), the lanes not mixing.
+    #[test]
+    fn a_channels_lanes_each_take_the_float_controllers_rule() {
+        let active = [
+            (Some([10.0, 20.0, 0.0, 0.0]), 1.0, Sampling::Normal),
+            (Some([2.0, 4.0, 0.0, 0.0]), 0.25, Sampling::Override),
+            (Some([2.0, -4.0, 1.0, 0.0]), 0.5, Sampling::Additive),
+        ];
+        let v = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
+        let want = [9.0, 14.0, 0.5, 0.0];
         for i in 0..4 {
             assert!((v[i] - want[i]).abs() < MEAN_NEAR, "{v:?}");
         }

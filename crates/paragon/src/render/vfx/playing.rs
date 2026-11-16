@@ -8,7 +8,7 @@ use crate::render::vfx::start::BoundShape;
 use bevy::prelude::*;
 use paragon_core::effect_light::{LightSim, drive_lights};
 use paragon_core::emitter::tag;
-use paragon_core::visual_effect::{PhaseClip, blend_value};
+use paragon_core::visual_effect::{PhaseClip, channel_value};
 use std::sync::Arc;
 
 /// The phases in the machine's order, each with its animation's row in the animation tables
@@ -488,21 +488,17 @@ pub(crate) fn advance_effects(
                 }
             }
         }
-        // Each bound channel, the active clips' weighted mean (0x00544F30, 0x00544410), a clip that does not key it
-        // counting as the channel's rest, as nothing active does: so a phase's values do not outlast it (#237).
+        // Each bound channel, its controller's value from the active clips (core's `channel_value`: 0x00544F30, 0x00544410),
+        // a normal clip that does not key it counting as the channel's rest, as nothing active does: so a phase's values do
+        // not outlast it (#237).
         for at in 0..effect.bound.len() {
             let (item, parameter) = effect.bound[at];
             let rest = rest_value(&effect, item, parameter);
-            let (mut value, mut total) = (rest, 0.0);
-            for &(clip, t, w) in &active {
-                let v = clip.value(item, parameter, t).unwrap_or(rest);
-                value = if total > 0.0 {
-                    blend_value(parameter, value, v, total, w)
-                } else {
-                    v
-                };
-                total += w;
-            }
+            let keyed: Vec<_> = active
+                .iter()
+                .map(|&(clip, t, w)| (clip.value(item, parameter, t), w, clip.sampling))
+                .collect();
+            let value = channel_value(parameter, rest, &keyed);
             match parameter {
                 tag::ROTATION | tag::GOB_ROTATION | tag::TRANSLATION | tag::GOB_TRANSLATION | tag::SCALE => {
                     let Some(&first) = effect.nodes.get(item) else {
@@ -605,6 +601,7 @@ mod tests {
             seconds,
             channels: Vec::new(),
             events: Vec::new(),
+            sampling: Default::default(),
         })
     }
 
@@ -1219,6 +1216,7 @@ mod tests {
                 })
                 .collect(),
             events: Vec::new(),
+            sampling: Default::default(),
         })
     }
 
