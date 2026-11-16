@@ -191,10 +191,7 @@ pub fn order_off_caster(
     } else if !w.get(caster).is_some_and(|o| o.kind == crate::ObjectType::Creature) {
         Order::Nothing
     } else {
-        let target = (!w.creature_dead(caster))
-            .then(|| w.get(caster).and_then(|o| o.creature.attack_target))
-            .flatten()
-            .filter(|t| valid(*t));
+        let target = crate::party::selection::attack_target(w, caster).filter(|t| valid(*t));
         target.map_or(Order::Begin, Order::Use)
     }
 }
@@ -237,8 +234,13 @@ pub enum PerformAbility {
 /// [`USE_TYPE_MODE`] with `IsModeOn` 1 ([`crate::combat::modal::order_sees_mode_on`], 0x00711CCC, 0x00711CD3); else
 /// [`order_off_caster`] with `AutoTarget` (0x00711D22) and `selected` (`g_selectedTarget` 0x00C06794).
 ///
-/// The shape the order sets after (0x00711E0D: `AOE_Idx` above 0 a circle, else `AOE_Type`) is read for the aim's
-/// ability (`g_abilityTargeting_ability` 0x00C35FA0), so it is the begun aim's own, which the host's aim keeps.
+/// The shape the order sets after ([`ability_target_shape`], 0x00711E0D) is read for the aim's ability
+/// (`g_abilityTargeting_ability` 0x00C35FA0), so it is the begun aim's own, which the host's aim keeps.
+///
+/// Left: `g_aimRemake` (0x00C35E74, set at 0x00711B97 by every order past `TargetType` 0) is the host's count of aims
+/// begun, so an order that begins none does not remake the mark of the aim already up, which looks the same; the stats
+/// attribute's null test (0x00711BDC) has no case, every creature having its stats; the answer (AL 1 on every path,
+/// 0x00711E3E, 0x00711E68) has no reader, the host calling the order with no message dispatcher.
 pub fn handle_message_perform_ability_message(
     f: &mut crate::vm::functions::Functions<'_>,
     ability: i32,
@@ -303,6 +305,25 @@ pub enum AimShape {
     Creature,
     Circle,
     Cone,
+}
+
+/// abi_base's `AOE_Type` of a circle and of a cone, as `g_abilityTargetShape` (0x00C35F74) holds them; the order writes 1
+/// itself for an ability with an `AOE_Idx` (0x00711E34).
+pub const AOE_TYPE_CIRCLE: i32 = 1;
+pub const AOE_TYPE_CONE: i32 = 2;
+
+/// The shape `HandleMessage_PerformAbilityMessage` (0x00711B50) sets for the aim's ability once the order is done
+/// (0x00711E0D to 0x00711E61): a circle where abi_base's `AOE_Idx` (read into 0x00C35F70) is above 0 (0x00711E32), else
+/// the row's `AOE_Type` (read into 0x00C35F74 at 0x00711E61): [`AOE_TYPE_CIRCLE`], [`AOE_TYPE_CONE`], any other a creature's.
+pub fn ability_target_shape(aoe_idx: i32, aoe_type: i32) -> AimShape {
+    if aoe_idx > 0 {
+        return AimShape::Circle;
+    }
+    match aoe_type {
+        AOE_TYPE_CIRCLE => AimShape::Circle,
+        AOE_TYPE_CONE => AimShape::Cone,
+        _ => AimShape::Creature,
+    }
 }
 
 /// What the cursor's pick answered, as the aim's cursor reads it.
@@ -2107,12 +2128,17 @@ mod tests {
     /// The ability the order tests use.
     const ABILITY: i32 = 200;
 
-    /// abi_base's row of [`ABILITY`] for the order: its TargetType, UseType and AutoTarget, and AbilityType 1 (a talent).
+    /// abi_base's row of [`ABILITY`] for the order: its TargetType, UseType, AutoTarget and AbilityType.
     struct OrderRow {
         target_type: i32,
         use_type: i32,
         auto_target: i32,
+        ability_type: i32,
     }
+
+    /// abi_base's AbilityType of a talent, and of an item ability (`CanUseAbility` 0x0071CEF9).
+    const TALENT: i32 = 1;
+    const ITEM_ABILITY: i32 = 4;
 
     impl crate::world::game::Data for OrderRow {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
@@ -2123,7 +2149,7 @@ mod tests {
                 "TargetType" => Some(self.target_type),
                 "UseType" => Some(self.use_type),
                 "AutoTarget" => Some(self.auto_target),
-                "AbilityType" => Some(1),
+                "AbilityType" => Some(self.ability_type),
                 _ => None,
             }
         }
@@ -2157,6 +2183,7 @@ mod tests {
             target_type: row.0,
             use_type: row.1,
             auto_target: row.2,
+            ability_type: TALENT,
         };
         let mut f = crate::vm::functions::Functions::new(w);
         f.data = Some(&data);
@@ -2365,15 +2392,47 @@ mod tests {
         ));
     }
 
-    /// 0x00711E03-0x00711E08: the aim begun is handed the ability's TargetType.
+    /// 0x00711BF8-0x00711C18: CanUseAbility is asked with the order's item's tag, and with none where the item is no
+    /// object: an item ability cooling down under its item's tag is refused from that item and allowed from none.
     #[test]
-    fn perform_ability_message_0x00711b50_an_aim_begun_keeps_the_target_type() {
+    fn perform_ability_message_0x00711b50_can_use_ability_is_asked_with_the_items_tag() {
         let (mut w, caster, _, _) = order_world();
-        let target_type = TARGET_HOSTILE | TARGET_PLACEABLE;
-        assert!(matches!(
-            order(&mut w, (target_type, 0, 0), caster, false, None),
-            PerformAbility::Allowed { order: Order::Begin, target_type: t } if t == target_type
-        ));
+        let area = w.get(caster).unwrap().area;
+        let item = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
+        w.get_mut(caster).unwrap().abilities.add_ability(ABILITY);
+        w.now = 1.0;
+        w.get_mut(caster).unwrap().creature.cooldowns.insert(
+            (ABILITY, "potion".into()),
+            crate::combat::Cooldown {
+                end: 5.0,
+                duration: 4.0,
+            },
+        );
+        let mut from = |item: u32| {
+            let data = OrderRow {
+                target_type: TARGET_SELF,
+                use_type: 0,
+                auto_target: 0,
+                ability_type: ITEM_ABILITY,
+            };
+            let mut f = crate::vm::functions::Functions::new(&mut w);
+            f.data = Some(&data);
+            handle_message_perform_ability_message(&mut f, ABILITY, caster, item, None, false, None)
+        };
+        assert!(matches!(from(item), PerformAbility::Refused(_)));
+        assert_eq!(used_on(&from(OBJECT_INVALID)), Some(caster));
+    }
+
+    /// 0x00711E0D-0x00711E61: the shape set after the order is a circle where AOE_Idx is above 0, whatever AOE_Type; else
+    /// AOE_Type's: 1 a circle, 2 a cone, any other a creature's.
+    #[test]
+    fn perform_ability_message_0x00711b50_the_shape_is_a_circle_with_an_aoe_idx_else_the_aoe_type() {
+        assert_eq!(ability_target_shape(3, 0), AimShape::Circle);
+        assert_eq!(ability_target_shape(1, AOE_TYPE_CONE), AimShape::Circle);
+        assert_eq!(ability_target_shape(0, AOE_TYPE_CIRCLE), AimShape::Circle);
+        assert_eq!(ability_target_shape(0, AOE_TYPE_CONE), AimShape::Cone);
+        assert_eq!(ability_target_shape(0, 0), AimShape::Creature);
+        assert_eq!(ability_target_shape(-1, AOE_TYPE_CONE), AimShape::Cone);
     }
 
     /// An aim kept as (caster, ability), as `check_targeting`'s key reads it.

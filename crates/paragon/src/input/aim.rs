@@ -199,7 +199,8 @@ fn number(install: &daolib_sys::Index, worksheet: i32, row: i32, column: &str) -
 }
 
 /// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): core's
-/// `handle_message_perform_ability_message` chooses, and this uses the ability, begins the aim, or tells the refusal. `item` is the slot's item (`OBJECT_INVALID` for none); `conjuring` the ability the caster's use is
+/// `handle_message_perform_ability_message` chooses, and this uses the ability, begins the aim, or tells the refusal.
+/// `item` is the slot's item (`OBJECT_INVALID` for none); `conjuring` the ability the caster's use is
 /// conjuring (scripting/abilities.rs `conjuring_of`), for CanUseAbility; `force_self` whether input 0x2F `ForceSelfTarget` is
 /// held now (`Input::IsDown`, 0x00711B50); `selected` the target the cycling messages selected (`g_selectedTarget`,
 /// target_cycle.rs `SelectedTarget`).
@@ -280,15 +281,7 @@ fn begin_targeting_from(
     let int = |column: &str| cell(ABILITIES, ability, column).map_or(0, |n| n as i32);
     let float = |column: &str| cell(ABILITIES, ability, column).unwrap_or(0.0);
     let idx = int("AOE_Idx");
-    let shape = if idx > 0 {
-        AimShape::Circle
-    } else {
-        match int("AOE_Type") {
-            1 => AimShape::Circle,
-            2 => AimShape::Cone,
-            _ => AimShape::Creature,
-        }
-    };
+    let shape = paragon_core::targeting_rules::ability_target_shape(idx, int("AOE_Type"));
     let (mut size, mut length) = match shape {
         AimShape::Circle if idx > 0 => (cell(PERSISTENT, idx, "Radius").unwrap_or(0.0), 0.0),
         AimShape::Circle => (float("AOE_Param1"), 0.0),
