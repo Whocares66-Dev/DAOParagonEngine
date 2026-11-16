@@ -943,6 +943,121 @@ mod tests {
             .is_none_or(|r| r.a.is_none() && r.b.is_none())
     }
 
+    /// `AttachRecord` (0x007C1B20): the record is made (`GetRecord` 0x007C1570) whether or not the bound creature is found.
+    #[test]
+    fn attach_record_makes_the_record_found_or_not() {
+        let (mut w, owner, _) = pair(HOOK);
+        attach_record(&mut w, owner, true);
+        assert!(w.sync_align(owner).unwrap().record().is_some());
+
+        let mut w = crate::World::default();
+        let owner = w.add(crate::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
+        w.sync_align_mut(owner);
+        attach_record(&mut w, owner, true);
+        assert!(
+            w.sync_align(owner).unwrap().record().is_some(),
+            "bound to none: made all the same"
+        );
+    }
+
+    /// `AttachRecord`: the record's creature is the one the sync-align is bound to where that is a creature
+    /// (`GetCreatureById` 0x005D58C0), none where the id names no creature or is -1.
+    #[test]
+    fn attach_record_binds_the_record_to_a_creature_or_none() {
+        let (mut w, owner, partner) = pair(HOOK);
+        attach_record(&mut w, owner, false);
+        assert_eq!(w.sync_align(owner).unwrap().record().unwrap().creature, Some(partner));
+
+        let (mut w, owner, partner) = pair(HOOK);
+        w.sync_align_mut(owner).record_mut().creature = Some(partner);
+        let thing = w.add(crate::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        w.sync_bind(owner, thing);
+        attach_record(&mut w, owner, false);
+        assert_eq!(
+            w.sync_align(owner).unwrap().record().unwrap().creature,
+            None,
+            "no creature"
+        );
+
+        let (mut w, owner, partner) = pair(HOOK);
+        w.sync_align_mut(owner).record_mut().creature = Some(partner);
+        w.sync_align_mut(owner).bound = None;
+        attach_record(&mut w, owner, false);
+        assert_eq!(w.sync_align(owner).unwrap().record().unwrap().creature, None, "-1");
+    }
+
+    /// `AttachRecord`: node a and the reached byte are cleared found or not (0x007C1B42-0x007C1B45); node b and the rate are kept.
+    #[test]
+    fn attach_record_clears_a_and_reached_and_keeps_b_and_the_rate() {
+        const B: u32 = 7;
+        for bound_to_none in [false, true] {
+            let (mut w, owner, _) = pair(HOOK);
+            if bound_to_none {
+                w.sync_align_mut(owner).bound = None;
+            }
+            let r = w.sync_align_mut(owner).record_mut();
+            r.a = Some(5);
+            r.b = Some(B);
+            r.reached = true;
+            r.rate = RATE;
+            w.get_mut(owner).unwrap().creature.root_node = None;
+            attach_record(&mut w, owner, false);
+            let r = w.sync_align(owner).unwrap().record().unwrap();
+            assert!(!r.reached, "{bound_to_none}");
+            assert_eq!(r.rate, RATE, "{bound_to_none}");
+            if bound_to_none {
+                assert_eq!((r.a, r.b), (None, Some(B)));
+            }
+        }
+    }
+
+    /// `AttachRecord`: with a creature found the attacker byte takes the flag (0x007C1B4E); with none it keeps what it held.
+    #[test]
+    fn attach_record_sets_the_attacker_byte_only_when_bound() {
+        let (mut w, owner, _) = pair(HOOK);
+        attach_record(&mut w, owner, true);
+        assert!(w.sync_align(owner).unwrap().record().unwrap().attacker);
+        attach_record(&mut w, owner, false);
+        assert!(!w.sync_align(owner).unwrap().record().unwrap().attacker);
+
+        let (mut w, owner, _) = pair(HOOK);
+        w.sync_align_mut(owner).record_mut().attacker = true;
+        w.sync_align_mut(owner).bound = None;
+        attach_record(&mut w, owner, false);
+        assert!(w.sync_align(owner).unwrap().record().unwrap().attacker, "kept");
+    }
+
+    /// `AttachRecord`: with a creature found its link (+0x748) is the owner's id (0x007C1B5E); with none no link changes.
+    #[test]
+    fn attach_record_links_the_bound_creature_back_to_the_owner() {
+        let (mut w, owner, partner) = pair(HOOK);
+        attach_record(&mut w, owner, false);
+        assert_eq!(w.sync_align(partner).unwrap().partner, Some(owner));
+
+        let (mut w, owner, partner) = pair(HOOK);
+        let thing = w.add(crate::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        w.sync_bind(owner, thing);
+        attach_record(&mut w, owner, false);
+        assert!(w.sync_align(thing).is_none_or(|s| s.partner.is_none()));
+        assert!(w.sync_align(partner).is_none_or(|s| s.partner.is_none()));
+    }
+
+    /// `AttachRecord`: with a creature found the record is refreshed (`UpdateRecord` 0x007C17C0 at 0x007C1B64): a is the bound
+    /// creature's hook, b the owner's root; with none a stays cleared and b is not refreshed.
+    #[test]
+    fn attach_record_refreshes_the_record_only_when_bound() {
+        let (mut w, owner, _) = pair(HOOK);
+        attach_record(&mut w, owner, false);
+        let r = w.sync_align(owner).unwrap().record().unwrap();
+        assert_eq!((r.a, r.b), (Some(HOOK_ID as u32), Some(ROOT_HANDLE)));
+
+        let (mut w, owner, _) = pair(HOOK);
+        w.sync_align_mut(owner).bound = None;
+        attach_record(&mut w, owner, false);
+        let r = w.sync_align(owner).unwrap().record().unwrap();
+        assert_eq!((r.a, r.b), (None, None));
+    }
+
     /// Two creatures, the owner's link (+4) naming the partner and the partner's record bound back to the owner; both rates 0.
     fn rates_pair() -> (crate::World, u32, u32) {
         let mut w = crate::World::default();
