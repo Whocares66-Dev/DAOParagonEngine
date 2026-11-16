@@ -1493,6 +1493,43 @@ mod tests {
         assert_eq!(frame.orientation, turn);
     }
 
+    /// ReadEmitterBlueprint 0x00592C60: the spawn and movement spreads are the file's degrees times the double at
+    /// 0x00AF14C0 ([`crate::math::angle::RADIANS_PER_DEGREE`]), rounded to a float (FMUL at 0x00593178-0x0059321D); the
+    /// floats beside them are kept as the file has them.
+    #[test]
+    fn read_emitter_blueprint_turns_only_the_spreads_to_radians() {
+        let emitter = Emitter {
+            spawn_spread_x: 180.0,
+            spawn_spread_y: 90.0,
+            movement_spread_x: 45.0,
+            movement_spread_y: -30.0,
+            initial_rotation_speed: 2.0,
+            initial_rotation_speed_range: 1.0,
+            rotational_acceleration: 3.0,
+            inv_movement_spread_update_delay: 4.0,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        let radians = |degrees: f32| (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
+        assert_eq!(live.spawn_spread, [radians(180.0), radians(90.0)]);
+        assert_eq!(live.movement_spread, [radians(45.0), radians(-30.0)]);
+        assert_ne!(live.spawn_spread[0], std::f32::consts::PI, "not pi / 180");
+        assert_eq!((live.spin, live.spin_range, live.spin_acceleration), (2.0, 1.0, 3.0));
+        assert_eq!(live.movement_delay, 4.0);
+    }
+
+    /// ReadEmitterBlueprint 0x00592C60 (0x00593902-0x00593996): a mesh particle model's name makes a mesh emitter
+    /// ("ChunkyParticle_" and the name); none, a sprite emitter.
+    #[test]
+    fn read_emitter_blueprint_a_mesh_model_name_makes_a_mesh_emitter() {
+        let named = Emitter {
+            mesh_particle_model: "fx_rock".into(),
+            ..Default::default()
+        };
+        assert!(is_mesh_emitter(&named));
+        assert!(!is_mesh_emitter(&Emitter::default()));
+    }
+
     /// A particle at rest at the origin, at `age` with the inverse life `inv_life`.
     fn aged_particle(age: f32, inv_life: f32) -> Particle {
         Particle {
