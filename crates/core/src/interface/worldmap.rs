@@ -3191,6 +3191,116 @@ mod tests {
         w.interface.world_map.maps[&map].after.clone()
     }
 
+    /// The route `WorldMapStartTravelling` finds (a straight travel) on a map of pins of the tags `tags`, in that order, and
+    /// `trails`, from the pin at index `from` (the player's pin) to the pin at index `to`. Pins may share a tag.
+    fn route_between(tags: &[&str], trails: &[(&str, &str, &[(i32, i32)])], from: usize, to: usize) -> Vec<(f32, f32)> {
+        let mut w = World::default();
+        w.add_world_maps(vec![MapDef {
+            name: "test.map".into(),
+            parent: String::new(),
+            tag: "wm_test".into(),
+            kind: 1,
+            pins: tags.iter().map(|t| fixture_pin(t, &format!("{t}_area"))).collect(),
+            trails: trails
+                .iter()
+                .map(|(a, b, points)| TrailDef {
+                    pins: ((*a).into(), (*b).into()),
+                    points: points.to_vec(),
+                })
+                .collect(),
+        }]);
+        let map = w.by_tag("wm_test", 0).unwrap();
+        let wm = &mut w.interface.world_map;
+        let (from, to) = (wm.maps[&map].pins[from], wm.maps[&map].pins[to]);
+        wm.primary = map;
+        wm.maps.get_mut(&map).unwrap().player = from;
+        wm.travel.destination = to;
+        let cells = vec![Value::String("".into()), Value::String("".into())];
+        assert!(start_travelling(&mut w, cells, 2).is_ok());
+        assert!(w.interface.world_map.maps[&map].before.is_empty());
+        w.interface.world_map.maps[&map].after.clone()
+    }
+
+    /// `MapObject::FindPinIndexByTag` 0x007C5F40: the pin whose tag (+0x130) is the one given is found at its index: the
+    /// route starts from the player pin's index (0x007C77D1), and each trail is linked at its two named pins (0x007C5FF0).
+    #[test]
+    fn find_pin_index_by_tag_0x007c5f40_finds_the_pin_of_the_tag() {
+        let trails: [(&str, &str, &[(i32, i32)]); 2] = [("b", "c", &[(1, 0)]), ("c", "d", &[(2, 0)])];
+        assert_eq!(
+            route_between(&["a", "b", "c", "d"], &trails, 1, 3),
+            points(&[(1, 0), (2, 0)])
+        );
+        // A trail is linked at the pins it names, wherever they stand in the map.
+        assert_eq!(
+            route_between(&["d", "c", "a", "b"], &trails, 3, 0),
+            points(&[(1, 0), (2, 0)])
+        );
+    }
+
+    /// 0x007C5F40 scans from index 0 and stops at the first match (`JNZ` at 0x007C5FB6): with two pins of a tag, the route's
+    /// start is the first of them even when the player's pin is the second, and a trail naming the tag is linked at the
+    /// first.
+    #[test]
+    fn find_pin_index_by_tag_0x007c5f40_finds_the_first_pin_of_the_tag() {
+        let trails: [(&str, &str, &[(i32, i32)]); 1] = [("a", "d", &[(3, 3), (4, 4)])];
+        // The player's pin is the second "a": the route starts from the first, which the trail links to `d`.
+        assert_eq!(
+            route_between(&["a", "a", "d"], &trails, 1, 2),
+            points(&[(3, 3), (4, 4)])
+        );
+        // The destination is the second "a", which no trail links (the trail's "a" is the first): no route.
+        assert!(route_between(&["d", "a", "a"], &trails, 0, 2).is_empty());
+    }
+
+    /// 0x007C5F40 compares tags by `std::operator==` (0x004C0DE0): exactly, so a trail naming a pin in another case is not
+    /// linked, and a start whose tag no trail names in its case has no route.
+    #[test]
+    fn find_pin_index_by_tag_0x007c5f40_compares_the_tag_exactly() {
+        let upper: [(&str, &str, &[(i32, i32)]); 1] = [("A", "d", &[(5, 5)])];
+        assert!(route_between(&["a", "d"], &upper, 0, 1).is_empty());
+        let spaced: [(&str, &str, &[(i32, i32)]); 1] = [("a ", "d", &[(5, 5)])];
+        assert!(route_between(&["a", "d"], &spaced, 0, 1).is_empty());
+        let exact: [(&str, &str, &[(i32, i32)]); 1] = [("a", "d", &[(5, 5)])];
+        assert_eq!(route_between(&["a", "d"], &exact, 0, 1), points(&[(5, 5)]));
+    }
+
+    /// 0x007C5F40 with no pin of the tag fails (0x007C5FBF): a start of a tag the primary map has no pin of (the override pin
+    /// from another map) makes no route (`JZ` at 0x007C77D8 to 0x007C7A94), the lists BuildTravelPath cleared first
+    /// (0x007C7781, 0x007C779A) left empty; and a trail with an end of no pin is not linked.
+    #[test]
+    fn find_pin_index_by_tag_0x007c5f40_finds_none_and_there_is_no_route() {
+        // A trail to a tag no pin has: not linked, so `a` reaches nothing.
+        let to_nowhere: [(&str, &str, &[(i32, i32)]); 2] = [("a", "x", &[(1, 1)]), ("x", "d", &[(2, 2)])];
+        assert!(route_between(&["a", "d"], &to_nowhere, 0, 1).is_empty());
+        // The override start is a pin of another map, of a tag the primary has no pin of: no route, both lists empty.
+        let mut w = World::default();
+        w.add_world_maps(vec![
+            MapDef {
+                trails: vec![TrailDef {
+                    pins: ("a".into(), "d".into()),
+                    points: vec![(7, 7)],
+                }],
+                ..fixture_map("wm_a", vec![fixture_pin("a", "a_area"), fixture_pin("d", "d_area")])
+            },
+            fixture_map("wm_b", vec![fixture_pin("z", "z_area")]),
+        ]);
+        let map = w.by_tag("wm_a", 0).unwrap();
+        let (a, d, z) = (
+            w.by_tag("a", 0).unwrap(),
+            w.by_tag("d", 0).unwrap(),
+            w.by_tag("z", 0).unwrap(),
+        );
+        let wm = &mut w.interface.world_map;
+        wm.primary = map;
+        wm.maps.get_mut(&map).unwrap().player = a;
+        wm.maps.get_mut(&map).unwrap().after = points(&[(9, 9)]);
+        wm.travel.destination = d;
+        let cells = vec![Value::Object(z), Value::String("".into()), Value::String("".into())];
+        assert!(start_travelling(&mut w, cells, 3).is_ok());
+        let m = &w.interface.world_map.maps[&map];
+        assert!(m.before.is_empty() && m.after.is_empty());
+    }
+
     /// 0x007C57E0: the open pin of the lowest cost is taken (a later one replaces the best only for a strictly lower cost,
     /// 0x007C5877): the search from `d` takes `c` (5) before `a` (11, by `b`), and `a` is then reached by `c` (6). Taking
     /// the first open pin instead would take `a` by `b`.
