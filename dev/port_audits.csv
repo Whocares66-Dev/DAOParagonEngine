@@ -1,5 +1,8 @@
 gog,name,outcome,code_changed,agreed,batch,cost,minutes
+0x00402270,Language::ReadInstalledCode,changed,True,,b9-1116-080816-47444,0.78,2.0
+0x00402390,Language::CodeToLocaleName,changed,False,,b9-1116-080816-47444,0.39,1.3
 0x004027E0,EclipseGame::SetDisplayMode,changed,True,,fork-497-fullscreen,,
+0x0040AE60,EclipseGame::CreateScene,changed,False,,b9-1116-080816-47444,0.47,1.3
 0x0040E4F0,EclipseGame::InitializeGraphics,changed,True,True,b6-1112-223019-10424,2.47,8.6
 0x00412EB0,EclipseGame::Update,changed,False,False,b3-1113-021937-40724,1.95,4.5
 0x004137B0,Stub::ReturnZero,changed,True,True,b4-1112-174614-48028,8.78,5.7
@@ -14,7 +17,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00424030,CGameEffect::SetInvalidWord,same,False,,by-hand-1114,0.0,0.0
 0x00451790,Renderer::ShadowMaps::Partition::SetUmbraCameraParameters,changed,True,True,b3-1113-033804-28440,3.03,6.3
 0x004518E0,Renderer::ShadowMaps::BlurPartition,changed,False,,b6-1116-023635-38920,0.4,1.3
-0x00451A30,Vector3::Normalized,changed,True,,b11-1116-071748-47444,1.77,4.5
 0x00451DB0,Renderer::ShadowMaps::Partition::BuildFrustum,changed,True,,b11-1116-055732-47444,3.19,9.4
 0x004523B0,Renderer::ShadowMaps::Partition::BuildShadowMatrices,changed,False,,b11-1116-055732-47444,0.75,2.3
 0x004524D0,Math::Matrix4x4f::OrthographicOffCenter,changed,False,True,b3-1113-033804-28440,5.39,7.9
@@ -158,7 +160,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x004C2FC0,ECBase::ECString::ReplaceFirst,changed,True,True,b4-1112-194333-21452,1.28,3.5
 0x004C3310,ECBase::ECString::Trim,changed,True,False,b6-1113-040132-28440,2.99,8.8
 0x004C38E0,ScriptBackend::ForScript_StringUpperCase,changed,False,,b10-1115-084254-49640,0.33,0.9
-0x004C3970,String::ToLowerAscii,changed,False,,b11-1116-071748-47444,0.36,0.9
 0x004C3A50,ScriptBackend::ForScript_StringLowerCase,changed,False,,b10-1115-084254-49640,0.24,1.0
 0x004C3CF0,ECBase::ECString::RemoveInvalidCharacters,changed,True,True,b1-1113-090305-17176,1.78,7.5
 0x004C4C20,ECBase::ECString::Split,changed,True,False,b4-1112-213158-10424,2.36,6.4
@@ -173,7 +174,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x004CB6D0,Quaternion::RotateVector,changed,True,,b4-1116-072015-47444,1.27,3.3
 0x004CBC10,Quaternion::Slerp,cannot,False,False,b2-1113-041801-28440,0.51,1.3
 0x004CBC40,Quaternion::FromAxisAngle,changed,False,,b4-1116-072015-47444,0.37,0.9
-0x004CBD30,Quaternion::GetYAxis,changed,True,,b11-1116-071748-47444,1.44,3.9
 0x004D1E90,LocString::EnsureResolved,changed,True,False,b3-1113-023713-28440,1.82,6.8
 0x004D1ED0,LocString::HasText,changed,True,True,b4-1112-233757-10424,0.99,4.7
 0x004D20C0,Messages::Send,changed,False,,b7-1116-010849-38920,0.71,1.2
@@ -506,6 +506,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00550030,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::GetKind,changed,False,False,b3-1113-043641-28440,4.62,8.7
 0x005502D0,GraphicsStructures::Object::GetFrameDelta,changed,False,,b5-1115-185816-7880,0.29,0.9
 0x00550370,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::RegisterPhysics,changed,True,True,b6-1113-044301-28440,2.26,15.2
+0x005506B0,GraphicsStructures::SetParticleVertexTangent,changed,True,,b1-1116-080639-47444,3.57,7.1
 0x00550860,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::FillQuadsStandardVertex,changed,True,,b9-1116-015402-38920,2.66,5.3
 0x00550D80,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::FillQuadsTangentVertex,changed,True,,b9-1116-015402-38920,2.53,2.4
 0x00551450,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::PhysicsSpriteParticle>::FillQuadsStandardVertex,changed,True,False,b3-1113-043641-28440,6.3,12.2
@@ -521,6 +522,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00554220,GraphicsStructures::PhysicsSpriteParticle::UpdateFromPhysics,changed,True,,b4-1116-021536-38920,2.22,4.7
 0x00554280,GraphicsStructures::PhysicsSpriteParticle::OnContact,changed,True,False,b4-1113-094026-17176,3.28,8.6
 0x00555820,GraphicsStructures::CreateWithRenderDevice,same,False,False,b1-1113-014920-46964,0.48,0.9
+0x0055A050,GraphicsStructures::ObjectNodeMesh::CreateMaterialInstance,changed,True,,b1-1116-080639-47444,3.39,6.2
 0x0055A970,GraphicsStructures::ObjectNodeMesh::SetTintColor,changed,True,,b10-1115-222340-7880,2.92,6.4
 0x0055AB10,GraphicsStructures::ObjectNodeMesh::ApplyTextureVariant,changed,True,,b12-1116-055736-47444,1.0,2.3
 0x0055B450,Stub::GetByte_0x48,changed,False,False,b2-1112-234550-10424,0.79,2.8
@@ -666,7 +668,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005C8830,EC::ChunkManager::LoadWind,changed,True,,b6-1115-150904-7880,2.04,4.8
 0x005C8F90,EC::ChunkManager::LoadInteriorRooms,changed,True,,b11-1115-111740-49640,5.15,6.5
 0x005CA610,GdaTables::AnimTypeHasFlag,changed,False,,b12-1116-070750-47444,0.26,1.0
-0x005CA660,GdaTables::GetAnimDisableLookAt,changed,True,,b11-1116-071748-47444,2.59,6.6
 0x005CA6B0,GdaTables::GetAnimTransitionTo,changed,True,True,b4-1112-183212-48028,1.2,3.7
 0x005CA6E0,GdaTables::GetAnimReplacement,changed,False,True,b4-1112-174614-48028,7.35,3.6
 0x005CA710,GdaTables::GetAnimState,changed,True,True,b4-1112-174614-48028,7.33,5.3
@@ -677,6 +678,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005CB720,GdaTables::GetAnimName,changed,True,,b12-1116-070750-47444,2.27,4.1
 0x005CB780,GdaTables::GetAnimId,changed,True,True,b3-1113-025814-28440,1.68,6.2
 0x005CB810,GdaTables::GetAnimNameOrEmpty,changed,True,True,b4-1112-174614-48028,6.54,6.2
+0x005CBC90,Math::SineEase,changed,True,,b5-1116-080507-47444,1.78,5.5
 0x005CBDE0,EC::CExteriorChunk::BuildTreeForests,changed,True,,b5-1115-150349-7880,2.5,4.7
 0x005CC4D0,Math::SineFade::Advance,changed,False,True,b1-1112-195647-49168,6.55,5.7
 0x005CC7D0,EC::ChunkTile::SetModelOpacity,changed,True,,b5-1115-150349-7880,2.06,4.0
@@ -688,15 +690,24 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005D22E0,CRoom::CanSeeRoom,changed,False,,b9-1115-114335-49640,0.18,0.7
 0x005D2360,CRoom::Show,changed,False,,b9-1115-114335-49640,0.24,0.7
 0x005D2DF0,CRoom::UpdateDarkness,changed,True,True,b3-1112-233836-10424,2.61,12.5
+0x005D5540,CClientExoApp::SetWorldClocksStopped,changed,True,,b10-1116-074731-47444,3.89,7.6
+0x005D5600,CClientExoApp::IsObjectInDialogOrCutscene,changed,False,,b6-1116-080711-47444,0.29,1.0
 0x005D57E0,CClientExoApp::GetWorldMap,same,False,,b8-1116-074737-47444,0.55,0.8
 0x005D5840,CClientExoApp::GetGameObjectById,changed,False,,b7-1116-070955-47444,1.35,2.5
+0x005D5870,CClientExoApp::GetItemById,changed,False,,b6-1116-080711-47444,0.49,1.7
+0x005D58C0,CClientExoApp::GetCreatureById,changed,False,,b5-1116-080507-47444,0.43,1.2
 0x005D5B40,CClientExoApp::GetPlaceableById,changed,False,,b7-1116-070955-47444,0.71,1.6
+0x005D5BE0,CClientExoApp::GetObjectById,changed,True,,b5-1116-080507-47444,2.42,4.7
+0x005D5CA0,CClientExoApp::GetControlledCreatureId,changed,False,,b6-1116-080711-47444,0.26,0.8
+0x005D5E70,CClientExoApp::GetGameMode,changed,False,,b6-1116-080711-47444,0.35,1.0
+0x005D6B30,CClientExoApp::GetControlledCreatureArea,changed,False,,b6-1116-080711-47444,0.39,1.2
 0x005D6C40,CClientExoApp::RaiseModulePresave,changed,False,True,b3-1112-222558-10424,1.89,4.8
 0x005D7560,CClientExoApp::FrameUpdate,changed,True,False,b1-1112-195647-49168,7.93,17.1
 0x005D7FC0,CClientExoApp::BeginSave,changed,True,False,b3-1112-222558-10424,4.09,8.7
 0x005D8240,CClientExoApp::ReleaseTimeScale,changed,False,True,b2-1112-225503-10424,0.77,3.5
 0x005D8E50,CClientExoApp::ResetTimeScale,changed,True,True,b2-1112-225503-10424,0.76,2.7
 0x005DD5A0,CClientExoApp::PlayStartupMoviesOrReturnToStartMenu,changed,True,False,b1-1112-230340-10424,5.22,10.3
+0x005DDB00,CClientOptions::GetGamma,changed,False,,b9-1116-080816-47444,0.24,1.1
 0x005DE180,CClientOptions::HandleMessage_SetClientOptionMessage,same,False,,fork-497-fullscreen,,
 0x005DE2B0,CClientOptions::LoadGroupFromIni,changed,True,False,b5-1112-212438-10424,2.42,7.7
 0x005DEE10,CClientOptions::ApplyVideoSelections,same,False,,fork-497-fullscreen,,
@@ -2158,6 +2169,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006AE550,CCCreature::RefreshCommandDisplayStrings,changed,True,,b2-1114-224611-44076,1.24,2.9
 0x006AE8B0,CCCreature::ForScript_CanUseItem,changed,True,,b11-1114-210647-44076,3.03,5.7
 0x006AEC10,CCItem::ReleaseReservation,changed,False,,b1-1114-210552-44076,0.31,0.9
+0x006AF390,SwapRemoveList::Clear,cannot,False,False,b5-1116-080507-47444,0.99,3.2
 0x006AF430,CCCreature::RaiseAbilityImpact,changed,False,,b10-1114-145524-32464,0.85,2.7
 0x006AF630,CCCreature::CanEquipItemInSlot,changed,True,,b5-1114-163709-32464,2.42,5.0
 0x006AFA40,CCCreature::RaiseProjectileLaunched,changed,True,,b10-1114-145524-32464,2.68,4.8
@@ -2327,6 +2339,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006CB6F0,SaveLoadProxy::PublishSavingEnabled,changed,False,,b2-1115-102348-49640,0.29,1.3
 0x006CB740,SaveLoadProxy::CanSaveOrLoad,changed,True,,b8-1115-114251-49640,2.59,4.5
 0x006CB7A0,SaveLoadProxy::ScreenshotPath,changed,True,,b3-1115-141615-7880,1.39,3.3
+0x006CB8D0,CClientOptions::SetLastPlayedGame,changed,True,,b9-1116-080816-47444,1.03,2.6
 0x006CB910,SaveLoadProxy::CanOpenForRead,changed,True,,b6-1115-202036-7880,1.15,2.6
 0x006CBA90,SaveLoadProxy::SetFlag_0x170,changed,True,True,b5-1112-163542-48472,1.5,6.8
 0x006CBF10,SaveLoadProxy::ChooseHero,changed,True,,b5-1115-203459-7880,2.93,5.6
@@ -3213,6 +3226,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0076EBE0,ObjectScreenPosition,changed,False,,b1-1115-092735-49640,0.62,2.4
 0x0076EC00,CameraControllerExplore::ClearPan,changed,False,,b4-1115-100714-49640,0.2,1.1
 0x0076EC30,CameraControllerExplore::GetFocus,changed,False,,b4-1115-100714-49640,1.13,2.7
+0x0076EE60,Math::SineEaseVector,changed,True,,b5-1116-080507-47444,1.33,3.7
 0x0076EF10,CameraControllerExplore::IsTacticalView,changed,False,,b4-1115-100714-49640,0.13,0.7
 0x0076EF50,CameraControllerExplore::IsTacticalCamera,changed,False,,b4-1115-100714-49640,0.33,1.5
 0x0076EF60,CameraControllerExplore::IsPanDragging,changed,True,,b8-1115-211005-7880,1.35,3.4
@@ -3773,11 +3787,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007DD0D0,EC::Cutscene::Actor::ActionAutoAdjustHeight::ActionAutoAdjustHeight,same,False,,b7-1115-214153-7880,2.21,5.0
 0x007DD1B0,EC::Cutscene::Actor::ActionAnimateFace::ActionAnimateFace,same,False,,b7-1115-214153-7880,2.13,4.4
 0x007DD4C0,CutscenePlayer::Step,changed,True,,b8-1115-230339-7880,5.72,8.3
+0x007DE220,EC::Cutscene::Actor::ActionJumpToCamera::ApplyLookAtPitch,changed,True,,b2-1116-072729-47444,3.39,8.3
 0x007DEAF0,EC::Cutscene::Actor::ActionJumpToCamera::PlaceStageCamera,changed,False,,b8-1115-230339-7880,0.78,2.5
+0x007DF120,CutscenePlayer::ApplyHenchmanActions,changed,True,,b2-1116-072729-47444,1.77,3.1
 0x007DF2F0,EC::Cutscene::Actor::ActionJumpToCamera::Update,changed,False,,b8-1115-230339-7880,5.01,3.2
 0x007E0D20,CutscenePlayer::AddActor,changed,False,,b7-1116-024715-38920,0.25,0.9
 0x007E10A0,CutscenePlayer::Teardown,changed,True,,b8-1115-230339-7880,6.12,10.9
 0x007E1910,CutscenePlayer::Load,changed,True,,b7-1116-024715-38920,5.74,9.0
+0x007E2210,EC::Cutscene::Actor::FindFollowerAniHackEntry,changed,True,,b2-1116-072729-47444,2.13,3.9
+0x007E26E0,CutscenePlayer::CutscenePlayer,changed,True,,b2-1116-072729-47444,2.87,6.6
+0x007E2A70,CutscenePlayer::CutscenePlayer,changed,True,,b2-1116-072729-47444,0.52,1.2
 0x007E2D70,CutscenePlayer::SortActors,changed,False,,b10-1116-043213-38920,0.43,1.3
 0x007E30B0,CutscenePlayer::BindObjectToActor,changed,True,,b10-1116-001451-38920,2.9,5.2
 0x007E3390,CutscenePlayer::BindObjectIdToActorByTag,changed,True,,b9-1115-094312-49640,7.96,13.0
@@ -4200,7 +4219,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A2FD10,CVirtualMachine::StackPopCommand,changed,True,,b6-1115-095454-49640,3.57,9.2
 0x00A31E70,CVirtualMachine::RunScript,changed,False,,b11-1115-184908-7880,0.98,1.9
 0x00A358F0,EC::WorldTimer::Update,changed,True,False,b1-1112-215330-10424,15.23,17.8
+0x00A35A10,EC::WorldTimer::Advance,changed,True,,b10-1116-074731-47444,2.5,6.1
+0x00A35A80,EC::WorldTimer::SetWorldTime,changed,False,,b10-1116-074731-47444,1.44,1.4
+0x00A35AF0,EC::WorldTimer::WorldTime,changed,False,,b10-1116-074731-47444,1.32,1.3
 0x00A35B90,EC::WorldTimer::AddTime,changed,False,False,b4-1112-194333-21452,2.21,4.6
+0x00A35BE0,EC::WorldTimer::CompareTimes,changed,False,,b10-1116-074731-47444,1.16,1.6
 0x00A35C40,EC::WorldTimer::DayNumber,changed,False,True,b1-1112-233108-10424,0.65,2.5
 0x00A35C90,EC::WorldTimer::MillisecondsOfDay,changed,True,False,b1-1112-234432-10424,8.75,9.9
 0x00A35CF0,EC::WorldTimer::SecondsToDayMilliseconds,changed,True,True,b1-1112-234432-10424,7.91,11.5

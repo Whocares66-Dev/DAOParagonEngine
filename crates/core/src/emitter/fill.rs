@@ -1324,19 +1324,60 @@ mod tests {
         }
     }
 
-    /// 0x00550D80 hands each vertex the particle's raw axes A (+0x40) and B (+0x50), unscaled by the half-sizes, as its
-    /// TANGENT and BINORMAL (SetParticleVertexTangent 0x005506B0, 0x00550734-0x00550777).
-    #[test]
-    fn a_tangent_quad_carries_the_particles_raw_axes() {
+    /// A tangent quad of one particle at the origin, its half-sizes 3 and 4, with axes A and B as given (neither unit
+    /// nor square to the other).
+    fn skewed_quad() -> Quad {
         let emitter = sized(3.0, 4.0);
         let mut sim = one_at(&emitter, Vec3::ZERO);
         sim.particles[0].axes.a = Vec3::new(0.0, 2.0, 0.0);
         sim.particles[0].axes.b = Vec3::new(1.0, 0.0, 3.0);
-        let q = sprite_quads(&sim, &emitter, 2.0, 1.0, true)[0];
-        assert_eq!(
-            (q.across, q.along),
-            (Vec3::new(0.0, 2.0, 0.0), Vec3::new(1.0, 0.0, 3.0))
-        );
+        sprite_quads(&sim, &emitter, 2.0, 1.0, true)[0]
+    }
+
+    /// SetParticleVertexTangent 0x005506B0 (0x00550759-0x00550777): the TANGENT is the particle's axis A (+0x40) as
+    /// 0x00550D80 hands it, as stored: not made unit, not scaled by the half-size the corners take.
+    #[test]
+    fn a_tangent_quad_carries_axis_a_as_its_tangent() {
+        assert_eq!(skewed_quad().across, Vec3::new(0.0, 2.0, 0.0));
+    }
+
+    /// SetParticleVertexTangent 0x005506B0 (0x00550734-0x00550756): the BINORMAL is the particle's axis B (+0x50) as
+    /// 0x00550D80 hands it, as stored: not made unit, not scaled by the half-size, not squared to the tangent.
+    #[test]
+    fn a_tangent_quad_carries_axis_b_as_its_binormal() {
+        assert_eq!(skewed_quad().along, Vec3::new(1.0, 0.0, 3.0));
+    }
+
+    /// SetParticleVertexTangent 0x005506B0 (0x005506B5-0x0055070C): each vertex's place and TEXCOORD0 are the corner's
+    /// own as the fill made them, whatever the axes the vertex also carries: the places are A and B times the half-sizes
+    /// about the particle, the stored normal moving none.
+    #[test]
+    fn a_tangent_quads_places_and_texcoords_are_its_corners_own() {
+        let emitter = sized(3.0, 4.0);
+        let mut sim = one_at(&emitter, Vec3::new(1.0, 1.0, 1.0));
+        sim.particles[0].axes.normal = Vec3::new(9.0, 9.0, 9.0);
+        sim.particles[0].frame = 2.0;
+        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
+        let want = [
+            (Vec3::new(-2.0, -3.0, 1.0), [0.0, 0.0, 2.0, 1.0]),
+            (Vec3::new(4.0, -3.0, 1.0), [0.0, 1.0, 2.0, 1.0]),
+            (Vec3::new(4.0, 5.0, 1.0), [1.0, 1.0, 2.0, 1.0]),
+            (Vec3::new(-2.0, 5.0, 1.0), [1.0, 0.0, 2.0, 1.0]),
+        ];
+        for (corner, (at, texcoord)) in q.corners.iter().zip(want) {
+            assert_eq!((corner.at, corner.texcoord), (at, texcoord));
+        }
+    }
+
+    /// SetParticleVertexTangent 0x005506B0 (0x005506F4): each vertex's colour is the one the fill hands all four calls
+    /// (EDI at 0x0055115C, 0x005511A9, 0x005511F7, 0x00551248).
+    #[test]
+    fn a_tangent_quads_four_vertices_carry_the_one_colour() {
+        let mut emitter = sized(1.0, 1.0);
+        emitter.age_map[0].colour = [0.25, 0.5, 0.75, 1.0];
+        let sim = one_at(&emitter, Vec3::ZERO);
+        let q = sprite_quads(&sim, &emitter, 1.0, 1.0, true)[0];
+        assert_eq!(q.corners.map(|c| c.colour), [[0.25, 0.5, 0.75, 1.0]; 4]);
     }
 
     /// 0x00550D80 hands each vertex the particle's normal (+0x60) as its NORMAL, as stored (SetParticleVertexTangent
