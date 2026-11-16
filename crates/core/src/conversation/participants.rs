@@ -64,12 +64,18 @@ impl Participants {
         }
     }
 
-    /// `BindParticipant` (0x007F1E90): whether the creature is to be bound now, which is on its first bind only.
+    /// `BindParticipant` (0x007F1E90): whether the creature is to be bound now, which is on its first bind only. That bind
+    /// starts the record's ambient pattern afresh (+0x10 = -1 at 0x007F1ED3); a record already bound keeps its own.
     pub fn bind_participant(&mut self, id: u32) -> bool {
         self.add_participant(id);
         let Some(p) = self.find(id) else { return false };
         p.marked = false;
-        !std::mem::replace(&mut p.bound, true)
+        if p.bound {
+            return false;
+        }
+        p.bound = true;
+        p.ambient = -1;
+        true
     }
 
     /// `EC::Cutscene::Actor::UpdatePoseTransition` (0x007CE490, the store at 0x007CE4D6), called once from the end of `Actor::Bind`
@@ -1242,6 +1248,37 @@ mod tests {
         admit(&mut world, &mut list, 1);
         assert_eq!(list.ids(), [1]);
         assert!(world.frozen.contains(&1));
+    }
+
+    /// BindParticipant (0x007F1E90) adds first (AddParticipant 0x007F19E0 at 0x007F1E99): an unlisted creature is appended
+    /// after those already listed, and a listed unbound one keeps its place, its mark cleared, rather than a second record.
+    #[test]
+    fn bind_participant_lists_the_creature_first() {
+        let mut list = Participants::default();
+        list.add_participant(1);
+        list.add_participant(2);
+        list.mark(2);
+        assert!(list.bind_participant(3));
+        assert_eq!(list.ids(), [1, 2, 3]);
+        assert!(list.bind_participant(2));
+        assert_eq!(list.ids(), [1, 2, 3], "no second record");
+        assert_eq!(list.remove_marked(), (Vec::new(), Vec::new()), "2's mark cleared");
+    }
+
+    /// 0x007F1ED3: a first bind writes -1 to the record's +0x10, whatever it held, and leaves it bound and unmarked; a bind of
+    /// one already bound (0x007F1EAC) writes nothing, so it keeps the pattern its cut gave.
+    #[test]
+    fn bind_participant_starts_the_ambient_pattern_afresh_on_a_first_bind() {
+        let mut list = Participants::default();
+        list.add_participant(1);
+        list.set_ambient(1, 4);
+        assert!(list.bind_participant(1));
+        assert_eq!(list.ambient(1), Some(-1));
+        assert!(list.is_bound(1));
+        list.set_ambient(1, 6);
+        assert!(!list.bind_participant(1));
+        assert_eq!(list.ambient(1), Some(6));
+        assert_eq!(list.remove_marked(), (Vec::new(), Vec::new()), "unmarked");
     }
 
     /// RemoveParticipant (0x007F1370): a bound record is released first (ReleaseParticipant 0x007F0790 at 0x007F137B), with
