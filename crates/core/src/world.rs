@@ -3005,6 +3005,11 @@ impl World {
     /// 0x006C7080, CALL at 0x006C73A0), which sets the next kind itself where it finds the arrival and answers whether it did,
     /// and where it set none the kind becomes [`LOAD_KIND_NO_ARRIVAL`](crate::interface::mode_effects::LOAD_KIND_NO_ARRIVAL)
     /// through slot +0x38 (`SetLoadKind`, 0x006C73B2), which ends the load. Answers the failure where the load failed here.
+    ///
+    /// Left to the host: the requests `ReadArrivalPoint` answers false for (the area the party is in, 0x006C7246; an area
+    /// the module has no row for, 0x006C7112) the app's transition drops before it enters the loading mode
+    /// ([`crate::transition::is_current_area`], the area's file not read), so its call always finds the arrival and the
+    /// kind 1 is set by no host call: the mode is not entered and left about such a request as the exe's is.
     pub fn update_area_transition(
         &mut self,
         area: &str,
