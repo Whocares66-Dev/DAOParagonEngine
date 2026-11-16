@@ -1325,4 +1325,24 @@ mod tests {
         assert!(!e.get::<AnimationPlayer>().unwrap().is_playing_animation(node));
         assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
     }
+
+    /// `AnimBase::StopAnimation` (0x00A606B0) on a creature with no root motion at all (the `JZ` at 0x00A606C3 to 0x00A606E8):
+    /// the clip is still stopped on its tree (0x00A60723) and its kept sounds let go (`ReleaseClipAttachments` 0x00A603C0,
+    /// 0x00A6072A); the stop of one clip leaves the other playing.
+    #[test]
+    fn stop_animation_0x00a606b0_stops_and_releases_the_clip_with_no_root_motion() {
+        let (node, other) = nodes();
+        let mut world = World::new();
+        let mut player = AnimationPlayer::default();
+        player.start(node);
+        player.start(other);
+        let creature = world
+            .spawn((ClipSet::with_table(std::sync::Arc::new(HeldName)), player))
+            .id();
+        stop_animation(&mut world.entity_mut(creature), HELD_NAME, node);
+        let player = world.get::<AnimationPlayer>(creature).unwrap();
+        assert!(!player.is_playing_animation(node));
+        assert!(player.is_playing_animation(other));
+        assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
+    }
 }
