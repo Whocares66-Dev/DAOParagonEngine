@@ -4182,6 +4182,25 @@ mod tests {
         assert_eq!(call(&mut world, a, GET_LOCAL_OBJECT, &[O(module), st("O")]), [O(a)]);
     }
 
+    /// GetLocalObject (0x006568D0): a name the object table does not hold, the empty one too, gives OBJECT_INVALID (the
+    /// dword at 0x00B5940C, returned at 0x00702FD3), whatever other names the table holds.
+    #[test]
+    fn get_local_object_0x006568d0_answers_invalid_for_a_missing_name() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        world.get_mut(c).unwrap().locals.objects.insert("O".to_owned(), a);
+        assert_eq!(
+            call(&mut world, a, GET_LOCAL_OBJECT, &[O(c), st("X")]),
+            [O(OBJECT_INVALID)]
+        );
+        assert_eq!(
+            call(&mut world, a, GET_LOCAL_OBJECT, &[O(c), st("")]),
+            [O(OBJECT_INVALID)]
+        );
+    }
+
     /// GetLocalObject (0x006568D0): a name with no object variable gives OBJECT_INVALID (0x00702FCE), the object table
     /// alone being read (FindVariable's type 4, 0x00702FBB): an int, a float or a string of the name is not answered.
     #[test]
