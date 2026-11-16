@@ -8603,6 +8603,75 @@ mod conversation_line_has_cut_tests {
 }
 
 #[cfg(test)]
+mod conversation_is_line_skip_tests {
+    //! `Conversation::IsLineSkip` (0x007EFC70): a line is skipped where its ConversationLineSkip byte is not 0.
+    use super::Conversation;
+    use super::conversation_end_plot_guid_tests::{Field, file};
+
+    /// ConversationLineSkip, the line's byte saying it is skipped (`PUSH 0x2fb6` at 0x007EFC8A).
+    const LINE_SKIP: u32 = 0x2FB6;
+    /// The root's list of lines (DAOLib dao/core/Conversation.h `kLineList`).
+    const LINE_LIST: u32 = 12002;
+    /// A GFF4 field's flags: a list, a struct, and a reference whose slot is an offset into the data (DAOLib dao/core/Gff4.h
+    /// `kList`, `kStruct`, `kReference`).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const REFERENCE: u32 = 0x2000;
+    /// A GFF4 field's type: an unsigned byte (DAOLib dao/core/Gff4.h `Type::U8`).
+    const U8: u32 = 0;
+    /// The line template's index in the file [`with_skips`] writes.
+    const NTRY: u32 = 1;
+
+    /// A conversation of NPC lines, each holding the skip byte given; `None` gives a line template without the field.
+    fn with_skips(skips: Option<&[u8]>) -> Conversation {
+        let root: &[Field] = &[(LINE_LIST, NTRY | ((LIST | STRUCT | REFERENCE) << 16), 0)];
+        let with_field: &[Field] = &[(LINE_SKIP, U8, 0)];
+        let line: &[Field] = if skips.is_some() { with_field } else { &[] };
+        let bytes = skips.unwrap_or(&[0]);
+        let n = bytes.len() as u32;
+        let lines_at = 8 + 4 * n;
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(n.to_le_bytes());
+        for i in 0..n {
+            data.extend((lines_at + 4 * i).to_le_bytes());
+        }
+        for b in bytes {
+            data.extend([*b, 0, 0, 0]);
+        }
+        Conversation::parse(&file(&[(b"ROOT", 4, root), (b"NTRY", 4, line)], &data)).expect("a conversation")
+    }
+
+    /// Whether each line is skipped.
+    fn skipped(c: &Conversation) -> Vec<bool> {
+        c.lines.iter().map(|l| l.as_ref().expect("a line").skip).collect()
+    }
+
+    /// Any byte but 0 is a skip (`NEG AL`, `SBB`, `NEG` at 0x007EFCAF-0x007EFCB4 make it 1).
+    #[test]
+    fn is_line_skip_0x007efc70_a_nonzero_byte_is_a_skip() {
+        assert_eq!(skipped(&with_skips(Some(&[1, 2, 0xFF]))), [true, true, true]);
+    }
+
+    /// A byte of 0 is no skip.
+    #[test]
+    fn is_line_skip_0x007efc70_a_zero_byte_is_no_skip() {
+        assert_eq!(skipped(&with_skips(Some(&[0]))), [false]);
+    }
+
+    /// A line without the field is no skip: the byte read into starts at 0 (0x007EFC7E) and is left so.
+    #[test]
+    fn is_line_skip_0x007efc70_a_line_without_the_field_is_no_skip() {
+        assert_eq!(skipped(&with_skips(None)), [false]);
+    }
+
+    /// The answer is the line's own byte (GetLine 0x0068D840 at 0x007EFC83, then the field on that line's struct).
+    #[test]
+    fn is_line_skip_0x007efc70_each_line_answers_for_its_own_byte() {
+        assert_eq!(skipped(&with_skips(Some(&[0, 1, 0, 3]))), [false, true, false, true]);
+    }
+}
+
+#[cfg(test)]
 mod conversation_end_plot_guid_tests {
     //! `ConversationFile::EndPlotGuid` (0x007EEF90): the end action's plot, read from the root's ConversationEnd struct.
     use super::Conversation;
