@@ -508,10 +508,9 @@ impl CharGenMode {
 /// (0x00719625), whose answer `GetControlledCreatureId` writes over at 0x00719639 before anything reads it.
 pub fn game_mode_char_gen_enter(world: &mut crate::World, tree: &mut super::tree::Tree, paused: bool) -> CharGenEnter {
     let enter = world.interface.chargen.enter(paused);
-    let animations = &mut world.interface.animation_pause;
-    animations.clocks_stopped(true);
+    world.set_world_clocks_stopped(true);
     if enter.unpause_animations {
-        animations.set_paused(false);
+        world.interface.animation_pause.set_paused(false);
     }
     tree.set_selected_char(Some(crate::controlled(world)));
     enter

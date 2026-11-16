@@ -3870,12 +3870,37 @@ impl World {
         }
     }
 
-    /// The world held or let go (`CClientExoApp::HoldWorld` 0x005D5540): holding freezes the world timer (`WorldTimer::Freeze`
-    /// 0x00A35DE0, which keeps the reading it stands at, and does nothing if it is frozen already), letting go unfreezes it
-    /// (`Unfreeze` 0x00A35E20: when frozen, the timer is set to the kept day and milliseconds, and thawed).
+    /// The world held or let go by a script's cutscene: its enter (0x00692980) stops the world clocks
+    /// (`SetWorldClocksStopped(1)` at 0x00692B17, [`Self::set_world_clocks_stopped`]) and then unpauses the animation
+    /// manager again (`SetPaused(0)` through slot 0x14, 0x00692B29), so the cut's figures move while the world stands; its
+    /// leave (0x00692450) lets the clocks go (`SetWorldClocksStopped(0)` at 0x006925F5). Only a change is made: the mode
+    /// switch asks this for every mode, and only the cutscene's enter and leave call 0x005D5540.
     pub fn set_held(&mut self, held: bool) {
+        if self.held == held {
+            return;
+        }
         self.held = held;
+        self.set_world_clocks_stopped(held);
         if held {
+            self.interface.animation_pause.set_paused(false);
+        }
+    }
+
+    /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540): the one state (the app's +0x100) the game's pause and a
+    /// cutscene's hold both set, and nothing is done when it is already as asked (0x005D5548). A change stops the world timer
+    /// (`WorldTimer::Freeze` 0x00A35DE0, which keeps the reading it stands at, and does nothing if it is frozen already) or
+    /// lets it go (`Unfreeze` 0x00A35E20: when frozen, the timer is set to the kept day and milliseconds, and thawed), and
+    /// hands the new state to the animation manager (`SetPaused` through slot 0x14, 0x005D55AD). So a pause taken in a cut
+    /// leaves the cut's figures moving, and a cut's leave lets the clocks go under a pause that stands.
+    ///
+    /// The host's: the `Advance` calls around the freeze and the running total kept at +0x30 (0x005D5560..0x005D5592), which
+    /// are the host's clock (`now`, [`Self::tick`]); the scene's physics paused or resumed (slots 0x60 and 0x64,
+    /// 0x005D55D7..0x005D55DF) and the renderer's own pause (slot 0x6C, 0x005D55E9).
+    pub fn set_world_clocks_stopped(&mut self, stopped: bool) {
+        if !self.interface.animation_pause.clocks_stopped(stopped) {
+            return;
+        }
+        if stopped {
             if self.timer_frozen.is_none() {
                 self.timer_frozen = Some(self.world_timer());
             }
@@ -4006,6 +4031,7 @@ impl World {
 
     /// The pause set (`SetWorldClocksStopped` and the mode's `OnPausedChanged`, 0x005D67D9 on), once `SetPaused` has let it.
     pub(crate) fn apply_paused(&mut self, paused: bool) {
+        self.set_world_clocks_stopped(paused);
         self.paused = paused;
         if !paused {
             self.interface.tutorials.paused = false;
@@ -4044,9 +4070,9 @@ impl World {
     }
 
     /// The world timer as a save writes it (`WorldTimer::Save`, 0x00A35FD0, writes `WorldTime`, 0xA35AF0): the day and the milliseconds into it,
-    /// below [`DAY_MS`].
+    /// below [`DAY_MS`]. A frozen timer answers the reading its freeze kept (0x00A35AFB), however `now` moves.
     pub fn world_timer(&self) -> (i32, i32) {
-        self.timer_after(0.0)
+        self.timer_frozen.unwrap_or_else(|| self.timer_after(0.0))
     }
 
     /// The world timer `seconds` from now: what an event due then is saved with.
@@ -9277,6 +9303,139 @@ mod tests {
         };
         w.set_clocks(450_300, 1_000_000, 0.0);
         w
+    }
+
+    /// `SetWorldClocksStopped` (0x005D5540) asked for the state the clocks are in does nothing (0x005D5548 JZ 0x005D55F2):
+    /// no second freeze or thaw, and the animation manager's byte left as a direct `SetPaused(0)` put it.
+    #[test]
+    fn set_world_clocks_stopped_0x005d5540_does_nothing_for_the_same_state() {
+        let mut w = timed_world();
+        w.set_world_clocks_stopped(true);
+        w.interface.animation_pause.set_paused(false);
+        w.tick(140.0);
+        w.set_world_clocks_stopped(true);
+        assert!(!w.interface.animation_pause.paused(), "the manager's byte is left");
+        assert_eq!(
+            w.world_timer(),
+            (450_300, 1_000_000),
+            "the first freeze's reading is kept"
+        );
+        w.set_world_clocks_stopped(false);
+        w.set_world_clocks_stopped(false);
+        w.tick(141.0);
+        assert_eq!(w.world_timer(), (450_300, 1_001_000), "one thaw, from the kept reading");
+        assert!(!w.interface.animation_pause.paused());
+    }
+
+    /// Stopping running clocks freezes the world timer (`Freeze` 0x00A35DE0 at 0x005D5560): it reads what it read then,
+    /// however long the clock runs.
+    #[test]
+    fn set_world_clocks_stopped_0x005d5540_stopping_freezes_the_world_timer() {
+        let mut w = timed_world();
+        w.tick(102.5);
+        w.set_world_clocks_stopped(true);
+        for host in [103.0, 200.0, 10_000.0] {
+            w.tick(host);
+            assert_eq!(w.world_timer(), (450_300, 1_002_500), "{host}");
+        }
+    }
+
+    /// Starting stopped clocks unfreezes the world timer at its kept reading (`Unfreeze` 0x00A35E20 at 0x005D559B): the time
+    /// stopped is not counted, and it runs on from there.
+    #[test]
+    fn set_world_clocks_stopped_0x005d5540_starting_thaws_at_the_kept_reading() {
+        let mut w = timed_world();
+        w.tick(101.0);
+        w.set_world_clocks_stopped(true);
+        w.tick(601.0);
+        w.set_world_clocks_stopped(false);
+        assert_eq!(w.world_timer(), (450_300, 1_001_000));
+        w.tick(604.0);
+        assert_eq!(w.world_timer(), (450_300, 1_004_000));
+    }
+
+    /// A change is handed to the animation manager as `SetPaused(state)` (slot 0x14 at 0x005D55AD).
+    #[test]
+    fn set_world_clocks_stopped_0x005d5540_hands_a_change_to_the_animation_manager() {
+        let mut w = timed_world();
+        assert!(!w.interface.animation_pause.paused());
+        w.set_world_clocks_stopped(true);
+        assert!(w.interface.animation_pause.paused());
+        w.set_world_clocks_stopped(false);
+        assert!(!w.interface.animation_pause.paused());
+    }
+
+    /// The new state is kept (0x005D55EB MOV [EDI+0x100],BL): after a stop, starting is a change even with the manager's
+    /// byte cleared directly, and stopping again is one too.
+    #[test]
+    fn set_world_clocks_stopped_0x005d5540_keeps_the_new_state() {
+        let mut w = timed_world();
+        w.set_world_clocks_stopped(true);
+        w.interface.animation_pause.set_paused(true);
+        w.set_world_clocks_stopped(false);
+        assert!(!w.interface.animation_pause.paused(), "starting is a change");
+        w.interface.animation_pause.set_paused(true);
+        w.set_world_clocks_stopped(false);
+        assert!(w.interface.animation_pause.paused(), "starting again is not");
+        w.set_world_clocks_stopped(true);
+        assert!(w.interface.animation_pause.paused());
+        w.interface.animation_pause.set_paused(false);
+        w.set_world_clocks_stopped(true);
+        assert!(!w.interface.animation_pause.paused(), "stopping again is not");
+    }
+
+    /// The game's pause stops the clocks (`SetPaused` 0x005D6740 calls 0x005D5540 at 0x005D67D7): the world timer freezes
+    /// and the animation manager pauses; the unpause lets both go.
+    #[test]
+    fn set_paused_0x005d6740_stops_and_starts_the_world_clocks() {
+        let mut w = timed_world();
+        w.tick(101.0);
+        assert!(w.set_paused(true));
+        assert!(w.interface.animation_pause.paused());
+        w.tick(160.0);
+        assert_eq!(w.world_timer(), (450_300, 1_001_000));
+        assert!(w.set_paused(false));
+        assert!(!w.interface.animation_pause.paused());
+        w.tick(161.0);
+        assert_eq!(w.world_timer(), (450_300, 1_002_000));
+    }
+
+    /// A pause and a cut share the one state (the app's +0x100): a pause taken in a held cut changes nothing, so the cut's
+    /// figures, unpaused by its enter (0x00692B29), go on moving; the cut's leave (0x006925F5) starts the clocks under the
+    /// pause that stands, and the later unpause changes nothing.
+    #[test]
+    fn set_world_clocks_stopped_0x005d5540_is_one_state_for_the_pause_and_the_cut() {
+        let mut w = timed_world();
+        w.set_held(true);
+        assert!(
+            !w.interface.animation_pause.paused(),
+            "the cut's enter unpauses the manager"
+        );
+        assert!(w.set_paused(true));
+        assert!(!w.interface.animation_pause.paused(), "a pause in the cut is no change");
+        w.set_held(false);
+        assert!(w.paused());
+        assert!(!w.interface.animation_pause.paused());
+        w.tick(103.0);
+        assert_eq!(w.world_timer(), (450_300, 1_003_000), "the clocks run under the pause");
+        w.interface.animation_pause.set_paused(true);
+        assert!(w.set_paused(false));
+        assert!(
+            w.interface.animation_pause.paused(),
+            "the unpause is no change of the clocks"
+        );
+    }
+
+    /// Only the cut's enter and leave call 0x005D5540: a switch to any other mode, which asks `set_held(false)` of a world
+    /// that is not held, leaves a pause's stopped clocks stopped.
+    #[test]
+    fn set_held_leaves_a_pauses_clocks_when_the_hold_does_not_change() {
+        let mut w = timed_world();
+        assert!(w.set_paused(true));
+        w.set_held(false);
+        assert!(w.interface.animation_pause.paused());
+        w.tick(150.0);
+        assert_eq!(w.world_timer(), (450_300, 1_000_000));
     }
 
     /// Freezing a running timer keeps the world time it reads then (`WorldTime` 0x00A35AF0, kept at +0x38/+0x3C).

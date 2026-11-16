@@ -131,11 +131,14 @@ pub struct AnimationPause {
 impl AnimationPause {
     /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540) as it reaches the manager: a change of the clocks' state is handed
     /// on (`SetPaused(stopped)` through slot 0x14); the same state again does nothing, the manager's byte left as it is.
-    pub fn clocks_stopped(&mut self, stopped: bool) {
-        if self.clocks_stopped != stopped {
-            self.clocks_stopped = stopped;
-            self.paused = stopped;
+    /// Answers whether the state changed, for the rest of the function (`World::set_world_clocks_stopped`).
+    pub fn clocks_stopped(&mut self, stopped: bool) -> bool {
+        if self.clocks_stopped == stopped {
+            return false;
         }
+        self.clocks_stopped = stopped;
+        self.paused = stopped;
+        true
     }
 
     /// `AnimationManager::SetPaused` (0x00810300) called directly, as creation's enter does with 0.

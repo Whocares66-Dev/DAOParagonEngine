@@ -120,17 +120,16 @@ pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
 /// The game's time scale for the frame (`CClientExoApp::FrameUpdate` 0x005D7560, after the mode's update): the fade advances by
 /// the frame's real seconds, none while the game is paused; a value of 0 or more is the world timer's speed (+0x54, which its
 /// next `Advance` takes: Bevy's relative speed, applied at the next `First`), and the animation manager's scale, which
-/// `FrameStep` steps the clips with in this same frame: the returned [`AnimationStep`]. The clock's pause is the world clocks'
-/// state, handed to the animation manager when it changes (`SetWorldClocksStopped` 0x005D5540), whose own byte stops the clips
-/// (character creation unpauses it with the clock stopped).
+/// `FrameStep` steps the clips with in this same frame: the returned [`AnimationStep`]. The clips stop by the animation
+/// manager's own byte, which the world clocks' changes set (`World::set_world_clocks_stopped`, 0x005D5540, reached from the
+/// game's pause and a cutscene's hold) and character creation clears with the clock stopped.
 pub fn step_time_scale(
     scale: &mut paragon_core::time_scale::TimeScale,
-    animations: &mut paragon_core::time_scale::AnimationPause,
+    animations: &paragon_core::time_scale::AnimationPause,
     time: &mut Time<Virtual>,
     real: f32,
 ) -> f32 {
     let paused = time.is_paused();
-    animations.clocks_stopped(paused);
     scale.advance(if paused { 0.0 } else { real });
     let current = scale.current();
     if current >= 0.0 && time.relative_speed() != current {
@@ -200,10 +199,9 @@ mod tests {
         assert_eq!(time.relative_speed(), scale.current());
         // Paused: no step for the animation (0x0080E280, +0x74).
         time.pause();
-        assert_eq!(
-            step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.016),
-            0.0
-        );
+        let mut stopped = AnimationPause::default();
+        stopped.clocks_stopped(true);
+        assert_eq!(step_time_scale(&mut scale, &stopped, &mut time, 0.016), 0.0);
     }
 
     /// Character creation's enter (0x00719540) pauses the game and then unpauses the animation manager (0x0071966D): the clips
@@ -222,6 +220,7 @@ mod tests {
         assert!((scale.current() - 1.0).abs() < 1e-6, "the paused world holds the fade");
         // Without creation's unpause the same pause stops them.
         let mut animations = AnimationPause::default();
+        animations.clocks_stopped(true);
         assert_eq!(step_time_scale(&mut scale, &mut animations, &mut time, 0.016), 0.0);
     }
 
