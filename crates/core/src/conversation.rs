@@ -2328,6 +2328,62 @@ mod tests {
         assert_eq!(speaker_of(&world, owner, "guard"), owner);
     }
 
+    /// The speaker is what the line's tag resolves to (ResolveObjectTag 0x007F2D80 at 0x007F0299, against the owner read
+    /// at 0x007F0282): OWNER the owner, PLAYER the party's leader, a plain tag its object.
+    #[test]
+    fn line_speaker_0x007f0210_is_the_tags_resolved_object() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
+        assert_eq!(speaker_of(&world, owner, "OWNER"), owner);
+        assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::leader(&world));
+        assert_eq!(speaker_of(&world, owner, "guard"), guard);
+        assert_eq!(
+            speaker_of(&world, owner, "guard"),
+            resolve_object_tag(&world, "guard", owner, false).unwrap()
+        );
+    }
+
+    /// Inactive objects are passed over (includeInactive 0 pushed at 0x007F0289), unlike a switch's resolution (1 at
+    /// 0x007F06B6): the inactive guard is no speaker, though a switch would reach it.
+    #[test]
+    fn line_speaker_0x007f0210_passes_over_inactive_objects() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(1.0, 0.0, 0.0));
+        world.get_mut(guard).unwrap().active = false;
+        assert_eq!(speaker_of(&world, owner, "guard"), owner);
+        assert_eq!(resolve_object_tag(&world, "guard", owner, true), Some(guard));
+        let other = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(5.0, 0.0, 0.0));
+        assert_eq!(
+            speaker_of(&world, owner, "guard"),
+            other,
+            "the nearer guard is inactive: the active one speaks"
+        );
+    }
+
+    /// A tag that resolves to none (-1, `CMP EDI,-1` at 0x007F02B4) gives the owner (`MOV EAX,[ESI+0x28]` at 0x007F02B9).
+    #[test]
+    fn line_speaker_0x007f0210_a_tag_found_by_none_is_the_owner() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        assert_eq!(resolve_object_tag(&world, "nobody", owner, false), None);
+        assert_eq!(speaker_of(&world, owner, "nobody"), owner);
+    }
+
+    /// No tag is the empty string (0x00ADEF14 at 0x007F0244), which resolves to none: the owner speaks.
+    #[test]
+    fn line_speaker_0x007f0210_no_tag_is_the_owner() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let _unnamed = world.add(ObjectType::Creature, "", "u", area, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(speaker_of(&world, owner, ""), owner);
+    }
+
     /// ResolveObjectTag (0x007F2D80) and FindNearestByTag (0x006973B0): a tag shared by several creatures names the one nearest
     /// the owner (0x00697613) in the owner's area (0x00697556 `cmp esi, eax; jnz`), compared exactly (0x00697580); an owner that
     /// is not a creature measures from the party's leader.
