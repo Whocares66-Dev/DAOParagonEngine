@@ -532,4 +532,57 @@ mod tests {
         );
         assert_eq!(drawn(&w, &glow, there, false), [0.0; 3]);
     }
+
+    /// `RefreshObjectGlow` (0x0070D2B0) runs `UpdateGlow` only where slot 0x19C answers true (the JZ at 0x0070D316): a
+    /// placeable whose interactive byte (+0x42C) is clear cannot glow, and the key's byte lights nothing on it.
+    #[test]
+    fn refresh_object_glow_0x0070d2b0_does_not_light_an_object_that_cannot_glow() {
+        use paragon_core::use_rules::{GlowLevel, GlowMarks, can_glow, placeable_set_glow, update_glow};
+        let (mut w, here, _) = placeables(false);
+        w.get_mut(here).unwrap().state.insert("interactive", 0);
+        let o = w.get(here).unwrap();
+        assert!(!can_glow(o, true), "slot 0x19C answers false");
+        let marks = GlowMarks {
+            key: true,
+            ..Default::default()
+        };
+        let level = update_glow(o, can_glow(o, true), true, marks);
+        assert_eq!(level, GlowLevel::None);
+        assert_eq!(placeable_set_glow(level), [0.0; 3]);
+    }
+
+    /// The refresh goes over the creatures of the area too: a living creature that can glow (slot 0x19C, 0x006AD200, out
+    /// of combat) is drawn at level 1 in its slot 0x1B8 colour (0x006A1B80) with the key's byte set, and black with it clear.
+    #[test]
+    fn refresh_object_glow_0x0070d2b0_lights_a_creature_with_the_key() {
+        use paragon_core::use_rules::{GlowLevel, GlowMarks, creature_can_glow, set_glow, update_glow};
+        let mut w = paragon_core::World::default();
+        let id = w.add(
+            paragon_core::ObjectType::Creature,
+            "c",
+            "c",
+            1,
+            paragon_core::math::Vec3::ZERO,
+        );
+        w.get_mut(id).unwrap().shown_in_room = true;
+        assert!(creature_can_glow(&w, None, id));
+        let o = w.get(id).unwrap();
+        let on = GlowMarks {
+            key: true,
+            ..Default::default()
+        };
+        let lit = update_glow(o, true, true, on);
+        assert_eq!(lit, GlowLevel::Lit);
+        assert_eq!(
+            set_glow(lit, false),
+            Some(paragon_core::use_rules::CREATURE_GLOW_FRIENDLY)
+        );
+        assert_eq!(
+            set_glow(lit, true),
+            Some(paragon_core::use_rules::CREATURE_GLOW_HOSTILE)
+        );
+        let off = update_glow(o, true, true, GlowMarks::default());
+        assert_eq!(off, GlowLevel::None);
+        assert_eq!(set_glow(off, false), Some([0.0; 3]));
+    }
 }
