@@ -30,7 +30,8 @@ use super::tables::{
 use super::word::{Device, InputWord, Modifiers, mouse};
 use std::collections::HashMap;
 
-/// The keymap's row the exe passes over (`ResetKeys` 0x006EA9F0).
+/// The action name whose keymap rows the exe passes over (`ResetKeys` 0x006EA9F0, the literal at 0x00B13AA0 compared
+/// with the label less its slot suffix, 0x006EAB70).
 const DEBUG_TELEPORT_LABEL: &str = "TeleportPlayer--DEBUG";
 
 /// Each action's two keys (`PrimaryMappedKey`, `SecondaryMappedKey`; the words at +0x110 and +0x114), [`InputWord::NONE`]
@@ -60,17 +61,15 @@ impl ActionKeys {
 
     /// `ResetKeys` (0x006EA9F0), as the game's start and the Controls tab's Restore Defaults (`RestoreTabDefaults`
     /// 0x005E5F40, tab 2) make it: every key cleared (`ClearKeys` 0x00893D70, the CALL at 0x006EAA36), the defaults
-    /// (0x006E9510, the CALL at 0x006EAA3B), keymap.gda's rows (`TeleportPlayer--DEBUG`'s passed over), then the two
-    /// given in code. Each goes through `SetKey` without its report, so a key the action does not take is left out.
+    /// (0x006E9510, the CALL at 0x006EAA3B), keymap.gda's rows in table order (those of `TeleportPlayer--DEBUG` passed
+    /// over), then the two given in code. Each goes through `SetKey` without its report, so a key the action does not
+    /// take is left out.
     pub fn reset(&mut self, keymap: impl IntoIterator<Item = (String, String)>) {
         self.clear_keys();
         self.set_default_key_bindings();
-        // keymap.gda (0x006EA9F0): the label less its last two characters is the action, `_0` or `_1` the slot; each row
-        // through `SetKey` (the CALL at 0x006EAC00).
+        // keymap.gda (0x006EAAE0 to 0x006EAC64): the label less its last two characters is the action, `_0` or `_1` the
+        // slot; each row's key parsed (`InputWord::Parse` 0x008823C0) and set through `SetKey` (the CALL at 0x006EAC00).
         for (label, text) in keymap {
-            if label == DEBUG_TELEPORT_LABEL {
-                continue;
-            }
             if let Some((action, slot)) = keymap_label(&label) {
                 self.set_key(action, slot, parse(&text));
             }
@@ -523,11 +522,16 @@ impl Remapping {
 }
 
 /// A keymap.gda row's action and slot (`ResetKeys` 0x006EA9F0, 0x006EABBD): the action is the label less its last two
-/// characters, the slot 0 when those are `_0` and 1 for anything else. None for a name no action of Paragon's has (the
-/// exe adds an action of that name; none is known to Paragon's code, and the stock keymap has no such row).
+/// characters, the slot 0 when those are `_0` and 1 for anything else. None for the debug teleport's name (that name
+/// compared, the label less its last two characters, 0x006EAB45 to 0x006EAB8A, so `TeleportPlayer--DEBUG_0` and `_1`
+/// are passed over) and for a name no action of Paragon's has (the exe adds an action of that name; none is known to
+/// Paragon's code, and the stock keymap has no such row).
 fn keymap_label(label: &str) -> Option<(Action, usize)> {
     let cut = label.char_indices().rev().nth(1).map_or(0, |(i, _)| i);
     let (name, suffix) = label.split_at(cut);
+    if name == DEBUG_TELEPORT_LABEL {
+        return None;
+    }
     let slot = usize::from(suffix != "_0");
     Action::ALL.iter().find(|a| a.name() == name).map(|a| (*a, slot))
 }
@@ -968,13 +972,90 @@ mod tests {
         assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
     }
 
-    /// `ResetKeys` 0x006EABBD: the slot is 0 for a `_0` suffix and 1 for any other.
+    /// `ResetKeys` 0x006EA9F0 clears every key (0x006EAA36) and sets the defaults (0x006EAA3B): with no keymap rows each
+    /// slot holds its default, and a key set before is gone.
     #[test]
-    fn reset_keys_slot_rule() {
-        assert_eq!(keymap_label("ToggleMap_1"), Some((Action::ToggleMap, 1)));
-        assert_eq!(keymap_label("ToggleMap_0"), Some((Action::ToggleMap, 0)));
-        assert_eq!(keymap_label("ToggleMap_x"), Some((Action::ToggleMap, 1)));
-        assert_eq!(keymap_label("NoSuchAction_0"), None);
+    fn reset_keys_0x006ea9f0_starts_from_the_defaults() {
+        let mut keys = ActionKeys::default();
+        keys.set_key(Action::ToggleJournal, 1, InputWord::key(0x2C));
+        keys.reset(Vec::new());
+        let mut defaults = ActionKeys::default();
+        defaults.set_default_key_bindings();
+        for action in Action::ALL {
+            for slot in 0..2 {
+                assert_eq!(keys.get(action, slot), defaults.get(action, slot), "{action:?} {slot}");
+            }
+        }
+        assert_eq!(keys.get(Action::ToggleJournal, 1), InputWord::NONE);
+    }
+
+    /// `ResetKeys` 0x006EA9F0: a row's action is its label less the last two characters (0x006EABC4), its slot 0 for a
+    /// `_0` suffix and 1 for any other (0x006EABDC, 0x006EABE1), its key the text as `Parse` 0x008823C0 reads it.
+    #[test]
+    fn reset_keys_0x006ea9f0_reads_the_action_and_slot_from_the_label() {
+        let f9 = InputWord::key(0x43);
+        let f10 = InputWord::key(0x44);
+        let shift_f11 = InputWord::key(0x57).with(Modifiers::SHIFT);
+        let mut keys = ActionKeys::default();
+        keys.reset(vec![
+            keymap_row("ToggleMap_0", f9),
+            keymap_row("ToggleMap_1", f10),
+            keymap_row("ToggleJournal_x", shift_f11),
+        ]);
+        assert_eq!(keys.get(Action::ToggleMap, 0), f9);
+        assert_eq!(keys.get(Action::ToggleMap, 1), f10);
+        assert_eq!(keys.get(Action::ToggleJournal, 1), shift_f11);
+        assert_eq!(
+            keys.get(Action::ToggleJournal, 0),
+            InputWord::key(J),
+            "slot 0 keeps its default"
+        );
+    }
+
+    /// `ResetKeys` 0x006EA9F0 passes over a row whose name, the label less its last two characters, is
+    /// `TeleportPlayer--DEBUG` (0x006EAB70): its key is not taken from the action holding it.
+    #[test]
+    fn reset_keys_0x006ea9f0_passes_over_the_debug_teleport_rows() {
+        let mut keys = ActionKeys::default();
+        keys.reset(vec![
+            keymap_row(&format!("{DEBUG_TELEPORT_LABEL}_0"), InputWord::key(J)),
+            keymap_row(&format!("{DEBUG_TELEPORT_LABEL}_1"), InputWord::key(F1)),
+        ]);
+        assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::key(J));
+        assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::key(F1));
+    }
+
+    /// `ResetKeys` 0x006EA9F0: a row whose text names no key sets no key in its slot (`Parse` gives none, which `SetKey`
+    /// 0x00894CC0 takes), clearing the default there.
+    #[test]
+    fn reset_keys_0x006ea9f0_clears_a_slot_for_a_row_with_no_key() {
+        let mut keys = ActionKeys::default();
+        keys.reset(vec![("ToggleJournal_0".to_owned(), String::new())]);
+        assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
+        assert_eq!(
+            keys.get(Action::ToggleMap, 0),
+            InputWord::key(0x32),
+            "the other defaults stay"
+        );
+    }
+
+    /// `ResetKeys` 0x006EA9F0 runs `SetPerformActionKeys` after the rows (0x006EAC6A): a row giving right-click or
+    /// Shift+right-click to another action loses it to the perform actions.
+    #[test]
+    fn reset_keys_0x006ea9f0_gives_the_perform_keys_back_after_the_rows() {
+        let right = InputWord::mouse(mouse::RIGHT);
+        let mut keys = ActionKeys::default();
+        keys.reset(vec![
+            keymap_row("ToggleJournal_1", right),
+            keymap_row("ToggleMap_1", right.with(Modifiers::SHIFT)),
+        ]);
+        assert_eq!(keys.get(Action::ToggleJournal, 1), InputWord::NONE);
+        assert_eq!(keys.get(Action::ToggleMap, 1), InputWord::NONE);
+        assert_eq!(keys.get(Action::PerformPrimaryAction, 0), right);
+        assert_eq!(
+            keys.get(Action::PerformSecondaryAction, 0),
+            right.with(Modifiers::SHIFT)
+        );
     }
 
     /// Fixture: one keymap.gda row, its label and its key's text as the table writes it.
@@ -1366,7 +1447,7 @@ mod tests {
         let row = |label: &str, text: &str| (label.to_owned(), text.to_owned());
         let keymap = [
             row("ToggleMap_0", "Keyboard::Button_F9"),
-            row("TeleportPlayer--DEBUG", "F10"),
+            row("TeleportPlayer--DEBUG_0", "Keyboard::Button_F10"),
         ];
         let f9 = parse("Keyboard::Button_F9");
         assert!(!f9.is_none(), "the fixture's key has a name the tables know");
