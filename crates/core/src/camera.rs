@@ -114,6 +114,9 @@ const BACK_FAR: f32 = 60.0;
 const FOCUS_EASE_SECONDS: f32 = 0.6;
 /// `EaseFocusBackToTarget`'s `s_focusEaseMinSeconds` (0x00C0E048): the least length of the ease, seconds.
 const FOCUS_EASE_MIN_SECONDS: f32 = 0.3;
+/// `BeginFocusEase`'s `s_focusEaseMaxDistance` (0x00C0E04C): past this distance from the new creature a switch of control
+/// begins no ease, metres.
+const FOCUS_EASE_MAX_DISTANCE: f32 = 15.0;
 /// `PullToParty`'s acceleration (0x00C0E038), m/s².
 const PARTY_PULL: f32 = 30.0;
 /// `PullToParty`'s least squared pan for a pull (the `1e-06` at 0x00B1D930, tested at 0x0076FE0D): under it the speed is zero.
@@ -1193,7 +1196,8 @@ impl Camera {
     /// becomes the focus less the new creature's place, so the view stays where it was; in the close view, within 15 m the
     /// pivot eases from the old creature over max(0.3, 0.6 (1 - d / 15)) s (`BeginFocusEase` 0x007707D0), beyond it cuts.
     /// The pivot's height ramps with it over the same time (`FloatRamp::Begin` 0x0045E0C0 at +0x190): from the camera's
-    /// height (+0x2C), or with an ease running from the ramp's value (+0x19C), toward the camera's height as it eases.
+    /// height (+0x2C), or with an ease running from the ramp's value (+0x19C), toward the camera's height as it eases (the
+    /// creature's height `BeginFocusEase` gives the ramp's end, its slot +0x1B0, is overwritten by each step before use).
     /// With an ease running and the new creature beyond 15 m, the ease and its ramp stop; with none, nothing starts.
     /// The tactical view leaves a running ease and its ramp going (0x007709CE).
     pub fn target_switched(&mut self, from: Vec3, live: Vec3) {
@@ -1210,9 +1214,14 @@ impl Camera {
             // With an ease running it starts from the eased place (+0x160), not the old creature (0x007707D0).
             let from = self.eased_at.filter(|_| running).unwrap_or(from);
             let d = (from - live).length();
-            if d <= 15.0 {
-                let length = (0.6 * (1.0 - d / 15.0)).max(0.3);
+            if d <= FOCUS_EASE_MAX_DISTANCE {
+                // Worked on the x87 stack (0x0077087F..0x00770885) and stored as a float once (0x007708A1).
+                let wide = (1.0 - f64::from(d) / f64::from(FOCUS_EASE_MAX_DISTANCE)) * f64::from(FOCUS_EASE_SECONDS);
+                let length = (wide as f32).max(FOCUS_EASE_MIN_SECONDS);
                 self.easing = Some((from, 0.0, length));
+                // `VectorEase::Start` (0x0076EE00) with a length above 0 puts the ease's place (+0x160) at its start
+                // (0x0076EE34): where a further switch before the ease's first step begins from.
+                self.eased_at = Some(from);
                 let start = if running { self.ramped } else { self.height };
                 self.height_ramp = Some((start, 0.0, length));
                 self.ramped = start;
@@ -2891,6 +2900,139 @@ mod tests {
         cam.step_ease(Vec3::new(5.0, 0.0, 0.0), 0.05);
         cam.target_switched(Vec3::new(5.0, 0.0, 0.0), Vec3::new(40.0, 0.0, 0.0));
         assert!(cam.easing.is_none() && cam.height_ramp.is_none());
+    }
+
+    /// A camera with an ease running: from `(9, 9, 9)`, 0.1 s of 0.5 s gone, its place at `eased`, its ramp at 0.9.
+    fn easing_at(eased: Vec3) -> Camera {
+        Camera {
+            easing: Some((Vec3::splat(9.0), 0.1, 0.5)),
+            eased_at: Some(eased),
+            height_ramp: Some((2.0, 0.1, 0.5)),
+            ramped: 0.9,
+            height: 1.7,
+            ..Camera::default()
+        }
+    }
+
+    /// `BeginFocusEase` 0x007707D0 in the tactical view (+0x90 set, 0x007707D4): no ease begins, and a running one, its
+    /// place and its ramp are left as they were.
+    #[test]
+    fn begin_focus_ease_0x007707d0_tactical_view_touches_no_ease() {
+        let mut cam = Camera {
+            tactical_view: true,
+            ..easing_at(Vec3::ZERO)
+        };
+        cam.target_switched(Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0));
+        assert_eq!(cam.easing, Some((Vec3::splat(9.0), 0.1, 0.5)));
+        assert_eq!(cam.eased_at, Some(Vec3::ZERO));
+        assert_eq!((cam.height_ramp, cam.ramped), (Some((2.0, 0.1, 0.5)), 0.9));
+        let mut cam = Camera {
+            tactical_view: true,
+            ..Camera::default()
+        };
+        cam.target_switched(Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0));
+        assert_eq!((cam.easing, cam.eased_at, cam.height_ramp), (None, None, None));
+    }
+
+    /// `BeginFocusEase` 0x007707D0, no ease running, the new creature within 15 m: the ease begins at the old creature
+    /// with no time gone, and `VectorEase::Start` (0x0076EE34) puts the ease's place (+0x160) there.
+    #[test]
+    fn begin_focus_ease_0x007707d0_near_begins_at_the_old_creature() {
+        let from = Vec3::new(1.0, 2.0, 0.0);
+        let mut cam = Camera::default();
+        cam.target_switched(from, Vec3::new(4.0, 6.0, 0.0));
+        let (start, done, _) = cam.easing.unwrap();
+        assert_eq!((start, done), (from, 0.0));
+        assert_eq!(cam.eased_at, Some(from));
+    }
+
+    /// `BeginFocusEase` 0x007707D0: the ease lasts max(0.3, 0.6 (1 - d / 15)) s (0x00770926..0x00770945).
+    #[test]
+    fn begin_focus_ease_0x007707d0_length_falls_with_distance_to_a_floor() {
+        let length = |d: f32| {
+            let mut cam = Camera::default();
+            cam.target_switched(Vec3::ZERO, Vec3::new(d, 0.0, 0.0));
+            cam.easing.unwrap().2
+        };
+        assert_eq!(length(0.0), FOCUS_EASE_SECONDS);
+        assert!((length(5.0) - 0.4).abs() < 1e-6, "{}", length(5.0));
+        assert_eq!(length(7.5), FOCUS_EASE_MIN_SECONDS);
+        assert_eq!(length(10.0), FOCUS_EASE_MIN_SECONDS);
+    }
+
+    /// `BeginFocusEase` 0x007707D0: at exactly 15 m the ease still begins (d <= 15, 0x00770921), at the floor's length.
+    #[test]
+    fn begin_focus_ease_0x007707d0_exactly_the_max_distance_eases() {
+        let mut cam = Camera::default();
+        cam.target_switched(Vec3::ZERO, Vec3::new(FOCUS_EASE_MAX_DISTANCE, 0.0, 0.0));
+        assert_eq!(cam.easing.map(|e| e.2), Some(FOCUS_EASE_MIN_SECONDS));
+        assert!(cam.height_ramp.is_some());
+    }
+
+    /// `BeginFocusEase` 0x007707D0, no ease running: the height ramp begins with the ease, as long, from the camera's
+    /// height (+0x2C, 0x00770975), no time gone.
+    #[test]
+    fn begin_focus_ease_0x007707d0_ramp_begins_at_the_cameras_height() {
+        let mut cam = Camera {
+            height: 1.7,
+            ramped: 0.9,
+            ..Camera::default()
+        };
+        cam.target_switched(Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0));
+        let length = cam.easing.unwrap().2;
+        assert_eq!(cam.height_ramp, Some((1.7, 0.0, length)));
+        assert_eq!(cam.ramped, 1.7);
+    }
+
+    /// `BeginFocusEase` 0x007707D0 with an ease running: the distance is from the ease's place (+0x160, 0x00770818), the
+    /// new ease starts there, and the ramp starts from its value (+0x19C, 0x007708DB). The old creature is 100 m away,
+    /// which would cut, and the ease's place 5 m, which eases 0.4 s.
+    #[test]
+    fn begin_focus_ease_0x007707d0_running_starts_from_the_eased_place() {
+        let mut cam = easing_at(Vec3::ZERO);
+        cam.target_switched(Vec3::new(100.0, 0.0, 0.0), Vec3::new(3.0, 4.0, 0.0));
+        let (start, done, length) = cam.easing.unwrap();
+        assert_eq!((start, done), (Vec3::ZERO, 0.0));
+        assert!((length - 0.4).abs() < 1e-6, "{length}");
+        assert_eq!(cam.height_ramp, Some((0.9, 0.0, length)));
+        assert_eq!(cam.ramped, 0.9);
+    }
+
+    /// `BeginFocusEase` 0x007707D0 with an ease running and the new creature over 15 m from its place: the ease and its
+    /// ramp stop (0x00770841..0x00770874), the ease's place left as it was; the old creature being near changes nothing.
+    #[test]
+    fn begin_focus_ease_0x007707d0_running_and_far_stops_the_ease() {
+        let mut cam = easing_at(Vec3::ZERO);
+        cam.target_switched(Vec3::new(19.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0));
+        assert_eq!((cam.easing, cam.height_ramp), (None, None));
+        assert_eq!(cam.eased_at, Some(Vec3::ZERO));
+    }
+
+    /// `BeginFocusEase` 0x007707D0, no ease running and the new creature over 15 m away (0x00770924): nothing starts and
+    /// nothing changes.
+    #[test]
+    fn begin_focus_ease_0x007707d0_idle_and_far_changes_nothing() {
+        let mut cam = Camera {
+            height: 1.7,
+            ramped: 0.9,
+            ..Camera::default()
+        };
+        cam.target_switched(Vec3::ZERO, Vec3::new(16.0, 0.0, 0.0));
+        assert_eq!((cam.easing, cam.eased_at, cam.height_ramp), (None, None, None));
+        assert_eq!(cam.ramped, 0.9);
+    }
+
+    /// `BeginFocusEase` 0x007707D0 twice before the ease's first step: the second starts from where the first began, the
+    /// place `VectorEase::Start` (0x0076EE34) wrote, not the creature control left. From 0 to (3, 0, 0), then to
+    /// (3, 4, 0): 5 m from the first ease's start, 0.4 s.
+    #[test]
+    fn begin_focus_ease_0x007707d0_a_second_switch_before_a_step_starts_where_the_first_did() {
+        let mut cam = Camera::default();
+        cam.target_switched(Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0));
+        cam.target_switched(Vec3::new(3.0, 0.0, 0.0), Vec3::new(3.0, 4.0, 0.0));
+        let (start, _, length) = cam.easing.unwrap();
+        assert_eq!(start, Vec3::ZERO);
+        assert!((length - 0.4).abs() < 1e-6, "{length}");
     }
 
     /// Fixture: where the old creature stood.
