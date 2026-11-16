@@ -800,7 +800,7 @@ impl Default for Camera {
             target_was: None,
             pull_party: 0.0,
             pan_rise: 0.0,
-            // `CameraControllerBase` (0x007EE9E1): +0x2C is 0; only `UpdateTargetHeight` (0x007EEA70) writes it after.
+            // `CameraControllerBase` (0x007EE9E1): +0x2C is 0, where `UpdateTargetHeight` (0x007EEA70) eases it from.
             height: 0.0,
             // 0x0076FA3A: +0xE8 is 0 (the FLDZ of 0x0076F8FF still on the stack).
             party_z: Some(0.0),
@@ -7468,6 +7468,17 @@ mod tests {
     #[test]
     fn camera_controller_base_0x007ee9b0_starts_the_turn_ramp_at_0() {
         assert_eq!(Camera::default().turn_ramp, 0.0);
+    }
+
+    /// `CameraControllerBase` (0x007EEA2A, 0x007EEA2F): the setting's ends are -1 (+0x64) and 1 (+0x68), which
+    /// `OnZoomChanged` (0x007EE680) clamps to: a new camera, its setting at 1, zoomed in a notch stays at 1, and one
+    /// zoomed out past -1 by a script's pending zoom stops at -1.
+    #[test]
+    fn camera_controller_base_0x007ee9b0_sets_the_settings_ends_to_minus_1_and_1() {
+        let mut cam = Camera::default();
+        cam.zoom_frame(notches(1.0), None, 1.0 / 60.0);
+        assert_eq!(cam.setting, 1.0);
+        assert_eq!(pending_zoom(-0.95, -1.0, 0.1), (-1.0, None));
     }
 
     /// `CameraControllerBase` (0x007EE9E1): the pivot height (+0x2C) starts at 0, and `UpdateTargetHeight` (0x007EEA70)
