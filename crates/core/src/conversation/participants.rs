@@ -1175,6 +1175,75 @@ mod tests {
         assert_eq!(list.ids(), [2, 3]);
     }
 
+    /// AddParticipant (0x007F19E0): a creature with no record is appended at the end (push_back 0x007F1A1C), unbound and
+    /// unmarked: nothing to release, and RemoveMarked leaves it.
+    #[test]
+    fn add_participant_appends_an_unbound_unmarked_record() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(1));
+        list.add_participant(2);
+        assert_eq!(list.ids(), [1, 2]);
+        assert!(!list.is_bound(2));
+        assert!(list.release(2).is_none(), "nothing bound to release");
+        let mut list = Participants::default();
+        list.add_participant(3);
+        assert_eq!(list.remove_marked(), (Vec::new(), Vec::new()));
+        assert_eq!(list.ids(), [3]);
+    }
+
+    /// 0x007F1A04: a new record's +0x10 is -1, so a bind with no actor's pattern then a release restores none.
+    #[test]
+    fn add_participant_starts_the_ambient_pattern_at_none() {
+        let mut list = Participants::default();
+        list.add_participant(1);
+        assert_eq!(list.ambient(1), Some(-1));
+        assert!(list.bind_participant(1));
+        assert_eq!(list.release(1).map(|r| r.ambient), Some(-1));
+    }
+
+    /// 0x007F1A2A: a listed creature gets no second record, only its mark cleared, so the next RemoveMarked keeps it.
+    #[test]
+    fn add_participant_of_a_listed_one_clears_its_mark_only() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(1));
+        assert!(list.bind_participant(2));
+        list.mark(1);
+        list.mark(2);
+        list.add_participant(1);
+        assert_eq!(list.ids(), [1, 2], "no second record");
+        let (released, erased) = list.remove_marked();
+        assert_eq!(ids(&released), [2]);
+        assert_eq!(erased, [2]);
+        assert_eq!(list.ids(), [1]);
+    }
+
+    /// 0x007F1A29: the found record has +5 alone written; its binding and ambient pattern stay, and a later bind does not
+    /// bind it again (BindParticipant 0x007F1E90).
+    #[test]
+    fn add_participant_of_a_listed_one_keeps_its_binding_and_ambient() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(1));
+        list.set_ambient(1, 5);
+        list.add_participant(1);
+        assert!(list.is_bound(1));
+        assert_eq!(list.ambient(1), Some(5));
+        assert!(!list.bind_participant(1), "not bound again");
+    }
+
+    /// HasParticipant (0x007F0930) finds any record: a creature is frozen from its add, bound or not, and an add of one
+    /// already listed changes nothing in the world.
+    #[test]
+    fn add_participant_freezes_the_creature_from_its_add() {
+        let mut world = crate::World::default();
+        let mut list = Participants::default();
+        admit(&mut world, &mut list, 1);
+        assert!(world.frozen.contains(&1));
+        assert!(!list.is_bound(1));
+        admit(&mut world, &mut list, 1);
+        assert_eq!(list.ids(), [1]);
+        assert!(world.frozen.contains(&1));
+    }
+
     /// RemoveParticipant (0x007F1370): a bound record is released first (ReleaseParticipant 0x007F0790 at 0x007F137B), with
     /// the ambient pattern it held, then erased (0x007F13DC).
     #[test]
