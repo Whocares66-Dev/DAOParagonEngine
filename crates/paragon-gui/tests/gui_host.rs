@@ -65,14 +65,15 @@ fn mouse_over_interface_0x00511420() {
     assert!(p.over_interface(true));
 }
 
-/// StopMovie 0x00511940: branch 0x00511952 (a movie was found): its held buttons are released (the call at 0x00511961) and the
-/// move lets the rollovers go.
+/// StopMovie 0x00511940: branch 0x00511952 (a movie was found): the first button it holds is released (the call at 0x0051196E;
+/// MouseUp 0x00518A50 clears the whole mask, so the right one is no longer held when SyncButtons comes to it) and the move lets
+/// the rollovers go.
 /// FinishSceneFromGame 0x00518CD0 sends the move at (0, 0) with inside false.
 #[test]
 fn stop_movie_0x00511940() {
     // Left held (plain bit), right held with its double-click bit.
     let (ups, leave) = pointer::finish_scene(0x01 | 0x20);
-    assert_eq!(ups, vec![ButtonCall::Up(0), ButtonCall::Up(1)]);
+    assert_eq!(ups, vec![ButtonCall::Up(0)]);
     assert_eq!(leave, OFF_SCREEN);
     let (ups, leave) = pointer::finish_scene(0);
     assert!(ups.is_empty());

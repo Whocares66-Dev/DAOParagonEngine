@@ -5601,9 +5601,11 @@ fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool; 3], id: u8
 /// the viewport (`MouseToViewport` 0x00510850's answer); a movie with no player is not found, and nothing is done.
 fn stop_movie(movie: &mut Movie, at: (i32, i32)) {
     let mask = pointer::held_mask(movie.held, movie.double);
-    for call in pointer::stop_movie(movie.gui.is_some(), mask, at) {
-        match (call, movie.gui.as_mut()) {
-            (StopCall::Up { button, at }, Some(gui)) => {
+    let calls = pointer::stop_movie(movie.gui.is_some(), mask, at);
+    let Some(gui) = movie.gui.as_mut() else { return };
+    for call in calls {
+        match call {
+            StopCall::Up { button, at } => {
                 button_up(
                     gui,
                     &mut movie.held,
@@ -5613,15 +5615,12 @@ fn stop_movie(movie: &mut Movie, at: (i32, i32)) {
                     f64::from(at.1),
                 );
             }
-            (StopCall::Move(to), Some(gui)) => {
-                gui.mouse_move(f64::from(to.0), f64::from(to.1));
-            }
-            (StopCall::Invoke, Some(gui)) => {
+            StopCall::Move(to) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
+            StopCall::Invoke => {
                 gui.invoke("_root", "FinishSceneFromGame", &[]);
             }
             // State 1 is `finished`, which the manager's moves read as the off-screen point.
-            (StopCall::Finished, _) => movie.finished = true,
-            (StopCall::Up { .. } | StopCall::Move(_) | StopCall::Invoke, None) => {}
+            StopCall::Finished => movie.finished = true,
         }
     }
 }

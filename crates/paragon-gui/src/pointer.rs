@@ -214,10 +214,13 @@ pub fn sync_buttons(held_mask: u8, down: [bool; 3]) -> Vec<ButtonCall> {
 /// `FinishSceneFromGame` 0x00518CD0 sends the move at (0, 0) with `inside` false, so to `OFF_SCREEN`, before it invokes
 /// `_root.FinishSceneFromGame` and sets the state to `STATE_FINISHED`.
 ///
-/// The buttons are released at 0x00511961, before the move.
+/// The buttons are released at 0x0051196E, before the move, and of several held only the first in `SyncButtons`' order
+/// (left, middle, right) is: `SyncButtons` reads the held mask (+0x34) anew for each button (0x00518BF1, 0x00518C1A,
+/// 0x00518C48) and `GuiMovie::MouseUp` 0x00518A50 clears the whole mask, the other buttons' bits too (0x00518B24,
+/// 0x00518BAC), so after one release no other button is held.
 pub fn finish_scene(held_mask: u8) -> (Vec<ButtonCall>, (i32, i32)) {
     (
-        sync_buttons(held_mask, [false; 3]),
+        sync_buttons(held_mask, [false; 3]).into_iter().take(1).collect(),
         mouse_move_target((0, 0), false, STATE_SHOWN),
     )
 }
@@ -239,9 +242,14 @@ pub enum StopCall {
 /// 0x00511730 answered a movie for the name; with none nothing is done (0x00511952). `at` is the pointer in the viewport,
 /// `MouseToViewport` 0x00510850's answer (0x00511959), `OUTSIDE` too.
 ///
-/// On a movie found: each held button is released at `at` (`SyncButtons` with all three up, 0x0051196E: the point's
-/// address is the PUSH EDX at 0x00511965), then `FinishSceneFromGame` (0x00511975): the move off the movie, the invoke and
-/// the state set to finished ([`finish_scene`]).
+/// On a movie found: the first held button, in the order left, middle, right, is released at `at` (`SyncButtons` with all
+/// three up, 0x0051196E: the point's address is the PUSH EDX at 0x00511965) and that release clears the movie's whole held
+/// mask, so no second button is released ([`finish_scene`]); then `FinishSceneFromGame` (0x00511975): the move off the
+/// movie, the invoke and the state set to finished.
+///
+/// Not here: the name on the stack and `RET 0x4` (0x0051197E), the 8-byte local `MouseToViewport` writes (0x00511944),
+/// its cdecl pop (0x0051195E) and the saved ESI (0x00511947) are the exe's calling convention; the host gives the point
+/// and the movie.
 pub fn stop_movie(found: bool, held_mask: u8, at: (i32, i32)) -> Vec<StopCall> {
     if !found {
         return Vec::new();
@@ -583,27 +591,55 @@ mod tests {
         assert!(stop_movie(false, 0x01, OUTSIDE).is_empty());
     }
 
-    /// 0x00511940 releases every held button, plain or double-clicked, and presses none (`SyncButtons` with all three up,
-    /// the PUSH 0s at 0x00511966-0x0051196A), in `SyncButtons`' order: left 0, middle 2, right 1. A button not held gets no call.
-    #[test]
-    fn stop_movie_releases_every_held_button_and_presses_none() {
-        let ups = |mask| {
-            stop_movie(true, mask, (5, 6))
-                .into_iter()
-                .filter_map(|c| match c {
-                    StopCall::Up { button, .. } => Some(button),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(ups(0x01 | 0x02 | 0x04), vec![0, 2, 1]);
-        assert_eq!(ups(0x10 | 0x20 | 0x40), vec![0, 2, 1]);
-        assert_eq!(ups(0x01 | 0x20), vec![0, 1]);
-        assert_eq!(ups(0x04), vec![2]);
-        assert_eq!(ups(0), Vec::<u8>::new());
+    /// The button calls `stop_movie` gives for a held mask, on a movie found.
+    fn stop_ups(mask: u8) -> Vec<u8> {
+        stop_movie(true, mask, (5, 6))
+            .into_iter()
+            .filter_map(|c| match c {
+                StopCall::Up { button, .. } => Some(button),
+                _ => None,
+            })
+            .collect()
     }
 
-    /// 0x00511940 releases the buttons at the pointer in the viewport (`MouseToViewport` 0x00510850 at 0x00511959, its
+    /// 0x00511940 with no button held: `SyncButtons` with all three up (the PUSH 0s at 0x00511966-0x0051196A) makes no
+    /// call, and `FinishSceneFromGame` (0x00511975) runs all the same.
+    #[test]
+    fn stop_movie_with_nothing_held_makes_no_button_call() {
+        assert_eq!(
+            stop_movie(true, 0, (7, 8)),
+            vec![StopCall::Move(OFF_SCREEN), StopCall::Invoke, StopCall::Finished]
+        );
+    }
+
+    /// 0x00511940 releases a held button, by its plain bit or its double-click bit (the masks 0x11, 0x44, 0x22 of
+    /// `SyncButtons` 0x00518BD0), and presses none: the one button call is a release.
+    #[test]
+    fn stop_movie_releases_a_held_button_and_presses_none() {
+        assert_eq!(stop_ups(0x01), vec![0]);
+        assert_eq!(stop_ups(0x10), vec![0]);
+        assert_eq!(stop_ups(0x02), vec![1]);
+        assert_eq!(stop_ups(0x20), vec![1]);
+        assert_eq!(stop_ups(0x04), vec![2]);
+        assert_eq!(stop_ups(0x40), vec![2]);
+        // Nothing but the release comes before the scene's finish.
+        assert_eq!(stop_movie(true, 0x02, (5, 6)).len(), 4);
+    }
+
+    /// 0x00511940 with several buttons held releases one only, the first in `SyncButtons`' order (left 0, middle 2,
+    /// right 1): the mask is read anew for each button (0x00518BF1, 0x00518C1A, 0x00518C48) and `MouseUp` 0x00518A50 has
+    /// cleared the whole of it (0x00518B24, 0x00518BAC).
+    #[test]
+    fn stop_movie_releases_only_the_first_of_several_held_buttons() {
+        assert_eq!(stop_ups(0x01 | 0x02 | 0x04), vec![0]);
+        assert_eq!(stop_ups(0x10 | 0x20 | 0x40), vec![0]);
+        assert_eq!(stop_ups(0x01 | 0x20), vec![0]);
+        // Middle is tested before right.
+        assert_eq!(stop_ups(0x02 | 0x04), vec![2]);
+        assert_eq!(stop_ups(0x20 | 0x40), vec![2]);
+    }
+
+    /// 0x00511940 releases the button at the pointer in the viewport (`MouseToViewport` 0x00510850 at 0x00511959, its
     /// point given at 0x00511965), not at the origin: inside, the raw point less the viewport's corner; outside, `OUTSIDE`.
     #[test]
     fn stop_movie_releases_at_the_pointer_in_the_viewport() {
@@ -629,24 +665,18 @@ mod tests {
         );
     }
 
-    /// 0x00511940: the releases (0x0051196E) come before `FinishSceneFromGame` (0x00511975), whose move to `OFF_SCREEN`
-    /// (0x00518CE7) comes before the invoke, and the state set to finished (0x00518D06) is last. With nothing held the
-    /// scene is finished all the same.
+    /// 0x00511940: the release (0x0051196E) comes before `FinishSceneFromGame` (0x00511975), whose move to `OFF_SCREEN`
+    /// (0x00518CE7) comes before the invoke (0x00518CFB), and the state set to finished (0x00518D06) is last.
     #[test]
     fn stop_movie_releases_then_finishes_the_scene() {
         assert_eq!(
             stop_movie(true, 0x01 | 0x40, (7, 8)),
             vec![
                 StopCall::Up { button: 0, at: (7, 8) },
-                StopCall::Up { button: 2, at: (7, 8) },
                 StopCall::Move(OFF_SCREEN),
                 StopCall::Invoke,
                 StopCall::Finished,
             ]
-        );
-        assert_eq!(
-            stop_movie(true, 0, (7, 8)),
-            vec![StopCall::Move(OFF_SCREEN), StopCall::Invoke, StopCall::Finished]
         );
     }
 
