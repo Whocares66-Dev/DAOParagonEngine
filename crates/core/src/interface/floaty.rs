@@ -4347,6 +4347,145 @@ mod tests {
         assert_eq!(b.update_ids, [next], "its place sent afresh");
     }
 
+    /// A scene that puts every owner where the test says, on screen at that place's x and y, 0 m away.
+    struct Origin {
+        at: std::cell::Cell<Vec3>,
+    }
+
+    impl Scene for Origin {
+        fn place(&self, _owner: u32) -> Option<Vec3> {
+            Some(self.at.get())
+        }
+        fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
+            Some((at.x, at.y, true))
+        }
+        fn distance(&self, _at: Vec3) -> f32 {
+            0.0
+        }
+        fn mode_shows(&self) -> bool {
+            true
+        }
+        fn stats(&self, owner: u32) -> Stats {
+            Still { shows: true }.stats(owner)
+        }
+        fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
+            Still { shows: true }.arrow(owner)
+        }
+        fn progress(&self, owner: u32) -> Option<SubActionProgress> {
+            Still { shows: true }.progress(owner)
+        }
+    }
+
+    /// 0x00764591, 0x00764596: each floaty is its owner's (+0x10) and filed under its own id (+0x14): the place sent for
+    /// each id is its own owner's.
+    #[test]
+    fn floaty_init_0x00764580_owned_by_its_object_under_its_own_id() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        layer.show_floaty_icon(7, "PlotGiver");
+        let scene = Still { shows: true };
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.icon_ids, b.create_ids, "each icon is named under its own id");
+        let (five, seven) = (b.create_ids[0], b.create_ids[1]);
+        assert_ne!(five, seven);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.update_ids, [five, seven]);
+        assert_eq!(b.update_values[0], 500.0, "owner 5's place");
+        assert_eq!(b.update_values[5], 700.0, "owner 7's place");
+    }
+
+    /// 0x00764599: a floaty starts not shown: nothing in the frame it is made, a show at its first update, and one that its
+    /// update never shows is never hidden.
+    #[test]
+    fn floaty_init_0x00764580_starts_not_shown() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let scene = Still { shows: true };
+        assert!(
+            layer.pass(0.1, &scene).show_ids.is_empty(),
+            "not shown in the frame it is made"
+        );
+        assert_eq!(layer.pass(0.1, &scene).show_ids.len(), 1, "shown by its first update");
+
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let behind = Still { shows: false };
+        for _ in 0..3 {
+            let b = layer.pass(0.1, &behind);
+            assert!(b.show_ids.is_empty());
+            assert!(b.hide_ids.is_empty(), "never shown, so never hidden");
+        }
+    }
+
+    /// 0x00764584-0x0076458E: the lifetime starts at -1.0 (0x00AE2E00), never running out: a floaty whose kind gives it
+    /// none (an icon, a stats floaty) is kept however long the frames.
+    #[test]
+    fn floaty_init_0x00764580_never_runs_out_by_itself() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let scene = Still { shows: true };
+        layer.pass(0.1, &scene);
+        for _ in 0..5 {
+            let b = layer.pass(1000.0, &scene);
+            assert!(b.destroy_ids.is_empty(), "never expires");
+            assert!(b.hide_ids.is_empty());
+        }
+    }
+
+    /// 0x0076459C, 0x0076459F: a floaty starts neither expired nor dirty: in the frame it is made it is not removed and no
+    /// place is sent for it.
+    #[test]
+    fn floaty_init_0x00764580_starts_not_expired_and_not_dirty() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let b = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(b.create_ids.len(), 1);
+        assert!(b.destroy_ids.is_empty(), "not expired");
+        assert!(b.hide_ids.is_empty());
+        assert!(b.update_ids.is_empty(), "not dirty: no place sent");
+    }
+
+    /// 0x007645A2: a floaty starts with no fixed place: it follows its owner wherever the owner goes.
+    #[test]
+    fn floaty_init_0x00764580_follows_its_owner() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let scene = Origin {
+            at: std::cell::Cell::new(Vec3::new(3.0, 4.0, 0.0)),
+        };
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.update_values[..2], [3.0, 4.0]);
+        scene.at.set(Vec3::new(8.0, 9.0, 0.0));
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.update_values[..2], [8.0, 9.0], "moved with its owner");
+    }
+
+    /// 0x007645A5-0x007645AE: the stack offset (+0x24) and the stage place (+0x40..+0x48) start at 0: a floaty first
+    /// placed at the stage's origin 0 m away with offset 0 sends no place, and one whose offset is not 0 does.
+    #[test]
+    fn floaty_init_0x00764580_starts_with_no_offset_or_place_sent() {
+        let scene = Origin {
+            at: std::cell::Cell::new(Vec3::ZERO),
+        };
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids.len(), 1, "shown");
+        assert!(
+            b.update_ids.is_empty(),
+            "the place equals Init's zeros: nothing to send"
+        );
+
+        let mut layer = FloatyLayer::default();
+        let id = layer.add_message_floaty(5, "Hello", 0, 0xFFFFFF, 5.0, None).unwrap();
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.update_ids, [id], "its offset 1 is not Init's 0");
+        assert_eq!(b.update_offsets, [1]);
+    }
+
     /// 0x0063DD48-0x0063DD60: a held floaty is hidden, released (its destroy) and erased: no later frame updates it.
     #[test]
     fn remove_floaty_0x0063dd00_hides_destroys_and_erases_it() {
