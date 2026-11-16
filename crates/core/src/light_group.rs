@@ -619,6 +619,98 @@ mod tests {
         assert_eq!(ids(&group), [1, 2]);
     }
 
+    /// 0x00463E40 sorts by `LightBefore` (0x00461EB0): a marked light before any other whatever its Version or score, then
+    /// the lower Version, then the higher score.
+    #[test]
+    fn choose_for_0x00463e40_orders_marked_then_lower_version_then_higher_score() {
+        let mut marked = lamp(3, 2, 0.5);
+        marked.marked = true;
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 9.0), marked, lamp(1, 1, 8.0)], true, 0.0);
+        assert_eq!(ids(&group), [3], "marked first");
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 1, 9.0), lamp(1, 0, 1.0)], true, 0.0);
+        assert_eq!(ids(&group), [1], "the lower Version before the higher score");
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 2.0)], true, 0.0);
+        assert_eq!(ids(&group), [1], "of one Version, the higher score");
+    }
+
+    /// 0x00463FEC..0x00463FF9: a NaN score compares unordered with 0 (C0 and C2 set, `JP` taken), so it is not counted.
+    #[test]
+    fn choose_for_0x00463e40_a_nan_score_is_not_counted() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, f32::NAN)], false, 0.0);
+        assert!(group.slots().is_empty());
+        group.choose_for(&[lamp(0, 0, f32::NAN), lamp(1, 0, 1.0)], false, 0.0);
+        assert_eq!(group.slots().len(), 1, "one counted, so one taken");
+    }
+
+    /// 0x004641A6..0x004641B2: a held light no longer chosen turns to fade out (state 3) and keeps its slot, at full weight
+    /// when its fade starts.
+    #[test]
+    fn choose_for_0x00463e40_a_light_not_chosen_fades_out_holding_its_slot() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 0.0)], false, 0.0);
+        assert_eq!(ids(&group), [0, 1]);
+        let out = group.slots().iter().find(|s| s.id == 1).unwrap();
+        assert_eq!((out.fade, out.weight()), (Fade::Out, 1.0));
+        let kept = group.slots().iter().find(|s| s.id == 0).unwrap();
+        assert_eq!(kept.fade, Fade::Full);
+    }
+
+    /// 0x00464110: a newcomer needs the group's slot count, fading slots included, below the limit: a light fading out
+    /// keeps a newcomer out until its fade ends.
+    #[test]
+    fn choose_for_0x00463e40_a_fading_slot_counts_against_the_limit() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, 1.0), lamp(2, 0, 0.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, 0.0), lamp(2, 0, 1.0)], false, 0.0);
+        assert_eq!(ids(&group), [0, 1], "2 finds no place while 1 fades out");
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, 0.0), lamp(2, 0, 1.0)], false, 0.3);
+        assert_eq!(ids(&group), [0, 2]);
+    }
+
+    /// 0x0046411A..0x00464142: each slot this call's advance freed lets one newcomer fade in; a newcomer past them appears at
+    /// full strength.
+    #[test]
+    fn choose_for_0x00463e40_each_freed_slot_lets_one_newcomer_fade_in() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0)], false, 0.0);
+        assert_eq!(group.slots()[0].fade, Fade::Out);
+        // The advance ends 0's fade: one slot freed; two newcomers.
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 2.0), lamp(2, 0, 1.0)], false, 0.3);
+        assert_eq!(ids(&group), [1, 2]);
+        let fade = |id| group.slots().iter().find(|s| s.id == id).unwrap().fade;
+        assert_eq!(fade(1), Fade::In, "the first takes the freed slot's fade");
+        assert_eq!(fade(2), Fade::Full, "none left for the second");
+    }
+
+    /// 0x00463F91..0x00463F94: a lone candidate is not sorted and its mark is not tested, so a lone marked light does not
+    /// clear the group: the held light fades out and the newcomer takes a free slot at full strength.
+    #[test]
+    fn choose_for_0x00463e40_a_lone_marked_candidate_does_not_clear_the_group() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        let mut marked = lamp(1, 0, 1.0);
+        marked.marked = true;
+        group.choose_for(&[marked], false, 0.016);
+        assert_eq!(ids(&group), [0, 1]);
+        let fade = |id| group.slots().iter().find(|s| s.id == id).unwrap().fade;
+        assert_eq!(fade(0), Fade::Out);
+        assert_eq!(fade(1), Fade::Full);
+        let mut marked = lamp(2, 0, 0.0);
+        marked.marked = true;
+        let mut empty = LightGroup::new(2);
+        empty.choose_for(&[marked], false, 0.0);
+        assert!(
+            empty.slots().is_empty(),
+            "a lone candidate scoring 0 is not taken, marked or not"
+        );
+    }
+
     /// 0x00463E40 an empty candidate list clears the group at once (0x00463E55, 0x00463E63, 0x00463E7B, 0x00463E87: no vector, or
     /// none in it), with no fade out.
     #[test]
