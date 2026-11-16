@@ -192,14 +192,25 @@ pub fn cycle(
         });
     }
     for (rule, step) in asks {
-        if (rule, step) == (TargetRule::Creature, 1) {
-            // `SelectNextCreatureTargetMessage` (0x0070EE10, [`paragon_core::handle_message_select_next_creature_target_message`]).
-            let line = paragon_core::handle_message_select_next_creature_target_message(
-                w,
-                &candidates,
-                &mut selected.0,
-                object_name,
-            );
+        if rule == TargetRule::Creature {
+            // `SelectNextCreatureTargetMessage` (0x0070EE10, [`paragon_core::handle_message_select_next_creature_target_message`])
+            // and `SelectPreviousCreatureTargetMessage` (0x0070EE90,
+            // [`paragon_core::handle_message_select_previous_creature_target_message`]).
+            let line = if step == 1 {
+                paragon_core::handle_message_select_next_creature_target_message(
+                    w,
+                    &candidates,
+                    &mut selected.0,
+                    object_name,
+                )
+            } else {
+                paragon_core::handle_message_select_previous_creature_target_message(
+                    w,
+                    &candidates,
+                    &mut selected.0,
+                    object_name,
+                )
+            };
             if let Some(Some(line)) = line {
                 info!("console: {line}");
             }
