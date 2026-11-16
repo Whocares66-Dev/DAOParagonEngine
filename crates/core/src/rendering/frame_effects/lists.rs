@@ -888,10 +888,6 @@ impl<F: EffectFiles> FrameEffects<F> {
         }
     }
 
-    pub fn book(&mut self) -> Option<&mut Instance> {
-        self.last.iter_mut().find(|i| i.owner == Owner::Book)
-    }
-
     pub fn book_slot(&self) -> Option<Slot> {
         let at = self.last.iter().position(|i| i.owner == Owner::Book)?;
         Some((List::Last, at))
