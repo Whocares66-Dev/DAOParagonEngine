@@ -137,6 +137,27 @@ impl Observers {
         !batch.is_empty()
     }
 
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: `TokenManager.AddTokenObserverBatchData` read as whole triples of
+    /// id, token path and delay (its size divided by 3, 0x0051A90F to 0x0051A91C; a part triple at the end is not read). Each
+    /// triple whose path is a string (type 4, 0x0051AA65) adds or updates its observer (`AddTokenObserverWithID` 0x0051A4A0,
+    /// 0x0051AAE4), the id cut toward zero (the FPU's rounding set to chop, 0x0051AA2F) and the delay made a float
+    /// (0x0051AAD3); the others are passed over. Answers the ids added, in order, and so that the batch is emptied after
+    /// (its size set to 0, 0x0051AB33); a batch holding no whole triple answers none and is left as it is (0x0051A936).
+    fn process_add_token_observer_batch(&mut self, batch: &[Value]) -> Option<Vec<i64>> {
+        if batch.len() < 3 {
+            return None;
+        }
+        let mut ids = Vec::new();
+        for triple in batch.chunks_exact(3) {
+            if let [Value::Number(id), Value::String(path), delay] = triple {
+                let id = id.trunc() as i64;
+                self.add(id, path.clone(), delay_of(delay));
+                ids.push(id);
+            }
+        }
+        Some(ids)
+    }
+
     fn add(&mut self, id: i64, path: String, delay: f32) {
         // `AddTokenObserverWithID` 0x0051A4A0: an id held keeps its observer, delay and wait, takes the new path (the delay argument
         // is ignored, 0x0051A59D) and refreshes, so its value is told again; a new id is registered under the label "_cb" and
@@ -998,8 +1019,23 @@ impl Gui {
         {
             self.set_variable("TokenManager.RemoveTokenObserverBatchData", Value::List(Vec::new()));
         }
-        if !added.is_empty() {
+        // The batch's triples: id, token path, delay (0x0051A8B0).
+        let ids = self
+            .shared
+            .observers
+            .borrow_mut()
+            .process_add_token_observer_batch(&added);
+        if let Some(ids) = ids {
             self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
+            let observers = self.shared.observers.borrow();
+            for id in ids {
+                if let Some(observer) = observers.list.iter().find(|o| o.id == id) {
+                    self.shared
+                        .traces
+                        .borrow_mut()
+                        .push(format!("observe {id} {}", observer.path));
+                }
+            }
         }
         // The token's value now: a path that is not there is an empty string (the portraits of members that are not there hide on
         // it). A token that is there and blank is the engine's empty string (its string attributes are made empty, as
@@ -1014,13 +1050,6 @@ impl Gui {
         let mut pending = Pending::default();
         {
             let mut observers = self.shared.observers.borrow_mut();
-            // The batch's triples: id, token path, delay (0x0051A8B0).
-            for triple in added.chunks(3) {
-                if let [Value::Number(id), Value::String(path), delay] = triple {
-                    self.shared.traces.borrow_mut().push(format!("observe {id} {path}"));
-                    observers.add(*id as i64, path.clone(), delay_of(delay));
-                }
-            }
             // Each observer's update queues its value when it has changed (told once as it is, and again when it changes); the
             // frame's time counts here.
             for observer in &mut observers.list {
@@ -1039,20 +1068,22 @@ impl Gui {
             self.invoke("TokenManager", "PerformBatchTokenReplacements", &[]);
             // A movie's callbacks may add observers: each queues its first value, which the next round gives.
             let more = numbers(self.get_variable("TokenManager.AddTokenObserverBatchData"));
-            if more.is_empty() {
+            let Some(ids) = self
+                .shared
+                .observers
+                .borrow_mut()
+                .process_add_token_observer_batch(&more)
+            else {
                 return;
-            }
+            };
             self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
             let mut observers = self.shared.observers.borrow_mut();
-            for triple in more.chunks(3) {
-                if let [Value::Number(id), Value::String(path), delay] = triple {
-                    observers.add(*id as i64, path.clone(), delay_of(delay));
-                    if let Some(observer) = observers.list.iter_mut().find(|o| o.id == *id as i64) {
-                        let now = now_of(&observer.path);
-                        if observer.due(0.0) {
-                            observer.last = Some(now.clone());
-                            pending.queue_token_value(observer.id, now);
-                        }
+            for id in ids {
+                if let Some(observer) = observers.list.iter_mut().find(|o| o.id == id) {
+                    let now = now_of(&observer.path);
+                    if observer.due(0.0) {
+                        observer.last = Some(now.clone());
+                        pending.queue_token_value(observer.id, now);
                     }
                 }
             }
@@ -1768,6 +1799,103 @@ mod observer_tests {
         let o = &mut observers.list[0];
         assert_eq!(o.last, None);
         assert!(o.due(0.0));
+    }
+
+    /// A batch triple: id, token path, delay.
+    fn triple(id: f64, path: &str, delay: f64) -> [Value; 3] {
+        [Value::Number(id), Value::String(path.into()), Value::Number(delay)]
+    }
+
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: a batch holding no whole triple (size 0, 1 or 2, 0x0051A934) adds
+    /// nothing and is not emptied (0x0051A936 jumps past the clear at 0x0051AB33).
+    #[test]
+    fn process_add_token_observer_batch_0x0051a8b0_leaves_a_batch_with_no_whole_triple() {
+        let mut observers = Observers::default();
+        assert_eq!(observers.process_add_token_observer_batch(&[]), None);
+        assert_eq!(observers.process_add_token_observer_batch(&[Value::Number(5.0)]), None);
+        let two = [Value::Number(5.0), Value::String("A.B".into())];
+        assert_eq!(observers.process_add_token_observer_batch(&two), None);
+        assert!(observers.list.is_empty());
+    }
+
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: each whole triple with a string path adds its observer
+    /// (`AddTokenObserverWithID` 0x0051A4A0, 0x0051AAE4), in the batch's order.
+    #[test]
+    fn process_add_token_observer_batch_0x0051a8b0_adds_each_triple_in_order() {
+        let mut observers = Observers::default();
+        let batch = [triple(7.0, "A.B", 0.0), triple(5.0, "C.D", 0.0)].concat();
+        assert_eq!(observers.process_add_token_observer_batch(&batch), Some(vec![7, 5]));
+        let held: Vec<(i64, &str)> = observers.list.iter().map(|o| (o.id, o.path.as_str())).collect();
+        assert_eq!(held, [(7, "A.B"), (5, "C.D")]);
+    }
+
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: a triple whose path is not a string (type 4, 0x0051AA65) is passed
+    /// over, and the triples after it are still read.
+    #[test]
+    fn process_add_token_observer_batch_0x0051a8b0_passes_over_a_triple_without_a_string_path() {
+        let mut observers = Observers::default();
+        let mut batch = vec![Value::Number(5.0), Value::Number(1.0), Value::Number(0.0)];
+        batch.extend(triple(6.0, "C.D", 0.0));
+        assert_eq!(observers.process_add_token_observer_batch(&batch), Some(vec![6]));
+        let ids: Vec<i64> = observers.list.iter().map(|o| o.id).collect();
+        assert_eq!(ids, [6]);
+    }
+
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: the id is cut toward zero (the FPU's rounding set to chop,
+    /// 0x0051AA2F, before FISTP), so 5.7 is 5, not 6.
+    #[test]
+    fn process_add_token_observer_batch_0x0051a8b0_cuts_the_id_toward_zero() {
+        let mut observers = Observers::default();
+        assert_eq!(
+            observers.process_add_token_observer_batch(&triple(5.7, "A.B", 0.0)),
+            Some(vec![5])
+        );
+        assert_eq!(observers.list[0].id, 5);
+    }
+
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: the triple's third value is the observer's delay, as a float
+    /// (0x0051AAD3).
+    #[test]
+    fn process_add_token_observer_batch_0x0051a8b0_gives_the_delay_as_a_float() {
+        let mut observers = Observers::default();
+        observers.process_add_token_observer_batch(&triple(5.0, "A.B", 0.1));
+        assert_eq!(observers.list[0].delay, 0.1_f32);
+    }
+
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: only whole triples are read (the size divided by 3, 0x0051A90F to
+    /// 0x0051A91C): the values left over after the last are not.
+    #[test]
+    fn process_add_token_observer_batch_0x0051a8b0_reads_no_part_triple() {
+        let mut observers = Observers::default();
+        let mut batch = triple(5.0, "A.B", 0.0).to_vec();
+        batch.extend([Value::Number(6.0), Value::String("C.D".into())]);
+        assert_eq!(observers.process_add_token_observer_batch(&batch), Some(vec![5]));
+        assert_eq!(observers.list.len(), 1);
+    }
+
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: a batch with a whole triple is emptied after (0x0051AB33), even
+    /// when no triple had a string path.
+    #[test]
+    fn process_add_token_observer_batch_0x0051a8b0_empties_a_batch_with_a_whole_triple() {
+        let mut observers = Observers::default();
+        let batch = [Value::Number(5.0), Value::Undefined, Value::Number(0.0)];
+        assert_eq!(observers.process_add_token_observer_batch(&batch), Some(vec![]));
+        assert!(observers.list.is_empty());
+    }
+
+    /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0 hands a held id to `AddTokenObserverWithID` 0x0051A4A0, which
+    /// keeps its observer and delay and takes the new path (0x0051A59D): the batch's delay does not replace the held one.
+    #[test]
+    fn process_add_token_observer_batch_0x0051a8b0_updates_a_held_id() {
+        let mut observers = Observers::default();
+        observers.process_add_token_observer_batch(&triple(5.0, "A.B", 2.0));
+        assert_eq!(
+            observers.process_add_token_observer_batch(&triple(5.0, "C.D", 7.0)),
+            Some(vec![5])
+        );
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].path, "C.D");
+        assert_eq!(observers.list[0].delay, 2.0);
     }
 
     fn observer(delay: f32, last: Option<&str>) -> Observer {
