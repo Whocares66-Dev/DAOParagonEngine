@@ -570,7 +570,8 @@ pub fn area_load_steps(world: &mut World, area: u32, saved: bool) {
             e.creator = controlled; // MOV [EDI+0x24], EAX at 0x006C90DC and 0x006C92EB
         }
         let at = world.now;
-        world.queue_to(
+        // AddEventDeltaTime(0, 0, ...): a queued event, which the load's own drains deliver.
+        world.queue_delayed_to(
             area,
             Queued {
                 at,
@@ -610,7 +611,8 @@ pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
         e.target = module;
         e.creator = module;
         let at = world.now;
-        world.queue(Queued {
+        // AddEventDeltaTime(0, 0, module, module, 10, event): CALL 0x0064ACE0 at 0x00605653 (20) and 0x0060574D (19).
+        world.queue_delayed(Queued {
             at,
             event: e,
             script: None,

@@ -241,7 +241,8 @@ pub fn spawn_area(
         // reading with #292); at a first load it is the hero.
         e.creator = paragon_core::game::party::controlled(&world.0);
         let at = world.0.now;
-        world.0.queue(paragon_core::scripting::events::Queued {
+        // AddEventDeltaTime(0, 0, creature, area, 10, event), the CALL at 0x0068C0C5: a queued event, to its target the area.
+        world.0.queue_delayed(paragon_core::scripting::events::Queued {
             at,
             event: e,
             script: None,

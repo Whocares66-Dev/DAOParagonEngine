@@ -274,7 +274,7 @@ fn dispatch_within(
             crate::scripting::list_scripts::run_due(world, scripts, data, &mut done);
             let mut queued = queued;
             queued.at = queued.at.max(world.now);
-            world.queue_to(target, queued);
+            world.queue_delayed_to(target, queued); // a queued event still (AddEventDeltaTime at 0x006C9320)
             continue;
         }
         // Step 5 goes on with `CreatePoolCreatures` for the controlled creature's area (0x006C9186, after the world update
@@ -1993,6 +1993,27 @@ mod tests {
                 (module, crate::game::party::selection::PARTY_MONEY_CHANGED),
                 (module, PARTYPICKER_CLOSED)
             ]
+        );
+    }
+
+    /// The area load's steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0): AREALOAD_SPECIAL is handed to the area's handler
+    /// at once (`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0, the CALL of `CCArea::EventHandler` at 0x0067F275), where
+    /// PRELOADEXIT and POSTLOADEXIT are `AddEventDeltaTime(0, 0, ...)` (the CALLs at 0x006C9110 and 0x006C9320), queued
+    /// events: with the world held a delivery made then runs the first and leaves the two.
+    #[test]
+    fn area_load_steps_0x006c8ef0_queues_its_exit_events_and_hands_the_special_at_once() {
+        use crate::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, area_load_steps};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        world.get_mut(area).unwrap().script = "rec".into();
+        world.set_held(true);
+        area_load_steps(&mut world, area, false);
+        let kinds = |done: &Dispatched| done.ran.iter().map(|r| r.2).collect::<Vec<_>>();
+        assert_eq!(kinds(&dispatch(&mut world, &mut table(), None)), [AREALOAD_SPECIAL]);
+        world.set_held(false);
+        assert_eq!(
+            kinds(&dispatch(&mut world, &mut table(), None)),
+            [AREALOAD_PRELOADEXIT, AREALOAD_POSTLOADEXIT]
         );
     }
 
