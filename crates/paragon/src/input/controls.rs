@@ -256,11 +256,10 @@ pub fn update_cursor(
         picked
     };
     // `UpdateCursor`'s rule (core `input::pick::update_cursor`): the portrait's creature over the pick, the pick's ground
-    // judged by CanMoveTo.
-    let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
+    // judged by CanMoveTo. The attribute's id is the object as it stands: the exe does not look it up (0x0070F2C0).
     let mover = w.get(controlled).is_some();
     let grid = scene.grid.as_ref().map(|g| &g.0);
-    let found = match paragon_core::input::pick::update_cursor(portrait, picked, |at, byte| {
+    let found = match paragon_core::input::pick::update_cursor(over.targeted_player, picked, |at, byte| {
         can_move_to(byte, mover, at, &probe, grid)
     }) {
         Picked::Object(target) => UnderCursor::Object(target),

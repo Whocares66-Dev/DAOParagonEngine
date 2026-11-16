@@ -276,10 +276,60 @@ mod tests {
         assert_eq!(update_cursor(Some(9), Picked::Nothing, |_, _| true), Picked::Object(9));
     }
 
-    /// 0x0070F2B7-0x0070F2C0: with no portrait, the object the pick took is the cursor object.
+    /// 0x0070F2B7-0x0070F2C0: with no portrait, the object the pick took is the cursor object, and CanMoveTo is not asked.
     #[test]
     fn update_cursor_0x0070f270_takes_the_picks_object() {
-        assert_eq!(update_cursor(None, Picked::Object(7), |_, _| false), Picked::Object(7));
+        let mut asked = false;
+        assert_eq!(
+            update_cursor(None, Picked::Object(7), |_, _| {
+                asked = true;
+                false
+            }),
+            Picked::Object(7)
+        );
+        assert!(!asked);
+    }
+
+    /// 0x0070F2C0: the attribute's value is stored as the cursor object without being looked up: the rule is given no
+    /// world to ask, and any id the attribute holds that is neither 0 nor -1 comes out as it went in.
+    #[test]
+    fn update_cursor_0x0070f270_stores_the_attributes_id_unexamined() {
+        let id = 0x7FFF_FFF0;
+        let portrait = crate::gui_rules::targeted_player(i64::from(id));
+        assert_eq!(portrait, Some(id));
+        assert_eq!(
+            update_cursor(portrait, Picked::Nothing, |_, _| false),
+            Picked::Object(id)
+        );
+    }
+
+    /// 0x0070F2A9, 0x0070F2AE: an attribute at 0 or -1 is no portrait's creature, and the pick's record decides.
+    #[test]
+    fn update_cursor_0x0070f270_an_attribute_of_0_or_minus_1_leaves_the_pick() {
+        for value in [0, -1] {
+            let portrait = crate::gui_rules::targeted_player(value);
+            assert_eq!(
+                update_cursor(portrait, Picked::Object(7), |_, _| false),
+                Picked::Object(7)
+            );
+            assert_eq!(update_cursor(portrait, Picked::Nothing, |_, _| false), Picked::Nothing);
+        }
+    }
+
+    /// 0x0070F27B before 0x0070F2A2: the pick is made first, so its kept id (+0x6E8) is the object it took even when a
+    /// portrait's creature then stands for its answer.
+    #[test]
+    fn update_cursor_0x0070f270_picks_before_the_portrait_stands_in() {
+        let hits = [Hit {
+            distance: 1.0,
+            met: Met::Object(7),
+            selection: false,
+        }];
+        let mut last = None;
+        let picked = pick(&hits, false, &mut last, |_| false, |_| Verdict::Take, |_| true);
+        assert_eq!(picked, Picked::Object(7));
+        assert_eq!(update_cursor(Some(9), picked, |_, _| false), Picked::Object(9));
+        assert_eq!(last, Some(7));
     }
 
     /// 0x0070F2C8-0x0070F2DB: the pick's ground is kept at its point, its walkable byte CanMoveTo's answer, which is given the
