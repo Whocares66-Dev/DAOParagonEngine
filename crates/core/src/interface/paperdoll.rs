@@ -723,6 +723,147 @@ mod tests {
         assert!(((first.conjugate() * stage.orientation).yaw() - 60.0).abs() < 1e-3);
     }
 
+    /// A head of a fixture, over the mark.
+    const HEAD: Vec3 = Vec3::new(1.0, 2.0, 2.4);
+
+    /// A stage in the head preset with its camera put at the head's target by the first `UpdateCamera`.
+    fn head_stage() -> Paperdoll {
+        let mut stage = doll();
+        stage.preset = HEAD_PRESET;
+        assert!(stage.update_camera(Some(HEAD)));
+        stage
+    }
+
+    fn quat_near(a: Quat, b: Quat, slack: f32) -> bool {
+        (a.x - b.x).abs() < slack && (a.y - b.y).abs() < slack && (a.z - b.z).abs() < slack && (a.w - b.w).abs() < slack
+    }
+
+    /// 0x007B24C3..0x007B24F9: `Multiply(stored, FromYawPitchRoll(-x, 0, 0))`, the turn after the one stored (a pitched
+    /// one tells the order), stored through `SetOrientation` as it comes.
+    #[test]
+    fn rotate_paperdoll_camera_0x007b2430_turns_the_figure_after_its_stored_turn() {
+        let mut stage = doll();
+        let stored = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
+        stage.set_orientation(stored);
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 15 0", 0.0));
+        let turn = Quat::from_yaw_pitch_roll(-15.0, 0.0, 0.0);
+        assert_eq!(stage.orientation, stored * turn);
+        assert_ne!(stage.orientation, turn * stored);
+    }
+
+    /// 0x007B2442..0x007B24A7: a blend under way ends and the rig is given the target at once; the current place
+    /// (+0x170) is not moved, so a later drag in the head preset turns from it, not from the target.
+    #[test]
+    fn rotate_paperdoll_camera_0x007b2430_cuts_a_blend_short_at_its_target_keeping_the_current() {
+        let mut stage = doll();
+        assert!(stage.update_camera(None));
+        let body = target_of(stage.position, 0, None).unwrap();
+        stage.preset = HEAD_PRESET;
+        assert!(stage.update_camera(Some(HEAD)));
+        assert!(stage.camera.blending());
+        let head = target_of(stage.position, HEAD_PRESET, Some(HEAD)).unwrap();
+        stage.preset = 0;
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 5", 0.0));
+        assert!(!stage.camera.blending(), "the blend ends");
+        assert!(near(stage.camera.view().0, head.place, 1e-5), "the rig at the target");
+        assert!(quat_near(stage.camera.rig.orientation, head.orientation, 1e-6));
+        // No blend runs on after it.
+        stage.camera.update(1.0);
+        assert!(near(stage.camera.view().0, head.place, 1e-5));
+        // The current place is still the body's: a drag of no pitch in the head preset hands it to the rig.
+        stage.preset = HEAD_PRESET;
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 0", 0.0));
+        assert!(near(stage.camera.view().0, body.place, 1e-5));
+    }
+
+    /// 0x007B2509: the attribute +0x144 is 1 or the pitch is left alone: in the body's preset the second number changes
+    /// neither the pitch nor the camera.
+    #[test]
+    fn rotate_paperdoll_camera_0x007b2430_pitches_only_in_the_head_preset() {
+        let mut stage = doll();
+        assert!(stage.update_camera(None));
+        let before = stage.camera.view();
+        let orientation = stage.camera.rig.orientation;
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -20", 0.0));
+        assert_eq!(stage.camera.pitch, PITCH);
+        assert_eq!(stage.camera.view(), before);
+        assert_eq!(stage.camera.rig.orientation, orientation);
+    }
+
+    /// 0x007B2512..0x007B255F: the change is cut so the pitch stays within -60 (0x00AFEE58) and 10 (0x00AE7D48), and
+    /// added (0x007B257E).
+    #[test]
+    fn rotate_paperdoll_camera_0x007b2430_holds_the_pitch_between_its_limits() {
+        let mut stage = head_stage();
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -5", 0.0));
+        assert_eq!(stage.camera.pitch, PITCH - 5.0, "within the limits, added as it comes");
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -100", 0.0));
+        assert_eq!(stage.camera.pitch, PITCH_MIN);
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 100", 0.0));
+        assert_eq!(stage.camera.pitch, PITCH_MAX);
+        let held = stage.camera.view();
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 5", 0.0));
+        assert_eq!(stage.camera.pitch, PITCH_MAX);
+        assert!(
+            near(stage.camera.view().0, held.0, 1e-5),
+            "at the limit, no further turn"
+        );
+    }
+
+    /// 0x007B2584..0x007B25FE: the degrees made radians by the double at 0x00AF14C0, `FromAxisAngle` about the current
+    /// orientation's x axis normalized, and the orientation is turn * current.
+    #[test]
+    fn rotate_paperdoll_camera_0x007b2430_turns_the_camera_about_its_own_x_axis() {
+        let mut stage = head_stage();
+        let start = target_of(stage.position, HEAD_PRESET, Some(HEAD)).unwrap().orientation;
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -20", 0.0));
+        let turn = Quat::from_axis_angle(start.x_axis().normalized(), degrees_to_radians(-20.0));
+        assert!(quat_near(stage.camera.rig.orientation, turn * start, 1e-6));
+        assert!(
+            !quat_near(stage.camera.rig.orientation, start * turn, 1e-4),
+            "the turn on the left"
+        );
+        assert!(
+            stage.camera.view().1.z < start.y_axis().z,
+            "a negative pitch looks further down"
+        );
+    }
+
+    /// 0x007B25B3..0x007B25FB: the current place turns about the pivot (the head), its distance from it kept.
+    #[test]
+    fn rotate_paperdoll_camera_0x007b2430_orbits_the_camera_about_the_pivot() {
+        let mut stage = head_stage();
+        let start = target_of(stage.position, HEAD_PRESET, Some(HEAD)).unwrap();
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -20", 0.0));
+        let turn = Quat::from_axis_angle(start.orientation.x_axis().normalized(), degrees_to_radians(-20.0));
+        let place = stage.camera.view().0;
+        assert!(near(place, HEAD + turn.rotate(start.place - HEAD), 1e-5));
+        assert!((place.distance(HEAD) - start.place.distance(HEAD)).abs() < 1e-5);
+    }
+
+    /// 0x007B261C..0x007B265A: in mode 1 the rig is given the new place and orientation with 0 seconds: no blend
+    /// begins, and a frame after it the camera is where the drag put it.
+    #[test]
+    fn rotate_paperdoll_camera_0x007b2430_gives_the_rig_the_turn_at_once() {
+        let mut stage = head_stage();
+        let start = target_of(stage.position, HEAD_PRESET, Some(HEAD)).unwrap();
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -20", 0.0));
+        let put = (stage.camera.view().0, stage.camera.rig.orientation);
+        assert!(!near(put.0, start.place, 1e-3), "the rig moved");
+        assert!(!stage.camera.blending());
+        stage.camera.update(1.0);
+        assert_eq!((stage.camera.view().0, stage.camera.rig.orientation), put);
+    }
+
+    /// 0x007B265F and 0x007B271E: `MOV AL, 1` on both ways out: handled in either preset.
+    #[test]
+    fn rotate_paperdoll_camera_0x007b2430_is_handled() {
+        let mut stage = head_stage();
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 3 -2", 0.0));
+        stage.preset = 0;
+        assert!(stage.message("Paperdoll.RotatePaperdollCamera 3 -2", 0.0));
+    }
+
     /// `HandleMessage_SetCameraPresetMessage` 0x007B49B0 calls `UpdateCamera` with the message's preset (+4): the preset
     /// is the stage's, and the camera is retargeted for it.
     #[test]
