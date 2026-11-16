@@ -1465,4 +1465,29 @@ mod tests {
         assert_eq!(held(&group, 1).fade, Fade::Full, "the newcomer: chosen, left full");
         assert_eq!(held(&group, 0).fade, Fade::Out, "lamp 0: not chosen, fading out");
     }
+
+    /// `LightSlotVector::AddLight` (0x0046B150): the new slot is pushed after the held ones (0x0046B1BB), so of two lights
+    /// neither before the other (same mark, Version and score) the held one stays first through the sort (0x0046AE60),
+    /// even where the newcomer comes first in the list.
+    #[test]
+    fn add_light_0x0046b150_appends_after_the_held_slots() {
+        let mut group = LightGroup::new(2);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(1, 0, 1.0), lamp(0, 0, 1.0)], false, 0.0);
+        assert_eq!(order(&group), [0, 1]);
+    }
+
+    /// 0x0046B18E..0x0046B19F: one slot a call, made from the caller's light and flags; the held slots are left as they
+    /// were.
+    #[test]
+    fn add_light_0x0046b150_adds_one_slot_and_leaves_the_held_ones() {
+        let mut group = LightGroup::new(3);
+        group.choose_for(&[lamp(0, 0, 2.0)], false, 0.0);
+        let before = held(&group, 0);
+        group.choose_for(&[lamp(0, 0, 2.0), lamp(1, 0, 1.0)], false, 0.0);
+        assert_eq!(group.slots().len(), 2);
+        assert_eq!(held(&group, 0), before, "the held slot untouched");
+        let added = held(&group, 1);
+        assert_eq!((added.id, added.fade, added.time), (1, Fade::Full, 0.0));
+    }
 }
