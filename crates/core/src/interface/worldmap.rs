@@ -3301,6 +3301,65 @@ mod tests {
         assert!(m.before.is_empty() && m.after.is_empty());
     }
 
+    /// `MapObject::ResolveRouteConnections` 0x007C5FF0 links a trail at both its pins (`AddConnection` at 0x007C60DB on the
+    /// first's, 0x007C60E7 on the second's): the route goes either way along it, forward from its first pin, reversed
+    /// from its second.
+    #[test]
+    fn resolve_route_connections_0x007c5ff0_links_both_ends() {
+        let trails: [(&str, &str, &[(i32, i32)]); 1] = [("a", "b", &[(1, 0), (2, 0)])];
+        assert_eq!(route_between(&["a", "b"], &trails, 0, 1), points(&[(1, 0), (2, 0)]));
+        assert_eq!(route_between(&["a", "b"], &trails, 1, 0), points(&[(2, 0), (1, 0)]));
+    }
+
+    /// 0x007C5FF0 links a trail only when both its tags are pins of the map (`TEST BL, AL` / `JZ` at 0x007C608C), whichever
+    /// end is missing; an unlinked trail still counts in the trail indices (`ADD EBP, 0x1` at 0x007C60EC).
+    #[test]
+    fn resolve_route_connections_0x007c5ff0_links_no_trail_with_an_end_of_no_pin() {
+        let first_missing: [(&str, &str, &[(i32, i32)]); 2] = [("x", "b", &[(1, 0)]), ("a", "x", &[(2, 0)])];
+        assert!(route_between(&["a", "b"], &first_missing, 0, 1).is_empty());
+        assert!(route_between(&["a", "b"], &first_missing, 1, 0).is_empty());
+        // The trail after the unlinked one is walked by its own points.
+        let after: [(&str, &str, &[(i32, i32)]); 2] = [("a", "x", &[(9, 0)]), ("a", "b", &[(1, 0)])];
+        assert_eq!(route_between(&["a", "b"], &after, 0, 1), points(&[(1, 0)]));
+    }
+
+    /// 0x007C5FF0 resolves each end by `FindPinIndexByTag` (0x007C6072, 0x007C6087): the first pin of the tag, wherever it
+    /// stands in the map; a later pin of the same tag is not linked.
+    #[test]
+    fn resolve_route_connections_0x007c5ff0_links_the_first_pin_of_each_tag() {
+        let trails: [(&str, &str, &[(i32, i32)]); 1] = [("a", "b", &[(1, 0)])];
+        assert_eq!(route_between(&["b", "a", "b"], &trails, 1, 0), points(&[(1, 0)]));
+        assert!(route_between(&["b", "a", "b"], &trails, 1, 2).is_empty());
+    }
+
+    /// 0x007C5FF0 gives a connection the trail's point count as its cost ((+0x44 - +0x40) / 0xc at 0x007C60BB), 0 for a
+    /// trail of no points (0x007C60B7): `a`-`c` (0) and `c`-`b` (1) together cost less than `a`-`b` (2).
+    #[test]
+    fn resolve_route_connections_0x007c5ff0_costs_a_trail_its_point_count() {
+        let trails: [(&str, &str, &[(i32, i32)]); 3] =
+            [("a", "b", &[(1, 0), (2, 0)]), ("a", "c", &[]), ("c", "b", &[(3, 0)])];
+        assert_eq!(route_between(&["a", "b", "c"], &trails, 0, 1), points(&[(3, 0)]));
+    }
+
+    /// 0x007C5FF0 gives a connection its trail's index (`PUSH EBP` at 0x007C60D9, 0x007C60E5): of two trails between the
+    /// same pins, the route walks the points of the cheaper one.
+    #[test]
+    fn resolve_route_connections_0x007c5ff0_links_the_trail_by_its_index() {
+        let trails: [(&str, &str, &[(i32, i32)]); 2] = [("a", "b", &[(1, 0), (2, 0)]), ("b", "a", &[(5, 0)])];
+        assert_eq!(route_between(&["a", "b"], &trails, 0, 1), points(&[(5, 0)]));
+        assert_eq!(route_between(&["a", "b"], &trails, 1, 0), points(&[(5, 0)]));
+    }
+
+    /// 0x007C5FF0 appends the connections in the file's trail order (`AddConnection` 0x007F82C0 is a `push_back`): of two
+    /// trails of equal cost between the same pins, the first in the file is the one taken.
+    #[test]
+    fn resolve_route_connections_0x007c5ff0_appends_in_trail_order() {
+        let one: [(&str, &str, &[(i32, i32)]); 2] = [("a", "b", &[(1, 0)]), ("a", "b", &[(2, 0)])];
+        assert_eq!(route_between(&["a", "b"], &one, 0, 1), points(&[(1, 0)]));
+        let other: [(&str, &str, &[(i32, i32)]); 2] = [("a", "b", &[(2, 0)]), ("a", "b", &[(1, 0)])];
+        assert_eq!(route_between(&["a", "b"], &other, 0, 1), points(&[(2, 0)]));
+    }
+
     /// 0x007C57E0: the open pin of the lowest cost is taken (a later one replaces the best only for a strictly lower cost,
     /// 0x007C5877): the search from `d` takes `c` (5) before `a` (11, by `b`), and `a` is then reached by `c` (6). Taking
     /// the first open pin instead would take `a` by `b`.
