@@ -723,6 +723,116 @@ mod tests {
         assert_eq!(erased, [1]);
     }
 
+    /// ReleaseParticipant (0x007F0790) answers false for no record (0x007F07A6) or an unbound one (+4 != 1, 0x007F07B0) and
+    /// writes nothing: an unmarked record stays unmarked, a marked one marked.
+    #[test]
+    fn release_participant_of_an_unbound_record_does_nothing() {
+        let mut list = Participants::default();
+        assert!(list.release(9).is_none(), "not listed");
+        assert!(list.ids().is_empty());
+        list.add_participant(1);
+        list.add_participant(3);
+        list.mark(3);
+        assert!(list.release(1).is_none());
+        assert!(list.release(3).is_none());
+        assert_eq!(
+            list.remove_marked(),
+            (Vec::new(), vec![3]),
+            "1 left unmarked, 3 still marked"
+        );
+    }
+
+    /// A bound record released (true at 0x007F0858) is left listed, unbound (+4 = 0 at 0x007F084F) and marked (+5 = 1 at
+    /// 0x007F0852): a second release does nothing and RemoveMarked erases it with nothing more to release.
+    #[test]
+    fn release_participant_leaves_the_record_listed_unbound_and_marked() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(2));
+        assert!(list.release(2).is_some());
+        assert_eq!(list.ids(), [2]);
+        assert!(!list.is_bound(2));
+        assert!(list.release(2).is_none());
+        assert_eq!(list.remove_marked(), (Vec::new(), vec![2]));
+    }
+
+    /// The restore reaches the variables through the creature cast (slot 0x10 at 0x007F07CD, JZ at 0x007F07D1): a placeable
+    /// bound with an ambient pattern gets none written, and is still released.
+    #[test]
+    fn release_participant_restores_a_creature_only() {
+        let mut world = crate::World::default();
+        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let mut list = Participants::default();
+        assert!(list.bind_participant(chest));
+        list.set_ambient(chest, 3);
+        let released = list.release_all(false);
+        assert_eq!(ids(&released), [chest]);
+        release_effects(&mut world, &mut Told::default(), &released);
+        let ints = &world.get(chest).unwrap().locals.ints;
+        assert!(!ints.contains_key("AMBIENT_ANIM_PATTERN"));
+        assert!(!ints.contains_key("AMBIENT_SYSTEM_STATE"));
+        assert!(!list.is_bound(chest));
+    }
+
+    /// Scripts whose ReleaseLookAt notes the ambient variables it finds.
+    #[derive(Default)]
+    struct Sees(Vec<(Option<i32>, Option<i32>)>);
+
+    impl crate::conversation::Scripts for Sees {
+        fn run(&mut self, _: &mut crate::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Ok(None)
+        }
+        fn plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(
+            &mut self,
+            world: &mut crate::World,
+            creature: u32,
+        ) -> Option<crate::conversation::ReleaseShown> {
+            let ints = &world.get(creature)?.locals.ints;
+            self.0.push((
+                ints.get("AMBIENT_SYSTEM_STATE").copied(),
+                ints.get("AMBIENT_ANIM_PATTERN").copied(),
+            ));
+            None
+        }
+        fn deliver_now(&mut self, _: &mut crate::World, _: u32, _: crate::EventData) {}
+    }
+
+    /// The restore (0x007F07D3..0x007F0833) comes before the release (CALL 0x007F2D50 at 0x007F0839), inside the call:
+    /// ReleaseLookAt finds the ENABLED bit or-ed in (other bits kept) and the pattern.
+    #[test]
+    fn release_participant_restores_before_release_look_at() {
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        world
+            .get_mut(c)
+            .unwrap()
+            .locals
+            .ints
+            .insert("AMBIENT_SYSTEM_STATE".into(), 4);
+        let mut list = Participants::default();
+        assert!(list.bind_participant(c));
+        list.set_ambient(c, 2);
+        let mut sees = Sees::default();
+        release_effects(&mut world, &mut sees, &list.release_all(false));
+        assert_eq!(sees.0, [(Some(5), Some(2))]);
+    }
+
+    /// The release writes -1 to the record's ambient (0x007F084C): bound again by a cut that gives none, the next release
+    /// restores nothing.
+    #[test]
+    fn release_participant_clears_the_ambient_for_the_next_bind() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(1));
+        list.set_ambient(1, 3);
+        assert_eq!(list.release(1).map(|r| r.ambient), Some(3));
+        assert_eq!(list.ambient(1), Some(-1));
+        assert!(list.bind_participant(1));
+        assert_eq!(list.release(1).map(|r| r.ambient), Some(-1));
+    }
+
     fn ids(released: &[Released]) -> Vec<u32> {
         released.iter().map(|r| r.id).collect()
     }

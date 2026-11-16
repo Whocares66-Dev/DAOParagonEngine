@@ -689,12 +689,16 @@ const AMBIENT_ANIM_PATTERN: &str = "AMBIENT_ANIM_PATTERN";
 /// participant record's +0x10 (`ambient`: the cut actor's CutsceneActorAmbientAnim, written by `UpdatePoseTransition` 0x007CE490,
 /// -1 where none) is above 0: the creature's AMBIENT_SYSTEM_STATE gets ENABLED (read as `GetLocalInt` key {0, 1}, 0 where unset,
 /// set back with the bit or-ed in) and its AMBIENT_ANIM_PATTERN is that value (key {0, 3}). Answers whether it restored; it
-/// does nothing for an object the world lacks (`GetGameObjectById` null, 0x007F07C4).
+/// does nothing for an object the world lacks (`GetGameObjectById` null, 0x007F07C4) or one that is not a creature (its
+/// creature cast, slot 0x10 at 0x007F07CD, null: JZ at 0x007F07D1), whose variables are the creature's (+0x2E0).
 pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
     if ambient <= 0 {
         return false;
     }
-    let Some(o) = world.get_mut(creature) else {
+    let Some(o) = world
+        .get_mut(creature)
+        .filter(|o| o.kind == crate::ObjectType::Creature)
+    else {
         return false;
     };
     let state = o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0) | AMBIENT_ENABLED;
