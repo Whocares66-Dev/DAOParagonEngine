@@ -879,7 +879,7 @@ impl Tree {
             "GUIInventory" => match rest {
                 ["ShowContainer"] => Some(u8::from(self.container.is_some()).to_string()),
                 ["ContainerHasPlotItems"] => {
-                    Some(u8::from(self.container.as_ref().is_some_and(|c| c.items.iter().any(|i| i.plot))).to_string())
+                    Some(u8::from(self.container.as_ref().is_some_and(|c| c.has_plot_items)).to_string())
                 }
                 ["CanAddItemsToContainer"] => {
                     Some(u8::from(self.container.as_ref().is_some_and(|c| c.can_add)).to_string())
@@ -2239,6 +2239,36 @@ mod tests {
         };
         assert!(tree.book_up(), "the loot panel's container is a book screen");
         assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("1"));
+    }
+
+    /// `GUIInventory::OnShow` (0x00731280): ContainerHasPlotItems is the byte the show set, kept while the panel is up
+    /// even after its items change; with no container up it is the 0 written at 0x00731423.
+    #[test]
+    fn gui_inventory_on_show_0x00731280_container_has_plot_items_is_the_shows_byte() {
+        let shown = |has_plot_items, plot| Tree {
+            front_end: 2,
+            container: Some(ContainerView {
+                items: vec![crate::views::ItemView {
+                    plot,
+                    ..Default::default()
+                }],
+                has_plot_items,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            shown(true, false).get("GUIInventory.ContainerHasPlotItems").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            shown(false, true).get("GUIInventory.ContainerHasPlotItems").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            Tree::default().get("GUIInventory.ContainerHasPlotItems").as_deref(),
+            Some("0")
+        );
     }
 
     /// With no book screen up (none at all, a screen without the book bit, or a book screen's id outside the game),

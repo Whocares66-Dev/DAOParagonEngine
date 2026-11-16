@@ -124,6 +124,17 @@ pub fn refresh(
     sorted(entries, sort)
 }
 
+/// `GUI::GUIInventory::OnShow` (0x00731280): the `ContainerHasPlotItems` byte (+0x23C) as the inventory's show in its
+/// container mode sets it. It is first 0 (0x00731423); then, the container's view (+0x21C) made over its items, the view
+/// filtered by key 6 ([`ItemFilter::Plot`], 0x007314F3) and by key 0 ([`ItemFilter::All`], 0x00731511), and the byte set
+/// to 1 (0x00731544) where the two entry counts (`GetEntryCount` 0x007F89C0) are equal: every entry a plot item, an empty
+/// container too. The view is made once a show (its attribute null, 0x00731445; the close 0x007315E0 empties it), so the
+/// byte holds while the panel is up. `items` are the container's, as [`refresh`] takes them.
+pub fn gui_inventory_on_show(items: &[ItemView], known_recipes: &[i32], grouping_off: bool) -> bool {
+    let count = |filter| refresh(items.to_vec(), filter, known_recipes, 0, grouping_off).len();
+    count(ItemFilter::Plot) == count(ItemFilter::All)
+}
+
 /// What `Refresh` (0x007FB570) writes back to the items: an item folded into an entry that is newly acquired (item +0x620,
 /// 0x007FB842) makes the entry's own item newly acquired (`GetItemById` of the entry's `Item`, its +0x620 set to 1,
 /// 0x007FB8CF), so the flag is the world item's, which the save keeps and `ClearNewlyAcquiredFlag` clears. `entries` are
@@ -743,5 +754,55 @@ mod tests {
         };
         assert!(ItemFilter::BuybackSellback.accepts(&odd(2)));
         assert!(!ItemFilter::BuybackSellback.accepts(&odd(0)));
+    }
+
+    fn plot(id: u32, group: i32) -> ItemView {
+        ItemView {
+            plot: true,
+            ..item(id, group)
+        }
+    }
+
+    /// `GUIInventory::OnShow` (0x007314F3-0x00731544): the plot filter's count equals the null filter's when every item of
+    /// the container is a plot item, and ContainerHasPlotItems is 1.
+    #[test]
+    fn gui_inventory_on_show_0x00731280_every_plot_item_sets_the_byte() {
+        assert!(gui_inventory_on_show(&[plot(1, 0), plot(2, 0)], &[], false));
+    }
+
+    /// One item that is no plot item makes the counts differ, and the byte stays the 0 written first (0x00731423).
+    #[test]
+    fn gui_inventory_on_show_0x00731280_an_item_not_plot_leaves_the_byte_0() {
+        assert!(!gui_inventory_on_show(&[plot(1, 0), item(2, 0)], &[], false));
+        assert!(!gui_inventory_on_show(&[item(1, 0)], &[], false));
+    }
+
+    /// An empty container: both counts are 0, equal (`CMP EBX, EAX` at 0x00731531), so the byte is 1.
+    #[test]
+    fn gui_inventory_on_show_0x00731280_an_empty_container_sets_the_byte() {
+        assert!(gui_inventory_on_show(&[], &[], false));
+    }
+
+    /// The counts are the view's entries (`GetEntryCount` 0x007F89C0): plot items folded into one entry still count as all
+    /// plot, whether grouping folds them or not.
+    #[test]
+    fn gui_inventory_on_show_0x00731280_counts_entries_after_grouping() {
+        let stack = [plot(1, 7), plot(2, 7), plot(3, 7)];
+        assert!(gui_inventory_on_show(&stack, &[], false));
+        assert!(gui_inventory_on_show(&stack, &[], true));
+    }
+
+    /// The views leave a known recipe out under every filter (0x007FB570), so a known recipe beside plot items does not
+    /// count against them: the byte is 1. A recipe the party does not know is listed and makes it 0.
+    #[test]
+    fn gui_inventory_on_show_0x00731280_a_known_recipe_is_not_counted() {
+        let recipe = ItemView {
+            base_item: BASE_ITEM_RECIPE,
+            recipe: 5,
+            ..item(2, 0)
+        };
+        let items = [plot(1, 0), recipe];
+        assert!(gui_inventory_on_show(&items, &[5], false));
+        assert!(!gui_inventory_on_show(&items, &[6], false));
     }
 }

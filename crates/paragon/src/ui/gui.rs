@@ -1113,18 +1113,26 @@ fn refresh_tree(
     // A container opened anew: the movie's own write of GUIInventory.ShowContainer 0 at its last close (Container.as:88)
     // is the engine's to replace, as OpenInventory sets it again; kept, it hid every later container (the equipment page,
     // no Take All).
-    if open.is_some() && tree.container.as_ref().map(|c| c.id) != open {
+    let shown_before = tree.container.as_ref().map(|c| (c.id, c.has_plot_items));
+    if open.is_some() && shown_before.map(|(id, _)| id) != open {
         tree.written.remove("GUIInventory.ShowContainer");
     }
     tree.container = shown.map(|(c, can_add)| {
         let o = w.get(c);
+        let held: Vec<_> = w
+            .backpack(c)
+            .iter()
+            .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+            .collect();
+        // ContainerHasPlotItems is the inventory's show's (0x00731280), kept while the same container stays up.
+        let has_plot_items = match shown_before {
+            Some((id, has)) if id == c => has,
+            _ => paragon_core::panels::item_list::gui_inventory_on_show(&held, &w.recipes, false),
+        };
         // GUIInventory's ContainerView is a FilteredGroupedItemView too (+0x21C): no tab's filter, the container's own
         // location's sort 0 (0x007FB570).
         let items = paragon_core::panels::item_list::refresh(
-            w.backpack(c)
-                .iter()
-                .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
-                .collect(),
+            held,
             paragon_core::panels::item_list::ItemFilter::All,
             &w.recipes,
             0,
@@ -1157,6 +1165,7 @@ fn refresh_tree(
                 .unwrap_or_default(),
             items,
             can_add,
+            has_plot_items,
         }
     });
     // PARAGON_GUI_FAKE_LOOT: a chest of two items and a backpack of two, for looking at the loot panel without a world.
@@ -1177,6 +1186,7 @@ fn refresh_tree(
             name: "Chest".into(),
             items: vec![item(10, "Shaper's Amulet", "ico_amulet"), item(11, "Belt", "ico_belt")],
             can_add: true,
+            has_plot_items: false,
         });
     }
     // The backpack's entries against its limit (Party.BackpackSize and BackpackMaxSize, 0x0063AEA8, 0x0063AF2B): the

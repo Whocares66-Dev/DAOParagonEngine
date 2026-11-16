@@ -260,6 +260,9 @@ pub struct ContainerView {
     pub items: Vec<ItemView>,
     /// Whether the panel takes items put into it (`CanAddItemsToContainer`: not a body's or a chest OpenInventory shut to it).
     pub can_add: bool,
+    /// `ContainerHasPlotItems` (`GUIInventory` +0x23C), set as the panel shows: every entry a plot item
+    /// ([`super::panels::item_list::gui_inventory_on_show`]).
+    pub has_plot_items: bool,
 }
 
 /// What the movies read of the paperdoll (`Paperdoll.CameraMode`, `Paperdoll.PaperCreature.*`).
