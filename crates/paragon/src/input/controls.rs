@@ -1186,10 +1186,13 @@ mod tests {
 
     use paragon_core::{ObjectType, World};
 
-    /// CanMoveTo (0x0070C840): ground with its walkable byte, a mover, and IsLocationSafe: a spot on a blocked cell (kind 9) is
-    /// refused though the record's byte is set; a free spot is taken; no mover or no byte refuses.
-    #[test]
-    fn can_move_to_adds_the_movers_safe_location_to_the_walkable_byte() {
+    /// A 10 by 10 grid with one blocked cell (kind 9), a free spot, the blocked cell's spot, and a mover's probe of half 0.35.
+    fn can_move_to_fixture() -> (
+        paragon_core::movement::walkgrid::WalkGrid,
+        [f32; 3],
+        [f32; 3],
+        paragon_core::SafeProbe,
+    ) {
         let mut bytes = vec![0u8; 100];
         bytes[5 * 10 + 5] = 9;
         let grid = crate::movement::walkgrid::tests::test_grid(bytes, 10);
@@ -1197,13 +1200,69 @@ mod tests {
             half: 0.35,
             ..Default::default()
         };
-        let free = [1.25, 1.25, 0.0];
-        let blocked = [2.75, 2.75, 0.0];
-        assert!(can_move_to(true, true, free, &probe, Some(&grid)));
-        assert!(!can_move_to(true, true, blocked, &probe, Some(&grid)));
+        (grid, [1.25, 1.25, 0.0], [2.75, 2.75, 0.0], probe)
+    }
+
+    /// 0x0070C859 -> 0x0070C8ED: a ground record with its walkable byte (+0x18) clear is refused, though the spot is free.
+    #[test]
+    fn can_move_to_0x0070c840_refuses_a_record_without_its_walkable_byte() {
+        let (grid, free, _, probe) = can_move_to_fixture();
         assert!(!can_move_to(false, true, free, &probe, Some(&grid)));
+    }
+
+    /// 0x0070C89F -> 0x0070C8ED: with no controlled creature the ground is refused, though the byte is set and the spot free.
+    #[test]
+    fn can_move_to_0x0070c840_refuses_without_a_controlled_creature() {
+        let (grid, free, _, probe) = can_move_to_fixture();
         assert!(!can_move_to(true, false, free, &probe, Some(&grid)));
-        assert!(can_move_to(true, true, blocked, &probe, None));
+    }
+
+    /// 0x0070C8D5, 0x0070C8E3: IsLocationSafe answering 0 refuses: a spot on a blocked cell fails IsFree though the record's
+    /// byte is set and the mover exists.
+    #[test]
+    fn can_move_to_0x0070c840_refuses_a_spot_is_location_safe_refuses() {
+        let (grid, _, blocked, probe) = can_move_to_fixture();
+        assert!(!can_move_to(true, true, blocked, &probe, Some(&grid)));
+    }
+
+    /// 0x0070C8E6: the byte set, a mover, and a free spot with a clear ray answer 1.
+    #[test]
+    fn can_move_to_0x0070c840_takes_a_safe_spot_with_its_byte_and_a_mover() {
+        let (grid, free, _, probe) = can_move_to_fixture();
+        assert!(can_move_to(true, true, free, &probe, Some(&grid)));
+    }
+
+    /// PUSH 0 at 0x0070C8CB: IsLocationSafe is asked with creatureCheck 0. The controlled creature's probe carries no
+    /// creature discs though another creature stands at the spot, and so the spot is taken; a disc there, which
+    /// creatureCheck 1 would test (0x0073D780), would refuse it.
+    #[test]
+    fn can_move_to_0x0070c840_asks_is_location_safe_without_the_creature_check() {
+        let (grid, free, _, probe) = can_move_to_fixture();
+        let (mut w, hero, area) = with_hero();
+        let other = w.add(
+            ObjectType::Creature,
+            "other",
+            "other",
+            area,
+            Vec3::from_array(free).core(),
+        );
+        w.get_mut(other).unwrap().active = true;
+        assert!(
+            paragon_core::Functions::new(&mut w)
+                .safe_probe(hero, false)
+                .discs
+                .is_empty()
+        );
+        assert!(can_move_to(true, true, free, &probe, Some(&grid)));
+        let with_disc = paragon_core::SafeProbe {
+            discs: vec![paragon_core::Disc {
+                id: other,
+                centre: paragon_core::math::Vec2::new(free[0], free[1]),
+                radius: 0.5,
+            }],
+            ..probe
+        };
+        assert!(!can_move_to(true, true, free, &with_disc, Some(&grid)));
     }
 
     fn with_hero() -> (World, u32, u32) {
