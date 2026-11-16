@@ -229,9 +229,13 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
     let dir = (probe - at).normalized();
     let side = Vec3::new(r * dir.y, -dir.x * r, 0.0);
     let end = probe + dir * r;
+    let wide = |v: f32| f64::from(v);
     near.iter()
         .filter(|b| {
-            let ahead = (b.at - at).dot(dir);
+            // The offset by SUBPS (0x0073F37E); the dot's products and sums kept on the x87 stack, y first, stored as a
+            // float (0x0073F398-0x0073F3BD).
+            let m = b.at - at;
+            let ahead = ((wide(m.y) * wide(dir.y) + wide(m.x) * wide(dir.x)) + wide(m.z) * wide(dir.z)) as f32;
             // Ahead (a NaN goes the behind way: the JP at 0x0073F3D0): the stretch's centre line, then, for a walker
             // wider than 0.2 m, its sides.
             if ahead >= 0.0
@@ -242,8 +246,13 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
             {
                 return true;
             }
-            // The near test (0x0073F4F2), in x and y: kept while the walker or the probe is on its disc.
-            let flat = |p: Vec3| (b.at.x - p.x).powi(2) + (b.at.y - p.y).powi(2);
+            // The near test (0x0073F4F2), in x and y: kept while the walker or the probe is on its disc. Each offset by SUBPS,
+            // its squares summed on the x87 stack, y first, then stored as a float (0x0073F545, 0x0073F56A); the radius
+            // squared stored as a float (0x0073F504).
+            let flat = |p: Vec3| {
+                let d = b.at - p;
+                (wide(d.y) * wide(d.y) + wide(d.x) * wide(d.x)) as f32
+            };
             let r2 = b.radius * b.radius;
             !(r2 < flat(at) && r2 < flat(probe))
         })
@@ -574,7 +583,114 @@ mod tests {
         // 0.3 m off the line, its disc 0.15: the centre line misses it; the side lines, 0.21 off, meet it.
         let off = disc(5, Vec3::new(0.3, 0.3, 0.0), 0.15);
         assert_eq!(in_the_way(at, 0.21, p, &[off]), vec![5]);
-        assert!(in_the_way(at, 0.2, p, &[off]).is_empty());
+        // 0.2 m exactly is narrow (the JNZ at 0x0073F425 takes equal).
+        assert!(in_the_way(at, NARROW, p, &[off]).is_empty());
+    }
+
+    /// `CCArea::CreaturesInTheWay` (0x0073F230): the list keeps 0x0073F0E0's order, those not in the way taken out in place
+    /// (0x0073F582), not sorted by id.
+    #[test]
+    fn creatures_in_the_way_0x0073f230_keeps_the_near_lists_order() {
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
+        let list = in_the_way(
+            at,
+            0.21,
+            p,
+            &[
+                disc(9, Vec3::new(0.0, 0.6, 0.0), 0.21),
+                disc(7, Vec3::new(0.0, -0.5, 0.0), 0.21),
+                disc(3, Vec3::new(0.0, 0.3, 0.0), 0.21),
+            ],
+        );
+        assert_eq!(list, vec![9, 3]);
+    }
+
+    /// 0x0073F230: a creature square beside the walker (a dot of exactly 0) goes the ahead way (`TEST AH, 0x41` / `JP` at
+    /// 0x0073F3CD), so a wide walker's side line meeting it keeps it; a hair behind, only an overlap would.
+    #[test]
+    fn creatures_in_the_way_0x0073f230_a_dot_of_zero_is_ahead() {
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
+        // 0.3 m to the side, its disc 0.15: off the walker's place; the side line 0.21 off meets it.
+        assert_eq!(
+            in_the_way(at, 0.21, p, &[disc(5, Vec3::new(0.3, 0.0, 0.0), 0.15)]),
+            vec![5]
+        );
+        assert!(in_the_way(at, 0.21, p, &[disc(5, Vec3::new(0.3, -0.01, 0.0), 0.15)]).is_empty());
+    }
+
+    /// 0x0073F230: the overlap test is inclusive: the walker on the rim of the disc keeps it (`JNZ` at 0x0073F554 takes
+    /// equal).
+    #[test]
+    fn creatures_in_the_way_0x0073f230_the_walker_on_the_rim_keeps_it() {
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
+        assert_eq!(
+            in_the_way(at, 0.21, p, &[disc(5, Vec3::new(0.0, -0.2, 0.0), 0.2)]),
+            vec![5]
+        );
+        assert!(in_the_way(at, 0.21, p, &[disc(5, Vec3::new(0.0, -0.2, 0.0), 0.19)]).is_empty());
+    }
+
+    /// 0x0073F230: the ahead dot is summed y, x, z with each product whole (the x87 stack, 0x0073F398-0x0073F3BD) and
+    /// rounded once: where rounding each product to a float first would make it negative, it is ahead.
+    #[test]
+    fn creatures_in_the_way_0x0073f230_the_dot_is_rounded_once() {
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(3.0, 4.0, 0.0));
+        let dir = (p - at).normalized();
+        let wide = |v: f32| f64::from(v);
+        // A creature almost square beside the walker, 0.3 m off to its right, nudged a float at a time about that place
+        // until the per-product float dot is negative while the whole one is not.
+        let side = Vec3::new(dir.y, -dir.x, 0.0) * 0.3;
+        let nudge = |v: f32, k: i32| f32::from_bits(v.to_bits().wrapping_add_signed(k));
+        let m = (-200..=200)
+            .flat_map(|i| (-200..=200).map(move |j| (i, j)))
+            .map(|(i, j)| Vec3::new(nudge(side.x, i), nudge(side.y, j), 0.0))
+            .find(|m| {
+                let narrow = m.y * dir.y + m.x * dir.x;
+                let whole = (wide(m.y) * wide(dir.y) + wide(m.x) * wide(dir.x)) as f32;
+                narrow < 0.0 && whole >= 0.0
+            })
+            .expect("a dot that rounding each product would flip");
+        // Ahead: the side line meets its disc, though neither the walker nor the probe is on it.
+        assert_eq!(in_the_way(at, 0.21, p, &[disc(5, m, 0.15)]), vec![5]);
+    }
+
+    /// 0x0073F230: the overlap's flat distance is y² + x² summed whole and rounded once to a float (0x0073F545), against
+    /// the radius squared rounded to a float (0x0073F504): where the per-square float sum would be on the disc but the
+    /// once-rounded one is past it, the creature is taken out.
+    #[test]
+    fn creatures_in_the_way_0x0073f230_the_flat_distance_is_rounded_once() {
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
+        let wide = |v: f32| f64::from(v);
+        // Behind the walker (only the overlap test), about 0.2 m away, the probe well off its disc.
+        let mut found = None;
+        let mut x = 0.1f32;
+        'search: for _ in 0..100_000 {
+            x = f32::from_bits(x.to_bits() + 1);
+            let y = -0.17f32;
+            let narrow = x * x + y * y;
+            let whole = (wide(y) * wide(y) + wide(x) * wide(x)) as f32;
+            if whole <= narrow {
+                continue;
+            }
+            // A radius whose float square is the per-square sum.
+            let mut r = narrow.sqrt();
+            for _ in 0..4 {
+                for c in [r, f32::from_bits(r.to_bits() + 1), f32::from_bits(r.to_bits() - 1)] {
+                    if c * c == narrow {
+                        found = Some((Vec3::new(x, y, 0.0), c));
+                        break 'search;
+                    }
+                }
+                r = f32::from_bits(r.to_bits() + 2);
+            }
+        }
+        let (b, r) = found.expect("a flat distance whose two roundings differ about a float square");
+        assert!(in_the_way(at, 0.21, p, &[disc(5, b, r)]).is_empty());
     }
 
     #[test]
