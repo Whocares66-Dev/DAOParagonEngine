@@ -2497,13 +2497,50 @@ mod tests {
         assert_eq!(chr_path(dir, "Hero", Some("../x")), None);
     }
 
-    /// `HasSavedPlayerMorph` (0x007FEF20): false with no record or no field (0x007FEF3C, 0x007FEF5C), and otherwise
-    /// whether the field's list has any bytes (`GetListCount`, `SETNZ` at 0x007FEF69): an emptied field holds no head.
+    /// `HasSavedPlayerMorph` (0x007FEF20): with no hero record in the save (`GetPlayerCharCharStruct` 0x00643420 null,
+    /// 0x007FEF3C) the answer is false.
     #[test]
-    fn has_saved_player_morph_0x007fef20_is_a_field_with_bytes() {
-        assert!(!has_saved_player_morph(None), "no record, or no field in it");
-        assert!(!has_saved_player_morph(Some(&[][..])), "the field emptied");
-        assert!(has_saved_player_morph(Some(&b"GFF"[..])), "a head written into it");
+    fn has_saved_player_morph_0x007fef3c_without_a_record_is_false() {
+        assert!(!has_saved_player_morph(None));
+    }
+
+    /// `HasSavedPlayerMorph` (0x007FEF20): a record without the SavegamePlayerMorph field (0x4236, `GetStructFieldRef`
+    /// null, JZ at 0x007FEF5C) answers false, whatever else the record holds.
+    #[test]
+    fn has_saved_player_morph_0x007fef5c_without_the_field_is_false() {
+        let field: Option<&[u8]> = None;
+        assert!(!has_saved_player_morph(field));
+    }
+
+    /// `HasSavedPlayerMorph` (0x007FEF20): a field there but empty (`GetListCount` 0x004DB2A0 gives 0, `SETNZ` at
+    /// 0x007FEF69), as `ClearPlayerCharMorph` (0x007FEED0) leaves it, holds no head.
+    #[test]
+    fn has_saved_player_morph_0x007fef69_an_empty_field_is_false() {
+        assert!(!has_saved_player_morph(Some(&[][..])));
+    }
+
+    /// `HasSavedPlayerMorph` (0x007FEF20): a field with any bytes answers true; only the count is tested (0x007FEF67),
+    /// so one byte, or bytes that are no morph file, count as a head.
+    #[test]
+    fn has_saved_player_morph_0x007fef67_any_bytes_are_a_head() {
+        assert!(has_saved_player_morph(Some(&[0u8][..])));
+        assert!(has_saved_player_morph(Some(&b"not a morph"[..])));
+        assert!(has_saved_player_morph(Some(&[7u8; 300][..])));
+    }
+
+    /// `RebuildPaperCreature` (0x007356F0) over `HasSavedPlayerMorph` (0x007FEF20 at 0x00735716): an emptied field
+    /// (`ClearPlayerCharMorph`) lets the paper creature be made again, and one holding a head keeps it.
+    #[test]
+    fn rebuild_paper_creature_0x00735716_follows_the_saved_morph_field() {
+        let emptied: Vec<u8> = Vec::new();
+        assert!(rebuild_paper_creature(true, true, || has_saved_player_morph(Some(
+            &emptied
+        ))));
+        assert!(rebuild_paper_creature(true, true, || has_saved_player_morph(None)));
+        let head = vec![1u8, 2, 3];
+        assert!(!rebuild_paper_creature(true, true, || has_saved_player_morph(Some(
+            &head
+        ))));
     }
 
     /// `RebuildPaperCreature` (0x007356F0): the paper creature is made again only where the screen has a paperdoll and a
