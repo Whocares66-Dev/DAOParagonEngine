@@ -1663,8 +1663,8 @@ impl View {
 ///   The pan it tests and moves is +0x100 alone, without a grab's drag (+0xF0): the pan the grab holds while one is on.
 ///   Left: the w lane the `ADDPS` at 0x00770015 also adds into +0x10C, which nothing reads (the focus is x, y and z);
 ///   the empty element 0x00C37A84 for an index past the list's end (0x0076FE83, 0x0076FF02), the indices all being under
-///   the size of a list found not empty at 0x0076FE40; and a drag still unfolded after its grab ended out of the party's
-///   sight (`KeepInView` 0x00770BE6 folds it only in sight), which `Camera::pan` folds at once.
+///   the size of a list found not empty at 0x0076FE40. A grab is ended only by `KeepInView` (0x00770BE6), in the party's
+///   sight with no pan asked: out of it the grab and its anchor stay, and the next drag goes on from them.
 /// - only while a member is on the screen (`PartyInView` 0x00770230): `PlayerPan` (0x007703F0) when the player pans, which
 ///   holds the view against the creature's move and keeps the result when the moved camera still shows a member, or drops
 ///   the frame's pan and starts a grab again at the cursor ([`Camera::pan_cursor`]); otherwise `KeepInView` (0x00770BB0,
@@ -1786,12 +1786,20 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
                 game.grab = (cursor != <[i32; 2]>::from(NO_CURSOR_POINT)).then_some((cursor, game.pan));
             }
         } else {
+            // `KeepInView` (0x00770BB0) ends a grab: with its anchor (+0xE0, +0xE4) off the no-drag point the drag is
+            // folded into the pan (+0x100 += +0xF0, 0x00770BE6..0x00770BF7), which `Camera::pan` already holds, the drag
+            // zeroed and the anchor put back to the no-drag point (0x00770BFE..0x00770C21).
+            game.grab = None;
             if view.keeps_in_view(last, moved, watched) {
                 game.pan += moved;
             }
+            // The pan's squared length in 3D, its height with it (+0x108, 0x00770E08), against the way from the creature
+            // to the last focus, flat (its z the 0 at 0x00770DF0); a longer pan becomes the way, its height zeroed
+            // (0x00770E4D..0x00770E52), an equal one is kept (0x00770E48).
             let to_last = last - at;
-            if game.pan.length_squared() > to_last.length_squared() {
+            if game.pan.length_squared() + game.pan_rise * game.pan_rise > to_last.length_squared() {
                 game.pan = to_last;
+                game.pan_rise = 0.0;
             }
         }
     }
@@ -4235,6 +4243,187 @@ mod tests {
         game.focus = Some(Vec3::ZERO);
         tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
         assert_eq!(game.pan, Vec2::new(0.0, -40.0));
+    }
+
+    /// A tactical step with no pan asked, the creature alone at the origin and in sight, the last focus at (1, 0) and the
+    /// creature not moved: `KeepInView` (0x00770BB0) runs on `game`.
+    fn keep_in_view_step(game: Camera) -> Camera {
+        let mut game = Camera {
+            focus: Some(Vec3::new(1.0, 0.0, 0.0)),
+            target_was: Some(Vec2::ZERO),
+            ..game
+        };
+        tactical_step(&mut game, &tactical_view(Vec3::ZERO), &alone(), None, FRAME);
+        game
+    }
+
+    /// `KeepInView` 0x00770BB0 (0x00770BE6..0x00770C21): a grab is ended, its drag folded into the pan: the focus offset
+    /// is what it was and the grab is none.
+    #[test]
+    fn keep_in_view_0x00770bb0_ends_a_grab() {
+        let game = keep_in_view_step(Camera {
+            pan: Vec2::new(1.0, 0.0),
+            grab: Some((GRAB_PIXEL, Vec2::new(0.5, 0.0))),
+            ..tactical_camera()
+        });
+        assert_eq!(game.grab, None);
+        assert_eq!(game.pan, Vec2::new(1.0, 0.0));
+    }
+
+    /// `KeepInView` 0x00770BB0 runs only with the party in sight (`TacticalStep` after `PartyInView`): out of it a grab and
+    /// its anchor stay, and the next drag goes on from that anchor.
+    #[test]
+    fn keep_in_view_0x00770bb0_out_of_sight_the_grab_stays() {
+        let view = tactical_view(Vec3::ZERO);
+        let mut game = Camera {
+            pan: OFF_SCREEN,
+            grab: Some((GRAB_PIXEL, OFF_SCREEN)),
+            focus: Some(OFF_SCREEN.extend(0.0)),
+            ..tactical_camera()
+        };
+        assert!(!view.party_in_view(OFF_SCREEN, None, &alone().members, &alone().spaces));
+        tactical_step(&mut game, &view, &alone(), None, FRAME);
+        assert_eq!(game.grab.map(|g| g.0), Some(GRAB_PIXEL));
+        game.player_pan_drag([5, 5], [1, 1], |p| Some(Vec2::new(p[0] as f32, p[1] as f32)));
+        assert_eq!(game.grab.map(|g| g.0), Some(GRAB_PIXEL));
+    }
+
+    /// `KeepInView` 0x00770BB0: with no hostile target in the centre and the creature on the screen (0x00770E72) the pan
+    /// is not given the move: the view follows the creature.
+    #[test]
+    fn keep_in_view_0x00770bb0_follows_a_creature_on_the_screen() {
+        let view = tactical_view(Vec3::ZERO);
+        assert!(!view.keeps_in_view(Vec2::ZERO, Vec2::new(-1.0, 0.0), &alone()));
+        let mut game = Camera {
+            target_was: Some(Vec2::new(-1.0, 0.0)),
+            focus: Some(Vec3::new(-1.0, 0.0, 0.0)),
+            ..tactical_camera()
+        };
+        tactical_step(&mut game, &view, &alone(), None, FRAME);
+        assert_eq!(game.pan, Vec2::ZERO);
+    }
+
+    /// `KeepInView` 0x00770BB0 (0x00770E78): the creature off the screen, the pan takes its move, the view holding still,
+    /// with or without a hostile target.
+    #[test]
+    fn keep_in_view_0x00770bb0_a_creature_off_the_screen_holds() {
+        let (view, _) = far_creature_and_edge();
+        let watched = Watched {
+            members: vec![(Vec3::ZERO, false)],
+            spaces: vec![MEMBER_SPACE],
+            hostile_targets: vec![],
+        };
+        assert!(view.keeps_in_view(Vec2::ZERO, Vec2::new(1.0, 0.0), &watched));
+    }
+
+    /// `KeepInView` 0x00770BB0 (0x00770DC5): a hostile target in the centre and every selected member inside the margins
+    /// hold the view though the creature is on the screen.
+    #[test]
+    fn keep_in_view_0x00770bb0_a_hostile_target_and_the_selected_in_view_hold() {
+        let view = centre_view([800.0, 400.0]);
+        let centre = pixel_point(&view, 400.0, 200.0);
+        let watched = Watched {
+            members: vec![(centre, true), (pixel_point(&view, 300.0, 250.0), true)],
+            spaces: vec![MEMBER_SPACE; 2],
+            hostile_targets: vec![centre],
+        };
+        assert!(view.on_screen(&view.camera(Vec2::ZERO), view.at, NO_MARGIN));
+        assert!(view.keeps_in_view(Vec2::ZERO, Vec2::new(1.0, 1.0), &watched));
+    }
+
+    /// `KeepInView` 0x00770BB0 (0x00770DAD, 0x00770D73): a selected member off the screen sends it to the creature's own
+    /// test (on the screen: followed); an unselected one off the screen is not looked at.
+    #[test]
+    fn keep_in_view_0x00770bb0_only_selected_members_are_tested() {
+        let view = centre_view([800.0, 400.0]);
+        let centre = pixel_point(&view, 400.0, 200.0);
+        let behind = Vec3::new(0.0, -5.0, 0.0);
+        let with = |selected: bool| Watched {
+            members: vec![(centre, true), (behind, selected)],
+            spaces: vec![MEMBER_SPACE; 2],
+            hostile_targets: vec![centre],
+        };
+        assert!(!view.keeps_in_view(Vec2::ZERO, Vec2::ZERO, &with(true)));
+        assert!(view.keeps_in_view(Vec2::ZERO, Vec2::ZERO, &with(false)));
+    }
+
+    /// `KeepInView` 0x00770BB0 (0x00770CBE..0x00770D3D): the selected members' height margin is a quarter of the height,
+    /// cut to a whole pixel, only for a move along the camera's flat forward, and the width's a quarter of the width only
+    /// for one along its right: on 801 by 401 they are 200 and 100.
+    #[test]
+    fn keep_in_view_0x00770bb0_quarter_margins_only_along_the_move() {
+        let view = centre_view([801.0, 401.0]);
+        let centre = pixel_point(&view, 400.5, 200.5);
+        let (forward, right) = (flat_forward(view.yaw), flat_right(view.yaw));
+        let holds = |member: Vec3, moved: Vec2| {
+            let watched = Watched {
+                members: vec![(member, true)],
+                spaces: vec![MEMBER_SPACE],
+                hostile_targets: vec![centre],
+            };
+            view.keeps_in_view(Vec2::ZERO, moved, &watched)
+        };
+        assert_eq!(
+            [(801.0 * SELECTED_MARGIN).trunc(), (401.0 * SELECTED_MARGIN).trunc()],
+            [200.0, 100.0]
+        );
+        let high = pixel_point(&view, 400.5, 99.75);
+        assert!(holds(high, Vec2::ZERO), "no move");
+        assert!(holds(high, right), "along the right only");
+        assert!(!holds(high, forward), "along the forward");
+        assert!(
+            holds(pixel_point(&view, 400.5, 100.25), forward),
+            "y 100 along the forward"
+        );
+        let left = pixel_point(&view, 199.75, 200.5);
+        assert!(holds(left, forward), "along the forward only");
+        assert!(!holds(left, right), "along the right");
+        assert!(holds(pixel_point(&view, 200.25, 200.5), right), "x 200 along the right");
+    }
+
+    /// `KeepInView` 0x00770BB0 (0x00770E4D): a pan longer than the flat way from the creature to the last focus becomes
+    /// that way.
+    #[test]
+    fn keep_in_view_0x00770bb0_a_longer_pan_is_cut_to_the_way() {
+        let game = keep_in_view_step(Camera {
+            pan: Vec2::new(3.0, 0.0),
+            ..tactical_camera()
+        });
+        assert_eq!(game.pan, Vec2::new(1.0, 0.0));
+    }
+
+    /// `KeepInView` 0x00770BB0 (0x00770E08, 0x00770DF0): the pan's height counts in its length, and a cut pan's height is
+    /// zeroed: a 1 m pan 0.5 m up is longer than the 1 m way.
+    #[test]
+    fn keep_in_view_0x00770bb0_the_cut_counts_and_zeroes_the_pan_height() {
+        let game = keep_in_view_step(Camera {
+            pan: Vec2::new(1.0, 0.0),
+            pan_rise: 0.5,
+            ..tactical_camera()
+        });
+        assert_eq!((game.pan, game.pan_rise), (Vec2::new(1.0, 0.0), 0.0));
+        let game = keep_in_view_step(Camera {
+            pan: Vec2::new(3.0, 0.0),
+            pan_rise: 0.5,
+            ..tactical_camera()
+        });
+        assert_eq!((game.pan, game.pan_rise), (Vec2::new(1.0, 0.0), 0.0));
+    }
+
+    /// `KeepInView` 0x00770BB0 (0x00770E48): a pan as long as the way, or shorter, is kept with its height.
+    #[test]
+    fn keep_in_view_0x00770bb0_a_pan_no_longer_than_the_way_is_kept() {
+        let game = keep_in_view_step(Camera {
+            pan: Vec2::new(1.0, 0.0),
+            ..tactical_camera()
+        });
+        assert_eq!((game.pan, game.pan_rise), (Vec2::new(1.0, 0.0), 0.0));
+        let game = keep_in_view_step(Camera {
+            pan: Vec2::new(0.5, 0.0),
+            pan_rise: 0.5,
+            ..tactical_camera()
+        });
+        assert_eq!((game.pan, game.pan_rise), (Vec2::new(0.5, 0.0), 0.5));
     }
 
     /// `EaseFocusBackToTarget`: leaving the far end gives a pan up to an ease of the focus; past 60 m it cuts.

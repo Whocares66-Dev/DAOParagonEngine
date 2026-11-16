@@ -188,9 +188,9 @@ pub(super) fn controls(
         game.player_pan_arrows(way.into(), dt);
         return;
     }
-    // With no pan `TacticalStep` goes to `KeepInView` (0x00770BB0), which ends the grab (0x00770C10).
+    // With no pan `TacticalStep` goes to `KeepInView` (0x00770BB0), which ends the grab (0x00770C10) when the party is in
+    // sight: `paragon_core::camera::tactical_step`.
     if !middle {
-        game.grab = None;
         return;
     }
     let (Some((camera, eye)), Some(focus)) = (cameras.iter().find(|(c, _)| c.is_active), game.focus.glam()) else {
