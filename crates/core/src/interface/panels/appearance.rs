@@ -1863,6 +1863,51 @@ mod tests {
         assert_eq!(of(0xA), Some(2.0));
         assert_eq!(of(0x1E), Some(0.0));
     }
+    /// `GetNoseShapeCount` (0x007FE610): 6, 4, 6, 6, 5, 6 shapes for the race and gender indexes 0 to 5 (the jump table at
+    /// 0x007FE61A), none for an index past 5 (0x007FE633).
+    #[test]
+    fn get_nose_shape_count_by_race_and_gender() {
+        let counts: Vec<usize> = (0..=7).map(get_nose_shape_count).collect();
+        assert_eq!(counts, [6, 4, 6, 6, 5, 6, 0, 0]);
+        assert_eq!(get_nose_shape_count(0xFF), 0);
+    }
+
+    /// `BuildSliderEntries` (0x0080ADA0, at 0x0080B6BF) makes the count the Nose slider's (0x1E) top, from 0: a human man's
+    /// runs to 6, a human woman's to 4, a dwarf's to 6, an elf man's to 5, an elf woman's to 6.
+    #[test]
+    fn get_nose_shape_count_tops_the_nose_slider() {
+        let c = config();
+        for (race, gender, background, top) in [
+            (3, 1, 5, 6.0),
+            (3, 2, 5, 4.0),
+            (1, 1, 4, 6.0),
+            (1, 2, 4, 6.0),
+            (2, 1, 3, 5.0),
+            (2, 2, 3, 6.0),
+        ] {
+            let nose = built(&c, race, gender, background, 0.0)
+                .into_iter()
+                .find(|s| s.id == 0x1E)
+                .expect("the Nose slider is built");
+            assert_eq!((nose.min, nose.max), (0.0, top), "race {race} gender {gender}");
+            assert!(nose.integral);
+        }
+    }
+
+    /// `ReadSlidersFromRecipe` (0x00805F20) and `ApplySliderValues` (0x00808510) walk as many of a race and gender's nose
+    /// shapes (0x007FE650) as 0x007FE610 counts: each list holds that many, and the last of them reads back as the count.
+    #[test]
+    fn get_nose_shape_count_bounds_the_nose_shapes() {
+        for (index, shapes) in NOSE_SHAPES.iter().enumerate() {
+            let rg = index as u8;
+            assert_eq!(shapes.len(), get_nose_shape_count(rg), "rg {rg}");
+            let (last, _) = shapes[shapes.len() - 1];
+            let read = read_back(rg, &[(last.to_owned(), 1.0)]);
+            let nose = read.iter().find(|(id, _)| *id == 0x1E).map(|(_, v)| *v);
+            assert_eq!(nose, Some(get_nose_shape_count(rg) as f32), "rg {rg}");
+        }
+    }
+
     /// `GetEyeShapeTargets` (0x007FE330) takes entry shape + index * 4 of its 24: four codes a race and gender, the face's
     /// target `UHM_<code>_0` and the lashes' `ULM_<code>_0`.
     #[test]

@@ -4806,18 +4806,6 @@ mod chargen_tests {
         assert_eq!(v.hero, "", "an empty list leaves no hero chosen");
     }
 
-    /// GUIPaperdoll::GetNoseShapeCount 0x007FE610: the Nose slider runs to 6, 4, 6, 6, 5, 6 shapes for the race and gender
-    /// indexes 0 to 5 (the jump table at 0x007FE61A), and an index past 5 has none (0x007FE633), as the shape lists are long.
-    #[test]
-    fn get_nose_shape_count_by_race_and_gender() {
-        use crate::panels::appearance::{NOSE_SHAPES, get_nose_shape_count};
-        let counts: Vec<usize> = (0..=6).map(get_nose_shape_count).collect();
-        assert_eq!(counts, [6, 4, 6, 6, 5, 6, 0]);
-        for (index, shapes) in NOSE_SHAPES.iter().enumerate() {
-            assert_eq!(get_nose_shape_count(index as u8), shapes.len());
-        }
-    }
-
     /// `StartCharGen` (0x0066B0E0, command 746): no creature of that id, nothing is asked for (`0066b1bd`).
     #[test]
     fn start_char_gen_0x0066b0e0_does_nothing_for_no_creature() {
