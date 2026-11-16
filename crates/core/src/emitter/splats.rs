@@ -120,8 +120,11 @@ fn valid_splat_vertices(
         .collect()
 }
 
-/// `UpdateSplats` (0x005411B0): each ages; gone when below 0 or past its life; its flipbook moves on, a held one stopping on
-/// its last frame.
+/// `UpdateSplats` (0x005411B0): each ages; gone when below 0 or past its life, the rest keeping their order (`RemoveAt`
+/// 0x005404E0 moves the later ones down); its flipbook moves on, a held one stopping on its last frame.
+///
+/// The flipbook's divisor is the rows times the columns as they are (`IMUL` at 0x00541201), unclamped: a sheet with none
+/// divides by 0, as the particles' step does.
 pub fn update_splats(records: &mut Vec<SplatRecord>, splat: &Splat, h: f32) {
     records.retain_mut(|r| {
         if r.age >= 0.0 {
@@ -131,7 +134,7 @@ pub fn update_splats(records: &mut Vec<SplatRecord>, splat: &Splat, h: f32) {
             return false;
         }
         if splat.flipbook_type != 0 {
-            let cells = (splat.flipbook_rows.max(1) * splat.flipbook_columns.max(1)) as f32;
+            let cells = splat.flipbook_rows.wrapping_mul(splat.flipbook_columns) as f32;
             r.frame += splat.flipbook_frames_per_second * h / cells;
             if splat.hold_last_frame && r.frame >= 1.0 {
                 r.frame = cells / (cells + 1.0);
@@ -418,6 +421,111 @@ mod tests {
         update_splats(&mut records, &splat, 0.2);
         update_splats(&mut records, &splat, 0.1);
         assert!(records.is_empty());
+    }
+
+    /// A record with no samples, aged `age`, of inverse life `inv_life`, on flipbook frame `frame`.
+    fn record(age: f32, inv_life: f32, frame: f32) -> SplatRecord {
+        SplatRecord {
+            age,
+            inv_life,
+            frame,
+            vertices: Vec::new(),
+        }
+    }
+
+    /// A splat whose flipbook has `rows` by `columns` cells at 4 frames a second.
+    fn flipbook(rows: u32, columns: u32, hold_last_frame: bool) -> Splat {
+        Splat {
+            flipbook_type: 1,
+            flipbook_frames_per_second: 4.0,
+            flipbook_rows: rows,
+            flipbook_columns: columns,
+            hold_last_frame,
+            ..small_splat()
+        }
+    }
+
+    /// UpdateSplats 0x005411B0, 0x0054126F-0x00541284: a splat aged 0 or more ages by the step.
+    #[test]
+    fn a_splat_at_age_0_or_more_ages_by_the_step() {
+        let mut records = vec![record(0.0, 0.1, 0.0), record(0.25, 0.1, 0.0)];
+        update_splats(&mut records, &small_splat(), 0.5);
+        let ages: Vec<f32> = records.iter().map(|r| r.age).collect();
+        assert_eq!(ages, [0.5, 0.75]);
+    }
+
+    /// UpdateSplats 0x005411B0, 0x00541287-0x005412CE: one below 0, or whose age times its inverse life reaches 1 (1 itself
+    /// included), goes; the rest keep their order (`RemoveAt` 0x005404E0 moves the later ones down).
+    #[test]
+    fn a_splat_below_0_or_at_its_lifes_end_goes_and_the_rest_keep_their_order() {
+        let mut records = vec![
+            record(0.0, 1.0, 1.0),
+            record(0.5, 1.0, 2.0),
+            record(-1.0, 1.0, 3.0),
+            record(0.0, 0.5, 4.0),
+            record(0.9, 1.0, 5.0),
+        ];
+        update_splats(&mut records, &small_splat(), 0.5);
+        let kept: Vec<f32> = records.iter().map(|r| r.frame).collect();
+        assert_eq!(kept, [1.0, 4.0]);
+    }
+
+    /// UpdateSplats 0x005411B0, 0x005411E5-0x0054124B: with a flipbook type a kept splat's frame moves by the frames per
+    /// second times the step over rows times columns; without one it stays.
+    #[test]
+    fn a_splats_frame_moves_by_its_flipbooks_rate_over_its_cells() {
+        let mut records = vec![record(0.0, 0.1, 0.25)];
+        update_splats(&mut records, &flipbook(2, 3, false), 0.5);
+        assert_eq!(records[0].frame, 0.25 + 4.0 * 0.5 / 6.0);
+        let still = Splat {
+            flipbook_type: 0,
+            ..flipbook(2, 3, false)
+        };
+        let mut records = vec![record(0.0, 0.1, 0.25)];
+        update_splats(&mut records, &still, 0.5);
+        assert_eq!(records[0].frame, 0.25);
+    }
+
+    /// UpdateSplats 0x005411B0, 0x005412D0-0x005412F4: a held flipbook whose frame would reach 1 is put on
+    /// cells / (cells + 1); one under 1 moves on, and without the hold it passes 1.
+    #[test]
+    fn a_held_flipbook_reaching_1_stops_on_its_last_cell() {
+        let step = |frame: f32, hold: bool| {
+            let mut records = vec![record(0.0, 0.1, frame)];
+            update_splats(&mut records, &flipbook(2, 2, hold), 0.5);
+            records[0].frame
+        };
+        assert_eq!(step(0.5, true), 4.0 / 5.0);
+        assert_eq!(step(0.25, true), 0.75);
+        assert_eq!(step(0.5, false), 1.0);
+        assert_eq!(step(0.9, false), 0.9 + 0.5);
+    }
+
+    /// UpdateSplats 0x005411B0, `IMUL` at 0x00541201: the divisor is rows times columns unclamped, so a sheet with no rows
+    /// divides by 0 and its frame goes infinite; held, it is put on 0 / 1.
+    #[test]
+    fn a_flipbook_with_no_cells_divides_by_0() {
+        let mut records = vec![record(0.0, 0.1, 0.0)];
+        update_splats(&mut records, &flipbook(0, 3, false), 0.5);
+        assert_eq!(records[0].frame, f32::INFINITY);
+        let mut records = vec![record(0.0, 0.1, 0.0)];
+        update_splats(&mut records, &flipbook(0, 3, true), 0.5);
+        assert_eq!(records[0].frame, 0.0);
+    }
+
+    /// UpdateSplats 0x005411B0, 0x005412C8-0x005412CE: after a removal the index and count both drop, so the splat moved
+    /// into the removed one's place is aged and stepped once, as is every later one.
+    #[test]
+    fn the_splats_after_a_removed_one_are_each_stepped_once() {
+        let mut records = vec![
+            record(0.9, 1.0, 0.0),
+            record(0.0, 0.1, 0.0),
+            record(0.9, 1.0, 0.0),
+            record(0.0, 0.1, 0.25),
+        ];
+        update_splats(&mut records, &flipbook(2, 2, false), 0.5);
+        let kept: Vec<(f32, f32)> = records.iter().map(|r| (r.age, r.frame)).collect();
+        assert_eq!(kept, [(0.5, 0.5), (0.5, 0.75)]);
     }
 
     /// A 2 by 2 splat living 1 second.
