@@ -3351,8 +3351,16 @@ impl World {
     /// `PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0 goes there directly), the start menu's own command (362) does the same
     /// with the script's flag. With credits the module's name is kept for the credits file (0x005DD440 to 0x005DD4A1: the
     /// module's own credits where the install has them, [`crate::mode_effects::return_to_start_menu_credits_name`], named
-    /// by the host's enter, which has the resources and the language). The module's teardown and the pending module's load
-    /// are the host's.
+    /// by the host's enter, which has the resources and the language). The module's teardown is the pregame enter's, the
+    /// host's.
+    ///
+    /// Left: the module-info list's refresh (0x005DD354 to 0x005DD381: `DeleteAll`, `RefreshModuleInfoList` 0x005DCD00 and
+    /// the +0x58 attribute's notify), a list Paragon does not keep: its start menu reads the install's add-ins as it asks.
+    /// The pending module loaded in PREGAME's place (EclipseGame +0x104, +0xF0; 0x005DD388 to 0x005DD3EE): only a command
+    /// line option writes that name (`ProcessCommandLineOption` 0x00404B10, at 0x00404BE2), so shipped play has none. The
+    /// credits scene's null test (slot 0x60 with 0x3E, `JZ` at 0x005DD4C2): the GUI system's constructor always adds the
+    /// scene. The data's failed allocation (`JZ` at 0x005DD4F4). The online offers' reset (0x005DD524 to 0x005DD568,
+    /// `DADM::RequestOfferReset` 0x004A52B0): Paragon makes no online connection and keeps no offers.
     pub fn return_to_start_menu(&mut self, credits: bool) {
         self.set_paused(false);
         // `GetModule` (0x005D4FC0 at 0x005DD442, `JZ` at 0x005DD449), then its name (`ForScript_GetName`, CALL at 0x005DD452).
