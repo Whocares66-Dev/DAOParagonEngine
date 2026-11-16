@@ -1017,6 +1017,38 @@ mod tests {
         assert!(same_turn(motion.frame, motion.base), "{:?}", motion.frame);
     }
 
+    /// `RootMotion::AddRotation` (0x00A65E60, `Multiply` 0x004CB640 at 0x00A65E76 of (turn, base)): the base becomes the turn
+    /// times the base; a clip with no turn, begun facing -x, turned a quarter left, has its base face -y.
+    #[test]
+    fn add_rotation_0x00a65e60_turns_the_base_on_the_left() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, -Vec3::X, 1.0, 1.0, 1.0);
+        let before = motion.base;
+        motion.turn_by(90.0);
+        motion.update(FRAME_MS);
+        assert!(same_turn(motion.base, yawed(90.0) * before), "{:?}", motion.base);
+        assert!(near(motion.base.y_axis(), -Vec3::Y), "{:?}", motion.base.y_axis());
+    }
+
+    /// `RootMotion::AddRotation` (0x00A65E60, `Multiply` at 0x00A65E9B of (turn, frame)): the frame becomes the turn times the
+    /// old frame, not the new base: a clip ending pitched (no yaw of its own, so the controller's turn is added) with yaw scale
+    /// 2 has its frame the pitch on the base (`SetYawScale` 0x00A65D10), and the turn goes on the left of that, keeping the pitch.
+    #[test]
+    fn add_rotation_0x00a65e60_turns_the_old_frame_on_the_left() {
+        let pitched = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
+        let mut motion = RootMotion::start(keys(Quat::IDENTITY, Some(pitched)), Vec3::ZERO, Vec3::Y, 1.0, 2.0, 1.0);
+        let before = motion.frame;
+        assert!(
+            !same_turn(before, motion.base),
+            "the frame has the pitch beyond the base"
+        );
+        motion.turn_by(90.0);
+        motion.update(FRAME_MS);
+        let turn = yawed(90.0);
+        assert!(same_turn(motion.frame, turn * before), "{:?}", motion.frame);
+        assert!(!same_turn(motion.frame, before * turn));
+        assert!(!same_turn(motion.frame, motion.base));
+    }
+
     /// A clip whose rotation track has its first key `first` and its last `last` (none: no rotation track), and that keeps
     /// the time it was last asked at.
     struct Keys {
