@@ -2208,4 +2208,66 @@ mod explore_mode_tests {
         let got = AreaObjectsIterator::new(&w).collect_candidates(&w);
         assert!(got.contains(&near) && !got.contains(&far));
     }
+
+    /// The primary action under the cursor, through [`Cursors`]' tables.
+    fn primary(w: &mut crate::World, target: u32) {
+        let host = Cursors::default();
+        let mut f = Functions::new(w);
+        f.data = Some(&host);
+        crate::perform_primary_action(&mut f, &host, target);
+    }
+
+    /// GameModeExplore::HandleMessage_PerformPrimaryActionOnTargetUnderCursorMessage 0x007132B0 (0x007132CD, 0x007132DB): the
+    /// cursor's object's primary kind is carried out: a hostile gives 4, so the selected member is ordered to attack it and
+    /// has it as its attack target.
+    #[test]
+    fn perform_primary_action_0x007132b0_attacks_a_hostile_under_the_cursor() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let foe = foe(&mut w, area);
+        primary(&mut w, foe);
+        let o = w.get(hero).unwrap();
+        assert!(
+            o.commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [foe]),
+            "the hero is ordered to attack"
+        );
+        assert_eq!(o.creature.attack_target, Some(foe));
+    }
+
+    /// 0x007132D5 `PUSH 0x0`: the primary click uses a placeable by its Action0, not its Action1.
+    #[test]
+    fn perform_primary_action_0x007132b0_uses_a_placeable_by_its_action0() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let chest = offering(&mut w, area, 3, 5);
+        primary(&mut w, chest);
+        let queued = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
+        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.objects, [chest]);
+        assert_eq!(queued.ints, [3]);
+    }
+
+    /// 0x007132C8 / 0x007132CA: no object under the id (-1, or one not in the world), nothing is done.
+    #[test]
+    fn perform_primary_action_0x007132b0_does_nothing_without_an_object() {
+        let (mut w, _) = controlled_world();
+        let hero = w.hero();
+        for id in [crate::OBJECT_INVALID, 0x0BAD_0001] {
+            primary(&mut w, id);
+            assert!(w.get(hero).unwrap().commands.is_empty());
+            assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+            assert_eq!(w.party_state.selection, [hero]);
+        }
+    }
+
+    /// 0x007132CD on the controlled creature: its kind is 0, so nothing is done.
+    #[test]
+    fn perform_primary_action_0x007132b0_does_nothing_on_the_controlled_creature() {
+        let (mut w, _) = controlled_world();
+        let hero = w.hero();
+        primary(&mut w, hero);
+        assert!(w.get(hero).unwrap().commands.is_empty());
+        assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+        assert_eq!(w.party_state.selection, [hero]);
+    }
 }
