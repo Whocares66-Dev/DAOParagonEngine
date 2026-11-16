@@ -2970,6 +2970,56 @@ mod tests {
         assert!(scripts.asked.is_empty());
     }
 
+    /// `GetLineConditionScript` (0x007EF850) answers the condition's script (0x300F in the condition struct 0x2FB0), which
+    /// `RunLineConditionScript` (0x007F0420) runs: the condition holds only on a non-zero int, and fails on 0 or a script
+    /// that cannot be run.
+    #[test]
+    fn get_line_condition_script_0x007ef850_names_the_script_that_decides() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let line = |script: &str| L {
+            condition: scripted(script),
+            ..L::default()
+        };
+        assert!(script_holds(&mut world, &mut scripts, 0, &line("yes")));
+        assert!(!script_holds(&mut world, &mut scripts, 0, &line("no")));
+        assert!(!script_holds(&mut world, &mut scripts, 0, &line("missing")));
+        assert_eq!(scripts.ran, ["yes", "no", "missing"]);
+    }
+
+    /// A line without a condition struct answers "" (`GetLineConditionScript` 0x007EF850, 0x007EF8C9): no script is run and
+    /// the condition holds.
+    #[test]
+    fn get_line_condition_script_0x007ef850_a_line_without_a_condition_runs_nothing() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let l = L::default();
+        assert_eq!(l.condition().script(), "");
+        assert!(script_holds(&mut world, &mut scripts, 0, &l));
+        assert!(scripts.ran.is_empty());
+    }
+
+    /// A condition struct without its script answers "" (`GetLineConditionScript` 0x007EF850, the default at 0x007EF8A0):
+    /// no script is run and the script condition holds, though the struct names a plot and a parameter.
+    #[test]
+    fn get_line_condition_script_0x007ef850_a_condition_without_a_script_holds() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let l = L {
+            condition: C {
+                plot: "p".into(),
+                flag: 3,
+                test: 1,
+                parameter: 5,
+                ..C::default()
+            },
+            ..L::default()
+        };
+        assert!(script_holds(&mut world, &mut scripts, 0, &l));
+        assert!(scripts.ran.is_empty());
+        assert_eq!(world.conversation_globals.parameter, 5);
+    }
+
     /// Conversation::Start's probe (0x007F2210, PlayLine 0x007F1EF0 with +0x3C = -1): a blank opening with worded replies refuses
     /// the conversation; a blank one with none is spoken (its action run, its own start switches not applied) and the probe goes
     /// on to the line below. Covers 0x007F1F2B (the probe's branch, no switches), 0x007F1F76/0x007F1F82 (passed over), 0x007F2177
