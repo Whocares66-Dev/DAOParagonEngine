@@ -236,6 +236,15 @@ impl paragon_core::floaty_layer::Frame for Frame<'_> {
         self.ground?.room_of(self.w, object).filter(|r| *r != -1)
     }
 
+    fn room_state(&self, room: i32) -> Option<u8> {
+        self.rooms.state_of(room)
+    }
+
+    fn ray_clear(&self, from: paragon_core::math::Vec3, to: paragon_core::math::Vec3, mask: u32) -> bool {
+        self.ground
+            .is_some_and(|g| g.ray_clear(from.to_array(), to.to_array(), mask))
+    }
+
     /// The appearance's apr_base row's Height, Height_F for a woman (`CAppearance::SizeFromAprBase` 0x00748A40), read once.
     /// Measured in the running game from the message clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an
     /// ogre 3.03.

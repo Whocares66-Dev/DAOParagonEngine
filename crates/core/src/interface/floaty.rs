@@ -79,6 +79,8 @@ const AMBIENT_DURATION: f32 = 2_147_483_648.0;
 const SIGNAL_SECONDS: f32 = 2.0;
 /// `Floaty::Update`: above the owner's height (0x00AE7D70).
 const ABOVE: f32 = 0.1;
+/// `Floaty::Update`: the mask of the ray from the camera to an icon's or an action bar's place (pushed at 0x0076496D).
+const SIGHT_MASK: u32 = 0x3024;
 /// `CCObject::IsWithinCameraRange` (0x00694DF0, 0x00B03BF8), and a placeable's own camera distance (0x0074CA20, 0x00C0CBC0).
 const CAMERA_RANGE: f32 = 60.0;
 const PLACEABLE_RANGE: f32 = 50.0;
@@ -108,6 +110,9 @@ pub trait Scene {
     fn distance(&self, at: Vec3) -> f32;
     /// The mode lets a floaty show (0x00764983: explore, combat, party picker).
     fn mode_shows(&self) -> bool;
+    /// An icon's or an action bar's sight of its place (`Floaty::Update` 0x00764922-0x0076497F): the owner in no room or in a
+    /// room in view (+0x41C, its +0x100 at 1), and the ray from the camera to the place clear.
+    fn in_sight(&self, owner: u32, at: Vec3) -> bool;
     /// The owner's stats for its stats floaty.
     fn stats(&self, owner: u32) -> Stats;
     /// The owner's arrow (0x00765210): none for an owner not a creature; else its type (0 a party member, 1 another),
@@ -574,7 +579,14 @@ impl FloatyLayer {
         let at = f.fixed.or_else(|| scene.place(f.owner));
         // `WorldToStage`, called at 0x007648F9: its flag says whether the place is in front, and only then is the floaty shown.
         let on = at.and_then(|at| scene.world_to_stage(at).map(|s| (at, s)));
-        if let Some((at, (x, y, _))) = on.filter(|&(_, (_, _, front))| front).filter(|_| scene.mode_shows()) {
+        // Slot 2 (`IsKind`, 0x0076490D and 0x0076491C): a stats plate or a message shows wherever it is in front; an icon or
+        // an action bar only in sight of the camera (0x00764922-0x0076497F).
+        let seen = |at: Vec3| matches!(f.kind, Kind::Stats | Kind::Message) || scene.in_sight(f.owner, at);
+        if let Some((at, (x, y, _))) = on
+            .filter(|&(_, (_, _, front))| front)
+            .filter(|&(at, _)| seen(at))
+            .filter(|_| scene.mode_shows())
+        {
             if !f.shown {
                 f.shown = true;
                 batch.show_ids.push(id);
@@ -740,6 +752,12 @@ pub trait Frame {
     fn room_level(&self) -> bool;
     /// The room an object stands in (+0x150); none where it has none.
     fn room_of(&self, object: u32) -> Option<i32>;
+    /// A room's state (its +0x100: [`crate::room_rules::NEVER_SEEN`], `IN_VIEW` or `SEEN_BEFORE`); none where the area
+    /// hides no rooms.
+    fn room_state(&self, room: i32) -> Option<u8>;
+    /// `World::IsRayClear` (0x00648DA0) with no radius: the ray between two places meets nothing under `mask`; false
+    /// where there is no world to cast in (`g_clientExoApp` +0x10C null, 0x00764961).
+    fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool;
     /// An appearance's apr_base `Height` cell, `Height_F` for a woman's; none where the row has none.
     fn apr_base_height(&self, appearance: i32, female: bool) -> Option<f32>;
 }
@@ -839,6 +857,17 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
             self.0.world().interface.game_mode,
             GameMode::Explore | GameMode::Combat | GameMode::PartyPicker
         )
+    }
+
+    /// 0x00764922-0x0076497F: a room not in view (+0x100 other than 1, 0x0076492F) gives no sight; with no room, or in one
+    /// in view, the ray from the camera's place (slot 0x38, 0x00764952) to the floaty's place decides (0x00764978).
+    fn in_sight(&self, owner: u32, at: Vec3) -> bool {
+        let f = self.0;
+        let room_in_view = f
+            .room_of(owner)
+            .and_then(|r| f.room_state(r))
+            .is_none_or(crate::room_rules::is_room_in_view);
+        room_in_view && f.ray_clear(f.eye(), at, SIGHT_MASK)
     }
 
     fn stats(&self, owner: u32) -> Stats {
@@ -1193,6 +1222,9 @@ mod tests {
         fn distance(&self, _at: Vec3) -> f32 {
             10.0
         }
+        fn in_sight(&self, _owner: u32, _at: Vec3) -> bool {
+            true
+        }
         fn mode_shows(&self) -> bool {
             true
         }
@@ -1250,6 +1282,9 @@ mod tests {
         }
         fn distance(&self, at: Vec3) -> f32 {
             self.still.distance(at)
+        }
+        fn in_sight(&self, _owner: u32, _at: Vec3) -> bool {
+            true
         }
         fn mode_shows(&self) -> bool {
             true
@@ -2028,6 +2063,9 @@ mod tests {
         fn distance(&self, _at: Vec3) -> f32 {
             10.0
         }
+        fn in_sight(&self, _owner: u32, _at: Vec3) -> bool {
+            true
+        }
         fn mode_shows(&self) -> bool {
             true
         }
@@ -2255,6 +2293,9 @@ mod tests {
         }
         fn distance(&self, at: Vec3) -> f32 {
             self.still.distance(at)
+        }
+        fn in_sight(&self, _owner: u32, _at: Vec3) -> bool {
+            true
         }
         fn mode_shows(&self) -> bool {
             true
@@ -3552,6 +3593,12 @@ mod tests {
         unlit: Vec<u32>,
         /// The places `IsObjectOnScreen` refuses; every other is on the screen.
         off_screen: Vec<Vec3>,
+        /// The rooms' states (+0x100) the test gives; a room without one has none.
+        room_states: HashMap<i32, u8>,
+        /// Every ray cast is blocked.
+        blocked: bool,
+        /// The rays asked: from, to, mask.
+        rays: std::cell::RefCell<Vec<(Vec3, Vec3, u32)>>,
     }
 
     impl Frame for Host {
@@ -3596,6 +3643,13 @@ mod tests {
         }
         fn room_of(&self, object: u32) -> Option<i32> {
             self.rooms.get(&object).copied()
+        }
+        fn room_state(&self, room: i32) -> Option<u8> {
+            self.room_states.get(&room).copied()
+        }
+        fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool {
+            self.rays.borrow_mut().push((from, to, mask));
+            !self.blocked
         }
         fn apr_base_height(&self, appearance: i32, _female: bool) -> Option<f32> {
             self.heights.get(&appearance).copied()
@@ -4114,6 +4168,300 @@ mod tests {
         assert_eq!(raised(&h, ids[0]), None);
     }
 
+    /// A scene the test steers: every owner at its id's x, put on the stage at that x plus `shift`; in front, in sight
+    /// and in a showing mode as the cells say; `far` metres from the camera. The sight tests asked are kept.
+    struct Sight {
+        front: std::cell::Cell<bool>,
+        sight: std::cell::Cell<bool>,
+        mode: std::cell::Cell<bool>,
+        far: std::cell::Cell<f32>,
+        shift: std::cell::Cell<f32>,
+        asked: std::cell::RefCell<Vec<u32>>,
+    }
+
+    impl Sight {
+        fn new() -> Self {
+            Self {
+                front: std::cell::Cell::new(true),
+                sight: std::cell::Cell::new(true),
+                mode: std::cell::Cell::new(true),
+                far: std::cell::Cell::new(10.0),
+                shift: std::cell::Cell::new(0.0),
+                asked: Default::default(),
+            }
+        }
+    }
+
+    impl Scene for Sight {
+        fn place(&self, owner: u32) -> Option<Vec3> {
+            Some(Vec3::new(owner as f32, 0.0, 0.0))
+        }
+        fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
+            Some((at.x + self.shift.get(), 50.0, self.front.get()))
+        }
+        fn distance(&self, _at: Vec3) -> f32 {
+            self.far.get()
+        }
+        fn mode_shows(&self) -> bool {
+            self.mode.get()
+        }
+        fn in_sight(&self, owner: u32, _at: Vec3) -> bool {
+            self.asked.borrow_mut().push(owner);
+            self.sight.get()
+        }
+        fn stats(&self, _owner: u32) -> Stats {
+            Stats::default()
+        }
+        fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
+            None
+        }
+        fn progress(&self, _owner: u32) -> Option<SubActionProgress> {
+            None
+        }
+    }
+
+    /// An icon for owner 5, past the pass it was made in; its id.
+    fn sight_icon(layer: &mut FloatyLayer, scene: &Sight) -> u32 {
+        layer.show_floaty_icon(5, "PlotGiver");
+        layer.pass(0.1, scene).create_ids[0]
+    }
+
+    /// The stage place a pass sent for a floaty: x, y and the distance.
+    fn sent_stage(b: &Batch, id: u32) -> Option<(f32, f32, f32)> {
+        let i = b.update_ids.iter().position(|&u| u == id)?;
+        let v = &b.update_values[i * 5..i * 5 + 3];
+        Some((v[0], v[1], v[2]))
+    }
+
+    /// 0x00764833: each update starts with the dirty byte (+0x21) cleared, so a stage place sent once is not sent again.
+    #[test]
+    fn update_0x00764820_clears_the_dirty_mark_each_update() {
+        let scene = Sight::new();
+        let mut layer = FloatyLayer::default();
+        let id = sight_icon(&mut layer, &scene);
+        assert_eq!(layer.pass(0.1, &scene).update_ids, [id], "first stage place");
+        assert!(layer.floaties[&id].dirty, "marked by the stage place's change");
+        assert!(layer.pass(0.1, &scene).update_ids.is_empty());
+        assert!(!layer.floaties[&id].dirty, "cleared by the next update");
+    }
+
+    /// 0x0076483E-0x00764864: a lifetime above 0 is counted down by dt, and the floaty expires once it is below 0; the
+    /// pass removes it with no stage place sent.
+    #[test]
+    fn update_0x00764820_a_lifetime_below_0_expires() {
+        let scene = Sight::new();
+        let mut layer = FloatyLayer::default();
+        let id = layer.add_message_floaty(5, "Hm.", 0, WHITE, 0.0, None).unwrap();
+        layer.pass(0.1, &scene);
+        assert_eq!(layer.floaties[&id].lifetime, MESSAGE_EXTRA);
+        layer.pass(1.5, &scene);
+        assert_eq!(layer.floaties[&id].lifetime, MESSAGE_EXTRA - 1.5);
+        let b = layer.pass(1.0, &scene);
+        assert!(!layer.floaties.contains_key(&id), "expired and removed");
+        assert_eq!(b.destroy_ids, [id]);
+        assert_eq!(sent_stage(&b, id), None);
+    }
+
+    /// 0x0076482F-0x0076483C: a lifetime at or below 0 is not counted, so one counted down to exactly 0 never expires.
+    #[test]
+    fn update_0x00764820_a_lifetime_at_0_never_runs_out() {
+        let scene = Sight::new();
+        let mut layer = FloatyLayer::default();
+        let id = layer.add_message_floaty(5, "Hm.", 0, WHITE, 0.0, None).unwrap();
+        layer.pass(0.1, &scene);
+        layer.pass(MESSAGE_EXTRA, &scene);
+        assert_eq!(layer.floaties[&id].lifetime, 0.0, "not below 0: not expired");
+        layer.pass(100.0, &scene);
+        assert_eq!(layer.floaties[&id].lifetime, 0.0, "not counted");
+        assert!(!layer.floaties[&id].expired);
+    }
+
+    /// 0x00764877-0x007648AB: a floaty fixed at a place (+0x22, a hit's) is put on the stage there; any other at its owner's place.
+    #[test]
+    fn update_0x00764820_a_fixed_floaty_stays_at_its_place() {
+        let scene = Sight::new();
+        let mut layer = FloatyLayer::default();
+        let hit = layer
+            .add_message_floaty(5, "12", STYLE_HIT, WHITE, 0.0, Some(Vec3::new(30.0, 0.0, 0.0)))
+            .unwrap();
+        let line = layer.add_message_floaty(6, "Hm.", 0, WHITE, 0.0, None).unwrap();
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(sent_stage(&b, hit), Some((30.0, 50.0, 10.0)));
+        assert_eq!(sent_stage(&b, line), Some((6.0, 50.0, 10.0)));
+    }
+
+    /// 0x007648FE: a place behind the camera (`WorldToStage`'s flag false) is not shown, and a shown floaty is hidden.
+    #[test]
+    fn update_0x00764820_a_place_behind_the_camera_hides() {
+        let scene = Sight::new();
+        let mut layer = FloatyLayer::default();
+        let id = sight_icon(&mut layer, &scene);
+        assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
+        scene.front.set(false);
+        assert_eq!(layer.pass(0.1, &scene).hide_ids, [id]);
+        assert!(!layer.floaties[&id].shown);
+    }
+
+    /// 0x0076490D, 0x0076491C: slot 2 (`IsKind`) with 1 or 2 is true for a stats plate and a message, which show in
+    /// front with no sight test asked.
+    #[test]
+    fn update_0x00764820_stats_and_messages_need_no_sight() {
+        let scene = Sight::new();
+        scene.sight.set(false);
+        let mut layer = FloatyLayer::default();
+        layer.set_stats_floaty(4, true);
+        let plate = layer.stats[&4];
+        let line = layer.add_message_floaty(6, "Hm.", 0, WHITE, 0.0, None).unwrap();
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [plate, line]);
+        assert!(scene.asked.borrow().is_empty());
+    }
+
+    /// 0x00764922-0x0076497F: an icon out of sight is not shown, and one shown is hidden as it goes out of sight.
+    #[test]
+    fn update_0x00764820_an_icon_out_of_sight_hides() {
+        let scene = Sight::new();
+        scene.sight.set(false);
+        let mut layer = FloatyLayer::default();
+        let id = sight_icon(&mut layer, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.show_ids.is_empty());
+        assert_eq!(*scene.asked.borrow(), [5], "the icon's owner asked");
+        scene.sight.set(true);
+        assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
+        scene.sight.set(false);
+        assert_eq!(layer.pass(0.1, &scene).hide_ids, [id]);
+    }
+
+    /// The sight test is the icon's and the action bar's alike (`ActionBarFloaty::Update` 0x00764B20 runs the base's first).
+    #[test]
+    fn update_0x00764820_an_action_bar_needs_sight() {
+        let scene = Sight::new();
+        scene.sight.set(false);
+        let mut layer = FloatyLayer::default();
+        layer.ensure_bar(7);
+        let id = layer.bars[&7];
+        layer.pass(0.1, &scene);
+        assert!(layer.pass(0.1, &scene).show_ids.is_empty());
+        assert_eq!(*scene.asked.borrow(), [7], "the bar's owner asked");
+        scene.sight.set(true);
+        assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
+    }
+
+    /// 0x0076492F: an owner in a room not in view (+0x100 other than [`crate::room_rules::IN_VIEW`]) is out of sight with no
+    /// ray cast.
+    #[test]
+    fn update_0x00764820_a_room_not_in_view_gives_no_sight() {
+        use crate::room_rules::{IN_VIEW, NEVER_SEEN, SEEN_BEFORE};
+        let (mut h, ids) = host(1);
+        h.rooms.insert(ids[0], 3);
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        for (state, sees) in [(NEVER_SEEN, false), (SEEN_BEFORE, false), (IN_VIEW, true)] {
+            h.room_states.insert(3, state);
+            h.rays.borrow_mut().clear();
+            assert_eq!(FrameScene(&h).in_sight(ids[0], at), sees, "state {state}");
+            assert_eq!(
+                h.rays.borrow().len(),
+                usize::from(sees),
+                "a ray only for a room in view"
+            );
+        }
+    }
+
+    /// 0x00764938-0x0076497F: with no room, or in one in view, the ray from the camera's place to the floaty's under
+    /// 0x3024 decides.
+    #[test]
+    fn update_0x00764820_the_ray_from_the_camera_decides_sight() {
+        use crate::room_rules::IN_VIEW;
+        let (mut h, ids) = host(1);
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        assert!(FrameScene(&h).in_sight(ids[0], at), "no room, a clear ray");
+        assert_eq!(*h.rays.borrow(), [(h.eye(), at, SIGHT_MASK)]);
+        h.blocked = true;
+        assert!(!FrameScene(&h).in_sight(ids[0], at), "no room, a blocked ray");
+        h.rooms.insert(ids[0], 3);
+        h.room_states.insert(3, IN_VIEW);
+        assert!(!FrameScene(&h).in_sight(ids[0], at), "in view, a blocked ray");
+        h.blocked = false;
+        assert!(FrameScene(&h).in_sight(ids[0], at), "in view, a clear ray");
+    }
+
+    /// 0x00764983-0x007649A0: only the explore, combat and party picker modes show a floaty; in another a shown one is hidden.
+    #[test]
+    fn update_0x00764820_another_mode_hides() {
+        let scene = Sight::new();
+        scene.mode.set(false);
+        let mut layer = FloatyLayer::default();
+        let id = sight_icon(&mut layer, &scene);
+        assert!(layer.pass(0.1, &scene).show_ids.is_empty());
+        scene.mode.set(true);
+        assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
+        scene.mode.set(false);
+        assert_eq!(layer.pass(0.1, &scene).hide_ids, [id]);
+    }
+
+    /// 0x007649B1-0x007649B9: a floaty that should show is shown once (`Show` 0x007647E0), not again while it stays shown.
+    #[test]
+    fn update_0x00764820_shows_once() {
+        let scene = Sight::new();
+        let mut layer = FloatyLayer::default();
+        let id = sight_icon(&mut layer, &scene);
+        assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
+        assert!(layer.pass(0.1, &scene).show_ids.is_empty());
+        assert!(layer.floaties[&id].shown);
+    }
+
+    /// 0x007649C8-0x007649D0: a floaty that should not show is hidden only if it was shown, once.
+    #[test]
+    fn update_0x00764820_hides_only_a_shown_floaty() {
+        let scene = Sight::new();
+        scene.front.set(false);
+        let mut layer = FloatyLayer::default();
+        let id = sight_icon(&mut layer, &scene);
+        assert!(layer.pass(0.1, &scene).hide_ids.is_empty(), "never shown");
+        scene.front.set(true);
+        layer.pass(0.1, &scene);
+        scene.front.set(false);
+        assert_eq!(layer.pass(0.1, &scene).hide_ids, [id]);
+        assert!(layer.pass(0.1, &scene).hide_ids.is_empty(), "already hidden");
+    }
+
+    /// 0x00764A10-0x00764A32 (`Vector3::NotEquals3` 0x00764500): a shown floaty's x, y and distance from the camera are kept
+    /// and it is marked dirty when any of them changed; unchanged, it is not.
+    #[test]
+    fn update_0x00764820_a_changed_stage_place_marks_dirty() {
+        let scene = Sight::new();
+        let mut layer = FloatyLayer::default();
+        let id = sight_icon(&mut layer, &scene);
+        assert_eq!(sent_stage(&layer.pass(0.1, &scene), id), Some((5.0, 50.0, 10.0)));
+        assert_eq!(sent_stage(&layer.pass(0.1, &scene), id), None, "unchanged");
+        scene.shift.set(2.0);
+        assert_eq!(sent_stage(&layer.pass(0.1, &scene), id), Some((7.0, 50.0, 10.0)));
+        scene.far.set(20.0);
+        assert_eq!(sent_stage(&layer.pass(0.1, &scene), id), Some((7.0, 50.0, 20.0)));
+        assert_eq!(layer.floaties[&id].stage, (7.0, 50.0, 20.0));
+    }
+
+    /// 0x007649D5: the stage place is taken only while shown, after the hide: a floaty hidden this update keeps the place it
+    /// had and is not dirty, so the place it comes back at is sent.
+    #[test]
+    fn update_0x00764820_a_hidden_floaty_keeps_its_stage_place() {
+        let scene = Sight::new();
+        let mut layer = FloatyLayer::default();
+        let id = sight_icon(&mut layer, &scene);
+        layer.pass(0.1, &scene);
+        scene.front.set(false);
+        scene.shift.set(3.0);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.hide_ids, [id]);
+        assert_eq!(sent_stage(&b, id), None, "not dirty");
+        assert_eq!(layer.floaties[&id].stage, (5.0, 50.0, 10.0), "kept");
+        scene.front.set(true);
+        assert_eq!(sent_stage(&layer.pass(0.1, &scene), id), Some((8.0, 50.0, 10.0)));
+    }
+
     /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): a line is its speaker's ambient message, the entry's line before it
     /// removed; a voiced line shows only with the subtitles above 1; `EndEntry` (0x006FF020) removes the line's floaty.
     #[test]
@@ -4335,6 +4683,9 @@ mod tests {
         fn distance(&self, at: Vec3) -> f32 {
             self.0.distance(at)
         }
+        fn in_sight(&self, _owner: u32, _at: Vec3) -> bool {
+            true
+        }
         fn mode_shows(&self) -> bool {
             true
         }
@@ -4455,6 +4806,9 @@ mod tests {
         }
         fn distance(&self, _at: Vec3) -> f32 {
             0.0
+        }
+        fn in_sight(&self, _owner: u32, _at: Vec3) -> bool {
+            true
         }
         fn mode_shows(&self) -> bool {
             true
