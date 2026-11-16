@@ -432,6 +432,63 @@ pub fn set_tattoo_intensity(tattoo: f32, tattoos: &[TattooEntry]) -> Option<i32>
     )
 }
 
+/// The Tattoo slider's value the editor's reset leaves (+0x280, in the 200 bytes from +0x1F8 `ResetMorphEditor` 0x00808040
+/// clears), which a preset's load moves the tattoo from.
+pub const RESET_TATTOO: f32 = 0.0;
+/// The tattoo intensity the editor's reset leaves (+0x288 made 1 by `ResetMorphEditor` 0x00808040), which a preset's load
+/// gives its tattoo.
+pub const RESET_TATTOO_INTENSITY: f32 = 1.0;
+/// The Tattoo slider's value a preset's load gives a hero [`default_tattoo`] marks: the list's entry 1 (`SetTattoo(1.0)`,
+/// the `FLD1` before the call at 0x0080AAF7).
+pub const DEFAULT_TATTOO: f32 = 1.0;
+
+/// The tattoo list's entry at a Tattoo slider's value, as `SetTattoo` (0x008039B0) and `SetTattooIntensity` pick it: the
+/// value cut to a whole number (the control word's rounding bits set to truncate, 0x00803A3C, for the `FISTP` at
+/// 0x00803A4B), its low dword compared with the list's count unsigned (`JNC` 0x00803A66): a negative value or one past the
+/// end gives the default entry (`DAT_00C3955C`, a static zero-filled: no mask, component 0).
+fn tattoo_at(value: f32, tattoos: &[TattooEntry]) -> (&str, i32) {
+    let cut = value.trunc();
+    // The f32 range of i64: [-2^63, 2^63); outside it, or NaN, the integer indefinite.
+    let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
+        cut as i64
+    } else {
+        FISTP_INDEFINITE
+    };
+    let at = whole as u32;
+    tattoos
+        .get(at as usize)
+        .map_or(("", TATTOO_DEFAULT_COMPONENT), |e| (e.mask.as_str(), e.component))
+}
+
+/// `GUI::GUIPaperdoll::SetTattoo` (0x008039B0): the Tattoo slider moved from `was` (+0x280) to `value`, with the tattoo
+/// intensity `intensity` (+0x288), as edits to the recipe. With an empty tattoo list (0x00803A06, 0x00803A13) the value is
+/// only kept and nothing is edited. Else, in the exe's order:
+/// - the old tattoo's component of FaceM1's [`TATTOO_PARAMETERS`] set to 0 (`SetMorphMaterialFloat` 0x008029A0 at
+///   0x00803AB9);
+/// - the value kept (0x00803AF2) and the new tattoo's mask made FaceM1's [`TATTOO_MASK`] (`SetMorphTexture` 0x00802870 at
+///   0x00803B72), the empty name for none;
+/// - where that mask is not empty (its length, +0x14 of the entry, at 0x00803BE5), the new tattoo's component set to the
+///   intensity (0x00803C34).
+///
+/// Each tattoo is the list's entry at its value as [`tattoo_at`] picks it. The caller keeps the value and then queues a head
+/// update (`QueueMorphUpdate` 0x00802BF0 at 0x00803C60) where the list has an entry; the token the paperdoll's +0x154 holds,
+/// `value != 0` (its slot 0x54, 0x008039FC), is `Paperdoll.HasTattoo`, read from the slider (interface tree).
+pub fn set_tattoo(was: f32, value: f32, intensity: f32, tattoos: &[TattooEntry]) -> Vec<Edit> {
+    if tattoos.is_empty() {
+        return Vec::new();
+    }
+    let (_, old) = tattoo_at(was, tattoos);
+    let (mask, component) = tattoo_at(value, tattoos);
+    let mut edits = vec![
+        Edit::Value(FACE_NODE, TATTOO_PARAMETERS, old, 0.0),
+        Edit::Texture(FACE_NODE, TATTOO_MASK, mask.to_owned()),
+    ];
+    if !mask.is_empty() {
+        edits.push(Edit::Value(FACE_NODE, TATTOO_PARAMETERS, component, intensity));
+    }
+    edits
+}
+
 /// The tint slots the tattoo colour fills (`GUIPaperdoll::SetTattooColor`, 0x00804F60: its entry of `tattoo_colors` into four
 /// slots, +0xA8, +0xC4, +0xE0 and +0xFC of the recipe's tints, 0x1C each): 6 to 9. (DAOLib dev/CHARGEN.md says three, 6 to 8;
 /// the code writes four.)
@@ -1564,6 +1621,116 @@ mod tests {
         // A value past the 64-bit integers is the indefinite too, and 2^32's low dword is 0.
         assert_eq!(set_tattoo_intensity(1e20, &list), Some(10));
         assert_eq!(set_tattoo_intensity(4_294_967_296.0, &list), Some(10));
+    }
+
+    /// A tattoo list: entry 0 none, then mask M1 on component 2, M2 on component 3, M3 on component 1.
+    fn tattoos() -> Vec<TattooEntry> {
+        [("", 0), ("M1", 2), ("M2", 3), ("M3", 1)]
+            .iter()
+            .map(|(m, c)| TattooEntry {
+                mask: (*m).to_owned(),
+                component: *c,
+            })
+            .collect()
+    }
+
+    fn param(component: i32, value: f32) -> Edit {
+        Edit::Value(FACE_NODE, TATTOO_PARAMETERS, component, value)
+    }
+
+    fn mask(name: &str) -> Edit {
+        Edit::Texture(FACE_NODE, TATTOO_MASK, name.to_owned())
+    }
+
+    /// 0x00803A06, 0x00803A13: with no tattoo list the value is only kept; nothing is written.
+    #[test]
+    fn set_tattoo_with_an_empty_list_edits_nothing() {
+        assert!(set_tattoo(0.0, 1.0, 1.0, &[]).is_empty());
+        assert!(set_tattoo(2.0, 0.0, 0.5, &[]).is_empty());
+    }
+
+    /// 0x00803AB9: the old tattoo's component is set to 0 first.
+    #[test]
+    fn set_tattoo_zeroes_the_old_tattoos_component_first() {
+        let edits = set_tattoo(2.0, 1.0, 0.5, &tattoos());
+        assert_eq!(edits[0], param(3, 0.0));
+        let edits = set_tattoo(3.0, 0.0, 0.5, &tattoos());
+        assert_eq!(edits[0], param(1, 0.0));
+    }
+
+    /// 0x00803B72: the new tattoo's mask is set, the empty name for entry 0.
+    #[test]
+    fn set_tattoo_sets_the_new_mask_even_when_empty() {
+        assert_eq!(set_tattoo(0.0, 2.0, 0.5, &tattoos())[1], mask("M2"));
+        assert_eq!(set_tattoo(2.0, 0.0, 0.5, &tattoos())[1], mask(""));
+    }
+
+    /// 0x00803BE5, 0x00803C34: the intensity goes to the new tattoo's component only where its mask is not empty.
+    #[test]
+    fn set_tattoo_writes_the_intensity_only_with_a_mask() {
+        assert_eq!(
+            set_tattoo(1.0, 3.0, 0.5, &tattoos()),
+            vec![param(2, 0.0), mask("M3"), param(1, 0.5)]
+        );
+        assert_eq!(set_tattoo(1.0, 0.0, 0.5, &tattoos()), vec![param(2, 0.0), mask("")]);
+    }
+
+    /// 0x00803A3C, 0x00803AF8, 0x00803BAD: both places are cut to a whole number, not rounded.
+    #[test]
+    fn set_tattoo_truncates_the_places() {
+        assert_eq!(
+            set_tattoo(1.9, 2.9, 0.5, &tattoos()),
+            vec![param(2, 0.0), mask("M2"), param(3, 0.5)]
+        );
+        assert_eq!(set_tattoo(0.6, 0.9, 0.5, &tattoos()), vec![param(0, 0.0), mask("")]);
+    }
+
+    /// 0x00803A66, 0x00803B28, 0x00803BD7: a negative place or one past the end is the default entry (no mask, component
+    /// 0), by the unsigned comparison.
+    #[test]
+    fn set_tattoo_out_of_range_is_the_default_entry() {
+        assert_eq!(
+            set_tattoo(-1.0, 4.0, 0.5, &tattoos()),
+            vec![param(TATTOO_DEFAULT_COMPONENT, 0.0), mask("")]
+        );
+        assert_eq!(
+            set_tattoo(100.0, -2.0, 0.5, &tattoos()),
+            vec![param(TATTOO_DEFAULT_COMPONENT, 0.0), mask("")]
+        );
+    }
+
+    /// LoadHeadPresetFile's race rule (0x0080AAF7): a Dalish elf, from the reset's tattoo and intensity, wears the list's
+    /// entry 1 (UH_TAT_ED1_0T on component 2) at intensity 1, entry 0's component zeroed first.
+    #[test]
+    fn set_tattoo_from_the_reset_gives_the_dalish_elf_its_mark() {
+        assert!(default_tattoo(RACIAL_ELF, 1));
+        let list = tattoo_list(RACIAL_ELF, 1, &[]);
+        assert_eq!(
+            set_tattoo(RESET_TATTOO, DEFAULT_TATTOO, RESET_TATTOO_INTENSITY, &list),
+            vec![param(0, 0.0), mask("UH_TAT_ED1_0T"), param(2, 1.0)]
+        );
+    }
+
+    /// The same for a dwarf commoner: entry 1 is UH_PMT_001_0T on component 3.
+    #[test]
+    fn set_tattoo_from_the_reset_gives_the_dwarf_commoner_its_mark() {
+        assert!(default_tattoo(RACIAL_DWARF, 2));
+        let list = tattoo_list(RACIAL_DWARF, 2, &[]);
+        assert_eq!(
+            set_tattoo(RESET_TATTOO, DEFAULT_TATTOO, RESET_TATTOO_INTENSITY, &list),
+            vec![param(0, 0.0), mask("UH_PMT_001_0T"), param(3, 1.0)]
+        );
+    }
+
+    /// SetTattoo and SetTattooIntensity (0x00803C80) pick the same entry for a value: the intensity's component is the one
+    /// SetTattoo wrote it to.
+    #[test]
+    fn set_tattoo_and_set_tattoo_intensity_agree_on_the_entry() {
+        let list = tattoos();
+        for v in [1.0, 1.7, 2.2, 3.99] {
+            let edits = set_tattoo(0.0, v, 0.5, &list);
+            assert_eq!(edits.last(), Some(&param(set_tattoo_intensity(v, &list).unwrap(), 0.5)));
+        }
     }
 
     /// A tattoo colour list of plain names C0, C1, ... by place.

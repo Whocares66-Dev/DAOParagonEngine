@@ -102,7 +102,7 @@ pub fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
 /// What the editor's reset (core's [`reset_morph_editor`], 0x00808040) and the preset's load (`LoadHeadPresetFile`,
 /// 0x00809F50) leave in the recipe beyond the file: the reset's edits, read against what the file alone composes, then the
 /// load's race rule applied last: a Dalish elf and a dwarf commoner wear the first tattoo (`SetTattoo(1.0)`, 0x008039B0,
-/// with the intensity the reset gave, 1: the old entry's component set to 0, the mask in, its component 1).
+/// core's [`set_tattoo`] from the reset's value with the reset's intensity).
 pub fn loaded_edits(
     install: &Index,
     preset: &[u8],
@@ -116,10 +116,13 @@ pub fn loaded_edits(
     let file = made.as_ref().map(preset_head);
     let mut edits = reset_morph_editor(file.as_ref(), config.list("tattoo_colors", rg));
     let tattoos = tattoo_list(race, background, config.list("tattoos", rg));
-    if default_tattoo(race, background) && tattoos.len() > 1 {
-        edits.push(Edit::Value("FaceM1", TATTOO_PARAMETERS, tattoos[0].component, 0.0));
-        edits.push(Edit::Texture("FaceM1", TATTOO_MASK, tattoos[1].mask.clone()));
-        edits.push(Edit::Value("FaceM1", TATTOO_PARAMETERS, tattoos[1].component, 1.0));
+    if default_tattoo(race, background) {
+        edits.extend(set_tattoo(
+            RESET_TATTOO,
+            DEFAULT_TATTOO,
+            RESET_TATTOO_INTENSITY,
+            &tattoos,
+        ));
     }
     edits
 }
@@ -262,35 +265,21 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
             _ => {}
         }
     }
-    // The tattoo (SetTattoo 0x008039B0, SetTattooIntensity 0x00803C80): the old one's component back to 0, the new one's
-    // mask in, and where it has a mask its component takes the intensity; an intensity alone goes to the standing tattoo's
-    // component where the Tattoo slider stands at a tattoo (core's set_tattoo_intensity).
-    if moved(0x22).is_some() || moved(0x24).is_some() {
-        let at = |v: f32| {
-            tattoos
-                .get(v.round().max(0.0) as usize)
-                .cloned()
-                .unwrap_or(TattooEntry {
-                    mask: String::new(),
-                    component: 0,
-                })
-        };
-        let was = first(0x22).map_or(0.0, |s| s.stored);
-        let now = moved(0x22).unwrap_or(was);
-        let intensity = moved(0x24).or_else(|| first(0x24).map(|s| s.stored)).unwrap_or(1.0);
-        let tattoo = at(now);
-        if moved(0x22).is_some() {
-            p.set_value(face, TATTOO_PARAMETERS, at(was).component, 0.0);
-            p.set_texture(face, TATTOO_MASK, &tattoo.mask);
+    // The tattoo: a moved Tattoo slider through core's set_tattoo (SetTattoo 0x008039B0), with the intensity it stands at;
+    // an intensity alone goes to the standing tattoo's component where the Tattoo slider stands at a tattoo (core's
+    // set_tattoo_intensity, SetTattooIntensity 0x00803C80).
+    let was = first(0x22).map_or(RESET_TATTOO, |s| s.stored);
+    let intensity = moved(0x24)
+        .or_else(|| first(0x24).map(|s| s.stored))
+        .unwrap_or(RESET_TATTOO_INTENSITY);
+    if let Some(now) = moved(0x22) {
+        for edit in set_tattoo(was, now, intensity, &tattoos) {
+            apply_edit(&edit, &mut p);
         }
-        let intensity_goes = if moved(0x22).is_some() {
-            (!tattoo.mask.is_empty()).then_some(tattoo.component)
-        } else {
-            set_tattoo_intensity(now, &tattoos)
-        };
-        if let Some(component) = intensity_goes {
-            p.set_value(face, TATTOO_PARAMETERS, component, intensity);
-        }
+    } else if moved(0x24).is_some()
+        && let Some(component) = set_tattoo_intensity(was, &tattoos)
+    {
+        p.set_value(face, TATTOO_PARAMETERS, component, intensity);
     }
     // What the build takes out of the recipe and sets in it (core's build_morph_recipe, 0x00809980): a beard's jaw and chin
     // targets through `SetSliderTargetWeight` with keep false ([`slider_target`]), then the gender's setters.
