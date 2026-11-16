@@ -15447,3 +15447,5 @@ gog,decision,note
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x0056fa20,replaced,"GraphicsStructures::Morph::Write: the head morph written as a file is DAOLib's core::morph::Write, reached through dl_morph_write (HeadPreset::compose_file); DAOLib owns the format, as for its two writers 0x0056f1b0 and 0x0056cef0"
+0x004db240,replaced,"Gff4::BlockRef::IsFieldUnset: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0067bad0,replaced,"Gff4::BlockRef::SetListElementDword: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
