@@ -886,7 +886,10 @@ impl CharData {
     }
 }
 
-/// What a character file holds, as the reader gets it from the format (`ReadCharFile`'s source).
+/// What `ReadCharFile` (0x007BA7F0) reads of a character file, its root's struct 0x3D0F5: the gender byte (0x3D0F6), the
+/// race, class and background dwords (0x3D0F7 to 0x3D0F9), the name (0x3D0FC), the attribute structs (list 0x3D0FA,
+/// each id 0x3D0FE and points 0x3D0FF), the ability dwords (list 0x3D0FB) and the portrait floats (list 0x3D100); a field
+/// the file lacks reads as 0 or empty. Not the preset's name (0x3D0FD), which the reader does not ask for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CharFields {
     pub gender: u8,
@@ -898,7 +901,6 @@ pub struct CharFields {
     pub attributes: Vec<(u32, i32)>,
     pub abilities: Vec<u32>,
     pub portrait: Vec<f32>,
-    pub preset: String,
     /// The name the file was read by, which the reader keeps as the record's `Filename` (0x007BADD0).
     pub filename: String,
 }
@@ -943,7 +945,9 @@ impl CharData {
             attribute_points: fields.attributes.iter().map(|(_, points)| *points).collect(),
             abilities,
             portrait,
-            preset: fields.preset,
+            // The reader reads no preset name (no field 0x3D0FD among those it asks for): the record keeps the one its
+            // constructor made empty. `LoadHeadFromCharFile` (0x007B4210) reads that field from the file itself.
+            preset: String::new(),
             filename: fields.filename,
         }
     }
@@ -1949,9 +1953,10 @@ mod tests {
         assert_eq!(picks.attributes().map(|a| a.0).collect::<Vec<_>>(), [2, 4]);
     }
 
-    /// A character written and read back is the same character, with the reader's one quirk: a portrait float equal to
-    /// an earlier one is dropped and the rest shift down (0x007BA7F0), so a seeded character whose seven values repeat has
-    /// no portrait to put on the screen. Abilities are listed once.
+    /// A character written and read back is the same character, with the reader's quirks: a portrait float equal to an
+    /// earlier one is dropped and the rest shift down (0x007BA7F0), so a seeded character whose seven values repeat has no
+    /// portrait to put on the screen; abilities are listed once; and the preset name the writer put in field 0x3D0FD is
+    /// not read back, the record keeping the constructor's empty one.
     #[test]
     fn a_written_character_reads_back_but_for_repeated_floats() {
         let picks = {
@@ -1991,10 +1996,17 @@ mod tests {
                 .collect(),
             abilities: written.abilities.clone(),
             portrait: written.portrait.clone(),
-            preset: written.preset.clone(),
             filename: written.filename.clone(),
         });
-        assert_eq!(read, written);
+        assert_eq!(written.preset, "HM_CPS_P01.mop");
+        assert_eq!(read.preset, "");
+        assert_eq!(
+            read,
+            CharData {
+                preset: String::new(),
+                ..written.clone()
+            }
+        );
         assert_eq!(read.seeded_portrait(), Some(portrait));
         let flat = CharData::from_read(CharFields {
             portrait: vec![0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.5],
@@ -3585,6 +3597,84 @@ mod tests {
         assert_eq!(d.count("Gender"), None);
     }
 
+    /// `ReadCharFile` (0x007BA7F0): the gender byte, race, class, background and name are set as read, unchanged
+    /// (slot +0x54 at 0x007BA914, 0x007BA94D, 0x007BA986, 0x007BA9C5, 0x007BAA0A).
+    #[test]
+    fn read_char_file_0x007ba7f0_takes_the_single_fields_as_read() {
+        let read = CharData::from_read(CharFields {
+            gender: 2,
+            race: 7,
+            class: 9,
+            background: 11,
+            name: "Ana Maria".into(),
+            ..CharFields::default()
+        });
+        assert_eq!(
+            (read.gender, read.race, read.class, read.background, read.name.as_str()),
+            (2, 7, 9, 11, "Ana Maria")
+        );
+    }
+
+    /// `ReadCharFile` (0x007BA7F0): each attribute struct pushes its id and its points side by side in the file's order,
+    /// with no IndexOf before the pushes (0x007BAB69, 0x007BABA0), so a repeated id and repeated points are both kept.
+    #[test]
+    fn read_char_file_0x007ba7f0_pushes_every_attribute_pair_repeats_too() {
+        let read = CharData::from_read(CharFields {
+            attributes: vec![(3, 2), (1, 2), (3, 5)],
+            ..CharFields::default()
+        });
+        assert_eq!(read.attribute_ids, [3, 1, 3]);
+        assert_eq!(read.attribute_points, [2, 2, 5]);
+    }
+
+    /// `ReadCharFile` (0x007BA7F0): an ability is pushed only where the list does not hold it yet (IndexOf at 0x007BAC9A,
+    /// push at 0x007BACAB): later repeats go, the order of first sight stays.
+    #[test]
+    fn read_char_file_0x007ba7f0_lists_each_ability_once_in_first_order() {
+        let read = CharData::from_read(CharFields {
+            abilities: vec![9, 4, 9, 7, 4],
+            ..CharFields::default()
+        });
+        assert_eq!(read.abilities, [9, 4, 7]);
+    }
+
+    /// `ReadCharFile` (0x007BA7F0): a portrait float equal to one already held is dropped (IndexOf at 0x007BAD76, push at
+    /// 0x007BAD87), and those after it shift down; a value first seen late is still kept.
+    #[test]
+    fn read_char_file_0x007ba7f0_drops_a_repeated_portrait_float() {
+        let read = CharData::from_read(CharFields {
+            portrait: vec![0.5, 0.25, 0.5, 1.0, 0.25, 2.0, 0.5],
+            ..CharFields::default()
+        });
+        assert_eq!(read.portrait, [0.5, 0.25, 1.0, 2.0]);
+    }
+
+    /// `ReadCharFile` (0x007BA7F0) asks for no field 0x3D0FD: the record read has the empty preset its constructor made,
+    /// whatever the file holds there (the field is `LoadHeadFromCharFile`'s, 0x007B4210).
+    #[test]
+    fn read_char_file_0x007ba7f0_reads_no_preset() {
+        let read = CharData::from_read(CharFields {
+            name: "A".into(),
+            filename: "a.chr".into(),
+            ..CharFields::default()
+        });
+        assert_eq!(read.preset, CharData::default().preset);
+        assert!(read.preset.is_empty());
+    }
+
+    /// `ReadCharFile` (0x007BA7F0): a file with none of the three lists (the list reader null, 0x007BAA4F, 0x007BAC2F,
+    /// 0x007BAD0B) leaves each list of the fresh record empty, as made.
+    #[test]
+    fn read_char_file_0x007ba7f0_a_file_without_lists_leaves_them_empty() {
+        let read = CharData::from_read(CharFields {
+            gender: 1,
+            ..CharFields::default()
+        });
+        assert!(read.attribute_ids.is_empty() && read.attribute_points.is_empty());
+        assert!(read.abilities.is_empty() && read.portrait.is_empty());
+        assert_eq!(read.count("Abilities"), Some(0));
+    }
+
     /// 0x007B7A60 with `ReadCharFile` (0x007BA7F0): the reader puts the name the file was read by in the `Filename` the
     /// constructor made empty (0x007BADD0); the record the writer makes has none.
     #[test]
@@ -4327,7 +4417,6 @@ mod tests {
             attributes: vec![(1, 4), (2, 5)],
             abilities: vec![10, 11],
             portrait: vec![0.5, 1.0],
-            preset: "p".into(),
             filename: format!("{name}.chr"),
         }
     }
