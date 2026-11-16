@@ -1395,6 +1395,51 @@ mod tests {
         Op::Const(Value::Resource(Arc::from(text)))
     }
 
+    /// FindOrCreateVariable (0x00703BF0): a record FindVariable (0x00702D50) finds is the one written (`JNZ` at
+    /// 0x00703C06 skips the create), whether or not the table may create.
+    #[test]
+    fn find_or_create_variable_0x00703bf0_writes_a_found_record() {
+        for declared_first in [true, false] {
+            let mut l = crate::world::Locals::default();
+            l.ints.declare("N".into(), 1);
+            store(&mut l.ints, "N".into(), 7, declared_first);
+            assert_eq!(l.ints.get("N"), Some(&7));
+            assert_eq!(l.ints.len(), 1);
+        }
+    }
+
+    /// FindOrCreateVariable (0x00703BF0) with create 0 (the setters' `PUSH 0x0`, e.g. 0x0066E520): a name the table
+    /// lacks is not made (`JZ` at 0x00703C0C), and the value is dropped.
+    #[test]
+    fn find_or_create_variable_0x00703bf0_makes_nothing_with_create_0() {
+        let mut l = crate::world::Locals::default();
+        store(&mut l.ints, "MISSING".into(), 7, true);
+        store(&mut l.commands, "MISSING".into(), crate::CommandData::default(), true);
+        assert!(!l.ints.contains_key("MISSING"));
+        assert!(l.commands.is_empty());
+    }
+
+    /// FindOrCreateVariable (0x00703BF0) with create set: a name the table lacks is made (CreateVariable 0x00703A00 at
+    /// 0x00703C12) and holds the value.
+    #[test]
+    fn find_or_create_variable_0x00703bf0_makes_a_missing_name_with_create() {
+        let mut l = crate::world::Locals::default();
+        store(&mut l.floats, "NEW".into(), 2.5, false);
+        assert_eq!(l.floats.get("NEW"), Some(&2.5));
+    }
+
+    /// FindOrCreateVariable (0x00703BF0) looks in the table of its type alone (FindVariable 0x00702D50 indexes
+    /// this + type * 0x10 at 0x00702D5C): a name declared only as an int is missing for a float, so with create 0 the
+    /// float set writes nothing and the int is untouched.
+    #[test]
+    fn find_or_create_variable_0x00703bf0_finds_by_type_alone() {
+        let mut l = crate::world::Locals::default();
+        l.ints.declare("N".into(), 3);
+        store(&mut l.floats, "N".into(), 1.5, true);
+        assert!(!l.floats.contains_key("N"));
+        assert_eq!(l.ints.get("N"), Some(&3));
+    }
+
     #[test]
     fn locals_and_tags() {
         let mut world = World::default();
