@@ -582,21 +582,38 @@ pub fn voice_female(world: &World) -> bool {
         .is_some_and(|l| l.state.get("gender") == Some(&VOICE_FEMALE_GENDER))
 }
 
-/// `Conversation::BuildVoiceOverName` (0x007F2B70): the voice event of a line of a bank, `<bank>/VO/<strref>` (the format at
-/// 0x007F2BEF) with `_f` where the party leader is a woman ([`voice_female`]) and the bank has that event
-/// (`SoundManager::EventExists`, 0x007F2C5E), else `_m`, which is not looked for.
+/// The suffix of a line's voice for a female party leader (the wide string at 0x00B2466C).
+pub const VOICE_SUFFIX_FEMALE: &str = "_f";
+/// The suffix of a line's voice otherwise (the wide string at 0x00B23654).
+pub const VOICE_SUFFIX_MALE: &str = "_m";
+
+/// What `BuildVoiceOverName` (0x007F2B70) writes: the voice's event path (`outEventPath`, 0x007F2CAA) and the line's name
+/// (`outLineName`, 0x007F2CF2), the strref in decimal (`FromUnsignedLong` 0x004C2840) with the same suffix: the name of the
+/// line's sample and of its face (`<line>.fxe`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceOverName {
+    pub event: String,
+    pub line: String,
+}
+
+/// `Conversation::BuildVoiceOverName` (0x007F2B70): the voice of a line of a bank, the event `<bank>/VO/<strref>` (the format at
+/// 0x007F2BEF) and the line `<strref>`, each with `_f` where the party leader is a woman ([`voice_female`]) and the bank has
+/// that event (`SoundManager::EventExists`, 0x007F2C5E), else with `_m`, which is not looked for.
 pub fn build_voice_over_name(
     bank: &str,
     strref: u32,
     leader_female: bool,
     event_exists: impl Fn(&str) -> bool,
-) -> String {
+) -> VoiceOverName {
     let base = format!("{bank}/VO/{strref}");
-    let female = format!("{base}_f");
-    if leader_female && event_exists(&female) {
-        female
+    let suffix = if leader_female && event_exists(&format!("{base}{VOICE_SUFFIX_FEMALE}")) {
+        VOICE_SUFFIX_FEMALE
     } else {
-        format!("{base}_m")
+        VOICE_SUFFIX_MALE
+    };
+    VoiceOverName {
+        event: format!("{base}{suffix}"),
+        line: format!("{strref}{suffix}"),
     }
 }
 
@@ -1803,20 +1820,122 @@ mod tests {
             }
         };
         assert_eq!(
-            build_voice_over_name("vo_bank", 123, true, exists(true)),
+            build_voice_over_name("vo_bank", 123, true, exists(true)).event,
             "vo_bank/VO/123_f"
         );
         assert_eq!(
-            build_voice_over_name("vo_bank", 123, true, exists(false)),
+            build_voice_over_name("vo_bank", 123, true, exists(false)).event,
             "vo_bank/VO/123_m"
         );
         assert_eq!(*asked.borrow(), ["vo_bank/VO/123_f", "vo_bank/VO/123_f"]);
         asked.borrow_mut().clear();
         assert_eq!(
-            build_voice_over_name("vo_bank", 123, false, exists(true)),
+            build_voice_over_name("vo_bank", 123, false, exists(true)).event,
             "vo_bank/VO/123_m"
         );
         assert!(asked.borrow().is_empty(), "a male leader's line asks for no event");
+    }
+
+    /// `BuildVoiceOverName` (0x007F2B70): the event path is `%ls/VO/%ld` (0x00B24674, formatted at 0x007F2BEF) with the
+    /// suffix after it.
+    #[test]
+    fn build_voice_over_name_0x007f2b70_formats_the_event_path() {
+        let name = build_voice_over_name("bhm100_jowan", 36451, false, |_| true);
+        assert_eq!(name.event, format!("bhm100_jowan/VO/36451{VOICE_SUFFIX_MALE}"));
+        let name = build_voice_over_name("bhm100_jowan", 7, true, |_| true);
+        assert_eq!(name.event, format!("bhm100_jowan/VO/7{VOICE_SUFFIX_FEMALE}"));
+    }
+
+    /// `BuildVoiceOverName` (0x007F2B70): the line name is the strref in decimal (`FromUnsignedLong` 0x004C2840, 0x007F2CCC),
+    /// no bank, with the event's own suffix (0x007F2CD1 pushes the same ESI).
+    #[test]
+    fn build_voice_over_name_0x007f2b70_names_the_line_with_the_events_suffix() {
+        let female = build_voice_over_name("b", 36454, true, |_| true);
+        assert_eq!(female.line, format!("36454{VOICE_SUFFIX_FEMALE}"));
+        assert!(female.event.ends_with(VOICE_SUFFIX_FEMALE));
+        let male = build_voice_over_name("b", 36454, true, |_| false);
+        assert_eq!(male.line, format!("36454{VOICE_SUFFIX_MALE}"));
+        assert!(male.event.ends_with(VOICE_SUFFIX_MALE));
+        assert_eq!(
+            build_voice_over_name("b", 4_000_000_000, false, |_| false).line,
+            "4000000000_m"
+        );
+    }
+
+    /// `BuildVoiceOverName` (0x007F2B70): `_f` only for a female leader (0x007F2C2A) whose `_f` event exists (0x007F2C5E), the
+    /// event asked being the `_f` one; any other way `_m`.
+    #[test]
+    fn build_voice_over_name_0x007f2b70_takes_f_only_where_its_event_exists() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let only = |event: &str| {
+            asked.borrow_mut().push(event.to_owned());
+            event == "b/VO/9_f"
+        };
+        let name = build_voice_over_name("b", 9, true, only);
+        assert_eq!(
+            name,
+            VoiceOverName {
+                event: "b/VO/9_f".into(),
+                line: "9_f".into()
+            }
+        );
+        assert_eq!(*asked.borrow(), ["b/VO/9_f"]);
+        let name = build_voice_over_name("b", 10, true, only);
+        assert_eq!(
+            name,
+            VoiceOverName {
+                event: "b/VO/10_m".into(),
+                line: "10_m".into()
+            }
+        );
+    }
+
+    /// `BuildVoiceOverName` (0x007F2B70): a party leader that is no creature (`GetCreatureById` null, 0x007F2C1F) or not
+    /// female asks for no event and names `_m`.
+    #[test]
+    fn build_voice_over_name_0x007f2b70_asks_nothing_for_a_male_or_missing_leader() {
+        let mut world = World::default();
+        assert!(!voice_female(&world), "no leader");
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let leader = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+        world.party_state.leader = leader;
+        world.get_mut(leader).unwrap().state.insert("gender", 1);
+        let asked = std::cell::Cell::new(false);
+        let name = build_voice_over_name("b", 3, voice_female(&world), |_| {
+            asked.set(true);
+            true
+        });
+        assert!(!asked.get());
+        assert_eq!(name.line, "3_m");
+        assert_eq!(name.event, "b/VO/3_m");
+    }
+
+    /// `BuildVoiceOverName` (0x007F2B70) reads the party leader alone (`GetParty` +0x1E8, 0x007F2C06): a female hero who does
+    /// not lead hears the male voice, a female leader the female one, whoever speaks.
+    #[test]
+    fn build_voice_over_name_0x007f2b70_follows_the_leader_not_the_hero() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let leader = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+        world.party_state.leader = leader;
+        world.get_mut(leader).unwrap().state.insert("gender", 1);
+        let hero = world.hero();
+        if let Some(h) = world.get_mut(hero) {
+            h.state.insert("gender", VOICE_FEMALE_GENDER);
+        }
+        assert_eq!(
+            build_voice_over_name("b", 1, voice_female(&world), |_| true).line,
+            "1_m"
+        );
+        world
+            .get_mut(leader)
+            .unwrap()
+            .state
+            .insert("gender", VOICE_FEMALE_GENDER);
+        assert_eq!(
+            build_voice_over_name("b", 1, voice_female(&world), |_| true).line,
+            "1_f"
+        );
     }
 
     /// 0x007F0C15 compares each record against the conversation's own +0x30, read from `this`: the player the start line

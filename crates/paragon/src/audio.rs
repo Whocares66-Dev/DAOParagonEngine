@@ -228,11 +228,18 @@ impl VoiceSource for InstallVoices {
         if bank.is_empty() || strref == u32::MAX {
             return None;
         }
-        let names = if female {
-            vec![format!("{strref}_f.wav"), format!("{strref}_m.wav")]
-        } else {
-            vec![format!("{strref}_m.wav")]
+        // `BuildVoiceOverName` (core's `build_voice_over_name`): the `_f` line where the leader is female and the bank has its
+        // event, which is its sample here (`<line>.wav`, the event path's last part); else `_m`, not looked for.
+        let sample_of = |line: &str| format!("{line}.wav");
+        let has = |name: &str| {
+            self.folders
+                .iter()
+                .any(|f| self.bank(f, bank).is_some_and(|b| b.find(name).is_some()))
         };
+        let chosen = paragon_core::conversation::playing::build_voice_over_name(bank, strref, female, |event| {
+            has(&sample_of(event.rsplit('/').next().unwrap_or(event)))
+        });
+        let names = [sample_of(&chosen.line)];
         for name in &names {
             for folder in &self.folders {
                 let Some(b) = self.bank(folder, bank) else { continue };

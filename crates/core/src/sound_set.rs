@@ -288,7 +288,7 @@ pub fn play_sound_set_voice(
     emitter_reverb: &str,
 ) -> SoundSetVoice {
     SoundSetVoice {
-        event: crate::conversation::playing::build_voice_over_name(set, strref, leader_female, event_exists),
+        event: crate::conversation::playing::build_voice_over_name(set, strref, leader_female, event_exists).event,
         stop_previous: force,
         reverb: emitter_reverb.to_owned(),
     }
