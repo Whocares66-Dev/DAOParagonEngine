@@ -8,12 +8,13 @@ use crate::render::vfx::emitter::EmitterSim;
 use bevy::mesh::Indices;
 use bevy::prelude::*;
 use paragon_core::emitter::blueprint::Emitter;
-use paragon_core::emitter::fill::evaluate_age_map;
+use paragon_core::emitter::splats::fill_splats;
 use paragon_core::splat_object_vertex_pool::splat_object_vertex_pool;
 
 /// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90): a slot of the vertex pool
 /// to each live splat, its uvs and triangles as the pool lays them out ([`splat_object_vertex_pool`] 0x00562760), the frame
-/// the record's, the colour the splat's own age map by the batch's multiplier, its alpha by the vertex's validity.
+/// the record's, the colour [`fill_splats`]' bytes (out of 255, as the vertex's D3DCOLOR is read). With no splats, or an
+/// age map that colours none, nothing is drawn.
 /// Written over the mesh's own buffer while the splats keep their count (`render::dynamic_mesh`, #400).
 pub(crate) fn draw_splats(
     sim: &EmitterSim,
@@ -25,7 +26,12 @@ pub(crate) fn draw_splats(
     let (Some((entity, handle)), Some(splat)) = (&sim.splat_mesh, emitter.splat.as_ref()) else {
         return;
     };
-    let want = if sim.splats.is_empty() {
+    let colours = if sim.splats.is_empty() {
+        None
+    } else {
+        fill_splats(&sim.splats, splat, sim.live.splat_colour)
+    };
+    let want = if colours.is_none() {
         Visibility::Hidden
     } else {
         Visibility::Inherited
@@ -35,19 +41,19 @@ pub(crate) fn draw_splats(
     {
         *v = want;
     }
-    if sim.splats.is_empty() {
+    let Some(colours) = colours else {
         return;
-    }
+    };
+    let colours: Vec<[f32; 4]> = colours
+        .into_iter()
+        .map(|c| c.map(|x| f32::from(x) / f32::from(u8::MAX)))
+        .collect();
     let pool = splat_object_vertex_pool(splat.samples_width, splat.samples_height, sim.splats.len() as u32);
-    let (mut positions, mut frames, mut colours) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut positions, mut frames) = (Vec::new(), Vec::new());
     for record in &sim.splats {
-        // The call at 0x0054023C.
-        let (colour, _, _) = evaluate_age_map(&splat.age_map, record.age * record.inv_life);
-        let colour = (Vec4::from_array(colour) * Vec4::from_array(sim.live.splat_colour)).clamp(Vec4::ZERO, Vec4::ONE);
-        for (place, valid) in &record.vertices {
+        for (place, _) in &record.vertices {
             positions.push(place.to_array());
             frames.push([record.frame, 0.0]);
-            colours.push([colour.x, colour.y, colour.z, colour.w * valid]);
         }
     }
     let n = positions.len();
@@ -156,23 +162,31 @@ mod tests {
         assert_eq!(frames, [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75]);
     }
 
+    /// A vertex's D3DCOLOR byte as the shader reads it: out of 255.
+    fn byte(n: u8) -> f32 {
+        f32::from(n) / 255.0
+    }
+
+    /// FillSplats 0x00540090: the vertex's colour is the splat's bytes (0.5, 0.25, 0.75 cut to 127, 63, 191) out of 255.
     #[test]
     fn a_vertex_keeps_its_splats_red_green_and_blue() {
         let emitter = splat_emitter(vec![key(0.0, [0.5, 0.25, 0.75, 1.0])]);
         let (_, colours) = drawn(&emitter, vec![record(0.0, 0.0, [1.0, 0.0, 1.0, 0.0])]);
         for c in colours {
-            assert_eq!(c[..3], [0.5, 0.25, 0.75]);
+            assert_eq!(c[..3], [byte(127), byte(63), byte(191)]);
         }
     }
 
+    /// SetSlotColor 0x00562C90: a vertex's alpha is the splat's alpha byte by its validity.
     #[test]
     fn a_vertexs_alpha_is_its_splats_by_its_validity() {
         let emitter = splat_emitter(vec![key(0.0, [1.0, 1.0, 1.0, 0.5])]);
         let (_, colours) = drawn(&emitter, vec![record(0.0, 0.0, [1.0, 0.0, 1.0, 0.0])]);
         let alphas: Vec<f32> = colours.iter().map(|c| c[3]).collect();
-        assert_eq!(alphas, [0.5, 0.0, 0.5, 0.0]);
+        assert_eq!(alphas, [byte(127), 0.0, byte(127), 0.0]);
     }
 
+    /// FillSplats 0x005401B2-0x005402F0: each slot holds its own splat's vertices, coloured by that splat's age.
     #[test]
     fn each_slot_holds_its_own_splats_vertices_and_colour() {
         // Black at birth to white at the life's end: a splat at half its life is grey.
@@ -184,7 +198,7 @@ mod tests {
             assert_eq!(*c, [0.0, 0.0, 0.0, 1.0]);
         }
         for c in &colours[4..] {
-            assert_eq!(*c, [0.5, 0.5, 0.5, 1.0]);
+            assert_eq!(*c, [byte(127), byte(127), byte(127), 1.0]);
         }
     }
 }

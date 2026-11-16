@@ -64,12 +64,12 @@ impl QuadBudget {
 pub type Colour = [f32; 4];
 
 /// Two colours' product, channel by channel (the fills' multiplier, 0x0056098A).
-fn times(a: Colour, b: Colour) -> Colour {
+pub(super) fn times(a: Colour, b: Colour) -> Colour {
     std::array::from_fn(|i| a[i] * b[i])
 }
 
 /// A colour with each channel held to 0..1, as a vertex's bytes take it.
-fn saturated(c: Colour) -> Colour {
+pub(super) fn saturated(c: Colour) -> Colour {
     c.map(|x| x.clamp(0.0, 1.0))
 }
 

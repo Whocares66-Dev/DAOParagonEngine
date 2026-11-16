@@ -2,6 +2,7 @@
 //! samples on the ground, aged with its emitter. The app draws them.
 
 use super::blueprint::Splat;
+use super::fill::{Colour, evaluate_age_map, saturated, times};
 use super::sim::{Lcg, ParticleScene};
 use crate::math::Vec3;
 
@@ -142,6 +143,57 @@ pub fn update_splats(records: &mut Vec<SplatRecord>, splat: &Splat, h: f32) {
         }
         true
     });
+}
+
+/// The inverse life a splat record holds when it has none to age by: the float at 0x00AE2E00, compared with the record's
+/// +0x24 at 0x005401C9. Such a splat is coloured as at its birth.
+const NO_INVERSE_LIFE: f32 = -1.0;
+
+/// The share of its life a splat is coloured at (`FillSplats` 0x005401C1-0x00540204): 0 for a record with no life
+/// ([`NO_INVERSE_LIFE`]), 1 for one aged below 0 (0x005401E3), else its age times its inverse life held to 1 at most
+/// (0x005401F4; one that is not a number is kept as it is).
+fn splat_life_share(record: &SplatRecord) -> f32 {
+    if record.inv_life == NO_INVERSE_LIFE {
+        0.0
+    } else if record.age < 0.0 {
+        1.0
+    } else {
+        let t = record.age * record.inv_life;
+        if t >= 1.0 { 1.0 } else { t }
+    }
+}
+
+/// A channel of a colour held to 0..1 as the vertex's byte takes it: times 255 (`Vector4f::Scaled` 0x0053DEC0 by the
+/// float at 0x00AF7EE0) and cut toward 0 (`CVTTSS2SI`, 0x00540285-0x005402AF).
+fn colour_byte(x: f32) -> u8 {
+    (x * f32::from(u8::MAX)) as u8
+}
+
+/// `GraphicsStructures::ObjectNodeEmitter::FillSplats` (0x00540090): each live splat's vertices' colours, as bytes of
+/// red, green, blue and alpha, the records' vertices in order. A splat's colour is its age map at its share of life
+/// ([`splat_life_share`]) times the batch's `colour_multiplier` (`EvaluateAgeMap` 0x005607C0 called at 0x0054023C),
+/// held to 0..1 (`Vector4f::Saturate` 0x0053DD70) and taken to bytes ([`colour_byte`]). Each of the slot's vertices takes
+/// those bytes, its alpha the splat's times the vertex's validity, cut toward 0 (`SetSlotColor` 0x00562C90,
+/// 0x00562D40-0x00562D49).
+///
+/// An age map with no keys colours none (the test at 0x00540173): `None`.
+pub fn fill_splats(records: &[SplatRecord], splat: &Splat, colour_multiplier: Colour) -> Option<Vec<[u8; 4]>> {
+    if splat.age_map.is_empty() {
+        return None;
+    }
+    Some(
+        records
+            .iter()
+            .flat_map(|record| {
+                let (colour, _, _) = evaluate_age_map(&splat.age_map, splat_life_share(record));
+                let [r, g, b, a] = saturated(times(colour, colour_multiplier)).map(colour_byte);
+                record
+                    .vertices
+                    .iter()
+                    .map(move |&(_, valid)| [r, g, b, (valid * f32::from(a)) as u8])
+            })
+            .collect(),
+    )
 }
 #[cfg(test)]
 mod tests {
@@ -606,5 +658,137 @@ mod tests {
         }
         assert_eq!(records.len(), MOST_SPLATS);
         assert_eq!(places(&records), [39.5, 49.5, 59.5, 69.5, 79.5]);
+    }
+
+    /// A splat record of `age` and `inv_life` whose vertices' validities are `valid`.
+    fn aged(age: f32, inv_life: f32, valid: &[f32]) -> SplatRecord {
+        SplatRecord {
+            age,
+            inv_life,
+            frame: 0.0,
+            vertices: valid.iter().map(|&v| (Vec3::ZERO, v)).collect(),
+        }
+    }
+
+    /// An age key of grey `level` in every channel at `life_elapsed`.
+    fn grey_key(life_elapsed: f32, level: f32) -> AgeKey {
+        AgeKey {
+            life_elapsed,
+            colour: [level; 4],
+            ..Default::default()
+        }
+    }
+
+    /// A splat whose age map runs from 0 at life -1 to 1 at life 3: at a share t, every channel is (t + 1) / 4.
+    fn ramp() -> Splat {
+        Splat {
+            age_map: vec![grey_key(-1.0, 0.0), grey_key(3.0, 1.0)],
+            ..small_splat()
+        }
+    }
+
+    /// The bytes of the one vertex of a splat of `age` and `inv_life` on [`ramp`], its multiplier 1.
+    fn ramp_bytes(age: f32, inv_life: f32) -> [u8; 4] {
+        fill_splats(&[aged(age, inv_life, &[1.0])], &ramp(), [1.0; 4]).unwrap()[0]
+    }
+
+    /// FillSplats 0x00540090, 0x005401C9: a record whose inverse life is the -1 of 0x00AE2E00 is coloured at share 0
+    /// whatever its age, not at its age times -1.
+    #[test]
+    fn a_splat_with_no_inverse_life_is_coloured_at_share_0() {
+        // Share 0: (0 + 1) / 4 = 0.25, byte 63; at -0.5 it would be 0.125, byte 31.
+        assert_eq!(ramp_bytes(0.5, NO_INVERSE_LIFE), [63; 4]);
+        assert_eq!(ramp_bytes(0.0, NO_INVERSE_LIFE), [63; 4]);
+    }
+
+    /// FillSplats 0x005401E3: an age below 0 is coloured at share 1, not at its age times its inverse life.
+    #[test]
+    fn a_splat_aged_below_0_is_coloured_at_share_1() {
+        // Share 1: 0.5, byte 127; at -0.5 it would be byte 31.
+        assert_eq!(ramp_bytes(-0.5, 1.0), [127; 4]);
+    }
+
+    /// FillSplats 0x005401E5-0x005401F4: the share is the age times the inverse life, held to 1 at most.
+    #[test]
+    fn a_splats_share_is_its_age_by_its_inverse_life_held_to_1() {
+        // 1 x 0.5 = 0.5: 0.375, byte 95.
+        assert_eq!(ramp_bytes(1.0, 0.5), [95; 4]);
+        // 1 exactly: 0.5, byte 127.
+        assert_eq!(ramp_bytes(2.0, 0.5), [127; 4]);
+        // 3 is held to 1, not read at 3 (byte 255).
+        assert_eq!(ramp_bytes(6.0, 0.5), [127; 4]);
+    }
+
+    /// FillSplats 0x0054023C: the age map's colour is times the batch's multiplier (EvaluateAgeMap 0x005607C0), channel by
+    /// channel.
+    #[test]
+    fn a_splats_colour_is_its_age_map_by_the_batchs_multiplier() {
+        let bytes = fill_splats(&[aged(1.0, 1.0, &[1.0])], &ramp(), [1.0, 0.5, 0.25, 2.0]).unwrap();
+        // 0.5 by each: 0.5, 0.25, 0.125, 1.0.
+        assert_eq!(bytes, [[127, 63, 31, 255]]);
+    }
+
+    /// Saturate 0x0053DD70 after the multiplier: each channel is held to 0..1 before it is a byte, so one past 1 is 255
+    /// and one below 0 is 0, not wrapped.
+    #[test]
+    fn a_splats_colour_is_held_to_0_to_1_after_the_multiplier() {
+        let bytes = fill_splats(&[aged(1.0, 1.0, &[1.0])], &ramp(), [4.0, -1.0, 3.0, 1.0]).unwrap();
+        assert_eq!(bytes, [[255, 0, 255, 127]]);
+    }
+
+    /// FillSplats 0x00540285-0x005402AF: a channel is times 255 and cut toward 0, not rounded.
+    #[test]
+    fn a_channel_is_cut_to_its_byte_not_rounded() {
+        let splat = Splat {
+            age_map: vec![AgeKey {
+                life_elapsed: 0.0,
+                colour: [0.5, 0.999, 0.003, 1.0],
+                ..Default::default()
+            }],
+            ..small_splat()
+        };
+        let bytes = fill_splats(&[aged(0.0, 1.0, &[1.0])], &splat, [1.0; 4]).unwrap();
+        // 127.5, 254.745, 0.765, 255.
+        assert_eq!(bytes, [[127, 254, 0, 255]]);
+    }
+
+    /// SetSlotColor 0x00562C90, 0x00562D40-0x00562D49: every vertex of a slot takes the splat's red, green and blue; its
+    /// alpha is the splat's alpha byte times its validity, so a vertex not shown is clear.
+    #[test]
+    fn a_vertexs_alpha_is_the_splats_by_its_validity() {
+        let splat = Splat {
+            age_map: vec![AgeKey {
+                life_elapsed: 0.0,
+                colour: [0.25, 0.5, 0.75, 0.5],
+                ..Default::default()
+            }],
+            ..small_splat()
+        };
+        let bytes = fill_splats(&[aged(0.0, 1.0, &[1.0, 0.0, 1.0, 0.0])], &splat, [1.0; 4]).unwrap();
+        assert_eq!(
+            bytes,
+            [
+                [63, 127, 191, 127],
+                [63, 127, 191, 0],
+                [63, 127, 191, 127],
+                [63, 127, 191, 0]
+            ]
+        );
+    }
+
+    /// FillSplats 0x005401B2-0x005402F0: each splat colours its own slot by its own age, the slots in the records' order.
+    #[test]
+    fn each_splat_colours_its_own_vertices_by_its_own_age() {
+        let records = [aged(1.0, 1.0, &[1.0, 1.0]), aged(0.0, 1.0, &[1.0, 1.0])];
+        let bytes = fill_splats(&records, &ramp(), [1.0; 4]).unwrap();
+        assert_eq!(bytes, [[127; 4], [127; 4], [63; 4], [63; 4]]);
+    }
+
+    /// FillSplats 0x00540173-0x00540181: an age map with no keys colours no splat.
+    #[test]
+    fn an_age_map_with_no_keys_colours_none() {
+        let splat = small_splat();
+        assert!(splat.age_map.is_empty());
+        assert_eq!(fill_splats(&[aged(0.0, 1.0, &[1.0])], &splat, [1.0; 4]), None);
     }
 }
