@@ -380,14 +380,15 @@ pub fn announce_money(world: &mut World, member: u32) {
     });
 }
 
-/// The follower state that lets the walk stop on an entry of -1 (`GetFollowerState` == 3, 0x0060EF64's `CMP EAX, 3`).
+/// The follower state that lets the walk stop on an entry of -1 (`GetFollowerState` at 0x0060EFE4, `CMP EAX, 0x3` at
+/// 0x0060EFE9): script.ldf's `FOLLOWER_STATE_UNAVAILABLE`.
 pub const WALK_STOPS_ON_FOLLOWER_STATE: i32 = 3;
 
 /// The next or previous of the list from the one given, wrapping; nothing where it is not in the list (`SelectAdjacentCharacter`
 /// 0x0060EE60). A step lands again on the next when the entry is one of the party's summons (`VectorContains` of `summons`, the
-/// party's +0x100, 0x0060EF1E); an entry of -1 is taken only when it is the selected creature or its follower state is
-/// [`WALK_STOPS_ON_FOLLOWER_STATE`] (0x0060EF64), any other entry at once. The exe loops until one is taken, for ever where none
-/// is; the walk here goes round the list once and gives none.
+/// party's +0x100, 0x0060EF64); an entry of -1 is taken only when it is the selected creature (0x0060EFBB) or its follower
+/// state is [`WALK_STOPS_ON_FOLLOWER_STATE`] (0x0060EFE9), any other entry at once (0x0060EF8A). The exe loops until one is
+/// taken (back to 0x0060EF34), for ever where none is; the walk here goes round the list once and gives none.
 pub fn adjacent_member(
     members: &[u32],
     from: u32,
@@ -1695,7 +1696,11 @@ mod tests {
             .state
             .insert(crate::creature_update::SUMMONED_CREATURE_ID, b as i32);
         assert_eq!(select_adjacent_character(&w, false, a, true), Some(hero));
-        assert_eq!(select_adjacent_character(&w, false, a, false), Some(hero));
+        assert_eq!(
+            select_adjacent_character(&w, false, hero, false),
+            Some(a),
+            "going back from the hero, the summon at the end is stepped over"
+        );
     }
 
     /// 0x0060EEAF: in camp the walk is the party's pool (+0x244), which holds a follower available but not in the active
