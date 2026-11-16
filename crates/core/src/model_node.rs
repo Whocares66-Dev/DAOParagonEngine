@@ -547,4 +547,40 @@ mod tests {
             assert_eq!(lod_of_band_unavailable(band, crate::MODEL_LEVELS), 0, "{band:?}");
         }
     }
+
+    /// `LodManager::LevelOrderRow` (0x0061702B-0x0061702E): a band 0 to 3 reads its own row of g_modelLodOrder, so the
+    /// levels a holder takes as its levels are made unavailable one by one come in that row's order (level 1, always
+    /// unavailable, skipped): band 0 0 1 2 3, band 1 1 0 2 3, band 2 2 1 0 3, band 3 3 2 1 0.
+    #[test]
+    fn level_order_row_0x00617020_a_band_reads_its_own_row() {
+        let rows = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
+        for (band, row) in rows.iter().enumerate() {
+            let mut mask = 0;
+            let mut taken = Vec::new();
+            while let Some(lod) = lod_level_from_band(Some(band as i32), mask) {
+                if (mask | crate::LEVEL_1_UNAVAILABLE) & level_bit(lod) != 0 {
+                    break; // none free: the band itself
+                }
+                taken.push(lod);
+                mask |= level_bit(lod);
+            }
+            let expected: Vec<usize> = row.iter().copied().filter(|&l| l != 1).collect();
+            assert_eq!(taken, expected, "band {band}");
+        }
+    }
+
+    /// `LodManager::LevelOrderRow` (0x00617024-0x00617029): no band (-1) reads band 0's row, so it takes band 0's level
+    /// under any unavailable levels that leave one of the row free.
+    #[test]
+    fn level_order_row_0x00617020_no_band_reads_band_0s_row() {
+        for mask in 0..=crate::MODEL_LEVELS {
+            if mask | crate::LEVEL_1_UNAVAILABLE == crate::MODEL_LEVELS {
+                continue; // none free: the band itself, -1 or 0
+            }
+            let row_0 = lod_level_from_band(Some(0), mask);
+            assert_eq!(lod_level_from_band(Some(-1), mask), row_0, "mask {mask:#x}");
+            assert_eq!(lod_level_from_band(None, mask), row_0, "mask {mask:#x}");
+        }
+        assert_eq!(lod_of_band(Some(-1)), 0);
+    }
 }
