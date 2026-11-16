@@ -917,6 +917,20 @@ mod tests {
         }
     }
 
+    /// `Input::DeviceStates::GetRawInputDevice` 0x004145A0: every caller gets the one raw input device (its slot in the
+    /// list, 0x004145E1), so the client point `OnWindowMessage` writes to it is the point the axes answer.
+    #[test]
+    fn get_raw_input_device_the_point_the_window_writes_is_the_one_the_axes_answer() {
+        let held = Held::default();
+        let (x, y) = (InputWord(0x3000_0000), InputWord(0x3000_0001));
+        let devices = Devices {
+            cursor: held_cursor_point(false, Some((12, 34))),
+            ..devices(&held, Modifiers::NONE)
+        };
+        assert_eq!(devices.state(x), Some(Answer::Int(12)));
+        assert_eq!(devices.state(y), Some(Answer::Int(34)));
+    }
+
     #[test]
     fn a_taken_key_leaves_its_old_action() {
         let mut keys = ActionKeys::default();
