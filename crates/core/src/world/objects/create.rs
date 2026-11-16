@@ -267,7 +267,9 @@ impl Functions<'_> {
     /// `CCArea::CreatePoolCreatures` (0x00687570, from the area load's step 5, 0x006C9186): for each pool of the area, each
     /// slot still empty gets a creature made from the template (`CreateObjectFromTemplate` type 6) at [`PARKING`], its id put
     /// in the slot, a pool reference ensured (0x0069FCC0), tagged `pool_<template><index>` and `SetActive(false)` (slot
-    /// 0x140), which makes it available (`World::set_active`). A template that does not load leaves its slot empty.
+    /// 0x140), which makes it available (`World::set_active`). A template that does not load leaves its slot empty. The
+    /// template, the reference's name and the tag's stem are the pool's key (the map node's string, copied at 0x0068762A):
+    /// the resource's text as `CreatePool` made it (`ResRef::ToString`, lower case), not as the script wrote it.
     pub fn create_pool_creatures(&mut self, area: u32) {
         for (name, slots) in self.world.empty_pool_slots(area) {
             for index in slots {

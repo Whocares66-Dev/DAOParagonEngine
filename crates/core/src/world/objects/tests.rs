@@ -1527,6 +1527,161 @@ fn a_pool_is_opened_empty_and_filled_at_the_load() {
     assert_eq!(f.world.ids().len(), count);
 }
 
+/// An area with a pool of `size` empty slots of `template`, opened in the loading mode as `CreatePool` (0x00687410) needs.
+fn area_with_pool(w: &mut World, template: &str, size: i32) -> u32 {
+    let area = area_with(w);
+    w.interface.game_mode = GameMode::Loading;
+    assert!(w.create_pool(area, template, size));
+    area
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): each empty slot (-1, 0x0068769F) gets a creature made from the pool's template
+/// (`CreateObjectFromTemplate(6, ...)`, 0x006876BB), its id written into the slot (0x0068770A).
+#[test]
+fn create_pool_creatures_0x00687570_fills_each_empty_slot_with_a_creature() {
+    let mut w = World::default();
+    let area = area_with_pool(&mut w, "wolf.utc", 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    f.create_pool_creatures(area);
+    let slots = f.world.pool(area, "wolf.utc").unwrap().to_vec();
+    assert_eq!(slots.len(), 2);
+    for id in &slots {
+        assert_ne!(*id, crate::world::pool::EMPTY_SLOT);
+        let o = f.world.get(*id).expect("made");
+        assert_eq!(o.kind, ObjectType::Creature);
+        assert_eq!(o.resref, "wolf");
+    }
+    assert_ne!(slots[0], slots[1]);
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): a slot holding an id is passed over (the JNZ at 0x006876A2): a member already
+/// there keeps its slot and its tag, and a second call makes nothing.
+#[test]
+fn create_pool_creatures_0x00687570_leaves_filled_slots_alone() {
+    let mut w = World::default();
+    let area = area_with_pool(&mut w, "wolf.utc", 1);
+    let member = w.add(ObjectType::Creature, "old_wolf", "wolf", area, Vec3::ZERO);
+    w.ensure_pool_ref(member, "wolf.utc");
+    w.add_pooled_object(area, member);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    f.create_pool_creatures(area);
+    let slots = f.world.pool(area, "wolf.utc").unwrap().to_vec();
+    assert_eq!(slots[1], member);
+    assert_eq!(f.world.get(member).unwrap().tag, "old_wolf");
+    let count = f.world.ids().len();
+    f.create_pool_creatures(area);
+    assert_eq!(f.world.ids().len(), count);
+    assert_eq!(f.world.pool(area, "wolf.utc").unwrap(), &slots[..]);
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): the creatures are made at (65505, 65505, 0) (0x00B07ECC at 0x006875B0, FLDZ at
+/// 0x006875CB).
+#[test]
+fn create_pool_creatures_0x00687570_makes_them_at_the_parking_place() {
+    let mut w = World::default();
+    let area = area_with_pool(&mut w, "wolf.utc", 1);
+    let mut f = Functions::new(&mut w);
+    f.create_pool_creatures(area);
+    let id = f.world.pool(area, "wolf.utc").unwrap()[0];
+    assert_eq!(f.world.get(id).unwrap().position, crate::world::pool::PARKING);
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): the pool reference is ensured (0x0069FCC0) with the pool's key, the map's text as
+/// `CreatePool` made it (`ResRef::ToString`, lower case), not the script's spelling; it is available.
+#[test]
+fn create_pool_creatures_0x00687570_names_the_reference_with_the_pools_key() {
+    let mut w = World::default();
+    let area = area_with_pool(&mut w, "Wolf.UTC", 1);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    f.create_pool_creatures(area);
+    let id = f.world.pool(area, "wolf.utc").unwrap()[0];
+    assert_eq!(
+        f.world.get(id).unwrap().creature.pool,
+        Some(crate::world::pool::PoolRef {
+            name: "wolf.utc".to_owned(),
+            available: true
+        })
+    );
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): the tag is `pool_`, the key less its last four characters
+/// (`ECString::Left(len - 4)` 0x004C30F0), and the slot's index (`SetTag` 0x00696590), counting the pool's slots.
+#[test]
+fn create_pool_creatures_0x00687570_tags_by_stem_and_slot_index() {
+    let mut w = World::default();
+    let area = area_with_pool(&mut w, "Wolf.utc", 3);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    f.create_pool_creatures(area);
+    let tags: Vec<String> = f
+        .world
+        .pool(area, "wolf.utc")
+        .unwrap()
+        .iter()
+        .map(|id| f.world.get(*id).unwrap().tag.clone())
+        .collect();
+    assert_eq!(tags, ["pool_wolf0", "pool_wolf1", "pool_wolf2"]);
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): each creature ends inactive (`SetActive(false)`, slot 0x140 at 0x00687792), and
+/// so available to `CreateObject` (0x00687830).
+#[test]
+fn create_pool_creatures_0x00687570_leaves_them_inactive_and_available() {
+    let mut w = World::default();
+    let area = area_with_pool(&mut w, "wolf.utc", 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    f.create_pool_creatures(area);
+    let slots = f.world.pool(area, "wolf.utc").unwrap().to_vec();
+    for id in &slots {
+        assert!(!f.world.get(*id).unwrap().active);
+        assert!(f.world.get_pool_available(*id));
+    }
+    assert_eq!(f.world.first_available_pooled(area, "wolf.utc"), Some(slots[0]));
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): a template that does not load (the factory's null, JZ at 0x006876C4) leaves its
+/// slots -1, and the walk goes on to the other pools.
+#[test]
+fn create_pool_creatures_0x00687570_leaves_a_slot_empty_when_the_template_does_not_load() {
+    let mut w = World::default();
+    let area = area_with_pool(&mut w, "bear.utc", 2);
+    assert!(w.create_pool(area, "wolf.utc", 1));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    f.create_pool_creatures(area);
+    assert_eq!(
+        f.world.pool(area, "bear.utc"),
+        Some(&[crate::world::pool::EMPTY_SLOT; 2][..])
+    );
+    let wolf = f.world.pool(area, "wolf.utc").unwrap()[0];
+    assert!(f.world.get(wolf).is_some());
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570): only the area's own map (`this`+0x1D0, 0x006875D7) is walked; another area's
+/// pool keeps its empty slots.
+#[test]
+fn create_pool_creatures_0x00687570_fills_only_the_areas_pools() {
+    let mut w = World::default();
+    let area = area_with_pool(&mut w, "wolf.utc", 1);
+    let other = w.add(ObjectType::Area, "other", "other", w.module(), Vec3::ZERO);
+    assert!(w.create_pool(other, "wolf.utc", 1));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    f.create_pool_creatures(area);
+    assert_ne!(
+        f.world.pool(area, "wolf.utc").unwrap()[0],
+        crate::world::pool::EMPTY_SLOT
+    );
+    assert_eq!(
+        f.world.pool(other, "wolf.utc"),
+        Some(&[crate::world::pool::EMPTY_SLOT][..])
+    );
+}
+
 /// A save's pool members rejoin the pool in the order the area loads them (`AddPooledObject` 0x00687360 appends once and fills
 /// no slot), with the availability byte they were saved with (0x405F; the reference's constructor 0x0069F870 leaves it true where
 /// the save has none); a pool already open is not reopened.

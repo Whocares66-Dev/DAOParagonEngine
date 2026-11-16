@@ -26,8 +26,8 @@ pub const EMPTY_SLOT: u32 = u32::MAX;
 /// Where `CCArea::CreatePoolCreatures` (0x00687570) makes its creatures (65505, 65505, 0): away from every area.
 pub const PARKING: Vec3 = Vec3::new(65505.0, 65505.0, 0.0);
 
-/// A creature's pool reference (`CCCreature` +0xB60, a `CreaturePool`): its pool's name, the resource as `CreatePool` was given it
-/// (`arl101cr_undead.utc`; a save keeps it, 0x405E, and so does `GetResRef` of a pooled creature, whose +0x1CC is the resref
+/// A creature's pool reference (`CCCreature` +0xB60, a `CreaturePool`): its pool's name, the pool's key as `CreatePool` made it
+/// ([`pool_key`], `arl101cr_undead.utc`; a save keeps it, 0x405E, and so does `GetResRef` of a pooled creature, whose +0x1CC is the resref
 /// `CreatePoolCreatures` made it from, 0x006A27B0), and whether it may be taken (+0x1C).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PoolRef {
@@ -39,10 +39,9 @@ pub struct PoolRef {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AreaPool {
     area: u32,
-    /// The pool's key ([`pool_key`]).
+    /// The pool's key ([`pool_key`]): the map's text, which `CreatePoolCreatures` (0x00687570) makes its creatures from, names
+    /// their pool references with and cuts their tags from.
     name: String,
-    /// The resource as given.
-    resource: String,
     slots: Vec<u32>,
 }
 
@@ -139,7 +138,6 @@ impl World {
         self.pools.push(AreaPool {
             area,
             name: key,
-            resource: name.to_owned(),
             slots: vec![EMPTY_SLOT; size as usize],
         });
         true
@@ -198,7 +196,6 @@ impl World {
                 self.pools.push(AreaPool {
                     area,
                     name: key,
-                    resource: name,
                     slots: Vec::new(),
                 });
                 self.pools.len() - 1
@@ -221,7 +218,8 @@ impl World {
     }
 
     /// The slots `CreatePoolCreatures` fills for an area, in the order it walks them: each pool of the area, in the order
-    /// the area's `StringMap` lists them ([`string_map_order`]), with its empty slots' indices.
+    /// the area's `StringMap` lists them ([`string_map_order`]), by its key (the node's string at +0x8, copied at 0x0068762A),
+    /// with its empty slots' indices.
     pub(crate) fn empty_pool_slots(&self, area: u32) -> Vec<(String, Vec<usize>)> {
         let pools: Vec<&AreaPool> = self.pools.iter().filter(|p| p.area == area).collect();
         let keys: Vec<String> = pools.iter().map(|p| p.name.clone()).collect();
@@ -230,7 +228,7 @@ impl World {
             .map(|i| pools[i])
             .map(|p| {
                 (
-                    p.resource.clone(),
+                    p.name.clone(),
                     p.slots
                         .iter()
                         .enumerate()
