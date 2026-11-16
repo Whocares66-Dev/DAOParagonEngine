@@ -1381,6 +1381,72 @@ mod tests {
         assert!(b.show_ids.is_empty());
     }
 
+    /// 0x00764A55-0x00764A62: a new plate's last-sent flags, healths and rank (+0x50..+0x5C) start at 0, so its first update
+    /// sends nothing for an owner whose numbers are all 0, and sends for one with any of them not 0.
+    #[test]
+    fn stats_floaty_init_0x00764a40_the_last_sent_numbers_start_at_0() {
+        let mut layer = FloatyLayer::default();
+        let scene = Plate::new(true);
+        scene.set(|s| {
+            s.flags = 0;
+            s.current = 0;
+            s.total = 0;
+            s.rank = 0;
+        });
+        plate(&mut layer, &scene);
+        assert!(layer.pass(0.1, &scene).stats_ids.is_empty(), "all 0: nothing to send");
+        let changes: [fn(&mut Stats); 4] = [|s| s.flags = 1, |s| s.current = 1, |s| s.total = 1, |s| s.rank = 1];
+        for (i, change) in changes.into_iter().enumerate() {
+            let mut layer = FloatyLayer::default();
+            let scene = Plate::new(true);
+            scene.set(|s| {
+                s.flags = 0;
+                s.current = 0;
+                s.total = 0;
+                s.rank = 0;
+            });
+            scene.set(change);
+            let id = plate(&mut layer, &scene);
+            assert_eq!(layer.pass(0.1, &scene).stats_ids, [id], "number {i} not 0: sent");
+        }
+    }
+
+    /// 0x00764A60-0x00764A69: made with announce set (AddFloaty's `Init(1, owner, id)`), the plate queues its create once,
+    /// with its id and the stats symbol, the kind less one.
+    #[test]
+    fn stats_floaty_init_0x00764a40_queues_its_create_with_the_stats_symbol() {
+        let mut layer = FloatyLayer::default();
+        let scene = Plate::new(true);
+        layer.set_stats_floaty(4, true);
+        let id = layer.stats[&4];
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.create_ids, [id]);
+        assert_eq!(b.create_symbols, [Kind::Stats.symbol()]);
+        assert_eq!(Kind::Stats.symbol(), 0);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.create_ids.is_empty(), "queued once");
+    }
+
+    /// 0x00764A50 (`Floaty::Init` 0x00764580): the plate has the owner it was given, is not shown until its own update shows
+    /// it, and never runs out (lifetime -1).
+    #[test]
+    fn stats_floaty_init_0x00764a40_starts_as_a_base_floaty() {
+        let mut layer = FloatyLayer::default();
+        let scene = Plate::new(true);
+        layer.set_stats_floaty(4, true);
+        let id = layer.stats[&4];
+        assert_eq!(layer.floaties[&id].owner, 4);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.show_ids.is_empty(), "not shown the frame it is made");
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [id], "shown by its update");
+        for _ in 0..5 {
+            let b = layer.pass(1000.0, &scene);
+            assert!(b.destroy_ids.is_empty(), "never runs out");
+        }
+        assert!(layer.floaties.contains_key(&id));
+    }
+
     /// 0x0063E5B0: a floaty is not placed the frame it is made; then an owner's messages stack from N (the oldest) to 1 (the
     /// newest), sent with their place, scale and alpha; nothing again until something changes; an expired one goes (hidden,
     /// destroyed) and the others' offsets follow.
