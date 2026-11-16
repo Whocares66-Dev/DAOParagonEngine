@@ -1090,7 +1090,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The handle is closed before the answer (~FileAccess at 0x006CB93D): the file can be written over and deleted after.
+    /// The handle is closed before the return (~FileAccess at 0x006CB93D): the file can be written over and deleted after.
     #[test]
     fn the_test_leaves_the_file_free() {
         let dir = scratch("free");
