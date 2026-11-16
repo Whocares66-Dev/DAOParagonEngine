@@ -41,10 +41,19 @@ pub fn advance_phase(has: [bool; DONE], phase: usize, held: bool) -> (usize, boo
     (next, in_duration && next == CESSATION && has[DURATION])
 }
 
-/// `GetStopMode` (0x007E9AD0) answering 1: a tree with an impact and no duration, a clip of no length counting as none.
-/// `seconds` is each phase's clip's length as its file gives it, 0 for a phase the tree lacks.
+/// The duration's animation row, vfxduration, whose length `GetStopMode` asks first (the push at 0x007E9AD1).
+const VFXDURATION_ROW: i32 = 0x1F5;
+/// The impact's animation row, vfximpact, asked once the duration has no length (the push at 0x007E9AE1).
+const VFXIMPACT_ROW: i32 = 0x1F6;
+
+/// `GetStopMode` (0x007E9AD0) answering 1 (else 2): a tree with an impact and no duration. Each is the clip's length in
+/// whole milliseconds (`CCCreature::AnimationLength` 0x00694E50 through `AnimBase::GetNodeLengthById` 0x00A5F7A0), so a
+/// clip of no length, or under a millisecond, counts as none: the duration's under 1 ms (the `JG` at 0x007E9ADF) and the
+/// impact's at least 1 ms (0x007E9AF4). `seconds` is each phase's clip's length as its file gives it, 0 for a phase the
+/// tree lacks (the exe's -1000 ms for a named row no tree has, `MISSING_NODE_MS`, is as short of a millisecond).
 pub fn impact_only(seconds: [f32; DONE]) -> bool {
-    seconds[DURATION] <= 0.0 && seconds[IMPACT] > 0.0
+    let ms = |row: i32, phase: usize| crate::animation::get_node_length_by_id(row, Some(seconds[phase]), true);
+    ms(VFXDURATION_ROW, DURATION) <= 0 && ms(VFXIMPACT_ROW, IMPACT) > 0
 }
 
 /// An effect's duration type for one that ends at once (`DurationType` 1).
@@ -409,6 +418,54 @@ impl EffectObjects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `GetStopMode` 0x007E9AD0: an impact of 1 ms or more and no duration, or a duration of 0, is impact-only (stop mode 1;
+    /// 0x007E9ADF not taken, 0x007E9AF4 taken).
+    #[test]
+    fn get_stop_mode_0x007e9ad0_an_impact_without_a_duration_is_impact_only() {
+        assert!(impact_only([0.0, 1.0, 0.0, 0.0]));
+        assert!(impact_only([2.0, 0.5, 0.0, 3.0]), "the cast and cessation not asked");
+        assert!(impact_only([0.0, 0.001, 0.0, 0.0]), "a single millisecond is a clip");
+    }
+
+    /// `GetStopMode` 0x007E9AD0: a duration of 1 ms or more is stop mode 2 whatever the impact (the JG at 0x007E9ADF).
+    #[test]
+    fn get_stop_mode_0x007e9ad0_a_duration_is_not_impact_only() {
+        assert!(!impact_only([0.0, 1.0, 2.0, 0.0]));
+        assert!(!impact_only([0.0, 0.0, 2.0, 0.0]));
+        assert!(!impact_only([0.0, 1.0, 0.001, 0.0]), "a single millisecond of duration");
+    }
+
+    /// `GetStopMode` 0x007E9AD0: neither an impact nor a duration of 1 ms or more is stop mode 2 (0x007E9AF4 not taken).
+    #[test]
+    fn get_stop_mode_0x007e9ad0_no_impact_and_no_duration_is_not_impact_only() {
+        assert!(!impact_only([0.0; DONE]));
+        assert!(!impact_only([1.0, 0.0, 0.0, 1.0]), "a cast and cessation alone");
+    }
+
+    /// `GetStopMode` 0x007E9AD0 through `AnimationLength` 0x00694E50, `GetNodeLengthById` 0x00A5F7A0 and `GetLengthMs`
+    /// 0x00A38ED0: lengths are whole milliseconds, truncated, so a clip under 1 ms is none.
+    #[test]
+    fn get_stop_mode_0x007e9ad0_a_clip_under_a_millisecond_is_none() {
+        assert!(
+            impact_only([0.0, 1.0, 0.0009, 0.0]),
+            "a duration under 1 ms counts as none"
+        );
+        assert!(
+            !impact_only([0.0, 0.0009, 0.0, 0.0]),
+            "an impact under 1 ms counts as none"
+        );
+    }
+
+    /// `GetStopMode` 0x007E9AD0: the TESTs at 0x007E9ADD and 0x007E9AED are signed, so a negative length (the
+    /// `MISSING_NODE_MS` of a named row no tree has) is no clip.
+    #[test]
+    fn get_stop_mode_0x007e9ad0_a_negative_length_is_no_clip() {
+        let missing = crate::cast::MISSING_NODE_MS as f32 / 1000.0;
+        assert!(impact_only([0.0, 1.0, missing, 0.0]));
+        assert!(!impact_only([0.0, missing, 0.0, 0.0]));
+        assert!(!impact_only([0.0, missing, missing, 0.0]));
+    }
 
     /// Fixture: a creature's object id.
     const WEARER: u32 = 0x10;
