@@ -565,7 +565,12 @@ impl Functions<'_> {
             GET_OBJECTS_IN_AREA => {
                 let area = m.pop_object()?;
                 let tag = m.pop_string()?; // 0x00672D3A, only for more than 1 argument (vm/functions.rs gives the empty default)
-                let ids: Vec<u32> = if tag.is_empty() {
+                // `GetAreaById` (0x005D5960, called at 0x00672D7B): an id that is no area (the module, any other object,
+                // none at all) answers null and the empty vector is pushed (`JZ` at 0x00672D82, then 0x00672DC0).
+                let is_area = self.world.get(area).is_some_and(|o| o.kind == ObjectType::Area);
+                let ids: Vec<u32> = if !is_area {
+                    Vec::new()
+                } else if tag.is_empty() {
                     // No tag: the area's own list, +0x690 (0x00672D8A: `objectVector = area + 0x690`), in its x order.
                     crate::world::creature::area_by_x(self.world, area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
                 } else if tag.encode_utf16().count() > crate::world::TAG_INDEX_UNITS {
@@ -1775,6 +1780,110 @@ mod tests {
         AoeData, Data, Functions, Machine, OBJECT_INVALID, ObjectType, Op, SafeProbe, SafeSearch, Script, Value, World,
     };
     use std::sync::Arc;
+
+    // `ScriptCommand::GetObjectsInAreaOrAOE` (0x00672CC0): GetObjectsInArea (707, 0x2C3) and GetCreaturesInAOE (337).
+    mod get_objects_in_area_or_aoe {
+        use super::super::OBJECTS;
+        use crate::math::Vec3;
+        use crate::script_commands::{GET_CREATURES_IN_AOE, GET_OBJECTS_IN_AREA};
+        use crate::test_support::call;
+        use crate::{AoeData, OBJECT_INVALID, ObjectType, Value, World};
+        use std::sync::Arc;
+
+        /// The objects of the one array the command pushed.
+        fn ids(got: &[Value]) -> Vec<u32> {
+            let [Value::Array(kind, items)] = got else {
+                panic!("{got:?}")
+            };
+            assert_eq!(*kind, OBJECTS);
+            items.iter().filter_map(Value::object).collect()
+        }
+
+        /// GetObjectsInArea(area, tag) as the hero runs it.
+        fn in_area(w: &mut World, area: u32, tag: &str) -> Vec<u32> {
+            let hero = w.hero();
+            ids(&call(
+                w,
+                hero,
+                GET_OBJECTS_IN_AREA,
+                &[Value::Object(area), Value::String(Arc::from(tag))],
+            ))
+        }
+
+        /// GetCreaturesInAOE(aoe) as the hero runs it.
+        fn in_aoe(w: &mut World, aoe: u32) -> Vec<u32> {
+            let hero = w.hero();
+            ids(&call(w, hero, GET_CREATURES_IN_AOE, &[Value::Object(aoe)]))
+        }
+
+        /// 0x00672D8A: with no tag the area's own list (+0x690), in its x order.
+        #[test]
+        fn get_objects_in_area_or_aoe_0x00672cc0_no_tag_lists_the_area_by_x() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+            let far = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(5.0, 0.0, 0.0));
+            let near = w.add(ObjectType::Placeable, "q", "q", area, Vec3::new(2.0, 0.0, 0.0));
+            w.add(ObjectType::Placeable, "p", "p", other, Vec3::ZERO);
+            assert_eq!(in_area(&mut w, area, ""), [near, far]);
+        }
+
+        /// 0x00672DAA (`GetObjectsInAreaByTag` 0x00601860): with a tag, the tagged objects of that area alone.
+        #[test]
+        fn get_objects_in_area_or_aoe_0x00672cc0_tag_lists_the_areas_tagged_objects() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+            let tagged = w.add(ObjectType::Placeable, "t", "p", area, Vec3::new(1.0, 0.0, 0.0));
+            w.add(ObjectType::Placeable, "u", "p", area, Vec3::ZERO);
+            w.add(ObjectType::Placeable, "t", "p", other, Vec3::ZERO);
+            assert_eq!(in_area(&mut w, area, "t"), [tagged]);
+            assert!(in_area(&mut w, area, "none").is_empty());
+        }
+
+        /// `GetAreaById` (0x005D5960) answers null for an id that is no area (`JZ` at 0x00672D82): an empty array, even
+        /// where objects carry that id as their area.
+        #[test]
+        fn get_objects_in_area_or_aoe_0x00672cc0_lists_nothing_for_an_id_that_is_no_area() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let holder = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            w.add(ObjectType::Item, "t", "i", holder, Vec3::ZERO);
+            w.add(ObjectType::Placeable, "t", "p", OBJECT_INVALID, Vec3::ZERO);
+            let module = w.module();
+            for id in [holder, module, OBJECT_INVALID, 0x7FFF_0000] {
+                assert!(in_area(&mut w, id, "").is_empty(), "{id:x}");
+                assert!(in_area(&mut w, id, "t").is_empty(), "{id:x}");
+            }
+        }
+
+        /// 0x00672E02 (`GetCreaturesInside` 0x007E5E60): the area's creatures listed in the area of effect, no other.
+        #[test]
+        fn get_objects_in_area_or_aoe_0x00672cc0_aoe_lists_the_creatures_inside() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::ZERO);
+            w.get_mut(aoe).unwrap().aoe = Some(AoeData::default());
+            let inside = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            w.get_mut(inside).unwrap().creature.regions.push(aoe);
+            w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
+            assert_eq!(in_aoe(&mut w, aoe), [inside]);
+        }
+
+        /// `GetAreaOfEffectObjectById` (0x005D5B90) null (`JZ` at 0x00672DF9): an empty array for an id that is no area of
+        /// effect, even one a creature's list holds.
+        #[test]
+        fn get_objects_in_area_or_aoe_0x00672cc0_aoe_lists_nothing_for_an_id_that_is_no_aoe() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            w.get_mut(c).unwrap().creature.regions.push(trigger);
+            assert!(in_aoe(&mut w, trigger).is_empty());
+            assert!(in_aoe(&mut w, area).is_empty());
+            assert!(in_aoe(&mut w, 0x7FFF_0000).is_empty());
+        }
+    }
 
     /// A host whose search answers `search`, and asserts the call is the handler's: reach 20.0 (0x00AE72FC), the throw-away
     /// mover's radius 0.5 (`SetRadius(0.5, -1)`) as the probe's half, creatureCheck 0 (no discs), no mover to except.
