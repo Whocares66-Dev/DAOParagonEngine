@@ -912,7 +912,8 @@ impl Machine {
     }
 
     /// Pops two operands and says whether they are equal, as EQUAL and NEQUAL compare them (0x00A30B18 to 0x00A30C1D):
-    /// cell by cell, each by its own tag, a string's or a resource's text without regard to ASCII case ([`same_cell`]).
+    /// cell by cell from the top down, each by its own tag ([`same_cell`]), stopping at the first pair that differs
+    /// (`CMP BL,1; JNZ` at 0x00A30B18), so a cell the comparison cannot take ends the run only when it is reached.
     fn same(&mut self, pair: Pair) -> Result<bool, String> {
         let cells = match pair {
             Pair::Structs(bytes) => usize::from(bytes / 4),
@@ -925,7 +926,13 @@ impl Machine {
             .checked_sub(cells * 2)
             .ok_or("a comparison past the stack")?;
         let (a, b) = self.stack[start..].split_at(cells);
-        let same = a.iter().zip(b).all(|(a, b)| same_cell(a, b));
+        let mut same = true;
+        for (a, b) in a.iter().zip(b).rev() {
+            if !same_cell(a, b)? {
+                same = false;
+                break;
+            }
+        }
         self.stack.truncate(start);
         Ok(same)
     }
@@ -1038,12 +1045,15 @@ impl Arith {
 /// and 0x00A30B98) is compared by `ECBase::ECString::EqualsNoCase` 0x004C0A50 (the CALL at 0x00A30BFE): the same length,
 /// then `WideEqualNoCase` 0x004C0350, which folds A to Z and no other letter. The compiler types a resource as a string,
 /// so one side may be a resource and the other a string (gen00tr_talk's `rDialogOverride != NONE`): the texts are
-/// compared whichever each is. Every other cell is compared by its value.
-fn same_cell(a: &Value, b: &Value) -> bool {
-    match (a, b) {
+/// compared whichever each is. An int, a float, an object and an engine structure are compared by value. A cell of
+/// any other tag, an array's among them, has no case: the tag less 0x10 is above 9 and the run ends with -648 (`JA
+/// 0x00A31BCF` at 0x00A30BAA), so no two arrays are ever compared by a script.
+fn same_cell(a: &Value, b: &Value) -> Result<bool, String> {
+    Ok(match (a, b) {
         (Value::String(a) | Value::Resource(a), Value::String(b) | Value::Resource(b)) => a.eq_ignore_ascii_case(b),
+        (_, Value::Array(tag, _)) => return Err(format!("a comparison of a cell tagged {tag:#x} (-648)")),
         _ => a == b,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -1625,6 +1635,61 @@ mod tests {
         Machine::default().run(&outer, &mut host).unwrap();
         assert_eq!(host.finished, 0);
         assert!(host.failed[0].what.contains("(-638)"), "{}", host.failed[0]);
+    }
+
+    /// An array is one lock however many cells name it: comparing an array's cell with a copy of itself, and storing
+    /// an array into itself, each meet the same array on both sides. The script's comparison never compares two
+    /// arrays: EQUAL has no case for an array's tag and ends the run with -648 (`JA 0x00A31BCF` at 0x00A30BAA) when
+    /// it reaches such a cell, and does not reach it when a cell above already differs (0x00A30B18). The array store
+    /// takes only a value of the array's element type (0x00A2ECA8), which an array never is, so the store of an array
+    /// into itself stores nothing and the run goes on.
+    #[test]
+    fn an_array_met_twice_is_compared_and_stored_without_waiting_on_itself() {
+        // A value's own equality (the tests' and the hosts'): the same array, an equal one, a different one.
+        let a = Value::array(0x40, vec![Value::Int(1)]);
+        let same = a.clone();
+        assert!(a == same && a == Value::array(0x40, vec![Value::Int(1)]));
+        assert!(a != Value::array(0x40, vec![Value::Int(2)]));
+        // struct { int[] a; } against a copy of itself: the array's cell is reached.
+        let (_, result) = run(vec![
+            Op::RsAdd(Kind::Array(0x40)),
+            Op::CpTopSp { offset: -4, size: 4 },
+            Op::Equal(Pair::Structs(4)),
+            Op::Retn,
+        ]);
+        assert!(result.unwrap_err().what.contains("(-648)"));
+        // struct { int[] a; int n; } with n differing: the top cells differ and the array's are not reached.
+        let (host, result) = run(vec![
+            Op::RsAdd(Kind::Array(0x40)),
+            Op::Const(Value::Int(1)),
+            Op::CpTopSp { offset: -8, size: 4 },
+            Op::Const(Value::Int(2)),
+            Op::Equal(Pair::Structs(8)),
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["0"]);
+        // a[0] = a.
+        let script = Arc::new(Script::assemble(
+            "store",
+            vec![
+                Op::RsAdd(Kind::Array(0x40)),
+                Op::CpTopSp { offset: -4, size: 4 },
+                Op::Const(Value::Int(0)),
+                Op::CpSpToAl { offset: -12, size: 4 },
+                Op::AbortScript,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Recorder::default()).unwrap();
+        assert_eq!(
+            machine.stack(),
+            [Value::array(0x40, vec![]), Value::array(0x40, vec![])]
+        );
     }
 
     #[test]
