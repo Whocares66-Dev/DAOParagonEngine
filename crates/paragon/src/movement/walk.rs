@@ -1668,7 +1668,10 @@ fn walk(
                 // `UpdateStrafeWeights` (0x00A6B9B0) reads the flags' strafe bits and weight (`ComputeMoveFlags` 0x00A6A0B0: the
                 // angle between the move direction, +0xF0, and the facing).
                 let weights = paragon_core::strafe::weights(flags.strafe());
-                let strafe_rate = walker.speed / set.clip_speed.max(0.01);
+                // `UpdatePlayRate` (0x00A6B5D0) with the strafe byte set: `ComputePlayRate` (0x00A6AA70) of the input's speed
+                // over Anim_CbtStrFSpeed (+0x28, 0x00A6AA7F), its two speeds the one combat speed (+0x38) and so no span.
+                let strafe_pair = (set.speed, set.clip_speed);
+                let strafe_rate = move_rate(anim_speed, strafe_pair, strafe_pair);
                 if strafing && let Some(clips) = transitions.as_deref_mut() {
                     // The first leaf is the main clip: the others weigh against it (`ClipSet`'s shares).
                     if clips.main() != Some(set.nodes[0]) {

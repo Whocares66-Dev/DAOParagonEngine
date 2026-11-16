@@ -34,20 +34,32 @@ pub fn eased_speed(speed: f32, pace: f32, dt: f32) -> f32 {
     speed + (pace - speed).clamp(-change, change)
 }
 
+/// How near the run speed the walk speed may be for `ComputePlayRate` (0x00A6AA70) to take the two as one, the run's rate
+/// alone: the float 1e-6 at 0x00B59AB8, compared with |run - walk| at 0x00A6AAF6.
+pub const PLAY_RATE_SPAN_EPSILON: f32 = 1e-6;
+
 /// The rate every leaf of the movement tree plays at for a speed (animmove, 0xA6AA70): below the walk
 /// speed over what the walk cycle covers, between the walk and run speeds a line from walk speed over
 /// walk cover to run speed over run cover, above the run speed over what the run covers. Each pair
 /// is a speed and the speed its cycle was authored at.
+///
+/// `ComputePlayRate` (0x00A6AA70) as `UpdatePlayRate` (0x00A6B5D0) asks it of the input's speed (+0x134): equal speeds (|run
+/// - walk| at most [`PLAY_RATE_SPAN_EPSILON`], 0x00A6AAFE) take the run's rate, as a combat tree's pairs (both its combat
+/// speeds) always do. The run and walk thresholds are each speed less [`RUN_SPEED_EPSILON`], taken in the FPU's register as
+/// `IsRunSpeed` takes it (`FSUB double` 0x00A6AB0F, 0x00A6AB45): above the run's the run's rate, under the walk's the walk's,
+/// at it or between the line, its fraction of the span taken first (0x00A6AB9B) and then times the rates' difference
+/// (0x00A6ABA7). The multiplier at +0x48 the rate is scaled by (0x00A6AB30) is only ever the constructor's 1 (0x00A69F25).
 pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
     let ((game_walk, anim_walk), (game_run, anim_run)) = (walk, run);
     let (kw, kr) = (game_walk / anim_walk.max(0.01), game_run / anim_run.max(0.01));
     let span = game_run - game_walk;
-    if span.abs() <= 1e-6 || speed > game_run - 1e-6 {
+    if span.abs() <= PLAY_RATE_SPAN_EPSILON || f64::from(speed) > f64::from(game_run) - RUN_SPEED_EPSILON {
         speed / anim_run.max(0.01)
-    } else if speed < game_walk - 1e-6 {
+    } else if f64::from(speed) < f64::from(game_walk) - RUN_SPEED_EPSILON {
         speed / anim_walk.max(0.01)
     } else {
-        kw + (kr - kw) * (speed - game_walk) / span
+        let along = (speed - game_walk) / span;
+        kw + along * (kr - kw)
     }
 }
 
@@ -2990,6 +3002,76 @@ mod tests {
         assert!((move_rate(1.5, walk, run) - 1.0).abs() < 1e-6);
         assert!((move_rate(3.5, walk, run) - 3.5 / 3.0).abs() < 1e-6);
         assert!((move_rate(7.0, walk, run) - 7.0 / 3.0).abs() < 1e-6);
+    }
+
+    /// `ComputePlayRate` 0x00A6AA70 from `UpdatePlayRate` 0x00A6B5D0, 0x00A6AB07..0x00A6AB1A: above the run speed less the
+    /// double 1e-6 (0x00AE09B0, subtracted in the FPU's register) the run's rate. Two floats under 4.5 is above 4.499999 as a
+    /// double, though not above the float that difference rounds to.
+    #[test]
+    fn update_play_rate_0x00a6b5d0_above_the_run_speed_less_the_epsilon_takes_the_runs_rate() {
+        let (walk, run) = ((1.5, 1.5), (4.5, 3.0));
+        assert_eq!(move_rate(6.0, walk, run), 2.0);
+        assert_eq!(move_rate(4.5, walk, run), 1.5);
+        let near = f32::from_bits(4.5f32.to_bits() - 2);
+        assert!(f64::from(near) > 4.5 - RUN_SPEED_EPSILON);
+        assert_eq!(move_rate(near, walk, run), near / 3.0);
+    }
+
+    /// 0x00A6AB45..0x00A6AB58: under the walk speed less the epsilon the walk's rate, speed / Anim_WalkSpeed.
+    #[test]
+    fn update_play_rate_0x00a6b5d0_under_the_walk_speed_takes_the_walks_rate() {
+        let (walk, run) = ((2.0, 4.0), (6.0, 3.0));
+        assert_eq!(move_rate(1.0, walk, run), 0.25);
+        assert_eq!(move_rate(0.0, walk, run), 0.0);
+        assert_eq!(move_rate(1.9, walk, run), 1.9 / 4.0);
+    }
+
+    /// 0x00A6AB75..0x00A6ABA9: at the walk speed or between, the line from walk / Anim_WalkSpeed to run / Anim_RunSpeed, the
+    /// speed's fraction of the span taken first and then times the rates' difference.
+    #[test]
+    fn update_play_rate_0x00a6b5d0_between_takes_the_line_fraction_first() {
+        let (walk, run) = ((1.7, 1.3), (5.9, 3.7));
+        let (kw, kr) = (1.7f32 / 1.3, 5.9f32 / 3.7);
+        assert_eq!(move_rate(1.7, walk, run), kw);
+        for speed in [2.3f32, 3.1, 4.4, 5.8] {
+            let along = (speed - 1.7) / (5.9 - 1.7);
+            assert_eq!(move_rate(speed, walk, run), kw + along * (kr - kw), "{speed}");
+        }
+    }
+
+    /// 0x00A6AAF6..0x00A6AB01: walk and run speeds within [`PLAY_RATE_SPAN_EPSILON`] (float 0x00B59AB8) of each other take the
+    /// run's rate whatever the speed, a speed under the walk's too.
+    #[test]
+    fn update_play_rate_0x00a6b5d0_equal_speeds_take_the_runs_rate() {
+        assert_eq!(PLAY_RATE_SPAN_EPSILON, 1e-6);
+        let walk_speed = 3.0f32;
+        let run_speed = f32::from_bits(walk_speed.to_bits() + 1);
+        assert!(run_speed - walk_speed <= PLAY_RATE_SPAN_EPSILON);
+        let (walk, run) = ((walk_speed, 1.0), (run_speed, 2.0));
+        assert_eq!(move_rate(1.0, walk, run), 0.5);
+        assert_eq!(move_rate(3.0, walk, run), 1.5);
+        assert_eq!(move_rate(8.0, walk, run), 4.0);
+    }
+
+    /// 0x00A6AA73..0x00A6AA98: in combat with no strafe both pairs are the combat speed (+0x38) and Anim_CbtSpeed (+0x2C), so
+    /// the rate is speed / Anim_CbtSpeed at any speed.
+    #[test]
+    fn update_play_rate_0x00a6b5d0_in_combat_is_speed_over_the_combat_clip_speed() {
+        let combat = (5.0, 4.0);
+        for speed in [0.0f32, 1.0, 5.0, 9.0] {
+            assert_eq!(move_rate(speed, combat, combat), speed / 4.0);
+        }
+    }
+
+    /// 0x00A6AA79..0x00A6AA7F: strafing (+0x6F) the leaves play at the input's speed / Anim_CbtStrFSpeed (+0x28), the pair's
+    /// game speed playing no part.
+    #[test]
+    fn update_play_rate_0x00a6b5d0_strafing_is_speed_over_the_strafe_clip_speed() {
+        for game_speed in [2.0f32, 3.5] {
+            let strafe = (game_speed, 2.5);
+            assert_eq!(move_rate(1.25, strafe, strafe), 0.5);
+            assert_eq!(move_rate(5.0, strafe, strafe), 2.0);
+        }
     }
 
     /// MoveUpdate 0x007A9130: the search block's settling and count restart (see [`search_block`]).
