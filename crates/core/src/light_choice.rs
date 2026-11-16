@@ -931,6 +931,14 @@ mod tests {
         );
     }
 
+    /// `Math::ReciprocalNR` (0x004CB49E-0x004CB4AC): the reciprocal of a reach of 0 is no number (`RCPSS` gives infinity,
+    /// infinity times 0 is NaN), so a Version 1 light of radius 0 on the body's centre of radius 0 scores NaN.
+    #[test]
+    fn score_0x0053d280_a_reach_of_0_scores_nan() {
+        let light = point(1, 0.0, 0.0);
+        assert!(point_light_score(&light, Vec3::ZERO, 0.0).is_nan());
+    }
+
     /// 0x0053D38C: a Version other than 0 or 1 is given no score, however near and bright.
     #[test]
     fn score_0x0053d280_another_version_scores_nothing() {
