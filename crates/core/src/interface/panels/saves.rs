@@ -1277,6 +1277,57 @@ mod tests {
         assert_eq!(newest_over_kinds(&saves).map(|e| e.at), Some(2));
     }
 
+    /// `GatherCharacterFolders` 0x006CF1B8 to 0x006CF230: the kinds are searched 0 to 3 with the newest carried, so of
+    /// saves as new, the earlier kind's is the folder's; a newer one of any kind wins.
+    #[test]
+    fn gather_character_folders_0x006ceff0_searches_the_kinds_in_order() {
+        let saves = [
+            slot_save(2, "QuickSave_1", 7),
+            slot_save(1, "AutoSave_1", 7),
+            slot_save(3, "PostCampaign_1", 7),
+        ];
+        assert_eq!(newest_over_kinds(&saves).map(|e| e.kind), Some(1));
+        let saves = [slot_save(0, "Slot_1", 7), slot_save(3, "PostCampaign_1", 8)];
+        assert_eq!(newest_over_kinds(&saves).map(|e| e.kind), Some(3));
+    }
+
+    /// 0x006CF239: a folder none of whose kinds found a save (the slot still -1) adds no record.
+    #[test]
+    fn gather_character_folders_0x006ceff0_leaves_out_a_folder_without_a_save() {
+        assert!(newest_over_kinds(&[]).is_none());
+        let only_dated_zero = [slot_save(0, "Slot_1", 0), slot_save(1, "AutoSave_1", 0)];
+        assert!(newest_over_kinds(&only_dated_zero).is_none());
+    }
+
+    /// 0x006CF10F to 0x006CF11F: each folder starts from no save and time 0, so a folder's newest is its own whatever
+    /// another folder's was.
+    #[test]
+    fn gather_character_folders_0x006ceff0_starts_each_folder_afresh() {
+        let first = [slot_save(0, "Slot_1", 9)];
+        let second = [slot_save(0, "Slot_1", 3)];
+        assert_eq!(newest_over_kinds(&first).map(|e| e.at), Some(9));
+        assert_eq!(newest_over_kinds(&second).map(|e| e.at), Some(3));
+    }
+
+    /// 0x006CF08C (`FindFiles` sorting): the folders are taken by name without regard to case, and each record keyed by
+    /// the folder's name, which `AddHero` (0x006CEA00) then places by its newest save's time, a tie after the one listed.
+    #[test]
+    fn gather_character_folders_0x006ceff0_takes_the_folders_by_name() {
+        let mut names: Vec<String> = ["morrigan", "Alistair", "Zevran", "bodahn"].map(String::from).into();
+        hero_folders(&mut names);
+        assert_eq!(names, ["Alistair", "bodahn", "morrigan", "Zevran"]);
+        let mut heroes = Vec::new();
+        for (name, at) in names.iter().zip([5, 5, 8, 1]) {
+            let hero = crate::views::HeroEntry {
+                folder: name.clone(),
+                ..Default::default()
+            };
+            add_hero(&mut heroes, at, hero);
+        }
+        let folders: Vec<&str> = heroes.iter().map(|(_, h)| h.folder.as_str()).collect();
+        assert_eq!(folders, ["morrigan", "Alistair", "bodahn", "Zevran"]);
+    }
+
     #[test]
     fn the_lists_run_newest_first_and_the_heroes_by_name() {
         let at = |at| SaveEntry {
