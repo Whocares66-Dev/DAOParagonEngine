@@ -1140,6 +1140,23 @@ mod tests {
         assert!(runs_in_load(false, FLAG_LOADING));
     }
 
+    /// DeliverTokens 0x00519B00: while the loading task runs, a movie whose scene lacks the loading flag (+0x24 bit 0x10) is
+    /// given nothing (0x00519B38 jumps past the rounds and the clearing).
+    #[test]
+    fn deliver_tokens_0x00519b00_skips_a_scene_without_the_loading_flag_while_loading() {
+        assert!(!runs_in_load(true, 0));
+        assert!(!runs_in_load(true, FLAG_MODAL));
+    }
+
+    /// DeliverTokens 0x00519B00: with the loading task's flag zero, or a scene with the loading flag, the tokens are delivered.
+    #[test]
+    fn deliver_tokens_0x00519b00_delivers_outside_a_load_or_for_a_loading_scene() {
+        assert!(runs_in_load(false, 0));
+        assert!(runs_in_load(false, FLAG_MODAL));
+        assert!(runs_in_load(true, FLAG_LOADING));
+        assert!(runs_in_load(true, FLAG_LOADING | FLAG_MODAL));
+    }
+
     /// HideMovie 0x00511990: the move (0x005119BD), then the step (0x005119D2), then SetActive(false) (0x005119DB), and
     /// nothing else: the movie is not finished or closed.
     #[test]
