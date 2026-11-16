@@ -2133,9 +2133,9 @@ mod tests {
     }
 
     /// The ability the order tests use.
-    const ABILITY: i32 = 200;
+    const ORDER_ABILITY: i32 = 200;
 
-    /// abi_base's row of [`ABILITY`] for the order: its TargetType, UseType, AutoTarget and AbilityType.
+    /// abi_base's row of [`ORDER_ABILITY`] for the order: its TargetType, UseType, AutoTarget and AbilityType.
     struct OrderRow {
         target_type: i32,
         use_type: i32,
@@ -2149,7 +2149,7 @@ mod tests {
 
     impl crate::world::game::Data for OrderRow {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::tables::TABLE_ABILITIES || row != ABILITY {
+            if table != crate::tables::TABLE_ABILITIES || row != ORDER_ABILITY {
                 return None;
             }
             match column {
@@ -2194,7 +2194,15 @@ mod tests {
         };
         let mut f = crate::vm::functions::Functions::new(w);
         f.data = Some(&data);
-        handle_message_perform_ability_message(&mut f, ABILITY, caster, OBJECT_INVALID, None, force_self, selected)
+        handle_message_perform_ability_message(
+            &mut f,
+            ORDER_ABILITY,
+            caster,
+            OBJECT_INVALID,
+            None,
+            force_self,
+            selected,
+        )
     }
 
     fn used_on(p: &PerformAbility) -> Option<u32> {
@@ -2216,11 +2224,11 @@ mod tests {
         )
     }
 
-    /// A cooldown on [`ABILITY`] for `who`, so `CanUseAbility` refuses it.
+    /// A cooldown on [`ORDER_ABILITY`] for `who`, so `CanUseAbility` refuses it.
     fn cool_down(w: &mut World, who: u32) {
         w.now = 1.0;
         w.get_mut(who).unwrap().creature.cooldowns.insert(
-            (ABILITY, String::new()),
+            (ORDER_ABILITY, String::new()),
             crate::combat::Cooldown {
                 end: 5.0,
                 duration: 4.0,
@@ -2318,10 +2326,10 @@ mod tests {
     fn perform_ability_message_0x00711b50_a_mode_on_is_used_on_the_caster() {
         let (mut w, caster, _, _) = order_world();
         w.interface.quickbars.insert(caster, Default::default());
-        w.get_mut(caster).unwrap().abilities.add_ability(ABILITY);
+        w.get_mut(caster).unwrap().abilities.add_ability(ORDER_ABILITY);
         w.get_mut(caster)
             .unwrap()
-            .set_ability_gui_attribute(true, true, ABILITY, 0);
+            .set_ability_gui_attribute(true, true, ORDER_ABILITY, 0);
         assert!(begun(&order(
             &mut w,
             (TARGET_HOSTILE, USE_TYPE_MODE, 0),
@@ -2331,7 +2339,7 @@ mod tests {
         )));
         w.get_mut(caster)
             .unwrap()
-            .set_ability_gui_attribute(true, true, ABILITY, 1);
+            .set_ability_gui_attribute(true, true, ORDER_ABILITY, 1);
         assert_eq!(
             used_on(&order(&mut w, (TARGET_HOSTILE, USE_TYPE_MODE, 0), caster, false, None)),
             Some(caster)
@@ -2406,10 +2414,10 @@ mod tests {
         let (mut w, caster, _, _) = order_world();
         let area = w.get(caster).unwrap().area;
         let item = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
-        w.get_mut(caster).unwrap().abilities.add_ability(ABILITY);
+        w.get_mut(caster).unwrap().abilities.add_ability(ORDER_ABILITY);
         w.now = 1.0;
         w.get_mut(caster).unwrap().creature.cooldowns.insert(
-            (ABILITY, "potion".into()),
+            (ORDER_ABILITY, "potion".into()),
             crate::combat::Cooldown {
                 end: 5.0,
                 duration: 4.0,
@@ -2424,7 +2432,7 @@ mod tests {
             };
             let mut f = crate::vm::functions::Functions::new(&mut w);
             f.data = Some(&data);
-            handle_message_perform_ability_message(&mut f, ABILITY, caster, item, None, false, None)
+            handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, item, None, false, None)
         };
         assert!(matches!(from(item), PerformAbility::Refused(_)));
         assert_eq!(used_on(&from(OBJECT_INVALID)), Some(caster));
