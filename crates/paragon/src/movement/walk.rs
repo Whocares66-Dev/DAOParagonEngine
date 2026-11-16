@@ -17,13 +17,13 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::SafeSearch;
 use paragon_core::movement::transition::{
-    EndsIn, Held, Kind, TurnClip, end_transition, enter_turn_in_place, fast_turn, restarts_start, start_row,
+    EndsIn, Held, Kind, NoMotion, TurnClip, end_transition, enter_turn_in_place, fast_turn, restarts_start, start_row,
     start_translation_scale, stop_translation_scale, turn_row, turns_left,
 };
 use paragon_core::movement::walkgrid::WalkGrid;
 use paragon_core::movement::{
-    FollowPathInput, Motion, MoveShare, aim_along_path, compute_move_flags, controller_ms, follow_path, move_rate,
-    ms_seconds, step_length, step_position,
+    FollowPathInput, Motion, MoveFlags, MoveShare, aim_along_path, compute_move_flags, controller_ms, follow_path,
+    move_rate, ms_seconds, step_length, step_position,
 };
 use std::sync::{Arc, RwLock};
 
@@ -1362,15 +1362,18 @@ fn walk(
             }
         }
 
-        // A start clip (mode 4) the controller no longer moves under (state 3 gives no move flags) falls to a stop unless the
-        // clip has locked it (`UpdateNoMotion` 0x00A6BCC0: `+0x6E` set by event 23 until event 24): the start is cut where the
-        // creature is and the stop clip played (`SetMode(8)` -> `EnterStop` 0x00A6AD50, from mode 4). A tap of a key shorter than
-        // the clip's first moments is a stop, not a whole start.
-        if walker.motion == Motion::Stopping
-            && !walker.start_locked
-            && walker.held.is_some_and(|h| h.kind == Kind::Start)
-            && root.is_some()
-        {
+        // The anim controller's `UpdateNoMotion` (0x00A6BCC0, core's `MovementController::update_no_motion`) where its `Update`
+        // (0x00A6BF00) finds no motion bit: in states 0 and 3, which give no move flags (`anim_move_flags`), with an anim
+        // controller (an animation player, as `update_anim_controller` asks). Its standing turn is the ask above, its fade
+        // `set_move_weights` below and its stop from the loops the stop entered above; the transitions it ends are here.
+        let no_motion = (player.is_some() && matches!(walker.motion, Motion::Idle | Motion::Stopping))
+            .then(|| walker.update_no_motion(in_combat && walker.strafe.is_some(), &MoveFlags::NONE));
+        let cut = walker.held;
+        // A start clip (mode 4) the controller no longer moves under falls to a stop unless the clip has locked it (`+0x6E`
+        // set by event 23 until event 24): the start is cut where the creature is and the stop clip played (`SetMode(8)` ->
+        // `EnterStop` 0x00A6AD50, from mode 4). A tap of a key shorter than the clip's first moments is a stop, not a whole
+        // start.
+        if no_motion == Some(NoMotion::Stop) && cut.is_some_and(|h| h.kind == Kind::Start) && root.is_some() {
             clear_transition(
                 &mut commands,
                 entity,
@@ -1393,6 +1396,29 @@ fn walk(
             );
             walker.finish_path();
             moving = false;
+        }
+        // A stop or turn clip (mode 8 or 0x10) held while the controller has gone to state 0 (a walk dropped, a turn's command
+        // ended, a creature not drawn that ended its stop or turn at once) is let go for the pause (`SetMode(1)`:
+        // `OnEnterIdleMode` 0x00A6B6C0, `ClearTransition` 0x00A6A2B0 then `EnterIdle` 0x00A6ABF0, whose pause plays only over
+        // the movement's own clip).
+        if no_motion == Some(NoMotion::Idle)
+            && let Some(held) = cut.filter(|h| matches!(h.kind, Kind::Stop | Kind::Turn))
+        {
+            clear_transition(
+                &mut commands,
+                entity,
+                &mut walker,
+                &mut root,
+                player.as_deref(),
+                transitions.as_deref_mut(),
+            );
+            if let (Some(p), Some(player), Some(transitions)) =
+                (performer, player.as_deref_mut(), transitions.as_deref_mut())
+                && transitions.main() == Some(held.node)
+                && let Some(pause) = transitions.enter_idle(player, p.pause, crate::scripting::performer::MOVE_BLEND)
+            {
+                pause.repeat();
+            }
         }
 
         // The facing, by the fast turn in every state but idle: toward the way, toward the way it was going while it

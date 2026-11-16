@@ -378,8 +378,9 @@ impl<N> MovementController<N> {
 
     /// `CCCreature::DropWalk` (0x006A2A20): the path cleared (`MovementPath::Clear`) and `SetState(0)`, the speed zeroed with it
     /// (0x00A6383F). Unlike [`Self::stop_movement`] it asks for no stop clip: a stop asked before it (state 3, `stop_pending`)
-    /// is gone, and the anim controller, finding the state 0, settles to its idle (`UpdateNoMotion` 0x00A6BCC0). A clip
-    /// already begun is not cut. It places no stamp (no `PlaceObstacle` call; `SetState` does no stamp work). Its callers
+    /// is gone, and the anim controller, finding the state 0, settles to its idle (`UpdateNoMotion` 0x00A6BCC0,
+    /// [`Self::update_no_motion`]): a stop or turn clip under way is let go for the pause, a start not locked drops to a
+    /// stop, which the next frame lets go likewise. It places no stamp (no `PlaceObstacle` call; `SetState` does no stamp work). Its callers
     /// read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the move commands' end handlers (0x00746D7D,
     /// 0x00746DED: a move that did not end in success; `World::walk_drops` says which). The turn's end (0x00746E10) is no
     /// caller: it sets the state 0 itself ([`Self::turn_end`]) and leaves the path; a carrier letting a cleared turn go
@@ -662,6 +663,32 @@ impl<N> MovementController<N> {
         if self.held.as_ref().is_some_and(|held| raised_by(held.row)) {
             self.start_locked = locked;
         }
+    }
+
+    /// The anim controller's mode (+0x54) as Paragon holds it: a start, stop or turn while its clip is held (Paragon's anim
+    /// controller is in those modes exactly while it holds their clip, [`Self::stop_over`]); else the loops (2) while the
+    /// controller moves, or stops with its stop not yet entered ([`Self::stop_pending`]: the loops' `UpdateNoMotion` enters
+    /// it), and the pause (1) while it stands or turns standing.
+    pub fn anim_mode(&self) -> super::transition::AnimMode {
+        use super::transition::AnimMode;
+        match (&self.held, self.motion) {
+            (Some(held), _) => AnimMode::Transition(held.kind),
+            (None, Motion::Moving | Motion::Stopping) => AnimMode::Motion,
+            (None, Motion::Idle | Motion::Turning) => AnimMode::Idle,
+        }
+    }
+
+    /// `MovementAnimController::UpdateNoMotion` (0x00A6BCC0, [`super::transition::update_no_motion`]) for this controller,
+    /// by its mode ([`Self::anim_mode`]), its state, the start's lock (+0x6E), the anim controller's combat byte (+0x6C,
+    /// `combat`) and the turn bits of the frame's `flags` (+0x40).
+    pub fn update_no_motion(&self, combat: bool, flags: &super::MoveFlags) -> super::transition::NoMotion {
+        super::transition::update_no_motion(
+            self.anim_mode(),
+            self.motion,
+            combat,
+            flags.turning(),
+            self.start_locked,
+        )
     }
 
     /// `SetState(3)` at the path's end, by the stop's band (0x00A643E6) or `AdvanceAlongPath`'s done (0x00A644B4): the speed 0;

@@ -329,6 +329,67 @@ pub fn end_transition(kind: Kind) -> EndsIn {
     }
 }
 
+/// The anim controller's mode (+0x54) as `UpdateNoMotion` (0x00A6BCC0) switches on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimMode {
+    /// Mode 1: the pause.
+    Idle,
+    /// Mode 2: the walk and run loops.
+    Motion,
+    /// Mode 4, 8 or 0x10: a start, stop or turn clip ([`Kind`]).
+    Transition(Kind),
+}
+
+/// What `UpdateNoMotion` (0x00A6BCC0) does in a frame whose move flags have no motion bit
+/// ([`crate::movement::MoveFlags::moves`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoMotion {
+    /// Nothing.
+    Stay,
+    /// `SetMode(8, 0)`: the stop (`OnEnterStopMode` 0x00A6B760, from mode 2 or 4, plays `EnterStop` 0x00A6AD50).
+    Stop,
+    /// `SetMode(1, 0)`: the pause (`OnEnterIdleMode` 0x00A6B6C0: `EnterIdle` 0x00A6ABF0 and the clip held let go,
+    /// `ClearTransition` 0x00A6A2B0).
+    Idle,
+    /// `SetMode(0x10, 0)`: the standing turn (`OnEnterTurnMode` 0x00A6B780, from mode 1, plays `EnterTurnInPlace` 0x00A6AFF0).
+    Turn,
+    /// `DeactivateWhenFaded` (0x00A69DF0, the tail jump at 0x00A6BD23): the tree's weights zeroed and the controller made
+    /// inactive once the tree has faded.
+    Fade,
+}
+
+/// `MovementAnimController::UpdateNoMotion` (0x00A6BCC0), by the anim controller's `mode` (+0x54) and the controller's `state`
+/// it was told (+0x13C):
+/// - the loops (2): in state 3 the stop (0x00A6BCCB), in any other the pause (0x00A6BD76);
+/// - a start (4): the stop, unless the start clip has locked it (`start_locked`, +0x6E: its event 23 until its 24,
+///   0x00A6BCE8);
+/// - the pause (1): out of combat (`combat`, the combat byte +0x6C), with a turn bit in the flags (`turning`, `TEST [+0x40],
+///   0xC` at 0x00A6BD08) and in state 4, the standing turn; else `DeactivateWhenFaded`;
+/// - a stop (8) or a turn (0x10): the pause in state 0 (0x00A6BD50, 0x00A6BD6B), else nothing.
+///
+/// Mode 8 first stops the loops once the tree's `paramMotion` weight is under 1e-6 (`AnimBase::GetWeight` 0x00A5EFA0 against
+/// the float at 0x00B59AB8, then `StopLeafClips` 0x00A69AA0), whatever the state: Paragon keeps no such weight, and the app
+/// stops the loops as the creature leaves its walk (movement/walk.rs).
+pub fn update_no_motion(
+    mode: AnimMode,
+    state: super::Motion,
+    combat: bool,
+    turning: bool,
+    start_locked: bool,
+) -> NoMotion {
+    use super::Motion;
+    match mode {
+        AnimMode::Motion if state == Motion::Stopping => NoMotion::Stop,
+        AnimMode::Motion => NoMotion::Idle,
+        AnimMode::Transition(Kind::Start) if start_locked => NoMotion::Stay,
+        AnimMode::Transition(Kind::Start) => NoMotion::Stop,
+        AnimMode::Idle if !combat && turning && state == Motion::Turning => NoMotion::Turn,
+        AnimMode::Idle => NoMotion::Fade,
+        AnimMode::Transition(Kind::Stop | Kind::Turn) if state == Motion::Idle => NoMotion::Idle,
+        AnimMode::Transition(Kind::Stop | Kind::Turn) => NoMotion::Stay,
+    }
+}
+
 /// A transition clip under way: its kind, its anim_base row (`MovementAnimController` +0x5C) and `node`, where the app's
 /// animation graph plays it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1090,5 +1151,179 @@ mod tests {
         assert!(WALK_LOOP_ROWS.contains(&0x37));
         assert!(!takes_set_transition(0x37, true, weights(0.2, 0.8, 0.0, 1.0)));
         assert!(takes_set_transition(0x37, true, weights(0.2, 0.8, 1.0, 0.0)));
+    }
+
+    use crate::movement::movement_controller::MovementController;
+    use crate::movement::{Motion, MoveFlags};
+
+    const STATES: [Motion; 4] = [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning];
+
+    /// 0x00A6BCCB..0x00A6BCDC: the loops in state 3 go to the stop (`SetMode(8, 0)`), whatever the combat byte, the turn
+    /// bits or the start's lock.
+    #[test]
+    fn update_no_motion_0x00a6bcc0_the_loops_stop_in_state_3() {
+        for (combat, turning, locked) in [(false, false, false), (true, true, true)] {
+            assert_eq!(
+                update_no_motion(AnimMode::Motion, Motion::Stopping, combat, turning, locked),
+                NoMotion::Stop
+            );
+        }
+    }
+
+    /// 0x00A6BCD4 -> 0x00A6BD76: the loops in any other state go to the pause (`SetMode(1, 0)`).
+    #[test]
+    fn update_no_motion_0x00a6bcc0_the_loops_go_to_the_pause_in_any_other_state() {
+        for state in [Motion::Idle, Motion::Moving, Motion::Turning] {
+            assert_eq!(
+                update_no_motion(AnimMode::Motion, state, false, true, false),
+                NoMotion::Idle,
+                "{state:?}"
+            );
+        }
+    }
+
+    /// 0x00A6BCE8..0x00A6BCF6: a start goes to the stop in every state unless locked (+0x6E), when nothing happens.
+    #[test]
+    fn update_no_motion_0x00a6bcc0_a_start_stops_unless_locked() {
+        let start = AnimMode::Transition(Kind::Start);
+        for state in STATES {
+            assert_eq!(
+                update_no_motion(start, state, false, false, false),
+                NoMotion::Stop,
+                "{state:?}"
+            );
+            assert_eq!(
+                update_no_motion(start, state, true, true, false),
+                NoMotion::Stop,
+                "{state:?}"
+            );
+            assert_eq!(
+                update_no_motion(start, state, false, false, true),
+                NoMotion::Stay,
+                "{state:?}"
+            );
+        }
+    }
+
+    /// 0x00A6BD02..0x00A6BD1B: the pause goes to the standing turn (`SetMode(0x10, 0)`) out of combat, with a turn bit, in
+    /// state 4.
+    #[test]
+    fn update_no_motion_0x00a6bcc0_the_pause_turns_out_of_combat_in_state_4() {
+        assert_eq!(
+            update_no_motion(AnimMode::Idle, Motion::Turning, false, true, false),
+            NoMotion::Turn
+        );
+        // The start's lock is not read in mode 1.
+        assert_eq!(
+            update_no_motion(AnimMode::Idle, Motion::Turning, false, true, true),
+            NoMotion::Turn
+        );
+    }
+
+    /// 0x00A6BD06, 0x00A6BD0C, 0x00A6BD15 -> 0x00A6BD23: in combat, with no turn bit, or in another state, the pause runs
+    /// `DeactivateWhenFaded`.
+    #[test]
+    fn update_no_motion_0x00a6bcc0_the_pause_otherwise_fades() {
+        let idle = AnimMode::Idle;
+        assert_eq!(
+            update_no_motion(idle, Motion::Turning, true, true, false),
+            NoMotion::Fade
+        );
+        assert_eq!(
+            update_no_motion(idle, Motion::Turning, false, false, false),
+            NoMotion::Fade
+        );
+        for state in [Motion::Idle, Motion::Moving, Motion::Stopping] {
+            assert_eq!(
+                update_no_motion(idle, state, false, true, false),
+                NoMotion::Fade,
+                "{state:?}"
+            );
+        }
+    }
+
+    /// 0x00A6BD50..0x00A6BD5F: a stop goes to the pause in state 0 and stays in any other.
+    #[test]
+    fn update_no_motion_0x00a6bcc0_a_stop_goes_to_the_pause_in_state_0() {
+        let stop = AnimMode::Transition(Kind::Stop);
+        assert_eq!(update_no_motion(stop, Motion::Idle, true, true, true), NoMotion::Idle);
+        for state in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            assert_eq!(
+                update_no_motion(stop, state, false, true, false),
+                NoMotion::Stay,
+                "{state:?}"
+            );
+        }
+    }
+
+    /// 0x00A6BD66..0x00A6BD78: a turn goes to the pause in state 0 and stays in any other, the turn bits not read.
+    #[test]
+    fn update_no_motion_0x00a6bcc0_a_turn_goes_to_the_pause_in_state_0() {
+        let turn = AnimMode::Transition(Kind::Turn);
+        assert_eq!(update_no_motion(turn, Motion::Idle, false, true, false), NoMotion::Idle);
+        for state in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            assert_eq!(
+                update_no_motion(turn, state, false, true, false),
+                NoMotion::Stay,
+                "{state:?}"
+            );
+        }
+    }
+
+    fn holding(kind: Kind) -> MovementController {
+        let mut w = MovementController::<()>::default();
+        w.held = Some(Held { kind, row: 1, node: () });
+        w
+    }
+
+    /// `CCCreature::DropWalk` (0x006A2A20) sets state 0 under a stop or turn clip: the anim controller's next frame lets it
+    /// go for the pause; under a start not locked it drops to a stop, under a locked one it waits.
+    #[test]
+    fn update_no_motion_0x00a6bcc0_a_dropped_walk_ends_the_clip_held() {
+        for kind in [Kind::Stop, Kind::Turn] {
+            let mut w = holding(kind);
+            w.set_state(Motion::Stopping);
+            w.drop_walk();
+            assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Idle, "{kind:?}");
+        }
+        let mut w = holding(Kind::Start);
+        w.set_state(Motion::Moving);
+        w.drop_walk();
+        assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Stop);
+        w.start_locked = true;
+        assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Stay);
+    }
+
+    /// A stop asked of the loops (`PlayerSteering::StopMoving` 0x00763810: state 3, no clip held) is mode 2 in state 3: the
+    /// stop is entered; idle with nothing held is the pause, which fades.
+    #[test]
+    fn update_no_motion_0x00a6bcc0_the_controllers_mode_follows_its_clip_and_state() {
+        let mut w = MovementController::<()>::default();
+        assert_eq!(w.anim_mode(), AnimMode::Idle);
+        assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Fade);
+        w.set_state(Motion::Moving);
+        assert_eq!(w.anim_mode(), AnimMode::Motion);
+        w.stop_moving();
+        assert_eq!(w.motion, Motion::Stopping);
+        assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Stop);
+        assert_eq!(holding(Kind::Turn).anim_mode(), AnimMode::Transition(Kind::Turn));
+    }
+
+    /// 0x00A6BD08: either turn bit of the flags (`MoveFlags::turning`, 4 or 8) is the turn the pause enters in state 4; the
+    /// height bit alone is not.
+    #[test]
+    fn update_no_motion_0x00a6bcc0_either_turn_bit_turns_the_pause() {
+        let mut w = MovementController::<()>::default();
+        w.set_state(Motion::Turning);
+        let mut left = MoveFlags::NONE;
+        left.turn_left = true;
+        let mut right = MoveFlags::NONE;
+        right.turn_right = true;
+        let mut height = MoveFlags::NONE;
+        height.height_changed = true;
+        assert_eq!(w.update_no_motion(false, &left), NoMotion::Turn);
+        assert_eq!(w.update_no_motion(false, &right), NoMotion::Turn);
+        assert_eq!(w.update_no_motion(false, &height), NoMotion::Fade);
+        assert_eq!(w.update_no_motion(true, &left), NoMotion::Fade);
     }
 }
