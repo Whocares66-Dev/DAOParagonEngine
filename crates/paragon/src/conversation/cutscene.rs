@@ -113,7 +113,6 @@ const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
 #[cfg(test)]
 const JUMP_TO_CAMERA: u8 = ActionKind::JumpToCamera as u8;
 const SKIP_MARKER: u8 = ActionKind::SkipMarker as u8;
-#[cfg(test)]
 const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;
 /// The ducking event a cut's movie plays as it starts: the string built at 0x007CE7D0 for `ForScript_PlaySound` (CALL 0x007CE7F3).
 const ON_MOVIE_DUCKING: &str = "audio_categories/ducking/OnMovie";
