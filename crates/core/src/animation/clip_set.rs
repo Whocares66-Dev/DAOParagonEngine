@@ -211,6 +211,20 @@ pub fn set_weight_curve(entry: Option<&mut WeightTween>, points: [(f32, f32); 4]
     true
 }
 
+/// `Animation::ModelAnimationTree::SetWeightEased` (0x008137E0): `entry` is the tween of the node's entry that `FindNode`
+/// (slot 0x70, 0x00813720, called at 0x008137F0) found, or none where the tree has no such node (-1, the JZ at 0x008137F7),
+/// and then nothing is set and the answer is false. Otherwise the tween eases to `target` at `blend` units a second
+/// (`SetEased` 0x00815190, the CALL at 0x0081384B, [`WeightTween::set_eased`]) and the answer is true, even where the
+/// weight is already the target and the set changes nothing.
+///
+/// Not ported, for shipped play reaches none of them: an index past the tree's entries, which sets the array's default
+/// entry instead (0x00813832, 0x00C31A1C; the tree builds one entry per node), and a null entry (0x00813822).
+pub fn set_weight_eased(entry: Option<&mut WeightTween>, target: f32, blend: f32) -> bool {
+    let Some(tween) = entry else { return false };
+    tween.set_eased(target, blend);
+    true
+}
+
 /// The seconds a frame's step must exceed for `Update`'s curve search to run at all: the float at 0x00C12420
 /// (`Animation::WeightTween::Update::s_curveSearchThreshold`, bytes 89 88 08 3D, 1/30).
 pub const CURVE_SEARCH_THRESHOLD: f32 = f32::from_bits(0x3D08_8889);
@@ -826,6 +840,49 @@ mod tests {
         assert!(set_weight_curve(Some(&mut eased), FADE, true));
         assert_eq!(eased.update(0.01), 0.0, "one minus the start's 1");
         assert_eq!(eased.update(1.0), 1.0, "one minus the end's 0");
+    }
+
+    /// 0x008137F7, 0x0081382B: a node the tree lacks answers false and no tween is touched.
+    #[test]
+    fn set_weight_eased_0x008137e0_a_node_the_tree_lacks_is_false() {
+        let mut tree = nodes();
+        assert!(!set_weight_eased(find(&mut tree, "run"), 1.0, 1.0));
+        assert_eq!(tree, nodes());
+    }
+
+    /// 0x0081384B, 0x00813851: a node the tree has takes `SetEased`, the others are left, and the answer is true.
+    #[test]
+    fn set_weight_eased_0x008137e0_a_node_the_tree_has_is_eased() {
+        let mut tree = nodes();
+        assert!(set_weight_eased(find(&mut tree, "walk"), 1.0, 2.0));
+        assert_eq!(tree[0], nodes()[0], "the other node is untouched");
+        let mut eased = WeightTween::at(0.6);
+        eased.set_eased(1.0, 2.0);
+        assert_eq!(tree[1].1, eased);
+    }
+
+    /// 0x00813839..0x00813848: the target is SetEased's first argument and the blend its second: 0.4 units at 2 a second take
+    /// 0.2 s, half way in half that, along the smoothstep from the weight it had.
+    #[test]
+    fn set_weight_eased_0x008137e0_passes_the_target_then_the_blend() {
+        let mut t = WeightTween::at(0.6);
+        assert!(set_weight_eased(Some(&mut t), 1.0, 2.0));
+        assert_eq!(t.weight(), 0.6, "the call does not move the weight");
+        assert!((t.update(0.1) - 0.8).abs() < EPSILON, "half the way at half the time");
+        assert_eq!(t.update(0.1), 1.0, "the target, reached in |diff| / blend");
+        assert_eq!(t.update(1.0), 1.0, "and held");
+    }
+
+    /// 0x00813850..0x00813854 with 0x008151A0: a weight already at the target is left as it is, and the answer is still true.
+    #[test]
+    fn set_weight_eased_0x008137e0_a_target_reached_is_still_true() {
+        let mut t = WeightTween::at(0.0);
+        t.set_linear_rate(1.0, 1.0);
+        assert_eq!(t.update(0.5), 0.5);
+        let before = t;
+        assert!(set_weight_eased(Some(&mut t), 0.5, 4.0));
+        assert_eq!(t, before, "the fade under way goes on");
+        assert_eq!(t.update(0.25), 0.75);
     }
 
     /// 0x00815139, 0x00815146: a target the weight already has is `SetImmediate` of it: at rest there, a fade under way ended.
