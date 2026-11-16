@@ -1750,6 +1750,14 @@ fn release(
             commands
                 .entity(entity)
                 .try_insert(crate::creature::lookat::ActorReset { participant });
+            // `Reset`'s tail, `ResetModelAnimation` (0x007CE600): a mapped actor's creature's model (its animation set's,
+            // `AnimBase::ForwardAnimatable9C` 0x00A5D2B0) has its `headBase` node and all under it put at rest (the object's
+            // slot +0x9C, `Object::ResetHeadBaseNodeToRest` 0x00543410), before the actions' destructors stop its face
+            // below. An unmapped actor's own model takes the same (0x007CE62C) and is destroyed with the actor: its
+            // figure is despawned below.
+            commands.entity(entity).queue_silenced(|mut e: EntityWorldMut| {
+                crate::creature::face::reset_head_base_node_to_rest(&mut e);
+            });
         }
     }
     for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
@@ -3937,6 +3945,34 @@ mod tests {
         for e in entities {
             assert!(ecs.get::<crate::render::figure_light::HeldSubset>(e).is_none());
         }
+    }
+
+    /// `Actor::Reset` (0x007D8920) removes each clip the actor put on its model (`RemoveAnimation` 0x007CE290 for every clip
+    /// record, the loop at 0x007D8940, and for the pose clips at 0x007D89FE on): at the teardown the cut's clips are
+    /// stopped on a mapped creature, and a clip the cut did not put on plays on.
+    #[test]
+    fn actor_reset_0x007d8920_stops_each_clip_the_cut_put_on_the_model() {
+        let (cuts, own) = (AnimationNodeIndex::new(1), AnimationNodeIndex::new(2));
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let cut = Cutscene {
+            actors: vec![CutsceneActor::default()],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut player = AnimationPlayer::default();
+        player.start(cuts);
+        player.start(own);
+        let entity = ecs.spawn((Transform::default(), player, Acting)).id();
+        playing.actors[0].entity = Some(entity);
+        playing.actors[0].stop_names.insert(cuts, "clip".into());
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &ecs);
+        release(&mut commands, playing, &mut world, None);
+        queue.apply(&mut ecs);
+        let player = ecs.get::<AnimationPlayer>(entity).unwrap();
+        assert!(!player.is_playing_animation(cuts));
+        assert!(player.is_playing_animation(own));
     }
 
     /// `ActionJumpToPlace::Update` (0x007DC720): a look-at place's yaw comes from the stage-local offset (0x007DC7E6) and is

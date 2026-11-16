@@ -46,7 +46,7 @@ use bevy::transform::TransformSystems;
 use daolib_sys::{FaceActor, FaceSet, Gff4, Index};
 use paragon_core::animation::face::{
     FaceFrame, FacePose, HandedBone, Instance, Tick, Update as PlayerUpdate, bind_levels, clock_position,
-    face_duration, face_time, line_of, step,
+    face_duration, face_time, head_base_subtree, line_of, step,
 };
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -87,6 +87,9 @@ pub struct FaceRig {
     /// The face player's pose: each actor bone's bind level (`BindBone` 0x0084EA30 by `SetFacialAnimationPlayer`'s three
     /// passes; None for a bone no pass reaches), what it was last handed, the snapshot and the fade.
     pose: FacePose,
+    /// Of each actor bone, whether its node is the skeleton's `headBase` or under it (core's `head_base_subtree`): the
+    /// nodes `Object::ResetHeadBaseNodeToRest` (0x00543410) puts at rest.
+    head_base: Vec<bool>,
     applied: HashMap<Entity, Applied>,
 }
 
@@ -195,6 +198,21 @@ pub fn stop_animation(creature: &mut EntityWorldMut, rest: bool, cancel_fade: bo
     creature.remove::<FacePlay>();
 }
 
+/// `GraphicsStructures::Object::ResetHeadBaseNodeToRest` (0x00543410) on a creature's model: the FaceFX turn and move of
+/// its `headBase` node and of every node under it made none (core's `FacePose::reset_head_base_node_to_rest`), so those
+/// bones are as their animation has them until a face is handed to them again. Nothing for a figure with no [`FaceRig`].
+pub fn reset_head_base_node_to_rest(creature: &mut EntityWorldMut) {
+    let Some(figure) = creature.get::<HasFigure>().map(HasFigure::entity) else {
+        return;
+    };
+    creature.world_scope(|world| {
+        if let Some(mut rig) = world.get_mut::<FaceRig>(figure) {
+            let rig = &mut *rig;
+            rig.pose.reset_head_base_node_to_rest(&rig.head_base);
+        }
+    });
+}
+
 type Cache<T> = OnceLock<Mutex<std::collections::HashMap<String, Option<T>>>>;
 
 /// A value of the install read once a run, by a name without case.
@@ -268,19 +286,25 @@ pub fn rig(
         debug!("face {name}: no Neck node, the face player is not bound");
         return None;
     };
-    let levels: Vec<Option<i32>> = actor
+    let node_under_head_base = head_base_subtree(&as_written, &parents);
+    let nodes: Vec<Option<usize>> = actor
         .bone_names()
         .iter()
         .map(|b| {
             let b = b.to_ascii_lowercase();
-            let node = index.get(&b.strip_prefix("default_").unwrap_or(&b).to_owned())?;
-            node_levels[*node]
+            index.get(&b.strip_prefix("default_").unwrap_or(&b).to_owned()).copied()
         })
+        .collect();
+    let levels: Vec<Option<i32>> = nodes.iter().map(|node| node_levels[(*node)?]).collect();
+    let head_base = nodes
+        .iter()
+        .map(|node| node.is_some_and(|n| node_under_head_base[n]))
         .collect();
     Some(FaceRig {
         actor,
         bones: found,
         pose: FacePose::new(levels),
+        head_base,
         applied: HashMap::default(),
     })
 }
@@ -540,15 +564,15 @@ fn restore(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Witho
     }
 }
 
-/// What each node was last handed put on its bone (`ObjectNode::UpdateWorldTransform` 0x0055E9D0): rotation = FaceFX x
+/// Each node's FaceFX turn and move put on its bone (`ObjectNode::UpdateWorldTransform` 0x0055E9D0): rotation = FaceFX x
 /// animated, translation = animated + FaceFX. A node keeps what it was handed, so this goes on every frame, a face playing
-/// or not; a bone never handed a face (no turn, no move) is left as it is.
+/// or not; a bone with none (never handed a face, or put at rest since: no turn, no move) is left as it is.
 fn apply(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Without<FaceRig>>) {
     for mut rig in &mut rigs {
         let rig = &mut *rig;
         for (bone, entry) in rig.bones.iter().zip(rig.pose.bones()) {
             let Some(bone) = *bone else { continue };
-            if entry.last == HandedBone::UNSET {
+            if entry.node == HandedBone::UNSET {
                 continue;
             }
             let Ok(mut t) = bones.get_mut(bone) else { continue };
@@ -556,7 +580,7 @@ fn apply(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Without
             // As the engine hands it to the node (the turn from the reference, {x, z, y, -w}): the model's nodes
             // take it as they are. The turn in the actor's own axes (`rotation_delta`) turned the head about the
             // wrong axis when tried (Jowan's head swung sideways, its mouth hardly opened).
-            let out = (base.0 + entry.last.moved.glam(), entry.last.turn.glam() * base.1);
+            let out = (base.0 + entry.node.moved.glam(), entry.node.turn.glam() * base.1);
             t.translation = out.0;
             t.rotation = out.1;
             rig.applied.insert(bone, Applied { base, out });

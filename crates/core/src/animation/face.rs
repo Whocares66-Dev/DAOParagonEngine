@@ -255,7 +255,8 @@ pub const REST_TURN: Quat = Quat::from_xyzw(0.0, 0.0, 0.0, -1.0);
 /// the node's slot 1, called at 0x008505B5 with the turn, the move and the scale; it keeps the turn and the move and drops
 /// the scale, so no scale is kept here): the turn from the reference as {x, z, y, -w} and the move from it, (position -
 /// reference) / 100 with y and z swapped (0x008503AE to 0x008503CA). The node composes rotation = this turn x animated and translation = animated +
-/// this move (`ObjectNode::UpdateWorldTransform` 0x0055E9D0), and keeps what it was last handed until it is handed another.
+/// this move (`ObjectNode::UpdateWorldTransform` 0x0055E9D0), and keeps what it was last handed until it is handed another
+/// or is put at rest ([`FacePose::reset_head_base_node_to_rest`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandedBone {
     pub turn: Quat,
@@ -302,6 +303,11 @@ pub struct PoseEntry {
     pub snapshot: HandedBone,
     /// +0x2C (the turn) and +0x3C (the move): what the node was last handed.
     pub last: HandedBone,
+    /// The node's own FaceFX turn (`ObjectNode` +0xF0) and move (+0x130), which its world transform is made with
+    /// (`UpdateWorldTransform` 0x0055E9D0): what it was last handed (`SetFaceFXTransform` 0x0055E000), or none since
+    /// [`FacePose::reset_head_base_node_to_rest`] cleared it. The record's `last` is the player's and is not cleared
+    /// with it, so the two differ from a reset until the node is handed again.
+    pub node: HandedBone,
 }
 
 /// What the player's `Update` (0x00850FB0) puts on the bones this frame, after it has taken the frame's time.
@@ -372,6 +378,7 @@ impl FacePose {
                     level,
                     snapshot: HandedBone::UNSET,
                     last: HandedBone::UNSET,
+                    node: HandedBone::UNSET,
                 })
                 .collect(),
             emotions_snapshot: [0.0; EMOTIONS],
@@ -515,11 +522,64 @@ impl FacePose {
                 out = out.with_snapshot(entry.snapshot, w);
             }
             entry.last = out;
+            entry.node = out;
             if snapshot {
                 entry.snapshot = out;
             }
         }
     }
+
+    /// `GraphicsStructures::Object::ResetHeadBaseNodeToRest` (0x00543410, slot +0x9C of the object's vtable), the face's
+    /// half: the node named `headBase` ([`BIND_ROOTS`], the object's slot +0xEC, `GetHeadBaseNodeName` 0x00543DE0) is
+    /// looked for from the object's root (`FindRootNodeByName` 0x005426E0) and, where there is one, it and every node
+    /// under it are put at rest (`ObjectNode::ResetToRestPose` 0x0055E160, which calls itself on each child): the FaceFX
+    /// turn made no turn (+0xF0, `Vector4f(1)` 0x004CC060, the unit w) and the FaceFX move the zero vector (+0x130), so
+    /// [`HandedBone::UNSET`]. `under_head_base` says of each actor bone whether its node is one of those
+    /// ([`head_base_subtree`]); a bone past its end is not.
+    ///
+    /// Only the node is written. The player's record of what it handed (`last`), its snapshot and its fade stand, so a
+    /// stop after the reset still eases out the pose the bones last had, and the next pose handed puts the node's back.
+    ///
+    /// Left: the node's animated turn set to its resource's (+0xE0 from the +0x174 resource's +4) and its animated move
+    /// zeroed (+0x120), the pose the animation task writes: Bevy's clips write the animated bones every frame and the app
+    /// peels the face off the rest (creature/face.rs `restore`), so a bone of the face nothing animates is at its rest
+    /// already.
+    pub fn reset_head_base_node_to_rest(&mut self, under_head_base: &[bool]) {
+        for (entry, _) in self.bones.iter_mut().zip(under_head_base).filter(|(_, under)| **under) {
+            entry.node = HandedBone::UNSET;
+        }
+    }
+}
+
+/// The nodes `Object::ResetHeadBaseNodeToRest` (0x00543410) puts at rest: the first node named `headBase`
+/// ([`BIND_ROOTS`]) from the root down, depth first (a node, then each child's subtree in turn) and without case
+/// (`FindRootNodeByName` 0x005426E0, `ObjectNode::FindNodeByName` 0x0055E280's `EqualsNoCase`), and every node under it
+/// (`ObjectNode::ResetToRestPose` 0x0055E160 runs on each child in turn). With no such node none is (the `JZ` at
+/// 0x00543428). `names` and `parents` (a node's parent's index) describe the nodes as [`bind_levels`] takes them: a
+/// node's children are met in index order, and each node with no parent is a root, in index order.
+pub fn head_base_subtree<S: AsRef<str>>(names: &[S], parents: &[Option<usize>]) -> Vec<bool> {
+    let mut children = vec![Vec::new(); names.len()];
+    for (node, parent) in parents.iter().enumerate() {
+        if let Some(p) = *parent {
+            children[p].push(node);
+        }
+    }
+    let mut under = vec![false; names.len()];
+    // Depth first from each root in turn, a node before its children; a cycle in `parents` hangs from no root.
+    let mut stack: Vec<usize> = (0..names.len()).filter(|&n| parents[n].is_none()).rev().collect();
+    let head_base = loop {
+        let Some(node) = stack.pop() else { return under };
+        if names[node].as_ref().eq_ignore_ascii_case(BIND_ROOTS[1]) {
+            break node;
+        }
+        stack.extend(children[node].iter().rev());
+    };
+    let mut stack = vec![head_base];
+    while let Some(node) = stack.pop() {
+        under[node] = true;
+        stack.extend(&children[node]);
+    }
+    under
 }
 
 /// The face's name of a voice clip: its sample's, `36667_m` of `bhm100_jowan/36667_m.wav`.
@@ -1603,5 +1663,131 @@ mod tests {
         pose.apply_pose(true, 3.0, 0.0, frame(&first, &[0.0; EMOTIONS]), false);
         assert_eq!(pose.bones()[1].snapshot, second[1], "the argument clear");
         assert_eq!(pose.bones()[1].last, first[1]);
+    }
+
+    /// Fixture: a skeleton with a face: a root, the neck, the head under it, then a brow and `headBase` under the head, and
+    /// a jaw, `mouthBase` and a lip in a line under `headBase`.
+    fn head() -> ([&'static str; 8], [Option<usize>; 8]) {
+        let [neck, head_base, mouth_base] = BIND_ROOTS;
+        (
+            ["root", neck, "head", "brow", head_base, "jaw", mouth_base, "lip"],
+            [None, Some(0), Some(1), Some(2), Some(2), Some(4), Some(5), Some(6)],
+        )
+    }
+
+    /// Fixture: the bones of [`head`] the face binds: the head and all under it.
+    const BOUND: std::ops::Range<usize> = 2..8;
+    /// Fixture: the bones of [`head`] at or under `headBase`.
+    const UNDER_HEAD_BASE: std::ops::Range<usize> = 4..8;
+    /// Fixture: the brow of [`head`], under the head beside `headBase`.
+    const BROW: usize = 3;
+
+    /// A pose of [`head`]'s nodes as bones, each handed its own move by a face at level 0.
+    fn handed_head() -> (FacePose, Vec<HandedBone>, Vec<bool>) {
+        let (names, parents) = head();
+        let levels = bind_levels(&names, &parents).expect("a neck");
+        let mut pose = FacePose::new(levels);
+        pose.play_animation(false, 0);
+        let face: Vec<HandedBone> = (1..=names.len()).map(|i| moved(i as f32, 0.0, 0.0)).collect();
+        pose.update(1.0, true);
+        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        (pose, face, head_base_subtree(&names, &parents))
+    }
+
+    /// `Actor::Reset`'s tail (0x007D8AFA, `ResetModelAnimation` 0x007CE600 to `Object::ResetHeadBaseNodeToRest` 0x00543410):
+    /// `headBase` and every node under it have the FaceFX turn made the unit w (0x0055E1C7 to 0x0055E1FC) and the move
+    /// zero (0x0055E1CD), `ResetToRestPose` 0x0055E160 calling itself on each child.
+    #[test]
+    fn reset_head_base_node_to_rest_0x00543410_clears_the_face_of_head_base_and_all_under_it() {
+        let (mut pose, face, under) = handed_head();
+        for i in UNDER_HEAD_BASE {
+            assert_eq!(pose.bones()[i].node, face[i], "handed before the reset");
+        }
+        pose.reset_head_base_node_to_rest(&under);
+        for i in UNDER_HEAD_BASE {
+            assert_eq!(
+                pose.bones()[i].node.turn,
+                Quat::from_xyzw(0.0, 0.0, 0.0, 1.0),
+                "node {i}"
+            );
+            assert_eq!(pose.bones()[i].node.moved, Vec3::ZERO, "node {i}");
+        }
+    }
+
+    /// `ResetToRestPose` (0x0055E160) starts at the node found (0x0054342A) and goes down only: a face bone under the neck
+    /// but not under `headBase` keeps the turn and move it was handed.
+    #[test]
+    fn reset_head_base_node_to_rest_0x00543410_leaves_the_nodes_outside_head_base() {
+        let (mut pose, face, under) = handed_head();
+        pose.reset_head_base_node_to_rest(&under);
+        assert_eq!(pose.bones()[BROW].node, face[BROW]);
+        assert_eq!(under, [false, false, false, false, true, true, true, true]);
+    }
+
+    /// `FindRootNodeByName` (0x005426E0) through `ObjectNode::FindNodeByName` (0x0055E280): a node, then each child's
+    /// subtree in turn, the name compared without case (`EqualsNoCase` at 0x0055E29F). The first met is the one reset; a
+    /// second of the name in a later subtree is not.
+    #[test]
+    fn head_base_subtree_0x00543410_is_under_the_first_head_base_met_depth_first_without_case() {
+        // root -> a -> HEADBASE -> x ; root -> headBase -> y. The first child's subtree is searched whole before the second.
+        let names = ["root", "a", "HEADBASE", "x", BIND_ROOTS[1], "y"];
+        let parents = [None, Some(0), Some(1), Some(2), Some(0), Some(4)];
+        assert_eq!(
+            head_base_subtree(&names, &parents),
+            [false, false, true, true, false, false]
+        );
+    }
+
+    /// 0x00543428: with no node of the name `ResetToRestPose` is not called, so nothing is reset.
+    #[test]
+    fn reset_head_base_node_to_rest_0x00543410_resets_nothing_without_a_head_base() {
+        let names = ["root", BIND_ROOTS[0], "jaw", BIND_ROOTS[2]];
+        let parents = [None, Some(0), Some(1), Some(2)];
+        let under = head_base_subtree(&names, &parents);
+        assert_eq!(under, [false; 4]);
+        let mut pose = FacePose::new(bind_levels(&names, &parents).expect("a neck"));
+        pose.play_animation(false, 0);
+        let face = [moved(1.0, 0.0, 0.0); 4];
+        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        let before = pose.clone();
+        pose.reset_head_base_node_to_rest(&under);
+        assert_eq!(pose, before);
+    }
+
+    /// 0x0055E160 writes the node only (+0xE0, +0xF0, +0x120, +0x130): the player's record of what it handed stands, so the
+    /// stop that follows in the teardown (`StopAnimation` 0x0084EC40 from the actions' destructors, after `Actor::Reset`
+    /// 0x007D8920 in `Teardown` 0x007E10A0) snapshots the pose the bones last had and begins its fade as without a reset.
+    #[test]
+    fn reset_head_base_node_to_rest_0x00543410_leaves_the_players_record_snapshot_and_fade() {
+        let (mut pose, face, under) = handed_head();
+        let mut plain = pose.clone();
+        pose.reset_head_base_node_to_rest(&under);
+        for i in BOUND {
+            assert_eq!(pose.bones()[i].last, face[i], "bone {i}: the record of what was handed");
+        }
+        assert_eq!(pose.fade_since(), None);
+        assert!(pose.stop_animation(true, false));
+        assert!(plain.stop_animation(true, false));
+        for i in BOUND {
+            assert_eq!(pose.bones()[i].snapshot, face[i], "bone {i}");
+            assert_eq!(pose.bones()[i].snapshot, plain.bones()[i].snapshot);
+        }
+        assert_eq!(pose.fade_since(), plain.fade_since());
+    }
+
+    /// The reset keeps nothing: the next pose handed (`SetFaceFXTransform` 0x0055E000 from `ApplyPose` 0x0084F550, here the
+    /// fade the teardown's stop began) writes the node's turn and move anew, on the reset bones as on the others.
+    #[test]
+    fn reset_head_base_node_to_rest_0x00543410_is_undone_by_the_next_pose_handed() {
+        let (mut pose, face, under) = handed_head();
+        pose.reset_head_base_node_to_rest(&under);
+        pose.stop_animation(true, false);
+        let (what, w) = pose.update(2.0, false);
+        assert_eq!((what, w), (Update::Fade, 0.5));
+        pose.apply_pose(true, 2.0, w, None, false);
+        for i in BOUND {
+            assert!(near(pose.bones()[i].node.moved, face[i].moved * 0.5), "bone {i}");
+            assert_eq!(pose.bones()[i].node, pose.bones()[i].last);
+        }
     }
 }
