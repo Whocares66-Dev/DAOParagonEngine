@@ -1174,18 +1174,43 @@ mod tests {
         Noisy(vec![vec![v.x; 200], vec![v.y; 200], vec![v.z; 200]])
     }
 
-    /// `ActionShake::Update` (0x007D0ED0) of the one actor at `t`, on `stage`, bound where `bound` says.
-    #[allow(clippy::too_many_arguments)]
-    fn shake_at(
-        actor: &Actor,
-        host: &Noisy,
+    /// Where a shake is run: the stage, where the actor was bound, whether the cut is a line's.
+    #[derive(Clone, Copy)]
+    struct Scene {
         stage: (Vec3, Quat),
         bound: Option<(Vec3, Quat)>,
         conversation: bool,
-        t: f32,
-        state: &mut ActorState,
-        player: &mut PlayerState,
-    ) {
+    }
+
+    /// A scene on `stage`, its actor not bound, outside a conversation.
+    fn on(stage: (Vec3, Quat)) -> Scene {
+        Scene {
+            stage,
+            bound: None,
+            conversation: false,
+        }
+    }
+
+    /// An unturned stage, its actor bound where `bound` says.
+    fn bound_on(bound: Option<(Vec3, Quat)>) -> Scene {
+        Scene { bound, ..on(UNTURNED) }
+    }
+
+    /// An unturned stage in a line's cut.
+    fn talking() -> Scene {
+        Scene {
+            conversation: true,
+            ..on(UNTURNED)
+        }
+    }
+
+    /// `ActionShake::Update` (0x007D0ED0) of the one actor at `t`, in `scene`.
+    fn shake_at(actor: &Actor, host: &Noisy, scene: Scene, t: f32, state: &mut ActorState, player: &mut PlayerState) {
+        let Scene {
+            stage,
+            bound,
+            conversation,
+        } = scene;
         let actors = std::slice::from_ref(actor);
         let ctx = Ctx {
             actors,
@@ -1225,10 +1250,10 @@ mod tests {
         let host = steady(Vec3::new(1.0, 0.0, 0.0));
         let mut player = PlayerState::default();
         let mut at_end = placed(Vec3::ZERO, Quat::IDENTITY);
-        shake_at(&a, &host, UNTURNED, None, false, 1.0, &mut at_end, &mut player);
+        shake_at(&a, &host, on(UNTURNED), 1.0, &mut at_end, &mut player);
         assert_eq!(at_end.position, Some(Vec3::new(1.0, 0.0, 0.0)));
         let mut past = placed(Vec3::ZERO, Quat::IDENTITY);
-        shake_at(&a, &host, UNTURNED, None, false, 1.001, &mut past, &mut player);
+        shake_at(&a, &host, on(UNTURNED), 1.001, &mut past, &mut player);
         assert_eq!(past.position, Some(Vec3::ZERO));
     }
 
@@ -1240,7 +1265,7 @@ mod tests {
         let host = Noisy(vec![ramp(1.0), ramp(10.0), ramp(100.0)]);
         let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
         let mut player = PlayerState::default();
-        shake_at(&a, &host, UNTURNED, None, false, 0.257, &mut state, &mut player);
+        shake_at(&a, &host, on(UNTURNED), 0.257, &mut state, &mut player);
         assert_eq!(state.position, Some(Vec3::new(25.0, 250.0, 2500.0)));
     }
 
@@ -1254,7 +1279,7 @@ mod tests {
         let old = Quat::from_yaw_pitch_roll(-40.0, 0.0, 15.0);
         let mut state = placed(Vec3::ZERO, old);
         let mut player = PlayerState::default();
-        shake_at(&a, &host, stage, None, false, 0.5, &mut state, &mut player);
+        shake_at(&a, &host, on(stage), 0.5, &mut state, &mut player);
         let turn = state.orientation.unwrap();
         let shaken = crate::cutscene::euler(10.0, 20.0, 5.0);
         assert!(same_turn(turn, old * shaken), "{turn:?}");
@@ -1274,7 +1299,7 @@ mod tests {
         );
         let mut state = placed(Vec3::new(2.0, 3.0, 4.0), Quat::IDENTITY);
         let mut player = PlayerState::default();
-        shake_at(&a, &host, stage, None, false, 0.5, &mut state, &mut player);
+        shake_at(&a, &host, on(stage), 0.5, &mut state, &mut player);
         assert!(
             near(state.position.unwrap(), Vec3::new(2.0, 4.0, 4.0)),
             "{:?}",
@@ -1292,7 +1317,7 @@ mod tests {
         let moves = shaker(SHAKE_MOVES, Vec3::new(2.0, 0.0, 0.0));
         let bound = Some((Vec3::new(4.0, 5.0, 6.0), Quat::from_rotation_z(0.5)));
         let mut state = ActorState::default();
-        shake_at(&moves, &host, UNTURNED, bound, false, 0.5, &mut state, &mut player);
+        shake_at(&moves, &host, bound_on(bound), 0.5, &mut state, &mut player);
         assert!(
             near(state.position.unwrap(), Vec3::new(5.0, 5.0, 6.0)),
             "{:?}",
@@ -1300,7 +1325,7 @@ mod tests {
         );
         let mut drawn = ActorState::default();
         let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::IDENTITY);
-        shake_at(&moves, &host, stage, None, false, 0.5, &mut drawn, &mut player);
+        shake_at(&moves, &host, on(stage), 0.5, &mut drawn, &mut player);
         assert!(
             near(drawn.position.unwrap(), Vec3::new(13.0, 0.0, 0.0)),
             "{:?}",
@@ -1309,7 +1334,7 @@ mod tests {
         let turns = shaker(SHAKE_TURNS, Vec3::ZERO);
         let yaw = steady(Vec3::new(10.0, 0.0, 0.0));
         let mut turned = ActorState::default();
-        shake_at(&turns, &yaw, UNTURNED, bound, false, 0.5, &mut turned, &mut player);
+        shake_at(&turns, &yaw, bound_on(bound), 0.5, &mut turned, &mut player);
         let expect = Quat::from_rotation_z(0.5) * crate::cutscene::euler(10.0, 0.0, 0.0);
         assert!(
             same_turn(turned.orientation.unwrap(), expect),
@@ -1325,8 +1350,8 @@ mod tests {
         let mut player = PlayerState::default();
         let moves = shaker(SHAKE_MOVES, Vec3::ZERO);
         let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
-        shake_at(&moves, &host, UNTURNED, None, false, 0.5, &mut state, &mut player);
-        shake_at(&moves, &host, UNTURNED, None, false, 0.6, &mut state, &mut player);
+        shake_at(&moves, &host, on(UNTURNED), 0.5, &mut state, &mut player);
+        shake_at(&moves, &host, on(UNTURNED), 0.6, &mut state, &mut player);
         assert!(
             near(state.position.unwrap(), Vec3::new(2.0, 4.0, 0.0)),
             "{:?}",
@@ -1335,8 +1360,8 @@ mod tests {
         let turns = shaker(SHAKE_TURNS, Vec3::ZERO);
         let yaw = steady(Vec3::new(10.0, 0.0, 0.0));
         let mut turned = placed(Vec3::ZERO, Quat::IDENTITY);
-        shake_at(&turns, &yaw, UNTURNED, None, false, 0.5, &mut turned, &mut player);
-        shake_at(&turns, &yaw, UNTURNED, None, false, 0.6, &mut turned, &mut player);
+        shake_at(&turns, &yaw, on(UNTURNED), 0.5, &mut turned, &mut player);
+        shake_at(&turns, &yaw, on(UNTURNED), 0.6, &mut turned, &mut player);
         let twice = crate::cutscene::euler(10.0, 0.0, 0.0) * crate::cutscene::euler(10.0, 0.0, 0.0);
         assert!(
             same_turn(turned.orientation.unwrap(), twice),
@@ -1359,26 +1384,18 @@ mod tests {
         };
         let mut player = camera(SHAKER);
         let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
-        shake_at(&a, &host, UNTURNED, None, true, 0.5, &mut state, &mut player);
+        shake_at(&a, &host, talking(), 0.5, &mut state, &mut player);
         assert_eq!(player.offset, Vec3::new(11.0, 21.0, 6.0));
         let mut other = camera(SHAKER + 1);
-        shake_at(&a, &host, UNTURNED, None, true, 0.5, &mut state, &mut other);
+        shake_at(&a, &host, talking(), 0.5, &mut state, &mut other);
         assert_eq!(other.offset, Vec3::new(1.0, 1.0, 1.0));
         let mut outside = camera(SHAKER);
-        shake_at(&a, &host, UNTURNED, None, false, 0.5, &mut state, &mut outside);
+        shake_at(&a, &host, on(UNTURNED), 0.5, &mut state, &mut outside);
         assert_eq!(outside.offset, Vec3::new(1.0, 1.0, 1.0));
         // A moving shake never touches it.
         let mut moved = camera(SHAKER);
-        shake_at(
-            &shaker(SHAKE_MOVES, Vec3::ZERO),
-            &host,
-            UNTURNED,
-            None,
-            true,
-            0.5,
-            &mut state,
-            &mut moved,
-        );
+        let moves = shaker(SHAKE_MOVES, Vec3::ZERO);
+        shake_at(&moves, &host, talking(), 0.5, &mut state, &mut moved);
         assert_eq!(moved.offset, Vec3::new(1.0, 1.0, 1.0));
     }
 
@@ -1389,7 +1406,7 @@ mod tests {
         let host = steady(Vec3::new(1.0, 2.0, 3.0));
         let mut state = placed(Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
         let mut player = PlayerState::default();
-        shake_at(&a, &host, UNTURNED, None, false, 0.5, &mut state, &mut player);
+        shake_at(&a, &host, on(UNTURNED), 0.5, &mut state, &mut player);
         assert_eq!(state.position, Some(Vec3::new(1.0, 1.0, 1.0)));
         assert_eq!(state.orientation, Some(Quat::IDENTITY));
     }
@@ -1401,7 +1418,7 @@ mod tests {
         let host = Noisy(vec![vec![1.0; 200], vec![2.0; 200]]);
         let mut state = placed(Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
         let mut player = PlayerState::default();
-        shake_at(&a, &host, UNTURNED, None, false, 0.5, &mut state, &mut player);
+        shake_at(&a, &host, on(UNTURNED), 0.5, &mut state, &mut player);
         assert_eq!(state.position, Some(Vec3::new(1.0, 1.0, 1.0)));
     }
 
