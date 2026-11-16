@@ -2226,6 +2226,26 @@ mod tests {
         assert_eq!(max, Vec3::new(1.0, 3.0, 5.0));
     }
 
+    /// A chunk's box is its stored corners as held (`MeshChunk::GetBounds` 0x0057E640 copies them, 0x0057E66A..0x0057E67F,
+    /// with no compare and no arithmetic): a lone node at the object's place gives back exactly the two corners it
+    /// stores, each in its own slot, even where the stored least corner lies beyond the stored most.
+    #[test]
+    fn bounds_of_a_lone_chunk_are_its_stored_corners_unchanged() {
+        let stored_low = Vec3::new(-0.125, 0.3, -7.75);
+        let stored_high = Vec3::new(2.5, 0.7, 11.0);
+        assert_eq!(
+            bounds_from_mesh_nodes(Vec3::ZERO, &[node(stored_low, stored_high, Vec3::ZERO)]),
+            (stored_low, stored_high)
+        );
+        // Not sorted, not normalised: the corners come through in the slots the chunk keeps them in.
+        let crossed_low = Vec3::new(3.0, -1.0, 4.0);
+        let crossed_high = Vec3::new(1.0, 2.0, -4.0);
+        assert_eq!(
+            bounds_from_mesh_nodes(Vec3::ZERO, &[node(crossed_low, crossed_high, Vec3::ZERO)]),
+            (crossed_low, crossed_high)
+        );
+    }
+
     /// A node with no box (its slot 0x84 answers no, 0x005492A2) adds nothing, wherever it stands.
     #[test]
     fn bounds_pass_over_a_node_without_a_box() {
