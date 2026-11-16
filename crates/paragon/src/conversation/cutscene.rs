@@ -1003,6 +1003,16 @@ impl Playing {
             .is_some_and(|a| std::mem::take(&mut a.reset_to_neutral_due))
     }
 
+    /// The look steps a head tracking of the actor the entity draws took since last asked (`LookAt::Apply` CALL 0x007D0E9A in
+    /// `ActionHeadtracking::Update` 0x007D0D00, core's `ActorState::head_steps`), in order: the seconds each is applied for.
+    pub fn take_head_steps(&mut self, entity: Entity) -> Vec<f32> {
+        self.actors
+            .iter_mut()
+            .find(|a| a.entity == Some(entity))
+            .map(|a| std::mem::take(&mut a.state.head_steps))
+            .unwrap_or_default()
+    }
+
     /// What `RealignOrientation` (0x007D0850) asks of the look-at of the entity that is a head-tracking actor's (an actor with a
     /// head-tracking action, live or not: `HasHeadtrackingAction` 0x007D09C0): its flags, and whether the step made the call, which
     /// the look-at's system answers with the placement, taking the call as made. None for an entity that is no such actor.
@@ -5796,6 +5806,84 @@ mod tests {
         assert!(due, "the call is made at each step");
         assert!(!realign.offset && !realign.start, "and asks for no offset");
         assert!(playing.take_realign(entity).is_some_and(|(_, due)| !due), "taken once");
+    }
+
+    /// A cut of two actors, ids 7 and 8, the first with a head tracking from 0.5 to 3 looking at `target` at speed 2, at 4
+    /// frames a second, each actor drawn by its own entity.
+    fn head_tracking_cut(target: i32) -> (Playing, Entity, Entity) {
+        let tracking = CutsceneAction {
+            kind_type: HEADTRACKING,
+            start: 0.5,
+            stop: 3.0,
+            actor: target,
+            look_speed: 2.0,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 3.0,
+            fps: 4,
+            actors: vec![
+                CutsceneActor {
+                    id: 7,
+                    actions: vec![tracking],
+                    ..Default::default()
+                },
+                CutsceneActor {
+                    id: 8,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut world = bevy::prelude::World::new();
+        let (a, b) = (world.spawn_empty().id(), world.spawn_empty().id());
+        playing.actors[0].entity = Some(a);
+        playing.actors[1].entity = Some(b);
+        (playing, a, b)
+    }
+
+    /// `ActionHeadtracking::Update` (0x007D0D00): the target is the actor the action names (`FindActorById` 0x007D0470, CALL at
+    /// 0x007D0D2D); naming the actor itself or no actor of the cut is no target (0x007D0D34-0x007D0D39), toward neutral.
+    #[test]
+    fn action_headtracking_0x007d0d00_target_is_the_named_other_actor() {
+        let (mut playing, a, b) = head_tracking_cut(8);
+        playing.clock.t = 1.0;
+        let tracks = playing.headtracks();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!((tracks[0].0, tracks[0].2), (a, Some(b)));
+        for none in [7, 99, -1] {
+            let (mut playing, a, _) = head_tracking_cut(none);
+            playing.clock.t = 1.0;
+            let tracks = playing.headtracks();
+            assert_eq!((tracks[0].0, tracks[0].2), (a, None), "{none}");
+        }
+    }
+
+    /// 0x007D0D48-0x007D0D56: the look-at's turn-speed multiplier is the action's speed (+0x2C), read from it.
+    #[test]
+    fn action_headtracking_0x007d0d00_sets_the_actions_speed() {
+        let (mut playing, _, _) = head_tracking_cut(8);
+        playing.clock.t = 1.0;
+        let tracks = playing.headtracks();
+        assert_eq!(tracks[0].1.speed, 2.0);
+        assert_eq!(tracks[0].1.start, 0.5);
+    }
+
+    /// `LookAt::Apply` (CALL 0x007D0E9A) is handed the cut's frames: the steps the step took reach the look-at once each, in
+    /// order, and a step with no new frame due hands it none, so the head does not turn.
+    #[test]
+    fn action_headtracking_0x007d0d00_steps_reach_the_look_at_once() {
+        let (mut playing, a, b) = head_tracking_cut(8);
+        playing.run_to(0.0);
+        playing.run_to(1.0);
+        assert_eq!(playing.take_head_steps(a), vec![0.25, 0.25]);
+        assert!(playing.take_head_steps(a).is_empty(), "taken once");
+        playing.run_to(1.1);
+        assert!(playing.take_head_steps(a).is_empty(), "no frame due");
+        playing.run_to(1.5);
+        assert_eq!(playing.take_head_steps(a), vec![0.25, 0.25]);
+        assert!(playing.take_head_steps(b).is_empty(), "the other actor tracks nothing");
     }
 
     /// A clip's travel (0x007D92E0): added on the track's place while it is live, its last key left by ExtendGad after it, the

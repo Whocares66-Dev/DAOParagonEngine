@@ -828,6 +828,9 @@ pub(crate) fn look_at(
         // A near owner's update ends, whatever its mode, in the multiplier's draw and `SetTargetPosition` (0x006CB1AB to
         // 0x006CB2FC, core's `Glance::acquire`); a bound creature's look-at is not updated (+0x16C clear, 0x006CADB4).
         let mut tail = false;
+        // The cut's look steps for a bound creature (0x007D0E9A), applied in place of the frame's time.
+        let mut steps: Option<Vec<f32>> = None;
+        let mut keep_target = false;
         let target: Option<paragon_core::math::Vec3> = if step == LookStep::Hold {
             hold = true;
             None
@@ -845,7 +848,16 @@ pub(crate) fn look_at(
         } else if look.bound {
             // A cut's head tracking (0x007D0D00): from its start the look-at is on again (Resume) at the action's
             // speed as its multiplier, toward the target actor's eyes with no test of distance or side; with no
-            // target, toward neutral. With none live it holds where it is, the creature's own update being off.
+            // target, toward neutral. It turns by the steps the cut's update took (`LookAt::Apply` CALL 0x007D0E9A, each
+            // a frame of the cut's), not by the frame's time: with none taken it holds where it is, the creature's own
+            // update being off.
+            let taken = cutscenes
+                .as_mut()
+                .and_then(|c| c.bypass_change_detection().playing.as_mut())
+                .map(|p| p.take_head_steps(entity))
+                .unwrap_or_default();
+            hold = taken.is_empty();
+            steps = Some(taken);
             match acting.then(|| tracks.get(&entity)).flatten() {
                 Some(&(track, eyes)) => {
                     if look.track != Some(track.start) {
@@ -855,8 +867,10 @@ pub(crate) fn look_at(
                     }
                     eyes.core()
                 }
+                // A tracking whose last update fell within the frame (at its stop) took its steps toward the target it
+                // set then, which the aim still holds.
                 None => {
-                    hold = true;
+                    keep_target = true;
                     None
                 }
             }
@@ -915,16 +929,19 @@ pub(crate) fn look_at(
             if look.aim.mode != Mode::Returning {
                 look.aim.mode = Mode::Automatic;
             }
-            if !tail {
+            if !tail && !keep_target {
                 look.aim.set_target_position(target);
             }
-            let rotation = look.aim.recompute_target_rotation();
-            let rest = look.parts.apply(rotation, dt);
-            // Returning ends in off once what the parts left of the aim is neutral (`Apply`'s tail 0x006CAA59): it stays off until
-            // resumed.
-            look.aim.finish_apply(rest);
-            if look.aim.mode == Mode::Off {
-                look.on = false;
+            for dt in steps.unwrap_or_else(|| vec![dt]) {
+                let rotation = look.aim.recompute_target_rotation();
+                let rest = look.parts.apply(rotation, dt);
+                // Returning ends in off once what the parts left of the aim is neutral (`Apply`'s tail 0x006CAA59): it stays off
+                // until resumed, and an `Apply` in mode 0 does nothing (0x006CA996).
+                look.aim.finish_apply(rest);
+                if look.aim.mode == Mode::Off {
+                    look.on = false;
+                    break;
+                }
             }
         }
         look.write(&mut bones);

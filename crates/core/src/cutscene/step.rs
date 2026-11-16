@@ -203,6 +203,10 @@ pub struct ActorState {
     /// Each head tracking's applied time (`ActionHeadtracking` +0x1C, 0 from its constructor 0x007DA820): the look's own
     /// steps of one frame's length, taken while they fall short of the action's time (0x007D0DBB to 0x007D0E00).
     pub head_applied: HashMap<usize, f32>,
+    /// The look's steps taken since the host last applied them, in order: each the seconds `LookAt::Apply` is handed (the
+    /// CALL at 0x007D0E9A, its dt the cut's frame length). The look-at of a bound actor turns by these alone (its own update
+    /// is off, +0x16C clear): no step, no turn. The host drains them.
+    pub head_steps: Vec<f32>,
 }
 
 /// The player's own state the actions set: the active camera (+0x1D8), the SetFog whose fog is on the atmosphere's override
@@ -933,7 +937,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         // `ActionHeadtracking::Update` (0x007D0D00), for what the actor's look-at flags take of it: with a look-at, its
         // first update with RealignStart sets the flags and realigns at once (0x007D0D7B to 0x007D0DB4); the look then
         // takes its own steps of a frame's length up to the action's time, each setting the applied flag (the store at
-        // 0x007D0DF2). The turns themselves are the host's look-at's.
+        // 0x007D0DF2) and handing `LookAt::Apply` its length (0x007D0E9A), which the host's look-at applies ([`ActorState::head_steps`]).
         HEADTRACKING if ctx.has_look_at[a] => {
             if !state.updated.contains(&n) && x.realign_start {
                 state.realign.update();
@@ -944,6 +948,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             while *applied + step <= t - x.start {
                 // Inclusive, as the substep test is (0x007D0EBF).
                 *applied += step;
+                state.head_steps.push(step); // LookAt::Apply(step, 0) CALL 0x007D0E9A
                 state.realign.applied = true;
             }
         }
@@ -1703,9 +1708,16 @@ mod tests {
 
     /// [`headtracking_update`] for a head tracking whose RealignStart (+0x30) is `realign_start`.
     fn headtracking_update_with(realign_start: bool, start: f32, t: f32, state: &mut ActorState) {
+        headtracking_at(realign_start, true, 10.0, start, t, state);
+    }
+
+    /// A head tracking from `start` to 9, its RealignStart `realign_start`, of an actor with a look-at or not, updated at the
+    /// cut's time `t` in a cut of `fps` frames a second.
+    fn headtracking_at(realign_start: bool, look_at: bool, fps: f32, start: f32, t: f32, state: &mut ActorState) {
         let mut tracking = action(ActionKind::Headtracking, 10, start, 9.0);
         tracking.realign_start = realign_start;
         let actors = [actor(7, vec![tracking])];
+        let has_look_at = [look_at];
         let ctx = Ctx {
             actors: &actors,
             stage: (Vec3::ZERO, Quat::IDENTITY),
@@ -1714,16 +1726,118 @@ mod tests {
             conversation: false,
             incoming: Vec3::ZERO,
             seeking: false,
-            fps: 10.0,
+            fps,
             grid: None,
             light_occlusion: false,
-            has_look_at: &[true],
+            has_look_at: &has_look_at,
             mapped: &[false],
             pose_clip: &[None],
             bound_at: &[None],
             host: &Curves,
         };
         update_action(&ctx, 0, 0, t, state, &mut PlayerState::default());
+    }
+
+    /// `ActionHeadtracking::Update` 0x007D0D00: an actor with no look-at (`GetLookAt` null, the JZ at 0x007D0D1A) is left as it
+    /// was: no realign, no step, no applied time.
+    #[test]
+    fn action_headtracking_0x007d0d00_does_nothing_without_a_look_at() {
+        let mut state = ActorState::default();
+        headtracking_at(true, false, 4.0, 2.0, 3.0, &mut state);
+        assert_eq!(state.realign, Realign::default());
+        assert!(!state.realign_due);
+        assert!(state.head_steps.is_empty());
+        assert!(state.head_applied.is_empty());
+    }
+
+    /// 0x007D0D7B-0x007D0DB4: the first update with RealignStart sets +0x15E, +0x15F and +0x161 and realigns at once.
+    #[test]
+    fn action_headtracking_0x007d0d00_first_update_with_realign_start_realigns() {
+        let mut state = ActorState::default();
+        headtracking_at(true, true, 4.0, 2.0, 2.0, &mut state);
+        assert!(state.realign.offset && state.realign.skip_test && state.realign.start);
+        assert!(state.realign_due);
+    }
+
+    /// 0x007D0D7F: a first update with RealignStart clear sets no realign flag and asks no realign.
+    #[test]
+    fn action_headtracking_0x007d0d00_first_update_without_realign_start_sets_nothing() {
+        let mut state = ActorState::default();
+        headtracking_at(false, true, 4.0, 2.0, 2.0, &mut state);
+        assert_eq!(state.realign, Realign::default());
+        assert!(!state.realign_due);
+    }
+
+    /// The JZ on the first-update byte (+0x14) at 0x007D0D44: an update after the first sets nothing, RealignStart or not.
+    #[test]
+    fn action_headtracking_0x007d0d00_later_update_does_not_realign() {
+        let mut state = ActorState::default();
+        state.updated.insert(0);
+        headtracking_at(true, true, 4.0, 2.0, 2.6, &mut state);
+        assert!(!state.realign.offset && !state.realign.skip_test && !state.realign.start);
+        assert!(!state.realign_due);
+    }
+
+    /// 0x007D0E35-0x007D0E3C: a step is one frame of the cut, 1 / fps: at 4 frames a second, 0.6 s in takes two of 0.25.
+    #[test]
+    fn action_headtracking_0x007d0d00_step_is_one_cut_frame() {
+        let mut state = ActorState::default();
+        headtracking_at(false, true, 4.0, 2.0, 2.6, &mut state);
+        assert_eq!(state.head_steps, vec![0.25, 0.25]);
+        let mut fine = ActorState::default();
+        headtracking_at(false, true, 8.0, 2.0, 2.6, &mut fine);
+        assert_eq!(fine.head_steps, vec![0.125; 4]);
+    }
+
+    /// 0x007D0EB6-0x007D0EBF: steps are taken while the applied time plus a step is at most the action's time, the end
+    /// included; each is added to the applied time (+0x34) and handed to `Apply` (0x007D0E9A).
+    #[test]
+    fn action_headtracking_0x007d0d00_takes_steps_up_to_the_time_inclusive() {
+        let mut state = ActorState::default();
+        headtracking_at(false, true, 4.0, 2.0, 2.5, &mut state);
+        assert_eq!(state.head_steps, vec![0.25, 0.25]);
+        assert_eq!(state.head_applied[&0], 0.5);
+        let mut short = ActorState::default();
+        headtracking_at(false, true, 4.0, 2.0, 2.49, &mut short);
+        assert_eq!(short.head_steps, vec![0.25]);
+        assert_eq!(short.head_applied[&0], 0.25);
+    }
+
+    /// 0x007D0EA2: each step sets the applied flag +0x162; an update with no step due leaves it as it was, set or clear.
+    #[test]
+    fn action_headtracking_0x007d0d00_applied_flag_only_by_a_step() {
+        let mut state = ActorState::default();
+        headtracking_at(false, true, 4.0, 2.0, 2.1, &mut state);
+        assert!(!state.realign.applied);
+        headtracking_at(false, true, 4.0, 2.0, 2.3, &mut state);
+        assert!(state.realign.applied);
+        headtracking_at(false, true, 4.0, 2.0, 2.4, &mut state);
+        assert!(state.realign.applied, "no step: left set");
+    }
+
+    /// The applied time (+0x34) carries between updates: steps count from the action's start, none taken twice.
+    #[test]
+    fn action_headtracking_0x007d0d00_takes_no_step_twice() {
+        let mut state = ActorState::default();
+        headtracking_at(false, true, 4.0, 2.0, 2.3, &mut state);
+        headtracking_at(false, true, 4.0, 2.0, 2.3, &mut state);
+        headtracking_at(false, true, 4.0, 2.0, 2.75, &mut state);
+        assert_eq!(state.head_steps, vec![0.25, 0.25, 0.25]);
+        assert_eq!(state.head_applied[&0], 0.75);
+    }
+
+    /// `LookAt::Apply` (0x007D0E9A) runs once per step, in order, and not at all with none due: the steps listed for the host
+    /// are exactly those, an update with none due adding nothing, and a jump ahead adding every step it passed.
+    #[test]
+    fn action_headtracking_0x007d0d00_hands_each_step_to_apply_in_order() {
+        let mut state = ActorState::default();
+        headtracking_at(false, true, 4.0, 2.0, 2.2, &mut state);
+        assert!(state.head_steps.is_empty(), "no step, no apply");
+        headtracking_at(false, true, 4.0, 2.0, 3.0, &mut state);
+        assert_eq!(state.head_steps, vec![0.25; 4]);
+        state.head_steps.clear();
+        headtracking_at(false, true, 4.0, 2.0, 3.1, &mut state);
+        assert!(state.head_steps.is_empty());
     }
 
     /// The constructor leaves the applied time (+0x34) at 0 (FLDZ at 0x007DA922, FSTP at 0x007DA926), so the first update
