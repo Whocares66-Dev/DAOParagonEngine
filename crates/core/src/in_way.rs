@@ -1191,33 +1191,102 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_near_ones_are_within_reach_in_a_seen_room_and_not_placed_dead() {
+    /// A world whose controlled creature, the walker, stands at the origin (its area's tree is the one World_Update
+    /// rebuilds, 0x00686C31).
+    fn walker_world() -> (World, u32) {
         let mut world = World::default();
         let a = creature(&mut world, Vec3::ZERO);
-        // The walker is the controlled creature: its area's tree is the one World_Update rebuilds (0x00686C31).
         world.party_state.selection = vec![a];
-        let b = creature(&mut world, Vec3::new(0.0, 1.0, 0.0));
-        let far = creature(&mut world, Vec3::new(0.0, 2.0, 0.0));
-        let dead = creature(&mut world, Vec3::new(0.5, 0.0, 0.0));
-        world
-            .get_mut(dead)
-            .unwrap()
-            .locals
-            .ints
-            .insert(crate::effects::death::SPAWN_DEAD.into(), 1);
-        let hidden = creature(&mut world, Vec3::new(-0.5, 0.0, 0.0));
-        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, o| o != hidden, &|_, _| {
-            crate::RoomMask::ALL
-        });
+        (world, a)
+    }
+
+    /// The area's tree as the frame's rebuild makes it, every room seen.
+    fn rebuild(world: &mut World) {
+        crate::combat::perception::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+    }
+
+    fn near_ids(f: &Functions<'_>, a: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<u32> {
+        near(f, a, view).iter().map(|n| n.id).collect()
+    }
+
+    /// `CCArea::ObjectsNearCreature` (0x0073F0E0): a walker in no room (`RoomAt` null, 0x0073F14B) has no one near.
+    #[test]
+    fn objects_near_creature_0x0073f0e0_a_walker_in_no_room_has_none() {
+        let (mut world, a) = walker_world();
+        let b = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
+        rebuild(&mut world);
         let f = Functions::new(&mut world);
-        // Within PerSpace (0.35 without data) + 1.0, inclusive of 1.0 here; not the far one, the placed-dead one or one
-        // in a room not seen.
-        let ids: Vec<u32> = near(&f, a, &|_, _, o| o != hidden).iter().map(|n| n.id).collect();
-        assert_eq!(ids, vec![b]);
-        let _ = far;
-        // A walker in no room has none.
-        assert!(near(&f, a, &|_, w, o| w != o).is_empty());
+        assert_eq!(near_ids(&f, a, &|_, _, _| true), vec![b]);
+        // Its own room unseen: no room at its place.
+        assert!(near_ids(&f, a, &|_, w, o| w != o).is_empty());
+    }
+
+    /// 0x0073F0E0: the sphere is centred on the walker's position (+0x120) with the radius its caller gives (the walker's
+    /// personal space and 1 m, 0x0073F2D7), inclusive: a creature at exactly that distance is near, one past it is not.
+    #[test]
+    fn objects_near_creature_0x0073f0e0_the_sphere_is_the_walkers_reach_inclusive() {
+        let (mut world, a) = walker_world();
+        let reach = crate::combat::attack::per_space_of(None, 0) + NEAR_PAD;
+        let edge = creature(&mut world, Vec3::new(0.0, reach, 0.0));
+        let past = creature(&mut world, Vec3::new(0.0, -(reach + 0.01), 0.0));
+        // 3-D: the height counts.
+        let above = creature(&mut world, Vec3::new(0.0, 0.0, reach + 0.01));
+        rebuild(&mut world);
+        let f = Functions::new(&mut world);
+        let ids = near_ids(&f, a, &|_, _, _| true);
+        assert_eq!(ids, vec![edge]);
+        assert!(!ids.contains(&past) && !ids.contains(&above));
+    }
+
+    /// 0x0073F0E0: the walker itself is never in its own list (the object ids compared, 0x0073F1FC).
+    #[test]
+    fn objects_near_creature_0x0073f0e0_leaves_the_walker_out() {
+        let (mut world, a) = walker_world();
+        rebuild(&mut world);
+        let f = Functions::new(&mut world);
+        assert!(near_ids(&f, a, &|_, _, _| true).is_empty());
+    }
+
+    /// 0x0073F0E0: one whose CREATURE_SPAWN_DEAD is 1 or more is left out (`JG` at 0x0073F1E1); 0, below 0 or unset is kept.
+    #[test]
+    fn objects_near_creature_0x0073f0e0_leaves_out_spawn_dead_of_1_or_more() {
+        let (mut world, a) = walker_world();
+        let mut kept = Vec::new();
+        let mut out = Vec::new();
+        for (i, value) in [None, Some(0), Some(-1), Some(1), Some(2)].into_iter().enumerate() {
+            let c = creature(&mut world, Vec3::new(0.1 * i as f32, 0.2, 0.0));
+            if let Some(v) = value {
+                world
+                    .get_mut(c)
+                    .unwrap()
+                    .locals
+                    .ints
+                    .insert(crate::effects::death::SPAWN_DEAD.into(), v);
+            }
+            if value.unwrap_or(0) >= 1 {
+                out.push(c);
+            } else {
+                kept.push(c);
+            }
+        }
+        rebuild(&mut world);
+        let f = Functions::new(&mut world);
+        let mut ids = near_ids(&f, a, &|_, _, _| true);
+        ids.sort_unstable();
+        assert_eq!(ids, kept);
+        assert!(out.iter().all(|o| !ids.contains(o)));
+    }
+
+    /// 0x0073F0E0: only creatures in a room the walker's room sees are met (the query mask, the room's +0x278, 0x0073F156;
+    /// each leaf's room tested by `SpatialQueryNode` 0x00685B50).
+    #[test]
+    fn objects_near_creature_0x0073f0e0_only_creatures_in_a_seen_room() {
+        let (mut world, a) = walker_world();
+        let seen = creature(&mut world, Vec3::new(0.5, 0.0, 0.0));
+        let hidden = creature(&mut world, Vec3::new(-0.5, 0.0, 0.0));
+        rebuild(&mut world);
+        let f = Functions::new(&mut world);
+        assert_eq!(near_ids(&f, a, &|_, _, o| o != hidden), vec![seen]);
     }
 
     /// A world whose hero is the controlled creature with its party byte set, and an idle party member.
