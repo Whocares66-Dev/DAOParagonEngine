@@ -8672,6 +8672,106 @@ mod conversation_is_line_skip_tests {
 }
 
 #[cfg(test)]
+mod conversation_get_line_active_count_tests {
+    //! `Conversation::GetLineActiveCount` (0x007EFE90): a line's switches are the entries of its ConversationLineActive list,
+    //! none where it has no list.
+    use super::Conversation;
+    use super::conversation_end_plot_guid_tests::{Field, file};
+
+    /// ConversationLineActive, the line's list of switches (`PUSH 0x30d4` at 0x007EFEA5).
+    const LINE_ACTIVE: u32 = 0x30D4;
+    /// A switch's value, when it acts (DAOLib dao/core/Conversation.h `kSwitchValue`).
+    const SWITCH_VALUE: u32 = 12103;
+    /// The root's list of lines (DAOLib dao/core/Conversation.h `kLineList`).
+    const LINE_LIST: u32 = 12002;
+    /// A GFF4 field's flags: a list, a struct, and a reference whose slot is an offset into the data (DAOLib dao/core/Gff4.h
+    /// `kList`, `kStruct`, `kReference`).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const REFERENCE: u32 = 0x2000;
+    /// A GFF4 field's type: a signed 32-bit number (DAOLib dao/core/Gff4.h `Type::S32`).
+    const S32: u32 = 5;
+    /// The templates' indices in the file [`with_switches`] writes.
+    const NTRY: u32 = 1;
+    const SWCH: u32 = 2;
+
+    /// A conversation of NPC lines, each with a ConversationLineActive list of the switch values given; `None` gives a line
+    /// template without the field.
+    fn with_switches(lines: Option<Vec<Vec<i32>>>) -> Conversation {
+        let root: &[Field] = &[(LINE_LIST, NTRY | ((LIST | STRUCT | REFERENCE) << 16), 0)];
+        let with_field: &[Field] = &[(LINE_ACTIVE, SWCH | ((LIST | STRUCT) << 16), 0)];
+        let line: &[Field] = if lines.is_some() { with_field } else { &[] };
+        let switch: &[Field] = &[(SWITCH_VALUE, S32, 0)];
+        let lists = lines.unwrap_or_else(|| vec![vec![]]);
+        let n = lists.len() as u32;
+        let lines_at = 8 + 4 * n;
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(n.to_le_bytes());
+        for i in 0..n {
+            data.extend((lines_at + 4 * i).to_le_bytes());
+        }
+        let mut list_at = lines_at + 4 * n;
+        let mut bodies = Vec::new();
+        for values in &lists {
+            data.extend(list_at.to_le_bytes());
+            bodies.extend((values.len() as u32).to_le_bytes());
+            for v in values.iter() {
+                bodies.extend(v.to_le_bytes());
+            }
+            list_at += 4 + 4 * values.len() as u32;
+        }
+        data.extend(bodies);
+        Conversation::parse(&file(
+            &[(b"ROOT", 4, root), (b"NTRY", 4, line), (b"SWCH", 4, switch)],
+            &data,
+        ))
+        .expect("a conversation")
+    }
+
+    /// How many switches each line has.
+    fn counts(c: &Conversation) -> Vec<usize> {
+        c.lines
+            .iter()
+            .map(|l| l.as_ref().expect("a line").switches.len())
+            .collect()
+    }
+
+    /// The count is the list's leading dword (`MOV EAX,[EAX]` at 0x007EFED3): one switch for each entry.
+    #[test]
+    fn get_line_active_count_0x007efe90_is_the_lists_entries() {
+        let c = with_switches(Some(vec![vec![1, 2, 4]]));
+        assert_eq!(counts(&c), [3]);
+        let values: Vec<i32> = c.lines[0]
+            .as_ref()
+            .expect("a line")
+            .switches
+            .iter()
+            .map(|s| s.1)
+            .collect();
+        assert_eq!(values, [1, 2, 4]);
+    }
+
+    /// A line without the list counts none: ReadList leaves the pointer null and 0x007EFEDB returns 0.
+    #[test]
+    fn get_line_active_count_0x007efe90_a_line_without_the_list_has_none() {
+        assert_eq!(counts(&with_switches(None)), [0]);
+    }
+
+    /// A list of no entries counts none.
+    #[test]
+    fn get_line_active_count_0x007efe90_an_empty_list_has_none() {
+        assert_eq!(counts(&with_switches(Some(vec![vec![]]))), [0]);
+    }
+
+    /// Each line counts its own list (GetLine 0x0068D840 at 0x007EFE9E, then the field on that line's struct).
+    #[test]
+    fn get_line_active_count_0x007efe90_each_line_counts_its_own_list() {
+        let c = with_switches(Some(vec![vec![1], vec![], vec![3, 4], vec![2]]));
+        assert_eq!(counts(&c), [1, 0, 2, 1]);
+    }
+}
+
+#[cfg(test)]
 mod conversation_end_plot_guid_tests {
     //! `ConversationFile::EndPlotGuid` (0x007EEF90): the end action's plot, read from the root's ConversationEnd struct.
     use super::Conversation;
