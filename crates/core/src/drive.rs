@@ -1295,6 +1295,33 @@ mod tests {
         assert!(!latch, "turning does not set it either");
     }
 
+    /// 0x0070AB00 sets `s_steeringReset` (0x00C371B8) and nothing clears it: every update after it, a camera turned then let
+    /// go with a standing leader past 90 degrees turns nothing, where the same updates without the flag turn the leader.
+    #[test]
+    fn the_flagged_steering_reset_keeps_every_later_update_from_turning() {
+        let frames = [
+            (true, true, false),
+            (false, true, true),
+            (false, true, false),
+            (true, true, false),
+            (false, true, false),
+        ];
+        let mut latch = false;
+        for &(turning, past, moving) in &frames {
+            assert!(!camera_latch(&mut latch, true, turning, past, moving));
+            assert!(!latch);
+        }
+        let mut latch = false;
+        let turns = frames
+            .iter()
+            .filter(|&&(turning, past, moving)| camera_latch(&mut latch, false, turning, past, moving))
+            .count();
+        assert_eq!(
+            turns, 2,
+            "unflagged, the leader turns as each camera turn ends with it standing"
+        );
+    }
+
     /// 0x00763F0D..0x00764008: while the camera is turned the latch is set and nothing is turned.
     #[test]
     fn turning_the_camera_sets_the_latch() {
