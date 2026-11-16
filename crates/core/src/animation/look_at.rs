@@ -1636,6 +1636,57 @@ mod tests {
         assert_eq!(aim.recompute_target_rotation(), taken.recompute_target_rotation());
     }
 
+    /// `SetTargetPosition` (0x006CA100): a target given is held (+0x130 = 1, +0x120) and an automatic look-at aims toward it from
+    /// the eyes (`RecomputeTargetRotation` 0x006CA250); a second target replaces the first.
+    #[test]
+    fn set_target_position_0x006ca100_aims_at_the_place_given() {
+        let mut aim = placed_at(Vec3::new(-2.0, 5.0, 0.0), Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+        assert!(aim.is_aimed());
+        let first = aim.recompute_target_rotation();
+        aim.set_target_position(Some(EYE_TARGET));
+        assert!(aim.is_aimed());
+        let mut want = placed_at(EYE_TARGET, Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+        let second = aim.recompute_target_rotation();
+        assert_eq!(second, want.recompute_target_rotation());
+        assert_ne!(second, first, "the new place replaces the old");
+        assert_ne!(second, Quat::IDENTITY, "aimed at the place, not the neutral");
+    }
+
+    /// `SetTargetPosition` (0x006CA100) with no target (+0x130 = 0): the look-at is no longer aimed and an automatic one aims at its
+    /// neutral (`RecomputeTargetRotation` 0x006CA250 takes +0x134).
+    #[test]
+    fn set_target_position_0x006ca100_with_none_aims_at_the_neutral() {
+        let mut aim = placed_at(EYE_TARGET, Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+        aim.set_neutral_offset(15.0, -5.0);
+        let aimed = aim.recompute_target_rotation();
+        assert_ne!(aimed, Quat::from_yaw_pitch_roll(15.0, -5.0, 0.0));
+        aim.set_target_position(None);
+        assert!(!aim.is_aimed());
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            Quat::from_yaw_pitch_roll(15.0, -5.0, 0.0)
+        );
+    }
+
+    /// `SetTargetPosition` (0x006CA100): every call marks the aim to be rebuilt (+0x144 = 1, 0x006CA120), with a target or without,
+    /// so an aim already rebuilt takes the new target, or its loss, at the next rebuild.
+    #[test]
+    fn set_target_position_0x006ca100_marks_the_aim_to_be_rebuilt() {
+        let mut aim = placed_at(EYE_TARGET, Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+        aim.recompute_target_rotation();
+        assert!(!aim.is_dirty());
+        aim.set_target_position(None);
+        assert!(aim.is_dirty());
+        assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY, "the default neutral");
+        assert!(!aim.is_dirty());
+        aim.set_target_position(None);
+        assert!(aim.is_dirty(), "a call that changes nothing still marks it");
+        aim.recompute_target_rotation();
+        aim.set_target_position(Some(EYE_TARGET));
+        assert!(aim.is_dirty());
+        assert_ne!(aim.recompute_target_rotation(), Quat::IDENTITY);
+    }
+
     /// The hover: a delay of 250 to 500 ms on a new object, the look given once when it ends, a stealthed object and the ground
     /// clear it, and the cursor leaving with nothing given clears nothing.
     #[test]
