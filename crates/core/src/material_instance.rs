@@ -75,6 +75,11 @@ pub fn apply_pass_parameters<R, V>(
 /// found byte returned (0x004FF420). Its kin are the same lookup in the other tables: `HasTextureParameter` 0x004FF330
 /// (+0x78), `HasVector4ArrayParameter` 0x004FF3B0 (+0x90), `HasVector4Parameter` 0x004FF370 (+0xB0) and
 /// `HasMatrixParameter` 0x004FF430 (+0xF8).
+///
+/// Left: 0x004FF3FB, 0x00506D8C-0x00506DFB: the names' registry (`MaterialParameterNames::Get` 0x00506CD0), which
+/// gives an unknown name a new id under its lock; a name is its own id here, so there is none to grow. 0x004F2F2A: the
+/// table is a `std::map` by id, here its names. 0x004F2F4F: the found node `MapTryFind` also hands back, which this
+/// function does not read.
 pub fn has_float_parameter<'a>(table: impl IntoIterator<Item = &'a str>, name: &str) -> bool {
     table.into_iter().any(|own| own == name)
 }
@@ -1256,6 +1261,34 @@ mod tests {
     fn load_0x004f72d0_finds_nothing_when_neither_resource_exists() {
         assert_eq!(material_object_resource("fvi_wall", |_| false), None);
     }
+
+    /// HasFloatParameter (0x004FF3F0): a name the float table holds, written as stored, is found (the found byte
+    /// MapTryFind 0x004F2F00 sets at 0x004F2F4B, returned at 0x004FF420).
+    #[test]
+    fn has_float_parameter_0x004ff3f0_finds_a_name_the_table_holds() {
+        let table = ["mml_fA", "mml_fB"];
+        assert!(has_float_parameter(table, "mml_fA"));
+        assert!(has_float_parameter(table, "mml_fB"));
+    }
+
+    /// 0x004F2F26, 0x004F2F49: the found byte is cleared and stays so where find gives the table's end: a name the
+    /// table lacks is not found, and none is in an empty table.
+    #[test]
+    fn has_float_parameter_0x004ff3f0_finds_no_name_the_table_lacks() {
+        assert!(!has_float_parameter(["mml_fA"], "mml_fC"));
+        assert!(!has_float_parameter(["mml_fA"], ""));
+        assert!(!has_float_parameter([], "mml_fA"));
+    }
+
+    /// GetOrAddId (0x00506D40) finds the id by the characters as written (`Crc32Wide` 0x004CA9A0 of them, the compare
+    /// at 0x00A28C50): a name differing from a held one only in case is another name.
+    #[test]
+    fn has_float_parameter_0x004ff3f0_matches_the_name_as_written() {
+        let table = ["mml_fA"];
+        assert!(!has_float_parameter(table, "mml_fa"));
+        assert!(!has_float_parameter(table, "MML_FA"));
+        assert!(has_float_parameter(table, "mml_fA"));
+    }
 }
 
 #[cfg(test)]
@@ -1529,25 +1562,5 @@ mod character_shader_tests {
         }
         assert_eq!(character_variant("ch1multnt_vl.psh"), None);
         assert_eq!(character_variant("eye0.psh"), None);
-    }
-
-    /// HasFloatParameter (0x004FF3F0): a name the float table holds, written as stored, is found (the found byte
-    /// MapTryFind 0x004F2F00 sets, returned at 0x004FF420).
-    #[test]
-    fn a_name_the_table_holds_is_found() {
-        let table = ["mml_fA", "mml_fB"];
-        assert!(has_float_parameter(table, "mml_fA"));
-        assert!(has_float_parameter(table, "mml_fB"));
-    }
-
-    /// A name the table lacks is not found, and neither is one differing from a held name only in case: the id
-    /// (GetOrAddId 0x00506D40, find 0x00A28B50) hashes and compares the characters as written.
-    #[test]
-    fn a_name_absent_or_in_another_case_is_not_found() {
-        let table = ["mml_fA"];
-        assert!(!has_float_parameter(table, "mml_fC"));
-        assert!(!has_float_parameter(table, "mml_fa"));
-        assert!(!has_float_parameter(table, "MML_FA"));
-        assert!(!has_float_parameter([], "mml_fA"));
     }
 }
