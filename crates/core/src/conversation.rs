@@ -2758,6 +2758,70 @@ mod tests {
         assert!(!world.conversation_globals.ambient);
     }
 
+    /// `LineCondPlotGuid` (0x007EF6B0) answers the condition's plot GUID (0x300C in the condition struct 0x2FB0), which
+    /// `IsLineAvailable` (0x007F0D30) asks of GetPlotFlag with the condition's flag: the answer must meet the test.
+    #[test]
+    fn line_cond_plot_guid_0x007ef6b0_names_the_plot_whose_flag_is_asked() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let line = |test| L {
+            condition: C {
+                plot: "p".into(),
+                flag: 3,
+                test,
+                ..C::default()
+            },
+            ..L::default()
+        };
+        assert!(!plot_holds(&mut world, &mut scripts, 0, &line(1)));
+        assert!(plot_holds(&mut world, &mut scripts, 0, &line(0)));
+        // Another plot's flag 3 is not the one asked.
+        scripts.flags.push(("q".into(), 3, true));
+        assert!(!plot_holds(&mut world, &mut scripts, 0, &line(1)));
+        scripts.flags.push(("p".into(), 3, true));
+        assert!(plot_holds(&mut world, &mut scripts, 0, &line(1)));
+        assert!(!plot_holds(&mut world, &mut scripts, 0, &line(0)));
+    }
+
+    /// `LineCondPlotGuid` (0x007EF6B0) answers "" for a line without a condition struct (0x007EF6F0 to 0x007EF729): its plot
+    /// condition holds, and the line is offered.
+    #[test]
+    fn line_cond_plot_guid_0x007ef6b0_a_line_without_a_condition_holds() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let l = L::default();
+        assert_eq!(l.condition().plot(), "");
+        assert!(plot_holds(&mut world, &mut scripts, 0, &l));
+        assert!(is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            0,
+            0,
+            &l
+        ));
+    }
+
+    /// `LineCondPlotGuid` (0x007EF6B0) answers "" for a condition struct without the GUID (the default stored at 0x007EF700):
+    /// no plot, so the condition holds whatever its flag and test, without the flag's value deciding.
+    #[test]
+    fn line_cond_plot_guid_0x007ef6b0_a_condition_without_a_plot_holds_whatever_its_flag_and_test() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        for test in [0, 1] {
+            let l = L {
+                condition: C {
+                    flag: 3,
+                    test,
+                    ..C::default()
+                },
+                ..L::default()
+            };
+            assert!(plot_holds(&mut world, &mut scripts, 0, &l), "test {test}");
+        }
+    }
+
     /// Conversation::Start's probe (0x007F2210, PlayLine 0x007F1EF0 with +0x3C = -1): a blank opening with worded replies refuses
     /// the conversation; a blank one with none is spoken (its action run, its own start switches not applied) and the probe goes
     /// on to the line below. Covers 0x007F1F2B (the probe's branch, no switches), 0x007F1F76/0x007F1F82 (passed over), 0x007F2177
