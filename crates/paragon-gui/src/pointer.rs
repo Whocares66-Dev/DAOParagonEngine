@@ -852,6 +852,72 @@ mod tests {
         assert!(!over_world.over_interface(true));
     }
 
+    /// A pointer with movies under it, from a frame's moves (`SendMouseMoves` 0x00515680 sets the hit list at 0x005157D6).
+    fn pointer_over(under: Vec<usize>) -> Pointer {
+        let shown = MovieInfo {
+            flags: 0,
+            state: STATE_SHOWN,
+        };
+        let mut p = Pointer::default();
+        p.send_mouse_moves((10, 10), under, &[shown; 3], [false; 3]);
+        p
+    }
+
+    /// `MouseOverInterface` 0x00511420: with the manager's active byte (+0x15) clear, the answer is false (0x00511427 to
+    /// 0x0051144C), whatever the hit list and the capture hold.
+    #[test]
+    fn mouse_over_interface_0x00511420_is_false_while_the_manager_is_inactive() {
+        for under in [vec![], vec![1], vec![0, 2]] {
+            for capture in [None, Some(1)] {
+                let mut p = pointer_over(under.clone());
+                p.capture = capture;
+                assert!(!p.over_interface(false));
+            }
+        }
+    }
+
+    /// `MouseOverInterface` 0x00511420: while active, a movie in the hit list (+0x80 not empty, 0x00511436) is the pointer over
+    /// the interface, with a capture or without.
+    #[test]
+    fn mouse_over_interface_0x00511420_is_true_with_a_movie_under_the_pointer() {
+        for under in [vec![1], vec![0, 2]] {
+            let mut p = pointer_over(under);
+            assert!(p.over_interface(true));
+            p.capture = Some(0);
+            assert!(p.over_interface(true));
+        }
+    }
+
+    /// `MouseOverInterface` 0x00511420: while active with an empty hit list, the capture (+0xA0, 0x00511438) alone makes it
+    /// true; with neither it is false (0x00511441).
+    #[test]
+    fn mouse_over_interface_0x00511420_counts_the_capture_alone_and_is_false_with_neither() {
+        let mut p = pointer_over(vec![]);
+        assert!(!p.over_interface(true));
+        p.capture = Some(2);
+        assert!(p.over_interface(true));
+    }
+
+    /// The hit list `MouseOverInterface` 0x00511420 reads is the one `SendMouseMoves` 0x00515680 last set: a frame with nothing
+    /// under the pointer takes the pointer off the interface, and the pointer leaving the viewport (`OUTSIDE`, 0x005156CD)
+    /// empties the list.
+    #[test]
+    fn mouse_over_interface_0x00511420_follows_the_last_frames_hit_list() {
+        let shown = MovieInfo {
+            flags: 0,
+            state: STATE_SHOWN,
+        };
+        let movies = [shown; 3];
+        let mut p = pointer_over(vec![1]);
+        assert!(p.over_interface(true));
+        p.send_mouse_moves((20, 20), vec![], &movies, [false; 3]);
+        assert!(!p.over_interface(true));
+        p.send_mouse_moves((20, 20), vec![2], &movies, [false; 3]);
+        assert!(p.over_interface(true));
+        p.send_mouse_moves(OUTSIDE, vec![2], &movies, [false; 3]);
+        assert!(!p.over_interface(true));
+    }
+
     /// `GuiMovieSet::LayerLess` (0x00510900) orders the set by layer: the book's backing (2) under the inventory's pages (3),
     /// which multiply with it, and the navbar (4) over them, so a click on it is the navbar's; the tooltips (8) over all.
     #[test]
