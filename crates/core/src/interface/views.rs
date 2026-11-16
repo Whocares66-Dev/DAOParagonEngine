@@ -1013,7 +1013,7 @@ pub struct ExternalDrag {
     /// Asked to begin or to end: the host settles them where it has the movies (`settle`).
     pub beginning: bool,
     pub ending: bool,
-    /// Tooltips is to be told `StartDragging` with [`ExternalDrag::at`], after a move to the pointer.
+    /// Tooltips is to be given [`handle_message_start_dragging_message`]'s calls, with [`ExternalDrag::at`].
     pub tell_tooltips: bool,
     /// The movie to tell `StopExternalDrag`, if the exe tells one.
     pub end: Option<String>,
@@ -1054,6 +1054,43 @@ impl ExternalDrag {
             self.from = None;
         }
     }
+}
+
+/// The button of the press `HandleMessage_StartDraggingMessage` 0x0060F3D0 sends Tooltips: the event's button field,
+/// zeroed at 0x0060F4C5, which is the left button.
+pub const START_DRAGGING_BUTTON: u8 = 0;
+
+/// A call `HandleMessage_StartDraggingMessage` 0x0060F3D0 makes on the Tooltips movie.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StartDraggingCall {
+    /// A press of this button at the pointer, sent to the movie's view itself (event type 2, 0x0060F4B9, through the view's
+    /// slot 0x98 at 0x0060F4F6) and not through `GuiMovie::MouseDown`, so the movie's held mask is not touched.
+    Press(u8),
+    /// A mouse move to the pointer (`GuiMovie::SendMouseMove` 0x00518860 with the inside flag 1, 0x0060F51E).
+    Move,
+    /// The movie stepped by this time (`MovieRecord::Step(0, 0, 0)`, 0x0060F532).
+    Step(f32),
+    /// `Tooltips.StartDragging` invoked with these two numbers (0x0060F56E).
+    Invoke([f64; 2]),
+}
+
+/// `GUI::DragonAgeGUISystem::HandleMessage_StartDraggingMessage` 0x0060F3D0, what it does to the Tooltips movie when
+/// `FindMovie` answers one (0x0060F478), in its order: a left press at the pointer, a move to the same point, a zero-time
+/// step, then `Tooltips.StartDragging` with the message's two floats (`at`, its +4 and +8) widened to doubles
+/// (0x0060F53E-0x0060F554). The attribute and the record of the front movie are [`ExternalDrag::start`] and
+/// [`ExternalDrag::settle`].
+///
+/// Left: the pointer is input 0x2B's raw pair (`Input::AxisPair`, 0x0060F499), where the host has it mapped into the
+/// interface's viewport; the wide strings, the view's reference released (0x0060F513), the cookie and the SEH frame are
+/// plumbing; `ScaleformManager::StartDragging` (0x0060F5A3) is the host's, where the movies are, and does nothing for a
+/// Tooltips that is not loaded (the null test at 0x005159A3).
+pub fn handle_message_start_dragging_message(at: (f32, f32)) -> [StartDraggingCall; 4] {
+    [
+        StartDraggingCall::Press(START_DRAGGING_BUTTON),
+        StartDraggingCall::Move,
+        StartDraggingCall::Step(0.0),
+        StartDraggingCall::Invoke([f64::from(at.0), f64::from(at.1)]),
+    ]
 }
 
 /// `GUI.DragData`'s fields as the constructor leaves them (`DragData::DragData` 0x0060DD80, which names each attribute by the CRC of
@@ -4462,6 +4499,40 @@ mod tests {
                 }
             );
         }
+    }
+
+    /// 0x0060F3D0 gives a loaded Tooltips four calls in this order: a press of the left button to the view (event type 2,
+    /// button 0, 0x0060F4F6), a move to the same point (0x0060F51E), a zero-time step (0x0060F532), then the invoke
+    /// (0x0060F56E).
+    #[test]
+    fn handle_message_start_dragging_message_presses_moves_steps_then_invokes() {
+        let calls = handle_message_start_dragging_message((1.0, 2.0));
+        assert_eq!(calls[0], StartDraggingCall::Press(START_DRAGGING_BUTTON));
+        assert_eq!(START_DRAGGING_BUTTON, 0);
+        assert_eq!(calls[1], StartDraggingCall::Move);
+        assert_eq!(calls[2], StartDraggingCall::Step(0.0));
+        assert!(matches!(calls[3], StartDraggingCall::Invoke(_)));
+        assert_eq!(calls.len(), 4);
+    }
+
+    /// 0x0060F3D0 invokes `Tooltips.StartDragging` with the message's +4 then +8 floats, each widened to a double
+    /// (0x0060F53E-0x0060F554): the float's own value, not the decimal's nearest double.
+    #[test]
+    fn handle_message_start_dragging_message_invokes_with_the_two_floats_widened() {
+        let calls = handle_message_start_dragging_message((12.5, -3.0));
+        assert_eq!(calls[3], StartDraggingCall::Invoke([12.5, -3.0]));
+        let calls = handle_message_start_dragging_message((0.1, 0.0));
+        assert_eq!(calls[3], StartDraggingCall::Invoke([f64::from(0.1_f32), 0.0]));
+        assert_ne!(calls[3], StartDraggingCall::Invoke([0.1, 0.0]));
+    }
+
+    /// The floats a message leaves in the drag (`drag_message`) are the ones the invoke is made with, in the message's order.
+    #[test]
+    fn handle_message_start_dragging_message_invokes_with_what_the_message_held() {
+        let mut tree = crate::interface::tree::Tree::default();
+        tree.drag_message("GUI.StartDragging 7 9.25");
+        let calls = handle_message_start_dragging_message(tree.drag.at);
+        assert_eq!(calls[3], StartDraggingCall::Invoke([7.0, 9.25]));
     }
 
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag

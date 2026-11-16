@@ -3351,26 +3351,33 @@ fn drive(
             let start = movie.name == "tooltips" && std::mem::take(&mut t.drag.tell_tooltips);
             let stop = t.drag.end.as_deref() == Some(movie.name.as_str());
             let end_value = t.drag.end_value;
-            let (at_x, at_y) = t.drag.at;
+            let drag_at = t.drag.at;
             if stop {
                 t.drag.end = None;
             }
             drop(t);
             if start {
-                // The pointer's move to Tooltips (the view's event and `SendMouseMove`, 0x0060F4F6, 0x0060F51E), a zero-time
-                // step for it to land (`MovieRecord::Step(0, 0, 0)`, 0x0060F532), then the call with the message's two
-                // floats widened to doubles (0x0060F53E-0x0060F56E).
+                // The handler's calls on Tooltips, in its order (0x0060F4F6-0x0060F56E), at the pointer.
+                use paragon_core::views::StartDraggingCall;
                 let (x, y) = cursor.unwrap_or((0.0, 0.0));
-                gui.mouse_move(x, y);
-                gui.tick(0.0);
-                gui.invoke(
-                    "Tooltips",
-                    "StartDragging",
-                    &[
-                        ExternalValue::Number(f64::from(at_x)),
-                        ExternalValue::Number(f64::from(at_y)),
-                    ],
-                );
+                for call in paragon_core::views::handle_message_start_dragging_message(drag_at) {
+                    match call {
+                        StartDraggingCall::Press(button) => {
+                            // As a press is given a movie below: Ruffle's hit areas, then the movies' listeners.
+                            let _ = gui.mouse_button(x, y, button, true);
+                            gui.mouse_event("onMouseDown", button);
+                        }
+                        StartDraggingCall::Move => gui.mouse_move(x, y),
+                        StartDraggingCall::Step(dt) => gui.tick(f64::from(dt)),
+                        StartDraggingCall::Invoke([a, b]) => {
+                            gui.invoke(
+                                "Tooltips",
+                                "StartDragging",
+                                &[ExternalValue::Number(a), ExternalValue::Number(b)],
+                            );
+                        }
+                    }
+                }
             }
             if stop {
                 // With the message's bool, its one argument (0x0060F648-0x0060F669).
