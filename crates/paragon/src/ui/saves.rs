@@ -226,8 +226,14 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
     hero_folders(&mut names);
     let mut heroes: Vec<(u64, HeroEntry)> = Vec::new();
     for (at, hero) in names.into_iter().filter_map(|name| {
-        // A character with no valid save is left out (0x006CF23C).
-        let newest = Some(saves_of(install, &name, true, talks).into_iter().next()?);
+        // The newest over the four kinds, in order (0x006CF1B8 to 0x006CF230); a character with no valid save is left
+        // out (0x006CF23C).
+        let saves = saves_of(install, &name, true, talks);
+        let mut found = None;
+        for kind in 0..paragon_core::panels::saves::FOLDER_KINDS.len() as i32 {
+            paragon_core::panels::saves::find_newest_save_of_kind(&mut found, kind, &saves, save_folder);
+        }
+        let newest = Some(found?.clone());
         let at = newest.as_ref().map_or(0, |e| e.at);
         // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
         // 0xB22D0123 at 16805): empty where the table has no such row or cell.
@@ -327,6 +333,16 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
         paragon_core::panels::saves::add_hero(&mut heroes, at, hero);
     }
     heroes.into_iter().map(|(_, h)| h).collect()
+}
+
+/// A listed save's engine kind and its slot folder's name, by its load name: a profile's (`<hero>/<folder>`, its kind 10
+/// more than the engine's), an own one of the original's format (`own:<hero>/<folder>`) or an own JSON one (`paragon:<stem>`).
+fn save_folder(e: &SaveEntry) -> Option<(i32, &str)> {
+    if let Some(stem) = e.load.strip_prefix("paragon:") {
+        return Some((e.kind, stem));
+    }
+    let (_, folder) = e.load.rsplit_once('/')?;
+    Some((if e.own { e.kind } else { e.kind - 10 }, folder))
 }
 
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save

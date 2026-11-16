@@ -379,11 +379,46 @@ pub const FOLDER_KINDS: [(&str, i32); 4] = [
 /// A folder's kind (as [`FOLDER_KINDS`]) and number by its name, none for another folder. The number is what follows the
 /// prefix as `wcstol` base 0 reads it (`SaveLoadProxy::GatherSaves` 0x006D0A50: the substring at 0x006D0D3F through
 /// `ForScript_StringToInt` at 0x006D0D53, handed to `AddSaveFileInfo` at 0x006D0F2C), so every folder of a kind's
-/// prefix is listed: `Slot_3 - Copy` as 3, one with no number as 0.
+/// prefix is listed: `Slot_3 - Copy` as 3, one with no number as 0. The prefix is matched without regard to case, as the
+/// `<prefix>*` pattern handed `FindFiles` (0x004C97C0, `FindFirstFileW`) matches on Windows (`SaveLoadProxy::FindNewestSaveOfKind`
+/// 0x006CDE50, the pattern made at 0x006CDF2C), and the number read from past the prefix's length (`substr` at 0x006CE0D8).
 pub fn original_folder(name: &str) -> Option<(i32, i32)> {
-    FOLDER_KINDS
-        .into_iter()
-        .find_map(|(prefix, kind)| Some((kind, crate::vm::strings::wcstol(name.strip_prefix(prefix)?))))
+    FOLDER_KINDS.into_iter().find_map(|(prefix, kind)| {
+        let rest = name
+            .get(..prefix.len())
+            .filter(|head| head.eq_ignore_ascii_case(prefix))
+            .map(|_| &name[prefix.len()..])?;
+        Some((kind, crate::vm::strings::wcstol(rest)))
+    })
+}
+
+/// `SaveLoadProxy::FindNewestSaveOfKind` (0x006CDE50): of a character's saves of the engine's `kind` (0 to 3, the folders
+/// of [`slot_prefix`]'s prefix, listed by `FindFiles` 0x004C97C0 at 0x006CDF45 sorted by name without regard to case),
+/// in that order, each whose time is strictly later than the newest's so far (none: 0, the caller's start at 0x006CF117)
+/// becomes the newest (0x006CE0AE to 0x006CE0C1, then 0x006CE0F9 to 0x006CE11D): a save as old as the newest leaves it.
+/// `folder_of` gives a save's engine kind and slot folder's name, none for a save of no such folder; the save's time is
+/// its `.das`'s write time in seconds (`FindFiles`' entry +0x20), a slot folder whose front `*.das` is a folder or empty
+/// having no save listed (daolib-sys's `save::slot_file`, 0x006CE09A, 0x006CE0A4). The caller runs it once a kind, 0 to 3
+/// (`GatherCharacterFolders` 0x006CEFF0, 0x006CF1B8 to 0x006CF230), so the earlier kind keeps a tie.
+pub fn find_newest_save_of_kind<'a>(
+    newest: &mut Option<&'a SaveEntry>,
+    kind: i32,
+    saves: &'a [SaveEntry],
+    folder_of: impl Fn(&SaveEntry) -> Option<(i32, &str)>,
+) {
+    let mut listed: Vec<(String, &SaveEntry)> = saves
+        .iter()
+        .filter_map(|e| {
+            let (k, folder) = folder_of(e)?;
+            (k == kind).then(|| (folder.to_lowercase(), e))
+        })
+        .collect();
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, save) in listed {
+        if save.at > newest.map_or(0, |n| n.at) {
+            *newest = Some(save);
+        }
+    }
 }
 
 /// What `SaveLoadProxy::SetMode` (0x006D1A50) does after storing the mode: modes 1 and 2 choose the hero and list the saves
@@ -1130,6 +1165,116 @@ mod tests {
             "Auto-save (2) - save.das"
         );
         assert_eq!(list_name("", 7, "", "", "save.das"), "save.das");
+    }
+
+    /// A save of the slot folder `folder` of the engine's `kind`, written at `at`.
+    fn slot_save(kind: i32, folder: &str, at: u64) -> SaveEntry {
+        SaveEntry {
+            kind,
+            at,
+            load: format!("Hero/{folder}"),
+            ..Default::default()
+        }
+    }
+
+    /// The tests' saves' kind and folder, as the app's `save_folder` gives them; a load name with no folder has none.
+    fn test_folder(e: &SaveEntry) -> Option<(i32, &str)> {
+        let (_, folder) = e.load.rsplit_once('/')?;
+        Some((e.kind, folder))
+    }
+
+    /// The newest over the kinds 0 to 3 in order, as `GatherCharacterFolders` (0x006CF1B8 to 0x006CF230) runs it.
+    fn newest_over_kinds(saves: &[SaveEntry]) -> Option<&SaveEntry> {
+        let mut newest = None;
+        for kind in 0..FOLDER_KINDS.len() as i32 {
+            find_newest_save_of_kind(&mut newest, kind, saves, test_folder);
+        }
+        newest
+    }
+
+    /// 0x006CE0AE to 0x006CE0C1: a save strictly later than the newest so far becomes it; from none, the time to beat is
+    /// 0 (0x006CF117), so a save dated 0 is never the newest.
+    #[test]
+    fn find_newest_save_of_kind_0x006cde50_takes_a_strictly_later_save() {
+        let saves = [
+            slot_save(0, "Slot_1", 5),
+            slot_save(0, "Slot_2", 9),
+            slot_save(0, "Slot_3", 7),
+        ];
+        let mut newest = None;
+        find_newest_save_of_kind(&mut newest, 0, &saves, test_folder);
+        assert_eq!(newest.map(|e| e.load.as_str()), Some("Hero/Slot_2"));
+
+        let dated_zero = [slot_save(0, "Slot_1", 0)];
+        let mut newest = None;
+        find_newest_save_of_kind(&mut newest, 0, &dated_zero, test_folder);
+        assert!(newest.is_none());
+    }
+
+    /// 0x006CE0C1 (`JBE`): a save as old as the newest leaves it, and the kind's folders are taken in `FindFiles`' order,
+    /// by name without regard to case (0x006CDF31), so the first of them by name keeps a tie.
+    #[test]
+    fn find_newest_save_of_kind_0x006cde50_first_folder_by_name_keeps_a_tie() {
+        let saves = [
+            slot_save(0, "slot_b", 4),
+            slot_save(0, "Slot_C", 4),
+            slot_save(0, "SLOT_a", 4),
+        ];
+        let mut newest = None;
+        find_newest_save_of_kind(&mut newest, 0, &saves, test_folder);
+        assert_eq!(newest.map(|e| e.load.as_str()), Some("Hero/SLOT_a"));
+    }
+
+    /// 0x006CDECE, 0x006CDF2C: only the saves of the kind asked for are looked at.
+    #[test]
+    fn find_newest_save_of_kind_0x006cde50_looks_at_its_kind_alone() {
+        let saves = [slot_save(1, "AutoSave_1", 9), slot_save(0, "Slot_1", 3)];
+        let mut newest = None;
+        find_newest_save_of_kind(&mut newest, 0, &saves, test_folder);
+        assert_eq!(newest.map(|e| e.load.as_str()), Some("Hero/Slot_1"));
+        let mut none = None;
+        find_newest_save_of_kind(&mut none, 2, &saves, test_folder);
+        assert!(none.is_none());
+    }
+
+    /// The `<prefix>*` pattern matches without regard to case (FindFirstFileW at 0x006CDF45), the slot number read past
+    /// the prefix by `wcstol` (0x006CE0D8, 0x006CE0EC).
+    #[test]
+    fn find_newest_save_of_kind_0x006cde50_prefix_ignores_case_and_number_follows_it() {
+        assert_eq!(original_folder("slot_4"), Some((10, 4)));
+        assert_eq!(original_folder("AUTOSAVE_2"), Some((11, 2)));
+        assert_eq!(original_folder("Slot_12"), Some((10, 12)));
+        assert_eq!(original_folder("Slo"), None);
+    }
+
+    /// The newest is carried over the caller's four calls (0x006CF1B8 to 0x006CF230): a later kind's newer save
+    /// replaces it, one only as new does not, so the earlier kind keeps a tie.
+    #[test]
+    fn find_newest_save_of_kind_0x006cde50_carries_the_newest_over_the_kinds() {
+        let saves = [
+            slot_save(3, "PostCampaign_1", 6),
+            slot_save(1, "AutoSave_1", 6),
+            slot_save(0, "Slot_1", 6),
+        ];
+        assert_eq!(newest_over_kinds(&saves).map(|e| e.kind), Some(0));
+        let saves = [slot_save(2, "QuickSave_1", 8), slot_save(0, "Slot_1", 6)];
+        assert_eq!(newest_over_kinds(&saves).map(|e| e.kind), Some(2));
+    }
+
+    /// 0x006CE09A, 0x006CE0A4: a slot folder whose front `*.das` is a folder or empty has no save listed (the listing's
+    /// `slot_file` leaves it out); a save of no slot folder is never taken, however new.
+    #[test]
+    fn find_newest_save_of_kind_0x006cde50_takes_no_save_without_a_folder() {
+        let saves = [
+            SaveEntry {
+                kind: 0,
+                at: 50,
+                load: "nofolder".into(),
+                ..Default::default()
+            },
+            slot_save(0, "Slot_1", 2),
+        ];
+        assert_eq!(newest_over_kinds(&saves).map(|e| e.at), Some(2));
     }
 
     #[test]
