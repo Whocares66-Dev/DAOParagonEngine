@@ -903,7 +903,11 @@ impl Functions<'_> {
                 } else {
                     name.to_string()
                 };
-                self.hand_on(caller, e, &name)?;
+                // As HANDLEEVENT, no answer is read from the run (the CALLs at 0x006589D3, 0x00658A11 and 0x00658A4B
+                // return nothing; `XOR EAX,EAX` at 0x00658A77): a handed script that fails ends alone.
+                if let Err(error) = self.hand_on(caller, e, &name) {
+                    self.log.push(format!("HandleEvent_String {name}: {error}"));
+                }
             }
             // The running script: its name, and as a resource with its extension.
             // GetCurrentScriptName 0x00654D40: handler (DAOLib dev/script_commands)

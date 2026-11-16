@@ -1185,7 +1185,13 @@ impl Host for Functions<'_> {
                 } else {
                     stem.to_owned()
                 };
-                self.hand_on(caller, e, &name)?;
+                // The handler reads no answer from the run: `CCArea::RunEventScript` (the CALL at 0x0065884C),
+                // `CCModule::RunEventScript` (0x00658886) and `CCObject::DeliverEventScript` (0x0065880E) return nothing,
+                // each dropping `CVirtualMachine::RunScript`'s EAX (0x0067BFDF, 0x005FE86F, 0x006986A0), and HANDLEEVENT
+                // answers 0 (`XOR EAX,EAX` at 0x006588BF). A handed script that fails ends alone; this one goes on.
+                if let Err(error) = self.hand_on(caller, e, &name) {
+                    self.log.push(format!("HandleEvent {name}: {error}"));
+                }
             }
             DELAY_EVENT => {
                 // DelayEvent (0x00657F30, DAOLib dev/script_commands/events.md): a non-empty scriptname is the
@@ -2473,7 +2479,7 @@ mod tests {
                 },
                 Op::Const(Value::Int(3)),
                 Op::Equal(crate::scripting::machine::Pair::IntInt),
-                Op::Jz(36),
+                Op::Jz(34), // over the DelayEvent call to the RETN: 4 + 6 + 5 + 2 + 6 + 5 bytes after its own 6
                 s(""),
                 Op::Const(Value::Int(1001)),
                 Op::Action {
@@ -6044,6 +6050,80 @@ mod tests {
                 "after".to_owned()
             ]
         );
+    }
+
+    /// A script handed an event by HandleEvent (0x006586D0) or HandleEvent_String (0x006588E0) that fails (here a
+    /// division by zero) does not stop the script that handed it on: neither handler reads an answer from the run
+    /// (`RunScript`'s EAX dropped at 0x0067BFDF for an area and at 0x006986A0 for an object; the handlers answer 0 at
+    /// 0x006588BF and 0x00658A77), so the caller's next instruction runs, and an object's listeners are told after the
+    /// failed script as after any other (0x006986B8).
+    #[test]
+    fn handle_event_goes_on_after_the_handed_script_fails() {
+        let mut world = World::default();
+        let creature = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
+        let listener = world.add(ObjectType::Creature, "l", "l", world.module(), Vec3::ZERO);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        world.get_mut(listener).unwrap().script = "l_core".into();
+        world.listen(creature, listener, 1001);
+        let mut scripts = table(&["l_core"]);
+        let failing = Script::assemble(
+            "failing",
+            vec![
+                Op::Const(Value::Int(1)),
+                Op::Const(Value::Int(0)),
+                Op::Div(crate::scripting::machine::Pair::IntInt),
+                Op::Retn,
+            ],
+        );
+        scripts.0.insert("failing".to_owned(), Arc::new(failing));
+        let heard = format!("{}l_core", crate::scripting::events::LISTENER);
+        for (command, name) in [(HANDLE_EVENT, r("failing")), (HANDLE_EVENT_STRING, s("failing"))] {
+            for caller in [creature, area] {
+                let script = Script::assemble(
+                    "caller",
+                    vec![
+                        name.clone(),
+                        Op::Const(Value::Int(1001)),
+                        Op::Action {
+                            command: EVENT_COMMAND,
+                            args: 1,
+                        },
+                        Op::Action { command, args: 2 },
+                        Op::Const(Value::Int(0)),
+                        s("after"),
+                        Op::Action {
+                            command: PRINT_STRING,
+                            args: 2,
+                        },
+                        Op::Retn,
+                    ],
+                );
+                let mut machine = Machine::default();
+                machine.caller = caller;
+                let mut functions = Functions::new(&mut world);
+                functions.scripts = Some(&mut scripts);
+                let result = machine.run(&Arc::new(script), &mut functions);
+                let log = functions.log;
+                assert!(
+                    result.is_ok(),
+                    "command {command} on {caller}: the caller is not stopped: {result:?}"
+                );
+                assert_eq!(
+                    log.last().map(String::as_str),
+                    Some("after"),
+                    "command {command} on {caller}"
+                );
+                assert!(
+                    log.iter().any(|l| l.contains("division by zero")),
+                    "the failure is logged: {log:?}"
+                );
+                assert_eq!(
+                    log.contains(&heard),
+                    caller == creature,
+                    "the creature's listener is told after the failed script: {log:?}"
+                );
+            }
+        }
     }
 
     /// For a creature the event goes through 0x006985F0, which ignores RunScript's result too and
