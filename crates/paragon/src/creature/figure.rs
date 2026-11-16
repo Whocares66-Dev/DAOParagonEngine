@@ -300,8 +300,6 @@ mod tests {
         Relationship,
         /// An entity of its own that ends when the thing it follows is gone (its owner checks, with the end that drops it).
         Own,
-        /// Names a creature, which a shape change keeps.
-        Creature,
     }
 
     /// Every component of the program that holds an entity, directly or in a struct it holds, and where it lives. A new one
