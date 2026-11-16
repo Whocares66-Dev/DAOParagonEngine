@@ -114,22 +114,33 @@ fn highlight_key(
 /// with 0, the new one's with 1, here the `hover` below): the object under the cursor that glows for it. The explore
 /// mode's update marks it (0x0070F600 → 0x0070C040), so it is marked only in the explore and combat modes (GameModeCombat
 /// inherits it): in a conversation or a cutscene nothing under the cursor glows.
+///
+/// `SelectTarget`'s `SetHoverObject(id)` (0x0070D154) is made here too, a change of the selected target being a call of
+/// it (as creature/lookat.rs takes its look-at): the hover becomes the new target, none included, before the update. The
+/// mode's leave ([`ObjectGlow::leave_explore`]) clears the hover and not the selected target, so a target still selected
+/// when the mode comes back is not lit until it changes.
 fn hover(
     under: Res<UnderCursor>,
     over: Res<crate::ui::hud::PointerOverGui>,
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     selected: Res<crate::input::target_cycle::SelectedTarget>,
+    mut last_selected: Local<Option<u32>>,
     mut glow: ResMut<ObjectGlow>,
 ) {
     let w = &world.0;
+    let before = if std::mem::replace(&mut *last_selected, selected.0) != selected.0 {
+        selected.0
+    } else {
+        glow.hover
+    };
     let now = if w.interface.game_mode.is_explore_or_combat() {
         let cursor = match *under {
             UnderCursor::Object(id) => Some(id),
             _ => None,
         };
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        paragon_core::use_rules::update_hover_object(w, Some(&data), selected.0, cursor, over.over)
+        paragon_core::use_rules::update_hover_object(w, Some(&data), selected.0, before, cursor, over.over)
     } else {
         None
     };

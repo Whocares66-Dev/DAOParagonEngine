@@ -129,28 +129,34 @@ pub fn creature_can_glow(
         || o.state.get("combat_state").copied().unwrap_or(0) != 0
 }
 
-/// `GameModeExplore::UpdateHoverObject` (0x0070D170), from the explore (and combat) mode's update: the object
-/// `SetHoverObject` (0x0070C040) is handed, [`set_mouse_over`]'s `hovered`, for `cursor` the object under the cursor (the
-/// mode's +0xCC) and `over_gui` the interface's slot 0x11C (the pointer over it).
+/// `GameModeExplore::UpdateHoverObject` (0x0070D170), from the explore (and combat) mode's update: the hover object after
+/// it, [`set_mouse_over`]'s `hovered`, for `hover` the hover object before it (the attribute `SetHoverObject` 0x0070C040
+/// keeps), `cursor` the object under the cursor (the mode's +0xCC) and `over_gui` the interface's slot 0x11C (the pointer
+/// over it).
 ///
-/// While a target is selected (`g_selectedTarget` 0x00C06794 not -1, `selected`) it returns at once (0x0070D17A), the hover
-/// left at what `SelectTarget` (0x0070D154) gave it: the selected target. Else, where the cursor object is a creature
-/// (`GetCreatureById` 0x005D58C0) and the pointer is not over the interface: the creature (its own id, +0x4, at
-/// 0x0070D224, or the cursor id at 0x0070D238: the same) when its shown-in-room byte (+0x23C, [`Object::shown_in_room`])
-/// is set, its +0x70 holder's slot 0x6C (`CCObject::IsActive` 0x00699FA0, [`Object::is_active`]) answers true, and it is
-/// alive (slot 0x1D0, `IsDead`) or has a lootable body bag (`HasLootableBodyBag` 0x006AB100, [`crate::lootable_body_bag`]);
-/// else none (0x0070D29A), the placeable test not reached. Its interactive byte (+0x42C) is not asked. Where it is no
-/// creature, or the pointer is over the interface: a placeable (`GetPlaceableById` 0x005D5B40) with the pointer not over
-/// the interface, +0x23C set, active, and its interactive byte (+0x42C, [`interactive`]) set, as [`can_glow`]; else none.
+/// While a target is selected (`g_selectedTarget` 0x00C06794 not -1, `selected`) it returns at once (0x0070D17A) and the
+/// hover stays as it was: the selected target as `SelectTarget` (0x0070D154) set it, or none once the mode's leave
+/// (0x007115A8) has cleared it, the leave not clearing the selected target. Else `SetHoverObject` is handed, where the
+/// cursor object is a creature (`GetCreatureById` 0x005D58C0) and the pointer is not over the interface: the creature
+/// when its shown-in-room byte (+0x23C, [`Object::shown_in_room`]) is set, its +0x70 holder's slot 0x6C
+/// (`CCObject::IsActive` 0x00699FA0, [`Object::is_active`]) answers true, and it is alive (slot 0x1D0, `IsDead`) or has a
+/// lootable body bag (`HasLootableBodyBag` 0x006AB100, [`crate::lootable_body_bag`]); else none (0x0070D29A), the
+/// placeable test not reached. Its interactive byte (+0x42C) is not asked. Where it is no creature, or the pointer is over
+/// the interface: a placeable (`GetPlaceableById` 0x005D5B40) with the pointer not over the interface, +0x23C set, active,
+/// and its interactive byte (+0x42C, [`interactive`]) set, as [`can_glow`]; else none.
+///
+/// The creature's two tests are asked a second time at 0x0070D209 to choose between its own id (+0x4, 0x0070D224) for a
+/// corpse with a bag and the cursor id (0x0070D238): the creature was found by the cursor id, so both are the one id.
 pub fn update_hover_object(
     world: &crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
     selected: Option<u32>,
+    hover: Option<u32>,
     cursor: Option<u32>,
     over_gui: bool,
 ) -> Option<u32> {
     if selected.is_some() {
-        return selected;
+        return hover;
     }
     let id = cursor?;
     let o = world.get(id)?;
@@ -431,22 +437,54 @@ mod tests {
         (w, c, p)
     }
 
-    /// 0x0070D170-0x0070D17A: while `g_selectedTarget` (0x00C06794) is not -1 it returns at once, the hover left at the
-    /// selected target, whatever is under the cursor or the pointer over the interface.
+    /// 0x0070D170-0x0070D17A: while `g_selectedTarget` (0x00C06794) is not -1 it returns at once with no `SetHoverObject`:
+    /// the hover stays what it was (the selected target as `SelectTarget` 0x0070D154 set it, another object, or none after
+    /// the mode's leave 0x007115A8 cleared it), whatever is under the cursor or the pointer over the interface.
     #[test]
     fn update_hover_object_0x0070d170_returns_at_once_while_a_target_is_selected() {
         let (w, c, p) = hover_world();
-        assert_eq!(update_hover_object(&w, None, Some(c), Some(p), false), Some(c));
-        assert_eq!(update_hover_object(&w, None, Some(c), None, true), Some(c));
-        assert_eq!(update_hover_object(&w, None, Some(p), Some(c), false), Some(p));
+        assert_eq!(
+            update_hover_object(&w, None, Some(c), Some(c), Some(p), false),
+            Some(c),
+            "the selected target stays lit, not the placeable under the cursor"
+        );
+        assert_eq!(
+            update_hover_object(&w, None, Some(c), Some(c), None, true),
+            Some(c),
+            "nothing under the cursor does not clear it"
+        );
+        assert_eq!(
+            update_hover_object(&w, None, Some(c), None, Some(p), false),
+            None,
+            "a hover the leave cleared is not given back to the selected target"
+        );
+        assert_eq!(
+            update_hover_object(&w, None, Some(c), Some(p), Some(c), false),
+            Some(p),
+            "the hover as it was, not the selected target"
+        );
     }
 
-    /// 0x0070D24A-0x0070D24C: no creature and no placeable by the cursor id (none, or one gone) gives `SetHoverObject(-1)`.
+    /// 0x0070D24A-0x0070D24C: no creature and no placeable by the cursor id (none, or one gone) gives `SetHoverObject(-1)`,
+    /// whatever the hover was.
     #[test]
     fn update_hover_object_0x0070d170_no_cursor_object_hovers_none() {
-        let (w, _, _) = hover_world();
-        assert_eq!(update_hover_object(&w, None, None, None, false), None);
-        assert_eq!(update_hover_object(&w, None, None, Some(9999), false), None);
+        let (w, c, _) = hover_world();
+        assert_eq!(update_hover_object(&w, None, None, None, None, false), None);
+        assert_eq!(update_hover_object(&w, None, None, Some(c), None, false), None);
+        assert_eq!(update_hover_object(&w, None, None, Some(c), Some(9999), false), None);
+    }
+
+    /// 0x0070D238, 0x0070D288, 0x0070D29A: with no target selected the earlier hover has no say: the cursor object
+    /// replaces it, and a cursor object failing its tests clears it.
+    #[test]
+    fn update_hover_object_0x0070d170_the_earlier_hover_has_no_say_with_no_target_selected() {
+        let (mut w, c, p) = hover_world();
+        assert_eq!(update_hover_object(&w, None, None, Some(p), Some(c), false), Some(c));
+        assert_eq!(update_hover_object(&w, None, None, Some(c), Some(p), false), Some(p));
+        w.get_mut(p).unwrap().state.insert("interactive", 0);
+        assert_eq!(update_hover_object(&w, None, None, Some(c), Some(p), false), None);
+        assert_eq!(update_hover_object(&w, None, None, Some(c), Some(c), true), None);
     }
 
     /// 0x0070D1CB-0x0070D241: a living creature, shown (+0x23C) and active (slot 0x6C), the pointer not over the interface,
@@ -454,7 +492,7 @@ mod tests {
     #[test]
     fn update_hover_object_0x0070d170_a_shown_active_living_creature_is_the_hover() {
         let (w, c, _) = hover_world();
-        assert_eq!(update_hover_object(&w, None, None, Some(c), false), Some(c));
+        assert_eq!(update_hover_object(&w, None, None, None, Some(c), false), Some(c));
     }
 
     /// 0x0070D1EA-0x0070D22F: a dead creature (slot 0x1D0) is the hover, its own id, with a lootable body bag
@@ -464,7 +502,7 @@ mod tests {
         let (mut w, c, _) = hover_world();
         w.set_dead_for_test(c, true);
         assert_eq!(
-            update_hover_object(&w, Some(&BagTables), None, Some(c), false),
+            update_hover_object(&w, Some(&BagTables), None, None, Some(c), false),
             None,
             "no bag"
         );
@@ -473,18 +511,18 @@ mod tests {
         w.get_mut(bag).unwrap().inventory.push(item);
         w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
         assert_eq!(
-            update_hover_object(&w, Some(&BagTables), None, Some(c), false),
+            update_hover_object(&w, Some(&BagTables), None, None, Some(c), false),
             Some(c),
             "the corpse, not its bag"
         );
         assert_eq!(
-            update_hover_object(&w, None, None, Some(c), false),
+            update_hover_object(&w, None, None, None, Some(c), false),
             None,
             "no state controller: no action"
         );
         w.get_mut(bag).unwrap().inventory.clear();
         assert_eq!(
-            update_hover_object(&w, Some(&BagTables), None, Some(c), false),
+            update_hover_object(&w, Some(&BagTables), None, None, Some(c), false),
             None,
             "an empty bag"
         );
@@ -495,14 +533,22 @@ mod tests {
     fn update_hover_object_0x0070d170_a_hidden_or_inactive_creature_hovers_none() {
         let (mut w, c, _) = hover_world();
         w.get_mut(c).unwrap().shown_in_room = false;
-        assert_eq!(update_hover_object(&w, None, None, Some(c), false), None, "not shown");
+        assert_eq!(
+            update_hover_object(&w, None, None, None, Some(c), false),
+            None,
+            "not shown"
+        );
         w.get_mut(c).unwrap().shown_in_room = true;
         w.get_mut(c).unwrap().active = false;
-        assert_eq!(update_hover_object(&w, None, None, Some(c), false), None, "not active");
+        assert_eq!(
+            update_hover_object(&w, None, None, None, Some(c), false),
+            None,
+            "not active"
+        );
         w.get_mut(c).unwrap().active = true;
         w.get_mut(c).unwrap().deactivating = true;
         assert_eq!(
-            update_hover_object(&w, None, None, Some(c), false),
+            update_hover_object(&w, None, None, None, Some(c), false),
             None,
             "a deactivation pending"
         );
@@ -513,7 +559,7 @@ mod tests {
     fn update_hover_object_0x0070d170_a_creatures_interactive_byte_is_not_asked() {
         let (mut w, c, _) = hover_world();
         w.get_mut(c).unwrap().state.insert("interactive", 0);
-        assert_eq!(update_hover_object(&w, None, None, Some(c), false), Some(c));
+        assert_eq!(update_hover_object(&w, None, None, None, Some(c), false), Some(c));
     }
 
     /// 0x0070D1C9, 0x0070D266: with the pointer over the interface (its slot 0x11C) neither a creature nor a placeable is
@@ -521,15 +567,15 @@ mod tests {
     #[test]
     fn update_hover_object_0x0070d170_over_the_interface_hovers_none() {
         let (w, c, p) = hover_world();
-        assert_eq!(update_hover_object(&w, None, None, Some(c), true), None);
-        assert_eq!(update_hover_object(&w, None, None, Some(p), true), None);
+        assert_eq!(update_hover_object(&w, None, None, None, Some(c), true), None);
+        assert_eq!(update_hover_object(&w, None, None, None, Some(p), true), None);
     }
 
     /// 0x0070D268-0x0070D291: a placeable shown (+0x23C), active and interactive (+0x42C) is the hover.
     #[test]
     fn update_hover_object_0x0070d170_a_shown_active_interactive_placeable_is_the_hover() {
         let (w, _, p) = hover_world();
-        assert_eq!(update_hover_object(&w, None, None, Some(p), false), Some(p));
+        assert_eq!(update_hover_object(&w, None, None, None, Some(p), false), Some(p));
     }
 
     /// 0x0070D26E, 0x0070D27D, 0x0070D286: a placeable not shown, not active or not interactive gives none.
@@ -537,14 +583,22 @@ mod tests {
     fn update_hover_object_0x0070d170_a_placeable_failing_a_test_hovers_none() {
         let (mut w, _, p) = hover_world();
         w.get_mut(p).unwrap().shown_in_room = false;
-        assert_eq!(update_hover_object(&w, None, None, Some(p), false), None, "not shown");
+        assert_eq!(
+            update_hover_object(&w, None, None, None, Some(p), false),
+            None,
+            "not shown"
+        );
         w.get_mut(p).unwrap().shown_in_room = true;
         w.get_mut(p).unwrap().active = false;
-        assert_eq!(update_hover_object(&w, None, None, Some(p), false), None, "not active");
+        assert_eq!(
+            update_hover_object(&w, None, None, None, Some(p), false),
+            None,
+            "not active"
+        );
         w.get_mut(p).unwrap().active = true;
         w.get_mut(p).unwrap().state.insert("interactive", 0);
         assert_eq!(
-            update_hover_object(&w, None, None, Some(p), false),
+            update_hover_object(&w, None, None, None, Some(p), false),
             None,
             "not interactive"
         );
@@ -559,7 +613,11 @@ mod tests {
             let o = w.get_mut(id).unwrap();
             o.shown_in_room = true;
             o.active = true;
-            assert_eq!(update_hover_object(&w, None, None, Some(id), false), None, "{kind:?}");
+            assert_eq!(
+                update_hover_object(&w, None, None, None, Some(id), false),
+                None,
+                "{kind:?}"
+            );
         }
     }
 
