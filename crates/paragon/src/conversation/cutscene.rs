@@ -341,9 +341,9 @@ pub struct Playing {
     /// host took them: a movie's request, a line's voice bank and string reference.
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::ui::video::Request>,
-    /// A movie action reached its length since the host looked: its own Stop (`ActionPlayMovie::Update` 0x007CE740, slot 0xC
-    /// at 0x007CE85E), the cut's movie stopped.
-    movie_stopped: bool,
+    /// What the movie actions' Stop (`ActionPlayMovie::Stop` 0x007CE880, [`rules::action_play_movie_stop`]) asked of the
+    /// sounds since the host looked, one for each Stop run: with any here the host stops its movie player and hands them on.
+    movie_stops: Vec<paragon_core::SoundRequest>,
     /// The engine's own sound events the actions played since the host looked (the movie's OnMovie ducking, 0x007CE7F3).
     engine_sounds: Vec<&'static str>,
     /// Each line asked for: its bank, its text, its speaker and the actor that speaks it.
@@ -843,7 +843,7 @@ impl Playing {
             fog: None,
             started: Default::default(),
             movie_requests: Vec::new(),
-            movie_stopped: false,
+            movie_stops: Vec::new(),
             engine_sounds: Vec::new(),
             voice_requests: Vec::new(),
             no_voice: false,
@@ -917,7 +917,10 @@ impl Playing {
                     // `ForScript_PlaySound("audio_categories/ducking/OnMovie", 0, 0, 0)` (CALL 0x007CE7F3).
                     self.engine_sounds.push(ON_MOVIE_DUCKING);
                 }
-                Started::MovieStopped(..) => self.movie_stopped = true,
+                // Its own Stop at its length (slot +0xC, CALL at 0x007CE867).
+                Started::MovieStopped(a, n) => {
+                    rules::action_play_movie_stop(&mut self.movie_stops, &mut self.started, (a, n));
+                }
                 Started::Sound(a, n, at) => {
                     let x = &self.cut.actors[a].actions[n];
                     if !x.sound.is_empty() {
@@ -1076,11 +1079,31 @@ impl Playing {
     fn step(&mut self, dt: f32) -> bool {
         let before = self.stepped;
         let go = self.clock.update(dt);
+        if go.reset {
+            // The seek's `ResetActions` (0x007D0B20, CALLs at 0x007E4354 and 0x007E4365) runs before its `Step`.
+            self.stop_movies();
+        }
         // State 3's call of Step, 0x007E4406; a seek's is the same call with `playAll` false (state 5's, 0x007E44C6, is the
         // scrub's: the player enters it only with the +0x99 bit 4 at 0x007E3D30, which none of its writers sets).
         self.step_to(self.clock.t, go.play_all);
         self.start_actions(if go.reset { self.clock.t } else { before });
         go.reset
+    }
+
+    /// `ActionPlayMovie::Stop` (0x007CE880) on every movie action of the cut, started or not, as a seek's `ResetActions`
+    /// (0x007D0B20, slot +0xC) and the teardown's `Actor::Reset` (0x007D8920, slot +0x8: `ActionPlayMovie::Reset` 0x007CE920)
+    /// run it: [`rules::action_play_movie_stop`] for each.
+    fn stop_movies(&mut self) {
+        for (a, actor) in self.cut.actors.iter().enumerate() {
+            for (n, _) in actor
+                .actions
+                .iter()
+                .enumerate()
+                .filter(|(_, x)| x.kind_type == PLAY_MOVIE)
+            {
+                rules::action_play_movie_stop(&mut self.movie_stops, &mut self.started, (a, n));
+            }
+        }
     }
 
     /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the clock's seek target becomes the next skip marker the seconds
@@ -1705,16 +1728,10 @@ fn release(
         }
     }
     // `Actor::Reset` (0x007D8920) runs each action's Reset, a movie's (0x007CE920) its Stop (0x007CE880), started or not: the
-    // OnMovie ducking stopped once for each movie action; the player is closed with its cut (video.rs `play`).
-    for _ in playing
-        .cut
-        .actors
-        .iter()
-        .flat_map(|a| &a.actions)
-        .filter(|x| x.kind_type == PLAY_MOVIE)
-    {
-        rules::action_play_movie_stop(&mut world.0.interface.sounds, false);
-    }
+    // OnMovie ducking stopped once for each movie action, with those of a Stop the host had not yet taken; the player is
+    // closed with its cut (video.rs `play`).
+    playing.stop_movies();
+    world.0.interface.sounds.append(&mut playing.movie_stops);
     // `CutscenePlayer::Teardown` (0x007E10A0) calls `Actor::Reset` (0x007D8920) on every actor first; its look-at part is the look-at's own
     // system's (`ActorReset`), told whether the cut's conversation lists the actor (`FindConversationParticipant` 0x007CD250).
     for acted in &playing.actors {
@@ -2774,8 +2791,8 @@ fn skip(
     music.write(crate::audio::music::MusicCommand::ReturnToMain);
     // A line's Skip with no marker left offers the replies and takes a first empty one (`Dialogue::cut_skipped`, above).
     if !line {
-        // A seek leaves a cut's movie playing: Stop and Reset do nothing in the seeking state (0x007CE8B6, 0x007CE930); only a
-        // skip to the end, the cut let go at once, stops it.
+        // A seek to a marker stops the cut's movie in its own step (`Playing::stop_movies`, ActionPlayMovie::Stop 0x007CE880);
+        // a skip to the end, the cut let go at once, stops it here.
         movies.skip_cut(); // SeekToNextSkipMarker with none left, CALL 0x00691E23
         // Ended, the cut is let go as at its last frame, its sounds stopped by the +0x1B4 the skip set (`release`).
         info!("cutscene {} skipped to its end", playing.name);
@@ -2815,7 +2832,7 @@ fn update(
     let sought = playing.step(time.delta_secs());
     if sought {
         // The clock went forward to a skip marker: `ResetActions` runs on every actor and the voice state (+0xE8) is cleared
-        // (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with it: ActionSpeakLine::Stop 0x007CE660), and a sound (ActionSound::Stop 0x007CD2D0); a movie plays on, its Stop and Reset doing nothing while seeking (0x007CE8B6, 0x007CE930).
+        // (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with it: ActionSpeakLine::Stop 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie (ActionPlayMovie::Stop 0x007CE880, `Playing::stop_movies` in the step: the seek runs in state 3, not the state 5 its test at 0x007CE8B6 lets off).
         hush.write(crate::audio::Hush(if playing.line.is_some() {
             crate::audio::VoiceSlot::Conversation
         } else {
@@ -2824,11 +2841,12 @@ fn update(
         sounds.write(CutsceneSound::StopAll);
         info!("cutscene {} skipped to {:.2} s", playing.name, playing.clock.t);
     }
-    // A movie that ran its length is stopped (ActionPlayMovie::Update 0x007CE85E): its Stop (0x007CE880) stops the player
-    // and the OnMovie ducking.
-    if std::mem::take(&mut playing.movie_stopped) && rules::action_play_movie_stop(&mut world.0.interface.sounds, false)
-    {
+    // A movie action's Stop ran (0x007CE880: at its length, ActionPlayMovie::Update 0x007CE867, or by a seek's ResetActions):
+    // the player is stopped (its slot +0x18, 0x007CE8CF) before what the step started after it is queued, and the OnMovie
+    // ducking's stops go to the sounds.
+    if !playing.movie_stops.is_empty() {
         movies.skip_cut();
+        world.0.interface.sounds.append(&mut playing.movie_stops);
     }
     // Its movies (APBM) go to the player, its spoken lines (ASLN) to the voices.
     for request in playing.movie_requests.drain(..) {
@@ -4192,10 +4210,10 @@ mod tests {
         assert_eq!(playing.movie_requests.len(), 1);
         assert_eq!(playing.movie_requests[0].name, "cin_test.bik");
         assert_eq!(playing.engine_sounds, [ON_MOVIE_DUCKING]);
-        assert!(!playing.movie_stopped);
+        assert!(playing.movie_stops.is_empty());
         playing.clock.t = AFTER;
         playing.start_actions(MIDDLE);
-        assert!(playing.movie_stopped, "stopped at its length");
+        assert_eq!(playing.movie_stops.len(), 1, "stopped at its length");
         assert_eq!(playing.movie_requests.len(), 1, "not started again");
     }
 
@@ -5523,6 +5541,66 @@ mod tests {
         assert!(sought, "an update goes to the marker");
         assert!(playing.clock.t >= 5.0);
         assert_eq!(playing.fog.map(|f| f.intensity), Some(0.5));
+    }
+
+    /// A cut of two movie actions (the first until 8 s, the second from 9 s) and a skip marker at 5 s.
+    fn movie_cut() -> Cutscene {
+        let movie = |start, stop| CutsceneAction {
+            kind_type: PLAY_MOVIE,
+            start,
+            stop,
+            movie: "cin_test".into(),
+            ..Default::default()
+        };
+        Cutscene {
+            run_time: 10.0,
+            actors: vec![CutsceneActor {
+                actions: vec![
+                    movie(1.0, 8.0),
+                    CutsceneAction {
+                        kind_type: SKIP_MARKER,
+                        start: 5.0,
+                        ..Default::default()
+                    },
+                    movie(9.0, 10.0),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn stop_on_movie() -> paragon_core::SoundRequest {
+        paragon_core::SoundRequest::Stop {
+            event: paragon_core::audio::ON_MOVIE.into(),
+        }
+    }
+
+    /// A seek's `ResetActions` (0x007D0B20, CALLs at 0x007E4354 and 0x007E4365 in the player's state 3) calls each action's
+    /// slot +0xC, a movie's `ActionPlayMovie::Stop` (0x007CE880): the movie player and the OnMovie ducking are stopped once
+    /// for each movie action, started or not, and the started byte cleared; the movie the seek landed inside is not begun
+    /// again (its start window is passed).
+    #[test]
+    fn a_seek_to_a_marker_stops_the_cuts_movies() {
+        let mut playing = Playing::new("t".into(), movie_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.started.insert((0, 0));
+        assert!(playing.seek_marker(), "the marker at 5 s is ahead");
+        let sought = (0..3).any(|_| playing.step(0.1));
+        assert!(sought, "an update goes to the marker");
+        assert_eq!(playing.movie_stops, [stop_on_movie(), stop_on_movie()]);
+        assert!(!playing.started.contains(&(0, 0)));
+        assert!(playing.movie_requests.is_empty(), "not started again at the marker");
+    }
+
+    /// The teardown's `Actor::Reset` (0x007D8920) runs `ActionPlayMovie::Reset` (0x007CE920) and so its Stop (0x007CE880)
+    /// on every movie action, whether its movie started or not: one ducking stop for each, their started bytes cleared.
+    #[test]
+    fn every_movie_action_is_stopped_started_or_not() {
+        let mut playing = Playing::new("t".into(), movie_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.started.insert((0, 0));
+        playing.stop_movies();
+        assert_eq!(playing.movie_stops, [stop_on_movie(), stop_on_movie()]);
+        assert!(playing.started.is_empty());
     }
 
     /// ShowLine's length for the line's timer (0x0068E250) and IsFinished (0x007CD290) for a line's cut.

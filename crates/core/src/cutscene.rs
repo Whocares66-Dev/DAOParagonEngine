@@ -1234,21 +1234,32 @@ pub fn movie_reset_acts(seeking: bool) -> bool {
     !seeking
 }
 
-/// `EC::Cutscene::Actor::ActionPlayMovie::Stop` (0x007CE880): outside the seeking state (the player's state 5, the JZ at
-/// 0x007CE8B6) the graphics' movie player is stopped (its slot +0x18, CALL at 0x007CE8CF: the host's player), the movie's
-/// ducking event is stopped (`ForScript_StopSound("audio_categories/ducking/OnMovie")`, CALL 0x005BA100 at 0x007CE8F3) and
-/// the action's started byte (+0x44) cleared (0x007CE909: [`player::starts`] takes the action out of its `started` at the
-/// length's stop; the teardown drops the set with the cut). It acts whether or not the action's movie started: run from
-/// `Update` at the movie's length (slot +0xC at 0x007CE867) and from `Reset` (0x007CE920) at the cut's teardown, on every
-/// movie action. Answers whether it acted, so the host stops its player.
-pub fn action_play_movie_stop(sounds: &mut Vec<crate::SoundRequest>, seeking: bool) -> bool {
-    if seeking {
-        return false;
-    }
+/// `EC::Cutscene::Actor::ActionPlayMovie::Stop` (0x007CE880), a movie action's slot +0xC: the graphics' movie player is
+/// stopped (its slot +0x18, CALL at 0x007CE8CF: the host's player, which every call of this asks), the movie's ducking
+/// event is stopped (`ForScript_StopSound("audio_categories/ducking/OnMovie")`, CALL 0x005BA100 at 0x007CE8F3) and the
+/// action's started byte (+0x44) cleared (0x007CE909: `action`, its actor and action, out of the cut's `started`), so a
+/// later run in its start window starts the movie again. It never reads the started byte: it acts on a movie action
+/// that never started as on one that plays. Three callers reach it:
+/// - `ActionPlayMovie::Update` (0x007CE740) at the movie's length (0x007CE867), for that action ([`player::starts`], which
+///   has cleared the byte within its own run already);
+/// - `Actor::ResetActions` (0x007D0B20, slot +0xC of every action) as the clock seeks to a skip marker
+///   (`CutscenePlayer::Update` 0x007E3D30 in state 3, CALLs at 0x007E4354 and 0x007E4365, before the seek's `Step`), for
+///   every movie action of the cut;
+/// - `ActionPlayMovie::Reset` (0x007CE920, slot +0x8) from `Actor::Reset` (0x007D8920) at the cut's teardown
+///   (`CutscenePlayer::Teardown` 0x007E10A0, the state set to 7 at 0x007E10E3 first), for every movie action.
+///
+/// Its test of the player's state against 5 (the JZ at 0x007CE8B6, which skips all of it) is not ported: the player
+/// enters state 5 only with bit 4 of its +0x99 (0x007E3FA3), which none of its writers sets, and each caller above runs in
+/// state 3 or 7.
+pub fn action_play_movie_stop(
+    sounds: &mut Vec<crate::SoundRequest>,
+    started: &mut std::collections::HashSet<(usize, usize)>,
+    action: (usize, usize),
+) {
     sounds.push(crate::SoundRequest::Stop {
         event: crate::audio::ON_MOVIE.into(),
     }); // CALL 0x005BA100 at 0x007CE8F3
-    true
+    started.remove(&action); // MOV byte ptr [ESI + 0x44], 0x0 at 0x007CE909
 }
 
 /// `EC::Cutscene::Actor::ActionChangeVisibility::Reset` (0x007D44D0), run by the action's destructor (0x007DBAE0): the
@@ -3632,39 +3643,36 @@ mod euler_tests {
         }
     }
 
-    /// `ActionPlayMovie::Stop` (0x007CE880) outside the seeking state: `ForScript_StopSound("audio_categories/ducking/OnMovie")`
-    /// (CALL 0x005BA100 at 0x007CE8F3).
+    /// `ActionPlayMovie::Stop` (0x007CE880): `ForScript_StopSound("audio_categories/ducking/OnMovie")` (CALL 0x005BA100 at
+    /// 0x007CE8F3), once for each call, after what was asked before it.
     #[test]
     fn action_play_movie_stop_0x007ce880_stops_the_on_movie_ducking() {
-        let mut sounds = Vec::new();
-        action_play_movie_stop(&mut sounds, false);
-        assert_eq!(sounds, [stop_on_movie()]);
-    }
-
-    /// `ActionPlayMovie::Stop` (0x007CE880) while the player seeks (state 5, the JZ at 0x007CE8B6): nothing at all, the
-    /// player's stop not asked.
-    #[test]
-    fn action_play_movie_stop_0x007ce880_does_nothing_while_seeking() {
-        let mut sounds = Vec::new();
-        assert!(!action_play_movie_stop(&mut sounds, true));
-        assert!(sounds.is_empty());
-    }
-
-    /// `ActionPlayMovie::Stop` (0x007CE880) outside the seeking state stops the graphics' movie player (slot +0x18, CALL at
-    /// 0x007CE8CF): the rule answers true for the host to stop its player.
-    #[test]
-    fn action_play_movie_stop_0x007ce880_asks_the_players_stop_outside_seeking() {
-        assert!(action_play_movie_stop(&mut Vec::new(), false));
-    }
-
-    /// `ActionPlayMovie::Stop` (0x007CE880) never reads the started byte (+0x44): the teardown's `Reset` (0x007CE920) on each
-    /// movie action, started or not, stops the ducking once for each; earlier requests are kept.
-    #[test]
-    fn action_play_movie_stop_0x007ce880_acts_for_each_call_started_or_not() {
         let earlier = crate::SoundRequest::Stop { event: "a".into() };
         let mut sounds = vec![earlier.clone()];
-        assert!(action_play_movie_stop(&mut sounds, false));
-        assert!(action_play_movie_stop(&mut sounds, false));
+        let mut started = std::collections::HashSet::from([(0, 0)]);
+        action_play_movie_stop(&mut sounds, &mut started, (0, 0));
+        assert_eq!(sounds, [earlier.clone(), stop_on_movie()]);
+        action_play_movie_stop(&mut sounds, &mut started, (0, 0));
         assert_eq!(sounds, [earlier, stop_on_movie(), stop_on_movie()]);
+    }
+
+    /// `ActionPlayMovie::Stop` (0x007CE880) clears its own action's started byte (+0x44, 0x007CE909) and no other's.
+    #[test]
+    fn action_play_movie_stop_0x007ce880_clears_the_started_byte_of_its_action_only() {
+        let mut started = std::collections::HashSet::from([(0, 0), (0, 1), (1, 0)]);
+        action_play_movie_stop(&mut Vec::new(), &mut started, (0, 1));
+        assert_eq!(started, std::collections::HashSet::from([(0, 0), (1, 0)]));
+    }
+
+    /// `ActionPlayMovie::Stop` (0x007CE880) never reads the started byte: on an action that never started (a seek's
+    /// `ResetActions` 0x007D0B20, the teardown's `Reset` 0x007CE920) the ducking is stopped all the same, the other
+    /// actions' bytes as they were.
+    #[test]
+    fn action_play_movie_stop_0x007ce880_acts_on_an_action_that_never_started() {
+        let mut sounds = Vec::new();
+        let mut started = std::collections::HashSet::from([(2, 3)]);
+        action_play_movie_stop(&mut sounds, &mut started, (0, 0));
+        assert_eq!(sounds, [stop_on_movie()]);
+        assert_eq!(started, std::collections::HashSet::from([(2, 3)]));
     }
 }
