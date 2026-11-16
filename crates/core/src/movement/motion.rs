@@ -22,14 +22,15 @@ use crate::math::Vec2;
 // The run blend and motion class were the app's creature/motion.rs, the lean its creature/lean.rs (#392).
 
 /// The run blend (`ComputeRunBlend`, 0x00A69B50): 0 going backward, 1 in combat, else the speed over Game_RunSpeed once
-/// it is past Game_WalkSpeed and 0 below, not clamped.
+/// it is past Game_WalkSpeed and 0 below (a NaN speed too: the unordered compare, 0x00A69B7C), not clamped. The divisor is
+/// the run speed as it is (`FDIV [ECX + 0x34]`, 0x00A69B81), with no floor: apr_base's Game_RunSpeed is never 0.
 pub fn run_blend(speed: f32, walk_speed: f32, run_speed: f32, combat: bool, backward: bool) -> f32 {
     if backward {
         0.0
     } else if combat {
         1.0
     } else if speed > walk_speed {
-        speed / run_speed.max(0.01)
+        speed / run_speed
     } else {
         0.0
     }
@@ -218,16 +219,58 @@ impl Lean {
 mod tests {
     use super::*;
 
+    /// 0x00A69B56..0x00A69B5D: the backward bit answers 0 before combat or the speed are read.
     #[test]
-    fn the_blend_is_the_speed_over_the_run_speed_past_the_walk_speed() {
-        assert_eq!(run_blend(1.0, 1.5, 4.0, false, false), 0.0);
+    fn run_blend_backward_is_zero_even_in_combat_and_past_the_walk_speed() {
+        assert_eq!(run_blend(3.0, 1.5, 4.0, false, true), 0.0);
+        assert_eq!(run_blend(3.0, 1.5, 4.0, true, true), 0.0);
+        assert_eq!(run_blend(0.0, 1.5, 4.0, true, true), 0.0);
+    }
+
+    /// 0x00A69B5F..0x00A69B6E: combat (+0x6C) answers 1 whatever the speed.
+    #[test]
+    fn run_blend_in_combat_is_one_whatever_the_speed() {
+        for speed in [0.0, 1.0, 1.5, 3.0, 8.0] {
+            assert_eq!(run_blend(speed, 1.5, 4.0, true, false), 1.0);
+        }
+    }
+
+    /// 0x00A69B71..0x00A69B8B: past the walk speed, the speed over the run speed, not clamped.
+    #[test]
+    fn run_blend_past_the_walk_speed_is_the_speed_over_the_run_speed_unclamped() {
+        assert_eq!(run_blend(2.0, 1.5, 4.0, false, false), 0.5);
+        assert_eq!(run_blend(4.0, 1.5, 4.0, false, false), 1.0);
+        assert_eq!(run_blend(6.0, 1.5, 4.0, false, false), 1.5);
+    }
+
+    /// 0x00A69B7C..0x00A69B7F: equal to the walk speed or below it answers 0.
+    #[test]
+    fn run_blend_at_or_below_the_walk_speed_is_zero() {
         assert_eq!(run_blend(1.5, 1.5, 4.0, false, false), 0.0);
-        assert!((run_blend(2.0, 1.5, 4.0, false, false) - 0.5).abs() < 1e-6);
-        // Not clamped.
-        assert!((run_blend(6.0, 1.5, 4.0, false, false) - 1.5).abs() < 1e-6);
-        // Combat is the run; backward is the walk's, whatever the rest.
-        assert_eq!(run_blend(0.0, 1.5, 4.0, true, false), 1.0);
-        assert_eq!(run_blend(4.0, 1.5, 4.0, true, true), 0.0);
+        assert_eq!(run_blend(1.0, 1.5, 4.0, false, false), 0.0);
+        assert_eq!(run_blend(0.0, 1.5, 4.0, false, false), 0.0);
+    }
+
+    /// 0x00A69B7C..0x00A69B8E: an unordered compare (a NaN speed) answers 0.
+    #[test]
+    fn run_blend_of_a_nan_speed_is_zero() {
+        assert_eq!(run_blend(f32::NAN, 1.5, 4.0, false, false), 0.0);
+    }
+
+    /// 0x00A69B81: the run speed divides as it is, with no floor.
+    #[test]
+    fn run_blend_divides_by_the_run_speed_with_no_floor() {
+        assert_eq!(run_blend(2.0, 1.5, 0.0, false, false), f32::INFINITY);
+        assert_eq!(run_blend(2.0, 1.5, 0.004, false, false), 2.0 / 0.004);
+    }
+
+    /// `ComputeMotionClass` (0x00A6A7E0) on the blend: a run just past half the run speed is a run, at half a walk; combat runs.
+    #[test]
+    fn motion_class_of_the_run_blend() {
+        let class = |speed, combat| motion_class(true, false, run_blend(speed, 1.5, 4.0, combat, false));
+        assert_eq!(class(2.0, false), MotionClass::Walk);
+        assert_eq!(class(2.5, false), MotionClass::Run);
+        assert_eq!(class(1.0, true), MotionClass::Run);
     }
 
     use crate::movement::MoveFlags;
