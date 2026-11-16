@@ -13224,6 +13224,63 @@ mod saved_tests {
         assert!(!w.object_in_dialog_or_cutscene(b));
     }
 
+    /// `IsObjectInDialogOrCutscene` (0x005D5600) in dialogue mode (mode 4, 0x005D561D) is `GameModeDialog::IsParticipant`'s
+    /// answer (tail jump at 0x005D5629): a participant is named, another object not, and nothing while the conversation is
+    /// being deleted, as `IsParticipant` (0x0068CC30) answers.
+    #[test]
+    fn object_in_dialog_or_cutscene_0x005d5600_in_dialogue_is_is_participant() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        w.switch_mode(GameMode::Dialog, true);
+        w.frozen.insert(a);
+        assert!(w.object_in_dialog_or_cutscene(a));
+        assert!(!w.object_in_dialog_or_cutscene(b));
+        w.conversation_ending = true;
+        assert_eq!(w.object_in_dialog_or_cutscene(a), w.is_participant(a));
+        assert!(!w.object_in_dialog_or_cutscene(a));
+    }
+
+    /// `IsObjectInDialogOrCutscene` (0x005D5600) in cutscene mode (mode 5, 0x005D561F) asks only the cutscene's bound
+    /// objects (`HasActor`, tail jump at 0x005D5624): a dialogue participant list's object that is not bound is not named.
+    #[test]
+    fn object_in_dialog_or_cutscene_0x005d5600_in_a_cutscene_asks_only_the_bound_objects() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        w.interface.game_mode = GameMode::Cutscene;
+        w.frozen.insert(a);
+        w.scene_bound.insert(b);
+        assert!(!w.object_in_dialog_or_cutscene(a));
+        assert!(w.object_in_dialog_or_cutscene(b));
+    }
+
+    /// `IsObjectInDialogOrCutscene` (0x005D5600) in any mode but dialogue and cutscene answers false (`JNZ` at 0x005D5622 to
+    /// `XOR AL,AL`), even for an object on a participant list or bound to a cutscene player.
+    #[test]
+    fn object_in_dialog_or_cutscene_0x005d5600_is_false_in_any_other_mode() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        w.frozen.insert(a);
+        w.scene_bound.insert(a);
+        for mode in [
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Dead,
+            GameMode::Gui,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+            GameMode::Pregame,
+            GameMode::Loading,
+            GameMode::Movie,
+        ] {
+            w.interface.game_mode = mode;
+            assert!(!w.object_in_dialog_or_cutscene(a), "{mode:?}");
+        }
+        w.interface.game_mode = GameMode::Dialog;
+        assert!(w.object_in_dialog_or_cutscene(a));
+    }
+
     /// 0x0068CC45: with a conversation open the answer is its list's alone (`HasParticipant` 0x007F0930 over
     /// `FindParticipant` 0x007EF400), so a participant is named from its `AddParticipant` (0x007F19E0) and no longer once its
     /// record is erased (`RemoveMarked` 0x007F12E0), in the same frame.
