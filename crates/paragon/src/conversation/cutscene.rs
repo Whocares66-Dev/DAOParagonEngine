@@ -5499,6 +5499,61 @@ mod tests {
         assert!(runs_on.finished(true));
     }
 
+    /// A script cutscene showing line 7, its voice playing (`hasVO`, the speak-line action's +0x49) or not, as
+    /// `ActionSpeakLine::Update` (0x007CF840) hands it to `GameModeCutscene::SetSubtitle` (0x00691FF0).
+    #[cfg(feature = "gui")]
+    fn showing_line(voiced: bool) -> Cutscenes {
+        let mut playing = Playing::new("t".into(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.subtitle = Some(7);
+        playing.voiced = voiced.then_some(7);
+        Cutscenes {
+            playing: Some(playing),
+            skip: false,
+        }
+    }
+
+    /// 0x0069202D not taken: a voiced line with the subtitles option below 1 gives the GUI the empty text (0xADEF14).
+    #[cfg(feature = "gui")]
+    #[test]
+    fn set_subtitle_hides_a_voiced_line_below_level_one() {
+        assert_eq!(showing_line(true).subtitle(0), None);
+    }
+
+    /// The JG at 0x0069202D: a voiced line with the option at 1 or above shows its text.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn set_subtitle_shows_a_voiced_line_at_level_one_or_more() {
+        assert_eq!(showing_line(true).subtitle(1), Some(7));
+        assert_eq!(showing_line(true).subtitle(2), Some(7));
+    }
+
+    /// The JZ at 0x0069201B: a line with no voice shows its text whatever the option.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn set_subtitle_shows_a_line_with_no_voice_at_any_level() {
+        for level in [-1, 0, 1, 2] {
+            assert_eq!(showing_line(false).subtitle(level), Some(7));
+        }
+    }
+
+    /// TEST EAX,EAX / JG at 0x0069202B: the option shows a voiced line only above 0; 0 and a negative value hide it.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn set_subtitle_shows_a_voiced_line_only_above_zero() {
+        assert_eq!(showing_line(true).subtitle(-1), None);
+        assert_eq!(showing_line(true).subtitle(0), None);
+        assert_eq!(showing_line(true).subtitle(1), Some(7));
+    }
+
+    /// hasVO is the voice of the line shown: a voice started for an earlier line does not hide a later, unvoiced one.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn set_subtitle_reads_the_voice_of_the_line_it_is_given() {
+        let mut cuts = showing_line(true);
+        cuts.playing.as_mut().unwrap().subtitle = Some(8);
+        assert_eq!(cuts.subtitle(0), Some(8));
+    }
+
     /// `Curve::SlopeAt` (0x007D2760) and OrientationFollowsCurve (0x007CFD60): the heading of a track's velocity, kept
     /// after the action's stop.
     #[test]
