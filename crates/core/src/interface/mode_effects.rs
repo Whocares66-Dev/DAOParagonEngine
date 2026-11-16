@@ -501,6 +501,11 @@ impl CharGenMode {
 /// 0x005D5540); the screens' creature the controlled one (`SetSelectedChar` 0x0060C830 at 0x00719641); for creation the
 /// animation manager unpaused (slot 0x14, 0x0071966D). The game's pause itself, the screen's show, the input group and the
 /// camera are the host's, from the answer.
+///
+/// Not made: the JZ at 0x00719623 past the creature and the screen where the GUI system (the app's +0x158) is null, which
+/// lives as long as the app and which `StartCharGen` (0x0066B0E0), the mode's one way in, has itself just asked for scene
+/// 0x2E (0x0066B32B); the -1 at 0x00719634 for a null app, which 0x0071961B has just read through; and `GetParty`
+/// (0x00719625), whose answer `GetControlledCreatureId` writes over at 0x00719639 before anything reads it.
 pub fn game_mode_char_gen_enter(world: &mut crate::World, tree: &mut super::tree::Tree, paused: bool) -> CharGenEnter {
     let enter = world.interface.chargen.enter(paused);
     let animations = &mut world.interface.animation_pause;
@@ -1447,6 +1452,15 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(level_up.enter(false).input_group, "GameModeCharGen_LevelUp");
+        // The group the mode's switch puts in the mode's slot is the one of that name.
+        for flag in [false, true] {
+            let mut mode = CharGenMode {
+                level_up: flag,
+                ..Default::default()
+            };
+            let group = crate::input::contexts::mode_group(GameMode::CharGen, flag).unwrap();
+            assert_eq!(group.name(), mode.enter(false).input_group);
+        }
     }
 
     /// 0x00719602 keeps the pause the enter finds (+0x85) before its own `SetPaused(1)`; the leave (0x00719690) unpauses only
@@ -1510,10 +1524,21 @@ mod tests {
         assert_eq!(enter.screen, 1);
         assert!(enter.unpause_animations);
         assert!(!w.interface.animation_pause.paused());
-        // Entered over a game already paused, the same.
-        let (mut w, mut tree, _) = char_gen_world(false);
-        game_mode_char_gen_enter(&mut w, &mut tree, true);
-        assert!(!w.interface.animation_pause.paused());
+    }
+
+    /// Entered over a game already paused, `SetPaused(1, 0)` returns at its head (0x005D677A) with the clocks stopped and
+    /// the manager paused from before; creation's unpause through slot 0x14 (0x0071966D) is made all the same, and the
+    /// level-up's manager stays paused.
+    #[test]
+    fn game_mode_char_gen_enter_0x00719540_creation_unpauses_animations_over_a_pause_it_found() {
+        for level_up in [false, true] {
+            let (mut w, mut tree, _) = char_gen_world(level_up);
+            w.interface.animation_pause.clocks_stopped(true);
+            assert!(w.interface.animation_pause.paused());
+            game_mode_char_gen_enter(&mut w, &mut tree, true);
+            assert_eq!(w.interface.animation_pause.paused(), level_up);
+            assert!(w.interface.chargen.was_paused);
+        }
     }
 
     /// `CharGen::ReleaseRims` (0x007B1880) is the tail of character creation's leave (0x00719746, then the JMP at 0x007BC81E):

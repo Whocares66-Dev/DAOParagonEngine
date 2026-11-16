@@ -5216,7 +5216,8 @@ fn front_end(
 /// - The leave (`GameModeCharGen::Leave` 0x00719690): the game unpaused where it is paused now and was not as the mode was
 ///   entered (0x0071972E to 0x00719741). Its input group is contexts.rs's; the creation screen's hide (the GUI system's slot
 ///   0x38 with 1) and `GUIPaperdoll::Shutdown` are the creation screen's own end (`CharGenEnd`, front_end 2).
-/// - The enter (`GameModeCharGen::Enter` 0x00719540, [`paragon_core::mode_effects::CharGenMode::enter`]): the pause remembered,
+/// - The enter (`GameModeCharGen::Enter` 0x00719540, core's [`paragon_core::mode_effects::game_mode_char_gen_enter`], which makes
+///   all of it but the game's pause and the screen's show, made here from its answer): the pause remembered,
 ///   then `SetPaused(1, 0)` (0x00719610), which stops the world clocks and with them the animation manager
 ///   (`SetWorldClocksStopped` 0x005D5540); the selected character the controlled one (`SetSelectedChar` 0x0060C830 at
 ///   0x00719641); the one full-screen screen shown (`ShowOnlyFullScreen` 0x00611740): the level-up's (0x2E, 0x00719652), or for

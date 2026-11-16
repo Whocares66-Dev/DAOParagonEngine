@@ -3572,7 +3572,7 @@ impl World {
         // `GameModeCharGen::Enter` (0x00719540) clears the finished byte first (0x0071956A), which `IsFinished` (0x00719250) and
         // `IsInterruptible` (0x00719260) read, so the controller's next take waits on the new mode. The rest of the enter (the
         // pause it remembers and sets, the screen, the animation manager) is the host's, made after the old mode's leave has let
-        // its own pause go (`CharGenMode::enter`, gui.rs `front_end`).
+        // its own pause go (`mode_effects::game_mode_char_gen_enter`, from gui.rs `chargen_mode`).
         if mode == GameMode::CharGen {
             self.interface.chargen.finished = false;
         }
