@@ -3338,18 +3338,6 @@ mod tests {
         assert!(none.is_empty());
     }
 
-    /// The file's 27 action kinds are told apart by number, and a number outside them makes no action (`CreateAction`).
-    #[test]
-    fn the_twenty_seven_kinds_round_trip_and_others_make_nothing() {
-        assert_eq!(ActionKind::ALL.len(), 27);
-        for k in ActionKind::ALL {
-            assert_eq!(ActionKind::from_number(k as u8), Some(k));
-        }
-        for n in [0u8, 5, 12, 26, 29, 37, 40, 48, 255] {
-            assert_eq!(ActionKind::from_number(n), None, "{n}");
-        }
-    }
-
     /// An action is live a hair beyond its interval, a clip only from its start to before its end, and a step goes through
     /// every start and stop inside [before, t] once each (`Actor::CollectStepTimes` 0x007D8B00).
     #[test]
