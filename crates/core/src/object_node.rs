@@ -193,32 +193,115 @@ mod tests {
         assert_eq!(set_user_parameters("flame", true, &map), Some(&1));
     }
 
-    /// ObjectNode::UpdateWorldTransform 0x0055E9D0: a node with no actor (0x0055E9FC) or with a kinematic or static one
-    /// (0x0055EA0B) composes its world from its own parts, and only the kinematic actor is set to it (0x0055EBC1).
+    /// ObjectNode::UpdateWorldTransform 0x0055E9D0: a node with no actor (+0x15C null, 0x0055E9FC) composes its world from
+    /// its own parts and sets no actor's pose; its byte +0x160 is left as it was.
     #[test]
-    fn update_world_transform_0x0055e9d0_composes_the_world_of_a_node_without_a_dynamic_actor() {
-        let mut changed = true;
-        let none = update_world_transform(None, &mut changed);
-        assert_eq!((none.world, none.set_actor_pose), (NodeWorld::Composed, false));
-        let kinematic = update_world_transform(Some(ActorType::Kinematic), &mut changed);
-        assert_eq!((kinematic.world, kinematic.set_actor_pose), (NodeWorld::Composed, true));
-        let fixed = update_world_transform(Some(ActorType::Static), &mut changed);
-        assert_eq!((fixed.world, fixed.set_actor_pose), (NodeWorld::Composed, false));
-        assert!(changed, "only a dynamic actor's update clears the byte");
+    fn update_world_transform_0x0055e9d0_a_node_without_an_actor_composes_its_world() {
+        for byte in [true, false] {
+            let mut changed = byte;
+            let update = update_world_transform(None, &mut changed);
+            assert_eq!(
+                update,
+                NodeUpdate {
+                    world: NodeWorld::Composed,
+                    set_actor_pose: false
+                }
+            );
+            assert_eq!(changed, byte);
+        }
     }
 
-    /// 0x0055E9D0 (the dynamic node's world from the actor's pose, 0x0055EA2F) for a dynamic actor: while its pose-changed byte (+0x160) is set the node takes the actor's global pose and
-    /// the byte is cleared; with the byte clear (0x0055EA13) the matrices keep their values. Children follow (0x0055EC4F, 0x0055EC6B:
-    /// Bevy's transform propagation).
+    /// 0x0055E9D0: a kinematic or static actor (slot 0x34 non-zero, 0x0055EA0B) has the node compose its world, and the
+    /// pose-changed byte (+0x160) is neither read nor cleared on that path.
     #[test]
-    fn update_world_transform_0x0055e9d0_a_dynamic_actor_drives_the_node_once_per_change() {
+    fn update_world_transform_0x0055e9d0_a_kinematic_or_static_actor_composes_and_keeps_the_byte() {
+        for actor in [ActorType::Kinematic, ActorType::Static] {
+            for byte in [true, false] {
+                let mut changed = byte;
+                assert_eq!(
+                    update_world_transform(Some(actor), &mut changed).world,
+                    NodeWorld::Composed
+                );
+                assert_eq!(changed, byte, "{actor:?}");
+            }
+        }
+    }
+
+    /// 0x0055E9D0: only a kinematic actor (type 1, the compare at 0x0055EB99) is set to the node's pose (slot 0xC,
+    /// 0x0055EC33); a static or dynamic actor and a node with no actor are not.
+    #[test]
+    fn update_world_transform_0x0055e9d0_only_a_kinematic_actor_is_set_to_the_node() {
+        let cases = [
+            (None, false),
+            (Some(ActorType::Dynamic), false),
+            (Some(ActorType::Kinematic), true),
+            (Some(ActorType::Static), false),
+        ];
+        for (actor, set) in cases {
+            for byte in [true, false] {
+                let mut changed = byte;
+                assert_eq!(
+                    update_world_transform(actor, &mut changed).set_actor_pose,
+                    set,
+                    "{actor:?}"
+                );
+            }
+        }
+    }
+
+    /// 0x0055E9D0: a dynamic actor whose pose-changed byte (+0x160) is set has it cleared (0x0055EA1F) and the node takes
+    /// the actor's global pose (slot 8, 0x0055EA2F).
+    #[test]
+    fn update_world_transform_0x0055e9d0_a_moved_dynamic_actor_gives_its_pose_and_clears_the_byte() {
         let mut changed = true;
-        let first = update_world_transform(Some(ActorType::Dynamic), &mut changed);
-        assert_eq!((first.world, first.set_actor_pose), (NodeWorld::FromActor, false));
-        assert!(!changed);
+        let update = update_world_transform(Some(ActorType::Dynamic), &mut changed);
         assert_eq!(
-            update_world_transform(Some(ActorType::Dynamic), &mut changed).world,
-            NodeWorld::Unchanged
+            update,
+            NodeUpdate {
+                world: NodeWorld::FromActor,
+                set_actor_pose: false
+            }
+        );
+        assert!(!changed);
+    }
+
+    /// 0x0055E9D0: a dynamic actor whose byte +0x160 is clear leaves both world matrices as they were (0x0055EA13 to
+    /// 0x0055EB99), and the byte stays clear.
+    #[test]
+    fn update_world_transform_0x0055e9d0_an_unmoved_dynamic_actor_leaves_the_world() {
+        let mut changed = false;
+        let update = update_world_transform(Some(ActorType::Dynamic), &mut changed);
+        assert_eq!(
+            update,
+            NodeUpdate {
+                world: NodeWorld::Unchanged,
+                set_actor_pose: false
+            }
+        );
+        assert!(!changed);
+    }
+
+    /// 0x0055E9D0 with FetchResults (0x00822E20), which sets the byte for an actor that moved: the node takes the actor's
+    /// pose once per setting, not on every update after it.
+    #[test]
+    fn update_world_transform_0x0055e9d0_a_dynamic_actor_drives_the_node_once_per_move() {
+        let mut changed = true;
+        let worlds: Vec<_> = [false, false, true, false]
+            .into_iter()
+            .map(|moved_since| {
+                let world = update_world_transform(Some(ActorType::Dynamic), &mut changed).world;
+                changed |= moved_since;
+                world
+            })
+            .collect();
+        assert_eq!(
+            worlds,
+            [
+                NodeWorld::FromActor,
+                NodeWorld::Unchanged,
+                NodeWorld::Unchanged,
+                NodeWorld::FromActor
+            ]
         );
     }
 }
