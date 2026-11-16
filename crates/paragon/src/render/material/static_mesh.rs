@@ -1,0 +1,313 @@
+//! static.mat's family: [`DaoStatic`], its uniform block and the per-draw instance rows.
+
+use crate::render::material::TakesDynamicLight;
+use crate::render::state::Draw;
+use bevy::asset::RenderAssetUsages;
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::storage::ShaderBuffer;
+use bevy::shader::ShaderRef;
+
+/// A point light given to an object, as the engine gives up to four (g_vLightParams).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PointLight {
+    /// In Bevy's world space.
+    pub position: Vec3,
+    pub reach: f32,
+    pub colour: Vec3,
+}
+
+/// The uniform block of [`DaoStatic`], laid out as `shaders/dao_static.wesl`'s `DaoStatic`.
+#[derive(ShaderType, Clone, Debug)]
+pub struct DaoStaticParams {
+    pub ambient: Vec4,
+    pub sun_direction: Vec4,
+    pub sun_color: Vec4,
+    pub tint: Vec4,
+    pub falloff: Vec4,
+    pub misc: Vec4,
+    /// x: the game's shader, as [`StaticVariant`]; y: mml_fReliefAspect (Static1_Relief); z: [`StaticModel`].
+    pub variant: Vec4,
+    /// The fog's colour, and in w its intensity squared (mml_vFogParams[0]).
+    pub fog_colour: Vec4,
+    /// x one less the fog's cap (mml_vFogParams[1].x); y 1 where the level has fog.
+    pub fog: Vec4,
+    /// The dynamic light (g_vLightParams[9] and [11], with g_bShaderControlBooleans[0]): an
+    /// effect's light (vfx.rs), its place and reach in Bevy's space, its colour with
+    /// Color's own w (`LightState::Fill`, 0x0046B4DE); both zero with none, which the shader reads as no reach.
+    pub dynamic_light: [Vec4; 2],
+    /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
+    /// where there is one.
+    pub alpha_test: Vec4,
+}
+
+impl Default for DaoStaticParams {
+    /// static.mat's defaults: the lightmap whole, no tint, falloff "0 0 1.5 1.5", opaque, a
+    /// reflection multiplier of 1.
+    fn default() -> Self {
+        Self {
+            ambient: Vec4::ZERO,
+            sun_direction: Vec4::ZERO,
+            sun_color: Vec4::ZERO,
+            tint: Vec4::ZERO,
+            falloff: Vec4::new(0.0, 0.0, 1.5, 1.5),
+            misc: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            variant: Vec4::ZERO,
+            fog_colour: Vec4::ZERO,
+            fog: Vec4::ZERO,
+            dynamic_light: [Vec4::ZERO; 2],
+            alpha_test: Vec4::ZERO,
+        }
+    }
+}
+
+/// What the game sets per draw on a static mesh's material, apart from the material itself: the shader constants of the
+/// object drawn, not of its material object (`MaterialObjectInstance::Render` takes the drawn node, +0xE4, DAOLib SCENE.md
+/// section 7; the game-side parameter provider 0x004F8A10 reads the drawn object from it). A material here is one per material
+/// object, lightmap atlas, ambient and probe cube, so that the meshes of one object batch; each mesh's lightmap place, lamps
+/// and room probe's irradiance are a row of a storage buffer, found by its `MeshTag` (`shaders/dao_static.wesl`'s
+/// `StaticInstance`). That the engine's provider reads these three from the drawn node is inferred (#169).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StaticInstance {
+    /// mml_vLightmapOffsetAndScale: u and v offset, u and v scale.
+    pub lightmap_offset_scale: Vec4,
+    /// The point lights the engine chose for the object (g_vLightParams[0], [5], [7]): place and reach, then colour.
+    pub light_position_reach: [Vec4; 4],
+    pub light_color: [Vec4; 4],
+    /// The room probe's irradiance: the red, green and blue matrices' rows (g_mLightParams).
+    pub irradiance: [Vec4; 12],
+    /// x: the point lights given.
+    pub lamp_count: Vec4,
+}
+
+impl Default for StaticInstance {
+    /// The lightmap whole, no lamps, no probe.
+    fn default() -> Self {
+        Self {
+            lightmap_offset_scale: Vec4::new(0.0, 0.0, 1.0, 1.0),
+            light_position_reach: [Vec4::ZERO; 4],
+            light_color: [Vec4::ZERO; 4],
+            irradiance: [Vec4::ZERO; 12],
+            lamp_count: Vec4::ZERO,
+        }
+    }
+}
+
+impl StaticInstance {
+    /// A row's size in the buffer: 22 vectors.
+    const BYTES: usize = 22 * 16;
+
+    /// Gives the object its lights, the first four.
+    pub fn set_lights(&mut self, lights: &[PointLight]) {
+        let given = lights.len().min(4);
+        for (i, light) in lights.iter().take(given).enumerate() {
+            self.light_position_reach[i] = light.position.extend(light.reach);
+            self.light_color[i] = light.colour.extend(1.0);
+        }
+        self.lamp_count.x = given as f32;
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        let rows = std::iter::once(&self.lightmap_offset_scale)
+            .chain(&self.light_position_reach)
+            .chain(&self.light_color)
+            .chain(&self.irradiance)
+            .chain(std::iter::once(&self.lamp_count));
+        for row in rows {
+            for v in row.to_array() {
+                out.extend_from_slice(&v.to_ne_bytes());
+            }
+        }
+    }
+}
+
+/// The buffer of every static mesh's [`StaticInstance`], found by the same handle in every [`DaoStatic`].
+pub const STATIC_INSTANCES: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("6c1d6d0a-2f5e-4d5b-9d0b-3a2d5c1e7f10");
+
+/// The rows, and which of them a flickering lamp feeds (render/lamp_flicker.rs: the lamps of its registers in order).
+struct InstanceTable {
+    rows: Vec<StaticInstance>,
+    feeds: Vec<(u32, Vec<usize>)>,
+    dirty: bool,
+}
+
+static INSTANCES: std::sync::Mutex<Option<InstanceTable>> = std::sync::Mutex::new(None);
+
+fn with_table<R>(f: impl FnOnce(&mut InstanceTable) -> R) -> R {
+    let mut guard = INSTANCES.lock().unwrap();
+    f(guard.get_or_insert_with(|| InstanceTable {
+        // Row 0 is the default, what a mesh with no row of its own reads (tag 0).
+        rows: vec![StaticInstance::default()],
+        feeds: Vec::new(),
+        dirty: true,
+    }))
+}
+
+/// Gives a mesh its row; `fed_by` the level's lamps of its registers where any of them flickers. The tag to set.
+pub fn add_static_instance(row: StaticInstance, fed_by: Vec<usize>) -> u32 {
+    with_table(|t| {
+        let at = t.rows.len() as u32;
+        t.rows.push(row);
+        if !fed_by.is_empty() {
+            t.feeds.push((at, fed_by));
+        }
+        t.dirty = true;
+        at
+    })
+}
+
+/// The rows a flickering lamp feeds and their lamps, for the flicker.
+pub fn static_instance_feeds() -> Vec<(u32, Vec<usize>)> {
+    with_table(|t| t.feeds.clone())
+}
+
+/// Sets the colour registers of a row (the lamps' colours times their flicker).
+pub fn set_static_instance_colours(at: u32, colours: &[Vec4]) {
+    with_table(|t| {
+        if let Some(row) = t.rows.get_mut(at as usize) {
+            for (register, colour) in colours.iter().take(4).enumerate() {
+                if row.light_color[register] != *colour {
+                    row.light_color[register] = *colour;
+                    t.dirty = true;
+                }
+            }
+        }
+    });
+}
+
+/// The buffer as the rows are now, padded to a power of two rows so that it keeps its size (a buffer of another size is a
+/// new buffer and each material's bind group is made again; the same size is written in place).
+pub(super) fn instance_buffer() -> ShaderBuffer {
+    with_table(|t| {
+        let capacity = t.rows.len().next_power_of_two().max(64);
+        let mut bytes = Vec::with_capacity(capacity * StaticInstance::BYTES);
+        for row in &t.rows {
+            row.write(&mut bytes);
+        }
+        bytes.resize(capacity * StaticInstance::BYTES, 0);
+        t.dirty = false;
+        ShaderBuffer::new(bytes, RenderAssetUsages::default())
+    })
+}
+
+pub(super) fn upload_static_instances(mut buffers: ResMut<Assets<ShaderBuffer>>) {
+    if with_table(|t| t.dirty)
+        && let Err(e) = buffers.insert(STATIC_INSTANCES.id(), instance_buffer())
+    {
+        error!("the static instances' buffer: {e}");
+    }
+}
+
+/// static.mat's "Default" semantic, Static1.vsh and Static1.psh, and the variants of it
+/// ([`StaticVariant`]). Every texture is bound as stored
+/// (not sRGB): the shader works in the game's gamma space. Drawn under its pass's render state (`state`): the blend and
+/// the depth write are the state's, its alpha test the shader's (`params.alpha_test`).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Draw)]
+pub struct DaoStatic {
+    #[uniform(0)]
+    pub params: DaoStaticParams,
+    /// [`STATIC_INSTANCES`], where each mesh's [`StaticInstance`] is.
+    #[storage(15, read_only)]
+    pub instances: Handle<ShaderBuffer>,
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub lightmap: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub normal_map: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub specular_mask: Handle<Image>,
+    #[texture(9)]
+    #[sampler(10)]
+    pub emissive_mask: Handle<Image>,
+    /// The object's room probe's reflection cube (smpCubemap0).
+    #[texture(11, dimension = "cube")]
+    #[sampler(12)]
+    pub reflection: Handle<Image>,
+    /// smpReliefMap (Static1_Relief): the height map, 1 at the surface and less as it goes in.
+    #[texture(13)]
+    #[sampler(14)]
+    pub relief_map: Handle<Image>,
+    /// Its pass's render state (`render::state::draw`).
+    pub state: Draw,
+}
+
+draw_state!(DaoStatic);
+
+impl Material for DaoStatic {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_static.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.state.alpha_mode()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        crate::render::state::apply(descriptor, &key.bind_group_data);
+        Ok(())
+    }
+}
+
+impl TakesDynamicLight for DaoStatic {
+    fn dynamic_light(&self) -> [Vec4; 2] {
+        self.params.dynamic_light
+    }
+
+    fn set_dynamic_light(&mut self, light: [Vec4; 2]) {
+        self.params.dynamic_light = light;
+    }
+}
+
+#[cfg(test)]
+mod static_instance_tests {
+    use super::*;
+
+    /// A row is 22 vectors in the order the shader's `StaticInstance` declares them: the lightmap's place, four lamps'
+    /// place and reach, four colours, twelve rows of irradiance, the lamp count.
+    #[test]
+    fn a_row_is_laid_out_as_the_shader_reads_it() {
+        let mut row = StaticInstance {
+            lightmap_offset_scale: Vec4::new(0.25, 0.5, 0.125, 0.0625),
+            ..default()
+        };
+        row.set_lights(&[PointLight {
+            position: Vec3::new(1.0, 2.0, 3.0),
+            reach: 4.0,
+            colour: Vec3::new(0.5, 0.25, 0.125),
+        }]);
+        row.irradiance[11] = Vec4::splat(7.0);
+        let mut bytes = Vec::new();
+        row.write(&mut bytes);
+        assert_eq!(bytes.len(), StaticInstance::BYTES);
+        let floats: Vec<f32> = bytes
+            .chunks(4)
+            .map(|c| f32::from_ne_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(&floats[0..4], &[0.25, 0.5, 0.125, 0.0625]);
+        assert_eq!(&floats[4..8], &[1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(&floats[20..24], &[0.5, 0.25, 0.125, 1.0]);
+        assert_eq!(&floats[4 * 20..4 * 21], &[7.0; 4]);
+        assert_eq!(floats[4 * 21], 1.0);
+    }
+
+    /// The buffer is padded to a power of two rows, so that adding a row to it does not make it a new buffer (each
+    /// material's bind group would be made again) until it is full.
+    #[test]
+    fn the_buffer_keeps_its_size_while_rows_are_added() {
+        let before = instance_buffer().buffer_size();
+        add_static_instance(StaticInstance::default(), Vec::new());
+        assert_eq!(instance_buffer().buffer_size(), before);
+        assert_eq!(before as usize % StaticInstance::BYTES, 0);
+    }
+}

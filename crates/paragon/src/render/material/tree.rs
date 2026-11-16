@@ -1,0 +1,266 @@
+//! The SpeedTree materials: [`DaoTree`], its uniform block, its parts and vertex attributes.
+
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::shader::ShaderRef;
+
+/// The uniform block of [`DaoTree`], laid out as `shaders/dao_tree.wesl`'s `DaoTree`.
+#[derive(ShaderType, Clone, Debug)]
+pub struct DaoTreeParams {
+    /// g_vColorMultiplier: the colour added to the sun's (the shaders' c14, c12 and c5), and in w the weight of the
+    /// shadow's blend. The instance's EnvTreeColorTint, as 0x52DFA0 writes it (DAOLib dev/TREES.md, 4).
+    pub color_multiplier: Vec4,
+    /// g_vLightDir as the way the light travels, in Bevy's space; w > 0 for a sun.
+    pub sun_direction: Vec4,
+    /// g_vLightDiffuse.
+    pub sun_color: Vec4,
+    pub fog_colour: Vec4,
+    pub fog: Vec4,
+    /// x the part, as [`TreePart`]; y above 0 where the part is cut by the alpha test (its reference is each
+    /// instance's, by its MeshTag: trees.rs's tree_levels); w g_fAlphaMultiplier, 1 but for a cut-away tree's
+    /// parts while the roofs fade.
+    pub variant: Vec4,
+    /// The 360° billboard's width and height (the tree's units), its number of images and their cross-fade
+    /// (token 75005, spt_billboards0.vsh's v2.x).
+    pub billboard_size: Vec4,
+    /// The billboards' lighting scalars (spt_billboards0.psh's v6.x and v6.y; tools/spt_bake)
+    pub billboard_light: Vec4,
+    /// g_vLeafAngleScalars (spt_leafcards.vsh c59): x the leaf rock, y the leaf rustle scalar (SLeaf token 21000, 21001).
+    pub leaf_scalars: Vec4,
+    /// Each image's corners in the billboard atlas (g_v360TexCoords): right top and left top,
+    /// then left bottom and right bottom, (u, v) each; [`BILLBOARD_IMAGES`] at most.
+    pub billboard: [Vec4; 2 * BILLBOARD_IMAGES],
+}
+
+/// The most images of a tree's 360° billboard the material holds (the game's have 1, 4 or 8).
+pub const BILLBOARD_IMAGES: usize = 16;
+
+/// Which of a tree's parts a [`DaoTree`] draws, and so which of the SpeedTree shaders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TreePart {
+    /// SPT_Branch.mat: spt_branch.vsh/psh, the bark with its normal map.
+    Branch = 0,
+    /// SPT_Fronds.mat: spt_fronds.vsh/psh, the composite map lit per vertex, cut by its alpha.
+    Frond = 1,
+    /// SPT_LeafCards.mat: spt_leafcards.vsh/psh, cards turned to the eye.
+    Leaf = 2,
+    /// SPT_Billboards.mat: spt_billboards0.vsh/psh, the far picture, turned about Z to the eye.
+    Billboard = 3,
+    /// SPT_LeafMesh.mat: spt_leafmeshes.vsh/psh, the leaves that are meshes, rocked by the wind.
+    LeafMesh = 4,
+}
+
+impl Default for DaoTreeParams {
+    fn default() -> Self {
+        Self {
+            color_multiplier: Vec4::ONE,
+            sun_direction: Vec4::ZERO,
+            sun_color: Vec4::ZERO,
+            fog_colour: Vec4::ZERO,
+            fog: Vec4::ZERO,
+            variant: Vec4::new(0.0, 0.0, 0.0, 1.0),
+            billboard_size: Vec4::ZERO,
+            billboard_light: Vec4::ZERO,
+            leaf_scalars: Vec4::ZERO,
+            billboard: [Vec4::ZERO; 2 * BILLBOARD_IMAGES],
+        }
+    }
+}
+
+/// The SpeedTree materials (SPT_Branch.mat, SPT_Fronds.mat, SPT_LeafCards.mat, the billboards'), their vertex
+/// shaders' placing and pixel shaders' lighting ported (`shaders/dao_tree.wesl`). Textures are
+/// bound as stored (not sRGB).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoTreeKey)]
+pub struct DaoTree {
+    #[uniform(0)]
+    pub params: DaoTreeParams,
+    /// smpDiffuseMap: the bark, or the level's composite map for fronds and leaves.
+    #[texture(1)]
+    #[sampler(2)]
+    pub diffuse: Handle<Image>,
+    /// smpNormalMap: the bark's, or the billboards' atlas of normals.
+    #[texture(3)]
+    #[sampler(4)]
+    pub normal_map: Handle<Image>,
+    /// The area's wind: five winds' matrices and leaf angles over a minute (trees.rs's wind table).
+    #[texture(5, dimension = "2d_array", sample_type = "float", filterable = false)]
+    pub wind: Handle<Image>,
+}
+
+/// A tree vertex's wind (the exe's TEXCOORD0 of branches and fronds, TEXCOORD3 of leaf cards): the two wind matrices'
+/// indices and weights.
+pub const ATTRIBUTE_TREE_WIND: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_Wind",
+    988_540_941,
+    bevy::render::render_resource::VertexFormat::Float32x4,
+);
+
+/// A leaf card vertex's TEXCOORD2: the card's two angle offsets (radians), its leaf angle index, its dimming.
+pub const ATTRIBUTE_TREE_LEAF: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_Leaf",
+    988_540_942,
+    bevy::render::render_resource::VertexFormat::Float32x4,
+);
+
+/// A leaf mesh vertex's frame (the leaf's binormal and normal at corner 0, with its tangent in the tangent attribute)
+/// and the leaf's centre (spt_leafmeshes.vsh's v3/v2/v4 rows and v5, 0x0052C8E0).
+pub const ATTRIBUTE_TREE_B: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_B",
+    988_540_943,
+    bevy::render::render_resource::VertexFormat::Float32x3,
+);
+pub const ATTRIBUTE_TREE_N: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_N",
+    988_540_944,
+    bevy::render::render_resource::VertexFormat::Float32x3,
+);
+pub const ATTRIBUTE_TREE_CENTRE: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_Centre",
+    988_540_945,
+    bevy::render::render_resource::VertexFormat::Float32x3,
+);
+
+impl Material for DaoTree {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_tree.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_tree.wesl".into()
+    }
+
+    /// Cut out, not blended: the SpeedTree states test the alpha. Blended while the roofs' fade dims a cut-away
+    /// tree's parts (`variant.w` below 1, g_fAlphaMultiplier: trees.rs's tree_cut_fade), under the tree mode's state.
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.params.variant.w < 1.0 {
+            AlphaMode::Blend
+        } else if self.params.variant.y > 0.0 {
+            AlphaMode::Mask(self.params.variant.y)
+        } else {
+            AlphaMode::Opaque
+        }
+    }
+
+    /// The vertex layout the shader reads, and no culling for fronds and leaves, which are seen
+    /// from both sides. A branch is culled as the game's are.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex_layout = if key.bind_group_data.leaf_mesh {
+            descriptor.vertex.shader_defs.push("LEAF_MESH".into());
+            layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+                Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
+                ATTRIBUTE_TREE_WIND.at_shader_location(5),
+                ATTRIBUTE_TREE_LEAF.at_shader_location(6),
+                ATTRIBUTE_TREE_B.at_shader_location(7),
+                ATTRIBUTE_TREE_N.at_shader_location(8),
+                ATTRIBUTE_TREE_CENTRE.at_shader_location(9),
+            ])?
+        } else {
+            layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+                Mesh::ATTRIBUTE_UV_1.at_shader_location(3),
+                Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
+                ATTRIBUTE_TREE_WIND.at_shader_location(5),
+                ATTRIBUTE_TREE_LEAF.at_shader_location(6),
+            ])?
+        };
+        descriptor.vertex.buffers = vec![vertex_layout];
+        if key.bind_group_data.two_sided {
+            descriptor.primitive.cull_mode = None;
+        }
+        // The faded draw (`DrawFadedInstances` 0x00534CF0) turns on the override `SpeedTreeModel::CreateMaterials`
+        // (0x0052D870) gave each of the four materials: mode 2's blend over the pass and no depth write.
+        if key.bind_group_data.faded {
+            let mode = crate::render::state::FadeMode::Tree;
+            if let Some(depth) = descriptor.depth_stencil.as_mut() {
+                depth.depth_write_enabled = Some(mode.depth_write(depth.depth_write_enabled.unwrap_or(true)));
+            }
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                for target in fragment.targets.iter_mut().flatten() {
+                    target.blend = Some(mode.blend());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What [`DaoTree`]'s pipeline is keyed by: whether its part is seen from both sides, and whether it is faded.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct DaoTreeKey {
+    two_sided: bool,
+    leaf_mesh: bool,
+    faded: bool,
+}
+
+impl From<&DaoTree> for DaoTreeKey {
+    fn from(material: &DaoTree) -> Self {
+        Self {
+            two_sided: material.params.variant.x != TreePart::Branch as u8 as f32,
+            leaf_mesh: material.params.variant.x == TreePart::LeafMesh as u8 as f32,
+            faded: material.params.variant.w < 1.0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DaoTree, DaoTreeKey, TreePart};
+    use bevy::prelude::*;
+
+    fn tree(part: TreePart, alpha_multiplier: f32) -> DaoTree {
+        let mut material = DaoTree {
+            params: default(),
+            diffuse: default(),
+            normal_map: default(),
+            wind: default(),
+        };
+        material.params.variant.x = part as u8 as f32;
+        material.params.variant.w = alpha_multiplier;
+        material
+    }
+
+    const FOUR: [TreePart; 4] = [TreePart::Branch, TreePart::Frond, TreePart::Leaf, TreePart::LeafMesh];
+
+    /// CreateMaterials (0x0052D870) gives all four materials the same mode-2 override: in the faded draw each part,
+    /// the branch too, is blended and its pipeline keyed as faded.
+    #[test]
+    fn create_materials_0x0052d870_all_four_materials_take_the_same_override() {
+        for part in FOUR {
+            let faded = tree(part, 0.5);
+            assert!(DaoTreeKey::from(&faded).faded, "{part:?}");
+            assert!(matches!(faded.alpha_mode(), AlphaMode::Blend), "{part:?}");
+        }
+    }
+
+    /// Outside the faded draw the override is off: the branch is opaque and not keyed as faded, the fronds and leaves
+    /// cut by their alpha test, none blended.
+    #[test]
+    fn create_materials_0x0052d870_outside_the_faded_draw_each_part_has_its_own_state() {
+        for part in FOUR {
+            let own = tree(part, 1.0);
+            assert!(!DaoTreeKey::from(&own).faded, "{part:?}");
+            assert!(!matches!(own.alpha_mode(), AlphaMode::Blend), "{part:?}");
+        }
+        assert!(matches!(tree(TreePart::Branch, 1.0).alpha_mode(), AlphaMode::Opaque));
+    }
+
+    /// The override changes the blend and the depth write, not the cull: a faded branch is still culled, a faded frond
+    /// still two-sided.
+    #[test]
+    fn create_materials_0x0052d870_the_override_leaves_the_cull() {
+        assert!(!DaoTreeKey::from(&tree(TreePart::Branch, 0.5)).two_sided);
+        assert!(DaoTreeKey::from(&tree(TreePart::Frond, 0.5)).two_sided);
+    }
+}
