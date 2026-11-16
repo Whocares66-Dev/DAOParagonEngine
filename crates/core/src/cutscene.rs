@@ -2046,7 +2046,7 @@ mod tests {
             Vec2::new(0.0, 0.0),
             Vec2::new(10.0, 10.0),
         ] {
-            assert!(!keep.is_point_in_bounds(p), "{p}");
+            assert!(!keep.is_point_in_bounds(p), "{p:?}");
         }
     }
 
