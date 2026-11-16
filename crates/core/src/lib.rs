@@ -63,6 +63,7 @@ pub mod model_node;
 pub mod move_marker;
 pub mod move_update;
 pub mod movement;
+pub mod movie_player;
 pub mod msvc_sort;
 pub mod multi_move;
 pub mod object_node;

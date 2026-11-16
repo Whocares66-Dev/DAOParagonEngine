@@ -22,7 +22,10 @@
 //!   leaves the music alone); no subtitles; each frame cleared to black with one aspect-fit, centred quad (`MoviePlayerInternal::OpenMovie`
 //!   0x00469120: the movie's aspect against the back buffer's, bars on the side that is longer, unless `SetCropToFill` 0x004682D0 (off
 //!   from the constructor, 0x00468D00) asks to cover: `Movies::set_crop_to_fill`, which nothing in the exe is seen to call). `Update` 0x004685A0's pacing (BinkWait, frames
-//!   skipped while behind, a looping movie back to its first key frame, the end clearing the playing flag) is the clock above.
+//!   skipped while behind, the end clearing the playing flag) is the clock above; a cut's movie, its time the player's external
+//!   clock, jumps to a key frame once a key interval behind it (`paragon_core::movie_player::update`). A looping movie (+0x46)
+//!   is never opened: both `Play` callers (`GameModeMovie::StartMovie` 0x006DBEF0 at 0x006DBFB5, the cut's movie action at
+//!   0x007CE7C1) pass 0.
 //!
 //! The skip (SkipMovieMessage, which Paragon's input sends for Space or Escape) stops the current movie, and is refused while
 //! the ini's [Movies] FirstRun is set (0x006DC130), which the start menu's mode clears (`GameModePregame::Enter` 0x0064CB50 (at 0x0064CCE2)).
@@ -239,6 +242,8 @@ impl Decodable for MovieSound {
 
 struct Frame {
     time: f64,
+    /// Its number in the movie, 1-based as Bink counts them.
+    number: u32,
     rgba: Vec<u8>,
 }
 
@@ -260,9 +265,14 @@ struct Active {
     clock: f32,
     /// A cut's movie: the cut it plays for, closed when that cut is gone or replaced.
     cut: Option<String>,
-    /// A cut's movie: the cut's time when it began. Its clock is then the cut's (the player's external clock, +0x48),
-    /// so it keeps with the cut's voices through slow frames and pauses; any other runs on its own (BinkWait).
+    /// A cut's movie: the cut's time when it began. The cut's time since is the player's external clock (+0x48, which the
+    /// cut's movie action sets each step): the movie runs on its own clock (BinkWait) and jumps ahead to a key frame when
+    /// it falls a key interval behind that one (`paragon_core::movie_player::update`).
     cut_began: Option<f32>,
+    /// The file's Bink header, which the key frames come from; none where it could not be read (no jump is made).
+    header: Option<paragon_core::movie_player::BinkHeader>,
+    /// The number of the frame shown last; 0 before the first.
+    shown: u32,
     started: bool,
     last_time: f64,
     ended: bool,
@@ -274,13 +284,15 @@ struct Active {
 fn decode(mut video: Video, frames: SyncSender<Frame>, stream: Arc<Stream>, failed: Arc<Mutex<Option<String>>>) {
     let info = video.info();
     let ahead = (SOUND_AHEAD * info.audio_rate as f32 * info.audio_channels.max(1) as f32) as usize;
+    let mut number = 0;
     loop {
         if stream.cancelled.load(Ordering::Relaxed) {
             return;
         }
         match video.step() {
             Ok(Decoded::Frame { time, rgba }) => {
-                let mut frame = Frame { time, rgba };
+                number += 1;
+                let mut frame = Frame { time, number, rgba };
                 loop {
                     match frames.try_send(frame) {
                         Ok(()) => break,
@@ -415,6 +427,18 @@ fn blank(info: &VideoInfo) -> Image {
     );
     image.sampler = ImageSampler::linear();
     image
+}
+
+/// The movie file's Bink header (what `BinkOpen` reads for the player): its fixed part, then as much more as it says it holds.
+fn read_header(path: &std::path::Path) -> Option<paragon_core::movie_player::BinkHeader> {
+    use paragon_core::movie_player::{BINK_HEADER_LEN, BinkHeader};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut bytes = vec![0; BINK_HEADER_LEN];
+    file.read_exact(&mut bytes).ok()?;
+    bytes.resize(BinkHeader::len(&bytes)?, 0);
+    file.read_exact(&mut bytes[BINK_HEADER_LEN..]).ok()?;
+    BinkHeader::parse(&bytes)
 }
 
 /// Ends the movie playing: its thread told, its sound and picture gone.
@@ -565,6 +589,8 @@ fn play(
             clock: 0.0,
             cut,
             cut_began: None,
+            header: read_header(&path),
+            shown: 0,
             started: false,
             last_time: -1.0,
             ended: false,
@@ -623,11 +649,14 @@ fn present(
             let handle = sounds.add(MovieSound(stream));
             active.sound = Some(commands.spawn((AudioPlayer(handle), movie_playback())).id());
         }
-    } else if let Some((t, began)) = cut_t.zip(active.cut_began) {
-        active.clock = (t - began).max(active.clock);
     } else {
+        // The movie's own pace (BinkWait 0x00468680), a cut's as any other.
         active.clock += time.delta_secs();
     }
+    // The external clock (+0x48): a cut's time since its movie began, 0 for any other (`Play` 0x00469390 clears it).
+    let external = cut_t.zip(active.cut_began).map_or(0.0, |(t, began)| t - began);
+    // The frame due as the step begins (Bink's +0xC before `BinkDoFrame`).
+    let next = active.shown + 1;
     // The latest frame whose time has come is the one shown.
     let step = if active.info.fps > 0.0 {
         1.0 / active.info.fps
@@ -651,10 +680,19 @@ fn present(
             active.ahead = Some(f);
         }
     }
-    if let Some(frame) = show
-        && let Some(mut image) = images.get_mut(&active.image)
-    {
-        image.data = Some(frame.rgba);
+    if let Some(frame) = show {
+        active.shown = frame.number;
+        // Not the last frame (0x004686FC), a movie a key interval behind its external clock goes to the key frame past
+        // where it should be (0x00468727..0x0046874A): the frames before it are dropped as late, from its time on.
+        if let Some(header) = &active.header
+            && let Some(key) = paragon_core::movie_player::update(header, external, next, frame.number)
+        {
+            let at = (key - 1) as f32 * header.frame_rate_div as f32 / header.frame_rate.max(1) as f32;
+            active.clock = active.clock.max(at);
+        }
+        if let Some(mut image) = images.get_mut(&active.image) {
+            image.data = Some(frame.rgba);
+        }
     }
     // The movie is over when the frames are, and its sound.
     if active.ahead.is_none()
