@@ -1737,6 +1737,46 @@ mod tests {
         assert_eq!(host.printed, ["7"]);
     }
 
+    /// A string compared with a resource is compared by their texts, without case, whichever of the two is the
+    /// resource. EQUAL and NEQUAL take the operand types 0x20 to 0x24 and 0x30 to 0x39 (0x00A30A85 to 0x00A30AA4): there
+    /// is no mixed pair, the compiler emits the string pair 0x23 and the loop goes by the top cell's tag, sending a
+    /// string's 5 and a resource's 0x60 alike (0x00A30B93, 0x00A30B98) to `EqualsNoCase` 0x004C0A50 with both cells'
+    /// texts (0x00A30BFE). gen00tr_talk, in the mage origin, tests its resource local so: `rDialogOverride != NONE`.
+    #[test]
+    fn a_string_and_a_resource_are_compared_by_their_texts_without_case() {
+        let print = Op::Action {
+            command: PRINT_FLOAT,
+            args: 1,
+        };
+        let string = |s: &str| Op::Const(Value::String(Arc::from(s)));
+        let resource = |s: &str| Op::Const(Value::Resource(Arc::from(s)));
+        let (host, result) = run(vec![
+            // An override left at none, in another case than the constant's: `!=` is FALSE.
+            resource("none"),
+            string("NONE"),
+            Op::NotEqual(Pair::StringString),
+            print.clone(),
+            // An override set: `!=` is TRUE.
+            resource("bhm700_firstdoor.dlg"),
+            string("NONE"),
+            Op::NotEqual(Pair::StringString),
+            print.clone(),
+            // The resource on top, the string under it.
+            string("None"),
+            resource("NONE"),
+            Op::Equal(Pair::StringString),
+            print.clone(),
+            // Two resources.
+            resource("BHM700_FirstDoor.dlg"),
+            resource("bhm700_firstdoor.dlg"),
+            Op::Equal(Pair::StringString),
+            print,
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["0", "1", "1", "1"]);
+    }
+
     #[test]
     fn a_subroutine_with_its_result() {
         // main: reserve the result, call the function, print it. The function puts 42 in the
