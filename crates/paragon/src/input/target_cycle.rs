@@ -216,20 +216,31 @@ pub fn cycle(
             }
             continue;
         }
-        if (rule, step) == (TargetRule::Hostile, 1) {
-            // `SelectNextHostileTargetMessage` (0x0070F400, [`paragon_core::handle_message_select_next_hostile_target_message`]).
-            let line = paragon_core::handle_message_select_next_hostile_target_message(
-                w,
-                &candidates,
-                &mut selected.0,
-                object_name,
-            );
+        if rule == TargetRule::Hostile {
+            // `SelectNextHostileTargetMessage` (0x0070F400, [`paragon_core::handle_message_select_next_hostile_target_message`])
+            // and `SelectPreviousHostileTargetMessage` (0x0070F480,
+            // [`paragon_core::handle_message_select_previous_hostile_target_message`]).
+            let line = if step == 1 {
+                paragon_core::handle_message_select_next_hostile_target_message(
+                    w,
+                    &candidates,
+                    &mut selected.0,
+                    object_name,
+                )
+            } else {
+                paragon_core::handle_message_select_previous_hostile_target_message(
+                    w,
+                    &candidates,
+                    &mut selected.0,
+                    object_name,
+                )
+            };
             if let Some(Some(line)) = line {
                 info!("console: {line}");
             }
             continue;
         }
-        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070F4D0, 0x0070F550).
+        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070F550).
         let next = step_sorted_target(&candidates, rule, selected.0, step);
         select_target(w, &mut selected, next);
     }

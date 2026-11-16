@@ -225,6 +225,22 @@ pub fn handle_message_select_next_hostile_target_message(
     select_target(world, selected, next, name)
 }
 
+/// `GameModeExplore::HandleMessage_SelectPreviousHostileTargetMessage` (0x0070F480): an `AreaObjectsIterator` from
+/// `g_selectedTarget` (0x00C06794, `selected`) with `IsHostileTargetCandidate` (0x0070EF20, [`TargetRule::Hostile`]: any
+/// object with a primary action, whatever its type) as its rule (0x0070F4B5), stepped one back (`StepSortedTarget(-1)`,
+/// 0x0070F4C8: [`step_sorted_target`] over the `candidates` the host collected of the controlled creature's area), and
+/// [`select_target`] of the id it gives, -1 included (0x0070F4D0); its answer [`select_target`]'s. The message is always
+/// taken (`MOV AL, 1`, 0x0070F4E6).
+pub fn handle_message_select_previous_hostile_target_message(
+    world: &crate::World,
+    candidates: &[Candidate],
+    selected: &mut Option<u32>,
+    name: impl FnOnce(&crate::Object) -> String,
+) -> Option<Option<String>> {
+    let previous = step_sorted_target(candidates, TargetRule::Hostile, *selected, -1);
+    select_target(world, selected, previous, name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1048,6 +1064,121 @@ mod tests {
             let mut selected = before;
             let expected = step_sorted_target(&cs, TargetRule::Hostile, before, 1);
             handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
+            assert_eq!(selected, expected);
+        }
+    }
+
+    /// 0x0070F4AB (`IsHostileTargetCandidate` 0x0070EF20): any object with a primary action is a candidate whatever its
+    /// type; one with no primary action, hidden (+0x23C), inactive, far or off screen is passed over; at the radius is
+    /// within it.
+    #[test]
+    fn handle_message_select_previous_hostile_target_message_0x0070f480_offers_only_hostile_candidates() {
+        let (w, _, _) = targeting_world();
+        let mut idle = creature(10, 290);
+        idle.has_primary_action = false;
+        let mut hidden = creature(11, 280);
+        hidden.flag_23c = false;
+        let mut inactive = creature(12, 270);
+        inactive.selectable = false;
+        let mut far = creature(13, 260);
+        far.distance_to_camera = TARGET_RADIUS + 1.0;
+        let mut off = creature(14, 250);
+        off.on_screen = false;
+        let mut door = creature(3, 200);
+        door.is_creature = false;
+        let mut edge = creature(15, 50);
+        edge.distance_to_camera = TARGET_RADIUS;
+        let cs = [creature(2, 300), idle, hidden, inactive, far, off, door, edge];
+        let mut selected = Some(2);
+        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
+        assert_eq!(selected, Some(3), "a non-creature with an action is offered");
+        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
+        assert_eq!(selected, Some(15), "at the radius is within it");
+    }
+
+    /// 0x0070F4BA .. 0x0070F4D0: from the selected target, the previous one, to its left on screen, is selected.
+    #[test]
+    fn handle_message_select_previous_hostile_target_message_0x0070f480_selects_the_previous_to_the_left() {
+        let (w, _, _) = targeting_world();
+        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
+        let mut selected = Some(1);
+        let answer = handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
+        assert_eq!(selected, Some(3));
+        assert!(answer.is_some(), "a change");
+        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
+        assert_eq!(selected, Some(2));
+    }
+
+    /// `StepSortedTarget(-1)` clamps at index 0: at the leftmost the same id is selected, not the rightmost; that changes
+    /// nothing and sends no line (0x0070D09B).
+    #[test]
+    fn handle_message_select_previous_hostile_target_message_0x0070f480_stops_at_the_left_end() {
+        let (w, _, _) = targeting_world();
+        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
+        let mut selected = Some(2);
+        let mut named = false;
+        let answer = handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |_| {
+            named = true;
+            String::new()
+        });
+        assert_eq!(answer, None);
+        assert!(!named);
+        assert_eq!(selected, Some(2));
+    }
+
+    /// No selected target (-1), or one not among the candidates, is index -1; -1 - 1 clamps to 0, the leftmost.
+    #[test]
+    fn handle_message_select_previous_hostile_target_message_0x0070f480_starts_at_the_leftmost() {
+        let (w, _, _) = targeting_world();
+        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
+        let mut selected = None;
+        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
+        assert_eq!(selected, Some(2));
+        let mut selected = Some(99);
+        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
+        assert_eq!(selected, Some(2));
+    }
+
+    /// 0x0070F4CD .. 0x0070F4D0: with no candidates `StepSortedTarget` gives -1 and `SelectTarget(-1)` clears the
+    /// selection, a change with no line; none to none changes nothing.
+    #[test]
+    fn handle_message_select_previous_hostile_target_message_0x0070f480_with_no_candidates_selects_none() {
+        let (w, _, pending) = targeting_world();
+        let mut idle = creature(pending, 100);
+        idle.has_primary_action = false;
+        let mut selected = Some(pending);
+        let answer =
+            handle_message_select_previous_hostile_target_message(&w, &[idle], &mut selected, |o| o.tag.clone());
+        assert_eq!(answer, Some(None));
+        assert_eq!(selected, None);
+        let answer = handle_message_select_previous_hostile_target_message(&w, &[], &mut selected, |o| o.tag.clone());
+        assert_eq!(answer, None, "none to none changes nothing");
+    }
+
+    /// 0x0070F4D0 into `SelectTarget` (0x0070D0D6 .. 0x0070D10C): a new target that is there sends the console its name
+    /// and [`TARGETED`].
+    #[test]
+    fn handle_message_select_previous_hostile_target_message_0x0070f480_sends_the_new_targets_line() {
+        let (w, hero, pending) = targeting_world();
+        let cs = [creature(hero, 200), creature(pending, 100)];
+        let mut selected = Some(hero);
+        let answer = handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
+        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
+        assert_eq!(selected, Some(pending));
+    }
+
+    /// 0x0070F4E6 (`MOV AL, 1`): the message is always taken. Whatever the selection, the handler steps and selects:
+    /// it ends on `step_sorted_target(Hostile, .., -1)`'s answer every time.
+    #[test]
+    fn handle_message_select_previous_hostile_target_message_0x0070f480_always_takes_the_message() {
+        let (w, _, _) = targeting_world();
+        let mut door = creature(4, 250);
+        door.is_creature = false;
+        let cs = [creature(1, 300), creature(2, 100), creature(3, 200), door];
+        for before in [None, Some(1), Some(2), Some(3), Some(4), Some(99)] {
+            let mut selected = before;
+            let expected = step_sorted_target(&cs, TargetRule::Hostile, before, -1);
+            handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
             assert_eq!(selected, expected);
         }
     }
