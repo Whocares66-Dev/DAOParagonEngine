@@ -1666,16 +1666,12 @@ impl World {
             .collect();
         for (id, kind) in objects {
             match kind {
-                ObjectType::Creature => {
-                    if crate::world::creature::creature_should_show_interactive_effect(self, id) {
-                        crate::effects::apply::stop_type_2_visuals(self, id);
-                    }
+                ObjectType::Creature if crate::world::creature::creature_should_show_interactive_effect(self, id) => {
+                    crate::effects::apply::stop_type_2_visuals(self, id);
                 }
-                ObjectType::Placeable => {
-                    if !crate::effects::apply::valid_type_2_effects(self, id).is_empty() {
-                        self.effects_requests
-                            .push((id, crate::world::HolderEffects::StopType2Visuals));
-                    }
+                ObjectType::Placeable if !crate::effects::apply::valid_type_2_effects(self, id).is_empty() => {
+                    self.effects_requests
+                        .push((id, crate::world::HolderEffects::StopType2Visuals));
                 }
                 _ => {}
             }
