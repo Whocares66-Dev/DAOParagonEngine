@@ -1277,6 +1277,46 @@ pub fn action_change_visibility_reset(world: &crate::World, object: Option<u32>)
         .is_none_or(|o| o.is_active())
 }
 
+/// What a SetGore action's level is put on ([`action_set_gore_update`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoreTaker {
+    /// The mapped creature's appearance, through `CAppearance::SetGore` (0x00747C40, [`crate::Object::set_gore`]: within 0
+    /// and 1), which its model then draws as `CCCreature::ApplyGoreLevel` (0x006B73C0) reads it back: 0 with the
+    /// `ShowGore` option off ([`crate::gore::threshold`]).
+    Appearance(u32),
+    /// The actor's own model, through `SetModelGoreThreshold` (0x006B1BC0): the level as given, unclamped, and whatever
+    /// the `ShowGore` option says, for no appearance's getter is asked.
+    Model,
+}
+
+/// `EC::Cutscene::Actor::ActionSetGore::Update` (0x007CFCA0), every live update: what takes the action's level (its +0x28).
+/// With a creature mapped (`GetMappedCreature` 0x007CDD10: the actor's object id through `GetCreatureById` 0x005D58C0,
+/// none for an object that is no creature) it is that creature's appearance (the CALLs at 0x007CFCC3 and 0x007CFCD1).
+/// With none (the JZ at 0x007CFCB0) it is the model `Actor::GetEntity` (0x007CF410, at 0x007CFCDE) gives, where it gives
+/// one (the JZ at 0x007CFCE5). For an actor with an object id that is the same lookup again, so none; for one with no id
+/// it is the figure at the actor's +0x1E0, which `Actor::Bind` (0x007E36B0) assembles from the creature template only for
+/// an actor that names no model (the name's length at +0x3C zero, 0x007E3889, and the template's at +0x1D8 not,
+/// 0x007E3902): an actor that names a model has the bare model at +0x154 instead (0x007E38B5, 0x007E38F7), which
+/// `GetEntity` does not answer, and takes no gore. The host puts the level on the figure it drew for the actor, if it
+/// drew one (the template's model not made leaves +0x1E0 null, 0x007E3947).
+///
+/// Left: the creature with no appearance (+0x7B0 null, the JZ at 0x007CFCBA), whose model would take the level
+/// straight: every creature of the world has its appearance's gore ([`crate::Object::set_gore`]).
+pub fn action_set_gore_update(
+    world: &crate::World,
+    object: Option<u32>,
+    model: &str,
+    creature: &str,
+) -> Option<GoreTaker> {
+    match object {
+        Some(object) => world
+            .get(object)
+            .filter(|o| o.kind == crate::ObjectType::Creature)
+            .map(|_| GoreTaker::Appearance(object)),
+        None => (model.is_empty() && !creature.is_empty()).then_some(GoreTaker::Model),
+    }
+}
+
 /// Pausing a cut pauses its sound but never a face: `ActionAnimateFace::SetPaused` (0x007CE990) only fetches the facial player
 /// and does nothing with it, and `ActionSpeakLine::SetPaused` leaves the sound alone when there is one.
 pub const ANIMATE_FACE_PAUSES: bool = false;
@@ -1565,6 +1605,78 @@ mod tests {
     fn action_change_visibility_reset_0x007d44d0_a_pending_deactivation_is_not_visible() {
         let (w, c) = reset_world(crate::ObjectType::Creature, true, true);
         assert!(!action_change_visibility_reset(&w, Some(c)));
+    }
+
+    /// 0x007CFCA0 with a creature mapped (`GetMappedCreature` 0x007CDD10 non-null, 0x007CFCAE): the creature's appearance
+    /// takes the level (`CAppearance::SetGore` at 0x007CFCC3), whatever names the actor's file gives it.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_a_mapped_creatures_appearance_takes_the_level() {
+        let (w, c) = reset_world(crate::ObjectType::Creature, true, false);
+        assert_eq!(
+            action_set_gore_update(&w, Some(c), "", ""),
+            Some(GoreTaker::Appearance(c))
+        );
+        assert_eq!(
+            action_set_gore_update(&w, Some(c), "", "template"),
+            Some(GoreTaker::Appearance(c)),
+            "not its own model"
+        );
+        assert_eq!(
+            action_set_gore_update(&w, Some(c), "model", "template"),
+            Some(GoreTaker::Appearance(c))
+        );
+    }
+
+    /// 0x007CFCC3 hands the level to `CAppearance::SetGore` (0x00747C40): within 0 and 1 it is stored as given, below 0 as
+    /// 0, above 1 as 1.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_the_appearance_stores_the_level_within_0_and_1() {
+        let (mut w, c) = reset_world(crate::ObjectType::Creature, true, false);
+        for (level, stored) in [(0.25, 0.25), (-0.5, 0.0), (2.0, 1.0), (1.0, 1.0)] {
+            let Some(GoreTaker::Appearance(taker)) = action_set_gore_update(&w, Some(c), "", "") else {
+                panic!("the mapped creature takes it");
+            };
+            w.get_mut(taker).unwrap().set_gore(level);
+            assert_eq!(w.get(c).unwrap().gore, stored, "level {level}");
+        }
+    }
+
+    /// 0x007CFCB0 then 0x007CFCE5: an object id that names no creature (`GetCreatureById` 0x005D58C0 answers none) has
+    /// `GetEntity` (0x007CF410) repeat the lookup and answer null, so nothing takes the level, not even a figure the
+    /// actor's names would give.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_an_id_that_names_no_creature_takes_nothing() {
+        let (w, placeable) = reset_world(crate::ObjectType::Placeable, true, false);
+        assert_eq!(action_set_gore_update(&w, Some(placeable), "", "template"), None);
+        let missing = placeable + 1000;
+        assert!(w.get(missing).is_none());
+        assert_eq!(action_set_gore_update(&w, Some(missing), "", "template"), None);
+    }
+
+    /// 0x007CFCDE: an actor with no object id has `GetEntity` answer its +0x1E0, the figure `Actor::Bind` (0x007E36B0)
+    /// assembles from the creature template of an actor that names no model (0x007E3889, 0x007E3902, 0x007E3941): that
+    /// model takes the level (`SetModelGoreThreshold` at 0x007CFCEF).
+    #[test]
+    fn action_set_gore_update_0x007cfca0_an_unmapped_actors_template_figure_takes_the_level() {
+        let (w, _) = reset_world(crate::ObjectType::Creature, true, false);
+        assert_eq!(action_set_gore_update(&w, None, "", "template"), Some(GoreTaker::Model));
+    }
+
+    /// An unmapped actor that names a model has the bare model at +0x154 (0x007E38B5, 0x007E38F7) and no figure at +0x1E0,
+    /// template or not (the JZ at 0x007E388D skips the template): `GetEntity` answers null and nothing takes the level.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_an_unmapped_actor_that_names_a_model_takes_nothing() {
+        let (w, _) = reset_world(crate::ObjectType::Creature, true, false);
+        assert_eq!(action_set_gore_update(&w, None, "model", ""), None);
+        assert_eq!(action_set_gore_update(&w, None, "model", "template"), None);
+    }
+
+    /// An unmapped actor with no model name and no template (+0x1D8 zero, the JZ at 0x007E3909) has no figure: nothing
+    /// takes the level.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_an_unmapped_actor_with_no_names_takes_nothing() {
+        let (w, _) = reset_world(crate::ObjectType::Creature, true, false);
+        assert_eq!(action_set_gore_update(&w, None, "", ""), None);
     }
 
     /// 0x007D44DD, 0x007D44F7: with nothing mapped to the actor (`GetMappedCreature` 0x007CDD10 answers none) the actor is

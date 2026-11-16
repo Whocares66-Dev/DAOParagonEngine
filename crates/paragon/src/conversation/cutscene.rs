@@ -2228,18 +2228,18 @@ fn follow_dialogue(
     }
 }
 
-/// SetGore (45; update 0x007CFCA0): the bound creature's gore level through the appearance's setter (`Object::set_gore`,
-/// `CAppearance::SetGore` 0x00747C40, called at 0x007CFCC8: within 0 and 1) and `CCCreature::ApplyGoreLevel` (0x006B73C0) where
-/// it has an appearance record (else `SetModelGoreThreshold` 0x006B1BC0 on its model, which no script-world creature lacks); the
-/// creature's own level is what the model then draws (`creature/gore.rs`). Every live update, so here whenever the cut's value
-/// reaches the actor. At the cut's end `Actor::Reset` (0x007D8920) calls every action's slot 2, updated or not: the SetGore
-/// action's (0x007CFD00, at 0x007CFD10) sets 0.0 through the same setter, so every creature bound to an actor with a SetGore
-/// action is clean after, whatever it had before the cut and whether or not its action ran (DAOLib dev/CUTSCENES.md).
+/// SetGore (45; `ActionSetGore::Update` 0x007CFCA0, core's `action_set_gore_update`, which says what takes the level): a
+/// mapped creature's appearance through its setter (`Object::set_gore`, `CAppearance::SetGore` 0x00747C40, called at
+/// 0x007CFCC3: within 0 and 1), the creature's own level being what its model then draws (`CCCreature::ApplyGoreLevel`
+/// 0x006B73C0, `creature/gore.rs`); or, for an actor with no creature, the figure assembled from its creature template
+/// (the model `Actor::GetEntity` 0x007CF410 gives), its meshes straight (`SetModelGoreThreshold` 0x006B1BC0 at
+/// 0x007CFCEF: unclamped, and with no `ShowGore` test). Every live update, so here whenever the cut's value reaches the
+/// actor, and on a figure every update after, which also reaches a mesh it draws later.
 ///
-/// An actor with no mapped creature (`GetMappedCreature` 0x007CDD10 null, the JZ at 0x007CFCB0) has its own model, the one
-/// `Actor::GetEntity` (0x007CF410, at 0x007CFCDE) gives, take the level straight (`SetModelGoreThreshold` at 0x007CFCEF:
-/// unclamped, and with no `ShowGore` test, for no appearance's getter is asked): here its figure's meshes, every update while
-/// its action has given it one. Its Reset's 0.0 (0x007CFD4B) falls on a model the cut's end then despawns.
+/// At the cut's end `Actor::Reset` (0x007D8920) calls every action's slot 2, updated or not: the SetGore action's
+/// (0x007CFD00, at 0x007CFD10) sets 0.0 through the same setter, so every creature bound to an actor with a SetGore
+/// action is clean after, whatever it had before the cut and whether or not its action ran (DAOLib dev/CUTSCENES.md). Its
+/// 0.0 on an unmapped actor's figure (0x007CFD4B) falls on a model the cut's end then despawns.
 fn drive_gore(
     mut commands: Commands,
     cutscenes: Res<Cutscenes>,
@@ -2255,17 +2255,20 @@ fn drive_gore(
             if !actor.actions.iter().any(|x| x.kind_type == SET_GORE) {
                 continue;
             }
-            let Some(object) = acted.object else {
-                if acted.figure
-                    && let (Some(model), Some(gore)) = (acted.entity, acted.gore)
-                {
-                    crate::creature::gore::set_model_gore_threshold(&mut commands, model, gore, &children, &paths);
+            if let Some(object) = acted.object {
+                reset_due.insert(object);
+            }
+            let Some(gore) = acted.gore else { continue };
+            match rules::action_set_gore_update(&world.0, acted.object, &actor.model, &actor.creature) {
+                Some(rules::GoreTaker::Appearance(object)) => {
+                    asked.insert(object, gore);
                 }
-                continue;
-            };
-            reset_due.insert(object);
-            if let Some(gore) = acted.gore {
-                asked.insert(object, gore);
+                Some(rules::GoreTaker::Model) => {
+                    if let Some(model) = acted.entity {
+                        crate::creature::gore::set_model_gore_threshold(&mut commands, model, gore, &children, &paths);
+                    }
+                }
+                None => {}
             }
         }
     }
@@ -6236,6 +6239,7 @@ mod tests {
     }
 
     /// An app running [`drive_gore`] over a cut of one actor with a SetGore action, playing, with `world` as the script world.
+    /// The actor names a creature template and no model, as one `Actor::Bind` (0x007E36B0) assembles a figure for.
     fn gore_app(world: paragon_core::World) -> App {
         let mut app = App::new();
         app.insert_resource(crate::scripting::ScriptWorld(world))
@@ -6244,6 +6248,7 @@ mod tests {
         let cut = Cutscene {
             run_time: 100.0,
             actors: vec![CutsceneActor {
+                creature: "template".into(),
                 actions: vec![CutsceneAction {
                     kind_type: SET_GORE,
                     stop: 100.0,
@@ -6310,9 +6315,38 @@ mod tests {
         assert_eq!(gore_of_object(&app, c), 0.5);
     }
 
-    /// An actor with no mapped creature has its own model (`GetEntity` 0x007CF410) take the level through
-    /// `SetModelGoreThreshold` (0x006B1BC0, at 0x007CFCEF): no appearance's getter is asked, so the `ShowGore` option off does
-    /// not hide it, and only the character meshes of its tree carry it.
+    /// An unmapped actor that names a model has the bare model at +0x154 (`Actor::Bind` 0x007E38B5), which `GetEntity`
+    /// (0x007CF410) does not answer (the JZ at 0x007CFCE5): what it draws takes no gore, template or not.
+    #[test]
+    fn action_set_gore_update_0x007cfca0_an_unmapped_actor_drawn_from_a_model_name_takes_no_gore() {
+        use crate::render::render_path::{PathMaterials, Vanilla};
+        let mut app = gore_app(paragon_core::World::default());
+        app.world_mut()
+            .resource_mut::<Cutscenes>()
+            .playing
+            .as_mut()
+            .unwrap()
+            .cut
+            .actors[0]
+            .model = "model".into();
+        let mesh = app
+            .world_mut()
+            .spawn(PathMaterials {
+                vanilla: Vanilla::Character(Handle::default()),
+                instance: None,
+            })
+            .id();
+        let figure = app.world_mut().spawn_empty().add_child(mesh).id();
+        gore_actor(&mut app).figure = true;
+        gore_actor(&mut app).entity = Some(figure);
+        gore_actor(&mut app).gore = Some(0.5);
+        app.update();
+        assert!(app.world().get::<bevy::mesh::MeshTag>(mesh).is_none());
+    }
+
+    /// An actor with no mapped creature has its own model (`GetEntity` 0x007CF410: the figure of its creature template) take
+    /// the level through `SetModelGoreThreshold` (0x006B1BC0, at 0x007CFCEF): no appearance's getter is asked, so the
+    /// `ShowGore` option off does not hide it, and only the character meshes of its tree carry it.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actors_model_takes_the_level_straight() {
         use crate::render::render_path::{PathMaterials, Vanilla};
