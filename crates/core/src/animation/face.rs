@@ -1152,12 +1152,8 @@ mod tests {
         assert_eq!(face_duration(0.0, 4.0), 4.0);
         assert_eq!(face_duration(0.5, 4.0), 4.0, "a start after 0 does not shorten it");
     }
-}
 
-#[cfg(test)]
-// The face player's contracts, through core's public API. Each test is named for the exe function whose behaviour it holds.
-mod face_tests {
-    use crate::animation::face::{FacePose, Instance, Tick, Update, face_time, fade_weight, step};
+    // The face player's contracts, through core's public API. Each test is named for the exe function whose behaviour it holds.
 
     /// FxActorInstance::Tick 0x00A0BAF0: the local time begins at the animation's negative start (the lead) and the tick that first
     /// reaches 0 says not begun, once (0x00A0BDD2): the face starts the voice at its lead.

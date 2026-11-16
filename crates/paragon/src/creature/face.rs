@@ -462,9 +462,10 @@ fn clock(
         let instance_playing = play.as_ref().is_some_and(|p| p.instance.is_playing());
         let (what, w) = rig.pose.update(now, instance_playing);
         // `ApplyPose`'s gate (0x0084F56D, `Object::MarkDirtyIfShown` 0x00542980: the object shown and not suppressed):
-        // the creature's own `Visibility`, which `show_active` and a cut's ChangeVisibility hide it by (inferred, #169:
-        // the stand-in for the object's flags 1 and 2, which Paragon keeps no word of).
-        let shown = shown.get(of.0).is_none_or(|v| *v != Visibility::Hidden);
+        // the creature's own `Visibility`, which `show_active` and a cut's ChangeVisibility hide it by. Paragon keeps no
+        // flag word of the object: a creature hidden is one whose nodes `OnFlagsChanged` (0x005489A0) hides, flag 1
+        // clear or flag 2 set.
+        let shown = !matches!(shown.get(of.0), Ok(Visibility::Hidden));
         match what {
             // `ApplyPose(0, w, 1, 0)` at 0x0085106E: the rest pose once, its time unused.
             PlayerUpdate::Rest => rig.pose.apply_pose(shown, 0.0, w, None, false),
