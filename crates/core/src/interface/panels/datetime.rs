@@ -521,20 +521,75 @@ mod tests {
         assert_eq!(elapsed().format_elapsed_time(0), "0:00:00");
     }
 
-    /// FormatFloat is GetNumberFormatW's: half away from zero on the decimal text, thousands grouped.
+    /// `FormatNumber` 0x00620680: NumDigits is the decimals (0x006207C7): a short fraction padded with zeros, a long one
+    /// cut, and no point at all at 0 decimals.
     #[test]
-    fn format_float_rounds_half_up_and_groups() {
+    fn format_number_0x00620680_gives_exactly_the_decimals_asked() {
+        assert_eq!(format_number(2, "5"), "5.00");
+        assert_eq!(format_number(3, "1.5"), "1.500");
+        assert_eq!(format_number(2, "1.234"), "1.23");
+        assert_eq!(format_number(0, "7.2"), "7");
+        assert_eq!(format_number(0, "7"), "7");
+    }
+
+    /// `FormatNumber` 0x00620680: GetNumberFormatW rounds the decimal text half away from zero, not a binary float's
+    /// ties to even.
+    #[test]
+    fn format_number_0x00620680_rounds_the_text_half_away_from_zero() {
         assert_eq!(format_number(0, "44.5"), "45");
         assert_eq!(format_number(0, "43.5"), "44");
         assert_eq!(format_number(0, "44.49"), "44");
         assert_eq!(format_number(0, "99.5"), "100");
         assert_eq!(format_number(1, "31.95"), "32.0");
-        assert_eq!(format_number(2, "5"), "5.00");
+        assert_eq!(format_number(2, "2.675"), "2.68");
+        assert_eq!(format_number(0, "-0.5"), "-1");
+        assert_eq!(format_number(0, "999.5"), "1,000");
+    }
+
+    /// `FormatNumber` 0x00620680: Grouping 3 (0x006207DC), the en-us thousands separator ','.
+    #[test]
+    fn format_number_0x00620680_groups_the_whole_part_in_threes() {
+        assert_eq!(format_number(0, "999"), "999");
+        assert_eq!(format_number(0, "1000"), "1,000");
         assert_eq!(format_number(0, "79505"), "79,505");
         assert_eq!(format_number(0, "1234567"), "1,234,567");
+        assert_eq!(format_number(2, "1234.5"), "1,234.50");
+    }
+
+    /// `FormatNumber` 0x00620680: LeadingZero 1 (0x006207D8): a number under one starts with 0.
+    #[test]
+    fn format_number_0x00620680_keeps_a_leading_zero() {
         assert_eq!(format_number(0, "0.4"), "0");
+        assert_eq!(format_number(1, ".5"), "0.5");
+        assert_eq!(format_number(2, "0.25"), "0.25");
+    }
+
+    /// `FormatNumber` 0x00620680: NegativeOrder 1 (0x006207E4), the minus straight in front.
+    #[test]
+    fn format_number_0x00620680_puts_the_minus_in_front() {
         assert_eq!(format_number(1, "-2.25"), "-2.3");
+        assert_eq!(format_number(0, "-1234"), "-1,234");
+        assert_eq!(format_number(2, "-0.25"), "-0.25");
+    }
+
+    /// `FormatNumber` 0x00620680: text GetNumberFormatW refuses gives nothing (JLE at 0x00620817, 0x0062082C).
+    #[test]
+    fn format_number_0x00620680_gives_nothing_for_refused_text() {
         assert_eq!(format_number(0, "abc"), "");
+        assert_eq!(format_number(0, ""), "");
+        assert_eq!(format_number(0, "-"), "");
+        assert_eq!(format_number(0, "1.2.3"), "");
+        assert_eq!(format_number(0, "1,000"), "");
+        assert_eq!(format_number(0, "1 2"), "");
+        assert_eq!(format_number(0, "+5"), "");
+        assert_eq!(format_number(0, "1e3"), "");
+    }
+
+    /// `FormatNumber` 0x00620680: lpDecimalSep (0x006207EC) is en-us's '.', between the whole part and the fraction.
+    #[test]
+    fn format_number_0x00620680_puts_the_decimal_point_between_the_parts() {
+        assert_eq!(format_number(1, "12.3"), "12.3");
+        assert_eq!(format_number(3, "1000.125"), "1,000.125");
     }
 
     /// FormatFloat (0x0051D4B0) cuts at the first space: before it the decimals, all after it the number.
