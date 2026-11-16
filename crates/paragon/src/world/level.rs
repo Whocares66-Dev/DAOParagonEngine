@@ -2972,23 +2972,37 @@ fn room_lights(
     ambient
 }
 
-/// What a level's layout says of its look: its sun (where its colour is not black), its fog (the
+/// What a level's layout says of its look: its sun (a terrain level's), its fog (the
 /// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0) and its
 /// sky and water.
 fn area_look(layout: &LevelLayout) -> AreaLook {
-    // The sun as the engine's LightManager gives it (GetSun 0x004625D0, which `BeginUpdate` 0x00462800 calls each frame;
-    // lib-agent-2, #78): a chunked
-    // area's direction as stored, SunlightColor on level meshes and SunlightColorChar on figures; a
-    // room level (not chunked) none at all, whatever its .arl stores. The figures' fade to 0.1 in a
+    // The sun as the engine's LightManager gives it (core's `ShadowDirection::get_sun`, GetSun 0x004625D0, which
+    // `BeginUpdate` 0x00462800 calls each frame; lib-agent-2, #78): a terrain level's direction as stored, SunlightColor
+    // on level meshes and SunlightColorChar on figures, black or not. A room level's is black on both, whatever its .arl
+    // stores, so it is none here; its way, the manager's shadow way, is shadow.rs's. The figures' fade to 0.1 in a
     // terrain level's rooms that occlude characters (CanBeOccludedChar) is figure_light.rs's.
-    let colour = Vec3::new(layout.sun_colour[0], layout.sun_colour[1], layout.sun_colour[2]);
-    let direction = Vec3::from_array(layout.sun_direction);
-    let sun = (layout.chunked && colour.max_element() > 0.0).then_some((direction, colour));
-    // Where the file has no SunlightColorChar (3149, layout +0xC4) it is a copy of SunlightColor (DAOLib dev/EFFECTS.md:1194).
-    let [r, g, b, _] =
-        paragon_core::room_rules::area_layout_load_sunlight_color_char(layout.sun_colour, layout.sun_colour_char);
-    let colour_char = Vec3::new(r, g, b);
-    let sun_char = (layout.chunked && colour_char.max_element() > 0.0).then_some((direction, colour_char));
+    let sun_layout = paragon_core::light::SunLayout::Terrain(paragon_core::light::LayoutSun {
+        direction: layout.sun_direction,
+        level_colour: layout.sun_colour,
+        // Where the file has no SunlightColorChar (3149, layout +0xC4) it is a copy of SunlightColor (DAOLib dev/EFFECTS.md:1194).
+        figure_colour: paragon_core::room_rules::area_layout_load_sunlight_color_char(
+            layout.sun_colour,
+            layout.sun_colour_char,
+        ),
+        occludable: layout.sun_occluded_char == Some(true),
+    });
+    let (sun, sun_char) = if layout.chunked {
+        let (_, got) = paragon_core::light::ShadowDirection::default().get_sun(&sun_layout);
+        let [x, y, z, _] = got.direction;
+        let direction = Vec3::new(x, y, z);
+        let rgb = |c: [f32; 4]| Vec3::new(c[0], c[1], c[2]);
+        (
+            Some((direction, rgb(got.level_colour))),
+            Some((direction, rgb(got.figure_colour))),
+        )
+    } else {
+        (None, None)
+    };
     let fog = match (
         layout.atmosphere("AtmoFogColor"),
         layout.atmosphere("AtmoFogIntensity"),

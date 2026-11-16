@@ -163,11 +163,176 @@ impl ShadowDirection {
     pub fn get_shadow_direction(&self) -> Vec4 {
         [self.direction[0], self.direction[1], self.direction[2], 1.0]
     }
+
+    /// `LightManagerDefault::GetSun` (0x004625D0), which `BeginUpdate` (0x00462800) runs each frame into the manager's
+    /// sun (+0xF0 the way, +0x100 the level meshes' colour, +0x110 the figures', +0x120 the occludable byte):
+    /// - a terrain layout (kind 1, 0x004625E4): its own sun as stored, the way with w 1 (`FLD1` at 0x004625F3);
+    /// - a room layout (kind 2, 0x00462670): the manager's shadow way (+0xC0..+0xC8) with w 1, both colours
+    ///   [`ORIGIN`] and not occludable;
+    /// - no layout, or one of another kind (0x004626E3): the way [`UNIT_W`], both colours [`ORIGIN`], not occludable,
+    ///   and false returned where the other two return true.
+    pub fn get_sun(&self, layout: &SunLayout) -> (bool, Sun) {
+        match *layout {
+            SunLayout::Terrain(LayoutSun {
+                direction: [x, y, z],
+                level_colour,
+                figure_colour,
+                occludable,
+            }) => (
+                true,
+                Sun {
+                    direction: [x, y, z, 1.0],
+                    level_colour,
+                    figure_colour,
+                    occludable,
+                },
+            ),
+            SunLayout::Rooms => (
+                true,
+                Sun {
+                    direction: self.get_shadow_direction(),
+                    level_colour: ORIGIN,
+                    figure_colour: ORIGIN,
+                    occludable: false,
+                },
+            ),
+            SunLayout::None => (
+                false,
+                Sun {
+                    direction: UNIT_W,
+                    level_colour: ORIGIN,
+                    figure_colour: ORIGIN,
+                    occludable: false,
+                },
+            ),
+        }
+    }
+}
+
+/// `Math::Vector4f::GetOrigin` (0x00456320): the point at the origin, (0, 0, 0, 1).
+pub const ORIGIN: Vec4 = [0.0, 0.0, 0.0, 1.0];
+
+/// `Math::Vector4f::UnitW` (its static at 0x00C1EEF0, filled at 0x004626EC..0x00462709): (0, 0, 0, 1).
+pub const UNIT_W: Vec4 = [0.0, 0.0, 0.0, 1.0];
+
+/// What a terrain layout (kind 1) holds of its sun, as `IAreaLayout::Load` (0x005D1290) leaves it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayoutSun {
+    /// EnvAreaSunlightDirection, the way the light travels (+0xE0..+0xE8).
+    pub direction: [f32; 3],
+    /// EnvAreaSunlightColor, on level meshes (+0xB4).
+    pub level_colour: Vec4,
+    /// EnvAreaSunlightColorChar, on figures (+0xC4; `rooms::area_layout_load_sunlight_color_char`).
+    pub figure_colour: Vec4,
+    /// EnvAreaSunlightCanBeOccludedChar (the byte +0xF0).
+    pub occludable: bool,
+}
+
+/// The scene's layout as `GetSun` (0x004625D0) reads it: none (the scene's +0x64 null, 0x004625DB), or its kind
+/// (`layout +0x7C`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SunLayout {
+    /// No layout, or one of a kind neither 1 nor 2.
+    None,
+    /// Kind 1, a terrain level, with its sun.
+    Terrain(LayoutSun),
+    /// Kind 2, a room level.
+    Rooms,
+}
+
+/// The sun the light manager gives (`GetSun` 0x004625D0's four outputs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sun {
+    /// The way the light travels, w 1 (UnitW where there is no layout).
+    pub direction: Vec4,
+    /// The colour on level meshes.
+    pub level_colour: Vec4,
+    /// The colour on figures.
+    pub figure_colour: Vec4,
+    /// Whether a figure's share of the sun follows the light subset under it (`SetSunOf` 0x00462470).
+    pub occludable: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn terrain(level_colour: Vec4, figure_colour: Vec4, occludable: bool) -> SunLayout {
+        SunLayout::Terrain(LayoutSun {
+            direction: [0.3, -0.4, -0.5],
+            level_colour,
+            figure_colour,
+            occludable,
+        })
+    }
+
+    /// `GetSun` (0x004625D0, 0x004625ED-0x0046260D): a terrain level's way as stored with w 1, and true returned.
+    #[test]
+    fn get_sun_gives_a_terrain_level_its_stored_way_with_w_one() {
+        let (found, sun) = ShadowDirection::default().get_sun(&terrain([1.0; 4], [1.0; 4], false));
+        assert!(found);
+        assert_eq!(sun.direction, [0.3, -0.4, -0.5, 1.0]);
+    }
+
+    /// `GetSun` (0x00462610-0x0046265B): both colours as stored, all four lanes, black ones too.
+    #[test]
+    fn get_sun_gives_a_terrain_level_its_colours_as_stored_even_black() {
+        let s = ShadowDirection::default();
+        let (_, sun) = s.get_sun(&terrain([0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8], false));
+        assert_eq!(sun.level_colour, [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(sun.figure_colour, [0.5, 0.6, 0.7, 0.8]);
+        let (found, sun) = s.get_sun(&terrain([0.0; 4], [0.0; 4], false));
+        assert!(found);
+        assert_eq!(sun.level_colour, [0.0; 4]);
+        assert_eq!(sun.figure_colour, [0.0; 4]);
+        assert_eq!(sun.direction, [0.3, -0.4, -0.5, 1.0]);
+    }
+
+    /// `GetSun` (0x0046265E-0x00462668): the occludable byte as stored.
+    #[test]
+    fn get_sun_gives_a_terrain_level_its_occludable_byte() {
+        let s = ShadowDirection::default();
+        assert!(s.get_sun(&terrain([1.0; 4], [1.0; 4], true)).1.occludable);
+        assert!(!s.get_sun(&terrain([1.0; 4], [1.0; 4], false)).1.occludable);
+    }
+
+    /// `GetSun` (0x00462675-0x00462695): a room level's way is the manager's shadow way (+0xC0, as `PrepareFrame`
+    /// 0x00462360 steered it) with w 1, and true is returned.
+    #[test]
+    fn get_sun_gives_a_room_level_the_shadow_way() {
+        let mut s = ShadowDirection::default();
+        assert_eq!(s.get_sun(&SunLayout::Rooms).1.direction, [0.0, 0.0, -1.0, 1.0]);
+        s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
+        let (found, sun) = s.get_sun(&SunLayout::Rooms);
+        assert!(found);
+        assert_eq!(sun.direction, [0.0, 0.6, -0.8, 1.0]);
+        assert_eq!(sun.direction, s.get_shadow_direction());
+    }
+
+    /// `GetSun` (0x00462698-0x004626DA): a room level's colours are GetOrigin's and it is not occludable.
+    #[test]
+    fn get_sun_gives_a_room_level_origin_colours_and_no_occlusion() {
+        let (_, sun) = ShadowDirection::default().get_sun(&SunLayout::Rooms);
+        assert_eq!(sun.level_colour, ORIGIN);
+        assert_eq!(sun.figure_colour, ORIGIN);
+        assert_eq!(ORIGIN, [0.0, 0.0, 0.0, 1.0]);
+        assert!(!sun.occludable);
+    }
+
+    /// `GetSun` (0x004626E3-0x00462780): no layout gives UnitW, origin colours, not occludable, and false; the
+    /// shadow way does not reach it.
+    #[test]
+    fn get_sun_with_no_layout_gives_unit_w_origin_colours_and_false() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
+        let (found, sun) = s.get_sun(&SunLayout::None);
+        assert!(!found);
+        assert_eq!(sun.direction, UNIT_W);
+        assert_eq!(UNIT_W, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(sun.level_colour, ORIGIN);
+        assert_eq!(sun.figure_colour, ORIGIN);
+        assert!(!sun.occludable);
+    }
 
     fn rooms(vector: Vec4, enabled: bool) -> SceneLayout {
         SceneLayout::Rooms {
