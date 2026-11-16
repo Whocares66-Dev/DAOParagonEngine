@@ -2930,9 +2930,10 @@ mod tests {
     #[test]
     fn init_depth_of_field_0x0068fa70_sets_focus_distance_only_where_named() {
         let row: &[(&str, f32)] = &[(DOF_FOCUS_DISTANCE, -1.0), ("A", 1.0)];
-        let values = dof_values(&[row]);
+        let rows = [row];
+        let values = dof_values(&rows);
         assert_eq!(init_depth_of_field(1, values, names(&["A"])), [("A".to_owned(), 1.0)]);
-        let values = dof_values(&[row]);
+        let values = dof_values(&rows);
         assert_eq!(
             init_depth_of_field(1, values, names(&[DOF_FOCUS_DISTANCE])),
             [(DOF_FOCUS_DISTANCE.to_owned(), -1.0)]
