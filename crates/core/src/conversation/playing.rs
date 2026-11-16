@@ -562,11 +562,14 @@ pub enum SkipDialog {
 
 /// The participants let go as `~Conversation` does (0x007F0F50): every bound one released (`ReleaseAllParticipants`
 /// 0x007F0870(0): `ReleaseLookAt` 0x007F2800, its looks built again from what it has equipped, the helmet the cuts took off
-/// back on), and the list gone with the conversation, so none of them frozen.
+/// back on), then every one listed has its look-at put back ([`super::conversation_end_look_ats`], the loop at 0x007F1000),
+/// and the list gone with the conversation, so none of them frozen.
 pub fn let_go(world: &mut World, scripts: &mut dyn Scripts, participants: &mut Participants) {
     let released = participants.release_all(false);
     release_effects(world, scripts, &released);
-    erase(world, &participants.ids());
+    let listed = participants.ids();
+    super::conversation_end_look_ats(world, &listed);
+    erase(world, &listed);
 }
 
 /// The gender `Conversation::BuildVoiceOverName` compares the party leader's with (`CMP ..., 2` at 0x007F2C2A): 2, a woman.
@@ -945,6 +948,175 @@ mod tests {
         };
         playing.close(&mut run, &C::default());
         assert!(run.world.effects_requests.is_empty(), "no AbortConversation");
+    }
+
+    /// Scripts that log, in the order called, each script run and each look-at released, with what the world held then:
+    /// whether the conversation was ending (+0x94) and how many eye offsets the destructor's loop had let go.
+    #[derive(Default)]
+    struct Seen(Vec<String>);
+
+    impl Scripts for Seen {
+        fn run(&mut self, world: &mut World, name: &str, _: u32) -> Result<Option<i32>, String> {
+            self.0.push(format!("run {name} ending={}", world.conversation_ending));
+            Ok(None)
+        }
+        fn plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, world: &mut World, id: u32) -> Option<ReleaseShown> {
+            self.0.push(format!(
+                "release {id} ending={} looks={}",
+                world.conversation_ending,
+                world.eye_offset_releases.len()
+            ));
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    /// A world with an owner creature in an area, and two more creatures: the owner, `a` and `b`.
+    fn three_creatures() -> (World, u32, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let a = world.add(ObjectType::Creature, "ca", "ca", area, Vec3::ZERO);
+        let b = world.add(ObjectType::Creature, "cb", "cb", area, Vec3::ZERO);
+        (world, owner, a, b)
+    }
+
+    /// Runs `playing`'s destructor (`Playing::close`) with the end action's script `end`; the scripts' log.
+    fn close_logged(world: &mut World, owner: u32, playing: &mut Playing, end: &str) -> Vec<String> {
+        let mut scripts = Seen::default();
+        let mut run = Run {
+            world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner,
+            passed: 0,
+        };
+        let end = C {
+            script: end.into(),
+            parameter: 0,
+        };
+        playing.close(&mut run, &end);
+        scripts.0
+    }
+
+    /// `~Conversation` (0x007F0F50) sets +0x94 first (0x007F0F80), so the end action (0x007F0FE8) and the release of each
+    /// participant (0x007F0FF1) both run with the conversation ending.
+    #[test]
+    fn conversation_dtor_0x007f0f50_is_ending_through_its_end_action_and_release() {
+        let (mut world, owner, a, _) = three_creatures();
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        playing.participants.bind_participant(a);
+        assert!(!world.conversation_ending);
+        let log = close_logged(&mut world, owner, &mut playing, "end");
+        assert_eq!(
+            log,
+            [
+                "run end ending=true".to_owned(),
+                format!("release {a} ending=true looks=0")
+            ]
+        );
+    }
+
+    /// `~Conversation` (0x007F0F50) runs the file's end action once (`RunAction`, CALL at 0x007F0FE8) before it releases
+    /// any participant (`ReleaseAllParticipants`, CALL at 0x007F0FF1).
+    #[test]
+    fn conversation_dtor_0x007f0f50_runs_the_end_action_once_before_the_release() {
+        let (mut world, owner, a, b) = three_creatures();
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        playing.participants.bind_participant(a);
+        playing.participants.bind_participant(b);
+        let log = close_logged(&mut world, owner, &mut playing, "end");
+        assert_eq!(log.iter().filter(|l| l.starts_with("run ")).count(), 1);
+        assert!(log[0].starts_with("run end"), "the end action first: {log:?}");
+    }
+
+    /// `ReleaseAllParticipants(0)` (0x007F0870, CALL at 0x007F0FF1) releases every bound participant, in list order, and
+    /// leaves one that was listed but never bound alone.
+    #[test]
+    fn conversation_dtor_0x007f0f50_releases_only_the_bound_participants() {
+        let (mut world, owner, a, b) = three_creatures();
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        playing.participants.add_participant(owner);
+        playing.participants.bind_participant(a);
+        playing.participants.bind_participant(b);
+        let log = close_logged(&mut world, owner, &mut playing, "");
+        let released: Vec<&String> = log.iter().filter(|l| l.starts_with("release ")).collect();
+        assert_eq!(
+            released,
+            [
+                &format!("release {a} ending=true looks=0"),
+                &format!("release {b} ending=true looks=0")
+            ]
+        );
+    }
+
+    /// The loop over the participant list (0x007F1000 to 0x007F109E) runs after the release (no eye offset let go while
+    /// any participant is released) and visits every participant, bound or not, in list order. For each creature it clears
+    /// and stops keeping the eye offset (0x007F1071, 0x007F1083), clears slot 1 (`SetLookAtTarget(-1, 1)` at 0x007F108A)
+    /// and resumes the look-at (`ResumeLookAt` at 0x007F1091).
+    #[test]
+    fn conversation_dtor_0x007f0f50_puts_back_every_participants_look_at_after_the_release() {
+        let (mut world, owner, a, b) = three_creatures();
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        playing.participants.add_participant(a);
+        playing.participants.bind_participant(b);
+        let log = close_logged(&mut world, owner, &mut playing, "");
+        assert_eq!(log, [format!("release {b} ending=true looks=0")]);
+        assert_eq!(world.eye_offset_releases, [a, b]);
+        assert_eq!(world.talk_look_ats, [(a, None), (b, None)]);
+        assert_eq!(world.look_resumes, [a, b]);
+    }
+
+    /// `GetCreatureById` (0x005D58C0, CALL at 0x007F105D) finds no creature for a placeable or for an id with no object:
+    /// those get no look-at writes (`JZ` at 0x007F1066), and the loop continues to the creature after them.
+    #[test]
+    fn conversation_dtor_0x007f0f50_skips_the_look_at_of_what_is_no_creature() {
+        let (mut world, owner, a, _) = three_creatures();
+        let area = world.get(owner).unwrap().area;
+        let chest = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let gone = 9999;
+        assert!(world.get(gone).is_none());
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        playing.participants.add_participant(chest);
+        playing.participants.add_participant(gone);
+        playing.participants.add_participant(a);
+        close_logged(&mut world, owner, &mut playing, "");
+        assert_eq!(world.eye_offset_releases, [a]);
+        assert_eq!(world.talk_look_ats, [(a, None)]);
+        assert_eq!(world.look_resumes, [a]);
+    }
+
+    /// The participant list goes with the conversation (`_Tidy` of +0x70 at 0x007F10AE): none of the participants it
+    /// admitted is still frozen once it is deleted.
+    #[test]
+    fn conversation_dtor_0x007f0f50_holds_none_of_its_participants_after() {
+        let (mut world, owner, a, b) = three_creatures();
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        admit(&mut world, &mut playing.participants, a);
+        admit(&mut world, &mut playing.participants, b);
+        playing.participants.bind_participant(b);
+        assert!(world.frozen.contains(&a) && world.frozen.contains(&b));
+        close_logged(&mut world, owner, &mut playing, "");
+        assert!(world.frozen.is_empty());
+        assert!(!world.conversation_ending, "the host clears +0x94 with the object gone");
+    }
+
+    /// A conversation stopped without its end (`Playing::finish`: an area transition or a load) is deleted all the same, so
+    /// its destructor's loop (0x007F1000) puts back each participant's look-at too.
+    #[test]
+    fn conversation_dtor_0x007f0f50_puts_back_the_look_ats_of_a_conversation_stopped() {
+        let (mut world, owner, a, b) = three_creatures();
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        playing.participants.add_participant(a);
+        playing.participants.bind_participant(b);
+        playing.finish(&mut world, &mut Seen::default());
+        assert_eq!(world.eye_offset_releases, [a, b]);
+        assert_eq!(world.talk_look_ats, [(a, None), (b, None)]);
+        assert_eq!(world.look_resumes, [a, b]);
     }
 
     /// PlayLine (0x007F1EF0) and HasParticipant (0x007F0930): every line's speaker joins the participants and is frozen while

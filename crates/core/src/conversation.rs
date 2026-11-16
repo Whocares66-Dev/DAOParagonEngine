@@ -1319,6 +1319,24 @@ pub fn end_entry_look_ats(world: &mut World, owner: u32, other: u32) {
     }
 }
 
+/// The look-ats `Conversation::~Conversation` (0x007F0F50) puts back for its participants, after `ReleaseAllParticipants(0)`
+/// and before `LeaveDialogueMode(0)`: its loop over the whole list (+0x70, 0x007F1000 to 0x007F109E, the records released
+/// or not), in list order, for each id `GetCreatureById` (0x005D58C0, CALL at 0x007F105D) finds a creature of: the eye offset
+/// cleared (`ClearEyeOffsetRotation` 0x006CA130, CALL at 0x007F1071) and no longer kept (the look-at's +0x16D zeroed,
+/// 0x007F1083), the conversation look-at target (slot 1) cleared (`SetLookAtTarget(-1, 1)` 0x0069EAA0, CALL at 0x007F108A)
+/// and the look-at resumed (`ResumeLookAt` 0x006A0040, CALL at 0x007F1091). Each waits for the host's look-at, in
+/// [`World::eye_offset_releases`], [`World::talk_look_ats`] and [`World::look_resumes`].
+pub fn conversation_end_look_ats(world: &mut World, participants: &[u32]) {
+    for &id in participants {
+        if !is_creature(world, id) {
+            continue;
+        }
+        world.eye_offset_releases.push(id); // 0x007F1071, 0x007F1083
+        world.talk_look_ats.push((id, None)); // CALL 0x0069EAA0 at 0x007F108A
+        world.look_resumes.push(id); // CALL 0x006A0040 at 0x007F1091
+    }
+}
+
 /// `CClientExoApp::GetCreatureById` (0x005D58C0) answering one: the id is an object's, and that object a creature.
 fn is_creature(world: &World, id: u32) -> bool {
     world

@@ -1331,20 +1331,24 @@ pub(crate) struct BarkVoice<'w> {
 /// `FloatyLayer::end_entries`, for each entry no longer there. The voice bank's unload after it
 /// (`SoundManager::UnloadProject` at 0x006FF0DD) frees what Paragon reads per line, so nothing is left to unload.
 /// Then the look-ats a line of it set (`PlayLine` 0x006FE7F6, 0x006FE808) are cleared on its `owner`, the entry's key, and
-/// on its conversation's `other` party (0x006FF10D, 0x006FF12E: core's `end_entry_look_ats`).
+/// on its conversation's `other` party (0x006FF10D, 0x006FF12E: core's `end_entry_look_ats`), and its conversation deleted
+/// (`~Conversation` 0x007F0F50 at 0x006FF148, its end action run by the caller) puts back the look-at of each of its
+/// `participants` (core's `conversation_end_look_ats`; a bark binds none, so its release frees nothing).
 fn end_entry(
     commands: &mut Commands,
     voice: &mut BarkVoice<'_>,
     world: &mut paragon_core::World,
     entity: Entity,
-    (owner, other): (u32, u32),
+    bark: &Bark,
     cancel_fade: bool,
 ) {
     if cancel_fade {
         voice.cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Bark(entity)));
     }
     voice.hush.write(Hush(VoiceSlot::Bark(entity)));
+    let (owner, other) = bark.look_ats();
     rules::end_entry_look_ats(world, owner, other);
+    rules::conversation_end_look_ats(world, &bark.participants);
     commands.entity(entity).despawn();
 }
 
@@ -1382,14 +1386,7 @@ fn clear_barks(
         let (entity, bark) = live[i];
         ended.insert(entity);
         run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
-        end_entry(
-            commands,
-            voice,
-            &mut run.world.0,
-            entity,
-            bark.look_ats(),
-            clear.cancel_fade,
-        );
+        end_entry(commands, voice, &mut run.world.0, entity, bark, clear.cancel_fade);
     }
 }
 
@@ -1448,14 +1445,7 @@ impl ClearBarks for BarkClearer<'_, '_, '_, '_, '_, '_, '_> {
             let (entity, bark) = live[i];
             self.ended.insert(entity);
             rules::run_action(world, scripts, bark.entry.owner, &CheckRef(&bark.end), true);
-            end_entry(
-                self.commands,
-                self.voice,
-                world,
-                entity,
-                bark.look_ats(),
-                clear.cancel_fade,
-            ); // Clear's EndEntry, 0x006FF9BE
+            end_entry(self.commands, self.voice, world, entity, bark, clear.cancel_fade); // Clear's EndEntry, 0x006FF9BE
         }
     }
 }
@@ -1570,7 +1560,7 @@ fn begin_bark(
         ended.insert(entity);
         run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
         // `EndEntry(other, 1)` (0x006FF32A): its speaker's face at rest at once.
-        end_entry(out.commands, out.voice, &mut run.world.0, entity, bark.look_ats(), true);
+        end_entry(out.commands, out.voice, &mut run.world.0, entity, bark, true);
     }
     if played == BarkLine::Refused {
         info!("bark by {} refused: a bark of its speaker plays", b.owner_tag);
@@ -2277,14 +2267,7 @@ fn bark_on(
             // Advance answered false (no line, a line not ambient, or PlayLine's request refused): `Update` 0x006FF570 ends the
             // entry (`EndEntry(entry, 0)` at 0x006FF6DB and 0x006FF7A8), deleting the conversation, its end action run.
             run_action(&mut run, &bark.end, true);
-            end_entry(
-                &mut commands,
-                &mut bark_voice,
-                &mut run.world.0,
-                entity,
-                bark.look_ats(),
-                false,
-            );
+            end_entry(&mut commands, &mut bark_voice, &mut run.world.0, entity, &bark, false);
             ended.insert(entity);
             debug!("bark of {} ends", bark.owner_tag);
             continue;
@@ -2320,7 +2303,6 @@ fn bark_on(
     // The entries `Arm` ended (`EndEntry(other, 1)` at 0x006FF32A): each conversation deleted, its end action run.
     for other in stop {
         let Ok((_, bark, _)) = barks.get(other) else { continue };
-        let look_ats = bark.look_ats();
         {
             let (owner, end) = (bark.entry.owner, bark.end.clone());
             let mut scripts = Installed {
@@ -2338,7 +2320,7 @@ fn bark_on(
             run_action(&mut run, &end, true);
         }
         // `EndEntry(other, 1)` (0x006FF32A): its speaker's face at rest at once.
-        end_entry(&mut commands, &mut bark_voice, &mut world.0, other, look_ats, true); // Arm's, 0x006FF32A
+        end_entry(&mut commands, &mut bark_voice, &mut world.0, other, bark, true); // Arm's, 0x006FF32A
     }
 }
 
@@ -2741,7 +2723,7 @@ mod tests {
                         &mut v,
                         &mut script,
                         entity,
-                        (5, paragon_core::OBJECT_INVALID),
+                        &bark(5, vec![5], PlotCheck::default()),
                         flag,
                     )
                 })
@@ -2751,6 +2733,50 @@ mod tests {
             assert_eq!(cut(&mut world), expected, "flag {flag}");
             assert!(world.get_entity(entity).is_err(), "the entry is gone");
         }
+    }
+
+    /// `EndEntry` (0x006FF020) deletes the entry's conversation (`~Conversation` 0x007F0F50 at 0x006FF148) after it clears
+    /// slot 1 on its owner and other party (0x006FF10D, 0x006FF12E). The destructor's loop (0x007F1000) then puts back the
+    /// look-at of each creature in the conversation's participant list, in list order: eye offset let go, slot 1 cleared,
+    /// look-at resumed.
+    #[test]
+    fn end_entry_0x006ff020_puts_back_each_participants_look_at_as_its_conversation_goes() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = voice_world();
+        let entity = world.spawn(bark(5, vec![5], PlotCheck::default())).id();
+        let (eyes, talk, resumes) = world
+            .run_system_once(move |mut c: Commands, mut v: BarkVoice| {
+                let mut script = paragon_core::World::default();
+                let area = script.add(
+                    paragon_core::ObjectType::Area,
+                    "a",
+                    "a",
+                    script.module(),
+                    paragon_core::math::Vec3::ZERO,
+                );
+                let add = |w: &mut paragon_core::World, tag: &str| {
+                    w.add(
+                        paragon_core::ObjectType::Creature,
+                        tag,
+                        tag,
+                        area,
+                        paragon_core::math::Vec3::ZERO,
+                    )
+                };
+                let (owner, a, b) = (add(&mut script, "o"), add(&mut script, "a"), add(&mut script, "b"));
+                let mut ended = bark(owner, vec![owner, a, b], PlotCheck::default());
+                ended.other = a;
+                end_entry(&mut c, &mut v, &mut script, entity, &ended, false);
+                (
+                    script.eye_offset_releases == [owner, a, b],
+                    script.talk_look_ats == [(owner, None), (a, None), (owner, None), (a, None), (b, None)],
+                    script.look_resumes == [owner, a, b],
+                )
+            })
+            .unwrap();
+        assert!(eyes, "each participant's eye offset let go");
+        assert!(talk, "EndEntry's two clears, then the destructor's, one a participant");
+        assert!(resumes, "each participant resumed");
     }
 
     /// `Clear(speaker, 0, 0)` (0x006FF8E0) through `EndEntry` (0x006FF020): each entry of the speaker (its owner or a

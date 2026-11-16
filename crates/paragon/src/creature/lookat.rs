@@ -239,8 +239,6 @@ pub struct LookAt {
     /// puts it off when the current animation has DisableLookAt and on otherwise (`CCCreature::ResumeLookAt` 0x006A0040), and
     /// the commands ended on the creature it has seen.
     on: bool,
-    /// Whether a conversation had it as a participant last frame (~Conversation resumes each, 0x007F1040).
-    in_conv: bool,
     /// What it wrote to each bone last and the delta that was, to take the delta off again where the
     /// animation did not write the bone anew.
     written: HashMap<Entity, (Quat, Quat)>,
@@ -338,7 +336,6 @@ pub fn make(
         bound: false,
         track: None,
         on: true,
-        in_conv: false,
         written: HashMap::default(),
         by_owner: false,
     })
@@ -383,7 +380,6 @@ impl LookAt {
             bound: false,
             track: None,
             on: true,
-            in_conv: false,
             written: HashMap::default(),
             by_owner: false,
         }
@@ -646,8 +642,8 @@ pub(crate) fn look_at(
         // ResumeLookAt (0x006A0040): the animation's DisableLookAt puts the look-at to neutral and off
         // (ResetToNeutralNoRestart 0x006CAB40); otherwise it goes on (CCreatureAnimController::Resume 0x006CAB00, which
         // does nothing in mode 1 or 2). Run where the engine runs it: a command's end (EndShared 0x00746900), the end of a
-        // conversation for each participant (Conversation::~Conversation 0x007F1040) and a cut's letting go
-        // (Conversation::ReleaseLookAt 0x007F2800).
+        // conversation for each participant (Conversation::~Conversation 0x007F0F50, CALL at 0x007F1091;
+        // `World::look_resumes`) and a cut's letting go (Conversation::ReleaseLookAt 0x007F2800).
         let mut resume = false;
         if let Some(o) = object {
             resume |= world.0.commands_ended.contains(&o);
@@ -671,7 +667,8 @@ pub(crate) fn look_at(
         );
         let eye = placement.position.glam();
         // Slot 1: set at each line with no cut, cleared for every participant at the conversation's end
-        // (0x007F108A); a speaker who is its own partner is given none (`SetTargetSlot` 0x006CA950).
+        // (0x007F108A, through `World::talk_look_ats` below); a speaker who is its own partner is given none (`SetTargetSlot`
+        // 0x006CA950).
         let was_talking = look.shown;
         match (pair, object) {
             (Some((speaker, other)), Some(me)) if me == speaker => {
@@ -682,25 +679,24 @@ pub(crate) fn look_at(
                 look.talk = set_target_slot(me, speaker);
                 look.shown = look.talk.is_some();
             }
-            _ if !talking && look.shown => {
-                look.talk = None;
-                look.shown = false;
-            }
             _ => {}
         }
         resume |= was_talking && !look.shown;
         // A line with no cut clears the eye offset of its speaker and listener and keeps it so (ShowLine 0x0068E694 to
-        // 0x0068E6E4); the conversation's end clears it again and lets the model's in (0x007F1071, 0x007F1083).
+        // 0x0068E6E4).
         if look.shown {
             look.aim.hold_clear_offset();
         }
-        if (was_talking && !look.shown) || (look.in_conv && !talking) {
+        if was_talking && !look.shown {
             look.aim.release_offset();
         }
-        // ~Conversation resumes each participant, not only those given slot 1 (0x007F1040).
-        let in_conv = talking && (look.shown || look.in_conv);
-        resume |= look.in_conv && !talking;
-        look.in_conv = in_conv;
+        // A conversation deleted (`~Conversation` 0x007F0F50, core's `conversation_end_look_ats`): each of its participants'
+        // eye offset cleared and let go (0x007F1071, 0x007F1083), so no longer the line's shown; its slot 1 cleared and its
+        // resume come through `World::talk_look_ats` and `World::look_resumes`.
+        if object.is_some_and(|o| world.0.eye_offset_releases.contains(&o)) {
+            look.aim.release_offset();
+            look.shown = false;
+        }
         // The ambient manager's writes of slot 1, in the order of its calls (`World::talk_look_ats`): a bark's line sets it
         // on its speaker and listener (`PlayLine` 0x006FE7F6, 0x006FE808) and its entry's end clears it (`EndEntry`
         // 0x006FF10D, 0x006FF12E). `SetLookAtTarget` (0x0069EAA0) writes the slot and nothing else: no offset held, no resume.
@@ -959,6 +955,7 @@ pub(crate) fn look_at(
     asked.0.look_at_switches.clear();
     asked.0.look_resumes.clear();
     asked.0.talk_look_ats.clear();
+    asked.0.eye_offset_releases.clear();
 }
 
 #[cfg(test)]

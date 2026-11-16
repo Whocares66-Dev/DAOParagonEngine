@@ -1879,6 +1879,10 @@ pub struct World {
     /// ([`crate::conversation::play_line_look_ats`]) and its entry's end clears its owner's and its other party's
     /// ([`crate::conversation::end_entry_look_ats`]); drained by the look-at.
     pub talk_look_ats: Vec<(u32, Option<u32>)>,
+    /// The creatures whose look-at's eye offset a conversation's end cleared and no longer keeps since the host last looked
+    /// (`~Conversation` 0x007F0F50: `ClearEyeOffsetRotation` 0x006CA130 at 0x007F1071, the look-at's +0x16D zeroed at
+    /// 0x007F1083; [`crate::conversation::conversation_end_look_ats`]), in the order of the calls; drained by the look-at.
+    pub eye_offset_releases: Vec<u32>,
     /// The creatures a pooled creature's reset has played the idle row on (`ResetPooledCreature`'s slot 0xB0 call
     /// `Play(1, 1.0, -1.0, 1)`, 0x006ABA30): the host plays row 1 on each at the blend code -1.0 and drains the list.
     pub idle_plays: Vec<u32>,
@@ -2076,6 +2080,7 @@ impl Default for World {
             look_at_switches: Vec::new(),
             look_resumes: Vec::new(),
             talk_look_ats: Vec::new(),
+            eye_offset_releases: Vec::new(),
             idle_plays: Vec::new(),
             pause_plays: Vec::new(),
             sync_effects_removed: Vec::new(),
