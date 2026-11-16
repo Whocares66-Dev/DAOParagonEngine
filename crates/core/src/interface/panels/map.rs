@@ -1869,6 +1869,58 @@ mod tests {
         );
     }
 
+    /// `GUIMap::OnShow` (0x0072F410, 0x0072F457-0x0072F47C): the full map's list is the party's listed creatures with the
+    /// controlled creature's id appended last, whichever member is controlled.
+    #[test]
+    fn gui_map_on_show_0x0072f410_the_controlled_creature_is_listed_last() {
+        let (mut w, hero, foe) = batch_world();
+        let area = w.get(hero).unwrap().area;
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(210.0, 200.0, 0.0));
+        let list = super::map_creatures(&w, &[hero, b], b);
+        assert_eq!(list.last(), Some(&b));
+        assert_eq!(list.iter().filter(|&&c| c == b).count(), 1);
+        assert!(list.contains(&hero) && list.contains(&foe));
+        assert_eq!(super::map_creatures(&w, &[hero, b], hero).last(), Some(&hero));
+    }
+
+    /// 0x0072F49C-0x0072F4AF: the show builds the full map's batch with -1.0 (0x00AE2E00). The full map is always due, so
+    /// whatever the minimap had gathered is spent and the sum ends at 0; the step is negative, so each icon is at its
+    /// creature's own place, inside (no rim on the full map), and its followed place is left as it was.
+    #[test]
+    fn gui_map_on_show_0x0072f410_sends_the_full_map_once_with_minus_one() {
+        let (w, hero, foe) = batch_world();
+        let mut sum = 0.0;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
+        let step = shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false).expect("the full map is always due");
+        assert_eq!(sum, 0.0);
+        assert!(step < 0.0);
+        let mut shown = HashMap::from([(foe, Some((250.0, 200.0)))]);
+        let b = build(&w, false, step, &mut shown);
+        assert_eq!(b.ids, [0, foe as i32, hero as i32]);
+        assert_eq!(&b.positions[3..6], &[300.0, 200.0, 0.0]);
+        assert_eq!(shown[&foe], Some((250.0, 200.0)));
+        assert_eq!(b.flags[1], crate::get_minimap_flags(&w, foe, hero) + MINIMAP_INSIDE);
+    }
+
+    /// 0x0072F4C4: the show sets each pinned object's `MapNoteVisible` from the explored cells (`UpdateMapNoteVisibility`
+    /// 0x007C9E30): a note by an explored cell is visible, one far from any is not, and a plot destination with PlotAssist
+    /// above [`PLOT_ASSIST_DESTINATIONS_SHOWN`] is visible without the test.
+    #[test]
+    fn gui_map_on_show_0x0072f410_updates_the_notes_visibility_from_the_explored_cells() {
+        use crate::interface::panels::fog::{Grid, PLOT_ASSIST_DESTINATIONS_SHOWN};
+        let (mut w, hero, _) = batch_world();
+        let area = w.get(hero).unwrap().area;
+        let near = w.add(ObjectType::Waypoint, "n", "n", area, Vec3::new(100.0, 100.0, 0.0));
+        let far = w.add(ObjectType::Waypoint, "f", "f", area, Vec3::new(380.0, 380.0, 0.0));
+        let mut grid = Grid::new(0.0, 0.0, 400.0, 400.0);
+        grid.mark_position(100.0, 100.0);
+        let v = grid.update_map_note_visibility(&w, &[near, far], &[], &[], PLOT_ASSIST_DESTINATIONS_SHOWN);
+        assert!(v[&near]);
+        assert!(!v[&far]);
+        let v = grid.update_map_note_visibility(&w, &[], &[], &[far], PLOT_ASSIST_DESTINATIONS_SHOWN + 1);
+        assert!(v[&far]);
+    }
+
     /// 0x006112B2: one element per listed creature plus the camera, three floats each, in the list's order.
     #[test]
     fn update_shared_map_creatures_0x00610d50_one_element_per_creature_and_the_camera() {
