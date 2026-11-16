@@ -1484,6 +1484,51 @@ mod tests {
         assert!(counted(&mut count, false, 0.01));
     }
 
+    #[test]
+    fn key_frame_timer_0x006cb330_adds_the_frames_seconds_to_the_count() {
+        let mut count = 0.125;
+        assert!(!counted(&mut count, false, 0.25));
+        assert_eq!(count, 0.375);
+    }
+
+    #[test]
+    fn key_frame_timer_0x006cb330_past_the_wait_zeroes_the_count_and_answers_true() {
+        let mut count = 0.25;
+        assert!(counted(&mut count, false, 0.375));
+        assert_eq!(count, 0.0);
+        let mut count = KEY_FRAME_WAIT;
+        assert!(counted(&mut count, false, 0.001));
+        assert_eq!(count, 0.0);
+    }
+
+    #[test]
+    fn key_frame_timer_0x006cb330_exactly_the_wait_is_not_past_it() {
+        let mut count = 0.25;
+        assert!(!counted(&mut count, false, 0.25));
+        assert_eq!(count, KEY_FRAME_WAIT);
+    }
+
+    #[test]
+    fn key_frame_timer_0x006cb330_below_the_wait_the_frames_add_up() {
+        let mut count = 0.0;
+        for n in 1..=4 {
+            assert!(!counted(&mut count, false, 0.125), "frame {n}");
+            assert_eq!(count, 0.125 * n as f32);
+        }
+        assert!(counted(&mut count, false, 0.125));
+    }
+
+    #[test]
+    fn key_frame_timer_0x006cb330_the_overshoot_is_dropped() {
+        let mut count = 0.0;
+        assert!(counted(&mut count, false, 0.75));
+        assert_eq!(count, 0.0);
+        // The next wait is a whole 0.5 s again.
+        assert!(!counted(&mut count, false, 0.25));
+        assert!(!counted(&mut count, false, 0.25));
+        assert!(counted(&mut count, false, 0.125));
+    }
+
     /// `GameModeLoading::Worker` 0x006C6B0B: state 10 takes the picture for every kind of save but the post-campaign one
     /// (`CMP EDI, 0x3` / `JZ 0x006c6bed`, straight to state 11).
     #[test]
