@@ -1,9 +1,9 @@
-//! A cutscene shake's tables (0x007DA990, [`paragon_core::cutscene::shake::action_shake`]): the file's noise fields and curves
+//! A cutscene shake's tables (0x007DA990, [`paragon_core::conversation::cutscene::shake::action_shake`]): the file's noise fields and curves
 //! handed to core.
 
 use daolib_sys::CutsceneAction;
 
-use paragon_core::cutscene::shake::{ShakeNoise, action_shake};
+use paragon_core::conversation::cutscene::shake::{ShakeNoise, action_shake};
 
 /// A shake's tables as its constructor makes them, one for each of its curves, each curve read at the action's start plus the
 /// sample's time.

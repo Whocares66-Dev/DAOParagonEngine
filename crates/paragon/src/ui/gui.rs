@@ -30,13 +30,13 @@ use bevy::render::view::ViewTarget;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
-use paragon_core::GameMode;
-use paragon_core::chargen::{AssignAbility, AssignAttribute, Select, SelectKind, SelectStep};
-use paragon_core::gui_rules::{changes_hero, keeps_world_map_up, levelup_target, unescape};
-use paragon_core::gui_rules::{first_prereq_of, handle_message_show_container_gui_message};
-use paragon_core::gui_screens::world_map_refused;
-use paragon_core::gui_screens::{HIDDEN_NOT_CLOSED, MAIN_INTERFACE};
-use paragon_core::gui_tree::{Invoke, Member, Screen, Slot, Tree, effect_icons};
+use paragon_core::game_modes::chargen::{AssignAbility, AssignAttribute, Select, SelectKind, SelectStep};
+use paragon_core::gui::GameMode;
+use paragon_core::gui::screens::world_map_refused;
+use paragon_core::gui::screens::{HIDDEN_NOT_CLOSED, MAIN_INTERFACE};
+use paragon_core::gui::system::{changes_hero, keeps_world_map_up, levelup_target, unescape};
+use paragon_core::gui::system::{first_prereq_of, handle_message_show_container_gui_message};
+use paragon_core::gui::tree::{Invoke, Member, Screen, Slot, Tree, effect_icons};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::keys::{self, RawKey};
@@ -278,10 +278,10 @@ fn converted(index: &Arc<daolib_sys::Index>, file: &str) -> Converted {
     })
 }
 
-/// `ScaleformManager::PlayOutro` 0x005119F0 on a movie that is played: the call `paragon_core::views::play_outro` answers,
+/// `ScaleformManager::PlayOutro` 0x005119F0 on a movie that is played: the call `paragon_core::gui::views::play_outro` answers,
 /// made into its player, and its outro byte set.
 fn play_outro_now(gui: &mut Gui, name: &str, outro_played: &mut bool) {
-    if let Some(call) = paragon_core::views::play_outro(name, Some(outro_played)) {
+    if let Some(call) = paragon_core::gui::views::play_outro(name, Some(outro_played)) {
         let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
         gui.invoke(&call.object, &call.method, &args);
     }
@@ -730,7 +730,7 @@ pub(crate) struct MovieNode(pub(crate) String);
 
 /// The world behind a full-screen screen blurred and desaturated (da_blurdesaturate, switched on by the scene's book-frame
 /// bit): in over 0.25 s, out over 1 s (lib-agent-2), off on the book back's close (`GUIBookback::Close` 0x00717090), the rule
-/// [`paragon_core::frame_effects::lists::FrameEffects::book_blur`].
+/// [`paragon_core::rendering::frame_effects::lists::FrameEffects::book_blur`].
 fn book_blur(
     tree: Res<SharedTree>,
     mut was_up: Local<bool>,
@@ -759,12 +759,12 @@ fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)
     }
 }
 
-/// The HUD for the movies (`Tree::hud`), as core's mode switch left it ([`paragon_core::Interface::on_game_mode_changed`],
+/// The HUD for the movies (`Tree::hud`), as core's mode switch left it ([`paragon_core::gui::Interface::on_game_mode_changed`],
 /// `OnGameModeChanged` 0x0060BC60), with what that switch asks of the screens reported first: whether one of the twelve panels
 /// is up (`IsFullScreenPanelShown` 0x00606DB0) and whether a box is. A training mode's change runs the rule again (`SetTrainingMode`
 /// 0x00692E90 calls `OnGameModeChanged` after every change, 0x0069316A). The Escape menu's show hides the HUD whatever the mode's
 /// change left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change; the same show turns
-/// the tutorials off first ([`paragon_core::World::gui_main_menu_on_show`]).
+/// the tutorials off first ([`paragon_core::world::World::gui_main_menu_on_show`]).
 fn hud_on_mode_change(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
@@ -790,7 +790,7 @@ fn hud_on_mode_change(
 }
 
 /// The engine's ShowScene and its hide, told to the scripts: a scene that has come up raises EVENT_TYPE_GUI_OPENED (and the
-/// inventory's, the level-up's and the tactics' their training events; paragon_core::gui_opened), a scene gone lets go of
+/// inventory's, the level-up's and the tactics' their training events; paragon_core::gui::system::gui_opened), a scene gone lets go of
 /// its shown flag (gui_closed). The rules' `gui_shown` is the one record of what is up as the scripts know it.
 fn scene_events(
     tree: Res<SharedTree>,
@@ -809,7 +809,7 @@ fn scene_events(
         .filter(|s| !up.iter().any(|&(u, _)| u == *s))
         .collect();
     for scene in gone {
-        paragon_core::gui_closed(&mut world.0, scene);
+        paragon_core::gui::system::gui_closed(&mut world.0, scene);
         debug!("gui: scene {scene} hidden");
     }
     for (scene, container) in up {
@@ -817,7 +817,7 @@ fn scene_events(
             continue;
         }
         crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-            paragon_core::gui_opened(f, scene, container)
+            paragon_core::gui::system::gui_opened(f, scene, container)
         });
         info!("gui: scene {scene} shown (GUI_OPENED)");
     }
@@ -930,7 +930,7 @@ fn spawn_nodes(
             size,
             own: size,
             elapsed: 0.0,
-            time_scale: Arc::new(Mutex::new(paragon_core::GUI_MOVIE_TIME_SCALE)),
+            time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
             advances: Arc::default(),
             started: false,
             last_press: [None; 3],
@@ -952,7 +952,7 @@ fn spawn_nodes(
 /// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
 /// (a follower hired by script, Ostagar's recruits, has no name of its own), else its tag; the templates' kept by resref.
 fn creature_name(
-    o: &paragon_core::Object,
+    o: &paragon_core::world::Object,
     install: &daolib_sys::Index,
     talks: &Talks,
     names: &mut std::collections::HashMap<String, Option<String>>,
@@ -977,10 +977,10 @@ fn creature_name(
 
 /// The party as the script world holds it, as the interface's tree.
 /// The party's per-frame quickbar step (`CCParty::UpdateMemberGuiStats` 0x0062FD60, from the explore, combat, GUI and
-/// creation modes' updates): `paragon_core::update_quickbars`, one slot of each member's bar asked `CanUseAbility` and the
+/// creation modes' updates): `paragon_core::gui::quickbar::update_quickbars`, one slot of each member's bar asked `CanUseAbility` and the
 /// reasons published once a bar's cycle ends (0x0071D4A0), before the tree reads them. The interface's selected character,
 /// which the step also refreshes, is the screens' creature (the tree's), handed to the world first: each `SetSelectedChar`
-/// (0x0060C830) the tree took since the last frame, in order (`paragon_core::set_selected_char`), then the one it holds.
+/// (0x0060C830) the tree took since the last frame, in order (`paragon_core::gui::quickbar::set_selected_char`), then the one it holds.
 fn quickbars_update(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
@@ -995,13 +995,13 @@ fn quickbars_update(
     if !asks.is_empty() {
         crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
             for creature in asks {
-                paragon_core::set_selected_char(f, creature);
+                paragon_core::gui::quickbar::set_selected_char(f, creature);
             }
         });
     }
     let w = &mut world.0;
-    w.interface.selected_char = Some(selected.unwrap_or_else(|| paragon_core::controlled(w)));
-    use paragon_core::GameMode;
+    w.interface.selected_char = Some(selected.unwrap_or_else(|| paragon_core::game::party::controlled(w)));
+    use paragon_core::gui::GameMode;
     if !matches!(
         w.interface.game_mode,
         GameMode::Explore | GameMode::Combat | GameMode::Gui | GameMode::CharGen
@@ -1013,7 +1013,7 @@ fn quickbars_update(
         &install.0,
         &mut cache,
         Some(&talks),
-        paragon_core::update_quickbars,
+        paragon_core::gui::quickbar::update_quickbars,
     );
 }
 
@@ -1068,7 +1068,7 @@ fn refresh_tree(
         w.ids()
             .into_iter()
             .rev()
-            .find_map(|id| w.get(id).filter(|o| o.kind == paragon_core::ObjectType::Area))
+            .find_map(|id| w.get(id).filter(|o| o.kind == paragon_core::world::ObjectType::Area))
     });
     if let Some(area) = area
         && area_names.0 != area.tag.to_ascii_lowercase()
@@ -1086,7 +1086,7 @@ fn refresh_tree(
     }
     tree.area = area_names.1.clone();
     tree.game_mode = w.interface.game_mode;
-    tree.saving_enabled = paragon_core::screens::saving_enabled(w);
+    tree.saving_enabled = paragon_core::game_modes::screens::saving_enabled(w);
     tree.completion = w.interface.completion;
     tree.loading_up = load_screen.up;
     tree.loading_text.clone_from(&load_screen.text);
@@ -1125,18 +1125,23 @@ fn refresh_tree(
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
             .collect();
         // ContainerHasPlotItems is the inventory's show's (0x00731280), kept while the same container stays up.
-        let has_plot_items =
-            paragon_core::panels::item_list::gui_inventory_on_show(shown_before.as_ref(), c, &held, &w.recipes, false);
+        let has_plot_items = paragon_core::gui::panels::item_list::gui_inventory_on_show(
+            shown_before.as_ref(),
+            c,
+            &held,
+            &w.recipes,
+            false,
+        );
         // GUIInventory's ContainerView is a FilteredGroupedItemView too (+0x21C): no tab's filter, the container's own
         // location's sort 0 (0x007FB570).
-        let items = paragon_core::panels::item_list::refresh(
+        let items = paragon_core::gui::panels::item_list::refresh(
             held,
-            paragon_core::panels::item_list::ItemFilter::All,
+            paragon_core::gui::panels::item_list::ItemFilter::All,
             &w.recipes,
             0,
             false,
         );
-        paragon_core::gui_tree::ContainerView {
+        paragon_core::gui::tree::ContainerView {
             id: c,
             tag: o.map_or_else(String::new, |o| o.tag.clone()),
             // Its name: the scripts' text (SetName), else the talk table's text of its strref (SetLocName's, and the one
@@ -1168,17 +1173,17 @@ fn refresh_tree(
     });
     // PARAGON_GUI_FAKE_LOOT: a chest of two items and a backpack of two, for looking at the loot panel without a world.
     if fake_loot() && tree.container.is_none() {
-        let item = |id: u32, name: &str, icon: &str| paragon_core::gui_tree::ItemView {
+        let item = |id: u32, name: &str, icon: &str| paragon_core::gui::tree::ItemView {
             id,
             tag: name.to_owned(),
             name: name.to_owned(),
             icon: icon.to_owned(),
             base_item: 29,
             stack: 1,
-            ability: paragon_core::NO_ITEM_ABILITY,
+            ability: paragon_core::game::items::can_use::NO_ITEM_ABILITY,
             ..Default::default()
         };
-        tree.container = Some(paragon_core::gui_tree::ContainerView {
+        tree.container = Some(paragon_core::gui::tree::ContainerView {
             id: 1,
             tag: "chest".into(),
             name: "Chest".into(),
@@ -1195,29 +1200,29 @@ fn refresh_tree(
     );
     tree.backpack_items = if fake_loot() {
         (0..9)
-            .map(|i| paragon_core::gui_tree::ItemView {
+            .map(|i| paragon_core::gui::tree::ItemView {
                 id: 100 + i,
                 name: format!("Item {i}"),
                 icon: "ico_amulet".into(),
                 base_item: 29,
                 stack: 1,
-                ability: paragon_core::NO_ITEM_ABILITY,
+                ability: paragon_core::game::items::can_use::NO_ITEM_ABILITY,
                 ..Default::default()
             })
             .collect()
     } else if tree.container.is_some() || matches!(tree.screen, Screen::Inventory | Screen::Store) {
         let category = tree.category;
         let store_up = tree.screen == Screen::Store;
-        let items: Vec<paragon_core::gui_tree::ItemView> = w
+        let items: Vec<paragon_core::gui::tree::ItemView> = w
             .backpack(w.party())
             .iter()
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
             // A store buys no plot item (its pack list is the backpack's other items).
             .filter(|i| !(store_up && i.plot))
             .collect();
-        paragon_core::panels::item_list::refresh(
+        paragon_core::gui::panels::item_list::refresh(
             items,
-            paragon_core::panels::item_list::ItemFilter::from_key(category),
+            paragon_core::gui::panels::item_list::ItemFilter::from_key(category),
             &w.recipes,
             tree.sort,
             false,
@@ -1228,7 +1233,7 @@ fn refresh_tree(
     // The store screen's store: what OpenStore opened, its stock under the same tabs.
     let (store_up, category) = (tree.screen == Screen::Store, tree.category);
     tree.store = w.interface.store.filter(|s| w.get(*s).is_some() && store_up).map(|s| {
-        let (markup, markdown) = paragon_core::store::marks(w, s);
+        let (markup, markdown) = paragon_core::game::store::marks(w, s);
         let o = w.get(s);
         let name = o
             .and_then(|o| {
@@ -1245,18 +1250,18 @@ fn refresh_tree(
                 })
             })
             .unwrap_or_default();
-        paragon_core::gui_tree::StoreView {
+        paragon_core::gui::tree::StoreView {
             id: s,
             name,
             markup,
             markdown,
             // A store's own location keeps the sort mode 0 (no message sets it), so its list is always by type.
-            items: paragon_core::panels::item_list::refresh(
+            items: paragon_core::gui::panels::item_list::refresh(
                 w.backpack(s)
                     .iter()
                     .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
                     .collect(),
-                paragon_core::panels::item_list::ItemFilter::from_key(category),
+                paragon_core::gui::panels::item_list::ItemFilter::from_key(category),
                 &w.recipes,
                 0,
                 false,
@@ -1273,11 +1278,11 @@ fn refresh_tree(
             .iter()
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
             .collect();
-        let inactive = paragon_core::panels::upgrade::gui_item_upgrade_on_show(w)
+        let inactive = paragon_core::gui::panels::upgrade::gui_item_upgrade_on_show(w)
             .into_iter()
             .filter_map(|(item, owner)| Some((item_view(w, &install.0, &talks, &mut item_names, item)?, owner)))
             .collect();
-        paragon_core::panels::upgrade::UpgradeView { backpack, inactive }
+        paragon_core::gui::panels::upgrade::UpgradeView { backpack, inactive }
     });
     tree.money = w
         .get(w.party())
@@ -1318,15 +1323,15 @@ fn refresh_tree(
     // 0x3273F70D, else "?(" and its Label, ")") and, with an item (the command's object 1, `GetItemById`), the item's
     // icon (`CCItem::GetIconName` 0x00743990, the +0x570 attribute) in place of the ability's Icon (0xBCDDB871); another
     // command its row's StrRef (0x406341BE, else "?(" Label ")") and Icon.
-    let shown = |c: &paragon_core::CommandData, items: &mut ItemCache| -> (String, String) {
+    let shown = |c: &paragon_core::game::commands::CommandData, items: &mut ItemCache| -> (String, String) {
         let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
         let number = |table, row, column: &str| cell(table, row, column).and_then(|c| c.number());
         let text = |table, row, column: &str| cell(table, row, column).and_then(|c| c.text().map(str::to_owned));
         let mut icon = |item| item_view(w, &install.0, &talks, items, item).map(|item| item.icon);
-        paragon_core::views::command_strings(c, &number, &text, &|string| talks.string(string), &mut icon) // 0x006AE58A, 0x006AE5C0, 0x00743BC8
+        paragon_core::gui::views::command_strings(c, &number, &text, &|string| talks.string(string), &mut icon) // 0x006AE58A, 0x006AE5C0, 0x00743BC8
     };
     // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
-    let bar = paragon_core::party_bar(w); // 0x0063623B, 0x006373B5
+    let bar = paragon_core::game::party::party_bar(w); // 0x0063623B, 0x006373B5
     let ids = bar.members.clone();
     let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
     let mut view = |id: u32| -> Option<Member> {
@@ -1336,13 +1341,13 @@ fn refresh_tree(
         // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
         let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
         properties.extend([7, 8]);
-        properties.extend(paragon_core::property_ids(w));
+        properties.extend(paragon_core::world::properties::property_ids(w));
         properties.sort_unstable();
         properties.dedup();
         // Each property's mirror as the engine's producer fills it (CCreatureStats 0x0071E300, DAOLib dev/GUI.md "A
         // creature's Attributes.<id>.<field> tokens").
         for p in properties {
-            let a = paragon_core::refresh_creature_attribute(w, id, p);
+            let a = paragon_core::world::properties::refresh_creature_attribute(w, id, p);
             attributes.insert(p, (a.current, a.total));
             bases.insert(p, (a.base, a.modifier));
         }
@@ -1356,17 +1361,20 @@ fn refresh_tree(
         };
         // CCCreature 0x006ACBC0, which GuiExternal::CanLevelUpFromCharacterSheet 0x00713FE0 answers: attribute, skill or
         // talent points (properties 34, 35, 36), or a specialisation point (38) with a specialisation open (#302).
-        let points: f32 = [34, 35, 36].iter().map(|p| paragon_core::property(w, id, *p, 1)).sum();
-        let can_level_up =
-            points > 0.0 || (paragon_core::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
-        let layout = paragon_core::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
+        let points: f32 = [34, 35, 36]
+            .iter()
+            .map(|p| paragon_core::world::properties::property(w, id, *p, 1))
+            .sum();
+        let can_level_up = points > 0.0
+            || (paragon_core::world::properties::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
+        let layout = paragon_core::game::items::can_use::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
         let commands =
-            paragon_core::views::refresh_command_display_strings(o.current.as_ref(), &o.commands, &mut |c| {
+            paragon_core::gui::views::refresh_command_display_strings(o.current.as_ref(), &o.commands, &mut |c| {
                 shown(c, &mut item_names)
             }); // CALL 0x0062FF67
         Some(Member {
             bases,
-            quickbar_locked_out: paragon_core::quickbar_locked_out(w, id),
+            quickbar_locked_out: paragon_core::game::items::can_use::quickbar_locked_out(w, id),
             // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
             // while the creature was knocked down; the queue's first, `std::list::front` of +0x2CC, 0x006AE550).
             action: commands.action,
@@ -1377,10 +1385,10 @@ fn refresh_tree(
                 .or_insert_with_key(|race| {
                     let name = install
                         .0
-                        .worksheet_cell(paragon_core::views::RACES_TABLE, *race, "Name")
+                        .worksheet_cell(paragon_core::gui::views::RACES_TABLE, *race, "Name")
                         .ok()
                         .and_then(|c| c.number());
-                    paragon_core::views::race_name(name, |strref| talks.string(strref)) // CALL 0x006A7D74 (CCCreature::SetRacialType)
+                    paragon_core::gui::views::race_name(name, |strref| talks.string(strref)) // CALL 0x006A7D74 (CCCreature::SetRacialType)
                 })
                 .clone(),
             gender: o.state.get("gender").copied().unwrap_or(1),
@@ -1398,16 +1406,16 @@ fn refresh_tree(
             equipment,
             weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
             abilities: o.abilities.clone(),
-            tactics: paragon_core::tactics_of(w, id),
+            tactics: paragon_core::game::combat::tactics::tactics_of(w, id),
             effects: effect_icons(&o.effects, w.now, |kind| {
-                paragon_core::considers_hostile(Some(&data), kind)
+                paragon_core::game::effects::considers_hostile(Some(&data), kind)
             }),
             quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
             id,
             name: creature_name(o, &install.0, &talks, creature_names),
             tag: o.tag.clone(),
             portrait: portraits.0.get(&id).cloned(),
-            portrait_tint: paragon_core::portrait::member_tint(o.creature.portrait_background, || {
+            portrait_tint: paragon_core::gui::portrait::member_tint(o.creature.portrait_background, || {
                 *tints
                     .entry(o.tag.clone())
                     .or_insert_with_key(|tag| crate::ui::portrait::tint_of(&install.0, tag))
@@ -1416,11 +1424,14 @@ fn refresh_tree(
             // `Stats.ClassHasMana`: the stats' attribute +0x6C, which CCCreatureStats::SetClassHasMana (0x0071A070)
             // sets to cla_ (table 3) BUsesMana != 0 at the class's row whenever the class is set: the script crate's
             // rule (CanUseAbility's mana or stamina), the class being property 27's base.
-            class_has_mana: paragon_core::uses_mana(Some(&data), paragon_core::property(w, id, 27, 2) as i32),
+            class_has_mana: paragon_core::game::combat::ability::uses_mana(
+                Some(&data),
+                paragon_core::world::properties::property(w, id, 27, 2) as i32,
+            ),
             // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the
             // talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
             class_name: class_names
-                .entry(paragon_core::property(w, id, 27, 1) as i32)
+                .entry(paragon_core::world::properties::property(w, id, 27, 1) as i32)
                 .or_insert_with_key(|class| {
                     install
                         .0
@@ -1441,14 +1452,14 @@ fn refresh_tree(
     // Its tokens are a creature's own, read live, so the pages read the points the scripts left (`Attributes.34`, `35`,
     // `36`) and the attributes as each assignment changes them (AttributeAdjuster observes `Attributes.<n>.Total`).
     tree.chargen_creature = if tree.front_end == 1 { view(w.hero()) } else { None };
-    let module_name = paragon_core::gui_external_get_current_module_name(w);
+    let module_name = paragon_core::gui::system::gui_external_get_current_module_name(w);
     if tree.module_name != module_name {
         tree.module_name = module_name;
     }
-    let controlled = paragon_core::controlled(w);
-    tree.in_camp = paragon_core::in_camp(w);
+    let controlled = paragon_core::game::party::controlled(w);
+    tree.in_camp = paragon_core::game::party::in_camp(w);
     // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220).
-    let selection_now = paragon_core::selection(w);
+    let selection_now = paragon_core::game::party::selection(w);
     let selection_changed = selection_changes.read().count() > 0;
     if tree.last_controlled != controlled || selection_changed {
         tree.on_selection_changed(controlled);
@@ -1464,14 +1475,14 @@ fn refresh_tree(
     // The GUI elements a tutorial's script marked (`HighlightGuiElement`), the movies' `GUI.GuiHighlights`.
     tree.gui_highlights = w.interface.gui_highlights;
     // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
-    tree.pool = paragon_core::party_pool(w)
+    tree.pool = paragon_core::game::party::pool(w)
         .into_iter()
         .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
         .collect();
     // `GuiFSCommand::GetObjectNameByID` (0x007160B0) answers any object's name (`GetObjectById`, its +0xD4 attribute): the movie asks
     // for the objects a row's TargetID and ConditionID name, which a follower that left the pool may still be.
     tree.object_names = tree.pool.clone();
-    for member in paragon_core::party_pool(w) {
+    for member in paragon_core::game::party::pool(w) {
         for e in w
             .get(member)
             .map_or_else(Vec::new, |o| o.creature.tactics.values().cloned().collect())
@@ -1487,7 +1498,7 @@ fn refresh_tree(
         }
     }
     // The party's inventory, for the item list and `IsCommandValid`'s.
-    tree.party_items = paragon_core::panels::tactics::party_items(w); // ListItems 0x007AF6C0, called at 0x007B0116
+    tree.party_items = paragon_core::gui::panels::tactics::party_items(w); // ListItems 0x007AF6C0, called at 0x007B0116
     tree.selection = selection_now;
     tree.hold = w.party_state.hold;
     tree.quickbar_locked = w.party_state.quickbar_locked;
@@ -1500,11 +1511,11 @@ fn refresh_tree(
     // bar (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
     // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the item's
     // own icon in place of the ability's).
-    let mut slots = vec![Slot::default(); paragon_core::QUICKSLOTS as usize];
+    let mut slots = vec![Slot::default(); paragon_core::gui::quickbar::QUICKSLOTS as usize];
     if let Some(bar) = w.interface.quickbars.get(&selected_id) {
         for (&(b, n), record) in &bar.slots {
             let (ability, item) = (record.ability, record.item);
-            if b != bar.current || !(0..paragon_core::QUICKSLOTS).contains(&n) || ability == 0 {
+            if b != bar.current || !(0..paragon_core::gui::quickbar::QUICKSLOTS).contains(&n) || ability == 0 {
                 continue;
             }
             let mut slot = cache
@@ -1530,7 +1541,7 @@ fn refresh_tree(
         }
     }
     // How much of its cooldown each ability has left (0 ready, (0,1] cooling): the entry's fraction against the time it was
-    // set to (`paragon_core::Cooldown::fraction`, the entry's +0x34).
+    // set to (`paragon_core::game::combat::Cooldown::fraction`, the entry's +0x34).
     let now = w.now;
     let cooling = |ability: i32| -> f32 {
         let left = w.get(selected_id).map_or(0.0, |o| {
@@ -1576,9 +1587,9 @@ fn refresh_tree(
         .iter()
         .map(|e| {
             let (ability, tag) = (e.instance_key.0, e.instance_key.1.as_str());
-            let source = paragon_core::get_ability_gui_info(
+            let source = paragon_core::game::combat::ability::get_ability_gui_info(
                 w,
-                Some(&data as &dyn paragon_core::Data),
+                Some(&data as &dyn paragon_core::world::game::Data),
                 selected_id,
                 ability,
                 tag,
@@ -1606,7 +1617,7 @@ fn refresh_tree(
         .collect();
     tree.backpack_instances = instances;
     // `Refresh`'s write back (0x007FB8CF): an entry newly acquired through an item folded into it makes its own item so.
-    let marked: Vec<paragon_core::gui_tree::ItemView> = tree
+    let marked: Vec<paragon_core::gui::tree::ItemView> = tree
         .backpack_items
         .iter()
         .chain(tree.container.iter().flat_map(|c| &c.items))
@@ -1620,7 +1631,7 @@ fn refresh_tree(
         .cloned()
         .collect();
     if !marked.is_empty() && !fake_loot() {
-        paragon_core::panels::item_list::mark_newly_acquired(&mut world.0, &marked);
+        paragon_core::gui::panels::item_list::mark_newly_acquired(&mut world.0, &marked);
     }
 }
 
@@ -1650,7 +1661,7 @@ fn ability_slot(install: &daolib_sys::Index, talks: &Talks, ability: i32) -> Slo
     }
     // `AbilityTemplate` is the slot's GUI record (`GuiAbilityRecords::Find` 0x0062C730), whose UseType is held to 1 to 4.
     let data = crate::scripting::install_data::InstallData::new(install, None);
-    if let Some(use_type) = paragon_core::gui_ability_record_use_type(&data, ability) {
+    if let Some(use_type) = paragon_core::game::combat::gui_ability_record_use_type(&data, ability) {
         columns.insert("UseType", use_type as f32);
     }
     Slot {
@@ -1735,7 +1746,7 @@ impl ItemCache {
                 .worksheet_cell_hashed(107, property, 0x4FE5_E973)
                 .ok()
                 .and_then(|c| c.number())
-                .is_some_and(|n| n as i32 == paragon_core::RESTRICTION)
+                .is_some_and(|n| n as i32 == paragon_core::game::items::can_use::RESTRICTION)
         })
     }
 
@@ -1753,7 +1764,7 @@ impl ItemCache {
                 slots: number("EquippableSlots"),
                 panel: number("StorePanel"),
                 rune_mask: number("RuneSlots"),
-                size: paragon_core::get_inventory_size(
+                size: paragon_core::game::items::get_inventory_size(
                     &crate::scripting::install_data::InstallData::new(install, None),
                     base_item,
                 ),
@@ -1786,12 +1797,12 @@ impl ItemCache {
 /// An item as the inventory movie reads it: its name and icon from its template (`.uti`: Name, Icon), else its base item's
 /// (bitm_base's NameStrRef and DefaultIcon).
 fn item_view(
-    w: &paragon_core::World,
+    w: &paragon_core::world::World,
     install: &daolib_sys::Index,
     talks: &Talks,
     cache: &mut ItemCache,
     id: u32,
-) -> Option<paragon_core::gui_tree::ItemView> {
+) -> Option<paragon_core::gui::tree::ItemView> {
     let o = w.get(id)?;
     let data = o.item.as_ref()?;
     let template = cache.template(install, talks, &o.resref).clone();
@@ -1809,7 +1820,7 @@ fn item_view(
         .copied()
         .filter(|&p| cache.is_restriction(install, p))
         .collect();
-    Some(paragon_core::gui_tree::ItemView {
+    Some(paragon_core::gui::tree::ItemView {
         id,
         tag: o.tag.clone(),
         name,
@@ -1857,16 +1868,16 @@ fn gone_item_view(
     talks: &Talks,
     cache: &mut ItemCache,
     id: u32,
-    copy: &paragon_core::QuickSlot,
-) -> paragon_core::gui_tree::ItemView {
+    copy: &paragon_core::gui::quickbar::QuickSlot,
+) -> paragon_core::gui::tree::ItemView {
     let template = cache.template(install, talks, &copy.template).clone();
-    paragon_core::gui_tree::ItemView {
+    paragon_core::gui::tree::ItemView {
         id,
         tag: copy.tag.clone(),
         name: template.name.unwrap_or_else(|| copy.tag.clone()),
         icon: template.icon,
         stack: 0,
-        ability: paragon_core::NO_ITEM_ABILITY,
+        ability: paragon_core::game::items::can_use::NO_ITEM_ABILITY,
         ..Default::default()
     }
 }
@@ -1951,7 +1962,7 @@ struct Hook {
     /// `dialog_tags` (table 143): DialogTag, MarkupTag, in row order.
     tags: Vec<(String, String)>,
     /// The tactics tables the tactics screen's lists are made from, read on its first ask.
-    tactics: paragon_core::panels::tactics::Tables,
+    tactics: paragon_core::gui::panels::tactics::Tables,
     /// What the movie's call may reach (see [`Lend`]).
     lend: Lend,
     /// The movie's time scale (`GuiMovie` +0x30), shared with its [`Movie`], whose step runs at it.
@@ -2022,13 +2033,13 @@ impl Host for Hook {
             // `gui_fs_command_get_tlk_string`: the id up to the first space, the rest unread).
             "GetTlkString" => {
                 let mut id = 0;
-                let text = paragon_core::gui_fs_command_get_tlk_string(args, |i| {
+                let text = paragon_core::gui::system::gui_fs_command_get_tlk_string(args, |i| {
                     id = i;
                     self.talks.string(i)
                 });
                 // The options movie's labels of what Paragon does not act on say so.
                 let text = if self.movie == "optionsmenu" {
-                    paragon_core::panels::options::annotate(id, text)
+                    paragon_core::gui::panels::options::annotate(id, text)
                 } else {
                     text
                 };
@@ -2038,7 +2049,7 @@ impl Host for Hook {
             // `GuiFSCommand::GetNum2DARows` 0x0051C4B0, core's `gui_fs_command_get_num_2da_rows`; `GetNumM2DARows`
             // shares its code).
             "GetNum2DARows" | "GetNumM2DARows" => {
-                let rows = paragon_core::gui_fs_command_get_num_2da_rows(args, |table| {
+                let rows = paragon_core::gui::system::gui_fs_command_get_num_2da_rows(args, |table| {
                     self.install.worksheet_rows(table).ok().map(|r| r.len())
                 });
                 Some(ExternalValue::Number(rows).into())
@@ -2056,7 +2067,7 @@ impl Host for Hook {
             | "Get2DAValueByRowIndexColumnName"
             | "GetM2DAValueByIndex"
             | "GetM2DAValue" => {
-                let ask = paragon_core::gui_fs_command_cell_ask(name, args)?;
+                let ask = paragon_core::gui::system::gui_fs_command_cell_ask(name, args)?;
                 let found = (|| {
                     let row = if ask.row_is_index {
                         *self
@@ -2068,10 +2079,10 @@ impl Host for Hook {
                         ask.row
                     };
                     let hash = match ask.column {
-                        paragon_core::CellColumn::Name(name) => daolib_sys::gda_column_hash(name),
-                        paragon_core::CellColumn::Hash(hash) => hash,
+                        paragon_core::gui::system::CellColumn::Name(name) => daolib_sys::gda_column_hash(name),
+                        paragon_core::gui::system::CellColumn::Hash(hash) => hash,
                         // The column's place, the ID column counted (`Index::worksheet_columns` lists it first).
-                        paragon_core::CellColumn::Place(place) => *self
+                        paragon_core::gui::system::CellColumn::Place(place) => *self
                             .install
                             .worksheet_columns(ask.table)
                             .ok()?
@@ -2087,24 +2098,25 @@ impl Host for Hook {
                     // takes the bool once DAOLib gives a cell's column type.
                     let cell = found.as_ref().map(|(row, hash, cell)| match cell {
                         daolib_sys::Cell::Number(v) if self.install.worksheet_cell_is_float(ask.table, *row, *hash) => {
-                            paragon_core::M2daCell::Float(*v as f32)
+                            paragon_core::gui::system::M2daCell::Float(*v as f32)
                         }
-                        daolib_sys::Cell::Number(v) => paragon_core::M2daCell::Int(*v as i32),
-                        daolib_sys::Cell::Text(t) => paragon_core::M2daCell::Text(t),
+                        daolib_sys::Cell::Number(v) => paragon_core::gui::system::M2daCell::Int(*v as i32),
+                        daolib_sys::Cell::Text(t) => paragon_core::gui::system::M2daCell::Text(t),
                     });
-                    let value = match paragon_core::gui_fs_command_get_m2da_value(cell) {
-                        paragon_core::M2daValue::Null => ExternalValue::Null,
-                        paragon_core::M2daValue::Bool(b) => ExternalValue::Bool(b),
-                        paragon_core::M2daValue::Number(v) => ExternalValue::Number(v),
-                        paragon_core::M2daValue::String(s) => ExternalValue::String(s),
+                    let value = match paragon_core::gui::system::gui_fs_command_get_m2da_value(cell) {
+                        paragon_core::gui::system::M2daValue::Null => ExternalValue::Null,
+                        paragon_core::gui::system::M2daValue::Bool(b) => ExternalValue::Bool(b),
+                        paragon_core::gui::system::M2daValue::Number(v) => ExternalValue::Number(v),
+                        paragon_core::gui::system::M2daValue::String(s) => ExternalValue::String(s),
                     };
                     return Some(value.into());
                 }
-                let text = paragon_core::gui_fs_command_get_2da_value(found.as_ref().map(|(row, hash, cell)| {
-                    let number = cell.number();
-                    let float = number.is_some() && self.install.worksheet_cell_is_float(ask.table, *row, *hash);
-                    (number, cell.text(), float)
-                }));
+                let text =
+                    paragon_core::gui::system::gui_fs_command_get_2da_value(found.as_ref().map(|(row, hash, cell)| {
+                        let number = cell.number();
+                        let float = number.is_some() && self.install.worksheet_cell_is_float(ask.table, *row, *hash);
+                        (number, cell.text(), float)
+                    }));
                 Some(ExternalValue::String(text).into())
             }
             // The markup the designers wrote (`<header>`, `<b>`...; FS `ReplaceDesignerTags` 0x0051F410, EI 0x0051F2F0) turned into what a text field takes: left as it is,
@@ -2123,16 +2135,16 @@ impl Host for Hook {
             }
             // "<decimals> <number>": the number's text formatted as GetNumberFormatW does (core's `format_float`, 0x0051D4B0).
             "FormatFloat" => {
-                let text = paragon_core::panels::datetime::format_float(args);
+                let text = paragon_core::gui::panels::datetime::format_float(args);
                 Some(ExternalValue::String(text).into())
             }
             // `GuiFSCommand::GetItemStat` 0x007152F0, "<item> <stat>" (core's `gui_fs_command_get_item_stat`): the world's
             // item of that id answers its GetItemStat, the number; no such item, or nothing lent, no answer.
             "GetItemStat" => {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, None);
-                let stat = self
-                    .lend
-                    .with(|lent| paragon_core::gui_fs_command_get_item_stat(&lent.world.0, &data, args))??;
+                let stat = self.lend.with(|lent| {
+                    paragon_core::gui::system::gui_fs_command_get_item_stat(&lent.world.0, &data, args)
+                })??;
                 Some(ExternalValue::Number(f64::from(stat)).into())
             }
             // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName` 0x0047A610:
@@ -2147,7 +2159,7 @@ impl Host for Hook {
                 Some(ExternalValue::Bool(has).into())
             }
             // "<creature> <ability>": `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, asked of the world's creature
-            // (`paragon_core::Functions::has_ability_pre_requisites`); no such creature, no answer.
+            // (`paragon_core::scripting::functions::Functions::has_ability_pre_requisites`); no such creature, no answer.
             "HasAbilityPreRequisites" => {
                 let open = self.lend.with(|lent| {
                     crate::scripting::with_functions(
@@ -2166,7 +2178,7 @@ impl Host for Hook {
                 Some(ExternalValue::Number(f64::from(first_prereq_of(&data, args))).into())
             }
             // "<creature> <item>": `GuiFSCommand::CreatureCanUseItem` 0x00715180, asked of the world's creature and item
-            // (`paragon_core::Functions::creature_can_use_item`), the number 1 or 0; either missing, no answer.
+            // (`paragon_core::scripting::functions::Functions::creature_can_use_item`), the number 1 or 0; either missing, no answer.
             "CreatureCanUseItem" => {
                 let can = self.lend.with(|lent| {
                     crate::scripting::with_functions(
@@ -2183,7 +2195,7 @@ impl Host for Hook {
             // come in turn from one wide stringstream's `operator>>` (`read_unsigned`, 0x00715518 and 0x0071552D), each preset
             // 0xFFFFFFFF (0x00715501), which is no object; after a failed read nothing more is read.
             "GetItemRequirements" => {
-                let (item, creature) = paragon_core::get_item_requirements_ids(args);
+                let (item, creature) = paragon_core::game::items::can_use::get_item_requirements_ids(args);
                 let creature = i64::from(creature);
                 let tree = self.tree.lock().unwrap();
                 let answer = crate::ui::requirements::answer(&tree, &self.install, &self.talks, item, creature);
@@ -2194,7 +2206,7 @@ impl Host for Hook {
             // number 1 or 0; no such creature, or nothing lent, no answer.
             "HasAbility" => {
                 let has = self.lend.with(|lent| {
-                    paragon_core::gui_fs_command_has_ability(args, |creature, ability| {
+                    paragon_core::gui::system::gui_fs_command_has_ability(args, |creature, ability| {
                         lent.world
                             .0
                             .get(creature)
@@ -2208,7 +2220,7 @@ impl Host for Hook {
             // 1 or 0; no such creature, the bool false. Nothing lent, no answer.
             "IsModalAbilityActive" => {
                 let active = self.lend.with(|lent| {
-                    paragon_core::gui_fs_command_is_modal_ability_active(args, |creature, ability| {
+                    paragon_core::gui::system::gui_fs_command_is_modal_ability_active(args, |creature, ability| {
                         lent.world
                             .0
                             .get(creature)
@@ -2234,7 +2246,7 @@ impl Host for Hook {
                 crate::ui::tactics::make(&mut self.tactics, &self.install);
                 let tree = self.tree.lock().unwrap();
                 let ability = |a| crate::ui::tactics::ability_columns(&self.tactics, &self.install, a);
-                let lists = paragon_core::panels::tactics::Lists {
+                let lists = paragon_core::gui::panels::tactics::Lists {
                     ability: &ability,
                     tables: &self.tactics,
                     members: &tree.members,
@@ -2263,7 +2275,7 @@ impl Host for Hook {
                     "ListTacticModalAbilities" => (lists.list_tactic_modal_abilities(args), None),
                     // `GuiFSCommand::ListTacticItems` 0x00714770: `atol` of the whole argument (0x007147AE), the
                     // target type `ListItems` (0x007AF6C0) is given; the ids set as `_root.fsc_retval`'s int array.
-                    _ => (lists.items(paragon_core::atol(args)), None),
+                    _ => (lists.items(paragon_core::scripting::strings::atol(args)), None),
                 };
                 drop(tree);
                 self.log(format!("{name} {args} -> {a:?} {b:?}"));
@@ -2275,7 +2287,7 @@ impl Host for Hook {
             // "<id>": an object's name (the per-follower targets' and conditions').
             // `GuiFSCommand::GetObjectNameByID` 0x007160B0: the object's name, "" with none.
             "GetObjectNameByID" => {
-                let name = paragon_core::panels::tactics::gui_fs_command_get_object_name_by_id(
+                let name = paragon_core::gui::panels::tactics::gui_fs_command_get_object_name_by_id(
                     &self.tree.lock().unwrap().object_names,
                     args,
                 );
@@ -2320,7 +2332,7 @@ impl Host for Hook {
             // "<event path>": the whole argument, untrimmed, is the event's path, played in 2-D (`GuiFSCommand::PlaySound`
             // 0x0051D300, core's `gui_fs_command_play_sound`, → 0x00522BF0); an empty one plays nothing.
             "PlaySound" => {
-                if let Some(path) = paragon_core::gui_fs_command_play_sound(args) {
+                if let Some(path) = paragon_core::gui::sound::gui_fs_command_play_sound(args) {
                     self.sounds.event(path);
                 }
                 None
@@ -2329,7 +2341,7 @@ impl Host for Hook {
             // `gui_fs_command_stop_gui_sound`, → 0x00522DC0). The column trimmed is `GUIManager::StopGUISound`'s
             // `ECString::Trim` (0x00522E49).
             "StopGUISound" => {
-                let (row, column) = paragon_core::gui_fs_command_stop_gui_sound(args);
+                let (row, column) = paragon_core::gui::sound::gui_fs_command_stop_gui_sound(args);
                 self.sounds.stop(row, column.trim());
                 None
             }
@@ -2342,7 +2354,7 @@ impl Host for Hook {
             // `gui_fs_command_play_gui_sound`; gamesound.rs plays it). The column goes as it was cut: trimming it is
             // `GUIManager::PlayGUISound`'s (0x00522C30, core's `play_gui_sound`).
             "PlayGUISound" => {
-                let (row, column) = paragon_core::gui_fs_command_play_gui_sound(args);
+                let (row, column) = paragon_core::gui::sound::gui_fs_command_play_gui_sound(args);
                 self.sounds.push(row, column);
                 None
             }
@@ -2373,7 +2385,7 @@ impl Host for Hook {
             // scene and clears the movie's intervals (SceneManager.as). The post is delivered in the GUI update, after the
             // movies' step: the call waits in `invokes` for the movie's next turn.
             "StopMovie" => {
-                let movie = paragon_core::gui_fs_command_stop_movie(&self.movie, args);
+                let movie = paragon_core::gui::system::gui_fs_command_stop_movie(&self.movie, args);
                 self.tree
                     .lock()
                     .unwrap()
@@ -2384,14 +2396,14 @@ impl Host for Hook {
             // "<scale>": the movie's playback speed (`GuiFSCommand::SetTimeScale` 0x0051BEE0, core's
             // `gui_fs_command_set_time_scale`), which its step runs at (`drive`).
             "SetTimeScale" => {
-                *self.time_scale.lock().unwrap() = paragon_core::gui_fs_command_set_time_scale(args);
+                *self.time_scale.lock().unwrap() = paragon_core::gui::system::gui_fs_command_set_time_scale(args);
                 None
             }
             // `GuiFSCommand::AdvanceFrame` 0x0051CCC0 (core's `gui_fs_command_advance_frame`): the movie's first two are
             // each a step of it by no time. The exe advances the view inside the call; Ruffle's player cannot be stepped
             // from within its own call, so the step waits in `advances` and is taken straight after the movie's step.
             "AdvanceFrame" => {
-                if let Some(dt) = paragon_core::gui_fs_command_advance_frame(&mut self.advanced) {
+                if let Some(dt) = paragon_core::gui::system::gui_fs_command_advance_frame(&mut self.advanced) {
                     self.advances.lock().unwrap().push(dt);
                 }
                 None
@@ -2428,7 +2440,7 @@ impl Host for Hook {
                     Some(ExternalValue::String(p)) => Some(p.as_str()),
                     _ => None,
                 };
-                paragon_core::gui_external_get_number(args.len(), string, |path| {
+                paragon_core::gui::system::gui_external_get_number(args.len(), string, |path| {
                     self.tree_value(name, path).map(|text| text.parse().unwrap_or(0.0))
                 })
                 .map_or(ExternalValue::Null, ExternalValue::Number)
@@ -2440,18 +2452,20 @@ impl Host for Hook {
                     Some(ExternalValue::String(p)) => Some(p.as_str()),
                     _ => None,
                 };
-                paragon_core::gui_external_get_value(args.len(), string, |path| self.tree_value(name, path))
-                    .map_or(ExternalValue::Null, ExternalValue::String)
+                paragon_core::gui::system::gui_external_get_value(args.len(), string, |path| {
+                    self.tree_value(name, path)
+                })
+                .map_or(ExternalValue::Null, ExternalValue::String)
             }
             // `GuiExternal::ReplaceDesignerTags` 0x0051F2F0 (core's `gui_external_replace_designer_tags`): the first
-            // argument's string through ReplaceDesignerTags (0x0051F110, [`paragon_core::gui_tree::Tree::replace_designer_tags`]),
+            // argument's string through ReplaceDesignerTags (0x0051F110, [`paragon_core::gui::tree::Tree::replace_designer_tags`]),
             // always answered as a string.
             "ReplaceDesignerTags" => {
                 let first = match args.first() {
                     Some(ExternalValue::String(p)) => Some(p.as_str()),
                     _ => None,
                 };
-                let text = paragon_core::gui_external_replace_designer_tags(first, |text| {
+                let text = paragon_core::gui::system::gui_external_replace_designer_tags(first, |text| {
                     self.tree
                         .lock()
                         .unwrap()
@@ -2478,7 +2492,7 @@ impl Host for Hook {
                 let [ExternalValue::Number(n)] = args else {
                     return ExternalValue::Undefined;
                 };
-                let id = paragon_core::gui_external_id(*n);
+                let id = paragon_core::gui::system::gui_external_id(*n);
                 let tree = self.tree.lock().unwrap();
                 tree.members
                     .iter()
@@ -2489,7 +2503,7 @@ impl Host for Hook {
             // 0x007140E8). The id is core's `gui_external_id`, truncated.
             "GetGender" => {
                 let id = match args.first() {
-                    Some(ExternalValue::Number(n)) => i64::from(paragon_core::gui_external_id(*n)),
+                    Some(ExternalValue::Number(n)) => i64::from(paragon_core::gui::system::gui_external_id(*n)),
                     _ => return ExternalValue::Undefined,
                 };
                 let tree = self.tree.lock().unwrap();
@@ -2509,9 +2523,12 @@ impl Host for Hook {
                 };
                 let tree = self.tree.lock().unwrap();
                 let data = crate::scripting::install_data::InstallData::new(&self.install, None);
-                tree.item(paragon_core::gui_external_id(*id))
+                tree.item(paragon_core::gui::system::gui_external_id(*id))
                     .map_or(ExternalValue::Undefined, |item| {
-                        ExternalValue::Bool(paragon_core::ignores_requirements(Some(&data), &item.properties))
+                        ExternalValue::Bool(paragon_core::game::items::can_use::ignores_requirements(
+                            Some(&data),
+                            &item.properties,
+                        ))
                     })
             }
             // "<ability>": whether `GuiAbilityRecords::Find` (0x0062C730, core's `gui_ability_record_exists`) holds the
@@ -2523,8 +2540,8 @@ impl Host for Hook {
                     _ => f64::NAN,
                 });
                 let data = crate::scripting::install_data::InstallData::new(&self.install, None);
-                ExternalValue::Number(paragon_core::gui_external_ability_exists(first, |id| {
-                    paragon_core::gui_ability_record_exists(&data, id) // 0x0051D186
+                ExternalValue::Number(paragon_core::gui::system::gui_external_ability_exists(first, |id| {
+                    paragon_core::game::combat::gui_ability_record_exists(&data, id) // 0x0051D186
                 }))
             }
             // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, core's
@@ -2842,7 +2859,7 @@ fn drive(
             .map(|(i, m)| active[i] && m.gui.as_ref().is_some_and(|g| g.is_ready()))
             .collect();
         // The view's HitTest (CALL at 0x00515621): the bridge's `daoHit` is the visible-shapes kind.
-        paragon_core::gui_rules::movies_under_point(at, &with_view, &mut under, |i, (x, y), _kind| {
+        paragon_core::gui::system::movies_under_point(at, &with_view, &mut under, |i, (x, y), _kind| {
             movies.0[i].gui.as_mut().is_some_and(|g| g.hit_test(x, y))
         });
     }
@@ -3030,7 +3047,7 @@ fn drive(
             let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
             let mut movie_size = view;
             // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
-            let time_scale = Arc::new(Mutex::new(paragon_core::GUI_MOVIE_TIME_SCALE));
+            let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
             let advances: Arc<Mutex<Vec<f32>>> = Arc::default();
             let result = (|| {
                 let swf = converted(&index, &file)?;
@@ -3138,12 +3155,12 @@ fn drive(
         if runs {
             let _span = bevy::log::info_span!("gui tick").entered();
             // The movie's advance is the dt times its time scale (`MovieRecord::Step`'s `FMUL` of +0x30, 0x0051AE26).
-            let scaled = paragon_core::movie_record_step_dt(dt, *movie.time_scale.lock().unwrap());
-            gui.tick(f64::from(scaled) * f64::from(paragon_core::MS_PER_SECOND));
+            let scaled = paragon_core::gui::system::movie_record_step_dt(dt, *movie.time_scale.lock().unwrap());
+            gui.tick(f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
             // The steps its `AdvanceFrame`s asked for (the view's `Advance`, 0x0051CD11), each by its own time.
             let advances = std::mem::take(&mut *movie.advances.lock().unwrap());
             for dt in advances {
-                gui.tick(f64::from(dt) * f64::from(paragon_core::MS_PER_SECOND));
+                gui.tick(f64::from(dt) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
             }
         }
         if !gui.is_ready() {
@@ -3187,10 +3204,10 @@ fn drive(
             // has bit 2 (the test at 0x00A55883): `pointer::scene_b`, the character record, the journal, the map, the store and
             // the skills' and spells' `abilities` (b = 10), the saving screen (b = 6) and the achievement popup (b = 2). Closing a screen resets `started`, so it is
             // every show of the scene, as the exe's.
-            if paragon_core::scenes::gui_scene_on_show(pointer::scene_b(&movie.name)).click {
+            if paragon_core::gui::scenes::gui_scene_on_show(pointer::scene_b(&movie.name)).click {
                 sounds.push(
-                    paragon_core::scenes::SCENE_SHOW_SOUND_ROW,
-                    paragon_core::scenes::SCENE_SHOW_SOUND,
+                    paragon_core::gui::scenes::SCENE_SHOW_SOUND_ROW,
+                    paragon_core::gui::scenes::SCENE_SHOW_SOUND,
                 );
             }
             gui.invoke("_root", "StartSceneFromGame", &[]);
@@ -3236,14 +3253,14 @@ fn drive(
         }
         // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
         // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
-        if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != paragon_core::panels::map::Leg::None {
+        if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != paragon_core::gui::panels::map::Leg::None {
             let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
             let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
             tree.0.lock().unwrap().map_motion = Some((travelling, animating));
         }
         // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
         // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.
-        if movie.name == paragon_core::views::CONVERSATION_MOVIE {
+        if movie.name == paragon_core::gui::views::CONVERSATION_MOVIE {
             let over = tree
                 .0
                 .lock()
@@ -3255,7 +3272,7 @@ fn drive(
             // lets the first call do its work (Conversation.as's OnNPCLineFinished).
             if over
                 && let Some(call) =
-                    paragon_core::views::invoke_conversation_on_npc_line_finished(&[movie.name.as_str()])
+                    paragon_core::gui::views::invoke_conversation_on_npc_line_finished(&[movie.name.as_str()])
             {
                 gui.invoke(&call.object, &call.method, &[]);
             }
@@ -3362,9 +3379,9 @@ fn drive(
             drop(t);
             if start {
                 // The handler's calls on Tooltips, in its order (0x0060F4F6-0x0060F56E), at the pointer.
-                use paragon_core::views::StartDraggingCall;
+                use paragon_core::gui::views::StartDraggingCall;
                 let (x, y) = cursor.unwrap_or((0.0, 0.0));
-                for call in paragon_core::views::handle_message_start_dragging_message(drag_at) {
+                for call in paragon_core::gui::views::handle_message_start_dragging_message(drag_at) {
                     match call {
                         StartDraggingCall::Press(button) => {
                             // As a press is given a movie below: Ruffle's hit areas, then the movies' listeners.
@@ -3555,14 +3572,18 @@ fn drive(
         .written
         .get("GameModeExplore.GUITargetedPlayer")
         .and_then(|v| v.trim().parse::<i64>().ok())
-        .and_then(paragon_core::gui_rules::targeted_player);
+        .and_then(paragon_core::gui::system::targeted_player);
     if talk_asked.is_some() {
         asked.0 = talk_asked;
     }
     if let Some(member) = portrait_clicked {
         let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-        if paragon_core::party_members(&world.0).contains(&member) {
-            let changed = paragon_core::select(&mut paragon_core::Functions::new(&mut world.0), member, add);
+        if paragon_core::game::party::members(&world.0).contains(&member) {
+            let changed = paragon_core::game::party::select(
+                &mut paragon_core::scripting::functions::Functions::new(&mut world.0),
+                member,
+                add,
+            );
             info!(
                 "portrait click: {} {}",
                 world.0.get(member).map_or("?", |o| o.tag.as_str()),
@@ -3607,7 +3628,7 @@ fn drive(
     for stop in stops {
         let loaded: Vec<usize> = (0..movies.0.len()).filter(|i| movies.0[*i].gui.is_some()).collect();
         let names: Vec<&str> = loaded.iter().map(|i| movies.0[*i].name.as_str()).collect();
-        let (found, _handled) = paragon_core::views::handle_message_stop_movie_message(&stop.movie, &names);
+        let (found, _handled) = paragon_core::gui::views::handle_message_stop_movie_message(&stop.movie, &names);
         match found {
             Some(place) => stop_movie(&mut movies.0[loaded[place]], at),
             None => debug!("gui: no movie {} to stop", stop.movie),
@@ -3644,7 +3665,7 @@ fn scripted(movies: &mut Movies) {
 #[derive(Resource, Default)]
 pub(crate) struct CharGenState {
     /// What the player has spent, as the paperdoll keeps it for the character file (0x007B70C0, 0x007B8900).
-    picks: paragon_core::chargen::Picks,
+    picks: paragon_core::game_modes::chargen::Picks,
     gender: i32,
     race: i32,
     class: i32,
@@ -3656,7 +3677,7 @@ pub(crate) struct CharGenState {
     preset_at: f32,
     preset: Vec<u8>,
     /// What the editor's reset and the preset's load add to it (appearance::loaded_edits), made as the preset is loaded.
-    loaded: Vec<paragon_core::panels::appearance::Edit>,
+    loaded: Vec<paragon_core::gui::panels::appearance::Edit>,
     /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
     head_made: Option<(f32, Vec<(u8, f32)>)>,
     /// Creation's end has asked for the hero's pictures (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at 0x007FCD02),
@@ -3689,11 +3710,11 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     }
     let Some(config) = &state.morph_config else { return };
     let gender = if state.gender == 2 { 2 } else { 1 };
-    let rg = paragon_core::panels::appearance::race_gender(state.race, gender);
+    let rg = paragon_core::gui::panels::appearance::race_gender(state.race, gender);
     let lists = crate::ui::appearance::lists(config, rg);
-    state.preset = paragon_core::panels::appearance::preset(&lists, state.preset_at)
+    state.preset = paragon_core::gui::panels::appearance::preset(&lists, state.preset_at)
         .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
-        .filter(|file| paragon_core::panels::appearance::load_head_preset_by_name(Some(file)).is_some())
+        .filter(|file| paragon_core::gui::panels::appearance::load_head_preset_by_name(Some(file)).is_some())
         .unwrap_or_default();
     state.loaded =
         crate::ui::appearance::loaded_edits(install, &state.preset, state.race, gender, state.background, config);
@@ -3706,9 +3727,9 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     let preset = loaded.as_ref().and_then(|p| p.compose(install).ok());
     let models = loaded.as_mut().map(|p| p.models()).unwrap_or_default();
     let name = |id: u32| talks.string(id).unwrap_or_default();
-    tree.appearance = paragon_core::panels::appearance::AppearanceView {
-        groups: paragon_core::panels::appearance::groups(&name),
-        sliders: paragon_core::panels::appearance::sliders(
+    tree.appearance = paragon_core::gui::panels::appearance::AppearanceView {
+        groups: paragon_core::gui::panels::appearance::groups(&name),
+        sliders: paragon_core::gui::panels::appearance::sliders(
             &lists,
             state.race,
             gender,
@@ -3749,7 +3770,7 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
         return;
     }
     // The sliders the movie has moved, with their values.
-    let moved = |t: &Tree| paragon_core::panels::appearance::moved(&t.appearance.sliders, &t.written);
+    let moved = |t: &Tree| paragon_core::gui::panels::appearance::moved(&t.appearance.sliders, &t.written);
     let mut now = moved(t);
     if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
         // `SetHeadPreset` (0x0080AD80) gives the value as the movie sets it to `LoadHeadPreset`, which keeps it (+0x298).
@@ -3783,12 +3804,16 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
     // which the movie is shown (seen in the game: they stay 0 when the beard is taken off again). The build's own setters
     // ask for no other head (`CommandCreateMorph::Execute` 0x007C11D0's building byte): the head stands made from the
     // sliders as they are left.
-    let rg = paragon_core::panels::appearance::race_gender(state.race, gender);
+    let rg = paragon_core::gui::panels::appearance::race_gender(state.race, gender);
     let Tree {
         appearance, written, ..
     } = t;
-    let left =
-        paragon_core::panels::appearance::command_create_morph_execute(&mut appearance.sliders, written, rg, beard);
+    let left = paragon_core::gui::panels::appearance::command_create_morph_execute(
+        &mut appearance.sliders,
+        written,
+        rg,
+        beard,
+    );
     state.head_made = Some((key.0, left));
 }
 
@@ -3808,9 +3833,9 @@ fn portrait_talk(
     // Another member than the one controlled, the controlled creature having no order (the engine's rule), and no
     // conversation playing.
     if dialogue.is_playing()
-        || member == paragon_core::controlled(&world.0)
-        || !world.0.idle(paragon_core::controlled(&world.0))
-        || !paragon_core::party_members(&world.0).contains(&member)
+        || member == paragon_core::game::party::controlled(&world.0)
+        || !world.0.idle(paragon_core::game::party::controlled(&world.0))
+        || !paragon_core::game::party::members(&world.0).contains(&member)
     {
         return;
     }
@@ -3819,7 +3844,7 @@ fn portrait_talk(
         info!("portrait right click: talk to {tag}");
         starts.write(crate::conversation::dialogue::StartConversation {
             owner: member,
-            other: paragon_core::OBJECT_INVALID,
+            other: paragon_core::scripting::value::OBJECT_INVALID,
             tag,
             file: dialog.to_owned(),
             forced: false,
@@ -3855,10 +3880,10 @@ struct HeroImport {
 /// the saves listed again with the hero's class where `refresh`, then the save opened and its hero put on creation's hero,
 /// the looks alone where `appearance_only`. True where the hero was imported.
 fn import_hero_from_save(
-    saves: &mut paragon_core::views::SaveView,
+    saves: &mut paragon_core::gui::views::SaveView,
     members: &[Member],
     party_hero: u32,
-    world: &mut paragon_core::World,
+    world: &mut paragon_core::world::World,
     asked: HeroImport,
     install: &daolib_sys::Index,
     talks: &Talks,
@@ -3872,7 +3897,7 @@ fn import_hero_from_save(
     let class_id = members
         .iter()
         .find(|m| m.id == party_hero)
-        .and_then(|m| m.attributes.get(&paragon_core::CURRENT_CLASS))
+        .and_then(|m| m.attributes.get(&paragon_core::game::combat::ability::CURRENT_CLASS))
         .map_or(0, |a| a.1 as i32);
     let play_time = world.play_time();
     saves.import_hero_from_save(
@@ -3958,7 +3983,7 @@ fn chargen_message(
                 // because the save holds a head, the figure here still takes the choice's look.
                 SelectStep::RebuildPaperCreature(_) => {
                     use crate::creature::character::hero_morph_bytes;
-                    use paragon_core::chargen::{has_saved_player_morph, rebuild_paper_creature};
+                    use paragon_core::game_modes::chargen::{has_saved_player_morph, rebuild_paper_creature};
                     let creature = shared.0.lock().unwrap().chargen_creature.is_some();
                     let saved = || has_saved_player_morph(Some(hero_morph_bytes().as_slice()));
                     let rebuilt = rebuild_paper_creature(true, creature, saved);
@@ -3986,7 +4011,7 @@ fn chargen_message(
         // branch would only leave the start menu with no way into a game. Should it be taken, the message goes to its handler.
         "LoadModule" => {
             if tree.front_end == 0 {
-                use paragon_core::panels::messages::{LoadModuleStep, SINGLE_PLAYER_MODULE, load_module};
+                use paragon_core::gui::panels::messages::{LoadModuleStep, SINGLE_PLAYER_MODULE, load_module};
                 let (movie, module) = args.split_once(' ').unwrap_or((args, ""));
                 let module = match load_module(movie, module.trim(), |_| false) {
                     LoadModuleStep::PushGuiScreen(screen) => {
@@ -4020,14 +4045,24 @@ fn chargen_message(
             let hero = world.0.hero();
             let paper = world.0.get(hero).is_some().then_some(hero);
             let screen = tree.front_end == 1;
-            return paragon_core::chargen::handle_message_set_sound_set(&mut world.0, screen, paper, args.trim());
+            return paragon_core::game_modes::chargen::handle_message_set_sound_set(
+                &mut world.0,
+                screen,
+                paper,
+                args.trim(),
+            );
         }
         "GUI.TestSoundSet" => {
             let hero = world.0.hero();
             let paper = world.0.get(hero).is_some().then_some(hero);
             let screen = tree.front_end == 1;
             let entry = tokens.first().and_then(|t| t.parse::<i32>().ok()).unwrap_or_default();
-            return paragon_core::chargen::handle_message_test_sound_set(&mut world.0, screen, paper, entry);
+            return paragon_core::game_modes::chargen::handle_message_test_sound_set(
+                &mut world.0,
+                screen,
+                paper,
+                entry,
+            );
         }
         // `CharGenStartAppearanceScene <forward> <seeded>` (0x00739D20): whichever page it begins, the head is reset
         // (`CAppearance::ResetHead` 0x0074BA60, called at 0x00739E44, and the head saved before is forgotten,
@@ -4037,11 +4072,13 @@ fn chargen_message(
         // moved values and the portrait record stay (core's `handle_message_char_gen_start_appearance_scene_message`). The
         // sliders are made again either way (0x0073A0C6 on), from the editor as it then is.
         "GUICharGen.CharGenStartAppearanceScene" => {
-            use paragon_core::chargen::AppearanceSceneStep;
+            use paragon_core::game_modes::chargen::AppearanceSceneStep;
             let word = |at: usize| tokens.get(at).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             let mut begun_over = false;
-            for step in paragon_core::chargen::handle_message_char_gen_start_appearance_scene_message(word(0), word(1))
-            {
+            for step in paragon_core::game_modes::chargen::handle_message_char_gen_start_appearance_scene_message(
+                word(0),
+                word(1),
+            ) {
                 match step {
                     AppearanceSceneStep::ResetHead => {
                         crate::creature::character::reset_head();
@@ -4083,16 +4120,18 @@ fn chargen_message(
         // sliders made again from that preset (the figure follows the hero's looks, stage.rs); `CharGenCreature` is
         // republished from the world's hero each frame (`chargen_creature` above), so its publication has nothing to do.
         "GUICharGen.CharGenResetCreature" => {
-            use paragon_core::chargen::ResetCreatureStep;
-            let steps =
-                paragon_core::chargen::handle_message_char_gen_reset_creature_message(&mut world.0, |w, hero| {
-                    let template = paragon_core::hero_template(None);
+            use paragon_core::game_modes::chargen::ResetCreatureStep;
+            let steps = paragon_core::game_modes::chargen::handle_message_char_gen_reset_creature_message(
+                &mut world.0,
+                |w, hero| {
+                    let template = paragon_core::game::party::selection::hero_template(None);
                     if !crate::scripting::hero_template_script(w, install, hero, &template) {
                         return false;
                     }
                     crate::ui::stage::dress_as_default_player(w, install, hero);
                     true
-                });
+                },
+            );
             for step in steps {
                 match step {
                     ResetCreatureStep::ClearCharGenCreature => tree.chargen_creature = None,
@@ -4110,19 +4149,20 @@ fn chargen_message(
         // paperdoll, whose refresh keeps the preset (the figure follows the hero's looks, stage.rs); `CharGenCreature` is
         // republished from the world's hero each frame (`chargen_creature` above). A failed import is unhandled.
         "GUICharGen.ImportHero" => {
-            use paragon_core::chargen::ImportHeroStep;
+            use paragon_core::game_modes::chargen::ImportHeroStep;
             let (hero, save) = hero_and_save(&tokens);
             let tree = &mut *tree;
-            let import = paragon_core::chargen::handle_message_import_hero_message(&mut world.0, true, |w| {
-                let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
-                let asked = HeroImport {
-                    hero,
-                    save,
-                    refresh: true,
-                    appearance_only: false,
-                };
-                import_hero_from_save(saves, members, party_hero, w, asked, install, talks)
-            });
+            let import =
+                paragon_core::game_modes::chargen::handle_message_import_hero_message(&mut world.0, true, |w| {
+                    let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
+                    let asked = HeroImport {
+                        hero,
+                        save,
+                        refresh: true,
+                        appearance_only: false,
+                    };
+                    import_hero_from_save(saves, members, party_hero, w, asked, install, talks)
+                });
             for step in import.steps {
                 match step {
                     ImportHeroStep::ClearCharGenCreature => tree.chargen_creature = None,
@@ -4139,11 +4179,11 @@ fn chargen_message(
         // (the figure follows the hero's looks, stage.rs), and `CharGenCreature` is republished from the world's hero each
         // frame (`chargen_creature` above), so those two steps have nothing to do here. A failed import is unhandled.
         "GUICharGen.UpdateHeroAppearance" => {
-            use paragon_core::chargen::UpdateHeroAppearanceStep;
+            use paragon_core::game_modes::chargen::UpdateHeroAppearanceStep;
             let (hero, save) = hero_and_save(&tokens);
             let refresh_word = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             let tree = &mut *tree;
-            let update = paragon_core::chargen::handle_message_update_hero_appearance_message(
+            let update = paragon_core::game_modes::chargen::handle_message_update_hero_appearance_message(
                 &mut world.0,
                 refresh_word,
                 |w, refresh| {
@@ -4177,8 +4217,10 @@ fn chargen_message(
             let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let mode = tokens.get(1).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             drop(tree);
-            use paragon_core::chargen::CharGenStartStep;
-            for step in paragon_core::chargen::handle_message_char_gen_start_message(&world.0, creature, mode, true) {
+            use paragon_core::game_modes::chargen::CharGenStartStep;
+            for step in
+                paragon_core::game_modes::chargen::handle_message_char_gen_start_message(&world.0, creature, mode, true)
+            {
                 if let CharGenStartStep::DeliverNow(event) = step {
                     let module = event.creator;
                     if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
@@ -4226,20 +4268,20 @@ fn chargen_message(
         // made at creation has none of (a new game lets the `LoadedGame` go, savegame.rs), so it writes nothing.
         "GUICharGen.CharGenSelectAppearanceAndSoundSet" => {
             drop(tree);
-            let message = paragon_core::chargen::SelectAppearanceAndSoundSet::parse(&tokens);
-            let steps = paragon_core::chargen::handle_message_char_gen_select_appearance_and_sound_set(
+            let message = paragon_core::game_modes::chargen::SelectAppearanceAndSoundSet::parse(&tokens);
+            let steps = paragon_core::game_modes::chargen::handle_message_char_gen_select_appearance_and_sound_set(
                 &world.0, &message, true,
             );
             for step in steps {
                 match step {
-                    paragon_core::chargen::AppearanceAndSoundSetStep::DeliverNow(event) => {
+                    paragon_core::game_modes::chargen::AppearanceAndSoundSetStep::DeliverNow(event) => {
                         let (kind, target) = (event.kind, event.target);
                         if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), target, event) {
                             warn!("character creation: event {kind}: {e}");
                         }
                     }
-                    paragon_core::chargen::AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar => {}
-                    paragon_core::chargen::AppearanceAndSoundSetStep::CommitHeadMorph => {
+                    paragon_core::game_modes::chargen::AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar => {}
+                    paragon_core::game_modes::chargen::AppearanceAndSoundSetStep::CommitHeadMorph => {
                         let hero = world.0.hero();
                         let hero = world.0.get(hero).map(|_| hero);
                         crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
@@ -4261,8 +4303,10 @@ fn chargen_message(
             let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let temp = tree.written.get(TEMP_CHAR_NAME).cloned().unwrap_or_default();
             drop(tree);
-            use paragon_core::chargen::SelectNameStep;
-            for step in paragon_core::chargen::handle_message_char_gen_select_name_message(&world.0, creature, &temp) {
+            use paragon_core::game_modes::chargen::SelectNameStep;
+            for step in paragon_core::game_modes::chargen::handle_message_char_gen_select_name_message(
+                &world.0, creature, &temp,
+            ) {
                 match step {
                     SelectNameStep::WriteTempCharName(name) => {
                         shared.0.lock().unwrap().written.insert(TEMP_CHAR_NAME.to_owned(), name);
@@ -4275,7 +4319,7 @@ fn chargen_message(
                     }
                     SelectNameStep::SetHero(hero) => {
                         let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
-                        paragon_core::set_party_hero(&mut world.0, Some(&data), hero);
+                        paragon_core::game::party::names::set_hero(&mut world.0, Some(&data), hero);
                     }
                 }
             }
@@ -4299,7 +4343,7 @@ fn chargen_message(
         // `CharGenCreature` cleared. Creation's screen is up, with its paperdoll.
         "GUICharGen.CharGenEnd" if tree.front_end == 1 => {
             // The message's three words as they are (+4, +8, +0xC), the movie's exit point among them.
-            let end = paragon_core::chargen::CharGenEnd::parse(&tokens);
+            let end = paragon_core::game_modes::chargen::CharGenEnd::parse(&tokens);
             drop(tree);
             // The screen's steps at their turn: the loading mode asked for (`SetGameMode(9, ..)` at 0x007FCB35, only with a
             // module and in mode 0) is the front end left for the game, and the token cleared last (0x007FCD5B).
@@ -4307,13 +4351,17 @@ fn chargen_message(
             // hero's stats file (0x007FCD0D) follows them into the folder they name.
             let mut portrait_due = false;
             let mut stats_due = false;
-            let host = |step: &paragon_core::chargen::CharGenEndStep| {
+            let host = |step: &paragon_core::game_modes::chargen::CharGenEndStep| {
                 let mut tree = shared.0.lock().unwrap();
                 match step {
-                    paragon_core::chargen::CharGenEndStep::SetGameModeLoading => tree.front_end = FRONT_END_GAME,
-                    paragon_core::chargen::CharGenEndStep::UpdateCharacterPortrait => portrait_due = true,
-                    paragon_core::chargen::CharGenEndStep::WriteHeroStatsXml => stats_due = true,
-                    paragon_core::chargen::CharGenEndStep::ClearCharGenCreature => tree.chargen_creature = None,
+                    paragon_core::game_modes::chargen::CharGenEndStep::SetGameModeLoading => {
+                        tree.front_end = FRONT_END_GAME
+                    }
+                    paragon_core::game_modes::chargen::CharGenEndStep::UpdateCharacterPortrait => portrait_due = true,
+                    paragon_core::game_modes::chargen::CharGenEndStep::WriteHeroStatsXml => stats_due = true,
+                    paragon_core::game_modes::chargen::CharGenEndStep::ClearCharGenCreature => {
+                        tree.chargen_creature = None
+                    }
                     _ => {}
                 }
             };
@@ -4335,7 +4383,7 @@ fn chargen_message(
         // `CharGenGoBack` (GameModeCharGen, 0x007192A0, core's `handle_message_char_gen_go_back_message`): `CharGen.GoBack` on
         // the creation movie, if it is up; handled either way.
         "GameModeCharGen.CharGenGoBack" | "CharGenGoBackMessage" => {
-            use paragon_core::views::{CHARGEN_MOVIE, handle_message_char_gen_go_back_message};
+            use paragon_core::gui::views::{CHARGEN_MOVIE, handle_message_char_gen_go_back_message};
             let (invoke, handled) = handle_message_char_gen_go_back_message(tree.screen_open(CHARGEN_MOVIE));
             tree.invokes.extend(invoke);
             return handled;
@@ -4363,7 +4411,7 @@ fn screen_message(
     let name = name.strip_prefix("GUI.").unwrap_or(name);
     let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     // The creature a `GUI.SelectedChar` message goes to.
-    let controlled = paragon_core::controlled(&world.0);
+    let controlled = paragon_core::game::party::controlled(&world.0);
     let who = tree.0.lock().unwrap().selected_char.unwrap_or(controlled);
     match name {
         // `ToggleFullScreenGUI <scene>` (HandleMessage_ToggleFullScreenGUIMessage 0x0060F2A0): the scene's id from its name
@@ -4526,8 +4574,8 @@ fn screen_message(
         // `GoToGuiWithFollowerMessage <screen> <follower>` (handler 0x0060B430): a follower of the party's pool only
         // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60, `screen_pause`).
         "GoToGuiWithFollower" | "GoToGuiWithFollowerMessage" => {
-            let pool = paragon_core::party_pool(&world.0);
-            let Some((screen, follower)) = paragon_core::go_to_gui_with_follower(args, &pool) else {
+            let pool = paragon_core::game::party::pool(&world.0);
+            let Some((screen, follower)) = paragon_core::gui::system::go_to_gui_with_follower(args, &pool) else {
                 return true;
             };
             tree.0.lock().unwrap().gui_follower = Some(follower);
@@ -4554,12 +4602,12 @@ fn screen_message(
         "GUILevelUp.CharGenEnd" => {
             // The message's three words as they are (+4, +8, +0xC).
             let words: Vec<&str> = args.split_whitespace().collect();
-            let end = paragon_core::chargen::CharGenEnd::parse(&words);
+            let end = paragon_core::game_modes::chargen::CharGenEnd::parse(&words);
             let paperdoll = tree.0.lock().unwrap().front_end == 1;
             // The token cleared at its turn, last (0x007FCD5B). The level-up movie ends in its own mode, never creation's 0,
             // so no loading mode is asked for from here.
-            let host = |step: &paragon_core::chargen::CharGenEndStep| {
-                if *step == paragon_core::chargen::CharGenEndStep::ClearCharGenCreature {
+            let host = |step: &paragon_core::game_modes::chargen::CharGenEndStep| {
+                if *step == paragon_core::game_modes::chargen::CharGenEndStep::ClearCharGenCreature {
                     tree.0.lock().unwrap().chargen_creature = None;
                 }
             };
@@ -4589,11 +4637,15 @@ fn screen_message(
             let event = match name {
                 // 0x00733D10.
                 "GUILevelUp.CharGenStart" => {
-                    paragon_core::chargen::level_up_handle_message_char_gen_start_message(module, creature, int(1))
+                    paragon_core::game_modes::chargen::level_up_handle_message_char_gen_start_message(
+                        module,
+                        creature,
+                        int(1),
+                    )
                 }
                 // 0x007FCF60.
                 "GUILevelUp.AutoLevelUp" => {
-                    paragon_core::chargen::handle_message_auto_level_up_message(module, creature)
+                    paragon_core::game_modes::chargen::handle_message_auto_level_up_message(module, creature)
                 }
                 // The base's handler, as creation's (0x007FCE60): with no module nothing is raised.
                 "GUILevelUp.CharGenAssignAbility" => {
@@ -4604,7 +4656,7 @@ fn screen_message(
                     e
                 }
                 // 0x00733DD0.
-                _ => paragon_core::chargen::level_up_handle_message_char_gen_select_levelup_class_message(
+                _ => paragon_core::game_modes::chargen::level_up_handle_message_char_gen_select_levelup_class_message(
                     module,
                     creature,
                     int(1),
@@ -4619,12 +4671,12 @@ fn screen_message(
                 return true;
             };
             let kind = if name == "GUICharGen.CharGenAssignAttribute" {
-                paragon_core::CHARGEN_ASSIGN_ATTRIBUTES
+                paragon_core::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES
             } else {
-                paragon_core::CHARGEN_ASSIGN_ABILITIES
+                paragon_core::gui::levelup::CHARGEN_ASSIGN_ABILITIES
             };
             let module = world.0.module();
-            let mut event = paragon_core::EventData::new(kind);
+            let mut event = paragon_core::scripting::events::EventData::new(kind);
             event.creator = module;
             event.target = module;
             event.objects = vec![creature as u32];
@@ -4634,7 +4686,7 @@ fn screen_message(
         // The portraits' select-all toggle (Portraits.as SelectAllToggle_mc: both buttons send it), as `=` does
         // (follow.rs): ToggleFullPartySelectMessage (0x00636E40).
         "Party.ToggleFullPartySelectMessage" | "ToggleFullPartySelectMessage" => {
-            paragon_core::select_all(&mut world.0);
+            paragon_core::game::party::select_all(&mut world.0);
         }
         // The portraits' hold toggle writes the party's HoldPositions (Portraits.as HoldPositionToggle_mc: SetValue
         // Party.HoldPositions true, the second button false; party +0xA4, as H toggles it, 0x0062F1F0).
@@ -4665,13 +4717,13 @@ fn screen_message(
         }
         // The appearance page's Background slider set (`GUIPaperdoll::SetPortraitBackground` 0x007FF450): the party hero's
         // record takes the value the paper creature's took.
-        paragon_core::portrait::BACKGROUND_SET => {
+        paragon_core::gui::portrait::BACKGROUND_SET => {
             if let Ok(value) = args.trim().parse() {
-                paragon_core::chargen::set_portrait_background(&mut world.0, value);
+                paragon_core::game_modes::chargen::set_portrait_background(&mut world.0, value);
             }
         }
         // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps from the
-        // one selected (`paragon_core::select_adjacent_character`), and the controlled creature stays who it is
+        // one selected (`paragon_core::game::party::selection::select_adjacent_character`), and the controlled creature stays who it is
         // (`SetSelectedChar` 0x0060C830). With the record up the module is told at once (`char_record_opened`).
         "SelectNextCharacterMessage"
         | "SelectPreviousCharacterMessage"
@@ -4679,14 +4731,20 @@ fn screen_message(
         | "SelectPreviousCharacter" => {
             let in_camp = tree.0.lock().unwrap().in_camp;
             // The call at 0x0060F3B2 (the next one's handler).
-            let next = paragon_core::select_adjacent_character(&world.0, in_camp, who, name.starts_with("SelectNext")); // 0x0060F3B2
+            let next = paragon_core::game::party::selection::select_adjacent_character(
+                &world.0,
+                in_camp,
+                who,
+                name.starts_with("SelectNext"),
+            ); // 0x0060F3B2
             if let Some(next) = next {
                 let record_up = {
                     let mut t = tree.0.lock().unwrap();
                     t.set_selected_char(Some(next));
                     t.up(Screen::CharacterRecord)
                 };
-                if let Some(event) = paragon_core::char_record_opened(&world.0, record_up, next) {
+                if let Some(event) = paragon_core::game::party::selection::char_record_opened(&world.0, record_up, next)
+                {
                     run_event(world, install, cache, talks, event);
                 }
                 // The skills' and the spells' screen reads the new creature's list as soon as it is told of it.
@@ -4700,7 +4758,7 @@ fn screen_message(
         "RepairItem" | "RepairItemMessage" => {
             let Some(&item) = n.first() else { return true };
             let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::repair_item_gui(f, item as u32)
+                paragon_core::game::items::repair_item_gui(f, item as u32)
             });
             tree.0.lock().unwrap().gui_sounds.extend(moved.sound_row);
         }
@@ -4711,9 +4769,9 @@ fn screen_message(
             // EquipItemMessage (0x006BE330) and UnequipItemMessage (0x006BC050): the click by the item's type, and
             // the inventory's full overlay for an unequip the backpack refused.
             let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match name {
-                "SelectedChar.EquipItem" => paragon_core::equip_item_gui(f, who, item, slot),
-                "SelectedChar.UnequipItem" => paragon_core::unequip_item_gui(f, who, item),
-                _ => paragon_core::drop_item_gui(f, who, item),
+                "SelectedChar.EquipItem" => paragon_core::game::items::equip_item_gui(f, who, item, slot),
+                "SelectedChar.UnequipItem" => paragon_core::game::items::unequip_item_gui(f, who, item),
+                _ => paragon_core::game::items::drop_item_gui(f, who, item),
             });
             {
                 let mut t = tree.0.lock().unwrap();
@@ -4729,13 +4787,13 @@ fn screen_message(
         // to its receiver (slot +0x4C, the creature the attribute holds).
         "SelectedChar.SwitchWeaponSet" => {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::handle_message_switch_weapon_set_message(f, who);
+                paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(f, who);
             });
         }
         "SelectedChar.SwitchWeaponSetNow" => {
             if let Some(&set) = n.first() {
                 crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                    paragon_core::switch_weapon_set(f, who, set);
+                    paragon_core::game::items::switch_weapon_set(f, who, set);
                 });
             }
         }
@@ -4756,7 +4814,7 @@ fn screen_message(
             info!("gui: gift {item} to {follower}");
             // The gift screen's GiftItemMessage handler (0x00718210, run by the message, no CALL of it); its DeliverNow CALL is 0x007182A6.
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::gift_item(f, follower as u32, item as u32) // the handler's work, 0x007182A6
+                paragon_core::game::party::gift_item(f, follower as u32, item as u32) // the handler's work, 0x007182A6
             });
         }
         // An alert faded out or clicked (notifications.gfx's `Alert.Hide`).
@@ -4796,7 +4854,7 @@ fn screen_message(
         }
         // The tutorial box's Next or Close (popuplayer's `Tutorials.ConsumeTutorial`, 0 the head, else all).
         "Tutorials.ConsumeTutorial" => crate::ui::tutorials::consume(world, n.first().copied().unwrap_or(0)),
-        "GUIItemExamine.ShowItemExamine" => paragon_core::panels::examine::show(&mut tree.0.lock().unwrap(), args),
+        "GUIItemExamine.ShowItemExamine" => paragon_core::gui::panels::examine::show(&mut tree.0.lock().unwrap(), args),
         // `SetItemListFilterMessage` (GUIInventory's handler 0x00731B10): the backpack view's filter by the tab's key
         // (`FilteredGroupedItemView::SetFilterByKey`), and the screen keeps the tab (+0x1F4).
         "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
@@ -4809,7 +4867,7 @@ fn screen_message(
         }
         "GUIInventory.ClearNewlyAcquiredFlag" => {
             if let Some(&id) = n.first() {
-                paragon_core::clear_newly_acquired(&mut world.0, id as u32);
+                paragon_core::game::items::clear_newly_acquired(&mut world.0, id as u32);
             }
         }
         _ => return false,
@@ -4832,7 +4890,7 @@ fn make_chains(
 ) {
     // 0x007180A9 / 0x00719466: an id that is no creature makes no list and leaves the served ones.
     let Some(entries) = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-        paragon_core::handle_message_find_ability_chains_message(f, creature, kind, mode)
+        paragon_core::gui::chains::handle_message_find_ability_chains_message(f, creature, kind, mode)
     }) else {
         return;
     };
@@ -4871,7 +4929,7 @@ fn make_chains(
                 .ok()
                 .and_then(|c| c.text().map(str::to_owned))
                 .unwrap_or_default();
-            paragon_core::gui_tree::ChainView { entry, name, columns }
+            paragon_core::gui::tree::ChainView { entry, name, columns }
         })
         .collect::<Vec<_>>();
     debug!(
@@ -4912,7 +4970,7 @@ fn abilities_chains(
         talks,
         creature,
         kind,
-        paragon_core::panels::abilities::SPELLBOOK,
+        paragon_core::gui::panels::abilities::SPELLBOOK,
     );
 }
 
@@ -4932,8 +4990,8 @@ fn levelup_chains(
         let tree = tree.0.lock().unwrap();
         if tree.screen == Screen::LevelUp {
             (tree.levelup, 2, vec![1, 2, 3])
-        } else if let Some((id, kind)) = paragon_core::panels::abilities::kind_of_selected(&tree) {
-            (id, paragon_core::panels::abilities::SPELLBOOK, vec![kind])
+        } else if let Some((id, kind)) = paragon_core::gui::panels::abilities::kind_of_selected(&tree) {
+            (id, paragon_core::gui::panels::abilities::SPELLBOOK, vec![kind])
         } else {
             *last = None;
             return;
@@ -4946,9 +5004,13 @@ fn levelup_chains(
         abilities.sort_unstable();
         abilities.hash(&mut h);
         for p in 1..=6 {
-            paragon_core::property(&world.0, creature, p, 1).to_bits().hash(&mut h);
+            paragon_core::world::properties::property(&world.0, creature, p, 1)
+                .to_bits()
+                .hash(&mut h);
         }
-        paragon_core::property(&world.0, creature, 15, 1).to_bits().hash(&mut h);
+        paragon_core::world::properties::property(&world.0, creature, 15, 1)
+            .to_bits()
+            .hash(&mut h);
     }
     mode.hash(&mut h);
     kinds.hash(&mut h);
@@ -4988,11 +5050,11 @@ fn run_chargen(
 }
 
 /// `GUICharacterRecord::OnShow` (0x0073C1D0), the record's scene hook: the module told at once of the record's creature, the
-/// screens' selected one (+0x15C: the tree's, else the controlled creature), by `paragon_core::gui_character_record_on_show`.
+/// screens' selected one (+0x15C: the tree's, else the controlled creature), by `paragon_core::game::party::selection::gui_character_record_on_show`.
 /// The paperdoll it makes anew is the paperdoll system's (ui/paperdoll.rs).
 pub(crate) fn character_record_show(cx: &mut Cx) {
     let selected = cx.tree.0.lock().unwrap().selected_char;
-    let event = paragon_core::gui_character_record_on_show(&cx.world.0, selected);
+    let event = paragon_core::game::party::selection::gui_character_record_on_show(&cx.world.0, selected);
     run_event(cx.world, cx.install, cx.cache, cx.talks, event);
 }
 
@@ -5002,7 +5064,7 @@ fn run_event(
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
-    event: paragon_core::EventData,
+    event: paragon_core::scripting::events::EventData,
 ) {
     let (kind, ints, module) = (event.kind, event.ints.clone(), event.creator);
     match crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
@@ -5091,7 +5153,7 @@ fn screen_keys(
             }
             // The one GUI message a binding may make (0x00611A20); the groups have let its text through.
             KeyMessage::Other(text) if text.starts_with("InvokeCallbackMessage ") => out.push(text.into()),
-            KeyMessage::Other(text) if !paragon_core::panels::messages::bindable(text) => {
+            KeyMessage::Other(text) if !paragon_core::gui::panels::messages::bindable(text) => {
                 debug!("gui: a binding may not make {text}");
             }
             _ => {}
@@ -5109,7 +5171,7 @@ fn screen_keys(
         && !tree.closing
         && !tree.popup
         && tree.screen != Screen::PartyPicker
-        && tree.map_leg == paragon_core::panels::map::Leg::None
+        && tree.map_leg == paragon_core::gui::panels::map::Leg::None
     {
         if let Some(top) = tree.pushed.last() {
             out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
@@ -5164,11 +5226,11 @@ fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local
 /// `GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage` (0x007172A0) is this routing for its message: the class
 /// `ShowBookContentsMessage` (its name, `GetName` 0x00716C90) is registered to GUIBookback's `HandleMessage` (0x00716A40).
 /// `GUI::GUIBookback::RegisterHandler_ShowBookFrontMessage` (0x00717320) is the same for `ShowBookFrontMessage`: it is
-/// registered to GUIBookback's `HandleMessage` (0x007170C0, [`paragon_core::views::BookBack::show_book_front`]).
+/// registered to GUIBookback's `HandleMessage` (0x007170C0, [`paragon_core::gui::views::BookBack::show_book_front`]).
 /// `GUI::GUIBookback::RegisterHandler_HideBookFrontMessage` (0x007173A0) is the same for `HideBookFrontMessage`: it is
-/// registered to GUIBookback's `HandleMessage` (0x00717100, [`paragon_core::views::BookBack::hide_book_front`]).
+/// registered to GUIBookback's `HandleMessage` (0x00717100, [`paragon_core::gui::views::BookBack::hide_book_front`]).
 /// `GUI::GUIBookback::RegisterHandler_HideBookBackMessage` (0x00717420) is the same for `HideBookBackMessage`: it is
-/// registered to GUIBookback's `HandleMessage` (0x00717120, [`paragon_core::views::BookBack::hide_book_back`]).
+/// registered to GUIBookback's `HandleMessage` (0x00717120, [`paragon_core::gui::views::BookBack::hide_book_back`]).
 fn book_message(message: &str, tree: &SharedTree, world: &ScriptWorld) -> bool {
     let state = world.0.interface.world_map.travel.state;
     tree.0.lock().unwrap().book_message(message, state)
@@ -5200,8 +5262,11 @@ fn screen_pause(
         let tree = tree.0.lock().unwrap();
         // The load screen the death screen pushed over itself asks no GUI mode (core's `pushed_over_death`): the dead mode
         // stays under it, and its leave (0x0076E2D0) is what pops it.
-        *over_death =
-            paragon_core::screens::pushed_over_death(*over_death, world.0.interface.game_mode, tree.any_screen());
+        *over_death = paragon_core::game_modes::screens::pushed_over_death(
+            *over_death,
+            world.0.interface.game_mode,
+            tree.any_screen(),
+        );
         // The party picker is its own mode (12, gui_party.rs), not GameModeGUI, and the level-up screen is character
         // creation's (11), shown by its enter (`ShowOnlyFullScreen(0x2E)` at 0x00719652, `chargen_mode`), which asks for no
         // GUI mode. A script's box switches to this mode to be shown (`ShowPendingDialogBox` 0x0060BA80).
@@ -5245,12 +5310,12 @@ fn screen_pause(
         {
             let mut t = tree.0.lock().unwrap();
             // With none asked for, the controlled creature unless it is a summon (0x0060C906: `GetSummonEffectObject`).
-            let controlled = paragon_core::controlled(&world.0);
+            let controlled = paragon_core::game::party::controlled(&world.0);
             let redirect = world.0.get(controlled).and_then(|o| {
-                paragon_core::summon_redirect(
+                paragon_core::game::effects::holder::summon_redirect(
                     &o.effects,
                     controlled,
-                    paragon_core::in_pool(&world.0, controlled),
+                    paragon_core::game::party::in_pool(&world.0, controlled),
                     world.0.interface.game_mode == GameMode::Gui,
                 )
             });
@@ -5320,9 +5385,9 @@ fn front_end(
             world.0.reset_play_time();
             crate::world::level::send_module_events(&mut world.0, false, &install.0, &mut cache, Some(&talks)); // CALL 0x00605430 at 0x006C7B83
             // Step 0xB of the load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER.
-            if !paragon_core::load_from_savegame(&mut world.0) {
+            if !paragon_core::game::party::selection::load_from_savegame(&mut world.0) {
                 // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
-                let failure = world.0.fail_load(paragon_core::mode_effects::FAIL_CHARACTER);
+                let failure = world.0.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
                 warn!(
                     "game load: the party's hero is not made ({})",
                     failure.reason.unwrap_or_default()
@@ -5367,7 +5432,7 @@ fn front_end(
 /// - The leave (`GameModeCharGen::Leave` 0x00719690): the game unpaused where it is paused now and was not as the mode was
 ///   entered (0x0071972E to 0x00719741). Its input group is contexts.rs's; the creation screen's hide (the GUI system's slot
 ///   0x38 with 1) and `GUIPaperdoll::Shutdown` are the creation screen's own end (`CharGenEnd`, front_end 2).
-/// - The enter (`GameModeCharGen::Enter` 0x00719540, core's [`paragon_core::mode_effects::game_mode_char_gen_enter`], which makes
+/// - The enter (`GameModeCharGen::Enter` 0x00719540, core's [`paragon_core::gui::mode_effects::game_mode_char_gen_enter`], which makes
 ///   all of it but the game's pause and the screen's show, made here from its answer): the pause remembered,
 ///   then `SetPaused(1, 0)` (0x00719610), which stops the world clocks and with them the animation manager
 ///   (`SetWorldClocksStopped` 0x005D5540); the selected character the controlled one (`SetSelectedChar` 0x0060C830 at
@@ -5379,16 +5444,21 @@ fn front_end(
 /// A creation the front end did not open (front_end not 1: the hero PARAGON_NEW_GAME makes, which has no creation screen) has
 /// no screen whose hide (`HideFullScreenGUIMessage` 0x0060B2E0) finishes the mode, so it is finished at its enter
 /// (`Interface::finish_chargen`), and the controller's next update leaves it.
-fn chargen_mode(tree: &SharedTree, world: &mut paragon_core::World, time: &mut Time<Virtual>, inside: &mut bool) {
+fn chargen_mode(
+    tree: &SharedTree,
+    world: &mut paragon_core::world::World,
+    time: &mut Time<Virtual>,
+    inside: &mut bool,
+) {
     let now = world.interface.game_mode == GameMode::CharGen;
     if *inside && !now && world.interface.chargen.leave(time.is_paused()) {
         time.unpause(); // CALL SetPaused 0x005D6740 at 0x00719741
     }
     if now && !*inside {
         let mut t = tree.0.lock().unwrap();
-        let enter = paragon_core::mode_effects::game_mode_char_gen_enter(world, &mut t, time.is_paused());
+        let enter = paragon_core::gui::mode_effects::game_mode_char_gen_enter(world, &mut t, time.is_paused());
         time.pause(); // CALL SetPaused 0x005D6740 at 0x00719610
-        if enter.screen == paragon_core::scenes::def(Screen::LevelUp).id {
+        if enter.screen == paragon_core::gui::scenes::def(Screen::LevelUp).id {
             t.show_screen(Screen::LevelUp);
             world.interface.open_container = None;
         } else if t.front_end != 1 {
@@ -5464,11 +5534,11 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
     }
     // `GUI.UpdateFloatyLayerStageSize <width> <height>`, the floaty movie's own message (0x00606840).
     if message.starts_with("GUI.UpdateFloatyLayerStageSize ") {
-        paragon_core::floaty_layer::stage_size(&mut tree.0.lock().unwrap(), message);
+        paragon_core::gui::floaty::stage_size(&mut tree.0.lock().unwrap(), message);
         return true;
     }
     // `SetCursorMessage` (`GUISystem::HandleMessage_SetCursorMessage` 0x00523940): the name to `SetCursor`, the frame's cursor.
-    if let Some(name) = paragon_core::panels::messages::set_cursor_name(message) {
+    if let Some(name) = paragon_core::gui::panels::messages::set_cursor_name(message) {
         tree.0.lock().unwrap().cursor_asks.push(name);
         return true;
     }
@@ -5500,9 +5570,9 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .lock()
             .unwrap()
             .selected_char
-            .unwrap_or_else(|| paragon_core::controlled(&world.0));
+            .unwrap_or_else(|| paragon_core::game::party::controlled(&world.0));
         let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-            paragon_core::acquire_all_items(f, to, id)
+            paragon_core::game::items::loot::acquire_all_items(f, to, id)
         });
         flash_if_full(tree, loot.failed);
     } else if let Some(id) = message
@@ -5515,9 +5585,9 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .lock()
             .unwrap()
             .selected_char
-            .unwrap_or_else(|| paragon_core::controlled(&world.0));
+            .unwrap_or_else(|| paragon_core::game::party::controlled(&world.0));
         let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-            paragon_core::acquire_item(f, to, id)
+            paragon_core::game::items::loot::acquire_item(f, to, id)
         });
         tree.0.lock().unwrap().gui_sounds.extend(loot.sound_row);
         flash_if_full(tree, loot.failed);
@@ -5527,14 +5597,14 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
     {
         if let Some(container) = world.0.interface.open_container {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::container_acquire_item(f, container, id)
+                paragon_core::game::items::loot::container_acquire_item(f, container, id)
             });
         }
     } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
         // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
         if let Some(container) = world.0.interface.open_container.take() {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::close_container(f, container)
+                paragon_core::game::items::loot::close_container(f, container)
             });
         }
         let mut tree = tree.0.lock().unwrap();
@@ -5559,7 +5629,7 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         let template = p.next().unwrap_or_default();
         if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::game_mode_explore_handle_message_set_quickslot_message(
+                paragon_core::gui::quickbar::game_mode_explore_handle_message_set_quickslot_message(
                     f, creature, slot, ability, tag, template,
                 );
             });
@@ -5599,7 +5669,7 @@ fn actions(
     // `MessageRegistry::DeliverPosted` 0x004D8380: the oldest first, and what is posted while one is delivered is delivered in the
     // same pass.
     while let Some(message) = paragon_gui::pointer::next_posted(&messages.0) {
-        if stage.message(&message, time.delta_secs() * paragon_core::MS_PER_SECOND) {
+        if stage.message(&message, time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND) {
             continue;
         }
         let handled = dispatch(
@@ -5625,11 +5695,11 @@ fn actions(
             let caster = word(1)
                 .map(|c| c as u32)
                 .filter(|c| world.0.get(*c).is_some())
-                .unwrap_or_else(|| paragon_core::controlled(&world.0));
+                .unwrap_or_else(|| paragon_core::game::party::controlled(&world.0));
             let item = word(2)
                 .map(|i| i as u32)
                 .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()))
-                .unwrap_or(paragon_core::OBJECT_INVALID);
+                .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
             let conjuring = crate::scripting::abilities::conjuring_of(&casts, caster);
             crate::input::aim::perform_ability(
                 &mut world,
@@ -5647,10 +5717,10 @@ fn actions(
             // In the GUI mode the order has gone to the base mode (above); core's `handle_message_perform_ability_message_gui`
             // (0x00718110) asks that mode's `IsInTargetingMode` (slot 0x64 of the explore mode's vtable 0x00B16374,
             // 0x00B163D8 → 0x0070B4E0) and, where it aims, selects the screens' character and has the screens hidden.
-            if world.0.interface.game_mode == paragon_core::GameMode::Gui {
+            if world.0.interface.game_mode == paragon_core::gui::GameMode::Gui {
                 let selected_char = tree.0.lock().unwrap().selected_char;
-                let hide = paragon_core::targeting_rules::handle_message_perform_ability_message_gui(
-                    &mut paragon_core::Functions::new(&mut world.0),
+                let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
+                    &mut paragon_core::scripting::functions::Functions::new(&mut world.0),
                     targeting.is_in_targeting_mode(),
                     selected_char,
                 );
@@ -5667,7 +5737,7 @@ fn actions(
                 // The handler forwards the message unchecked (0x0070BC83 `CALL Orders::UseObject`, its result ignored): an object
                 // that is not in the world is `UseObject`'s own to refuse (-1) or to order on, the user's creature test being its.
                 crate::input::controls::order_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-                    paragon_core::perform_use_object(f, user, object, action as i32)
+                    paragon_core::gui::explore_actions::perform_use_object(f, user, object, action as i32)
                 });
             }
         } else if let Some(id) = message
@@ -5705,9 +5775,9 @@ fn actions(
             input.0 = Some(n + 1);
         } else {
             // As the exe a message it has no class or receiver for comes to nothing; the log says which, once each.
-            let name = paragon_core::panels::messages::name_of(&message).to_owned();
+            let name = paragon_core::gui::panels::messages::name_of(&message).to_owned();
             if logged.insert(name.clone()) {
-                match paragon_core::panels::messages::find(&name) {
+                match paragon_core::gui::panels::messages::find(&name) {
                     Some(known) => info!("gui: {name} ({}): no handler in Paragon: {message}", known.name),
                     None => info!("gui: unknown message {message}"),
                 }
@@ -5918,11 +5988,15 @@ pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
 /// from the profile and by `UnlockAchievement`; Paragon's is the script world's `achievement_names`). A base class's
 /// Achievement is empty, so it never counts. The set is seeded from the
 /// player's profile at the world's start (scripting.rs `seed_achievements`).
-fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install_data::InstallData, id: u32) -> bool {
-    use paragon_core::Data;
+fn specialisation_open(
+    w: &paragon_core::world::World,
+    data: &crate::scripting::install_data::InstallData,
+    id: u32,
+) -> bool {
+    use paragon_core::world::game::Data;
     const TABLE_CLASSES: i32 = 3;
     let Some(o) = w.get(id) else { return false };
-    let class = paragon_core::property(w, id, 27, 1) as i32;
+    let class = paragon_core::world::properties::property(w, id, 27, 1) as i32;
     let rows = data.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
     (0..rows)
         .filter_map(|i| data.m2da_row_id(TABLE_CLASSES, i, ""))
@@ -5940,14 +6014,14 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::gui_tree::Hud;
+    use paragon_core::gui::tree::Hud;
 
     /// `GameModeExplore::Enter` (0x0070E820) calls `SelectDefaultCharacter` (0x0060C890, at 0x0070E959): entering explore
     /// from a screen, or combat from explore, puts the screens' creature back on the controlled one.
     #[test]
     fn game_mode_explore_enter_0x0070e820_selects_the_default_character() {
         let mut app = App::new();
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         world.interface.game_mode = GameMode::Gui;
         app.insert_resource(ScriptWorld(world))
             .init_resource::<SharedTree>()
@@ -6114,7 +6188,7 @@ mod tests {
     /// the clock is paused after. None without the install.
     fn level_up_request(creature: u32, auto: Option<i32>, entered: bool) -> Option<(Screen, u32, bool)> {
         let install = crate::test_support::install()?;
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         world.interface.start_chargen = Some((creature, 1));
         if let Some(a) = auto {
             world.interface.auto_level_up.insert(creature, a);
@@ -6183,7 +6257,7 @@ mod tests {
     fn creations_mode_pauses_the_world_but_not_its_figure_and_its_leave_unpauses() {
         let tree = SharedTree::default();
         tree.0.lock().unwrap().front_end = 1;
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         world.switch_mode(GameMode::Explore, true);
         world.interface.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
@@ -6206,7 +6280,7 @@ mod tests {
     fn a_level_up_entered_paused_shows_its_screen_and_leaves_the_game_paused() {
         let tree = SharedTree::default();
         tree.0.lock().unwrap().front_end = 2;
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         world.switch_mode(GameMode::Explore, true);
         world.interface.chargen.level_up = true;
         world.interface.set_game_mode(GameMode::CharGen, false);
@@ -6230,7 +6304,7 @@ mod tests {
     fn a_creation_with_no_screen_up_is_finished_at_its_enter() {
         let tree = SharedTree::default();
         tree.0.lock().unwrap().front_end = 2;
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         world.switch_mode(GameMode::Explore, true);
         world.interface.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
@@ -6283,7 +6357,7 @@ mod tests {
     /// (0x0072E179, HideHud) whatever the mode's change left: here explore's shown HUD, the mode not yet switched.
     #[test]
     fn the_escape_menus_show_hides_the_hud_and_turns_the_tutorials_off() {
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         world.switch_mode(GameMode::Combat, false);
         world.switch_mode(GameMode::Explore, false);
         assert!(world.interface.tutorials.enabled);
@@ -6523,7 +6597,7 @@ mod tests {
         SharedTree(Arc::new(Mutex::new(Tree::default())))
     }
 
-    use paragon_core::views::BookBack;
+    use paragon_core::gui::views::BookBack;
 
     /// A fresh tree behind the lock the message routing takes.
     fn shared_tree() -> SharedTree {
@@ -6777,7 +6851,7 @@ mod tests {
     /// message but leaves the front scene as it was.
     #[test]
     fn register_handler_show_book_front_message_0x00717320_is_taken_but_shows_nothing_while_travelling() {
-        use paragon_core::TRAVEL_STATE_EVENT;
+        use paragon_core::gui::worldmap::TRAVEL_STATE_EVENT;
         let mut world = ScriptWorld::default();
         world.0.interface.world_map.travel.state = TRAVEL_STATE_EVENT;
         for front_up in [false, true] {
@@ -6823,7 +6897,7 @@ mod tests {
     /// it does not check the world map's travel state.
     #[test]
     fn register_handler_hide_book_front_message_0x007173a0_routes_the_message_to_hide_the_front() {
-        use paragon_core::TRAVEL_STATE_EVENT;
+        use paragon_core::gui::worldmap::TRAVEL_STATE_EVENT;
         for state in [0, 1, TRAVEL_STATE_EVENT] {
             let mut world = ScriptWorld::default();
             world.0.interface.world_map.travel.state = state;

@@ -354,7 +354,7 @@ pub struct MixerVoice {
     pub voices: Vec<crate::audio::mixer::VoiceId>,
     pub speaker: Option<u32>,
     /// Whether it was put at the listener, its speaker's model's voice-at-listener byte set
-    /// ([`paragon_core::chargen::paper_creature_voice_at_listener`]): it then follows no one
+    /// ([`paragon_core::game_modes::chargen::paper_creature_voice_at_listener`]): it then follows no one
     /// ([`paragon_core::audio::voice_follows_model`]).
     pub at_listener: bool,
 }
@@ -490,7 +490,8 @@ pub(crate) fn speak(
             // `PlayVoice` 0x00A5DA60 places the emitter at `GetPosition` (0x00A5D9B0) + (0, 0, 1.8); a speaker with no model
             // gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The paper creature's model has its `voiceAtListener` byte
             // (+0x1A8) set (`CommandApplyMorph::Execute` 0x007C1390 at 0x007C1492), so its voice is at the listener.
-            let at_listener = paragon_core::chargen::paper_creature_voice_at_listener(s.speaker, paper_creature);
+            let at_listener =
+                paragon_core::game_modes::chargen::paper_creature_voice_at_listener(s.speaker, paper_creature);
             let position = s
                 .speaker
                 .and_then(|o| speakers.iter().find(|(so, _)| so.0 == o))

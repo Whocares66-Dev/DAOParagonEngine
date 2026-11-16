@@ -12,10 +12,10 @@ use crate::audio::soundbank::{SoundBank, parts};
 use crate::scripting::ScriptWorld;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
-use paragon_core::SoundRequest;
 use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE, fade_out_seconds};
-use paragon_core::sound_set::disables_2da_probabilities;
+use paragon_core::audio::sound_set::disables_2da_probabilities;
+use paragon_core::gui::sound::SoundRequest;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -145,7 +145,7 @@ fn interface_sounds(
             Ok(daolib_sys::Cell::Text(t)) => Some(t),
             _ => None,
         };
-        let Some(path) = paragon_core::play_gui_sound(row, column, cell) else {
+        let Some(path) = paragon_core::gui::sound::play_gui_sound(row, column, cell) else {
             debug!("interface sound {row} {column}: none");
             continue;
         };
@@ -163,21 +163,23 @@ fn interface_sounds(
     }
 }
 
-/// A creature's sound set (`paragon_core::sound_set`, `ss_<name>`), the line of its entry the exe's backend plays
-/// (`ForScript_PlaySoundSet` 0x006B5740, ported as `paragon_core::sound_set::choose_line`: the shuffle bag, the
+/// A creature's sound set (`paragon_core::world::creature::sound_set`, `ss_<name>`), the line of its entry the exe's backend plays
+/// (`ForScript_PlaySoundSet` 0x006B5740, ported as `paragon_core::audio::sound_set::choose_line`: the shuffle bag, the
 /// probability, the rolls): `sst_<set>` says how many lines the entry has, `sse_<set>` row entry * 100 + i the talk-table
 /// string of line i; the voice is `<set>/VO/<strref>_m`. Answers the set and the line's string reference.
 fn sound_set_line(
     install: &daolib_sys::Index,
-    world: &mut paragon_core::World,
-    bags: &mut paragon_core::sound_set::SoundSetBags,
+    world: &mut paragon_core::world::World,
+    bags: &mut paragon_core::audio::sound_set::SoundSetBags,
     creature: u32,
     entry: i32,
     probability: f32,
 ) -> Option<(String, u32)> {
     // The creature's own set (+0x96C: its template's, SetSoundSet's or a save's; paragon-core's creature.rs), not empty
     // (`for_script_play_sound_set_gate`).
-    let set = paragon_core::sound_set(world, creature).trim().to_ascii_lowercase();
+    let set = paragon_core::world::creature::sound_set(world, creature)
+        .trim()
+        .to_ascii_lowercase();
     let count = install.table_number(&format!("sst_{set}.gda"), entry, "Count").ok()? as i32;
     let strid = |row: i32| {
         install
@@ -185,12 +187,12 @@ fn sound_set_line(
             .ok()
             .map(|v| v as i32)
     };
-    let tables = paragon_core::sound_set::EntryTables {
+    let tables = paragon_core::audio::sound_set::EntryTables {
         count,
         lines: (0..count.max(0)).map(|i| strid(entry * 100 + i)).collect(),
         override_probability: probability,
         // The creature's byte +0x969, read at 0x006B59B7 when the probability argument is 0.
-        ignores_probabilities: paragon_core::ignores_2da_probabilities(world, creature),
+        ignores_probabilities: paragon_core::world::creature::ignores_2da_probabilities(world, creature),
         type_probability: install
             .table_number("ss_types.gda", entry, "Probability")
             .ok()
@@ -203,7 +205,7 @@ fn sound_set_line(
             .ok()
             .map(|v| v as f32),
     };
-    let strref = paragon_core::sound_set::choose_line(bags, &mut world.random, &set, entry, &tables)?;
+    let strref = paragon_core::audio::sound_set::choose_line(bags, &mut world.random, &set, entry, &tables)?;
     Some((set, strref as u32))
 }
 
@@ -333,8 +335,11 @@ fn cutscene_sounds(
             // The cut let go (each `ActionSound`'s destructor, 0x007D91A0): stopped where the player's +0x1B4 is set, else
             // left to play out, the cut's no more: a later cut does not move, seek or stop them.
             crate::conversation::cutscene::CutsceneSound::Release { stop } => {
-                let stopped =
-                    paragon_core::cutscene::action_sound_destructor(&mut kept.0, *stop, |&(_, looping, _)| looping);
+                let stopped = paragon_core::conversation::cutscene::action_sound_destructor(
+                    &mut kept.0,
+                    *stop,
+                    |&(_, looping, _)| looping,
+                );
                 for (v, _, _) in stopped {
                     // `~SoundEventInstance` (CALL 0x007D9220) stops it by `Stop(this, 0)`: the event's own fade (0x005BA350).
                     mixer.stop_event(v);
@@ -363,7 +368,7 @@ fn script_requests(
     #[cfg(feature = "gui")] stage: Query<(&crate::ui::picker_stage::PickerClone, &GlobalTransform)>,
     barking: Query<&crate::audio::Speaking>,
     mut ambience: ResMut<crate::audio::ambience::Ambience>,
-    mut bags: Local<paragon_core::sound_set::SoundSetBags>,
+    mut bags: Local<paragon_core::audio::sound_set::SoundSetBags>,
     interface: Res<InterfaceSounds>,
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
@@ -371,20 +376,20 @@ fn script_requests(
     // (+0x969) at the assignment (0x006BD1EB), never lowered, before any of this frame's barks. The manager holds each
     // project once per load (0x005BA220) and lets it go, its shuffle bags with it, at its last unload (0x005B8630): the
     // set a creature left or was destroyed with, in the order the calls were made.
-    let steps = paragon_core::sound_set::project_steps(
+    let steps = paragon_core::audio::sound_set::project_steps(
         std::mem::take(&mut world.0.sound_set_loads),
         std::mem::take(&mut world.0.sound_set_unloads),
     );
     for step in steps {
         match step {
-            paragon_core::sound_set::ProjectStep::Unload(set) => {
+            paragon_core::audio::sound_set::ProjectStep::Unload(set) => {
                 bags.unload_project(&set.trim().to_ascii_lowercase());
             }
-            paragon_core::sound_set::ProjectStep::Load(creature, set) => {
+            paragon_core::audio::sound_set::ProjectStep::Load(creature, set) => {
                 let lower = set.to_ascii_lowercase();
                 bags.load_project(lower.trim(), mixer.bank.project(&lower).is_some());
                 if load_sound_set(&mixer.bank, &lower) {
-                    paragon_core::set_ignores_2da_probabilities(&mut world.0, creature); // 0x006BD1ED
+                    paragon_core::world::creature::set_ignores_2da_probabilities(&mut world.0, creature); // 0x006BD1ED
                 }
             }
         }
@@ -467,11 +472,11 @@ fn script_requests(
                     let creature_voice = crate::audio::VoiceSlot::Bark(entity);
                     barking.iter().any(|s| s.0 == creature_voice)
                 });
-                let Some(forced) = paragon_core::sound_set::for_script_play_sound_set_gate(
+                let Some(forced) = paragon_core::audio::sound_set::for_script_play_sound_set_gate(
                     entry,
                     force,
                     voice_playing,
-                    paragon_core::sound_set(&world.0, creature),
+                    paragon_core::world::creature::sound_set(&world.0, creature),
                 ) else {
                     continue;
                 };
@@ -500,7 +505,7 @@ fn script_requests(
                 // it, nothing stopped). Unforced, the voice is replaced only by a line that plays, as a `Speak` does.
                 // The voice takes the reverb preset name the creature's body emitter holds (+0x870, pushed at 0x0069FF3F).
                 let emitter_reverb = emitters.as_ref().map_or("", |e| e.body_reverb_preset(entity));
-                let voice = paragon_core::sound_set::play_sound_set_voice(
+                let voice = paragon_core::audio::sound_set::play_sound_set_voice(
                     &set,
                     strref,
                     forced,

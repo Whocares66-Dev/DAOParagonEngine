@@ -1,6 +1,6 @@
 //! The interact command (type 37) carried out on a creature's entity (GitHub #360 item 1): the sync animation of sub-action 53
 //! (0x007A6EA0) played. What is pure, the start, the reposition, the turn, the placement, the phases and the end handler
-//! (`interact_end`), is `paragon_core::interact` (its `Interacting`), which core's command step runs.
+//! (`interact_end`), is `paragon_core::game::commands::interact` (its `Interacting`), which core's command step runs.
 //!
 //! The reading (GOG 1.05, two readings reconciled by paragon-agent-2): the start (`Commands::InteractStart` 0x00743690)
 //! walks the creature to the placeable's table-123 spot within 0.1 m and turns it to the row's facing, or approaches the
@@ -10,13 +10,13 @@
 //!
 //! The clips are timed by their own length (`AnimationStepLength` 0x006957A0 sums a row's node lengths along TransitionTo to the
 //! first loop, a loop's `AnimationLength` times the loops); the initiator's Enter clip is placed against the partner
-//! (`PlayClipWithPlacement` 0x007A6C10, `ComputeClipPlacement` 0x007A5A30: `paragon_core::sync::clip_placement`) and a creature
+//! (`PlayClipWithPlacement` 0x007A6C10, `ComputeClipPlacement` 0x007A5A30: `paragon_core::game::sync::clip_placement`) and a creature
 //! partner's clip of the other side is played in the same step where the clip was not already playing, placed for the
 //! non-initiator in phase 0 (0x007A6EA0); the controller being off is the physics interaction flag
 //! (`SetControllerInteractionCount` 0x0069EBB0 into `ApplyControllerInteraction` 0x0069EB60 excludes the creature from
 //! the others' sweeps: `INTERACTION_COUNT`, movement/walk.rs); the turn to the partner (sub-action 39) is `TurnToObject`'s
-//! (0x007A69E0: the partner's strike point, `paragon_core::turn_goal`); the placeable's direction is its facing (see
-//! `paragon_core::interact`).
+//! (0x007A69E0: the partner's strike point, `paragon_core::game::combat::attack::turn_goal`); the placeable's direction is its facing (see
+//! `paragon_core::game::commands::interact`).
 
 use super::attack::Body;
 use super::install_data::InstallData;
@@ -24,8 +24,8 @@ use super::performer::{BLEND, TRANSITION_BLEND};
 use super::{ScriptTrace, ScriptWorld};
 use crate::creature::clipset::PAUSE_ROW;
 use bevy::prelude::*;
-use paragon_core::LOOPING;
-use paragon_core::interact::{self, Step};
+use paragon_core::game::commands::LOOPING;
+use paragon_core::game::commands::interact::{self, Step};
 use std::time::Duration;
 
 /// The animation tables' number (anim_base): a row's `Type` bit 0 says it loops.
@@ -82,7 +82,9 @@ pub(super) fn tick(
                 }
             };
             let row = clips.row;
-            let looping = paragon_core::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0;
+            let looping =
+                paragon_core::world::game::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1
+                    != 0;
             let clip = body.performer.clips.get(&row).copied();
             // A clip the creature lacks is 0 s long: the phase is over at once.
             let length = clip.map_or(0.0, |c| c.1);
@@ -101,7 +103,7 @@ pub(super) fn tick(
                 let placed = own
                     .placed
                     .then(|| {
-                        paragon_core::sync::clip_placement(
+                        paragon_core::game::sync::clip_placement(
                             &world.0,
                             &data,
                             object,
@@ -113,10 +115,10 @@ pub(super) fn tick(
                     })
                     .flatten();
                 // (`PlayClipTimed` 0x007A4D83: the share 0.01; `BlendLength` 0x00694FE0 over the clip's milliseconds.)
-                use paragon_core::performing::{BLEND_CODE_FIFTH, blend_length};
+                use paragon_core::game::performing::{BLEND_CODE_FIFTH, blend_length};
                 let fifth_ms = blend_length((length * 1000.0) as i32, BLEND_CODE_FIFTH); // 0x007A44C2
                 let blend = match placed {
-                    Some(p) if paragon_core::sync::placed_clip_fades(&p) => TRANSITION_BLEND, // 0x007A4D83
+                    Some(p) if paragon_core::game::sync::placed_clip_fades(&p) => TRANSITION_BLEND, // 0x007A4D83
                     Some(_) => Duration::ZERO,
                     None => Duration::from_millis(fifth_ms.max(0) as u64),
                 };
@@ -136,11 +138,14 @@ pub(super) fn tick(
             // A creature partner's clip of the other side, played from the actor's step (0x007A7261).
             if let Some(other) = clips.partner {
                 let other_looping =
-                    paragon_core::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", other.row, "").unwrap_or(0) & 1 != 0;
+                    paragon_core::world::game::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", other.row, "")
+                        .unwrap_or(0)
+                        & 1
+                        != 0;
                 let placement = other
                     .placed
                     .then(|| {
-                        paragon_core::sync::clip_placement(
+                        paragon_core::game::sync::clip_placement(
                             &world.0,
                             &data,
                             st.partner,

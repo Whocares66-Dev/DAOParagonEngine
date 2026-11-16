@@ -20,7 +20,7 @@ use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui_tree::{CodexGroupView, CodexView, GroupView, QuestView, Screen};
+use paragon_core::gui::tree::{CodexGroupView, CodexView, GroupView, QuestView, Screen};
 
 /// The scene shown (`SetFullScreenGUI Journal`, every path to it): what it reads is made now, before the movie's first frame, and
 /// its show runs on it (0x00708280, the journal being the world's).
@@ -31,7 +31,7 @@ pub(crate) fn on_show(tree: &SharedTree, world: &ScriptWorld, talks: &Talks) {
     t.journal = view;
 }
 
-fn quest(talks: &Talks, e: &paragon_core::JournalEntry) -> QuestView {
+fn quest(talks: &Talks, e: &paragon_core::world::JournalEntry) -> QuestView {
     QuestView {
         resref: e.resref.clone(),
         parent: e.parent.clone(),
@@ -69,7 +69,7 @@ pub fn journal_view(
 }
 
 /// What the screen reads of the journal, as the world has it now.
-fn view_of(w: &paragon_core::World, talks: &Talks) -> paragon_core::gui_tree::JournalView {
+fn view_of(w: &paragon_core::world::World, talks: &Talks) -> paragon_core::gui::tree::JournalView {
     let j = &w.journal;
     let plots_view: Vec<QuestView> = j.active.iter().map(|e| quest(talks, e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
@@ -88,7 +88,7 @@ fn view_of(w: &paragon_core::World, talks: &Talks) -> paragon_core::gui_tree::Jo
             name: name_of(&q.group),
             // The group's Priority (+0xD4): the id it was given when a quest was first filed under it
             // (`PlotGroup::AssignIdIfUnset` 0x006EB5C0) or the one a save set (0x006F73B0); unset (0xFFFF) for none.
-            priority: i32::from(group_of(&q.group).map_or(paragon_core::PLOT_GROUP_UNSET, |g| g.priority)),
+            priority: i32::from(group_of(&q.group).map_or(paragon_core::world::PLOT_GROUP_UNSET, |g| g.priority)),
         });
     }
     // (The screen's own list sorts them, the highest priority first.)
@@ -132,7 +132,7 @@ fn view_of(w: &paragon_core::World, talks: &Talks) -> paragon_core::gui_tree::Jo
                 .collect(),
         })
         .collect();
-    paragon_core::gui_tree::JournalView {
+    paragon_core::gui::tree::JournalView {
         plots: plots_view,
         completed,
         groups,

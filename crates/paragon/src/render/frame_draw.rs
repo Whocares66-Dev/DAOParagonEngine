@@ -37,8 +37,8 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
-use paragon_core::frame_effects::lists::{PlannedStep, PlannedValue, Surface, Texture};
-use paragon_core::frame_effects::parse_size;
+use paragon_core::rendering::frame_effects::lists::{PlannedStep, PlannedValue, Surface, Texture};
+use paragon_core::rendering::frame_effects::parse_size;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -557,7 +557,7 @@ fn prepare_frame(
     let main = view.main_texture().size();
     let format = view.main_texture_format();
     // INFERRED (#169): sized by the window now; the game bakes a `.width` at parse, and whether a resize parses again is unread.
-    let sized = |t: &paragon_core::frame_effects::lists::TargetSize| {
+    let sized = |t: &paragon_core::rendering::frame_effects::lists::TargetSize| {
         (
             parse_size(&t.width, main.width, main.height).max(1),
             parse_size(&t.height, main.width, main.height).max(1),

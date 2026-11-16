@@ -12,7 +12,7 @@
 
 use bevy::ecs::world::World;
 use daolib_sys::save::{Meta, Save, SavedCreature, SavedItem, find_save};
-use paragon_core::tag_of;
+use paragon_core::game::items::saved::tag_of;
 use std::path::{Path, PathBuf};
 
 fn item_quirks(items: &mut [SavedItem]) {
@@ -37,7 +37,7 @@ fn creature_quirks(c: &mut SavedCreature, deactivating: &dyn Fn(u32) -> bool) {
 /// - ObjectLoopingAnimation (0x3F80, the model's +0x140, 0x00697FB2 to 0x00697FF2): DAOLib's records and native writer
 ///   carry no such field. The exe's load plays the saved id from its start (`CCObject::LoadFromStruct` 0x00698F9D to
 ///   0x00699045); Paragon's plays the loop of the resumed PlayAnimation step instead
-///   (`paragon_core::carry_out::resumed_clip_plays`).
+///   (`paragon_core::game::carry_out::resumed_clip_plays`).
 /// - The event script's set byte (+0x288, 0x006980ED): the script is written whether set over the template's or not, and
 ///   a load leaves one equal to the script the object has (`CCObject::LoadFromStruct` 0x0069919B).
 /// - The branch that writes no commands and a blank action queue (0x006982F7 to 0x0069834D), taken where the loading
@@ -93,9 +93,9 @@ fn hero_level(save: &Save) -> Option<i32> {
         .filter(|l| *l > 0)
 }
 
-/// The next free manual slot of a character's saves folder ([`paragon_core::panels::saves::next_slot`] over its folders' names).
+/// The next free manual slot of a character's saves folder ([`paragon_core::gui::panels::saves::next_slot`] over its folders' names).
 fn next_slot(saves: &Path) -> String {
-    paragon_core::panels::saves::next_slot(
+    paragon_core::gui::panels::saves::next_slot(
         std::fs::read_dir(saves)
             .into_iter()
             .flatten()
@@ -124,7 +124,7 @@ pub struct Target<'a> {
     /// A slot that exists is written over (only with `characters`: a save over its own slot, an autosave over the oldest).
     pub replace: bool,
     /// The game's hero folder name, which a write into `characters` needs (the character folder of the save it was
-    /// loaded from, or the unused one [`paragon_core::panels::saves::create_slot_folder`] gave a new game:
+    /// loaded from, or the unused one [`paragon_core::gui::panels::saves::create_slot_folder`] gave a new game:
     /// `SaveGame::CreateSlotFolder` 0x006460E0 makes one at 0x0064611C only while the name's length field (+0x2C) is
     /// zero); none with no `characters`.
     pub hero_folder: Option<&'a str>,
@@ -135,7 +135,7 @@ pub struct Target<'a> {
 #[derive(bevy::prelude::Resource, Default)]
 pub struct HeroFolder(pub Option<String>);
 
-/// `SaveGame::MakeNewHeroFolderName` 0x00645A60 ([`paragon_core::panels::saves::make_new_hero_folder_name`]): a name is taken where
+/// `SaveGame::MakeNewHeroFolderName` 0x00645A60 ([`paragon_core::gui::panels::saves::make_new_hero_folder_name`]): a name is taken where
 /// `<characters>\<name>` is there (the search at 0x00645BAD) with a `Saves` folder (0x00645C27) or a `*.gff` (0x00645C8D).
 pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
     let taken = |name: &str| {
@@ -148,7 +148,7 @@ pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
                     .filter_map(|e| e.ok())
                     .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("gff"))))
     };
-    paragon_core::panels::saves::make_new_hero_folder_name(hero_name, taken)
+    paragon_core::gui::panels::saves::make_new_hero_folder_name(hero_name, taken)
 }
 
 /// Writes `save` as a saved game of the original into a slot folder (made here as `SaveGame::CreateSlotFolder` 0x006460E0
@@ -263,7 +263,7 @@ pub fn write_slot(
     // a characters folder of Paragon's own, the files and the hero's picture are `SaveGame::Write`'s, the folder the
     // `PLAYERS` alias.
     let wrote = target.characters.map(|root| {
-        paragon_core::panels::saves::save_game_write(
+        paragon_core::gui::panels::saves::save_game_write(
             &format!("{}\\", root.display()),
             &character,
             &staging.to_string_lossy(),
@@ -358,7 +358,7 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-use paragon_core::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
+use paragon_core::gui::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
 
 /// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name, the
 /// class by property 27, the level by 15, the race and gender of the hero, the background by 37; `ui/saves.rs`
@@ -366,7 +366,7 @@ use paragon_core::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
 ///
 /// The hero's name is the text of its name LocString (+0xD4; `GetText`, called at 0x006481A4): the name a script or the player gave it,
 /// else its string id's text, empty where it has neither. The module list and the override list are the hero's own with the
-/// module being played added (`GetModuleListWithCurrent` called at 0x00648225, `GetModuleOverrideListWithCurrent` at 0x00648267; [`paragon_core::panels::saves`]).
+/// module being played added (`GetModuleListWithCurrent` called at 0x00648225, `GetModuleOverrideListWithCurrent` at 0x00648267; [`paragon_core::gui::panels::saves`]).
 /// The story (0x407F) is the text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330); what sets that
 /// LocString has no reading yet (listed for a sweep), so Paragon gives no story and the file's rides along.
 fn meta_of(world: &World, save: &Save) -> Meta {
@@ -397,11 +397,11 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         character,
         name: String::new(),
         seconds_played: w.play_time() as i32,
-        level: paragon_core::property(w, h, 15, 1) as i32,
-        class: paragon_core::property(w, h, 27, 1) as i32,
+        level: paragon_core::world::properties::property(w, h, 15, 1) as i32,
+        class: paragon_core::world::properties::property(w, h, 27, 1) as i32,
         gender: w.get(h).and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
         race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
-        background: paragon_core::property(w, h, 37, 1) as i32,
+        background: paragon_core::world::properties::property(w, h, 37, 1) as i32,
         // Not written: the file's own rides along (dl_save_meta_write).
         story: String::new(),
         modules,
@@ -410,7 +410,7 @@ fn meta_of(world: &World, save: &Save) -> Meta {
 }
 
 /// The metadata's ModuleList (0x41A9) and ModuleOverrides (0x41AA) of the game being saved: the hero's lists in `save` with the
-/// module being played added ([`paragon_core::panels::saves::get_module_list_with_current`], the override list with the module's tag,
+/// module being played added ([`paragon_core::gui::panels::saves::get_module_list_with_current`], the override list with the module's tag,
 /// `module_override_tag`). Neither is written where no module is being played (0x006481F9, 0x00648206): both empty, which
 /// leaves the file's. The separator the engine stores back into the hero's list changes neither answer, so the lists are
 /// read from the hero's stored ones as captured, before [`with_current_module`] writes the creatures' own.
@@ -418,7 +418,7 @@ fn module_lists(world: &World, save: &Save) -> (String, String) {
     let Some((module, tag)) = current_module(world) else {
         return Default::default();
     };
-    paragon_core::panels::saves::save_quickbars_module_lists(
+    paragon_core::gui::panels::saves::save_quickbars_module_lists(
         &save.hero.module_names,
         &save.hero.module_overrides,
         &module,
@@ -426,7 +426,7 @@ fn module_lists(world: &World, save: &Save) -> (String, String) {
     )
 }
 
-/// The module being played and its override tag ([`paragon_core::panels::saves::module_override_tag`]); none where no
+/// The module being played and its override tag ([`paragon_core::gui::panels::saves::module_override_tag`]); none where no
 /// module is.
 fn current_module(world: &World) -> Option<(String, String)> {
     let module = world.resource::<crate::scripting::ScriptWorld>().0.module_name.clone();
@@ -439,12 +439,12 @@ fn current_module(world: &World) -> Option<(String, String)> {
         .and_then(|i| crate::scripting::install_data::module_override_tags(&i.0));
     #[cfg(not(feature = "gui"))]
     let table: Option<Vec<(String, String)>> = None;
-    let tag = paragon_core::panels::saves::module_override_tag(&module, table.as_deref());
+    let tag = paragon_core::gui::panels::saves::module_override_tag(&module, table.as_deref());
     Some((module, tag))
 }
 
 /// The lists `CreatureAbilities::SaveQuickbars` (0x0062B1E0) writes for a creature with party data (its quick bars written,
-/// `SaveToStruct` 0x0071BCC7): [`paragon_core::panels::saves::save_quickbars_module_lists`]. The metadata's lists
+/// `SaveToStruct` 0x0071BCC7): [`paragon_core::gui::panels::saves::save_quickbars_module_lists`]. The metadata's lists
 /// ([`module_lists`]) are read from the stored ones before this. Nothing where no module is being played.
 fn with_current_module(world: &World, save: &mut Save) {
     let Some((module, tag)) = current_module(world) else {
@@ -452,7 +452,7 @@ fn with_current_module(world: &World, save: &mut Save) {
     };
     for c in std::iter::once(&mut save.hero).chain(save.party.pool.iter_mut()) {
         if c.has_quickbar {
-            (c.module_names, c.module_overrides) = paragon_core::panels::saves::save_quickbars_module_lists(
+            (c.module_names, c.module_overrides) = paragon_core::gui::panels::saves::save_quickbars_module_lists(
                 &c.module_names,
                 &c.module_overrides,
                 &module,
@@ -530,7 +530,7 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
     // `SaveGame::CreateSlotFolder` 0x006460E0: a game with no hero folder is given an unused one, which it keeps whatever
     // the write answers (the name is the `SaveGame`'s before the folder is made).
     let hero_name = meta.character.clone();
-    let made = paragon_core::panels::saves::create_slot_folder(
+    let made = paragon_core::gui::panels::saves::create_slot_folder(
         &mut known,
         || make_new_hero_folder_name(&root, &hero_name),
         |hero| {
@@ -863,7 +863,7 @@ mod tests {
         let made = write_own(&dir, "").expect("written");
         assert!(
             made.das
-                .ends_with(format!("{}.das", paragon_core::panels::saves::SAVE_FILE_FALLBACK))
+                .ends_with(format!("{}.das", paragon_core::gui::panels::saves::SAVE_FILE_FALLBACK))
         );
         assert!(made.das.is_file());
         let _ = std::fs::remove_dir_all(&dir);

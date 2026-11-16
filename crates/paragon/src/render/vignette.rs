@@ -5,7 +5,7 @@
 //! - `IGraphicsInternal::vfunction2` (0x00529C70) makes it when the renderer starts with the GUI:
 //!   the material object `VignetteGUI` (VignetteGUI.mao: MixGUI.mat's LinearTextureInterpolation
 //!   semantic, `InputTexture` da_vignette.dds) and 0x005297B0's mesh, two quads in clip space at
-//!   the frame's left and right quarters (`paragon_core::vignette::build_vignette_mesh`).
+//!   the frame's left and right quarters (`paragon_core::rendering::vignette::build_vignette_mesh`).
 //! - `IGraphicsInternal::vfunction23` (0x00528BB0), the frame's end: after the frame effects and
 //!   the grade, and only while the GUI system's byte +0x7C is set, it draws it (0x005277E0), then
 //!   the movies. The byte is 1 from `GUISystem`'s constructor (0x00524240) and is set only by
@@ -45,7 +45,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
-use paragon_core::vignette::{INDEX_COUNT, build_vignette_mesh};
+use paragon_core::rendering::vignette::{INDEX_COUNT, build_vignette_mesh};
 use std::collections::HashMap;
 
 pub struct VignettePlugin;

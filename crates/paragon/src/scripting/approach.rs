@@ -5,17 +5,17 @@
 //! the standing counter. What differs is theirs: where the approach is made to (a ring place, a reach, a band), the flag 1 it
 //! runs by, and what the walk plays.
 //!
-//! The state, its rules and the step are paragon-core's (`paragon_core::approach`, `paragon_core::move_update::walk`); this is
+//! The state, its rules and the step are paragon-core's (`paragon_core::game::approach`, `paragon_core::ai::move_update::walk`); this is
 //! what the step reads of the drawn creature: its clips' travel and its trees.
 
 use super::route::Area;
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use paragon_core::approach::clamp_range;
+use paragon_core::game::approach::clamp_range;
 
 /// The trees an object's animations are looked up by, from the world where its body gives none: its appearance and gender,
 /// no weapon set.
-pub(super) fn clip_tree_of(world: &paragon_core::World, object: u32) -> Option<crate::world::level::ClipTree> {
+pub(super) fn clip_tree_of(world: &paragon_core::world::World, object: u32) -> Option<crate::world::level::ClipTree> {
     let o = world.get(object)?;
     Some(crate::world::level::ClipTree {
         appearance: o.appearance,
@@ -28,7 +28,7 @@ pub(super) fn clip_tree_of(world: &paragon_core::World, object: u32) -> Option<c
 /// ([`crate::movement::transition::stop_travel_left`]); `tree` is its body's where it has one, else the world's.
 pub(super) fn stop_left(
     install: &daolib_sys::Index,
-    world: &paragon_core::World,
+    world: &paragon_core::world::World,
     object: u32,
     tree: Option<crate::world::level::ClipTree>,
     walker: &crate::world::level::Walker,
@@ -45,11 +45,11 @@ pub(super) fn stop_left(
     )
 }
 
-/// A ranged approach's goal (SetApproachGoal 0x007A6CA0 into PlainApproachGoal 0x007A31C0: `paragon_core::move_update::plain_goal`):
+/// A ranged approach's goal (SetApproachGoal 0x007A6CA0 into PlainApproachGoal 0x007A31C0: `paragon_core::ai::move_update::plain_goal`):
 /// the target's `place` with the least distance toward the walker, made safe where the level has a walk grid; for a rule of
 /// core's asking its host, the script functions in hand.
 pub(super) fn ranged_goal_in(
-    f: &mut paragon_core::Functions<'_>,
+    f: &mut paragon_core::scripting::functions::Functions<'_>,
     install: &daolib_sys::Index,
     grid: Option<&crate::movement::walk::Grid>,
     object: u32,
@@ -66,8 +66,15 @@ pub(super) fn ranged_goal_in(
     let area = Area::new(install);
     let scene = area.scene();
     let ctx = area.context(&scene);
-    let mover = paragon_core::move_update::mover_of(ctx.data, f.world, object);
-    let goal =
-        paragon_core::move_update::plain_goal(&ctx, &grid.0, &probe, mover, place.core(), here.core(), (most, least));
+    let mover = paragon_core::ai::move_update::mover_of(ctx.data, f.world, object);
+    let goal = paragon_core::ai::move_update::plain_goal(
+        &ctx,
+        &grid.0,
+        &probe,
+        mover,
+        place.core(),
+        here.core(),
+        (most, least),
+    );
     Vec2::new(goal.x, goal.y)
 }

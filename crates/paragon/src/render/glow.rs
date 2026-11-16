@@ -34,8 +34,8 @@
 //!
 //! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha (the
 //! room's darkness or the fade) kept. Slot 0x19C's `CCObject::CanGlow` is the core's
-//! (`paragon_core::use_rules::can_glow`), a creature's +0x23C its own flag and a placeable's the one its update makes
-//! (`paragon_core::placeable_ai_update`).
+//! (`paragon_core::world::interact::can_glow`), a creature's +0x23C its own flag and a placeable's the one its update makes
+//! (`paragon_core::world::objects::placeables::placeable_ai_update`).
 //! INFERRED (#169): the drawn colour's +0x4E8 as hostile to the controlled creature. The aimed ability's area (+0x42E) is
 //! aim.rs's (#340). Not ported: the families with no tint here (trees, water).
 
@@ -43,7 +43,7 @@ use crate::input::controls::UnderCursor;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-use paragon_core::GameMode;
+use paragon_core::gui::GameMode;
 
 /// The glow's two globals: the key's byte (0x00C3525C) and the object under the cursor (0x00C36048).
 #[derive(Resource, Default)]
@@ -109,7 +109,7 @@ fn highlight_key(
     }
 }
 
-/// 0x0070D170 (`UpdateHoverObject`, [`paragon_core::use_rules::update_hover_object`]; `UpdateHighlightedObject` 0x0070D6E0,
+/// 0x0070D170 (`UpdateHoverObject`, [`paragon_core::world::interact::update_hover_object`]; `UpdateHighlightedObject` 0x0070D6E0,
 /// from the update at 0x00713071, moves the explore mode's +0x6F0 to the cursor object (+0xCC): the old one's slot 0x1AC
 /// with 0, the new one's with 1, here the `hover` below): the object under the cursor that glows for it. The explore
 /// mode's update marks it (0x0070F600 → 0x0070C040), so it is marked only in the explore and combat modes (GameModeCombat
@@ -140,7 +140,7 @@ fn hover(
             _ => None,
         };
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        paragon_core::use_rules::update_hover_object(w, Some(&data), selected.0, before, cursor, over.over)
+        paragon_core::world::interact::update_hover_object(w, Some(&data), selected.0, before, cursor, over.over)
     } else {
         None
     };
@@ -149,56 +149,56 @@ fn hover(
     }
 }
 
-pub(crate) fn interactive(o: &paragon_core::Object) -> bool {
+pub(crate) fn interactive(o: &paragon_core::world::Object) -> bool {
     o.active && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
-/// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::use_rules::creature_can_glow`]) with the
+/// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::world::interact::creature_can_glow`]) with the
 /// install's state controllers for its body bag. The floaty layer's name plates ask it too (floaty.rs, 0x006A52C0).
-pub(crate) fn creature_can_glow(w: &paragon_core::World, install: &daolib_sys::Index, id: u32) -> bool {
+pub(crate) fn creature_can_glow(w: &paragon_core::world::World, install: &daolib_sys::Index, id: u32) -> bool {
     let data = crate::scripting::install_data::InstallData::new(install, None);
-    paragon_core::use_rules::creature_can_glow(w, Some(&data), id)
+    paragon_core::world::interact::creature_can_glow(w, Some(&data), id)
 }
 
 /// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
 fn colour_of(
-    w: &paragon_core::World,
+    w: &paragon_core::world::World,
     install: &daolib_sys::Index,
     glow: &ObjectGlow,
     drag: &[u32],
     aimed: &[u32],
     id: u32,
 ) -> Vec3 {
-    use paragon_core::use_rules::{GlowMarks, can_glow, update_glow};
+    use paragon_core::world::interact::{GlowMarks, can_glow, update_glow};
     let Some(o) = w.get(id) else { return Vec3::ZERO };
-    let controlled = paragon_core::controlled(w);
+    let controlled = paragon_core::game::party::controlled(w);
     let marks = GlowMarks {
         key: glow.key,
         // The mouse-over byte +0x42F: the hovered object, and a hovered creature's body bag (0x0069FFF0).
         mouse_over: glow
             .hover
-            .is_some_and(|h| paragon_core::use_rules::set_mouse_over(w, h, id)),
+            .is_some_and(|h| paragon_core::world::interact::set_mouse_over(w, h, id)),
         // The drag-select byte +0x430 (0x0070C900).
-        drag_select: paragon_core::use_rules::set_drag_select_highlight(w, drag, id),
+        drag_select: paragon_core::world::interact::set_drag_select_highlight(w, drag, id),
         aimed_area: aimed.contains(&id),
     };
     match o.kind {
-        paragon_core::ObjectType::Placeable => {
+        paragon_core::world::ObjectType::Placeable => {
             // Slot 0x19C, `CCObject::CanGlow` (0x00695640) of +0x23C, and slot 0x1A4 (0x0074CA70), its rooms' state in view
-            // (`CCPlaceable::AIUpdate` 0x0074D8C0 makes both, `paragon_core::placeable_ai_update`).
-            let in_view = paragon_core::room_rules::placeable_room_in_view(o);
+            // (`CCPlaceable::AIUpdate` 0x0074D8C0 makes both, `paragon_core::world::objects::placeables::placeable_ai_update`).
+            let in_view = paragon_core::world::rooms::placeable_room_in_view(o);
             // Slot 0x1B8, `placeable_set_glow` (0x0074BD00).
-            Vec3::from_array(paragon_core::use_rules::placeable_set_glow(update_glow(
+            Vec3::from_array(paragon_core::world::interact::placeable_set_glow(update_glow(
                 o,
                 can_glow(o, o.shown_in_room),
                 in_view,
                 marks,
             )))
         }
-        paragon_core::ObjectType::Creature => {
+        paragon_core::world::ObjectType::Creature => {
             // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
             let level = update_glow(o, creature_can_glow(w, install, id), true, marks);
-            paragon_core::use_rules::set_glow(level, paragon_core::hostile_to(w, controlled, id))
+            paragon_core::world::interact::set_glow(level, paragon_core::game::combat::hostile_to(w, controlled, id))
                 .map_or(Vec3::ZERO, Vec3::from_array)
         }
         _ => Vec3::ZERO,
@@ -209,12 +209,12 @@ fn colour_of(
 /// own, as `ObjectTint` keeps them, then as the mesh node sets them (`ObjectNodeMesh::SetTintColor` 0x0055A970);
 /// none where the mesh holds the colour already.
 fn set_tint_color(tint: Vec4, colour: Vec3) -> Option<Vec4> {
-    let mut t = paragon_core::scene_object::ObjectTint {
+    let mut t = paragon_core::rendering::scene_object::ObjectTint {
         rgb: tint.truncate().to_array(),
         alpha: tint.w,
     };
     let mut applied = t.anim_base_set_tint_color(colour.to_array())?;
-    paragon_core::object_node::set_tint_color(&mut applied);
+    paragon_core::physics::object_node::set_tint_color(&mut applied);
     Some(Vec4::from_array(applied))
 }
 
@@ -319,7 +319,7 @@ mod tests {
 
     /// The key's system alone, the world in `mode`, with `ObjectGlowEnabled` (input 0x2C) held or not.
     fn app(mode: GameMode, held: bool) -> App {
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         world.interface.game_mode = mode;
         let mut inputs = crate::input::Inputs::default();
         if held {
@@ -383,12 +383,12 @@ mod tests {
         glow.key = true;
         assert_eq!(
             drawn(&w, &glow, here, false),
-            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+            paragon_core::world::interact::PLACEABLE_GLOW_LIT
         );
         let (trapped, trap, _) = placeables(true);
         assert_eq!(
             drawn(&trapped, &glow, trap, false),
-            paragon_core::use_rules::PLACEABLE_GLOW_TRAPPED
+            paragon_core::world::interact::PLACEABLE_GLOW_TRAPPED
         );
     }
 
@@ -417,13 +417,13 @@ mod tests {
         let mut glow = ObjectGlow { key: true, hover: None };
         assert_eq!(
             drawn(&w, &glow, here, false),
-            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+            paragon_core::world::interact::PLACEABLE_GLOW_LIT
         );
         glow.key = false;
         assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
         assert_eq!(
             drawn(&w, &glow, here, true),
-            paragon_core::use_rules::PLACEABLE_GLOW_LIT,
+            paragon_core::world::interact::PLACEABLE_GLOW_LIT,
             "the drag box's byte"
         );
         let hovered = ObjectGlow {
@@ -432,13 +432,13 @@ mod tests {
         };
         assert_eq!(
             drawn(&w, &hovered, here, false),
-            paragon_core::use_rules::PLACEABLE_GLOW_LIT,
+            paragon_core::world::interact::PLACEABLE_GLOW_LIT,
             "the mouse-over byte"
         );
         let (trapped, trap, _) = placeables(true);
         assert_eq!(
             drawn(&trapped, &glow, trap, false),
-            paragon_core::use_rules::PLACEABLE_GLOW_TRAPPED
+            paragon_core::world::interact::PLACEABLE_GLOW_TRAPPED
         );
     }
 
@@ -456,11 +456,11 @@ mod tests {
     }
 
     /// A world with a placeable in area 1 (trapped or not) and one in area 2: their ids.
-    fn placeables(trapped: bool) -> (paragon_core::World, u32, u32) {
-        let mut w = paragon_core::World::default();
+    fn placeables(trapped: bool) -> (paragon_core::world::World, u32, u32) {
+        let mut w = paragon_core::world::World::default();
         let zero = paragon_core::math::Vec3::ZERO;
-        let here = w.add(paragon_core::ObjectType::Placeable, "p", "p", 1, zero);
-        let there = w.add(paragon_core::ObjectType::Placeable, "q", "q", 2, zero);
+        let here = w.add(paragon_core::world::ObjectType::Placeable, "p", "p", 1, zero);
+        let there = w.add(paragon_core::world::ObjectType::Placeable, "q", "q", 2, zero);
         if trapped {
             w.get_mut(here).unwrap().state.insert("trap_detected", 1);
         }
@@ -469,13 +469,13 @@ mod tests {
 
     /// The colour a placeable that can glow, its rooms in view, is drawn in from the glow's state (as [`colour_of`] reads
     /// it: the key's byte, the hover's mouse-over byte), with the drag box's byte given.
-    fn drawn(w: &paragon_core::World, glow: &ObjectGlow, id: u32, drag_select: bool) -> [f32; 3] {
-        use paragon_core::use_rules::{GlowMarks, placeable_set_glow, update_glow};
+    fn drawn(w: &paragon_core::world::World, glow: &ObjectGlow, id: u32, drag_select: bool) -> [f32; 3] {
+        use paragon_core::world::interact::{GlowMarks, placeable_set_glow, update_glow};
         let marks = GlowMarks {
             key: glow.key,
             mouse_over: glow
                 .hover
-                .is_some_and(|h| paragon_core::use_rules::set_mouse_over(w, h, id)),
+                .is_some_and(|h| paragon_core::world::interact::set_mouse_over(w, h, id)),
             drag_select,
             aimed_area: false,
         };
@@ -491,7 +491,7 @@ mod tests {
         let mut glow = ObjectGlow { key: true, hover: None };
         assert_eq!(
             drawn(&w, &glow, here, false),
-            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+            paragon_core::world::interact::PLACEABLE_GLOW_LIT
         );
         glow.leave_explore();
         assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
@@ -508,7 +508,7 @@ mod tests {
         };
         assert_eq!(
             drawn(&w, &glow, here, false),
-            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+            paragon_core::world::interact::PLACEABLE_GLOW_LIT
         );
         glow.leave_explore();
         assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
@@ -526,7 +526,7 @@ mod tests {
         glow.leave_explore();
         assert_eq!(
             drawn(&w, &glow, here, false),
-            paragon_core::use_rules::PLACEABLE_GLOW_TRAPPED
+            paragon_core::world::interact::PLACEABLE_GLOW_TRAPPED
         );
     }
 
@@ -539,7 +539,7 @@ mod tests {
         glow.leave_explore();
         assert_eq!(
             drawn(&w, &glow, there, true),
-            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+            paragon_core::world::interact::PLACEABLE_GLOW_LIT
         );
         assert_eq!(drawn(&w, &glow, there, false), [0.0; 3]);
     }
@@ -548,7 +548,7 @@ mod tests {
     /// placeable whose interactive byte (+0x42C) is clear cannot glow, and the key's byte lights nothing on it.
     #[test]
     fn refresh_object_glow_0x0070d2b0_does_not_light_an_object_that_cannot_glow() {
-        use paragon_core::use_rules::{GlowLevel, GlowMarks, can_glow, placeable_set_glow, update_glow};
+        use paragon_core::world::interact::{GlowLevel, GlowMarks, can_glow, placeable_set_glow, update_glow};
         let (mut w, here, _) = placeables(false);
         w.get_mut(here).unwrap().state.insert("interactive", 0);
         let o = w.get(here).unwrap();
@@ -566,10 +566,10 @@ mod tests {
     /// of combat) is drawn at level 1 in its slot 0x1B8 colour (0x006A1B80) with the key's byte set, and black with it clear.
     #[test]
     fn refresh_object_glow_0x0070d2b0_lights_a_creature_with_the_key() {
-        use paragon_core::use_rules::{GlowLevel, GlowMarks, creature_can_glow, set_glow, update_glow};
-        let mut w = paragon_core::World::default();
+        use paragon_core::world::interact::{GlowLevel, GlowMarks, creature_can_glow, set_glow, update_glow};
+        let mut w = paragon_core::world::World::default();
         let id = w.add(
-            paragon_core::ObjectType::Creature,
+            paragon_core::world::ObjectType::Creature,
             "c",
             "c",
             1,
@@ -586,11 +586,11 @@ mod tests {
         assert_eq!(lit, GlowLevel::Lit);
         assert_eq!(
             set_glow(lit, false),
-            Some(paragon_core::use_rules::CREATURE_GLOW_FRIENDLY)
+            Some(paragon_core::world::interact::CREATURE_GLOW_FRIENDLY)
         );
         assert_eq!(
             set_glow(lit, true),
-            Some(paragon_core::use_rules::CREATURE_GLOW_HOSTILE)
+            Some(paragon_core::world::interact::CREATURE_GLOW_HOSTILE)
         );
         let off = update_glow(o, true, true, GlowMarks::default());
         assert_eq!(off, GlowLevel::None);

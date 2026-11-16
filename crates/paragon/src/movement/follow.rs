@@ -23,22 +23,22 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Player, Walker};
 use bevy::prelude::*;
 
-/// A formation spot on free ground (`paragon_core::Ground`): the engine's cleanup takes the spot if it is free (IsFree
+/// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot if it is free (IsFree
 /// 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the leader (NearestFree
 /// 0x0073E7F0, `WalkGrid::nearest_free`), and makes no reachability test: its mover then finds a way, as
 /// `WalkGrid::find_route_on` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
 /// the grid's height.
 pub fn free_toward(
-    grid: &paragon_core::movement::walkgrid::WalkGrid,
+    grid: &paragon_core::ai::movement::walkgrid::WalkGrid,
     spot: paragon_core::math::Vec3,
     toward: paragon_core::math::Vec3,
 ) -> Option<paragon_core::math::Vec3> {
     let (from, to) = (spot.xy(), toward.xy());
-    let mover = paragon_core::movement::walkgrid::Mover::default();
+    let mover = paragon_core::ai::movement::walkgrid::Mover::default();
     let at = if grid.is_free(from, mover.stamp_radius()) {
         from
     } else {
-        grid.nearest_free(from, to - from, paragon_core::movement::walkgrid::GOAL_REACH, mover)?
+        grid.nearest_free(from, to - from, paragon_core::ai::movement::walkgrid::GOAL_REACH, mover)?
     };
     // The spot's z as the engine puts a creature there (SetPosition's snap, 0x006B1790): GroundHeight,
     // seeded by the grid's height as GetSafeLocation seeds its candidates; never the grid's alone
@@ -52,7 +52,7 @@ pub struct FollowPlugin;
 
 impl Plugin for FollowPlugin {
     fn build(&self, app: &mut App) {
-        // The follow is the controlled creature's update's (paragon_core::party_follow): run at its turn in the world pass
+        // The follow is the controlled creature's update's (paragon_core::game::party::follow::party_follow): run at its turn in the world pass
         // (`CreatureStatue`, the host's part of its statue block), before the commands it gives are carried out. What a
         // conversation's end asks of the party is the frame's, before the creatures' updates.
         app.add_systems(
@@ -90,27 +90,27 @@ fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptW
     for m in messages.read() {
         match *m {
             KeyMessage::SelectPartyMember { index, inclusive } => {
-                paragon_core::handle_message_select_party_member_index_message(
-                    &mut paragon_core::Functions::new(w),
+                paragon_core::game::party::handle_message_select_party_member_index_message(
+                    &mut paragon_core::scripting::functions::Functions::new(w),
                     u16::from(index),
                     inclusive,
                 );
             }
-            KeyMessage::ToggleFullPartySelect => paragon_core::select_all(w),
+            KeyMessage::ToggleFullPartySelect => paragon_core::game::party::select_all(w),
             // JMP 0x00636CD0 at 0x00636E28 (next) and 0x00636E38 (previous).
-            KeyMessage::SelectAdjacentCharacter(next) => paragon_core::select_next(
+            KeyMessage::SelectAdjacentCharacter(next) => paragon_core::game::party::select_next(
                 w,
                 if next {
-                    paragon_core::CYCLE_NEXT
+                    paragon_core::game::party::CYCLE_NEXT
                 } else {
-                    paragon_core::CYCLE_PREVIOUS
+                    paragon_core::game::party::CYCLE_PREVIOUS
                 },
             ),
             KeyMessage::ToggleHoldParty => {
-                paragon_core::handle_message_toggle_hold_party_message(w);
+                paragon_core::game::party::handle_message_toggle_hold_party_message(w);
             }
             KeyMessage::ToggleRunWalk => {
-                paragon_core::handle_message_toggle_run_walk_message(w);
+                paragon_core::game::party::handle_message_toggle_run_walk_message(w);
             }
             _ => {}
         }
@@ -131,10 +131,10 @@ pub(crate) fn mark_controlled(
     players: Query<Entity, With<Player>>,
     mut marked: Query<(Entity, &Transform, &mut Walker), With<Controlled>>,
 ) {
-    let controlled = paragon_core::controlled(&world.0);
+    let controlled = paragon_core::game::party::controlled(&world.0);
     // Nobody controlled (the engine's -1: a load's saved none, SetControllable(false) leaving none):
     // nothing is the one the camera follows or the orders move.
-    if controlled == paragon_core::OBJECT_INVALID {
+    if controlled == paragon_core::scripting::value::OBJECT_INVALID {
         for (e, _, mut walker) in &mut marked {
             commands.entity(e).remove::<Controlled>();
             walker.reset_steering();
@@ -180,13 +180,13 @@ pub(crate) fn mark_controlled(
 /// (+0xAB0, the controller's desired direction) where that is a unit vector, else by its facing: a driven creature's
 /// direction is the drive's, a walker's the way to its next waypoint; the direction a stopping creature keeps (+0xAB0 is never
 /// cleared) is not kept here, so its formation turns by its facing (INFERRED, #169).
-pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::Motion> {
-    use paragon_core::movement::Motion as State;
+pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::game::party::follow::Motion> {
+    use paragon_core::ai::movement::Motion as State;
     if !matches!(walker.motion, State::Moving | State::Stopping) {
         return None;
     }
     if let Some(direction) = walker.driving() {
-        return Some(paragon_core::Motion {
+        return Some(paragon_core::game::party::follow::Motion {
             destination: at.core(),
             direction,
         });
@@ -197,13 +197,13 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::M
     } else {
         (at, Vec2::ZERO)
     };
-    Some(paragon_core::Motion {
+    Some(paragon_core::game::party::follow::Motion {
         destination: destination.core(),
         direction: direction.core(),
     })
 }
 
-/// What a conversation's end asks of the party (`paragon_core::party_after_conversation`), the frame it ends.
+/// What a conversation's end asks of the party (`paragon_core::game::party::follow::party_after_conversation`), the frame it ends.
 fn party_after_talk(
     grid: Option<Res<crate::movement::walk::Grid>>,
     level: Option<Res<crate::movement::ground::Ground>>,
@@ -213,13 +213,13 @@ fn party_after_talk(
 ) {
     let ground =
         |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(&grid.as_ref()?.0, spot, toward);
-    let ground: paragon_core::Ground = &ground;
+    let ground: paragon_core::game::party::follow::Ground = &ground;
     let playing = dialogue.is_playing();
     if *talking && !playing {
         // `IsStillPerceived` (0x006A8D60) asks the rooms' view and the eye-to-eye ray alone, not the room walk.
-        let view = |w: &paragon_core::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.views(w, a, b));
-        let ray = |w: &paragon_core::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.sees(w, a, b));
-        paragon_core::party_after_conversation(&mut world.0, Some(ground), &view, &ray); // Leave: 0x006911B2
+        let view = |w: &paragon_core::world::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.views(w, a, b));
+        let ray = |w: &paragon_core::world::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.sees(w, a, b));
+        paragon_core::game::party::follow::party_after_conversation(&mut world.0, Some(ground), &view, &ray); // Leave: 0x006911B2
     }
     *talking = playing;
 }
@@ -267,10 +267,10 @@ fn follow_party(
     }
     let ground =
         |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(&grid.as_ref()?.0, spot, toward);
-    let ground: paragon_core::Ground = &ground;
+    let ground: paragon_core::game::party::follow::Ground = &ground;
     let seconds = time.delta_secs();
     crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-        paragon_core::party_follow(f, seconds, Some(ground));
+        paragon_core::game::party::follow::party_follow(f, seconds, Some(ground));
     });
 }
 
@@ -316,10 +316,10 @@ mod tests {
     /// end), a walking one from its path's end; a standing one (idle or turning) is not in the map.
     #[test]
     fn the_follow_reads_the_leaders_own_movement() {
-        use paragon_core::movement::Motion as State;
+        use paragon_core::ai::movement::Motion as State;
         let at = Vec3::new(1.0, 2.0, 0.0);
         let mut walker = Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
                 motion: State::Moving,
                 driven: true,
                 desired: Some(Vec2::X.core()),
@@ -352,14 +352,14 @@ mod tests {
     /// keys' drive stops, a walk a click gave it goes on.
     #[test]
     fn control_leaving_a_creature_stops_its_drive() {
-        use paragon_core::movement::Motion;
+        use paragon_core::ai::movement::Motion;
         let mut app = App::new();
         app.init_resource::<ScriptWorld>()
             .add_message::<crate::camera::CameraTarget>()
             .add_systems(Update, mark_controlled);
         let hero = app.world().resource::<ScriptWorld>().0.hero();
         let walking = |driven| Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
                 motion: Motion::Moving,
                 speed: 4.0,
                 path: vec![paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::X],

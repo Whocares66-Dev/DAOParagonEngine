@@ -62,7 +62,7 @@ fn change_area(world: &mut World) {
     // the target's id equal to the controlled creature's area and sets no load. Nothing is saved, unloaded or loaded,
     // the waypoint isn't read and the arrival isn't reached (DAOLib dev/LOAD_EVENTS.md:202; issue #140). Scripts move
     // within an area with UT_LocalJump and UT_TeamJump instead.
-    if paragon_core::transition::is_current_area(
+    if paragon_core::world::transition::is_current_area(
         world.resource::<AreaToShow>().0.as_ref().map(|a| a.tag.as_str()),
         &tag,
     ) {
@@ -111,7 +111,7 @@ fn change_area(world: &mut World) {
     // is swapped in (state 4; 0x006C7080).
     let same_list = {
         let w = &world.resource::<ScriptWorld>().0;
-        paragon_core::transition::same_list(w.current_list(), w.list_of(&tag).as_deref())
+        paragon_core::world::transition::same_list(w.current_list(), w.list_of(&tag).as_deref())
     };
     info!(
         "area transition: list {:?} to {:?}",
@@ -141,7 +141,7 @@ fn change_area(world: &mut World) {
     }
     // Within the list in memory nothing is written or let go (the light loading, state 5): the area left keeps its objects and
     // the rooms seen in it. A swap writes and lets go every area of the list (state 4's steps 3 to 5).
-    let gone = paragon_core::transition::areas_to_let_go(&world.resource::<ScriptWorld>().0, &tag);
+    let gone = paragon_core::world::transition::areas_to_let_go(&world.resource::<ScriptWorld>().0, &tag);
     if gone.is_empty() {
         let shown = world.resource::<crate::world::level::ShownArea>().0;
         if let Some(mut kept) = world.get_resource_mut::<crate::world::area::KeptAreas>()
@@ -159,7 +159,7 @@ fn change_area(world: &mut World) {
     // The kind's routine (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets
     // the light loading's kind or the list swap's.
     let failed = world.resource_mut::<ScriptWorld>().0.update_area_transition(&tag, |w| {
-        w.set_load_kind(paragon_core::transition::arrival_load_kind(same_list) as i32);
+        w.set_load_kind(paragon_core::world::transition::arrival_load_kind(same_list) as i32);
         true
     });
     if let Some(failure) = failed {
@@ -170,7 +170,7 @@ fn change_area(world: &mut World) {
     let detail = world.resource::<ScriptWorld>().0.interface.graphics_detail_level;
     let kept = {
         let w = &world.resource::<ScriptWorld>().0;
-        paragon_core::transition::area_named(w, &area.tag).and_then(|id| {
+        paragon_core::world::transition::area_named(w, &area.tag).and_then(|id| {
             let k = world.resource::<crate::world::area::KeptAreas>().0.get(&id)?;
             Some((k.area.clone(), k.rooms_viewed.clone()))
         })
@@ -228,7 +228,7 @@ fn change_area(world: &mut World) {
     // (`GetWaypointIdByTag` 0x005FF890). An empty tag, or one no waypoint has: the point is the origin, facing +y (0x006C7080,
     // 0x006C7288 .. 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md, "An arrival at an
     // empty or unknown waypoint"; #72). The party is then placed about it as about a waypoint (0x006C73C0).
-    let found = paragon_core::transition::find_waypoint(&world.resource::<ScriptWorld>().0, &waypoint)
+    let found = paragon_core::world::transition::find_waypoint(&world.resource::<ScriptWorld>().0, &waypoint)
         .map(|(at, turn)| (at.glam(), turn.glam()));
     if found.is_none() {
         warn!("area transition to {tag}: no waypoint {waypoint:?}; arriving at the origin, as the engine does");
@@ -246,13 +246,13 @@ fn change_area(world: &mut World) {
     let mut heroes = world.query_filtered::<&Transform, With<crate::world::level::Player>>();
     if let Some(at) = heroes.iter(world).next().copied() {
         let mut script = world.resource_mut::<ScriptWorld>();
-        paragon_core::transition::put_hero(
+        paragon_core::world::transition::put_hero(
             &mut script.0,
             at.translation.core(),
             at.rotation.to_euler(EulerRot::ZYX).0.to_degrees(),
         );
     }
-    // The party's other members come along, placed by `paragon_core::transition::place_party` (the engine's arrival formation,
+    // The party's other members come along, placed by `paragon_core::world::transition::place_party` (the engine's arrival formation,
     // PlaceParty 0x006C73C0); the nearest safe place about each slot is found here, on the walk grid and the ground.
     let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
     let install = world
@@ -264,13 +264,13 @@ fn change_area(world: &mut World) {
     {
         let mut script = world.resource_mut::<ScriptWorld>();
         let (at, turn) = start;
-        let arrival = paragon_core::transition::Arrival {
+        let arrival = paragon_core::world::transition::Arrival {
             at: at.core(),
             right: (turn * Vec3::X).core(),
             ahead: (turn * Vec3::Y).core(),
             facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
         };
-        played = paragon_core::transition::place_party(&mut script.0, arrival, |script, member, spot| {
+        played = paragon_core::world::transition::place_party(&mut script.0, arrival, |script, member, spot| {
             let spot = spot.glam();
             let grid = grid.as_ref()?;
             // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
@@ -281,11 +281,11 @@ fn change_area(world: &mut World) {
             let found = grid.get_safe_location(
                 spot.truncate().core(),
                 0.0,
-                paragon_core::movement::walkgrid::ARRIVAL_REACH,
+                paragon_core::ai::movement::walkgrid::ARRIVAL_REACH,
                 // The member's own size and ghost flag, as the walks the scripts give it have.
                 install
                     .as_ref()
-                    .map_or_else(paragon_core::movement::walkgrid::Mover::default, |install| {
+                    .map_or_else(paragon_core::ai::movement::walkgrid::Mover::default, |install| {
                         crate::scripting::route::mover_of(install, script, member)
                     }),
                 Some(&reach),

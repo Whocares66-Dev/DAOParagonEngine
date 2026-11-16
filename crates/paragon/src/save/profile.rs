@@ -13,7 +13,7 @@
 //! the account name (`default`).
 
 use bevy::prelude::*;
-use paragon_core::Interface;
+use paragon_core::gui::Interface;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -82,7 +82,7 @@ pub fn profile_file() -> PathBuf {
 }
 
 /// The profile written from the script world: a save's last step and the end, as the engine's.
-pub fn write(world: &paragon_core::World) {
+pub fn write(world: &paragon_core::world::World) {
     let path = profile_file();
     if let Err(e) = OwnProfile::of(&world.interface).write(&path) {
         warn!("profile: {e}");

@@ -28,11 +28,11 @@ use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use daolib_sys::FevEnvelope;
-use paragon_core::GameMode;
 use paragon_core::audio::OcclusionState;
 use paragon_core::audio::SoundSettings;
 use paragon_core::audio::voice;
 use paragon_core::audio::{pause_names, scale_after_cutscene, voice_category_gain};
+use paragon_core::gui::GameMode;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -853,7 +853,7 @@ impl Default for Volumes {
 }
 
 impl Volumes {
-    pub fn from_options(o: &paragon_core::panels::options::Options) -> Self {
+    pub fn from_options(o: &paragon_core::gui::panels::options::Options) -> Self {
         let gain = |disabled: &str, volume: &str| {
             voice::options_gain(
                 o.number(disabled) != 0.0,
@@ -914,7 +914,7 @@ fn place_listener(
         return;
     };
     // The orientation is the camera's where the position is (0x005D6701), not in a load, the start menu or no mode.
-    use paragon_core::GameMode;
+    use paragon_core::gui::GameMode;
     if let Some(cam) = cam.filter(|_| !matches!(mode, GameMode::Loading | GameMode::Pregame | GameMode::Invalid)) {
         let right = to_game(cam.right().as_vec3());
         listener.right = Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X);
@@ -1118,7 +1118,7 @@ fn reverb_buses(
     mut presets: ResMut<ReverbPresets>,
     mut clips: ResMut<Assets<Clip>>,
     mut commands: Commands,
-    mut started: Local<(bool, paragon_core::reverb::GroupProps)>,
+    mut started: Local<(bool, paragon_core::audio::reverb::GroupProps)>,
 ) {
     if mixer.off {
         return;
@@ -1135,7 +1135,7 @@ fn reverb_buses(
             let clip = Clip {
                 pcm: Arc::new(PcmData {
                     samples: Vec::new(),
-                    rate: paragon_core::reverb::RATE as u32,
+                    rate: paragon_core::audio::reverb::RATE as u32,
                     channels: 2,
                     markers: Vec::new(),
                 }),
@@ -1156,7 +1156,7 @@ fn reverb_buses(
     let Some(reverb) = reverb else { return };
     let props = started.1.step(&reverb.groups, &presets);
     for (instance, p) in mixer.buses.instances.iter().zip(props) {
-        instance.set_design(paragon_core::reverb::ReverbDesign::of(&p));
+        instance.set_design(paragon_core::audio::reverb::ReverbDesign::of(&p));
     }
 }
 
@@ -1835,7 +1835,7 @@ mod tests {
     #[test]
     fn update_0x005bd880_takes_the_mode_each_frame_gives() {
         let mut app = App::new();
-        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::World::default()))
+        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::world::World::default()))
             .insert_resource(test_mixer())
             .add_systems(Update, track_mode);
         for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Explore] {

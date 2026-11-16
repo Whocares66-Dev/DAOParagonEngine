@@ -1,20 +1,26 @@
 //! The commands and tactics of a save and of the script world (issue #20). The rule of a command's record (what each
 //! kind keeps where in the exe's parameter block, and what a load and a save make of a queue) is core's
-//! (`paragon_core::commands::saved`); here the shim's records are copied into core's plain ones and back, and the
+//! (`paragon_core::game::commands::saved`); here the shim's records are copied into core's plain ones and back, and the
 //! tactics' rows likewise.
 
 use bevy::prelude::*;
 use daolib_sys::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
-use paragon_core::{CommandData, Subaction, Tactic, TacticsData, World};
+use paragon_core::{
+    game::{
+        combat::tactics::{Tactic, TacticsData},
+        commands::{CommandData, Subaction},
+    },
+    world::World,
+};
 
 /// The shim's record as core's.
-fn record(c: &SavedCommand) -> paragon_core::SavedCommand {
+fn record(c: &SavedCommand) -> paragon_core::game::commands::saved::SavedCommand {
     let d = &c.data;
-    paragon_core::SavedCommand {
+    paragon_core::game::commands::saved::SavedCommand {
         kind: c.kind,
         is_static: c.is_static,
         player_issued: c.player_issued,
-        data: paragon_core::DataArrays {
+        data: paragon_core::game::commands::saved::DataArrays {
             ints: d.ints.clone(),
             floats: d.floats.clone(),
             flags: d.bools.clone(),
@@ -31,7 +37,7 @@ fn record(c: &SavedCommand) -> paragon_core::SavedCommand {
 }
 
 /// Core's record as the shim's.
-fn saved(c: paragon_core::SavedCommand) -> SavedCommand {
+fn saved(c: paragon_core::game::commands::saved::SavedCommand) -> SavedCommand {
     let d = c.data;
     SavedCommand {
         kind: c.kind,
@@ -102,7 +108,7 @@ pub fn restore_commands(
 }
 
 /// The sub-actions of an object's command under way, as the host can say them now (`scripting::commands::live_of`).
-pub type Live<'a> = paragon_core::LiveSubactions<'a>;
+pub type Live<'a> = paragon_core::game::commands::saved::LiveSubactions<'a>;
 
 /// An object's commands as a save keeps them (`World::saved_commands`): its queue, the command under way and that
 /// command's sub-actions (`SubAction::Write` 0x00743C70).
@@ -120,7 +126,7 @@ pub fn commands_of(
 }
 
 fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
-    let bools = paragon_core::carry_out::saved_subaction_flags(s.kind, &s.flags);
+    let bools = paragon_core::game::carry_out::saved_subaction_flags(s.kind, &s.flags);
     SavedSubaction {
         kind: s.kind,
         flag: s.flag,
@@ -154,7 +160,7 @@ fn tactic_from_saved(e: &SavedTacticEntry) -> Tactic {
         target_object: Tactic::object_from_saved(e.target_object),
         condition_object: Tactic::object_from_saved(e.condition_object),
         // CommandItem (+0xC8) is not in PTE1: a loaded row has none (the ctor's -1) until the screen picks one.
-        command_item: paragon_core::OBJECT_INVALID,
+        command_item: paragon_core::scripting::value::OBJECT_INVALID,
         item_tag: e.item_tag.clone(),
         item_resref: e.item_resref.clone(),
     }
@@ -189,14 +195,14 @@ pub fn restore_tactics(world: &mut World, object: u32, saved: &SavedTactics) {
             .map(|l| l.iter().map(tactic_from_saved).collect())
             .collect(),
     };
-    if !paragon_core::restore_tactics(world, object, data) {
+    if !paragon_core::game::combat::tactics::restore_tactics(world, object, data) {
         debug!("load: {object} has saved tactics but is not in the pool");
     }
 }
 
 /// A party member's tactics as a save keeps them; none for a creature that has no tactics object.
 pub fn tactics_of(world: &World, object: u32) -> Option<SavedTactics> {
-    let t = paragon_core::tactics_of(world, object)?;
+    let t = paragon_core::game::combat::tactics::tactics_of(world, object)?;
     Some(SavedTactics {
         enabled: t.enabled,
         dirty: t.dirty,
@@ -215,7 +221,7 @@ pub fn tactics_of(world: &World, object: u32) -> Option<SavedTactics> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::SAVED_NO_OBJECT as NO_OBJECT;
+    use paragon_core::game::combat::tactics::SAVED_NO_OBJECT as NO_OBJECT;
 
     /// The shim's record and core's are the same arrays under two names: one made the other and back is itself, its
     /// vectors bit for bit.
@@ -244,7 +250,7 @@ mod tests {
     #[test]
     fn subaction_write_0x00743c70_writes_the_records_fields_as_held() {
         let sub = Subaction {
-            kind: paragon_core::SUBACTION_WAIT,
+            kind: paragon_core::game::commands::SUBACTION_WAIT,
             flag: true,
             interruptable: 3,
             elapsed_ms: 100,
@@ -262,7 +268,7 @@ mod tests {
         let saved = subaction_to_saved(&sub);
         assert_eq!(
             (saved.kind, saved.flag, saved.interruptable),
-            (paragon_core::SUBACTION_WAIT, true, 3)
+            (paragon_core::game::commands::SUBACTION_WAIT, true, 3)
         );
         assert_eq!(
             (saved.elapsed_ms, saved.last_ms, saved.length_ms, saved.delay_ms),
@@ -281,7 +287,7 @@ mod tests {
     #[test]
     fn subaction_write_0x00743c70_a_saved_walk_has_flag_0_clear() {
         let sub = Subaction {
-            kind: paragon_core::SUBACTION_MOVE_POINTS,
+            kind: paragon_core::game::commands::SUBACTION_MOVE_POINTS,
             flags: vec![true, true],
             ..Subaction::default()
         };
@@ -311,7 +317,7 @@ mod tests {
             ..SavedTactics::default()
         };
         restore_tactics(&mut world, hero, &saved);
-        paragon_core::tactics_of(&world, hero)
+        paragon_core::game::combat::tactics::tactics_of(&world, hero)
             .expect("the hero has a tactics object")
             .entries
             .remove(0)
@@ -413,11 +419,11 @@ mod tests {
     #[test]
     fn read_from_save_0x007add20_command_item_stays_invalid() {
         let row = load_row(SavedTacticEntry {
-            command: paragon_core::TACTIC_USE_ITEM,
+            command: paragon_core::game::combat::tactics::TACTIC_USE_ITEM,
             item_tag: "potion".into(),
             ..SavedTacticEntry::default()
         });
-        assert_eq!(row.command_item, paragon_core::OBJECT_INVALID);
+        assert_eq!(row.command_item, paragon_core::scripting::value::OBJECT_INVALID);
     }
 
     #[test]
@@ -446,19 +452,19 @@ mod tests {
         };
         restore_tactics(&mut world, hero, &saved);
         assert_eq!(tactics_of(&world, hero), Some(saved.clone()));
-        let data = paragon_core::tactics_of(&world, hero).unwrap();
+        let data = paragon_core::game::combat::tactics::tactics_of(&world, hero).unwrap();
         assert_eq!(data.entries[2].condition_object, Some(12));
         assert_eq!(data.entries[2].target_object, None);
         assert!(
-            !paragon_core::party_ai(&world, hero),
+            !paragon_core::game::party::party_ai(&world, hero),
             "the table's Enabled is the party AI switch"
         );
         // A creature outside the pool has none, and a save's table for it is let go.
         let stranger = world.add(
-            paragon_core::ObjectType::Creature,
+            paragon_core::world::ObjectType::Creature,
             "x",
             "x",
-            paragon_core::OBJECT_INVALID,
+            paragon_core::scripting::value::OBJECT_INVALID,
             paragon_core::math::Vec3::ZERO,
         );
         restore_tactics(&mut world, stranger, &saved);

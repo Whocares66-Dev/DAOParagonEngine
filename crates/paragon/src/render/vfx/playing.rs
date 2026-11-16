@@ -6,17 +6,17 @@ use crate::render::vfx::asset::{EffectAsset, WHITE};
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::start::BoundShape;
 use bevy::prelude::*;
-use paragon_core::effect_light::{LightSim, drive_lights};
-use paragon_core::emitter::tag;
-use paragon_core::object_node::{ExportValue, NodeField, get_export_value};
-use paragon_core::visual_effect::{PhaseClip, channel_value};
+use paragon_core::physics::object_node::{ExportValue, NodeField, get_export_value};
+use paragon_core::rendering::effect_light::{LightSim, drive_lights};
+use paragon_core::rendering::emitter::tag;
+use paragon_core::rendering::visual_effect::{PhaseClip, channel_value};
 use std::sync::Arc;
 
 /// The phases in the machine's order, each with its animation's row in the animation tables
 /// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503).
 pub(crate) const PHASES: [i32; 4] = [500, 502, 501, 503];
 
-use paragon_core::visual_effect::{CESSATION, DONE, DURATION};
+use paragon_core::rendering::visual_effect::{CESSATION, DONE, DURATION};
 
 /// The blend rate a phase's clip fades in at and the duration's fades out at (the float 3.0 at 0x00AE7130: 0x007E995C,
 /// 0x007E99DF): a weight moves by it per second (0x00815130, 0x008151F0; so a whole fade is about a third of a second,
@@ -31,7 +31,7 @@ pub(crate) const MOST_STEP: f32 = 0.1;
 /// then scaled; the game clock's is 0 while paused, the real one's goes on. The object's own speed (+0x2E8) is the one its
 /// constructor gives, which nothing changes.
 pub(crate) fn object_delta(game: &Time<Virtual>, real: &Time<Real>, real_clock: bool) -> f32 {
-    use paragon_core::scene_object::{ANIMATION_SPEED, PAUSE_ANIMATE, frame_delta};
+    use paragon_core::rendering::scene_object::{ANIMATION_SPEED, PAUSE_ANIMATE, frame_delta};
     let real_delta = real.delta_secs().min(MOST_STEP) * game.relative_speed();
     let game_delta = if game.is_paused() { 0.0 } else { real_delta };
     let flags = if real_clock { PAUSE_ANIMATE } else { 0 };
@@ -88,14 +88,14 @@ pub struct VisualEffect {
     pub(crate) owner: Entity,
     /// The game objects it is held against, its owner and its crust target, by which an object's removal and deactivation
     /// end it (`VfxManager::RemoveEffectsOfObject` 0x0079EC20); none for an effect no game object placed.
-    pub(crate) objects: paragon_core::visual_effect::EffectObjects,
+    pub(crate) objects: paragon_core::rendering::visual_effect::EffectObjects,
     /// Its model's scale (the owner object's +0x5C the sprite fill squares).
     pub(crate) scale: f32,
     /// Its model's alpha (a projectile's removal fade), times every particle's.
     pub(crate) opacity: f32,
     /// A room model whose owner has Object flag bit 8 (`RoomEffect::cut_away`): the area's cutoff is its emitters' opacity.
     pub(crate) cut_away: bool,
-    /// The flag bits set on its model object beyond its row's PauseAnimate: [`paragon_core::PAPER_COPY_FLAGS`] on a copy
+    /// The flag bits set on its model object beyond its row's PauseAnimate: [`paragon_core::game::effects::paperdoll::PAPER_COPY_FLAGS`] on a copy
     /// on the paperdoll's figure (`CopyEquipmentToPaperCreature` 0x007B8BD2), else none.
     pub(crate) object_flags: u32,
     pub(crate) lights: Vec<LightSim>,
@@ -242,7 +242,7 @@ fn seconds_of(asset: &EffectAsset) -> [f32; DONE] {
 
 /// The first phase from `from` the effect's tree has (core's `visual_effect::next_phase`).
 pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> usize {
-    paragon_core::visual_effect::next_phase(phases_of(&effect.asset), from, stopping)
+    paragon_core::rendering::visual_effect::next_phase(phases_of(&effect.asset), from, stopping)
 }
 
 /// `CCVisualEffect::AdvancePhase` (0x007EAC30) asked from outside the update (core's `visual_effect::advance_phase`): the
@@ -251,7 +251,8 @@ pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> 
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn advance_phase(effect: &mut VisualEffect) {
     let held = std::mem::take(&mut effect.hold);
-    let (phase, fades) = paragon_core::visual_effect::advance_phase(phases_of(&effect.asset), effect.phase, held);
+    let (phase, fades) =
+        paragon_core::rendering::visual_effect::advance_phase(phases_of(&effect.asset), effect.phase, held);
     effect.phase = phase;
     if fades {
         effect.leaving = Some(Leaving {
@@ -279,13 +280,13 @@ pub(crate) fn start_held_effect(effect: &mut VisualEffect) {
 
 /// `GetStopMode` (0x007E9AD0) answering 1 for the effect's tree (core's `visual_effect::impact_only`).
 fn impact_only(asset: &EffectAsset) -> bool {
-    paragon_core::visual_effect::impact_only(seconds_of(asset))
+    paragon_core::rendering::visual_effect::impact_only(seconds_of(asset))
 }
 
 /// What FitDurationToVisual (0x0079FA70) makes of an effect's duration for its visual (core's
 /// `visual_effect::fitted_duration`).
 pub(crate) fn fitted_duration(asset: &EffectAsset, duration_type: i32, duration: f32) -> Option<(i32, f32)> {
-    paragon_core::visual_effect::fitted_duration(seconds_of(asset), duration_type, duration)
+    paragon_core::rendering::visual_effect::fitted_duration(seconds_of(asset), duration_type, duration)
 }
 
 /// The stop (`VfxManager::StopEffect` 0x0079E3E0; its `immediate` case is [`end`]'s callers): an effect done (its phase 5,
@@ -373,7 +374,7 @@ fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) {
         let item = &items[sim.item];
         (item.emitter.as_ref().map_or(0, |e| e.kind), item.name.as_str())
     });
-    let armed: Vec<usize> = paragon_core::scene_object::trigger_emitter_burst(named, name).collect();
+    let armed: Vec<usize> = paragon_core::rendering::scene_object::trigger_emitter_burst(named, name).collect();
     for at in armed {
         emitters[at].armed = true;
     }
@@ -399,11 +400,11 @@ pub(crate) fn advance_effects(
         }
         // The real clock's for a PauseAnimate row (object flag 0x2000, 0x007EA9CA; 0x005502D0) or a model given the flag
         // (the paperdoll's copies, 0x007B8BD2), else the game's.
-        let flags = paragon_core::visual_effect::load_from_row_object_flags(
+        let flags = paragon_core::rendering::visual_effect::load_from_row_object_flags(
             effect.asset.row.pause_animate,
             effect.object_flags,
         );
-        let real_clock = flags & paragon_core::scene_object::PAUSE_ANIMATE != 0;
+        let real_clock = flags & paragon_core::rendering::scene_object::PAUSE_ANIMATE != 0;
         let step = object_delta(&time, &real, real_clock);
         effect.step = step;
         if effect.phase >= DONE {
@@ -543,7 +544,7 @@ pub(crate) fn advance_effects(
             }
             match parameter {
                 tag::REMOTE_TINT | tag::REMOTE_FALLOFF | tag::REMOTE_ALPHA => {
-                    use paragon_core::remote_material::{RemoteMaterialField, get_remote_material_field};
+                    use paragon_core::rendering::remote_material::{RemoteMaterialField, get_remote_material_field};
                     if let Some((r, field)) = get_remote_material_field(effect.remote.as_mut(), parameter) {
                         match field {
                             RemoteMaterialField::Tint => r.tint = value,
@@ -614,7 +615,7 @@ fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
 mod tests {
     use super::*;
     use daolib_sys::{Effect, EffectRow};
-    use paragon_core::visual_effect::{CAST, IMPACT};
+    use paragon_core::rendering::visual_effect::{CAST, IMPACT};
 
     fn clip(seconds: f32) -> Option<PhaseClip> {
         Some(PhaseClip {
@@ -1232,7 +1233,7 @@ mod tests {
             seconds: 2.0,
             channels: channels
                 .iter()
-                .map(|&(item, parameter)| paragon_core::visual_effect::Channel {
+                .map(|&(item, parameter)| paragon_core::rendering::visual_effect::Channel {
                     item,
                     parameter,
                     keys: vec![(0.0, [1.0, 2.0, 3.0, 0.0])],

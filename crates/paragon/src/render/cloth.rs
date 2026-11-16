@@ -23,7 +23,7 @@
 //! solver (stiffness per iteration, damping per step); the wind acceleration applied along each vertex normal.
 //!
 //! The wind (`GustTrain`, its generator and its channels) and the run gate's test are core's
-//! (`paragon_core::cloth_wind`).
+//! (`paragon_core::rendering::cloth_wind`).
 
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::vector::{ToCore, ToGlam};
@@ -33,9 +33,9 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::Cloth;
-use paragon_core::cloth_wind::ClothWindBlock;
-use paragon_core::cloth_wind::GustTrain;
-use paragon_core::cloth_wind::{bounding_sphere_centre, cloth_runs, is_near};
+use paragon_core::rendering::cloth_wind::ClothWindBlock;
+use paragon_core::rendering::cloth_wind::GustTrain;
+use paragon_core::rendering::cloth_wind::{bounding_sphere_centre, cloth_runs, is_near};
 
 /// The time step the sheet is solved at.
 const STEP: f32 = 1.0 / 60.0;
@@ -48,7 +48,7 @@ const HELD_BAND: f32 = 0.02;
 
 /// The generator of the cloth winds' draws (core's `ClothRandom`), as the app's resource.
 #[derive(Resource, Debug, Clone, Default)]
-pub struct ClothRandom(pub paragon_core::cloth_wind::ClothRandom);
+pub struct ClothRandom(pub paragon_core::rendering::cloth_wind::ClothRandom);
 
 /// What a cloth's file gives its solver, `NxClothDesc`'s parts that act with collision off.
 #[derive(Debug, Clone, Copy)]
@@ -410,7 +410,7 @@ impl Plugin for ClothPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::cloth_wind::RUN_DISTANCE_SQUARED;
+    use paragon_core::rendering::cloth_wind::RUN_DISTANCE_SQUARED;
 
     fn block() -> ClothWindBlock {
         // Redcliffe's (lak200d_13380.wnd, read with ghilana): response 10, limit 7, strength 0, gusts of 2 for 0.1 to
@@ -798,7 +798,7 @@ mod tests {
         let cloth = banner_at(&mut app, Vec3::ZERO);
         frame(&mut app, 0.05);
         let mut once = GustTrain::new(block());
-        let mut random = paragon_core::cloth_wind::ClothRandom::default();
+        let mut random = paragon_core::rendering::cloth_wind::ClothRandom::default();
         once.update(0.05, &mut random);
         let train = app
             .world()
@@ -810,7 +810,7 @@ mod tests {
         assert_eq!(train.get_wind_vector(), once.get_wind_vector());
         // Three steps of 1/60 s would have advanced it differently.
         let mut stepped = GustTrain::new(block());
-        let mut random = paragon_core::cloth_wind::ClothRandom::default();
+        let mut random = paragon_core::rendering::cloth_wind::ClothRandom::default();
         for _ in 0..3 {
             stepped.update(STEP, &mut random);
         }

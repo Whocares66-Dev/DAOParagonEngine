@@ -1,6 +1,6 @@
 //! The save module's test of the party's settings' load (`CCParty::Load` 0x00637D50).
 
-use paragon_core::World;
+use paragon_core::world::World;
 
 /// `CCParty::Load` (0x00637D50) applies AutoLevelDefault, QuickbarLocked, HoldPositions and RunInDriveMode only where the save
 /// has the field: an absent one leaves the party's value, a present one (even false) sets it.
@@ -73,7 +73,7 @@ fn ccparty_load_0x00637d50_the_pickers_status_is_always_taken() {
 #[test]
 fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
     let mut world = World::default();
-    let old = paragon_core::StoredItem {
+    let old = paragon_core::game::party::selection::StoredItem {
         owner: 1,
         slot: 2,
         weapon_set: 0,
@@ -94,7 +94,7 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
     let at = |item| world.party_state.stored_items.get(&item).copied();
     assert_eq!(
         at(10),
-        Some(paragon_core::StoredItem {
+        Some(paragon_core::game::party::selection::StoredItem {
             owner: 7,
             slot: 3,
             weapon_set: 1
@@ -103,7 +103,7 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
     assert_eq!(at(11), Some(old));
     assert_eq!(
         at(12),
-        Some(paragon_core::StoredItem {
+        Some(paragon_core::game::party::selection::StoredItem {
             owner: 8,
             slot: 4,
             weapon_set: 0
@@ -115,7 +115,11 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
 /// item, or one of an object that is no item, is passed over, and an item not listed keeps its mark off.
 #[test]
 fn ccparty_load_0x00637d50_marks_the_listed_items_newly_acquired() {
-    use paragon_core::{ItemData, ItemTemplate, ObjectType, math::Vec3};
+    use paragon_core::{
+        game::items::{ItemData, ItemTemplate},
+        math::Vec3,
+        world::ObjectType,
+    };
     let mut world = World::default();
     let module = world.module();
     let item = |w: &mut World| {

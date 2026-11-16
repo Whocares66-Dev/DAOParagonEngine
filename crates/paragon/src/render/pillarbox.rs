@@ -24,7 +24,7 @@ use bevy::render::render_resource::{
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::ViewTarget;
 use bevy::window::PrimaryWindow;
-use paragon_core::GameMode;
+use paragon_core::gui::GameMode;
 
 pub struct PillarboxPlugin;
 
@@ -44,10 +44,10 @@ impl Plugin for PillarboxPlugin {
 
 /// Where the camera and the interface are drawn (core's `Pillarbox`), as the app's resource.
 #[derive(Resource, Default, Debug)]
-pub struct Pillarbox(pub paragon_core::pillarbox::Pillarbox);
+pub struct Pillarbox(pub paragon_core::rendering::pillarbox::Pillarbox);
 
 impl std::ops::Deref for Pillarbox {
-    type Target = paragon_core::pillarbox::Pillarbox;
+    type Target = paragon_core::rendering::pillarbox::Pillarbox;
     fn deref(&self) -> &Self::Target {
         &self.0
     }

@@ -28,18 +28,18 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use daolib_sys::Gff4;
-use paragon_core::gui_tree::{PinView, Screen};
-use paragon_core::panels::fog::{Grid, compose};
+use paragon_core::gui::panels::fog::{Grid, compose};
+use paragon_core::gui::tree::{PinView, Screen};
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
-use paragon_core::panels::map::{
+use paragon_core::gui::panels::map::{
     AreaMap, Built, DestinationView, Leg, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT,
     MapObject, MapView, MiniMapInfo, NoteView, WorldMapView, area_load_minimap, camera_orientation,
     shared_map_batch_due, update_shared_map_creatures,
 };
-use paragon_core::worldmap_rules::map_image_name;
+use paragon_core::gui::worldmap::map_image_name;
 
 /// A level's map as the area's load sets it (core's `area_load_minimap`, `CCArea::Load` 0x0068B1B0): the level's
 /// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture chosen
@@ -121,7 +121,7 @@ pub struct Fog {
 impl Fog {
     /// The grid of an area, made as the exe's area load makes it (0x0068BB75 to 0x0068BDC0): taken from what the area kept
     /// (this session's or the save tree's) when it is as big as the grid, the areas `LinkAreaMiniMaps` joined OR-ed in.
-    fn make(world: &paragon_core::World, tree: Option<&SaveTree>, tag: &str, map: &AreaMap) -> Option<Grid> {
+    fn make(world: &paragon_core::world::World, tree: Option<&SaveTree>, tag: &str, map: &AreaMap) -> Option<Grid> {
         if !(map.right > map.left && map.top > map.bottom) {
             return None;
         }
@@ -232,7 +232,8 @@ pub fn map_view(
     if let Some(grid) = fog.grid.as_mut() {
         let place = {
             let w = &world.0;
-            w.get(paragon_core::controlled(w)).map(|c| (c.position.x, c.position.y))
+            w.get(paragon_core::game::party::controlled(w))
+                .map(|c| (c.position.x, c.position.y))
         };
         // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF.
         let area = world.0.get(world.0.hero()).map(|h| h.area);
@@ -440,8 +441,8 @@ pub fn map_view(
 
 /// An object's name as the map shows it: what a script named it, its template's, else its tag.
 pub(crate) fn object_name(
-    w: &paragon_core::World,
-    o: &paragon_core::Object,
+    w: &paragon_core::world::World,
+    o: &paragon_core::world::Object,
     install: &daolib_sys::Index,
     talks: &Talks,
     names: &mut HashMap<String, String>,
@@ -453,8 +454,8 @@ pub(crate) fn object_name(
         return n;
     }
     let file = match o.kind {
-        paragon_core::ObjectType::Creature => format!("{}.utc", o.resref),
-        paragon_core::ObjectType::Placeable => format!("{}.utp", o.resref),
+        paragon_core::world::ObjectType::Creature => format!("{}.utc", o.resref),
+        paragon_core::world::ObjectType::Placeable => format!("{}.utp", o.resref),
         _ => return o.tag.clone(),
     };
     names
@@ -462,7 +463,7 @@ pub(crate) fn object_name(
         .or_insert_with(|| {
             let bytes = install.read(&file).ok();
             let name = match o.kind {
-                paragon_core::ObjectType::Creature => bytes
+                paragon_core::world::ObjectType::Creature => bytes
                     .and_then(|b| daolib_sys::Creature::parse(&b).ok())
                     .and_then(|g| talks.text_of(|strings| g.name_text(strings))),
                 _ => bytes
@@ -481,17 +482,17 @@ pub(crate) fn object_name(
 /// - Plot destinations (0x006F20E0): for each tag the journal's destination map holds (0x0075F7E0 adds a flag's
 ///   PlotAssistList), its objects in the area and in the world; the tooltip is the name of the first plot naming the tag or of
 ///   the journal's active one, which makes it an active destination. PlotAssist on only.
-/// - Map notes (`CCWayPoint::UpdateMapNoteList` 0x007C4370, [`paragon_core::panels::map::update_map_note_list`]): the waypoints
+/// - Map notes (`CCWayPoint::UpdateMapNoteList` 0x007C4370, [`paragon_core::gui::panels::map::update_map_note_list`]): the waypoints
 ///   with HasMapNote and MapNoteEnabled in the controlled creature's area; the pin's picture is the Icon of the waypointtypes
 ///   row (table 106) of the note's type.
 ///
 /// `MapNoteVisible` is true within 34.2 m of an explored cell (`ExploredAreaMap::UpdateMapNoteVisible` 0x007C9BF0, written as
 /// `!NoExploredCellNear` 0x007C9A50, over the map notes, the plot givers and the plot destinations by `UpdateMapNoteVisibility`
-/// 0x007C9E30, [`paragon_core::panels::fog::Grid::update_map_note_visibility`]), or whatever there is no grid to say. With the
+/// 0x007C9E30, [`paragon_core::gui::panels::fog::Grid::update_map_note_visibility`]), or whatever there is no grid to say. With the
 /// PlotAssist option above 1 (`g_ClientOptions + 0xA8`, 0x007C9ED7) every plot destination is visible without the test. The flag
 /// is the object's, so an object pinned by more than one list shows alike on each.
 fn pins(
-    w: &paragon_core::World,
+    w: &paragon_core::world::World,
     area: Option<u32>,
     install: &daolib_sys::Index,
     talks: &Talks,
@@ -499,7 +500,7 @@ fn pins(
     grid: Option<&Grid>,
     names: &mut HashMap<String, String>,
 ) -> (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>) {
-    use paragon_core::ObjectType;
+    use paragon_core::world::ObjectType;
     let mut givers = Vec::new();
     let mut destinations = Vec::new();
     let mut notes = Vec::new();
@@ -507,7 +508,7 @@ fn pins(
         return (Vec::new(), Vec::new(), Vec::new());
     }
     // The plot lists' own area and gate: the controlled creature's area (-1 with none), and none without a player.
-    let plot_area = paragon_core::panels::map::plot_pin_area(w);
+    let plot_area = paragon_core::gui::panels::map::plot_pin_area(w);
     // The pins' objects, each list in its order; their flags are laid after, by `UpdateMapNoteVisibility` (0x007C9E30).
     let object = |id: u32, names: &mut HashMap<String, String>| {
         let o = w.get(id)?;
@@ -535,10 +536,10 @@ fn pins(
             }
         }
     }
-    for (id, tooltip, active) in paragon_core::panels::map::rebuild_plot_destinations(
+    for (id, tooltip, active) in paragon_core::gui::panels::map::rebuild_plot_destinations(
         w,
         plot_assist,
-        &|guid| paragon_core::root_plot_of(&|n| crate::scripting::plots::plot(install, n), guid),
+        &|guid| paragon_core::world::plots::root_plot_of(&|n| crate::scripting::plots::plot(install, n), guid),
         &|name| talks.string(name).unwrap_or_default(),
     ) {
         if let Some((id, object)) = object(id, names) {
@@ -555,7 +556,7 @@ fn pins(
     for &id in &ids {
         let Some(o) = w.get(id) else { continue };
         // The map note list (`CCWayPoint::UpdateMapNoteList` 0x007C4370).
-        if !paragon_core::panels::map::update_map_note_list(w, id) {
+        if !paragon_core::gui::panels::map::update_map_note_list(w, id) {
             continue;
         }
         let Some(note) = crate::ui::fog::map_note_of(o) else {
@@ -621,7 +622,7 @@ fn pins(
 /// A leg of a travel, each frame (paragon-core's `panels::map::travel`, with the reading).
 pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Local<Leg>, mut area: Local<u32>) {
     let mut log = Vec::new();
-    paragon_core::panels::map::travel(&mut tree.0.lock().unwrap(), &mut world.0, &mut leg, &mut area, &mut log);
+    paragon_core::gui::panels::map::travel(&mut tree.0.lock().unwrap(), &mut world.0, &mut leg, &mut area, &mut log);
     for line in log {
         info!("{line}");
     }
@@ -630,7 +631,7 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Lo
 /// The world map's messages (paragon-core's `panels::map::message`). True where it was one.
 pub fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
     let mut log = Vec::new();
-    let taken = paragon_core::panels::map::message(message, &mut tree.0.lock().unwrap(), &mut world.0, &mut log);
+    let taken = paragon_core::gui::panels::map::message(message, &mut tree.0.lock().unwrap(), &mut world.0, &mut log);
     for line in log {
         info!("{line}");
     }
@@ -654,7 +655,7 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
         // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler (0x0060B260)
         // drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
         let status = world.0.interface.world_map.gui_status;
-        let refused = paragon_core::gui_screens::world_map_refused(Some(Screen::WorldMap), status); // Send, 0x006FFFB2
+        let refused = paragon_core::gui::screens::world_map_refused(Some(Screen::WorldMap), status); // Send, 0x006FFFB2
         if refused {
             // 0x006FFF40
             return;

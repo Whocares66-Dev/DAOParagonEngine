@@ -4,7 +4,7 @@
 //!
 //! - **A program** (`Program`) is an effect's file made ready: its float and vector resources, its targets, and its
 //!   `EndFrame` stage as steps: a copy, or a draw of a material's semantic into a surface.
-//! - **The three lists**, what runs of them and their values are core's (`paragon_core::frame_effects::lists`).
+//! - **The three lists**, what runs of them and their values are core's (`paragon_core::rendering::frame_effects::lists`).
 //!
 //! Only the `EndFrame` stages are driven. The other events fall inside Bevy's main pass: da_copybackbuffer's StaticGeomEnd
 //! copy, da_distortion and da_depth belong to the draw-order program (#293) and Paragon's distortion family keeps its
@@ -34,7 +34,7 @@
 //! core's `RenderTarget` (FBRenderTargetResource::ParseAttribute 0x00461640): its width and height are `parse_size`'s,
 //! and of its flags only the sharing and whether it has a format or depth of its own are acted on, by name, below:
 //! Create 0x00461C00 and AdoptShared 0x00461B30 reuse a registered shared target, and give an unshared one each
-//! load's own texture (`paragon_core::frame_target`, through `file_read` and `loaded`). Every shipped target is shared and A8R8G8B8 (the depth
+//! load's own texture (`paragon_core::rendering::frame_target`, through `file_read` and `loaded`). Every shipped target is shared and A8R8G8B8 (the depth
 //! one, R32F, is not driven), so a target's format is the frame's.
 //!
 //! INFERRED (#169): a target's size follows the window where the game bakes `.width` at parse (whether a resize parses
@@ -48,14 +48,16 @@ use daolib_sys::{
     AreaGrade, BindSubject, FrameEffect, FrameEffectEvent, FrameEffectFile, FrameEffectInstruction,
     FrameEffectResourceKind, Index,
 };
-use paragon_core::frame_effects::RenderTarget;
+use paragon_core::rendering::frame_effects::RenderTarget;
 #[cfg(test)]
-use paragon_core::frame_effects::Runtime;
-use paragon_core::frame_effects::lists::{Draw, PlannedStep, Program, Source, Step, Surface, TargetSize, Texture};
-use paragon_core::frame_effects::lists::{EffectFiles, FloatResource, Grade};
-use paragon_core::frame_effects::{engine_value, fb_eclipse_resource_set_attribute, float_default};
-use paragon_core::frame_target::{self, SharedTargets};
-use paragon_core::texture_manager::texture_manager_load_file;
+use paragon_core::rendering::frame_effects::Runtime;
+use paragon_core::rendering::frame_effects::lists::{
+    Draw, PlannedStep, Program, Source, Step, Surface, TargetSize, Texture,
+};
+use paragon_core::rendering::frame_effects::lists::{EffectFiles, FloatResource, Grade};
+use paragon_core::rendering::frame_effects::{engine_value, fb_eclipse_resource_set_attribute, float_default};
+use paragon_core::rendering::frame_target::{self, SharedTargets};
+use paragon_core::rendering::texture_manager::texture_manager_load_file;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -92,9 +94,10 @@ impl Plugin for FramePlugin {
 fn render_target<'a>(name: &'a str, target: &RenderTarget) -> frame_target::RenderTarget<'a> {
     frame_target::RenderTarget {
         name,
-        shared: target.flags & paragon_core::frame_effects::TARGET_SHARED != 0,
+        shared: target.flags & paragon_core::rendering::frame_effects::TARGET_SHARED != 0,
         own_texture: target.flags
-            & (paragon_core::frame_effects::TARGET_FORMAT | paragon_core::frame_effects::TARGET_DEPTH)
+            & (paragon_core::rendering::frame_effects::TARGET_FORMAT
+                | paragon_core::rendering::frame_effects::TARGET_DEPTH)
             != 0,
     }
 }
@@ -151,7 +154,7 @@ impl EffectFiles for InstallFiles {
 /// The game's frame effects: core's three lists over the install's files, and the area's curve.
 #[derive(Resource)]
 pub struct FrameEffects {
-    lists: paragon_core::frame_effects::lists::FrameEffects<InstallFiles>,
+    lists: paragon_core::rendering::frame_effects::lists::FrameEffects<InstallFiles>,
     pub(crate) curve: Handle<Image>,
     default_curve: Handle<Image>,
 }
@@ -161,7 +164,7 @@ impl FrameEffects {
     /// curve yet; the focal plane is the exe's data's (0x00BF2200) until a camera gives its own.
     fn over(files: InstallFiles, on: bool, detail: i32) -> Self {
         Self {
-            lists: paragon_core::frame_effects::lists::FrameEffects {
+            lists: paragon_core::rendering::frame_effects::lists::FrameEffects {
                 files,
                 on,
                 detail,
@@ -175,13 +178,13 @@ impl FrameEffects {
 
 impl Default for FrameEffects {
     fn default() -> Self {
-        let start = paragon_core::frame_effects::lists::FrameEffects::<InstallFiles>::default();
+        let start = paragon_core::rendering::frame_effects::lists::FrameEffects::<InstallFiles>::default();
         Self::over(InstallFiles::default(), start.on, start.detail)
     }
 }
 
 impl std::ops::Deref for FrameEffects {
-    type Target = paragon_core::frame_effects::lists::FrameEffects<InstallFiles>;
+    type Target = paragon_core::rendering::frame_effects::lists::FrameEffects<InstallFiles>;
     fn deref(&self) -> &Self::Target {
         &self.lists
     }
@@ -408,7 +411,7 @@ impl FrameEffects {
     /// they now stand. The options are applied by the interface's options (ui/options_menu.rs), so a build without it
     /// keeps the start values.
     #[cfg(any(feature = "gui", test))]
-    pub fn apply_changed_options(&mut self, options: &paragon_core::panels::options::Options) -> bool {
+    pub fn apply_changed_options(&mut self, options: &paragon_core::gui::panels::options::Options) -> bool {
         let on = options.number("VideoOptions.EnableFrameBufferEffects") != 0.0;
         let detail = crate::render::shadow::detail_of(options);
         self.lists.apply_changed_options(on, detail)
@@ -504,7 +507,7 @@ fn sync_area(
     }
     if grade.is_changed() {
         let named = grade.0.as_ref().map(|g| g.curve.as_str());
-        effects.curve = paragon_core::frame_effects::set_current_frame_effects_curve(named)
+        effects.curve = paragon_core::rendering::frame_effects::set_current_frame_effects_curve(named)
             .and_then(|curve| set_area_color_curve(&install.0, &mut images, curve))
             .unwrap_or_else(|| effects.default_curve.clone());
     }
@@ -558,9 +561,9 @@ fn tick(real: Res<Time<Real>>, game: Res<Time<Virtual>>, effects: Option<ResMut<
 mod tests {
     use super::*;
     use daolib_sys::read_frame_effects;
-    use paragon_core::frame_effects::lists::{Instance, Owner, PlannedValue};
-    use paragon_core::frame_effects::lists::{List, Slot, blend_values_from};
-    use paragon_core::frame_effects::parse_size;
+    use paragon_core::rendering::frame_effects::lists::{Instance, Owner, PlannedValue};
+    use paragon_core::rendering::frame_effects::lists::{List, Slot, blend_values_from};
+    use paragon_core::rendering::frame_effects::parse_size;
 
     const BLOOM: &str = r#"<Effect id="da_bloom" layer="10" minlod="0">
         <resources>
@@ -776,8 +779,8 @@ mod tests {
         assert!(effects.instance(MID).enabled && effects.instance(BASE).enabled);
     }
 
-    fn frame_buffer_effects_option(value: &str) -> paragon_core::panels::options::Options {
-        paragon_core::panels::options::Options::from_texts(
+    fn frame_buffer_effects_option(value: &str) -> paragon_core::gui::panels::options::Options {
+        paragon_core::gui::panels::options::Options::from_texts(
             Some(&format!("[VideoOptions]\nEnableFrameBufferEffects={value}\n")),
             None,
         )
@@ -813,7 +816,7 @@ mod tests {
     #[test]
     fn client_options_apply_changed_options_0x005e1370_gives_the_frame_effects_a_changed_level() {
         let options = |effects: &str, level: &str| {
-            paragon_core::panels::options::Options::from_texts(
+            paragon_core::gui::panels::options::Options::from_texts(
                 Some(&format!(
                     "[VideoOptions]\nEnableFrameBufferEffects={effects}\nGraphicsDetailLevel={level}\n"
                 )),
@@ -1468,7 +1471,7 @@ mod tests {
         assert_eq!(names.len(), 3);
         for name in &names {
             assert!(
-                name.starts_with(&format!("T{}", paragon_core::frame_target::ANONYMOUS_SUFFIX)),
+                name.starts_with(&format!("T{}", paragon_core::rendering::frame_target::ANONYMOUS_SUFFIX)),
                 "{name}"
             );
         }
@@ -2344,7 +2347,7 @@ mod tests {
         assert_eq!(
             out,
             vec![PlannedValue::Literal(
-                paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START
+                paragon_core::rendering::frame_effects::lists::FOCAL_PLANE_AT_START
             )]
         );
     }
@@ -2372,7 +2375,7 @@ mod tests {
             vec![
                 PlannedValue::Width,
                 PlannedValue::Height,
-                PlannedValue::Literal(paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START),
+                PlannedValue::Literal(paragon_core::rendering::frame_effects::lists::FOCAL_PLANE_AT_START),
                 PlannedValue::Literal(0.0),
             ]
         );

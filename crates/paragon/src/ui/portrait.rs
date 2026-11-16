@@ -49,13 +49,13 @@ use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
-use paragon_core::gui_tree::Tree;
-use paragon_core::portrait::paper_moves;
-use paragon_core::portrait::{
+use paragon_core::gui::portrait::paper_moves;
+use paragon_core::gui::portrait::{
     GENDER_FEMALE, PORTRAIT_CLEAR_COLOR, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_LIGHT_PROBE, PORTRAIT_LIGHT_RIG,
     PORTRAIT_NEAR, PORTRAIT_SCENE_KEEPS_ALPHA, PORTRAIT_SIZE, Pose, TAG_PAPERDOLL, refresh_clone, rendering_moves,
     static_portrait,
 };
+use paragon_core::gui::tree::Tree;
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -121,7 +121,7 @@ fn count_compiling(cache: Res<PipelineCache>, compiling: Res<Compiling>) {
 
 struct Current {
     member: u32,
-    /// The target's name, which becomes the member's `Portrait` token (`paragon_core::portrait::setup`).
+    /// The target's name, which becomes the member's `Portrait` token (`paragon_core::gui::portrait::setup`).
     name: String,
     camera: Entity,
     /// The portrait's own scene (a root in the game's axes) and the figure in it, drawn from the creature's looks
@@ -190,7 +190,7 @@ impl Plugin for PortraitPlugin {
 }
 
 /// `GUICharGen::HandleMessage_CharGenSaveInfoMessage` (0x007371C0, core's
-/// [`paragon_core::chargen::handle_message_char_gen_save_info_message`]) where the review page's Save has come
+/// [`paragon_core::game_modes::chargen::handle_message_char_gen_save_info_message`]) where the review page's Save has come
 /// (`CharGenState::save_info_due`): the steps carried out with the game's hero folder
 /// ([`crate::save::savewrite::HeroFolder`]) in Paragon's own characters folder. The mode controller has its creation
 /// mode while the game is in it. The Saving scene is shown and closed within the one call, so it goes straight to its
@@ -206,7 +206,7 @@ fn char_gen_save_info(
     mut folder: ResMut<crate::save::savewrite::HeroFolder>,
     mut saving: Option<ResMut<crate::save::saving::Saving>>,
 ) {
-    use paragon_core::chargen::SaveInfoStep;
+    use paragon_core::game_modes::chargen::SaveInfoStep;
     if !std::mem::take(&mut chargen.save_info_due) {
         return;
     }
@@ -216,9 +216,9 @@ fn char_gen_save_info(
         .get(w.hero())
         .and_then(|h| h.strings.get("name").cloned())
         .unwrap_or_default();
-    let steps = paragon_core::chargen::handle_message_char_gen_save_info_message(
+    let steps = paragon_core::game_modes::chargen::handle_message_char_gen_save_info_message(
         w,
-        w.interface.game_mode == paragon_core::GameMode::CharGen,
+        w.interface.game_mode == paragon_core::gui::GameMode::CharGen,
         &mut folder.0,
         &players,
         || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
@@ -249,7 +249,7 @@ fn char_gen_save_info(
     }
 }
 
-/// `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0, [`paragon_core::gui_paperdoll::update_character_portrait`]) where
+/// `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0, [`paragon_core::gui::paperdoll::update_character_portrait`]) where
 /// creation's end has asked for it (`CharGenState::character_portrait_due`, 0x007FCD02): the hero's folder named where
 /// the game has none yet ([`crate::save::savewrite::HeroFolder`], the name the save writer would give it) and made in
 /// Paragon's own characters folder, and the paper creature's portrait written there as a PNG. The portrait renderer's
@@ -286,7 +286,7 @@ fn update_character_portrait(
         .get(w.hero())
         .and_then(|h| h.strings.get("name").cloned())
         .unwrap_or_default();
-    let written = paragon_core::gui_paperdoll::update_character_portrait(
+    let written = paragon_core::gui::paperdoll::update_character_portrait(
         &mut folder.0,
         &players,
         || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
@@ -312,7 +312,7 @@ fn update_character_portrait(
     }
 }
 
-/// `GUI::WriteHeroStatsXml` (0x007B8ED0, [`paragon_core::hero_stats::write_hero_stats_xml`]) where creation's end has asked
+/// `GUI::WriteHeroStatsXml` (0x007B8ED0, [`paragon_core::gui::hero_stats::write_hero_stats_xml`]) where creation's end has asked
 /// for it (`CharGenState::hero_stats_due`, 0x007FCD0D, right after the pictures at 0x007FCD02): the hero's stats saved as
 /// `<folder>.xml` in the hero's folder of Paragon's own characters folder. It runs after [`update_character_portrait`],
 /// which names and makes that folder, so the stats are read when the pictures are written. The file is opened as the
@@ -332,10 +332,10 @@ fn write_hero_stats_xml(
     let Some(install) = install else { return };
     let players = daolib_sys::save::own_characters_dir();
     let data = crate::scripting::install_data::InstallData::new(&install.0, talks.as_deref());
-    let mut functions = paragon_core::Functions::new(&mut world.0);
+    let mut functions = paragon_core::scripting::functions::Functions::new(&mut world.0);
     functions.data = Some(&data);
     let folder = folder.0.as_deref().unwrap_or_default();
-    let Some(stats) = paragon_core::hero_stats::write_hero_stats_xml(&functions, &players, folder) else {
+    let Some(stats) = paragon_core::gui::hero_stats::write_hero_stats_xml(&functions, &players, folder) else {
         return;
     };
     match std::fs::write(&stats.path, stats.file_bytes()) {
@@ -487,7 +487,7 @@ fn ask(
     // `Paperdoll.UpdatePortrait` (0x007BC6C0): the paper creature's portrait is rendered again, where there is one.
     if let Some(mut stage) = stage
         && stage.reportrait
-        && paragon_core::chargen::handle_message_update_portrait_message(&mut stage.reportrait, paper_up)
+        && paragon_core::game_modes::chargen::handle_message_update_portrait_message(&mut stage.reportrait, paper_up)
     {
         studio.asked.remove(&PAPERDOLL);
     }
@@ -740,7 +740,7 @@ fn make(
     let (tag, appearance, gender) = who(member);
     // `PortraitRenderer::Setup` (0x007F3E20): the target's name, and the clone's appearance type and gender, by which its
     // clips are found.
-    let setup = paragon_core::portrait::setup(&mut studio.counter, &tag, appearance, gender);
+    let setup = paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender);
     let female = setup.gender == GENDER_FEMALE;
     let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
     // The appearance's original type (+0x5A), which PlaceCamera compares with the type: none kept is the type itself
@@ -785,7 +785,7 @@ fn make(
             Name::new(format!("portrait figure {tag}")),
             // Turned about Z to face as PlaceCamera's SetOrientation has it (its bearing, `Vector3::ToAngle`, in degrees).
             Transform::from_rotation(Quat::from_rotation_z(
-                paragon_core::portrait::figure_facing(pose.rotation)
+                paragon_core::gui::portrait::figure_facing(pose.rotation)
                     .to_angle()
                     .to_radians(),
             )),
@@ -882,7 +882,7 @@ fn make(
 /// paperdoll's own, another's as the world draws it, else its template's in what it wears).
 pub(crate) fn sitter_look(
     install: &daolib_sys::Index,
-    world: &paragon_core::World,
+    world: &paragon_core::world::World,
     member: u32,
     paper: Option<&Paperdoll>,
 ) -> (String, Option<daolib_sys::Look>) {
@@ -926,7 +926,7 @@ fn place_camera(scene: &GlobalTransform, head: Option<Vec3>, pose: &Pose, rig: &
     let head = head.map(|head| to_scene.transform_point3(head).core());
     // The camera's place and turn in the scene's frame; the camera is handed the conjugate of its turn, whose -Z it looks
     // along and whose +Y is up, as Bevy's camera.
-    let place = paragon_core::portrait::place_camera(pose, head);
+    let place = paragon_core::gui::portrait::place_camera(pose, head);
     // The rig at (LightX, LightY, LightZ) in the scene's frame, each figure light at its own place from it.
     let lights = rig
         .lights

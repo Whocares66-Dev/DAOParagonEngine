@@ -67,7 +67,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
-use paragon_core::frame_effects::{clear_color_channels, set_clear_color};
+use paragon_core::rendering::frame_effects::{clear_color_channels, set_clear_color};
 use std::collections::HashMap;
 
 /// DistortionMask's autoclear (`da_distortion.ffx.xml`).

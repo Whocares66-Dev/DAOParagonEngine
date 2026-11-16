@@ -6,7 +6,7 @@
 //! - **The level is the creature's band**, the LodManager's (0x00C33B20; DAOLib dev/PARTY.md:529 on), which the band
 //!   pass hands each object (0x006184E0, through object slot 0x144) and its model holder stores at +0x150 (`AnimBase`
 //!   slot 0x44, 0x00A5D5D0). Paragon's band is `scripting/performer.rs`'s `lod_bands`, kept on the script world
-//!   (`paragon_core::band`), the one the AI level is made from too.
+//!   (`paragon_core::game::party::band`), the one the AI level is made from too.
 //! - **The band gives the level** by the fallback order g_modelLodOrder (0x00B03B98, via 0x00617020: a band's row,
 //!   no band taken as 0's) and the holder's unavailable levels (0x00A5CB10: holder +0x15C, with bit 1 always set):
 //!   the first of the row not unavailable. So band 0 draws level 0, band 2 level 2, band 3 level 3; level 1 is never
@@ -25,7 +25,7 @@
 //!   levels 2 and 3: `BuildAppearanceModel` (0x006C0DE0) puts their names on the holder's lists for those levels
 //!   (`AnimBase::AddLodModelName` 0x00A60B30), and `lod_file` answers no file for a name on its level's list.
 //!
-//! Who sets holder +0x15C (`CCObject::SetUnavailableLevels` 0x00695220's callers): the clones set 14 ([`paragon_core::model_node::CLONE_UNAVAILABLE_LEVELS`]:
+//! Who sets holder +0x15C (`CCObject::SetUnavailableLevels` 0x00695220's callers): the clones set 14 ([`paragon_core::rendering::model_node::CLONE_UNAVAILABLE_LEVELS`]:
 //! levels 1 to 3 unavailable), the paperdoll's (0x007B86BE, 0x007C1110), the portrait renderer's (0x007F4009, 0x007F454B), the
 //! party picker's stage (0x0076635C) and character creation's (0x007C0736); a creature leaving the party or the followers is set
 //! 0, none unavailable (`CCParty::Remove` 0x00637913, `ForScript_RemoveNonPartyFollower` 0x00631E79); `RestoreLodState`
@@ -35,7 +35,7 @@
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-use paragon_core::model_node::{level_bit, lod_of_band_unavailable};
+use paragon_core::rendering::model_node::{level_bit, lod_of_band_unavailable};
 
 pub struct ModelLodPlugin;
 
@@ -55,7 +55,7 @@ pub struct ModelLods {
     meshes: Vec<(Entity, u8)>,
     lod: usize,
     /// Whether [`show_lod`] has drawn a level yet: the model's first activation (`OnModelActivated` 0x00A5D660 in mode 0) is
-    /// the creature's load, each later change of level a swap ([`paragon_core::MODEL_LEVEL_SWAPPED`]).
+    /// the creature's load, each later change of level a swap ([`paragon_core::world::creature::MODEL_LEVEL_SWAPPED`]).
     activated: bool,
 }
 
@@ -108,7 +108,7 @@ impl ModelLods {
 /// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed. A change after the
 /// first is the exe's model of another level taking over (`AnimModelLods::ActivatePendingModel` 0x00A68910 ->
 /// `AnimBase::OnModelActivated` 0x00A5D660 in mode 1), which calls back `CCCreature::OnModelLoaded` (0x006C04C0,
-/// [`paragon_core::on_model_loaded`]): `SetAppearance` (0x006C1400) hangs the callback on every creature's model (0x006C1565).
+/// [`paragon_core::world::creature::on_model_loaded`]): `SetAppearance` (0x006C1400) hangs the callback on every creature's model (0x006C1565).
 ///
 /// `AnimBaseWield::LodLevelFromBand` (slot 0x44, 0x00A669C0) is this over a body with held items: the base slot's choice
 /// (CALL 0x00A5D5D0 at 0x00A669CF) and, only where it answers a changed level (0x00A669D8), the reload of the main and the
@@ -137,7 +137,10 @@ fn show_lod(
         // (`ForceModelLevel` 0x007CD160, core's `force_model_level`).
         let forced = cut_figures.get(of.0).ok().and_then(|f| f.level);
         let lod = forced.unwrap_or_else(|| {
-            lod_of_band_unavailable(object.and_then(|o| paragon_core::band(&world.0, o.0)), unavailable) // CALL 0x00A5CB10 at 0x00A5D5D5
+            lod_of_band_unavailable(
+                object.and_then(|o| paragon_core::game::party::band(&world.0, o.0)),
+                unavailable,
+            ) // CALL 0x00A5CB10 at 0x00A5D5D5
         });
         // `GetModelLodLevel` (0x00695DE0) as the world's effects ask it (`World::model_levels`, `ShouldStartEffectVisual` 0x007C4A60).
         if let Some(o) = object
@@ -164,7 +167,11 @@ fn show_lod(
         }
     }
     for object in swapped {
-        paragon_core::on_model_loaded(&mut world.0, object, paragon_core::MODEL_LEVEL_SWAPPED); // CALL [+0x160] at 0x00A5D6A7
+        paragon_core::world::creature::on_model_loaded(
+            &mut world.0,
+            object,
+            paragon_core::world::creature::MODEL_LEVEL_SWAPPED,
+        ); // CALL [+0x160] at 0x00A5D6A7
     }
 }
 
@@ -190,7 +197,7 @@ mod tests {
             let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
             let here = w.get(w.hero()).unwrap().area;
             w.add(
-                paragon_core::ObjectType::Creature,
+                paragon_core::world::ObjectType::Creature,
                 "wielder",
                 "",
                 here,
@@ -223,7 +230,7 @@ mod tests {
 
     impl Fixture {
         fn band(&mut self, band: i32) {
-            paragon_core::set_band(
+            paragon_core::game::party::set_band(
                 &mut self.app.world_mut().resource_mut::<ScriptWorld>().0,
                 self.object,
                 Some(band),

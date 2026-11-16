@@ -1,6 +1,6 @@
 //! The game's plots, for the scripts (paragon-core's plots.rs): every `.plo` the install has,
 //! read by core (plot::PlotOf) once, on the first plot asked for, keyed by GUID as the files give it, and found as
-//! `PlotManager::FindPlot` finds one (paragon_core::find_plot: the GUID, else the resref, each exact). The plots are the
+//! `PlotManager::FindPlot` finds one (paragon_core::world::plots::find_plot: the GUID, else the resref, each exact). The plots are the
 //! game's files and never change while it runs. A plot's flag is read and set here as the engine does for a conversation's
 //! conditions and actions.
 
@@ -9,8 +9,8 @@ use std::sync::{Arc, OnceLock};
 
 use super::ScriptCache;
 use bevy::log::{info, warn};
-use paragon_core::sorted;
-use paragon_core::{PlotData, PlotFlagData};
+use paragon_core::world::plots::sorted;
+use paragon_core::world::plots::{PlotData, PlotFlagData};
 
 /// The plot manager's plots as its load took them (`PlotManager::LoadPlotResources` 0x0075DB80).
 struct Plots {
@@ -27,15 +27,15 @@ static PLOTS: OnceLock<Plots> = OnceLock::new();
 /// (or has only in an add-in it can't read).
 pub fn plot(install: &daolib_sys::Index, name: &str) -> Option<Arc<PlotData>> {
     let plots = PLOTS.get_or_init(|| read(install));
-    paragon_core::find_plot(&plots.held, name).cloned()
+    paragon_core::world::plots::find_plot(&plots.held, name).cloned()
 }
 
 /// `PlotManager::LoadPlotResources` (0x0075DB80), the resources' part: every resource of type PLO in the order the resource
 /// manager lists them (`ListNames` 0x004C56B0 at 0x0075DC4F, `Index::listed_files`), one that cannot be had skipped
-/// (`Resources::Find` answering none, 0x0075DCE1), each plot taken or not as [`paragon_core::load_plot_resources_takes`] rules.
+/// (`Resources::Find` answering none, 0x0075DCE1), each plot taken or not as [`paragon_core::world::plots::load_plot_resources_takes`] rules.
 fn read(install: &daolib_sys::Index) -> Plots {
     let names = install
-        .listed_files(paragon_core::PLOT_RESOURCE_EXTENSION)
+        .listed_files(paragon_core::world::plots::PLOT_RESOURCE_EXTENSION)
         .unwrap_or_else(|e| {
             warn!("plots: the resources are not listed: {e}");
             Vec::new()
@@ -56,7 +56,7 @@ fn read(install: &daolib_sys::Index) -> Plots {
             }
         };
         // `PlotManager::LoadPlotResources` (0x0075DB80): a copy of a plot already held is taken only by its own resource.
-        if !paragon_core::load_plot_resources_takes(&plots, name, &plot.guid, &plot.resref) {
+        if !paragon_core::world::plots::load_plot_resources_takes(&plots, name, &plot.guid, &plot.resref) {
             continue;
         }
         let data = Arc::new(PlotData {
@@ -102,7 +102,7 @@ pub fn all(install: &daolib_sys::Index) -> &'static [Arc<PlotData>] {
 /// answer, the script run as the hero with `owner` as the event's object 0 (paragon-core's
 /// plots.rs, after DAOLib dev/PLOTS.md).
 pub fn plot_flag(
-    world: &mut paragon_core::World,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
@@ -116,7 +116,7 @@ pub fn plot_flag(
 /// A plot's flag set as the engine sets it for a conversation's action (0x007F0560): the plot's
 /// script told first, then a stored flag kept.
 pub fn set_plot_flag(
-    world: &mut paragon_core::World,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
@@ -137,8 +137,8 @@ pub fn set_plot_flag(
 /// name the PlotName; each plot of the group type (14) a plot group; then the codex sorted (`SortCodexEntries` 0x006F5750).
 /// The entries and groups arrive in the order the plots were taken from the listed resources ([`read`]), a plot taken twice
 /// arriving twice; the sort (`CodexEntryNameLess`, 0x006EE640) then orders the entries by resref.
-pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys::Index) {
-    let table = paragon_core::CODEX_GROUP_TABLE;
+pub(crate) fn fill_journal(world: &mut paragon_core::world::World, install: &daolib_sys::Index) {
+    let table = paragon_core::world::codex::CODEX_GROUP_TABLE;
     let rows = install.worksheet_rows(table).unwrap_or_default();
     let int = |row: i32, column: u32| {
         install
@@ -147,22 +147,22 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
             .and_then(|c| c.number())
             .map(|n| n as i64)
     };
-    world.journal.codex = paragon_core::Codex::journal(rows.iter().map(|&row| {
+    world.journal.codex = paragon_core::world::codex::Codex::journal(rows.iter().map(|&row| {
         (
-            int(row, paragon_core::CODEX_GROUP_SET_COLUMN).map(|n| n as i32),
-            int(row, paragon_core::CODEX_GROUP_NAME_COLUMN).map(|n| n as u32),
+            int(row, paragon_core::world::codex::CODEX_GROUP_SET_COLUMN).map(|n| n as i32),
+            int(row, paragon_core::world::codex::CODEX_GROUP_NAME_COLUMN).map(|n| n as u32),
         )
     }));
     let types = codex_rows(install);
     let plots = PLOTS.get_or_init(|| read(install));
-    paragon_core::load_plot_resources(&mut world.journal, &types, &plots.taken);
+    paragon_core::world::plots::load_plot_resources(&mut world.journal, &types, &plots.taken);
 }
 
 /// A load's codex (`PlotManager::Load` 0x0075E300): each codex plot's stored flags 0 to 127 replayed with their journal texts,
 /// Updated exactly where the save's unread list (PLMR 0x4089) names the entry (core's `plot_manager_load`).
-pub(crate) fn load_codex(world: &mut paragon_core::World, install: &daolib_sys::Index, saved_unread: &[String]) {
+pub(crate) fn load_codex(world: &mut paragon_core::world::World, install: &daolib_sys::Index, saved_unread: &[String]) {
     let types = codex_rows(install);
-    paragon_core::plot_manager_load(world, &types, all(install), saved_unread);
+    paragon_core::world::plots::plot_manager_load(world, &types, all(install), saved_unread);
 }
 
 /// The rows of plottypes that are codex types (IsCodex, `Plots::IsCodexType` 0x0075BCB0).

@@ -5,8 +5,8 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{ItemInt, ItemText};
-use paragon_core::World;
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
+use paragon_core::world::World;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -101,10 +101,10 @@ pub(crate) fn worksheet_named(install: &daolib_sys::Index, name: &str) -> Option
 pub fn with_install_data<T>(
     world: &mut World,
     install: &daolib_sys::Index,
-    call: impl FnOnce(&mut paragon_core::Functions<'_>) -> T,
+    call: impl FnOnce(&mut paragon_core::scripting::functions::Functions<'_>) -> T,
 ) -> T {
     let data = InstallData::new(install, None);
-    let mut functions = paragon_core::Functions::new(world);
+    let mut functions = paragon_core::scripting::functions::Functions::new(world);
     functions.data = Some(&data);
     let answer = call(&mut functions);
     for line in functions.log.drain(..) {
@@ -117,21 +117,21 @@ pub fn with_install_data<T>(
 /// No script runs.
 pub fn give_placeable_items(world: &mut World, install: &daolib_sys::Index, placeable: u32, utp: &str) {
     let data = InstallData::new(install, None);
-    let mut functions = paragon_core::Functions::new(world);
+    let mut functions = paragon_core::scripting::functions::Functions::new(world);
     functions.data = Some(&data);
-    paragon_core::give_placeable_items(&mut functions, placeable, utp);
+    paragon_core::game::items::give_placeable_items(&mut functions, placeable, utp);
 }
 
-/// A dead creature's lootable body bag ([`paragon_core::lootable_body_bag`]) with the install's state controllers.
+/// A dead creature's lootable body bag ([`paragon_core::game::items::loot::lootable_body_bag`]) with the install's state controllers.
 pub(crate) fn lootable_body_bag(world: &World, install: &daolib_sys::Index, creature: u32) -> Option<u32> {
     let data = InstallData::new(install, None);
-    paragon_core::lootable_body_bag(world, Some(&data), creature)
+    paragon_core::game::items::loot::lootable_body_bag(world, Some(&data), creature)
 }
 
 /// Whether a placeable's state blocks sight (its state controller's BlockVis): none where it has no
 /// controller. A door's collision follows it (0x0074D350, ground.rs).
 pub(crate) fn placeable_blocks(install: &daolib_sys::Index, appearance: i32, state: i32) -> Option<bool> {
-    use paragon_core::Data;
+    use paragon_core::world::game::Data;
     InstallData::new(install, None)
         .placeable_state(appearance, state)
         .map(|r| r[6] != 0)
@@ -141,7 +141,12 @@ impl<'a> InstallData<'a> {
     /// The length and the width of a prj_base row's model (`CProjectile::LoadModel` 0x007E7390).
     fn projectile_box(&self, projectile: i32) -> Option<(f32, f32)> {
         let name = self
-            .cell(paragon_core::PROJECTILES_TABLE, "ModelName", projectile, "")?
+            .cell(
+                paragon_core::game::combat::ability::PROJECTILES_TABLE,
+                "ModelName",
+                projectile,
+                "",
+            )?
             .text()?
             .trim()
             .to_ascii_lowercase();
@@ -210,7 +215,7 @@ impl<'a> InstallData<'a> {
     }
 }
 
-impl paragon_core::Data for InstallData<'_> {
+impl paragon_core::world::game::Data for InstallData<'_> {
     /// The add-ins' list scripts table (`M2DA::M2DA(L"PRCSCR_")`, 0x006FBA00): every prcscr_*.gda the game has, in the
     /// order it lists them (core's SortFiles, through the shim), merged as the engine merges a table (DAOLib dev/FILES.md,
     /// "Which row"): of one ID the first file's row, a file without an ID column taking no part (0x004ECA10), the rows
@@ -323,15 +328,20 @@ impl paragon_core::Data for InstallData<'_> {
 
     /// A placeable's patch for a state, from its appearance's `.pwk` (no stamps test: `CCPlaceable::Covers` 0x0074DC40 reads
     /// +0x690 whatever +0x6D8 holds).
-    fn walk_patch(&self, appearance: i32, state: i32) -> Option<paragon_core::movement::walkgrid::WalkPatch> {
+    fn walk_patch(&self, appearance: i32, state: i32) -> Option<paragon_core::ai::movement::walkgrid::WalkPatch> {
         let patches = crate::world::doors::patches_of(self.install, appearance)?;
-        patches.get(paragon_core::doors::patch_index(state)?).cloned()
+        patches.get(paragon_core::world::doors::patch_index(state)?).cloned()
     }
 
     /// The transition animation [from][to] of a placeable's state controller (`GetTransitionAnimation`, asked by
     /// `ForScript_SetPlaceableState` 0x0074F9D0) and whether its clip loops by the node's flag in the placeable's own blend tree
     /// (`~flags & 1`; a clip it has no node for, `Some(None)`); core's `animation::is_animation_looping` decides from it.
-    fn placeable_transition(&self, appearance: i32, from: i32, to: i32) -> Option<paragon_core::PlaceableTransition> {
+    fn placeable_transition(
+        &self,
+        appearance: i32,
+        from: i32,
+        to: i32,
+    ) -> Option<paragon_core::world::game::PlaceableTransition> {
         let (controller, tree) = crate::world::doors::controller_of(self.install, appearance)?;
         let animation = crate::world::doors::animation_of(self.install, &controller, from, to)?;
         let tree = if tree.ends_with(".anb") {
@@ -339,7 +349,7 @@ impl paragon_core::Data for InstallData<'_> {
         } else {
             format!("{tree}.anb")
         };
-        Some(paragon_core::PlaceableTransition {
+        Some(paragon_core::world::game::PlaceableTransition {
             animation,
             tree_loops: self
                 .install
@@ -368,21 +378,21 @@ impl paragon_core::Data for InstallData<'_> {
         else {
             return Vec::new();
         };
-        let nodes: Vec<paragon_core::ModelNode> = model
+        let nodes: Vec<paragon_core::world::objects::placeables::ModelNode> = model
             .nodes()
             .iter()
-            .map(|node| paragon_core::ModelNode {
+            .map(|node| paragon_core::world::objects::placeables::ModelNode {
                 parent: node.parent,
-                use_point: node.kind == paragon_core::USE_POINT_NODE,
+                use_point: node.kind == paragon_core::world::objects::placeables::USE_POINT_NODE,
                 translation: CoreVec3::from_array(node.translation),
                 rotation: paragon_core::math::Quat::from_array(node.rotation),
                 scale: node.scale,
             })
             .collect();
-        paragon_core::use_points_of_model(&nodes)
+        paragon_core::world::objects::placeables::use_points_of_model(&nodes)
     }
 
-    fn plot(&self, plot: &str) -> Option<Arc<paragon_core::PlotData>> {
+    fn plot(&self, plot: &str) -> Option<Arc<paragon_core::world::plots::PlotData>> {
         super::plots::plot(self.install, plot)
     }
 
@@ -414,11 +424,11 @@ impl paragon_core::Data for InstallData<'_> {
             .map(|g| g.attack_sight(from.to_array(), to.to_array(), ignore, end.to_array(), mask))
     }
 
-    fn room_views(&self, world: &paragon_core::World, a: u32, b: u32) -> Option<bool> {
+    fn room_views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> Option<bool> {
         crate::movement::ground::current().map(|g| g.views(world, a, b))
     }
 
-    fn rooms_seen(&self, world: &paragon_core::World, id: u32) -> Option<paragon_core::RoomMask> {
+    fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> Option<paragon_core::world::rooms::RoomMask> {
         crate::movement::ground::current().map(|g| g.rooms_seen(world, id))
     }
 
@@ -435,7 +445,7 @@ impl paragon_core::Data for InstallData<'_> {
         &self,
         from: CoreVec3,
         to: CoreVec3,
-        mover: paragon_core::movement::walkgrid::Mover,
+        mover: paragon_core::ai::movement::walkgrid::Mover,
     ) -> Option<bool> {
         // `MovementPath::Direct(1, 1)` (0x00A626F0 over `CanWalkStraight` 0x00A46710): both flags set.
         crate::movement::walk::current().map(|grid| grid.direct_flagged(from, to, mover, true, true))
@@ -446,8 +456,8 @@ impl paragon_core::Data for InstallData<'_> {
         at: CoreVec3,
         min_radius: f32,
         max_radius: f32,
-        probe: &paragon_core::SafeProbe,
-    ) -> Option<paragon_core::SafeSearch> {
+        probe: &paragon_core::world::placement::SafeProbe,
+    ) -> Option<paragon_core::world::placement::SafeSearch> {
         // `PartyFollow::SlotLocation`'s call (0x007607CD): reachable 1, snap 0; IsFree's radius the default mover's, as
         // `safe_spot` takes it.
         crate::movement::walk::current().map(|grid| {
@@ -456,7 +466,7 @@ impl paragon_core::Data for InstallData<'_> {
                 at.to_array(),
                 min_radius,
                 max_radius,
-                paragon_core::movement::walkgrid::Mover::default().stamp_radius(),
+                paragon_core::ai::movement::walkgrid::Mover::default().stamp_radius(),
                 true,
                 false,
                 probe,
@@ -468,11 +478,12 @@ impl paragon_core::Data for InstallData<'_> {
         &self,
         at: CoreVec3,
         max_radius: f32,
-        probe: &paragon_core::SafeProbe,
+        probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<Option<CoreVec3>> {
         match self.safe_search(at, max_radius, probe)? {
-            paragon_core::SafeSearch::Found(spot) => Some(Some(spot)),
-            paragon_core::SafeSearch::Stopped(_) | paragon_core::SafeSearch::Nothing => Some(None),
+            paragon_core::world::placement::SafeSearch::Found(spot) => Some(Some(spot)),
+            paragon_core::world::placement::SafeSearch::Stopped(_)
+            | paragon_core::world::placement::SafeSearch::Nothing => Some(None),
         }
     }
 
@@ -480,8 +491,8 @@ impl paragon_core::Data for InstallData<'_> {
         &self,
         at: CoreVec3,
         max_radius: f32,
-        probe: &paragon_core::SafeProbe,
-    ) -> Option<paragon_core::SafeSearch> {
+        probe: &paragon_core::world::placement::SafeProbe,
+    ) -> Option<paragon_core::world::placement::SafeSearch> {
         // Reachable 1: the callers through here are a safe SetPosition, a jump and GETSAFELOCATION.
         crate::movement::walk::current().map(|grid| {
             crate::movement::walk::get_safe_location(&grid, at.to_array(), max_radius, probe.half, true, probe)
@@ -493,7 +504,7 @@ impl paragon_core::Data for InstallData<'_> {
         at: CoreVec3,
         max_radius: f32,
         toward: Option<CoreVec2>,
-        probe: &paragon_core::SafeProbe,
+        probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<Option<CoreVec3>> {
         crate::movement::walk::current().map(|grid| {
             crate::movement::walk::safe_spot(&grid, at.to_array(), max_radius, false, toward.glam(), probe)
@@ -501,7 +512,7 @@ impl paragon_core::Data for InstallData<'_> {
         })
     }
 
-    fn location_safe(&self, at: CoreVec3, probe: &paragon_core::SafeProbe) -> Option<bool> {
+    fn location_safe(&self, at: CoreVec3, probe: &paragon_core::world::placement::SafeProbe) -> Option<bool> {
         crate::movement::walk::current()
             .map(|grid| crate::movement::walk::is_location_safe(&grid, at.to_array(), probe))
     }
@@ -510,7 +521,11 @@ impl paragon_core::Data for InstallData<'_> {
         crate::movement::ground::current().map(|g| g.overlaps_capsule(feet.to_array(), radius, height, above))
     }
 
-    fn controllers_overlap(&self, a: paragon_core::Placed, b: paragon_core::Placed) -> Option<bool> {
+    fn controllers_overlap(
+        &self,
+        a: paragon_core::world::placement::Placed,
+        b: paragon_core::world::placement::Placed,
+    ) -> Option<bool> {
         Some(crate::movement::ground::controller_geometry(a).overlaps(crate::movement::ground::controller_geometry(b)))
     }
 
@@ -546,7 +561,12 @@ impl paragon_core::Data for InstallData<'_> {
     /// at 0x007E746D) reads the ModelName's .mmh, as [`Self::projectile_box`] does first.
     fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
         let name = self
-            .cell(paragon_core::PROJECTILES_TABLE, "ModelName", projectile, "")?
+            .cell(
+                paragon_core::game::combat::ability::PROJECTILES_TABLE,
+                "ModelName",
+                projectile,
+                "",
+            )?
             .text()?
             .trim()
             .to_ascii_lowercase();
@@ -625,7 +645,7 @@ impl paragon_core::Data for InstallData<'_> {
     /// Appearance Data/Appearance_Type, a placeable's Appearance) and its perception range
     /// (ranges.gda's PrimaryRange at its PerceptionClass); a creature's `humanoid`
     /// state as `body_states` gives a placed one's.
-    fn object_template(&self, resref: &str) -> Option<paragon_core::ObjectTemplate> {
+    fn object_template(&self, resref: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
         let t = crate::world::area::template_script(self.install, resref)?;
         let bytes = self.install.read(resref).ok()?;
         let creature = resref.ends_with(".utc");
@@ -655,7 +675,7 @@ impl paragon_core::Data for InstallData<'_> {
         if creature && appearance > 0 {
             state.extend(body_states(self.install, appearance));
         }
-        Some(paragon_core::ObjectTemplate {
+        Some(paragon_core::world::game::ObjectTemplate {
             tag: tag.unwrap_or_default(),
             script: t.script,
             locals: t.locals,
@@ -673,7 +693,7 @@ impl paragon_core::Data for InstallData<'_> {
     }
 
     /// A store's `.utm`: its values and stock (area.rs reads it; paragon-core's store.rs makes the store from it).
-    fn store_template(&self, resref: &str) -> Option<paragon_core::StoreTemplate> {
+    fn store_template(&self, resref: &str) -> Option<paragon_core::game::store::StoreTemplate> {
         crate::world::area::store_template(self.install, resref)
     }
 
@@ -681,7 +701,7 @@ impl paragon_core::Data for InstallData<'_> {
 
     /// An item's `.uti`: its base item, material type, stack, tag, cost, flags, ability, script
     /// and VarTable (its name, a LocString, not read yet).
-    fn item_template(&self, resref: &str) -> Option<paragon_core::ItemTemplate> {
+    fn item_template(&self, resref: &str) -> Option<paragon_core::game::items::ItemTemplate> {
         let name = format!("{resref}.uti");
         let file = self
             .install
@@ -693,7 +713,7 @@ impl paragon_core::Data for InstallData<'_> {
         // 0x00757626) and its power with the default 0 (`PUSH 0x0` at 0x0075763D), by the labels at 0x00B1C840 and
         // 0x00B1C834, strings its code does not hold. The template is given those two defaults, for which the load adds
         // no property (0x00757657), whatever the file has (left: `make_item`'s doc, crates/core/src/items/inventory.rs).
-        let on_hit = (paragon_core::NO_ON_HIT_PROPERTY, 0);
+        let on_hit = (paragon_core::game::items::NO_ON_HIT_PROPERTY, 0);
         // Each entry's PropertyID and PropertyPower read with the default -1 (`PUSH -0x1` at 0x0075775E and 0x00757776 in
         // `CCItem::ReadFields` 0x007572D0): an entry without either is passed over by the load (0x007577A0).
         let properties: Vec<(i32, i32)> = file
@@ -703,7 +723,7 @@ impl paragon_core::Data for InstallData<'_> {
             .collect();
         let base_item = int(ItemInt::BaseItem).unwrap_or(0);
         let material = int(ItemInt::Material).unwrap_or(0);
-        Some(paragon_core::ItemTemplate {
+        Some(paragon_core::game::items::ItemTemplate {
             base_item,
             variation: int(ItemInt::ModelVariation).unwrap_or(0),
             material,
@@ -731,13 +751,13 @@ impl paragon_core::Data for InstallData<'_> {
     /// A creature's `.utc` items: each Equip_ItemList entry's slot its struct ID, its set its
     /// SetNumber; the ItemList's in the backpack. An entry's `.uti` is its TemplateResRef, else
     /// its InventoryRes.
-    fn creature_items(&self, resref: &str) -> Option<paragon_core::TemplateItems> {
+    fn creature_items(&self, resref: &str) -> Option<paragon_core::game::items::TemplateItems> {
         let file = self
             .install
             .read(&format!("{resref}.utc"))
             .and_then(|b| daolib_sys::Creature::parse(&b))
             .ok()?;
-        Some(paragon_core::TemplateItems {
+        Some(paragon_core::game::items::TemplateItems {
             equipped: template_item_list(file.equipped()),
             backpack: template_item_list(file.carried()),
         })
@@ -745,7 +765,7 @@ impl paragon_core::Data for InstallData<'_> {
 
     /// A placeable's `.utp` items: its ItemList, read as a creature's is (the exe's one list loader,
     /// 0x00761ec0, serves both).
-    fn placeable_items(&self, resref: &str) -> Vec<paragon_core::TemplateItem> {
+    fn placeable_items(&self, resref: &str) -> Vec<paragon_core::game::items::TemplateItem> {
         self.install
             .read(&format!("{resref}.utp"))
             .and_then(|b| daolib_sys::Placeable::parse(&b))
@@ -794,7 +814,7 @@ fn model_extent(
     axis: usize,
 ) -> f32 {
     let mut places: Vec<Mat4> = Vec::with_capacity(nodes.len());
-    let mut boxes: Vec<paragon_core::scene_object::NodeBox> = Vec::new();
+    let mut boxes: Vec<paragon_core::rendering::scene_object::NodeBox> = Vec::new();
     for node in nodes {
         let local = Mat4::from_scale_rotation_translation(
             Vec3::splat(node.scale),
@@ -809,7 +829,7 @@ fn model_extent(
         places.push(place);
         // Only a mesh node takes part (its slot 0x1C answers 1, 0x0054927D); one with no box is passed over.
         if let Some(mesh) = node.mesh.as_ref() {
-            boxes.push(paragon_core::scene_object::NodeBox {
+            boxes.push(paragon_core::rendering::scene_object::NodeBox {
                 bounds: bounds_of(&mesh.chunk)
                     .map(|(low, high)| (CoreVec3::from_array(low), CoreVec3::from_array(high))),
                 world_translation: place.w_axis.truncate().core(),
@@ -817,16 +837,16 @@ fn model_extent(
         }
     }
     // The model's own frame: the object's place is its origin.
-    let (low, high) = paragon_core::scene_object::bounds_from_mesh_nodes(CoreVec3::ZERO, &boxes);
+    let (low, high) = paragon_core::rendering::scene_object::bounds_from_mesh_nodes(CoreVec3::ZERO, &boxes);
     high.to_array()[axis] - low.to_array()[axis]
 }
 
-fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_core::TemplateItem> {
+fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_core::game::items::TemplateItem> {
     entries
         .into_iter()
         .filter_map(|e| {
             let resref = e.template.filter(|r| !r.is_empty())?;
-            Some(paragon_core::TemplateItem {
+            Some(paragon_core::game::items::TemplateItem {
                 resref: resref.to_ascii_lowercase(),
                 stack: e.stack_size.map(|v| v as i32),
                 slot: e.id as i32,
@@ -937,7 +957,7 @@ mod death_loot_tests {
     /// "Activating with an animation queues a Wait").
     #[test]
     fn the_installs_difficulty_and_animation_lengths() {
-        use paragon_core::Data as _;
+        use paragon_core::world::game::Data as _;
         let Some(index) = crate::test_support::install() else {
             return;
         };
@@ -963,7 +983,7 @@ mod death_loot_tests {
     /// length of 0.9126 m, the box of its chunks along Y (`LoadModel` 0x007E7390). The value is the point.
     #[test]
     fn the_arrows_length_is_what_vanilla_embeds_it_by() {
-        use paragon_core::Data as _;
+        use paragon_core::world::game::Data as _;
         let Some(index) = crate::test_support::install() else {
             return;
         };

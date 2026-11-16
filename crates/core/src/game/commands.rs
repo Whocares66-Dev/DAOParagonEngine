@@ -9,10 +9,10 @@
 //! A location is ENGINE_STRUCTURE_1: an area, a position and a facing.
 
 use crate::math::{Vec2, Vec3};
-pub(crate) mod animation;
+pub mod animation;
 pub(crate) mod functions;
 pub mod interact;
-pub(crate) mod queue;
+pub mod queue;
 pub mod saved;
 
 #[cfg(test)]

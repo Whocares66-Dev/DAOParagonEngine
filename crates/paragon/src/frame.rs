@@ -143,8 +143,8 @@ pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
 /// manager's own byte, which the world clocks' changes set (`World::set_world_clocks_stopped`, 0x005D5540, reached from the
 /// game's pause and a cutscene's hold) and character creation clears with the clock stopped.
 pub fn step_time_scale(
-    scale: &mut paragon_core::time_scale::TimeScale,
-    animations: &paragon_core::time_scale::AnimationPause,
+    scale: &mut paragon_core::app::time_scale::TimeScale,
+    animations: &paragon_core::app::time_scale::AnimationPause,
     time: &mut Time<Virtual>,
     real: f32,
 ) -> f32 {
@@ -154,7 +154,7 @@ pub fn step_time_scale(
     if current >= 0.0 && time.relative_speed() != current {
         set_world_speed(time, current);
     }
-    paragon_core::time_scale::animation_step(real, current, animations.paused())
+    paragon_core::app::time_scale::animation_step(real, current, animations.paused())
 }
 
 /// The clip systems' `Time` is the animation clock's for the frame: the step `FrameStep` gives `AnimationManager::Update`
@@ -175,7 +175,7 @@ fn animation_time_out(mut time: ResMut<Time>, mut kept: ResMut<WorldTime>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::time_scale::{AnimationPause, TimeScale};
+    use paragon_core::app::time_scale::{AnimationPause, TimeScale};
     use std::time::Duration;
 
     #[derive(Resource, Default)]
@@ -368,7 +368,7 @@ mod tests {
 
         // Held (a cutscene): the clock goes on and the world's time does not.
         let (mut clock, mut real) = clocks();
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         frame(&mut clock, &mut real, 16_000);
         world.tick(clock.elapsed_secs_f64());
         let stood = world.now;
@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn the_worlds_steps_add_up_to_its_total() {
         let (mut clock, mut real) = clocks();
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let mut total = Duration::ZERO;
         for micros in [16_000, 250_000, 8_000] {
             total += frame(&mut clock, &mut real, micros);

@@ -4,12 +4,12 @@
 
 use super::{ScriptCache, ScriptWorld, event_now};
 use bevy::prelude::*;
-use paragon_core::chargen::{CharGenEnd, CharGenEndStep};
+use paragon_core::game_modes::chargen::{CharGenEnd, CharGenEndStep};
 
 #[allow(unused_imports)] // the interface (feature `ruffle`) names the choices through this path
-use paragon_core::chargen::{CHOICES, Chargen};
+use paragon_core::game_modes::chargen::{CHOICES, Chargen};
 
-// A character made as the character creation screen makes one is `paragon_core::chargen::Chargen`: what the choices are
+// A character made as the character creation screen makes one is `paragon_core::game_modes::chargen::Chargen`: what the choices are
 // and the events they make; these run them on the script world.
 
 pub fn make_character(
@@ -56,7 +56,7 @@ pub fn chargen_event_on(
     strings: Vec<String>,
 ) -> Result<Vec<String>, String> {
     let module = world.0.module();
-    let mut e = paragon_core::EventData::new(kind);
+    let mut e = paragon_core::scripting::events::EventData::new(kind);
     e.creator = module;
     e.target = module;
     e.objects = vec![creature];
@@ -77,7 +77,7 @@ pub fn finish_character(
     let module = world.0.module();
     let hero = world.0.hero();
     let steps = c.finishing().into_iter().map(|(kind, ints, strings)| {
-        let mut e = paragon_core::EventData::new(kind);
+        let mut e = paragon_core::scripting::events::EventData::new(kind);
         e.creator = module;
         e.target = module;
         e.objects = vec![hero];
@@ -116,17 +116,17 @@ pub fn end_character(
         // (`RestoreState` 0x006A8AC0's SetFollowerState(hero, 1) after `CreateHero` 0x0069D910's template load), not at
         // creation's end: `CreateHeroFromChargen` 0x0069DF10, whose 0x0069E015 this was taken from, is an import's alone (its
         // one caller `ImportHeroFromSave`, 0x006D19E4). Where creation's figure was dressed (stage.rs) the join is made already.
-        paragon_core::join_new_game(&mut world.0);
+        paragon_core::game::party::join_new_game(&mut world.0);
         // The party's hero set (`CCParty::SetHero` 0x00630240): its first name, and the dog's by the hero's background.
         let data = super::install_data::InstallData::new(install, talks);
         let hero = world.0.hero();
-        paragon_core::set_party_hero(&mut world.0, Some(&data), hero);
+        paragon_core::game::party::names::set_hero(&mut world.0, Some(&data), hero);
     };
     char_gen_end(world, install, cache, talks, message, paperdoll, after_event, host)
 }
 
 /// `GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90) on the script world: the steps of
-/// [`paragon_core::chargen::handle_message_char_gen_end_message`] run in order, `after_event` right after the CHARGEN_END
+/// [`paragon_core::game_modes::chargen::handle_message_char_gen_end_message`] run in order, `after_event` right after the CHARGEN_END
 /// event. `paperdoll` is whether the creation screen is up with its paperdoll. The event and the drain are run here; every
 /// other step is given to `host` at its turn, which has the screen's: the loading mode creation's end asks for (the front
 /// end left for the game; the area loaded is the one the drained events ask for, `MODULE_CHARGEN_DONE`'s
@@ -150,7 +150,8 @@ pub fn char_gen_end(
     // stats (0x007FCC99 to 0x007FCD0D), and its drain at 0x007FCD12 is reached either way. The client is made with the
     // object, so it is passed as present.
     let save_game = true;
-    let steps = paragon_core::chargen::handle_message_char_gen_end_message(&world.0, message, save_game, paperdoll);
+    let steps =
+        paragon_core::game_modes::chargen::handle_message_char_gen_end_message(&world.0, message, save_game, paperdoll);
     let mut after_event = Some(after_event);
     let mut log = Vec::new();
     let mut failed = None;
@@ -174,7 +175,7 @@ pub fn char_gen_end(
                     cache: &mut cache.0,
                 };
                 let data = super::install_data::InstallData::new(install, talks);
-                log.extend(paragon_core::dispatch(&mut world.0, &mut scripts, Some(&data)).log);
+                log.extend(paragon_core::scripting::events::dispatch(&mut world.0, &mut scripts, Some(&data)).log);
             }
             other => host(&other),
         }
@@ -248,7 +249,7 @@ pub fn auto_level_party(
     }
     for creature in std::mem::take(&mut world.0.interface.auto_level_requests) {
         let module = world.0.module();
-        let event = paragon_core::chargen::handle_message_auto_level_up_message(module, creature);
+        let event = paragon_core::game_modes::chargen::handle_message_auto_level_up_message(module, creature);
         match event_now(&mut world, &install.0, &mut cache, talks.as_deref(), module, event) {
             Ok(_) => info!("auto level-up on entering explore: {creature}"),
             Err(e) => warn!("auto level-up of {creature}: {e}"),
@@ -284,12 +285,12 @@ mod chargen_tests {
             cache: &mut cache.0,
         };
         let data = InstallData::new(&install, None);
-        paragon_core::dispatch(&mut world.0, &mut scripts, Some(&data));
+        paragon_core::scripting::events::dispatch(&mut world.0, &mut scripts, Some(&data));
         Some((world, install))
     }
 
     fn base(world: &ScriptWorld, property: i32) -> f32 {
-        paragon_core::property(&world.0, world.0.hero(), property, 2)
+        paragon_core::world::properties::property(&world.0, world.0.hero(), property, 2)
     }
 
     /// What a made hero is, to compare.
@@ -371,7 +372,7 @@ mod chargen_tests {
             start: w.area_transition.clone(),
             name: o.strings.get("name").cloned().unwrap_or_default(),
             tag: o.tag.clone(),
-            party: paragon_core::party_members(w),
+            party: paragon_core::game::party::members(w),
             appearance: o.appearance,
         }
     }
@@ -540,14 +541,14 @@ mod chargen_tests {
             // The backpack's items' abilities, from their templates, are the hero's type-4 list.
             let mut abilities = o.abilities.clone();
             {
-                use paragon_core::Data;
+                use paragon_core::world::game::Data;
                 let data = InstallData::new(&install, None);
                 abilities.extend(
                     o.backpack
                         .iter()
                         .filter_map(|(resref, _)| data.item_template(resref))
                         .map(|t| t.ability)
-                        .filter(|&a| paragon_core::has_item_ability(a)),
+                        .filter(|&a| paragon_core::game::items::can_use::has_item_ability(a)),
                 );
             }
             abilities.sort_unstable();

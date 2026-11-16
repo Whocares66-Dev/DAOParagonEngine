@@ -7,7 +7,7 @@ use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::render::state::Draw;
 pub(crate) use crate::render::state::FadeMode;
 use bevy::prelude::*;
-use paragon_core::material_instance::{ModelOpacity, apply_model_opacity, render, set_model_opacity};
+use paragon_core::rendering::material_instance::{ModelOpacity, apply_model_opacity, render, set_model_opacity};
 
 /// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
 #[derive(Component)]
@@ -197,7 +197,7 @@ mod tests {
     use crate::render::state::Draw;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::render::render_resource::{BlendFactor, CompareFunction, Face};
-    use paragon_core::material_instance::{MODEL_OPACITY_FLOOR, MODEL_OPACITY_FULL};
+    use paragon_core::rendering::material_instance::{MODEL_OPACITY_FLOOR, MODEL_OPACITY_FULL};
 
     /// Fixture: a pass's own state, opaque and depth-written.
     fn pass() -> Draw {

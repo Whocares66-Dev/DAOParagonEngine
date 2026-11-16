@@ -40,7 +40,7 @@ use bevy::render::render_resource::{
 };
 use daolib_sys::{Index, LevelLayout, Room};
 use paragon_core::math::angle::degrees_to_radians;
-use paragon_core::tree_lod::{
+use paragon_core::rendering::tree_lod::{
     ALPHA_REF_SCALE, billboard_weight, build_tree_forests, cut_alpha, draw_leaf_instance_alpha_ref, lod_distances,
     lod_factor, lod_size, lod_tag, wind_offset, wind_tag,
 };
@@ -50,7 +50,7 @@ use std::sync::Arc;
 
 /// The trees' squared level-of-detail factor, core's (`SpeedTree::s_lodFactorSquared`, 0x00BF73F8).
 #[derive(Resource, Default, Deref, DerefMut)]
-pub struct TreeLodFactor(pub paragon_core::tree_lod::TreeLodFactor);
+pub struct TreeLodFactor(pub paragon_core::rendering::tree_lod::TreeLodFactor);
 
 /// Each tree's level of detail kept as the eye moves.
 pub struct TreesPlugin;
@@ -1057,7 +1057,7 @@ fn apply_tree_camera(
     };
     let mode = world
         .as_ref()
-        .map_or(paragon_core::GameMode::Invalid, |w| w.0.interface.game_mode);
+        .map_or(paragon_core::gui::GameMode::Invalid, |w| w.0.interface.game_mode);
     factor.set_camera_and_lod_factor(fov, mode);
 }
 
@@ -2471,7 +2471,7 @@ mod tests {
     /// whole alpha comes back whole (a whole number over 255 always rounds up to a float), a part one is cut.
     #[test]
     fn the_alpha_reference_is_alpha_over_255_as_a_float_times_255_truncated() {
-        use paragon_core::tree_lod::{ALPHA_REF_SCALE, draw_leaf_instance_alpha_ref};
+        use paragon_core::rendering::tree_lod::{ALPHA_REF_SCALE, draw_leaf_instance_alpha_ref};
         for a in 0..=255u8 {
             assert_eq!(draw_leaf_instance_alpha_ref(f32::from(a)), f32::from(a), "{a}");
         }
@@ -2549,8 +2549,8 @@ mod tests {
             assert_eq!(Some(mesh), leaves[at].as_ref());
             assert_eq!(
                 value,
-                paragon_core::tree_lod::draw_leaf_instance_alpha_ref(alpha)
-                    / paragon_core::tree_lod::ALPHA_REF_SCALE as f32
+                paragon_core::rendering::tree_lod::draw_leaf_instance_alpha_ref(alpha)
+                    / paragon_core::rendering::tree_lod::ALPHA_REF_SCALE as f32
             );
             let (mesh, value) = levels
                 .part(LodSlot::LeafMesh(k), 1.0)
@@ -2558,8 +2558,8 @@ mod tests {
             assert_eq!(Some(mesh), solid[at].as_ref());
             assert_eq!(
                 value,
-                paragon_core::tree_lod::draw_leaf_instance_alpha_ref(alpha)
-                    / paragon_core::tree_lod::ALPHA_REF_SCALE as f32
+                paragon_core::rendering::tree_lod::draw_leaf_instance_alpha_ref(alpha)
+                    / paragon_core::rendering::tree_lod::ALPHA_REF_SCALE as f32
             );
         }
     }

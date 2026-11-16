@@ -18,7 +18,7 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::doors::{
+use paragon_core::world::doors::{
     DoorFadeWrites, TrapStep, door_open, facing_direction, patch_index, trap_step, walk_patch_stamp,
 };
 use std::sync::Arc;
@@ -50,7 +50,7 @@ impl Plugin for DoorsPlugin {
 
 /// The areas of effect at a location in the area shown counted into its walk grid's placeable counter, and given back
 /// when they leave it (`CCAreaOfEffectObject::SetLocation` 0x007E60D0 and `RemoveFromArea` 0x007E5670; the rule is
-/// `paragon_core::aoe_sync_walk_grid`'s). A grid read again has none, and they are counted anew.
+/// `paragon_core::game::combat::aoe::sync_walk_grid`'s). A grid read again has none, and they are counted anew.
 fn area_of_effect_counts(
     world: Res<ScriptWorld>,
     shown: Option<Res<crate::world::level::ShownArea>>,
@@ -60,8 +60,8 @@ fn area_of_effect_counts(
         return;
     };
     // Asked first, so a grid with nothing to change is not marked changed (its copy for the script host is made anew then).
-    if paragon_core::aoe_walk_grid_stale(&world.0, &grid.0, area) {
-        paragon_core::aoe_sync_walk_grid(&world.0, &mut grid.0, area);
+    if paragon_core::game::combat::aoe::walk_grid_stale(&world.0, &grid.0, area) {
+        paragon_core::game::combat::aoe::sync_walk_grid(&world.0, &mut grid.0, area);
     }
 }
 
@@ -92,12 +92,12 @@ pub(crate) fn controller_of(install: &daolib_sys::Index, appearance: i32) -> Opt
 }
 
 /// The animation of cell [from][to] of a state controller table, core's
-/// [`paragon_core::doors::get_transition_animation`] (0x00A3BA80) over the table's rows: its state columns are named by
+/// [`paragon_core::world::doors::get_transition_animation`] (0x00A3BA80) over the table's rows: its state columns are named by
 /// its rows' labels, in row order.
 pub(crate) fn animation_of(install: &daolib_sys::Index, controller: &str, from: i32, to: i32) -> Option<i32> {
     let table = format!("{controller}.gda");
     let count = i32::try_from(install.table_rows(&table).ok()?.len()).ok()?;
-    paragon_core::doors::get_transition_animation(count, from, to, |from, to| {
+    paragon_core::world::doors::get_transition_animation(count, from, to, |from, to| {
         let column = install.table_cell(&table, to, "Label").ok()?.text()?.to_owned();
         Some(install.table_cell(&table, from, &column).ok()?.number()? as i32)
     })
@@ -148,7 +148,11 @@ fn placeable_looks(
     let mut ended: Vec<u32> = Vec::new();
     for (entity, object, rest, shown, player) in &mut placeables {
         let Some(o) = world.0.get(object.0) else { continue };
-        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
+        let state = o
+            .state
+            .get(paragon_core::world::objects::PLACEABLE_STATE)
+            .copied()
+            .unwrap_or(0);
         let seen = shown.is_some();
         // A transition played out: the idle it leads to.
         if let (Some(mut shown), Some(mut player)) = (shown, player)
@@ -171,7 +175,10 @@ fn placeable_looks(
         else {
             continue;
         };
-        let before = o.state.get(paragon_core::PLACEABLE_STATE_BEFORE).copied();
+        let before = o
+            .state
+            .get(paragon_core::world::objects::PLACEABLE_STATE_BEFORE)
+            .copied();
         let mut graph = AnimationGraph::new();
         let mut add = |animation: Option<i32>, sounds: bool| {
             animation
@@ -199,7 +206,7 @@ fn placeable_looks(
         }
         // A state change made before the placeable was first drawn plays no transition here, so its transition byte (+0x6CC) is
         // cleared as the animation's end would (0x0074D200) rather than left to keep the placeable from being picked.
-        if first && o.state.contains_key(paragon_core::PLACEABLE_TRANSITION) {
+        if first && o.state.contains_key(paragon_core::world::objects::PLACEABLE_TRANSITION) {
             ended.push(object.0);
         }
         commands.entity(entity).insert((
@@ -215,7 +222,7 @@ fn placeable_looks(
     if !ended.is_empty() {
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         for o in ended {
-            paragon_core::placeable_animation_done(&mut world.0, Some(&data), o);
+            paragon_core::world::objects::placeables::placeable_animation_done(&mut world.0, Some(&data), o);
         }
     }
 }
@@ -224,7 +231,7 @@ fn placeable_looks(
 pub(crate) fn patches_of(
     install: &daolib_sys::Index,
     appearance: i32,
-) -> Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>> {
+) -> Option<Arc<Vec<paragon_core::ai::movement::walkgrid::WalkPatch>>> {
     let model = install
         .table_cell("placeable_types.gda", appearance, "ModelName")
         .ok()?
@@ -266,14 +273,14 @@ fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
                 .map_or(0, |(phy, mmh)| daolib_sys::physics_object_get_groups_mask(&phy, &mmh)),
         )
     };
-    paragon_core::doors::stamps(door, if door { None } else { groups_mask() })
+    paragon_core::world::doors::stamps(door, if door { None } else { groups_mask() })
 }
 
 /// A placeable's patches as the grid gets them: [`patches_of`] where the appearance [`stamps`], none where it never does.
 fn grid_patches_of(
     install: &daolib_sys::Index,
     appearance: i32,
-) -> Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>> {
+) -> Option<Arc<Vec<paragon_core::ai::movement::walkgrid::WalkPatch>>> {
     patches_of(install, appearance).filter(|_| stamps(install, appearance))
 }
 
@@ -302,7 +309,7 @@ fn trap_counts(
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::movement::walk::Grid>>,
     placeables: Query<(Entity, &ScriptObject, Has<RestoreState>), With<crate::world::interact::Usable>>,
-    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>>>>,
+    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::ai::movement::walkgrid::WalkPatch>>>>>,
 ) {
     let Some(mut grid) = grid else { return };
     // The areas' restore goes down the area's list of objects (0x0067C0D6), here the order they were made in, and is done
@@ -340,7 +347,11 @@ fn trap_counts(
         }
         // The placeable as it is now: its state's patch (+0x658), its position (+0x120) and facing (+0x130), read by
         // `StampTrapPatch` (0x0074E5E0) and `UnstampTrapPatch` (0x0074E640, 0x0074E65C) alike.
-        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
+        let state = o
+            .state
+            .get(paragon_core::world::objects::PLACEABLE_STATE)
+            .copied()
+            .unwrap_or(0);
         let patch = patch_of(o.appearance, state);
         let at = Vec2::new(o.position.x, o.position.y);
         let facing = facing_direction(o.facing());
@@ -369,7 +380,7 @@ fn placeable_patches(
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::movement::walk::Grid>>,
     placeables: Query<&ScriptObject, With<crate::world::interact::Usable>>,
-    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>>>>,
+    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::ai::movement::walkgrid::WalkPatch>>>>>,
 ) {
     let Some(mut grid) = grid else { return };
     let mut patch_of = |appearance: i32, state: i32| {
@@ -407,7 +418,11 @@ fn placeable_patches(
         if o.appearance <= 0 {
             continue;
         }
-        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
+        let state = o
+            .state
+            .get(paragon_core::world::objects::PLACEABLE_STATE)
+            .copied()
+            .unwrap_or(0);
         let before = grid.0.placeable_stamp(object.0);
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
@@ -443,20 +458,20 @@ fn placeable_patches(
 
 /// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::melee_ring_spot`, 0x0074F240 over 0x0074DFB0,
 /// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing, the user's PersonalSpace, its InteractRadius,
-/// its circle where the patch gives no spot (`paragon_core::doors::use_circle_radius`) and, for a door, its extra and its
+/// its circle where the patch gives no spot (`paragon_core::world::doors::use_circle_radius`) and, for a door, its extra and its
 /// line of sight to each spot (the level's collision `ground`, `Ground::attack_sight`; none where the area has no
 /// collision); `probe` is the user's, for IsLocationSafe's ray over `ground`. None where no spot is found
 /// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
 pub fn use_spot(
     install: &daolib_sys::Index,
-    grid: &paragon_core::movement::walkgrid::WalkGrid,
-    target: &paragon_core::Object,
+    grid: &paragon_core::ai::movement::walkgrid::WalkGrid,
+    target: &paragon_core::world::Object,
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
     personal_space: f32,
     eye: f32,
     retry: bool,
-    probe: &paragon_core::SafeProbe,
+    probe: &paragon_core::world::placement::SafeProbe,
 ) -> Option<Vec2> {
     // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has the
     // field), else the constructor's 0.
@@ -466,24 +481,28 @@ pub fn use_spot(
         .table_number("placeable_types.gda", target.appearance, "BaseType")
         .is_ok_and(|b| b as i32 == 1);
     let data = crate::scripting::install_data::InstallData::new(install, None);
-    let ring = paragon_core::movement::walkgrid::UseRing {
+    let ring = paragon_core::ai::movement::walkgrid::UseRing {
         personal_space,
         interact,
         door,
-        area_transition: paragon_core::has_los_mask(target),
+        area_transition: paragon_core::game::combat::attack::has_los_mask(target),
         retry,
-        circle: paragon_core::doors::use_circle_radius(Some(&data), target, personal_space),
+        circle: paragon_core::world::doors::use_circle_radius(Some(&data), target, personal_space),
     };
     let facing = facing_direction(target.facing());
-    let state = target.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
+    let state = target
+        .state
+        .get(paragon_core::world::objects::PLACEABLE_STATE)
+        .copied()
+        .unwrap_or(0);
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
     // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
-    // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::head_height`) to the placeable's slot 29 point
-    // (`CCPlaceable::GetStrikePoint` 0x0074D580), mask 4 or 0x24 for an area transition (`paragon_core::sight_ray_from`).
+    // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::game::combat::attack::head_height`) to the placeable's slot 29 point
+    // (`CCPlaceable::GetStrikePoint` 0x0074D580), mask 4 or 0x24 for an area transition (`paragon_core::game::combat::attack::sight_ray_from`).
     let sees = |p: paragon_core::math::Vec2| {
         let Some(ground) = ground else { return true };
         let (row, column) = grid.cell_of(p);
-        let ray = paragon_core::sight_ray_from(p.extend(grid.height(row, column) + eye), target);
+        let ray = paragon_core::game::combat::attack::sight_ray_from(p.extend(grid.height(row, column) + eye), target);
         ground.attack_sight(
             ray.from.to_array(),
             ray.to.to_array(),
@@ -529,7 +548,11 @@ pub(crate) fn update_door_collision(
         if !door {
             continue;
         }
-        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
+        let state = o
+            .state
+            .get(paragon_core::world::objects::PLACEABLE_STATE)
+            .copied()
+            .unwrap_or(0);
         let blocks =
             o.active && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
         let open = door_open(door, blocks, on);
@@ -552,7 +575,7 @@ pub(crate) fn fade_placeables(
         // The scene's fade times the object's one fade scale, which the door's open alpha and the alpha effects both write.
         // The model's alpha, `UpdateFade` 0x00695A90 times the fade scale `SetFadeScale` (0x00699F60) keeps, which `UpdateDoorCollision`
         // (0x0074E850) writes through slot 0x5C.
-        let alpha = paragon_core::draw_alpha(&scene.world.0, object.0); // slot 0x5C CALL at 0x0074E8A9
+        let alpha = paragon_core::game::party::draw_alpha(&scene.world.0, object.0); // slot 0x5C CALL at 0x0074E8A9
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;
         }
@@ -568,7 +591,7 @@ pub(crate) fn fade_placeables(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::movement::walkgrid::{Mover, WalkGrid};
+    use paragon_core::ai::movement::walkgrid::{Mover, WalkGrid};
 
     /// On the real grid: the Circle tower basement's shut door (#213), killed, leaves the grid where its type is removed when
     /// dead; detected as a trap, its cells are counted, and undetected they are not.
@@ -664,9 +687,9 @@ mod tests {
             }
         }
         let (stairs, appearance, z) = stairs.expect("stairs");
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let id = world.add(
-            paragon_core::ObjectType::Placeable,
+            paragon_core::world::ObjectType::Placeable,
             &stairs.tag,
             &stairs.template,
             0,
@@ -684,9 +707,9 @@ mod tests {
             None,
             from.extend(stairs.at.z),
             0.35,
-            paragon_core::DEFAULT_HEAD,
+            paragon_core::game::combat::attack::DEFAULT_HEAD,
             false,
-            &paragon_core::SafeProbe::default(),
+            &paragon_core::world::placement::SafeProbe::default(),
         )
         .expect("a spot");
         assert!(grid.is_free(spot.core(), Mover::default().stamp_radius()));
@@ -747,9 +770,9 @@ mod tests {
                     .map_or(0, |a| a as i32);
                 grid.place_creature(
                     1_000_000 + id as u32,
-                    paragon_core::movement::walkgrid::CreatureStamp {
+                    paragon_core::ai::movement::walkgrid::CreatureStamp {
                         position: c.at.truncate().core(),
-                        personal_space: paragon_core::per_space_of(Some(&data), appearance),
+                        personal_space: paragon_core::game::combat::attack::per_space_of(Some(&data), appearance),
                         ghost: false,
                         soft: false,
                     },
@@ -781,8 +804,14 @@ mod tests {
             .expect("the door");
         let appearance = crate::world::area::placeable_appearance(&install, &p.template).expect("appearance");
         let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
-        let mut world = paragon_core::World::default();
-        let id = world.add(paragon_core::ObjectType::Placeable, &p.tag, &p.template, 0, p.at.core());
+        let mut world = paragon_core::world::World::default();
+        let id = world.add(
+            paragon_core::world::ObjectType::Placeable,
+            &p.tag,
+            &p.template,
+            0,
+            p.at.core(),
+        );
         let object = world.get_mut(id).expect("object");
         object.appearance = appearance;
         object.set_facing(z.to_degrees());
@@ -795,9 +824,9 @@ mod tests {
                 ground.as_ref(),
                 from.extend(0.0),
                 0.35,
-                paragon_core::DEFAULT_HEAD,
+                paragon_core::game::combat::attack::DEFAULT_HEAD,
                 retry,
-                &paragon_core::SafeProbe::default(),
+                &paragon_core::world::placement::SafeProbe::default(),
             )
             .expect("a spot")
         };
@@ -1063,16 +1092,24 @@ mod tests {
         let area = crate::world::area::Area::read(&install, name).expect("area");
         let bare = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
             .expect("grid");
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let mut ids = HashMap::default();
         let mut app = App::new();
         for p in &area.placeables {
-            let id = world.add(paragon_core::ObjectType::Placeable, &p.tag, &p.template, 0, p.at.core());
+            let id = world.add(
+                paragon_core::world::ObjectType::Placeable,
+                &p.tag,
+                &p.template,
+                0,
+                p.at.core(),
+            );
             let object = world.get_mut(id).expect("object");
             object.appearance = crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
             object.active = p.active;
             object.set_facing(p.turn.to_euler(EulerRot::XYZ).2.to_degrees());
-            object.state.insert(paragon_core::PLACEABLE_STATE, p.state);
+            object
+                .state
+                .insert(paragon_core::world::objects::PLACEABLE_STATE, p.state);
             ids.insert(p.tag.clone(), id);
             app.world_mut()
                 .spawn((ScriptObject(id), crate::world::interact::Usable));
@@ -1216,14 +1253,20 @@ mod tests {
         let mut grid = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
             .expect("grid");
         let ground = crate::movement::ground::Ground::read(&install, &area.layout);
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let mut door = None;
         for p in &area.placeables {
             let Some(appearance) = crate::world::area::placeable_appearance(&install, &p.template) else {
                 continue;
             };
             let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
-            let id = world.add(paragon_core::ObjectType::Placeable, &p.tag, &p.template, 0, p.at.core());
+            let id = world.add(
+                paragon_core::world::ObjectType::Placeable,
+                &p.tag,
+                &p.template,
+                0,
+                p.at.core(),
+            );
             let object = world.get_mut(id).expect("object");
             object.appearance = appearance;
             object.set_facing(z.to_degrees());
@@ -1265,9 +1308,9 @@ mod tests {
             ground.as_ref(),
             user,
             0.35,
-            paragon_core::DEFAULT_HEAD,
+            paragon_core::game::combat::attack::DEFAULT_HEAD,
             false,
-            &paragon_core::SafeProbe::default(),
+            &paragon_core::world::placement::SafeProbe::default(),
         )
         .expect("a spot");
         Some((grid, door.position.glam(), spot))
@@ -1437,8 +1480,8 @@ mod haven_doorway_tests {
                 true,
                 false,
             );
-            let capsule = paragon_core::Controller::new(1.8, 0.35);
-            let mut slide = paragon_core::movement::controller::Slide(0.0);
+            let capsule = paragon_core::world::placement::Controller::new(1.8, 0.35);
+            let mut slide = paragon_core::ai::movement::controller::Slide(0.0);
             let mut feet = [-9.75f32, 6.5697, 0.0];
             // The walker passes a waypoint only on it (walk.rs's ARRIVED), so one the controller holds short of is walked
             // toward again, frame after frame.
@@ -1477,7 +1520,7 @@ mod haven_doorway_tests {
 #[cfg(test)]
 mod open_doorway_tests {
     use super::*;
-    use paragon_core::movement::walkgrid::Mover;
+    use paragon_core::ai::movement::walkgrid::Mover;
 
     /// Issue #284: Haven chantry's bricked doorway opened (state 1). Its Open idle (plc_bdoor01_0.mvd.ani) holds the
     /// wall's node, PLC_BDoor01_M, 2.85 m along the placeable's x, as its Open walk patch is the closed one moved so. The
@@ -1546,8 +1589,8 @@ mod open_doorway_tests {
                 ["plc_bdoor01_m"],
                 "the wall's box is kinematic"
             );
-            let capsule = paragon_core::Controller::new(1.8, 0.35);
-            let mut slide = paragon_core::movement::controller::Slide(0.0);
+            let capsule = paragon_core::world::placement::Controller::new(1.8, 0.35);
+            let mut slide = paragon_core::ai::movement::controller::Slide(0.0);
             // The controller scene built first, with the wall closed: the slide then moves the wall's kinematic actor
             // in it, as the node's update does in the game, not a scene built again.
             ground.controller_step(
@@ -1594,7 +1637,7 @@ mod open_doorway_tests {
 mod haven_walk_tests {
     use super::tests::area_on_grid;
     use super::*;
-    use paragon_core::movement::walkgrid::Mover;
+    use paragon_core::ai::movement::walkgrid::Mover;
 
     /// Issue #291: Haven's village (urn100ar_cultists_village): from the arrival at (334, 135), the routes to (300, 180) and to the
     /// chantry door (urn100ip_to_chantry) walked by the hero's controller through the level's shapes and the placeables',
@@ -1613,7 +1656,7 @@ mod haven_walk_tests {
         // The placeables' shapes, as ground.rs's `placeable_shapes` puts them in: a door's by its state, the rest on.
         for id in world.ids() {
             let Some(o) = world.get(id) else { continue };
-            if o.kind != paragon_core::ObjectType::Placeable || o.appearance <= 0 || !o.active {
+            if o.kind != paragon_core::world::ObjectType::Placeable || o.appearance <= 0 || !o.active {
                 continue;
             }
             let Some((phy, mmh)) = install
@@ -1624,7 +1667,11 @@ mod haven_walk_tests {
             else {
                 continue;
             };
-            let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
+            let state = o
+                .state
+                .get(paragon_core::world::objects::PLACEABLE_STATE)
+                .copied()
+                .unwrap_or(0);
             let on = !crate::movement::ground::is_door(install, o.appearance)
                 || crate::scripting::install_data::placeable_blocks(install, o.appearance, state) == Some(true);
             let half = o.facing().to_radians() * 0.5;
@@ -1641,8 +1688,8 @@ mod haven_walk_tests {
         // A run's frames (6 m/s, a thirtieth of a second) along a route, the waypoints passed by `follow`; where the walk
         // ends.
         let walk = |points: &[Vec3]| {
-            let capsule = paragon_core::Controller::new(1.8, 0.35);
-            let mut slide = paragon_core::movement::controller::Slide(0.0);
+            let capsule = paragon_core::world::placement::Controller::new(1.8, 0.35);
+            let mut slide = paragon_core::ai::movement::controller::Slide(0.0);
             let mut feet = points[0].to_array();
             let mut next = 1;
             let flat: Vec<paragon_core::math::Vec2> = points.iter().map(|p| p.truncate().core()).collect();
@@ -1651,7 +1698,7 @@ mod haven_walk_tests {
                     break;
                 }
                 let here = Vec2::new(feet[0], feet[1]);
-                let advance = paragon_core::movement::aim_along_path(
+                let advance = paragon_core::ai::movement::aim_along_path(
                     here.core(),
                     &flat,
                     next,

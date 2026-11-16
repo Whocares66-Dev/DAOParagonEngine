@@ -1,5 +1,5 @@
 //! Each creature's current command carried out on its entity, step by step (`carry_out`, over core's
-//! `paragon_core::carry_out::step_commands`, whose rule it is: moves, turns, waits, a conversation begun, a placeable used, a
+//! `paragon_core::game::carry_out::step_commands`, whose rule it is: moves, turns, waits, a conversation begun, a placeable used, a
 //! command a load put back resumed); and the creature's combat or exploring stance and its being drawn as active.
 
 use super::attack::{Attacking, Body};
@@ -11,11 +11,11 @@ use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::prelude::*;
-use paragon_core::CommandData;
-use paragon_core::carry_out::{self, Carrying, CommandHost, Outcome, StepCx, step_commands};
+use paragon_core::ai::movement::movement_controller::MovementController;
+use paragon_core::ai::movement::walkgrid::WalkGrid;
+use paragon_core::game::carry_out::{self, Carrying, CommandHost, Outcome, StepCx, step_commands};
+use paragon_core::game::commands::CommandData;
 use paragon_core::math::Vec3 as CoreVec3;
-use paragon_core::movement::movement_controller::MovementController;
-use paragon_core::movement::walkgrid::WalkGrid;
 
 /// The movement paths the script world cleared (`World::path_clears`: `MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea`
 /// 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search dropped where it stands, no stop asked
@@ -107,8 +107,13 @@ pub(super) fn stance(
         if world.0.creature_dead(object.0) {
             continue;
         }
-        let unsheathed = paragon_core::weapons_drawn(o);
-        let template_drawn = o.state.get(paragon_core::TEMPLATE_DRAWN).copied().unwrap_or(0) != 0;
+        let unsheathed = paragon_core::world::creature::weapons_drawn(o);
+        let template_drawn = o
+            .state
+            .get(paragon_core::world::creature::TEMPLATE_DRAWN)
+            .copied()
+            .unwrap_or(0)
+            != 0;
         if !performer.stance_known {
             // The creature's load (`stance_at_load`).
             performer.stance_known = true;
@@ -141,7 +146,7 @@ pub(super) fn stance(
             let Some(o) = world.0.get(object.0) else { break };
             let seen = carry_out::CombatSeen {
                 humanoid: entered.map_or(humanoid, |e| e.humanoid),
-                weapons_drawn: paragon_core::weapons_drawn(o), // CALL 0x006ABA79, 0x006ABC41
+                weapons_drawn: paragon_core::world::creature::weapons_drawn(o), // CALL 0x006ABA79, 0x006ABC41
                 has_current: entered.map_or(o.current.is_some(), |e| e.had_current),
                 moving: mover_moving,
                 kept: template_drawn,
@@ -161,14 +166,14 @@ pub(super) fn stance(
                 carry_out::Draw::Animation(row) => {
                     // Override -1: commands.gda's row of the PlayAnimation (14), read through the install's data (0x0073CD10).
                     let data = install.as_ref().map(|i| InstallData::new(&i.0, None));
-                    let mut f = paragon_core::Functions::new(&mut world.0);
-                    f.data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
+                    let mut f = paragon_core::scripting::functions::Functions::new(&mut world.0);
+                    f.data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
                     let command = if row == carry_out::ENTER {
                         carry_out::enter_command()
                     } else {
                         carry_out::exit_command()
                     };
-                    paragon_core::queue_new_command(&mut f, object.0, command, -1, true); // CALL 0x006ABBC9, 0x006ABD8C
+                    paragon_core::game::commands::queue::queue_new_command(&mut f, object.0, command, -1, true); // CALL 0x006ABBC9, 0x006ABD8C
                 }
                 carry_out::Draw::Overlay(row) => {
                     // `PlayOverlayAnimation(row, 0, 3.0)` alone (0x006ABB30's call, 0x006ABC85's): the trees are `change.trees`.
@@ -228,7 +233,7 @@ pub(super) fn stance(
         // The root tree name of the animation playing, before and after (0x006A82DA), for the pause row as for any other: its
         // clip is that of the first tree of the list that has it.
         let replay = current.filter(|_| {
-            trees_touched && paragon_core::performing::combat_trees_replay(before.as_deref(), after.as_deref()) // SetWeaponState's call of SetCombatTrees, 0x007A5020
+            trees_touched && paragon_core::game::performing::combat_trees_replay(before.as_deref(), after.as_deref()) // SetWeaponState's call of SetCombatTrees, 0x007A5020
         });
         performer.pause = to.pause;
         if performer.walk.is_some() {
@@ -247,7 +252,7 @@ pub(super) fn stance(
         match replay {
             Some(row) if row == crate::creature::clipset::PAUSE_ROW => {
                 let blend =
-                    std::time::Duration::from_secs_f32(1.0 / paragon_core::performing::COMBAT_TREES_REPLAY_BLEND);
+                    std::time::Duration::from_secs_f32(1.0 / paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND);
                 transitions.play(&mut player, PAUSE_ROW, to.pause, blend).repeat();
                 // The replay is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301), which lets go of the pair (0x006AA820).
                 paragon_core::animation::sync_align::after_play(&mut world.0, object.0, PAUSE_ROW, true);
@@ -276,9 +281,9 @@ pub(crate) fn show_active(
     // Every frame: a cut's ChangeVisibility (CutHidden) comes and goes without the world changing.
     for (object, mut visibility, cut_hidden, shot_hidden, gate) in &mut objects {
         // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass does,
-        // once its fade is over: `paragon_core::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
-        let wanted = if paragon_core::drawn(&world.0, object.0)
-            && paragon_core::shown_in_its_room(&world.0, &rooms, object.0)
+        // once its fade is over: `paragon_core::game::party::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
+        let wanted = if paragon_core::game::party::drawn(&world.0, object.0)
+            && paragon_core::world::creature::shown_in_its_room(&world.0, &rooms, object.0)
             && !cut_hidden
             && !shot_hidden
         {
@@ -323,7 +328,7 @@ pub(crate) fn carry_out_frame(
     mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
 ) {
     let now = creature_clock(&world);
-    // RequestPath lifts and puts back a mover's stamp in place (`paragon_core::move_update::request_path`): not a change the
+    // RequestPath lifts and puts back a mover's stamp in place (`paragon_core::ai::move_update::request_path`): not a change the
     // grid's other readers are told of, as the stamps' own sync's are not (`creature_stamps::sync`).
     let mut grid = grid.as_mut().map(|g| g.bypass_change_detection());
     let trace = super::script_trace();
@@ -372,7 +377,7 @@ pub(crate) fn carry_out_frame(
         if let Some(dt) = tick_dt
             && performer
                 .carrying
-                .movement_tick(&mut walker.controller, paragon_core::movement::controller_ms(dt))
+                .movement_tick(&mut walker.controller, paragon_core::ai::movement::controller_ms(dt))
         {
             trace_lines.push(format!(
                 "{now:.2} s: object {} waits for a creature in its way",
@@ -387,8 +392,8 @@ pub(crate) fn carry_out_frame(
 }
 
 /// The current command of the creature whose turn it is in the world pass ([`super::world_pass::PassCreature`]) carried
-/// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::carry_out::step_commands`, the last call
-/// of `CCCreature::Update`), after the step's head has ended a finished success (`paragon_core::end_finished_command`, in the
+/// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::game::carry_out::step_commands`, the last call
+/// of `CCCreature::Update`), after the step's head has ended a finished success (`paragon_core::scripting::events::end_finished_command`, in the
 /// turn). The step's rule is core's; this gives it the creature's components ([`CommandBody`]) and runs the carriers it hands
 /// back: an attack's (`Attacking::carry_out`) and an interaction's animation (`interact::tick`). Then the root motions the
 /// attacks and interactions asked for are put on their creatures.
@@ -419,11 +424,11 @@ pub(crate) fn carry_out(
     pass: Res<super::world_pass::PassCreature>,
 ) {
     let now = creature_clock(&world);
-    // RequestPath lifts and puts back a mover's stamp in place (`paragon_core::move_update::request_path`): not a change the
+    // RequestPath lifts and puts back a mover's stamp in place (`paragon_core::ai::move_update::request_path`): not a change the
     // grid's other readers are told of, as the stamps' own sync's are not (`creature_stamps::sync`).
     let mut grid = grid.as_mut().map(|g| g.bypass_change_detection());
     let log = super::script_trace();
-    let frame_ms = time.delta_secs() * paragon_core::MS_PER_SECOND;
+    let frame_ms = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
     let area = super::route::Area::new(&install.0);
     let scene = area.scene();
     let mut shots = Vec::new();
@@ -507,7 +512,7 @@ pub(crate) fn carry_out(
             }
             .carry_out(object, &mut body),
             // An interact command's sync animation stepped (sub-action 53); its end handler (0x007472E0) is the command's end's,
-            // in core (`paragon_core::interact::interact_end`).
+            // in core (`paragon_core::game::commands::interact::interact_end`).
             Outcome::Interact => {
                 interact::tick(
                     &mut world,
@@ -537,10 +542,10 @@ pub(crate) fn carry_out(
             {
                 // `PlayClipTimed` 0x007A4D50 blends at 3.0 from a share of 0.01 (0x007A4D83), else -1.0; the code -2.0 is a fifth of
                 // the clip's milliseconds (`PlayClipWithPlacement` 0x007A6C10, `Animation::BlendLength` 0x00694FE0).
-                use paragon_core::performing::{BLEND_CODE_FIFTH, blend_length};
+                use paragon_core::game::performing::{BLEND_CODE_FIFTH, blend_length};
                 let fifth_ms = blend_length((length * 1000.0) as i32, BLEND_CODE_FIFTH); // 0x007A44C2
                 let blend = match placement {
-                    Some(p) if paragon_core::sync::placed_clip_fades(&p) => super::performer::TRANSITION_BLEND, // 0x007A4D83
+                    Some(p) if paragon_core::game::sync::placed_clip_fades(&p) => super::performer::TRANSITION_BLEND, // 0x007A4D83
                     Some(_) => std::time::Duration::ZERO,
                     None => std::time::Duration::from_millis(fifth_ms.max(0) as u64),
                 };
@@ -578,7 +583,7 @@ pub(crate) fn carry_out(
                         at.translation,
                         walker.orientation,
                         to,
-                        paragon_core::LUNGE_MS,
+                        paragon_core::game::combat::attack::LUNGE_MS,
                         rate,
                     ));
             }
@@ -661,11 +666,11 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         fly_clip(self.install, self.clip_tree, &*self.performer, row)
     }
 
-    fn step_seconds(&self, world: &paragon_core::World, object: u32, row: i32) -> f32 {
+    fn step_seconds(&self, world: &paragon_core::world::World, object: u32, row: i32) -> f32 {
         super::performer::step_seconds(self.install, self.talks, world, object, &*self.performer, row)
     }
 
-    fn stop_left(&self, world: &paragon_core::World, object: u32) -> f32 {
+    fn stop_left(&self, world: &paragon_core::world::World, object: u32) -> f32 {
         super::approach::stop_left(
             self.install,
             world,
@@ -680,12 +685,12 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
     fn use_spot(
         &self,
         grid: &WalkGrid,
-        target: &paragon_core::Object,
+        target: &paragon_core::world::Object,
         user: CoreVec3,
         personal_space: f32,
         eye: f32,
         retry: bool,
-        probe: &paragon_core::SafeProbe,
+        probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::math::Vec2> {
         let ground = crate::movement::ground::current();
         crate::world::doors::use_spot(
@@ -708,17 +713,17 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         at: CoreVec3,
         reach: f32,
         reachable: bool,
-        probe: &paragon_core::SafeProbe,
+        probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<CoreVec3> {
         crate::movement::walk::safe_spot(grid, at.to_array(), reach, reachable, None, probe).map(CoreVec3::from_array)
     }
 
-    fn sees(&self, ray: Option<paragon_core::SightRay>, target: u32) -> bool {
+    fn sees(&self, ray: Option<paragon_core::game::combat::attack::SightRay>, target: u32) -> bool {
         let ground = crate::movement::ground::current();
         super::attack::shot_sight(ground.as_ref(), ray, target)
     }
 
-    fn views(&self, world: &paragon_core::World, a: u32, b: u32) -> bool {
+    fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         self.ground.is_none_or(|g| g.views(world, a, b))
     }
 
@@ -741,7 +746,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         self.performer.begin_move(self.walker, self.player, self.transitions);
     }
 
-    fn set_weapon_state(&mut self, world: &mut paragon_core::World, object: u32, mode: i32, now: f32) {
+    fn set_weapon_state(&mut self, world: &mut paragon_core::world::World, object: u32, mode: i32, now: f32) {
         super::performer::set_weapon_state(world, self.performer, self.player, object, mode, now);
     }
 
@@ -762,7 +767,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         }
     }
 
-    fn step_animation(&mut self, world: &mut paragon_core::World, object: u32, now: f32) -> bool {
+    fn step_animation(&mut self, world: &mut paragon_core::world::World, object: u32, now: f32) -> bool {
         let mut body = Body {
             performer: &mut *self.performer,
             player: &mut *self.player,
@@ -773,7 +778,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         step_animation(world, self.install, object, &mut body, now, self.trace, self.log)
     }
 
-    fn sheathing(&mut self, world: &mut paragon_core::World, object: u32, command: &CommandData, now: f32) {
+    fn sheathing(&mut self, world: &mut paragon_core::world::World, object: u32, command: &CommandData, now: f32) {
         sheathing(
             world,
             self.performer,
@@ -785,7 +790,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         );
     }
 
-    fn fly_played(&mut self, row: i32, seconds: f32, placement: paragon_core::sync::Placement) {
+    fn fly_played(&mut self, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
         if let Some(&(node, _)) = self.performer.clips.get(&row) {
             self.transitions.play(self.player, row, node, BLEND);
         }
@@ -812,7 +817,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
             .insert(super::death::ControllerOffAt(at));
     }
 
-    fn end_commands(&mut self, world: &mut paragon_core::World, object: u32) {
+    fn end_commands(&mut self, world: &mut paragon_core::world::World, object: u32) {
         crate::movement::command_end::apply_ends_of(world, object, self.walker, self.motion.as_deref_mut());
     }
 
@@ -868,7 +873,7 @@ fn fly_clip(
     Some(carry_out::FlyClip {
         collision_ms: event(COLLISION_OFF_EVENT),
         impact_ms: event(IMPACT_EVENT),
-        length_ms: (seconds * paragon_core::ai_slice::MS_PER_SECOND) as i32,
+        length_ms: (seconds * paragon_core::ai::ai_slice::MS_PER_SECOND) as i32,
     })
 }
 
@@ -898,13 +903,13 @@ pub(super) fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut don
     info!("PARAGON_MOVE: {tag} (object {object}) to {x}, {y}");
 }
 
-use paragon_core::performing::is_animation_active;
+use paragon_core::game::performing::is_animation_active;
 
 /// The running game's commands' sub-actions for a save, derived from the performers when it is taken (no per-frame copy:
 /// `Carrying::saved_subactions`): what `capture` asks of an object and its command under way.
 pub(crate) fn live_of(
     world: &bevy::ecs::world::World,
-) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_core::Subaction>> + '_ {
+) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_core::game::commands::Subaction>> + '_ {
     let script = world.get_resource::<ScriptWorld>();
     let now = script.map_or(0.0, creature_clock);
     let mut held = std::collections::HashMap::new();
@@ -914,8 +919,8 @@ pub(crate) fn live_of(
         }
     }
     move |object, command| {
-        if command.kind == paragon_core::EXECUTE_EFFECT {
-            return paragon_core::executing_effect_subactions(&script?.0, object); // 0x00743C70, the save's write of the sub-action
+        if command.kind == paragon_core::game::commands::EXECUTE_EFFECT {
+            return paragon_core::game::effects::animation::executing_effect_subactions(&script?.0, object); // 0x00743C70, the save's write of the sub-action
         }
         held.get(&object)?.saved_subactions(command, now)
     }

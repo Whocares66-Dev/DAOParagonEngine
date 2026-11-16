@@ -1,13 +1,13 @@
-//! The level's walk grid for the host. The grid's rules are core's (`paragon_core::movement::walkgrid`: the cells, the
+//! The level's walk grid for the host. The grid's rules are core's (`paragon_core::ai::movement::walkgrid`: the cells, the
 //! searches, the smoothing, the stamps); here is what they need of the host: the level's `.arl` and a placeable's `.pwk` as
 //! daolib-sys reads them, made the plain data the rules take ([`read`], [`patches`]: once, where the file is read), the
 //! physics scene's answers ([`SceneOf`]) and the clock the searches' stopwatches read.
 
 use crate::movement::ground::Ground;
 use crate::vector::ToGlam;
-use paragon_core::SafeProbe;
+use paragon_core::ai::movement::walkgrid::*;
 use paragon_core::math::{Vec2, Vec3};
-use paragon_core::movement::walkgrid::*;
+use paragon_core::world::placement::SafeProbe;
 use std::sync::OnceLock;
 use std::time::Instant;
 

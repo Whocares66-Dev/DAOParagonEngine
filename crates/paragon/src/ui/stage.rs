@@ -12,7 +12,7 @@
 //!   its place and orientation with 0 seconds, and `Update` (0x007B4BB0) moves the current place to the target each frame
 //!   by `Vector3::Lerp` and `Quaternion::Slerp` at the fraction elapsed / (`cameraBlendExtraSeconds` + 4.0), the extra being
 //!   0 (0x00C38AEC, read twice, never written), into 0x170/0x1A0, which it hands to `CameraRig::SetPosition` and
-//!   `SetOrientation` (0 seconds each, `paragon_core::camera_rig::Rig`). The lerp is from the current place, not the start,
+//!   `SetOrientation` (0 seconds each, `paragon_core::camera::camera_rig::Rig`). The lerp is from the current place, not the start,
 //!   so the camera speeds up (its own curve, kept), and past 4 s it snaps to the target. In the head preset the drag's second
 //!   number pitches the camera about the head (0x007B2430).
 //! - The figure is a creature of its own (tag "paperdoll"), made as the hero's looks stand (race, gender, class and
@@ -55,10 +55,10 @@ fn waypoint(at: Vec3, turn: Quat) -> (paragon_core::math::Vec3, paragon_core::ma
 }
 
 /// The stage's state: core's paperdoll (its camera's preset and blend, the figure's place and turn, its twitch's wait:
-/// [`paragon_core::gui_paperdoll::Paperdoll`]) and what the app keeps beside it.
+/// [`paragon_core::gui::paperdoll::Paperdoll`]) and what the app keeps beside it.
 #[derive(Resource)]
 pub struct Stage {
-    doll: paragon_core::gui_paperdoll::Paperdoll,
+    doll: paragon_core::gui::paperdoll::Paperdoll,
     /// The creation screen was up last frame.
     was_open: bool,
     /// The twitch under way: the seconds left of it, when the pause is put back.
@@ -69,7 +69,7 @@ pub struct Stage {
 impl FromWorld for Stage {
     fn from_world(world: &mut World) -> Self {
         let mut script = world.resource_mut::<ScriptWorld>();
-        let doll = paragon_core::gui_paperdoll::Paperdoll::new(|| script.0.random.crt_rand());
+        let doll = paragon_core::gui::paperdoll::Paperdoll::new(|| script.0.random.crt_rand());
         Self {
             doll,
             was_open: false,
@@ -79,7 +79,7 @@ impl FromWorld for Stage {
 }
 
 impl std::ops::Deref for Stage {
-    type Target = paragon_core::gui_paperdoll::Paperdoll;
+    type Target = paragon_core::gui::paperdoll::Paperdoll;
 
     fn deref(&self) -> &Self::Target {
         &self.doll
@@ -97,7 +97,7 @@ impl Stage {
     /// 0x007354D0, the inventory's 0x00731280 and the record's 0x0073C1D0; one is up at a time), its first twitch's
     /// wait drawn from `rand`.
     pub fn construct(&mut self, rand: impl FnMut() -> u32) {
-        self.doll = paragon_core::gui_paperdoll::Paperdoll::new(rand);
+        self.doll = paragon_core::gui::paperdoll::Paperdoll::new(rand);
         self.twitching = None;
     }
 
@@ -107,7 +107,7 @@ impl Stage {
     }
 
     /// The book's figure's turn about the vertical, degrees (`Quaternion::Yaw` 0x004EE310 of its orientation): the
-    /// constructor's ([`paragon_core::gui_paperdoll::CONSTRUCTED_YAW`], which the book's `Setup` 0x007BB890 in mode 0
+    /// constructor's ([`paragon_core::gui::paperdoll::CONSTRUCTED_YAW`], which the book's `Setup` 0x007BB890 in mode 0
     /// leaves and `RefreshPaperCreature` hands the paper creature's model, 0x007B8762), then the buttons' and the
     /// drag's. The book's page makes its paperdoll as it shows ([`Stage::construct`]), so creation's turn is never read.
     pub fn yaw(&self) -> f32 {
@@ -156,10 +156,12 @@ fn switch_stage(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
         let tree = tree.0.lock().unwrap();
         tree.front_end == 1 || tree.picker.is_some()
     };
-    let area = up
-        .then(|| world.0.by_tag("char_stage", 0))
-        .flatten()
-        .filter(|&a| world.0.get(a).is_some_and(|o| o.kind == paragon_core::ObjectType::Area));
+    let area = up.then(|| world.0.by_tag("char_stage", 0)).flatten().filter(|&a| {
+        world
+            .0
+            .get(a)
+            .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Area)
+    });
     if world.0.stage_area != area {
         world.0.stage_area = area;
     }
@@ -179,12 +181,12 @@ fn end_intro(tree: Res<SharedTree>, mut cutscenes: ResMut<crate::conversation::c
 
 /// The hero given default_player.utc's race, gender, appearance and equipment, as `CCPlayer::LoadCreatureFromTemplate` gives
 /// them (creation's opening, and the reset that makes the hero again, `ResetForCharGen` 0x0069E120).
-pub(crate) fn dress_as_default_player(world: &mut paragon_core::World, install: &daolib_sys::Index, hero: u32) {
+pub(crate) fn dress_as_default_player(world: &mut paragon_core::world::World, install: &daolib_sys::Index, hero: u32) {
     // No script runs: the creation screen's figure is dressed, not equipped through the scripts.
     crate::scripting::install_data::with_install_data(world, install, |f| {
-        paragon_core::give_template_items(f, hero, "default_player");
+        paragon_core::game::items::give_template_items(f, hero, "default_player");
         // `CCPlayer::LoadCreatureFromTemplate` ends in `RestoreState` (0x006A8AC0).
-        paragon_core::restore_state(f.world, hero);
+        paragon_core::game::party::restore_state(f.world, hero);
     });
     crate::scripting::lay_template_looks(world, install, hero, "default_player");
     if let Some(h) = world.get(hero) {
@@ -231,7 +233,7 @@ fn keep_figure(
             &install.0,
             &mut cache,
             Some(&talks),
-            paragon_core::chargen::CHARGEN_START,
+            paragon_core::game_modes::chargen::CHARGEN_START,
             vec![0],
             Vec::new(),
         ) {
@@ -265,9 +267,14 @@ fn keep_figure(
     let held: Vec<i64> = world
         .0
         .get(world.0.hero())
-        .map(|h| h.effects.iter().filter_map(paragon_core::visual_of).collect())
+        .map(|h| {
+            h.effects
+                .iter()
+                .filter_map(paragon_core::game::effects::visual_of)
+                .collect()
+        })
         .unwrap_or_default();
-    let rows = paragon_core::paperdoll_effect_rows(
+    let rows = paragon_core::game::effects::paperdoll::paperdoll_effect_rows(
         &held,
         |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
         appearance,
@@ -286,20 +293,20 @@ fn keep_figure(
 }
 
 /// `GUIPaperdoll::SetModelParts3And4Flag(false)` (0x007B2D80): the object flag bit 0 cleared of the models wielded in
-/// appearance slots 3 and 4 ([`paragon_core::gui_paperdoll::set_model_parts_3_and_4_flag`]), and
+/// appearance slots 3 and 4 ([`paragon_core::gui::paperdoll::set_model_parts_3_and_4_flag`]), and
 /// `Object::OnFlagsChanged` (0x005489A0) then sets every renderable node's hidden flag 0x200 (paragon-core's
 /// `scene_object`). The exe tests the creature's animation-base flag 2 first (`AnimBaseWield`'s constructor
 /// 0x00A66880 sets it, as the head and parts kinds' do; the creation figure is a hero, a parts-kind model, so it is always
 /// set). Nothing calls it with true: the weapons are shown again only by the figure made anew.
 fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::Weapons, commands: &mut Commands) {
-    let hidden = paragon_core::gui_paperdoll::set_model_parts_3_and_4_flag(wielded.0.iter().map(|w| w.slot));
+    let hidden = paragon_core::gui::paperdoll::set_model_parts_3_and_4_flag(wielded.0.iter().map(|w| w.slot));
     for i in hidden {
         commands.entity(wielded.0[i].holder).insert(Visibility::Hidden);
     }
 }
 
 /// The weapons of a figure just drawn are hidden where the paperdoll's camera mode is the head's, and left shown in the
-/// whole body's: `CommandApplyMorph::Execute` (0x007C1390, [`paragon_core::chargen::command_apply_morph_execute`]) calls
+/// whole body's: `CommandApplyMorph::Execute` (0x007C1390, [`paragon_core::game_modes::chargen::command_apply_morph_execute`]) calls
 /// `SetModelParts3And4Flag(false)` at 0x007C14B5 once the figure is made again, in that mode alone. The command that first
 /// makes the creature (0x007C0BF0) comes to the same: in creation it runs `UpdateCamera(1)` in that mode and nothing in
 /// the other. A figure standing as the head's preset is taken has them hidden by `UpdateCamera` itself (`camera`).
@@ -312,7 +319,7 @@ fn hide_wielded(
     figures: Query<(), With<Paperdoll>>,
     mut commands: Commands,
 ) {
-    if !paragon_core::chargen::command_apply_morph_execute(i32::from(stage.preset)) {
+    if !paragon_core::game_modes::chargen::command_apply_morph_execute(i32::from(stage.preset)) {
         return;
     }
     for (wielded, of) in &weapons {
@@ -337,12 +344,12 @@ fn turn_figure(
     }
 }
 
-/// The idle twitch (the paperdoll's update, 0x007B4BB0; [`paragon_core::gui_paperdoll::Paperdoll::twitch`] has its wait
+/// The idle twitch (the paperdoll's update, 0x007B4BB0; [`paragon_core::gui::paperdoll::Paperdoll::twitch`] has its wait
 /// and its draws, from the C runtime's `rand`): the row drawn is played where the figure has a clip for it, and the pause
 /// put back at its end. Its seconds are the mode's update's (`GameModeCharGen::Update` 0x007193C0 hands its `dt` to
 /// `UpdatePaperdoll`, the CALL at 0x0071940E), which `FrameUpdate` takes from the frame's own clock (the game's +0xB4, slot 8,
 /// 0x005D759B), not the world timer: they run while character creation's mode pauses the world. The wait runs and the
-/// draws are taken only while a screen with a paperdoll is up ([`paragon_core::gui_paperdoll::update_runs`]): creation's,
+/// draws are taken only while a screen with a paperdoll is up ([`paragon_core::gui::paperdoll::update_runs`]): creation's,
 /// whose figure plays the row, and the book's inventory and record, whose still copy plays none.
 fn twitch_figure(
     time: Res<Time<Real>>,
@@ -370,7 +377,7 @@ fn twitch_figure(
             stage.twitching = Some(left - dt);
         }
     }
-    if !paragon_core::gui_paperdoll::update_runs(&tree.0.lock().unwrap()) {
+    if !paragon_core::gui::paperdoll::update_runs(&tree.0.lock().unwrap()) {
         return;
     }
     let Some(row) = stage.twitch(dt, || world.0.random.crt_rand()) else {
@@ -381,7 +388,8 @@ fn twitch_figure(
     {
         // Played with the blend code -2.0 (0x00AFF63C, loaded at 0x007B4C16): a fade over a fifth of the clip.
         let step_ms = i32::try_from(Duration::from_secs_f32(seconds).as_millis()).unwrap_or(i32::MAX);
-        let fade_ms = paragon_core::performing::blend_length(step_ms, paragon_core::performing::BLEND_CODE_FIFTH);
+        let fade_ms =
+            paragon_core::game::performing::blend_length(step_ms, paragon_core::game::performing::BLEND_CODE_FIFTH);
         let fade = Duration::from_millis(u64::try_from(fade_ms).unwrap_or(0));
         transitions.play(player, row, node, fade); // 0x007B4C35
         stage.twitching = Some((seconds - 0.2).max(0.1));
@@ -402,8 +410,8 @@ fn tell_tree(
     // The backdrop's frame is the paper creature's PortraitTint, which the Background slider (0x38) writes
     // (SetPortraitBackground 0x007FF450, read back by 0x007FE9A0).
     let own = *tint.get_or_insert_with(|| crate::ui::portrait::tint_of(&install.0, "paperdoll"));
-    let moved = paragon_core::portrait::paper_moves(&tree);
-    let mut pose = paragon_core::portrait::Pose::DEFAULT;
+    let moved = paragon_core::gui::portrait::paper_moves(&tree);
+    let mut pose = paragon_core::gui::portrait::Pose::DEFAULT;
     pose.tint = own;
     pose.apply_moves(&moved);
     tree.paperdoll.tint = pose.tint;

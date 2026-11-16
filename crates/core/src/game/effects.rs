@@ -14,14 +14,14 @@
 //! its holder's next age; one of duration type 2 ends at its duration; both when the host calls [`expire_effects`].
 
 use crate::math::Vec3;
-pub(crate) mod animation;
+pub mod animation;
 pub(crate) mod apply;
 pub(crate) use apply::{
     apply_all_effects, has_top_death_effect, request_equipped_items_effects_active, request_resume_effects,
     set_equipped_items_effects_active, stop_all_effect_visuals,
 };
 pub use apply::{apply_requested_effects, select_top_effect_visual, set_effects_active};
-pub(crate) mod death;
+pub mod death;
 pub(crate) mod functions;
 mod hand_items;
 #[cfg(test)]
@@ -30,11 +30,11 @@ pub(crate) use hand_items::{
     build_model_effects, reapply_hand_item_effects, refresh_hand_item_stealth, set_stealth_enabled,
 };
 pub(crate) mod manager;
-pub(crate) mod paperdoll;
+pub mod paperdoll;
 mod property_vfx;
 
 pub mod holder;
-pub(crate) mod projectiles;
+pub mod projectiles;
 
 #[cfg(test)]
 mod tests;

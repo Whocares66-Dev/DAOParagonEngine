@@ -21,18 +21,18 @@ use daolib_sys::{Gad, Index};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use paragon_core::movement::Motion;
-use paragon_core::movement::transition::Kind;
+use paragon_core::ai::movement::Motion;
+use paragon_core::ai::movement::transition::Kind;
 
 /// The id the chooser gives `StopClipTravelLeft` and `StopTriggerGuard` (`GetTransitionClipId` 0x00A69BA0 with argument 0,
 /// called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last one event
 /// 25 named (+0x60).
 fn travel_query_row(walker: &Walker) -> Option<i32> {
     let (mode, playing) = match walker.held {
-        Some(held) if held.kind == Kind::Stop => (paragon_core::movement::ANIM_MODE_STOP, held.row),
+        Some(held) if held.kind == Kind::Stop => (paragon_core::ai::movement::ANIM_MODE_STOP, held.row),
         _ => (0, 0),
     };
-    let id = paragon_core::movement::get_transition_clip_id(true, false, false, mode, playing, walker.stop_row);
+    let id = paragon_core::ai::movement::get_transition_clip_id(true, false, false, mode, playing, walker.stop_row);
     (id != 0).then_some(id)
 }
 
@@ -73,7 +73,7 @@ pub fn stop_clip_travel_left(
 /// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) for a creature with an anim controller: a quarter (the double
 /// 0x00AE7FE8) of the length of the end translation (the clip node's +0x20) of the clip the chooser names
 /// ([`travel_query_row`]), 0 with no such clip; a creature in combat has none (the combat trees' `Transition` node is empty).
-/// `FollowPath` (0x00A64350, `paragon_core::movement::follow_path`) counts the stop clip's travel left
+/// `FollowPath` (0x00A64350, `paragon_core::ai::movement::follow_path`) counts the stop clip's travel left
 /// ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run stops (0.0958 m) the stop's
 /// band is 0.024 to 0.096 m.
 pub fn stop_trigger_guard(install: &Index, tree: Option<&ClipTree>, in_combat: bool, walker: &Walker) -> f32 {
@@ -81,7 +81,7 @@ pub fn stop_trigger_guard(install: &Index, tree: Option<&ClipTree>, in_combat: b
         let file = install.anim_clip(tree.appearance, tree.gender, travel_query_row(walker)?)?;
         crate::creature::root_motion::gad(install, &file)
     });
-    paragon_core::movement::transition::stop_trigger_guard(
+    paragon_core::ai::movement::transition::stop_trigger_guard(
         end.map(|gad| paragon_core::math::Vec3::from_array(gad.travel())),
     )
 }
@@ -125,7 +125,7 @@ const SET_TRANSITION: u32 = 25;
 const SET_OFFSET: u32 = 26;
 
 /// A clip's event 25s put into the Bevy clip (the clip's `.evt`), each raising [`SetTransition`] with the clip's file, which
-/// `OnAnimEvent` (0x00A6BFA0, case 0x19) tests by its row ([`paragon_core::movement::transition::takes_set_transition`]).
+/// `OnAnimEvent` (0x00A6BFA0, case 0x19) tests by its row ([`paragon_core::ai::movement::transition::takes_set_transition`]).
 pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent], clip: &mut AnimationClip) {
     for e in events.iter().filter(|e| e.id == SET_OFFSET) {
         let text = e.text.clone();
@@ -164,11 +164,11 @@ pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent],
 
 /// The row of the clip raising an event 25 for a creature of its tree (`GetAnimId` 0x005CB780 of the event's clip name, +0x18),
 /// as far as `OnAnimEvent` (0x00A6BFA0) asks it: the first of the run loops' rows, then the walk loops'
-/// ([`paragon_core::movement::transition::RUN_LOOP_ROWS`], [`WALK_LOOP_ROWS`](paragon_core::movement::transition::WALK_LOOP_ROWS))
+/// ([`paragon_core::ai::movement::transition::RUN_LOOP_ROWS`], [`WALK_LOOP_ROWS`](paragon_core::ai::movement::transition::WALK_LOOP_ROWS))
 /// whose own clip in the creature's trees, exploring or combat, is `file`; 0 for a clip of none of them, which the test takes
 /// as any other clip's.
 pub fn raising_row(install: &Index, tree: &ClipTree, file: &str) -> i32 {
-    use paragon_core::movement::transition::{RUN_LOOP_ROWS, WALK_LOOP_ROWS};
+    use paragon_core::ai::movement::transition::{RUN_LOOP_ROWS, WALK_LOOP_ROWS};
     let is_file = |clip: Option<String>| clip.is_some_and(|c| c.eq_ignore_ascii_case(file));
     RUN_LOOP_ROWS
         .into_iter()
@@ -222,8 +222,8 @@ impl ClipMotions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::movement::movement_controller::MovementController;
-    use paragon_core::movement::transition::Held;
+    use paragon_core::ai::movement::movement_controller::MovementController;
+    use paragon_core::ai::movement::transition::Held;
 
     /// The human's clips from the install: the run stops' travel (the band's), the turns' end yaws by their side, and the
     /// event 25 names found as rows.

@@ -33,7 +33,7 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_core::{crust_step, event_passed};
+use paragon_core::game::party::selection::{crust_step, event_passed};
 
 /// Where the stage is in the game's frame, from the camp (the camp's areas are a few hundred metres across).
 const OFFSET: Vec3 = Vec3::new(3000.0, 0.0, 0.0);
@@ -96,7 +96,7 @@ fn activate(
         effects: std::mem::take(&mut effects.0),
         grade: grade.0.take(),
     };
-    paragon_core::panels::party::make_stage_current(up, current.as_ref(), &mut stage.previous, &mut now);
+    paragon_core::gui::panels::party::make_stage_current(up, current.as_ref(), &mut stage.previous, &mut now);
     effects.0 = now.effects;
     grade.0 = now.grade;
 }
@@ -147,15 +147,15 @@ fn entry_row(
     install: &daolib_sys::Index,
     table: &str,
     tag: Option<&str>,
-) -> Option<paragon_core::panels::party::EntryRow> {
-    paragon_core::panels::party::read_entry_rows(table, tag, |name| {
+) -> Option<paragon_core::gui::panels::party::EntryRow> {
+    paragon_core::gui::panels::party::read_entry_rows(table, tag, |name| {
         let worksheet = crate::scripting::install_data::worksheet_named(install, name)?;
         let ids = install.worksheet_rows(worksheet).unwrap_or_default();
         let tags: Vec<Option<String>> = ids
             .iter()
             .map(|&id| {
                 install
-                    .worksheet_cell_hashed(worksheet, id, paragon_core::panels::party::ENTRY_TAG_COLUMN)
+                    .worksheet_cell_hashed(worksheet, id, paragon_core::gui::panels::party::ENTRY_TAG_COLUMN)
                     .ok()
                     .and_then(|c| c.text().map(str::to_owned))
             })
@@ -174,17 +174,17 @@ fn entry_row(
 /// number the table's getter, slot +0x48, writes) or string (slot +0x40), a cell of neither kind a read that writes nothing.
 pub(crate) fn build_entries(
     install: &daolib_sys::Index,
-    world: &paragon_core::World,
+    world: &paragon_core::world::World,
     table: &str,
-) -> Option<paragon_core::panels::party::BuiltEntries> {
-    paragon_core::panels::party::build_entries(world, table, |name| {
+) -> Option<paragon_core::gui::panels::party::BuiltEntries> {
+    paragon_core::gui::panels::party::build_entries(world, table, |name| {
         let worksheet = crate::scripting::install_data::worksheet_named(install, name)?;
         let ids = install.worksheet_rows(worksheet).unwrap_or_default();
         let tags = ids
             .iter()
             .map(|&id| {
                 install
-                    .worksheet_cell_hashed(worksheet, id, paragon_core::panels::party::ENTRY_TAG_COLUMN)
+                    .worksheet_cell_hashed(worksheet, id, paragon_core::gui::panels::party::ENTRY_TAG_COLUMN)
                     .ok()
                     .and_then(|c| c.text().map(str::to_owned))
             })
@@ -261,7 +261,9 @@ fn clones(
     let heroes: Vec<u32> = built.iter().filter(|e| e.hero).map(|e| e.creature).collect();
     // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y axis), for
     // core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
-    use paragon_core::panels::party::{StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries};
+    use paragon_core::gui::panels::party::{
+        StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries,
+    };
     let mut entries: Vec<StageEntry> = built
         .iter()
         .map(|entry| StageEntry {
@@ -270,7 +272,7 @@ fn clones(
             tag: world
                 .0
                 .get(entry.creature)
-                .filter(|o| o.kind == paragon_core::ObjectType::Creature)
+                .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
                 .map_or_else(String::new, |o| o.tag.clone()),
             stature: i64::from(entry.stature),
         })
@@ -299,10 +301,13 @@ fn clones(
         // The source's looks (the hero's own head for the hero: the load runs with the source's player byte, 0x007663DA)
         // and its visual effects where it has a model (0x007664B7).
         let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, &world.0, id, None);
-        let held: Option<Vec<i64>> = sources
-            .iter()
-            .any(|o| o.0 == id)
-            .then(|| object.effects.iter().filter_map(paragon_core::visual_of).collect());
+        let held: Option<Vec<i64>> = sources.iter().any(|o| o.0 == id).then(|| {
+            object
+                .effects
+                .iter()
+                .filter_map(paragon_core::game::effects::visual_of)
+                .collect()
+        });
         let worn = look
             .as_mut()
             .map(|l| std::mem::take(&mut l.equipment))
@@ -565,7 +570,7 @@ fn animate(
             });
         // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is (none where the id is
         // no creature, `GetCreatureById` at 0x00767989) in the module's table.
-        let tag = (object.kind == paragon_core::ObjectType::Creature).then_some(object.tag.as_str());
+        let tag = (object.kind == paragon_core::world::ObjectType::Creature).then_some(object.tag.as_str());
         if let Some(read) = entry_row(&install.0, &world.0.interface.party_picker_table, tag) {
             row.add_animation = read.add_animation;
             row.remove_animation = read.remove_animation;
@@ -598,7 +603,7 @@ fn animate(
             continue;
         }
         let (graph, nodes) = AnimationGraph::from_clips(handles);
-        let state = paragon_core::screens::picker_state(&world.0, &chosen, &locked, *id);
+        let state = paragon_core::game_modes::screens::picker_state(&world.0, &chosen, &locked, *id);
         let crust_events = nodes
             .iter()
             .copied()
@@ -623,7 +628,12 @@ fn animate(
         };
         // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`).
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        let opening = paragon_core::set_opening_poses(&data, state, row.add_animation, row.remove_animation);
+        let opening = paragon_core::game::party::selection::set_opening_poses(
+            &data,
+            state,
+            row.add_animation,
+            row.remove_animation,
+        );
         pose.play(opening, Blend::Instant);
         info!(
             "party picker: stage: {} state {state}: opens in row {opening} of {:?}, clips {:?}",
@@ -669,7 +679,7 @@ fn poses(
     let dt = time.delta_secs();
     let now = time.elapsed_secs_f64();
     for (mut pose, mut player) in &mut figures {
-        let state = paragon_core::screens::picker_state(&world.0, &chosen, &locked, pose.id);
+        let state = paragon_core::game_modes::screens::picker_state(&world.0, &chosen, &locked, pose.id);
         let before = pose.state;
         pose.state = state;
         let picked = |s: i32| matches!(s, 1 | 7);
@@ -694,12 +704,16 @@ fn poses(
             && now - *last_sound > SOUND_GAP
         {
             *last_sound = now;
-            world.0.interface.sounds.push(paragon_core::SoundRequest::SoundSet {
-                creature: pose.id,
-                entry,
-                probability: 1.0,
-                force: false,
-            });
+            world
+                .0
+                .interface
+                .sounds
+                .push(paragon_core::gui::sound::SoundRequest::SoundSet {
+                    creature: pose.id,
+                    entry,
+                    probability: 1.0,
+                    force: false,
+                });
         }
         if let Some((next, left)) = pose.then {
             if left - dt <= 0.0 {
@@ -728,7 +742,7 @@ fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
         .unwrap_or_default()
         .into_iter()
         // The text read as `_wcstol(str, &end, 0)` reads it (0x004C0975).
-        .filter(|e| e.id == CRUST_EVENT && paragon_core::wcstol(&e.text) != 0)
+        .filter(|e| e.id == CRUST_EVENT && paragon_core::scripting::strings::wcstol(&e.text) != 0)
         .map(|e| e.time as f32)
         .collect()
 }
@@ -853,15 +867,15 @@ fn lighting(
     static_materials: Query<&MeshMaterial3d<crate::render::material::DaoStatic>>,
     mut statics: ResMut<Assets<crate::render::material::DaoStatic>>,
 ) {
-    use paragon_core::refresh_tint;
-    use paragon_core::scene_object::ObjectTint;
+    use paragon_core::game::party::selection::refresh_tint;
+    use paragon_core::rendering::scene_object::ObjectTint;
     let tinted = |held: Vec4, state: i32| {
         let mut tint = ObjectTint {
             rgb: held.truncate().to_array(),
             alpha: held.w,
         };
         let mut applied = refresh_tint(&mut tint, state);
-        paragon_core::object_node::set_tint_color(&mut applied);
+        paragon_core::physics::object_node::set_tint_color(&mut applied);
         Vec4::from_array(applied)
     };
     let Ok(set) = sets.single() else { return };
@@ -939,7 +953,7 @@ fn look(
     };
     let Ok(root) = roots.single() else { return };
     let to_level = root.affine().inverse();
-    let slots = paragon_core::panels::party::stage_clone_look_slots(Some(target.core()));
+    let slots = paragon_core::gui::panels::party::stage_clone_look_slots(Some(target.core()));
     let dt = time.delta_secs();
     let random = &mut world.bypass_change_detection().0.random;
     for (of, mut look) in &mut figures {
@@ -991,7 +1005,7 @@ fn camera(
         stage.placed = true;
         // `SetStageCamera` (0x007672C0, core's `set_stage_camera`): the view's aspect is the window's.
         let aspect = window.single().ok().map(|w| w.width() / w.height().max(1.0));
-        paragon_core::panels::party::set_stage_camera(rig, (p.core(), f.core()), aspect);
+        paragon_core::gui::panels::party::set_stage_camera(rig, (p.core(), f.core()), aspect);
     }
     // `CameraRig::Update`'s blends: a pan under way, run by the open picker's update alone (slot +0x58 at 0x0076CBF7).
     if runs {

@@ -24,7 +24,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::GameMode;
+use paragon_core::gui::GameMode;
 
 /// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is entered.
 pub(crate) fn tell(
@@ -64,7 +64,7 @@ pub(crate) fn tell(
     // The mode's leave (paragon-core's `game_mode_dead_leave`, 0x0076E2D0): the scene closed, its hint emptied, the
     // full-screen screens popped.
     if *was && !dead {
-        paragon_core::screens::game_mode_dead_leave(&mut world.0.interface, &mut tree.0.lock().unwrap());
+        paragon_core::game_modes::screens::game_mode_dead_leave(&mut world.0.interface, &mut tree.0.lock().unwrap());
     }
     tree.0.lock().unwrap().captured = world.0.interface.captured_on_death;
     *was = dead;
@@ -75,7 +75,7 @@ pub(crate) fn message(message: &str, world: &mut ScriptWorld) -> bool {
     if message != "GameModeController.DeathResurrectPartyMessage" {
         return false;
     }
-    if paragon_core::screens::death_resurrect(&mut world.0) {
+    if paragon_core::game_modes::screens::death_resurrect(&mut world.0) {
         info!("death screen: the party raised (DEATH_RES_PARTY)");
     }
     true

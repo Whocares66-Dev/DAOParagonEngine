@@ -9,7 +9,7 @@
 //! carries each to the one system here.
 //!
 //! The walk/run parameter is ramped by the creature's movement state (`UpdateMovementSoundState` 0x006AD8F0, read from the
-//! creature's controller: [`paragon_core::movement::movement_controller::MovementController::sound_state`]), not from its speed.
+//! creature's controller: [`paragon_core::ai::movement::movement_controller::MovementController::sound_state`]), not from its speed.
 //!
 //! Each sound plays on one of the creature's two emitters, the body's or the main-hand weapon's, which
 //! `UpdateSoundEmitters` (0x006AA4D0, [`update_sound_emitters`]) places every update and gives the reverb preset of their
@@ -86,7 +86,7 @@ impl NamedClips<'_> {
 /// A projectile's sounds, a ranged attack's arrow or an ability's bolt (CProjectile, DAOLib dev/EFFECTS.md "prj_base"):
 /// its row's `SoundFlying` loops from the launch, following it, and stops at the arrival (`CProjectile::Arrive`
 /// 0x007E90B0), where the object it ended on plays the impact of the row's `SoundMatType` (its slot +0xD8:
-/// `paragon_core::arrive`).
+/// `paragon_core::game::effects::projectiles::arrive`).
 #[derive(Message, Clone, Debug)]
 pub struct ProjectileSound {
     pub shooter: u32,
@@ -198,7 +198,7 @@ fn surface_byte(grid: Option<&crate::movement::walk::Grid>, at: Vec3) -> u8 {
 
 /// A creature's sound materials (`CCCreature::SetSoundMaterials` 0x006A0910, core's `set_sound_materials`); none for no
 /// such object.
-fn materials(data: &InstallData, world: &paragon_core::World, id: u32) -> Option<Materials> {
+fn materials(data: &InstallData, world: &paragon_core::world::World, id: u32) -> Option<Materials> {
     world.get(id).map(|o| set_sound_materials(data, o))
 }
 
@@ -385,7 +385,7 @@ struct Voice {
     /// The walk/run parameter, 0 to 1.
     gait: f32,
     /// Where it last rustled in the vegetation and the distance for the next (`CCCreature` +0x9F0 and +0xA00).
-    rustle: Option<paragon_core::Rustle>,
+    rustle: Option<paragon_core::game::creature_update::Rustle>,
 }
 
 impl Voice {
@@ -481,8 +481,12 @@ impl Plugin for CreatureSoundPlugin {
 
 /// `Audio::ShouldPlayMovementSound` (0x007C4A80) for a creature: its size, the level its model is drawn at
 /// (`GetModelLodLevel` 0x00695DE0) and the game's mode.
-fn movement_sound_allowed(w: &paragon_core::World, id: u32, m: &Materials) -> bool {
-    paragon_core::should_play_movement_sound(&m.size, w.get_model_lod_level(id), w.interface.game_mode)
+fn movement_sound_allowed(w: &paragon_core::world::World, id: u32, m: &Materials) -> bool {
+    paragon_core::game::creature_update::should_play_movement_sound(
+        &m.size,
+        w.get_model_lod_level(id),
+        w.interface.game_mode,
+    )
 }
 
 /// The centre of a model's bounding box in its owner's own space, kept the first time the model's boxes are known: the exe's
@@ -546,8 +550,8 @@ fn game_at(g: &GlobalTransform) -> Vec3 {
 }
 
 /// Each creature's gait from its movement state (`CCCreature::UpdateMovementSoundState` 0x006AD8F0,
-/// [`paragon_core::movement_sound_gait`]: the walk/run parameter ramps over a second), and the vegetation's rustle as it goes
-/// through it (`CCCreature::UpdateVegetationSound` 0x006A5510, [`paragon_core::update_vegetation_sound`], called from
+/// [`paragon_core::game::creature_update::movement_sound_gait`]: the walk/run parameter ramps over a second), and the vegetation's rustle as it goes
+/// through it (`CCCreature::UpdateVegetationSound` 0x006A5510, [`paragon_core::game::creature_update::update_vegetation_sound`], called from
 /// `OnPositionChanged` 0x006B5EF0 and `UpdateSoundEmitters`, so for every creature at every update with no test of speed or
 /// distance to the listener): the one-shot it answers is played at the creature's place.
 fn gait_and_vegetation(
@@ -572,7 +576,7 @@ fn gait_and_vegetation(
     for (entity, _, _, walker) in &creatures {
         let state = walker.map_or(0, |w| w.sound_state());
         let v = voices.0.entry(entity).or_default();
-        v.gait = paragon_core::movement_sound_gait(state, v.gait, dt);
+        v.gait = paragon_core::game::creature_update::movement_sound_gait(state, v.gait, dt);
     }
     if !listener.placed {
         return;
@@ -582,7 +586,9 @@ fn gait_and_vegetation(
         let at = game_at(g);
         let v = voices.0.entry(entity).or_default();
         let veg = sound_tables::vegetation_of(surface_byte(grid.as_deref(), at)); // 0x006A5510
-        let rustle = v.rustle.get_or_insert_with(paragon_core::Rustle::default);
+        let rustle = v
+            .rustle
+            .get_or_insert_with(paragon_core::game::creature_update::Rustle::default);
         let Some(m) = materials(&data, &world.0, so.0) else {
             continue;
         };
@@ -590,7 +596,9 @@ fn gait_and_vegetation(
         let sound = |row| sound_tables::vegetation(&data, &m, row);
         // The draw is no change of the world's objects for the systems that wait on one (this runs for every creature each frame).
         let random = &mut world.bypass_change_detection().0.random;
-        if let Some(path) = paragon_core::update_vegetation_sound(rustle, at.core(), veg, random, allowed, sound) {
+        if let Some(path) =
+            paragon_core::game::creature_update::update_vegetation_sound(rustle, at.core(), veg, random, allowed, sound)
+        {
             // 0x006A5644: played at the creature's place, whoever it is.
             play_event(&mut mixer, &listener, &path, at, true, &[], "vegetation");
         }
@@ -624,13 +632,18 @@ fn update_sound_emitters(
     voices.0.retain(|e, _| creatures.contains(*e));
     for (entity, g, so) in &creatures {
         let w = &world.0;
-        let Some(o) = w.get(so.0).filter(|o| o.kind == paragon_core::ObjectType::Creature) else {
+        let Some(o) = w
+            .get(so.0)
+            .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
+        else {
             continue;
         };
-        let has_area = w.get(o.area).is_some_and(|a| a.kind == paragon_core::ObjectType::Area);
+        let has_area = w
+            .get(o.area)
+            .is_some_and(|a| a.kind == paragon_core::world::ObjectType::Area);
         let controlled = so.0 == w.hero();
         // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always asked.
-        let height = paragon_core::get_height(w, Some(&data), so.0, true); // 0x006AA61C
+        let height = paragon_core::world::objects::get_height(w, Some(&data), so.0, true); // 0x006AA61C
         let body = body_emitter_at(game_at(g).core(), Some(height)).glam();
         // `AnimBaseWield::GetWeapon(3)` (0x006AA690): the model in the main hand's slot, where the figure wields.
         let main_hand = weapons
@@ -791,14 +804,14 @@ fn clip_sounds(
         // The footsteps and the foley play in the movement slots (`PlayMovementSoundInstance` 0x006AA940), whose `IsControlled`
         // (0x006A7D30) is the party's controlled creature.
         let movement = matches!(ev.id, 14 | 17) && !new_step;
-        let party_controlled = so.0 == paragon_core::controlled(w);
+        let party_controlled = so.0 == paragon_core::game::party::controlled(w);
         // The parameter block the other sounds are started with by `PlayOnEmitter` (0x005BC940); a slot's start and a
         // spider's step pass the cutscene scale (0x006AAA39, 0x006B6596) and leave the occlusion to the slot's own rule.
         let emitter_start =
             (!matches!(ev.id, 14 | 17)).then(|| paragon_core::audio::emitters::emitter_start(ev.id, party_controlled));
         let cutscene_scale = emitter_start.is_none_or(|s| s.cutscene_scale);
         // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
-        let left = !paragon_core::swing_is_main_hand(&ev.text);
+        let left = !paragon_core::game::combat::attack::swing_is_main_hand(&ev.text);
         let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
         let state = voices.0.entry(ev.entity).or_default();
         // The emitter the event's sound plays on, where `update_sound_emitters` last put it (an object that is no creature has
@@ -866,8 +879,8 @@ fn clip_sounds(
                 // `BuildFootDownSoundKey` (0x006AAAA0) builds no key for the controlled creature of appearance 12 while its
                 // gait is up (0x006AAB15); the sound is not played. `IsControlled` (0x006A7D30) is the party's controlled
                 // creature, not the hero.
-                if !paragon_core::build_foot_down_sound_key(
-                    so.0 == paragon_core::controlled(w),
+                if !paragon_core::game::creature_update::build_foot_down_sound_key(
+                    so.0 == paragon_core::game::party::controlled(w),
                     w.get(so.0).map_or(0, |o| o.appearance),
                     state.gait,
                 ) {
@@ -1035,7 +1048,8 @@ fn projectile_sounds(
                 }
                 // The object it ended on plays its impact where the projectile is (0x007E9147).
                 let Some((on, at)) = ended else { continue };
-                let sound = paragon_core::arrive(&data, &world.0, ev.row, on).and_then(|arrival| arrival.impact_sound);
+                let sound = paragon_core::game::effects::projectiles::arrive(&data, &world.0, ev.row, on)
+                    .and_then(|arrival| arrival.impact_sound);
                 match sound {
                     Some(p) => play_event(&mut mixer, &listener, &p, at, true, &[], "projectile hit"),
                     None => debug!("sound: projectile {} on {on} has no hit event", ev.row),
@@ -1215,7 +1229,7 @@ mod tests {
     #[test]
     fn the_sound_state_is_the_controllers() {
         use crate::world::level::Walker;
-        use paragon_core::movement::Motion;
+        use paragon_core::ai::movement::Motion;
         let mut w = Walker::default();
         assert_eq!(w.sound_state(), 0);
         w.motion = Motion::Moving;
@@ -1406,9 +1420,9 @@ mod tests {
     /// the hero (the controlled creature) itself where `controlled` and elsewhere where not, and the area shown with its own
     /// preset `hall` and a reverb region of preset `cave` over the creature's place (outline (5, 15) to (15, 25)).
     fn emitter_app(install: Arc<Index>, controlled: bool) -> (App, Entity) {
-        use paragon_core::ObjectType;
         use paragon_core::math::Vec3 as CoreVec3;
-        let mut w = paragon_core::World::default();
+        use paragon_core::world::ObjectType;
+        let mut w = paragon_core::world::World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), CoreVec3::ZERO);
         let creature = if controlled {
             w.hero()

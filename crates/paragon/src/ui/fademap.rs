@@ -26,10 +26,10 @@
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui_tree::{PinView, Screen};
+use paragon_core::gui::tree::{PinView, Screen};
 
-use paragon_core::panels::fademap::FadeMapView;
-use paragon_core::panels::fademap::map_for_fading;
+use paragon_core::gui::panels::fademap::FadeMapView;
+use paragon_core::gui::panels::fademap::map_for_fading;
 
 /// OpenFadeMap's screen, opened once nothing else is up and no conversation or cutscene runs; the map's pins read from the
 /// world while it is up.

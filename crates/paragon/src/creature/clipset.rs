@@ -11,7 +11,7 @@
 //! at -1.0, the clip stopped, nothing played; for the unequip row 109 out of combat with weapons sheathed it also takes the
 //! combat trees off), and unless a deactivation is pending (+0x421), which is carried out in its place (slot 0x140 with 0); a
 //! current clip's end then clears the root motion's end time and flags. The rule is core's
-//! (`paragon_core::performing::on_anim_event_animation_done`), raised once at the main clip's end. In Bevy that is "the main
+//! (`paragon_core::game::performing::on_anim_event_animation_done`), raised once at the main clip's end. In Bevy that is "the main
 //! clip is not repeating and `is_finished()`", clip time, so it follows the play rate; [`advance`] applies the hand on to what
 //! a caller asked of [`ClipSet::then`]. A clip's play clears what was asked for the clip before it. A death row is State 1: the dead loop is
 //! not Done's but the ExecuteEffect sub-action's (`(3, 1.0, -2.0, loop)` at 0x007AB368), so a death's hand to the loop at
@@ -36,7 +36,7 @@ pub const DONE_BLEND: Duration = Duration::from_nanos(333_333_333);
 /// anim_base's row 1, the pause.
 pub const PAUSE_ROW: i32 = 1;
 
-pub use paragon_core::movement::transition::MOVEMENT_ANIMATION;
+pub use paragon_core::ai::movement::transition::MOVEMENT_ANIMATION;
 
 /// What a clip hands to when it is done: a node, its row where known, whether it loops.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,7 +85,7 @@ pub struct ClipSet {
     /// How many times a row was set (a play of an animation), for what marks a play (the body tilt's).
     plays: u32,
     /// The next animation (AnimBase +0x140, `GetNextAnimation` 0x00695700), which each play sets as `SetCurrentAnimation`
-    /// (0x00A5FCC0) does, by `paragon_core::performing::next_animation` over the animation table.
+    /// (0x00A5FCC0) does, by `paragon_core::game::performing::next_animation` over the animation table.
     next_animation: Option<i32>,
     /// The install whose animation table a play reads for the next animation (none in a set made without one).
     table: Option<AnimTable>,
@@ -102,12 +102,12 @@ pub struct ClipSet {
 
 /// The animation table a clip set's plays read (`ClipSet::with_table`): the install's ([`InstallTable`]).
 #[derive(Clone)]
-pub struct AnimTable(pub std::sync::Arc<dyn paragon_core::Data + Send + Sync>);
+pub struct AnimTable(pub std::sync::Arc<dyn paragon_core::world::game::Data + Send + Sync>);
 
 /// The install's tables, owned, for a clip set to keep.
 pub struct InstallTable(pub std::sync::Arc<daolib_sys::Index>);
 
-impl paragon_core::Data for InstallTable {
+impl paragon_core::world::game::Data for InstallTable {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
         crate::scripting::install_data::InstallData::new(&self.0, None).m2da_int(table, column, row, file)
     }
@@ -131,7 +131,7 @@ impl ClipSet {
     }
 
     /// A clip set whose plays read `table` (the install's, [`InstallTable`]) for the next animation (+0x140).
-    pub fn with_table(table: std::sync::Arc<dyn paragon_core::Data + Send + Sync>) -> Self {
+    pub fn with_table(table: std::sync::Arc<dyn paragon_core::world::game::Data + Send + Sync>) -> Self {
         Self {
             table: Some(AnimTable(table)),
             ..Self::default()
@@ -190,7 +190,7 @@ impl ClipSet {
     }
 
     /// `MovementAnimController::EnterIdle` (0x00A6ABF0) on the clip set, as core's
-    /// [`enter_idle`](paragon_core::movement::transition::enter_idle) rules: where the current animation is the movement
+    /// [`enter_idle`](paragon_core::ai::movement::transition::enter_idle) rules: where the current animation is the movement
     /// tree (+0x13C 0, the test before the call at 0x00A6AC81), the pause (row 1, `pause` its clip) is played over `blend`
     /// (the tree's, +0x50) and made the next animation too (+0x140 = 1, 0x00A6ACA8, whatever the play's own
     /// `SetCurrentAnimation` read for it); any other animation the creature plays is left as it is.
@@ -210,7 +210,7 @@ impl ClipSet {
         pause: AnimationNodeIndex,
         blend: Duration,
     ) -> Option<&'p mut ActiveAnimation> {
-        let idle = paragon_core::movement::transition::enter_idle(self.row)?;
+        let idle = paragon_core::ai::movement::transition::enter_idle(self.row)?;
         let active = self.play(player, idle.row, pause, blend);
         self.next_animation = Some(idle.next);
         Some(active)
@@ -218,13 +218,13 @@ impl ClipSet {
 
     /// `MovementAnimController::PlayTransition` (0x00A6A300) once the transition clip at `node` is found: the clip is played up
     /// to weight 1 over `blend` (the tree's, +0x50; the animation base's slot 0x58 at 0x00A6A388) and the tree handed to it as
-    /// [`play_transition`](paragon_core::movement::transition::play_transition) rules, by the weight of the next animation
+    /// [`play_transition`](paragon_core::ai::movement::transition::play_transition) rules, by the weight of the next animation
     /// (+0x140), `next` its clip where the creature has one:
     /// - the movement tree's row 0 is made the current animation once, or twice with the next animation wholly in (0x00A6A417
     ///   and 0x00A6A744), which leaves row 0 the previous one too;
     /// - the next animation is set to 0 over `blend` (`SetWeightById` 0x00A5C840 at 0x00A6A6CE);
     /// - the animation that was current goes out over `blend` or at the rate
-    ///   [`LEFT_ANIMATION_RATE`](paragon_core::movement::transition::LEFT_ANIMATION_RATE).
+    ///   [`LEFT_ANIMATION_RATE`](paragon_core::ai::movement::transition::LEFT_ANIMATION_RATE).
     ///
     /// The tree's `Motion` weight to 0 and its `Transition` weight to 1 over the blend (0x00A6A795, 0x00A6A7B8, after
     /// `ActivateTree` 0x00A69CC0) are the main clip changing hands here: the transition clip is the main one, and the move's
@@ -247,7 +247,7 @@ impl ClipSet {
         blend: Duration,
         next: Option<AnimationNodeIndex>,
     ) -> &'p mut ActiveAnimation {
-        use paragon_core::movement::transition::{LEFT_ANIMATION_RATE, LeftFade, play_transition};
+        use paragon_core::ai::movement::transition::{LEFT_ANIMATION_RATE, LeftFade, play_transition};
         let next_row = self.next_animation.unwrap_or(MOVEMENT_ANIMATION);
         // The next animation's clip: the main one where the current animation is its own next (a loop), else the caller's;
         // row 0 has none (`GetWeightById` 0x00A5F810 answers 0 for it).
@@ -342,13 +342,14 @@ impl ClipSet {
     /// `AnimBase::SetCurrentAnimation` (0x00A5FCC0), which every play of the exe goes through (`CCObject::PlayOnAnimBase`
     /// 0x006958F0 at 0x00695932, the load at 0x00699045, the movement controller's, [`play_movement`](Self::play_movement)):
     /// the current row becomes `row` (AnimBase +0x13C), the previous (+0x144) the one it was, whether or not the clip is
-    /// played again, and the next (+0x140) is [`next_animation`](paragon_core::performing::next_animation) of the two.
+    /// played again, and the next (+0x140) is [`next_animation`](paragon_core::game::performing::next_animation) of the two.
     fn set_current_animation(&mut self, row: i32) {
         self.previous = self.row;
         self.row = row;
         self.plays = self.plays.wrapping_add(1);
         if let Some(table) = &self.table {
-            self.next_animation = paragon_core::performing::next_animation(self.next_animation, row, table.0.as_ref());
+            self.next_animation =
+                paragon_core::game::performing::next_animation(self.next_animation, row, table.0.as_ref());
         }
     }
 
@@ -567,11 +568,11 @@ fn raise_done(
     set: &ClipSet,
     player: &AnimationPlayer,
     kinds: &ClipKinds,
-    world: &mut paragon_core::World,
+    world: &mut paragon_core::world::World,
     object: u32,
     install: Option<&daolib_sys::Index>,
-) -> paragon_core::performing::AnimationDone {
-    use paragon_core::performing::AnimationDone;
+) -> paragon_core::game::performing::AnimationDone {
+    use paragon_core::game::performing::AnimationDone;
     let Some(main) = set.main else {
         return AnimationDone::Handled;
     };
@@ -589,7 +590,14 @@ fn raise_done(
             crate::movement::transition::row_named(install, name)
         })
     });
-    paragon_core::performing::on_anim_event_animation_done(world, object, event_row, looping, kinds.of(main), set.row)
+    paragon_core::game::performing::on_anim_event_animation_done(
+        world,
+        object,
+        event_row,
+        looping,
+        kinds.of(main),
+        set.row,
+    )
 }
 
 /// Fades advanced and the Done rule applied, before the players advance their clips. The kinds of a creature's clips are its
@@ -618,7 +626,7 @@ pub fn advance(
         {
             set.done_raised = true;
             let done = raise_done(&set, &player, kinds, &mut world.0, object.0, install);
-            if done == paragon_core::performing::AnimationDone::Deactivated {
+            if done == paragon_core::game::performing::AnimationDone::Deactivated {
                 // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
                 set.next.clear();
             }
@@ -635,7 +643,7 @@ pub fn advance(
             set.next = queue;
         }
         // After the play, the root motion's end time and flags (0x00696CF3 to 0x00696D0B).
-        if outcome.is_some_and(paragon_core::performing::AnimationDone::clears_root_motion)
+        if outcome.is_some_and(paragon_core::game::performing::AnimationDone::clears_root_motion)
             && let Some(mut motion) = motion
         {
             motion.clear_root_motion_flags();
@@ -885,7 +893,7 @@ mod tests {
     /// would make that the next animation.
     struct PauseHandsOn;
 
-    impl paragon_core::Data for PauseHandsOn {
+    impl paragon_core::world::game::Data for PauseHandsOn {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             match (table, column, row) {
                 (crate::scripting::performer::TABLE_ANIMATIONS, "TransitionTo", PAUSE_ROW) => Some(ROW_C),
@@ -958,7 +966,7 @@ mod tests {
     /// The animation table's rows the next-animation test plays: [`ROW_A`] loops, [`ROW_B`] hands to [`ROW_C`].
     struct AnimRows;
 
-    impl paragon_core::Data for AnimRows {
+    impl paragon_core::world::game::Data for AnimRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             match (table, column, row) {
                 (crate::scripting::performer::TABLE_ANIMATIONS, "Type", ROW_A) => Some(1),
@@ -1044,7 +1052,7 @@ mod tests {
     /// Rows whose TransitionTo cell has a high word: [`ROW_B`]'s is `0x10000 + ROW_C`.
     struct WideTransitionRows;
 
-    impl paragon_core::Data for WideTransitionRows {
+    impl paragon_core::world::game::Data for WideTransitionRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             match (table, column, row) {
                 (crate::scripting::performer::TABLE_ANIMATIONS, "TransitionTo", ROW_B) => Some(0x10000 + ROW_C),
@@ -1545,7 +1553,7 @@ mod tests {
     /// The Animations table's name of [`HELD_ROW`] alone.
     struct HeldName;
 
-    impl paragon_core::Data for HeldName {
+    impl paragon_core::world::game::Data for HeldName {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }

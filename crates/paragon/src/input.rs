@@ -117,9 +117,9 @@ mod game_mode_explore {
             let data = install
                 .as_ref()
                 .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-            paragon_core::update_selected_target_marker(
+            paragon_core::game::party::selection::update_selected_target_marker(
                 &mut world.0,
-                data.as_ref().map(|d| d as &dyn paragon_core::Data),
+                data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
             );
         }
         if world.0.interface.game_mode.is_explore_or_combat()

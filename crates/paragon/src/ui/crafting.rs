@@ -23,11 +23,11 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
-use paragon_core::crafting;
-use paragon_core::gui_tree::Screen;
-use paragon_core::panels::crafting::{BITM_BASE_TABLE, ItemDisplay, TemplateFields, read_display};
+use paragon_core::game::crafting;
+use paragon_core::gui::panels::crafting::{BITM_BASE_TABLE, ItemDisplay, TemplateFields, read_display};
+use paragon_core::gui::tree::Screen;
 
-use paragon_core::panels::crafting::CraftingView;
+use paragon_core::gui::panels::crafting::CraftingView;
 
 /// bitm_base's DefaultIcon of a base item: the fallback icon of `ItemTemplate::ReadDisplay` (0x00753475, 0x00A2CC40).
 fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {
@@ -41,7 +41,9 @@ fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {
 /// live item or not. Shared by the crafting and tactics screens.
 pub(crate) fn template_icon(install: &daolib_sys::Index, g: &Item) -> String {
     let icon = g.text(ItemText::Icon);
-    paragon_core::panels::crafting::template_icon(icon.as_deref(), template_base_item(g), |b| default_icon(install, b))
+    paragon_core::gui::panels::crafting::template_icon(icon.as_deref(), template_base_item(g), |b| {
+        default_icon(install, b)
+    })
 }
 
 /// A template's `BaseItem` (0x00A37050 read at 0x0075344A), `None` where it has none.
@@ -80,7 +82,7 @@ fn template(install: &daolib_sys::Index, talks: &crate::conversation::dialogue::
 /// The screen's `GUICrafting` from the world: core's `gui_crafting_on_show` (0x007276E0, then 0x007262D0), the templates
 /// read from the install.
 fn build(
-    f: &paragon_core::Functions<'_>,
+    f: &paragon_core::scripting::functions::Functions<'_>,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::Talks,
     skill: i32,

@@ -5,7 +5,7 @@ use crate::creature::model_parts::CrustHook;
 use crate::render::vfx::playing::{MOST_STEP, VisualEffect, stop};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-use paragon_core::visual_effect::CESSATION;
+use paragon_core::rendering::visual_effect::CESSATION;
 
 /// A projectile arrived (scripting/abilities.rs), as `CProjectile`'s states 3 and 4 run it (0x007E6C60,
 /// 0x007E6B40, 0x007E6CB0; lib-agent-2's reading): it stays where it stopped for prj_base's
@@ -107,7 +107,7 @@ pub(crate) fn land_projectiles(
 /// Where a caster holds a projectile before its release (0x007E6DA0): the first of its crust
 /// hooks of abi_base's Crust_ID, or with 0 its node `Prop01` (the right hand's): its place and
 /// world rotation in the level's space, which the launch takes (0x007E80E0,
-/// `paragon_core::Flying::held_in`). None where the caster has neither.
+/// `paragon_core::game::combat::attack::Flying::held_in`). None where the caster has neither.
 pub fn hold_point(
     caster: Entity,
     crust: i32,

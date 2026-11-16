@@ -21,7 +21,7 @@
 //! number's low byte for a bool field is reproduced; a string's pointer read as a bool and a number read as a string's pointer
 //! are addresses, which read here as false and empty. The messages marked `None` have no field list here: their values go as text.
 
-use paragon_core::panels::messages::Value;
+use paragon_core::gui::panels::messages::Value;
 use paragon_gui::player::ExternalValue;
 
 /// A movie's value as the fields read it.
@@ -38,5 +38,5 @@ fn value(v: &ExternalValue) -> Value {
 /// string, else nothing) as the text the handlers take. Values past a message's fields are not read.
 pub fn from_values(values: &[ExternalValue]) -> Option<String> {
     let values: Vec<Value> = values.iter().map(value).collect();
-    paragon_core::panels::messages::from_values(&values)
+    paragon_core::gui::panels::messages::from_values(&values)
 }

@@ -178,7 +178,7 @@ pub(crate) fn controlled_look(
     }
     *was_active = active;
     let lead_entity = lead.map(|l| l.0);
-    let lead_object = lead.map_or(paragon_core::OBJECT_INVALID, |l| l.1.0);
+    let lead_object = lead.map_or(paragon_core::scripting::value::OBJECT_INVALID, |l| l.1.0);
     for (of, mut look) in &mut figures {
         let mine = Some(of.0) == lead_entity;
         let (yaw, pitch) = if mine { offset } else { (0.0, 0.0) };
@@ -206,7 +206,7 @@ struct Clips {
 
 /// `Actor::Reset` (0x007D8920) ran on the creature's actor, as the cut's teardown (`CutscenePlayer::Teardown` 0x007E10A0) runs it on every
 /// actor: its look-at is reset to neutral and its clips begun again unless the cut's conversation lists the creature
-/// ([`paragon_core::cutscene::resets_look_at_at_cut_end`]). Taken by the look-at's system.
+/// ([`paragon_core::conversation::cutscene::resets_look_at_at_cut_end`]). Taken by the look-at's system.
 #[derive(Component)]
 pub struct ActorReset {
     pub participant: bool,
@@ -448,7 +448,7 @@ impl LookAt {
     /// (`World::talk_look_ats`): a bark's line sets it on its speaker and listener (`PlayLine` 0x006FE7F6, 0x006FE808), its
     /// entry's end clears it (`EndEntry` 0x006FF10D, 0x006FF12E), and a conversation deleted clears each participant's
     /// (0x007F108A). `SetLookAtTarget` (0x0069EAA0) writes the slot and nothing else: no offset held, no resume.
-    fn take_writes(&mut self, world: &paragon_core::World, me: u32) {
+    fn take_writes(&mut self, world: &paragon_core::world::World, me: u32) {
         if world.eye_offset_releases.contains(&me) {
             self.aim.release_offset();
             self.shown = false;
@@ -532,18 +532,20 @@ fn deltas(clips: &Clips, part: &Controller) -> Vec<(Entity, Quat)> {
 
 /// The conversation's pair at a line with no cut: its speaker and the controlled creature, each the
 /// other's slot 1 (ShowLine 0x0068E60A-0x0068E6EB). The speaker's partner is the camera's (`GetCameraPartner` 0x0068D270: the
-/// controlled creature, unless it owns the conversation, and then the hero, `paragon_core::staging::partner_is`).
+/// controlled creature, unless it owns the conversation, and then the hero, `paragon_core::game_modes::staging::partner_is`).
 fn talk_pair(dialogue: Option<&Dialogue>, world: &ScriptWorld, controlled: u32) -> Option<(u32, u32)> {
     let dialogue = dialogue?;
     // A line's cut and a slideshow's line set no look-at (`ShowLine` 0x0068E476, core's `Playing::sets_look_ats`).
     if !dialogue.sets_look_ats() {
         return None;
     }
-    let partner = paragon_core::staging::partner_is(
+    let partner = paragon_core::game_modes::staging::partner_is(
         controlled,
-        dialogue.owner().unwrap_or(paragon_core::OBJECT_INVALID),
+        dialogue
+            .owner()
+            .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
         world.0.hero(),
-        paragon_core::OBJECT_INVALID,
+        paragon_core::scripting::value::OBJECT_INVALID,
     );
     Some((dialogue.speaker(world)?, partner))
 }
@@ -575,7 +577,7 @@ pub(crate) fn look_at(
     let pair = talk_pair(
         dialogue.as_deref(),
         &world,
-        leader.unwrap_or(paragon_core::OBJECT_INVALID),
+        leader.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
     );
     // A cut's head tracking, by the entity that tracks: the action and where the actor it looks at has its eyes.
     let tracks: HashMap<Entity, (crate::conversation::cutscene::Headtrack, Option<Vec3>)> = cutscenes
@@ -626,7 +628,7 @@ pub(crate) fn look_at(
         // `UpdateLookAt` (0x0069EAF0) is the client update's (slot 0x160), which `ClientAIMaster::Update` (0x0064A2D0) runs only
         // for the objects on its list: a creature out of the scene keeps its look where it was.
         // What was written to its look-at meanwhile was written to it all the same (`Self::take_writes`).
-        if let Some(o) = object.filter(|&o| !paragon_core::client_listed(&world.0, o)) {
+        if let Some(o) = object.filter(|&o| !paragon_core::game::party::client_listed(&world.0, o)) {
             look.take_writes(&world.0, o);
             continue;
         }
@@ -651,7 +653,7 @@ pub(crate) fn look_at(
         if let Ok(reset) = resets.get(entity) {
             commands.entity(entity).remove::<ActorReset>();
             // GetLookAt CALL 0x007D8ACD, FindConversationParticipant CALL 0x007D8AD6, the tests at 0x007D8ADD and 0x007D8AE1.
-            let neutral = paragon_core::cutscene::resets_look_at_at_cut_end(true, reset.participant); // CALL 0x007D8AD6
+            let neutral = paragon_core::conversation::cutscene::resets_look_at_at_cut_end(true, reset.participant); // CALL 0x007D8AD6
             if neutral {
                 let look = &mut *look;
                 look.aim.reset_to_neutral_no_restart(&mut look.parts); // ResetToNeutralNoRestart CALL 0x006CAB40 at 0x007D8AE5
@@ -906,7 +908,7 @@ pub(crate) fn look_at(
             // FillAttackTargetSlot (0x006CACD0) fills the aim info every candidate's eyes are asked with (0x006CAD18).
             let filled = object.map(|me| attack_slot(&world.0, me)).unwrap_or_default();
             let place = |id: Option<u32>| {
-                let id = id.filter(|&t| t != paragon_core::OBJECT_INVALID)?;
+                let id = id.filter(|&t| t != paragon_core::scripting::value::OBJECT_INVALID)?;
                 let stealthed = world.0.get(id)?.state.get("stealth").is_some_and(|&v| v != 0);
                 (!stealthed).then(|| eyes_of(&world.0, id, Some(&filled.aim))).flatten()
             };
@@ -1002,7 +1004,7 @@ mod figure_tests {
     #[test]
     fn conversation_dtor_0x007f0f50_writes_reach_the_look_at_of_the_creature_named() {
         let (me, speaker, other) = (5, 7, 9);
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         world.eye_offset_releases.push(me);
         world.talk_look_ats.push((me, None));
         let mut look = LookAt::for_test(&[]);

@@ -279,7 +279,7 @@ mod tests {
     fn blended_objects_are_drawn_farthest_from_the_eye_first() {
         use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};
         use bevy::render::render_resource::CachedRenderPipelineId;
-        use paragon_core::material_instance::GROUP_STEP;
+        use paragon_core::rendering::material_instance::GROUP_STEP;
 
         let mut world = World::new();
         let [ahead, near_side, water] = [(); 3].map(|_| MainEntity::from(world.spawn_empty().id()));

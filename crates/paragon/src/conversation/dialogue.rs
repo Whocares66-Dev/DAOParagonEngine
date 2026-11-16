@@ -204,7 +204,7 @@ pub fn dialog_tags(install: &daolib_sys::Index) -> Vec<(String, String)> {
 /// The conversation being played, if one is, and the dialogue mode's cancel-fade flag (`GameModeDialog` +0x2C9, `CancelFade`), which
 /// lives with the mode, not the conversation: a stop of the voice after the conversation's last reply takes it too.
 #[derive(Resource, Default)]
-pub struct Dialogue(Option<Playing>, paragon_core::staging::CancelFade);
+pub struct Dialogue(Option<Playing>, paragon_core::game_modes::staging::CancelFade);
 
 // Read by the remote control alone (remote.rs).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
@@ -400,13 +400,13 @@ impl Dialogue {
         held: bool,
         cut_runs_on: bool,
         _now: f32,
-    ) -> Option<paragon_core::gui_tree::ConversationView> {
+    ) -> Option<paragon_core::gui::tree::ConversationView> {
         let playing = self.0.as_ref()?;
         let npc = line(&playing.conversation, playing.line)?;
         let offered = playing.timer.offered() && !held;
         // OfferReplies (0x007F1E19) passes the NPC line's NoVOIngame as +0x1B4.
         let continue_text = rules::show_responses_continue(npc.no_vo_in_game, cut_runs_on.then_some(false));
-        Some(paragon_core::gui_tree::ConversationView {
+        Some(paragon_core::gui::tree::ConversationView {
             line: talks.text(npc.text),
             responses: playing
                 .replies
@@ -588,12 +588,12 @@ pub struct StartConversation {
     pub forced: bool,
 }
 
-/// A step of the dialogue mode's entry the world cannot take itself (`BeginConversation` 0x006913E0, `paragon_core::staging::entry_steps`):
+/// A step of the dialogue mode's entry the world cannot take itself (`BeginConversation` 0x006913E0, `paragon_core::game_modes::staging::entry_steps`):
 /// the creature's movement controller and its animation.
 #[derive(Message)]
 struct EntryAct {
     object: u32,
-    step: paragon_core::staging::EntryStep,
+    step: paragon_core::game_modes::staging::EntryStep,
 }
 
 /// The entry's steps done, in the order they came: the controlled creature's controller to state 0 (`MovementController::SetState(0)`
@@ -611,7 +611,7 @@ fn entry_acts(
         &mut crate::world::level::Walker,
     )>,
 ) {
-    use paragon_core::staging::EntryStep;
+    use paragon_core::game_modes::staging::EntryStep;
     for act in acts.read() {
         match act.step {
             EntryStep::PlayPause => {
@@ -704,7 +704,13 @@ impl Bark {
     /// `PlayLine`'s look-ats (0x006FE4A0 at 0x006FE7CB) for its line `l` spoken by `speaker`: the listener `RequestLine` was
     /// given (`LineListener` 0x007F02F0 at 0x007F2085: the line's Listener tag resolved against the owner, else the
     /// conversation's other party), and the two turned to each other (core's `play_line_look_ats`).
-    fn play_line_look_ats(world: &mut paragon_core::World, owner: u32, other: u32, speaker: u32, l: &ConversationLine) {
+    fn play_line_look_ats(
+        world: &mut paragon_core::world::World,
+        owner: u32,
+        other: u32,
+        speaker: u32,
+        l: &ConversationLine,
+    ) {
         let listener = rules::listener_of(world, owner, &l.listener, other);
         rules::play_line_look_ats(world, speaker, listener);
     }
@@ -978,7 +984,7 @@ pub(crate) struct Installed<'a> {
 }
 
 impl rules::Scripts for Installed<'_> {
-    fn run(&mut self, world: &mut paragon_core::World, name: &str, owner: u32) -> Result<Option<i32>, String> {
+    fn run(&mut self, world: &mut paragon_core::world::World, name: &str, owner: u32) -> Result<Option<i32>, String> {
         let ran = crate::scripting::run_now_in(world, self.install, self.cache, self.talks, name, owner);
         if let Err(e) = &ran {
             warn!("conversation script {name}: {e}");
@@ -986,21 +992,37 @@ impl rules::Scripts for Installed<'_> {
         ran
     }
 
-    fn plot_flag(&mut self, world: &mut paragon_core::World, plot: &str, flag: i32, owner: u32) -> bool {
+    fn plot_flag(&mut self, world: &mut paragon_core::world::World, plot: &str, flag: i32, owner: u32) -> bool {
         crate::scripting::plots::plot_flag(world, self.install, self.cache, self.talks, plot, flag, owner)
     }
 
-    fn set_plot_flag(&mut self, world: &mut paragon_core::World, plot: &str, flag: i32, value: bool, owner: u32) {
+    fn set_plot_flag(
+        &mut self,
+        world: &mut paragon_core::world::World,
+        plot: &str,
+        flag: i32,
+        value: bool,
+        owner: u32,
+    ) {
         crate::scripting::plots::set_plot_flag(world, self.install, self.cache, self.talks, plot, flag, value, owner);
     }
 
-    fn release_look_at(&mut self, world: &mut paragon_core::World, creature: u32) -> Option<rules::ReleaseShown> {
+    fn release_look_at(
+        &mut self,
+        world: &mut paragon_core::world::World,
+        creature: u32,
+    ) -> Option<rules::ReleaseShown> {
         crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| {
             f.release_look_at(creature, None)
         })
     }
 
-    fn deliver_now(&mut self, world: &mut paragon_core::World, receiver: u32, event: paragon_core::EventData) {
+    fn deliver_now(
+        &mut self,
+        world: &mut paragon_core::world::World,
+        receiver: u32,
+        event: paragon_core::scripting::events::EventData,
+    ) {
         crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| {
             f.run_event_script(receiver, event) // DeliverNow's ProcessEvent, 0x0064ADD0
         });
@@ -1121,7 +1143,7 @@ fn start(
     // conversation takes no request until it ends (DAOLib dev/CUTSCENES.md "Who takes it"), so it waits there, and the
     // take hands it back here when it comes to it, mode unchanged until its start is accepted.
     for s in starts.read() {
-        world.0.ask_conversation(paragon_core::ConversationRequest {
+        world.0.ask_conversation(paragon_core::gui::ConversationRequest {
             owner: s.owner,
             other: s.other,
             tag: s.tag.clone(),
@@ -1258,28 +1280,37 @@ fn start(
                 playing.begin_due = false;
                 // The rest of the mode's begin (BeginConversation 0x006913E0): the controlled creature stops, and the owner's
                 // commands are cleared, it plays its pause, stops and turns to the camera partner.
-                let controlled = paragon_core::controlled(&run.world.0);
+                let controlled = paragon_core::game::party::controlled(&run.world.0);
                 let hero = run.world.0.hero();
-                let partner =
-                    paragon_core::staging::partner_is(controlled, s.owner, hero, paragon_core::OBJECT_INVALID);
+                let partner = paragon_core::game_modes::staging::partner_is(
+                    controlled,
+                    s.owner,
+                    hero,
+                    paragon_core::scripting::value::OBJECT_INVALID,
+                );
                 let at = |id: u32| {
                     run.world
                         .0
                         .get(id)
-                        .filter(|o| o.kind == paragon_core::ObjectType::Creature)
+                        .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
                         .map(|o| o.position)
                 };
-                let steps =
-                    paragon_core::staging::entry_steps(run.world.0.get(controlled).is_some(), at(s.owner), at(partner));
+                let steps = paragon_core::game_modes::staging::entry_steps(
+                    run.world.0.get(controlled).is_some(),
+                    at(s.owner),
+                    at(partner),
+                );
                 for step in steps {
                     match step {
-                        paragon_core::staging::EntryStep::StopControlled => {
+                        paragon_core::game_modes::staging::EntryStep::StopControlled => {
                             entry.write(EntryAct {
                                 object: controlled,
                                 step,
                             });
                         }
-                        paragon_core::staging::EntryStep::ClearCommands => run.world.0.clear_all_commands(s.owner),
+                        paragon_core::game_modes::staging::EntryStep::ClearCommands => {
+                            run.world.0.clear_all_commands(s.owner)
+                        }
                         _ => {
                             entry.write(EntryAct { object: s.owner, step });
                         }
@@ -1372,7 +1403,7 @@ pub(crate) struct BarkVoice<'w> {
 fn end_entry(
     commands: &mut Commands,
     voice: &mut BarkVoice<'_>,
-    world: &mut paragon_core::World,
+    world: &mut paragon_core::world::World,
     entity: Entity,
     bark: &Bark,
     cancel_fade: bool,
@@ -1451,7 +1482,7 @@ fn clear_asked_barks(
         world: &mut world,
         scripts: &mut scripts,
         talks: &talks,
-        owner: paragon_core::OBJECT_INVALID,
+        owner: paragon_core::scripting::value::OBJECT_INVALID,
         passed: 0,
     };
     let mut ended = HashSet::new();
@@ -1471,7 +1502,12 @@ struct BarkClearer<'a, 'c, 's, 'qw, 'qs, 'b, 'v> {
 }
 
 impl ClearBarks for BarkClearer<'_, '_, '_, '_, '_, '_, '_> {
-    fn clear_speaker(&mut self, world: &mut paragon_core::World, scripts: &mut dyn rules::Scripts, speaker: u32) {
+    fn clear_speaker(
+        &mut self,
+        world: &mut paragon_core::world::World,
+        scripts: &mut dyn rules::Scripts,
+        speaker: u32,
+    ) {
         // `Clear(speaker, 0, 0)`: the face eases to rest (0x006FF0B0 with the flag 0).
         let clear = rules::BarkClear::of(speaker, false);
         let (live, active) = live_barks(self.barks, self.ended);
@@ -1639,8 +1675,8 @@ fn begin_bark(
 fn asked(mut world: ResMut<ScriptWorld>, mut starts: MessageWriter<StartConversation>) {
     if let Some(file) = world.0.interface.slideshow.take() {
         _ = starts.write(StartConversation {
-            owner: paragon_core::OBJECT_INVALID,
-            other: paragon_core::OBJECT_INVALID,
+            owner: paragon_core::scripting::value::OBJECT_INVALID,
+            other: paragon_core::scripting::value::OBJECT_INVALID,
             tag: String::new(),
             file,
             forced: true,
@@ -1688,7 +1724,7 @@ fn talk_key(
             let tag = world.0.get(o.0).map(|o| o.tag.clone()).unwrap_or_default();
             starts.write(StartConversation {
                 owner: o.0,
-                other: paragon_core::OBJECT_INVALID,
+                other: paragon_core::scripting::value::OBJECT_INVALID,
                 tag,
                 file: file.to_owned(),
                 forced: false,
@@ -1718,7 +1754,7 @@ fn test_talk(
         Some(file) => {
             _ = starts.write(StartConversation {
                 owner: object,
-                other: paragon_core::OBJECT_INVALID,
+                other: paragon_core::scripting::value::OBJECT_INVALID,
                 tag,
                 file: file.to_owned(),
                 forced: false,
@@ -1852,16 +1888,17 @@ fn choose(
             .voice_speaker
             .is_some_and(|s| faces.iter().any(|(o, p)| o.0 == s && p.plays_conversation_voice()));
         let sound_playing = playing.voice_until.is_some_and(|t| now < t);
-        let finished = paragon_core::staging::voice_finished(sound_playing, face_playing);
-        let lone = playing.timer.offered() && paragon_core::staging::lone_reply(playing.replies.len(), first_empty);
-        match paragon_core::staging::voice_end(lone, playing.spoken, finished) {
-            paragon_core::staging::VoiceEnd::TakeContinue => {
+        let finished = paragon_core::game_modes::staging::voice_finished(sound_playing, face_playing);
+        let lone = playing.timer.offered()
+            && paragon_core::game_modes::staging::lone_reply(playing.replies.len(), first_empty);
+        match paragon_core::game_modes::staging::voice_end(lone, playing.spoken, finished) {
+            paragon_core::game_modes::staging::VoiceEnd::TakeContinue => {
                 playing.queued.get_or_insert(0);
                 playing.lockout.start();
                 playing.voice_over = false;
             }
-            paragon_core::staging::VoiceEnd::TellMovie => playing.voice_over = true,
-            paragon_core::staging::VoiceEnd::Nothing => playing.voice_over = false,
+            paragon_core::game_modes::staging::VoiceEnd::TellMovie => playing.voice_over = true,
+            paragon_core::game_modes::staging::VoiceEnd::Nothing => playing.voice_over = false,
         }
     }
     // A line cut that has finished, with a lone empty reply (GameModeDialog::Update 0x0068DED1): taken at once, whatever the
@@ -2013,8 +2050,8 @@ fn voice_line(
         let creature = world
             .0
             .get(speaker)
-            .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
-        if paragon_core::staging::sends_enters_dialogue(false, creature) {
+            .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Creature);
+        if paragon_core::game_modes::staging::sends_enters_dialogue(false, creature) {
             let mut scripts = Installed {
                 install: &install.0,
                 cache: &mut cache,
@@ -2059,9 +2096,9 @@ fn voice_line(
     if !by_cut {
         let length = speaks.map(|_| {
             let voice = voice.as_ref().map_or(0.0, |v| {
-                paragon_core::staging::voice_length(timing.map(|t| t.duration), Some(v.seconds))
+                paragon_core::game_modes::staging::voice_length(timing.map(|t| t.duration), Some(v.seconds))
             });
-            paragon_core::staging::line_length(voice, no_vo)
+            paragon_core::game_modes::staging::line_length(voice, no_vo)
         });
         playing.state.timer.show(length);
         // Its run out offers the replies of the line (`OfferReplies` at 0x0068E210, core's `Playing::tick_timer`).
@@ -2570,16 +2607,16 @@ mod tests {
     /// leader answers, and the hero, left inactive by the area, is not woken by speaking.
     #[test]
     fn a_player_line_is_the_party_leaders() {
-        let mut world = ScriptWorld(paragon_core::World::default());
+        let mut world = ScriptWorld(paragon_core::world::World::default());
         let area = world.0.add(
-            paragon_core::ObjectType::Area,
+            paragon_core::world::ObjectType::Area,
             "a",
             "a",
             world.0.module(),
             Vec3::ZERO.core(),
         );
         let sten = world.0.add(
-            paragon_core::ObjectType::Creature,
+            paragon_core::world::ObjectType::Creature,
             "gen00fl_sten",
             "gen00fl_sten",
             area,
@@ -2604,21 +2641,21 @@ mod tests {
     #[test]
     fn a_load_lets_the_waiting_conversations_go() {
         let mut world = World::new();
-        world.insert_resource(ScriptWorld(paragon_core::World::default()));
+        world.insert_resource(ScriptWorld(paragon_core::world::World::default()));
         world.init_resource::<Messages<StartConversation>>();
         world.init_resource::<OpenAt>();
         let jowan = || StartConversation {
             owner: 221,
-            other: paragon_core::OBJECT_INVALID,
+            other: paragon_core::scripting::value::OBJECT_INVALID,
             tag: "bhm100cr_jowan".into(),
             file: "bhm100_jowan".into(),
             forced: false,
         };
         let mut script = world.resource_mut::<ScriptWorld>();
-        script.0.switch_mode(paragon_core::GameMode::Cutscene, true);
-        script.0.ask_conversation(paragon_core::ConversationRequest {
+        script.0.switch_mode(paragon_core::gui::GameMode::Cutscene, true);
+        script.0.ask_conversation(paragon_core::gui::ConversationRequest {
             owner: 221,
-            other: paragon_core::OBJECT_INVALID,
+            other: paragon_core::scripting::value::OBJECT_INVALID,
             tag: "bhm100cr_jowan".into(),
             file: "bhm100_jowan".into(),
             forced: false,
@@ -2640,7 +2677,12 @@ mod tests {
     }
 
     impl rules::Scripts for Mock {
-        fn run(&mut self, world: &mut paragon_core::World, name: &str, owner: u32) -> Result<Option<i32>, String> {
+        fn run(
+            &mut self,
+            world: &mut paragon_core::world::World,
+            name: &str,
+            owner: u32,
+        ) -> Result<Option<i32>, String> {
             let g = world.conversation_globals;
             self.log.push(format!(
                 "run {name} owner={owner} parameter={} ambient={}",
@@ -2652,21 +2694,30 @@ mod tests {
             Ok(self.returns.get(name).copied())
         }
 
-        fn plot_flag(&mut self, _: &mut paragon_core::World, plot: &str, flag: i32, _: u32) -> bool {
+        fn plot_flag(&mut self, _: &mut paragon_core::world::World, plot: &str, flag: i32, _: u32) -> bool {
             self.log.push(format!("get {plot} {flag}"));
             false
         }
 
-        fn set_plot_flag(&mut self, _: &mut paragon_core::World, plot: &str, flag: i32, value: bool, _: u32) {
+        fn set_plot_flag(&mut self, _: &mut paragon_core::world::World, plot: &str, flag: i32, value: bool, _: u32) {
             self.log.push(format!("set {plot} {flag} {value}"));
         }
 
-        fn release_look_at(&mut self, world: &mut paragon_core::World, creature: u32) -> Option<rules::ReleaseShown> {
-            paragon_core::Functions::new(world).release_look_at(creature, None)
+        fn release_look_at(
+            &mut self,
+            world: &mut paragon_core::world::World,
+            creature: u32,
+        ) -> Option<rules::ReleaseShown> {
+            paragon_core::scripting::functions::Functions::new(world).release_look_at(creature, None)
         }
 
-        fn deliver_now(&mut self, world: &mut paragon_core::World, receiver: u32, event: paragon_core::EventData) {
-            paragon_core::Functions::new(world).run_event_script(receiver, event);
+        fn deliver_now(
+            &mut self,
+            world: &mut paragon_core::world::World,
+            receiver: u32,
+            event: paragon_core::scripting::events::EventData,
+        ) {
+            paragon_core::scripting::functions::Functions::new(world).run_event_script(receiver, event);
         }
     }
 
@@ -2687,7 +2738,7 @@ mod tests {
             end: check("done", 7, "p", 2, 1),
             ..Default::default()
         };
-        let mut world = ScriptWorld(paragon_core::World::default());
+        let mut world = ScriptWorld(paragon_core::world::World::default());
         let talks = Talks::default();
         let mut mock = Mock::default();
         let mut run = Runner {
@@ -2714,7 +2765,7 @@ mod tests {
                 revert_animation: false,
                 started: 0.0,
             },
-            other: paragon_core::OBJECT_INVALID,
+            other: paragon_core::scripting::value::OBJECT_INVALID,
             owner_tag: String::new(),
             conversation: Conversation::default(),
             line: 0,
@@ -2756,7 +2807,7 @@ mod tests {
             let entity = world.spawn(bark(5, vec![5], PlotCheck::default())).id();
             world
                 .run_system_once(move |mut c: Commands, mut v: BarkVoice| {
-                    let mut script = paragon_core::World::default();
+                    let mut script = paragon_core::world::World::default();
                     end_entry(
                         &mut c,
                         &mut v,
@@ -2785,17 +2836,17 @@ mod tests {
         let entity = world.spawn(bark(5, vec![5], PlotCheck::default())).id();
         let (eyes, talk, resumes) = world
             .run_system_once(move |mut c: Commands, mut v: BarkVoice| {
-                let mut script = paragon_core::World::default();
+                let mut script = paragon_core::world::World::default();
                 let area = script.add(
-                    paragon_core::ObjectType::Area,
+                    paragon_core::world::ObjectType::Area,
                     "a",
                     "a",
                     script.module(),
                     paragon_core::math::Vec3::ZERO,
                 );
-                let add = |w: &mut paragon_core::World, tag: &str| {
+                let add = |w: &mut paragon_core::world::World, tag: &str| {
                     w.add(
-                        paragon_core::ObjectType::Creature,
+                        paragon_core::world::ObjectType::Creature,
                         tag,
                         tag,
                         area,
@@ -2831,7 +2882,7 @@ mod tests {
         let log = world
             .run_system_once(
                 move |mut c: Commands, mut v: BarkVoice, barks: Query<(Entity, &Bark)>| {
-                    let mut script = paragon_core::World::default();
+                    let mut script = paragon_core::world::World::default();
                     let mut mock = Mock::default();
                     let mut ended = HashSet::new();
                     let mut clearer = BarkClearer {
@@ -2892,7 +2943,7 @@ mod tests {
     /// 0x007F1910: Advance answers false where a reply's script cannot be run, not where it returns FALSE.
     #[test]
     fn advance_ends_on_an_unrunnable_script_not_on_false() {
-        let mut world = ScriptWorld(paragon_core::World::default());
+        let mut world = ScriptWorld(paragon_core::world::World::default());
         let talks = Talks::default();
         let mut mock = Mock::default();
         mock.fails.insert("bad".into());
@@ -2917,19 +2968,19 @@ mod tests {
     fn the_controlled_creature_is_set_to_state_zero_and_the_owner_hard_stopped() {
         use crate::scripting::performer::{Performer, PlayRowNow};
         use crate::world::level::Walker;
-        use paragon_core::movement::Motion;
-        use paragon_core::staging::EntryStep;
+        use paragon_core::ai::movement::Motion;
+        use paragon_core::game_modes::staging::EntryStep;
         let mut app = App::new();
         app.add_message::<EntryAct>()
             .add_message::<PlayRowNow>()
             .add_systems(Update, entry_acts);
         let running = || Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
                 motion: Motion::Moving,
                 speed: 1.0,
                 stop_row: 4,
                 running: true,
-                weights: Some(paragon_core::movement::MoveTweens::default()),
+                weights: Some(paragon_core::ai::movement::MoveTweens::default()),
                 ..Default::default()
             },
             ..Default::default()

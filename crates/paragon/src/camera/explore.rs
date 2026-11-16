@@ -285,7 +285,7 @@ pub(crate) fn place(
     // placement (0x00746440, 0x007473CA).
     let o = object.and_then(|o| world.0.get(o.0));
     let followed = object.is_some_and(|o| world.0.interface.camera_followed.contains(&o.0));
-    // `paragon_core::creature_get_height` chooses; the appearance's height is read only where it is asked.
+    // `paragon_core::world::objects::creature_get_height` chooses; the appearance's height is read only where it is asked.
     let appearance = o.filter(|o| o.appearance > 0 && !followed).map(|o| {
         let (appearance, gender) = tree.map_or((o.appearance, 0), |t| (t.appearance, t.gender));
         *heights
@@ -297,7 +297,7 @@ pub(crate) fn place(
     } else {
         bone_under(walker, "head", &children, &bones).map(|head| head.z - feet)
     };
-    let tall = paragon_core::creature_get_height(appearance, followed, head);
+    let tall = paragon_core::world::objects::creature_get_height(appearance, followed, head);
     // `GameModeExplore::RetargetCamera` (0x0070BDF0, slot 24, called by `Explore::Enter` 0x0070E820 and so by combat's 0x0076E5B0)
     // is `SetTarget(controlled)`, `SyncZoomToScene` (0x0076FD70), then `FlagSteeringReset` (0x0070AB00). The first is `mark_controlled`'s
     // message below (it follows the controlled creature every frame, so an enter finds the camera on it, as a `SetTarget` of the
@@ -359,7 +359,7 @@ pub(crate) fn place(
         .next()
         .map_or(Vec2::new(1920.0, 1080.0), |w| Vec2::new(w.width(), w.height()));
     let party: Vec<u32> = collected.iter().map(|&(m, _)| m).collect();
-    let controlled = paragon_core::controlled(&world.0);
+    let controlled = paragon_core::game::party::controlled(&world.0);
     // The hostile targets are only the tactical view's (`TacticalStep` returns before them otherwise).
     let hostile_targets = if game.setting > -1.0 {
         Vec::new()
@@ -369,14 +369,16 @@ pub(crate) fn place(
             .filter_map(|&m| world.0.get(m)?.creature.attack_target)
             .collect::<bevy::platform::collections::HashSet<_>>()
             .into_iter()
-            .filter(|&t| paragon_core::hostile_to(&world.0, controlled, t))
+            .filter(|&t| paragon_core::game::combat::hostile_to(&world.0, controlled, t))
             .filter_map(|t| world.0.get(t).filter(|o| o.active))
             .map(|o| o.position)
             .collect()
     };
     // Each one's radius, `CCCreature::PersonalSpace` (0x006A21A0), the appearance's PerSpace (`PartyInView` 0x00770230).
     let data = InstallData::new(&install.0, None);
-    let space_of = |id: u32| paragon_core::per_space_of(Some(&data), world.0.get(id).map_or(0, |o| o.appearance));
+    let space_of = |id: u32| {
+        paragon_core::game::combat::attack::per_space_of(Some(&data), world.0.get(id).map_or(0, |o| o.appearance))
+    };
     let spaces = party
         .iter()
         .filter(|&&m| world.0.get(m).is_some())

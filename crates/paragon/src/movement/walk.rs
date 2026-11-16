@@ -15,16 +15,16 @@ use crate::world::level::{ClipTree, Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use paragon_core::SafeSearch;
-use paragon_core::movement::transition::{
+use paragon_core::ai::movement::transition::{
     EndsIn, Held, Kind, NoMotion, TurnClip, end_transition, enter_turn_in_place, fast_turn, restarts_start, start_row,
     start_translation_scale, stop_translation_scale, turn_row, turns_left,
 };
-use paragon_core::movement::walkgrid::WalkGrid;
-use paragon_core::movement::{
+use paragon_core::ai::movement::walkgrid::WalkGrid;
+use paragon_core::ai::movement::{
     FollowPathInput, Motion, MoveFlags, MoveShare, aim_along_path, compute_move_flags, controller_ms, follow_path,
     move_rate, ms_seconds, step_length, step_position,
 };
+use paragon_core::world::placement::SafeSearch;
 use std::sync::{Arc, RwLock};
 
 pub struct WalkPlugin;
@@ -130,7 +130,7 @@ pub fn safe_spot(
     max_radius: f32,
     reachable: bool,
     toward: Option<Vec2>,
-    probe: &paragon_core::SafeProbe,
+    probe: &paragon_core::world::placement::SafeProbe,
 ) -> Option<[f32; 3]> {
     safe_spot_of(
         grid,
@@ -139,7 +139,7 @@ pub fn safe_spot(
         reachable,
         toward,
         probe,
-        paragon_core::movement::walkgrid::Mover::default(),
+        paragon_core::ai::movement::walkgrid::Mover::default(),
     )
 }
 
@@ -151,8 +151,8 @@ pub fn safe_spot_of(
     max_radius: f32,
     reachable: bool,
     toward: Option<Vec2>,
-    probe: &paragon_core::SafeProbe,
-    mover: paragon_core::movement::walkgrid::Mover,
+    probe: &paragon_core::world::placement::SafeProbe,
+    mover: paragon_core::ai::movement::walkgrid::Mover,
 ) -> Option<[f32; 3]> {
     // The snap's search for a moving creature is NearestFree (0x006B18A9), which has no reachable flag (it ends in
     // GetSafeLocation with 0).
@@ -200,7 +200,7 @@ pub fn get_safe_location(
     max_radius: f32,
     stamp_radius: f32,
     reachable: bool,
-    probe: &paragon_core::SafeProbe,
+    probe: &paragon_core::world::placement::SafeProbe,
 ) -> SafeSearch {
     get_safe_location_from(grid, at, 0.0, max_radius, stamp_radius, reachable, true, probe)
 }
@@ -217,7 +217,7 @@ pub fn get_safe_location_from(
     stamp_radius: f32,
     reachable: bool,
     snap: bool,
-    probe: &paragon_core::SafeProbe,
+    probe: &paragon_core::world::placement::SafeProbe,
 ) -> SafeSearch {
     let centre = Vec2::new(at[0], at[1]).core();
     let ground = crate::movement::ground::current();
@@ -273,16 +273,16 @@ pub fn get_safe_location_from(
 /// (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's).
 pub(crate) fn ray_clear(
     ground: Option<&crate::movement::ground::Ground>,
-    probe: &paragon_core::SafeProbe,
+    probe: &paragon_core::world::placement::SafeProbe,
     at: [f32; 3],
 ) -> bool {
-    const LIFT: f32 = paragon_core::RAY_LIFT;
+    const LIFT: f32 = paragon_core::world::placement::RAY_LIFT;
     let s = probe.half;
     let from = [at[0] - s, at[1] - s, at[2] + LIFT];
     let to = [at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT];
     let direction = Vec3::from_array(to) - Vec3::from_array(from);
     let reach = direction.length();
-    let along = |c: paragon_core::Placed| {
+    let along = |c: paragon_core::world::placement::Placed| {
         crate::movement::ground::controller_geometry(c).raycast(from, direction.to_array(), reach)
     };
     // The closest hit alone decides (0x0067D0A9: the scene's closest-hit ray): the segment passes where nothing is hit, or
@@ -302,7 +302,7 @@ pub(crate) fn ray_clear(
 /// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe` 0x0073DE70, creatureCheck 0): the grid's IsFree at the
 /// spot with the path's radius 0.5 halved ([`WalkGrid::is_free_with`], no stamps), and the one ray ([`ray_clear`]) over the
 /// level and the probe's controllers.
-pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::SafeProbe) -> bool {
+pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::world::placement::SafeProbe) -> bool {
     // `WalkGrid::is_location_safe_in`: IsFree at the half radius (0x0073DE94), then the one ray (0x0073DF06, [`ray_clear`]).
     let ground = crate::movement::ground::current();
     let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
@@ -509,11 +509,15 @@ pub(crate) fn click_route(
             match install.as_ref() {
                 Some(install) => {
                     crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                        paragon_core::move_click(f, point, Some(&ground))
+                        paragon_core::game::party::follow::move_click(f, point, Some(&ground))
                     })
                 }
                 // A level shown with no install's scripts: the move alone, its events left to the dispatcher.
-                None => paragon_core::move_click(&mut paragon_core::Functions::new(&mut world.0), point, Some(&ground)),
+                None => paragon_core::game::party::follow::move_click(
+                    &mut paragon_core::scripting::functions::Functions::new(&mut world.0),
+                    point,
+                    Some(&ground),
+                ),
             }
             route.start = None;
             return;
@@ -595,7 +599,7 @@ fn transition_clip(
 /// A transition clip found for a creature: its node, its `.gad` and its totals.
 type TransitionClip = (AnimationNodeIndex, Arc<daolib_sys::Gad>, GadTotals);
 
-/// The straight distance from a creature to its path's last point ([`paragon_core::movement::movement_controller::MovementController::distance_to_end`]).
+/// The straight distance from a creature to its path's last point ([`paragon_core::ai::movement::movement_controller::MovementController::distance_to_end`]).
 fn distance_to_end(walker: &Walker, at: Vec3) -> f32 {
     walker.distance_to_end(at.core())
 }
@@ -665,7 +669,7 @@ fn next_animation_clip(
 
 /// The stop clip's row the chooser gives (`GetTransitionClipId` 0x00A69BA0), 0 for none.
 fn stop_row_of(walker: &Walker) -> i32 {
-    paragon_core::movement::transition::stop_row(walker.stop_row).unwrap_or(0)
+    paragon_core::ai::movement::transition::stop_row(walker.stop_row).unwrap_or(0)
 }
 
 /// The stop's clip begun (`EnterStop` 0x00A6AD50, mode 8): the clip named, its translation made the distance left (a
@@ -756,7 +760,7 @@ fn enter_start(
     transitions: Option<&mut ClipSet>,
 ) -> bool {
     let angle = walker.orientation.angle_between(aimed);
-    let running = paragon_core::movement::is_run_speed(target_speed, walker.run_speed);
+    let running = paragon_core::ai::movement::is_run_speed(target_speed, walker.run_speed);
     let (row, yaw_scale) = start_row(angle, turns_left(walker.orientation, aimed), running);
     match (clip_of(row), player, transitions) {
         (Some((node, gad, totals)), Some(player), Some(transitions)) => {
@@ -796,7 +800,7 @@ fn enter_start(
 type EventWalkers<'w, 's> = Query<'w, 's, (&'static mut Walker, Option<&'static crate::scripting::ScriptObject>)>;
 
 /// The walker of the creature raising a clip event, where the event reaches its anim controller
-/// (`MovementController::OnAnimEvent` 0x00A631F0, [`paragon_core::movement::on_anim_event`]): a creature not drawn drops it.
+/// (`MovementController::OnAnimEvent` 0x00A631F0, [`paragon_core::ai::movement::on_anim_event`]): a creature not drawn drops it.
 fn reached_walker<'a>(
     walkers: &'a mut EventWalkers,
     world: &crate::scripting::ScriptWorld,
@@ -804,7 +808,7 @@ fn reached_walker<'a>(
 ) -> Option<Mut<'a, Walker>> {
     let (walker, object) = walkers.get_mut(entity).ok()?;
     object
-        .is_some_and(|o| paragon_core::movement::on_anim_event(&world.0, o.0))
+        .is_some_and(|o| paragon_core::ai::movement::on_anim_event(&world.0, o.0))
         .then_some(walker)
 }
 
@@ -962,7 +966,7 @@ fn walk(
         // `ftol(dt x 1000)`): its speed, its turn and its lean take this and no other.
         let ms = controller_ms(gated_dt);
         // The byte +0x74 (`CCCreature::SetVisible`) `SetDesiredFacing` 0x00A638B0 reads with the root-motion clip held.
-        let drawn = object.is_some_and(|o| paragon_core::controller_drawn(&script.0, o.0));
+        let drawn = object.is_some_and(|o| paragon_core::game::party::controller_drawn(&script.0, o.0));
         // A driven controller steps along its desired direction (`MovementController::Update` 0x00A644E0: `StepPosition` where
         // +0xF4 is set, `FollowPath` where not); the drive has no path.
         let drive = walker.driving().glam();
@@ -1121,7 +1125,7 @@ fn walk(
             );
         }
 
-        // A standing turn (state 4, `SetDesiredFacing` 0x00A638B0, `paragon_core::movement::set_desired_facing`: the angle
+        // A standing turn (state 4, `SetDesiredFacing` 0x00A638B0, `paragon_core::ai::movement::set_desired_facing`: the angle
         // over 0.999999 degrees, the controller idle and not drawn with a root-motion clip held): out of combat, over 30
         // degrees, its turn clip at a rate that makes it last angle / 120 s, its turn made the angle. The facing asked is
         // held until the controller is idle and free to take it (the walker asks again each frame where the exe's callers
@@ -1265,10 +1269,12 @@ fn walk(
                     let stepped = step_position(here.core(), direction.core(), step, |position| {
                         move_target.map(|target| {
                             let from = position.extend(z);
-                            let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
-                            paragon_core::strafe::direction_to_target(
+                            let f = paragon_core::scripting::functions::Functions::new(
+                                &mut script.bypass_change_detection().0,
+                            );
+                            paragon_core::ai::strafe::direction_to_target(
                                 from,
-                                paragon_core::strafe::aim_point(&f, target, from),
+                                paragon_core::ai::strafe::aim_point(&f, target, from),
                             )
                         })
                     });
@@ -1288,10 +1294,11 @@ fn walk(
                     let fresh = walker.followed != first;
                     let from = at.translation.core();
                     let target_direction = walker.move_target.map(|target| {
-                        let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
-                        paragon_core::strafe::direction_to_target(
+                        let f =
+                            paragon_core::scripting::functions::Functions::new(&mut script.bypass_change_detection().0);
+                        paragon_core::ai::strafe::direction_to_target(
                             from,
-                            paragon_core::strafe::aim_point(&f, target, from),
+                            paragon_core::ai::strafe::aim_point(&f, target, from),
                         )
                     });
                     let follow = follow_path(FollowPathInput {
@@ -1425,12 +1432,12 @@ fn walk(
         // stops, toward the facing asked while it turns. While a clip holds the creature, the turn is handed to its root
         // motion (used where the clip has no turn of its own).
         let aim = walker.move_target.filter(|_| strafe.is_some()).map(|target| {
-            let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
+            let f = paragon_core::scripting::functions::Functions::new(&mut script.bypass_change_detection().0);
             // The frame's position, which the step has written its target to before the turn is called with the frame
             // (`StepPosition` 0x00A63DD1 then 0x00A63DF4, `FollowPath` 0x00A64476 then 0x00A644C4); a frame with no step has
             // the creature's.
             let from = next.extend(at.translation.z).core();
-            paragon_core::strafe::direction_to_target(from, paragon_core::strafe::aim_point(&f, target, from))
+            paragon_core::ai::strafe::direction_to_target(from, paragon_core::ai::strafe::aim_point(&f, target, from))
         });
         // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike point
         // from the frame's position), whichever way it steps; else the desired facing (+0x8C), which `FollowPath` set from the
@@ -1574,7 +1581,7 @@ fn walk(
             // speed, Walk the rest): a run that drops to a walk (state 2 to 1) slows at 8 m/s^2 and its run cycle fades out over
             // the slowdown, the walk's fading in, not a pop. In combat the tree's one run leaf takes all (blend 1) whatever the
             // flag, which the old rule kept.
-            // `UpdateMotionWeights` (0x00A6B7A0, `paragon_core::movement::motion::update_motion_weights`): `paramRun` the run blend of
+            // `UpdateMotionWeights` (0x00A6B7A0, `paragon_core::ai::movement::motion::update_motion_weights`): `paramRun` the run blend of
             // the speed and the flags (0 while backward); for a forward move out of combat `walkf` and `runf` 1 - |lean| and the
             // lean's sides, each set by name beside `paramRun` (Paragon's shares weigh the lean's by the run's weight).
             // `ComputeRunLean` (0x00A6A9A0, core's `compute_run_lean`) answers with the lean controller only out of combat, with
@@ -1584,14 +1591,14 @@ fn walk(
             let (walk_speed, run_speed) = (walker.walk_speed, walker.run_speed);
             let heading = walker.orientation.xy();
             let lean = &mut walker.lean;
-            let set = paragon_core::movement::motion::update_motion_weights(
+            let set = paragon_core::ai::movement::motion::update_motion_weights(
                 &flags,
                 combat,
                 anim_speed,
                 walk_speed,
                 run_speed,
                 || {
-                    paragon_core::movement::motion::compute_run_lean(
+                    paragon_core::ai::movement::motion::compute_run_lean(
                         lean,
                         lean_clips,
                         combat,
@@ -1620,7 +1627,7 @@ fn walk(
             let now = walker
                 .weights
                 .as_ref()
-                .map(paragon_core::movement::MoveTweens::weights)
+                .map(paragon_core::ai::movement::MoveTweens::weights)
                 .unwrap_or_default();
             let (left_target, right_target) = set.run_lean.unwrap_or((0.0, 0.0));
             // The cycles' shares (they total 1 while leaning) are the tree's weights after its step, which
@@ -1694,7 +1701,7 @@ fn walk(
             if let Some(set) = walker.strafe {
                 // `UpdateStrafeWeights` (0x00A6B9B0) reads the flags' strafe bits and weight (`ComputeMoveFlags` 0x00A6A0B0: the
                 // angle between the move direction, +0xF0, and the facing).
-                let weights = paragon_core::strafe::weights(flags.strafe());
+                let weights = paragon_core::ai::strafe::weights(flags.strafe());
                 // `UpdatePlayRate` (0x00A6B5D0) with the strafe byte set: `ComputePlayRate` (0x00A6AA70) of the input's speed
                 // over Anim_CbtStrFSpeed (+0x28, 0x00A6AA7F), its two speeds the one combat speed (+0x38) and so no span.
                 let strafe_pair = (set.speed, set.clip_speed);
@@ -1770,7 +1777,7 @@ fn walk(
             (Some(g), Some(o)) => controller_move(
                 g,
                 script.bypass_change_detection(),
-                data.as_ref().map(|d| d as &dyn paragon_core::Data),
+                data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
                 o.0,
                 &positions,
                 at.translation,
@@ -1809,7 +1816,7 @@ fn walk(
 pub(crate) fn controller_move(
     ground: &crate::movement::ground::Ground,
     script: &mut crate::scripting::ScriptWorld,
-    data: Option<&dyn paragon_core::Data>,
+    data: Option<&dyn paragon_core::world::game::Data>,
     object: u32,
     positions: &std::collections::HashMap<u32, paragon_core::math::Vec3>,
     at: Vec3,
@@ -1817,10 +1824,10 @@ pub(crate) fn controller_move(
     walker: &mut Walker,
     dt: f32,
 ) -> Vec3 {
-    let mut f = paragon_core::Functions::new(&mut script.0);
+    let mut f = paragon_core::scripting::functions::Functions::new(&mut script.0);
     f.data = data;
     let capsule = f.controller_of(object);
-    let others = paragon_core::movement::obstacles(&f, object, positions, next.core());
+    let others = paragon_core::ai::movement::obstacles(&f, object, positions, next.core());
     // A step that found no ground left the capsule apart from the creature: it starts from there.
     let start = walker
         .capsule
@@ -1835,7 +1842,7 @@ pub(crate) fn controller_move(
     // +0x770), so the creature stays where it is and its capsule where it went.
     let manual = f.world.get(object).is_some_and(|o| {
         o.state
-            .get(paragon_core::movement::MANUAL_PLACEMENT)
+            .get(paragon_core::ai::movement::MANUAL_PLACEMENT)
             .is_some_and(|v| *v != 0)
     });
     if manual {
@@ -1933,10 +1940,10 @@ mod physics_tests {
 
     #[test]
     fn safety_rays_meet_controllers_at_the_correct_height() {
-        let controller = paragon_core::Controller::new(1.7, 0.5);
-        let probe = paragon_core::SafeProbe {
+        let controller = paragon_core::world::placement::Controller::new(1.7, 0.5);
+        let probe = paragon_core::world::placement::SafeProbe {
             half: 0.3,
-            others: vec![paragon_core::Placed {
+            others: vec![paragon_core::world::placement::Placed {
                 controller,
                 feet: Vec3::ZERO.core(),
             }],
@@ -1947,7 +1954,7 @@ mod physics_tests {
         assert!(!ray_clear(None, &probe, [0.0; 3]));
         assert!(ray_clear(None, &probe, [2.0, 0.0, 0.0]));
         assert!(ray_clear(None, &probe, [0.0, 0.0, 3.0]));
-        let point_probe = paragon_core::SafeProbe { half: 0.0, ..probe };
+        let point_probe = paragon_core::world::placement::SafeProbe { half: 0.0, ..probe };
         assert!(!ray_clear(None, &point_probe, [0.0; 3]));
     }
 
@@ -1968,8 +1975,8 @@ mod physics_tests {
     /// that passes (the flag test 0x0067D0C9 and the id test 0x0067D0D7), wherever the others stand behind it.
     #[test]
     fn is_segment_clear_except_mover_lets_only_the_closest_hit_decide() {
-        let body = |feet| paragon_core::Placed {
-            controller: paragon_core::Controller {
+        let body = |feet| paragon_core::world::placement::Placed {
+            controller: paragon_core::world::placement::Controller {
                 radius: BODY_RADIUS,
                 height: BODY_HEIGHT,
                 above: BODY_ABOVE,
@@ -1977,7 +1984,7 @@ mod physics_tests {
             feet,
         };
         let probe = |mover: Option<paragon_core::math::Vec3>, other: Option<paragon_core::math::Vec3>| {
-            paragon_core::SafeProbe {
+            paragon_core::world::placement::SafeProbe {
                 half: PROBE_HALF,
                 others: other.map(body).into_iter().collect(),
                 mover: mover.map(body),
@@ -2029,10 +2036,10 @@ mod physics_tests {
             assert_eq!(added, 1);
             g
         };
-        let probe = |mover: Option<paragon_core::math::Vec3>| paragon_core::SafeProbe {
+        let probe = |mover: Option<paragon_core::math::Vec3>| paragon_core::world::placement::SafeProbe {
             half: PROBE_HALF,
-            mover: mover.map(|feet| paragon_core::Placed {
-                controller: paragon_core::Controller {
+            mover: mover.map(|feet| paragon_core::world::placement::Placed {
+                controller: paragon_core::world::placement::Controller {
                     radius: BODY_RADIUS,
                     height: BODY_HEIGHT,
                     above: BODY_ABOVE,
@@ -2062,9 +2069,9 @@ mod physics_tests {
     #[test]
     fn is_location_safe_tests_creature_checks_discs_after_a_clear_ray() {
         let empty = crate::movement::ground::Ground::empty();
-        let probe = |centre: paragon_core::math::Vec2| paragon_core::SafeProbe {
+        let probe = |centre: paragon_core::math::Vec2| paragon_core::world::placement::SafeProbe {
             half: PROBE_HALF,
-            discs: vec![paragon_core::Disc {
+            discs: vec![paragon_core::world::placement::Disc {
                 id: 1,
                 centre,
                 radius: BODY_RADIUS,
@@ -2110,10 +2117,16 @@ mod physics_tests {
 
     /// A world with one creature in an area, at `at`.
     fn one_creature(at: [f32; 3]) -> (crate::scripting::ScriptWorld, u32) {
-        let mut w = paragon_core::World::default();
-        let area = w.add(paragon_core::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO.core());
+        let mut w = paragon_core::world::World::default();
+        let area = w.add(
+            paragon_core::world::ObjectType::Area,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO.core(),
+        );
         let id = w.add(
-            paragon_core::ObjectType::Creature,
+            paragon_core::world::ObjectType::Creature,
             "c",
             "c",
             area,
@@ -2124,7 +2137,7 @@ mod physics_tests {
 
     /// A host whose ground is at [`GROUND_Z`] everywhere, and nothing overlaps.
     struct Ground2;
-    impl paragon_core::Data for Ground2 {
+    impl paragon_core::world::game::Data for Ground2 {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -2152,7 +2165,7 @@ mod physics_tests {
             .get_mut(id)
             .unwrap()
             .state
-            .insert(paragon_core::movement::MANUAL_PLACEMENT, 1);
+            .insert(paragon_core::ai::movement::MANUAL_PLACEMENT, 1);
         let mut walker = Walker::default();
         let positions = std::collections::HashMap::new();
         let mut step = |to: f32, walker: &mut Walker| {
@@ -2205,7 +2218,7 @@ mod physics_tests {
         );
         assert!((placed.x - STEP).abs() < 0.01 && placed.y.abs() < 0.01, "{placed:?}");
         assert!(
-            placed.z > -0.01 && placed.z < paragon_core::movement::controller::SKIN + 0.01,
+            placed.z > -0.01 && placed.z < paragon_core::ai::movement::controller::SKIN + 0.01,
             "on the floor: {placed:?}"
         );
         assert!(walker.capsule.is_none());
@@ -2280,7 +2293,7 @@ mod order_tests {
 mod clear_transition_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::movement::transition::{Held, Kind};
+    use paragon_core::ai::movement::transition::{Held, Kind};
 
     /// Fixture: the row of the transition clip held.
     const HELD_ROW: i32 = 7;
@@ -2307,7 +2320,7 @@ mod clear_transition_tests {
         let mut player = AnimationPlayer::default();
         player.start(node());
         let walker = Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
                 held,
                 ..Default::default()
             },
@@ -2364,7 +2377,7 @@ mod clear_transition_tests {
             Vec3::ZERO,
             paragon_core::math::Vec3::Y,
             Vec3::X,
-            paragon_core::LUNGE_MS,
+            paragon_core::game::combat::attack::LUNGE_MS,
             RATE,
         );
         match row {
@@ -2432,7 +2445,7 @@ mod safe_location_tests {
     /// one gets the first safe ring point, and when none is within reach, nothing (the rings end 0x0073E750).
     #[test]
     fn get_safe_location_answers_the_point_a_ring_point_or_nothing() {
-        let probe = paragon_core::SafeProbe {
+        let probe = paragon_core::world::placement::SafeProbe {
             half: 0.5,
             ..Default::default()
         };
@@ -2465,7 +2478,7 @@ mod safe_location_tests {
     /// the z it was given (0x0073E7CB).
     #[test]
     fn get_safe_location_0x0073e370_without_snap_keeps_the_given_z() {
-        let probe = paragon_core::SafeProbe {
+        let probe = paragon_core::world::placement::SafeProbe {
             half: 0.5,
             ..Default::default()
         };
@@ -2486,7 +2499,7 @@ mod safe_location_tests {
     /// `Stopped`, not `Nothing`.
     #[test]
     fn get_safe_location_0x0073e370_with_no_step_stops_at_the_point() {
-        let probe = paragon_core::SafeProbe {
+        let probe = paragon_core::world::placement::SafeProbe {
             half: 0.5,
             ..Default::default()
         };
@@ -2505,7 +2518,7 @@ mod safe_location_tests {
     /// blocked point under the flag goes on to the rings and is given a ring point.
     #[test]
     fn get_safe_location_0x0073e370_with_no_physics_world_searches_the_rings_under_the_reachable_flag() {
-        let probe = paragon_core::SafeProbe {
+        let probe = paragon_core::world::placement::SafeProbe {
             half: 0.5,
             ..Default::default()
         };
@@ -2529,7 +2542,7 @@ mod safe_location_tests {
 mod tree_weight_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::movement::{MoveTweens, MoveWeights, WEIGHT_RATE};
+    use paragon_core::ai::movement::{MoveTweens, MoveWeights, WEIGHT_RATE};
 
     /// Fixture: a frame of the animation clock, 50 Hz.
     const FRAME: f32 = 0.02;
@@ -2549,7 +2562,7 @@ mod tree_weight_tests {
         });
         tweens.set(1.0, None, None);
         Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
                 weights: Some(tweens),
                 move_shares: vec![
                     (AnimationNodeIndex::new(WALK), MoveShare::Walk { blended: true }),
@@ -2702,7 +2715,7 @@ mod play_transition_tests {
     fn enter_stop_0x00a6ad50_forgets_the_stop_row_with_no_clip() {
         let mut world = World::new();
         let walker = Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
                 stop_row: 74,
                 ..Default::default()
             },

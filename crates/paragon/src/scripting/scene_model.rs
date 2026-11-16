@@ -65,7 +65,7 @@ pub(super) fn scene_model(
     mut assets: FadeAssets,
 ) {
     for (entity, object, player, held, faded, placeable) in &mut creatures {
-        let (o, in_scene) = (object.0, paragon_core::in_scene(&world.0, object.0));
+        let (o, in_scene) = (object.0, paragon_core::game::party::in_scene(&world.0, object.0));
         match (in_scene, held) {
             (false, Some(mut held)) => {
                 if let Some(mut player) = player {
@@ -88,12 +88,12 @@ pub(super) fn scene_model(
             continue;
         }
         // A corpse's own fade (death.rs's `fade_corpses`) has its materials, as the camera's near fade lets it.
-        if world.0.get(o).is_none() || paragon_core::corpse_fade(&world.0, o).is_some() {
+        if world.0.get(o).is_none() || paragon_core::game::combat::decay::corpse_fade(&world.0, o).is_some() {
             continue;
         }
-        let alpha = paragon_core::draw_alpha(&world.0, o);
+        let alpha = paragon_core::game::party::draw_alpha(&world.0, o);
         let last = faded.map(|f| f.0);
-        if !paragon_core::performing::scene_fade_needs_write(alpha, last) {
+        if !paragon_core::game::performing::scene_fade_needs_write(alpha, last) {
             continue;
         }
         for part in children.iter_descendants(entity) {

@@ -4,19 +4,19 @@
 //! melee_ring.rs, aoe.rs, decay.rs and body_bag.rs are its rules); the functions here answer from that state.
 
 use crate::math::{Quat, Vec3};
-pub(crate) mod abilities;
-pub(crate) mod ability;
-pub(crate) mod aoe;
-pub(crate) mod attack;
+pub mod abilities;
+pub mod ability;
+pub mod aoe;
+pub mod attack;
 pub(crate) mod body_bag;
-pub(crate) mod deathblow;
-pub(crate) mod decay;
+pub mod deathblow;
+pub mod decay;
 pub(crate) mod functions;
-pub(crate) mod melee_ring;
-pub(crate) mod modal;
-pub(crate) mod perception;
+pub mod melee_ring;
+pub mod modal;
+pub mod perception;
 pub mod projectile_manager;
-pub(crate) mod tactics;
+pub mod tactics;
 pub(crate) mod threat;
 
 #[cfg(test)]

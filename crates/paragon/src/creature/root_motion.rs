@@ -12,22 +12,22 @@
 //!
 //! A sync or effect victim's clip with a gob track moves it too (the knockdown's fall and get-up, a death): the clip's
 //! placement (`ApplyAnimationPlacement` 0x007A3370, from `PlayClipTimed` 0x007A4D50) gives the root motion a target place
-//! and yaw that `RootMotion::Update` (0x00A65ED0) lerps to over [`paragon_core::sync::end_ms`], and the result goes
+//! and yaw that `RootMotion::Update` (0x00A65ED0) lerps to over [`paragon_core::game::sync::end_ms`], and the result goes
 //! through the movement controller's step (`ApplyRootMotion`'s vtable 0x11c, `movement::walk::controller_move`), so walls
 //! stop it.
 //!
 //! The movement controller (movement/walk.rs) starts it ([`RootMotion::start`]) with the scales it chooses from the clip's
 //! [`totals`], writes no position while it holds, and takes the creature back when the component is gone (removed at the clip's end, or by a stop).
 //!
-//! The rule is core's (`paragon_core::movement::root_motion`, the exe's `RootMotion` with its quaternions); this is the clip read
+//! The rule is core's (`paragon_core::ai::movement::root_motion`, the exe's `RootMotion` with its quaternions); this is the clip read
 //! from the install, the component, and the system that steps its pose through the creature's capsule and draws it.
 
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
+use paragon_core::ai::movement::root_motion::GobClip;
+use paragon_core::ai::movement::{controller_ms, plain_placement};
 use paragon_core::animation::sync_align::SyncRequest;
-use paragon_core::movement::root_motion::GobClip;
-use paragon_core::movement::{controller_ms, plain_placement};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A clip's root motion as the controller needs it before the clip plays.
@@ -70,12 +70,12 @@ pub fn totals(install: &Index, clip_file: &str) -> Option<GadTotals> {
 
 /// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature: the travel its transition clip has left, 0 where
 /// the controller has no anim controller, its `speed` (+0xE0) is not above 0 or there is no clip (the rule is
-/// `paragon_core::movement::stop_clip_travel_left`). `clip` is the clip's `.gad` (see [`gad`]) and `playhead` its time in
+/// `paragon_core::ai::movement::stop_clip_travel_left`). `clip` is the clip's `.gad` (see [`gad`]) and `playhead` its time in
 /// seconds: 0 for the clip the anim controller names by id (the stop chosen, `GetTransitionClipId` 0x00A69BA0), the held
 /// clip's own time when the controller is stopping (state 3, `AnimBase` +0xBC ms of the clip at +0xC0), none (`clip` None)
 /// otherwise. A `.gad` with no gob track gives 0.
 pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&Gad, f32)>) -> f32 {
-    paragon_core::movement::stop_clip_travel_left(
+    paragon_core::ai::movement::stop_clip_travel_left(
         has_anim,
         speed,
         clip.map(|(gad, playhead)| {
@@ -105,13 +105,13 @@ impl GobClip for GadClip {
     }
 }
 
-/// A creature moved by a clip's root motion: core's state (`paragon_core::movement::root_motion::RootMotion`) over the install's
+/// A creature moved by a clip's root motion: core's state (`paragon_core::ai::movement::root_motion::RootMotion`) over the install's
 /// clip.
 #[derive(Component)]
-pub struct RootMotion(pub paragon_core::movement::root_motion::RootMotion<GadClip>);
+pub struct RootMotion(pub paragon_core::ai::movement::root_motion::RootMotion<GadClip>);
 
 impl std::ops::Deref for RootMotion {
-    type Target = paragon_core::movement::root_motion::RootMotion<GadClip>;
+    type Target = paragon_core::ai::movement::root_motion::RootMotion<GadClip>;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -135,7 +135,7 @@ impl RootMotion {
         yaw_scale: f32,
         rate: f32,
     ) -> Self {
-        Self(paragon_core::movement::root_motion::RootMotion::start(
+        Self(paragon_core::ai::movement::root_motion::RootMotion::start(
             GadClip(gad),
             from.core(),
             orientation,
@@ -147,7 +147,7 @@ impl RootMotion {
 
     /// A melee swing's lunge (`CCCreature::StartRootMotionLunge` 0x006A3C50, core's `RootMotion::lunge`).
     pub fn lunge(from: Vec3, orientation: paragon_core::math::Vec3, target: Vec3, end_ms: i32, rate: f32) -> Self {
-        Self(paragon_core::movement::root_motion::RootMotion::lunge(
+        Self(paragon_core::ai::movement::root_motion::RootMotion::lunge(
             from.core(),
             orientation,
             target.core(),
@@ -302,7 +302,7 @@ fn apply(
         }
         // The creature takes the root motion's orientation vector (`ApplyRootMotion` 0x006A3150, `SetOrientation`); one it gives
         // none keeps its own, and a pose with no place leaves the creature where it is.
-        let orientation = paragon_core::movement::root_motion::applied_orientation(
+        let orientation = paragon_core::ai::movement::root_motion::applied_orientation(
             pose.orientation
                 .or_else(|| walker.as_deref().map(|w| w.orientation))
                 .unwrap_or_else(|| crate::vector::orientation_of(transform.rotation)),
@@ -315,14 +315,14 @@ fn apply(
             continue;
         };
         let plain = object.is_some_and(|o| {
-            paragon_core::movement::plain_placed(
+            paragon_core::ai::movement::plain_placed(
                 &mut script.bypass_change_detection().0,
-                data.as_ref().map(|d| d as &dyn paragon_core::Data),
+                data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
                 o.0,
             )
         });
         let place = match (ground.as_deref(), object, walker) {
-            // A dead creature without a capsule is placed plainly (`paragon_core::movement::plain_placed`): `CreatePhysicsController`
+            // A dead creature without a capsule is placed plainly (`paragon_core::ai::movement::plain_placed`): `CreatePhysicsController`
             // (0x006B1ED0) builds none for one dead whose decay behaviour is not 2, and `UpdateController` (0x006B6880) then
             // moves it by `CCObject::SetPosition`; the death's animation event turns the controller of the others off
             // (`CCCreature::DisableControllerCollision` 0x006A0DF0, +0x420 set; `controller_off`, scripting/death.rs), after
@@ -339,11 +339,14 @@ fn apply(
                 // MoveTo (0x006BBB70) goes to UpdateController (0x006B6880), whose no-capsule branch places nothing unless
                 // +0x7B0 is set (INFERRED: that it is not, for a corpse), so its die clip's translation does not move it. The
                 // game keeps Niall's body where the area places it, z 0 and all.
-                if script
-                    .0
-                    .get(object.0)
-                    .is_some_and(|o| o.locals.ints.get(paragon_core::SPAWN_DEAD).copied().unwrap_or(0) == 1)
-                {
+                if script.0.get(object.0).is_some_and(|o| {
+                    o.locals
+                        .ints
+                        .get(paragon_core::game::effects::death::SPAWN_DEAD)
+                        .copied()
+                        .unwrap_or(0)
+                        == 1
+                }) {
                     continue;
                 }
                 let z = g.map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
@@ -357,7 +360,7 @@ fn apply(
                 let stepped = crate::movement::walk::controller_move(
                     ground,
                     script.bypass_change_detection(),
-                    data.as_ref().map(|d| d as &dyn paragon_core::Data),
+                    data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
                     object.0,
                     &positions,
                     transform.translation,
@@ -381,7 +384,7 @@ fn apply(
     }
 }
 
-/// The sync-align's part of `ApplyRootMotion` (0x006A3150, [`paragon_core::World::sync_root_pose`]): each creature whose record has a rate
+/// The sync-align's part of `ApplyRootMotion` (0x006A3150, [`paragon_core::world::World::sync_root_pose`]): each creature whose record has a rate
 /// is moved to the pose the pair's alignment gives (a rate above 0: the model's "root" node onto the bound creature's hook, `AdjustRootMotion`
 /// 0x007C1B70; below 0: back toward the creature's own place, `StepToGoal` 0x007C1880) by the controller (`MoveTo`, vtable +0x11C, 0x006A34BD),
 /// or plainly where its manual placement is set (`SetPosition`, 0x006A34CA: a deathblow's attacker), and turned (`SetOrientation`, 0x006A34F9);
@@ -454,9 +457,9 @@ fn apply_sync(
             continue;
         };
         let goal = step.goal.glam();
-        let plain = paragon_core::movement::plain_placed(
+        let plain = paragon_core::ai::movement::plain_placed(
             &mut script.bypass_change_detection().0,
-            data.as_ref().map(|d| d as &dyn paragon_core::Data),
+            data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
             object.0,
         );
         let mut walker = walker;
@@ -468,7 +471,7 @@ fn apply_sync(
             (Some(ground), Some(walker)) => crate::movement::walk::controller_move(
                 ground,
                 &mut script,
-                data.as_ref().map(|d| d as &dyn paragon_core::Data),
+                data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
                 object.0,
                 &positions,
                 start,
@@ -479,7 +482,7 @@ fn apply_sync(
             _ => goal,
         };
         // The walker holds the orientation the step leaves, flattened (0x006A34CF-0x006A34F9); Bevy's transform its bearing.
-        let turned = paragon_core::movement::root_motion::applied_orientation(step.orientation);
+        let turned = paragon_core::ai::movement::root_motion::applied_orientation(step.orientation);
         if let Some(walker) = walker.as_deref_mut() {
             walker.orientation = turned;
         }

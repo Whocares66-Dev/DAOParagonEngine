@@ -25,12 +25,12 @@
 //!   tools/gda.py CRC.
 //!
 //! - A row's item (#215): `CommandItem` is the row's `command_item` (`PartyTacticEntry` +0xC8), written by the movie's
-//!   PickAction; `RefreshTacticsData` runs the engine's item refresh (`paragon_core::refresh_tactic_items`, 0x007ACDF0)
+//!   PickAction; `RefreshTacticsData` runs the engine's item refresh (`paragon_core::game::combat::tactics::refresh_tactic_items`, 0x007ACDF0)
 //!   at the next sync with the world, which gives the row the item's tag, resref and ability; `ItemName` and `ItemIcon`
 //!   are the item's (its template's name and icon, else its base item's), or, the item gone, the saved resref's
 //!   (0x007532E0, with the message's flag). The movie sees them when the list token changes (`digest`).
 //! - The abilities offered: the creature's talents, spells and skills, each in the order given
-//!   (`paragon_core::Abilities::talents_spells_skills`, as 0x007AED50 walks 0x007199D0's vectors).
+//!   (`paragon_core::game::combat::abilities::Abilities::talents_spells_skills`, as 0x007AED50 walks 0x007199D0's vectors).
 //!
 //! The items (`ListTacticItems` over `ListItems` 0x007AF6C0) are listed from the party's inventory
 //! (`Lists::items`), so a Use Item action is offered where one qualifies (0x007AFFC4).
@@ -38,17 +38,17 @@
 //! Not done (each an issue): the save-preset dialog's custom names. The tutorial highlight is the interface tree's
 //! `GUI.GuiHighlights` (core's interface/tree.rs).
 
-use paragon_core::gui_tree::Tree;
-use paragon_core::panels::tactics::{
+use paragon_core::game::combat::tactics::{TACTIC_USE_ITEM, TacticsData};
+use paragon_core::gui::panels::tactics::{
     AbilityColumns, LOAD_PRESET_SCRIPT, LoadedPreset, TRAINING_PRESET_LOADED, handle_message_validate_action_message,
     load_preset, mark_dirty, save_preset,
 };
-use paragon_core::script_commands::{SET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID};
-use paragon_core::{TACTIC_USE_ITEM, TacticsData};
+use paragon_core::gui::tree::Tree;
+use paragon_core::scripting::commands::{SET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use paragon_core::panels::tactics::{Lists, TOKEN, Tables};
+use paragon_core::gui::panels::tactics::{Lists, TOKEN, Tables};
 
 /// The creatures whose `RefreshTacticsData` came (with its flag), run against the world at the next sync: the movie's
 /// message reaches the tree, the items are the world's.
@@ -173,22 +173,22 @@ pub fn hook_message(
 /// tree.
 pub fn apply_pending(
     tree: &mut Tree,
-    world: &mut paragon_core::World,
+    world: &mut paragon_core::world::World,
     look: Option<(&daolib_sys::Index, &crate::conversation::dialogue::Talks)>,
 ) {
     let Some(id) = tree.tactics_written.take() else { return };
     if let Some(t) = tree.members.iter().find(|m| m.id == id).and_then(|m| m.tactics.clone()) {
-        paragon_core::restore_tactics(world, id, t);
+        paragon_core::game::combat::tactics::restore_tactics(world, id, t);
     }
     for kind in std::mem::take(&mut tree.training_events) {
-        paragon_core::tutorials::queue_training_event(world, kind);
+        paragon_core::gui::tutorials::queue_training_event(world, kind);
     }
     let asked: Vec<(u32, bool)> = std::mem::take(&mut *REFRESH.lock().unwrap());
     for (who, flag) in asked {
-        if !paragon_core::refresh_tactic_items(world, who) {
+        if !paragon_core::game::combat::tactics::refresh_tactic_items(world, who) {
             continue;
         }
-        let rows = paragon_core::tactics_of(world, who);
+        let rows = paragon_core::game::combat::tactics::tactics_of(world, who);
         if let (Some((install, talks)), Some(rows)) = (look, rows.as_ref()) {
             shown_items(world, install, talks, rows, flag, &mut tree.tactic_items);
         }
@@ -203,7 +203,7 @@ pub fn apply_pending(
 /// gone one, with the message's flag, the saved resref's template (0x007532E0). Kept by resref, in the tree
 /// (`Tree::tactic_items`).
 fn shown_items(
-    world: &paragon_core::World,
+    world: &paragon_core::world::World,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::Talks,
     rows: &TacticsData,
@@ -271,7 +271,10 @@ pub(crate) fn message(
     cache: &mut crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::Talks,
 ) -> bool {
-    use paragon_core::{Host as _, Machine, Value};
+    use paragon_core::scripting::{
+        machine::{Host as _, Machine},
+        value::Value,
+    };
     let Some(rest) = message.strip_prefix(TOKEN).and_then(|r| r.strip_prefix('.')) else {
         return false;
     };
@@ -291,14 +294,14 @@ pub(crate) fn message(
             let (Some(&index), Some(2)) = (n.first(), n.get(1).copied()) else {
                 return true;
             };
-            let Some(mut t) = paragon_core::tactics_of(&world.0, who) else {
+            let Some(mut t) = paragon_core::game::combat::tactics::tactics_of(&world.0, who) else {
                 return true;
             };
             // 0x007AE4B0 type 2: Dirty 0 and Enabled 1 whatever the index, the id only where it is in range and nonzero.
             let loaded = load_preset(&mut t, index, LOAD_PRESET_SCRIPT); // the rows' reset is the call at 0x007AE71F
             // The attributes are written where they are in the exe; this puts the tree's copy back (the saved tactics' own load is the call at
             // 0x006BECDF).
-            paragon_core::restore_tactics(&mut world.0, who, t); // as 0x006BECDF's load
+            paragon_core::game::combat::tactics::restore_tactics(&mut world.0, who, t); // as 0x006BECDF's load
             let LoadedPreset::Script(preset) = loaded else {
                 return true;
             };
@@ -311,7 +314,7 @@ pub(crate) fn message(
                 }
             });
             // The call at 0x007AE563 once the preset is set (the control has to be there, gated as `SendEvent` is).
-            paragon_core::tutorials::queue_training_event(&mut world.0, TRAINING_PRESET_LOADED); // the call at 0x007AE581
+            paragon_core::gui::tutorials::queue_training_event(&mut world.0, TRAINING_PRESET_LOADED); // the call at 0x007AE581
             bevy::log::info!("gui: tactics of {who}: preset {preset} loaded");
         }
         _ => {
@@ -335,16 +338,16 @@ pub(crate) fn message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::panels::tactics::set;
+    use paragon_core::gui::panels::tactics::set;
 
     /// A path below `GUI.SelectedChar.Tactics` with no item names found.
     fn get(id: u32, t: &TacticsData, rest: &[&str]) -> Option<String> {
-        paragon_core::panels::tactics::get(id, t, rest, &|_, _| String::new())
+        paragon_core::gui::panels::tactics::get(id, t, rest, &|_, _| String::new())
     }
 
-    use paragon_core::OBJECT_INVALID;
-    use paragon_core::Tactic;
-    use paragon_core::gui_tree::Member;
+    use paragon_core::game::combat::tactics::Tactic;
+    use paragon_core::gui::tree::Member;
+    use paragon_core::scripting::value::OBJECT_INVALID;
 
     fn data() -> TacticsData {
         TacticsData {
@@ -414,16 +417,16 @@ mod tests {
     #[test]
     fn an_item_pick_is_the_rows_item_and_the_refresh_reaches_the_world() {
         let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let area = world.add(
-            paragon_core::ObjectType::Area,
+            paragon_core::world::ObjectType::Area,
             "a",
             "a",
             world.module(),
             paragon_core::math::Vec3::ZERO,
         );
         let c = world.add(
-            paragon_core::ObjectType::Creature,
+            paragon_core::world::ObjectType::Creature,
             "c",
             "c",
             area,
@@ -437,7 +440,11 @@ mod tests {
         rows.entries[1].command = 4;
         rows.entries[1].item_tag = "stale".into();
         rows.entries[1].target_object = Some(c);
-        assert!(paragon_core::restore_tactics(&mut world, c, rows.clone()));
+        assert!(paragon_core::game::combat::tactics::restore_tactics(
+            &mut world,
+            c,
+            rows.clone()
+        ));
         let mut tree = Tree {
             members: vec![Member {
                 id: c,
@@ -476,7 +483,10 @@ mod tests {
             before,
             "the token changes, so the movie reads the rows again"
         );
-        assert_eq!(paragon_core::tactics_of(&world, c).as_ref(), Some(t));
+        assert_eq!(
+            paragon_core::game::combat::tactics::tactics_of(&world, c).as_ref(),
+            Some(t)
+        );
         // Off: each row reset, its objects kept.
         assert!(hook_message(
             &mut tree,
@@ -498,10 +508,10 @@ mod tests {
     static QUEUE: Mutex<()> = Mutex::new(());
 
     /// A world with two pool creatures, each with a row of another command that still holds an item's strings and id.
-    fn two_members() -> (paragon_core::World, Tree, u32, u32) {
-        let mut world = paragon_core::World::default();
+    fn two_members() -> (paragon_core::world::World, Tree, u32, u32) {
+        let mut world = paragon_core::world::World::default();
         let area = world.add(
-            paragon_core::ObjectType::Area,
+            paragon_core::world::ObjectType::Area,
             "a",
             "a",
             world.module(),
@@ -510,7 +520,7 @@ mod tests {
         let mut ids = [0; 2];
         for id in &mut ids {
             *id = world.add(
-                paragon_core::ObjectType::Creature,
+                paragon_core::world::ObjectType::Creature,
                 "c",
                 "c",
                 area,
@@ -522,14 +532,16 @@ mod tests {
             rows.entries[0].command_item = 55;
             rows.entries[0].item_tag = "stale".into();
             rows.entries[0].item_resref = "stale".into();
-            assert!(paragon_core::restore_tactics(&mut world, *id, rows));
+            assert!(paragon_core::game::combat::tactics::restore_tactics(
+                &mut world, *id, rows
+            ));
         }
         let tree = Tree {
             members: ids
                 .iter()
                 .map(|&id| Member {
                     id,
-                    tactics: paragon_core::tactics_of(&world, id),
+                    tactics: paragon_core::game::combat::tactics::tactics_of(&world, id),
                     ..Member::default()
                 })
                 .collect(),
@@ -553,14 +565,14 @@ mod tests {
             "GUI.SelectedChar.Tactics.RefreshTacticsData 0"
         ));
         apply_pending(&mut tree, &mut world, None);
-        let refreshed = paragon_core::tactics_of(&world, selected).unwrap();
+        let refreshed = paragon_core::game::combat::tactics::tactics_of(&world, selected).unwrap();
         let e = &refreshed.entries[0];
         assert_eq!(
             (e.command_item, e.item_tag.as_str(), e.item_resref.as_str()),
             (OBJECT_INVALID, "", "")
         );
         assert_eq!(tree.members[1].tactics.as_ref(), Some(&refreshed));
-        let untouched = paragon_core::tactics_of(&world, other).unwrap();
+        let untouched = paragon_core::game::combat::tactics::tactics_of(&world, other).unwrap();
         let e = &untouched.entries[0];
         assert_eq!(
             (e.command_item, e.item_tag.as_str(), e.item_resref.as_str()),
@@ -596,7 +608,7 @@ mod tests {
     #[test]
     fn refresh_tactics_data_is_handled_whatever_the_refresh_gives() {
         let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let mut tree = Tree {
             members: vec![Member {
                 id: 4242,
@@ -607,7 +619,9 @@ mod tests {
             ..Tree::default()
         };
         let tables = Tables::default();
-        assert!(!paragon_core::refresh_tactic_items(&mut world, 4242));
+        assert!(!paragon_core::game::combat::tactics::refresh_tactic_items(
+            &mut world, 4242
+        ));
         for arg in ["0", "1"] {
             assert!(hook_message(
                 &mut tree,
@@ -626,7 +640,11 @@ mod tests {
     fn dirty_preset_0x007ad100_reaches_the_creatures_attribute() {
         let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         let (mut world, mut tree, other, selected) = two_members();
-        assert!(!paragon_core::tactics_of(&world, selected).unwrap().dirty);
+        assert!(
+            !paragon_core::game::combat::tactics::tactics_of(&world, selected)
+                .unwrap()
+                .dirty
+        );
         let tables = Tables::default();
         assert!(hook_message_rows(
             &mut tree,
@@ -635,8 +653,16 @@ mod tests {
         ));
         assert_eq!(tree.tactics_written, Some(selected));
         apply_pending(&mut tree, &mut world, None);
-        assert!(paragon_core::tactics_of(&world, selected).unwrap().dirty);
-        assert!(!paragon_core::tactics_of(&world, other).unwrap().dirty);
+        assert!(
+            paragon_core::game::combat::tactics::tactics_of(&world, selected)
+                .unwrap()
+                .dirty
+        );
+        assert!(
+            !paragon_core::game::combat::tactics::tactics_of(&world, other)
+                .unwrap()
+                .dirty
+        );
     }
 
     /// 0x007AD100 answers handled (MOV AL, 1 at 0x007AD11A), also when the selected member has no tactics.
@@ -696,9 +722,9 @@ mod tests {
 
     /// A world with two creatures, each alive (health 50) with a strength base of 15.
     fn world_of_two() -> (crate::scripting::ScriptWorld, u32, u32) {
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let area = world.add(
-            paragon_core::ObjectType::Area,
+            paragon_core::world::ObjectType::Area,
             "a",
             "a",
             world.module(),
@@ -707,15 +733,15 @@ mod tests {
         let mut made = Vec::new();
         for tag in ["c", "d"] {
             let c = world.add(
-                paragon_core::ObjectType::Creature,
+                paragon_core::world::ObjectType::Creature,
                 tag,
                 tag,
                 area,
                 paragon_core::math::Vec3::ZERO,
             );
             let o = world.get_mut(c).unwrap();
-            o.properties.insert((paragon_core::HEALTH, BASE), 50.0);
-            o.properties.insert((paragon_core::HEALTH, 3), 50.0);
+            o.properties.insert((paragon_core::game::combat::HEALTH, BASE), 50.0);
+            o.properties.insert((paragon_core::game::combat::HEALTH, 3), 50.0);
             o.properties.insert((1, BASE), 15.0);
             made.push(c);
         }
@@ -751,11 +777,17 @@ mod tests {
             return;
         };
         assert!(handled);
-        assert_eq!(paragon_core::property(&world.0, c, BEHAVIOUR, BASE), 2.0);
+        assert_eq!(
+            paragon_core::world::properties::property(&world.0, c, BEHAVIOUR, BASE),
+            2.0
+        );
         let Some(_) = send(&mut world, &[c], 0, "GUI.SelectedChar.Tactics.SetBehaviour 1") else {
             return;
         };
-        assert_eq!(paragon_core::property(&world.0, c, BEHAVIOUR, BASE), 1.0);
+        assert_eq!(
+            paragon_core::world::properties::property(&world.0, c, BEHAVIOUR, BASE),
+            1.0
+        );
     }
 
     /// 0x007AD120: what the screen reads back (Attributes.18.Total, the mirror RefreshCreatureAttributes 0x0071E300 fills at
@@ -766,8 +798,14 @@ mod tests {
         let Some(_) = send(&mut world, &[c], 0, "GUI.SelectedChar.Tactics.SetBehaviour 2") else {
             return;
         };
-        assert_eq!(paragon_core::property_total(&world.0, c, BEHAVIOUR), 2.0);
-        assert_eq!(paragon_core::property(&world.0, c, BEHAVIOUR, TOTAL), 2.0);
+        assert_eq!(
+            paragon_core::world::properties::property_total(&world.0, c, BEHAVIOUR),
+            2.0
+        );
+        assert_eq!(
+            paragon_core::world::properties::property(&world.0, c, BEHAVIOUR, TOTAL),
+            2.0
+        );
     }
 
     /// 0x007AD120: one SetBase of property 0x12 on the tactics' own creature (+0x58): its modifier, its other properties
@@ -790,9 +828,12 @@ mod tests {
         expected.insert((BEHAVIOUR, BASE), 2.0);
         assert_eq!(world.0.get(c).unwrap().properties, expected);
         assert_eq!(world.0.get(d).unwrap().properties, before_d);
-        assert_eq!(paragon_core::property(&world.0, c, BEHAVIOUR, MODIFIER), 0.0);
+        assert_eq!(
+            paragon_core::world::properties::property(&world.0, c, BEHAVIOUR, MODIFIER),
+            0.0
+        );
         assert_eq!(world.0.health_of(c), 50);
-        assert_eq!(paragon_core::property(&world.0, c, 1, BASE), 15.0);
+        assert_eq!(paragon_core::world::properties::property(&world.0, c, 1, BASE), 15.0);
     }
 
     /// 0x007AD120: no creature for the id (JZ 0x007AD166 at 0x007AD131): nothing is written.

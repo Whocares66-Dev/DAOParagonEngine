@@ -8,11 +8,11 @@ use crate::render::vfx::playing::PHASES;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Effect, EffectRow};
-use paragon_core::emitter::model_for_size;
-use paragon_core::emitter::tag;
+use paragon_core::rendering::emitter::model_for_size;
+use paragon_core::rendering::emitter::tag;
 use std::sync::Arc;
 
-use paragon_core::visual_effect::{Channel, PhaseClip};
+use paragon_core::rendering::visual_effect::{Channel, PhaseClip};
 
 /// An effect read once: its row, its model's parts, its phases' clips, each emitter's material.
 pub struct EffectAsset {
@@ -21,7 +21,7 @@ pub struct EffectAsset {
     pub(crate) tint: Option<Vec4>,
     pub(crate) effect: Effect,
     /// By item: an emitter's blueprint as core's simulation reads it, made from the model's once here.
-    pub(crate) emitters: Vec<Option<paragon_core::emitter::blueprint::Emitter>>,
+    pub(crate) emitters: Vec<Option<paragon_core::rendering::emitter::blueprint::Emitter>>,
     pub(crate) phases: [Option<PhaseClip>; 4],
     /// By item: an emitter's material, where its family is drawn.
     pub(crate) materials: Vec<Option<VfxMaterial>>,
@@ -33,7 +33,7 @@ pub struct EffectAsset {
 
 impl EffectAsset {
     /// Item `item`'s emitter blueprint, where it is an emitter.
-    pub(crate) fn emitter(&self, item: usize) -> Option<&paragon_core::emitter::blueprint::Emitter> {
+    pub(crate) fn emitter(&self, item: usize) -> Option<&paragon_core::rendering::emitter::blueprint::Emitter> {
         self.emitters.get(item).and_then(Option::as_ref)
     }
 }
@@ -126,11 +126,11 @@ impl EffectLibrary {
         made.map(|a| (a, ratio))
     }
 
-    /// A creature's size, its appearance's PerSpace (`CCCreature`'s slot 39, 0x006A21A0: `paragon_core::per_space_of`).
+    /// A creature's size, its appearance's PerSpace (`CCCreature`'s slot 39, 0x006A21A0: `paragon_core::game::combat::attack::per_space_of`).
     pub(crate) fn space_of(&mut self, install: &daolib_sys::Index, appearance: i32) -> f32 {
         *self.spaces.entry(appearance).or_insert_with(|| {
             let data = crate::scripting::install_data::InstallData::new(install, None);
-            paragon_core::per_space_of(Some(&data), appearance)
+            paragon_core::game::combat::attack::per_space_of(Some(&data), appearance)
         })
     }
 
@@ -187,14 +187,17 @@ impl EffectLibrary {
         let mut file = String::new();
         let crust = row.crust;
         let read = |file: &str| install.read(file).and_then(|b| Effect::parse(&b));
-        let effect = paragon_core::model_node::create_model_node(&model, |name| {
+        let effect = paragon_core::rendering::model_node::create_model_node(&model, |name| {
             // Only a crust row's model is a crust object (`AnimBaseVFX::LoadModel`'s test at 0x00A67884): each attempt
             // asks the manager for the blueprint of the name cut before its `.mmh` (0x00579EB0), whose file is that
             // name with the extension added back (`LoadObjectBlueprint` 0x0057A6F0). Any other row's model is read by
             // the name as given.
             if crust {
-                paragon_core::model_node::create_crust_object_direct(name, |blueprint| {
-                    file = format!("{blueprint}{}", paragon_core::model_node::CRUST_NAME_EXTENSION);
+                paragon_core::rendering::model_node::create_crust_object_direct(name, |blueprint| {
+                    file = format!(
+                        "{blueprint}{}",
+                        paragon_core::rendering::model_node::CRUST_NAME_EXTENSION
+                    );
                     read(&file)
                 })
             } else {
@@ -213,13 +216,15 @@ impl EffectLibrary {
                 .map_err(|e| warn!("visual effect {id}: {file}: {e}"))
                 .ok()
         });
-        let tint =
-            paragon_core::visual_effect::load_from_row_tint(tint_override.map(|tint| tint.to_array()), &row.tint)
-                .map(Vec4::from_array); // 0x007EAA6E (the params' tint) before 0x007EAA84 (the row's)
+        let tint = paragon_core::rendering::visual_effect::load_from_row_tint(
+            tint_override.map(|tint| tint.to_array()),
+            &row.tint,
+        )
+        .map(Vec4::from_array); // 0x007EAA6E (the params' tint) before 0x007EAA84 (the row's)
         let mut emitters = crate::render::vfx::emitter::blueprints(&effect);
         // The emitter blueprint's post-load (0x00561E30) prepares each age map (`PrepareAgeMap` 0x00560620).
         for emitter in emitters.iter_mut().flatten() {
-            paragon_core::emitter::fill::prepare_age_map(&mut emitter.age_map);
+            paragon_core::rendering::emitter::fill::prepare_age_map(&mut emitter.age_map);
         }
         let materials = effect
             .items
@@ -229,7 +234,7 @@ impl EffectLibrary {
                 let emitter = item.emitter.as_ref()?;
                 let mesh = blueprint
                     .as_ref()
-                    .is_some_and(paragon_core::emitter::sim::is_mesh_emitter);
+                    .is_some_and(paragon_core::rendering::emitter::sim::is_mesh_emitter);
                 self.material(install, definitions, assets, look, emitter, mesh, tint)
             })
             .collect();
@@ -240,7 +245,7 @@ impl EffectLibrary {
                 let emitter = item.emitter.as_ref().filter(|e| e.is_physics_emitter)?;
                 let splat = emitter.splat.as_ref()?;
                 // A contact sheet's from the splat's flipbook, where it has a type; else its material's own.
-                let sheet = paragon_core::emitter_update::create_physics_emitter(
+                let sheet = paragon_core::rendering::emitter_update::create_physics_emitter(
                     splat.width,
                     splat.flipbook_type,
                     splat.flipbook_rows,

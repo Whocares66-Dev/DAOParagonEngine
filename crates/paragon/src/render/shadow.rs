@@ -79,16 +79,16 @@ use bevy::light::{
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::shader::{ShaderDefVal, ShaderSettings};
-use paragon_core::shadow_maps::{ShadowMaps, ShadowReach};
-use paragon_core::shadow_partition::{
+use paragon_core::rendering::shadow_maps::{ShadowMaps, ShadowReach};
+use paragon_core::rendering::shadow_partition::{
     CasterBounds, EMPTY, PartitionNode, SIDE, ViewCamera, build_frustum, build_light_space_hull, fit_projection,
     focus_place, mark_object_in_partition, set_light_direction,
 };
 
 /// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
 /// at every detail the game starts with.
-const NEAR_REACH: f32 = paragon_core::shadow_maps::CREATED_REACHES.0;
-const FAR_REACH: f32 = paragon_core::shadow_maps::CREATED_REACHES.1;
+const NEAR_REACH: f32 = paragon_core::rendering::shadow_maps::CREATED_REACHES.0;
+const FAR_REACH: f32 = paragon_core::rendering::shadow_maps::CREATED_REACHES.1;
 
 pub struct SunShadowPlugin;
 
@@ -136,7 +136,7 @@ fn load_library(mut commands: Commands, assets: Res<AssetServer>, quality: Res<Q
     ));
 }
 
-/// The sun's maps: the flag and level the options give (`paragon_core::shadow_maps`: `SetEnabled` 0x00451800, set at the start and
+/// The sun's maps: the flag and level the options give (`paragon_core::rendering::shadow_maps`: `SetEnabled` 0x00451800, set at the start and
 /// again where the options change, `CClientOptions::ApplyChangedOptions` 0x005E1370 in ui/options_menu.rs); from them the maps'
 /// side and the near map's blur are core's `ShadowMaps::maps`.
 #[derive(Resource, Clone, Copy, PartialEq, Eq)]
@@ -147,8 +147,8 @@ pub fn graphics_detail() -> i32 {
     detail_of(&crate::ui::options::load())
 }
 
-pub fn detail_of(options: &paragon_core::panels::options::Options) -> i32 {
-    paragon_core::shadow_maps::graphics_detail_of(options)
+pub fn detail_of(options: &paragon_core::gui::panels::options::Options) -> i32 {
+    paragon_core::rendering::shadow_maps::graphics_detail_of(options)
 }
 
 fn read_quality(mut commands: Commands) {
@@ -180,15 +180,15 @@ struct Dome;
 /// The scene's light manager's shadow direction (`LightManagerDefault` +0xC0, light.rs in the core), steered each frame
 /// by [`steer_sun`] as `PrepareFrame` (0x00462360) does.
 #[derive(Resource, Default)]
-pub struct LightManager(paragon_core::light::ShadowDirection);
+pub struct LightManager(paragon_core::rendering::light::ShadowDirection);
 
 /// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus room's
 /// is what a room level's shadows follow.
-pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::light::DynShadow> {
+pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::light::DynShadow> {
     let gff = daolib_sys::Gff4::parse(rml).ok()?;
     let enabled = gff.int(&[], 3055)? != 0;
     let v = gff.floats(&[], 3107);
-    Some(paragon_core::light::DynShadow {
+    Some(paragon_core::rendering::light::DynShadow {
         enabled,
         vector: [*v.first()?, *v.get(1)?, *v.get(2)?, v.get(3).copied().unwrap_or(0.0)],
     })
@@ -212,7 +212,7 @@ fn steer_sun(
     if ground.chunked() {
         return;
     }
-    let controlled = paragon_core::controlled(&script.0);
+    let controlled = paragon_core::game::party::controlled(&script.0);
     let Some((at, _)) = creatures.iter().find(|(_, o)| o.0 == controlled) else {
         return;
     };
@@ -228,7 +228,7 @@ fn steer_sun(
         .and_then(|room| lights.shadow_rooms.get(&room).copied());
     manager
         .0
-        .prepare_frame(paragon_core::light::SceneLayout::Rooms { focus });
+        .prepare_frame(paragon_core::rendering::light::SceneLayout::Rooms { focus });
     let [x, y, z, _] = manager.0.get_shadow_direction();
     let going = Vec3::new(x, y, z);
     for (mut sun, mut transform) in &mut suns {
@@ -308,7 +308,7 @@ fn far_reach(
     let Some(far) = reach.0.update_frame(level_near, quality.0.enabled()) else {
         return;
     };
-    let (near, far) = paragon_core::shadow_maps::update_splits_widened(level_near, far, blend.0);
+    let (near, far) = paragon_core::rendering::shadow_maps::update_splits_widened(level_near, far, blend.0);
     for (sun, mut cascades) in &mut suns {
         if sun.shadow_maps_enabled && level_near > 0.0 && cascades.bounds[..] != [near, far] {
             cascades.bounds = vec![near, far];
@@ -461,7 +461,7 @@ fn fit(
                 continue;
             };
             // `UpdateSplits` (0x00453740): the two slices (core's `update_splits_slices`).
-            let slices = paragon_core::shadow_maps::update_splits_slices(
+            let slices = paragon_core::rendering::shadow_maps::update_splits_slices(
                 perspective.near,
                 perspective.far,
                 near_reach,
@@ -486,8 +486,11 @@ fn fit(
                 // first far corner (+0x110), its axes the exe's: not the sun frame's.
                 let [.., toward_sun] = axes;
                 let [_, _, _, _, far_corner, ..] = slice.corners;
-                let camera =
-                    paragon_core::light_camera::set_up_light_camera((-toward_sun).core(), slice.centre, far_corner);
+                let camera = paragon_core::rendering::light_camera::set_up_light_camera(
+                    (-toward_sun).core(),
+                    slice.centre,
+                    far_corner,
+                );
                 let mut box_ = EMPTY;
                 let mut cast = false;
                 for (sphere, nodes) in &marked {
@@ -757,7 +760,7 @@ mod tests {
         let now = caster_bounds(Vec3::new(-20.0, -20.0, 0.0), Vec3::new(10.0, 10.0, 10.0), true);
         let kept = fit_projection(Some(&was), now);
         let c = cascade_of(&axes, Mat4::IDENTITY, &kept, 512.0);
-        let eased = -20.0 * paragon_core::shadow_partition::EASE;
+        let eased = -20.0 * paragon_core::rendering::shadow_partition::EASE;
         let at = c
             .clip_from_world
             .project_point3(Vec3::new(eased.floor(), eased.floor(), 5.0));

@@ -12,9 +12,9 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Index;
-use paragon_core::gui_tree::Tree;
+use paragon_core::gui::tree::Tree;
 
-/// `GetItemRequirements`' answer ([`paragon_core::get_item_requirements`], 0x00715440) for the tree's item and the creature
+/// `GetItemRequirements`' answer ([`paragon_core::game::items::can_use::get_item_requirements`], 0x00715440) for the tree's item and the creature
 /// the id names (`GetCreatureById` 0x005D58C0, at 0x007155CB) among those the screens show: a party member, or the
 /// screens' outsider (a follower of the pool the camp's arrows reached). The restrictions' scripts are answered from what
 /// was asked ahead ([`ask_item_property_conditions`]). Any other creature of the world is not in the tree and is answered
@@ -35,12 +35,12 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
                 .unwrap_or(false)
         })
     };
-    let creature = member.map(|m| paragon_core::RequirementsCreature {
+    let creature = member.map(|m| paragon_core::game::items::can_use::RequirementsCreature {
         member: m,
         in_pool: tree.pool.iter().any(|(id, _)| *id == m.id),
         condition: &condition,
     });
-    paragon_core::get_item_requirements(&data, item, creature)
+    paragon_core::game::items::can_use::get_item_requirements(&data, item, creature)
 }
 
 /// Part of `CCCreature::MeetsItemPropertyCondition`: `MeetsItemPropertyCondition` (0x006ACF60) asked ahead for each member, the screens' outsider, and each item a screen shows that has a restriction: the
@@ -88,7 +88,7 @@ pub(crate) fn ask_item_property_conditions(
     };
     for (creature, item, property) in wanted {
         let ok = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-            paragon_core::meets_item_property_condition(f, creature, item, property)
+            paragon_core::game::items::can_use::meets_item_property_condition(f, creature, item, property)
         });
         tree.0
             .lock()

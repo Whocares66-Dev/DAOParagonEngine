@@ -26,13 +26,13 @@ use crate::audio::soundbank::{EventRef, Part, parts, rand};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::AreaSound;
-use paragon_core::GameMode;
 use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::{
     EventProperties, InWorldOrder, Pannable, PannableOrder, PannableRegion, SoundObjectFields, SoundObjectState,
     audio_volume_radius,
 };
+use paragon_core::gui::GameMode;
 
 struct Run {
     part: Part,
@@ -99,7 +99,11 @@ impl Object {
 
     /// Its object in the script world, while it is a sound object of the area it was linked in (core's
     /// `World::sound_object_mut`).
-    fn world_object<'w>(&self, world: &'w mut paragon_core::World, area: u32) -> Option<&'w mut paragon_core::Object> {
+    fn world_object<'w>(
+        &self,
+        world: &'w mut paragon_core::world::World,
+        area: u32,
+    ) -> Option<&'w mut paragon_core::world::Object> {
         world.sound_object_mut(self.object?, area)
     }
 
@@ -150,7 +154,7 @@ impl Object {
 
 /// A trigger volume holds a point by `CCTrigger::ContainsPoint` 0x00799130.
 fn inside(p: Vec2, outline: &[Vec2]) -> bool {
-    paragon_core::use_rules::contains_point(p.core(), &outline.iter().map(|v| v.core()).collect::<Vec<_>>())
+    paragon_core::world::interact::contains_point(p.core(), &outline.iter().map(|v| v.core()).collect::<Vec<_>>())
 }
 
 /// A sound object's flags as `play_sounds` knows them: in the world (the area is shown), with an instance.
@@ -257,7 +261,7 @@ impl Ambience {
 
     /// The flags of the own list's objects as their objects in the script world hold them (the scripts' `ActivateSoundByTag`,
     /// `PlaySoundObject` and `StopSoundObject` change them there), before the tick reads them.
-    pub fn follow(&mut self, world: &mut paragon_core::World) {
+    pub fn follow(&mut self, world: &mut paragon_core::world::World) {
         let Some(area) = self.linked else { return };
         for o in &mut self.objects {
             let Some(w) = o.world_object(world, area) else { continue };
@@ -268,7 +272,7 @@ impl Ambience {
 
     /// The flags the tick changed (its start sets the playing flag, `AIUpdate` 0x007C2150 calling `PlaySoundObject`) given
     /// back to the objects in the script world.
-    pub fn give_back(&self, world: &mut paragon_core::World) {
+    pub fn give_back(&self, world: &mut paragon_core::world::World) {
         let Some(area) = self.linked else { return };
         for o in &self.objects {
             if let Some(w) = o.world_object(world, area) {
@@ -365,7 +369,8 @@ fn area_sounds(
         if let (Some(area), Some(world)) = (linked, world.as_deref_mut())
             && let Some(w) = o.world_object(&mut world.0, area)
         {
-            w.state.insert(paragon_core::SOUND_PLAYING, o.started.into());
+            w.state
+                .insert(paragon_core::gui::sound::SOUND_PLAYING, o.started.into());
         }
         if order != InWorldOrder::StopAndDelete {
             continue;
@@ -660,7 +665,7 @@ fn listener_reverb(
 mod tests {
     use super::*;
 
-    use paragon_core::{SOUND_ACTIVE, SOUND_PLAYING};
+    use paragon_core::gui::sound::{SOUND_ACTIVE, SOUND_PLAYING};
 
     fn object(tag: &str, trigger: Option<usize>) -> Object {
         Object {
@@ -688,19 +693,19 @@ mod tests {
     /// 0x007C2150 calling `PlaySoundObject`) goes back to the object's playing flag.
     #[test]
     fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let module = world.module();
         let area = world.add(
-            paragon_core::ObjectType::Area,
+            paragon_core::world::ObjectType::Area,
             "tst100ar_audio",
             "tst100ar_audio",
             module,
             paragon_core::math::Vec3::ZERO,
         );
-        let amb = paragon_core::area_rules::add_sound(
+        let amb = paragon_core::world::area::add_sound(
             &mut world,
             area,
-            paragon_core::area_rules::SoundObject {
+            paragon_core::world::area::SoundObject {
                 id: None,
                 tag: "amb",
                 at: paragon_core::math::Vec3::ZERO,

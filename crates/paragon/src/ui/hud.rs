@@ -14,7 +14,7 @@
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-use paragon_core::gui_rules::bar_value;
+use paragon_core::gui::system::bar_value;
 
 /// The creature the player has selected, by its object.
 #[derive(Resource, Default)]
@@ -223,7 +223,7 @@ pub fn quickbar(
     world: &ScriptWorld,
 ) -> Vec<QuickSlot> {
     let w = &world.0;
-    let controlled = paragon_core::controlled(w);
+    let controlled = paragon_core::game::party::controlled(w);
     let Some(bar) = w.interface.quickbars.get(&controlled) else {
         return Vec::new();
     };
@@ -239,7 +239,7 @@ pub fn quickbar(
         .iter()
         .filter(|((b, _), s)| *b == bar.current && s.ability != 0)
         .map(
-            |(&(_, slot), &paragon_core::QuickSlot { ability, item, .. })| QuickSlot {
+            |(&(_, slot), &paragon_core::gui::quickbar::QuickSlot { ability, item, .. })| QuickSlot {
                 slot,
                 ability,
                 name: number(ability, "NameStrRef")
@@ -296,7 +296,7 @@ pub fn pick(
     else {
         return;
     };
-    let hero = paragon_core::controlled(&world.0);
+    let hero = paragon_core::game::party::controlled(&world.0);
     let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, last.0, &scene, &creatures); // 0x0070F27B
     if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
@@ -311,18 +311,19 @@ pub fn pick(
         // `SelectHostileUnderCursorMessage` alone (DAOLib dev/input_modes.csv). The message is handled whatever the select
         // answers (0x0070C0D2), so a member it refuses is not marked.
         if paragon_core::input::contexts::is_cursor_party_member(&world.0, object) {
-            let mut f = paragon_core::Functions::new(&mut world.0);
-            taken.0 = paragon_core::handle_message_select_party_member_under_cursor_message(&mut f, object, add);
+            let mut f = paragon_core::scripting::functions::Functions::new(&mut world.0);
+            taken.0 =
+                paragon_core::game::party::handle_message_select_party_member_under_cursor_message(&mut f, object, add);
             return;
         }
         // A hostile one (`SelectHostileUnderCursorMessage` 0x00712DE0, bound under the cursor over a hostile, 0x00710120):
         // each selected member's attack target (its combat data's +4) becomes it, which an AutoTarget ability then uses
         // (aim.rs), and the primary action is performed again for each where the controlled creature is already going for
         // a hostile one (0x00710B60, core `select_hostile_under_cursor`).
-        if paragon_core::hostile_to(&world.0, hero, object) {
+        if paragon_core::game::combat::hostile_to(&world.0, hero, object) {
             let host = crate::input::controls::ClickHost::new(&install.0, Vec::new());
             crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                paragon_core::select_hostile_under_cursor(f, &host, object)
+                paragon_core::gui::explore_actions::select_hostile_under_cursor(f, &host, object)
             });
         }
         selected.0 = Some(object);
@@ -376,7 +377,7 @@ fn double_click(
     // The snap follows the select whatever the select answers (0x0070C116 to 0x0070C12E: no test between them), so a
     // member the select refuses (dead, or not controllable) still has the camera snapped to the controlled creature.
     if let Some(object) = hit
-        && paragon_core::members_in_order(&world.0).contains(&object)
+        && paragon_core::game::party::members_in_order(&world.0).contains(&object)
     {
         center_on_object(&mut world.0, object, &mut targets);
     }
@@ -401,11 +402,15 @@ fn center_on_party(
 /// controlled creature (slot 0x20). `CenterOnObjectUnderCursorMessage` (0x0070C100, [`double_click`]) is the same with the
 /// hovered object's id.
 pub fn center_on_object(
-    world: &mut paragon_core::World,
+    world: &mut paragon_core::world::World,
     id: u32,
     targets: &mut MessageWriter<crate::camera::CameraTarget>,
 ) {
-    paragon_core::select(&mut paragon_core::Functions::new(world), id, false);
+    paragon_core::game::party::select(
+        &mut paragon_core::scripting::functions::Functions::new(world),
+        id,
+        false,
+    );
     targets.write(crate::camera::CameraTarget::Snap);
 }
 
@@ -438,7 +443,7 @@ fn quickbar_keys(
     let slot = usize::from(n.saturating_sub(1));
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
-    let caster = paragon_core::controlled(&world.0);
+    let caster = paragon_core::game::party::controlled(&world.0);
     let conjuring = crate::scripting::abilities::conjuring_of(&casts, caster);
     let Some(s) = quickbar(&install.0, &talks, &world)
         .into_iter()
@@ -477,12 +482,12 @@ fn update(
     let hero_id = w.hero();
     let Some(hero) = w.get(hero_id) else { return };
     // The health and the mana or stamina properties (the bars of the party movie's `Attributes.<id>`, 0x0071E300).
-    let (health, health_fill) = bar_value(w, hero_id, paragon_core::HEALTH);
-    let (mana, mana_fill) = bar_value(w, hero_id, paragon_core::MANA_STAMINA);
+    let (health, health_fill) = bar_value(w, hero_id, paragon_core::game::combat::HEALTH);
+    let (mana, mana_fill) = bar_value(w, hero_id, paragon_core::game::combat::MANA_STAMINA);
     let name = hero.strings.get("name").cloned().unwrap_or_else(|| "Hero".into());
     let target = selected.0.and_then(|t| w.get(t).map(|o| (t, o)));
     // The target's health, property 7 as above (0x0071E300).
-    let target_fill = target.map(|(t, _)| bar_value(w, t, paragon_core::HEALTH));
+    let target_fill = target.map(|(t, _)| bar_value(w, t, paragon_core::game::combat::HEALTH));
     if let Ok(mut text) = texts.p0().single_mut() {
         let shown = format!("{name}   {health:.0} health   {mana:.0} mana");
         if text.0 != shown {

@@ -34,7 +34,7 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Creature;
 
-use paragon_core::panels::approval::*;
+use paragon_core::gui::panels::approval::*;
 
 /// Each frame: the approval records as the world holds them, and the notices the scripts queued taken into the alerts.
 pub fn refresh(
@@ -44,11 +44,11 @@ pub fn refresh(
     install: Res<Install>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
 ) {
-    let notices = paragon_core::take_approval_notices(&mut world.0);
-    let items_received = paragon_core::take_items_alert(&mut world.0);
-    let level_ups = paragon_core::take_level_up_notices(&mut world.0);
+    let notices = paragon_core::game::party::take_approval_notices(&mut world.0);
+    let items_received = paragon_core::game::party::take_items_alert(&mut world.0);
+    let level_ups = paragon_core::game::party::take_level_up_notices(&mut world.0);
     // The gold, tactics-slot and ability commands' alerts (paragon-core `AlertRequest`), in the order raised.
-    let requests = paragon_core::take_alert_requests(&mut world.0);
+    let requests = paragon_core::game::party::take_alert_requests(&mut world.0);
     // SetPlotFlag's quest alerts and banners (paragon-core `journal_flag`), in the order raised.
     let quest_notices = std::mem::take(&mut world.0.interface.quest_notices);
     let quest_banners = std::mem::take(&mut world.0.interface.quest_banners);
@@ -72,7 +72,7 @@ pub fn refresh(
             })
             .unwrap_or_else(|| o.tag.clone())
     };
-    let approvals: Vec<ApprovalView> = paragon_core::approval_records(w)
+    let approvals: Vec<ApprovalView> = paragon_core::game::party::approval_records(w)
         .into_iter()
         .map(|(id, approval, desc)| {
             let id = id as u32;
@@ -114,14 +114,14 @@ pub fn refresh(
     let mode = w.interface.game_mode;
     for r in requests {
         match r {
-            paragon_core::AlertRequest::Money(amount) => tree.alerts.add_money(mode, amount),
-            paragon_core::AlertRequest::TacticsSlots { creature, gained } => {
+            paragon_core::gui::AlertRequest::Money(amount) => tree.alerts.add_money(mode, amount),
+            paragon_core::gui::AlertRequest::TacticsSlots { creature, gained } => {
                 tree.alerts.add_tactics_slot_alert(creature, gained)
             }
-            paragon_core::AlertRequest::UberNotification { kind, text, icon } => {
+            paragon_core::gui::AlertRequest::UberNotification { kind, text, icon } => {
                 tree.alerts.uber_notification(kind, &text, &icon);
             }
-            paragon_core::AlertRequest::UberAbility {
+            paragon_core::gui::AlertRequest::UberAbility {
                 creature,
                 ability,
                 name,
@@ -162,8 +162,8 @@ pub fn refresh(
     // `AddCodexAlert(resref, 0)` (0x00629D00) and `AddUberCodexAlert(resref, name)` (0x006290E0).
     for u in codex_updates {
         match u.alert {
-            Some(paragon_core::CodexAlert::Entry) => tree.alerts.codex_alert(mode, &u.resref, false),
-            Some(paragon_core::CodexAlert::Banner) => {
+            Some(paragon_core::world::codex::CodexAlert::Entry) => tree.alerts.codex_alert(mode, &u.resref, false),
+            Some(paragon_core::world::codex::CodexAlert::Banner) => {
                 info!("gui: new codex entry {}", u.resref);
                 tree.alerts
                     .uber_codex_alert(&u.resref, &talks.string(u.name).unwrap_or_default());
@@ -175,7 +175,7 @@ pub fn refresh(
 
 /// `Party.HideUberAlert`: the banner played (`UberNotificationArea.ClearHeadAlert`) taken off, a quest's small alert in its
 /// place (`Alerts::hide_uber`); `Journal::IsInCompletedPlots` (0x006EBBF0) asked of the world's journal.
-pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::World) {
+pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::world::World) {
     let journal = &world.journal;
     alerts.hide_uber_alert(world.interface.game_mode, |resref| {
         journal.completed.iter().any(|e| e.resref == resref)

@@ -1,9 +1,9 @@
 //! `Commands::EndShared`'s movement and animation half (0x00746900), applied to the creatures' components: the rules are
-//! `paragon_core::end_shared`'s, the script world records what each command's end asks (`World::command_ends`), and this
+//! `paragon_core::game::end_shared`'s, the script world records what each command's end asks (`World::command_ends`), and this
 //! system, run after the commands and before the movement controller, writes it back.
 //!
 //! - A turn's end (`Commands::TurnEnd` 0x00746E10) first zeroes the desired facing and sets the state 0
-//!   (`paragon_core::end_shared::end_controller`).
+//!   (`paragon_core::game::end_shared::end_controller`).
 //! - The walker is stopped unless the keys drive it (`RequestStop` 0x00A63AC0 through [`Walker::stop`]), its move target dropped in
 //!   the same branch (the inline `ClearMoveTarget` stores, 0x00746A0C-0x00746A4C); `SelectPrimaryPath` (0x00A632C0) always, which
 //!   is nothing here: a walker has one path.
@@ -20,7 +20,7 @@ use bevy::prelude::*;
 /// dropped, the root motion's ease flags cleared. The commands' system calls it right after `start_next` and before the next
 /// command's start is carried out, as the exe ends a command before the next begins; the system below takes the rest.
 pub(crate) fn apply_ends_of(
-    world: &mut paragon_core::World,
+    world: &mut paragon_core::world::World,
     object: u32,
     walker: &mut Walker,
     motion: Option<&mut RootMotion>,
@@ -34,7 +34,7 @@ pub(crate) fn apply_ends_of(
         .any(|e| e.object == object && e.clear_root_motion_flags);
     let turn = world.command_ends.iter().any(|e| e.object == object && e.turn_end);
     world.command_ends.retain(|e| e.object != object);
-    paragon_core::end_shared::end_controller(&mut walker.controller, turn);
+    paragon_core::game::end_shared::end_controller(&mut walker.controller, turn);
     if let Some(motion) = motion {
         clear_root_motion(motion, attack);
     }
@@ -64,7 +64,7 @@ pub(crate) fn apply_command_ends(
     for (entity, object, mut walker, motion) in &mut creatures {
         if ends.iter().any(|e| e.object == object.0) {
             let turn = ends.iter().any(|e| e.object == object.0 && e.turn_end);
-            paragon_core::end_shared::end_controller(&mut walker.controller, turn);
+            paragon_core::game::end_shared::end_controller(&mut walker.controller, turn);
             if let Some(mut motion) = motion {
                 let attack = ends.iter().any(|e| e.object == object.0 && e.clear_root_motion_flags);
                 clear_root_motion(&mut motion, attack);
@@ -93,7 +93,7 @@ mod tests {
         app.add_systems(Update, apply_command_ends);
         let mut script = ScriptWorld::default();
         for object in [OBJECT, STILL] {
-            script.0.command_ends.push(paragon_core::CommandEnd {
+            script.0.command_ends.push(paragon_core::game::end_shared::CommandEnd {
                 object,
                 clear_root_motion_flags: true,
                 turn_end: false,
@@ -104,7 +104,7 @@ mod tests {
             Vec3::ZERO,
             paragon_core::math::Vec3::Y,
             Vec3::X,
-            paragon_core::LUNGE_MS,
+            paragon_core::game::combat::attack::LUNGE_MS,
             1.0,
         );
         let creature = app
@@ -132,7 +132,7 @@ mod tests {
             Vec3::ZERO,
             paragon_core::math::Vec3::Y,
             Vec3::X,
-            paragon_core::LUNGE_MS,
+            paragon_core::game::combat::attack::LUNGE_MS,
             1.0,
         );
         assert!(!lunge.is_root_motion_clip_held());

@@ -5,7 +5,7 @@ use crate::render::figure_light::register_colour;
 use crate::render::lamp_flicker::RandomWaveSeed;
 use crate::render::vfx::playing::{VisualEffect, node_of};
 use bevy::prelude::*;
-use paragon_core::effect_light::LightSim;
+use paragon_core::rendering::effect_light::LightSim;
 
 /// What a cutscene's light actions (33 radius, 34 intensity, 35 colour: `EC::Cutscene::Actor::SetLightRadius` 0x007D0B80,
 /// `SetLightIntensity` 0x007D0C80, `SetLightColor` 0x007D0C00) last wrote to the lights of an actor's model, on the
@@ -13,7 +13,7 @@ use paragon_core::effect_light::LightSim;
 /// `Actor::SetModel` (call 0x007DEAA4) marks every light of the model (`MarkPriority`, 0x0053CC30, node +0x194), and
 /// nothing clears the mark.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct CutLight(pub(crate) paragon_core::cutscene::step::Light);
+pub(crate) struct CutLight(pub(crate) paragon_core::conversation::cutscene::step::Light);
 
 /// A mesh lit by an effect's light: its own copy of its material while lit, and the shared one it
 /// had, put back when no effect light reaches it.

@@ -131,7 +131,7 @@ pub enum CameraTarget {
     /// `SnapToTarget`: the focus at the controlled creature at once, the pan zeroed (0x0076EC00).
     Snap,
     /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) from a mode's enter (the loading mode's 0x006C596D, character
-    /// creation's, the dialogue mode's 0x0068FEDB; [`paragon_core::mode_effects::enter_clears_pull_in`]): the pull-in cleared.
+    /// creation's, the dialogue mode's 0x0068FEDB; [`paragon_core::gui::mode_effects::enter_clears_pull_in`]): the pull-in cleared.
     ClearPullIn,
 }
 
@@ -294,12 +294,12 @@ pub(crate) fn bone_under(
 mod tests {
     use super::*;
     use crate::vector::ToCore;
-    use paragon_core::EffectData;
+    use paragon_core::game::effects::EffectData;
 
     /// The world, the rig's shake and a still render clock (its step 0), with the shake's system.
     fn app() -> App {
         let mut app = App::new();
-        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::World::default()))
+        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::world::World::default()))
             .init_resource::<CameraShake>()
             .init_resource::<Time<Real>>()
             .add_systems(Update, apply_camera_shake);

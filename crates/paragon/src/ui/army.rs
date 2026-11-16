@@ -25,7 +25,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
-use paragon_core::panels::army::{ArmySlot, ArmyView, empty};
+use paragon_core::gui::panels::army::{ArmySlot, ArmyView, empty};
 
 /// The bar's data from the script world each frame: the action table read where it is not yet, the movie's writes
 /// taken back, the view for the tokens.
@@ -59,7 +59,7 @@ pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
                     .counts
                     .get(&id)
                     .copied()
-                    .unwrap_or(paragon_core::ARMY_INFO_DEFAULT_COUNT),
+                    .unwrap_or(paragon_core::world::objects::plot_actions::ARMY_INFO_DEFAULT_COUNT),
                 updated: pa.updated.contains(&id),
                 cooldown_time: pa.cooldowns.get(&id).map_or(0.0, |c| c.remaining),
                 cooldown_percent: pa.cooldowns.get(&id).map_or(0.0, |c| c.percent),
@@ -89,7 +89,9 @@ pub fn message(
         return false;
     };
     let slot = args.trim().parse::<usize>().ok();
-    let Some((area, e)) = slot.and_then(|s| paragon_core::handle_message_use_plot_action_message(&world.0, s)) else {
+    let Some((area, e)) = slot
+        .and_then(|s| paragon_core::world::objects::plot_actions::handle_message_use_plot_action_message(&world.0, s))
+    else {
         return true;
     };
     let id = e.ints[0];

@@ -45,7 +45,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::panels::popup::{
+use paragon_core::gui::panels::popup::{
     OWNER_ARG, PopupData, gui_dialog_result, handle_message_gui_dialog_result_message, script_dialog_result,
     show_popup, show_popup_buttons, show_popup_layer,
 };
@@ -53,7 +53,7 @@ use paragon_core::panels::popup::{
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;
 
-use paragon_core::panels::popup::{PendingShown, gate, show_pending_dialog_box, shows_pending};
+use paragon_core::gui::panels::popup::{PendingShown, gate, show_pending_dialog_box, shows_pending};
 
 /// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
 /// by the popup movie, which takes the pointer and the keys until a button is pressed.
@@ -116,7 +116,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
     }
     show_popup_layer(&mut t.written, &data);
     info!("gui: popup {} (row {}): {:?}", p.message, p.kind, text(p.message));
-    t.invokes.push(paragon_core::gui_tree::Invoke::new(
+    t.invokes.push(paragon_core::gui::tree::Invoke::new(
         "popuplayer",
         "PopupLayer",
         "ShowDialogBoxFromGame",
@@ -177,7 +177,7 @@ pub(crate) fn handle_message_script_dialog_result_message(
     kind: i64,
     button: i64,
     owner: Option<i64>,
-    deliver_now: impl FnOnce(&mut ScriptWorld, u32, paragon_core::EventData),
+    deliver_now: impl FnOnce(&mut ScriptWorld, u32, paragon_core::scripting::events::EventData),
 ) -> bool {
     let input = tree
         .0
@@ -189,9 +189,10 @@ pub(crate) fn handle_message_script_dialog_result_message(
         .unwrap_or_default();
     let owner = owner
         .and_then(|o| u32::try_from(o).ok())
-        .unwrap_or(paragon_core::OBJECT_INVALID);
+        .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
     info!("gui: popup row {kind}: button {button} (owner {owner})");
-    let Some(e) = paragon_core::screens::popup_result(&world.0, owner, kind as i32, button as i32, &input) else {
+    let Some(e) = paragon_core::game_modes::screens::popup_result(&world.0, owner, kind as i32, button as i32, &input)
+    else {
         warn!("gui: popup result with no module: nothing done");
         return false;
     };
@@ -212,7 +213,7 @@ pub(crate) fn handle_message_script_dialog_result_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::panels::popup::resolves;
+    use paragon_core::gui::panels::popup::resolves;
 
     /// With no talk table (g_tlkTable 0x00C1D08C null, the JZ at 0x004D1D9A) no id resolves.
     #[test]
@@ -222,7 +223,7 @@ mod tests {
         assert!(!resolves(-1, |id| talks.string(id)));
     }
 
-    use paragon_core::screens::POPUP_RESULT;
+    use paragon_core::game_modes::screens::POPUP_RESULT;
 
     /// A box up with `input` typed in it, over a world whose controlled creature is `a` (not the hero).
     fn boxed(input: &str) -> (SharedTree, ScriptWorld, u32) {
@@ -233,22 +234,22 @@ mod tests {
             t.popup_gui = true;
             t.written.insert("GUIPopupLayer.InputText".into(), input.into());
         }
-        let mut w = paragon_core::World::default();
+        let mut w = paragon_core::world::World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let a = w.add(
-            paragon_core::ObjectType::Creature,
+            paragon_core::world::ObjectType::Creature,
             "a",
             "",
             here,
             paragon_core::math::Vec3::ZERO,
         );
-        assert!(paragon_core::set_selection(&mut w, a, false));
+        assert!(paragon_core::game::party::set_selection(&mut w, a, false));
         (tree, ScriptWorld(w), a)
     }
 
     /// What the delivery was given: the receiver, the event, and whether the box was still up then.
-    type Delivered = Vec<(u32, paragon_core::EventData, bool)>;
+    type Delivered = Vec<(u32, paragon_core::scripting::events::EventData, bool)>;
 
     fn press(tree: &SharedTree, world: &mut ScriptWorld, kind: i64, button: i64, owner: Option<i64>) -> Delivered {
         let mut delivered = Vec::new();
@@ -290,7 +291,7 @@ mod tests {
             (vec![a], vec![3, 2], vec!["Barkspawn".to_owned()])
         );
         let d = press(&tree, &mut world, 1, 1, Some(-1));
-        assert_eq!(d[0].1.objects, vec![paragon_core::OBJECT_INVALID]);
+        assert_eq!(d[0].1.objects, vec![paragon_core::scripting::value::OBJECT_INVALID]);
     }
 
     /// 0x00709996: the event is delivered inside the handler (DeliverNow), once.
@@ -319,7 +320,11 @@ mod tests {
     fn a_box_asked_for_by_the_popup_result_is_refused() {
         let (tree, mut world, _) = boxed("");
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
-            world.0.interface.popups.push(paragon_core::failed_popup());
+            world
+                .0
+                .interface
+                .popups
+                .push(paragon_core::gui::load_slot::failed_popup());
         });
         assert!(world.0.interface.popups.is_empty());
         assert!(!tree.0.lock().unwrap().popup, "the box closes");
@@ -332,8 +337,16 @@ mod tests {
         let (tree, mut world, _) = boxed("");
         tree.0.lock().unwrap().popup = false;
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
-            world.0.interface.popups.push(paragon_core::failed_popup());
-            world.0.interface.popups.push(paragon_core::failed_popup());
+            world
+                .0
+                .interface
+                .popups
+                .push(paragon_core::gui::load_slot::failed_popup());
+            world
+                .0
+                .interface
+                .popups
+                .push(paragon_core::gui::load_slot::failed_popup());
         });
         assert_eq!(world.0.interface.popups.len(), 1);
     }

@@ -5,7 +5,7 @@
 
 use crate::math::Vec3;
 pub(crate) mod flee;
-pub(crate) mod follow;
+pub mod follow;
 pub mod item_abilities;
 pub mod names;
 pub mod selection;

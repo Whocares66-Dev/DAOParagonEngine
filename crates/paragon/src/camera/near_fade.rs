@@ -115,10 +115,9 @@ pub(super) fn fade_near(
 ) {
     let world = &scene.world.0;
     let decaying = |entity: Entity| {
-        objects
-            .get(entity)
-            .ok()
-            .is_none_or(|o| world.get(o.0).is_none() || paragon_core::corpse_fade(world, o.0).is_some())
+        objects.get(entity).ok().is_none_or(|o| {
+            world.get(o.0).is_none() || paragon_core::game::combat::decay::corpse_fade(world, o.0).is_some()
+        })
     };
     // A corpse's own fade (scripting/death.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
     let gone: Vec<Entity> = near.alphas.keys().copied().filter(|&entity| decaying(entity)).collect();

@@ -7,8 +7,8 @@ use crate::render::vfx::playing::PartOf;
 use crate::vector::ToGlam;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
-use paragon_core::emitter::blueprint::Emitter;
-use paragon_core::mesh_particle::{object_node_emitter_mesh_render, object_node_emitter_mesh_shown};
+use paragon_core::rendering::emitter::blueprint::Emitter;
+use paragon_core::rendering::mesh_particle::{object_node_emitter_mesh_render, object_node_emitter_mesh_shown};
 
 /// A mesh emitter's particles (`ObjectNodeEmitterMesh<MeshParticle>`: 0x00583640, 0x00583960, no vertex fill): the model
 /// re-posed for each, its place, turn (OrientationBehavior unused), one uniform scale and colour

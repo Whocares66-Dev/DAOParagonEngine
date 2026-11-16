@@ -23,12 +23,12 @@
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui_tree::Screen;
+use paragon_core::gui::tree::Screen;
 
 /// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not played).
 pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
     cx.tree.0.lock().unwrap().chanters = None;
-    paragon_core::Functions::new(&mut cx.world.0).clear_chanter_board();
+    paragon_core::scripting::functions::Functions::new(&mut cx.world.0).clear_chanter_board();
     info!("gui: chanter's board closed");
 }
 
@@ -98,7 +98,7 @@ pub(crate) fn message(
             tree.0.lock().unwrap().chanters.clone_from(&world.0.chanter_board);
         }
         "Journal.ClearChanterBoard" | "ClearChanterBoardMessage" => {
-            paragon_core::Functions::new(&mut world.0).clear_chanter_board();
+            paragon_core::scripting::functions::Functions::new(&mut world.0).clear_chanter_board();
             tree.0.lock().unwrap().chanters = None;
         }
         _ => return false,

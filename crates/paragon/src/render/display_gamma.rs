@@ -1,7 +1,7 @@
 //! The Gamma option: the game's display gamma ramp (`GraphicsDriver::ApplyBrightnessContrastGamma`, 0x0053AB10, DAOLib
 //! notes' render-79). `EclipseGame::Update` (0x00412F1B) calls it with brightness 0, contrast 0 and `CClientOptions::
 //! GetGamma` (0x005DDB00) whenever the option changed (the byte +0xCE); it builds one 256-entry table for the three
-//! channels (the rule is `paragon_core::display_gamma::apply_brightness_contrast_gamma`), and hands it to the device
+//! channels (the rule is `paragon_core::rendering::display_gamma::apply_brightness_contrast_gamma`), and hands it to the device
 //! (`SetGammaRamp`, 0x00869C30), which acts on the whole presented picture: the interface and the movies too, after every
 //! frame effect, as the last thing before present.
 //!
@@ -24,7 +24,7 @@ use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
 use bevy::shader::ShaderRef;
 use bevy::ui_render::ui_pass;
-use paragon_core::display_gamma::{RAMP_LEN, apply_brightness_contrast_gamma};
+use paragon_core::rendering::display_gamma::{RAMP_LEN, apply_brightness_contrast_gamma};
 
 /// The gamma `GetGamma` gives for the option now; 1 is the identity.
 #[derive(Resource, Clone, Copy, PartialEq)]
@@ -108,7 +108,7 @@ pub fn give_cameras_the_ramp(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::screenshot::gamma_of_slider;
+    use paragon_core::rendering::screenshot::gamma_of_slider;
 
     /// The ramp on the game's camera after a frame; none where the picture is left as it is.
     fn ramp_after_a_frame(app: &mut App, camera: Entity) -> Option<DisplayGamma> {

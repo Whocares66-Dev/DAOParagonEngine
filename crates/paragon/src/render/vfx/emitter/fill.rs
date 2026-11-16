@@ -1,4 +1,4 @@
-//! An emitter's quads into its mesh: core's fill (`paragon_core::emitter::fill`, 0x00550860) gives each quad's corners,
+//! An emitter's quads into its mesh: core's fill (`paragon_core::rendering::emitter::fill`, 0x00550860) gives each quad's corners,
 //! and this writes them as Bevy's vertices, with the facing the distortion's shader reads and the bounds the transparent
 //! sort takes. The vertices are written over the mesh's own buffer while it holds enough quads
 //! (`render::dynamic_mesh`), as the game fills its particle pool's one buffer each frame (#400).
@@ -10,8 +10,8 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::camera::primitives::Aabb;
 use bevy::mesh::Indices;
 use bevy::prelude::*;
-use paragon_core::emitter::blueprint::Emitter;
-use paragon_core::emitter::fill as rules;
+use paragon_core::rendering::emitter::blueprint::Emitter;
+use paragon_core::rendering::emitter::fill as rules;
 
 /// The particle pools' budget, each frame (`ParticleVertexPool` 0x00562500, 0x00562560, 0x00562570): core's, as a resource.
 #[derive(Resource, Default)]
@@ -172,12 +172,12 @@ fn bounds_of(positions: &[[f32; 3]]) -> Option<Aabb> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::emitter::blueprint::AgeKey;
-    use paragon_core::emitter::fill::{MOST_QUADS_A_DRAW, POOL_QUADS};
-    use paragon_core::emitter::sim::Particle;
-    use paragon_core::emitter::sim::life_share;
+    use paragon_core::rendering::emitter::blueprint::AgeKey;
+    use paragon_core::rendering::emitter::fill::{MOST_QUADS_A_DRAW, POOL_QUADS};
+    use paragon_core::rendering::emitter::sim::Particle;
+    use paragon_core::rendering::emitter::sim::life_share;
 
-    use paragon_core::emitter::sim::Live;
+    use paragon_core::rendering::emitter::sim::Live;
 
     use crate::vector::ToCore;
 
@@ -221,7 +221,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame,
-            axes: paragon_core::particle_orientation::WORLD_AXES,
+            axes: paragon_core::rendering::particle_orientation::WORLD_AXES,
         }
     }
 
@@ -511,7 +511,7 @@ mod tests {
     fn axes_fill(a: Vec3, b: Vec3, normal: Vec3) -> Filled {
         let emitter = physics_emitter([1.0; 4], 3.0, 4.0);
         let mut p = particle(Vec3::ZERO, 1.0, 0.0);
-        p.axes = paragon_core::particle_orientation::Axes {
+        p.axes = paragon_core::rendering::particle_orientation::Axes {
             a: a.core(),
             b: b.core(),
             normal: normal.core(),
@@ -641,7 +641,7 @@ mod tests {
         sim.live = Live::of(&emitter);
         sim.mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
         sim.particles = vec![particle(Vec3::ZERO, 1.0, 0.0), particle(Vec3::X, 1.0, 0.0)];
-        sim.ribbon = Some(paragon_core::emitter::sim::Ribbon {
+        sim.ribbon = Some(paragon_core::rendering::emitter::sim::Ribbon {
             frame: 0.0,
             uv_count: -1,
         });

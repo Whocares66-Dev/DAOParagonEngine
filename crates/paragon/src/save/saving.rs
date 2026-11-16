@@ -37,8 +37,11 @@
 
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
-use paragon_core::mode_effects::counted;
-use paragon_core::{GameMode, LoadKind, LoadRequest, accepts_load_request};
+use paragon_core::gui::mode_effects::counted;
+use paragon_core::gui::{
+    GameMode,
+    mode_effects::{LoadKind, LoadRequest, accepts_load_request},
+};
 use std::sync::{Arc, Mutex};
 
 /// The loading request's kind for a save (`GameModeLoadingData`'s first word, 0x005D7FC0).
@@ -112,13 +115,13 @@ pub fn ask(
     file: impl FnOnce(i32) -> String,
     name: String,
 ) -> bool {
-    if kind != paragon_core::screens::SAVE_KIND_POST_CAMPAIGN && world.resource::<Saving>().busy() {
+    if kind != paragon_core::game_modes::screens::SAVE_KIND_POST_CAMPAIGN && world.resource::<Saving>().busy() {
         info!("save: refused (kind {kind}), a save is under way");
         return false;
     }
     let begun = {
         let mut script = world.resource_mut::<ScriptWorld>();
-        paragon_core::screens::handle_message_save_game_message(&mut script.0, kind, slot, proxy_slot)
+        paragon_core::game_modes::screens::handle_message_save_game_message(&mut script.0, kind, slot, proxy_slot)
     };
     let Some(slot) = begun else {
         info!("save: refused (kind {kind}, slot {slot}): the game does not allow it now");
@@ -127,7 +130,7 @@ pub fn ask(
     let what = SaveAsk {
         kind,
         file: file(slot),
-        name: paragon_core::screens::save_game_description(kind, name), // 0x006D1DEC
+        name: paragon_core::game_modes::screens::save_game_description(kind, name), // 0x006D1DEC
     };
     if !ask_ignoring_gate(world, what) {
         return false;
@@ -173,7 +176,7 @@ fn raise_module_presave(world: &mut World) {
                 return;
             };
             crate::scripting::with_functions(&mut script, &install.0, &mut cache, None, |f| {
-                paragon_core::screens::raise_module_presave(f)
+                paragon_core::game_modes::screens::raise_module_presave(f)
             });
         });
     });
@@ -211,7 +214,7 @@ pub fn run(world: &mut World) {
         // State 10 (0x006C6B0B): a post-campaign save has no picture, so none is asked for and the slot keeps none.
         let picture = Arc::new(Mutex::new(None));
         #[cfg(feature = "gui")]
-        if paragon_core::mode_effects::game_mode_loading_worker_takes_picture(what.kind) {
+        if paragon_core::gui::mode_effects::game_mode_loading_worker_takes_picture(what.kind) {
             crate::ui::saves::shot_into(world, picture.clone());
         }
         let mut saving = world.resource_mut::<Saving>();
@@ -280,7 +283,7 @@ fn write_das(world: &mut World, run: &Run) {
             #[cfg(feature = "gui")]
             {
                 let picture = run.picture.lock().unwrap().take();
-                let path = paragon_core::panels::saves::screenshot_path(&made.folder, false, |_| true);
+                let path = paragon_core::gui::panels::saves::screenshot_path(&made.folder, false, |_| true);
                 crate::ui::saves::write_picture_to(&path, picture);
             }
             #[cfg(not(feature = "gui"))]
@@ -330,7 +333,7 @@ fn write_json(world: &mut World, run: &Run) {
 pub fn quicksave(world: &mut World) -> bool {
     let what = quicksave_ask(world);
     // The proxy's +0x8C as its listing leaves it: the quicksave's one slot.
-    let one = paragon_core::screens::SINGLE_SAVE_SLOT;
+    let one = paragon_core::game_modes::screens::SINGLE_SAVE_SLOT;
     ask(world, what.kind, -1, one, |_| what.file, what.name)
 }
 
@@ -349,7 +352,7 @@ fn quicksave_ask(world: &World) -> SaveAsk {
         .unwrap_or_default();
     SaveAsk {
         kind: 2,
-        file: paragon_core::panels::saves::quicksave_name(&character),
+        file: paragon_core::gui::panels::saves::quicksave_name(&character),
         name: String::new(),
     }
 }
@@ -361,7 +364,7 @@ mod tests {
     /// An app in explore with a save's resources and no install (the module's presave runs no script without one).
     fn app_world() -> World {
         let mut world = World::new();
-        let mut script = paragon_core::World::default();
+        let mut script = paragon_core::world::World::default();
         script.interface.game_mode = GameMode::Explore;
         world.insert_resource(ScriptWorld(script));
         world.insert_resource(crate::scripting::ScriptCache::default());
@@ -383,7 +386,7 @@ mod tests {
     #[test]
     fn handle_message_save_game_message_0x006d1c60_manual_save_begun_at_the_open_slot_with_its_name() {
         let mut world = app_world();
-        let file = paragon_core::panels::saves::stem;
+        let file = paragon_core::gui::panels::saves::stem;
         assert!(ask(&mut world, 0, -1, 3, file, "a name".into()));
         let want = SaveAsk {
             kind: 0,
@@ -411,7 +414,7 @@ mod tests {
     #[test]
     fn handle_message_save_game_message_0x006d1c60_refused_save_is_not_begun() {
         let mut world = app_world();
-        let file = paragon_core::panels::saves::stem;
+        let file = paragon_core::gui::panels::saves::stem;
         assert!(!ask(&mut world, 0, -1, -1, file, "a name".into()));
         assert!(world.resource::<Saving>().asked.is_none());
     }

@@ -37,7 +37,7 @@ use super::Scene;
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::prelude::*;
-use paragon_core::material_instance::{CutoffToMesh, apply_cutoff_to_mesh};
+use paragon_core::rendering::material_instance::{CutoffToMesh, apply_cutoff_to_mesh};
 
 #[cfg(test)]
 use paragon_core::camera::ROOF_CUTOFF_HEIGHTS as CUTOFF_HEIGHTS;
@@ -96,10 +96,10 @@ impl Cutoff {
         let rooms = !layout.chunked;
         let height = get_roof_cutoff_height(
             rooms,
-            paragon_core::room_rules::area_layout_load_cutoff_height(layout.cutoff_height),
+            paragon_core::world::rooms::area_layout_load_cutoff_height(layout.cutoff_height),
         );
         Self {
-            enabled: paragon_core::room_rules::area_layout_load_cutoff_enabled(layout.chunked, layout.cutoff_enabled),
+            enabled: paragon_core::world::rooms::area_layout_load_cutoff_enabled(layout.chunked, layout.cutoff_enabled),
             height,
             rooms,
         }
@@ -573,7 +573,7 @@ mod tests {
     /// fade's while it is on.
     #[test]
     fn cut_away_emitters_take_the_held_cutoff() {
-        use paragon_core::emitter::emitter_cutoff_opacity;
+        use paragon_core::rendering::emitter::emitter_cutoff_opacity;
         let mut world = world();
         halfway(&mut world);
         off(&mut world);

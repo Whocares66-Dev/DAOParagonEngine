@@ -26,10 +26,12 @@ use bevy::prelude::*;
 use daolib_sys::{Index, Layout, LevelLayout, LightmapPart, Mao, Materials, Model, Room, Usage};
 use paragon_core::animation::character::{is_stump, takes_morph_skin, tint_slot};
 use paragon_core::animation::clip_set::Sampling;
-use paragon_core::light_group::{LightLimits, apply_quality};
-use paragon_core::material_instance::StaticVariant;
-use paragon_core::material_instance::{TextureRequest, add_texture_request};
-use paragon_core::texture_manager::{MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load};
+use paragon_core::rendering::light_group::{LightLimits, apply_quality};
+use paragon_core::rendering::material_instance::StaticVariant;
+use paragon_core::rendering::material_instance::{TextureRequest, add_texture_request};
+use paragon_core::rendering::texture_manager::{
+    MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load,
+};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -64,7 +66,7 @@ pub struct LevelLights {
     pub(crate) light_vis: HashMap<i32, Vec<i32>>,
     /// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), which a room level's shadows
     /// follow from the controlled creature's room (render/shadow.rs `steer_sun`).
-    pub(crate) shadow_rooms: HashMap<i32, paragon_core::light::DynShadow>,
+    pub(crate) shadow_rooms: HashMap<i32, paragon_core::rendering::light::DynShadow>,
     /// Whether the figures' sun follows the cell's light subset (EnvAreaSunlightCanBeOccludedChar, 3148), and
     /// the subsets (LvlLightSubsetList, 3800), one that lets the sun in starting with -1 (`set_sun_of`, 0x00462470).
     pub(crate) sun_occluded_char: bool,
@@ -148,7 +150,7 @@ impl LevelLights {
                 centre,
                 radius,
                 room,
-                kind: paragon_core::light_choice::RENDERABLE_MESH,
+                kind: paragon_core::rendering::light_choice::RENDERABLE_MESH,
                 owner_prop: false,
             },
             self.limits,
@@ -180,14 +182,14 @@ pub struct LevelRoot;
 pub struct Player;
 
 /// A creature walking the level: its movement controller's state (core's
-/// [`MovementController`](paragon_core::movement::movement_controller::MovementController): its path and where it is along
+/// [`MovementController`](paragon_core::ai::movement::movement_controller::MovementController): its path and where it is along
 /// it, its speeds, its orientation vector, its state, the transition clip it holds) and the handles of its clips in its
 /// animation graph: its walk cycle, its pause (animation 1 from its trees, looped while it stands), its run cycle (#34:
 /// anim_base row 70, runf), its run's lean clips left and right (anim_base rows 66 runleanl and 65 runleanr, where its trees
 /// have both) and the combat movement tree's strafe leaves.
 #[derive(Component, Default)]
 pub struct Walker {
-    pub controller: paragon_core::movement::movement_controller::MovementController<AnimationNodeIndex>,
+    pub controller: paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
     pub walk: Option<AnimationNodeIndex>,
     pub pause: Option<AnimationNodeIndex>,
     pub run: Option<AnimationNodeIndex>,
@@ -196,7 +198,7 @@ pub struct Walker {
 }
 
 impl std::ops::Deref for Walker {
-    type Target = paragon_core::movement::movement_controller::MovementController<AnimationNodeIndex>;
+    type Target = paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>;
 
     fn deref(&self) -> &Self::Target {
         &self.controller
@@ -262,22 +264,22 @@ pub struct ModuleLoaded {
 }
 
 /// The module's load, as `CCModule::Load` (0x00605430) raises it: MODULE_LOAD (20) and, for a new game, MODULE_START (19),
-/// queued to the module ([`paragon_core::area_rules::send_module_events`]), then MODULE_GETCHARSTAGE (63) run at once on the
+/// queued to the module ([`paragon_core::world::area::send_module_events`]), then MODULE_GETCHARSTAGE (63) run at once on the
 /// module's script, as `RunEventScripts` (0x005FEB00) does it; a stage area it left empty takes the defaults
-/// ([`paragon_core::area_rules::default_char_stage_names`]).
+/// ([`paragon_core::world::area::default_char_stage_names`]).
 pub fn send_module_events(
-    world: &mut paragon_core::World,
+    world: &mut paragon_core::world::World,
     from_save: bool,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
 ) {
-    let stage = paragon_core::area_rules::send_module_events(world, from_save);
+    let stage = paragon_core::world::area::send_module_events(world, from_save);
     let module = world.module();
     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
         f.run_event_script(module, stage); // CALL 0x005FEB00 at 0x0060576E
     });
-    paragon_core::area_rules::default_char_stage_names(world); // 0x006057DF
+    paragon_core::world::area::default_char_stage_names(world); // 0x006057DF
 }
 
 /// The box of every placed model's origin, in Bevy's space, for the camera.
@@ -345,7 +347,7 @@ impl MaterialObject {
     /// floats before the object's (`apply_pass_parameters`, a request taken by its kind and name), the textures being
     /// read from `own` where they are bound. Which of its numbers go over the object's is core's `own_values`.
     fn with_own(&self, own: &MorphNodeParameters) -> Self {
-        use paragon_core::material_instance::ParameterKind;
+        use paragon_core::rendering::material_instance::ParameterKind;
         let mut object = self.clone();
         for ((kind, name), value) in own {
             let theirs: Vec<f32> = self
@@ -358,7 +360,8 @@ impl MaterialObject {
                 (ParameterKind::Vector4 | ParameterKind::Vector4Array, MorphValue::Vectors(v)) => v.as_flattened(),
                 _ => continue,
             };
-            let Some(values) = paragon_core::material_instance::node::own_values(*kind, &theirs, numbers) else {
+            let Some(values) = paragon_core::rendering::material_instance::node::own_values(*kind, &theirs, numbers)
+            else {
                 continue;
             };
             let text: Vec<String> = values.iter().map(f32::to_string).collect();
@@ -377,7 +380,7 @@ impl MaterialObject {
     /// Cloth1.psh under DAMshNorm2S.sta (Cloth.mat's Blend semantic; its Default's DAMshOpqe2S.sta is opaque). Whether it
     /// is blended is the state's (`draw`).
     fn writes_decal_alpha(&self) -> bool {
-        paragon_core::material_instance::writes_decal_alpha(&self.pixel_shader)
+        paragon_core::rendering::material_instance::writes_decal_alpha(&self.pixel_shader)
             || (self.pixel_shader == "cloth1.psh" && self.state.starts_with("damshnorm"))
     }
 
@@ -386,7 +389,7 @@ impl MaterialObject {
     /// have (read from materials.erf, 2026-10-24). DistortionMaskDiffuse.mat draws Prop1's shaders under the class
     /// Distortion_Diffuse, so it is not.
     fn is_prop_class(&self) -> bool {
-        use paragon_core::material_instance::{OBJECT_PROP, create_material_instance};
+        use paragon_core::rendering::material_instance::{OBJECT_PROP, create_material_instance};
         create_material_instance(self.categories, self.pssm, 0).object & OBJECT_PROP != 0
     }
 
@@ -396,8 +399,8 @@ impl MaterialObject {
         self.static_shader().map(|s| s.variant)
     }
 
-    fn static_shader(&self) -> Option<paragon_core::material_instance::StaticShader> {
-        paragon_core::material_instance::StaticShader::of(&self.pixel_shader)
+    fn static_shader(&self) -> Option<paragon_core::rendering::material_instance::StaticShader> {
+        paragon_core::rendering::material_instance::StaticShader::of(&self.pixel_shader)
     }
 
     /// Whether its pass's state tests alpha or blends (a punch-through state, "...Pnch.sta", tests alpha: the lashes'
@@ -417,7 +420,9 @@ fn variant_told(placed: &daolib_sys::Placed, nodes: &[daolib_sys::Node]) -> Vec<
         let mesh_nodes: Vec<bool> = nodes.iter().map(|n| n.mesh.is_some()).collect();
         // The new object's variant, empty (`Object::Object` 0x0054F990, 0x0054FB9B).
         let mut variant = String::new();
-        for at in paragon_core::scene_object::set_texture_variant(&mut variant, &placed.instance_id, &mesh_nodes) {
+        for at in
+            paragon_core::rendering::scene_object::set_texture_variant(&mut variant, &placed.instance_id, &mesh_nodes)
+        {
             told[at] = true;
         }
     }
@@ -610,7 +615,7 @@ fn prepare_creature(install: &Index, file: &str, look: Option<&daolib_sys::Look>
             .collect(),
         _ => vec![file.to_owned()],
     };
-    let no_undrawn = paragon_core::model_node::LodUndrawn::default();
+    let no_undrawn = paragon_core::rendering::model_node::LodUndrawn::default();
     let undrawn = match &parts {
         Some(Ok(p)) => &p.lod_undrawn,
         _ => &no_undrawn,
@@ -1075,7 +1080,7 @@ impl Loader<'_> {
     /// takes the game's Default_Miss01.mao (MISSING_OBJECT) for one that does not load.
     fn object(&mut self, key: &str) -> Option<Arc<MaterialObject>> {
         let _phase = daolib_sys::profile::phase("material object");
-        paragon_core::material_instance::get_object(self, &format!("{key}.mao"))
+        paragon_core::rendering::material_instance::get_object(self, &format!("{key}.mao"))
     }
 
     /// `Load` 0x004F72D0 of the material object `key`; `None` when the install has no resource of it (the windmill
@@ -1086,7 +1091,8 @@ impl Loader<'_> {
         }
         // "X.mao.xml" before "X.mao" (`MaterialObjectManager::Load` 0x004F72D0: 0x004F7470, 0x004F7485; core's
         // `material_object_resource`).
-        let Some(resource) = paragon_core::material_instance::material_object_resource(key, |n| self.install.has(n))
+        let Some(resource) =
+            paragon_core::rendering::material_instance::material_object_resource(key, |n| self.install.has(n))
         else {
             self.cache
                 .missing
@@ -1137,7 +1143,7 @@ impl Loader<'_> {
                     })
                     .ok();
                 let wanted = format!("{key}.mao");
-                let taken = paragon_core::material_instance::set_material_object(&wanted, material_valid);
+                let taken = paragon_core::rendering::material_instance::set_material_object(&wanted, material_valid);
                 if !taken.eq_ignore_ascii_case(&wanted) {
                     self.cache.missing.push(format!(
                         "{key}.mao: its material has no valid semantic ({MISSING_OBJECT}.mao drawn)"
@@ -1151,7 +1157,7 @@ impl Loader<'_> {
                 let pixel_shader = pass
                     .as_ref()
                     .map_or(String::new(), |p| p.pixel_shader.to_ascii_lowercase());
-                let pixel_shader = paragon_core::material_instance::family_shader(&pixel_shader).to_owned();
+                let pixel_shader = paragon_core::rendering::material_instance::family_shader(&pixel_shader).to_owned();
                 *self.cache.pixel_shaders.entry(pixel_shader.clone()).or_default() += 1;
                 let vertex_shader = pass
                     .as_ref()
@@ -1182,7 +1188,7 @@ impl Loader<'_> {
                 let draw = self.pass_state(&state);
                 // The game renders here (the graphics object's slot 0xF8, as the tree level of detail starts with it),
                 // so an `lm.dds` request's substitute is the missing texture.
-                let rendering = paragon_core::tree_lod::TreeLodFactor::default().rendering_enabled;
+                let rendering = paragon_core::rendering::tree_lod::TreeLodFactor::default().rendering_enabled;
                 let mut texture_requests = Vec::new();
                 for texture in mao.textures().iter().filter(|t| t.requires_id) {
                     add_texture_request(
@@ -1194,13 +1200,15 @@ impl Loader<'_> {
                     );
                 }
                 let categories = pass.as_ref().map_or(0, |p| {
-                    paragon_core::material_instance::parse_material_categories(&p.render_class)
+                    paragon_core::rendering::material_instance::parse_material_categories(&p.render_class)
                 });
                 let pssm = self
                     .definitions
                     .semantics(&mao.material(), loads)
                     .is_ok_and(|semantics| {
-                        paragon_core::material_instance::has_pssm_semantic(semantics.iter().map(|s| s.name.as_str()))
+                        paragon_core::rendering::material_instance::has_pssm_semantic(
+                            semantics.iter().map(|s| s.name.as_str()),
+                        )
                     });
                 let later_passes = if pixel_shader == "hair0_pass1.psh" {
                     (1..4)
@@ -1226,7 +1234,7 @@ impl Loader<'_> {
                     // and `GetObject` 0x004F78E0 does not look further), so it draws by its own semantic like any other:
                     // where the archive lacks Default_Missing.mat too its material does not load and the semantic is null,
                     // which `MaterialObjectInstance::Render` 0x004F5840 does not draw (0x004F58FD).
-                    drawn: paragon_core::material_instance::instance_draws(pass.is_some()),
+                    drawn: paragon_core::rendering::material_instance::instance_draws(pass.is_some()),
                     texture_requests,
                     textures: mao
                         .textures()
@@ -1418,7 +1426,9 @@ impl Loader<'_> {
         let object = self.object(&key);
         let requests = object.as_ref().map_or(&[][..], |o| o.texture_requests.as_slice());
         let instance_id = if told { placed.instance_id.as_str() } else { "" };
-        use paragon_core::material_instance::node::{DEFAULT_LIGHTMAP_OFFSET_SCALE, Lightmap, choose_lightmap};
+        use paragon_core::rendering::material_instance::node::{
+            DEFAULT_LIGHTMAP_OFFSET_SCALE, Lightmap, choose_lightmap,
+        };
         let records = placed.parts.iter().map(|p| p.part.as_str());
         match choose_lightmap(records, instance_id, &mesh.part, requests)? {
             Lightmap::Record(i) => placed.parts.get(i).cloned(),
@@ -1450,13 +1460,17 @@ impl Loader<'_> {
                 instance = Some(slot);
                 Vanilla::Static(handle)
             }
-            Some(object) if paragon_core::material_instance::character_variant(&object.pixel_shader).is_some() => {
+            Some(object)
+                if paragon_core::rendering::material_instance::character_variant(&object.pixel_shader).is_some() =>
+            {
                 Vanilla::Character(self.character_material(object, lighting))
             }
             Some(object) if matches!(object.pixel_shader.as_str(), "eye0.psh" | "eyelash0.psh") => {
                 Vanilla::Character(self.eye_material(object, &[], None, lighting))
             }
-            Some(object) if paragon_core::material_instance::TerrainModel::of(&object.pixel_shader).is_some() => {
+            Some(object)
+                if paragon_core::rendering::material_instance::TerrainModel::of(&object.pixel_shader).is_some() =>
+            {
                 Vanilla::Terrain(self.terrain_material(&key, object, part, lighting))
             }
             Some(object) if object.pixel_shader == "sky.psh" => Vanilla::Sky(self.sky_material(&key, object)),
@@ -1650,7 +1664,7 @@ impl Loader<'_> {
         let tint_mask = texture("mml_ttintmask", &defaults.black);
         let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
         let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
-        let emissive = if paragon_core::material_instance::character_emissive(&object.pixel_shader) {
+        let emissive = if paragon_core::rendering::material_instance::character_emissive(&object.pixel_shader) {
             texture("mml_temissivemask", &defaults.black)
         } else {
             defaults.black.clone()
@@ -1660,7 +1674,7 @@ impl Loader<'_> {
         // slot, which only hair reads besides. Weapon.mat's (SM3 Weapon1.psh pass) is `mml_tHeraldryMap` Default = "Default_Black",
         // as Cloth.mat's is (materials.erf); the default is applied as `MaterialObject::ApplyParamDefaults` 0x005028C0 gives.
         let mut noise = self.defaults.black.clone();
-        if (params.variant.x == f32::from(paragon_core::material_instance::CLOTH_VARIANT)
+        if (params.variant.x == f32::from(paragon_core::rendering::material_instance::CLOTH_VARIANT)
             || object.pixel_shader == "weapon1.psh")
             && let Some(name) = object.texture("mml_theraldrymap")
             && let Some(map) = self.object_image(object, "mml_theraldrymap", name)
@@ -1668,7 +1682,7 @@ impl Loader<'_> {
             noise = map;
         }
         // Cloth.mat's tint array as the object gives it, else the definition's default (the opacities 0, the colours 1).
-        if params.variant.x == f32::from(paragon_core::material_instance::CLOTH_VARIANT) {
+        if params.variant.x == f32::from(paragon_core::rendering::material_instance::CLOTH_VARIANT) {
             let given = object.parameters.get("mml_vtintmaskcolours").and_then(|v| {
                 let values: Vec<f32> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
                 (values.len() >= 40).then(|| std::array::from_fn(|i| Vec4::from_slice(&values[i * 4..])))
@@ -1719,9 +1733,9 @@ impl Loader<'_> {
         let lashes = object.pixel_shader == "eyelash0.psh";
         let mut params = self.character_params(object, lighting);
         let variant = if lashes {
-            paragon_core::material_instance::EYELASH_VARIANT
+            paragon_core::rendering::material_instance::EYELASH_VARIANT
         } else {
-            paragon_core::material_instance::EYE_VARIANT
+            paragon_core::rendering::material_instance::EYE_VARIANT
         };
         params.variant = Vec4::new(f32::from(variant), 0.0, f32::from(u8::from(lashes)), 0.0);
         if let Some(eye) = object
@@ -1861,13 +1875,13 @@ impl Loader<'_> {
             params.misc.y = reflection;
         }
         params.variant.x =
-            f32::from(paragon_core::material_instance::character_variant(&object.pixel_shader).unwrap_or(0));
-        params.variant.w = f32::from(u8::from(paragon_core::material_instance::character_emissive(
-            &object.pixel_shader,
-        )));
+            f32::from(paragon_core::rendering::material_instance::character_variant(&object.pixel_shader).unwrap_or(0));
+        params.variant.w = f32::from(u8::from(
+            paragon_core::rendering::material_instance::character_emissive(&object.pixel_shader),
+        ));
         params.variant.z = if object.writes_decal_alpha() { 1.0 } else { 0.0 };
         params.alpha_test = crate::render::state::AlphaTest::uniform(object.draw.alpha_test);
-        params.family.x = f32::from(u8::from(paragon_core::material_instance::character_ch2(
+        params.family.x = f32::from(u8::from(paragon_core::rendering::material_instance::character_ch2(
             &object.pixel_shader,
         )));
         params.family.z = f32::from(u8::from(object.pixel_shader == "weapon1.psh"));
@@ -2059,12 +2073,12 @@ impl Loader<'_> {
         // A hair card is drawn by Hair0.psh's own port (variant 3): its packed texture as stored,
         // its tint noise, the tint and the hair parameters.
         if object.definition == "hairalpha.mat" {
-            params.variant.x = f32::from(paragon_core::material_instance::HAIR_VARIANT);
+            params.variant.x = f32::from(paragon_core::rendering::material_instance::HAIR_VARIANT);
             // Passes 1 and 2, the cards' solid cores (the shader cuts the rest); the edges are `hair_edges`' draw.
             params.variant.y = 0.0;
             if object.pixel_shader == "hair2.psh" {
                 // HairAlpha.mat's LOD2 and LOD3: Hair2.psh in one pass by Character.sta, opaque and untested.
-                params.variant.x = f32::from(paragon_core::material_instance::HAIR2_VARIANT);
+                params.variant.x = f32::from(paragon_core::rendering::material_instance::HAIR2_VARIANT);
             }
             params.tint_mask = look.tint;
             if let Some(hair) = object.parameters.get("mml_vhairparameters").and_then(|v| vector(v)) {
@@ -2183,7 +2197,7 @@ impl Loader<'_> {
                 std::array::from_fn(|i| four(&colours, i * 4))
             },
             model: Vec4::new(
-                paragon_core::material_instance::TerrainModel::of(&object.pixel_shader)
+                paragon_core::rendering::material_instance::TerrainModel::of(&object.pixel_shader)
                     .map_or(0.0, |m| m as u32 as f32),
                 0.0,
                 0.0,
@@ -2415,7 +2429,7 @@ impl Loader<'_> {
 
     /// The bias of the draw-order program's group a material object is in (`order_bias`).
     fn order(&self, object: &MaterialObject) -> f32 {
-        paragon_core::material_instance::order_bias(
+        paragon_core::rendering::material_instance::order_bias(
             &self.definitions.draw_groups(),
             self.definitions.draw_group(&object.material, &object.semantic),
         )
@@ -2621,7 +2635,7 @@ impl Loader<'_> {
         let Some(first) = self.characters.get(core).cloned() else {
             return Vec::new();
         };
-        if first.params.variant.x != f32::from(paragon_core::material_instance::HAIR_VARIANT) {
+        if first.params.variant.x != f32::from(paragon_core::rendering::material_instance::HAIR_VARIANT) {
             return Vec::new();
         }
         later
@@ -2701,7 +2715,7 @@ fn object_key(name: &str) -> String {
     lower.strip_suffix(".mao").unwrap_or(&lower).to_owned()
 }
 
-impl paragon_core::material_instance::MaterialObjectManager for Loader<'_> {
+impl paragon_core::rendering::material_instance::MaterialObjectManager for Loader<'_> {
     type Object = Arc<MaterialObject>;
 
     fn find(&self, name: &str) -> Option<Self::Object> {
@@ -2954,7 +2968,7 @@ fn room_names(install: &Index, level: &str) -> Vec<String> {
     let level = level.to_ascii_lowercase();
     install
         .names()
-        .filter(|name| paragon_core::level_files::is_room_file(&level, name))
+        .filter(|name| paragon_core::world::level_files::is_room_file(&level, name))
         .collect()
 }
 
@@ -3006,34 +3020,34 @@ fn level_choice(
     // `ChooseLightsOf` (0x004654E0): a level's mesh or cloth carries no moving flag (a figure's meshes are
     // figure_light.rs's), so it is the level's choice, a prop's where its model's Object has the flag.
     let owner_flags = if owner_prop {
-        paragon_core::light_choice::OWNER_PROP
+        paragon_core::rendering::light_choice::OWNER_PROP
     } else {
         0
     };
-    let Some(paragon_core::light_choice::LightsChoice::Level { prop }) =
-        paragon_core::light_choice::choose_lights_of(kind, 0, owner_flags)
+    let Some(paragon_core::rendering::light_choice::LightsChoice::Level { prop }) =
+        paragon_core::rendering::light_choice::choose_lights_of(kind, 0, owner_flags)
     else {
         return (Vec::new(), None);
     };
     // Reach = the lamp's radius + the chunk's MeshBoundsSphere radius (unscaled), the room test of the object's room (its
     // slot +0x6C). The visible-light table only filters CanBeOccluded lamps, which no vanilla layout lamp is.
     let statics = crate::render::figure_light::candidates(lamps, light_vis, centre, radius, room);
-    let probes = paragon_core::light_choice::probe_candidates(
+    let probes = paragon_core::rendering::light_choice::probe_candidates(
         probes.iter().map(|p| (p.at.core(), p.room)),
         |r| light_vis.get(&r).map(Vec::as_slice),
         centre.core(),
         room,
     );
-    let mut state = paragon_core::light_choice::LevelLight::new(limits);
-    paragon_core::light_choice::choose_for_level(
+    let mut state = paragon_core::rendering::light_choice::LevelLight::new(limits);
+    paragon_core::rendering::light_choice::choose_for_level(
         &mut state,
         Default::default(),
-        paragon_core::light_choice::LevelCandidates {
+        paragon_core::rendering::light_choice::LevelCandidates {
             statics: &statics,
             probes: &probes,
             ..Default::default()
         },
-        paragon_core::light_choice::LevelSun {
+        paragon_core::rendering::light_choice::LevelSun {
             occludable: false,
             subset: None,
             direction: paragon_core::math::Vec3::ZERO,
@@ -3117,18 +3131,18 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
     // on level meshes and SunlightColorChar on figures, black or not. A room level's is black on both, whatever its .arl
     // stores, so it is none here; its way, the manager's shadow way, is shadow.rs's. The figures' fade to 0.1 in a
     // terrain level's rooms that occlude characters (CanBeOccludedChar) is figure_light.rs's.
-    let sun_layout = paragon_core::light::SunLayout::Terrain(paragon_core::light::LayoutSun {
+    let sun_layout = paragon_core::rendering::light::SunLayout::Terrain(paragon_core::rendering::light::LayoutSun {
         direction: layout.sun_direction,
         level_colour: layout.sun_colour,
         // Where the file has no SunlightColorChar (3149, layout +0xC4) it is a copy of SunlightColor (DAOLib dev/EFFECTS.md:1194).
-        figure_colour: paragon_core::room_rules::area_layout_load_sunlight_color_char(
+        figure_colour: paragon_core::world::rooms::area_layout_load_sunlight_color_char(
             layout.sun_colour,
             layout.sun_colour_char,
         ),
         occludable: layout.sun_occluded_char == Some(true),
     });
     let (sun, sun_char) = if layout.chunked {
-        let (_, got) = paragon_core::light::ShadowDirection::default().get_sun(&sun_layout);
+        let (_, got) = paragon_core::rendering::light::ShadowDirection::default().get_sun(&sun_layout);
         let [x, y, z, _] = got.direction;
         let direction = Vec3::new(x, y, z);
         let rgb = |c: [f32; 4]| Vec3::new(c[0], c[1], c[2]);
@@ -3186,10 +3200,10 @@ fn lamp_flicker(
     LampFlicker::of(slot, lamp.variation, lamp.period, lamp.period_delta, seed)
 }
 
-/// The ambient light a flagged object takes, from the level's ambient lights ([`paragon_core::light_group::best_ambient`],
+/// The ambient light a flagged object takes, from the level's ambient lights ([`paragon_core::rendering::light_group::best_ambient`],
 /// `ChooseForLevel` 0x00464310).
 pub(crate) fn best_ambient(lights: impl IntoIterator<Item = Vec3>) -> Option<Vec3> {
-    paragon_core::light_group::best_ambient(lights.into_iter().map(|c| c.to_array())).map(Vec3::from_array)
+    paragon_core::rendering::light_group::best_ambient(lights.into_iter().map(|c| c.to_array())).map(Vec3::from_array)
 }
 
 /// PARAGON_AMBIENT="r,g,b": the ambient colour in place of the room layouts' own.
@@ -3298,7 +3312,7 @@ pub fn spawn_level(
         .map(|l| l.wind.to_ascii_lowercase())
         .unwrap_or_default();
     commands.insert_resource(crate::render::cloth::LevelClothWind(
-        paragon_core::speedtree_wind::Wind::load_wind(&wind_name, |w| {
+        paragon_core::rendering::speedtree_wind::Wind::load_wind(&wind_name, |w| {
             install
                 .0
                 .read(&if w.ends_with(".wnd") {
@@ -3506,7 +3520,7 @@ pub fn spawn_level(
             (low, high) = (low.min(p), high.max(p));
         }
         // The records that get a model object, in the list's order (0x005CEA80).
-        let made = paragon_core::level_files::load_rml(models, |p| p.file.as_str(), |p| loader.model(&p.file));
+        let made = paragon_core::world::level_files::load_rml(models, |p| p.file.as_str(), |p| loader.model(&p.file));
         for (placed, model) in made {
             let placed_entity = commands
                 .spawn((
@@ -3636,7 +3650,7 @@ pub fn spawn_level(
                             centre,
                             radius,
                             room: room_id,
-                            kind: paragon_core::light_choice::RENDERABLE_MESH,
+                            kind: paragon_core::rendering::light_choice::RENDERABLE_MESH,
                             owner_prop,
                         },
                         limits,
@@ -3676,8 +3690,8 @@ pub fn spawn_level(
                     let distortion = loader.distortion_over(&mesh.material);
                     if spawned {
                         entity.insert((Mesh3d(handle.clone()), materials));
-                        if paragon_core::shadow_partition::casts_into_sun_maps(
-                            paragon_core::shadow_partition::CasterSource::Level,
+                        if paragon_core::rendering::shadow_partition::casts_into_sun_maps(
+                            paragon_core::rendering::shadow_partition::CasterSource::Level,
                             mesh.casts_shadow,
                         ) {
                             entity.insert(crate::render::shadow::CastsShadow);
@@ -3737,7 +3751,7 @@ pub fn spawn_level(
                             centre,
                             radius: (high - low).length() * 0.5,
                             room: room_id,
-                            kind: paragon_core::light_choice::RENDERABLE_CLOTH,
+                            kind: paragon_core::rendering::light_choice::RENDERABLE_CLOTH,
                             owner_prop,
                         },
                         limits,
@@ -4106,7 +4120,7 @@ pub(crate) fn spawn_stage_set(
                             centre,
                             radius,
                             room: room_id,
-                            kind: paragon_core::light_choice::RENDERABLE_MESH,
+                            kind: paragon_core::rendering::light_choice::RENDERABLE_MESH,
                             owner_prop: false,
                         },
                         limits,
@@ -4124,8 +4138,8 @@ pub(crate) fn spawn_stage_set(
                     let materials = loader.materials(&mesh.material, part.as_ref(), &lighting);
                     if loader.is_drawn(&mesh.material) {
                         entity.insert((Mesh3d(handle), materials));
-                        if paragon_core::shadow_partition::casts_into_sun_maps(
-                            paragon_core::shadow_partition::CasterSource::Level,
+                        if paragon_core::rendering::shadow_partition::casts_into_sun_maps(
+                            paragon_core::rendering::shadow_partition::CasterSource::Level,
                             mesh.casts_shadow,
                         ) {
                             entity.insert(crate::render::shadow::CastsShadow);
@@ -4407,7 +4421,7 @@ fn spawn_model_tree(
         // spawned anew, not unmorphed): its own parameters on the node's material instance (`apply_material_params`
         // 0x005696E0), and its places for the node where it has them, where they fit its chunk.
         let mut own = MorphNodeParameters::new();
-        let takes_vertices = paragon_core::material_instance::apply_morph(
+        let takes_vertices = paragon_core::rendering::material_instance::apply_morph(
             true,
             assembly.parameters.get(&node.name.to_ascii_lowercase()),
             assembly
@@ -4416,7 +4430,7 @@ fn spawn_model_tree(
                 .is_some_and(|p| !p.is_empty()),
             Some(&mut own),
             false,
-            paragon_core::material_instance::MORPH_MODE_APPLY,
+            paragon_core::rendering::material_instance::MORPH_MODE_APPLY,
         );
         // The head's setup on the node's material instance (CAppearance::SetupHeadParts 0x006BFCD0): its tint mask and
         // its tint block's colours, where the setup names the node. The part's own nodes stand for the model's.
@@ -4461,7 +4475,7 @@ fn spawn_model_tree(
         // The morph's own parameters for the mesh node (`own`, above) come first (its tint array is the toolset's
         // baking of the tint files, alpha's pair the skin's), the part's tint file after.
         let vector = |name: &str| {
-            use paragon_core::material_instance::ParameterKind;
+            use paragon_core::rendering::material_instance::ParameterKind;
             [ParameterKind::Vector4Array, ParameterKind::Vector4]
                 .into_iter()
                 .find_map(|kind| match own.get(&(kind, name.to_ascii_lowercase())) {
@@ -4612,8 +4626,8 @@ fn spawn_model_tree(
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle.clone()), materials));
         if node.mesh.as_ref().is_some_and(|m| {
-            paragon_core::shadow_partition::casts_into_sun_maps(
-                paragon_core::shadow_partition::CasterSource::Model,
+            paragon_core::rendering::shadow_partition::casts_into_sun_maps(
+                paragon_core::rendering::shadow_partition::CasterSource::Model,
                 m.casts_shadow,
             )
         }) {
@@ -4682,7 +4696,7 @@ enum MorphValue {
 }
 
 /// A morph node's material parameters, or a mesh node's instance's own, by kind and name in lower case.
-type MorphNodeParameters = paragon_core::material_instance::Parameters<MorphValue>;
+type MorphNodeParameters = paragon_core::rendering::material_instance::Parameters<MorphValue>;
 
 /// The most vectors a morph node's vector parameter is a Vector4 parameter with, its first; one of more is a Vector4
 /// array (`Morph::ReadNode`'s `CMP ..., 1` and `JBE` at 0x00588F19).
@@ -4692,7 +4706,7 @@ const MORPH_VECTOR4_MOST: usize = 1;
 /// list with any vectors a Vector4 parameter or a Vector4 array by its count ([`MORPH_VECTOR4_MOST`]; one with none
 /// sets nothing), each texture whose name is not empty a texture parameter (0x0058905E).
 fn morph_node_parameters(read: &daolib_sys::MorphParameters) -> MorphNodeParameters {
-    use paragon_core::material_instance::ParameterKind;
+    use paragon_core::rendering::material_instance::ParameterKind;
     let mut node = MorphNodeParameters::new();
     for (name, value) in &read.floats {
         node.insert(
@@ -4729,7 +4743,7 @@ fn lod_drawable(loader: &mut Loader, file: &str) -> bool {
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         loader.object(&key).is_none_or(|o| {
             !matches!(o.vertex_shader.as_str(), "char2.vsh" | "hair2.vsh")
-                || paragon_core::material_instance::character_variant(&o.pixel_shader).is_some()
+                || paragon_core::rendering::material_instance::character_variant(&o.pixel_shader).is_some()
                 || matches!(o.pixel_shader.as_str(), "face2.psh" | "hair2.psh")
         })
     })
@@ -4740,7 +4754,7 @@ fn lod_drawable(loader: &mut Loader, file: &str) -> bool {
 /// (`undrawn`, where `lod_file` answers no file: 0x00A67BE0's -1).
 fn lod_masks(
     install: &Index,
-    undrawn: &paragon_core::model_node::LodUndrawn,
+    undrawn: &paragon_core::rendering::model_node::LodUndrawn,
     model: &str,
     files: Vec<(String, Vec<Entity>)>,
 ) -> Vec<(Entity, u8)> {
@@ -4755,16 +4769,15 @@ fn lod_masks(
         .into_iter()
         .enumerate()
         .flat_map(|(at, (_, meshes))| {
-            let levels = chosen
-                .iter()
-                .filter(|(_, c)| *c == at)
-                .fold(0u8, |m, (lod, _)| m | paragon_core::model_node::level_bit(*lod));
+            let levels = chosen.iter().filter(|(_, c)| *c == at).fold(0u8, |m, (lod, _)| {
+                m | paragon_core::rendering::model_node::level_bit(*lod)
+            });
             meshes.into_iter().map(move |mesh| (mesh, levels))
         })
         .collect()
 }
 
-/// A creature's size as its appearance object keeps it (CAppearance +0x68): `paragon_core::area_rules::size_from_apr_base`
+/// A creature's size as its appearance object keeps it (CAppearance +0x68): `paragon_core::world::area::size_from_apr_base`
 /// (0x00748A40) of its apr_base row (the columns by their names' hashes: CRC-32 of the UTF-16 names; the appearance's byte
 /// +0x50 taken to be its gender [I]).
 pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
@@ -4777,7 +4790,7 @@ pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
     size_from_apr_base(number, gender).size()
 }
 
-use paragon_core::area_rules::{height_from_apr_base, size_from_apr_base};
+use paragon_core::world::area::{height_from_apr_base, size_from_apr_base};
 
 /// A creature's height as its appearance object keeps it (CAppearance +0x64, set by 0x007484E0 from 0x00748A40):
 /// `height_from_apr_base` of its merged apr_ row.
@@ -4805,7 +4818,7 @@ struct Creature {
     drawn: usize,
     /// Its skeleton's rest translations as posed (the face's the head's), for its clips.
     rest: bevy::platform::collections::HashMap<String, Vec3>,
-    /// The model-space bind places of the nodes `CCCreature::EyesLocal` reads (`paragon_core::staging::EYE_NODES`), by name in
+    /// The model-space bind places of the nodes `CCCreature::EyesLocal` reads (`paragon_core::game_modes::staging::EYE_NODES`), by name in
     /// lower case.
     bind: bevy::platform::collections::HashMap<String, Vec3>,
     /// The weapon set record its weapons make (`CCCombatData` +0x1C, `weapon_record`): -1 none, 0 OW, 1 WS, 2 TW, 3 DW.
@@ -5124,7 +5137,9 @@ fn keep_through_redress(
         .get::<crate::scripting::ScriptObject>()
         .map(|o| o.0)
         .zip(e.world().get_resource::<crate::scripting::ScriptWorld>())
-        .map(|(id, w)| paragon_core::model_node::lod_of_band(paragon_core::band(&w.0, id)) as i32);
+        .map(|(id, w)| {
+            paragon_core::rendering::model_node::lod_of_band(paragon_core::game::party::band(&w.0, id)) as i32
+        });
     if let Some(mut walker) = e.get_mut::<Walker>() {
         let new = std::mem::replace(&mut *walker, old_walk);
         walker.refigure(new);
@@ -5412,7 +5427,7 @@ impl Drawing<'_, '_, '_, '_> {
         // only for the model's AnimBase), so one without a pause still has all its other rows (`anim::creature_graph`).
         let appearance = built.appearance.unwrap_or(1);
         // Its movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0).
-        let moves = paragon_core::movement::load_appearance(
+        let moves = paragon_core::ai::movement::load_appearance(
             &crate::scripting::install_data::InstallData::new(install, None),
             appearance,
             built.gender,
@@ -5461,25 +5476,25 @@ impl Drawing<'_, '_, '_, '_> {
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
         // S5: the conjures and casts of its abilities (scripting/abilities.rs).
         // sf-creatures: and its death (scripting/death.rs, `die`).
-        let mut swing_events: HashMap<i32, paragon_core::swing::SwingEvents> = HashMap::default();
+        let mut swing_events: HashMap<i32, paragon_core::game::swing::SwingEvents> = HashMap::default();
         let mut other_files: Vec<(i32, u64, String)> = Vec::new();
         let mut cast_events = HashMap::default();
         for id in crate::scripting::attack::swings(install)
             .iter()
             .copied()
-            .chain(paragon_core::performing::CASTS)
-            .chain(paragon_core::performing::DEATHS)
-            .chain(paragon_core::performing::TWITCHES)
-            .chain(paragon_core::performing::OVERLAYS)
+            .chain(paragon_core::game::performing::CASTS)
+            .chain(paragon_core::game::performing::DEATHS)
+            .chain(paragon_core::game::performing::TWITCHES)
+            .chain(paragon_core::game::performing::OVERLAYS)
         {
             // An ability's clip is the creature's own: core's lookup falls back to the pause where its trees have
             // none (the rat's and the stone golem's have no cast), and the engine plays nothing then, so no
             // impact comes (the use ends at once, cost paid: seen in Eluvian, a mage in mouse form).
-            let file = paragon_core::performing::own_clip(id, file_in(base, id), pause_file_name.as_deref());
+            let file = paragon_core::game::performing::own_clip(id, file_in(base, id), pause_file_name.as_deref());
             // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees`
             // 0x006A56B0: a dual wielder's die), kept for each arrangement it differs in.
             for set in &built.arrangements[1..] {
-                let other = paragon_core::performing::own_clip(id, file_in(set, id), pause_file_name.as_deref());
+                let other = paragon_core::game::performing::own_clip(id, file_in(set, id), pause_file_name.as_deref());
                 if other != file
                     && let Some(other) = other
                 {
@@ -5491,7 +5506,7 @@ impl Drawing<'_, '_, '_, '_> {
             {
                 swing_events.insert(id, crate::scripting::attack::swing_events(install, file));
             }
-            if paragon_core::performing::CASTS.contains(&id)
+            if paragon_core::game::performing::CASTS.contains(&id)
                 && let Some(file) = &file
             {
                 cast_events.insert(id, crate::scripting::abilities::cast_events(install, file));
@@ -5504,7 +5519,7 @@ impl Drawing<'_, '_, '_, '_> {
         // Its draw and its sheathing (anim_combat 100, 101, and 177, 178 while fighting) in the tree of
         // its weapon set, with the events that move its weapons (scripting/performer.rs's `move_weapons`).
         let mut draw_events = HashMap::default();
-        for row in paragon_core::performing::DRAWS {
+        for row in paragon_core::game::performing::DRAWS {
             let Some(file) = tree_in(base, row) else {
                 continue;
             };
@@ -5515,7 +5530,7 @@ impl Drawing<'_, '_, '_, '_> {
             }
         }
         // The moving draw and sheathe: the upper body's equip and unequip (108, 109) in the weapon set's overlay tree.
-        for row in paragon_core::performing::UPPER {
+        for row in paragon_core::game::performing::UPPER {
             let Some(file) = tree_in(base, row) else {
                 continue;
             };
@@ -5538,7 +5553,7 @@ impl Drawing<'_, '_, '_, '_> {
             chosen.len() - 1
         });
         let mut stop_ids = Vec::new();
-        for row in paragon_core::performing::TRANSITIONS {
+        for row in paragon_core::game::performing::TRANSITIONS {
             if let Some(made) = clip_of(row).and_then(&mut make) {
                 chosen.push(made);
                 stop_ids.push((row, chosen.len() - 1));
@@ -5559,7 +5574,7 @@ impl Drawing<'_, '_, '_, '_> {
         };
         // The combat movement tree's strafe leaves (apr_base's CombatMoveTree as `LoadAppearance` names it, a female's `_fem`
         // tree where the install has it; by node name), for the moves it makes facing its target in combat
-        // (movement/walk.rs; `paragon_core::strafe`).
+        // (movement/walk.rs; `paragon_core::ai::strafe`).
         let strafe_at: Option<[usize; 6]> = 'strafe: {
             let Some(tree) = moves.combat_move_tree_file() else {
                 break 'strafe None;
@@ -5580,7 +5595,7 @@ impl Drawing<'_, '_, '_, '_> {
         // The rows the list's arrangement changes, after every row the figure keeps by its place.
         let mut other_rows: Vec<(i32, u64, usize)> = Vec::new();
         // A swing row's other clip has its own file's events (a dual wielder's drawn off-hand swings: "|Left").
-        let mut other_swing_events: Vec<(usize, paragon_core::swing::SwingEvents)> = Vec::new();
+        let mut other_swing_events: Vec<(usize, paragon_core::game::swing::SwingEvents)> = Vec::new();
         for (id, stamp, file) in other_files {
             let events = crate::scripting::attack::swings(install)
                 .contains(&id)
@@ -5727,7 +5742,7 @@ impl Drawing<'_, '_, '_, '_> {
             ctree,
             performer,
             Walker {
-                controller: paragon_core::movement::movement_controller::MovementController {
+                controller: paragon_core::ai::movement::movement_controller::MovementController {
                     walk_speed,
                     clip_speed,
                     run_speed,
@@ -5770,7 +5785,7 @@ impl Drawing<'_, '_, '_, '_> {
 /// The looks a creature is drawn from where they are not its template's alone: its appearance as the scripts set it, where
 /// that is not its template's (a shape taken), else its template in what it wears now (a loaded game's: Anora in her
 /// disguise; a scaled item's material): the appearance's slots are its items' whoever it is (0x006C16E0 -> 0x00748DA0).
-pub fn creature_look(install: &Index, world: &paragon_core::World, id: u32) -> Option<daolib_sys::Look> {
+pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u32) -> Option<daolib_sys::Look> {
     // Its appearance as the scripts set it, where that is not its template's (a shape
     // taken): drawn from it alone.
     let look = world.get(id).filter(|o| o.appearance > 0).and_then(|o| {
@@ -5817,13 +5832,18 @@ pub fn creature_look(install: &Index, world: &paragon_core::World, id: u32) -> O
 /// as the bag stops being a body bag, `SetIsBodyBag(0)` at 0x0075276D; a body bag still, +0x600, has none): apr_base's
 /// CorpseModel of the appearance cached on it (+0x668), or PLC_BonePile_01_0 where it is empty. The bag is drawn and met
 /// (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
-pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::Object) -> Option<String> {
-    if o.state.get(paragon_core::IS_BODY_BAG).copied().unwrap_or(0) != 0 {
+pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::world::Object) -> Option<String> {
+    if o.state
+        .get(paragon_core::world::objects::placeables::IS_BODY_BAG)
+        .copied()
+        .unwrap_or(0)
+        != 0
+    {
         return None;
     }
     let appearance = *o
         .state
-        .get(paragon_core::doors::BODY_BAG_APPEARANCE)
+        .get(paragon_core::world::doors::BODY_BAG_APPEARANCE)
         .filter(|&&a| a != 0)?;
     Some(
         install
@@ -5831,7 +5851,7 @@ pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::Object) ->
             .ok()
             .and_then(|c| c.text().map(str::to_owned))
             .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| paragon_core::doors::BONE_PILE_MODEL.to_owned()),
+            .unwrap_or_else(|| paragon_core::world::doors::BONE_PILE_MODEL.to_owned()),
     )
 }
 
@@ -5894,8 +5914,8 @@ pub fn draw_made(
         .filter_map(|id| {
             let o = world.0.get(id)?;
             let creature = match o.kind {
-                paragon_core::ObjectType::Creature => true,
-                paragon_core::ObjectType::Placeable => false,
+                paragon_core::world::ObjectType::Creature => true,
+                paragon_core::world::ObjectType::Placeable => false,
                 _ => return None,
             };
             (o.area == area_object && !o.resref.is_empty()).then(|| {
@@ -6453,8 +6473,8 @@ fn spawn_creature(
     // How many of the models are the body's; the head's parts follow.
     let mut body = usize::MAX;
     // The names its holder draws nothing for at a level (the head's eyes and lashes at 2 and 3); a weapon's own holder has none.
-    let mut lod_undrawn = paragon_core::model_node::LodUndrawn::default();
-    let no_undrawn = paragon_core::model_node::LodUndrawn::default();
+    let mut lod_undrawn = paragon_core::rendering::model_node::LodUndrawn::default();
+    let no_undrawn = paragon_core::rendering::model_node::LodUndrawn::default();
     // Or, given its looks as the scripts left them, from those.
     let parts = match loader.prepared_parts(file, look) {
         Some(parts) => parts,
@@ -6860,7 +6880,7 @@ fn spawn_creature(
     }
     // Drawn at level 0 until the first choice; the other levels' meshes hidden.
     for &(mesh, levels) in &lods {
-        if levels & paragon_core::model_node::level_bit(0) == 0 {
+        if levels & paragon_core::rendering::model_node::level_bit(0) == 0 {
             commands.entity(mesh).insert(Visibility::Hidden);
         }
     }
@@ -6878,7 +6898,7 @@ fn spawn_creature(
         appearance,
         gender,
         drawn,
-        bind: paragon_core::staging::EYE_NODES
+        bind: paragon_core::game_modes::staging::EYE_NODES
             .iter()
             .filter_map(|name| Some((name.to_string(), assembly.rest.get(*name)?.w_axis.truncate())))
             .collect(),
@@ -6959,7 +6979,8 @@ pub fn spawn_area(
     // (`CSAreaList::LoadAreas` 0x006FABB0) and kept until the list is dropped (0x006FBEE0), so a transition within the list
     // finds its objects made (`draw_made` draws them). Another list's area is built from the save tree's struct
     // (transition.rs), as a first visit is from its file, under the ids the tree kept.
-    let kept_area = paragon_core::transition::area_named(&world.0, &area.tag).filter(|id| kept.0.contains_key(id));
+    let kept_area =
+        paragon_core::world::transition::area_named(&world.0, &area.tag).filter(|id| kept.0.contains_key(id));
     let area_object = match kept_area {
         Some(id) => id,
         None => make_area_object(&mut world.0, area), // CALL 0x006FAD72
@@ -6972,23 +6993,23 @@ pub fn spawn_area(
     // The hero's event script is default_player.utc's, given when the world is made
     // (scripting::world_of_campaign).
     // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
-    paragon_core::area_rules::enter_area(&mut world.0, area_object);
+    paragon_core::world::area::enter_area(&mut world.0, area_object);
     if module_loaded.from_save {
-        paragon_core::adopt_party(&mut world.0, area_object);
+        paragon_core::game::party::adopt_party(&mut world.0, area_object);
         // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
         // (savegame::end_loading).
         world.0.begin_loading(2);
         // The save's load worker ends by setting the loading mode's LOD gate (`GameModeLoading::Worker` 0x006C65C6).
         world.0.set_loading_lod();
     }
-    if paragon_core::area_rules::module_events_due(module_loaded.sent, module_loaded.held) {
+    if paragon_core::world::area::module_events_due(module_loaded.sent, module_loaded.held) {
         module_loaded.sent = true;
         let (from_save, cache) = (module_loaded.from_save, &mut *script_cache);
         send_module_events(&mut world.0, from_save, &install.0, cache, None); // CALL 0x00605430 at 0x006C7B83
         // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
-        if !paragon_core::load_from_savegame(&mut world.0) {
+        if !paragon_core::game::party::selection::load_from_savegame(&mut world.0) {
             // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
-            let failure = world.0.fail_load(paragon_core::mode_effects::FAIL_CHARACTER);
+            let failure = world.0.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
             warn!(
                 "game load: the party's hero is not made ({})",
                 failure.reason.unwrap_or_default()
@@ -7057,9 +7078,9 @@ pub fn spawn_area(
         // shown drawn, the others' objects made and none drawn, their waiting objects added with their SPAWNs before the
         // area's load events (step 0xB, `IsAnyObjectLoading` 0x006C6EE0 for every area of the list).
         let detail = world.0.interface.graphics_detail_level;
-        let to_build = paragon_core::transition::areas_to_build(&world.0, area_object); // CALL 0x006C8D5F
+        let to_build = paragon_core::world::transition::areas_to_build(&world.0, area_object); // CALL 0x006C8D5F
         for tag in to_build {
-            if paragon_core::transition::area_named(&world.0, &tag) == Some(area_object) {
+            if paragon_core::world::transition::area_named(&world.0, &tag) == Some(area_object) {
                 let made = make_area_contents(
                     &mut world,
                     &install,
@@ -7131,14 +7152,14 @@ pub fn spawn_area(
         .get(area_object)
         .is_some_and(|a| a.disabled_events.contains(&EVENT_ENTER))
     {
-        let mut e = paragon_core::EventData::new(EVENT_ENTER);
+        let mut e = paragon_core::scripting::events::EventData::new(EVENT_ENTER);
         e.target = area_object;
         // ENTER's creator is the controlled creature, as CCArea::AddObject 0x0068BF90 queues it for that one alone
         // (CCPlayer::GetControlledCreature 0x0069D2E0, the field GetControlledCreatureId 0x005D5CA0 does; paragon-agent-2's
         // reading with #292); at a first load it is the hero.
-        e.creator = paragon_core::controlled(&world.0);
+        e.creator = paragon_core::game::party::controlled(&world.0);
         let at = world.0.now;
-        world.0.queue(paragon_core::Queued {
+        world.0.queue(paragon_core::scripting::events::Queued {
             at,
             event: e,
             script: None,
@@ -7147,7 +7168,7 @@ pub fn spawn_area(
     // The area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, the CALL at 0x006C9705): the world map's pins
     // and POSTTRANSITION, then the area's SPECIAL, PRELOADEXIT and POSTLOADEXIT (40, 38 and 39; 41, 42 and 43 after a saved
     // game's load). Paragon has its rooms in at once.
-    paragon_core::area_rules::area_load_steps(&mut world.0, area_object, module_loaded.from_save);
+    paragon_core::world::area::area_load_steps(&mut world.0, area_object, module_loaded.from_save);
     // The load is over for the areas that follow (a transition sends 38 and 39).
     module_loaded.from_save = false;
 }
@@ -7169,10 +7190,10 @@ struct MadeObjects {
 /// The area as an object of the script world (`CCArea::CCArea`, made by `CSAreaList::LoadAreas` 0x006FABB0 under the id the save
 /// tree's struct holds, else the one its entry of the list holds, else a new one: core's `area_id_asked`): its file's whole
 /// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...), then what the save tree kept of it over those.
-fn make_area_object(world: &mut paragon_core::World, area: &crate::world::area::Area) -> u32 {
+fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world::area::Area) -> u32 {
     let now = world.now;
-    let asked = paragon_core::transition::area_id_asked(world, &area.tag, area.saved_id); // 0x006FAC4F, 0x006FACD1
-    let id = paragon_core::area_rules::add_area_object(
+    let asked = paragon_core::world::transition::area_id_asked(world, &area.tag, area.saved_id); // 0x006FAC4F, 0x006FACD1
+    let id = paragon_core::world::area::add_area_object(
         world,
         asked,
         &area.tag,
@@ -7182,7 +7203,8 @@ fn make_area_object(world: &mut paragon_core::World, area: &crate::world::area::
     );
     // The area's minimum creature importance (+0x23C), which its save writes (`CCArea::WriteToSave` 0x00683C80).
     if let (Some(min), Some(a)) = (area.min_importance, world.get_mut(id)) {
-        a.state.insert(paragon_core::area_index::AREA_MIN_IMPORTANCE, min);
+        a.state
+            .insert(paragon_core::world::area_index::AREA_MIN_IMPORTANCE, min);
     }
     // What the save tree kept of the area object itself: its variables and effects, over the file's.
     if let Some((vars, effects)) = &area.saved_state
@@ -7262,7 +7284,7 @@ fn make_area_contents(
     };
     // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
     for wp in &area.waypoints {
-        let id = paragon_core::area_rules::add_waypoint(
+        let id = paragon_core::world::area::add_waypoint(
             &mut world.0,
             area_object,
             wp.saved.as_ref().map(|s| s.id()),
@@ -7316,7 +7338,7 @@ fn make_area_contents(
         // over them, usable with E.
         let object = world.0.add_as(
             placed.saved.as_ref().map(|s| s.id()),
-            paragon_core::ObjectType::Placeable,
+            paragon_core::world::ObjectType::Placeable,
             &placed.tag,
             &placed.template,
             area_object,
@@ -7335,12 +7357,13 @@ fn make_area_contents(
             o.load_rotation(placed.turn.core());
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
-            o.state.insert(paragon_core::PLACEABLE_STATE, placed.state.max(0));
+            o.state
+                .insert(paragon_core::world::objects::PLACEABLE_STATE, placed.state.max(0));
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
-            o.state.insert(paragon_core::room_rules::ROOM_1, placed.rooms.0);
-            o.state.insert(paragon_core::room_rules::ROOM_2, placed.rooms.1);
+            o.state.insert(paragon_core::world::rooms::ROOM_1, placed.rooms.0);
+            o.state.insert(paragon_core::world::rooms::ROOM_2, placed.rooms.1);
             if bare {
-                o.state.insert(paragon_core::NO_MODEL, 1);
+                o.state.insert(paragon_core::world::NO_MODEL, 1);
             }
         }
         // Its template's items, made by the template's load before the object is added to the area (exe 0x007503a0
@@ -7455,16 +7478,16 @@ fn make_area_contents(
         let template = (t.kind < 0)
             .then(|| crate::world::area::template_script(&install.0, &format!("{}.utt", t.placed.template)))
             .flatten();
-        let id = paragon_core::area_rules::add_trigger(
+        let id = paragon_core::world::area::add_trigger(
             &mut world.0,
             area_object,
-            paragon_core::area_rules::TriggerObject {
+            paragon_core::world::area::TriggerObject {
                 restored: t.placed.saved.is_some(),
                 tag: &t.placed.tag,
                 template: &t.placed.template,
                 at: t.placed.at.core(),
                 active: t.placed.active,
-                template_locals: template.map(|tt| paragon_core::area_rules::TemplateLocals {
+                template_locals: template.map(|tt| paragon_core::world::area::TemplateLocals {
                     script: tt.script,
                     locals: tt.locals,
                 }),
@@ -7478,8 +7501,8 @@ fn make_area_contents(
         // (0x00799350, over the triggers of the tag) gives the state to.
         if let Some(o) = world.0.get_mut(id) {
             o.load_rotation(t.placed.turn.core());
-            if t.kind == paragon_core::area_rules::MUSIC_REGION {
-                o.state.insert(paragon_core::MUSIC_VOLUME_TRIGGER, 1);
+            if t.kind == paragon_core::world::area::MUSIC_REGION {
+                o.state.insert(paragon_core::gui::sound::MUSIC_VOLUME_TRIGGER, 1);
             }
         }
         if let Some(saved) = &t.placed.saved {
@@ -7487,7 +7510,7 @@ fn make_area_contents(
                 crate::save::savegame::apply_saved(f, id, saved)
             });
         }
-        if paragon_core::area_rules::on_area_trigger_list(t.kind) && t.outline.len() >= 3 {
+        if paragon_core::world::area::on_area_trigger_list(t.kind) && t.outline.len() >= 3 {
             made.outlines.push((id, t.outline.iter().map(|p| p.core()).collect()));
         }
         made.triggers.insert(id, t.shape());
@@ -7497,7 +7520,7 @@ fn make_area_contents(
         // A saved creature whose id the world already holds (a party member) is not made again (core's
         // `saved_creature_is_made`, `CCArea::ReadCreatureList` 0x00683820).
         if let Some(crate::save::savegame::SavedObject::Creature(c)) = &placed.saved
-            && !paragon_core::area_index::saved_creature_is_made(&world.0, c.id)
+            && !paragon_core::world::area_index::saved_creature_is_made(&world.0, c.id)
         {
             continue;
         }
@@ -7516,7 +7539,7 @@ fn make_area_contents(
         // wakes the inactive with SetObjectActive: the Fade's demons, Mouse's other shapes).
         let object = world.0.add_as(
             placed.saved.as_ref().map(|s| s.id()),
-            paragon_core::ObjectType::Creature,
+            paragon_core::world::ObjectType::Creature,
             &placed.tag,
             &placed.template,
             area_object,
@@ -7530,7 +7553,7 @@ fn make_area_contents(
         };
         // The template load's sound set (0x006C06F0): its default and its set, a save's laid over them below.
         if let Some(t) = &template {
-            paragon_core::load_sound_set(&mut world.0, object, &t.sound_set);
+            paragon_core::world::creature::load_sound_set(&mut world.0, object, &t.sound_set);
         }
         if let Some(o) = world.0.get_mut(object) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
@@ -7549,7 +7572,7 @@ fn make_area_contents(
                 // with it in another area (draw_made): the camp's recruits in the Wilds, where
                 // pre200pt_dying_soldier's UT_Talk(oJory, oPC) found none. With HasConversation's answer, as a
                 // placeable's, and in lower case (0x006C0B87).
-                paragon_core::area_rules::load_template_dialog(o, &t.dialog);
+                paragon_core::world::area::load_template_dialog(o, &t.dialog);
                 o.script = t.script;
                 o.locals = t.locals;
                 o.state.extend(t.state);
@@ -7575,13 +7598,13 @@ fn make_area_contents(
             // (`LoadFromStruct` 0x006BE980, 0x3F87), which its save writes again (`SaveToStruct` 0x006B2470).
             if let Some(importance) = placed.importance {
                 o.state
-                    .insert(paragon_core::area_index::CREATURE_IMPORTANCE, importance);
+                    .insert(paragon_core::world::area_index::CREATURE_IMPORTANCE, importance);
             }
             // Its WeaponsDrawn (the instance's, combat data +0xA): read by `CCCreature::ReadFields` (0x006C06F0, the store at
             // 0x006C0AE5); its model's load (`OnModelLoaded` 0x006C04C0) then draws its weapons at once with no clip
             // (0x006A8580(1, 0), below, once its equipment is on); kept for the idle re-check (`scripting::idle_twitch`).
             if placed.weapons_drawn {
-                o.state.insert(paragon_core::TEMPLATE_DRAWN, 1);
+                o.state.insert(paragon_core::world::creature::TEMPLATE_DRAWN, 1);
             }
         }
         // The rest of CCObject's part of the reader (0x0069AAD0, called by the creature's ReadFields at 0x006C0745) over the
@@ -7589,7 +7612,7 @@ fn make_area_contents(
         // block, GroupId, AILevel and Conversation, each only where the instance has it.
         world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x006C0745
         // Its GroupId, read by `CCCreature::ReadFields` (0x006C0833) through `SetGroupId`: its IsHostile is cached then.
-        paragon_core::cache_hostility(&mut world.0, object);
+        paragon_core::game::combat::perception::cache_hostility(&mut world.0, object);
         if let Some(saved) = &placed.saved {
             // Restored from a save: its values as saved over its template's, and no SPAWN, no template items
             // (its equipment and backpack are the save's) and no CREATURE_SPAWN_DEAD.
@@ -7620,9 +7643,9 @@ fn make_area_contents(
                 // came out at the template's base. Vanilla's native alpha: Dexterity 18 on base 19, armour
                 // penetration 0.5 (DAOParagonEngine #22).
                 crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
-                    paragon_core::give_template_items(f, object, &placed.template);
+                    paragon_core::game::items::give_template_items(f, object, &placed.template);
                     // `CCArea::CreateObjectFromTemplate` (0x0068631A) ends in `RestoreState` (0x006A8AC0).
-                    paragon_core::restore_state(f.world, object);
+                    paragon_core::game::party::restore_state(f.world, object);
                 });
             }
             // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.
@@ -7630,12 +7653,12 @@ fn make_area_contents(
             // Its ambient idle (`ChooseAmbientIdle` 0x006A26D0, at the end of the template's read, 0x006C0BB1): the first pose
             // of its AMBIENT_ANIM_PATTERN as its next animation, where its ambient state has ENABLED and SPAWNSTART.
             let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-            let row = paragon_core::ambient_idle_row(
+            let row = paragon_core::game::creature_update::ambient_idle_row(
                 &world.0,
                 &data,
                 object,
-                &|r| paragon_core::performing::row_loops(&data, r),
-                &|r| paragon_core::performing::row_transition(&data, r),
+                &|r| paragon_core::game::performing::row_loops(&data, r),
+                &|r| paragon_core::game::performing::row_transition(&data, r),
             );
             if let (Some(row), Some(d), Some((entity, _))) = (row, d.as_deref_mut(), &drawn_as) {
                 d.commands
@@ -7648,7 +7671,7 @@ fn make_area_contents(
         // 0x006C04C0 in its first mode: a template with WeaponsDrawn raises the draws of both hands at once, with no clip, and
         // the statue byte is given again to SetIsStatue) and a restored body's interactive effect.
         crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
-            paragon_core::on_created(f, object)
+            paragon_core::world::creature::on_created(f, object)
         });
         if let (Some(d), Some((entity, built))) = (d.as_deref_mut(), drawn_as) {
             d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
@@ -7665,10 +7688,10 @@ fn make_area_contents(
     // they were read with, which the scripts' sound commands reach and the audio host follows (ambience.rs). A sounds
     // region's objects stay the audio host's: they are never added to the area (0x0079A620).
     for s in &area.sounds {
-        let id = paragon_core::area_rules::add_sound(
+        let id = paragon_core::world::area::add_sound(
             &mut world.0,
             area_object,
-            paragon_core::area_rules::SoundObject {
+            paragon_core::world::area::SoundObject {
                 // An entry without an ObjectId (0) takes a new one, as the exe's -1 does (`CGameObject`'s constructor).
                 id: (s.id != 0).then_some(s.id),
                 tag: &s.tag,
@@ -7684,7 +7707,7 @@ fn make_area_contents(
     // kept laid over, its stock the save's. A store reads no ObjectID from a save: it gets a new id at each load (SAVES.md).
     // One whose template does not load is not placed, its id spent (`add_store`, `CCArea::ReadStoreList` 0x0067AC00).
     for st in &area.stores {
-        let Some(id) = paragon_core::area_rules::add_store(
+        let Some(id) = paragon_core::world::area::add_store(
             &mut world.0,
             area_object,
             &st.tag,
@@ -7692,7 +7715,7 @@ fn make_area_contents(
             st.at.core(),
             st.active,
             crate::world::area::template_script(&install.0, &format!("{}.utm", st.template)).map(|tt| {
-                paragon_core::area_rules::TemplateLocals {
+                paragon_core::world::area::TemplateLocals {
                     script: tt.script,
                     locals: tt.locals,
                 }
@@ -7715,7 +7738,7 @@ fn make_area_contents(
             });
         } else if let Some(t) = template {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                paragon_core::store::stock(f, id, &t)
+                paragon_core::game::store::stock(f, id, &t)
             });
         }
     }
@@ -8014,17 +8037,17 @@ pub fn spawn_character(
         for id in crate::scripting::attack::swings(&install.0)
             .iter()
             .copied()
-            .chain(paragon_core::performing::CASTS)
-            .chain(paragon_core::performing::DEATHS)
-            .chain(paragon_core::performing::TWITCHES)
-            .chain(paragon_core::performing::OVERLAYS)
+            .chain(paragon_core::game::performing::CASTS)
+            .chain(paragon_core::game::performing::DEATHS)
+            .chain(paragon_core::game::performing::TWITCHES)
+            .chain(paragon_core::game::performing::OVERLAYS)
         {
             // An ability's clip is the creature's own, not core's fallback to the pause (see animate_creature).
-            let file = paragon_core::performing::own_clip(id, file_in(base, id), pause_file.as_deref());
+            let file = paragon_core::game::performing::own_clip(id, file_in(base, id), pause_file.as_deref());
             // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees`
             // 0x006A56B0), kept for each arrangement it differs in.
             for set in &built.arrangements[1..] {
-                let other = paragon_core::performing::own_clip(id, file_in(set, id), pause_file.as_deref());
+                let other = paragon_core::game::performing::own_clip(id, file_in(set, id), pause_file.as_deref());
                 if other != file
                     && let Some(off) = &other
                     && let Ok(clip) = crate::creature::anim::read_clip(&install.0, off)
@@ -8046,7 +8069,7 @@ pub fn spawn_character(
                     other_clips.push((id, set.stamp(), (node, clip.length)));
                 }
             }
-            if paragon_core::performing::CASTS.contains(&id)
+            if paragon_core::game::performing::CASTS.contains(&id)
                 && let Some(file) = &file
             {
                 cast_events.insert(id, crate::scripting::abilities::cast_events(&install.0, file));
@@ -8077,7 +8100,7 @@ pub fn spawn_character(
     }
     // Its draw and its sheathing from the tree of its weapon style, with their events.
     let mut draw_events = HashMap::default();
-    for row in paragon_core::performing::DRAWS {
+    for row in paragon_core::game::performing::DRAWS {
         let Some(file) = tree_in(base, row) else {
             continue;
         };
@@ -8101,7 +8124,7 @@ pub fn spawn_character(
         }
     }
     // The upper body's equip and unequip (108, 109) of its weapon set's overlay tree, for a draw on the move.
-    for row in paragon_core::performing::UPPER {
+    for row in paragon_core::game::performing::UPPER {
         let Some(file) = tree_in(base, row) else {
             continue;
         };
@@ -8125,7 +8148,7 @@ pub fn spawn_character(
         }
     }
     // The movement tree's transition clips (the run's stops and starts, the standing turns).
-    for row in paragon_core::performing::TRANSITIONS {
+    for row in paragon_core::game::performing::TRANSITIONS {
         let transition = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row);
         let clip = transition
             .as_ref()
@@ -8211,7 +8234,7 @@ pub fn spawn_character(
         .appearance
         .or_else(|| std::env::var("PARAGON_APPEARANCE").ok().and_then(|s| s.parse().ok()))
         .unwrap_or(1);
-    let moves = paragon_core::movement::load_appearance(
+    let moves = paragon_core::ai::movement::load_appearance(
         &crate::scripting::install_data::InstallData::new(&install.0, None),
         appearance,
         built.gender,
@@ -8372,9 +8395,10 @@ pub fn spawn_character(
         Some((_, performer, Some(mut kept))) => {
             kept.refigure(state);
             // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
-            kept.model_lod = script_world
-                .as_ref()
-                .map(|w| paragon_core::model_node::lod_of_band(paragon_core::band(&w.0, w.0.hero())) as i32);
+            kept.model_lod = script_world.as_ref().map(|w| {
+                paragon_core::rendering::model_node::lod_of_band(paragon_core::game::party::band(&w.0, w.0.hero()))
+                    as i32
+            });
             // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
             // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.
             if shape_changed && let Some(mut performer) = performer {
@@ -8465,7 +8489,7 @@ fn setup_head_parts_on_node(
     own: &mut MorphNodeParameters,
 ) -> (Option<String>, bool) {
     use paragon_core::animation::character::tint_mask_colour_nodes;
-    use paragon_core::material_instance::ParameterKind;
+    use paragon_core::rendering::material_instance::ParameterKind;
     let mut mask = None;
     for (name, file) in &setup.masks {
         if name.eq_ignore_ascii_case(node) {

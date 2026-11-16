@@ -52,15 +52,15 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
-use paragon_core::gui_paperdoll::{
+use paragon_core::gui::paperdoll::{
     CHAR_GEN_SCREENSHOT_CLEAR_COLOR, CHAR_GEN_SCREENSHOT_KEEPS_ALPHA, CHAR_GEN_SCREENSHOT_SIZE,
 };
-use paragon_core::gui_tree::Screen;
-use paragon_core::model_node::CLONE_UNAVAILABLE_LEVELS;
-use paragon_core::model_node::lod_of_band_unavailable;
-use paragon_core::portrait::Pose;
-use paragon_core::portrait::{FAR, FOV, NEAR, framing};
-use paragon_core::screenshot::Request;
+use paragon_core::gui::portrait::Pose;
+use paragon_core::gui::portrait::{FAR, FOV, NEAR, framing};
+use paragon_core::gui::tree::Screen;
+use paragon_core::rendering::model_node::CLONE_UNAVAILABLE_LEVELS;
+use paragon_core::rendering::model_node::lod_of_band_unavailable;
+use paragon_core::rendering::screenshot::Request;
 use paragon_gui::player::wgpu;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -405,7 +405,7 @@ fn paperdoll(
     let who = world.0.get(member);
     let gender = who.and_then(|o| o.state.get("gender").copied()).unwrap_or(0);
     let appearance = who.map_or(0, |o| o.appearance);
-    let apr_height = paragon_core::area_rules::height_from_apr_base(
+    let apr_height = paragon_core::world::area::height_from_apr_base(
         |column| {
             install
                 .0
@@ -523,7 +523,7 @@ const SCREENSHOT_LAYER: usize = 3;
 const SCREENSHOT_SCENE: Vec3 = Vec3::new(3000.0, 0.0, 0.0);
 
 /// The chargen screenshot (`GUIPaperdoll::UpdateCharGenScreenshot` 0x007C0190, core's
-/// [`paragon_core::gui_paperdoll::Paperdoll::update_char_gen_screenshot`]): what the app keeps for the screenshot
+/// [`paragon_core::gui::paperdoll::Paperdoll::update_char_gen_screenshot`]): what the app keeps for the screenshot
 /// paperdoll core holds (`Stage`'s `screenshot`).
 #[derive(Resource, Default)]
 pub(crate) struct CharGenScreenshot {
@@ -744,7 +744,7 @@ pub(crate) fn char_gen_screenshot(
                 Tonemapping::None,
                 bevy::render::view::DebandDither::Disabled,
                 Projection::Perspective(PerspectiveProjection {
-                    fov: paragon_core::gui_paperdoll::FOV.to_radians(),
+                    fov: paragon_core::gui::paperdoll::FOV.to_radians(),
                     near: NEAR,
                     far: FAR,
                     ..default()

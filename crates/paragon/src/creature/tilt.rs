@@ -83,7 +83,7 @@ impl Default for Body {
 }
 
 /// The appearance row's tilt limits and precision (the appearance cache's +0xA8, +0xAC, +0xB0, 0x006A7570), with its personal
-/// space (`CCCreature::PersonalSpace` 0x006A21A0, the calls at 0x006A76D4 and 0x006A771E: [`paragon_core::per_space_of`]). The
+/// space (`CCCreature::PersonalSpace` 0x006A21A0, the calls at 0x006A76D4 and 0x006A771E: [`paragon_core::game::combat::attack::per_space_of`]). The
 /// height is the creature's own, by its gender's column, and is set where the target is found ([`height`]).
 fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
     let cell = |column: &str| {
@@ -97,20 +97,20 @@ fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
         pitch: cell("TerrainFollowPitch"),
         roll: cell("TerrainFollowRoll"),
         precision: cell("TerrainFollowPrecision") as i32,
-        space: paragon_core::per_space_of(Some(data), row),
+        space: paragon_core::game::combat::attack::per_space_of(Some(data), row),
         height: 0.0,
     }
 }
 
 /// How far above the creature the precision-1 rays start: its `GetHeight(0)` (slot 0x1B0, `CCCreature::GetHeight` 0x006A1A30,
-/// the call at 0x006A7615 with the 0 pushed at 0x006A7603), [`paragon_core::get_height`]: its appearance's `Height`, or
+/// the call at 0x006A7615 with the 0 pushed at 0x006A7603), [`paragon_core::world::objects::get_height`]: its appearance's `Height`, or
 /// `Height_F` for a female, 1.8 where the row has none. A drawn creature that is no object of the script world has no gender
 /// to read: the row's `Height` over the same default.
-fn height(world: &paragon_core::World, data: &InstallData, object: Option<u32>, row: i32) -> f32 {
-    use paragon_core::Data;
+fn height(world: &paragon_core::world::World, data: &InstallData, object: Option<u32>, row: i32) -> f32 {
+    use paragon_core::world::game::Data;
     match object {
-        Some(id) if world.get(id).is_some() => paragon_core::get_height(world, Some(data), id, true),
-        _ => paragon_core::area_rules::height_from_apr_base(|column| data.m2da_float(APPEARANCES, column, row, ""), 0),
+        Some(id) if world.get(id).is_some() => paragon_core::world::objects::get_height(world, Some(data), id, true),
+        _ => paragon_core::world::area::height_from_apr_base(|column| data.m2da_float(APPEARANCES, column, row, ""), 0),
     }
 }
 

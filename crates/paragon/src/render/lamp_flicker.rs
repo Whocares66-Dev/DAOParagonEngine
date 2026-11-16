@@ -11,7 +11,7 @@
 //! variation, the period (bp+0x14C) and the period delta (bp+0x150) (0x0055FC31-0x0055FC5B). Layout lamps and effect
 //! lamps are made by the same function; this module covers the layout's (the figures' fills and the level's lamps).
 //!
-//! The wave itself, its generator and its broken ease are core's (`paragon_core::random_wave`).
+//! The wave itself, its generator and its broken ease are core's (`paragon_core::rendering::random_wave`).
 //!
 //! INFERRED: the controller is updated every frame by the frame's seconds whatever the lamp's visibility (the owner's
 //! controller list, +0x1AC, is ticked by the object's per-frame build, not read); the initial value `*param_2` is the
@@ -27,14 +27,14 @@ use crate::world::level::LevelLights;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
-use paragon_core::random_wave::RandomWave;
+use paragon_core::rendering::random_wave::RandomWave;
 
 /// The generator's seed, `Animation::g_randomWaveSeed` (0x00C39778), 0 at the start: core's, as the app's resource.
 #[derive(Resource, Default)]
-pub(crate) struct RandomWaveSeed(pub paragon_core::random_wave::RandomWaveSeed);
+pub(crate) struct RandomWaveSeed(pub paragon_core::rendering::random_wave::RandomWaveSeed);
 
 impl std::ops::Deref for RandomWaveSeed {
-    type Target = paragon_core::random_wave::RandomWaveSeed;
+    type Target = paragon_core::rendering::random_wave::RandomWaveSeed;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
@@ -69,7 +69,7 @@ impl LampFlicker {
         variation: f32,
         period: f32,
         period_delta: f32,
-        seed: &mut paragon_core::random_wave::RandomWaveSeed,
+        seed: &mut paragon_core::rendering::random_wave::RandomWaveSeed,
     ) -> Option<Self> {
         (variation > 0.0).then(|| Self {
             slot,
@@ -146,7 +146,7 @@ fn vanilla_statics(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::random_wave::RandomWaveSeed;
+    use paragon_core::rendering::random_wave::RandomWaveSeed;
 
     /// `Instantiate` (0x0055FAC0) makes the controller only for a variation strictly above 0 (`fldz`, `fcomp`,
     /// `test ah, 5`, `jp`, 0x0055FC08-0x0055FC15): 0, a negative value and NaN make none, and use no draw.

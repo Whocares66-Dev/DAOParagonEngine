@@ -92,10 +92,10 @@ pub fn map_files(install: &daolib_sys::Index) -> &'static [MapFile] {
 }
 
 /// The map files as the script world's maps (`World::add_world_maps`).
-pub fn map_defs(install: &daolib_sys::Index) -> Vec<paragon_core::MapDef> {
+pub fn map_defs(install: &daolib_sys::Index) -> Vec<paragon_core::gui::worldmap::MapDef> {
     map_files(install)
         .iter()
-        .map(|m| paragon_core::MapDef {
+        .map(|m| paragon_core::gui::worldmap::MapDef {
             name: m.name.clone(),
             parent: m.parent.clone(),
             tag: m.tag.clone(),
@@ -103,7 +103,7 @@ pub fn map_defs(install: &daolib_sys::Index) -> Vec<paragon_core::MapDef> {
             pins: m
                 .pins
                 .iter()
-                .map(|p| paragon_core::PinDef {
+                .map(|p| paragon_core::gui::worldmap::PinDef {
                     tag: p.tag.clone(),
                     name: p.name,
                     tooltip: p.tooltip,
@@ -119,7 +119,7 @@ pub fn map_defs(install: &daolib_sys::Index) -> Vec<paragon_core::MapDef> {
             trails: m
                 .trails
                 .iter()
-                .map(|(pins, points)| paragon_core::TrailDef {
+                .map(|(pins, points)| paragon_core::gui::worldmap::TrailDef {
                     pins: pins.clone(),
                     points: points.clone(),
                 })
@@ -164,7 +164,7 @@ mod tests {
         let (shale_pins, offer_pins) = (pins(shale), pins(offer));
         let (parent_s, parent_o) = (defs[shale].parent.clone(), defs[offer].parent.clone());
         assert_eq!(parent_s, parent_o, "both add their pins to one map");
-        let merged = paragon_core::merge_loaded_maps(defs);
+        let merged = paragon_core::gui::worldmap::merge_loaded_maps(defs);
         let primary = merged
             .iter()
             .find(|m| m.name.strip_suffix(".map") == Some(parent_s.as_str()))
@@ -188,7 +188,7 @@ mod tests {
             return;
         };
         assert_eq!(child.parent, "wide_open_world");
-        let merged = paragon_core::merge_loaded_maps(defs);
+        let merged = paragon_core::gui::worldmap::merge_loaded_maps(defs);
         assert!(merged.iter().all(|m| m.name != "gwb_wide_open_world.map"));
         let world = merged
             .iter()

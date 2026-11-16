@@ -11,7 +11,7 @@ use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
-use paragon_core::floaty_layer::{Batch, BatchArray, Choices, FloatyLayer, FrameScene, edge_crossing};
+use paragon_core::gui::floaty::{Batch, BatchArray, Choices, FloatyLayer, FrameScene, edge_crossing};
 use paragon_gui::player::ExternalValue;
 use std::collections::{HashMap, HashSet};
 
@@ -131,9 +131,9 @@ impl View {
     }
 }
 
-/// The world as the floaties read it this frame: the host's answers to core's [`paragon_core::floaty_layer::Frame`].
+/// The world as the floaties read it this frame: the host's answers to core's [`paragon_core::gui::floaty::Frame`].
 struct Frame<'a> {
-    w: &'a paragon_core::World,
+    w: &'a paragon_core::world::World,
     view: &'a View,
     tactical: bool,
     members: Vec<u32>,
@@ -152,8 +152,8 @@ struct Frame<'a> {
     rooms: &'a crate::world::rooms::RoomVisibility,
 }
 
-impl paragon_core::floaty_layer::Frame for Frame<'_> {
-    fn world(&self) -> &paragon_core::World {
+impl paragon_core::gui::floaty::Frame for Frame<'_> {
+    fn world(&self) -> &paragon_core::world::World {
         self.w
     }
 
@@ -165,7 +165,7 @@ impl paragon_core::floaty_layer::Frame for Frame<'_> {
         self.area
     }
 
-    fn data(&self) -> Option<&dyn paragon_core::Data> {
+    fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {
         Some(&self.data)
     }
 
@@ -179,7 +179,7 @@ impl paragon_core::floaty_layer::Frame for Frame<'_> {
 
     fn world_to_stage(&self, at: paragon_core::math::Vec3) -> Option<(f32, f32, bool)> {
         let (px, on) = self.view.pixel(self.view.bevy(at.glam()))?;
-        Some(paragon_core::floaty_layer::world_to_stage(
+        Some(paragon_core::gui::floaty::world_to_stage(
             (px.x, px.y),
             on,
             self.view.stage,
@@ -211,9 +211,11 @@ impl paragon_core::floaty_layer::Frame for Frame<'_> {
         let Some(o) = self.w.get(id) else { return false };
         match o.kind {
             // `CCCreature::CanGlow` 0x006AD200 (slot 0x19C at 0x006A532D).
-            paragon_core::ObjectType::Creature => crate::render::glow::creature_can_glow(self.w, self.install, id),
+            paragon_core::world::ObjectType::Creature => {
+                crate::render::glow::creature_can_glow(self.w, self.install, id)
+            }
             // `CCPlaceable::CanGlow` 0x0074BCF0 (slot 0x19C at 0x0074CA9B) of its +0x23C.
-            _ => paragon_core::use_rules::can_glow(o, o.shown_in_room),
+            _ => paragon_core::world::interact::can_glow(o, o.shown_in_room),
         }
     }
 
@@ -247,7 +249,7 @@ impl paragon_core::floaty_layer::Frame for Frame<'_> {
                     .table_number(
                         "apr_base.gda",
                         appearance,
-                        paragon_core::area_rules::height_column(female),
+                        paragon_core::world::area::height_column(female),
                     )
                     .ok()
                     .map(|h| h as f32)
@@ -360,8 +362,8 @@ fn update(
     };
     let names = &mut *names;
     let w = &world.0;
-    let controlled = paragon_core::controlled(w);
-    let members = paragon_core::party_members(w);
+    let controlled = paragon_core::game::party::controlled(w);
+    let members = paragon_core::game::party::members(w);
     let area = w.get(controlled).or_else(|| w.get(w.hero())).map(|o| o.area);
     let mut frame = Frame {
         w,
@@ -407,7 +409,7 @@ fn update(
             let name = crate::ui::map::object_name(w, o, &install.0, &talks, &mut names.templates);
             frame
                 .names
-                .insert(owner, paragon_core::floaty_stats::stats_floaty_name(name, &o.tag));
+                .insert(owner, paragon_core::gui::floaty_stats::stats_floaty_name(name, &o.tag));
         }
     }
     let batch = layer.pass(time.delta_secs(), &FrameScene(&frame));

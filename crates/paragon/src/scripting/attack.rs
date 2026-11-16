@@ -1,5 +1,5 @@
 //! The attack command's host (DAOLib dev/COMBAT.md, "The attack command"). The command's rule is core's
-//! (`paragon_core::swing::carry_out`: the approach, the draw, the turn, COMMAND_PENDING, the swing or the shot and its
+//! (`paragon_core::game::swing::carry_out`: the approach, the draw, the turn, COMMAND_PENDING, the swing or the shot and its
 //! end); what it asks of the attacker's body and of the scene is answered here, over the carriers' shared host
 //! (abilities.rs's `Host`): the swing's clip picked from table 104 and played, the root motions a lunge and a side turn
 //! attack ask for, the arrow shown at the hand and heard as it leaves. A shot's arrow flies as its own object once loosed
@@ -14,14 +14,14 @@ use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use crate::creature::clipset::ClipSet;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
-use paragon_core::World;
-use paragon_core::swing::Shot;
-use paragon_core::swing::carry_out::AttackHost;
+use paragon_core::game::swing::Shot;
+use paragon_core::game::swing::carry_out::AttackHost;
+use paragon_core::world::World;
 use std::time::Duration;
 
 // The rules and the state are paragon-core's (`approach`, `swing`); these names stay for the app's other files.
-use paragon_core::swing::CombatAnimTable;
-use paragon_core::swing::SwingEvents;
+use paragon_core::game::swing::CombatAnimTable;
+use paragon_core::game::swing::SwingEvents;
 
 /// The combat animation table (table 104) as the install has it, read once (`CombatAnimTable::Load` 0x00A3B240 runs once, in
 /// the sub-action handler's constructor).
@@ -37,7 +37,10 @@ pub fn swings(install: &daolib_sys::Index) -> &'static [i32] {
     ROWS.get_or_init(|| {
         // And the side turn attacks' (`AttackPendingTurn` 0x007A3440: 179 and 180), which are swings with their own events.
         let mut rows = combat_anims(install).swing_animations();
-        rows.extend([paragon_core::PENDING_TURN_RIGHT, paragon_core::PENDING_TURN_LEFT]);
+        rows.extend([
+            paragon_core::game::combat::attack::PENDING_TURN_RIGHT,
+            paragon_core::game::combat::attack::PENDING_TURN_LEFT,
+        ]);
         rows
     })
 }
@@ -59,12 +62,12 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
 
 /// Whether a use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach (sub-action 15),
 /// a projectile ability's (the same sub-action, its flag 7), their shot and aim steps and a placeable's use: the ray
-/// `paragon_core::attack_sight_ray` gives (to a creature its eye to eye, mask 0x24; to a placeable its strike point, mask 4 or
+/// `paragon_core::game::combat::attack::attack_sight_ray` gives (to a creature its eye to eye, mask 0x24; to a placeable its strike point, mask 4 or
 /// 0x24 for an area transition), cast over the level's collision with the target ignored. None (an object gone, or the user
 /// in no area) is not seen; clear where the level has no collision.
 pub(super) fn shot_sight(
     ground: Option<&crate::movement::ground::Ground>,
-    ray: Option<paragon_core::SightRay>,
+    ray: Option<paragon_core::game::combat::attack::SightRay>,
     target: u32,
 ) -> bool {
     ground.is_none_or(|g| {
@@ -74,14 +77,14 @@ pub(super) fn shot_sight(
 
 /// A root motion an attack asks for, put on the creature once the frame's commands are done (commands.rs).
 pub(super) enum MotionAsk {
-    /// A swing's lunge to the attacker's ring place (`paragon_core::swing_lunge`), its root motion at the swing clip's rate.
+    /// A swing's lunge to the attacker's ring place (`paragon_core::game::combat::attack::swing_lunge`), its root motion at the swing clip's rate.
     Lunge { object: u32, to: Vec3, rate: f32 },
     /// A clip played with an animation placement (`ApplyAnimationPlacement` 0x007A3370): the side turn attack's yaw.
     Placed {
         object: u32,
         row: i32,
         seconds: f32,
-        placement: paragon_core::sync::Placement,
+        placement: paragon_core::game::sync::Placement,
     },
     /// The partner's opposite-side clip an interaction's step plays on it (`InteractWithObject` 0x007A6EA0 through
     /// `PlayClipWithPlacement` 0x007A6C10, placed only for a non-initiator in phase 0).
@@ -89,7 +92,7 @@ pub(super) enum MotionAsk {
         object: u32,
         row: i32,
         looping: bool,
-        placement: Option<paragon_core::sync::Placement>,
+        placement: Option<paragon_core::game::sync::Placement>,
     },
 }
 
@@ -160,7 +163,7 @@ impl Attacking<'_> {
     }
 
     /// The shooter's arrows away, each a frame of its flight (0x007E9170, DAOLib dev/COMBAT.md:152): it re-reads its aim, moves
-    /// toward it at the flight's speed and sweeps the step (0x007E8C10, `paragon_core::Flying::update`); a stop makes the
+    /// toward it at the flight's speed and sweeps the step (0x007E8C10, `paragon_core::game::combat::attack::Flying::update`); a stop makes the
     /// swing's hits BLOCKED and the impact comes at once, at the hit point. At the planned impact an arrow not yet there
     /// finishes its path. A miss flies on to its far point until something stops it (its impact) or it passes 1000 m (none,
     /// 0x007E9630). The command that shot it has nothing to do with it any more.
@@ -168,7 +171,7 @@ impl Attacking<'_> {
         let now = self.now;
         let mut away = std::mem::take(&mut performer.arrows_away);
         let data = InstallData::new(self.install, self.talks);
-        let mut functions = paragon_core::Functions::new(&mut self.world.0);
+        let mut functions = paragon_core::scripting::functions::Functions::new(&mut self.world.0);
         functions.data = Some(&data);
         let mut host = Arrows {
             ground: self.ground,
@@ -177,7 +180,7 @@ impl Attacking<'_> {
             shots: &mut *self.shots,
             arrows: &mut *self.arrows,
         };
-        paragon_core::swing::fly_arrows(&mut functions, &mut host, &mut away, object, now);
+        paragon_core::game::swing::fly_arrows(&mut functions, &mut host, &mut away, object, now);
         performer.arrows_away.append(&mut away);
     }
 }
@@ -192,7 +195,7 @@ struct Arrows<'a> {
     arrows: &'a mut Vec<crate::render::arrows::ArrowSeen>,
 }
 
-impl paragon_core::swing::ArrowsHost for Arrows<'_> {
+impl paragon_core::game::swing::ArrowsHost for Arrows<'_> {
     fn say(&mut self, line: String) {
         if self.log {
             info!("{line}");
@@ -205,7 +208,7 @@ impl paragon_core::swing::ArrowsHost for Arrows<'_> {
         from: paragon_core::math::Vec3,
         to: paragon_core::math::Vec3,
         mask: u32,
-    ) -> Option<(paragon_core::math::Vec3, paragon_core::Struck)> {
+    ) -> Option<(paragon_core::math::Vec3, paragon_core::game::combat::attack::Struck)> {
         self.ground
             .and_then(|g| g.arrow_ray(from.to_array(), to.to_array(), mask))
             .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))
@@ -218,7 +221,7 @@ impl paragon_core::swing::ArrowsHost for Arrows<'_> {
         before: paragon_core::math::Vec3,
         at: paragon_core::math::Vec3,
         aim: paragon_core::math::Vec3,
-        sight: paragon_core::swing::ArrowSight,
+        sight: paragon_core::game::swing::ArrowSight,
     ) {
         let at = at.glam();
         // The way the arrow points is its flight's own (core's `Flying::heading`: `CProjectile::UpdateFlying` 0x007E9170
@@ -232,7 +235,7 @@ impl paragon_core::swing::ArrowsHost for Arrows<'_> {
             .or_else(|| (aim.glam() - at).try_normalize())
             .unwrap_or(Vec3::Y);
         let phase = match sight {
-            paragon_core::swing::ArrowSight::Arrived { target, kept, hook } => {
+            paragon_core::game::swing::ArrowSight::Arrived { target, kept, hook } => {
                 crate::render::arrows::ArrowPhase::Arrived {
                     at,
                     heading,
@@ -241,7 +244,7 @@ impl paragon_core::swing::ArrowsHost for Arrows<'_> {
                     hook,
                 }
             }
-            paragon_core::swing::ArrowSight::Flying => crate::render::arrows::ArrowPhase::Flying { at, heading },
+            paragon_core::game::swing::ArrowSight::Flying => crate::render::arrows::ArrowPhase::Flying { at, heading },
         };
         self.arrows.push(crate::render::arrows::ArrowSeen {
             shooter,
@@ -374,7 +377,7 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
         });
     }
 
-    fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: paragon_core::sync::Placement) {
+    fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
         self.own.motions.push(MotionAsk::Placed {
             object,
             row,
@@ -418,7 +421,7 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
         });
     }
 
-    fn arrow_away(&mut self, arrow: paragon_core::swing::ArrowAway) {
+    fn arrow_away(&mut self, arrow: paragon_core::game::swing::ArrowAway) {
         let Body { performer, .. } = self.attacker();
         performer.arrows_away.push(arrow);
     }
@@ -434,13 +437,13 @@ pub(super) struct Body<'a> {
 }
 
 impl Body<'_> {
-    /// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it, `paragon_core::end_shared`),
+    /// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it, `paragon_core::game::end_shared`),
     /// its pause playing where it was already standing; a walker that was moving goes to state 3 and the walk system plays its
     /// stop clip and then hands to the pause.
     pub(super) fn stand(&mut self) {
         let driven = self.walker.driven;
         self.walker.stop_movement(!driven);
-        if self.walker.motion == paragon_core::movement::Motion::Idle {
+        if self.walker.motion == paragon_core::ai::movement::Motion::Idle {
             let pause = self.performer.pause;
             self.transitions.play(self.player, PAUSE_ROW, pause, BLEND).repeat();
         }

@@ -18,15 +18,15 @@
 //!   0.0 in view, over 0.7 s, at once while loading (game mode 9). It is the room's scene objects' mml_vTintColor
 //!   (0, 0, 0, d): the Ch1 and Static shaders give lit x (1 - d) (their tint maths, dao_static.wesl and
 //!   dao_character.wesl, already ported). A room fully dark (1.0, a never-seen room once its fade ends) is not drawn at all
-//!   (`CRoom::UpdateDarkness` 0x005D2DF0: Show(darkness != 1), `paragon_core::room_rules::room_shown`).
+//!   (`CRoom::UpdateDarkness` 0x005D2DF0: Show(darkness != 1), `paragon_core::world::rooms::room_shown`).
 //! - **Creatures** are drawn, and their effects emit, by their shown-in-room flag (+0x23C): the creature's update makes it
-//!   on while its room's darkness is below 0.7 (`RefreshIsInParty` 0x006BD4D0, `paragon_core::refresh_shown_in_room`), and
+//!   on while its room's darkness is below 0.7 (`RefreshIsInParty` 0x006BD4D0, `paragon_core::world::creature::refresh_shown_in_room`), and
 //!   `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) gives it, through `GetShownInRoom` (vtable +0x138), to the creature's
-//!   model, its wielded weapons and its effects (`paragon_core::shown_in_its_room`, drawn by scripting/commands.rs
-//!   `show_active`; `paragon_core::holder_emits`, render/vfx/emitter.rs). So a creature in a room seen before is not
+//!   model, its wielded weapons and its effects (`paragon_core::world::creature::shown_in_its_room`, drawn by scripting/commands.rs
+//!   `show_active`; `paragon_core::world::creature::holder_emits`, render/vfx/emitter.rs). So a creature in a room seen before is not
 //!   drawn, as one in a room never seen is not. Their scripts and AI run on.
 //! - **Placeables** are drawn, and their effects emit, by the same flag, which their update makes from their rooms' state
-//!   (`CCPlaceable::AIUpdate` 0x0074D8C0, `paragon_core::placeable_ai_update`, run here each unpaused frame): on in a room
+//!   (`CCPlaceable::AIUpdate` 0x0074D8C0, `paragon_core::world::objects::placeables::placeable_ai_update`, run here each unpaused frame): on in a room
 //!   in view or seen before, off in one never seen.
 //! - **Other objects** in a never-seen room are not drawn (the observed result; their own flag is not ported).
 //! - **A cut suspends the area** (CCArea::SuspendForCutscene 0x0067C980, from the cut player's step to state 2,
@@ -52,8 +52,8 @@ use std::sync::Mutex;
 
 // The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the room
 // graph, the doors) are paragon-core's `room_rules`.
-use paragon_core::room_rules::room_shown;
-use paragon_core::room_rules::{ROOM_1, ROOM_2};
+use paragon_core::world::rooms::room_shown;
+use paragon_core::world::rooms::{ROOM_1, ROOM_2};
 
 /// The entity of a room (its `.rml`), by its number.
 #[derive(Component, Clone, Copy)]
@@ -111,7 +111,7 @@ pub struct Graph<'a> {
     pub connects: &'a HashMap<i32, Vec<i32>>,
 }
 
-impl paragon_core::room_rules::RoomGraph for Graph<'_> {
+impl paragon_core::world::rooms::RoomGraph for Graph<'_> {
     fn sees(&self, room: i32) -> Option<&[i32]> {
         self.sees.get(&room).map(Vec::as_slice)
     }
@@ -121,18 +121,18 @@ impl paragon_core::room_rules::RoomGraph for Graph<'_> {
     }
 }
 
-/// The test of two rooms (0x00687EC0): see `paragon_core::room_rules::room_test`.
+/// The test of two rooms (0x00687EC0): see `paragon_core::world::rooms::room_test`.
 pub fn room_test(graph: &Graph, blocked: &dyn Fn(i32, i32) -> bool, origin: i32, target: i32) -> bool {
-    paragon_core::room_rules::room_test(graph, blocked, origin, target)
+    paragon_core::world::rooms::room_test(graph, blocked, origin, target)
 }
 
-/// What is known of the area's rooms: core's [`paragon_core::room_rules::RoomVisibility`], the area's update's state, as
+/// What is known of the area's rooms: core's [`paragon_core::world::rooms::RoomVisibility`], the area's update's state, as
 /// the app's resource.
 #[derive(Resource, Default)]
-pub struct RoomVisibility(pub paragon_core::room_rules::RoomVisibility);
+pub struct RoomVisibility(pub paragon_core::world::rooms::RoomVisibility);
 
 impl Deref for RoomVisibility {
-    type Target = paragon_core::room_rules::RoomVisibility;
+    type Target = paragon_core::world::rooms::RoomVisibility;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -145,16 +145,16 @@ impl DerefMut for RoomVisibility {
     }
 }
 
-use paragon_core::room_rules::Door;
+use paragon_core::world::rooms::Door;
 
-/// The door a placeable is, if registered (0x0068C190; `paragon_core::room_rules::door_of`). `kinds` keeps each
+/// The door a placeable is, if registered (0x0068C190; `paragon_core::world::rooms::door_of`). `kinds` keeps each
 /// (appearance, state)'s BlockVis.
 pub(crate) fn door_of(
-    o: &paragon_core::Object,
+    o: &paragon_core::world::Object,
     install: &daolib_sys::Index,
     kinds: &mut HashMap<(i32, i32), Option<bool>>,
 ) -> Option<Door> {
-    paragon_core::room_rules::door_of(o, |appearance, state| {
+    paragon_core::world::rooms::door_of(o, |appearance, state| {
         *kinds
             .entry((appearance, state))
             .or_insert_with(|| crate::scripting::install_data::placeable_blocks(install, appearance, state))
@@ -204,7 +204,7 @@ pub(crate) fn update_rooms(
             .and_then(|mut p| p.take_if(|(layout, _)| *layout == name).map(|(_, rooms)| rooms))
             .unwrap_or_default();
         let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();
-        *vis = RoomVisibility(paragon_core::room_rules::RoomVisibility::for_level(
+        *vis = RoomVisibility(paragon_core::world::rooms::RoomVisibility::for_level(
             name,
             lists(sees),
             lists(connects),
@@ -225,13 +225,13 @@ pub(crate) fn update_rooms(
     if suspended {
         return; // the test of +0x3FC at 0x0068AF68
     }
-    let members = paragon_core::members_in_order(&script.0); // CALL 0x005D57C0 at 0x0068AF78
+    let members = paragon_core::game::party::members_in_order(&script.0); // CALL 0x005D57C0 at 0x0068AF78
     if members.is_empty() {
         // A level shown alone, with no party (a Paragon view the game has no state for): everything is shown.
         vis.disengage();
         return;
     }
-    let party = paragon_core::room_rules::gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF97
+    let party = paragon_core::world::rooms::gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF97
     // The flag +0x608: a door registered or its state set.
     let doors = doors_of(&script, &install, &objects, &mut kinds);
     vis.note_doors(&doors);
@@ -244,13 +244,13 @@ pub(crate) fn update_rooms(
     vis.advance_fades(time.delta_secs());
     // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature or a placeable is not among them:
     // each is drawn by its shown-in-room flag, which its update makes from its room's darkness or its rooms' state
-    // (`paragon_core::shown_in_its_room`).
+    // (`paragon_core::world::creature::shown_in_its_room`).
     let mut hidden = std::collections::HashSet::new();
     for object in &objects {
         let Some(o) = script.0.get(object.0).filter(|o| {
             !matches!(
                 o.kind,
-                paragon_core::ObjectType::Creature | paragon_core::ObjectType::Placeable
+                paragon_core::world::ObjectType::Creature | paragon_core::world::ObjectType::Placeable
             )
         }) else {
             continue;
@@ -269,7 +269,7 @@ pub(crate) fn update_rooms(
 }
 
 /// The client pass's update of each placeable (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160: `CCPlaceable::AIUpdate`
-/// 0x0074D8C0, `paragon_core::placeable_ai_update`), every unpaused frame, after the rooms' states are worked out: the room
+/// 0x0074D8C0, `paragon_core::world::objects::placeables::placeable_ai_update`), every unpaused frame, after the rooms' states are worked out: the room
 /// it stands in is the one its place casts into (`Ground::room_of`). A darkness it answers is its model's tint alpha
 /// (`Object::SetTintAlpha` 0x00546970: the alpha given, the colour the mesh's own; `ObjectNodeMesh::SetTintColor` 0x0055A970).
 fn placeable_ai_updates(
@@ -295,7 +295,7 @@ fn placeable_ai_updates(
         if !script
             .0
             .get(object.0)
-            .is_some_and(|o| o.kind == paragon_core::ObjectType::Placeable)
+            .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Placeable)
         {
             continue;
         }
@@ -305,7 +305,13 @@ fn placeable_ai_updates(
             .zip(script.0.get(object.0))
             .is_some_and(|(install, o)| door_of(o, &install.0, &mut kinds).is_some());
         let stands_in = ground.as_deref().and_then(|g| g.room_of(&script.0, object.0));
-        let Some(alpha) = paragon_core::placeable_ai_update(&mut script.0, &vis, object.0, door, stands_in) else {
+        let Some(alpha) = paragon_core::world::objects::placeables::placeable_ai_update(
+            &mut script.0,
+            &vis,
+            object.0,
+            door,
+            stands_in,
+        ) else {
             continue;
         };
         crate::render::glow::tint_meshes(
@@ -316,12 +322,12 @@ fn placeable_ai_updates(
             &mut statics,
             &mut characters,
             |tint| {
-                let mut t = paragon_core::scene_object::ObjectTint {
+                let mut t = paragon_core::rendering::scene_object::ObjectTint {
                     rgb: tint.truncate().to_array(),
                     alpha: tint.w,
                 };
                 let mut applied = t.set_tint_alpha(alpha);
-                paragon_core::object_node::set_tint_color(&mut applied);
+                paragon_core::physics::object_node::set_tint_color(&mut applied);
                 Some(Vec4::from_array(applied))
             },
         );

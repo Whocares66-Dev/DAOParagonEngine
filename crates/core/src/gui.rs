@@ -7,24 +7,24 @@
 //! not unlocked, nothing"; where a setter has a getter, the state is kept here so the two agree.
 //! What a player would read on screen goes to the log, as `DEBUG_PrintToScreen` does.
 
-pub(crate) mod chains;
+pub mod chains;
 mod console;
 pub mod explore_actions;
 pub mod explore_targeting;
 pub mod floaty;
-pub(crate) mod functions;
+pub mod functions;
 mod game_mode;
 pub mod hero_stats;
-pub(crate) mod levelup;
+pub mod levelup;
 pub mod load_slot;
 pub mod mode_effects;
 pub mod panels;
 pub mod paperdoll;
 pub mod portrait;
-pub(crate) mod quickbar;
+pub mod quickbar;
 pub mod scenes;
 pub mod screens;
-pub(crate) mod sound;
+pub mod sound;
 pub mod system;
 pub mod target_cycle;
 pub mod tree;

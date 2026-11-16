@@ -4,7 +4,7 @@
 use crate::audio::mixer::Volumes;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::panels::options::{DisplayChange, DisplayMode, ListedMode, full_screen_mode};
+use paragon_core::gui::panels::options::{DisplayChange, DisplayMode, ListedMode, full_screen_mode};
 
 /// The client options' group of the Controls tab, whose save, read and restore are the key bindings' too
 /// (`SaveGroupToIni` 0x005DE5B0, `CopyTabFrom` 0x005E49C0, `RestoreTabDefaults` 0x005E5F40 each test it for 2).
@@ -29,7 +29,7 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
             let mut t = tree.0.lock().unwrap();
             crate::ui::options::commit_options_message(&mut t.options);
             // `SaveToDragonAgeIni` saves each group (0x005E6B90), the Controls tab's with `SaveKeyBindings`.
-            t.key_file_asks.push(paragon_core::gui_tree::KeyFileAsk::Save);
+            t.key_file_asks.push(paragon_core::gui::tree::KeyFileAsk::Save);
             true
         }
         "ClientOptions.RestoreDefaults" => {
@@ -39,7 +39,7 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
             // `RestoreTabDefaults` (0x005E5F40): the tab copied from the defaults (`CopyTabFrom`, which reads the key
             // bindings again for the Controls tab), then `ResetKeys` for it.
             if group == CONTROLS_GROUP {
-                use paragon_core::gui_tree::KeyFileAsk;
+                use paragon_core::gui::tree::KeyFileAsk;
                 t.key_file_asks.extend([KeyFileAsk::Load, KeyFileAsk::Reset]);
             }
             true
@@ -62,7 +62,7 @@ pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
     let changed = t.options.revert();
     // `RevertAll` (0x005E5F60) copies every group back (`CopyTabFrom` 0x005E49C0), the Controls tab's with
     // `LoadKeyBindings`: the keys as the file has them, so a remap not kept by OK is undone.
-    t.key_file_asks.push(paragon_core::gui_tree::KeyFileAsk::Load);
+    t.key_file_asks.push(paragon_core::gui::tree::KeyFileAsk::Load);
     info!("gui: options closed, {changed} changed values put back");
 }
 
@@ -107,7 +107,7 @@ pub fn apply(
     }
     t.subtitles = t.options.subtitles();
     // The Gamma option, applied to the whole picture (0x00412F1B, render/display_gamma.rs).
-    let want = crate::render::display_gamma::GammaOption(paragon_core::screenshot::gamma_of_slider(
+    let want = crate::render::display_gamma::GammaOption(paragon_core::rendering::screenshot::gamma_of_slider(
         t.options.number("VideoOptions.Gamma"),
     ));
     if *gamma != want {
@@ -161,7 +161,7 @@ pub fn apply(
     }
     // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world, a
     // load, takes it again).
-    let show = paragon_core::creature_show_distance(shadows.0.detail());
+    let show = paragon_core::game::party::creature_show_distance(shadows.0.detail());
     if world.0.interface.creature_show_distance != show {
         world.0.interface.creature_show_distance = show;
     }
@@ -179,7 +179,7 @@ pub fn apply(
     // A figure's choice and an effect's light follow with the next frame; a level mesh keeps the lamps it was given at
     // the load (world/level.rs `level_choice`, chosen once) until the area is loaded again.
     if let Some(mut lights) = lights {
-        let limits = paragon_core::light_group::apply_quality(detail);
+        let limits = paragon_core::rendering::light_group::apply_quality(detail);
         if lights.limits != limits {
             lights.limits = limits;
         }
@@ -285,7 +285,7 @@ fn alt_enter_released(keys: &ButtonInput<KeyCode>) -> bool {
 /// call when unchanged) gives `SetTextureQuality` (0x00459060, 0x005E1CCE) the option at +0x4A0 as read, unclamped
 /// (`Options::texture_quality`, as the start-up's). The quality set holds the option last applied (nothing else sets it
 /// after the start-up), so the option differing from it is the option changed. Answers the quality set where it changed.
-pub fn apply_changed_texture_pack(options: &paragon_core::panels::options::Options) -> Option<i32> {
+pub fn apply_changed_texture_pack(options: &paragon_core::gui::panels::options::Options) -> Option<i32> {
     let quality = options.texture_quality();
     if daolib_sys::texture_quality() == quality {
         return None;
@@ -310,7 +310,7 @@ pub fn key_remap(
     mut records: Local<Option<paragon_core::input::tables::KeyRecords>>,
     mut shown: Local<Option<(bool, bool)>>,
 ) {
-    use paragon_core::gui_tree::KeyFileAsk;
+    use paragon_core::gui::tree::KeyFileAsk;
     use paragon_core::input::tables::Action;
     let mut t = tree.0.lock().unwrap();
     for message in std::mem::take(&mut t.remap_messages) {
@@ -368,7 +368,7 @@ fn key_records(install: &daolib_sys::Index) -> paragon_core::input::tables::KeyR
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::panels::options::Options;
+    use paragon_core::gui::panels::options::Options;
 
     /// OnWindowMessage 0x00414970: Alt+Enter is WM_SYSKEYUP of VK_RETURN (0x00414E76), Enter let go with an Alt held (either
     /// one); Enter alone, Alt alone, or Enter let go after Alt are not it.

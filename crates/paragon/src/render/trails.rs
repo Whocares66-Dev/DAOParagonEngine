@@ -1,5 +1,5 @@
 //! Weapon trails (issue #181), as the engine's `ObjectNodeWeapontrail` draws them (read in the GOG exe). The node's state
-//! and its update are core's (`paragon_core::weapon_trail`); here its ribbon:
+//! and its update are core's (`paragon_core::rendering::weapon_trail`); here its ribbon:
 //!
 //! - **The ribbon**: one strip of twice the entries' vertices: the edge points in a dynamic stream (+0x1B4), and in a
 //!   static one (+0x1B8) each entry's colour white and its uv (i / (entries - 1), 0) and (i / (entries - 1), 1). The
@@ -24,7 +24,7 @@ use bevy::transform::TransformSystems;
 /// A weapon trail node of a model drawn: its state (core's, the instance's +0x1AC to +0x1D4) with what draws it.
 #[derive(Component, Debug)]
 pub struct WeaponTrail {
-    state: paragon_core::weapon_trail::WeaponTrail,
+    state: paragon_core::rendering::weapon_trail::WeaponTrail,
     material: String,
     /// The model it is a node of, whose turn a curved trail takes (the node's object, +0x154).
     model: Entity,
@@ -35,7 +35,7 @@ pub struct WeaponTrail {
 impl WeaponTrail {
     pub fn new(node: &daolib_sys::WeaponTrail, model: Entity) -> Self {
         Self {
-            state: paragon_core::weapon_trail::WeaponTrail::new(node.duration, node.segment_length),
+            state: paragon_core::rendering::weapon_trail::WeaponTrail::new(node.duration, node.segment_length),
             material: node.material.clone(),
             model,
             drawn: None,
@@ -44,7 +44,7 @@ impl WeaponTrail {
 }
 
 impl std::ops::Deref for WeaponTrail {
-    type Target = paragon_core::weapon_trail::WeaponTrail;
+    type Target = paragon_core::rendering::weapon_trail::WeaponTrail;
     fn deref(&self) -> &Self::Target {
         &self.state
     }

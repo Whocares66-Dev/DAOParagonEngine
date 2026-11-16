@@ -1,5 +1,5 @@
 //! The engine's `EVENT_TYPE_AMBIENT_CONTINUE`: the clock and the check are each creature's update's
-//! (`paragon_core::creature_update`'s `ambient`, at each creature's turn in the world pass); here only the hero's
+//! (`paragon_core::game::creature_update`'s `ambient`, at each creature's turn in the world pass); here only the hero's
 //! place in a level shown with no creature walked, which the check measures from.
 
 use super::ScriptWorld;

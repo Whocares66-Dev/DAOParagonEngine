@@ -11,8 +11,8 @@ use crate::render::vfx::start::{LocationAnchor, spawn_effect};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::prelude::*;
-use paragon_core::visual_effect::DURATION;
-use paragon_core::{GameMode, selection_ring};
+use paragon_core::rendering::visual_effect::DURATION;
+use paragon_core::{gui::GameMode, rendering::selection_ring};
 
 /// On the effect that draws a creature's selection ring: the creature it stands under. The creature's
 /// [`Ring`] is the other end, so it goes with the effect (the effect's nodes are the creature's children, and a shape change
@@ -84,21 +84,24 @@ pub(crate) fn selection_rings(
     // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
     let mode = w.interface.game_mode;
     let shown = matches!(mode, GameMode::Combat | GameMode::Explore)
-        && paragon_core::selection_ring::explore_mode_shows_rings(
+        && paragon_core::rendering::selection_ring::explore_mode_shows_rings(
             mode == GameMode::Combat,
             camera.is_some_and(|c| c.is_on() && c.is_tactical_view()),
             // `Input::IsDown(0x3A)` (0x0070B573), input 58.
             inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
         );
-    let members = paragon_core::party_members(w);
-    let controlled = paragon_core::controlled(w);
+    let members = paragon_core::game::party::members(w);
+    let controlled = paragon_core::game::party::controlled(w);
     let controlled_has_ability = w
         .get(controlled)
         .is_some_and(|c| c.abilities.contains(&selection_ring::ABILITY));
     // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
     let paused_pass = w.paused() || w.world_held();
     for (entity, object, ring, state, gate, figure) in &mut objects {
-        let Some(o) = w.get(object.0).filter(|o| o.kind == paragon_core::ObjectType::Creature) else {
+        let Some(o) = w
+            .get(object.0)
+            .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
+        else {
             continue;
         };
         let Some(mut state) = state else {
@@ -117,7 +120,7 @@ pub(crate) fn selection_rings(
             // 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group (party+0x1E4) to the
             // creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override (0x0064B900) is not part of it.
             // A group not given is the constructor's -1 (0x00699670). Core keeps the byte (`cache_hostility`).
-            hostile: paragon_core::is_hostile(w, object.0),
+            hostile: paragon_core::gui::explore_actions::is_hostile(w, object.0),
             in_combat: o.state.get("combat_state").copied().unwrap_or(0) == 1,
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
             // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on the one before.

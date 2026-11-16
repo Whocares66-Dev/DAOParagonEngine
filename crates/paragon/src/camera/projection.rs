@@ -429,7 +429,7 @@ mod tests {
         }
     }
 
-    fn blend_app(mode: paragon_core::GameMode, on: bool, zoom: f32) -> App {
+    fn blend_app(mode: paragon_core::gui::GameMode, on: bool, zoom: f32) -> App {
         let mut app = App::new();
         app.init_resource::<crate::camera::GameCamera>()
             .init_resource::<crate::scripting::ScriptWorld>()
@@ -439,7 +439,7 @@ mod tests {
         app
     }
 
-    fn set(app: &mut App, mode: paragon_core::GameMode, on: bool, zoom: f32) {
+    fn set(app: &mut App, mode: paragon_core::gui::GameMode, on: bool, zoom: f32) {
         app.world_mut()
             .resource_mut::<crate::scripting::ScriptWorld>()
             .0
@@ -459,7 +459,7 @@ mod tests {
     /// (+0x24, 0 tactical to 1 close), in explore and in combat: 1 in the tactical view, 0 in the close one.
     #[test]
     fn the_orbiting_camera_is_given_one_less_its_zoom() {
-        use paragon_core::GameMode;
+        use paragon_core::gui::GameMode;
         for mode in [GameMode::Explore, GameMode::Combat] {
             // The controller's zoom runs -1 to 1; the rig's is (zoom + 1) / 2.
             let mut app = blend_app(mode, true, -1.0);
@@ -474,7 +474,7 @@ mod tests {
     /// `FrameUpdate` (0x005D7730, 0x005D773C): a cutscene or a conversation sets the float to 0 whatever it was.
     #[test]
     fn a_cutscene_or_a_conversation_zeroes_the_cameras_float() {
-        use paragon_core::GameMode;
+        use paragon_core::gui::GameMode;
         for mode in [GameMode::Cutscene, GameMode::Dialog] {
             let mut app = blend_app(GameMode::Explore, true, -1.0);
             assert_eq!(blend(&mut app), 1.0);
@@ -488,7 +488,7 @@ mod tests {
     /// (`SwitchMode` 0x00641E7E clears the rig's behaviours), nor has the free camera.
     #[test]
     fn the_camera_keeps_its_float_with_no_orbit() {
-        use paragon_core::GameMode;
+        use paragon_core::gui::GameMode;
         let mut app = blend_app(GameMode::Explore, true, -1.0);
         assert_eq!(blend(&mut app), 1.0);
         // A screen over the game: the zoom changes under it, the float does not.
@@ -508,7 +508,7 @@ mod tests {
     /// ends as well, with no rounding or clamp.
     #[test]
     fn the_cameras_float_takes_the_value_given() {
-        use paragon_core::GameMode;
+        use paragon_core::gui::GameMode;
         // The rig's zoom (-0.75 + 1) / 2 = 0.125, so the frame gives 0.875.
         let mut app = blend_app(GameMode::Explore, true, -0.75);
         assert_eq!(blend(&mut app), 0.875);
@@ -521,7 +521,7 @@ mod tests {
     /// an earlier value is kept.
     #[test]
     fn each_set_of_the_cameras_float_replaces_the_last() {
-        use paragon_core::GameMode;
+        use paragon_core::gui::GameMode;
         let mut app = blend_app(GameMode::Explore, true, 0.5);
         assert_eq!(blend(&mut app), 0.25);
         set(&mut app, GameMode::Explore, true, -0.5);

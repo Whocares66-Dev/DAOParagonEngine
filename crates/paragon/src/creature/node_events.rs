@@ -34,7 +34,7 @@ pub const DECAPITATE_VFX: u32 = 0x1D;
 pub const GAME_SPEED: u32 = 0x21;
 /// The controller turned back on (events.gda 36): `CCCreature::EnableControllerCollision` 0x006A0E10, case 0x24 of
 /// `CCCreature::OnAnimationEvent` 0x006C0BF0 (the CALL at 0x006C0CCF).
-pub const CONTROLLER_ON: u32 = paragon_core::movement::CONTROLLER_ON_EVENT;
+pub const CONTROLLER_ON: u32 = paragon_core::ai::movement::CONTROLLER_ON_EVENT;
 
 /// A clip's event 0x27 or 0x28, reached: the node of `entity`'s figure it names is hidden or shown.
 #[derive(Message, Clone, Debug)]
@@ -247,12 +247,12 @@ fn deathblow_damages(
             continue;
         };
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-            paragon_core::on_anim_event_deathblow_damage(f, object, &event.text)
+            paragon_core::game::effects::on_anim_event_deathblow_damage(f, object, &event.text)
         });
     }
 }
 
-/// Each event 29 handed to its creature (`CCCreature::OnAnimEventDecapitateVFX` 0x006A5C10, `paragon_core::on_anim_event_decapitate_vfx`):
+/// Each event 29 handed to its creature (`CCCreature::OnAnimEventDecapitateVFX` 0x006A5C10, `paragon_core::game::effects::on_anim_event_decapitate_vfx`):
 /// the blood of a decapitation placed on it, played once by render/vfx.
 fn decapitate_vfxs(
     mut events: MessageReader<DecapitateVfx>,
@@ -269,7 +269,7 @@ fn decapitate_vfxs(
             continue;
         };
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-            paragon_core::on_anim_event_decapitate_vfx(f, object) // CALL 0x006C0C8D
+            paragon_core::game::effects::on_anim_event_decapitate_vfx(f, object) // CALL 0x006C0C8D
         });
     }
 }
@@ -403,7 +403,7 @@ fn attach_points(
 }
 
 /// Each event 36 handed to its creature (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 0x24,
-/// `paragon_core::movement::enable_controller_collision`): its controller counted in again and its manual placement ended.
+/// `paragon_core::ai::movement::enable_controller_collision`): its controller counted in again and its manual placement ended.
 fn controller_ons(
     mut events: MessageReader<ControllerOn>,
     world: Option<ResMut<crate::scripting::ScriptWorld>>,
@@ -415,7 +415,7 @@ fn controller_ons(
     };
     for event in events.read() {
         if let Ok(object) = objects.get(event.entity) {
-            paragon_core::movement::enable_controller_collision(&mut world.0, object.0); // CALL 0x006A0E10 at 0x006C0CCF
+            paragon_core::ai::movement::enable_controller_collision(&mut world.0, object.0); // CALL 0x006A0E10 at 0x006C0CCF
         }
     }
 }

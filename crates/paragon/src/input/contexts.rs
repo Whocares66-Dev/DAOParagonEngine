@@ -18,7 +18,8 @@ use super::modes::InputModes;
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
-use paragon_core::GameMode;
+use paragon_core::gui::GameMode;
+use paragon_core::gui::mode_effects::{enter_clears_pull_in, loading_enter_retargets_camera};
 use paragon_core::input::contexts::ContextCommand;
 use paragon_core::input::contexts::{
     ExploreCursor, POST_CUTSCENE_FILTER_SECONDS, apply, explore_enter_clears_cursor, explore_update_input_context,
@@ -26,7 +27,6 @@ use paragon_core::input::contexts::{
 };
 use paragon_core::input::modes::Slot;
 use paragon_core::input::tables::Group;
-use paragon_core::mode_effects::{enter_clears_pull_in, loading_enter_retargets_camera};
 use std::sync::{Arc, Mutex};
 
 /// The movies' commands since the last frame, shared with the interface's hosts (gui.rs), which run apart.
@@ -75,12 +75,12 @@ pub fn game_mode(
     if context.mode != Some(mode) {
         let previous = context.mode;
         // The fly camera's Enter (0x0076D4A0) and Leave (0x0076D560) set the scene camera's clip planes.
-        if let Some((near, far)) = paragon_core::mode_effects::fly_cam_clip_change(previous, mode) {
+        if let Some((near, far)) = paragon_core::gui::mode_effects::fly_cam_clip_change(previous, mode) {
             *clip = crate::camera::projection::SceneClip { near, far };
         }
         // `GameModeMovie::Leave` 0x006DBE20 calls `GameModeController::RequestCameraReset` (0x006DBE46) before the mode's own
         // leave, and the cutscene's leave does too: the explore camera is reset behind its creature as an entered one is.
-        if previous.is_some_and(paragon_core::mode_effects::leave_resets_camera) {
+        if previous.is_some_and(paragon_core::gui::mode_effects::leave_resets_camera) {
             camera.write(crate::camera::CameraTarget::Entered);
         }
         // The loading mode's, character creation's and the dialogue mode's enters turn the camera's collision off
@@ -159,21 +159,21 @@ pub fn game_mode(
     }
 }
 
-/// Runs `CCCreature::RefreshInputEffectGroups` (0x0069F200, [`paragon_core::refresh_input_effect_groups`]) on the input
-/// modes for each creature core asks it of ([`paragon_core::take_input_group_refreshes`]). Between the asks the groups stay.
+/// Runs `CCCreature::RefreshInputEffectGroups` (0x0069F200, [`paragon_core::game::creature_update::refresh_input_effect_groups`]) on the input
+/// modes for each creature core asks it of ([`paragon_core::game::party::take_input_group_refreshes`]). Between the asks the groups stay.
 pub fn effect_groups(
     mut world: ResMut<ScriptWorld>,
     install: Option<Res<crate::world::level::Install>>,
     mut modes: ResMut<InputModes>,
 ) {
-    let refreshes = paragon_core::take_input_group_refreshes(&mut world.0);
+    let refreshes = paragon_core::game::party::take_input_group_refreshes(&mut world.0);
     let w = &world.0;
     let data = install
         .as_ref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
     for id in refreshes {
-        let data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
-        paragon_core::refresh_input_effect_groups(w, data, id, &mut modes.0);
+        let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
+        paragon_core::game::creature_update::refresh_input_effect_groups(w, data, id, &mut modes.0);
     }
 }
 
@@ -234,7 +234,7 @@ mod tests {
     /// The mode's group system alone, the frame's delta 0, the world in `mode`.
     fn app(mode: GameMode) -> App {
         let mut app = App::new();
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         world.interface.game_mode = mode;
         app.insert_resource(ScriptWorld(world))
             .init_resource::<crate::conversation::dialogue::Dialogue>()

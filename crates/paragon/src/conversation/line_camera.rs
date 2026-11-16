@@ -1,15 +1,15 @@
 //! A conversation's line without a cut, as the dialogue camera shows it: the close-up of the speaker (the shot's sums,
-//! `paragon_core::staging::dialogue_shot`, and the speaker's eyes), snapped every frame, the other party hidden meanwhile. It writes the camera's
+//! `paragon_core::game_modes::staging::dialogue_shot`, and the speaker's eyes), snapped every frame, the other party hidden meanwhile. It writes the camera's
 //! pose (camera/rig.rs) when the line's rig holds the camera.
 
 use crate::coords::to_bevy;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 
-/// A creature's eyes in its model (`CCCreature::EyesLocal` 0x006A1BF0, `paragon_core::staging::eyes_local`): the bind places
+/// A creature's eyes in its model (`CCCreature::EyesLocal` 0x006A1BF0, `paragon_core::game_modes::staging::eyes_local`): the bind places
 /// of its eye nodes, not the bones' places as animated. `dialogue_shot` turns them by the facing.
 fn eyes_from(bind: &crate::world::level::EyeBind) -> paragon_core::math::Vec3 {
-    paragon_core::staging::eyes_local(|name| bind.0.get(name).map(|p| p.core()))
+    paragon_core::game_modes::staging::eyes_local(|name| bind.0.get(name).map(|p| p.core()))
 }
 
 /// The level-of-detail origin a line with no cut puts the area's models at: the dialogue camera's position in the game's space, kept
@@ -26,7 +26,7 @@ pub struct ShotHidden;
 
 /// A conversation's line without a cut, as the dialogue camera shows it (0x0068D4B0: lib-agent-2,
 /// 2026-10-18; DAOLib dev/CUTSCENES.md): a close-up of the speaker, snapped every frame (a new speaker a hard cut),
-/// `paragon_core::staging::dialogue_shot` (with no partner, 0.9 m along the speaker's facing), its vertical field of view 40 degrees over the aspect; the other party hidden (alpha 0, 0x0068E0C2)
+/// `paragon_core::game_modes::staging::dialogue_shot` (with no partner, 0.9 m along the speaker's facing), its vertical field of view 40 degrees over the aspect; the other party hidden (alpha 0, 0x0068E0C2)
 /// meanwhile. That party is the controlled creature, or the hero when the controlled creature owns the conversation
 /// (GetCameraPartner 0x0068D270, GetHeroCreature 0x0068CFA0). A placeable speaker's eyes are 1 m up (not a creature: the
 /// cast, slot 4).
@@ -57,12 +57,14 @@ pub(crate) fn dialogue_view(
         .then(|| dialogue.speaker(&world))
         .flatten()
         .and_then(|id| Some((id, place(id)?)));
-    let controlled = paragon_core::controlled(&world.0);
-    let partner_id = paragon_core::staging::partner_is(
+    let controlled = paragon_core::game::party::controlled(&world.0);
+    let partner_id = paragon_core::game_modes::staging::partner_is(
         controlled,
-        dialogue.owner().unwrap_or(paragon_core::OBJECT_INVALID),
+        dialogue
+            .owner()
+            .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
         world.0.hero(),
-        paragon_core::OBJECT_INVALID,
+        paragon_core::scripting::value::OBJECT_INVALID,
     );
     // No partner (none drawn): the close-up is 0.9 m along the speaker's facing (0x0068D4B0).
     let partner = partner_place(partner_id);
@@ -92,16 +94,20 @@ pub(crate) fn dialogue_view(
     let creature = world
         .0
         .get(speaker)
-        .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
+        .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Creature);
     // A creature's eyes (its nodes' bind places in the model); anything else is given none (its (0, 0, 1)).
     let eyes = creature.then(|| eyes_from(binds.get(speaker_entity).unwrap_or(&Default::default())));
-    let (from, look) =
-        paragon_core::staging::dialogue_shot(at.core(), facing.core(), eyes, partner.map(|(_, p)| p.core()));
+    let (from, look) = paragon_core::game_modes::staging::dialogue_shot(
+        at.core(),
+        facing.core(),
+        eyes,
+        partner.map(|(_, p)| p.core()),
+    );
     let (from, look) = (from.glam(), look.glam());
     origin.0 = dialogue.current_line().map(|(file, line, ..)| (file, line, from));
     // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
     let Some(aspect) = pillarbox.aspect() else { return };
-    let fov = paragon_core::staging::dialogue_fov(aspect).to_radians();
+    let fov = paragon_core::game_modes::staging::dialogue_fov(aspect).to_radians();
     if *rig == crate::camera::CameraRig::Line {
         pose.set(
             Transform::from_translation(to_bevy(from)).looking_to(to_bevy(look), Vec3::Y),

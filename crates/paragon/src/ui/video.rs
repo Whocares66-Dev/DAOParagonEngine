@@ -23,7 +23,7 @@
 //!   0x00469120: the movie's aspect against the back buffer's, bars on the side that is longer, unless `SetCropToFill` 0x004682D0 (off
 //!   from the constructor, 0x00468D00) asks to cover: `Movies::set_crop_to_fill`, which nothing in the exe is seen to call). `Update` 0x004685A0's pacing (BinkWait, frames
 //!   skipped while behind, the end clearing the playing flag) is the clock above; a cut's movie, its time the player's external
-//!   clock, jumps to a key frame once a key interval behind it (`paragon_core::movie_player::update`), picture and sound. A looping movie (+0x46)
+//!   clock, jumps to a key frame once a key interval behind it (`paragon_core::video::movie_player::update`), picture and sound. A looping movie (+0x46)
 //!   is never opened: both `Play` callers (`GameModeMovie::StartMovie` 0x006DBEF0 at 0x006DBFB5, the cut's movie action at
 //!   0x007CE7C1) pass 0.
 //!
@@ -39,7 +39,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
 use daolib_sys::{Decoded, Video, VideoInfo};
-use paragon_core::GameMode;
+use paragon_core::gui::GameMode;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
@@ -270,10 +270,10 @@ struct Active {
     cut: Option<String>,
     /// A cut's movie: the cut's time when it began. The cut's time since is the player's external clock (+0x48, which the
     /// cut's movie action sets each step): the movie runs on its own clock (BinkWait) and jumps ahead to a key frame when
-    /// it falls a key interval behind that one (`paragon_core::movie_player::update`).
+    /// it falls a key interval behind that one (`paragon_core::video::movie_player::update`).
     cut_began: Option<f32>,
     /// The file's Bink header, which the key frames come from; none where it could not be read (no jump is made).
-    header: Option<paragon_core::movie_player::BinkHeader>,
+    header: Option<paragon_core::video::movie_player::BinkHeader>,
     /// The number of the frame due next (Bink's +0xC): 1 as the movie opens, one past the frame shown (`BinkNextFrame`
     /// 0x00468759) or the key frame a jump went to (`BinkGoto` 0x0046874A), the frames before which are not shown.
     next: u32,
@@ -350,7 +350,7 @@ fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Mo
     let first_run = *movies
         .first_run
         .get_or_insert_with(|| crate::ui::options::load().first_run());
-    if asked && paragon_core::MovieMode::handle_message_skip_movie_message(first_run) {
+    if asked && paragon_core::gui::MovieMode::handle_message_skip_movie_message(first_run) {
         movies.skip = true;
     }
 }
@@ -373,7 +373,7 @@ fn end_first_run(world: Res<ScriptWorld>, mut movies: ResMut<Movies>, mut mode: 
 }
 
 /// The game's start (`PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0, from `EclipseGame::InitializeGame`): the start-up list
-/// ([`paragon_core::panels::options::Options::startup_movies`], each name queued by `QueueMovie`) is played in the movie mode,
+/// ([`paragon_core::gui::panels::options::Options::startup_movies`], each name queued by `QueueMovie`) is played in the movie mode,
 /// which `PlayStartupMovies` 0x006DC730 asks for with `ForScript_PlayMovie("")`, and its end (`GameModeMovie::Finish` 0x006DC040,
 /// once) is `ReturnToStartMenu(0)` (0x005DD310: unpaused first, then GM_PREGAME, [`play`]); with no list the game goes straight
 /// there. The menu's movie waits on the list (gui.rs `front_end`'s `movie_playing`).
@@ -438,8 +438,8 @@ fn blank(info: &VideoInfo) -> Image {
 }
 
 /// The movie file's Bink header (what `BinkOpen` reads for the player): its fixed part, then as much more as it says it holds.
-fn read_header(path: &std::path::Path) -> Option<paragon_core::movie_player::BinkHeader> {
-    use paragon_core::movie_player::{BINK_HEADER_LEN, BinkHeader};
+fn read_header(path: &std::path::Path) -> Option<paragon_core::video::movie_player::BinkHeader> {
+    use paragon_core::video::movie_player::{BINK_HEADER_LEN, BinkHeader};
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
     let mut bytes = vec![0; BINK_HEADER_LEN];
@@ -703,7 +703,7 @@ fn present(
         // where it should be (0x00468727..0x0046874A): that frame is the one due next, at its time, and the frames and the
         // sound before it are passed over (`BinkGoto` moves the whole movie, its sound with its picture).
         if let Some(header) = &active.header
-            && let Some(key) = paragon_core::movie_player::update(header, external, next, frame.number)
+            && let Some(key) = paragon_core::video::movie_player::update(header, external, next, frame.number)
         {
             let at = (key - 1) as f32 * header.frame_rate_div as f32 / header.frame_rate.max(1) as f32;
             if let Some(stream) = &active.stream {

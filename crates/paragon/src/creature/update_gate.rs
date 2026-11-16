@@ -1,5 +1,5 @@
 //! The gate on a creature's per-frame update, `CCCreature::ThrottleUpdate` (0x006A5200), for the systems that are slot 0x160's
-//! work (`CCCreature::RefreshIsInParty` 0x006BD4D0): the movement controller (`walk`, `UpdateMovement`), the body tilt. The rule is core's ([`paragon_core::creature_throttle`], DAOLib dev/TURN_BASED.md, "Its other reader, 0x006A5200"):
+//! work (`CCCreature::RefreshIsInParty` 0x006BD4D0): the movement controller (`walk`, `UpdateMovement`), the body tilt. The rule is core's ([`paragon_core::game::creature_throttle`], DAOLib dev/TURN_BASED.md, "Its other reader, 0x006A5200"):
 //! a creature that is flagged (+0xCFC) or in the party updates every frame, any other once its model's level of detail's gap
 //! (0.1, 0.2 or 0.5 s) has gathered, given all of the time.
 //!
@@ -38,9 +38,9 @@ use crate::creature::model_lod::ModelLods;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::DrawnAs;
 use bevy::prelude::*;
-use paragon_core::creature_throttle::{UpdateThrottle, byte_0xcfc_set};
-use paragon_core::get_microseconds;
-use paragon_core::{ObjectType, members_in_order};
+use paragon_core::ai::ai_slice::get_microseconds;
+use paragon_core::game::creature_throttle::{UpdateThrottle, byte_0xcfc_set};
+use paragon_core::{game::party::members_in_order, world::ObjectType};
 use std::collections::HashSet;
 
 pub struct UpdateGatePlugin;
@@ -70,13 +70,13 @@ pub struct UpdateGateSet;
 /// time it gives 0.
 #[derive(Resource, Default)]
 pub struct ClientAiMaster {
-    timer: paragon_core::ObjectTimer,
+    timer: paragon_core::world::ObjectTimer,
 }
 
 /// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
 /// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are vanilla's.
 fn start_world_timer(mut world: ResMut<ScriptWorld>) {
-    paragon_core::world_timer(&mut world.0, microseconds()); // CALL 0x00A35FA3 (SetDateTime in the constructor)
+    paragon_core::world::world_timer(&mut world.0, microseconds()); // CALL 0x00A35FA3 (SetDateTime in the constructor)
 }
 
 /// `Clock::Microseconds` as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`
@@ -151,7 +151,7 @@ pub(crate) fn gate(
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
     let held = world.0.world_held();
     // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
-    let dt = paragon_core::secs_of_ms(client.timer.update(world.0.world_timer()) as f32); // CALL 0x0064A2D9, CALL 0x006FA201, FMUL 0x0064A2F1
+    let dt = paragon_core::ai::ai_slice::secs_of_ms(client.timer.update(world.0.world_timer()) as f32); // CALL 0x0064A2D9, CALL 0x006FA201, FMUL 0x0064A2F1
     // A cut's suspension or release turned these on (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
     let turned_on = std::mem::take(&mut world.0.shown_on);
     // `CCCreature::SetVisible` (0x006AA890) stores the throttle's accumulator on every change of the visible byte.
@@ -184,7 +184,7 @@ pub(crate) fn gate(
         for &(_, shown) in visible_changed.iter().filter(|(id, _)| *id == object.0) {
             gate.set_visible(shown); // the store, 0x006AA8BC
         }
-        let listed = paragon_core::client_listed(&world.0, object.0);
+        let listed = paragon_core::game::party::client_listed(&world.0, object.0);
         let lod = lods.map_or(-1, ModelLods::level);
         let was_listed = gate.listed;
         gate.dt = gate
@@ -197,16 +197,16 @@ pub(crate) fn gate(
         if gate.dt.is_some() && !held {
             let room = ground.as_deref().and_then(|g| g.room_of(&world.0, object.0));
             let darkness = rooms.as_deref().map_or(Some(0.0), |r| r.darkness_of_room(room));
-            if paragon_core::refresh_shown_in_room(&mut world.0, object.0, darkness) {
+            if paragon_core::world::creature::refresh_shown_in_room(&mut world.0, object.0, darkness) {
                 gate.wake();
             }
             // Its melee rings' centres made again from where it stands (`UpdateMeleeRingCentre` over every ring, 0x006BD5D2).
-            paragon_core::update_melee_ring_centre(&mut world.0, object.0); // CALL 0x006BD5F4
+            paragon_core::game::combat::melee_ring::update_melee_ring_centre(&mut world.0, object.0); // CALL 0x006BD5F4
             // The pool member's state (`RefreshPoolMemberState`, CALL 0x006BD6DC), then the hand items' stealth refresh, later in the
             // same update (the CALL at 0x006BD6E3).
-            let data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
-            paragon_core::refresh_pool_member_state_in_update(&mut world.0, data, object.0); // CALL 0x006BD6DC
-            paragon_core::refresh_hand_item_stealth(&mut world.0, object.0); // CALL 0x006BD6E3
+            let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
+            paragon_core::game::creature_update::refresh_pool_member_state_in_update(&mut world.0, data, object.0); // CALL 0x006BD6DC
+            paragon_core::game::creature_update::refresh_hand_item_stealth(&mut world.0, object.0); // CALL 0x006BD6E3
         }
     }
     world.0.slice.set_flagged(flags);

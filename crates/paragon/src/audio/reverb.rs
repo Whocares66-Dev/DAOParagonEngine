@@ -18,7 +18,7 @@
 //! ahead of the read position by [`LATENCY`] frames, so the order the device pulls its sources in does not matter.
 
 use bevy::prelude::*;
-use paragon_core::reverb::{ReverbDesign, ReverbProps};
+use paragon_core::audio::reverb::{ReverbDesign, ReverbProps};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -28,8 +28,8 @@ pub const LATENCY: u64 = 512;
 /// The frames a voice sends in one write, and a bus reads in one go.
 pub const BATCH: usize = 128;
 pub const BLOCK: usize = 64;
-use paragon_core::reverb::INSTANCES;
-use paragon_core::reverb::{Fdn, RATE};
+use paragon_core::audio::reverb::INSTANCES;
+use paragon_core::audio::reverb::{Fdn, RATE};
 
 /// One reverb instance: the wet signals voices send, and the design it is to sound by.
 pub struct ReverbInstance {
@@ -202,20 +202,20 @@ impl Drop for SendTap {
     }
 }
 
-/// The presets of `master_reverb.fev` by name, as FMOD's properties ([`paragon_core::reverb::ReverbPresets`]).
+/// The presets of `master_reverb.fev` by name, as FMOD's properties ([`paragon_core::audio::reverb::ReverbPresets`]).
 #[derive(Resource, Default)]
-pub struct ReverbPresets(pub paragon_core::reverb::ReverbPresets);
+pub struct ReverbPresets(pub paragon_core::audio::reverb::ReverbPresets);
 
 impl ReverbPresets {
     pub fn from_fev(fev: &daolib_sys::Fev) -> Self {
-        Self(paragon_core::reverb::ReverbPresets::new(
+        Self(paragon_core::audio::reverb::ReverbPresets::new(
             fev.reverbs.iter().map(|r| (r.name.to_ascii_lowercase(), props_of(r))),
         ))
     }
 }
 
 impl std::ops::Deref for ReverbPresets {
-    type Target = paragon_core::reverb::ReverbPresets;
+    type Target = paragon_core::audio::reverb::ReverbPresets;
 
     fn deref(&self) -> &Self::Target {
         &self.0

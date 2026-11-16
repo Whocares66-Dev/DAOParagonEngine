@@ -17,15 +17,15 @@
 //! `scene_focalplane`, what the distance is clamped to, is the scene camera's far plane, copied each frame (0x0045EEE0
 //! from 0x00455D50; lib-agent-2's reading, 2026-10-20): `FrameEffects::focal_plane` (frame.rs's
 //! `cache_frame_parameters`), before a camera has given it the float the exe's data holds at 0x00BF2200
-//! (`paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START`).
+//! (`paragon_core::rendering::frame_effects::lists::FOCAL_PLANE_AT_START`).
 
 /// The dialogue's own da_dof's values, on a conversation's line with no cut: `GameModeDialog::InitDepthOfField`
-/// (0x0068FA70, `paragon_core::frame_effects::lists::init_depth_of_field`) over the install's merged tables 203 and 204
+/// (0x0068FA70, `paragon_core::rendering::frame_effects::lists::init_depth_of_field`) over the install's merged tables 203 and 204
 /// (conversation_dof_values, conversation_dof_parameters), each walked by row index, a place in its rows sorted by ID,
 /// read once. Each frame the exe sets the speaker's distance under the key "focus", which da_dof.ffx.xml doesn't name,
 /// so the FocusDistance stays the file's 5 (lib-agent-2's reading, 2026-10-20).
 pub fn of_dialogue(install: &daolib_sys::Index) -> Vec<(String, f32)> {
-    use paragon_core::frame_effects::lists::{
+    use paragon_core::rendering::frame_effects::lists::{
         DOF_PARAMETER, DOF_PARAMETERS_TABLE, DOF_VALUES_TABLE, init_depth_of_field,
     };
     let rows = install.worksheet_rows(DOF_VALUES_TABLE).unwrap_or_default();

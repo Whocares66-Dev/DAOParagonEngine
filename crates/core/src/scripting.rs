@@ -2,10 +2,10 @@
 //! script functions it calls by number, the events that wake a script, and the add-ins' list scripts.
 
 pub mod commands;
-pub(crate) mod decode;
-pub(crate) mod events;
-pub(crate) mod functions;
+pub mod decode;
+pub mod events;
+pub mod functions;
 pub(crate) mod list_scripts;
-pub(crate) mod machine;
-pub(crate) mod strings;
-pub(crate) mod value;
+pub mod machine;
+pub mod strings;
+pub mod value;

@@ -28,8 +28,8 @@ use crate::world::level::{LevelRoot, ModuleLoaded};
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use paragon_core::GameMode;
-use paragon_core::scenes::SceneLeave;
+use paragon_core::gui::GameMode;
+use paragon_core::gui::scenes::SceneLeave;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -58,7 +58,7 @@ impl Kind {
     /// The scene's `b`, as its constructor gives it to `GUIScene`: Loading 5 (`GUILoading` 0x007289F0), LightLoading 1
     /// (`GUILightLoading` 0x007280B0), the world map 8 (`GUIWorldMap` 0x0072ECE0).
     pub fn b(self) -> u8 {
-        use paragon_core::scenes::{SCENE_B_BOOK, SCENE_B_OUTRO, SCENE_B_WORLD_OFF};
+        use paragon_core::gui::scenes::{SCENE_B_BOOK, SCENE_B_OUTRO, SCENE_B_WORLD_OFF};
         match self {
             Self::Town => SCENE_B_WORLD_OFF | SCENE_B_OUTRO,
             Self::Light => SCENE_B_WORLD_OFF,
@@ -144,7 +144,7 @@ impl LoadScreen {
     /// world-off bit of its `b`: Loading and LightLoading, not the world map), and it is not yet in its Outro. The world
     /// shows from the Outro's start (the scene's Hide gives world rendering back first, 0x00A55910), the movie fading over it.
     pub fn world_hidden(&self) -> bool {
-        self.up && paragon_core::scenes::gui_scene_on_show(self.kind.b()).world_off && !(self.outro && self.movie)
+        self.up && paragon_core::gui::scenes::gui_scene_on_show(self.kind.b()).world_off && !(self.outro && self.movie)
     }
 }
 
@@ -205,7 +205,7 @@ fn run(
         // 0x006C6060: the world map's scene up (GUIWorldMap +0xBC, the test at 0x006C6077) and a travel under way (WorldMap +0xA8 non-zero), called by
         // `SetLoadKind` for the kinds 4, 5 and 7 alone (CALLs 0x006C647A, 0x006C64AC, 0x006C64CF); the area load steps' kind
         // that follows leaves the screen they chose (core's `loading_world_map_asked`).
-        if paragon_core::gui_rules::keeps_world_map_up(
+        if paragon_core::gui::system::keeps_world_map_up(
             script.0.interface.loading_world_map_asked,
             screen.world_map,
             script.0.interface.world_map.travel.state,
@@ -239,7 +239,7 @@ fn run(
     }
     // The scene's close (`GUIScene::Close` 0x00A55910): only a scene whose `b` has the outro bit waits on its movie's Outro;
     // LightLoading and the world map are closed at once.
-    let waits = paragon_core::scenes::gui_scene_close(screen.kind.b()).leave == SceneLeave::PlayOutro;
+    let waits = paragon_core::gui::scenes::gui_scene_close(screen.kind.b()).leave == SceneLeave::PlayOutro;
     if screen.outro && (!screen.movie || !waits || screen.closed || shown > SHOWN_MOST + 5.0) {
         screen.up = false;
         screen.outro = false;
@@ -251,7 +251,7 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::{Kind, LoadScreen};
-    use paragon_core::scenes::{SceneLeave, gui_scene_close};
+    use paragon_core::gui::scenes::{SceneLeave, gui_scene_close};
 
     /// `GUIScene::Close` (0x00A55910) by the load's scenes' b: Loading (5, `GUILoading` 0x007289F0) plays its Outro and
     /// gives the world back; LightLoading (1, `GUILightLoading` 0x007280B0) gives the world back and is closed at once,

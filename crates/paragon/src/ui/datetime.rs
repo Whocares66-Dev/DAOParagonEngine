@@ -15,8 +15,8 @@ const AM: u32 = 0x5243F;
 /// The month names' strings, January first (the table 0x00B04628).
 const MONTHS: u32 = 336_947;
 
-use paragon_core::panels::datetime::read_column;
-use paragon_core::panels::datetime::{Dates, Parts};
+use paragon_core::gui::panels::datetime::read_column;
+use paragon_core::gui::panels::datetime::{Dates, Parts};
 
 /// The locale's patterns and words, read from the table and the talk table.
 pub fn dates(install: &Index, talks: &Talks) -> Dates {

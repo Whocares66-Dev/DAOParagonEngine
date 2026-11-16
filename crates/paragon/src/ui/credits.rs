@@ -35,31 +35,34 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::GameMode;
-use paragon_core::gui_tree::Screen;
+use paragon_core::gui::GameMode;
+use paragon_core::gui::tree::Screen;
 
 /// The base game's credits entry title, the talk-table string `LocString(0x63788)` (0x0064D806).
 const CREDITS_TITLE_STRING: u32 = 0x63788;
 
 /// The credits' text and its CR LF pairs: the credits file the scene holds (`<name>_<language>.cre`, an entry's file name,
-/// [`paragon_core::mode_effects::credits_file_name`]), UTF-16 after its byte order mark (0x0071FBC0, which finds the
+/// [`paragon_core::gui::mode_effects::credits_file_name`]), UTF-16 after its byte order mark (0x0071FBC0, which finds the
 /// +0xF8 name as a resource).
 fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String, usize)> {
     let bytes = install.read(file_name).ok()?;
     let rest = bytes.strip_prefix(&[0xFF, 0xFE])?;
     let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
     let text = String::from_utf16_lossy(&units);
-    let newlines = paragon_core::mode_effects::count_newlines(&units);
+    let newlines = paragon_core::gui::mode_effects::count_newlines(&units);
     Some((text, newlines))
 }
 
 /// The credits' entries over the install: the add-ins AddIns.xml lists, and the resource manager's `HasResource` (the index's
 /// copies). The base entry's title is the talk-table string 0x63788; an add-in's is its title in the game's language
 /// (`AddInRecord::GetLocalizedText` 0x005EDEE0 with the options' Locale, [`daolib_sys::Index::addins`]).
-fn refresh_credit_entries(install: &daolib_sys::Index, talks: &Talks) -> Vec<paragon_core::mode_effects::CreditEntry> {
+fn refresh_credit_entries(
+    install: &daolib_sys::Index,
+    talks: &Talks,
+) -> Vec<paragon_core::gui::mode_effects::CreditEntry> {
     let records = install.addins(); // the manager's records, 0x0064D8C4 to 0x0064D8D5
     let add_ins: Vec<(&str, &str)> = records.iter().map(|r| (r.name.as_str(), r.title.as_str())).collect();
-    use paragon_core::mode_effects::handle_message_refresh_credit_entries_message as refresh;
+    use paragon_core::gui::mode_effects::handle_message_refresh_credit_entries_message as refresh;
     let title = talks.string(CREDITS_TITLE_STRING).unwrap_or_default();
     refresh(&title, &add_ins, &daolib_sys::language(), |file| install.has(file)) // text factory 0x00788FA0; GetLocalizedText 0x005EDEE0
 }
@@ -158,7 +161,7 @@ pub(crate) const END_CREDITS_TRACK: &str = "main";
 /// end-of-game credits flag (+0x94, the tree's `end_credits`) the theme `music/_menu` (SetTheme 0x005BB510, false) and the
 /// flag cleared (0x005BBB64); else the track `main` in the theme playing (SetTrack 0x005B6D40 with 0, 0: no hand-back, at
 /// once), which the music refuses when no theme is set (+0x58 null, 0x005BBB80; `music::play_track`).
-pub(crate) fn end_credits_music(t: &mut paragon_core::gui_tree::Tree) -> MusicCommand {
+pub(crate) fn end_credits_music(t: &mut paragon_core::gui::tree::Tree) -> MusicCommand {
     if std::mem::take(&mut t.end_credits) {
         MusicCommand::Theme(END_CREDITS_THEME.into())
     } else {
@@ -180,7 +183,7 @@ pub(crate) fn message(message: &str, tree: &SharedTree, install: &daolib_sys::In
 fn credit_message(
     message: &str,
     tree: &SharedTree,
-    entries: impl FnOnce() -> Vec<paragon_core::mode_effects::CreditEntry>,
+    entries: impl FnOnce() -> Vec<paragon_core::gui::mode_effects::CreditEntry>,
 ) -> bool {
     tree.0.lock().unwrap().credit_message(message, entries)
 }
@@ -188,7 +191,7 @@ fn credit_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::mode_effects::CreditEntry;
+    use paragon_core::gui::mode_effects::CreditEntry;
 
     /// Fixture: how many entries the fixture list holds (the base entry and one add-in).
     const FIXTURE_ENTRY_COUNT: usize = 2;
@@ -243,7 +246,7 @@ mod tests {
     /// EndCreditsMusic with +0x94 set: the theme `music/_menu`, and no track (it returns at 0x005BBB7B).
     #[test]
     fn the_credits_end_after_the_game_sets_the_menu_theme() {
-        let mut t = paragon_core::gui_tree::Tree {
+        let mut t = paragon_core::gui::tree::Tree {
             end_credits: true,
             ..Default::default()
         };
@@ -256,7 +259,7 @@ mod tests {
     /// EndCreditsMusic clears +0x94 (0x005BBB64): a second close of the credits asks for the track `main`.
     #[test]
     fn the_credits_end_clears_the_end_of_game_flag_so_the_next_end_plays_main() {
-        let mut t = paragon_core::gui_tree::Tree {
+        let mut t = paragon_core::gui::tree::Tree {
             end_credits: true,
             ..Default::default()
         };
@@ -272,7 +275,7 @@ mod tests {
     /// flag stays clear.
     #[test]
     fn the_credits_end_without_the_flag_asks_for_main_at_once_without_hand_back() {
-        let mut t = paragon_core::gui_tree::Tree::default();
+        let mut t = paragon_core::gui::tree::Tree::default();
         match end_credits_music(&mut t) {
             MusicCommand::Track {
                 name,
@@ -292,7 +295,7 @@ mod tests {
     /// end and is left as it is.
     #[test]
     fn the_credits_end_ignores_the_chargen_flag() {
-        let mut t = paragon_core::gui_tree::Tree {
+        let mut t = paragon_core::gui::tree::Tree {
             credits_chargen: true,
             ..Default::default()
         };

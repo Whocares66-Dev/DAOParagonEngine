@@ -15,7 +15,7 @@ use daolib_sys::{
 #[derive(Clone, Debug)]
 pub struct Placed {
     pub template: String,
-    /// Its Importance (a creature's: 1 is one the harder difficulties add, `paragon_core::area_index::CreatureSelection`); none for an
+    /// Its Importance (a creature's: 1 is one the harder difficulties add, `paragon_core::world::area_index::CreatureSelection`); none for an
     /// object restored from a save without one, and for the other kinds.
     pub importance: Option<i32>,
     /// Its own tag (the template's name where it has none).
@@ -51,7 +51,7 @@ pub struct Placed {
 
 /// An instance's fields as script states, those it has alone (`Placed::instance_state`): core's rule over its values.
 fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)> {
-    paragon_core::area_rules::instance_state(&paragon_core::area_rules::InstanceValues {
+    paragon_core::world::area::instance_state(&paragon_core::world::area::InstanceValues {
         treasure_category: f.treasure_category,
         pick_lock: f.pick_lock,
         trap_detection: f.trap_detection,
@@ -66,8 +66,8 @@ fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)>
 
 impl Placed {
     /// Its reaction block as core's rule takes it.
-    pub fn instance_reactions(&self) -> paragon_core::area_rules::InstanceReactions {
-        paragon_core::area_rules::InstanceReactions {
+    pub fn instance_reactions(&self) -> paragon_core::world::area::InstanceReactions {
+        paragon_core::world::area::InstanceReactions {
             last_hostile_actor: self.reactions.last_hostile_actor,
             group_overridden: self.reactions.group_overridden,
             group_force_hostile: self.reactions.group_force_hostile,
@@ -84,16 +84,16 @@ impl Placed {
     }
 
     /// Its own fields as script states, to be set over its template's (#275; the engine's reading is in
-    /// `paragon_core::area_rules::instance_state`).
+    /// `paragon_core::world::area::instance_state`).
     pub fn instance_state(&self) -> Vec<(&'static str, i32)> {
         instance_state_of(&self.fields)
     }
 
     /// Its own VarTable set over a template's variables: ints, floats, strings and resources, each with its changed byte
     /// set as the instance's field reader stores them (`ScriptVariableTable::ReadFromGff3` 0x00704240).
-    pub fn set_vars(&self, locals: &mut paragon_core::Locals) {
-        use paragon_core::area_rules::INSTANCE_VARS_CHANGED;
-        paragon_core::area_rules::set_vars(locals, &self.vars, &self.floats, &self.texts, INSTANCE_VARS_CHANGED);
+    pub fn set_vars(&self, locals: &mut paragon_core::world::Locals) {
+        use paragon_core::world::area::INSTANCE_VARS_CHANGED;
+        paragon_core::world::area::set_vars(locals, &self.vars, &self.floats, &self.texts, INSTANCE_VARS_CHANGED);
     }
 }
 
@@ -208,7 +208,7 @@ impl Trigger {
 impl From<&daolib_sys::AreaObject> for Placed {
     fn from(o: &daolib_sys::AreaObject) -> Self {
         let [x, y, z, w] = o.turn;
-        let names = paragon_core::area_rules::names(&o.template, &o.tag);
+        let names = paragon_core::world::area::names(&o.template, &o.tag);
         Self {
             template: names.0,
             tag: names.1,
@@ -233,7 +233,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
 /// An instance as the area places it, its tag over the template's: `CCObject::ReadFields` (0x0069AAD0) assigns the Tag read
 /// to +0xB8 only where it is not empty (`JZ` at 0x0069AD0B skips the assignment; called from a creature's ReadFields at 0x006C0745, a placeable's at
 /// 0x007503C9), so an instance with none keeps the tag its template's load gave. A
-/// template without a Tag is left to [`paragon_core::area_rules::names`] (the resref).
+/// template without a Tag is left to [`paragon_core::world::area::names`] (the resref).
 fn placed_over_template(install: &Index, o: &daolib_sys::AreaObject, extension: &str) -> Placed {
     let mut placed = Placed::from(o);
     if o.tag.is_empty() && !o.template.is_empty() {
@@ -254,16 +254,16 @@ impl Area {
     /// `CreatureSelection`): one of Importance 1 is made only at detail 2 or more. `detail` is the player's
     /// (`VideoOptions.GraphicsDetailLevel`, ClientOptions +0x4F0, the interface's `graphics_detail_level`; #438).
     pub fn select_creatures(&mut self, detail: i32) {
-        let sel = paragon_core::area_index::CreatureSelection::of(detail, None);
+        let sel = paragon_core::world::area_index::CreatureSelection::of(detail, None);
         self.creatures.retain(|c| sel.makes_from_file(c.importance));
         self.min_importance = Some(sel.area_min);
     }
 
     /// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole
     /// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) and AREA_ID.
-    pub fn declared_locals(&self) -> paragon_core::Locals {
+    pub fn declared_locals(&self) -> paragon_core::world::Locals {
         let v = &self.variables;
-        paragon_core::area_rules::declared_locals(&v.ints, &v.floats, &v.texts, self.area_id)
+        paragon_core::world::area::declared_locals(&v.ints, &v.floats, &v.texts, self.area_id)
     }
 
     /// The area named (`.are`, no extension), if the install has it.
@@ -299,7 +299,7 @@ impl Area {
                 .map(|t| Trigger {
                     placed: Placed::from(&t.object),
                     kind: t.kind,
-                    class: paragon_core::area_rules::trigger_type_of(t.kind),
+                    class: paragon_core::world::area::trigger_type_of(t.kind),
                     script: t.script.clone(),
                     reverb: t.reverb.clone(),
                     sounds: t.sounds.clone(),
@@ -331,7 +331,7 @@ impl Area {
 /// script functions read (creature.rs's keys).
 pub struct TemplateScript {
     pub script: String,
-    pub locals: paragon_core::Locals,
+    pub locals: paragon_core::world::Locals,
     pub state: Vec<(&'static str, i32)>,
     /// The text the script functions read (a placeable's KeyName, which GetPlaceableKeyTag answers).
     pub strings: Vec<(&'static str, String)>,
@@ -369,8 +369,8 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
             // reading of the same file, core's rule over them.
             if let Ok(file) = daolib_sys::Gff3::parse(&bytes) {
                 let byte = |label: &str| file.int(label).map(|v| v as u8);
-                script.state.extend(paragon_core::area_rules::creature_template_state(
-                    &paragon_core::area_rules::CreatureTemplateBytes {
+                script.state.extend(paragon_core::world::area::creature_template_state(
+                    &paragon_core::world::area::CreatureTemplateBytes {
                         no_perm_death: byte("NoPermDeath"),
                         is_selectable: byte("IsSelectable"),
                     },
@@ -425,8 +425,8 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
     }
 }
 
-fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_core::Locals {
-    let mut locals = paragon_core::Locals::default();
+fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_core::world::Locals {
+    let mut locals = paragon_core::world::Locals::default();
     for (name, value) in vars {
         match value {
             TemplateVar::Int(v) => _ = locals.ints.declare(name, v),
@@ -435,7 +435,11 @@ fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_core::Locals {
             // An object variable loads as OBJECT_INVALID whatever the file holds (-1 passed at 0x00704520), and must be
             // declared: SetLocalObject of an undeclared name does nothing (0x00703E70), so rules_core's
             // AI_THREAT_TARGET was never kept and no creature attacked (#429).
-            TemplateVar::Object => _ = locals.objects.declare(name, paragon_core::OBJECT_INVALID),
+            TemplateVar::Object => {
+                _ = locals
+                    .objects
+                    .declare(name, paragon_core::scripting::value::OBJECT_INVALID)
+            }
             // A resource is GetLocalResource's, not GetLocalString's: a talk trigger's
             // TRIG_TALK_DIALOG_OVERRIDE (sf-creatures, the basement's first door).
             TemplateVar::Resource(v) => _ = locals.resources.declare(name, v),
@@ -465,7 +469,7 @@ fn creature_script(file: &Creature) -> TemplateScript {
         ("package_ai", CreatureInt::PackageAI),
         // The template load reads CharType with the creature's own as its default (0x006C0A16, stored by 0x0069E480 at
         // 0x006C0A41), so a template without it leaves it unset (DAOLib dev/script_commands/players.md, IsHero).
-        (paragon_core::CHAR_TYPE, CreatureInt::CharType),
+        (paragon_core::world::CHAR_TYPE, CreatureInt::CharType),
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
@@ -482,7 +486,7 @@ fn creature_script(file: &Creature) -> TemplateScript {
         perception_class: file.int(CreatureInt::PerceptionClass).map(|v| v as i32),
         appearance: None,
         // ReadFieldINT's 32 bits (0x00A37050), an entry of -1 given none (0x0071ECD0).
-        abilities: paragon_core::load_template_ability_lists(|kind| {
+        abilities: paragon_core::game::combat::abilities::load_template_ability_lists(|kind| {
             file.ability_list(kind).into_iter().map(|v| v as i32)
         })
         .collect(),
@@ -504,7 +508,9 @@ fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScri
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
     // Its lock, health, trap, treasure and Useable (the interactive flag, +0x42C): the template's, which the .are
     // instance's then stand over where it has them (`Placed::instance_state`).
-    .chain(paragon_core::placeable_read_fields(&|label| fields.int(label)))
+    .chain(paragon_core::world::objects::placeables::read_fields(&|label| {
+        fields.int(label)
+    }))
     .chain(
         file.strref(daolib_sys::PlaceableLoc::LocName)
             .map(|s| ("name_strref", s as i32)),
@@ -559,7 +565,7 @@ fn trigger_script(file: &TriggerTemplate) -> TemplateScript {
 /// WillOnlyBuy lists, and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite). StoreGold and
 /// MaxBuyPrice are in no store template (crates/daolib-sys/tests/templates.rs) and the schema has no field for them:
 /// -1, infinite and no limit, as when absent.
-pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::StoreTemplate> {
+pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::game::store::StoreTemplate> {
     let file = install
         .read(&format!("{template}.utm"))
         .and_then(|b| Store::parse(&b))
@@ -568,7 +574,7 @@ pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::S
         .stock()
         .into_iter()
         .filter_map(|e| {
-            Some(paragon_core::StoreStock {
+            Some(paragon_core::game::store::StoreStock {
                 resref: e.inventory_res.filter(|r| !r.is_empty())?,
                 // Read over the item's own, as read (`CCItem::ReadEntryFields` 0x00753710).
                 stack: e.stack_size.map(|v| v as i32),
@@ -577,8 +583,8 @@ pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::S
         })
         .collect();
     let rows = |list: Vec<i64>| list.into_iter().map(|v| v as i32).collect();
-    Some(paragon_core::StoreTemplate {
-        data: paragon_core::StoreData {
+    Some(paragon_core::game::store::StoreTemplate {
+        data: paragon_core::game::store::StoreData {
             markup: file.mark_up().map_or(100, |v| v as i32),
             markdown: file.mark_down().map_or(100, |v| v as i32),
             gold: -1,
@@ -622,7 +628,10 @@ mod tests {
         /// Fixture: a creature template's object variable, as rules_core keeps its threat target.
         const THREAT_TARGET: &str = "AI_THREAT_TARGET";
         let locals = locals_of(vec![(THREAT_TARGET.into(), TemplateVar::Object)]);
-        assert_eq!(locals.objects.get(THREAT_TARGET), Some(&paragon_core::OBJECT_INVALID));
+        assert_eq!(
+            locals.objects.get(THREAT_TARGET),
+            Some(&paragon_core::scripting::value::OBJECT_INVALID)
+        );
     }
 
     fn creature(template: &str, importance: i32) -> Placed {

@@ -13,7 +13,7 @@ use paragon_core::animation::character::{
     apply_heraldry, build_appearance_model_takes_head, build_appearance_model_takes_player_morph, get_model_kind,
     hero_preset, load_slot_tints,
 };
-use paragon_core::model_node::{LodUndrawn, model_file_for_level};
+use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]
@@ -71,7 +71,7 @@ pub struct WeaponPart {
 /// CAppearance::SetSlotFromItem 0x00748DA0): the active set's and the armour, each with its base item, variation, material
 /// and heraldry, where the template alone would lose what a save or a scaling gave it and ammunition the engine made has no
 /// template.
-pub fn worn_items(world: &paragon_core::World, creature: u32) -> Vec<LookItem> {
+pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<LookItem> {
     let Some(o) = world.get(creature) else {
         return Vec::new();
     };
@@ -218,7 +218,7 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
 use paragon_core::animation::character::{CUT_WORN, cut_keeps};
 
 /// What a creature wears of `equipment` as the cut that bound it has it (`CUT_WORN`).
-pub fn worn_in_cut(o: &paragon_core::Object, equipment: &mut Vec<LookItem>) {
+pub fn worn_in_cut(o: &paragon_core::world::Object, equipment: &mut Vec<LookItem>) {
     if let Some(inventory) = o.state.get(CUT_WORN) {
         equipment.retain(|item| cut_keeps(*inventory, item.slot));
     }
@@ -229,7 +229,7 @@ pub fn worn_in_cut(o: &paragon_core::Object, equipment: &mut Vec<LookItem>) {
 /// race and gender's first preset in chargenmorphcfg.xml, `<race><gender>_cps_p01.mop`, composed;
 /// DAOLib dev/CHARGEN.md), and what it has equipped (each slot's item's template); none before a
 /// race is chosen.
-pub fn hero_look(world: &paragon_core::World) -> Option<Look> {
+pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
     let hero = world.get(world.hero())?;
     (hero.appearance > 0).then(|| Look {
         appearance: hero.appearance,
@@ -448,13 +448,13 @@ pub fn reset_head() {
     make_head(None);
 }
 
-/// `GUIPaperdoll::CommitHeadMorph` (0x00803000), core's [`paragon_core::chargen::commit_head_morph`] over the head
+/// `GUIPaperdoll::CommitHeadMorph` (0x00803000), core's [`paragon_core::game_modes::chargen::commit_head_morph`] over the head
 /// the sliders made: `run_queued` makes the head the sliders stand on where it is not made yet (the paperdoll's queued
 /// commands), the made head's morph file is the paper model's head, and the save's morph field for the hero
 /// ([`EMBEDDED_MORPH`], always there) takes it. The made head stays the figure's. True where a head was committed.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the creation screen's (ui/gui.rs)
 pub fn commit_head_morph(
-    f: &mut paragon_core::Functions<'_>,
+    f: &mut paragon_core::scripting::functions::Functions<'_>,
     paper_creature: bool,
     run_queued: impl FnOnce(),
     hero: Option<u32>,
@@ -467,7 +467,8 @@ pub fn commit_head_morph(
             .ok()
             .and_then(|m| m.as_ref().map(|(_, _, file)| file.clone()))
     };
-    let committed = paragon_core::chargen::commit_head_morph(f, paper_creature, paper_head, Some(&mut saved), hero);
+    let committed =
+        paragon_core::game_modes::chargen::commit_head_morph(f, paper_creature, paper_head, Some(&mut saved), hero);
     if committed && let Ok(mut m) = EMBEDDED_MORPH.lock() {
         *m = (!saved.is_empty()).then(|| (EMBEDDED_MORPH_NAME.to_owned(), saved));
     }
@@ -643,7 +644,11 @@ mod tests {
     /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at all.
     #[test]
     fn worn_items_are_the_item_objects() {
-        use paragon_core::{ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, World};
+        use paragon_core::{
+            game::items::{ItemData, ItemTemplate},
+            scripting::value::OBJECT_INVALID,
+            world::{ObjectType, World},
+        };
         let mut world = World::default();
         let area = world.add(
             ObjectType::Area,
@@ -694,7 +699,11 @@ mod tests {
     /// add-ins) is not drawn: it was drawn as base item 0 in its slot, the helmet hiding the head and the chest a bare body.
     #[test]
     fn an_item_without_a_template_is_not_worn() {
-        use paragon_core::{ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, World};
+        use paragon_core::{
+            game::items::{ItemData, ItemTemplate},
+            scripting::value::OBJECT_INVALID,
+            world::{ObjectType, World},
+        };
         let mut world = World::default();
         let area = world.add(
             ObjectType::Area,
@@ -863,9 +872,9 @@ mod tests {
     }
 
     /// A world whose hero has a race's appearance, so it has looks.
-    fn world_with_hero() -> paragon_core::World {
-        let mut world = paragon_core::World::default();
-        let hero = paragon_core::create_hero(&mut world, |_, _| true).expect("a hero");
+    fn world_with_hero() -> paragon_core::world::World {
+        let mut world = paragon_core::world::World::default();
+        let hero = paragon_core::game::party::selection::create_hero(&mut world, |_, _| true).expect("a hero");
         world.get_mut(hero).unwrap().appearance = 1;
         world
     }
@@ -939,7 +948,7 @@ mod tests {
     /// the creation screen makes the paper creature again (`RebuildPaperCreature` 0x007356F0).
     #[test]
     fn clear_player_char_morph_leaves_no_saved_head() {
-        use paragon_core::chargen::{has_saved_player_morph, rebuild_paper_creature};
+        use paragon_core::game_modes::chargen::{has_saved_player_morph, rebuild_paper_creature};
         let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         embed_morph(b"saved".to_vec());
         assert!(has_saved_player_morph(Some(hero_morph_bytes().as_slice())));

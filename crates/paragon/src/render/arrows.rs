@@ -7,7 +7,7 @@
 //! (render/vfx/projectile.rs's `Landed`, states 3 and 4), then is deleted. Its sounds are creature_sound.rs's (`ProjectileSound`).
 //!
 //! The projectiles of the script world (FireProjectile and FireHomingProjectile, 0x00661C70; a placeable's shot, 0x00751410),
-//! which core flies (`paragon_core::fly_projectiles`), are drawn the same way by [`draw_fired`]: the model at the object's
+//! which core flies (`paragon_core::game::effects::projectiles::fly_projectiles`), are drawn the same way by [`draw_fired`]: the model at the object's
 //! place, turned along its flight, and its crust effect (+0x4AC) placed on it (0x007E6F70).
 
 use crate::scripting::{ScriptObject, ScriptWorld};
@@ -38,12 +38,12 @@ pub struct ArrowSeen {
 #[derive(Clone, Copy, Debug)]
 pub enum ArrowPhase {
     /// Made and held at the shooter's Prop01 (state 1), each frame until it leaves: at `at` in the node's frame, its crust
-    /// effect `crust` (+0x4AC, 0 for none) placed on it (`paragon_core::attach_to_hold_node`, 0x007E6F70).
+    /// effect `crust` (+0x4AC, 0 for none) placed on it (`paragon_core::game::effects::projectiles::attach_to_hold_node`, 0x007E6F70).
     Held { at: Vec3, crust: i32 },
     /// In flight at `at` (the game's space), its velocity's way `heading`.
     Flying { at: Vec3, heading: Vec3 },
     /// Arrived at `at`. `target` is the object it sticks in (the creature it hit, or an object that stopped it), none for a
-    /// wall, a miss's flight or a row that does not stay (`paragon_core::arrive`, 0x007E90FF); `kept` where it stays where
+    /// wall, a miss's flight or a row that does not stay (`paragon_core::game::effects::projectiles::arrive`, 0x007E90FF); `kept` where it stays where
     /// it stopped (its result 5 or 3), else it is put into the target at its hook.
     Arrived {
         at: Vec3,
@@ -292,7 +292,7 @@ fn draw_arrows(
                     if let Ok((_, mut d, _)) = drawn.get_mut(entity) {
                         d.stuck_in = target;
                     }
-                    // Its place and turn in the hook (`paragon_core::stick_in_target`, 0x007E79D0). The model's spawnhook and
+                    // Its place and turn in the hook (`paragon_core::game::effects::projectiles::stick_in_target`, 0x007E79D0). The model's spawnhook and
                     // impacthook as world places where the arrow stands this frame: their places in the arrow's model, turned
                     // and moved by its place (its transform is written this frame, its GlobalTransform not yet). `kept` is the
                     // attack's result 5 or 3: a stop blocks the shot (`block_arrow`), a miss keeps its 3.
@@ -305,9 +305,9 @@ fn draw_arrows(
                     };
                     let hooks = model_place("spawnhook")
                         .zip(model_place("impacthook"))
-                        .map(|(spawn, impact)| paragon_core::StickHooks { spawn, impact });
+                        .map(|(spawn, impact)| paragon_core::game::effects::projectiles::StickHooks { spawn, impact });
                     let (_, hook_turn, hook_place) = hook_at.to_scale_rotation_translation();
-                    let (offset, turn) = paragon_core::stick_in_target(
+                    let (offset, turn) = paragon_core::game::effects::projectiles::stick_in_target(
                         hook_turn.core(),
                         rotation.core(),
                         hooks,
@@ -379,13 +379,13 @@ fn draw_fired(
 /// loads row +0x4A4's ModelName (the string at +0xC of its cache entry) and the launch (0x007E80E0) plays its anim 501 (the
 /// ModelEffect), under the level's root at its object's place (+0x4D0, the source, for a script's: `AttachToHoldNode`
 /// 0x007E6F70 sets the position there at 0x007E705D, as it has no owner +0x4BC to hold it). Each frame the drawn model
-/// follows its object, turned as the flight turns it ([`paragon_core::Flying::rotation`]). Its crust effect (+0x4AC, not 0)
+/// follows its object, turned as the flight turns it ([`paragon_core::game::combat::attack::Flying::rotation`]). Its crust effect (+0x4AC, not 0)
 /// is placed on it, a visual effect row owned by the projectile at scale 1 (`VfxManager::Place` from 0x007E7062, `FLD1` at
 /// 0x007E706E): asked the frame after the model is made, once its nodes (and crust hooks) are drawn. Its object landed or
 /// gone (the impact destroys it, `land_projectiles`), it stays where it was last seen and `Landed` runs it, as for an arrow.
 fn fired_frame(
     commands: &mut Commands,
-    world: &paragon_core::World,
+    world: &paragon_core::world::World,
     shown: Option<u32>,
     root: Entity,
     drawn: &mut Query<(Entity, &mut Fired, &mut Transform)>,
@@ -427,7 +427,7 @@ fn fired_frame(
             continue;
         }
         let Some(o) = world.get(id) else { continue };
-        let Some(p) = paragon_core::drawn_projectile(o, shown) else {
+        let Some(p) = paragon_core::game::effects::projectiles::drawn_projectile(o, shown) else {
             continue;
         };
         let Some(model) = model(p.kind) else { continue };
@@ -587,7 +587,7 @@ mod tests {
         /// Fixture: another shot of the same shooter.
         const OTHER_SHOT: u32 = 6;
         let mut app = App::new();
-        let mut world = crate::scripting::ScriptWorld(paragon_core::World::default());
+        let mut world = crate::scripting::ScriptWorld(paragon_core::world::World::default());
         world.0.removed_projectiles.push((SHOOTER, SHOT));
         app.insert_resource(world).add_systems(Update, remove_projectiles);
         let named = app.world_mut().spawn(held(SHOOTER, SHOT)).id();
@@ -622,11 +622,14 @@ mod tests {
 
     /// `FireProjectile` (193, 0x00661C70) run as a script runs it: from `source` to `point`, with the crust `CRUST`, no wide
     /// angle and no event target; the projectile's id.
-    fn fire(world: &mut paragon_core::World, source: Vec3, point: Vec3) -> u32 {
-        use paragon_core::{Machine, Op, Script, Value};
+    fn fire(world: &mut paragon_core::world::World, source: Vec3, point: Vec3) -> u32 {
+        use paragon_core::scripting::{
+            machine::{Machine, Op, Script},
+            value::Value,
+        };
         // The compiler pushes the last argument first, a vector as its three floats, x first.
         let mut ops = vec![
-            Op::Const(Value::Object(paragon_core::OBJECT_INVALID)),
+            Op::Const(Value::Object(paragon_core::scripting::value::OBJECT_INVALID)),
             Op::Const(Value::Int(0)),
             Op::Const(Value::Int(CRUST)),
         ];
@@ -636,7 +639,7 @@ mod tests {
         ops.push(Op::Const(Value::Int(ROW)));
         ops.extend([
             Op::Action {
-                command: paragon_core::script_commands::FIRE_PROJECTILE,
+                command: paragon_core::scripting::commands::FIRE_PROJECTILE,
                 args: 6,
             },
             Op::Retn,
@@ -644,7 +647,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("fire", ops));
         let mut machine = Machine::default();
         machine
-            .run(&script, &mut paragon_core::Functions::new(world))
+            .run(&script, &mut paragon_core::scripting::functions::Functions::new(world))
             .expect("FireProjectile runs");
         match machine.stack().last() {
             Some(Value::Object(id)) => *id,
@@ -681,7 +684,7 @@ mod tests {
     /// stopped, drawn once.
     #[test]
     fn a_projectile_a_script_fires_is_drawn_from_its_source_to_its_landing() {
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let source = Vec3::new(1.0, 2.0, 0.5);
         let point = Vec3::new(6.0, 2.0, 0.5);
         let id = fire(&mut world, source, point);
@@ -719,7 +722,11 @@ mod tests {
         // Core flies it: with no tables at hand it lands on its first update, at its point.
         {
             let mut w = app.world_mut().resource_mut::<ScriptWorld>();
-            paragon_core::fly_projectiles(&mut w.0, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+            paragon_core::game::effects::projectiles::fly_projectiles(
+                &mut w.0,
+                &mut |_, _, _| None,
+                &mut |_, _, _, _| Vec::new(),
+            );
             let o = w.0.get(id).expect("landed, not yet destroyed");
             assert!(o.projectile.as_ref().is_some_and(|p| p.landed));
         }
@@ -747,7 +754,7 @@ mod tests {
     #[test]
     fn arrive_0x007e90b0_stops_the_effect_placed_on_the_projectile_and_not_its_models() {
         use crate::render::vfx::playing::VisualEffect;
-        use paragon_core::visual_effect::{CESSATION, DURATION, PhaseClip};
+        use paragon_core::rendering::visual_effect::{CESSATION, DURATION, PhaseClip};
         let clip = || {
             Some(PhaseClip {
                 length: 1.0,
@@ -797,7 +804,7 @@ mod tests {
     #[test]
     fn removing_a_shot_with_no_arrow_destroys_nothing() {
         let mut app = App::new();
-        let mut world = crate::scripting::ScriptWorld(paragon_core::World::default());
+        let mut world = crate::scripting::ScriptWorld(paragon_core::world::World::default());
         world.0.removed_projectiles.push((1, 9));
         app.insert_resource(world).add_systems(Update, remove_projectiles);
         let held = app
@@ -822,7 +829,7 @@ mod tests {
     #[test]
     fn an_appearance_change_removes_the_arrows_stuck_in_that_creature_only() {
         let mut app = App::new();
-        let mut world = crate::scripting::ScriptWorld(paragon_core::World::default());
+        let mut world = crate::scripting::ScriptWorld(paragon_core::world::World::default());
         world.0.unstuck.push(7);
         app.insert_resource(world).add_systems(Update, unstick_arrows);
         let in_seven = app.world_mut().spawn(arrow(Some(7))).id();

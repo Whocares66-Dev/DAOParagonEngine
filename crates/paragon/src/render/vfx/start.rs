@@ -22,9 +22,9 @@ use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::effect_light::LightSim;
-use paragon_core::held_pictures;
-use paragon_core::visual_effect::{
+use paragon_core::game::effects::held_pictures;
+use paragon_core::rendering::effect_light::LightSim;
+use paragon_core::rendering::visual_effect::{
     DURATION, EffectObjects, EffectRemoval, ItemModelObject, ModelOf, WearerModel, get_model_object, model_object_id,
 };
 use std::sync::Arc;
@@ -58,7 +58,7 @@ pub struct RoomEffect {
     pub model: String,
     pub scale: f32,
     /// The record's user params (EnvModelUserParamList): an emitter that names one has its material's
-    /// mml_vUserColorMultiplier set to its value (0x005413E0, `paragon_core::object_node::set_user_parameters`).
+    /// mml_vUserColorMultiplier set to its value (0x005413E0, `paragon_core::physics::object_node::set_user_parameters`).
     pub params: Vec<(String, [f32; 4])>,
     /// Its EnvModelCutAwayOverride is 2: the slot 0x148 call (0x00546650) set its owner's Object flag bit 8 (+0x258),
     /// so the area's cutoff writes its emitters' opacity (+0x4E0; DAOLib dev/CAMERA.md, "Object flag 8").
@@ -98,7 +98,7 @@ pub(crate) struct PictureEvents<'w, 's> {
 /// The area slots of the creatures' move orders (core `move_marker`, `UpdatePartyAreaSlot` 0x006AE780): each held one is
 /// a "Movement Indicator" (vfx 30000) drawn at the place walked to.
 #[derive(Resource, Default)]
-pub(crate) struct MoveMarkers(paragon_core::move_marker::AreaSlots);
+pub(crate) struct MoveMarkers(paragon_core::game::move_marker::AreaSlots);
 
 /// Each creature's area slot brought up to date, as its update does; and the party's members' slots let go as dialogue mode
 /// or a script's cutscene begins (`GameModeDialog::Enter` 0x0068FE40 and `GameModeCutscene::Enter` 0x00692980, step 8:
@@ -262,7 +262,7 @@ fn hook_bones(
 
 /// `Object::AttachEffectObject` (0x00543BD0), the owner model's slot 0xDC, which `AttachToOwnerModel` (0x0079D690) calls
 /// for a crust-attached effect ([`crate::render::vfx::remote::crust_attached`]): the effect's root is moved from the owner
-/// to the owner's node named GOB ([`paragon_core::scene_object::attach_effect_object`], over the owner's nodes depth
+/// to the owner's node named GOB ([`paragon_core::rendering::scene_object::attach_effect_object`], over the owner's nodes depth
 /// first, each before its children), a child of it with no offset; where the owner has no such node the effect is
 /// attached to nothing and stays in the level's space. Its hooks are already paired with the owner's by [`spawn_effect`].
 fn attach_effect_object(
@@ -283,7 +283,7 @@ fn attach_effect_object(
             stack.extend(below.iter().rev());
         }
     }
-    let found = paragon_core::scene_object::attach_effect_object(
+    let found = paragon_core::rendering::scene_object::attach_effect_object(
         nodes
             .iter()
             .map(|&node| names.get(node).map_or("", |name| name.as_str())),
@@ -298,7 +298,7 @@ fn hooks_of(owner_hooks: &[(u8, Entity)], id: u8) -> impl Iterator<Item = Entity
 }
 
 /// Whether a crust effect's hook copies are paired with the owner's hooks: `CrustHookMap::AttachObject` (0x00562FE0)
-/// pairs none where `HasSameNodeCounts` (0x00562E50, [`paragon_core::scene_object::has_same_node_counts`]) refuses, the
+/// pairs none where `HasSameNodeCounts` (0x00562E50, [`paragon_core::rendering::scene_object::has_same_node_counts`]) refuses, the
 /// effect's map asked about the owner's (0x00543C10-0x00543C27). The effect's map holds every copy made of every hook
 /// item, under the item's id (`ObjectNodeCrustBlueprint::InstantiateHook` 0x005B3180 files each copy with
 /// `Object::AddCrustNode` 0x0054EA50; the node `Instantiate` 0x005B3080 hangs the copies on is filed nowhere), so two
@@ -311,7 +311,7 @@ fn hooks_pair(items: &[daolib_sys::EffectItem], crust: bool, counts: &[usize], o
         .flat_map(|(id, copies)| std::iter::repeat_n(id, copies))
         .collect();
     let other: Vec<u8> = owner_hooks.iter().map(|hook| hook.0).collect();
-    paragon_core::scene_object::has_same_node_counts(&own, &other)
+    paragon_core::rendering::scene_object::has_same_node_counts(&own, &other)
 }
 
 /// By item, how many copies of it the effect makes: a crust hook's subtree is made once per hook of its id on the owner
@@ -391,7 +391,7 @@ pub(crate) fn start_effects(
                 continue;
             };
             let Some(value) =
-                paragon_core::object_node::set_user_parameters(&emitter.user_param_name, true, &room.params)
+                paragon_core::physics::object_node::set_user_parameters(&emitter.user_param_name, true, &room.params)
             else {
                 continue;
             };
@@ -486,7 +486,7 @@ pub(crate) fn start_effects(
     // (`CCObject::SetActive` 0x00698CD0: slot +0x8C, 0x0079EC20; `ResumeEffects` 0x006978F0), and an object's graphics placed
     // makes the pictures of the effects it holds (0x00697830); nothing walks the held effects each frame, so neither does this.
     // The area shown: the one whose scene draws, its located effects with it.
-    let area = seen.shown.0.unwrap_or(paragon_core::OBJECT_INVALID);
+    let area = seen.shown.0.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
     let applied: Vec<(u32, i32, i32)> = std::mem::take(&mut world.0.applied_visuals);
     let stops: Vec<(u32, i32, bool)> = std::mem::take(&mut world.0.pictures.stops);
     let actives: Vec<(u32, bool)> = std::mem::take(&mut world.0.pictures.activity);
@@ -625,7 +625,8 @@ pub(crate) fn start_effects(
             let located = object == area;
             let graphics_placed = drawn.contains_key(&object);
             if !located
-                && (!o.active || !paragon_core::s_effects_holder_create_visual(&world.0, object, graphics_placed))
+                && (!o.active
+                    || !paragon_core::game::effects::s_effects_holder_create_visual(&world.0, object, graphics_placed))
             {
                 return;
             }
@@ -665,7 +666,7 @@ pub(crate) fn start_effects(
                 starts.push((
                     area,
                     Some(id),
-                    i64::from(paragon_core::move_marker::MOVEMENT_INDICATOR),
+                    i64::from(paragon_core::game::move_marker::MOVEMENT_INDICATOR),
                     Some((at, 0.0)),
                 ));
             }
@@ -682,8 +683,10 @@ pub(crate) fn start_effects(
         .filter_map(|(target, e)| {
             // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
             // model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
-            let level = paragon_core::model_node::lod_of_band(paragon_core::band(&world.0, target)) as i32; // 0x007A00DA
-            let refused = !paragon_core::should_start_effect_visual(e.duration_type, level); // CALL 0x007A00DA
+            let level =
+                paragon_core::rendering::model_node::lod_of_band(paragon_core::game::party::band(&world.0, target))
+                    as i32; // 0x007A00DA
+            let refused = !paragon_core::game::effects::should_start_effect_visual(e.duration_type, level); // CALL 0x007A00DA
             if refused {
                 return None;
             }
@@ -727,7 +730,7 @@ pub(crate) fn start_effects(
         let appearance = world
             .0
             .get(object)
-            .filter(|o| o.kind == paragon_core::ObjectType::Creature)
+            .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
             .map_or(0, |o| o.appearance);
         let size = if appearance > 0 {
             library.space_of(&install.0, appearance)
@@ -750,7 +753,7 @@ pub(crate) fn start_effects(
         // EffectConeCasting's on the caster ([`visual_of`]).
         // At a location the owner is the area, which has no model to target (None); any other owner drawn here has one.
         let crust_target = (!at_location).then_some(object);
-        if paragon_core::visual_effect::load_from_row_lacks_crust_target(asset.row.crust, crust_target) {
+        if paragon_core::rendering::visual_effect::load_from_row_lacks_crust_target(asset.row.crust, crust_target) {
             continue;
         }
         // The scene the effect is added to (`VfxManager::AddEffectToScene` 0x0079D410). The level is the one scene
@@ -758,7 +761,7 @@ pub(crate) fn start_effects(
         // effect at a location has no owner here; a crust row's target is its owner's drawn model (the maker
         // 0x0079E8A0 asks the owner's slot 0x10C for it).
         let owner_scene = drawn.get(&object).map(|_| level_root);
-        let scene = paragon_core::scene_object::add_effect_to_scene(
+        let scene = paragon_core::rendering::scene_object::add_effect_to_scene(
             Some(level_root),
             asset.row.crust.then_some(owner_scene),
             (!at_location).then_some(owner_scene),
@@ -774,9 +777,9 @@ pub(crate) fn start_effects(
             // placement's end hands the area's effect, started by then, its kept place back, which moves it there
             // (CALL 0x0079DA9C).
             let (mut kept, mut drawn_at) = <(paragon_core::math::Vec3, paragon_core::math::Vec3)>::default();
-            paragon_core::visual_effect::set_position(false, &mut kept, &mut drawn_at, at); // CALL 0x0079E8F8
+            paragon_core::rendering::visual_effect::set_position(false, &mut kept, &mut drawn_at, at); // CALL 0x0079E8F8
             let handed_back = kept;
-            paragon_core::visual_effect::set_position(true, &mut kept, &mut drawn_at, handed_back); // CALL 0x0079DA9C
+            paragon_core::rendering::visual_effect::set_position(true, &mut kept, &mut drawn_at, handed_back); // CALL 0x0079DA9C
             commands
                 .spawn((
                     Name::new(format!("vfx {row} at a location")),
@@ -880,9 +883,9 @@ pub(crate) fn start_effects(
 /// What an effect gives its visual besides its row: the params `CGameEffect::GetVisualParams` (0x0079F540) reads from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct VisualLook {
-    /// The scale ([`paragon_core::EffectData::visual_scale`]).
+    /// The scale ([`paragon_core::game::effects::EffectData::visual_scale`]).
     scale: f32,
-    /// The tint, where the effect has one ([`paragon_core::EffectData::visual_tint`]).
+    /// The tint, where the effect has one ([`paragon_core::game::effects::EffectData::visual_tint`]).
     tint: Option<Vec4>,
 }
 
@@ -893,7 +896,7 @@ impl Default for VisualLook {
 }
 
 impl VisualLook {
-    fn of(e: &paragon_core::EffectData) -> Self {
+    fn of(e: &paragon_core::game::effects::EffectData) -> Self {
         Self {
             scale: e.visual_scale(),                     // GetVisualParams, CALL 0x0079FC92
             tint: e.visual_tint().map(Vec4::from_array), // GetVisualParams, CALL 0x0079FC92
@@ -902,7 +905,7 @@ impl VisualLook {
 }
 
 /// On the character creation paperdoll's figure: the visual effects rows it wears, as `CopyEquipmentToPaperCreature`
-/// (0x007B8950) chose them from the hero's (`paragon_core::paperdoll_effect_rows`), started by
+/// (0x007B8950) chose them from the hero's (`paragon_core::game::effects::paperdoll::paperdoll_effect_rows`), started by
 /// [`start_paperdoll_effects`] once the figure is drawn.
 #[derive(Component, Clone, Debug, Default)]
 pub struct PaperEffects(pub Vec<i64>);
@@ -914,7 +917,7 @@ pub(crate) struct PaperEffectsStarted;
 /// Starts the effects the paperdoll's figure wears, once, each held on the figure (`DuplicateAttachedEffects` copies
 /// them to the figure as they play on the hero). The copies' burst emitters (emit type 1) are hidden (the second loop
 /// of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`): they are not drawn, so the host drops them. The
-/// other emitters are presimulated for 2 s (slot +0x88 with (1, 2.0), 0x007B8CCF): [`paragon_core::paper_emitter`].
+/// other emitters are presimulated for 2 s (slot +0x88 with (1, 2.0), 0x007B8CCF): [`paragon_core::game::effects::paperdoll::paper_emitter`].
 pub(crate) fn start_paperdoll_effects(
     mut commands: Commands,
     install: Res<Install>,
@@ -984,8 +987,8 @@ pub(crate) fn start_paperdoll_effects(
                 items[sim.item]
                     .emitter
                     .as_ref()
-                    .map(|e| paragon_core::paper_emitter(e.kind))
-                    == Some(paragon_core::PaperEmitter::Hidden)
+                    .map(|e| paragon_core::game::effects::paperdoll::paper_emitter(e.kind))
+                    == Some(paragon_core::game::effects::paperdoll::PaperEmitter::Hidden)
             });
             for sim in hidden {
                 commands.entity(sim.mesh_entity).despawn();
@@ -995,9 +998,9 @@ pub(crate) fn start_paperdoll_effects(
             effect.held = true;
             // The copy's model is given flags 0x3020 (slot 0x9C at 0x007B8BD2): PauseAnimate among them, so it plays on
             // the real clock whatever its row says.
-            effect.object_flags = paragon_core::paper_copy_flags(effect.object_flags);
+            effect.object_flags = paragon_core::game::effects::paperdoll::paper_copy_flags(effect.object_flags);
             // Each emitter that is not a burst starts presimulated for 2 s (0x007B8CCF: slot 0x88(1, 2.0)).
-            effect.presimulate = paragon_core::PAPER_PRESIMULATE;
+            effect.presimulate = paragon_core::game::effects::paperdoll::PAPER_PRESIMULATE;
             if effect.asset.phases[DURATION].is_some() {
                 effect.phase = DURATION;
             }
@@ -1175,7 +1178,7 @@ pub(crate) fn spawn_effect(
                 (entity, mesh)
             });
             emitters.push(EmitterSim {
-                sim: paragon_core::emitter::sim::EmitterSim::new(i, copy, emitter),
+                sim: paragon_core::rendering::emitter::sim::EmitterSim::new(i, copy, emitter),
                 chunky: Vec::new(),
                 splat_mesh,
                 mesh_entity,
@@ -1220,7 +1223,7 @@ pub(crate) fn spawn_effect(
         remote: asset_remote,
     };
     // `VfxManager::FinishPlacement`'s `AdvancePhase` (CALL 0x0079DA7B) from no phase: the first phase the tree has.
-    effect.phase = next_phase(&effect, paragon_core::visual_effect::CAST, false);
+    effect.phase = next_phase(&effect, paragon_core::rendering::visual_effect::CAST, false);
     effect
 }
 
@@ -1330,9 +1333,9 @@ mod tests {
     /// `GetVisualParams` (0x0079F540) as the host takes it: the effect's scale and tint, the defaults for an effect with none.
     #[test]
     fn get_visual_params_reach_the_visual() {
-        let none = VisualLook::of(&paragon_core::EffectData::default());
+        let none = VisualLook::of(&paragon_core::game::effects::EffectData::default());
         assert_eq!(none, VisualLook::default());
-        let mut e = paragon_core::EffectData::default();
+        let mut e = paragon_core::game::effects::EffectData::default();
         e.engine.floats = vec![0.0, 0.0, 0.0, FIXTURE_SCALE];
         e.engine.ints = vec![0, 0, 0, 0, 1];
         e.engine.vectors = vec![
@@ -1354,11 +1357,11 @@ mod tests {
         const ROW: i32 = 77;
         /// Fixture: the id of the stopped effect.
         const STOPPED_ID: i32 = 2;
-        let mut world = paragon_core::World::default();
-        let c = world.add(paragon_core::ObjectType::Creature, "c", "", 0, Vec3::ZERO.core());
-        let mut shown = paragon_core::EffectData {
+        let mut world = paragon_core::world::World::default();
+        let c = world.add(paragon_core::world::ObjectType::Creature, "c", "", 0, Vec3::ZERO.core());
+        let mut shown = paragon_core::game::effects::EffectData {
             id: 1,
-            kind: paragon_core::TYPE_VISUAL_EFFECT,
+            kind: paragon_core::game::effects::TYPE_VISUAL_EFFECT,
             ..Default::default()
         };
         shown.ints = vec![ROW];
@@ -1367,7 +1370,10 @@ mod tests {
         stopped.id = STOPPED_ID;
         stopped.visual_stopped = true;
         world.get_mut(c).unwrap().effects = vec![shown, stopped];
-        assert_eq!(paragon_core::held_pictures(&world, c), [(1, i64::from(ROW))]);
+        assert_eq!(
+            paragon_core::game::effects::held_pictures(&world, c),
+            [(1, i64::from(ROW))]
+        );
     }
 
     /// Fixture: a creature with a hand bone, the hand's attach node under it, and a weapon held at the node.
@@ -1639,7 +1645,7 @@ mod tests {
     /// node's child, wherever the node is under the owner, and its own nodes stay under its root.
     #[test]
     fn attach_effect_object_hangs_the_whole_at_the_owners_gob() {
-        let gob = paragon_core::scene_object::EFFECT_OBJECT_NODE;
+        let gob = paragon_core::rendering::scene_object::EFFECT_OBJECT_NODE;
         let (ecs, made, nodes, _) = attached_to(&["body", gob, "spine"], &[None, Some(0), Some(1)]);
         assert_eq!(parent(&ecs, made.root), nodes[1]);
         assert_ne!(parent(&ecs, made.root), made.owner);
@@ -1670,7 +1676,7 @@ mod tests {
     /// itself, no translation and no turn from it, and keeps its own scale.
     #[test]
     fn attach_effect_object_sits_on_the_gob_with_no_offset() {
-        let gob = paragon_core::scene_object::EFFECT_OBJECT_NODE;
+        let gob = paragon_core::rendering::scene_object::EFFECT_OBJECT_NODE;
         let (ecs, made, nodes, _) = attached_to(&[gob], &[None]);
         assert_eq!(parent(&ecs, made.root), nodes[0]);
         let at = ecs.get::<Transform>(made.root).unwrap();
@@ -1683,7 +1689,7 @@ mod tests {
     /// crust hooks pairs nothing, the effect's hook node bare on its root, and the effect is at the GOB all the same.
     #[test]
     fn attach_effect_object_attaches_at_the_gob_where_no_hooks_are_paired() {
-        let gob = paragon_core::scene_object::EFFECT_OBJECT_NODE;
+        let gob = paragon_core::rendering::scene_object::EFFECT_OBJECT_NODE;
         let (ecs, made, nodes, _) = attached_to(&[gob], &[None]);
         assert!(made.extra_nodes.is_empty());
         assert_eq!(parent(&ecs, made.nodes[1]), made.root);

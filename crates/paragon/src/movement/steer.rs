@@ -1,5 +1,5 @@
 //! The player's steering over the leader (`PlayerSteering`, #337): `drive_leader`, which reads the keys and the camera and
-//! drives the leader by core's rules ([`paragon_core::drive::steering`]: `ReadInput` 0x00763A00, `UpdateDirection`
+//! drives the leader by core's rules ([`paragon_core::ai::drive::steering`]: `ReadInput` 0x00763A00, `UpdateDirection`
 //! 0x00763CD0, `LimitTurnRate` 0x00763850, `ApplySteering` 0x007636A0), and what it gives the movement controller.
 //!
 //! `UpdateDirection` also latches the player's camera turning (the act button with the mouse moving, or A or D); when it
@@ -10,8 +10,8 @@
 use crate::vector::{ToCore, ToGlam};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
-use paragon_core::drive::steering::{PlayerSteering, read_direction, read_input};
-use paragon_core::drive::{camera_latch, turn_to_angle, turning_camera, turns_to_camera};
+use paragon_core::ai::drive::steering::{PlayerSteering, read_direction, read_input};
+use paragon_core::ai::drive::{camera_latch, turn_to_angle, turning_camera, turns_to_camera};
 use paragon_core::input::tables::NumberedInput;
 
 /// The camera's way as the steering takes it, degrees (`Vector3::ToAngle` 0x004EE570 of its level forward).
@@ -137,7 +137,11 @@ pub(crate) fn drive_leader(
         let data = install
             .as_deref()
             .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-        paragon_core::effects_flags(&world.0, data.as_ref().map(|d| d as &dyn paragon_core::Data), o.0)
+        paragon_core::game::effects::effects_flags(
+            &world.0,
+            data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
+            o.0,
+        )
     });
     let keys = |input| match input {
         NumberedInput::CameraControlMode => look,
@@ -159,7 +163,7 @@ pub(crate) fn drive_leader(
         down(NumberedInput::MoveCameraRight),
     );
     // The latch asks the creature's mover state (+0xB20, 0x00763CD0 at its `*(this_00 + 0xb20) == 0` test), nothing else.
-    let moving = walker.mover() != paragon_core::drive::Mover::Idle;
+    let moving = walker.mover() != paragon_core::ai::drive::Mover::Idle;
     let past = turns_to_camera(camera, walker.facing());
     let turn = camera_latch(&mut turning_camera, *steering_reset, turning, past, moving);
     if turn {
@@ -168,8 +172,8 @@ pub(crate) fn drive_leader(
                 let data = install
                     .as_ref()
                     .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-                let mut f = paragon_core::Functions::new(&mut world.0);
-                f.data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
+                let mut f = paragon_core::scripting::functions::Functions::new(&mut world.0);
+                f.data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
                 turn_to_angle(&mut f, object.0, camera);
             }
             None => walker.turning = Some(paragon_core::math::Vec3::from_angle(camera)),
@@ -191,13 +195,13 @@ pub(crate) fn drive_leader(
                 Some(object) => {
                     // `SteerDrive` (0x006ADCF0) refreshes the drive under way or queues one: core's `drive`. A queued drive
                     // is begun at once when the creature has nothing under way, as the commands' step would.
-                    paragon_core::drive::steer_drive(&mut world.0, object.0, walker.facing(), steer);
+                    paragon_core::ai::drive::steer_drive(&mut world.0, object.0, walker.facing(), steer);
                     if world.0.get(object.0).is_some_and(|o| o.current.is_none()) {
                         world.0.start_next(object.0);
                     }
                 }
                 // No script object (a level shown alone): the controller is given the drive directly.
-                None => walker.give_drive(&paragon_core::drive::Apply {
+                None => walker.give_drive(&paragon_core::ai::drive::Apply {
                     direction: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
                     facing: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
                     run: steer.run,
@@ -212,13 +216,13 @@ pub(crate) fn drive_leader(
         .as_deref()
         .map(|install| crate::scripting::install_data::InstallData::new(&install.0, None));
     // `IsInCombat` (0x006A2580) as the move update asks it of the creatures in the way, CALL 0x007A959B in 0x007A9130.
-    let in_combat = |w: &paragon_core::World, o: u32| paragon_core::approach::is_in_combat(w, o); // CALL 0x007A959B
+    let in_combat = |w: &paragon_core::world::World, o: u32| paragon_core::game::approach::is_in_combat(w, o); // CALL 0x007A959B
     let now = crate::scripting::creature_clock(&world);
-    let mut f = paragon_core::Functions::new(&mut world.0);
+    let mut f = paragon_core::scripting::functions::Functions::new(&mut world.0);
     if let Some(data) = data.as_ref() {
         f.data = Some(data);
     }
-    let Some(step) = paragon_core::drive::drive(&mut f, object.0, walker.mover()) else {
+    let Some(step) = paragon_core::ai::drive::drive(&mut f, object.0, walker.mover()) else {
         return;
     };
     // `Drive`'s first run (0x007A8DC2): `SetWeaponState` (0x007A4F90) with the command's mode and its overlay set: a creature out
@@ -234,7 +238,7 @@ pub(crate) fn drive_leader(
     }
     // `Drive` (0x007A8C20, 0x007A8F3A) asks 0x007A3810 about the creatures in the way of its direction each frame: a party
     // member there is pushed aside (a move to a safe spot beside the line), as for a move's walk (`in_way::judge`).
-    paragon_core::in_way::drive(
+    paragon_core::ai::in_way::drive(
         &mut f,
         object.0,
         at.translation.core(),
@@ -246,9 +250,15 @@ pub(crate) fn drive_leader(
     // the point a tenth of a metre ahead along its facing, the facing checked (`IsWithinCombatApproachRange` 0x006A8380); else
     // it clears it. Only a creature with the strafe clips takes one.
     if let Some(apply) = &step.apply {
-        let ahead = at.translation + apply.facing.glam().extend(0.0) * paragon_core::strafe::DRIVE_AHEAD;
+        let ahead = at.translation + apply.facing.glam().extend(0.0) * paragon_core::ai::strafe::DRIVE_AHEAD;
         let target = walker.strafe.and_then(|_| {
-            paragon_core::strafe::within_approach_range(&f, object.0, ahead.core(), true, walker.move_target.is_some())
+            paragon_core::ai::strafe::within_approach_range(
+                &f,
+                object.0,
+                ahead.core(),
+                true,
+                walker.move_target.is_some(),
+            )
         });
         walker.take_move_target(target);
     }
@@ -262,7 +272,7 @@ mod tests {
     use super::*;
     use crate::movement::follow::Controlled;
     use crate::world::level::Walker;
-    use paragon_core::movement::Motion;
+    use paragon_core::ai::movement::Motion;
 
     /// Fixture: the explore camera on, no conversation, the world not held, the game not paused, no key down, and the
     /// steering's system.
@@ -271,7 +281,7 @@ mod tests {
         camera.on = true;
         let mut app = App::new();
         app.insert_resource(camera)
-            .insert_resource(crate::scripting::ScriptWorld(paragon_core::World::default()))
+            .insert_resource(crate::scripting::ScriptWorld(paragon_core::world::World::default()))
             .insert_resource(crate::input::controls::MouseButtons {
                 act: MouseButton::Right,
                 select: MouseButton::Left,
@@ -289,7 +299,7 @@ mod tests {
     /// Fixture: a walker the keys are driving (+0xB24 set, the controller moving).
     fn driven_walker() -> Walker {
         Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
                 driven: true,
                 motion: Motion::Moving,
                 ..Default::default()
@@ -329,13 +339,13 @@ mod tests {
         let mut app = app();
         let mut script = app.world_mut().resource_mut::<crate::scripting::ScriptWorld>();
         let id = script.0.add(
-            paragon_core::ObjectType::Creature,
+            paragon_core::world::ObjectType::Creature,
             "c",
             "c",
             0,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::Functions::new(&mut script.0).set_health(id, if dead { 0 } else { 5 });
+        paragon_core::scripting::functions::Functions::new(&mut script.0).set_health(id, if dead { 0 } else { 5 });
         assert_eq!(script.0.creature_dead(id), dead);
         let controlled = app
             .world_mut()

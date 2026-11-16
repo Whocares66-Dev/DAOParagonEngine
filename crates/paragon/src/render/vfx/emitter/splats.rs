@@ -7,9 +7,9 @@ use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::vfx::emitter::EmitterSim;
 use bevy::mesh::Indices;
 use bevy::prelude::*;
-use paragon_core::emitter::blueprint::Emitter;
-use paragon_core::emitter::splats::fill_splats;
-use paragon_core::splat_object_vertex_pool::splat_object_vertex_pool;
+use paragon_core::rendering::emitter::blueprint::Emitter;
+use paragon_core::rendering::emitter::splats::fill_splats;
+use paragon_core::rendering::splat_object_vertex_pool::splat_object_vertex_pool;
 
 /// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90): a slot of the vertex pool
 /// to each live splat, its uvs and triangles as the pool lays them out ([`splat_object_vertex_pool`] 0x00562760), the frame
@@ -75,8 +75,8 @@ pub(crate) fn draw_splats(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::emitter::blueprint::{AgeKey, Splat};
-    use paragon_core::emitter::splats::SplatRecord;
+    use paragon_core::rendering::emitter::blueprint::{AgeKey, Splat};
+    use paragon_core::rendering::emitter::splats::SplatRecord;
 
     /// A 2 by 2 splat a metre square, its life a second.
     fn small_splat() -> Splat {

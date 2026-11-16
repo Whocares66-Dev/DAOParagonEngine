@@ -29,12 +29,12 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_core::gui_tree::Screen;
+use paragon_core::gui::tree::Screen;
 
-use paragon_core::GameMode;
-use paragon_core::screens::PARTYPICKER_INIT;
+use paragon_core::game_modes::screens::PARTYPICKER_INIT;
+use paragon_core::gui::GameMode;
 
-use paragon_core::panels::party::PickerView;
+use paragon_core::gui::panels::party::PickerView;
 
 /// The picker's enter, run where the controller's update has taken the request ShowPartyPickerMessage filed (0x007183A0: only
 /// `SetGameMode(12, 0, 0)`, CALL 0x007183B1; `World::tick`, CALL 0x00641F9A): the mode is 12 and was not last frame. From
@@ -63,11 +63,11 @@ pub(crate) fn open(
     // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at 0x0076D156) and the
     // mode opening (+0xA0 set); the entries are built when the update's wait for the cover ends ([`open_step`]).
     let mut t = tree.0.lock().unwrap();
-    paragon_core::panels::party::gui_fade_to_black_loading_on_show(&mut t);
-    t.picker_phase = paragon_core::mode_effects::PartyPickerPhase::entered();
+    paragon_core::gui::panels::party::gui_fade_to_black_loading_on_show(&mut t);
+    t.picker_phase = paragon_core::gui::mode_effects::PartyPickerPhase::entered();
 }
 
-/// The update's opening step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::mode_effects::PartyPickerPhase::update`]):
+/// The update's opening step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]):
 /// once the cover is ready or 2 s have passed, the module's PARTYPICKER_INIT is run, the entries are built, scene 0x1B is shown
 /// and the cover 0x22 hidden.
 pub(crate) fn open_step(
@@ -83,7 +83,7 @@ pub(crate) fn open_step(
         return;
     }
     let ready = t.fade_complete;
-    if t.picker_phase.update(time.delta_secs(), ready) != paragon_core::mode_effects::PickerStep::Open {
+    if t.picker_phase.update(time.delta_secs(), ready) != paragon_core::gui::mode_effects::PickerStep::Open {
         return;
     }
     t.picker_phase = Default::default();
@@ -91,7 +91,7 @@ pub(crate) fn open_step(
     t.pushed.retain(|s| *s != Screen::FadeToBlackLoading);
     drop(t);
     let module = world.0.module();
-    let mut e = paragon_core::EventData::new(PARTYPICKER_INIT);
+    let mut e = paragon_core::scripting::events::EventData::new(PARTYPICKER_INIT);
     e.creator = module;
     e.target = module;
     if let Err(err) = crate::scripting::event_now(&mut world, &install.0, &mut cache, Some(&talks), module, e) {
@@ -109,7 +109,7 @@ pub(crate) fn open_step(
         built.chosen,
         built.locked,
         built.entries.iter().map(|e| e.creature).collect::<Vec<_>>(),
-        paragon_core::screens::picker_offered(w, &order)
+        paragon_core::game_modes::screens::picker_offered(w, &order)
     );
     let mut t = tree.0.lock().unwrap();
     t.show_screen(Screen::PartyPicker);
@@ -190,7 +190,7 @@ pub(crate) fn pointer(
         return;
     };
     let w = &world.0;
-    let offered = paragon_core::screens::picker_offered(w, &picker.order);
+    let offered = paragon_core::game_modes::screens::picker_offered(w, &picker.order);
     for &o in offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
         let name = obj.strings.get("name").cloned().unwrap_or_else(|| {
@@ -229,7 +229,7 @@ pub(crate) fn pointer(
     let over = ray
         .and_then(|ray| {
             use crate::input::controls::{body_hit, body_size, selection_capsule};
-            use paragon_core::panels::party::{StageHit, pick_entry_under_cursor};
+            use paragon_core::gui::panels::party::{StageHit, pick_entry_under_cursor};
             let mut met: Vec<(f32, StageHit)> = Vec::new();
             for (clone, o, at) in &clones {
                 let owner = Some(o.0);
@@ -265,16 +265,21 @@ pub(crate) fn pointer(
         // The description (GameModePartyPicker's update, 0x0076C9E2): string 0x4F7B7 ("Level"), a space, the creature's level
         // (`CCCreature::GetLevel` 0x00630460: the sixteenth attribute's total, +0x78, truncated: property 15), a space and the class's
         // name (CCCreatureStats' +0x7C, the class's NameStrRef as gui.rs's `Stats.ClassName`).
-        let level = paragon_core::property(w, o, 15, 1) as i32;
+        let level = paragon_core::world::properties::property(w, o, 15, 1) as i32;
         let class = install
             .0
-            .worksheet_cell(3, paragon_core::property(w, o, 27, 1) as i32, "NameStrRef")
+            .worksheet_cell(
+                3,
+                paragon_core::world::properties::property(w, o, 27, 1) as i32,
+                "NameStrRef",
+            )
             .ok()
             .and_then(|c| c.number())
             .and_then(|n| talks.string(n as u32))
             .unwrap_or_default();
         let label = talks.string(0x4F7B7).unwrap_or_default();
-        let description = paragon_core::mode_effects::PartyPickerPhase::mouse_over_description(&label, level, &class);
+        let description =
+            paragon_core::gui::mode_effects::PartyPickerPhase::mouse_over_description(&label, level, &class);
         (o, name, description)
     });
     if runs {
@@ -291,7 +296,7 @@ pub(crate) fn pointer(
         let phase = t.picker_phase;
         let picker = t.picker.as_mut().unwrap();
         // paragon-core's `handle_message_select_party_member_under_cursor_message`.
-        if paragon_core::screens::handle_message_select_party_member_under_cursor_message(
+        if paragon_core::game_modes::screens::handle_message_select_party_member_under_cursor_message(
             &mut world.0,
             &mut picker.chosen,
             &phase,
@@ -310,7 +315,7 @@ pub(crate) mod scene {
     /// `GUIPartyPicker::OnShow` (0x0072B5B0), as the scene comes up: the list is built (`CCParty::BuildPartyPickerList`, `open`), the
     /// application's pause is kept and lifted (`SetPaused(0)`).
     pub(crate) fn on_show(cx: &mut Cx) {
-        let kept = paragon_core::panels::party::kept_pause_lifted(&mut cx.world.0);
+        let kept = paragon_core::gui::panels::party::kept_pause_lifted(&mut cx.world.0);
         cx.world.0.interface.picker_was_paused = kept;
     }
 
@@ -324,7 +329,7 @@ pub(crate) mod scene {
 /// The picker's messages (paragon-core's `panels::party::message`). True where it was one.
 pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
     let mut log = Vec::new();
-    let taken = paragon_core::panels::party::message(message, &mut tree.0.lock().unwrap(), &mut world.0, &mut log);
+    let taken = paragon_core::gui::panels::party::message(message, &mut tree.0.lock().unwrap(), &mut world.0, &mut log);
     for line in log {
         info!("{line}");
     }
@@ -333,10 +338,10 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
 
 /// The cover's message (paragon-core's `panels::party::fade_message`). True where it was one.
 pub(crate) fn fade_message(message: &str, tree: &SharedTree) -> bool {
-    paragon_core::panels::party::fade_message(message, &mut tree.0.lock().unwrap())
+    paragon_core::gui::panels::party::fade_message(message, &mut tree.0.lock().unwrap())
 }
 
-/// The update's closing step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::mode_effects::PartyPickerPhase::update`]): the mode
+/// The update's closing step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]): the mode
 /// waits for the cover, its byte or 2 s (0x00B1D0E4), then hides scene 0x1B and finishes; the controller's leave
 /// (0x0076BEC0) hides the cover 0x22 and destroys the clones. The wait runs on the real clock (the picker holds the game's).
 pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, time: Res<Time<Real>>) {
@@ -345,7 +350,7 @@ pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, 
         return;
     }
     let ready = t.fade_complete;
-    if t.picker_phase.update(time.delta_secs(), ready) != paragon_core::mode_effects::PickerStep::Close {
+    if t.picker_phase.update(time.delta_secs(), ready) != paragon_core::gui::mode_effects::PickerStep::Close {
         return;
     }
     t.picker = None;
@@ -365,7 +370,10 @@ pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, 
 fn close(world: &mut ScriptWorld) {
     let w = &mut world.0;
     w.interface.finish_party_picker();
-    info!("party picker: closed, the party {:?}", paragon_core::party_members(w));
+    info!(
+        "party picker: closed, the party {:?}",
+        paragon_core::game::party::members(w)
+    );
 }
 
 /// GameModePartyPicker has no world pass (its slot 18 is the false stub 0x005C5E80, where explore's and GUI's answer true),

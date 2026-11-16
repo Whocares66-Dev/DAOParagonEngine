@@ -2,7 +2,7 @@
 //! `...HostileTargetMessage` and `...UsableObjectMessage` (`GameModeExplore::HandleMessage_*` 0x0070EE10 .. 0x0070F580):
 //! (`SelectNextCreatureTargetMessage` 0x0070EE10, `SelectPreviousCreatureTargetMessage` 0x0070EE90, `SelectNextHostileTargetMessage`
 //! 0x0070F400, `SelectPreviousHostileTargetMessage` 0x0070F480, `SelectNextUsableObjectMessage` 0x0070F500,
-//! `SelectPreviousUsableObjectMessage` 0x0070F580), the core's candidate rules and sorted step (`paragon_core::step_sorted_target`, 0x007C52C0), with the host's answers
+//! `SelectPreviousUsableObjectMessage` 0x0070F580), the core's candidate rules and sorted step (`paragon_core::gui::target_cycle::step_sorted_target`, 0x007C52C0), with the host's answers
 //! (screen x, distance, the primary action's kind) built here from the camera and the script world.
 //!
 //! The rule each handler's iterator asks of an object is `AreaObjectsIterator::IsCandidate` (0x007C4C90, a call through the
@@ -19,21 +19,21 @@
 //! The primary action kind (0x0070CAD0) of an object is the core's, through [`creature_kind`]; the slot 0x6C of its +0x70
 //! holder is `CCObject::IsActive` (0x00699FA0, `Object::is_active`); +0x23C is its shown-in-room flag
 //! (`Object::shown_in_room`), a placeable's made by its update from its rooms (`CCPlaceable::AIUpdate` 0x0074D8C0,
-//! `paragon_core::placeable_ai_update`).
+//! `paragon_core::world::objects::placeables::placeable_ai_update`).
 //! INFERRED (#169): the object's position taken as its origin. Not ported of
 //! `SelectTarget`: the byte +0x6EC kept while input 0x46 or 0x3D is down, which nothing reads (it is written by `SelectTarget` and the
 //! constructor and the mode's copy, and is read by no function of the mode). `SelectTarget`'s other
-//! effects are [`paragon_core::select_target`]'s: the "targeted" console line (logged, as the console is: there is no console window), the hover
+//! effects are [`paragon_core::gui::target_cycle::select_target`]'s: the "targeted" console line (logged, as the console is: there is no console window), the hover
 //! object (while a target is selected the mode's `UpdateHoverObject` 0x0070D170 returns at once, so the hover stays on it: glow.rs
 //! `hover`), and the look-at (creature/lookat.rs). `GetTargetingStartObjectId` (0x0070C7D0,
-//! [`paragon_core::get_targeting_start_object_id`]) is the pad's targeting mode's, not these handlers'.
+//! [`paragon_core::gui::target_cycle::get_targeting_start_object_id`]) is the pad's targeting mode's, not these handlers'.
 
 use crate::input::KeyMessage;
 use crate::input::controls::creature_kind;
 use crate::render::render_path::PathCamera;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-use paragon_core::{Candidate, TargetRule};
+use paragon_core::gui::target_cycle::{Candidate, TargetRule};
 
 /// `g_selectedTarget` (0x00C06794): the object the target-cycling messages last selected.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
@@ -49,7 +49,7 @@ pub struct PendingTarget(pub Option<u32>);
 pub fn track_pending_target(
     world: Res<ScriptWorld>,
     mut pending: ResMut<PendingTarget>,
-    mut mode: Local<paragon_core::GameMode>,
+    mut mode: Local<paragon_core::gui::GameMode>,
 ) {
     let w = &world.0;
     let now = w.interface.game_mode;
@@ -62,8 +62,8 @@ pub fn track_pending_target(
         return;
     }
     // `GameModeExplore::Update` (0x00712F90): `AttackTargetById(controlled) != -1` is stored (0x007130E4).
-    let controlled = paragon_core::controlled(w); // 0x007130C0 and 0x007130D7
-    let attack = paragon_core::attack_target(w, controlled); // 0x007130C8, 0x007130DF
+    let controlled = paragon_core::game::party::controlled(w); // 0x007130C0 and 0x007130D7
+    let attack = paragon_core::game::party::selection::attack_target(w, controlled); // 0x007130C8, 0x007130DF
     if let Some(target) = attack {
         pending.0 = Some(target);
     }
@@ -71,17 +71,22 @@ pub fn track_pending_target(
 
 /// The pending target's slot 0x19C as `GetTargetingStartObjectId` (0x0070C7F3) asks it: `CanGlow` for a creature
 /// (0x006AD200: [`crate::render::glow::creature_can_glow`]); else `CCObject::CanGlow` 0x00695640 of its +0x23C, see
-/// [`paragon_core::use_rules::can_glow`].
-fn pending_can_glow(w: &paragon_core::World, install: &daolib_sys::Index, id: u32, o: &paragon_core::Object) -> bool {
+/// [`paragon_core::world::interact::can_glow`].
+fn pending_can_glow(
+    w: &paragon_core::world::World,
+    install: &daolib_sys::Index,
+    id: u32,
+    o: &paragon_core::world::Object,
+) -> bool {
     match o.kind {
-        paragon_core::ObjectType::Creature => crate::render::glow::creature_can_glow(w, install, id),
-        _ => paragon_core::use_rules::can_glow(o, o.shown_in_room),
+        paragon_core::world::ObjectType::Creature => crate::render::glow::creature_can_glow(w, install, id),
+        _ => paragon_core::world::interact::can_glow(o, o.shown_in_room),
     }
 }
 
 /// The name `SelectTarget`'s console line gives an object (`GetName` of its +0xB8, 0x0070D0D6): what a script named it, else its tag
 /// (the template's name is the interface's to read).
-fn object_name(o: &paragon_core::Object) -> String {
+fn object_name(o: &paragon_core::world::Object) -> String {
     o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone())
 }
 
@@ -126,7 +131,7 @@ pub fn cycle(
         selected.0 = None;
     }
     // `AreaObjectsIterator::CollectCandidates` (0x007C5430): only the controlled creature's area's objects.
-    let in_area = paragon_core::AreaObjectsIterator::new(w).collect_candidates(w);
+    let in_area = paragon_core::gui::target_cycle::AreaObjectsIterator::new(w).collect_candidates(w);
     let mut candidates: Vec<Candidate> = Vec::new();
     for (object, at) in &objects {
         let id = object.0;
@@ -136,7 +141,7 @@ pub fn cycle(
         let Some(o) = w.get(id) else { continue };
         // The rules ask the type themselves where they ask it: the hostile's (0x0070EF20) reads no type byte, so whatever
         // has a primary action kind is its candidate.
-        let is_creature = o.kind == paragon_core::ObjectType::Creature;
+        let is_creature = o.kind == paragon_core::world::ObjectType::Creature;
         // `GetPrimaryActionKind` (0x0070CAD0, called at 0x0070EF2A and 0x0070EFAA) is not 0: the core's kind for any type,
         // a placeable's 8 only where it is interactive and offers an action.
         let dialog = is_creature && paragon_core::conversation::conversation_resref(w, id).is_some();
@@ -171,37 +176,58 @@ pub fn cycle(
         let line = match (rule, step > 0) {
             // `SelectNextCreatureTargetMessage` (0x0070EE10).
             (TargetRule::Creature, true) => {
-                paragon_core::handle_message_select_next_creature_target_message(w, &candidates, selected, object_name)
+                paragon_core::gui::target_cycle::handle_message_select_next_creature_target_message(
+                    w,
+                    &candidates,
+                    selected,
+                    object_name,
+                )
             }
             // `SelectPreviousCreatureTargetMessage` (0x0070EE90).
-            (TargetRule::Creature, false) => paragon_core::handle_message_select_previous_creature_target_message(
-                w,
-                &candidates,
-                selected,
-                object_name,
-            ),
+            (TargetRule::Creature, false) => {
+                paragon_core::gui::target_cycle::handle_message_select_previous_creature_target_message(
+                    w,
+                    &candidates,
+                    selected,
+                    object_name,
+                )
+            }
             // `SelectNextHostileTargetMessage` (0x0070F400).
             (TargetRule::Hostile, true) => {
-                paragon_core::handle_message_select_next_hostile_target_message(w, &candidates, selected, object_name)
+                paragon_core::gui::target_cycle::handle_message_select_next_hostile_target_message(
+                    w,
+                    &candidates,
+                    selected,
+                    object_name,
+                )
             }
             // `SelectPreviousHostileTargetMessage` (0x0070F480).
-            (TargetRule::Hostile, false) => paragon_core::handle_message_select_previous_hostile_target_message(
-                w,
-                &candidates,
-                selected,
-                object_name,
-            ),
+            (TargetRule::Hostile, false) => {
+                paragon_core::gui::target_cycle::handle_message_select_previous_hostile_target_message(
+                    w,
+                    &candidates,
+                    selected,
+                    object_name,
+                )
+            }
             // `SelectNextUsableObjectMessage` (0x0070F500).
             (TargetRule::Usable, true) => {
-                paragon_core::handle_message_select_next_usable_object_message(w, &candidates, selected, object_name)
+                paragon_core::gui::target_cycle::handle_message_select_next_usable_object_message(
+                    w,
+                    &candidates,
+                    selected,
+                    object_name,
+                )
             }
             // `SelectPreviousUsableObjectMessage` (0x0070F580).
-            (TargetRule::Usable, false) => paragon_core::handle_message_select_previous_usable_object_message(
-                w,
-                &candidates,
-                selected,
-                object_name,
-            ),
+            (TargetRule::Usable, false) => {
+                paragon_core::gui::target_cycle::handle_message_select_previous_usable_object_message(
+                    w,
+                    &candidates,
+                    selected,
+                    object_name,
+                )
+            }
         };
         if let Some(Some(line)) = line {
             info!("console: {line}");
@@ -227,13 +253,13 @@ pub fn perform_actions(
     for m in messages.read() {
         let (target, secondary) = match m {
             // The pad's targeting modes select the object they begin from: `ActivateLinearTargetModeMessage` (0x0070D650,
-            // [`paragon_core::handle_message_activate_linear_target_mode_message`]) and `ActivateAnalogTargetModeMessage`
-            // (0x0070D680, [`paragon_core::handle_message_activate_analog_target_mode_message`]).
+            // [`paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message`]) and `ActivateAnalogTargetModeMessage`
+            // (0x0070D680, [`paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message`]).
             KeyMessage::Other(text @ ("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage")) => {
                 let w = &world.0;
-                let can_glow = |id, o: &paragon_core::Object| pending_can_glow(w, &install.0, id, o);
+                let can_glow = |id, o: &paragon_core::world::Object| pending_can_glow(w, &install.0, id, o);
                 let line = if *text == "ActivateLinearTargetModeMessage" {
-                    paragon_core::handle_message_activate_linear_target_mode_message(
+                    paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message(
                         w,
                         pending.0,
                         &mut selected.0,
@@ -241,7 +267,7 @@ pub fn perform_actions(
                         object_name,
                     )
                 } else {
-                    paragon_core::handle_message_activate_analog_target_mode_message(
+                    paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message(
                         w,
                         pending.0,
                         &mut selected.0,
@@ -275,9 +301,9 @@ pub fn perform_actions(
         let host = crate::input::controls::ClickHost::new(&install.0, talkers);
         crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
             if secondary {
-                paragon_core::perform_secondary_action(f, &host, target);
+                paragon_core::gui::explore_actions::perform_secondary_action(f, &host, target);
             } else {
-                paragon_core::perform_primary_action(f, &host, target);
+                paragon_core::gui::explore_actions::perform_primary_action(f, &host, target);
             }
         });
         info!(
@@ -297,21 +323,21 @@ mod tests {
     #[test]
     fn game_mode_explore_enter_0x0070e820_forgets_the_pending_target() {
         let mut app = App::new();
-        app.insert_resource(ScriptWorld(paragon_core::World::default()))
+        app.insert_resource(ScriptWorld(paragon_core::world::World::default()))
             .insert_resource(PendingTarget(Some(5)))
             .add_systems(Update, track_pending_target);
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::GameMode::Dialog;
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::gui::GameMode::Dialog;
         app.update();
         assert_eq!(
             app.world().resource::<PendingTarget>().0,
             Some(5),
             "not in explore: kept"
         );
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::GameMode::Explore;
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::gui::GameMode::Explore;
         app.update();
         assert_eq!(app.world().resource::<PendingTarget>().0, None);
         app.world_mut().resource_mut::<PendingTarget>().0 = Some(5);
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::GameMode::Combat;
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::gui::GameMode::Combat;
         app.update();
         assert_eq!(app.world().resource::<PendingTarget>().0, None);
     }
@@ -320,10 +346,10 @@ mod tests {
     /// the pending target (+0xBC) each frame it has one; with none (-1, the jump at 0x007130CF) the last one stays.
     #[test]
     fn game_mode_explore_update_0x00712f90_stores_the_controlled_creatures_attack_target() {
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let hero = world.hero();
         world.party_state.selection = vec![hero];
-        world.interface.game_mode = paragon_core::GameMode::Explore;
+        world.interface.game_mode = paragon_core::gui::GameMode::Explore;
         let mut app = App::new();
         app.insert_resource(ScriptWorld(world))
             .init_resource::<PendingTarget>()

@@ -71,7 +71,7 @@ impl EffectLibrary {
             assets,
             look,
             &emitter.material,
-            paragon_core::emitter_update::create_standard_emitter(
+            paragon_core::rendering::emitter_update::create_standard_emitter(
                 emitter.flipbook_type,
                 emitter.flipbook_rows,
                 emitter.flipbook_columns,
@@ -83,7 +83,7 @@ impl EffectLibrary {
     }
 
     /// An emitter's material with its `mml_vUserColorMultiplier` set to `value` (`SetParameter` 0x004F3F40 from
-    /// `ObjectNodeEmitter::SetUserParameters` 0x005413E0, [`paragon_core::object_node::set_user_parameters`]), in place
+    /// `ObjectNodeEmitter::SetUserParameters` 0x005413E0, [`paragon_core::physics::object_node::set_user_parameters`]), in place
     /// of its own. A sprite family's is a copy of `material` made once per value (kept with the library's materials, so
     /// the area's fog reaches it); the distortion's draws no such parameter, and a mesh emitter's particles are not drawn
     /// with the node's instance (their batch overrides the material by its name, 0x0058346E), so both are as they were.
@@ -127,7 +127,7 @@ impl EffectLibrary {
     }
 
     /// A material object's material, its `mml_vContactSheetParams` `sheet` (columns, rows, frames) where its node sets
-    /// them (an emitter's, [`paragon_core::emitter_update::create_standard_emitter`]; a trail's is 1 by 1), and its
+    /// them (an emitter's, [`paragon_core::rendering::emitter_update::create_standard_emitter`]; a trail's is 1 by 1), and its
     /// material's own (1 by 1 where it has none) where `sheet` is None; its object given `tint` and its node's
     /// UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
     pub(crate) fn material_object(
@@ -160,7 +160,8 @@ impl EffectLibrary {
                 .pass(&mao.material(), &semantic)
                 .map_err(|e| format!("{object}.mao's pass: {e}"))?;
             let pixel =
-                paragon_core::material_instance::family_shader(&pass.pixel_shader.to_ascii_lowercase()).to_owned();
+                paragon_core::rendering::material_instance::family_shader(&pass.pixel_shader.to_ascii_lowercase())
+                    .to_owned();
             let vertex = pass.vertex_shader.to_ascii_lowercase();
             let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters(), &[]);
             let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
@@ -431,7 +432,8 @@ impl EffectLibrary {
                 .pass(&mao.material(), &semantic)
                 .map_err(|e| format!("{object}.mao's pass: {e}"))?;
             let pixel =
-                paragon_core::material_instance::family_shader(&pass.pixel_shader.to_ascii_lowercase()).to_owned();
+                paragon_core::rendering::material_instance::family_shader(&pass.pixel_shader.to_ascii_lowercase())
+                    .to_owned();
             let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters(), &[]);
             let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
             let number = |name: &str, default: f32| {

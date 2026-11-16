@@ -31,10 +31,10 @@
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui_tree::Screen;
+use paragon_core::gui::tree::Screen;
 
-use paragon_core::panels::upgrade::item_at;
-use paragon_core::panels::upgrade::view_changed;
+use paragon_core::gui::panels::upgrade::item_at;
+use paragon_core::gui::panels::upgrade::view_changed;
 
 /// OpenItemUpgradeGUI's screen, opened once nothing else is up and no conversation or cutscene runs (Sandal's line asks
 /// for it inside his conversation; it opens once the conversation is over, as the store's does: the request for the GUI mode waits,
@@ -89,10 +89,15 @@ pub(crate) fn message(
         return true;
     };
     let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match (attach, n.as_slice()) {
-        (true, [rune, slot, ..]) => {
-            paragon_core::runes::attach_rune(f, item, *rune as u32, usize::try_from(*slot).unwrap_or(usize::MAX))
+        (true, [rune, slot, ..]) => paragon_core::game::items::runes::attach_rune(
+            f,
+            item,
+            *rune as u32,
+            usize::try_from(*slot).unwrap_or(usize::MAX),
+        ),
+        (false, [slot, ..]) => {
+            paragon_core::game::items::runes::detach_rune(f, item, usize::try_from(*slot).unwrap_or(usize::MAX))
         }
-        (false, [slot, ..]) => paragon_core::runes::detach_rune(f, item, usize::try_from(*slot).unwrap_or(usize::MAX)),
         _ => false,
     });
     info!(

@@ -24,9 +24,9 @@ pub(crate) mod equipment;
 pub(crate) mod functions;
 mod inventory;
 pub(crate) mod item_props;
-pub(crate) mod loot;
+pub mod loot;
 pub mod runes;
-pub(crate) mod saved;
+pub mod saved;
 
 #[cfg(test)]
 mod tests;

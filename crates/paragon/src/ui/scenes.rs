@@ -41,9 +41,9 @@
 
 use crate::ui::gui::{Cx, SharedTree};
 use bevy::prelude::*;
-use paragon_core::gui_rules::edges;
-use paragon_core::gui_tree::Screen;
-use paragon_core::scenes::SCENES;
+use paragon_core::gui::scenes::SCENES;
+use paragon_core::gui::system::edges;
+use paragon_core::gui::tree::Screen;
 
 /// What the engine does as a scene comes up or goes.
 pub(crate) type Hook = fn(&mut Cx);
@@ -73,7 +73,7 @@ pub(crate) fn on_close(screen: Screen) -> Option<Hook> {
 }
 
 /// The scene hooks, run as a screen comes up or goes: the closes first (the engine closes the full-screen screens up before it
-/// shows the next), then the shows. A screen is up as the base or pushed over it ([`paragon_core::gui_tree::Tree::up`]).
+/// shows the next), then the shows. A screen is up as the base or pushed over it ([`paragon_core::gui::tree::Tree::up`]).
 pub(crate) fn hooks(
     tree: Res<SharedTree>,
     mut world: ResMut<crate::scripting::ScriptWorld>,

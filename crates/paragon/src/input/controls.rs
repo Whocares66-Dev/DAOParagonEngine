@@ -105,7 +105,7 @@ pub struct Orbit {
     /// The pre-move byte `s_movePressed` (0x00C35E77): set by `PreMoveCharacterToLocationMessage` (0x0070AAF0), which the act button's
     /// press sends where the input context lets it through; cleared by `MoveCharacterToLocationMessage` (0x0070C9CF) and by
     /// `UpdateInputContext` ([`Orbit::disarm`]).
-    pre_move: paragon_core::MovePressed,
+    pre_move: paragon_core::game::party::follow::MovePressed,
     /// The latch and its travel (`ReadInput`'s +0x10 and +0x18, core's rule): the camera takes the mouse only while
     /// `latched` is set (camera.rs).
     #[deref]
@@ -220,7 +220,7 @@ pub fn update_cursor(
     }
     // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other creatures'
     // controllers). Read through the script functions, which borrow the world mutably; nothing in it changes.
-    let controlled = paragon_core::controlled(&world.0);
+    let controlled = paragon_core::game::party::controlled(&world.0);
     let probe = crate::scripting::with_functions(world.bypass_change_detection(), &install.0, &mut cache, None, |f| {
         f.safe_probe(controlled, false)
     });
@@ -294,8 +294,8 @@ fn can_move_to(
     walkable_byte: bool,
     mover_exists: bool,
     at: [f32; 3],
-    probe: &paragon_core::SafeProbe,
-    grid: Option<&paragon_core::movement::walkgrid::WalkGrid>,
+    probe: &paragon_core::world::placement::SafeProbe,
+    grid: Option<&paragon_core::ai::movement::walkgrid::WalkGrid>,
 ) -> bool {
     walkable_byte && mover_exists && grid.is_none_or(|g| crate::movement::walk::is_location_safe(g, at, probe))
 }
@@ -362,14 +362,17 @@ pub(crate) fn act_button(
     // `MoveCharacterToLocationMessage` (0x0070C9A0): with `s_movePressed` clear the handler plays the interface's "Click" and stops;
     // else it clears the byte and goes on to the move (core's `MovePressed::release`).
     if move_message && !orbit.pre_move.release() {
-        sounds.push(paragon_core::CLICK_SOUND_INDEX, paragon_core::CLICK_SOUND);
+        sounds.push(
+            paragon_core::game::party::follow::CLICK_SOUND_INDEX,
+            paragon_core::game::party::follow::CLICK_SOUND,
+        );
         return;
     }
     if !acts {
         return;
     }
     let w = &world.0;
-    let controlled = paragon_core::controlled(w);
+    let controlled = paragon_core::game::party::controlled(w);
     if w.get(controlled).is_none() || w.creature_dead(controlled) {
         return;
     }
@@ -392,7 +395,8 @@ pub(crate) fn act_button(
         }
         // UpdateCursor (0x0070F270) has `GameModeExplore::CanMoveTo` (0x0070C840) judge the ground; a click on
         // unwalkable ground leaves the destination where it was (core's `move_destination`, 0x0070CA50).
-        UnderCursor::Ground { walkable, at } => match paragon_core::move_destination(at, walkable) {
+        UnderCursor::Ground { walkable, at } => match paragon_core::game::party::follow::move_destination(at, walkable)
+        {
             Some(at) => ground.0 = Some(Clicked::At(at)),
             None => info!("the ground under the cursor is not walkable"),
         },
@@ -559,7 +563,7 @@ impl CreatureShapes<'_, '_> {
     /// far along the segment its nearest shape is met, nearest first;
     pub fn object_ids(
         &self,
-        w: &paragon_core::World,
+        w: &paragon_core::world::World,
         install: &daolib_sys::Index,
         from: [f32; 3],
         to: [f32; 3],
@@ -587,7 +591,7 @@ impl CreatureShapes<'_, '_> {
             .filter_map(|(entity, o, at, _)| {
                 let c = w
                     .get(o.0)
-                    .filter(|c| c.kind == paragon_core::ObjectType::Creature && c.active)?;
+                    .filter(|c| c.kind == paragon_core::world::ObjectType::Creature && c.active)?;
                 let (ps, height) = body_size(install, c);
                 // The creature's selection actor, posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
                 let selection = (mask & paragon_core::input::pick::SELECTION != 0 && !w.creature_dead(o.0))
@@ -647,10 +651,10 @@ impl PickScene<'_, '_> {
 
     /// The creature the pick passes over (0x0070EC41 to 0x0070EC88, core's `pick_skips`): by the explore camera
     /// controller's `IsTacticalCamera` (slot 0x3C, 0x0076EF50) and the targeting attribute (`g_abilityTargeting` 0x00C35F60).
-    fn skips(&self, w: &paragon_core::World) -> u32 {
+    fn skips(&self, w: &paragon_core::world::World) -> u32 {
         let tactical = self.camera.as_ref().is_some_and(|c| c.is_tactical_view());
         let aiming = self.aim.as_ref().is_some_and(|a| a.is_in_targeting_mode());
-        paragon_core::gui_rules::pick_skips(w, tactical, aiming)
+        paragon_core::gui::system::pick_skips(w, tactical, aiming)
     }
 
     /// `GameModeExplore::GetAimTargetType` (0x0070ABE0, aim.rs `AbilityTargeting::aim_target_type`); 0 with no aim resource.
@@ -665,14 +669,17 @@ impl PickScene<'_, '_> {
 /// SelectPartyMemberUnderCursorMessage 0x0070C0B0 selecting explore+0xCC). With no scene in reach the pick has no
 /// records and answers nobody.
 pub fn creature_under_ray(
-    w: &paragon_core::World,
+    w: &paragon_core::world::World,
     install: &daolib_sys::Index,
     cast: Segment,
     mut last: Option<u32>,
     scene: &PickScene,
     creatures: &Creatures,
 ) -> Option<u32> {
-    let is_creature = |id: u32| w.get(id).is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
+    let is_creature = |id: u32| {
+        w.get(id)
+            .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Creature)
+    };
     match cursor_pick(w, install, cast, &mut last, scene.scene()?, scene, creatures) {
         Picked::Object(id) if is_creature(id) => Some(id),
         _ => None,
@@ -680,7 +687,7 @@ pub fn creature_under_ray(
 }
 
 /// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
-pub(crate) fn body_size(install: &daolib_sys::Index, c: &paragon_core::Object) -> (f32, f32) {
+pub(crate) fn body_size(install: &daolib_sys::Index, c: &paragon_core::world::Object) -> (f32, f32) {
     let number = |column: &str| {
         install
             .worksheet_cell(2, c.appearance, column)
@@ -717,8 +724,8 @@ pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32
 /// shapes under the cursor's mask bit 2, for the living and the dead alike, `body`; a hit that ends the walk); active
 /// and drawn creatures only.
 fn creature_bodies<'a>(
-    w: &paragon_core::World,
-    size: impl Fn(&paragon_core::Object) -> (f32, f32),
+    w: &paragon_core::world::World,
+    size: impl Fn(&paragon_core::world::Object) -> (f32, f32),
     body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
     faded: impl Fn(Entity) -> bool,
     ray: Ray3d,
@@ -730,7 +737,7 @@ fn creature_bodies<'a>(
         .filter_map(|(entity, o, at, _)| {
             let c = w
                 .get(o.0)
-                .filter(|c| c.kind == paragon_core::ObjectType::Creature && c.active)?;
+                .filter(|c| c.kind == paragon_core::world::ObjectType::Creature && c.active)?;
             let (ps, height) = size(c);
             let met = |(a, b, r): (Vec3, Vec3, f32)| body_hit(ray, a, b, r);
             let selection = (!w.creature_dead(o.0))
@@ -755,7 +762,7 @@ fn creature_bodies<'a>(
 /// picks (+0x6E8). What is drawn plays no part: an invisible area exit (a `.phy` and no mesh) is met, and a ray between
 /// an open gate's wings meets the ground behind.
 fn cursor_pick(
-    w: &paragon_core::World,
+    w: &paragon_core::world::World,
     install: &daolib_sys::Index,
     cast: Segment,
     last: &mut Option<u32>,
@@ -769,7 +776,7 @@ fn cursor_pick(
 /// [`cursor_pick`], each hit it walks (distance, kind, groups, owner) also written to `trace` when given: the remote
 /// control's `paragon/pick` shows them, for comparing a pick with the game's.
 fn cursor_pick_traced(
-    w: &paragon_core::World,
+    w: &paragon_core::world::World,
     install: &daolib_sys::Index,
     cast: Segment,
     last: &mut Option<u32>,
@@ -802,7 +809,7 @@ fn cursor_pick_traced(
         for (entity, o, at, v) in creatures.iter() {
             let Some(c) = w
                 .get(o.0)
-                .filter(|c| c.kind == paragon_core::ObjectType::Creature && c.active)
+                .filter(|c| c.kind == paragon_core::world::ObjectType::Creature && c.active)
             else {
                 continue;
             };
@@ -850,7 +857,7 @@ fn cursor_pick_traced(
     // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the layout chunk):
     // its room's seen state (+0x100) 0, never seen.
     let hidden_room = |at: [f32; 3]| {
-        collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(paragon_core::room_rules::NEVER_SEEN)
+        collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(paragon_core::world::rooms::NEVER_SEEN)
     };
     let (skips, aim_target_type) = (scene.skips(w), scene.aim_target_type());
     pick(
@@ -867,9 +874,9 @@ fn cursor_pick_traced(
 ///
 /// - none by its id (`GetObjectById`): the walk ends with it, nothing picked;
 /// - passed over unless its byte +0x23C is set and its slot 0x190 answers true. A placeable's +0x23C is set by
-///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0, `paragon_core::placeable_ai_update`) when its rooms are seen,
+///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0, `paragon_core::world::objects::placeables::placeable_ai_update`) when its rooms are seen,
 ///   and its slot 0x190 (0x00750ED0) is its interactive byte +0x42C with its rooms' state +0x6E4 (0x0074BDE0, the same
-///   update) 1, in view (`paragon_core::placeable_is_pickable`). A
+///   update) 1, in view (`paragon_core::world::objects::placeables::is_pickable`). A
 ///   creature's +0x23C is its own (in a room under 0.7 dark, DAOLib dev/EFFECTS.md), here its being drawn (the bodies),
 ///   and its slot 0x190 (0x006BA810) `(+0x42C && !stealth +0x7F0) || +0x4F8`. So a placeable that is not interactive
 ///   is passed over, and the ray goes on through it to what is behind;
@@ -879,9 +886,9 @@ fn cursor_pick_traced(
 /// - a placeable: picked when slot 0x194 (0x00750F90: +0x42C and not +0x6CC) answers, else nothing at all, ground
 ///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
 ///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `PLACEABLE_TRANSITION`, kept in the
-///   core and read through `paragon_core::is_usable_now`.
+///   core and read through `paragon_core::world::objects::placeables::is_usable_now`.
 fn object_verdict(
-    w: &paragon_core::World,
+    w: &paragon_core::world::World,
     install: &daolib_sys::Index,
     skips: u32,
     aim_target_type: i32,
@@ -889,16 +896,16 @@ fn object_verdict(
 ) -> Verdict {
     let Some(o) = w.get(id) else { return Verdict::Stop };
     match o.kind {
-        paragon_core::ObjectType::Creature => creature_verdict(w, id, skips, aim_target_type, || {
+        paragon_core::world::ObjectType::Creature => creature_verdict(w, id, skips, aim_target_type, || {
             // CALL 0x006ab100 at 0x0070eca1
             crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
         }),
-        paragon_core::ObjectType::Placeable => {
+        paragon_core::world::ObjectType::Placeable => {
             // Slot 0x190 (`IsPickable` 0x00750ED0).
-            if o.shown_in_room && paragon_core::placeable_is_pickable(o) {
+            if o.shown_in_room && paragon_core::world::objects::placeables::is_pickable(o) {
                 // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
                 // false and the walk ends with nothing picked.
-                let usable = paragon_core::is_usable_now(o); // 0x00750F90, called at 0x0070ED90
+                let usable = paragon_core::world::objects::placeables::is_usable_now(o); // 0x00750F90, called at 0x0070ED90
                 if usable { Verdict::Take } else { Verdict::Stop }
             } else {
                 Verdict::Skip
@@ -908,7 +915,7 @@ fn object_verdict(
     }
 }
 
-/// What the core's action rules ask of the app (`paragon_core::ActionHost`): the install's game data, and which creatures have
+/// What the core's action rules ask of the app (`paragon_core::gui::explore_actions::ActionHost`): the install's game data, and which creatures have
 /// a conversation (the dialogue marks).
 pub struct ClickHost<'a> {
     data: crate::scripting::install_data::InstallData<'a>,
@@ -924,8 +931,8 @@ impl<'a> ClickHost<'a> {
     }
 }
 
-impl paragon_core::ActionHost for ClickHost<'_> {
-    fn data(&self) -> Option<&dyn paragon_core::Data> {
+impl paragon_core::gui::explore_actions::ActionHost for ClickHost<'_> {
+    fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {
         Some(&self.data)
     }
 
@@ -946,13 +953,13 @@ fn act_on(
     talkers: Vec<u32>,
 ) {
     let host = ClickHost::new(install, talkers);
-    let kind = paragon_core::get_primary_action_kind(&world.0, &host, target);
+    let kind = paragon_core::gui::explore_actions::get_primary_action_kind(&world.0, &host, target);
     info!(
         "primary action {kind} on {}",
         world.0.get(target).map_or("?", |o| o.tag.as_str())
     );
     order_functions(world, install, cache, talks, |f| {
-        paragon_core::perform_action_on_target(f, target, kind, false)
+        paragon_core::gui::explore_actions::perform_action_on_target(f, target, kind, false)
     });
 }
 
@@ -964,16 +971,21 @@ pub fn order_functions<T>(
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
-    call: impl FnOnce(&mut paragon_core::Functions<'_>) -> T,
+    call: impl FnOnce(&mut paragon_core::scripting::functions::Functions<'_>) -> T,
 ) -> T {
     crate::scripting::with_functions(world, install, cache, talks, call)
 }
 
 /// The primary click's kind for a creature (0x0070CAD0, ID 16224): the core's [`paragon_core::primary_kind`], with `has_dialog`
 /// the target's conversation.
-pub fn creature_kind(w: &paragon_core::World, install: &daolib_sys::Index, target: u32, has_dialog: bool) -> i32 {
+pub fn creature_kind(
+    w: &paragon_core::world::World,
+    install: &daolib_sys::Index,
+    target: u32,
+    has_dialog: bool,
+) -> i32 {
     let host = ClickHost::new(install, if has_dialog { vec![target] } else { Vec::new() });
-    paragon_core::get_primary_action_kind(w, &host, target)
+    paragon_core::gui::explore_actions::get_primary_action_kind(w, &host, target)
 }
 
 /// The select button's drag box (DAOLib dev/PARTY.md "Box selection", "In detail"; b6602c8, read statically): a drag
@@ -991,7 +1003,7 @@ pub fn creature_kind(w: &paragon_core::World, install: &daolib_sys::Index, targe
 #[derive(Resource, Default)]
 pub struct DragBox {
     /// The box select's state, its points in the window's pixels as `AxisPair(CursorPosition)` gives them.
-    select: paragon_core::DragSelect,
+    select: paragon_core::game::party::selection::DragSelect,
     /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's until
     /// the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
     interface_hold: bool,
@@ -1171,19 +1183,19 @@ mod tests {
         );
     }
 
-    use paragon_core::{ObjectType, World};
+    use paragon_core::world::{ObjectType, World};
 
     /// A 10 by 10 grid with one blocked cell (kind 9), a free spot, the blocked cell's spot, and a mover's probe of half 0.35.
     fn can_move_to_fixture() -> (
-        paragon_core::movement::walkgrid::WalkGrid,
+        paragon_core::ai::movement::walkgrid::WalkGrid,
         [f32; 3],
         [f32; 3],
-        paragon_core::SafeProbe,
+        paragon_core::world::placement::SafeProbe,
     ) {
         let mut bytes = vec![0u8; 100];
         bytes[5 * 10 + 5] = 9;
         let grid = crate::movement::walkgrid::tests::test_grid(bytes, 10);
-        let probe = paragon_core::SafeProbe {
+        let probe = paragon_core::world::placement::SafeProbe {
             half: 0.35,
             ..Default::default()
         };
@@ -1235,14 +1247,14 @@ mod tests {
         );
         w.get_mut(other).unwrap().active = true;
         assert!(
-            paragon_core::Functions::new(&mut w)
+            paragon_core::scripting::functions::Functions::new(&mut w)
                 .safe_probe(hero, false)
                 .discs
                 .is_empty()
         );
         assert!(can_move_to(true, true, free, &probe, Some(&grid)));
-        let with_disc = paragon_core::SafeProbe {
-            discs: vec![paragon_core::Disc {
+        let with_disc = paragon_core::world::placement::SafeProbe {
+            discs: vec![paragon_core::world::placement::Disc {
                 id: other,
                 centre: paragon_core::math::Vec2::new(free[0], free[1]),
                 radius: 0.5,
@@ -1255,7 +1267,7 @@ mod tests {
     fn with_hero() -> (World, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
-        paragon_core::restore_selected(&mut w, hero, paragon_core::OBJECT_INVALID);
+        paragon_core::game::party::restore_selected(&mut w, hero, paragon_core::scripting::value::OBJECT_INVALID);
         let area = w.get(hero).map_or(0, |o| o.area);
         (w, hero, area)
     }
@@ -1276,7 +1288,7 @@ mod tests {
             Vec3::new(2.0, 0.0, 0.0).core(),
         );
         let (object, place) = (ScriptObject(friend), GlobalTransform::from(Transform::IDENTITY));
-        let size = |_: &paragon_core::Object| (0.4, 1.8);
+        let size = |_: &paragon_core::world::Object| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
         let faded = Entity::from_raw_u32(FADED_CREATURE).unwrap();
         let pick = |ray: Ray3d, visible: Visibility| {

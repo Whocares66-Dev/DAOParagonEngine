@@ -292,13 +292,15 @@ fn choose(
                             let talkers = if dialog { vec![id] } else { Vec::new() };
                             let host = crate::input::controls::ClickHost::new(&install.0, talkers);
                             // 0x0070CDA0, core's `get_object_cursor_name`.
-                            Some(Request::Name(paragon_core::get_object_cursor_name(
-                                w,
-                                &host,
-                                id,
-                                secondary,
-                                mouse.pressed(buttons.act),
-                            )))
+                            Some(Request::Name(
+                                paragon_core::gui::explore_actions::get_object_cursor_name(
+                                    w,
+                                    &host,
+                                    id,
+                                    secondary,
+                                    mouse.pressed(buttons.act),
+                                ),
+                            ))
                         }
                         Picked::Nothing => None,
                     }

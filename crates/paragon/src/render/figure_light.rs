@@ -13,7 +13,7 @@
 //!   the list's limit, `ApplyQuality` 0x00462210, core's `light_group::apply_quality`); the figures' dynamic
 //!   lights (+0x84, an effect's: vfx.rs) into group +0; the probes (+0x3C) into group +0x20. The flat ambient is
 //!   not asked for (its one call site, 0x00465587, passes 0), so a figure's ambient is its probe's alone.
-//! - **The score and the room test** in front of it are core's (`paragon_core::light_choice`). INFERRED:
+//! - **The score and the room test** in front of it are core's (`paragon_core::rendering::light_choice`). INFERRED:
 //!   a layout lamp's or probe's room is the room whose `.rml` placed its layout.
 //! - **Held lights and their fades** (ChooseFor, 0x0046A430, 0x0046A470): a light still chosen keeps its slot
 //!   (one fading out fades back in from where it was, its time 0.25 s less what it had run); one no longer
@@ -43,8 +43,8 @@ use crate::world::level::{DrawnAs, LevelLamp, LevelLights, LevelRoot, Player};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::light_choice::{PointLightNode, SunOf, light_subset_of, set_sun_of};
-use paragon_core::light_group::{Candidate, LightGroup};
+use paragon_core::rendering::light_choice::{PointLightNode, SunOf, light_subset_of, set_sun_of};
+use paragon_core::rendering::light_group::{Candidate, LightGroup};
 
 pub struct FigureLightPlugin;
 
@@ -104,7 +104,7 @@ pub(crate) fn candidates(
     size: f32,
     room: Option<i32>,
 ) -> Vec<Candidate> {
-    paragon_core::light_choice::candidates(lamps, lists(light_vis), at.core(), size, room)
+    paragon_core::rendering::light_choice::candidates(lamps, lists(light_vis), at.core(), size, room)
 }
 
 /// The lamps a fresh group of `capacity` chooses, best first (core's `light_choice::choose`).
@@ -116,7 +116,7 @@ pub(crate) fn choose(
     room: Option<i32>,
     capacity: usize,
 ) -> Vec<usize> {
-    paragon_core::light_choice::choose(lamps, lists(light_vis), at.core(), size, room, capacity)
+    paragon_core::rendering::light_choice::choose(lamps, lists(light_vis), at.core(), size, room, capacity)
 }
 
 /// The fills ChooseForMoving would choose afresh for a body there: the best its static list's limit allows (+0x6C,
@@ -137,7 +137,7 @@ pub(crate) fn nearest_probe(
     at: Vec3,
     room: Option<i32>,
 ) -> Option<usize> {
-    paragon_core::light_choice::nearest_probe(
+    paragon_core::rendering::light_choice::nearest_probe(
         probes.iter().map(|p| (p.at.core(), p.room)),
         lists(light_vis),
         at.core(),
@@ -156,7 +156,7 @@ const AMBIENT_W: f32 = 1.0;
 
 /// A held light's colour register in `LightState::Fill` (core's `light_choice::register_colour`), on Bevy's vector.
 pub(crate) fn register_colour(rgb: Vec3, flicker: f32, intensity: f32, weight: f32) -> Vec3 {
-    paragon_core::light_choice::register_colour(rgb.core(), flicker, intensity, weight).glam()
+    paragon_core::rendering::light_choice::register_colour(rgb.core(), flicker, intensity, weight).glam()
 }
 
 /// `LightState::Fill` (0x0046B260): a figure mesh's light registers from its state. The ambient register's w is 1
@@ -193,7 +193,7 @@ pub(crate) fn fill(
 pub struct FigureLit {
     statics: LightGroup,
     /// The state's last-seen layout stamp (+0x214).
-    seen: paragon_core::light_group::SeenLayout,
+    seen: paragon_core::rendering::light_group::SeenLayout,
 }
 
 impl FigureLit {
@@ -210,7 +210,7 @@ impl FigureLit {
 /// A figure's share of the sun (the state's +0x200), eased each frame toward its cell's target, and the layout stamp it last
 /// saw (+0x214): a changed layout sets it at once (`EaseSun` 0x0046A520's at-once, from `SetSunOf` 0x00462470).
 #[derive(Component)]
-pub struct SunShare(f32, paragon_core::light_group::SeenLayout);
+pub struct SunShare(f32, paragon_core::rendering::light_group::SeenLayout);
 
 /// The light manager's layout stamp (+0xD4), raised by the cutscene player (core's `LayoutStamp`), and its light-subset switch
 /// (+0x121): `LightSubsetOf` (0x004622C0) gives a figure the walk grid's light subset, the sun's shade under it, only while it is
@@ -218,7 +218,7 @@ pub struct SunShare(f32, paragon_core::light_group::SeenLayout);
 /// it to the cut's `CutsceneLightOcclusion` (0x007E4294) and its teardown back on (0x007E1752).
 #[derive(Resource)]
 pub struct LightLayout {
-    pub stamp: paragon_core::light_group::LayoutStamp,
+    pub stamp: paragon_core::rendering::light_group::LayoutStamp,
     pub light_occlusion: bool,
 }
 
@@ -231,7 +231,7 @@ impl Default for LightLayout {
     }
 }
 
-/// The light subset index a cut set on an actor's model (`Actor::SetModelPlace` 0x007CF450, [`paragon_core::light_group::CutActorSubset`]):
+/// The light subset index a cut set on an actor's model (`Actor::SetModelPlace` 0x007CF450, [`paragon_core::rendering::light_group::CutActorSubset`]):
 /// the figure is shaded by it (`LightSubsetOf` 0x004622C0 gives the model's own index) in place of the one under where it stands, until
 /// the cut lets the actor go. -1 is none (`GetLightSubset` 0x00A49010's no subset).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,7 +240,7 @@ pub struct HeldSubset(pub i32);
 /// The room a cut gave the model of a figure of its own (`EC::Cutscene::Actor::UpdateRoom` 0x007D06C0 through
 /// `GraphicsStructures::Object::SetRoom` 0x00548D50, at the end of `CutscenePlayer::Step` 0x007DD4C0): the figure's lights
 /// are chosen by it in place of the room under where it stands, since the step finds the room again only where it moved
-/// the actor along all three axes (`paragon_core::cutscene::step::step_updates_room`).
+/// the actor along all three axes (`paragon_core::conversation::cutscene::step::step_updates_room`).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldRoom(pub i32);
 
@@ -409,12 +409,12 @@ fn light_figures(
             .then(|| {
                 // The list as the static group's ChooseFor sorted it for this mesh (0x004646A8, read at 0x0046477A).
                 let lamps: Vec<(paragon_core::math::Vec3, [f32; 3])> =
-                    paragon_core::light_group::light_before_order(&candidates)
+                    paragon_core::rendering::light_group::light_before_order(&candidates)
                         .iter()
                         .filter_map(|c| lights.fills.get(c.id))
                         .map(|l| (l.at.core(), l.colour.to_array()))
                         .collect();
-                paragon_core::light::low_detail_sun(0, sun_colour, &lamps, centre.core())
+                paragon_core::rendering::light::low_detail_sun(0, sun_colour, &lamps, centre.core())
             })
             .flatten();
         let (sun, sun_direction) = match low_detail {
@@ -478,8 +478,8 @@ fn light_figures(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::light_choice::STATIC_LIGHTS;
-    use paragon_core::light_group::FADE_RATE;
+    use paragon_core::rendering::light_choice::STATIC_LIGHTS;
+    use paragon_core::rendering::light_group::FADE_RATE;
 
     fn lamp(version: u8, radius: f32, x: f32) -> LevelLamp {
         LevelLamp {
@@ -505,7 +505,7 @@ mod tests {
     /// (0x00462210) sets to three above graphics detail 0: of five scoring lamps, a new state holds the best three.
     #[test]
     fn apply_quality_0x00462210_a_figure_takes_three_static_lights_at_most() {
-        let mut lit = FigureLit::new(paragon_core::light_group::apply_quality(1).statics);
+        let mut lit = FigureLit::new(paragon_core::rendering::light_group::apply_quality(1).statics);
         let candidates: Vec<Candidate> = (0..5)
             .map(|id| Candidate {
                 id,
@@ -529,7 +529,7 @@ mod tests {
             .init_resource::<Assets<DaoCharacter>>()
             .insert_resource(LevelLights::of_fills(
                 vec![lamp(0, 10.0, 1.0)],
-                paragon_core::light_group::apply_quality(1),
+                paragon_core::rendering::light_group::apply_quality(1),
             ))
             .add_systems(Update, light_figures);
         app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
@@ -562,7 +562,7 @@ mod tests {
     }
 
     /// The static lights a mesh's state holds, none where it has never chosen.
-    fn held(app: &App, mesh: Entity) -> Option<Vec<paragon_core::light_group::Slot>> {
+    fn held(app: &App, mesh: Entity) -> Option<Vec<paragon_core::rendering::light_group::Slot>> {
         app.world()
             .get::<FigureLit>(mesh)
             .map(|lit| lit.statics.slots().to_vec())
@@ -587,7 +587,7 @@ mod tests {
     /// and a state it holds stays as it was however long it is hidden, its fades not run.
     #[test]
     fn draw_visible_0x0045bdb0_leaves_a_hidden_renderable_lights_as_they_were() {
-        use paragon_core::light_group::Fade;
+        use paragon_core::rendering::light_group::Fade;
         let mut app = level();
         let seen = mesh(&mut app, ViewVisibility::VISIBLE);
         let never = mesh(&mut app, ViewVisibility::HIDDEN);

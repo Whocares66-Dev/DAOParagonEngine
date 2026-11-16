@@ -1,5 +1,5 @@
 //! The emitters of the effects (`ObjectNodeEmitterSprite`, 0x00552CF0), the app's side: the simulation is core's
-//! (`paragon_core::emitter`: an emitter as it runs, its steps, births, quads and splats); here are what it is drawn with
+//! (`paragon_core::rendering::emitter`: an emitter as it runs, its steps, births, quads and splats); here are what it is drawn with
 //! (an emitter's meshes and entities), the shared generator and budget as resources, and the system that runs every
 //! emitter each frame (`simulate_emitters`), which gives core the frame's places from Bevy's transforms.
 
@@ -21,22 +21,24 @@ use crate::world::level::LevelRoot;
 use bevy::camera::primitives::{Aabb, Frustum, Sphere};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-use paragon_core::emitter::blueprint::Emitter;
-use paragon_core::emitter::blueprint::ShapeKind;
-use paragon_core::emitter::emitter_cutoff_opacity;
-use paragon_core::emitter::fill::{LinkedFill, fill_bounds};
-use paragon_core::emitter::sim::{NodeFrame, ParticleScene, Pose, UpdateInput, WorldShape, attachment_shapes, update};
-use paragon_core::emitter::step;
-use paragon_core::particle_orientation::Eye;
+use paragon_core::rendering::emitter::blueprint::Emitter;
+use paragon_core::rendering::emitter::blueprint::ShapeKind;
+use paragon_core::rendering::emitter::emitter_cutoff_opacity;
+use paragon_core::rendering::emitter::fill::{LinkedFill, fill_bounds};
+use paragon_core::rendering::emitter::sim::{
+    NodeFrame, ParticleScene, Pose, UpdateInput, WorldShape, attachment_shapes, update,
+};
+use paragon_core::rendering::emitter::step;
+use paragon_core::rendering::particle_orientation::Eye;
 
 /// MSVC's `rand` as every emitter shares it (core's `Lcg`), as a resource.
 #[derive(Resource, Default)]
-pub(crate) struct Lcg(pub(crate) paragon_core::emitter::sim::Lcg);
+pub(crate) struct Lcg(pub(crate) paragon_core::rendering::emitter::sim::Lcg);
 
 /// An emitter as it runs and is drawn: core's simulation of it, and the entities and meshes its particles, mesh particles
 /// and splats are drawn with.
 pub(crate) struct EmitterSim {
-    pub(crate) sim: paragon_core::emitter::sim::EmitterSim,
+    pub(crate) sim: paragon_core::rendering::emitter::sim::EmitterSim,
     /// A mesh emitter's particles as drawn, one entity each with a material of its own for its colour.
     pub(crate) chunky: Vec<(Entity, Handle<DaoVfxMesh>)>,
     /// The entity drawing its splats.
@@ -47,7 +49,7 @@ pub(crate) struct EmitterSim {
 }
 
 impl std::ops::Deref for EmitterSim {
-    type Target = paragon_core::emitter::sim::EmitterSim;
+    type Target = paragon_core::rendering::emitter::sim::EmitterSim;
     fn deref(&self) -> &Self::Target {
         &self.sim
     }
@@ -64,7 +66,7 @@ impl EmitterSim {
     /// An emitter's sim with nothing born from it yet and nothing to draw it with, as the tests begin.
     pub(crate) fn bare(emitter: &Emitter) -> Self {
         Self {
-            sim: paragon_core::emitter::sim::EmitterSim::new(0, 0, emitter),
+            sim: paragon_core::rendering::emitter::sim::EmitterSim::new(0, 0, emitter),
             chunky: Vec::new(),
             splat_mesh: None,
             mesh_entity: Entity::PLACEHOLDER,
@@ -81,7 +83,7 @@ pub(crate) fn blueprints(effect: &daolib_sys::Effect) -> Vec<Option<Emitter>> {
 
 /// One emitter's blueprint as core's.
 pub(crate) fn blueprint(e: &daolib_sys::Emitter) -> Emitter {
-    use paragon_core::emitter::blueprint as core;
+    use paragon_core::rendering::emitter::blueprint as core;
     let age_key = |k: &daolib_sys::AgeKey| core::AgeKey {
         life_elapsed: k.life_elapsed,
         scale_x: k.scale_x,
@@ -290,10 +292,10 @@ pub(crate) fn simulate_emitters(
         teleports,
         quality,
     } = &mut draw;
-    let lod_distances = paragon_core::shadow_maps::emitter_lod_distances(
+    let lod_distances = paragon_core::rendering::shadow_maps::emitter_lod_distances(
         quality
             .as_ref()
-            .map_or(paragon_core::shadow_maps::DETAIL_MOST, |q| q.0.detail()),
+            .map_or(paragon_core::rendering::shadow_maps::DETAIL_MOST, |q| q.0.detail()),
     );
     let teleported: Vec<Entity> = teleports.read().map(|t| t.0).collect();
     budget.next_frame();
@@ -316,7 +318,7 @@ pub(crate) fn simulate_emitters(
             .key
             .map(|(holder, _)| holder)
             .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
-        let emit = paragon_core::holder_emits(&world.0, holder);
+        let emit = paragon_core::world::creature::holder_emits(&world.0, holder);
         // The bound shapes where the owner's nodes are now (the sampler reads PhysX's world getters).
         // A shape's turn's columns, its local x, y and z in the level.
         let axes =
@@ -404,7 +406,7 @@ pub(crate) fn simulate_emitters(
                 let items = &asset.effect.items;
                 let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
                 let parents: Vec<Option<usize>> = items.iter().map(|i| i.parent).collect();
-                paragon_core::emitter_update::resolve_target_node(
+                paragon_core::rendering::emitter_update::resolve_target_node(
                     &names,
                     &parents,
                     |i| items[i].kind == "emtg",
@@ -687,28 +689,28 @@ mod tests {
     /// births but for the cut's own actors.
     #[test]
     fn a_cut_silences_the_party_but_its_own_actors_and_a_silent_emitter_keeps_its_burst() {
-        let mut world = paragon_core::World::default();
+        let mut world = paragon_core::world::World::default();
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
         let other = world.add(
-            paragon_core::ObjectType::Creature,
+            paragon_core::world::ObjectType::Creature,
             "o",
             "o",
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::suspend_for_cutscene(&mut world, area, true);
+        paragon_core::world::creature::suspend_for_cutscene(&mut world, area, true);
         assert!(
-            !paragon_core::holder_emits(&world, Some(hero)),
+            !paragon_core::world::creature::holder_emits(&world, Some(hero)),
             "a party member the cut has not bound is silent"
         );
         assert!(
-            paragon_core::holder_emits(&world, Some(other)),
+            paragon_core::world::creature::holder_emits(&world, Some(other)),
             "every other object emits"
         );
-        paragon_core::set_shown_in_room(&mut world, hero, true);
+        paragon_core::world::creature::set_shown_in_room(&mut world, hero, true);
         assert!(
-            paragon_core::holder_emits(&world, Some(hero)),
+            paragon_core::world::creature::holder_emits(&world, Some(hero)),
             "the cut's own actor emits"
         );
         let emitter = Emitter {
@@ -718,7 +720,7 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.armed = true;
-        use paragon_core::emitter::step::step_emitter;
+        use paragon_core::rendering::emitter::step::step_emitter;
         let a = NodeFrame::default();
         step_emitter(
             &mut sim,

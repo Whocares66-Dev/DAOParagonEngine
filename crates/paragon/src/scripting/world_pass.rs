@@ -1,7 +1,7 @@
 //! The creatures' updates of a frame, each creature's whole before the next's (`World_Update` 0x0064B010, #435): one
 //! exclusive system in the world pass's place, after the frame's head (`run_scripts`: the drain, the client pass's parts).
 //!
-//! For each creature the time slice takes ([`paragon_core::ai_slice::next_creature`], the budget measured between the
+//! For each creature the time slice takes ([`paragon_core::ai::ai_slice::next_creature`], the budget measured between the
 //! creatures, so it includes the host's parts), in vanilla's order (`CCCreature::Update` 0x006BE4B0), as its turn
 //! ([`paragon_core::world_update::Turn`], decided once at the head) says: nothing at all where the update returns at its head,
 //! else:
@@ -104,7 +104,7 @@ struct Host<'a> {
     ground: Option<&'a crate::movement::ground::Ground>,
     /// The placeables' scene where the level has no shapes (ground.rs `sight`).
     placeables: Option<&'a crate::movement::ground::Ground>,
-    doors: &'a [paragon_core::room_rules::Door],
+    doors: &'a [paragon_core::world::rooms::Door],
     grid: Option<&'a crate::movement::walk::Grid>,
     playing: Option<i32>,
 }
@@ -112,22 +112,22 @@ struct Host<'a> {
 impl CreatureHost for Host<'_> {
     // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear where the level has no
     // collision.
-    fn views(&self, world: &paragon_core::World, a: u32, b: u32) -> bool {
+    fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         self.ground.is_none_or(|g| g.views(world, a, b))
     }
     // The rooms a creature's room sees (ground.rs `rooms_seen`); every room where the level has no collision.
-    fn rooms_seen(&self, world: &paragon_core::World, id: u32) -> paragon_core::RoomMask {
+    fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> paragon_core::world::rooms::RoomMask {
         self.ground
-            .map_or(paragon_core::RoomMask::ALL, |g| g.rooms_seen(world, id))
+            .map_or(paragon_core::world::rooms::RoomMask::ALL, |g| g.rooms_seen(world, id))
     }
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0, at
     // 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was perceived, and
     // the party tried and failed to reach it for ever). A level with no shapes of its own has the placeables' scene, which
     // the ray alone is cast through (ground.rs `sight`); its rooms are not walked, as before.
-    fn sees(&self, world: &paragon_core::World, a: u32, b: u32) -> bool {
+    fn sees(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         match self.ground {
             Some(g) => {
-                let blocked = |x: i32, y: i32| paragon_core::room_rules::pair_blocked(self.doors, x, y);
+                let blocked = |x: i32, y: i32| paragon_core::world::rooms::pair_blocked(self.doors, x, y);
                 g.walks(world, a, b, &blocked) && g.sees(world, a, b)
             }
             None => self.placeables.is_none_or(|p| p.sees(world, a, b)),
@@ -156,14 +156,14 @@ impl CreatureHost for Host<'_> {
 
 impl Core<'_, '_> {
     /// The doors registered in the hero's area, which the room walk of perception's sight passes through.
-    fn doors(&mut self) -> Vec<paragon_core::room_rules::Door> {
+    fn doors(&mut self) -> Vec<paragon_core::world::rooms::Door> {
         let world = &self.world.0;
         let hero_area = world.get(world.hero()).map(|h| h.area);
         world
             .ids()
             .into_iter()
             .filter_map(|id| world.get(id))
-            .filter(|o| o.kind == paragon_core::ObjectType::Placeable && Some(o.area) == hero_area)
+            .filter(|o| o.kind == paragon_core::world::ObjectType::Placeable && Some(o.area) == hero_area)
             .filter_map(|o| crate::world::rooms::door_of(o, &self.install.0, &mut self.door_kinds))
             .collect()
     }
@@ -175,8 +175,14 @@ impl Core<'_, '_> {
     }
 
     /// A part of a creature's turn run with the world's functions, its scripts traced.
-    fn turn(&mut self, part: impl FnOnce(&mut paragon_core::Functions<'_>, &mut paragon_core::Dispatched)) {
-        let mut done = paragon_core::Dispatched::default();
+    fn turn(
+        &mut self,
+        part: impl FnOnce(
+            &mut paragon_core::scripting::functions::Functions<'_>,
+            &mut paragon_core::scripting::events::Dispatched,
+        ),
+    ) {
+        let mut done = paragon_core::scripting::events::Dispatched::default();
         with_functions(
             &mut self.world,
             &self.install.0,
@@ -199,7 +205,7 @@ fn creature_update(
     world: &mut World,
     core: &mut SystemState<Core>,
     frame: &paragon_core::frame::Frame,
-    doors: &[paragon_core::room_rules::Door],
+    doors: &[paragon_core::world::rooms::Door],
     entities: &std::sync::Arc<HashMap<u32, Vec<Entity>>>,
     id: u32,
     owed: Option<&paragon_core::frame::Owed>,
@@ -294,7 +300,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
             c.world.0.slice.set_profiling(true);
         }
         let doors = c.doors();
-        let ms = c.time.delta_secs() * paragon_core::ai_slice::MS_PER_SECOND;
+        let ms = c.time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
         let mode = c.world.0.interface.game_mode;
         let host = Host {
             ground: c.ground.as_deref(),
@@ -308,8 +314,8 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         let frame = paragon_core::frame::begin(
             &mut c.world.0,
             ms,
-            mode == paragon_core::GameMode::Loading,
-            mode != paragon_core::GameMode::Dialog,
+            mode == paragon_core::gui::GameMode::Loading,
+            mode != paragon_core::gui::GameMode::Dialog,
             &host,
         );
         (frame, doors)
@@ -337,14 +343,14 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
     }
     loop {
         let mut c = core.get_mut(world).expect("the world pass's resources");
-        let Some(id) = paragon_core::ai_slice::next_creature(&mut c.world.0) else {
+        let Some(id) = paragon_core::ai::ai_slice::next_creature(&mut c.world.0) else {
             break;
         };
         // A placeable, a trigger, an area of effect or an item a script gave a level: its own update, with no host part.
         if c.world
             .0
             .get(id)
-            .is_some_and(|o| o.kind != paragon_core::ObjectType::Creature)
+            .is_some_and(|o| o.kind != paragon_core::world::ObjectType::Creature)
         {
             c.turn(|f, done| paragon_core::frame::object_update(f, &frame, id, done));
             core.apply(world);

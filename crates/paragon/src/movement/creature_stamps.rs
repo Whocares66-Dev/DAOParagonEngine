@@ -28,15 +28,15 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::ToCore;
 use crate::world::level::Walker;
 use bevy::prelude::*;
-use paragon_core::Data;
-use paragon_core::movement::walkgrid::CreatureStamp;
+use paragon_core::ai::movement::walkgrid::CreatureStamp;
+use paragon_core::world::game::Data;
 use std::collections::{HashMap, HashSet};
 
 /// The DecayBehaviour whose corpse keeps its obstacle: the death hook skips `LiftObstacle` for it (`CMP EAX, 2` at 0x006B3647).
 const DECAY_KEPT: i32 = 2;
 
 /// The `ghost` state a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
-pub fn is_ghost(o: &paragon_core::Object) -> bool {
+pub fn is_ghost(o: &paragon_core::world::Object) -> bool {
     o.state.get("ghost").is_some_and(|&g| g != 0)
 }
 
@@ -78,12 +78,12 @@ pub fn sync(
     for (object, mut walker) in &mut creatures {
         let id = object.0;
         let Some(o) = world.0.get(id) else { continue };
-        if o.kind != paragon_core::ObjectType::Creature {
+        if o.kind != paragon_core::world::ObjectType::Creature {
             continue;
         }
         seen.insert(id);
         let row = *rows.entry(o.appearance).or_insert_with(|| Row {
-            personal_space: paragon_core::per_space_of(Some(&data), o.appearance),
+            personal_space: paragon_core::game::combat::attack::per_space_of(Some(&data), o.appearance),
             decay: data.decay_behaviour(o.appearance).unwrap_or(0),
         });
         let position = Vec2::new(o.position.x, o.position.y);
@@ -96,7 +96,7 @@ pub fn sync(
             .is_some_and(|w| std::mem::take(&mut w.bypass_change_detection().obstacle_due));
         // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook (`SEffectsHolder_OnDeath` 0x006B3620,
         // `LiftObstacle`); INFERRED (#169): that a later move of it places none, as a dead creature's.
-        let playing_dead = paragon_core::has_simulate_death(o);
+        let playing_dead = paragon_core::game::effects::death::has_simulate_death(o);
         let lying = dead || playing_dead;
         // The stamp `PlaceObstacle` (0x006A3BC0) would place now: its place, its ghost flag, soft while it walks or runs.
         let stands = CreatureStamp {

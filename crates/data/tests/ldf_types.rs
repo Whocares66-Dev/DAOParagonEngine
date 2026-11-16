@@ -7,7 +7,14 @@
 //! name (`-- --nocapture`). Skipped where there is no install (PARAGON_GAME names another).
 
 use daolib_sys::{Index, LdfFunction, ldf_functions};
-use paragon_core::{Engine, Functions, Host, Machine, ObjectType, Value, World, arity_of};
+use paragon_core::{
+    scripting::{
+        functions::{Functions, arity_of},
+        machine::{Host, Machine},
+        value::{Engine, Value},
+    },
+    world::{ObjectType, World},
+};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -104,7 +111,7 @@ impl Declared {
             Self::Object => vec![Value::Object(if valid {
                 creature
             } else {
-                paragon_core::OBJECT_INVALID
+                paragon_core::scripting::value::OBJECT_INVALID
             })],
             Self::Vector => vec![Value::Float(0.0); 3],
             Self::Resource => vec![Value::Resource(text.into())],

@@ -88,7 +88,7 @@ pub fn parameter_values(
     let mut filled = std::collections::HashSet::new();
     for p in pass.iter().filter(|p| !p.internal) {
         let name = p.name.to_ascii_lowercase();
-        let own = paragon_core::material_instance::has_float_parameter(
+        let own = paragon_core::rendering::material_instance::has_float_parameter(
             object
                 .iter()
                 .filter(|o| o.kind.eq_ignore_ascii_case(&p.kind))
@@ -102,7 +102,7 @@ pub fn parameter_values(
             values.insert(name, p.unset.clone());
         }
     }
-    let provided = paragon_core::material_instance::apply_pass_parameters(
+    let provided = paragon_core::rendering::material_instance::apply_pass_parameters(
         true,
         pass,
         |p| {
@@ -1361,9 +1361,9 @@ impl Material for DaoCharacter {
     }
 }
 
-/// Reads a material object's "x y z w" vector parameter ([`paragon_core::material_instance::vector`]).
+/// Reads a material object's "x y z w" vector parameter ([`paragon_core::rendering::material_instance::vector`]).
 pub fn vector(value: &str) -> Option<Vec4> {
-    paragon_core::material_instance::vector(value).map(Vec4::from_array)
+    paragon_core::rendering::material_instance::vector(value).map(Vec4::from_array)
 }
 
 /// A particle vertex's TEXCOORD0.zw: the particle's frame (a share of its contact sheet's frames)
