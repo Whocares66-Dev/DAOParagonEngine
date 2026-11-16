@@ -58,7 +58,8 @@ use paragon_core::input::cursor::{
 use paragon_core::input::cursor::{STANDARD, set_cursor};
 use std::collections::HashMap;
 
-/// The names `LoadCursors` (0x004158C0) loads, in its order (the strings at 0x00AE0218..0x00AE0540).
+/// The names `LoadCursors` (0x004158C0) loads, in its order (the strings at 0x00AE0744 down to 0x00AE0238, each
+/// with its ".cur", which the map's names leave off).
 const NAMES: [&str; 69] = [
     "area_transition",
     "area_transition_pressed",
@@ -629,6 +630,64 @@ mod tests {
         assert_eq!(set(&mut cursors, "hand"), None);
         assert_eq!(set(&mut cursors, "attack"), None);
         assert_eq!(set(&mut cursors, STANDARD), None);
+    }
+
+    /// Every name of `LoadCursors`' list as a readable file, plus `extra`.
+    fn every_cursor_file_and(extra: &[(&str, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = NAMES.iter().map(|n| (format!("{n}.cur"), two_by_two_cur())).collect();
+        files.extend(extra.iter().map(|(n, b)| (n.to_string(), b.clone())));
+        files
+    }
+
+    fn loaded_names(tag: &str, files: &[(String, Vec<u8>)]) -> Vec<String> {
+        let files: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, b)| (n.as_str(), b.clone())).collect();
+        let app = loaded_from(tag, &files);
+        let mut names: Vec<String> = app.world().resource::<Cursors>().by_name.keys().cloned().collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// 0x004158C0 loads exactly its 69 names (0x00AE0744 down to 0x00AE0238), each through 0x00415740: a `.cur` in the
+    /// folder that is not on the list is not loaded.
+    #[test]
+    fn load_cursors_0x004158c0_loads_exactly_its_list() {
+        let files = every_cursor_file_and(&[("extra.cur", two_by_two_cur())]);
+        let names = loaded_names("list", &files);
+        let mut want: Vec<String> = NAMES.iter().map(|n| n.to_ascii_lowercase()).collect();
+        want.sort_unstable();
+        assert_eq!(names.len(), 69);
+        assert_eq!(names, want);
+    }
+
+    /// 0x004158C0 calls 0x00415740 for each name whatever the last did: a missing file and an unreadable one leave only
+    /// their own names out.
+    #[test]
+    fn load_cursors_0x004158c0_goes_on_past_a_file_that_fails() {
+        let mut files = every_cursor_file_and(&[]);
+        files.retain(|(n, _)| n != "dragging.cur");
+        files[0].1 = vec![1, 2, 3];
+        let names = loaded_names("fail", &files);
+        assert_eq!(names.len(), 67);
+        assert!(!names.iter().any(|n| n == "dragging" || n == "area_transition"));
+        assert!(names.iter().any(|n| n == "area_transition_pressed"));
+        assert!(names.iter().any(|n| n == "hidden_cursor"));
+    }
+
+    /// 0x004158C0's mixed-case names (target_creatureLock 0x00AE0354, target_creatureLock_pressed 0x00AE0334) go into
+    /// the map lower-cased by 0x00415740, so `SetCursorByName` 0x00415490 finds them by any case.
+    #[test]
+    fn load_cursors_0x004158c0_maps_its_mixed_case_names_lower_cased() {
+        let files: Vec<(&str, Vec<u8>)> = vec![
+            ("target_creatureLock.cur", two_by_two_cur()),
+            ("target_creatureLock_pressed.cur", two_by_two_cur()),
+        ];
+        let mut app = loaded_from("mixed", &files);
+        let mut cursors = app.world_mut().remove_resource::<Cursors>().unwrap();
+        let mut names: Vec<&str> = cursors.by_name.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["target_creaturelock", "target_creaturelock_pressed"]);
+        assert_eq!(set(&mut cursors, "target_creatureLock_pressed"), Some((1, 0)));
+        assert_eq!(set(&mut cursors, "TARGET_CREATURELOCK"), Some((1, 0)));
     }
 
     /// The install's own, where this machine has it: every name loads, 32 x 32.
