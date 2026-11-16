@@ -598,7 +598,8 @@ mod tests {
     }
 
     /// 0x00A3C61F..0x00A3C645: type 1 is one octave with roughness 0: the coarse values of the octave seeded by the first
-    /// draw after srand(seed), sample 0 the first of them; the roughness is not read.
+    /// draw after srand(seed), sample 0 the first of them. The call passes 0 octaves (0x00A3C633) and the constant 0 as the
+    /// roughness (FLDZ at 0x00A3C635) in place of the action's, so two roughnesses give the same table.
     #[test]
     fn make_noise_0x00a3c530_type_1_is_one_octave_ignoring_the_roughness() {
         let table = noise(2.0, 7, 1.0, 1, false, 0.3, 0.0, 0.0).expect("smooth");
