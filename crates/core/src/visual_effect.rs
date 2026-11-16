@@ -172,16 +172,55 @@ pub fn update_float_controller(
     value
 }
 
+/// `Animation::AccumulateWeightedRotation` (0x00811130): the accumulated rotation at its total weight and a new one at
+/// its weight make their running mean, `slerp(acc, q, w / (W + w))` (`Quaternion::Slerp` 0x004CBC10), and the total
+/// becomes `W + w`. The exe takes 1 / (W + w) by `RCPSS` with a Newton step, the processor's estimate; the exact value is
+/// used here.
+fn accumulate_weighted_rotation(acc: Quat, total: &mut f32, q: Quat, w: f32) -> Quat {
+    *total += w;
+    acc.slerp(q, w / *total)
+}
+
+/// `Animation::UpdateRotationController` (0x00545020), one rotation channel: `normal` is the normal tree's blend
+/// (`BlendTreeRotation` 0x00544700), and the override and additive lists' entries are (rotation, weight) of each clip
+/// that keys the channel. The override entries of a weight above 0 make their running mean `Qo` of total `Wo` from no
+/// turn (`BlendRotations` 0x00544510, `GetNeutralRotation` 0x008112E0); at `Wo` of 1 or more `Qo` is the rotation, else
+/// the normal blend and `Qo` are meant at 1 - `Wo` and `Wo` (0x00811130 at 0x00545100, so `slerp(Qn, Qo, Wo)`), the
+/// normal blend alone with no override. Each additive entry of a weight above 0 then turns it on its left by its key from
+/// no turn by its weight, `slerp(I, q, w) * Q` (`ApplyAdditiveRotation` 0x00544620, `ComposeAdditiveRotation`
+/// 0x008111E0).
+pub fn update_rotation_controller(
+    normal: Quat,
+    overrides: impl IntoIterator<Item = (Quat, f32)>,
+    additive: impl IntoIterator<Item = (Quat, f32)>,
+) -> Quat {
+    let (mut over, mut total) = (Quat::IDENTITY, 0.0);
+    for (q, w) in overrides.into_iter().filter(|&(_, w)| w > 0.0) {
+        over = accumulate_weighted_rotation(over, &mut total, q, w);
+    }
+    let mut value = if total >= 1.0 {
+        over
+    } else if total > 0.0 {
+        accumulate_weighted_rotation(normal, &mut (1.0 - total), over, total)
+    } else {
+        normal
+    };
+    for (q, w) in additive.into_iter().filter(|&(_, w)| w > 0.0) {
+        value = Quat::IDENTITY.slerp(q, w) * value;
+    }
+    value
+}
+
 /// A bound channel's value this frame from the active clips (heaviest last), each as its value where it keys the
-/// channel, its weight and its list. The normal tree is their weighted mean (0x00544410), a clip that does not key the
-/// channel counting as its `rest`, as nothing active does. A float channel's lanes are each the float controller's
-/// ([`update_float_controller`], 0x00544F30), its override and additive clips over the normal tree's: the vec3 and vec4
-/// controllers (0x00544E20, 0x00545170) are the same steps with each lane meant alone (0x00811030, 0x00810F40). A
-/// rotation's keeps every clip in the tree's mean: its controller (0x00545020) is not this rule.
+/// channel, its weight and its list. The normal tree is the normal clips' weighted mean (0x00544410, a rotation's
+/// 0x00544700), a clip that does not key the channel counting as its `rest`, as nothing active does. A float channel's
+/// lanes are each the float controller's ([`update_float_controller`], 0x00544F30), its override and additive clips over
+/// the normal tree's: the vec3 and vec4 controllers (0x00544E20, 0x00545170) are the same steps with each lane meant
+/// alone (0x00811030, 0x00810F40). A rotation's is the rotation controller's ([`update_rotation_controller`],
+/// 0x00545020) over the normal tree's.
 pub fn channel_value(parameter: u32, rest: [f32; 4], active: &[(Option<[f32; 4]>, f32, Sampling)]) -> [f32; 4] {
-    let rotation = matches!(parameter, tag::ROTATION | tag::GOB_ROTATION);
     let (mut normal, mut total) = (rest, 0.0);
-    for &(v, w, _) in active.iter().filter(|a| rotation || a.2 == Sampling::Normal) {
+    for &(v, w, _) in active.iter().filter(|a| a.2 == Sampling::Normal) {
         let v = v.unwrap_or(rest);
         normal = if total > 0.0 {
             blend_value(parameter, normal, v, total, w)
@@ -190,8 +229,19 @@ pub fn channel_value(parameter: u32, rest: [f32; 4], active: &[(Option<[f32; 4]>
         };
         total += w;
     }
-    if rotation {
-        return normal;
+    if matches!(parameter, tag::ROTATION | tag::GOB_ROTATION) {
+        let list = |sampling: Sampling| {
+            active
+                .iter()
+                .filter(move |a| a.2 == sampling)
+                .filter_map(|&(v, w, _)| v.map(|v| (Quat::from_array(v), w)))
+        };
+        return update_rotation_controller(
+            Quat::from_array(normal),
+            list(Sampling::Override),
+            list(Sampling::Additive),
+        )
+        .to_array();
     }
     let list = |sampling: Sampling, lane: usize| {
         active
@@ -1099,5 +1149,124 @@ mod tests {
         let active = [(lane(3.0), 1.0, Sampling::Normal), (lane(9.0), 1.0, Sampling::Normal)];
         let v = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
         assert!((v[0] - 6.0).abs() < MEAN_NEAR, "{v:?}");
+    }
+
+    /// How near the exe's slerp, made of its own sine and arc tangent (0x004CB3E0, 0x004CB930), is held to the turn.
+    const TURN_NEAR: f32 = 1e-2;
+
+    /// A turn of `angle` radians about z: turns about one axis slerp as their angles mix.
+    fn turn(angle: f32) -> Quat {
+        Quat::from_rotation_z(angle)
+    }
+
+    /// No entries for either list of the rotation controller.
+    fn no_turns() -> std::iter::Empty<(Quat, f32)> {
+        std::iter::empty()
+    }
+
+    /// Whether two rotations are the same turn, a quaternion and its negation being one.
+    fn same_turn(a: Quat, b: Quat) -> bool {
+        let (a, b) = (a.to_array(), b.to_array());
+        let near = |sign: f32| (0..4).all(|i| (a[i] - sign * b[i]).abs() < TURN_NEAR);
+        near(1.0) || near(-1.0)
+    }
+
+    /// `UpdateRotationController` (0x00545020) with no override and no additive entry is the normal tree's blend
+    /// (0x00544700); with no normal clip, or one that does not key the channel, the tree is the channel's rest (0x00544700
+    /// copies `this` into its output first).
+    #[test]
+    fn update_rotation_controller_0x00545020_without_overrides_is_the_normal_blend() {
+        assert_eq!(update_rotation_controller(turn(0.6), no_turns(), no_turns()), turn(0.6));
+        let rest = turn(0.3).to_array();
+        assert_eq!(channel_value(tag::ROTATION, rest, &[]), rest);
+        assert_eq!(
+            channel_value(tag::ROTATION, rest, &[(None, 1.0, Sampling::Normal)]),
+            rest
+        );
+        let active = [
+            (Some(turn(0.2).to_array()), 1.0, Sampling::Normal),
+            (Some(turn(1.0).to_array()), 3.0, Sampling::Normal),
+        ];
+        let v = Quat::from_array(channel_value(tag::GOB_ROTATION, rest, &active));
+        assert!(same_turn(v, turn(0.8)), "{v:?}");
+    }
+
+    /// The override entries above 0 make a running weighted mean from no turn (`BlendRotations` 0x00544510 through
+    /// 0x00811130: slerp(acc, q, w / (W + w))), the first entry replacing the no turn outright; one at 0 or below is skipped.
+    #[test]
+    fn update_rotation_controller_0x00545020_means_the_override_entries_above_0() {
+        let v = update_rotation_controller(turn(2.0), [(turn(0.4), 1.0), (turn(1.0), 2.0)], no_turns());
+        assert!(same_turn(v, turn(0.8)), "{v:?}");
+        let skipped = [(turn(0.4), 1.0), (turn(2.5), 0.0), (turn(-2.0), -1.0), (turn(1.0), 2.0)];
+        let v = update_rotation_controller(turn(2.0), skipped, no_turns());
+        assert!(same_turn(v, turn(0.8)), "{v:?}");
+    }
+
+    /// At an override total of 1 or more the override mean is the rotation, the normal blend left out (0x005450AB to
+    /// 0x005450B6, the jump to 0x00545107).
+    #[test]
+    fn update_rotation_controller_0x00545020_at_override_weight_1_or_more_is_the_override_alone() {
+        let v = update_rotation_controller(turn(2.0), [(turn(0.4), 1.0)], no_turns());
+        assert!(same_turn(v, turn(0.4)), "{v:?}");
+        let v = update_rotation_controller(turn(2.0), [(turn(0.2), 0.75), (turn(0.6), 0.75)], no_turns());
+        assert!(same_turn(v, turn(0.4)), "{v:?}");
+    }
+
+    /// Below 1 the normal blend and the override mean are meant at 1 - Wo and Wo (0x005450E1 to 0x00545100, 0x00811130
+    /// with a total of 1 - Wo): slerp(Qn, Qo, Wo).
+    #[test]
+    fn update_rotation_controller_0x00545020_below_1_slerps_the_override_by_its_weight() {
+        let v = update_rotation_controller(turn(1.0), [(turn(0.2), 0.25)], no_turns());
+        assert!(same_turn(v, turn(0.8)), "{v:?}");
+        let v = update_rotation_controller(turn(1.0), [(turn(0.0), 0.25), (turn(0.4), 0.25)], no_turns());
+        assert!(same_turn(v, turn(0.6)), "{v:?}");
+    }
+
+    /// Each additive entry above 0 turns the rotation on its left by its key from no turn by its weight, after the
+    /// override step, on whichever rotation that gave (`ApplyAdditiveRotation` 0x00544620, `ComposeAdditiveRotation`
+    /// 0x008111E0: slerp(I, q, w) * Q); one at 0 or below adds nothing.
+    #[test]
+    fn update_rotation_controller_0x00545020_turns_the_additive_entries_on_the_left_after() {
+        let pose = Quat::from_rotation_y(0.6);
+        let key = Quat::from_rotation_x(0.8);
+        let v = update_rotation_controller(pose, no_turns(), [(key, 1.0)]);
+        assert!(same_turn(v, key * pose), "{v:?}");
+        assert!(!same_turn(v, pose * key), "the order matters for these two");
+        let v = update_rotation_controller(pose, no_turns(), [(key, 0.5), (key, 0.0), (key, -1.0)]);
+        assert!(same_turn(v, Quat::from_rotation_x(0.4) * pose), "{v:?}");
+        let second = Quat::from_rotation_z(0.5);
+        let v = update_rotation_controller(pose, no_turns(), [(key, 1.0), (second, 1.0)]);
+        assert!(same_turn(v, second * key * pose), "in their order: {v:?}");
+        let v = update_rotation_controller(pose, [(turn(0.4), 1.0)], [(key, 1.0)]);
+        assert!(same_turn(v, key * turn(0.4)), "on the override's rotation: {v:?}");
+        let v = update_rotation_controller(turn(1.0), [(turn(0.2), 0.25)], [(key, 1.0)]);
+        assert!(same_turn(v, key * turn(0.8)), "on the blend's rotation: {v:?}");
+    }
+
+    /// An override or additive clip that does not key the rotation adds nothing (the track checks in 0x00544510 and
+    /// 0x00544620), where a normal clip that does not key it counts as the channel's rest (0x00544700).
+    #[test]
+    fn a_rotation_unkeyed_by_an_override_or_additive_clip_is_the_normal_blend() {
+        let active = [
+            (Some(turn(0.6).to_array()), 1.0, Sampling::Normal),
+            (None, 1.0, Sampling::Override),
+            (None, 1.0, Sampling::Additive),
+        ];
+        let v = Quat::from_array(channel_value(tag::ROTATION, turn(2.0).to_array(), &active));
+        assert!(same_turn(v, turn(0.6)), "{v:?}");
+    }
+
+    /// Through `channel_value`: a rotation's override clip is not in the normal tree's mean but slerped over it by its
+    /// weight, and the additive clip turns the result on its left (0x00545020), not a mean of every clip.
+    #[test]
+    fn a_rotation_channel_takes_the_rotation_controllers_rule() {
+        let key = Quat::from_rotation_x(0.8);
+        let active = [
+            (Some(turn(1.0).to_array()), 1.0, Sampling::Normal),
+            (Some(turn(0.0).to_array()), 0.5, Sampling::Override),
+            (Some(key.to_array()), 1.0, Sampling::Additive),
+        ];
+        let v = Quat::from_array(channel_value(tag::ROTATION, turn(2.0).to_array(), &active));
+        assert!(same_turn(v, key * turn(0.5)), "{v:?}");
     }
 }
