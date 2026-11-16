@@ -245,7 +245,9 @@ pub fn wants_substeps(player_118: bool, player_11e: bool) -> bool {
 
 /// The times `Actor::CollectStepTimes` (0x007D8B00, 0x007D8D9A..0x007D8E8A) adds for one action that wants substeps while the
 /// player is seeking (state 5): from `prev` rounded to the 1/30 s grid (stepped up while still below `prev`), each time below
-/// `time`, each added to the step's times where not there already (the caller's test). The first step (no time before) has none.
+/// `time`, each added to the step's times where not there already (the caller's test). A cut's first step, whose window is its time
+/// alone ([`step_window_start`]), has none: no grid time on or after `prev` is below `time`. `prev` is always a number in play
+/// (`t - dt`); one that is not gives none here, where the exe's loop would not end.
 pub fn seek_substeps(prev: f32, time: f32) -> Vec<f32> {
     let mut out = Vec::new();
     if !prev.is_finite() {
