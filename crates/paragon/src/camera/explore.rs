@@ -20,8 +20,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{
-    FOV_CLOSE, FOV_TACTICAL, View, Watched, ZoomInput, read_input_edge_pan, read_input_pan, read_input_rate,
-    read_input_tilt, read_input_zoom, tactical_step, wheel_notch,
+    View, Watched, ZoomInput, read_input_edge_pan, read_input_pan, read_input_rate, read_input_tilt, read_input_zoom,
+    tactical_step, wheel_notch,
 };
 use paragon_core::input::tables::NumberedInput;
 
@@ -344,8 +344,8 @@ pub(crate) fn place(
     let height = game.get_pivot_offset();
     let radius = game.get_orbit_radius();
     let pitch = game.pitch;
-    // `UpdateFieldOfView` (0x0076F120): 60 in the close view, blended to 42.5 in the band by the view blend.
-    let fov = (FOV_CLOSE + (FOV_TACTICAL - FOV_CLOSE) * t).to_radians();
+    // The rig's field of view, as `UpdateFieldOfView` (0x0076F120, in `Camera::zoom_frame`) set it this frame.
+    let fov = game.fov.to_radians();
     let size = windows
         .iter()
         .next()

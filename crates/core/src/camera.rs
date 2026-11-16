@@ -38,7 +38,9 @@ pub const RESET_PITCH: f32 = 85.0;
 /// `CameraControllerExplore::s_tacticalPivotHeight` (0x00C0E028): the pivot's height over the focus at the tactical view,
 /// which `GetPivotOffset` (0x0076F6C6) blends the creature's toward in the band.
 pub const TACTICAL_HEIGHT: f32 = 1.8;
+/// `CameraControllerExplore::s_closeFieldOfView` (0x00C0E000): the close view's vertical field of view, degrees.
 pub const FOV_CLOSE: f32 = 60.0;
+/// `CameraControllerExplore::s_tacticalFieldOfView` (0x00C0E004): the tactical view's vertical field of view, degrees.
 pub const FOV_TACTICAL: f32 = 42.5;
 /// The area camera's near plane (`SceneCamera` creation, 0x0040AE60, through `SceneCamera::SetNearFar` 0x00537780 and
 /// `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750).
@@ -689,6 +691,9 @@ pub struct Camera {
     pub trail: Trail,
     /// This frame's turn of the orbit (the yaw's change [`Camera::orbit_frame`] made), which the trail adds to its own.
     pub turned: f32,
+    /// The rig's vertical field of view (`CameraRig` +0xA0), degrees, as the explore update last set it
+    /// ([`Camera::update_field_of_view`], 0x0076F120, through `CameraRig::SetFOV` 0x006C4B20 with 0 seconds).
+    pub fov: f32,
 }
 
 /// The rig's trail behind a creature that walks a click's path (`CameraRig::UpdateOrbit` 0x006C2C20, its tail at 0x006C2F2E).
@@ -815,6 +820,8 @@ impl Default for Camera {
             focus: None,
             trail: Trail::default(),
             turned: 0.0,
+            // What `UpdateFieldOfView` (0x0076F120) gives at the starting zoom of 1, the close view's.
+            fov: FOV_CLOSE,
         }
     }
 }
@@ -844,6 +851,20 @@ impl Camera {
     /// other way, toward the close view, only scales the sideways term `UpdateFocus` multiplies by the unwritten zero).
     pub fn toward_tactical(&self) -> f32 {
         get_view_blend(self.zoom)
+    }
+
+    /// `CameraControllerExplore::UpdateFieldOfView` (0x0076F120): the rig's field of view ([`Camera::fov`]) set at once
+    /// (`CameraRig::SetFOV` 0x006C4B20, 0 seconds). At or above [`CLOSE_VIEW_ZOOM`] of the eased zoom it is [`FOV_CLOSE`]
+    /// (the `FCOMPP` at 0x0076F137, `TEST AH,0x41`); under it, or for a NaN, it is `(1 - t) x FOV_CLOSE + FOV_TACTICAL x t`,
+    /// `t` being `GetViewBlend(true)` ([`get_view_blend`], 0 for a NaN), worked wide and rounded once to a float
+    /// (0x0076F17A..0x0076F194).
+    pub fn update_field_of_view(&mut self) {
+        self.fov = if self.zoom >= CLOSE_VIEW_ZOOM {
+            FOV_CLOSE
+        } else {
+            let t = f64::from(get_view_blend(self.zoom));
+            ((1.0 - t) * f64::from(FOV_CLOSE) + f64::from(FOV_TACTICAL) * t) as f32
+        };
     }
 
     /// `ClearPan` (0x0076EC00): no pan. It writes the drag offset (+0xF0..+0xF8) and the pan (+0x100..+0x108) and nothing
@@ -976,6 +997,8 @@ impl Camera {
         if keep && self.pitch_kept.is_none() {
             self.pitch_kept = Some((f64::from(self.pitch) * DEGREES_PER_RADIAN) as f32);
         }
+        // `UpdateFieldOfView`, the switch's last call (0x0076FCC9): it reads the eased zoom before this frame's ease.
+        self.update_field_of_view();
         // `UpdatePitch` is the switch's own call (0x0076FCC2), before the base update's input: it reads the blocked flag
         // (+0x9E) as the input's `OnZoomChanged` has not yet set it this frame.
         let blocked = self.view_blocked;
@@ -9867,6 +9890,94 @@ mod tests {
         assert_eq!(pixel_aspect((1280, 1024), (1200, 1000), true, false), 1.0);
         let stretched = pixel_aspect((1920, 1080), (1024, 768), true, false);
         assert!((stretched - (16.0 / 9.0) / (4.0 / 3.0)).abs() < 1e-4);
+    }
+
+    /// A camera at the eased zoom `zoom`, its field of view set by `UpdateFieldOfView` (0x0076F120).
+    fn fov_at(zoom: f32) -> f32 {
+        let mut cam = Camera {
+            zoom,
+            fov: -1.0,
+            ..Camera::default()
+        };
+        cam.update_field_of_view();
+        cam.fov
+    }
+
+    /// 0x0076F137..0x0076F157: at or above `s_closeViewZoom` (0x00C0DFFC) of the eased zoom, the close field of view
+    /// (0x00C0E000), the threshold itself included (C3 alone, odd parity, no jump).
+    #[test]
+    fn update_field_of_view_0x0076f120_is_the_close_one_from_the_close_view_zoom() {
+        for zoom in [CLOSE_VIEW_ZOOM, 0.75, 1.0] {
+            assert_eq!(fov_at(zoom), FOV_CLOSE, "zoom {zoom}");
+        }
+    }
+
+    /// 0x0076F163..0x0076F194: under the close view's zoom, (1 - t) x 60 + 42.5 x t with t `GetViewBlend(true)`, worked
+    /// wide and rounded once to a float. At zoom 0, t = 1 - 1 / 1.5 = 1/3.
+    #[test]
+    fn update_field_of_view_0x0076f120_blends_close_to_tactical_by_the_view_blend() {
+        for zoom in [0.0, -0.5, 0.25, 0.49] {
+            let t = f64::from(get_view_blend(zoom));
+            let want = ((1.0 - t) * f64::from(FOV_CLOSE) + f64::from(FOV_TACTICAL) * t) as f32;
+            assert_eq!(fov_at(zoom), want, "zoom {zoom}");
+        }
+        assert!(
+            (fov_at(0.0) - (60.0 * 2.0 / 3.0 + 42.5 / 3.0)).abs() < 1e-4,
+            "{}",
+            fov_at(0.0)
+        );
+    }
+
+    /// At the tactical end (-1, t = 1) the tactical field of view (0x00C0E004); just under the close view's zoom, all but
+    /// the close one: no jump at the threshold.
+    #[test]
+    fn update_field_of_view_0x0076f120_ends_at_the_tactical_one_and_meets_the_close_one() {
+        assert_eq!(fov_at(-1.0), FOV_TACTICAL);
+        let under = fov_at(CLOSE_VIEW_ZOOM - 1e-4);
+        assert!(under < FOV_CLOSE && FOV_CLOSE - under < 0.01, "{under}");
+        // Down the band it only falls.
+        let fovs: Vec<f32> = [0.4, 0.0, -0.5, -1.0].iter().map(|&z| fov_at(z)).collect();
+        assert!(fovs.windows(2).all(|w| w[1] < w[0]), "{fovs:?}");
+    }
+
+    /// 0x0076F13E: a NaN zoom compares unordered (C3, C2 and C0, even parity), so the blend is taken; `GetViewBlend` gives 0
+    /// for it (0x0076EB3E), so the field of view is the close one.
+    #[test]
+    fn update_field_of_view_0x0076f120_a_nan_zoom_is_the_close_one() {
+        assert_eq!(fov_at(f32::NAN), FOV_CLOSE);
+    }
+
+    /// 0x0076F157 and 0x0076F19F: `SetFOV` with 0 seconds, so the field of view follows the zoom at once, with no lag: each
+    /// call is the zoom's own value, whatever the field of view was.
+    #[test]
+    fn update_field_of_view_0x0076f120_sets_at_once() {
+        let mut cam = Camera {
+            zoom: -1.0,
+            ..Camera::default()
+        };
+        cam.update_field_of_view();
+        assert_eq!(cam.fov, FOV_TACTICAL);
+        cam.zoom = 1.0;
+        cam.update_field_of_view();
+        assert_eq!(cam.fov, FOV_CLOSE);
+        cam.zoom = -1.0;
+        cam.update_field_of_view();
+        assert_eq!(cam.fov, FOV_TACTICAL);
+    }
+
+    /// `UpdateViewSwitch` (0x0076FCC9) calls it before the rig eases the zoom this frame: the frame's field of view is the
+    /// zoom's from before the ease.
+    #[test]
+    fn update_field_of_view_0x0076f120_reads_the_zoom_before_the_frames_ease() {
+        let mut cam = Camera {
+            zoom: 0.0,
+            setting: 1.0,
+            ..Camera::default()
+        };
+        cam.zoom_frame(NO_INPUT, None, 0.1);
+        assert!(cam.zoom > 0.0, "the zoom eased, {}", cam.zoom);
+        assert_eq!(cam.fov, fov_at(0.0));
+        assert_ne!(cam.fov, fov_at(cam.zoom));
     }
 }
 
