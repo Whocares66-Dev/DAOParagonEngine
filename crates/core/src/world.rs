@@ -5882,9 +5882,12 @@ mod tests {
     fn set_load_kind_0x006c63f0_only_the_kinds_0_and_1_end_the_load() {
         for (kind, ends) in [(0, true), (1, true), (6, false), (9, false), (100, false)] {
             let mut w = loading(2);
+            w.interface.loading_error = FAIL_CHARACTER;
             w.set_load_kind(kind);
             assert_eq!(w.interface.loading_kind, kind);
             assert_eq!(w.interface.loading.is_finished(), ends, "kind {kind}");
+            // The case writes the active byte alone: the state's error code (+0) stays.
+            assert_eq!(w.interface.loading_error, FAIL_CHARACTER, "kind {kind}");
         }
     }
 
@@ -5902,10 +5905,24 @@ mod tests {
     /// `SetLoadKind` (0x006C63F0) stores the kind (0x006C63F8) before its switch, whatever case takes it or none.
     #[test]
     fn set_load_kind_0x006c63f0_stores_every_kind() {
-        for kind in -1..=12 {
+        for kind in 0..=12 {
             let mut w = World::default();
             w.set_load_kind(kind);
             assert_eq!(w.interface.loading_kind, kind);
+        }
+    }
+
+    /// `SetLoadKind` (0x006C63F0) alone answers the fade for the kind 6 (`BeginFade`, the CALL at 0x006C64C4): no other
+    /// kind's case calls it, and a kind above 8 takes none.
+    #[test]
+    fn set_load_kind_0x006c63f0_runs_the_fade_for_the_kind_6_alone() {
+        for kind in 0..=12 {
+            let mut w = World::default();
+            assert_eq!(
+                w.set_load_kind(kind),
+                kind == crate::LoadKind::AreaLoadSteps as i32,
+                "kind {kind}"
+            );
         }
     }
 
