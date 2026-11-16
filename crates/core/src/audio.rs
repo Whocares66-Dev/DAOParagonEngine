@@ -6275,6 +6275,79 @@ mod tests {
         assert_eq!(names(&g), ("B", "b", "c"));
     }
 
+    // SoundManager::SetReverbPreset 0x005B7790 hands the name and time to the renderer's SetReverb (slot +0x38, call at
+    // 0x005B77C3): an area's cut (time 0) sends group 1's preset at once, a trigger's enter or leave (-1) fades to it.
+    #[test]
+    fn sound_manager_set_reverb_preset_gives_group_one_the_name_with_the_callers_time() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        g.set_reverb("hall", 0.0);
+        assert_eq!(g.name(1), "hall");
+        assert_eq!(g.last_set(1).apply, Some(ReverbApply::Now));
+        g.set_reverb("cave", -1.0);
+        assert_eq!(g.name(1), "cave");
+        assert_eq!(g.last_set(1).apply, Some(ReverbApply::Fade));
+        assert_eq!(g.fade_progress(1), Some(0.0));
+        g.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(g.fade_progress(1), Some(0.5));
+    }
+
+    // It returns the renderer's bool (0x005B77C5, 0x005B7836): true, group 1 being always set, whatever the name.
+    #[test]
+    fn sound_manager_set_reverb_preset_returns_true_when_group_one_is_set() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        assert!(g.set_reverb("hall", 0.0));
+        assert!(g.set_reverb("", -1.0));
+        assert!(g.set_reverb("b", -1.0));
+    }
+
+    // On success every live event's send is applied again (0x005B77F0..0x005B7825, ApplyReverbInstance 0x005B69D0): one
+    // with no preset of its own follows group 1, now holding the new name, and one whose preset a group holds stays there.
+    #[test]
+    fn sound_manager_set_reverb_preset_resends_every_event_by_the_new_groups() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        g.set_reverb("hall", 0.0);
+        assert_eq!(reverb_send("x/amb/wind", "", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("x/amb/drip", "hall", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("x/amb/drip", "b", false, &g), ReverbSend::Instance(1));
+        g.set_reverb("cave", -1.0);
+        assert_eq!(reverb_send("x/amb/wind", "", false, &g), ReverbSend::Instance(0));
+        // "hall" is held by no group now: the event falls back to group 1.
+        assert_eq!(reverb_send("x/amb/drip", "hall", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("x/amb/drip", "c", false, &g), ReverbSend::Instance(2));
+        // A dry event stays dry.
+        assert_eq!(reverb_send("x/music/theme", "", true, &g), ReverbSend::Dry);
+    }
+
+    // The swap SetReverb makes moves the events of the swapped names: group 1 takes "c" from group 3, which takes the
+    // configured old "a", so an event of "c" moves to instance 0 and one of "a" to instance 2.
+    #[test]
+    fn sound_manager_set_reverb_preset_moves_events_with_the_swapped_names() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        assert_eq!(reverb_send("x/amb/drip", "a", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("x/amb/drip", "c", false, &g), ReverbSend::Instance(2));
+        assert!(g.set_reverb("c", 0.0));
+        assert_eq!(names(&g), ("c", "b", "a"));
+        assert_eq!(reverb_send("x/amb/drip", "c", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("x/amb/drip", "a", false, &g), ReverbSend::Instance(2));
+        assert_eq!(reverb_send("x/amb/drip", "b", false, &g), ReverbSend::Instance(1));
+    }
+
+    // The name kept as the manager's current preset (+0x74, 0x005B782F) is the name group 1 holds after the call, a swap
+    // or a refill of groups 2 and 3 included.
+    #[test]
+    fn sound_manager_set_reverb_preset_keeps_the_name_group_one_holds() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        for name in ["c", "z", "b", "", "a"] {
+            assert!(g.set_reverb(name, -1.0));
+            assert_eq!(g.name(1), name);
+        }
+    }
+
     // SetReverbChannelGroupPreset 0x005C30A0: only groups 1 to 3 are taken (0 < index < size, 0x005C30C2/0x005C30C6);
     // group 0 and those past the last are refused and nothing changes.
     #[test]
