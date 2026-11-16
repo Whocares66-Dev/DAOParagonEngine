@@ -619,6 +619,61 @@ mod tests {
         assert_eq!(ids(&group), [1, 2]);
     }
 
+    /// `SetFadeState` (0x0046A430, 0x0046A44B..0x0046A457): a light fading out that is chosen again (state 3 to 1) takes a
+    /// time of a quarter second less the time it had run.
+    #[test]
+    fn set_fade_state_0x0046a430_out_to_in_takes_a_quarter_second_less_the_time_run() {
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0)], false, 0.0625);
+        assert_eq!((group.slots()[0].fade, group.slots()[0].time), (Fade::Out, 0.0625));
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        assert_eq!(group.slots()[0].fade, Fade::In);
+        assert_eq!(group.slots()[0].time, FADE_SECONDS - 0.0625);
+    }
+
+    /// 0x0046A441..0x0046A457: a light fading in that is dropped (state 1 to 3) likewise takes a quarter second less the
+    /// time it had run, so its weight goes on from where it had reached.
+    #[test]
+    fn set_fade_state_0x0046a430_in_to_out_takes_a_quarter_second_less_the_time_run() {
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 0.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.0);
+        // 0's fade ends past a quarter second, freeing its place: 1 fades in.
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.3);
+        assert_eq!((ids(&group), group.slots()[0].fade), (vec![1], Fade::In));
+        // 1 runs 0.0625 s in, then is dropped.
+        group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 0.0)], false, 0.0625);
+        let slot = group.slots()[0];
+        assert_eq!(slot.fade, Fade::Out);
+        assert_eq!(slot.time, FADE_SECONDS - 0.0625);
+        assert_eq!(slot.weight(), 0.0625 * FADE_RATE, "the weight it had reached fading in");
+    }
+
+    /// 0x0046A45D..0x0046A462: any other change (a full light dropped, state 2 to 3) starts the time at 0.
+    #[test]
+    fn set_fade_state_0x0046a430_full_to_out_starts_at_zero() {
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        assert_eq!(group.slots()[0].fade, Fade::Full);
+        group.choose_for(&[lamp(0, 0, 0.0)], false, 0.5);
+        assert_eq!((group.slots()[0].fade, group.slots()[0].time), (Fade::Out, 0.0));
+    }
+
+    /// 0x0046A451: the turned time is a plain subtraction, not clamped. Through `ChooseFor` a fade out is turned at the most
+    /// a quarter second in (`AdvanceFades` 0x0046AD90 drops it strictly past that first), which turns to exactly 0, a fade
+    /// in with weight 0.
+    #[test]
+    fn set_fade_state_0x0046a430_a_fade_turned_at_a_quarter_second_starts_at_zero() {
+        let mut group = LightGroup::new(1);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 0.0)], false, 0.0);
+        group.choose_for(&[lamp(0, 0, 1.0)], false, FADE_SECONDS);
+        let slot = group.slots()[0];
+        assert_eq!((slot.fade, slot.time, slot.weight()), (Fade::In, 0.0, 0.0));
+    }
+
     /// 0x00463E40 sorts by `LightBefore` (0x00461EB0): a marked light before any other whatever its Version or score, then
     /// the lower Version, then the higher score.
     #[test]
