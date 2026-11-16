@@ -154,8 +154,9 @@ fn instance_playing(creature: &EntityWorldMut) -> bool {
 /// `PlayVO` plays at 0, every bound bone; a cut's face at its `FaHeadMove` byte). The stop's second argument is set, so the
 /// voice attached to a face still playing (+0x10) is stopped (`SoundEventInstance::Stop` at 0x0084EE21): a cut's face, or
 /// another slot's voice, played over a voice's face silences that voice. A face of the same slot was stopped by its new
-/// line's `Speak` already ([`begin`]), its voice with it.
-pub fn play_animation(creature: &mut EntityWorldMut, face: FacePlay, level: i32) {
+/// line's `Speak` already ([`begin`]), its voice with it. With no `face` (its set has no such animation: `PlayAnim` fails,
+/// 0x0084F02D) the stop and the level still stand, and the player's face is left stopped.
+pub fn play_animation(creature: &mut EntityWorldMut, face: Option<FacePlay>, level: i32) {
     let playing = instance_playing(creature);
     let slot = creature.get::<FacePlay>().and_then(|p| p.slot);
     let mut stopped = false;
@@ -165,7 +166,14 @@ pub fn play_animation(creature: &mut EntityWorldMut, face: FacePlay, level: i32)
             world.write_message(Hush(slot));
         });
     }
-    creature.insert(face);
+    match face {
+        Some(face) => {
+            creature.insert(face);
+        }
+        None => {
+            creature.remove::<FacePlay>();
+        }
+    }
 }
 
 /// `FacialAnimationPlayer::StopAnimation` (0x0084EC40) on a creature, `rest` its first argument (+0x7D), then
@@ -318,12 +326,16 @@ impl FaceLookup<'_, '_> {
 
 /// A face animation by the name of its `.fxe`: a cut's ActionAnimateFace (its name is the line's, cutscene.rs's ANIMATE_FACE;
 /// played with [`play_animation`] at its `FaHeadMove` byte, 0 or 1; it never loops), whose clock is its first update's; with no
-/// such `.fxe`, or none of that exact name (`PlayAnim` 0x00A0C0A0 compares the names as they are, 0x00A0C304), nothing plays.
-pub fn named(install: &Index, name: &str) -> Option<FacePlay> {
+/// such `.fxe` none (the manager's set load, slot 0x20 at 0x007CEA0A, fails and the player is not asked). A set with no
+/// animation of that exact name (`PlayAnim` 0x00A0C0A0 compares the names as they are, 0x00A0C304) is `Some(None)`: the
+/// player's `PlayAnimation` runs, which stops its face, and nothing plays.
+pub fn named(install: &Index, name: &str) -> Option<Option<FacePlay>> {
     let name = name.strip_suffix(".fxe").unwrap_or(name);
     let set = set_of(install, name)?;
-    let anim = set.find(name)?;
-    Some(FacePlay {
+    let Some(anim) = set.find(name) else {
+        return Some(None);
+    };
+    Some(Some(FacePlay {
         instance: Instance::play(set.anim_start(anim), set.anim_end(anim)),
         end: set.anim_end(anim),
         voice_pending: false,
@@ -331,7 +343,7 @@ pub fn named(install: &Index, name: &str) -> Option<FacePlay> {
         anim,
         slot: None,
         looping: false,
-    })
+    }))
 }
 
 /// The level `PlayVO` (0x00A5DA60) plays a line's face at: 0, every bound bone.
@@ -404,7 +416,7 @@ fn begin(
         };
         commands
             .entity(entity)
-            .queue_silenced(move |mut creature: EntityWorldMut| play_animation(&mut creature, face, VOICE_LEVEL));
+            .queue_silenced(move |mut creature: EntityWorldMut| play_animation(&mut creature, Some(face), VOICE_LEVEL));
     }
 }
 

@@ -2986,10 +2986,14 @@ fn update(
             && let Some(face) = crate::creature::face::named(&install.0, &format!("{text}_m"))
         {
             let level = i32::from(head_move);
+            // A set without the animation still stops the face (PlayAnimation runs, its PlayAnim fails): not begun.
+            let played = face.is_some();
             commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
                 crate::creature::face::play_animation(&mut e, face, level)
             });
-            faces_played.push((i, n));
+            if played {
+                faces_played.push((i, n));
+            }
         }
         // A seek leaves the face where it is: the action's seek path (`SeekAnimation` 0x00850BB0, called at 0x007CEAA9) acts only
         // in the player's state 5 (0x007CEA56), which `CutscenePlayer::Update` (0x007E3D30) enters only with the +0x99 bit 4,

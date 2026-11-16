@@ -969,6 +969,75 @@ mod tests {
         assert_eq!(pose.fade_since(), Some(1.0));
     }
 
+    /// `PlayAnimation` 0x0084EEF0 stops the player first (`StopAnimation(0, 1)`, slot 0x1C at 0x0084EF23): a playing face
+    /// is snapshotted and its fade begins at the last update; a fade already running goes on under the new face.
+    #[test]
+    fn play_animation_0x0084eef0_stops_the_face_before_and_keeps_its_fade() {
+        let (mut pose, face, _) = handed_at(2.0);
+        pose.play_animation(true, 0);
+        assert_eq!(pose.fade_since(), Some(2.0));
+        assert_eq!(pose.bones()[0].snapshot, face[0]);
+        pose.update(2.5, true);
+        pose.play_animation(false, 0);
+        assert_eq!(pose.fade_since(), Some(2.0), "a face over a fade does not end it");
+        assert_eq!(pose.update(3.0, true), (Update::Face, 0.5));
+    }
+
+    /// `PlayAnimation` 0x0084EEF0's stop has its second argument set: the voice of a face still playing is stopped (true),
+    /// a face not playing has none to stop.
+    #[test]
+    fn play_animation_0x0084eef0_stops_the_voice_of_a_playing_face_only() {
+        let (mut pose, ..) = handed_at(1.0);
+        assert!(pose.play_animation(true, 0));
+        assert!(!pose.play_animation(false, 0));
+    }
+
+    /// `PlayAnimation` 0x0084EEF0 clears the rest flag (+0x7D, 0x0084EF58): a stop for rest before it puts no rest on.
+    #[test]
+    fn play_animation_0x0084eef0_clears_a_stop_for_rest() {
+        let (mut pose, ..) = handed_at(1.0);
+        pose.stop_animation(true, true);
+        pose.play_animation(false, 0);
+        assert_eq!(pose.update(1.5, true).0, Update::Face);
+    }
+
+    /// `PlayAnimation` 0x0084EEF0 keeps the face's level (+0x80, 0x0084EF5B): a bone bound below it is not put on.
+    #[test]
+    fn play_animation_0x0084eef0_keeps_the_level_the_face_is_put_on_at() {
+        let mut pose = FacePose::new([Some(0), Some(1)]);
+        assert_eq!(pose.level(), CONSTRUCTED_LEVEL);
+        pose.play_animation(false, 1);
+        assert_eq!(pose.level(), 1);
+        let face = [moved(1.0, 0.0, 0.0), moved(2.0, 0.0, 0.0)];
+        pose.update(1.0, true);
+        pose.apply_pose(1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        assert_eq!(
+            pose.bones()[0].last,
+            HandedBone::UNSET,
+            "bound at 0, under the face's 1"
+        );
+        assert_eq!(pose.bones()[1].last, face[1]);
+    }
+
+    /// `PlayAnimation` 0x0084EEF0 whose `PlayAnim` fails (no such animation in the set, 0x0084F02D) has stopped the face
+    /// and kept the level already: nothing plays, and the stopped face's snapshot eases out.
+    #[test]
+    fn play_animation_0x0084eef0_without_the_animation_still_stops_the_face() {
+        let (mut pose, face, _) = handed_at(1.0);
+        assert!(pose.play_animation(true, 1));
+        assert_eq!(pose.level(), 1);
+        let (what, w) = pose.update(2.0, false);
+        assert_eq!((what, w), (Update::Fade, 0.5));
+        pose.apply_pose(2.0, w, None, false);
+        assert_eq!(
+            pose.bones()[0].last,
+            face[0],
+            "bound at 0, under the level kept: it keeps what it was handed"
+        );
+        assert_eq!(pose.bones()[0].snapshot, face[0]);
+        assert_eq!(pose.fade_since(), Some(1.0));
+    }
+
     /// The level gates (0x0084FAC6, 0x00850456): a bone bound below the player's level is not put on and keeps what it was
     /// handed; the snapshot goes on only the bones at or above the level it was taken at; an unbound bone is never put on.
     #[test]
