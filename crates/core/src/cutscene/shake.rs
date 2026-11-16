@@ -127,7 +127,27 @@ fn fractal(
     table
 }
 
-/// The noise of a shake before the curves, for `n` samples of a run of `duration` seconds. None for a type the engine makes none of.
+/// What a ramp must exceed to be applied at all: the double 0.001 at 0x00B23130 (compared at 0x00A3C6E8 and 0x00A3C822).
+const RAMP_MIN: f64 = 0.001;
+
+/// The fewest octaves a type 2 noise has (0x00A3C5E3..0x00A3C5E8).
+pub const MIN_OCTAVES: usize = 3;
+/// The most octaves a type 2 noise has (0x00A3C5D7..0x00A3C5DC).
+pub const MAX_OCTAVES: usize = 100;
+
+/// The octaves of a type 2 noise of frequency `freq` (0x00A3C597..0x00A3C5E8): trunc(log2(1 / (0.01 f))) + 1, at least
+/// [`MIN_OCTAVES`] and at most [`MAX_OCTAVES`]. The reciprocal, its log and the log of 2 (the double 2.0 at 0x00AE7108) are each
+/// stored as a float (0x00A3C59F, 0x00A3C5AC, 0x00A3C5C3) and the quotient of the two logs is taken unrounded.
+pub fn octave_count(freq: f32) -> usize {
+    let reciprocal = (1.0 / (DT * f64::from(freq))) as f32;
+    let log = f64::from(reciprocal).ln() as f32;
+    let log2 = 2.0f64.ln() as f32;
+    let octaves = (f64::from(log) / f64::from(log2)) as i64 + 1;
+    octaves.clamp(MIN_OCTAVES as i64, MAX_OCTAVES as i64) as usize
+}
+
+/// `CutsceneShake_MakeNoise` (0x00A3C530): the noise of a shake before the curves, for `n` samples of a run of `duration`
+/// seconds, ramped in and out. None for a type the engine makes none of.
 pub fn noise(
     duration: f32,
     seed: u32,
@@ -152,15 +172,20 @@ pub fn noise(
             }
         }
         1 => fractal(&mut rand, duration, seed, freq, correlated, 0.0, 0, n),
-        2 => {
-            let octaves = ((1.0 / (DT * f64::from(freq))).ln() / std::f64::consts::LN_2) as i64 + 1;
-            let octaves = octaves.clamp(3, 100) as usize;
-            fractal(&mut rand, duration, seed, freq, correlated, roughness, octaves, n)
-        }
+        2 => fractal(
+            &mut rand,
+            duration,
+            seed,
+            freq,
+            correlated,
+            roughness,
+            octave_count(freq),
+            n,
+        ),
         _ => return None,
     };
     let duration = f64::from(duration);
-    if f64::from(ramp_in) > 0.001 {
+    if f64::from(ramp_in) > RAMP_MIN {
         for (k, v) in table.iter_mut().enumerate() {
             let at = k as f64 * DT;
             if at >= f64::from(ramp_in) {
@@ -169,13 +194,15 @@ pub fn noise(
             *v *= (at as f32) / ramp_in;
         }
     }
-    if f64::from(ramp_out) > 0.001 {
+    if f64::from(ramp_out) > RAMP_MIN {
         for (k, v) in table.iter_mut().enumerate().rev() {
             let at = k as f64 * DT;
             if at <= duration - f64::from(ramp_out) {
                 break;
             }
-            *v *= ((duration - f64::from(at as f32)) as f32) / ramp_out;
+            // The time is stored as a float (0x00A3C871), the rest left on the x87 stack until the factor is stored
+            // (0x00A3C875..0x00A3C87B).
+            *v *= ((duration - f64::from(at as f32)) / f64::from(ramp_out)) as f32;
         }
     }
     Some(table)
@@ -489,6 +516,162 @@ mod tests {
         assert_eq!(cutscene_shake_cosine_interpolate(0.3, -0.6, 1.0), -0.6);
         let cos = f64::from(std::f32::consts::FRAC_PI_2).cos() as f32;
         assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), cos);
+    }
+
+    /// The CRT's generator, written out: srand(seed), then each rand() as `x = x * 0x343FD + 0x269EC3`, bits 16 to 30.
+    fn crt(seed: u32) -> impl FnMut() -> u32 {
+        let mut x = seed;
+        move || {
+            x = x.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
+            (x >> 16) & 0x7FFF
+        }
+    }
+
+    /// `count` white values from srand(seed): rand() / 16383.5 - 1 (0x00A3C030).
+    fn crt_white(seed: u32, count: usize) -> Vec<f32> {
+        let mut rand = crt(seed);
+        (0..count).map(|_| (f64::from(rand()) / 16383.5 - 1.0) as f32).collect()
+    }
+
+    /// 0x00A3C53B..0x00A3C553: n = trunc(duration / 0.01) + 1 samples.
+    #[test]
+    fn make_noise_0x00a3c530_has_a_sample_every_hundredth_and_one_more() {
+        for (duration, n) in [(1.0, 101), (0.5, 51), (2.0, 201), (0.0, 1), (0.015, 2)] {
+            for kind in [0, 1, 2] {
+                let table = noise(duration, 3, 10.0, kind, false, 0.5, 0.0, 0.0).expect("a table");
+                assert_eq!(table.len(), n, "{duration} s, type {kind}");
+            }
+        }
+    }
+
+    /// 0x00A3C659, 0x00A3C66A: type 0, uncorrelated, is n white values from srand(seed).
+    #[test]
+    fn make_noise_0x00a3c530_type_0_is_white_from_the_seed() {
+        assert_eq!(noise(1.0, 9, 10.0, 0, false, 0.5, 0.0, 0.0), Some(crt_white(9, 101)));
+        assert_eq!(
+            noise(0.5, 1234, 3.0, 0, false, 0.0, 0.0, 0.0),
+            Some(crt_white(1234, 51))
+        );
+    }
+
+    /// 0x00A3C674..0x00A3C6C9: correlated, n + 2m white values are filtered, m = max(1, trunc(1 / (0.01 f))). At frequency
+    /// 100, m is 1: two weights, exp(-1) on value k and 1 on value k + 1, the sum over 2.
+    #[test]
+    fn make_noise_0x00a3c530_type_0_correlated_is_the_filtered_white() {
+        let white = crt_white(5, 101 + 2);
+        let e = (-1.0f64).exp() as f32;
+        let table = noise(1.0, 5, 100.0, 0, true, 0.0, 0.0, 0.0).expect("correlated");
+        assert_eq!(table.len(), 101);
+        for (k, got) in table.iter().enumerate() {
+            assert_eq!(*got, (e * white[k] + white[k + 1]) / 2.0, "sample {k}");
+        }
+        // Past 100 Hz, 1 / (0.01 f) truncates to 0, and m is held at 1.
+        assert_eq!(noise(1.0, 5, 1000.0, 0, true, 0.0, 0.0, 0.0), Some(table));
+    }
+
+    /// 0x00A3C61F..0x00A3C645: type 1 is one octave with roughness 0: the coarse values of the octave seeded by the first
+    /// draw after srand(seed), sample 0 the first of them; the roughness is not read.
+    #[test]
+    fn make_noise_0x00a3c530_type_1_is_one_octave_ignoring_the_roughness() {
+        let table = noise(2.0, 7, 1.0, 1, false, 0.3, 0.0, 0.0).expect("smooth");
+        let octave_seed = crt(7)();
+        assert_eq!(table[0], crt_white(octave_seed, 1)[0]);
+        // At 1 Hz sample 100 is on coarse value 1.
+        assert_eq!(table[100], crt_white(octave_seed, 2)[1]);
+        assert_eq!(Some(table), noise(2.0, 7, 1.0, 1, false, 0.9, 0.0, 0.0));
+    }
+
+    /// 0x00A3C597..0x00A3C612: type 2 is the same octave noise with more octaves and the action's roughness: with roughness 0
+    /// every octave past the first adds nothing and it is type 1; with a roughness they add.
+    #[test]
+    fn make_noise_0x00a3c530_type_2_is_the_octave_noise_with_the_roughness() {
+        let one = noise(2.0, 7, 1.0, 1, false, 0.0, 0.0, 0.0);
+        assert_eq!(noise(2.0, 7, 1.0, 2, false, 0.0, 0.0, 0.0), one);
+        assert_ne!(noise(2.0, 7, 1.0, 2, false, 0.5, 0.0, 0.0), one);
+    }
+
+    /// 0x00A3C59F..0x00A3C5D4: trunc(log2(1 / (0.01 f))) + 1, the reciprocal and both logs stored as floats. At 12.5 + 2^-20 the
+    /// reciprocal is 7.99999957, a float 7.9999995 whose log as a float is ln 8's, which is exactly 3 times ln 2's: 3, so 4
+    /// octaves, where the unrounded log2 (2.99999992) gives 2 and the count 3.
+    #[test]
+    fn make_noise_0x00a3c530_the_octave_count_takes_its_logs_as_floats() {
+        assert_eq!(octave_count(12.5), 4);
+        assert_eq!(octave_count(12.500_001), 4);
+        assert_eq!(octave_count(1.0), 7);
+        assert_eq!(octave_count(0.1), 10);
+    }
+
+    /// 0x00A3C5D7..0x00A3C5E8: the count is held to 3 to 100.
+    #[test]
+    fn make_noise_0x00a3c530_the_octave_count_is_three_to_a_hundred() {
+        assert_eq!(octave_count(25.0), MIN_OCTAVES);
+        assert_eq!(octave_count(50.0), MIN_OCTAVES);
+        assert_eq!(octave_count(1000.0), MIN_OCTAVES);
+        assert_eq!(octave_count(1e-30), MAX_OCTAVES);
+    }
+
+    /// 0x00A3C591: a type other than 0, 1 or 2 has no noise.
+    #[test]
+    fn make_noise_0x00a3c530_another_type_has_no_noise() {
+        for kind in [3, 4, 255] {
+            assert_eq!(noise(1.0, 1, 10.0, kind, false, 0.5, 0.2, 0.2), None);
+        }
+    }
+
+    /// 0x00A3C6F5..0x00A3C816: sample k is multiplied by float(k x 0.01) / rampIn while k x 0.01 (the double) is under rampIn.
+    /// With a ramp of 0.05 that is samples 0 to 5, for 5 x 0.01 is 0.0499999988, under the float 0.05's 0.0500000007.
+    #[test]
+    fn make_noise_0x00a3c530_ramps_in_over_its_first_samples() {
+        let white = crt_white(2, 101);
+        let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.05, 0.0).expect("white");
+        for k in 0..=5 {
+            assert_eq!(table[k], (k as f64 * DT) as f32 / 0.05 * white[k], "sample {k}");
+        }
+        assert_eq!(table[6..], white[6..]);
+    }
+
+    /// 0x00A3C831..0x00A3C977: from the end, while k x 0.01 > duration - rampOut, sample k is multiplied by
+    /// float((duration - float(k x 0.01)) / rampOut), the difference not rounded first. A ramp of 0.6 over a second.
+    #[test]
+    fn make_noise_0x00a3c530_ramps_out_over_its_last_samples() {
+        let white = crt_white(2, 101);
+        let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.0, 0.6).expect("white");
+        let from = 1.0 - f64::from(0.6f32);
+        for (k, (got, v)) in table.iter().zip(&white).enumerate() {
+            let at = k as f64 * DT;
+            let want = if at > from {
+                ((1.0 - f64::from(at as f32)) / f64::from(0.6f32)) as f32 * v
+            } else {
+                *v
+            };
+            assert_eq!(*got, want, "sample {k}");
+        }
+        assert_eq!(table[100], 0.0, "the last sample is at the run's end");
+        assert_eq!(table[39], white[39]);
+    }
+
+    /// The ramp in is applied first, then the ramp out: a sample under both carries both factors, each rounded as stored.
+    #[test]
+    fn make_noise_0x00a3c530_a_sample_under_both_ramps_takes_both() {
+        let white = crt_white(4, 101);
+        let table = noise(1.0, 4, 10.0, 0, false, 0.0, 0.7, 0.7).expect("white");
+        let k = 50;
+        let at = (k as f64 * DT) as f32;
+        let ramped_in = at / 0.7 * white[k];
+        let want = ((1.0 - f64::from(at)) / f64::from(0.7f32)) as f32 * ramped_in;
+        assert_eq!(table[k], want);
+    }
+
+    /// 0x00A3C6E8, 0x00A3C822: a ramp is applied only above the double 0.001. 0.0009 leaves the noise; the float 0.001 is
+    /// 0.00100000005, above it, so it ramps sample 0 (at 0 s) to 0 and the last (at the end) to 0.
+    #[test]
+    fn make_noise_0x00a3c530_a_ramp_of_a_thousandth_or_less_does_nothing() {
+        let white = crt_white(6, 101);
+        assert_eq!(noise(1.0, 6, 10.0, 0, false, 0.0, 0.0009, 0.0009), Some(white.clone()));
+        assert_eq!(noise(1.0, 6, 10.0, 0, false, 0.0, 0.0, 0.0), Some(white.clone()));
+        let table = noise(1.0, 6, 10.0, 0, false, 0.0, 0.001, 0.001).expect("white");
+        assert_eq!((table[0], table[100]), (0.0, 0.0));
+        assert_eq!(table[1..100], white[1..100]);
     }
 
     /// A white shake: seed 7, frequency 10, no ramps.
