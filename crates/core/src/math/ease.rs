@@ -105,6 +105,27 @@ mod tests {
         }
     }
 
+    /// 0x005CBCCD-0x005CBCD9: the difference, the product and the sum stay in the register and are rounded to a float
+    /// once. From 1 to -3 * 2^-26 at a half (share 0.5 exactly) the value is 0.5 - 3 * 2^-27, which rounds to the float
+    /// under a half; a difference rounded to a float first would be -1 and give a half.
+    #[test]
+    fn sine_ease_rounds_the_value_once() {
+        let to = -3.0 / 67_108_864.0;
+        let under_a_half = 0.5 - 1.0 / 33_554_432.0;
+        assert_eq!(sine_ease(1.0, to, 0.5), under_a_half);
+        assert_ne!(sine_ease(1.0, to, 0.5), 0.5);
+    }
+
+    /// 0x005CBCA0-0x005CBCC5: the angle, the sine and the share are floats where stored. At a half the angle is 0 and the
+    /// share a half to the bit; at 1 the angle is half of pi's float, whose sine stored as a float is 1, so the value is
+    /// `to` to the bit.
+    #[test]
+    fn sine_ease_stores_the_angle_sine_and_share_as_floats() {
+        assert_eq!(sine_ease(2.0, 6.0, 0.5), 4.0);
+        assert_eq!(sine_ease(0.0, 1.0, 1.0), 1.0);
+        assert_eq!(sine_ease(-3.5, 12.25, 1.0), 12.25);
+    }
+
     /// 0x0076EE60: at t 0 the share is 0 and the point is `from` to the bit on every axis.
     #[test]
     fn sine_ease_vector_starts_at_from_exactly() {
