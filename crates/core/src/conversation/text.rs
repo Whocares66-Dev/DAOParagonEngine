@@ -130,19 +130,52 @@ mod tests {
         );
     }
 
-    /// `GetReplyIconLabel` 0x0068CD80: no table reads "???" (0x0068CDD8); a row with a StrRef its text, an empty one too
-    /// (0x0068CE20); a row with none "?" and its Name (0x0068CE6B).
+    /// `GetReplyIconLabel` 0x0068CD80: without table 202 the label is "???" (0x0068CDD8), and no text is asked for.
     #[test]
-    fn get_reply_icon_label_0x0068cd80_reads_the_strref_or_the_name() {
+    fn get_reply_icon_label_0x0068cd80_without_the_table_reads_three_question_marks() {
+        let label = reply_icon_label(None, |_| panic!("no table asks for no text"));
+        assert_eq!(label, NO_ICON_TABLE);
+        assert_eq!(label, "???");
+    }
+
+    /// `GetReplyIconLabel` 0x0068CD80: a StrRef other than 0 gives its text (0x0068CE20, LocString 0x0068CE27, GetText
+    /// 0x0068CE33), not the Name.
+    #[test]
+    fn get_reply_icon_label_0x0068cd80_a_strref_reads_its_text() {
         let string = |id: u32| (id == 7).then(|| "Persuade".to_owned());
-        assert_eq!(reply_icon_label(None, string), "???");
         assert_eq!(
             reply_icon_label(Some((7, Some("persuade".to_owned()))), string),
             "Persuade"
         );
-        assert_eq!(reply_icon_label(Some((8, Some("lie".to_owned()))), string), "");
-        assert_eq!(reply_icon_label(Some((0, Some("lie".to_owned()))), string), "?lie");
-        assert_eq!(reply_icon_label(Some((0, None)), string), "?");
+    }
+
+    /// `GetReplyIconLabel` 0x0068CD80: the branch at 0x0068CE20 tests the StrRef alone, so a StrRef whose text is empty or
+    /// missing gives an empty label, never the Name.
+    #[test]
+    fn get_reply_icon_label_0x0068cd80_a_strref_with_no_text_reads_empty_not_the_name() {
+        assert_eq!(reply_icon_label(Some((8, Some("lie".to_owned()))), |_| None), "");
+        assert_eq!(
+            reply_icon_label(Some((8, Some("lie".to_owned()))), |_| Some(String::new())),
+            ""
+        );
+    }
+
+    /// `GetReplyIconLabel` 0x0068CD80: StrRef 0 gives "?" (0x00AEC7B4) before the Name (0x0068CE6B), and no text is asked.
+    #[test]
+    fn get_reply_icon_label_0x0068cd80_strref_zero_reads_a_question_mark_and_the_name() {
+        assert_eq!(
+            reply_icon_label(Some((0, Some("lie".to_owned()))), |_| panic!(
+                "StrRef 0 asks for no text"
+            )),
+            "?lie"
+        );
+    }
+
+    /// `GetReplyIconLabel` 0x0068CD80: a missing row reads StrRef 0 (zeroed at 0x0068CDF7) and an empty Name (built empty
+    /// at 0x0068CDED): "?".
+    #[test]
+    fn get_reply_icon_label_0x0068cd80_a_missing_row_reads_a_question_mark() {
+        assert_eq!(reply_icon_label(Some((0, None)), |_| None), "?");
     }
 
     /// `AddResponse` 0x00690810: an empty reply's icon is 0 and its text the continue's; a reply with an icon above 0 has
@@ -163,6 +196,26 @@ mod tests {
         assert_eq!(
             reply_text("Why?".to_owned(), 3, |_| None, shown),
             ("Why?".to_owned(), 3)
+        );
+    }
+
+    /// `AddResponse` 0x00690810 brackets whatever `GetReplyIconLabel` 0x0068CD80 gives: "???" without the table, "?" and
+    /// the Name for a row with StrRef 0.
+    #[test]
+    fn get_reply_icon_label_0x0068cd80_add_response_brackets_its_fallbacks() {
+        let shown = || String::new();
+        assert_eq!(
+            reply_text("Why?".to_owned(), 3, |_| Some(reply_icon_label(None, |_| None)), shown),
+            ("(???) Why?".to_owned(), 3)
+        );
+        assert_eq!(
+            reply_text(
+                "Why?".to_owned(),
+                4,
+                |_| Some(reply_icon_label(Some((0, Some("lie".to_owned()))), |_| None)),
+                shown
+            ),
+            ("(?lie) Why?".to_owned(), 4)
         );
     }
 }
