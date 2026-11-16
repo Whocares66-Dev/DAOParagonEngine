@@ -1775,6 +1775,23 @@ mod tests {
         ]
     }
 
+    /// `Curve::GetVertexCount` (0x007CF2D0): a curve answers its vertices' number (0x007CF2D7), and `SlopeAt` takes a real
+    /// segment once that is two.
+    #[test]
+    fn get_vertex_count_0x007cf2d0_counts_the_curves_vertices() {
+        let v = [slope_vertex(0.0, 0.0, 1), slope_vertex(2.0, 4.0, 1)];
+        assert_eq!(slope_at(&v, 1.0), 2.0);
+    }
+
+    /// `Curve::GetVertexCount` (0x007CF2D0): a curve with no vertex array (+0x4 null) answers 0 (0x007CF2DA), so `SlopeAt`
+    /// answers 0 at any time.
+    #[test]
+    fn get_vertex_count_0x007cf2d0_of_a_curve_with_no_array_is_zero() {
+        for time in [-1.0, 0.0, 5.0] {
+            assert_eq!(slope_at(&[], time), 0.0);
+        }
+    }
+
     #[test]
     fn slope_at_is_zero_under_two_vertices() {
         assert_eq!(slope_at(&[], 1.0), 0.0);
