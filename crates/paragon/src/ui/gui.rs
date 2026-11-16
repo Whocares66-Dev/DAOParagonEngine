@@ -979,7 +979,8 @@ fn creature_name(
 /// The party's per-frame quickbar step (`CCParty::UpdateMemberGuiStats` 0x0062FD60, from the explore, combat, GUI and
 /// creation modes' updates): `paragon_core::update_quickbars`, one slot of each member's bar asked `CanUseAbility` and the
 /// reasons published once a bar's cycle ends (0x0071D4A0), before the tree reads them. The interface's selected character,
-/// which the step also refreshes, is the screens' creature (the tree's), handed to the world first.
+/// which the step also refreshes, is the screens' creature (the tree's), handed to the world first: each `SetSelectedChar`
+/// (0x0060C830) the tree took since the last frame, in order (`paragon_core::set_selected_char`), then the one it holds.
 fn quickbars_update(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
@@ -987,7 +988,17 @@ fn quickbars_update(
     talks: Res<Talks>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
 ) {
-    let selected = tree.0.lock().unwrap().selected_char;
+    let (selected, asks) = {
+        let mut t = tree.0.lock().unwrap();
+        (t.selected_char, std::mem::take(&mut t.selected_asks))
+    };
+    if !asks.is_empty() {
+        crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+            for creature in asks {
+                paragon_core::set_selected_char(f, creature);
+            }
+        });
+    }
     let w = &mut world.0;
     w.interface.selected_char = Some(selected.unwrap_or_else(|| paragon_core::controlled(w)));
     use paragon_core::GameMode;

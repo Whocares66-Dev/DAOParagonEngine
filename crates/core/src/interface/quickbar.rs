@@ -217,6 +217,21 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
     f.world.interface.quickbar_cursor.insert(o, next);
 }
 
+/// `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830) as the world takes it: the GUI system's `SelectedChar` attribute
+/// (+0x15C, set through its slot 0x54 at 0x0060C847) made `creature`, the interface's selected character; then, for a
+/// creature the app has (`GetCreatureById` 0x005D58C0, JZ at 0x0060C85E), its stats' quickbar: one step of the usable
+/// marks ([`update_quickbar_usable`], 0x0060C873, which the new selection lets through) and the bar's rebuild
+/// ([`rebuild_movie_quick_slots`] through `RebuildQuickbar` 0x00719AB0, 0x0060C87A); both do nothing for a creature
+/// without the party's data, as an id the app does not have. The third call, `RefreshCreatureAttributes` (0x0071E300,
+/// 0x0060C881), keeps nothing here: the stats' attribute mirror is worked out where it is read (perception.rs). The tree's
+/// side, the screens' creature, is [`super::tree::Tree::set_selected_char`], which asks for this
+/// ([`super::tree::Tree::selected_asks`]).
+pub fn set_selected_char(f: &mut Functions<'_>, creature: u32) {
+    f.world.interface.selected_char = Some(creature);
+    update_quickbar_usable(f, creature);
+    rebuild_movie_quick_slots(f, creature);
+}
+
 /// The quickbar part of the creature's client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once a frame
 /// for every creature whose client update runs this frame ([`crate::world::World::client_secs`]: on `ClientAIMaster`'s list
 /// and past the throttle) and gets into its Combatant = 0 block
@@ -2150,6 +2165,120 @@ mod tests {
         refresh_step(&mut w, hero);
         assert_ne!(marks(&w, hero, (0, 0)).0, crate::REASON_NO_ITEM, "a source for p");
         assert_eq!(marks(&w, hero, (0, 1)), (crate::REASON_NO_ITEM, true), "none for q");
+    }
+
+    /// The hero controlled, with an empty bar, and another creature `c` beside it with a bar holding `slots` (dirty, as
+    /// made); no selected character.
+    fn selectable(slots: &[((i32, i32), QuickSlot)]) -> (World, u32, u32) {
+        let (mut w, hero) = refresh_bar(0, &[]);
+        let area = w.get(hero).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let bar = Quickbar {
+            slots: slots.iter().cloned().collect(),
+            ..Quickbar::default()
+        };
+        w.interface.quickbars.insert(c, bar);
+        w.interface.selected_char = None;
+        (w, hero, c)
+    }
+
+    /// `SetSelectedChar` (0x0060C830) with `o`, the abilities' rows at hand.
+    fn select(w: &mut World, o: u32) {
+        let mut f = Functions::new(w);
+        f.data = Some(&RefreshRows);
+        set_selected_char(&mut f, o);
+    }
+
+    /// `o`'s item-ability instances, as (ability, tag, source item).
+    fn instances(w: &World, o: u32) -> Vec<(i32, String, u32)> {
+        w.party_state.item_abilities.get(&o).map_or_else(Vec::new, |l| {
+            l.iter().map(|i| (i.ability, i.tag.clone(), i.item)).collect()
+        })
+    }
+
+    /// 0x0060C847: the GUI system's `SelectedChar` (+0x15C) is set to the id passed before `GetCreatureById` (0x0060C857)
+    /// is asked, so an id the app does not have is the selection too.
+    #[test]
+    fn set_selected_char_0x0060c830_sets_the_selected_character() {
+        let (mut w, _, c) = selectable(&[]);
+        select(&mut w, c);
+        assert_eq!(w.interface.selected_char, Some(c));
+        let unknown = c + 1000;
+        select(&mut w, unknown);
+        assert_eq!(w.interface.selected_char, Some(unknown));
+    }
+
+    /// 0x0060C873: one step of the usable marks for the creature, which the new selection lets through
+    /// `UpdateQuickbarUsable` (0x0071D50F): the record at the cursor refreshed and the cursor moved on. The same step asked
+    /// before the selection, of a creature neither controlled nor selected, does nothing.
+    #[test]
+    fn set_selected_char_0x0060c830_steps_the_new_selections_usable_marks() {
+        let (mut w, _, c) = selectable(&[
+            ((0, 0), kept(POTION, "p", -1, false)),
+            ((0, 1), kept(POTION, "p", -1, false)),
+        ]);
+        refresh_step(&mut w, c);
+        assert_eq!(w.interface.quickbar_cursor.get(&c), None, "not yet selected");
+        assert_eq!(marks(&w, c, (0, 0)), (-1, false));
+        select(&mut w, c);
+        assert_eq!(w.interface.quickbar_cursor.get(&c), Some(&1));
+        assert_eq!(marks(&w, c, (0, 0)), (crate::REASON_NO_ITEM, true));
+        assert_eq!(marks(&w, c, (0, 1)), (-1, false), "one record a step");
+    }
+
+    /// 0x0060C87A: the creature's dirty bar is rebuilt (`RebuildQuickbar` 0x00719AB0 → 0x0062E680): its item slot with a
+    /// template gets its instance, with no source item, and the bar is clean.
+    #[test]
+    fn set_selected_char_0x0060c830_rebuilds_a_dirty_bar() {
+        let (mut w, _, c) = selectable(&[((0, 0), item_slot(POTION, "p", "p_resref"))]);
+        assert!(w.interface.quickbars[&c].dirty);
+        select(&mut w, c);
+        assert!(!w.interface.quickbars[&c].dirty);
+        assert_eq!(instances(&w, c), [(POTION, "p".to_string(), OBJECT_INVALID)]);
+    }
+
+    /// 0x0060C873 then 0x0060C87A: one call takes both, the usable step and then the rebuild; a second selection of the
+    /// same creature steps again and leaves the clean bar alone (0x0062E686), its one instance kept.
+    #[test]
+    fn set_selected_char_0x0060c830_steps_then_rebuilds() {
+        let (mut w, _, c) = selectable(&[
+            ((0, 0), item_slot(POTION, "p", "p_resref")),
+            ((0, 1), item_slot(POTION, "p", "p_resref")),
+            ((0, 2), item_slot(POTION, "p", "p_resref")),
+        ]);
+        select(&mut w, c);
+        assert_eq!(w.interface.quickbar_cursor.get(&c), Some(&1));
+        assert_eq!(
+            marks(&w, c, (0, 0)).0,
+            crate::REASON_NO_ITEM,
+            "an instance with no source"
+        );
+        assert!(!w.interface.quickbars[&c].dirty);
+        select(&mut w, c);
+        assert_eq!(w.interface.quickbar_cursor.get(&c), Some(&2));
+        assert_eq!(instances(&w, c).len(), 1);
+    }
+
+    /// 0x0060C85E (no creature by the id) and the party data's null tests (0x0071D4B4, 0x00719AB6): an unknown id or a
+    /// creature without the party's data gets no quickbar work, no cursor and no bar; the controlled creature's bar is not
+    /// touched for it.
+    #[test]
+    fn set_selected_char_0x0060c830_does_no_quickbar_work_without_party_data() {
+        let (mut w, hero, c) = selectable(&[]);
+        w.interface.quickbars.remove(&c);
+        select(&mut w, c);
+        assert_eq!(w.interface.selected_char, Some(c));
+        assert!(!w.interface.quickbars.contains_key(&c));
+        assert_eq!(w.interface.quickbar_cursor.get(&c), None);
+        let unknown = c + 1000;
+        select(&mut w, unknown);
+        assert!(!w.interface.quickbars.contains_key(&unknown));
+        assert_eq!(w.interface.quickbar_cursor.get(&unknown), None);
+        assert_eq!(w.interface.quickbar_cursor.get(&hero), None);
+        assert!(
+            w.interface.quickbars[&hero].dirty,
+            "the controlled creature's bar is not rebuilt"
+        );
     }
 
     /// The hero and one member active, and one member AVAILABLE (in the pool, out of the active party), all in one area.

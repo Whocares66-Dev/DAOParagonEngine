@@ -352,6 +352,10 @@ pub struct Tree {
     /// (`SetSelectedChar` 0x0060C830, which leaves the controlled creature be). Any selection change makes it the controlled
     /// one again (`CCParty::OnSelectionChanged` 0x00637220).
     pub selected_char: Option<u32>,
+    /// The creatures `SetSelectedChar` (0x0060C830) was called with since the frame's quickbar pass last took them, in
+    /// order: each call refreshes its creature's quickbar (`crate::interface::quickbar::set_selected_char`), which needs
+    /// the world's functions the tree does not have.
+    pub selected_asks: Vec<u32>,
     /// The screens' creature where it is none of the party: in camp the arrows walk the party's pool (`SelectAdjacentCharacter`
     /// 0x0060EE60), whose record shows each follower as the party's.
     pub outsider: Option<Member>,
@@ -536,11 +540,13 @@ impl Tree {
     }
 
     /// `SetSelectedChar` (0x0060C830): the screens' creature; `None` is the controlled one. The index follows at once, for a
-    /// movie that reads it before the tree is next made.
+    /// movie that reads it before the tree is next made. The creature's quickbar refresh is asked of the frame's pass
+    /// ([`Self::selected_asks`]).
     pub fn set_selected_char(&mut self, creature: Option<u32>) {
         self.selected_char = creature;
         let id = creature.unwrap_or(self.last_controlled);
         self.selected = self.members.iter().position(|m| m.id == id).unwrap_or(usize::MAX);
+        self.selected_asks.push(id);
     }
 
     /// `GUI::DragonAgeGUISystem::SelectDefaultCharacter` (0x0060C890), from the GUI mode's enter (0x007188A3) and the explore
@@ -559,6 +565,7 @@ impl Tree {
     pub fn on_selection_changed(&mut self, controlled: u32) {
         self.last_controlled = controlled;
         self.selected_char = None;
+        self.selected_asks.push(controlled); // CALL 0x0060C830 at 0x0063743A
     }
 
     /// Whether any full-screen screen is up (not the loot panel's container).
@@ -1773,6 +1780,20 @@ mod tests {
         assert_eq!(tree.gui_follower, None);
         tree.select_default_character(None);
         assert_eq!(tree.selected_char, None);
+    }
+
+    /// Every `SetSelectedChar` (0x0060C830) is asked of the frame's quickbar pass with the creature it was called with, in
+    /// order, a repeat too: the selected one, the controlled one for `None` (`GetControlledCreatureId`, as
+    /// `SelectDefaultCharacter` 0x0060C890 passes it), and the controlled one `OnSelectionChanged` passes (0x0063743A).
+    #[test]
+    fn set_selected_char_0x0060c830_asks_each_call_of_the_quickbar_pass() {
+        let mut tree = Tree::default();
+        tree.on_selection_changed(1);
+        tree.set_selected_char(Some(2));
+        tree.set_selected_char(Some(2));
+        tree.select_default_character(None);
+        tree.on_selection_changed(3);
+        assert_eq!(tree.selected_asks, [1, 2, 2, 1, 3]);
     }
 
     /// With no follower asked for, the summon's redirect (0x0060C910) is the screens' creature.

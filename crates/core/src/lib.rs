@@ -280,7 +280,7 @@ pub use interface::functions::set_load_hint;
 pub use interface::quickbar::{
     QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, game_mode_explore_handle_message_set_quickslot_message,
     handle_message_set_quickslot_message, handle_message_switch_weapon_set_message, quickslot_usable,
-    rebuild_movie_quick_slots, set_quickslot, update_quickbar_usable, update_quickbars,
+    rebuild_movie_quick_slots, set_quickslot, set_selected_char, update_quickbar_usable, update_quickbars,
     update_quickbars_in_client_update,
 };
 pub use interface::quickbar::{
