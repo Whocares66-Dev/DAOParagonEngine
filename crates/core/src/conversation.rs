@@ -111,9 +111,6 @@ pub trait Scripts {
 
 /// `IsLineAvailable` fails once this many lines were passed over in a row (`Conversation` +0x90, 0x007F0D30).
 pub const PASS_LIMIT: u32 = 1000;
-/// The most replies a line offers (`ShowResponses` 0x00690B70).
-pub const MAX_REPLIES: usize = 6;
-
 /// The line's script condition (`RunLineConditionScript` 0x007F0420; the script must run, answer an int and not 0). It first
 /// sets the client app's +0x210 to the condition's parameter and +0x214 to the line's own ConversationLineAmbient, whether or
 /// not it has a script (stores at 0x007F0486 and 0x007F04CA). No script is true. A script that cannot be run is false.
@@ -451,12 +448,20 @@ pub fn passed_over<L: Line>(text_empty: bool, l: &L) -> bool {
 /// The reply id of "no reply": what a line with nothing to offer offers instead, an empty "continue" (-1 in the exe's reply vector).
 pub const NO_REPLY: u32 = u32::MAX;
 
+/// Whether an empty reply shows "(Continue.)" (`GameModeDialog::ShowResponses` 0x00690B70 sets +0x1B4): the flag passed in
+/// (`OfferReplies` 0x007F1E19 passes the NPC line's NoVOIngame), cleared where the dialog has a cut player (+0x208) whose
+/// PlayUntilVo byte (+0x11C) is 0 (0x00690BB4). `cut_play_until_vo` is that player's PlayUntilVo, none without one.
+pub fn show_responses_continue(no_vo_in_game: bool, cut_play_until_vo: Option<bool>) -> bool {
+    no_vo_in_game && cut_play_until_vo != Some(false)
+}
+
 /// The replies a line offers, from the available ones in the file's order (`Conversation::OfferReplies` 0x007F1A40, then
 /// `GameModeDialog::ShowResponses` 0x00690B70): every available reply with text (in an ambient conversation every one,
 /// whatever its text); where there are none, the first empty available reply alone (the "continue"), or [`NO_REPLY`] when the
 /// line has no available reply at all (the line is not passed over here: `OfferReplies` hands a passed-over line on instead,
-/// 0x007F1D71). Then the first with FastPath moved to the top, the rest in the file's order; [`MAX_REPLIES`] at most. `reply`
-/// gives each index's (has text, fast path).
+/// 0x007F1D71). Then `ShowResponses` adds the first with FastPath (field 12215, 0x00690C9D) at the top and the rest after it
+/// in the file's order, every one: it caps nothing (`AddResponse` 0x00690810 pushes each). `reply` gives each index's (has
+/// text, fast path).
 pub fn offered_replies(available: &[u32], ambient: bool, reply: impl Fn(u32) -> (bool, bool)) -> Vec<u32> {
     let mut offered: Vec<u32> = available.iter().copied().filter(|&i| ambient || reply(i).0).collect();
     if offered.is_empty() {
@@ -473,7 +478,6 @@ pub fn offered_replies(available: &[u32], ambient: bool, reply: impl Fn(u32) -> 
         let fast = offered.remove(at);
         offered.insert(0, fast);
     }
-    offered.truncate(MAX_REPLIES);
     offered
 }
 
@@ -1826,8 +1830,47 @@ mod tests {
             [4, 1, 2],
             "fast path to the top"
         );
+    }
+
+    /// `ShowResponses` (0x00690B70): the first reply whose FastPath is set is added first (0x00690D0D), the rest after it in
+    /// the order given (the second loop skips only its index, 0x00690E00); a second FastPath reply keeps its place.
+    #[test]
+    fn show_responses_0x00690b70_puts_the_first_fast_path_reply_on_top() {
+        let info = |i: u32| (true, i == 3 || i == 5);
+        assert_eq!(offered_replies(&[1, 2, 3, 4, 5], false, info), [3, 1, 2, 4, 5]);
+    }
+
+    /// `ShowResponses` (0x00690B70) calls `AddResponse` once for every entry it is given (0x00690E2A), with no cap: nine
+    /// replies are all offered.
+    #[test]
+    fn show_responses_0x00690b70_offers_every_reply() {
         let many: Vec<u32> = (1..=9).collect();
-        assert_eq!(offered_replies(&many, false, |_| (true, false)).len(), MAX_REPLIES);
+        assert_eq!(offered_replies(&many, false, |_| (true, false)), many);
+    }
+
+    /// `ShowResponses` (0x00690B70): with no FastPath reply the first loop runs out (0x00690CC8 to 0x00690DEE) and the replies
+    /// are added in the order given.
+    #[test]
+    fn show_responses_0x00690b70_keeps_the_order_without_a_fast_path() {
+        assert_eq!(offered_replies(&[4, 2, 7], false, |_| (true, false)), [4, 2, 7]);
+    }
+
+    /// `ShowResponses` (0x00690B70): +0x1B4 is the flag passed in (OfferReplies: the line's NoVOIngame), cleared where the
+    /// dialog's cut player runs on past its voice (+0x11C, PlayUntilVo, 0 at 0x00690BB4); no cut player leaves it as passed.
+    #[test]
+    fn show_responses_0x00690b70_shows_continue_unless_the_cut_runs_past_its_voice() {
+        assert!(show_responses_continue(true, None));
+        assert!(show_responses_continue(true, Some(true)));
+        assert!(!show_responses_continue(true, Some(false)));
+        assert!(!show_responses_continue(false, None));
+        assert!(!show_responses_continue(false, Some(true)));
+    }
+
+    /// `ShowResponses` (0x00690B70): a lone -1 (a line with no reply, OfferReplies' empty continue) stops the FastPath search
+    /// at once (0x00690BF5) and is added as the one response by the second loop.
+    #[test]
+    fn show_responses_0x00690b70_offers_a_lone_continue_as_it_is() {
+        assert_eq!(offered_replies(&[], false, |_| (false, true)), [NO_REPLY]);
     }
 
     /// A blank NPC line is passed over; a blank one with a cutscene is not; an ambient one goes on its text alone.

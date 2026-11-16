@@ -398,7 +398,7 @@ impl Dialogue {
         let npc = line(&playing.conversation, playing.line)?;
         let offered = playing.timer.offered() && !held;
         // OfferReplies (0x007F1E19) passes the NPC line's NoVOIngame as +0x1B4.
-        let continue_text = npc.no_vo_in_game && !cut_runs_on;
+        let continue_text = rules::show_responses_continue(npc.no_vo_in_game, cut_runs_on.then_some(false));
         Some(paragon_core::gui_tree::ConversationView {
             line: talks.text(npc.text),
             responses: playing
@@ -1688,7 +1688,10 @@ fn choose(
             .as_ref()
             .and_then(|c| c.playing.as_ref())
             .is_some_and(|p| p.runs_on_past_voice());
-        let continue_text = line(&playing.conversation, playing.line).is_some_and(|l| l.no_vo_in_game) && !cut_runs_on;
+        let continue_text = rules::show_responses_continue(
+            line(&playing.conversation, playing.line).is_some_and(|l| l.no_vo_in_game),
+            cut_runs_on.then_some(false),
+        );
         let texts: Vec<Option<bool>> = playing
             .replies
             .iter()
