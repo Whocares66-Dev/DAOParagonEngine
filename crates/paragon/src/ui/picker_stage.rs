@@ -621,13 +621,9 @@ fn animate(
             effect: None,
             crust_picked: None,
         };
-        // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`): `GetAnimTransitionTo` answers 0 for a row without one.
-        let opening = paragon_core::set_opening_poses(state, row.add_animation, row.remove_animation, |a| {
-            install
-                .0
-                .table_number("anim_base.gda", a, "TransitionTo")
-                .map_or(0, |n| n as i32)
-        });
+        // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`).
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        let opening = paragon_core::set_opening_poses(&data, state, row.add_animation, row.remove_animation);
         pose.play(opening, Blend::Instant);
         info!(
             "party picker: stage: {} state {state}: opens in row {opening} of {:?}, clips {:?}",

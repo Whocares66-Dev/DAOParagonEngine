@@ -509,24 +509,26 @@ pub fn crust_step(
 
 /// `GameModePartyPicker::SetOpeningPoses` (0x00766AB0), for one entry: the anim_base row its clone opens in. A chosen (1) or
 /// locked (7) entry rests in the `TransitionTo` of its row's AddAnimation (+0x14, 0x00766B72), any other in that of its
-/// RemoveAnimation (+0x18, 0x00766B4B); a row with no `TransitionTo` (`GdaTables::GetAnimTransitionTo` 0x005CA6B0 answers 0)
-/// opens in the pause (0x00766BCC). `transition_to` is that lookup. The clone plays it at speed 1.0 and blend -1.0, at once
-/// (slot 0xB0, 0x00766BF5). The tint (`RefreshTint`) and a chosen or locked entry's effect, placed and ended at once
-/// ([`crust_step`]'s `opening`), are its other work.
-pub fn set_opening_poses(
-    state: i32,
-    add_animation: i32,
-    remove_animation: i32,
-    transition_to: impl Fn(i32) -> i32,
-) -> i32 {
+/// RemoveAnimation (+0x18, 0x00766B4B), each read once (`GdaTables::GetAnimTransitionTo` 0x005CA6B0,
+/// [`crate::performing::row_transition`]); a row with no `TransitionTo` (0) opens in the pause (0x00766BCC). The clone plays
+/// the row at once (slot 0xB0 at 0x00766BF5: speed 1.0, blend -1.0 from 0x00AE2E00), which is the caller's. The tint
+/// (`RefreshTint`, [`refresh_tint`]) and a chosen or locked entry's effect, placed and ended at once ([`crust_step`]'s
+/// `opening`), are its other work.
+///
+/// Left: the move of the row's root tree to the front of the clone's tree list (`AnimBase::MoveTreeToPosition`, 0x00766BC7),
+/// with the AddAnimation 100 that names the tree by itself rather than by its TransitionTo (0x00766B8B): a picker clone
+/// here has no tree list, its rows 673 to 676 are read from the picker row's own blend tree and the pause from the
+/// creature's clips, so which tree answers a row is fixed. The `ECDynArray` default entry (0x00766B32) is behind the bounds
+/// test the loop has already passed (0x00766AF7).
+pub fn set_opening_poses(data: &dyn Data, state: i32, add_animation: i32, remove_animation: i32) -> i32 {
     let from = if matches!(state, super::ACTIVE | super::LOCKED_ACTIVE) {
         add_animation
     } else {
         remove_animation
     };
-    match transition_to(from) {
+    match crate::performing::row_transition(data, from) {
         0 => crate::performing::PAUSE_ROW,
-        n => n,
+        row => row,
     }
 }
 
@@ -1878,12 +1880,28 @@ mod tests {
         assert!(crust_step(true, false, true, true, true, true).start);
     }
 
-    /// A TransitionTo lookup of the tests: 10 goes to 11, 20 to 21, any other row has none (0).
-    fn transitions(row: i32) -> i32 {
-        match row {
-            10 => 11,
-            20 => 21,
-            _ => 0,
+    /// The Animations table of the tests: TransitionTo sends 10 to 11, 11 to 12 and 20 to 21, row 40's cell is 0, row 30
+    /// has other columns only and row 50 a TransitionTo in another table only.
+    struct Transitions;
+
+    impl Data for Transitions {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            use crate::commands::animation::TABLE_ANIMATIONS;
+            match (table, column, row) {
+                (TABLE_ANIMATIONS, "TransitionTo", 10) => Some(11),
+                (TABLE_ANIMATIONS, "TransitionTo", 11) => Some(12),
+                (TABLE_ANIMATIONS, "TransitionTo", 20) => Some(21),
+                (TABLE_ANIMATIONS, "TransitionTo", 40) => Some(0),
+                (TABLE_ANIMATIONS, "Type" | "State", 30) => Some(31),
+                (t, "TransitionTo", 50) if t != TABLE_ANIMATIONS => Some(51),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
         }
     }
 
@@ -1892,7 +1910,8 @@ mod tests {
     #[test]
     fn set_opening_poses_a_chosen_or_locked_entry_rests_after_its_add_animation() {
         for state in [crate::party::ACTIVE, crate::party::LOCKED_ACTIVE] {
-            assert_eq!(set_opening_poses(state, 10, 20, transitions), 11);
+            assert_eq!(set_opening_poses(&Transitions, state, 10, 20), 11);
+            assert_eq!(set_opening_poses(&Transitions, state, 10, 0), 11);
         }
     }
 
@@ -1905,33 +1924,34 @@ mod tests {
             crate::party::UNAVAILABLE,
             crate::party::SUSPENDED,
         ] {
-            assert_eq!(set_opening_poses(state, 10, 20, transitions), 21);
+            assert_eq!(set_opening_poses(&Transitions, state, 10, 20), 21);
+            assert_eq!(set_opening_poses(&Transitions, state, 0, 20), 21);
         }
     }
 
-    /// 0x00766BCC: a row with no TransitionTo (`GetAnimTransitionTo` 0x005CA6B0 answers 0) opens in the pause, picked or not.
+    /// 0x00766BCC: a row with no TransitionTo (`GetAnimTransitionTo` 0x005CA6B0 answers 0: a 0 cell, no cell, no row) opens
+    /// in the pause, picked or not.
     #[test]
     fn set_opening_poses_a_row_without_a_transition_opens_in_the_pause() {
-        assert_eq!(
-            set_opening_poses(crate::party::ACTIVE, 30, 20, transitions),
-            crate::performing::PAUSE_ROW
-        );
-        assert_eq!(
-            set_opening_poses(crate::party::AVAILABLE, 10, 0, transitions),
-            crate::performing::PAUSE_ROW
-        );
+        use crate::party::{ACTIVE, AVAILABLE};
+        use crate::performing::PAUSE_ROW;
+        for none in [40, 30, 999, 0] {
+            assert_eq!(set_opening_poses(&Transitions, ACTIVE, none, 20), PAUSE_ROW);
+            assert_eq!(set_opening_poses(&Transitions, AVAILABLE, 10, none), PAUSE_ROW);
+        }
     }
 
-    /// The row asked of the lookup is the entry's own column (+0x14 or +0x18), not its TransitionTo again: the TransitionTo
-    /// of the row played is not followed further (one call of 0x005CA6B0 per entry).
+    /// One call of 0x005CA6B0 per entry, on the entry's own column (+0x14 or +0x18): the TransitionTo of the row played is
+    /// not followed further, and only the Animations table's TransitionTo column answers.
     #[test]
-    fn set_opening_poses_follows_one_transition_only() {
-        let chain = |row: i32| match row {
-            10 => 11,
-            11 => 12,
-            _ => 0,
-        };
-        assert_eq!(set_opening_poses(crate::party::ACTIVE, 10, 0, chain), 11);
+    fn set_opening_poses_reads_one_transition_of_the_animations_table() {
+        use crate::party::{ACTIVE, AVAILABLE};
+        assert_eq!(set_opening_poses(&Transitions, ACTIVE, 10, 0), 11);
+        assert_eq!(set_opening_poses(&Transitions, AVAILABLE, 0, 10), 11);
+        assert_eq!(
+            set_opening_poses(&Transitions, ACTIVE, 50, 0),
+            crate::performing::PAUSE_ROW
+        );
     }
 
     /// 0x00766BA3-0x00766BAC: a chosen or locked entry with an effect row places it and ends it at once on the opening
