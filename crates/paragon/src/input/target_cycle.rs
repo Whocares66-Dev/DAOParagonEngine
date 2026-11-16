@@ -216,7 +216,20 @@ pub fn cycle(
             }
             continue;
         }
-        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070F450, 0x0070F4D0, 0x0070F550).
+        if (rule, step) == (TargetRule::Hostile, 1) {
+            // `SelectNextHostileTargetMessage` (0x0070F400, [`paragon_core::handle_message_select_next_hostile_target_message`]).
+            let line = paragon_core::handle_message_select_next_hostile_target_message(
+                w,
+                &candidates,
+                &mut selected.0,
+                object_name,
+            );
+            if let Some(Some(line)) = line {
+                info!("console: {line}");
+            }
+            continue;
+        }
+        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070F4D0, 0x0070F550).
         let next = step_sorted_target(&candidates, rule, selected.0, step);
         select_target(w, &mut selected, next);
     }
