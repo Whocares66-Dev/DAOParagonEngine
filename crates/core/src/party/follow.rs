@@ -4274,6 +4274,8 @@ mod tests {
         let mut pressed = MovePressed::default();
         assert!(!pressed.release(), "unarmed: the Click, no move");
         assert!(!pressed.armed());
+        // What it plays: `0070c9f6 PUSH 0x3` and the wide string at 0x00B05DAC.
+        assert_eq!((CLICK_SOUND_INDEX, CLICK_SOUND), (3, "Click"));
     }
 
     /// 0x0070C9A0: an armed release clears the byte (`0070ca18 MOV byte ptr [0x00c35e77],0`) and goes on to the move; a second
@@ -4302,6 +4304,43 @@ mod tests {
     /// event both: a training step waiting for 1073 is not answered.
     #[test]
     fn move_character_to_location_0x0070c9a0_a_dead_creature_tells_the_training_nothing() {
+        let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
+        let hero = w.hero();
+        crate::party::select_all(&mut w);
+        w.set_dead_for_test(hero, true);
+        assert!(!click_tells_the_training(&mut w, Vec3::new(0.0, 10.0, 0.0)));
+        assert_eq!(goal(&w, hero), None);
+        assert_eq!(goal(&w, f[0]), None);
+    }
+
+    /// 0x0070C9A0: with no controlled creature (`0070ca26 TEST EDI,EDI`, the JNZ not taken) the handler leaves at once: no
+    /// MoveTo and no tutorial event.
+    #[test]
+    fn move_character_to_location_0x0070c9a0_no_controlled_creature_does_nothing() {
+        let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        assert!(!click_tells_the_training(&mut w, Vec3::new(0.0, 10.0, 0.0)));
+        assert_eq!(goal(&w, hero), None);
+        assert_eq!(goal(&w, f[0]), None);
+    }
+
+    /// 0x0070C9A0: armed, alive and on walkable ground, the handler calls MoveTo (`0070ca70 CALL 0x0070be80`) and then sends the
+    /// tutorial 1073 (`0070cab0 CALL 0x00693290`): the party is moved to the picked point and the waiting training step answered.
+    #[test]
+    fn move_character_to_location_0x0070c9a0_a_living_creature_moves_and_tells_the_training() {
+        let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
+        let hero = w.hero();
+        crate::party::select_all(&mut w);
+        let at = move_destination(Vec3::new(0.0, 10.0, 0.0), true).expect("walkable ground is the destination");
+        assert!(click_tells_the_training(&mut w, at));
+        assert_eq!(goal(&w, hero).map(|g| g.1), Some(at));
+        assert!(goal(&w, f[0]).is_some());
+    }
+
+    /// A move click at `point` with the training mode waiting for 1073 and the tutorial's script marking the hero's "moved":
+    /// whether the tutorial's event ran.
+    fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
         use crate::vm::machine::{Op, Script};
         use crate::vm::value::Value;
         use std::sync::Arc;
@@ -4311,16 +4350,13 @@ mod tests {
                 (name == crate::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
             }
         }
-        let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        crate::party::select_all(&mut w);
         w.interface.training_mode = 2;
         w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
             step: 1,
             kind: TRAINING_MOVE,
             event: None,
         });
-        w.set_dead_for_test(hero, true);
         let mut scripts = Tutorial(Arc::new(Script::assemble(
             crate::tutorials::TUTORIAL_EVENT_SCRIPT,
             vec![
@@ -4334,11 +4370,12 @@ mod tests {
                 Op::Retn,
             ],
         )));
-        let mut functions = commands(&mut w);
-        functions.scripts = Some(&mut scripts);
-        move_click(&mut functions, Vec3::new(0.0, 10.0, 0.0), None);
-        assert_eq!(goal(&w, f[0]), None);
-        assert_eq!(w.get(hero).unwrap().locals.ints.get("moved"), None);
+        {
+            let mut functions = commands(w);
+            functions.scripts = Some(&mut scripts);
+            move_click(&mut functions, point, None);
+        }
+        w.get(hero).unwrap().locals.ints.get("moved") == Some(&1)
     }
 
     /// The events a move click queued, as (kind, creator, target), in order (no scripts given: `order_received`'s event
