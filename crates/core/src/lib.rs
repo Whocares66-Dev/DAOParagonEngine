@@ -35,6 +35,7 @@ mod combat;
 mod commands;
 pub mod crafting;
 mod creature_update;
+pub mod display_gamma;
 pub mod drive;
 pub mod ec_string;
 pub mod effect_light;

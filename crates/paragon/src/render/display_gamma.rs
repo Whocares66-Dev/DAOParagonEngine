@@ -1,8 +1,7 @@
 //! The Gamma option: the game's display gamma ramp (`GraphicsDriver::ApplyBrightnessContrastGamma`, 0x0053AB10, DAOLib
 //! notes' render-79). `EclipseGame::Update` (0x00412F1B) calls it with brightness 0, contrast 0 and `CClientOptions::
 //! GetGamma` (0x005DDB00) whenever the option changed (the byte +0xCE); it builds one 256-entry table for the three
-//! channels, entry i = trunc(65535 * pow(i / 255, 1 / gamma)) (brightness 0 and tan(pi / 4) = 1 leave the rest as it is),
-//! and hands it to the device (`SetGammaRamp`, 0x00869C30), which acts on the whole presented picture: the interface and
+//! channels (the rule is `paragon_core::display_gamma::apply_brightness_contrast_gamma`), and hands it to the device (`SetGammaRamp`, 0x00869C30), which acts on the whole presented picture: the interface and
 //! the movies too, after every frame effect, as the last thing before present.
 //!
 //! The option's slider value x (VideoOptions.Gamma, 0 to 1, 0.5 by default) is the gamma `GetGamma` gives: x + 0.5 where x
@@ -24,6 +23,7 @@ use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
 use bevy::shader::ShaderRef;
 use bevy::ui_render::ui_pass;
+use paragon_core::display_gamma::{RAMP_LEN, apply_brightness_contrast_gamma};
 
 /// The gamma `GetGamma` gives for the option now; 1 is the identity.
 #[derive(Resource, Clone, Copy, PartialEq)]
@@ -36,11 +36,27 @@ impl Default for GammaOption {
 }
 
 /// The ramp on a camera, present only while the gamma is not 1.
-#[derive(Component, ExtractComponent, Clone, Copy, PartialEq, ShaderType, Default, Debug)]
+#[derive(Component, ExtractComponent, Clone, Copy, PartialEq, ShaderType, Debug)]
 #[extract_app(RenderApp)]
 pub struct DisplayGamma {
-    /// 1 / gamma.
-    pub inverse_gamma: f32,
+    /// The ramp's entries four to a vector (a uniform array's elements are 16 bytes apart): entry i is `ramp[i / 4][i % 4]`.
+    pub ramp: [UVec4; RAMP_LEN / 4],
+}
+
+impl DisplayGamma {
+    /// The ramp `apply_brightness_contrast_gamma` builds for the gamma, as the shader reads it.
+    pub fn of_gamma(gamma: f32) -> Self {
+        let entries = apply_brightness_contrast_gamma(gamma);
+        Self {
+            ramp: std::array::from_fn(|i| UVec4::from_array(std::array::from_fn(|j| u32::from(entries[i * 4 + j])))),
+        }
+    }
+}
+
+impl Default for DisplayGamma {
+    fn default() -> Self {
+        Self::of_gamma(1.0)
+    }
 }
 
 impl FullscreenMaterial for DisplayGamma {
@@ -75,9 +91,7 @@ pub fn give_cameras_the_ramp(
     mut commands: Commands,
 ) {
     for (camera, have) in &cameras {
-        let want = ((option.0 - 1.0).abs() > 1e-6 && option.0 > 0.0).then(|| DisplayGamma {
-            inverse_gamma: 1.0 / option.0,
-        });
+        let want = ((option.0 - 1.0).abs() > 1e-6 && option.0 > 0.0).then(|| DisplayGamma::of_gamma(option.0));
         match (want, have.copied()) {
             (Some(want), have) if have != Some(want) => {
                 commands.entity(camera).insert(want);
@@ -95,10 +109,10 @@ mod tests {
     use super::*;
     use paragon_core::screenshot::gamma_of_slider;
 
-    /// The ramp on the game's camera after a frame, as 1 / gamma; none where the picture is left as it is.
-    fn ramp_after_a_frame(app: &mut App, camera: Entity) -> Option<f32> {
+    /// The ramp on the game's camera after a frame; none where the picture is left as it is.
+    fn ramp_after_a_frame(app: &mut App, camera: Entity) -> Option<DisplayGamma> {
         app.update();
-        app.world().get::<DisplayGamma>(camera).map(|g| g.inverse_gamma)
+        app.world().get::<DisplayGamma>(camera).copied()
     }
 
     /// `EclipseGame::Update` (0x00412EE5 to 0x00412F1B): a changed gamma option is applied in the frame, with brightness 0
@@ -114,12 +128,12 @@ mod tests {
         assert_eq!(ramp_after_a_frame(&mut app, camera), None);
         // The slider at its top is gamma 3.
         app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(1.0);
-        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(1.0 / 3.0));
+        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(DisplayGamma::of_gamma(3.0)));
         // Unchanged, the ramp stands.
-        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(1.0 / 3.0));
+        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(DisplayGamma::of_gamma(3.0)));
         // The slider at its bottom is gamma 0.5.
         app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(0.0);
-        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(2.0));
+        assert_eq!(ramp_after_a_frame(&mut app, camera), Some(DisplayGamma::of_gamma(0.5)));
         // Back at the default the picture is as it is.
         app.world_mut().resource_mut::<GammaOption>().0 = gamma_of_slider(0.5);
         assert_eq!(ramp_after_a_frame(&mut app, camera), None);
@@ -158,24 +172,31 @@ mod tests {
         run(&mut world);
         assert_eq!(
             world.get::<DisplayGamma>(camera).copied(),
-            Some(DisplayGamma { inverse_gamma: 0.5 })
+            Some(DisplayGamma::of_gamma(2.0))
         );
+    }
+
+    /// The camera's table holds `apply_brightness_contrast_gamma`'s entry i at `ramp[i / 4][i % 4]`, where the shader reads it.
+    #[test]
+    fn the_table_holds_each_entry_where_the_shader_reads_it() {
+        let entries = apply_brightness_contrast_gamma(2.0);
+        let table = DisplayGamma::of_gamma(2.0);
+        for (i, entry) in entries.iter().enumerate() {
+            assert_eq!(table.ramp[i / 4][i % 4], u32::from(*entry), "entry {i}");
+        }
     }
 
     #[test]
     fn the_three_channels_go_through_the_one_ramp_uncalibrated() {
-        // The caller passes one table for red, green and blue; the device shows ramp[i] >> 8 (flags 0, no calibration).
+        // 0x0053AC2A..0x0053AC32 pass one table for red, green and blue; the device shows ramp[i] >> 8 (flags 0, no
+        // calibration).
         let shader = include_str!("shaders/dao_display_gamma.wesl");
-        assert!(shader.contains("pow(byte / 255.0, vec3<f32>(gamma.inverse_gamma)) * 65535.0"));
-        assert!(shader.contains("floor(ramp / 256.0) / 255.0"));
+        assert!(shader.contains("gamma.ramp[i >> 2u][i & 3u] >> 8u"));
+        assert!(shader.contains("shown(byte.r), shown(byte.g), shown(byte.b)"));
     }
 
     #[test]
-    fn gamma_one_is_the_identity_so_no_pass_is_made() {
-        // 65535 * i / 255 = 257 * i, and 257 * i >> 8 = i.
-        for i in 0u32..=255 {
-            assert_eq!((65535 * i / 255) >> 8, i);
-        }
+    fn gamma_one_makes_no_pass() {
         let mut world = world_with(1.0);
         world.spawn(PathCamera);
         run(&mut world);
@@ -190,13 +211,13 @@ mod tests {
         run(&mut world);
         assert_eq!(
             world.get::<DisplayGamma>(camera).copied(),
-            Some(DisplayGamma { inverse_gamma: 0.5 })
+            Some(DisplayGamma::of_gamma(2.0))
         );
         world.insert_resource(GammaOption(0.5));
         run(&mut world);
         assert_eq!(
             world.get::<DisplayGamma>(camera).copied(),
-            Some(DisplayGamma { inverse_gamma: 2.0 })
+            Some(DisplayGamma::of_gamma(0.5))
         );
         world.insert_resource(GammaOption(1.0));
         run(&mut world);
