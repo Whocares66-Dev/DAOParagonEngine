@@ -120,6 +120,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x004CBC10,Quaternion::Slerp,cannot,False,False,b2-1113-041801-28440,0.51,1.3
 0x004D1E90,LocString::EnsureResolved,changed,True,False,b3-1113-023713-28440,1.82,6.8
 0x004D1ED0,LocString::HasText,changed,True,True,b4-1112-233757-10424,0.99,4.7
+0x004D20C0,Messages::Send,changed,False,,b7-1116-010849-38920,0.71,1.2
 0x004D3A60,Math::Matrix4x4f::PerspectiveFovRH,changed,False,False,b4-1113-014805-46964,0.88,2.6
 0x004D4300,Math::Plane::IntersectSegment,cannot,False,False,b5-1113-112805-18144,1.73,7.5
 0x004D47E0,Vector3::DivideScalar,changed,False,True,b3-1113-025814-28440,1.36,5.2
@@ -179,6 +180,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00514940,GUI::ScaleformManager::CreateMovieView,changed,True,True,b2-1112-155009-33992,3.22,12.8
 0x005159A0,GUI::ScaleformManager::StartDragging,changed,False,,b5-1115-203459-7880,0.42,0.9
 0x00515A70,GUI::ScaleformManager::LoadAtlasDescriptors,changed,True,True,b4-1113-004741-46964,2.67,6.5
+0x00516760,GUI::ScaleformManager::Update,changed,False,,b7-1116-010849-38920,0.89,2.3
 0x00519340,GuiMovie::HasTokenObserver,changed,True,True,b6-1113-005748-46964,0.73,7.0
 0x00519AA0,GuiMovie::QueueTokenValue,changed,True,True,b1-1113-005838-46964,0.73,4.7
 0x0051A040,GuiMovie::GuiMovie,changed,True,False,b1-1113-132805-18144,2.53,10.0
@@ -203,11 +205,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0051C390,GuiFSCommand::BlockGameMessagesByDefault,changed,True,False,b5-1113-025718-28440,2.16,7.6
 0x0051C420,GuiFSCommand::SetCursor,changed,True,True,b1-1113-024740-28440,1.63,4.5
 0x0051C4B0,GuiFSCommand::GetNum2DARows,changed,True,True,b4-1113-135334-18144,2.14,11.8
+0x0051C580,Gui_Get2DACellAsString,changed,True,,b7-1116-010849-38920,1.33,2.9
 0x0051C760,GuiExternal::FilterKeyboardInput,changed,True,True,b4-1113-135334-18144,2.26,11.5
 0x0051C800,GuiExternal::SendMessage,changed,True,False,b4-1113-135334-18144,3.39,12.1
 0x0051CBF0,GuiFSCommand::StopMovie,changed,True,True,b4-1113-135334-18144,1.64,8.4
 0x0051CCC0,GuiFSCommand::AdvanceFrame,changed,True,False,b1-1113-145257-18144,2.41,12.1
 0x0051CFD0,GuiExternal::GetNumber,changed,True,True,b1-1113-145257-18144,1.53,7.1
+0x0051D130,GuiExternal::AbilityExists,changed,True,,b7-1116-010849-38920,1.74,5.3
 0x0051D300,GuiFSCommand::PlaySound,changed,True,True,b1-1113-145257-18144,1.71,7.7
 0x0051D4B0,GuiFSCommand::FormatFloat,changed,True,True,b6-1113-091408-17176,1.27,7.9
 0x0051D620,ExpandDesignerTag,changed,True,False,b1-1113-132805-18144,3.79,12.2
@@ -224,6 +228,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0051FA40,GuiFSCommand::PopContext,changed,True,True,b5-1113-025718-28440,1.96,6.1
 0x005205A0,GuiFSCommand::PushContext,changed,False,,b4-1115-200448-7880,0.4,1.0
 0x00520870,GuiFSCommand::GetM2DAValueByIndex,changed,True,False,b1-1113-160309-18144,3.36,6.7
+0x00520AD0,GuiFSCommand::GetM2DAValue,changed,True,,b7-1116-010849-38920,2.83,6.3
 0x00520F80,GuiFSCommand::Get2DAValueByRowIndexColumnHash,changed,True,,fork-fscommand,,
 0x00521120,GuiFSCommand::Get2DAValueByRowIndexColumnName,cannot,False,False,b1-1113-160309-18144,1.74,3.0
 0x00521320,GuiFSCommand::Get2DAValueByColumnName,cannot,False,False,b1-1113-160309-18144,0.9,0.9

@@ -2078,8 +2078,10 @@ impl Host for Hook {
                     Some((row, hash, cell))
                 })();
                 if ask.typed {
-                    // DAOLib's cells say number or text and whether a number's column is a float; a bool column's cell
-                    // comes as a number, so it is answered as an int.
+                    // DAOLib's cells say number or text and whether a number's column is a float (type 2). Left: a bool
+                    // column's cell (type 3, the exe's bool answer at 0x00520C74) comes from DAOLib as a whole number like
+                    // an int's, with nothing to tell the two apart, so it is answered as the number 0 or 1; core's rule
+                    // takes the bool once DAOLib gives a cell's column type.
                     let cell = found.as_ref().map(|(row, hash, cell)| match cell {
                         daolib_sys::Cell::Number(v) if self.install.worksheet_cell_is_float(ask.table, *row, *hash) => {
                             paragon_core::M2daCell::Float(*v as f32)
