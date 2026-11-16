@@ -261,12 +261,13 @@ pub fn starts(
 /// The player's LOD position at a time (`CutscenePlayer::SampleLodPosition` 0x007D2CF0, written by 0x007D3A10 to the
 /// layout's origin, +0x550): its three curves' values there turned by the origin's orientation (`RotateVector` of +0x200),
 /// plus the origin (+0x1F0), turned by the stage's orientation (+0xB0), plus the stage's place (+0xA0); the stage's place
-/// where the cut has not three curves.
-pub fn sample_lod_position(stage: (Vec3, Quat), origin: (Vec3, Quat), curves: Option<Vec3>) -> Vec3 {
-    let Some(c) = curves else {
+/// where the cut has not exactly three curves (the `CMP EAX, 0x3` at 0x007D2D16). `curves` is each LOD curve's value at
+/// the time (`Curve::ValueAt` 0x007D2440), in the file's order: x, y, z.
+pub fn sample_lod_position(stage: (Vec3, Quat), origin: (Vec3, Quat), curves: &[f32]) -> Vec3 {
+    let &[x, y, z] = curves else {
         return stage.0;
     };
-    stage.0 + stage.1.rotate(origin.0 + origin.1.rotate(c))
+    stage.0 + stage.1.rotate(origin.0 + origin.1.rotate(Vec3::new(x, y, z)))
 }
 
 /// The lift of a creature-driving actor's sound emitter when its creature has no appearance record (0x007CF53D loads 0.9
@@ -1141,16 +1142,61 @@ mod tests {
         assert_eq!(emitter_position(place, true, Some(2.0)), Vec3::new(1.0, 2.0, 4.0));
     }
 
-    /// `SampleLodPosition` 0x007D2CF0: the curves through the origin on the stage, or the stage's place alone.
+    /// `SampleLodPosition` 0x007D2CF0: the three curves' values (x, y, z) turned by the origin's orientation (0x007D2E21),
+    /// plus the origin's place (0x007D2E40), turned by the stage's orientation (0x007D2E49), plus the stage's place
+    /// (0x007D2E5C).
     #[test]
-    fn the_lod_position_is_the_curves_through_the_origin_on_the_stage_or_the_stage_alone() {
+    fn sample_lod_position_0x007d2cf0_is_the_curves_through_the_origin_on_the_stage() {
         let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
         let stage = (Vec3::new(10.0, 0.0, 0.0), quarter);
         let origin = (Vec3::new(0.0, 2.0, 0.0), quarter);
-        assert_eq!(sample_lod_position(stage, origin, None), stage.0);
-        // The curve's (1, 0, 0) turned to (0, 1, 0), plus the origin: (0, 3, 0), on the stage: (-3, 0, 0) from it.
-        let at = sample_lod_position(stage, origin, Some(Vec3::X));
+        // The curves' (1, 0, 0) turned to (0, 1, 0), plus the origin: (0, 3, 0), on the stage: (-3, 0, 0) from it.
+        let at = sample_lod_position(stage, origin, &[1.0, 0.0, 0.0]);
         assert!(at.distance(Vec3::new(7.0, 0.0, 0.0)) < 1e-5, "{at:?}");
+        // Each curve is its own axis, in the file's order: (0, 0, 1) is turned by neither quarter about z.
+        let at = sample_lod_position(stage, origin, &[0.0, 0.0, 1.0]);
+        assert!(at.distance(Vec3::new(8.0, 0.0, 1.0)) < 1e-5, "{at:?}");
+    }
+
+    /// `SampleLodPosition` 0x007D2CF0: a cut with other than exactly three LOD curves (the `JZ` at 0x007D2D09, the `CMP` at
+    /// 0x007D2D16) is at the stage's place alone, whatever the curves say.
+    #[test]
+    fn sample_lod_position_0x007d2cf0_without_three_curves_is_the_stage_alone() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let stage = (Vec3::new(10.0, 20.0, 30.0), quarter);
+        let origin = (Vec3::new(1.0, 2.0, 3.0), quarter);
+        let counts: [&[f32]; 4] = [&[], &[5.0], &[5.0, 6.0], &[5.0, 6.0, 7.0, 8.0]];
+        for curves in counts {
+            assert_eq!(sample_lod_position(stage, origin, curves), stage.0, "{curves:?}");
+        }
+    }
+
+    /// `SampleLodPosition` 0x007D2CF0: the origin's turn turns only the curves; its place is added after (0x007D2E40) and
+    /// the stage's turn turns both. The origin's place is not turned by the origin's orientation.
+    #[test]
+    fn sample_lod_position_0x007d2cf0_adds_the_origin_after_its_turn() {
+        let half = Quat::from_rotation_z(std::f32::consts::PI);
+        let stage = (Vec3::ZERO, Quat::IDENTITY);
+        let origin = (Vec3::new(5.0, 0.0, 0.0), half);
+        // (1, 0, 0) turned a half: (-1, 0, 0), plus (5, 0, 0): (4, 0, 0). Turning after the add would give (-6, 0, 0).
+        let at = sample_lod_position(stage, origin, &[1.0, 0.0, 0.0]);
+        assert!(at.distance(Vec3::new(4.0, 0.0, 0.0)) < 1e-5, "{at:?}");
+        // The stage's half turns the whole sum: (-4, 0, 0).
+        let at = sample_lod_position((Vec3::ZERO, half), origin, &[1.0, 0.0, 0.0]);
+        assert!(at.distance(Vec3::new(-4.0, 0.0, 0.0)) < 1e-5, "{at:?}");
+    }
+
+    /// `SampleLodPosition` 0x007D2CF0 samples each curve at the time it is given (`ValueAt` 0x007D2440 at 0x007D2DC7,
+    /// 0x007D2DD9, 0x007D2DEF): the position follows the curves' values as the time moves, the origin and the stage held.
+    #[test]
+    fn sample_lod_position_0x007d2cf0_follows_the_curves_values() {
+        let stage = (Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
+        let origin = (Vec3::new(2.0, 0.0, 0.0), Quat::IDENTITY);
+        // A curve per axis, each its time times 1, 2 and 3.
+        let at = |t: f32| sample_lod_position(stage, origin, &[t, 2.0 * t, 3.0 * t]);
+        assert_eq!(at(0.0), Vec3::new(3.0, 1.0, 1.0));
+        assert_eq!(at(1.0), Vec3::new(4.0, 3.0, 4.0));
+        assert_eq!(at(2.0), Vec3::new(5.0, 5.0, 7.0));
     }
 
     /// `CutscenePlayer::UpdateLodPositions` 0x007D3A10 through `SampleLodPosition` 0x007D2CF0: an origin with no turn (a file
@@ -1159,7 +1205,7 @@ mod tests {
     #[test]
     fn update_lod_positions_0x007d3a10_an_unturned_origin_adds_the_curves_as_they_are() {
         let origin = (Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY);
-        let curves = Some(Vec3::new(4.0, 5.0, 6.0));
+        let curves: &[f32] = &[4.0, 5.0, 6.0];
         let still = (Vec3::new(10.0, 20.0, 30.0), Quat::IDENTITY);
         assert_eq!(sample_lod_position(still, origin, curves), Vec3::new(15.0, 27.0, 39.0));
         // The stage turned a quarter about z: the sum (5, 7, 9) becomes (-7, 5, 9), then the stage's place.

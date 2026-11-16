@@ -867,14 +867,7 @@ impl Playing {
     /// place where it hasn't three.
     pub fn lod_position(&self) -> Vec3 {
         let t = self.clock.t;
-        let curves = match &self.cut.lod_curves[..] {
-            [x, y, z] => Some(paragon_core::math::Vec3::new(
-                x.value_at(t),
-                y.value_at(t),
-                z.value_at(t),
-            )),
-            _ => None,
-        };
+        let curves: Vec<f32> = self.cut.lod_curves.iter().map(|c| c.value_at(t)).collect();
         let origin = paragon_core::math::Vec3::from_array(self.cut.lod_origin_position);
         // A file with no orientation reads as zeros: the identity.
         let turn = if self.cut.lod_origin_orientation == [0.0; 4] {
@@ -883,7 +876,7 @@ impl Playing {
             quat(self.cut.lod_origin_orientation)
         };
         let stage = (self.stage.0.core(), self.stage.1.core());
-        rules::player::sample_lod_position(stage, (origin, turn.core()), curves).glam()
+        rules::player::sample_lod_position(stage, (origin, turn.core()), &curves).glam()
     }
 
     /// The movies, spoken lines, sounds and faces whose start the time shown has reached, once each (core's
