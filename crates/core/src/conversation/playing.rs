@@ -352,17 +352,38 @@ impl Playing {
         world.leave_dialogue_with(|w| let_go(w, scripts, participants));
     }
 
-    /// A Skip that a line's cut took (`HandleMessage_SkipDialogMessage` 0x0068DC10), after the flag is set (0x0068DC67,
-    /// [`skip_in_cut`]) and where the cut sought no skip marker: the replies are offered where the timer has not (0x0068DCE6),
-    /// and a first reply that is the empty continue is taken (`TakeReply(0)`, 0x0068DD20: queued here, so the update that
-    /// follows takes it at its start). Answers whether a reply was queued.
-    fn skipped_past_cut(&mut self, first_empty: bool) -> bool {
-        self.timer.offer();
-        let taken = !self.replies.is_empty() && first_empty;
-        if taken {
-            self.queued.get_or_insert(0);
+    /// `GameModeDialog::HandleMessage_SkipDialogMessage` 0x0068DC10: a Skip of the conversation mode (Escape, the slideshow's
+    /// click). Ignored while the lockout after a continue taken runs (+0x258 above 0, 0x0068DC5A). Otherwise the cancel-fade
+    /// flag is set (+0x2C9, 0x0068DC67); a line's cut playing (`seek`: the player at +0x208 in state 3, which a line's cut
+    /// keeps to its end and while it holds its last frame, 0x0068DC9F) is asked for its next skip marker
+    /// (`SeekToNextSkipMarker` 0x007CF2E0), and one sought is all the Skip does (0x0068DCB1). With none, the cut is marked
+    /// skipped (its +0x1B4, 0x0068DCCE), the replies are offered where the timer has not (0x0068DCE6), and a first reply that
+    /// is the empty continue (`first_empty`, [`Playing::first_reply_empty`]: the vector's -1 or a line with no text,
+    /// 0x0068DD25-0x0068DD61) is taken (`TakeReply(0)`, 0x0068DD89: queued here, before the update that takes it at its
+    /// start); with none to take the flag is cleared again (0x0068DDA3).
+    pub fn handle_message_skip_dialog_message(
+        &mut self,
+        fade: &mut CancelFade,
+        seek: Option<&mut dyn FnMut() -> bool>,
+        first_empty: bool,
+    ) -> SkipDialog {
+        if self.lockout.locked() {
+            return SkipDialog::Ignored;
         }
-        taken
+        fade.skip();
+        let cut_skipped = match seek {
+            Some(seek) if seek() => return SkipDialog::Sought,
+            Some(_) => true,
+            None => false,
+        };
+        self.timer.offer();
+        let took = !self.replies.is_empty() && first_empty;
+        if took {
+            self.queued.get_or_insert(0);
+        } else {
+            fade.skip_took_nothing();
+        }
+        SkipDialog::Passed { cut_skipped, took }
     }
 
     /// Whether the line's cut holds its replies back: `shown` (the line shown) has a cut that plays (not a Skip line's), and
@@ -493,19 +514,17 @@ impl Playing {
     }
 }
 
-/// A Skip that a line's cut took (`HandleMessage_SkipDialogMessage` 0x0068DC10): the mode's cancel-fade flag set
-/// (0x0068DC67). Where the cut sought a skip marker (`sought`) that is all (0x0068DC9C). Otherwise the conversation playing
-/// offers its replies and takes a first one that is the empty continue (`first_empty` of it); with none to take, or no
-/// conversation, the flag is cleared again (0x0068DDA3, the Skip's last path).
-pub fn skip_in_cut(playing: Option<&mut Playing>, fade: &mut CancelFade, sought: bool, first_empty: bool) {
-    fade.skip();
-    if sought {
-        return;
-    }
-    let Some(p) = playing else { return };
-    if !p.skipped_past_cut(first_empty) {
-        fade.skip_took_nothing();
-    }
+/// What a Skip did ([`Playing::handle_message_skip_dialog_message`], 0x0068DC10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipDialog {
+    /// Ignored while the lockout runs (0x0068DC5A): nothing changed, no marker sought.
+    Ignored,
+    /// The line's cut sought its next skip marker (0x0068DCB1): the replies are not offered, the cancel-fade flag stays set.
+    Sought,
+    /// No marker sought, and the replies offered. `cut_skipped`: a line's cut was playing and had no marker left, so the
+    /// player is marked skipped (its +0x1B4, 0x0068DCCE: its sounds stopped and its faces' fade cancelled as it is let go,
+    /// `~ActionSound` 0x007D9209, `~ActionAnimateFace` 0x007D9944). `took`: the empty continue taken.
+    Passed { cut_skipped: bool, took: bool },
 }
 
 /// The participants let go as `~Conversation` does (0x007F0F50): every bound one released (`ReleaseAllParticipants`
@@ -1014,29 +1033,206 @@ mod tests {
         assert!(playing.first_reply_empty(&lines, &text_empty), "its text is empty");
     }
 
-    /// `HandleMessage_SkipDialogMessage` 0x0068DC10 during a line's cut: the Skip offers the replies and queues a first one
-    /// that is the empty continue (0x0068DD20); where the cut sought a marker nothing of the conversation changes
-    /// (0x0068DC9C).
-    #[test]
-    fn a_skip_in_a_cut_offers_the_replies_and_takes_an_empty_first_one() {
-        let mut fade = CancelFade::default();
+    /// A conversation whose line is shown, its timer not yet run out, with these replies.
+    fn shown_with(replies: Vec<u32>) -> Playing {
         let mut playing = playing_of(9, 1);
-        playing.replies = vec![crate::conversation::NO_REPLY];
-        skip_in_cut(Some(&mut playing), &mut fade, true, true);
-        assert!(
-            !playing.timer.offered() && playing.queued.is_none(),
-            "a sought marker is all the Skip does"
+        playing.replies = replies;
+        playing.timer.show(Some(5.0));
+        playing
+    }
+
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10: while the lockout (+0x258) is above 0 (0x0068DC5A) a Skip is ignored:
+    /// the cancel-fade flag untouched, no marker sought, the timer not offered, nothing taken. At exactly 0 it is taken.
+    #[test]
+    fn skip_dialog_0x0068dc10_is_ignored_while_the_lockout_is_above_zero() {
+        let mut fade = CancelFade::default();
+        let mut playing = shown_with(vec![crate::conversation::NO_REPLY]);
+        playing.lockout.start();
+        let mut asked = false;
+        let mut seek = || {
+            asked = true;
+            false
+        };
+        assert_eq!(
+            playing.handle_message_skip_dialog_message(&mut fade, Some(&mut seek), true),
+            SkipDialog::Ignored
         );
-        skip_in_cut(Some(&mut playing), &mut fade, false, true);
+        assert!(!asked, "the cut is not asked");
+        assert!(!fade.resets_face());
+        assert!(!playing.timer.offered());
+        assert_eq!(playing.queued, None);
+        playing.lockout.tick(crate::staging::SKIP_LOCKOUT);
+        assert_eq!(playing.lockout.left(), 0.0);
+        assert_eq!(
+            playing.handle_message_skip_dialog_message(&mut fade, None, true),
+            SkipDialog::Passed {
+                cut_skipped: false,
+                took: true
+            },
+            "at 0 the Skip is taken"
+        );
+    }
+
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10: a Skip not ignored sets the cancel-fade flag (+0x2C9, 0x0068DC67), and a
+    /// marker sought leaves it set.
+    #[test]
+    fn skip_dialog_0x0068dc10_sets_the_cancel_fade_flag() {
+        let mut fade = CancelFade::default();
+        let mut playing = shown_with(vec![3]);
+        let mut seek = || true;
+        playing.handle_message_skip_dialog_message(&mut fade, Some(&mut seek), false);
+        assert!(fade.resets_face());
+    }
+
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10: a line's cut playing that seeks a marker (0x0068DCB1) is all the Skip
+    /// does: the replies not offered, nothing taken, the cut not marked skipped, the flag left set.
+    #[test]
+    fn skip_dialog_0x0068dc10_a_marker_sought_is_all_it_does() {
+        let mut fade = CancelFade::default();
+        let mut playing = shown_with(vec![crate::conversation::NO_REPLY]);
+        let mut asked = 0;
+        let mut seek = || {
+            asked += 1;
+            true
+        };
+        assert_eq!(
+            playing.handle_message_skip_dialog_message(&mut fade, Some(&mut seek), true),
+            SkipDialog::Sought
+        );
+        assert_eq!(asked, 1);
+        assert!(!playing.timer.offered());
+        assert_eq!(playing.queued, None);
+        assert!(fade.resets_face());
+    }
+
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10: a line's cut with no marker left is marked skipped (its +0x1B4,
+    /// 0x0068DCCE), and the Skip goes on to offer the replies and take the empty continue.
+    #[test]
+    fn skip_dialog_0x0068dc10_marks_a_cut_with_no_marker_left_skipped() {
+        let mut fade = CancelFade::default();
+        let mut playing = shown_with(vec![crate::conversation::NO_REPLY]);
+        let mut seek = || false;
+        assert_eq!(
+            playing.handle_message_skip_dialog_message(&mut fade, Some(&mut seek), true),
+            SkipDialog::Passed {
+                cut_skipped: true,
+                took: true
+            }
+        );
         assert!(playing.timer.offered());
         assert_eq!(playing.queued, Some(0));
-        let mut worded = playing_of(9, 1);
-        worded.replies = vec![3];
-        skip_in_cut(Some(&mut worded), &mut fade, false, false);
-        assert!(
-            worded.timer.offered() && worded.queued.is_none(),
-            "a worded reply is offered, not taken"
+    }
+
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10: with no line's cut playing (0x0068DC9D) nothing is sought and no cut is
+    /// marked skipped.
+    #[test]
+    fn skip_dialog_0x0068dc10_with_no_cut_marks_nothing_skipped() {
+        let mut fade = CancelFade::default();
+        let mut playing = shown_with(vec![3]);
+        assert_eq!(
+            playing.handle_message_skip_dialog_message(&mut fade, None, false),
+            SkipDialog::Passed {
+                cut_skipped: false,
+                took: false
+            }
         );
+        assert!(playing.timer.offered());
+    }
+
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10: replies not yet offered (the timer not below 0, 0x0068DCE2) are offered
+    /// now, the timer set below 0 (-1.0, 0x0068DCF6); a timer already below 0 is left as it was.
+    #[test]
+    fn skip_dialog_0x0068dc10_offers_the_replies_once() {
+        let mut fade = CancelFade::default();
+        let mut playing = shown_with(vec![3]);
+        assert!(!playing.timer.offered());
+        playing.handle_message_skip_dialog_message(&mut fade, None, false);
+        assert!(playing.timer.offered());
+        assert_eq!(playing.timer.seconds(), -1.0);
+        let mut zero = shown_with(vec![3]);
+        zero.timer.show(Some(0.0));
+        assert!(!zero.timer.offered(), "a timer at 0 is not below it");
+        zero.handle_message_skip_dialog_message(&mut fade, None, false);
+        assert!(zero.timer.offered(), "a timer at 0 is offered too");
+        let before = playing.timer;
+        playing.handle_message_skip_dialog_message(&mut fade, None, false);
+        assert_eq!(playing.timer, before, "already offered");
+    }
+
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10: a first reply that is the vector's -1 (0x0068DD28) or a line with empty
+    /// text (0x0068DD5D) is taken, `TakeReply(0)` (0x0068DD89), and the flag stays set; the test is on the first reply alone.
+    #[test]
+    fn skip_dialog_0x0068dc10_takes_an_empty_first_reply() {
+        let lines = [
+            Some(L {
+                text: 5,
+                ..Default::default()
+            }),
+            Some(L {
+                text: u32::MAX,
+                ..Default::default()
+            }),
+        ];
+        let text_empty = |t: u32| t == u32::MAX;
+        for replies in [vec![crate::conversation::NO_REPLY], vec![1], vec![1, 0]] {
+            let mut fade = CancelFade::default();
+            let mut playing = shown_with(replies.clone());
+            let first_empty = playing.first_reply_empty(&lines, &text_empty);
+            assert!(first_empty, "{replies:?}");
+            assert_eq!(
+                playing.handle_message_skip_dialog_message(&mut fade, None, first_empty),
+                SkipDialog::Passed {
+                    cut_skipped: false,
+                    took: true
+                }
+            );
+            assert_eq!(playing.queued, Some(0), "{replies:?}");
+            assert!(fade.resets_face(), "{replies:?}");
+        }
+        // A reply already queued is the one taken, the Skip's continue not put over it.
+        let mut fade = CancelFade::default();
+        let mut queued = shown_with(vec![1, 0]);
+        queued.queued = Some(1);
+        queued.handle_message_skip_dialog_message(&mut fade, None, true);
+        assert_eq!(queued.queued, Some(1));
+    }
+
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10: with no replies (0x0068DD10) or a first one with text (0x0068DD61)
+    /// nothing is taken and the cancel-fade flag is cleared again (0x0068DDA3).
+    #[test]
+    fn skip_dialog_0x0068dc10_clears_the_flag_when_it_takes_nothing() {
+        let lines = [Some(L {
+            text: 5,
+            ..Default::default()
+        })];
+        let text_empty = |t: u32| t == u32::MAX;
+        for replies in [vec![], vec![0], vec![0, crate::conversation::NO_REPLY]] {
+            let mut fade = CancelFade::default();
+            fade.skip();
+            let mut playing = shown_with(replies.clone());
+            let first_empty = playing.first_reply_empty(&lines, &text_empty);
+            assert!(!first_empty, "{replies:?}");
+            assert_eq!(
+                playing.handle_message_skip_dialog_message(&mut fade, None, first_empty),
+                SkipDialog::Passed {
+                    cut_skipped: false,
+                    took: false
+                }
+            );
+            assert_eq!(playing.queued, None, "{replies:?}");
+            assert!(!fade.resets_face(), "{replies:?}");
+        }
+        // No replies: nothing taken even with the caller's first-empty set.
+        let mut fade = CancelFade::default();
+        let mut none = shown_with(Vec::new());
+        assert_eq!(
+            none.handle_message_skip_dialog_message(&mut fade, None, true),
+            SkipDialog::Passed {
+                cut_skipped: false,
+                took: false
+            }
+        );
+        assert!(!fade.resets_face());
     }
 
     /// `GameModeDialog::Enter` (0x0068FE40): the mode is entered before the start line is played (`GameMode::Enter` at
