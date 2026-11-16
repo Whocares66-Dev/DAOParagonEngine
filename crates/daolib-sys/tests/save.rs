@@ -883,6 +883,25 @@ fn refresh_heroes_0x006cfb60_reads_a_metas_module_list_and_overrides() {
     assert_eq!(meta.module_overrides, "SP;");
 }
 
+/// `SaveLoadProxy::ReadMetaAreaName` (0x006CC130): the area is the metadata's string 0x41A0 (16800), read as written.
+#[test]
+fn read_meta_area_name_0x006cc130_reads_the_area_string() {
+    let meta = Meta {
+        area: "Lothering".into(),
+        ..Default::default()
+    };
+    let bytes = meta.write(None).expect("written");
+    assert_eq!(Meta::parse(&bytes).expect("reads").area, "Lothering");
+}
+
+/// `SaveLoadProxy::ReadMetaAreaName` (0x006CC130): with no area string the default L"" (0x006CC153) is given: core's blank
+/// metadata leaves 16800 null, and the area reads empty.
+#[test]
+fn read_meta_area_name_0x006cc130_gives_empty_without_an_area() {
+    let bytes = Meta::default().write(None).expect("written");
+    assert_eq!(Meta::parse(&bytes).expect("reads").area, "");
+}
+
 /// `SaveGame::WriteMetadata` (0x00648110, 0x41A9 and 0x41AA): the module lists given are written together, an empty override
 /// list too; with no module list the file's ride along.
 #[test]
