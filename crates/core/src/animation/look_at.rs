@@ -3521,6 +3521,75 @@ mod look_at_tests {
         assert_eq!(returning.mode, Mode::Returning, "a NaN fails the compares");
     }
 
+    /// LookAt::Enable 0x006CAB00: a look-at already in mode 1 is left as it is (0x006CAB0E), aim and parts alike.
+    #[test]
+    fn look_at_enable_0x006cab00_leaves_mode_1_as_it_is() {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        parts.apply(Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0), SHORT_FRAME);
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_target_position(Some(Vec3::new(5.0, 5.0, 0.0)));
+        let (aim_before, parts_before) = (aim, parts);
+        aim.enable(&mut parts);
+        assert_eq!(aim, aim_before);
+        assert!(aim.is_dirty(), "not even the dirty aim is rebuilt");
+        assert_eq!(parts, parts_before);
+    }
+
+    /// LookAt::Enable 0x006CAB00: off or returning, the mode becomes 1 and the aim is rebuilt as automatic mode makes it (0x006CAB18,
+    /// 0x006CAB1E, then Apply's recompute): with no target, the neutral.
+    #[test]
+    fn look_at_enable_0x006cab00_turns_off_and_returning_to_automatic() {
+        for mode in [Mode::Off, Mode::Returning] {
+            let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+            let mut aim = Aim { mode, ..Aim::default() };
+            aim.set_neutral_offset(10.0, 5.0);
+            aim.enable(&mut parts);
+            assert_eq!(aim.mode, Mode::Automatic);
+            assert!(!aim.is_dirty());
+            assert_eq!(
+                aim.recompute_target_rotation(),
+                Quat::from_yaw_pitch_roll(10.0, 5.0, 0.0)
+            );
+        }
+    }
+
+    /// LookAt::Enable 0x006CAB00: its Apply has a dt of 0 and no forced write (0x006CAB10 to 0x006CAB24): a part turned away from
+    /// the new aim does not move, and its clips are not written again.
+    #[test]
+    fn look_at_enable_0x006cab00_applies_with_no_time() {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        parts.apply(Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0), LONG_FRAME);
+        let (head, pose) = (parts.head.current(), parts.head.pose());
+        assert_ne!(head, Quat::IDENTITY);
+        let mut aim = Aim::default();
+        aim.enable(&mut parts);
+        assert_eq!(parts.head.current(), head);
+        assert_eq!(parts.head.pose(), pose);
+    }
+
+    /// LookAt::Enable 0x006CAB00: the three turn timers go to -1.0 after its Apply (0x006CAB29 to 0x006CAB35): a speed raised by a far
+    /// target is forgotten, so a near target is then turned toward at the slow speed. Without the Enable the raised speed is kept.
+    #[test]
+    fn look_at_enable_0x006cab00_forgets_the_parts_turn_speeds() {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        // Far: the head's speed rises toward its most.
+        parts.apply(Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0), SHORT_FRAME);
+        let mut kept = parts;
+        let mut aim = Aim::default();
+        aim.enable(&mut parts);
+        // Near: back to where the head was, a couple of degrees off.
+        let near = Quat::IDENTITY;
+        let frame = SHORT_FRAME * 5.0;
+        parts.apply(near, frame);
+        kept.apply(near, frame);
+        let (fresh, _) = parts.head.angles();
+        let (fast, _) = kept.head.angles();
+        assert!(fresh.abs() > fast.abs(), "fresh {fresh} kept {fast}");
+    }
+
     /// Parts with all three clips and all three parts on in the primary set.
     fn all_on() -> Parts {
         let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
