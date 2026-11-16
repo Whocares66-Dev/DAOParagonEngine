@@ -120,6 +120,32 @@ pub fn get_targeting_start_object_id(
     live_pending.or(selected).or(controlled)
 }
 
+/// The text `SelectTarget` (0x0070D030) puts after an object's name in the line it sends the console
+/// (`std::operator+(name, L" targeted")` at 0x0070D0D6, the string at 0x00B166D4).
+pub const TARGETED: &str = " targeted";
+
+/// `GameModeExplore::SelectTarget` (0x0070D030): `g_selectedTarget` (0x00C06794, `selected`) becomes `id`. The same id
+/// changes nothing and answers `None` (`CMP ESI, [0x00C06794] / JZ 0x0070D159`). A change is stored whether or not its
+/// object is there (0x0070D0BE) and answers `Some`, upon which the host sets the controlled creature's look-at slot 2
+/// (`SetLookAtTarget(id, 2)`, 0x0070D147) and the hover object (`SetHoverObject(id)`, 0x0070D154) to the new id, none
+/// included. Its line for the console (`PrintToConsoleMessage`, 0x0070D10C) is the object's name (`name`, of its +0xB8)
+/// and [`TARGETED`], for an id whose object is there (`GetObjectById`, 0x0070D0B3); none for -1 or a gone object.
+pub fn select_target(
+    world: &crate::World,
+    selected: &mut Option<u32>,
+    id: Option<u32>,
+    name: impl FnOnce(&crate::Object) -> String,
+) -> Option<Option<String>> {
+    if *selected == id {
+        return None;
+    }
+    *selected = id;
+    Some(
+        id.and_then(|id| world.get(id))
+            .map(|o| format!("{}{TARGETED}", name(o))),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,6 +319,101 @@ mod tests {
         get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| true);
         assert_eq!(w.party_state.selection, before);
         assert_eq!(crate::party::controlled(&w), hero);
+    }
+
+    /// 0x0070D09B (`CMP ESI, [0x00C06794] / JZ 0x0070D159`): the id already selected changes nothing and calls nothing,
+    /// for an object and for none (-1) alike.
+    #[test]
+    fn select_target_0x0070d030_of_the_same_id_does_nothing() {
+        let (w, _, pending) = targeting_world();
+        let mut selected = Some(pending);
+        let mut named = false;
+        let answer = select_target(&w, &mut selected, Some(pending), |_| {
+            named = true;
+            String::new()
+        });
+        assert_eq!(answer, None);
+        assert!(!named, "no console line is made");
+        assert_eq!(selected, Some(pending));
+        let mut none = None;
+        assert_eq!(select_target(&w, &mut none, None, |_| String::new()), None);
+    }
+
+    /// 0x0070D0BE: a new id is stored before its object is looked for, so an id whose object is gone is selected too.
+    #[test]
+    fn select_target_0x0070d030_stores_a_new_id_whether_or_not_its_object_is_there() {
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        let (w, _, pending) = targeting_world();
+        let mut selected = Some(pending);
+        assert!(select_target(&w, &mut selected, Some(GONE), |o| o.tag.clone()).is_some());
+        assert_eq!(selected, Some(GONE));
+    }
+
+    /// 0x0070D0C6 .. 0x0070D10C: a new object that is there has the console sent its name (of the object itself) and
+    /// [`TARGETED`].
+    #[test]
+    fn select_target_0x0070d030_sends_the_console_the_name_and_targeted() {
+        let (w, _, pending) = targeting_world();
+        let mut selected = None;
+        let line = select_target(&w, &mut selected, Some(pending), |o| format!("<{}>", o.tag));
+        assert_eq!(line, Some(Some(format!("<p>{TARGETED}"))));
+        assert_eq!(TARGETED, " targeted");
+        assert_eq!(selected, Some(pending));
+    }
+
+    /// 0x0070D0A7 .. 0x0070D0C4: a new selection of none (-1), or of an id whose object is gone, sends no console line, but
+    /// is still a change (the look-at and the hover after it are written).
+    #[test]
+    fn select_target_0x0070d030_of_none_or_a_gone_object_sends_no_line() {
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        let (w, _, pending) = targeting_world();
+        let mut selected = Some(pending);
+        assert_eq!(select_target(&w, &mut selected, None, |o| o.tag.clone()), Some(None));
+        assert_eq!(selected, None);
+        assert_eq!(
+            select_target(&w, &mut selected, Some(GONE), |o| o.tag.clone()),
+            Some(None)
+        );
+        assert_eq!(selected, Some(GONE));
+    }
+
+    /// 0x0070D133 .. 0x0070D147: after any change the controlled creature's look-at slot 2 is given the new target, none
+    /// included: the answer is `Some` for each change, so the host writes it, and `None` only where nothing changed.
+    #[test]
+    fn select_target_0x0070d030_each_change_is_answered_for_the_look_at() {
+        let (w, hero, pending) = targeting_world();
+        let mut selected = None;
+        let mut changes = 0;
+        for id in [Some(pending), Some(pending), Some(hero), None, None] {
+            if select_target(&w, &mut selected, id, |o| o.tag.clone()).is_some() {
+                changes += 1;
+            }
+        }
+        assert_eq!(changes, 3, "pending, hero, none: the repeats are not calls");
+    }
+
+    /// 0x0070D14C .. 0x0070D154: after a change the hover object is the new g_selectedTarget, read back from the global
+    /// (`MOV EAX, [0x00C06794]`): the value `selected` holds when the answer is given is the id asked for.
+    #[test]
+    fn select_target_0x0070d030_leaves_the_new_id_for_the_hover() {
+        let (w, hero, _) = targeting_world();
+        let mut selected = Some(hero);
+        assert!(select_target(&w, &mut selected, None, |o| o.tag.clone()).is_some());
+        assert_eq!(selected, None, "the hover is set to none");
+        assert!(select_target(&w, &mut selected, Some(hero), |o| o.tag.clone()).is_some());
+        assert_eq!(selected, Some(hero));
+    }
+
+    /// The pad's targeting modes (0x0070D650, 0x0070D680) select the start object: the start being the selected target
+    /// already, nothing changes.
+    #[test]
+    fn select_target_0x0070d030_of_the_targeting_start_that_is_selected_changes_nothing() {
+        let (w, _, pending) = targeting_world();
+        let mut selected = Some(pending);
+        let start = get_targeting_start_object_id(&w, None, selected, |_, _| true);
+        assert_eq!(select_target(&w, &mut selected, start, |o| o.tag.clone()), None);
     }
 
     /// Far, off-screen or unselectable objects are never offered; a usable object is not a creature.

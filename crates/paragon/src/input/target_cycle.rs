@@ -37,10 +37,6 @@ use paragon_core::{Candidate, TargetRule, step_sorted_target};
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
 pub struct SelectedTarget(pub Option<u32>);
 
-/// The line `SelectTarget` (0x0070D030) sends the console for an object it selects: the object's name and this text
-/// (`std::operator+(name, L" targeted")` at 0x0070D0D6 .. 0x0070D0E8, the string at 0x00B166D4).
-const TARGETED: &str = " targeted";
-
 /// `GameModeExplore` +0xBC (0x0070C7D0 reads it): the controlled creature's last attack target. The mode's update takes the
 /// controlled creature's attack target into it whenever there is one (`AttackTargetById`, `!= -1`, 0x0071309A), and
 /// `Enter` (0x0070E820, which the combat mode's enter calls too) puts -1 in it.
@@ -91,19 +87,13 @@ fn pending_can_glow(
     }
 }
 
-/// `GameModeExplore::SelectTarget` (0x0070D030): the selected target (`g_selectedTarget`, 0x00C06794) becomes `id`. A change
-/// (`CMP ESI, [0x00C06794] / JZ 0x0070D159`) to an object that is there (`GetObjectById`, 0x0070D0B3) has the console told its name
-/// and [`TARGETED`] (a `PrintToConsoleMessage` to the GUI system, 0x0070D10C: logged here, with no console window), then the
-/// controlled creature's look-at slot 2 (`SetLookAtTarget(id, 2)`, 0x0070D147: creature/lookat.rs reads the change of [`SelectedTarget`])
-/// and the hover object (`SetHoverObject(id)`, 0x0070D154: glow.rs `hover` keeps it while a target is selected). A selection of
-/// none (-1) does the last two, with no console line.
-pub fn select_target(selected: &mut SelectedTarget, id: Option<u32>, name: impl FnOnce(u32) -> Option<String>) {
-    if selected.0 == id {
-        return;
-    }
-    selected.0 = id;
-    if let Some(name) = id.and_then(name) {
-        info!("console: {name}{TARGETED}");
+/// `GameModeExplore::SelectTarget` (0x0070D030, [`paragon_core::select_target`]) on [`SelectedTarget`]: its console line is
+/// logged (`PrintToConsoleMessage`, 0x0070D10C: there is no console window). Its change gives the controlled creature's
+/// look-at slot 2 (`SetLookAtTarget(id, 2)`, 0x0070D147: creature/lookat.rs reads the change of [`SelectedTarget`]) and the
+/// hover object (`SetHoverObject(id)`, 0x0070D154: glow.rs `hover` keeps it while a target is selected).
+pub fn select_target(w: &paragon_core::World, selected: &mut SelectedTarget, id: Option<u32>) {
+    if let Some(Some(line)) = paragon_core::select_target(w, &mut selected.0, id, object_name) {
+        info!("console: {line}");
     }
 }
 
@@ -194,11 +184,10 @@ pub fn cycle(
             on_screen,
         });
     }
-    let name = |id: u32| Some(object_name(w.get(id)?));
     for (rule, step) in asks {
         // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070EE60, 0x0070F450, 0x0070F4D0, 0x0070F550).
         let next = step_sorted_target(&candidates, rule, selected.0, step);
-        select_target(&mut selected, next, name);
+        select_target(w, &mut selected, next);
     }
 }
 
@@ -229,7 +218,7 @@ pub fn perform_actions(
                 let start = paragon_core::get_targeting_start_object_id(w, pending.0, selected.0, |id, o| {
                     pending_can_glow(w, &install.0, ground.as_deref(), &rooms, id, o)
                 });
-                select_target(&mut selected, start, |id| Some(object_name(w.get(id)?)));
+                select_target(w, &mut selected, start);
                 continue;
             }
             KeyMessage::PerformSecondaryActionUnderCursor => match *under {

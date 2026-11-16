@@ -286,7 +286,8 @@ pub use interface::sound::{
     gui_fs_command_play_sound, gui_fs_command_stop_gui_sound, play_gui_sound,
 };
 pub use interface::target_cycle::{
-    AreaObjectsIterator, Candidate, TARGET_RADIUS, TargetRule, get_targeting_start_object_id, step_sorted_target,
+    AreaObjectsIterator, Candidate, TARGET_RADIUS, TargetRule, get_targeting_start_object_id, select_target,
+    step_sorted_target,
 };
 pub use interface::views;
 pub use interface::worldmap::{
