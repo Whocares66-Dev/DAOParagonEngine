@@ -206,8 +206,8 @@ pub fn update_cursor(
     mut under: ResMut<UnderCursor>,
 ) {
     // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client area.
-    let pointer = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
-    if !countdown.explore_update(time.delta_secs(), targeting.is_in_targeting_mode(), pointer) {
+    let point = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
+    if !countdown.explore_update(time.delta_secs(), targeting.is_in_targeting_mode(), point) {
         return;
     }
     // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other creatures'
@@ -228,7 +228,7 @@ pub fn update_cursor(
         // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), the window's
         // pixels as ints; a negative one casts nothing (0x0070B5C4). The point is -1 on both with the cursor held or out of
         // the client area (`OnWindowMessage` 0x00414970, `bindings::held_cursor_point`).
-        let (x, y) = pointer;
+        let (x, y) = point;
         let (true, Some((camera, eye))) = (
             pointer.physical().is_some() && x >= 0 && y >= 0,
             cameras.iter().find(|(c, _)| c.is_active),
