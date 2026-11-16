@@ -1523,6 +1523,10 @@ pub struct Watched {
 /// names a creature (`GetCreatureById` 0x005D58C0, 0x00770F1C) with whether the selection (+0x184) holds it
 /// (`VectorContains` 0x008663A0, 0x00770F62); none with no party (`GetParty` 0x005D57C0, 0x00770EC6). The list
 /// [`Watched::members`] and [`Watched::hostile_targets`] are made of.
+///
+/// Left, as the game cannot reach them: the write through a null entry where `operator_new` (0x00413660) of its 8 bytes
+/// fails (0x00770F37, 0x00770F40), and the default element (0x00C313C0, 0x00770F05) read for an index past the list's
+/// end, which the loop's index, kept under the list's size (0x00770F78), never is.
 pub fn collect_active_party_members(world: &crate::world::World) -> Vec<(u32, bool)> {
     if crate::party::get_party(world).is_none() {
         return Vec::new();
@@ -4384,14 +4388,22 @@ mod tests {
         assert!(collect_active_party_members(&w).iter().all(|&(_, s)| !s));
     }
 
-    /// `CollectActivePartyMembers` 0x00770E80: no party (`GetParty` null, 0x00770EC6) or an empty active party
-    /// (0x00770EE5) gives an empty list.
+    /// `CollectActivePartyMembers` 0x00770E80: no party (`GetParty` null, 0x00770EC6) gives an empty list, whoever is
+    /// active.
     #[test]
     fn collect_active_party_members_0x00770e80_empty_without_a_party() {
         let (mut w, _, _, _) = hero_and_two_followers();
+        assert_eq!(collect_active_party_members(&w).len(), 3);
         let party = w.party();
         w.destroy(party);
+        assert!(crate::party::get_party(&w).is_none());
         assert!(collect_active_party_members(&w).is_empty());
+    }
+
+    /// `CollectActivePartyMembers` 0x00770E80: a party whose active list is empty (size 0, 0x00770EE5) gives an empty
+    /// list.
+    #[test]
+    fn collect_active_party_members_0x00770e80_empty_with_no_active_member() {
         let mut w = crate::world::World::default();
         let hero = w.hero();
         w.get_mut(hero)
