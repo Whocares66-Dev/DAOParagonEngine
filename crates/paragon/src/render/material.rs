@@ -85,6 +85,7 @@ pub fn parameter_values(
     for p in object {
         values.insert(p.name.to_ascii_lowercase(), p.value.clone());
     }
+    let mut filled = std::collections::HashSet::new();
     for p in pass.iter().filter(|p| !p.internal) {
         let name = p.name.to_ascii_lowercase();
         let own = paragon_core::material_instance::has_float_parameter(
@@ -94,7 +95,10 @@ pub fn parameter_values(
                 .map(|o| o.name.as_str()),
             &p.name,
         );
-        if !own && !p.unset.is_empty() {
+        // `pass` is in the order `ApplyMaterialDefaults` 0x00502BB0 visits (the last semantic's last pass first): a name
+        // of a kind is filled at its first visit, and the object has it from then on (0x00502C84).
+        let first = filled.insert((p.name.as_str(), p.kind.to_ascii_lowercase()));
+        if !own && first && !p.unset.is_empty() {
             values.insert(name, p.unset.clone());
         }
     }
@@ -1967,6 +1971,42 @@ mod parameter_tests {
         let values = parameter_values(&pass, &given, &[]);
         assert_eq!(values["mml_fa"], "2");
         assert_eq!(values["mml_vb"], "1 2 3 4");
+    }
+
+    /// ApplyMaterialDefaults (0x00502BB0): an object whose flag is clear returns before the walk (0x00502BDE), so it
+    /// holds only its own parameters. Its material has no technique, so no pass parameters reach here.
+    #[test]
+    fn apply_material_defaults_0x00502bb0_an_invalid_object_holds_only_its_own_parameters() {
+        let values = parameter_values(&[], &[object("mml_fA", "Float", "2")], &[]);
+        assert_eq!(values.len(), 1);
+        assert_eq!(values["mml_fa"], "2");
+    }
+
+    /// ApplyMaterialDefaults (0x00502BB0) gives every semantic's passes to ApplyParamDefaults (0x00502C84), not only
+    /// the pass the object draws with: each parameter the walk hands over that the object lacks is filled, of whatever
+    /// kind, beside the object's own.
+    #[test]
+    fn apply_material_defaults_0x00502bb0_every_parameter_of_the_walk_is_filled() {
+        let walk = [
+            pass("mml_fDrawn", "Float", "0.5"),
+            pass("mml_vOtherSemantic", "Vector4f", "1 2 3 4"),
+            pass("mml_tOtherPass", "Texture", "Default_Missing"),
+        ];
+        let values = parameter_values(&walk, &[object("mml_fOwn", "Float", "2")], &[]);
+        assert_eq!(values["mml_fdrawn"], "0.5");
+        assert_eq!(values["mml_vothersemantic"], "1 2 3 4");
+        assert_eq!(values["mml_totherpass"], "Default_Missing");
+        assert_eq!(values["mml_fown"], "2");
+    }
+
+    /// ApplyMaterialDefaults (0x00502BB0) visits the last semantic's last pass first (0x00502C14, 0x00502C5B), and
+    /// ApplyParamDefaults (0x005028C0) fills a name of a kind only where the object lacks it: the first visit's default
+    /// holds, and a later pass's of the same name and kind sets nothing.
+    #[test]
+    fn apply_material_defaults_0x00502bb0_the_first_visit_of_a_name_and_kind_wins() {
+        let walk = [pass("mml_fA", "Float", "0.5"), pass("mml_fA", "Float", "9")];
+        let values = parameter_values(&walk, &[], &[]);
+        assert_eq!(values["mml_fa"], "0.5");
     }
 
     /// ApplyParamDefaults (0x005028C0) asks only the table of the parameter's own kind: an object's value of another kind
