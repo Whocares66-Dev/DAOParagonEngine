@@ -187,6 +187,10 @@ pub struct Instance {
     pub enabled: bool,
     /// `effect_time`.
     pub time: f32,
+    /// The runtime resource's hold (+0x3C): while set no event moves `effect_time` (`FBEclipseResource::OnEvent` 0x0045EEE0
+    /// tests it first, 0x0045EEE6), neither the frame's seconds nor a Start's 0. A cut's action sets it on its effect's
+    /// runtime `Time` (the constructor 0x007DBB60 at 0x007DC038), which then holds what the action's update wrote.
+    pub time_held: bool,
     pub owner: Owner,
 }
 
@@ -205,6 +209,7 @@ impl Instance {
             program,
             enabled: true,
             time: 0.0,
+            time_held: false,
             owner,
         }
     }
@@ -298,7 +303,12 @@ const UNLISTED_ELEMENT_CURVE: Option<usize> = Some(0);
 ///   ([`UNLISTED_ELEMENT_CURVE`]). Each frame the vector is written whole (0x007D4770): its values, and for each slot with
 ///   a curve, the curve's value put at the element the curve's number names (0x007D471D), not at the slot's.
 /// - Any other name, or a vector's element of 4 or more, is not kept.
-/// - Then the effect's `Time` is the action's own time (0x007D4782 to 0x007D47AA).
+/// - Then the effect's `Time` is the action's own time (0x007D4782 to 0x007D47AA): a float through SetValue, a runtime
+///   `Time` written directly, where it stays until the next update ([`Instance::time_held`]).
+///
+/// Left: a vector's slot whose curve is numbered 4 or more. The exe stores that curve's value past the four elements
+/// (0x007D471D): number 4 over the slots' own curve bytes, 5 over the stack cookie and 6 over the return address (the
+/// process ends), 8 over tLocal. No element is written for it here.
 fn action_frame_buffer_effect_update(instance: &mut Instance, effect: &CutEffect) {
     let curve = |c: usize| effect.curves.get(c).copied().unwrap_or(0.0);
     for p in &effect.parameters {
@@ -727,7 +737,7 @@ impl<F: EffectFiles> FrameEffects<F> {
         }
         if enabled {
             let instance = self.instance_mut(at);
-            if Self::runs(on, detail, instance) {
+            if Self::runs(on, detail, instance) && !instance.time_held {
                 instance.time = 0.0;
             }
             self.update_dependencies(at, UPDATE_ENABLE);
@@ -885,7 +895,9 @@ impl<F: EffectFiles> FrameEffects<F> {
 
     /// A cut's live AFBE actions (0x007D4500): each its own instance in the last list, added on its first live frame, every
     /// parameter set each frame (`action_frame_buffer_effect_update`), enabled by its actor, removed once no longer live
-    /// (0x007D47DB).
+    /// (0x007D47DB). An effect whose `Time` is the runtime one has it held (0x007DC038): only the update moves it.
+    ///
+    /// An action whose effect's file is not found has no effect (+0x28 null, 0x007D4516) and does nothing.
     pub fn set_cut_effects(&mut self, effects: &[CutEffect]) {
         self.last
             .retain(|i| !matches!(i.owner, Owner::Cut(a, x) if !effects.iter().any(|e| e.actor == a && e.action == x)));
@@ -894,7 +906,9 @@ impl<F: EffectFiles> FrameEffects<F> {
             if !self.last.iter().any(|i| i.owner == owner)
                 && let Some(program) = self.program(&effect.effect)
             {
-                self.add_last(Instance::new(program, owner));
+                let mut instance = Instance::new(program, owner);
+                instance.time_held = instance.float_at("Time").is_none();
+                self.add_last(instance);
             }
             if let Some(at) = self.last.iter().position(|i| i.owner == owner) {
                 self.set_enabled((List::Last, at), effect.enabled);
@@ -922,7 +936,9 @@ impl<F: EffectFiles> FrameEffects<F> {
                 continue;
             }
             for instance in list.iter_mut().filter(|i| Self::runs(on, detail, i)) {
-                instance.time += real;
+                if !instance.time_held {
+                    instance.time += real;
+                }
                 for float in &mut instance.floats {
                     if let Some(ramp) = float.ramp.as_mut()
                         && !ramp.advance(real)
@@ -2497,6 +2513,49 @@ mod tests {
         assert_eq!(e.last.len(), 2);
         assert!(e.last.iter().any(|i| i.owner == Owner::Cut(0, 0)));
         assert!(e.last.iter().any(|i| i.owner == Owner::Cut(0, 1)));
+    }
+
+    /// The add sorts (the 1 pushed at 0x007D4522): the action's effect goes before one of a higher layer already there.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_adds_sorted_by_layer() {
+        let mut e = cut_library();
+        e.add_last(Instance::new(named("high", 30, 0, true), Owner::Game));
+        e.set_cut_effects(&[cut(Vec::new(), Vec::new(), 0.0)]);
+        assert_eq!(last_ids(&e), ["da_cut", "high"]);
+    }
+
+    /// An action with no effect (+0x28 null, 0x007D4516: its file gave none) does nothing, every update.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_does_nothing_without_an_effect() {
+        let mut e = cut_library();
+        let none = CutEffect {
+            effect: "da_absent".to_owned(),
+            ..cut(vec![parameter("Amount", 3.0, None, None)], Vec::new(), 1.0)
+        };
+        e.set_cut_effects(std::slice::from_ref(&none));
+        e.set_cut_effects(&[none]);
+        assert!(e.last.is_empty());
+    }
+
+    /// A cut effect's runtime Time is held (0x007DC038, tested first by OnEvent 0x0045EEE0): the frame's seconds do not
+    /// add to it and an enabling edge does not zero it, while another effect of the same file counts on.
+    #[test]
+    fn action_frame_buffer_effect_update_0x007d4500_its_runtime_time_holds_until_the_next_update() {
+        let mut e = Effects::default();
+        let program = named("da_cut", 5, 0, true);
+        e.library.insert("da_cut".to_owned(), Some(program.clone()));
+        e.add_last(Instance::new(program, Owner::Game));
+        e.set_cut_effects(&[cut(Vec::new(), Vec::new(), 1.25)]);
+        let at = e.last.iter().position(|i| i.owner == Owner::Cut(0, 0)).expect("cut");
+        let other = 1 - at;
+        e.begin_frame(0.5, false);
+        assert_eq!(e.last[at].time, 1.25);
+        assert_eq!(e.last[other].time, 0.5);
+        e.set_enabled((List::Last, at), false);
+        e.set_enabled((List::Last, at), true);
+        assert_eq!(e.last[at].time, 1.25);
+        e.set_cut_effects(&[cut(Vec::new(), Vec::new(), 2.0)]);
+        assert_eq!(e.last[at].time, 2.0);
     }
 
     /// SetEnabled 0x0045FA10 every update with the actor's master-or-camera test (0x007D4536).
