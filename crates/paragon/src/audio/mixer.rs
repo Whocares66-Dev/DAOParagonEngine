@@ -2126,4 +2126,20 @@ mod tests {
         assert!(!m.is_stopping(other), "another event plays on");
         assert_eq!(m.voices.len(), 1);
     }
+
+    /// `SoundManager::UnregisterInstance` (0x005B7AC0, CALL 0x005B7AD6): the ended instance leaves the manager's list (+0xA8)
+    /// and the others stay. Nothing asked of it afterwards reaches it: a stop asked of the ended one stops nothing, and the
+    /// others play on.
+    #[test]
+    fn unregister_instance_0x005b7ac0_takes_the_ended_instance_off_the_managers_list() {
+        let mut m = test_mixer();
+        let [a, b, c] = std::array::from_fn(|_| test_voice(&mut m, "gui"));
+        m.end_voice(b);
+        assert!(!m.alive(b));
+        assert!(m.alive(a) && m.alive(c));
+        assert_eq!(m.voices.len(), 2);
+        assert!(m.place_and_preset(b).is_none());
+        m.stop(b);
+        assert!(!m.is_stopping(b) && !m.is_stopping(a) && !m.is_stopping(c));
+    }
 }

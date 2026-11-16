@@ -405,6 +405,16 @@ impl Voice {
         }
         name.clone_into(&mut self.body_reverb_preset);
     }
+
+    /// `SoundManager::UnregisterInstance` (0x005B7AC0, from `~SoundEventInstance` 0x005BA350): an instance that has ended
+    /// leaves the list of every emitter that holds it (`VectorRemoveValue` 0x004E9640 on +0x20, CALL 0x005B7B9D). Every copy
+    /// goes, and the others stay in their order. Its leaving the manager's own list (+0xA8, CALL 0x005B7AD6) is the voice
+    /// leaving the [`Mixer`] ([`Mixer::alive`]). The movement slots' instances are replaced where they are kept, and one
+    /// that has ended is no longer in the mixer, so nothing reaches it.
+    pub(crate) fn unregister_ended(&mut self, mixer: &Mixer) {
+        self.body.retain(|&v| mixer.alive(v));
+        self.weapon.retain(|&v| mixer.alive(v));
+    }
 }
 
 #[derive(Resource, Default)]
@@ -631,8 +641,7 @@ fn update_sound_emitters(
         let weapon = weapon_emitter_at(body.core(), main_hand).glam();
         let state = voices.0.entry(entity).or_default();
         state.places = Some((body, weapon));
-        state.body.retain(|&v| mixer.alive(v));
-        state.weapon.retain(|&v| mixer.alive(v));
+        state.unregister_ended(&mixer);
         for v in state.held_by_body() {
             mixer.set_at(v, body);
         }
@@ -939,8 +948,8 @@ fn clip_sounds(
             mixer.stop_event(old);
         }
         // `SoundEmitter::AttachInstance` (0x005B9520, from `PlayOnEmitter`): the instance joins the emitter's list.
+        state.unregister_ended(&mixer);
         let held = if on_weapon { &mut state.weapon } else { &mut state.body };
-        held.retain(|&v| mixer.alive(v));
         held.extend(emitted.into_inner());
     }
 }
@@ -1656,5 +1665,63 @@ mod tests {
         let state = &app.world().resource::<Voices>().0[&entity];
         assert!(state.places.is_some());
         assert!(state.body.is_empty() && state.weapon.is_empty());
+    }
+
+    /// An instance that has ended: an id the mixer does not hold.
+    const ENDED: VoiceId = 9999;
+
+    /// `SoundManager::UnregisterInstance` (0x005B7AC0, CALL 0x005B7B9D in the loop over every emitter, 0x005B7B14): the ended
+    /// instance leaves every emitter that holds it, the body's and the weapon's alike.
+    #[test]
+    fn unregister_instance_0x005b7ac0_every_emitter_drops_the_ended_instance() {
+        let mut mixer = test_mixer();
+        let [body, weapon] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
+        assert!(!mixer.alive(ENDED));
+        let mut voice = Voice::default();
+        voice.body.extend([body, ENDED]);
+        voice.weapon.extend([ENDED, weapon]);
+        voice.unregister_ended(&mixer);
+        assert_eq!(voice.body, vec![body]);
+        assert_eq!(voice.weapon, vec![weapon]);
+    }
+
+    /// `VectorRemoveValue` (0x004E9640, `std::remove` then `erase`): every copy of the instance leaves the list, and the
+    /// others stay in their order.
+    #[test]
+    fn unregister_instance_0x005b7ac0_drops_every_copy_and_keeps_the_others_in_order() {
+        let mut mixer = test_mixer();
+        let [a, b, c] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
+        let mut voice = Voice::default();
+        voice.body.extend([a, ENDED, b, ENDED, c]);
+        voice.unregister_ended(&mixer);
+        assert_eq!(voice.body, vec![a, b, c]);
+    }
+
+    /// 0x005B7B8C and 0x005B7B53: an emitter that does not hold the instance keeps what it holds, and one holding nothing
+    /// stays empty.
+    #[test]
+    fn unregister_instance_0x005b7ac0_leaves_an_emitter_without_it_as_it_is() {
+        let mut mixer = test_mixer();
+        let [a, b] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
+        let mut voice = Voice::default();
+        voice.body.extend([b, a]);
+        voice.unregister_ended(&mixer);
+        assert_eq!(voice.body, vec![b, a]);
+        assert!(voice.weapon.is_empty());
+    }
+
+    /// Once dropped, the ended instance is not reached by the emitters' later work: `SetReverbPresetName` (0x005B76B0) gives
+    /// the name to the instances still held, and the dropped one is not in the mixer to take it.
+    #[test]
+    fn unregister_instance_0x005b7ac0_a_dropped_instance_takes_no_later_name() {
+        let mut mixer = test_mixer();
+        let held = test_voice(&mut mixer, Vec3::ZERO);
+        let mut voice = Voice::default();
+        voice.body.extend([ENDED, held]);
+        voice.unregister_ended(&mixer);
+        voice.set_reverb_preset_name(&mut mixer, "cave");
+        assert_eq!(voice.body, vec![held]);
+        assert_eq!(mixer.place_and_preset(held).expect("alive").1, "cave");
+        assert!(mixer.place_and_preset(ENDED).is_none());
     }
 }
