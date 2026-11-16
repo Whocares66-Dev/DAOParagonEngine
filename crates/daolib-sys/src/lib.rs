@@ -8464,6 +8464,107 @@ mod gff4_has_field_tests {
 }
 
 #[cfg(test)]
+mod conversation_end_plot_guid_tests {
+    //! `ConversationFile::EndPlotGuid` (0x007EEF90): the end action's plot, read from the root's ConversationEnd struct.
+    use super::Conversation;
+
+    /// ConversationEnd, the root's struct holding the end action (`PUSH 0x2ee3` at 0x007EEF9D).
+    const CONVERSATION_END: u32 = 0x2EE3;
+    /// The plot's GUID in an action struct (`PUSH 0x300c` at 0x007EEFCD).
+    const PLOT_GUID: u32 = 0x300C;
+    /// The plot's flag in an action struct (DAOLib dao/core/Conversation.h `kPlotFlag`).
+    const PLOT_FLAG: u32 = 12301;
+    /// A GFF4 field's type flag: the field holds a struct (DAOLib dao/core/Gff4.h `kStruct`).
+    const STRUCT: u32 = 0x4000;
+    /// A GFF4 field's types: a string, its slot an offset into the data (DAOLib dao/core/Gff4.h `Type::String`), and a
+    /// signed 32-bit number (`Type::S32`).
+    const STRING: u32 = 14;
+    const S32: u32 = 5;
+
+    type Field = (u32, u32, u32);
+
+    /// A conversation file (a CONV GFF4): the header, each template (label, size, fields as (id, type | flags << 16,
+    /// offset)), then the data block, the root struct at its start.
+    fn file(templates: &[(&[u8; 4], u32, &[Field])], data: &[u8]) -> Vec<u8> {
+        let mut b = b"GFF V4.0PC  CONVV0.2".to_vec();
+        b.extend_from_slice(&(templates.len() as u32).to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        let mut fields_at = 28 + 16 * templates.len();
+        let mut fields = Vec::new();
+        for (label, size, list) in templates {
+            b.extend_from_slice(*label);
+            b.extend_from_slice(&(list.len() as u32).to_le_bytes());
+            b.extend_from_slice(&(fields_at as u32).to_le_bytes());
+            b.extend_from_slice(&size.to_le_bytes());
+            for (id, kind, offset) in list.iter() {
+                for v in [id, kind, offset] {
+                    fields.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            fields_at += 12 * list.len();
+        }
+        b.extend_from_slice(&fields);
+        let data_at = b.len() as u32;
+        b[24..28].copy_from_slice(&data_at.to_le_bytes());
+        b.extend_from_slice(data);
+        b
+    }
+
+    /// A string as the data block holds it: its length in characters, then UTF-16.
+    fn text(s: &str) -> Vec<u8> {
+        let chars: Vec<u16> = s.encode_utf16().collect();
+        let mut b = (chars.len() as u32).to_le_bytes().to_vec();
+        for c in chars {
+            b.extend_from_slice(&c.to_le_bytes());
+        }
+        b
+    }
+
+    /// The root holds a ConversationEnd struct inline at its start, and the end struct holds the plot GUID, its slot pointing
+    /// just past it.
+    #[test]
+    fn end_plot_guid_0x007eef90_the_end_structs_plot_guid_is_the_end_plot() {
+        let root: &[Field] = &[(CONVERSATION_END, 1 | (STRUCT << 16), 0)];
+        let end: &[Field] = &[(PLOT_GUID, STRING, 0)];
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(text("plt_den200_end"));
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root), (b"END ", 4, end)], &data)).expect("a conversation");
+        assert_eq!(c.end.plot, "plt_den200_end");
+    }
+
+    /// 0x007EEFCB: with no ConversationEnd struct at the root, the plot is the empty string (0x007EF001, 0x00ADEF14).
+    #[test]
+    fn end_plot_guid_0x007eef90_no_end_struct_gives_an_empty_plot() {
+        let none: &[Field] = &[];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, none)], &[0; 4])).expect("a conversation");
+        assert_eq!(c.end.plot, "");
+    }
+
+    /// 0x007EEFDB: an end struct with no plot GUID field reads as the default, the empty string at 0x00ADEF14; the struct is
+    /// still read (its flag is there).
+    #[test]
+    fn end_plot_guid_0x007eef90_an_end_struct_without_the_field_gives_an_empty_plot() {
+        let root: &[Field] = &[(CONVERSATION_END, 1 | (STRUCT << 16), 0)];
+        let end: &[Field] = &[(PLOT_FLAG, S32, 0)];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root), (b"END ", 4, end)], &4i32.to_le_bytes()))
+            .expect("a conversation");
+        assert_eq!(c.end.plot, "");
+        assert_eq!(c.end.flag, 4);
+    }
+
+    /// The GUID is looked up in the end struct only (0x007EEFD7 reads from the struct GetStructField gave): a plot GUID field
+    /// on the root itself, with no ConversationEnd struct, is not the end plot.
+    #[test]
+    fn end_plot_guid_0x007eef90_a_plot_guid_on_the_root_is_not_the_end_plot() {
+        let root: &[Field] = &[(PLOT_GUID, STRING, 0)];
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(text("plt_root"));
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root)], &data)).expect("a conversation");
+        assert_eq!(c.end.plot, "");
+    }
+}
+
+#[cfg(test)]
 mod room_anim_tree_tests {
     //! A room's animation tree (core's anb::RoomTreeOf), as room model creation (0x0053A510) plays a placed model's
     //! DefaultAnimation from its BlendTreeName + ".anb".
