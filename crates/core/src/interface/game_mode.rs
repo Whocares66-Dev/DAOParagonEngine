@@ -469,6 +469,84 @@ mod tests {
         assert_eq!(m.queue, ["b"]);
     }
 
+    /// A movie mode as `ForScript_PlayMovie` (0x006DC680) leaves it: active (+0x84 set), playing "a", `queued` behind it.
+    fn playing(queued: &[&str]) -> super::MovieMode {
+        let mut m = super::MovieMode {
+            active: true,
+            current: Some("a".into()),
+            ..Default::default()
+        };
+        for name in queued {
+            m.queue_movie((*name).into());
+        }
+        m
+    }
+
+    /// `GameModeMovie::Update` (0x006DC200): while the movie plays (the player's slot 0x20 true, JNZ 0x006DC27F) nothing
+    /// changes: no movie started, no `Finish`.
+    #[test]
+    fn movie_update_0x006dc200_leaves_a_movie_playing_alone() {
+        use super::MovieStep;
+        let mut m = playing(&["b"]);
+        let before = m.clone();
+        assert_eq!(m.update(true, true), MovieStep::None);
+        assert_eq!(m, before);
+    }
+
+    /// `GameModeMovie::Update` (0x006DC200): the movie over and one queued, the queue's front is taken out (RemoveAt
+    /// 0x00616D90) and started (`StartMovie`, CALL 0x006DC2D6); the mode stays active and no `Finish` is called.
+    #[test]
+    fn movie_update_0x006dc200_starts_the_queue_front_when_the_movie_ends() {
+        use super::MovieStep;
+        let mut m = playing(&["b", "c"]);
+        m.return_to_start_menu = true;
+        assert_eq!(m.update(true, false), MovieStep::Start("b".into()));
+        assert_eq!(m.current.as_deref(), Some("b"));
+        assert_eq!(m.queue, ["c"]);
+        assert!(m.active);
+        assert!(m.return_to_start_menu, "no Finish: +0x98 untouched");
+    }
+
+    /// `GameModeMovie::Update` (0x006DC200): the movie over and the queue empty, `Finish` (CALL 0x006DC2F0) ends the mode
+    /// (+0x84 cleared) and asks the start menu for the start-up list (+0x98).
+    #[test]
+    fn movie_update_0x006dc200_finishes_with_the_queue_empty() {
+        use super::MovieStep;
+        let mut m = playing(&[]);
+        m.return_to_start_menu = true;
+        assert_eq!(m.update(true, false), MovieStep::Finish { to_start_menu: true });
+        assert!(!m.active);
+        assert_eq!(m.current, None);
+    }
+
+    /// `GameModeMovie::Update` (0x006DC200) calls `Finish` at each update while the queue is empty (0x006DC2EE): a finish
+    /// each frame, the start menu asked only the first time.
+    #[test]
+    fn movie_update_0x006dc200_finishes_at_every_update_the_start_menu_once() {
+        use super::MovieStep;
+        let mut m = playing(&[]);
+        m.return_to_start_menu = true;
+        assert_eq!(m.update(true, false), MovieStep::Finish { to_start_menu: true });
+        assert_eq!(m.update(true, false), MovieStep::Finish { to_start_menu: false });
+        assert_eq!(m.update(true, false), MovieStep::Finish { to_start_menu: false });
+    }
+
+    /// `GameModeMovie::Update` (0x006DC200) with +0x84 clear (JZ 0x006DC246) calls `Finish` without reading the player or
+    /// the queue: a movie still playing is not left alone, and a queued one is not started.
+    #[test]
+    fn movie_update_0x006dc200_not_active_goes_straight_to_finish() {
+        use super::MovieStep;
+        let mut m = playing(&[]);
+        m.active = false;
+        assert_eq!(m.update(true, true), MovieStep::Finish { to_start_menu: false });
+        let mut m = playing(&["b"]);
+        m.active = false;
+        // Finish with the queue not empty (JNZ 0x006DC0B8) stops the player only: nothing starts, nothing ends.
+        assert_eq!(m.update(true, true), MovieStep::None);
+        assert_eq!(m.queue, ["b"]);
+        assert_eq!(m.current, None);
+    }
+
     /// `HandleMessage_SkipMovieMessage` (0x006DC130) with `[Movies] FirstRun` clear (+0x540 zero) calls `Finish`
     /// (0x006DC14A): the movie playing stops and, with the queue empty, the mode ends.
     #[test]
