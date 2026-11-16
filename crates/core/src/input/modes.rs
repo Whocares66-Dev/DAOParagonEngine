@@ -654,6 +654,69 @@ mod tests {
         assert!(!modes.is_pushed(a));
     }
 
+    /// `PushContext` (0x005205A0) pushes the name on the stack (0x005205FE) before `Activate` looks it up: the stack
+    /// holds it whether or not a group has it, so a later pop of it cuts there and puts back the one under it.
+    #[test]
+    fn push_context_puts_the_name_on_the_stack_before_any_lookup() {
+        let mut modes = InputModes::default();
+        context(&mut modes, "AContext", "AMessage");
+        modes.push_context("AContext");
+        modes.push_context("LateContext");
+        context(&mut modes, "BContext", "BMessage");
+        modes.push_context("BContext");
+        modes.pop_context("LateContext");
+        assert!(modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("BMessage"));
+    }
+
+    /// `PushContext` activates the name in slot 1 (0x0052061B), the interface's: its group replaces the one there, and
+    /// leaves the game mode's slot as it is.
+    #[test]
+    fn push_context_puts_the_names_group_in_the_interface_slot_in_place_of_the_last() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        context(&mut modes, "AContext", "AMessage");
+        context(&mut modes, "BContext", "BMessage");
+        modes.push_context("AContext");
+        assert!(modes.allows_text("AMessage"));
+        modes.push_context("BContext");
+        assert!(modes.allows_text("BMessage"));
+        assert!(!modes.allows_text("AMessage"));
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+    }
+
+    /// A name no group has: `Activate`'s `FindName` misses (0x00890CCC) and the slot keeps its group.
+    #[test]
+    fn push_context_of_a_name_no_group_has_keeps_the_slot() {
+        let mut modes = InputModes::default();
+        context(&mut modes, "AContext", "AMessage");
+        modes.push_context("AContext");
+        modes.push_context("GhostContext");
+        assert!(modes.allows_text("AMessage"));
+        assert_eq!(modes.named("GhostContext"), None);
+    }
+
+    /// A name whose group is in the set: `Activate` refuses it (0x00890D04), so the slot keeps its group, yet the name is
+    /// on the stack, and popping it puts back the one under it.
+    #[test]
+    fn push_context_of_a_group_in_the_set_keeps_the_slot_but_stacks_the_name() {
+        let mut modes = InputModes::default();
+        context(&mut modes, "AContext", "AMessage");
+        let b = context(&mut modes, "BContext", "BMessage");
+        let c = context(&mut modes, "CContext", "CMessage");
+        modes.push(b);
+        modes.push_context("AContext");
+        modes.push_context("BContext");
+        modes.pop(b);
+        assert!(modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("BMessage"));
+        modes.push_context("CContext");
+        modes.pop_context("BContext");
+        assert!(modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("CMessage"));
+        assert!(!modes.is_pushed(c));
+    }
+
     /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
     /// allows nor bars is barred, even one another group on allows (`BarsText` 0x0088F220; the walk 0x0088F430).
     #[test]
