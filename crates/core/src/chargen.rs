@@ -603,8 +603,8 @@ pub fn handle_message_char_gen_select_appearance_and_sound_set(
 /// is whether the paper creature's portrait is to be rendered again.
 ///
 /// Left: the handler's other gate, the paperdoll's byte +0xD9 (0x007BC6E6), is the constructor's 1 (0x007BFF0E) and is
-/// cleared on one paperdoll alone, the one `UpdateCharGenScreenshot` makes for itself (0x007C032B); no such paperdoll is
-/// kept here, so the gate always passes. The morph lent and taken back is the exe's way to the model's head for a
+/// cleared on one paperdoll alone, the one `UpdateCharGenScreenshot` makes for itself (0x007C032B); the message is the
+/// creation screen's own paperdoll's here, never that one's, so the gate always passes. The morph lent and taken back is the exe's way to the model's head for a
 /// renderer that draws from the creature: the app's portrait figure is made from the paperdoll's own look.
 pub fn handle_message_update_portrait_message(due: &mut bool, has_creature: bool) -> bool {
     std::mem::take(due) && has_creature
@@ -1626,9 +1626,10 @@ pub const HEAD_CAMERA_MODE: i32 = 1;
 ///   0x14) and orientation (+0x120, slot 0x1C), `RefreshPaperCreature` having left it at the origin (0x007B874E): the
 ///   stage's figure is made at its mark and turn.
 ///
-/// Left: the chargen screenshot rendered again where the command is the paperdoll's latest (its +8 against the
-/// paperdoll's +0x2F4, 0x007C1512; `UpdateCharGenScreenshot` 0x007C0190 at 0x007C1517), a second paperdoll drawn into a
-/// render target of its own, which Paragon does not have.
+/// The chargen screenshot rendered again where the command is the paperdoll's latest (its +8 against the paperdoll's
+/// +0x2F4, 0x007C1512; `UpdateCharGenScreenshot` 0x007C0190 at 0x007C1517) is the app's too: it keeps no queue of
+/// commands, so each figure made again is the latest, and its picture is taken again once the figure is drawn
+/// ([`crate::gui_paperdoll::Paperdoll::update_char_gen_screenshot`], ui/paperdoll.rs).
 pub fn command_apply_morph_execute(camera_mode: i32) -> bool {
     camera_mode == HEAD_CAMERA_MODE
 }

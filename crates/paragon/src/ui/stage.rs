@@ -133,6 +133,14 @@ impl Plugin for StagePlugin {
                 )
                     .chain(),
             )
+            // The paperdoll's picture of its figure (`UpdateCharGenScreenshot` 0x007C0190), lit by the paperdoll's rig.
+            .init_resource::<crate::ui::paperdoll::CharGenScreenshot>()
+            .add_systems(
+                Update,
+                (crate::ui::portrait::read_rig, crate::ui::paperdoll::char_gen_screenshot)
+                    .chain()
+                    .after(hide_wielded),
+            )
             .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));
     }
 }

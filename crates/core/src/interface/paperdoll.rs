@@ -164,25 +164,42 @@ pub struct Target {
 /// y, not the head's, and the head's height with its offset, drawn back by the head's distance and shifted along x. With
 /// no creature (`head` none) the exe leaves at once (the jump at the head of that branch): no target.
 pub fn target_of(position: Vec3, preset: u8, head: Option<Vec3>) -> Option<Target> {
+    if preset == 0 {
+        return Some(body_target(position, BODY_SHIFT));
+    }
+    let pivot = head?;
+    Some(drawn_back(
+        position,
+        pivot,
+        pivot.z + HEAD_HEIGHT_OFFSET,
+        HEAD_DISTANCE,
+        HEAD_SIDE_OFFSET,
+    ))
+}
+
+/// Preset 0's target in character creation (`UpdateCamera` 0x007B38A0), the camera shifted along its x by `side`:
+/// `s_bodyShiftScale` ([`BODY_SHIFT`]) in the paperdoll's mode 1 and zero in any other (+0x140 against 1), where the
+/// figure is in the middle of the view.
+fn body_target(position: Vec3, side: f32) -> Target {
+    let half = SUBJECT_HEIGHT * 0.5;
+    let pivot = Vec3::new(position.x, position.y, half + position.z);
+    let height = CAMERA_HEIGHT_OFFSET + half + position.z;
+    drawn_back(position, pivot, height, fit_distance(half, FOV), side)
+}
+
+/// The camera at the paperdoll's x and y and at `height`, drawn back along the orientation's y by `back` and shifted
+/// along its x by `side`, turning about `pivot`.
+fn drawn_back(position: Vec3, pivot: Vec3, height: f32, back: f32, side: f32) -> Target {
     let orientation = Quat::from_yaw_pitch_roll(YAW, PITCH, 0.0);
-    let (pivot, height, back, side) = if preset == 0 {
-        let half = SUBJECT_HEIGHT * 0.5;
-        let pivot = Vec3::new(position.x, position.y, half + position.z);
-        let height = CAMERA_HEIGHT_OFFSET + half + position.z;
-        (pivot, height, fit_distance(half, FOV), BODY_SHIFT)
-    } else {
-        let pivot = head?;
-        (pivot, pivot.z + HEAD_HEIGHT_OFFSET, HEAD_DISTANCE, HEAD_SIDE_OFFSET)
-    };
     // `RotateVector` of (0, back, 0) taken off the place (0x004CB6D0), then `GetXAxis` times the shift (0x004CBCE0).
     let place = Vec3::new(position.x, position.y, height)
         - orientation.rotate(Vec3::new(0.0, back, 0.0))
         - orientation.x_axis() * side;
-    Some(Target {
+    Target {
         place,
         orientation,
         pivot,
-    })
+    }
 }
 
 /// The paperdoll's camera: the rig (`CameraRig`) given the place and orientation the paperdoll computes, and the
@@ -308,6 +325,126 @@ pub struct Paperdoll {
     pub position: Vec3,
     /// The seconds to the next twitch (+0x1CC).
     pub twitch_in: f32,
+    /// The screenshot paperdoll (+0x30C): none as the paperdoll is made (0x007C0141), then the one
+    /// [`Self::update_char_gen_screenshot`] makes.
+    pub screenshot: Option<CharGenScreenshot>,
+}
+
+/// What `UpdateCharGenScreenshot` (0x007C0190) names its render target by before the count (the wide string at
+/// 0x00B21F10, `PUSH` at 0x007C0213).
+pub const CHAR_GEN_SCREENSHOT_NAME: &str = "CharGenScreenshot";
+
+/// The screenshot's render target in pixels, across and down: `PUSH 0x100` at 0x007C0275 and `PUSH 0x200` at 0x007C0270,
+/// the width and the height `CreateRenderTarget` (0x00847330) is given.
+pub const CHAR_GEN_SCREENSHOT_SIZE: (u32, u32) = (0x100, 0x200);
+
+/// The colour the screenshot paperdoll's renderer (+0x80) clears its target to: the four floats given
+/// `Renderer::SetClearColor` (0x004597B0 at 0x007C0391), all the one `FLDZ` (0x007C034C to 0x007C036F), in place of the
+/// opaque black its `Setup` had just set: black, and transparent.
+pub const CHAR_GEN_SCREENSHOT_CLEAR_COLOR: [f32; 4] = [0.0; 4];
+
+/// The screenshot paperdoll's scene's flag at +0x8C, set at 0x007C0379: the scene keeps its target's alpha, as the
+/// portrait's does ([`super::portrait::PORTRAIT_SCENE_KEEPS_ALPHA`]).
+pub const CHAR_GEN_SCREENSHOT_KEEPS_ALPHA: bool = true;
+
+/// The paperdoll's screenshot paperdoll (+0x30C): a second `GUIPaperdoll` that `UpdateCharGenScreenshot` (0x007C0190)
+/// makes, in mode 0, with a scene, a renderer and a render target of its own, holding a paper creature made from the
+/// first paperdoll's. `UpdateCharacterPortrait` (0x007B2AF0, [`update_character_portrait`]) writes the hero's
+/// `<folder>.jpg` from its renderer.
+#[derive(Clone, Debug)]
+pub struct CharGenScreenshot {
+    /// The second paperdoll as its constructor leaves it (0x007BFE10 at 0x007C030B): its figure at the origin (+0x130)
+    /// turned [`CONSTRUCTED_YAW`] (+0x120), which `RefreshPaperCreature` hands its paper creature's model (0x007B874E,
+    /// 0x007B8762). Its `Setup` (0x007BB890) is mode 0's, which leaves both as they are.
+    pub doll: Box<Paperdoll>,
+    /// The render target's name: [`CHAR_GEN_SCREENSHOT_NAME`] and the count.
+    pub target: String,
+    /// The scene's draw flag (+0x11): the scene is drawn into its target at the next frame's end and no more.
+    pub draw_once: bool,
+}
+
+impl CharGenScreenshot {
+    /// `Graphics::ISceneInstance::IsActive` (0x00537F40) of the screenshot's scene, which `EndFrame` (0x00528BB0) asks
+    /// of each off-screen scene before it draws it (0x00528C9F): the scene's byte +0x10 or its byte +0x11. The first is
+    /// cleared as the screenshot is made (0x007C0362), so the scene is drawn only while its draw flag is up.
+    pub fn is_active(&self) -> bool {
+        self.draw_once
+    }
+
+    /// `Graphics::ISceneInstance::ClearDrawFlag` (0x00537F60), at the end of `RenderScene` (0x00527E10 at 0x00527E6D):
+    /// the scene has been drawn, and is not drawn again until the flag is put up.
+    pub fn clear_draw_flag(&mut self) {
+        self.draw_once = false;
+    }
+
+    /// Where `UpdateCamera(0)` (0x007B38A0, from `SetCreature` 0x007BC110 at 0x007BC5B1) puts the screenshot's scene
+    /// camera: the whole-body preset in character creation's game mode (its view [`FOV`], its subject 1.9 m high), in
+    /// mode 0, so with no shift to the side: the figure in the middle of the picture. In mode 0 the camera is at its
+    /// target at once (no blend), with [`super::portrait::NEAR`] and [`super::portrait::FAR`] and the view [`FOV`].
+    ///
+    /// Left: mode 0's widening of the distance by the model's box against the target's shape (the appearance's string
+    /// against 0x00B219B8, then the renderer's surface's width over its height). The box is measured only outside
+    /// creation's game mode, so here its measure is zero and the distance it gives is never the greater.
+    pub fn camera(&self) -> Target {
+        body_target(self.doll.position, 0.0)
+    }
+}
+
+impl Paperdoll {
+    /// `GUI::GUIPaperdoll::UpdateCharGenScreenshot` (0x007C0190): the picture of the paper creature's whole figure made
+    /// again. True where it was. `paper_creature` is the paperdoll's (+0x5C): with none nothing is done (`JZ` at
+    /// 0x007C01CB).
+    ///
+    /// The first time (+0x30C null, 0x007C01D3) the screenshot paperdoll is made and kept:
+    /// - its target is named [`CHAR_GEN_SCREENSHOT_NAME`] and the count of those named before
+    ///   (`s_screenshotIndex` 0x00C38BE4, `index`: read at 0x007C021E and raised at 0x007C022F, written in decimal at
+    ///   0x007C0255), [`CHAR_GEN_SCREENSHOT_SIZE`] in pixels, and held by the first paperdoll (+0x310, 0x007C02A5);
+    /// - the second paperdoll is constructed with sizes -1 and -1 (0x007C0305 to 0x007C030B), which draws the C
+    ///   runtime's `rand` once for its twitch's wait ([`Paperdoll::new`]), is given the target (`SetTextureHandle`
+    ///   0x007BBF80 at 0x007C033C) and set up (`Setup` 0x007BB890 at 0x007C0347: mode 0, a scene, a camera, the rig and
+    ///   the probe of its own);
+    /// - its scene is no longer drawn each frame (+0x10 cleared, 0x007C0362: [`CharGenScreenshot::is_active`]) and
+    ///   keeps its alpha ([`CHAR_GEN_SCREENSHOT_KEEPS_ALPHA`]), and its renderer clears to
+    ///   [`CHAR_GEN_SCREENSHOT_CLEAR_COLOR`].
+    ///
+    /// Every time, the screenshot paperdoll is given the paper creature (`SetCreature(creature, 0, 0, 0)` 0x007BC110 at
+    /// 0x007C03FC: a creature of its own made from it, its figure built in the screenshot's scene and framed,
+    /// [`CharGenScreenshot::camera`]), and its scene's draw flag is put up (+0x11, 0x007C0453): the figure is drawn into
+    /// the target once, at the frame's end.
+    ///
+    /// The app's (ui/paperdoll.rs): the target, the camera, and the figure, a copy of the paper creature's as it is
+    /// drawn. The exe lends the paper creature's appearance its model's head morph (the model's slot +0xE4 into
+    /// +0x7B0's +0x1E4, 0x007C03DA to 0x007C03E3) for the making and takes it back (0x007C042E): its way to the head
+    /// for a figure built from the creature, which a copy of the drawn figure has already.
+    ///
+    /// Left:
+    /// - a target the device did not give (+0x310 still null, `JNZ` at 0x007C02CD not taken: the function leaves with
+    ///   no paperdoll made) and a paperdoll `operator new` could not make (0x007C0303): the game does not reach them;
+    /// - the second paperdoll's byte +0xD9 cleared (0x007C032B), which closes its `HandleMessage_UpdatePortraitMessage`
+    ///   (0x007BC6C0): no message is sent to the second paperdoll here, so nothing reads it;
+    /// - the flags `CreateRenderTarget` is given after the size (1, 3, 0, 1, 0: 0x007C0268 to 0x007C026E), the device's:
+    ///   the app's target is a texture of its camera.
+    pub fn update_char_gen_screenshot(
+        &mut self,
+        paper_creature: bool,
+        index: &mut u32,
+        rand: impl FnMut() -> u32,
+    ) -> bool {
+        if !paper_creature {
+            return false;
+        }
+        let screenshot = self.screenshot.get_or_insert_with(|| {
+            let count = *index;
+            *index = count.wrapping_add(1);
+            CharGenScreenshot {
+                doll: Box::new(Paperdoll::new(rand)),
+                target: format!("{CHAR_GEN_SCREENSHOT_NAME}{count}"),
+                draw_once: false,
+            }
+        });
+        screenshot.draw_once = true;
+        true
+    }
 }
 
 impl Paperdoll {
@@ -339,6 +476,7 @@ impl Paperdoll {
             orientation: Quat::from_yaw_pitch_roll(CONSTRUCTED_YAW, 0.0, 0.0),
             position: Vec3::ZERO,
             twitch_in: twitch_wait(rand()),
+            screenshot: None,
         }
     }
 
@@ -1601,5 +1739,149 @@ mod tests {
         let (made, ..) = portrait(Some("Amell"), true, true, true, true);
         assert!(failed.portrait.is_some() && failed.screenshot.is_some());
         assert_eq!(failed, made);
+    }
+
+    /// 0x007C01CB: with no paper creature (+0x5C null) the function leaves at once: no screenshot paperdoll, the
+    /// counter as it was, no draw of `rand`.
+    #[test]
+    fn update_char_gen_screenshot_0x007c0190_does_nothing_with_no_paper_creature() {
+        let mut doll = Paperdoll::new(|| 0);
+        let (mut index, mut draws) = (7, 0);
+        let asked = doll.update_char_gen_screenshot(false, &mut index, || {
+            draws += 1;
+            0
+        });
+        assert!(!asked);
+        assert!(doll.screenshot.is_none());
+        assert_eq!((index, draws), (7, 0));
+    }
+
+    /// 0x007C01D3 to 0x007C0255: the first call makes the screenshot paperdoll (+0x30C), its target named
+    /// `CharGenScreenshot` and the counter's value in decimal, and raises the counter (0x007C022F).
+    #[test]
+    fn update_char_gen_screenshot_0x007c0190_first_call_makes_the_paperdoll_named_by_the_counter() {
+        let mut doll = Paperdoll::new(|| 0);
+        assert!(doll.screenshot.is_none(), "0x007C0141: none as constructed");
+        let mut index = 12;
+        assert!(doll.update_char_gen_screenshot(true, &mut index, || 0));
+        let screenshot = doll.screenshot.as_ref().expect("made");
+        assert_eq!(screenshot.target, "CharGenScreenshot12");
+        assert_eq!(screenshot.target, format!("{CHAR_GEN_SCREENSHOT_NAME}12"));
+        assert_eq!(index, 13);
+    }
+
+    /// 0x007C01D9: with the screenshot paperdoll made already the making is jumped over: the same one and its name
+    /// are kept, the counter is not raised and `rand` is not drawn again.
+    #[test]
+    fn update_char_gen_screenshot_0x007c0190_later_calls_keep_the_one_paperdoll() {
+        let mut doll = Paperdoll::new(|| 0);
+        let (mut index, mut draws) = (0, 0);
+        for _ in 0..3 {
+            assert!(doll.update_char_gen_screenshot(true, &mut index, || {
+                draws += 1;
+                0
+            }));
+        }
+        assert_eq!(doll.screenshot.as_ref().expect("made").target, "CharGenScreenshot0");
+        assert_eq!((index, draws), (1, 1));
+    }
+
+    /// 0x007C021E to 0x007C022F: the counter is the function's static (0x00C38BE4), so another paperdoll's first
+    /// screenshot takes the next count.
+    #[test]
+    fn update_char_gen_screenshot_0x007c0190_each_paperdoll_takes_the_next_count() {
+        let mut index = 0;
+        let names: Vec<String> = (0..3)
+            .map(|_| {
+                let mut doll = Paperdoll::new(|| 0);
+                doll.update_char_gen_screenshot(true, &mut index, || 0);
+                doll.screenshot.expect("made").target
+            })
+            .collect();
+        assert_eq!(
+            names,
+            ["CharGenScreenshot0", "CharGenScreenshot1", "CharGenScreenshot2"]
+        );
+        assert_eq!(index, 3);
+    }
+
+    /// 0x007C030B: the second paperdoll is the constructor's (0x007BFE10): its figure at the origin turned 30 degrees,
+    /// and one draw of `rand` for its twitch's wait (`rand() % 0x28` + 10 seconds).
+    #[test]
+    fn update_char_gen_screenshot_0x007c0190_constructs_the_second_paperdoll() {
+        let mut doll = Paperdoll::new(|| 0);
+        let (mut index, mut draws) = (0, 0);
+        doll.update_char_gen_screenshot(true, &mut index, || {
+            draws += 1;
+            45
+        });
+        let second = &doll.screenshot.as_ref().expect("made").doll;
+        assert_eq!(draws, 1);
+        assert_eq!(second.position, Vec3::ZERO);
+        assert_eq!(second.orientation, Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0));
+        assert_eq!(second.twitch_in, 15.0);
+        assert!(second.screenshot.is_none(), "the second paperdoll has none of its own");
+    }
+
+    /// 0x007C0362 and 0x007C0453: the scene is not drawn each frame (+0x10 cleared) and each call puts its draw-once
+    /// flag up (+0x11), so it is active (`IsActive` 0x00537F40) until drawn (`ClearDrawFlag` 0x00537F60), and a later
+    /// call puts the flag up again.
+    #[test]
+    fn update_char_gen_screenshot_0x007c0190_draws_the_scene_once_a_call() {
+        let mut doll = Paperdoll::new(|| 0);
+        let mut index = 0;
+        doll.update_char_gen_screenshot(true, &mut index, || 0);
+        let screenshot = doll.screenshot.as_mut().expect("made");
+        assert!(screenshot.is_active());
+        screenshot.clear_draw_flag();
+        assert!(!screenshot.is_active(), "+0x10 is clear: drawn once, not each frame");
+        doll.update_char_gen_screenshot(true, &mut index, || 0);
+        assert!(doll.screenshot.as_ref().expect("kept").is_active());
+        // A call with no paper creature leaves the flag as it is.
+        doll.screenshot.as_mut().expect("kept").clear_draw_flag();
+        doll.update_char_gen_screenshot(false, &mut index, || 0);
+        assert!(!doll.screenshot.as_ref().expect("kept").is_active());
+    }
+
+    /// 0x007C0275, 0x007C0270: the target is 0x100 across and 0x200 down; 0x007C034C to 0x007C0391: the renderer
+    /// clears to four zeros; 0x007C0379: the scene's +0x8C is set.
+    #[test]
+    fn update_char_gen_screenshot_0x007c0190_target_is_256_by_512_cleared_transparent_keeping_alpha() {
+        assert_eq!(CHAR_GEN_SCREENSHOT_SIZE, (256, 512));
+        assert_eq!(CHAR_GEN_SCREENSHOT_CLEAR_COLOR, [0.0, 0.0, 0.0, 0.0]);
+        assert!(CHAR_GEN_SCREENSHOT_KEEPS_ALPHA);
+    }
+
+    /// `SetCreature` (0x007BC110 at 0x007C03FC) ends in `UpdateCamera(0)` (0x007BC5B1) on a paperdoll in mode 0: the
+    /// whole-body target of creation's game mode from the origin, with no shift along the camera's x axis
+    /// (`s_bodyShiftScale` is mode 1's alone), so the camera has the figure's x.
+    #[test]
+    fn update_char_gen_screenshot_0x007c0190_frames_the_figure_in_the_middle() {
+        let mut doll = Paperdoll::new(|| 0);
+        let mut index = 0;
+        doll.update_char_gen_screenshot(true, &mut index, || 0);
+        let camera = doll.screenshot.as_ref().expect("made").camera();
+        let stage = target_of(Vec3::ZERO, 0, None).expect("preset 0 has a target");
+        assert_eq!(camera.orientation, stage.orientation);
+        assert_eq!(camera.pivot, stage.pivot);
+        assert_eq!(camera.pivot, Vec3::new(0.0, 0.0, 0.95));
+        // The stage's camera is this one shifted 0.7 m along the orientation's x axis.
+        let unshifted = stage.place + stage.orientation.x_axis() * -0.7;
+        assert!(camera.place.distance_squared(unshifted) < 1e-10);
+        assert!(camera.place.x.abs() < 1e-5, "in the middle: {}", camera.place.x);
+        assert!((stage.place.x.abs() - 0.7).abs() < 1e-5, "the stage's is 0.7 m aside");
+    }
+
+    /// `UpdateCharacterPortrait` (0x007B2AF0) tests +0x30C at 0x007B2C94: once this function has made the screenshot
+    /// paperdoll the figure's `.jpg` is asked for, and not before.
+    #[test]
+    fn update_char_gen_screenshot_0x007c0190_gives_update_character_portrait_its_jpg() {
+        let mut doll = Paperdoll::new(|| 0);
+        let (before, ..) = portrait(Some("Tabris"), true, true, doll.screenshot.is_some(), true);
+        assert_eq!(before.screenshot, None);
+        let mut index = 0;
+        doll.update_char_gen_screenshot(true, &mut index, || 0);
+        let (after, ..) = portrait(Some("Tabris"), true, true, doll.screenshot.is_some(), true);
+        assert_eq!(after.screenshot.expect("asked").format, ImageFormat::Jpg);
     }
 }

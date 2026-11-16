@@ -100,7 +100,20 @@ struct Studio {
 
 /// The pipelines the render world has waiting to compile, as its last frame left them.
 #[derive(Resource, Clone, Default)]
-struct Compiling(Arc<AtomicUsize>);
+pub(crate) struct Compiling(Arc<AtomicUsize>);
+
+impl Compiling {
+    /// The pipelines waiting to compile as the render world's last frame left them.
+    pub(crate) fn waiting(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Whether a copy dressed `frames` frames ago, the last `quiet` of them with no pipeline waiting, has been drawn
+/// ([`SETTLE`], [`QUIET`], [`FRAMES`]).
+pub(crate) fn drawn(frames: u32, quiet: u32) -> bool {
+    frames >= FRAMES || (frames >= SETTLE && quiet >= QUIET)
+}
 
 fn count_compiling(cache: Res<PipelineCache>, compiling: Res<Compiling>) {
     compiling.0.store(cache.waiting_pipelines().count(), Ordering::Relaxed);
@@ -242,17 +255,18 @@ fn char_gen_save_info(
 /// Paragon's own characters folder, and the paper creature's portrait written there as a PNG. The portrait renderer's
 /// surface is the picture the studio registered for the paperdoll, written as it stands, as the exe writes its target
 /// (`SaveQueuedScreenshots` 0x0045A500 with the renderer's own surface); the creation screen had its paper creature when
-/// the end came.
-///
-/// Not done: the figure's `<folder>.jpg`. Its renderer is the screenshot paperdoll's (`UpdateCharGenScreenshot`
-/// 0x007C0190, a second paperdoll drawn into a target of its own), which Paragon does not make, so the paperdoll has none
-/// (+0x30C null) and nothing is asked of it.
+/// the end came. Where the paperdoll has its screenshot paperdoll (+0x30C: `UpdateCharGenScreenshot` 0x007C0190 has
+/// made it, the stage's `screenshot`), the figure's `<folder>.jpg` is written from that paperdoll's renderer's target
+/// (ui/paperdoll.rs, `CharGenScreenshot::save`).
 fn update_character_portrait(
+    mut commands: Commands,
     mut chargen: ResMut<crate::ui::gui::CharGenState>,
     world: Res<crate::scripting::ScriptWorld>,
     mut folder: ResMut<crate::save::savewrite::HeroFolder>,
     names: Res<PortraitNames>,
     registered: Res<Registered>,
+    stage: Res<crate::ui::stage::Stage>,
+    screenshot: Option<Res<crate::ui::paperdoll::CharGenScreenshot>>,
 ) {
     if !chargen.character_portrait_due {
         return;
@@ -283,13 +297,18 @@ fn update_character_portrait(
         },
         true,
         picture.is_some(),
-        false,
+        stage.screenshot.is_some(),
     );
     if let (Some(request), Some(png)) = (written.portrait, picture) {
         match std::fs::write(&request.path, png) {
             Ok(()) => info!("character portrait: {}", request.path.display()),
             Err(e) => warn!("character portrait: {}: {e}", request.path.display()),
         }
+    }
+    if let Some(request) = written.screenshot
+        && !screenshot.is_some_and(|s| s.save(&mut commands, request))
+    {
+        warn!("character portrait: the screenshot paperdoll has no target to write");
     }
 }
 
@@ -690,13 +709,9 @@ fn make(
             }
             // Counted once the figure is dressed: its pipelines compile from then.
             current.frames += 1;
-            current.quiet = if compiling.0.load(Ordering::Relaxed) == 0 {
-                current.quiet + 1
-            } else {
-                0
-            };
+            current.quiet = if compiling.waiting() == 0 { current.quiet + 1 } else { 0 };
         }
-        let ready = current.frames >= FRAMES || (current.frames >= SETTLE && current.quiet >= QUIET);
+        let ready = drawn(current.frames, current.quiet);
         if ready && !current.read {
             debug!(
                 "portrait: read after {} frames, {} character materials lit",
