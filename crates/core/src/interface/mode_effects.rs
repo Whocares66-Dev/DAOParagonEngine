@@ -1112,6 +1112,63 @@ mod tests {
         assert_eq!(fade.value, 0.5, "a new fade holds again from its start");
     }
 
+    /// 0x0064C60E, 0x0064C627: the value passed is stored at +0x1C on every path.
+    #[test]
+    fn set_color_fade_keeps_the_value() {
+        let mut fade = ColorFade::default();
+        fade.set_color_fade(0.75);
+        assert_eq!(fade.value, 0.75);
+        fade.set_color_fade(0.25);
+        assert_eq!(fade.value, 0.25);
+        fade.set_color_fade(0.0);
+        assert_eq!(fade.value, 0.0);
+    }
+
+    /// 0x0064C5CA: a value other than 0 over a stored 0 adds the effect to the screen's list.
+    #[test]
+    fn set_color_fade_from_zero_adds_the_effect() {
+        let mut fade = ColorFade::default();
+        assert!(!fade.shown());
+        fade.set_color_fade(0.5);
+        assert!(fade.shown());
+    }
+
+    /// 0x0064C5AD/0x0064C5BB: the test is against 0, not above it, so a negative value adds the effect too.
+    #[test]
+    fn set_color_fade_of_a_negative_value_adds_the_effect() {
+        let mut fade = ColorFade::default();
+        fade.set_color_fade(-0.5);
+        assert!(fade.shown());
+    }
+
+    /// 0x0064C5E4: 0 over a stored value other than 0 removes the effect from the list.
+    #[test]
+    fn set_color_fade_to_zero_removes_the_effect() {
+        let mut fade = ColorFade::default();
+        fade.set_color_fade(0.5);
+        fade.set_color_fade(0.0);
+        assert!(!fade.shown());
+    }
+
+    /// 0x0064C5C0: a value other than 0 over one other than 0 adds nothing again; the effect stays with the new value.
+    #[test]
+    fn set_color_fade_between_values_keeps_the_effect() {
+        let mut fade = ColorFade::default();
+        fade.set_color_fade(0.5);
+        fade.set_color_fade(0.3);
+        assert!(fade.shown());
+        assert_eq!(fade.value, 0.3);
+    }
+
+    /// 0x0064C5D4: 0 over a stored 0 removes nothing; the effect stays out.
+    #[test]
+    fn set_color_fade_zero_over_zero_leaves_it_hidden() {
+        let mut fade = ColorFade::default();
+        fade.set_color_fade(0.0);
+        assert!(!fade.shown());
+        assert_eq!(fade.value, 0.0);
+    }
+
     #[test]
     fn small_mode_rules() {
         assert_eq!(fly_cam_clip(true), (0.01, 4000.0));
