@@ -15,7 +15,7 @@
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use paragon_core::gui_rules::{bar_value, pick_skips};
+use paragon_core::gui_rules::bar_value;
 
 /// The creature the player has selected, by its object.
 #[derive(Resource, Default)]
@@ -270,11 +270,11 @@ pub fn pick(
     buttons: Res<crate::input::controls::MouseButtons>,
     drag: Res<crate::input::controls::DragBox>,
     inputs: Res<crate::input::Inputs>,
-    (aiming, mut cache, talks, game): (
+    (aiming, mut cache, talks, last): (
         Res<crate::input::aim::AbilityTargeting>,
         ResMut<crate::scripting::ScriptCache>,
         Option<Res<crate::conversation::dialogue::Talks>>,
-        Res<crate::camera::GameCamera>,
+        Res<crate::input::controls::LastPick>,
     ),
 ) {
     taken.0 = gui.0;
@@ -298,8 +298,7 @@ pub fn pick(
         return;
     };
     let hero = paragon_core::controlled(&world.0);
-    let skipped = pick_skips(&world.0, game.is_tactical_view()); // IsTacticalCamera, 0x0070EC76 (0x0076EF50)
-    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, skipped, &scene, &creatures); // 0x0070F27B
+    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, last.0, &scene, &creatures); // 0x0070F27B
     if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
         let add = inputs.is_down(paragon_core::input::tables::NumberedInput::SelectionModifier);
@@ -335,7 +334,7 @@ pub fn pick(
 /// The select button's double-click on a party member (two presses within 200 ms, 0x0088028F, the second a "double-click"
 /// event): `CenterOnObjectUnderCursorMessage` (`GameModeExplore::HandleMessage` 0x0070C100, bound under the cursor over a
 /// party member or a portrait) selects the creature the cursor is over (`CCParty::Select(id, 0)`, the hover +0xCC that
-/// `UpdateCursor` 0x0070F270 takes from the pick, [`pick_skips`]) and snaps the camera to it
+/// `UpdateCursor` 0x0070F270 takes from the pick) and snaps the camera to it
 /// (`CameraControllerExplore::SnapToTarget` 0x0076FCE0: the focus on the target, the pan zeroed by 0x0076EC00, no ease).
 fn double_click(
     gui: Res<GuiTaken>,
@@ -351,7 +350,7 @@ fn double_click(
     mut targets: MessageWriter<crate::camera::CameraTarget>,
     mut last: Local<f64>,
     aiming: Res<crate::input::aim::AbilityTargeting>,
-    game: Res<crate::camera::GameCamera>,
+    last: Res<crate::input::controls::LastPick>,
 ) {
     if gui.0 || !mouse.just_pressed(buttons.select) || aiming.is_in_targeting_mode() {
         return;
@@ -371,8 +370,7 @@ fn double_click(
     else {
         return;
     };
-    let skipped = pick_skips(&world.0, game.is_tactical_view()); // IsTacticalCamera, 0x0070EC76 (0x0076EF50)
-    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, skipped, &scene, &creatures); // 0x0070F27B
+    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, last.0, &scene, &creatures); // 0x0070F27B
     // Only where the hover is a party member: the contexts that bind the message (`UpdateInputContext` 0x00710120).
     // The snap follows the select whatever the select answers (0x0070C116 to 0x0070C12E: no test between them), so a
     // member the select refuses (dead, or not controllable) still has the camera snapped to the controlled creature.

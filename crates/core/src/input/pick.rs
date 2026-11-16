@@ -40,14 +40,37 @@ pub fn classify(bits0: u32, owner: Option<u32>, at: [f32; 3]) -> Met {
     }
 }
 
+/// One record of the ray's hits as the pick reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    /// How far along the ray it was met: the records come nearest first.
+    pub distance: f32,
+    /// Its kind (+0x10) with the kind's own fields.
+    pub met: Met,
+    /// The record's groups (+0x24) hold the selection group ([`SELECTION`], `TEST dword ptr [EBP + 0x14], 0x20000` at
+    /// 0x0070ECC7): the hit is on a creature's coarse selection actor, not on its body.
+    pub selection: bool,
+}
+
+impl Hit {
+    /// The record of a shape met: the classifier's kind ([`classify`]) and whether its groups hold the selection group.
+    pub fn of(distance: f32, bits0: u32, owner: Option<u32>, at: [f32; 3]) -> Self {
+        Self {
+            distance,
+            met: classify(bits0, owner, at),
+            selection: bits0 & SELECTION != 0,
+        }
+    }
+}
+
 /// What the pick makes of an object met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// Passed over: the walk goes on to what is behind.
     Skip,
-    /// Picked.
+    /// Picked: its slot 0x194 answers true.
     Take,
-    /// The walk ends with nothing picked, ground included.
+    /// Its slot 0x194 answers false: the walk ends with nothing picked, ground included.
     Stop,
 }
 
@@ -59,24 +82,47 @@ pub enum Picked {
     Nothing,
 }
 
-/// The pick (0x0070EAA0, ID 16269; DAOLib dev/GUI.md "The cursor's pick") over the ray's hits, nearest first:
+/// `GameModeExplore::PickUnderCursor` (0x0070EAA0, ID 16269; DAOLib dev/GUI.md "The cursor's pick") over the ray's hits,
+/// nearest first:
 ///
 /// - **Ground** (kind 1): in a room never seen (`CCArea::RoomAt`, the room's +0x100 at 0), unwalkable ground with flag
 ///   B is taken and the walk goes on, anything else ends the walk with no ground taken; elsewhere the ground is taken,
 ///   and the walk goes on only with B and the ground unwalkable. B (`flag_b`) is false with the close camera, when any
-///   ground ends the walk. The last ground taken is the answer when no object is.
+///   ground ends the walk.
 /// - **Neither** (kind 0) ends the walk with that hit, which is no object and no ground: nothing.
-/// - **An object** (kind 2): as the caller's verdict says ([`Verdict`]; the app's `object_verdict`). A creature's selection hit (0x20000), which the engine keeps
-///   as a fallback that beats the ground after the walk, does not arise here: the app's bodies stand in (its `creature_bodies`).
+/// - **An object** (kind 2) the caller's verdict passes over ([`Verdict::Skip`]; [`creature_verdict`] and the app's
+///   `object_verdict`) is walked past. Met on a shape outside the selection group it ends the walk (0x0070ED8E): taken
+///   when its slot 0x194 answers ([`Verdict::Take`]), else nothing at all, whatever was met before it.
+/// - **A selection hit** (the record's groups hold 0x20000, 0x0070ECC7: a creature's coarse selection actor) takes
+///   nothing on the spot. A living creature's (`alive`: its slot 0x1D0, `CCCreature::IsDead` 0x006A3660, at 0,
+///   0x0070ECDE) becomes the fallback when there is none yet, or when it is the creature the last pick kept (0x0070ECE4
+///   to 0x0070ECFE), and the walk goes on.
+///
+/// After the walk the fallback beats any ground (0x0070ED2A): it is the answer when its slot 0x194 answers, else
+/// nothing (0x0070ED6E). With no fallback the last ground taken is the answer, and with neither, nothing.
+///
+/// `last` is the id the pick keeps between picks (+0x6E8, -1 for none): the object taken (0x0070EDC1, 0x0070ED4B), none
+/// when the pick ends with nothing (0x0070ED77, 0x0070EDA5, 0x0070EDF2), and as it was when the ground is the answer
+/// (0x0070EDD1 to 0x0070EDEE write nothing). INFERRED (#169): a hit of neither kind, whose record's id the exe keeps
+/// (0x0070EDBE), is taken as leaving none.
+///
+/// Left: the returns with the pointer over the interface (0x0070EAC1), with no area (0x0070EB0A) and with no party
+/// (0x0070EBAD), which leave +0x6E8 as it was, are the caller's not to ask; an object's id naming no object (0x0070EBE2,
+/// 0x0070ED62), which the exe answers as that record, does not arise, a shape leaving the scene with its object; nor
+/// does a selection hit on what is no creature (0x0070EC2F), the selection group being a creature's actor's alone
+/// (0x006A1730).
 pub fn pick(
-    hits: &[(f32, Met)],
+    hits: &[Hit],
     flag_b: bool,
+    last: &mut Option<u32>,
     hidden_room: impl Fn([f32; 3]) -> bool,
     verdict: impl Fn(u32) -> Verdict,
+    alive: impl Fn(u32) -> bool,
 ) -> Picked {
     let mut ground = None;
-    for (_, met) in hits {
-        match *met {
+    let mut fallback: Option<(u32, Verdict)> = None;
+    for hit in hits {
+        match hit.met {
             Met::Ground { walkable, at } => {
                 let goes_on = flag_b && !walkable;
                 if hidden_room(at) {
@@ -91,15 +137,77 @@ pub fn pick(
                     }
                 }
             }
-            Met::Other => return Picked::Nothing,
+            Met::Other => {
+                *last = None;
+                return Picked::Nothing;
+            }
             Met::Object(id) => match verdict(id) {
                 Verdict::Skip => {}
-                Verdict::Take => return Picked::Object(id),
-                Verdict::Stop => return Picked::Nothing,
+                judged if hit.selection => {
+                    if alive(id) && (fallback.is_none() || *last == Some(id)) {
+                        fallback = Some((id, judged));
+                    }
+                }
+                Verdict::Take => {
+                    *last = Some(id);
+                    return Picked::Object(id);
+                }
+                Verdict::Stop => {
+                    *last = None;
+                    return Picked::Nothing;
+                }
             },
         }
     }
-    ground.map_or(Picked::Nothing, |(walkable, at)| Picked::Ground { walkable, at })
+    match (fallback, ground) {
+        (Some((id, Verdict::Take)), _) => {
+            *last = Some(id);
+            Picked::Object(id)
+        }
+        (Some(_), _) | (None, None) => {
+            *last = None;
+            Picked::Nothing
+        }
+        (None, Some((walkable, at))) => Picked::Ground { walkable, at },
+    }
+}
+
+/// What `GameModeExplore::PickUnderCursor` (0x0070EAA0) makes of a creature it meets, by its body or its selection
+/// actor (after the fade and +0x23C tests, the caller's):
+///
+/// - passed over when its slot 0x190 (`CCCreature::IsPickable` 0x006BA810, the call at 0x0070EC18) answers false;
+/// - passed over when it is the creature the pick skips (`skips`: [`crate::gui_rules::pick_skips`], 0x0070EC41 to
+///   0x0070EC88);
+/// - passed over when it is dead (slot 0x1D0 answers 1, 0x0070EC9A) with no lootable body bag
+///   (`CCCreature::HasLootableBodyBag` 0x006AB100, `has_lootable_body_bag`);
+/// - passed over when the aim takes the ground (`aim_target_type`, `GameModeExplore::GetAimTargetType` 0x0070ABE0: the
+///   aimed ability's TargetType or a script request's mask, 0 with no aim; its ground bit, `TEST AL, 0x20` at
+///   0x0070ECB4) and `GameModeExplore::ValidTarget` (0x0070D550) refuses the creature: the ray goes on to the ground
+///   behind it;
+/// - else as its slot 0x194 answers (`CCObject::GetObjectInteractive` 0x0069A020, the entry of the creature's vtable
+///   0x00B10484: its interactive byte +0x42C): taken, or the walk ended with nothing.
+pub fn creature_verdict(
+    w: &crate::World,
+    id: u32,
+    skips: u32,
+    aim_target_type: i32,
+    has_lootable_body_bag: impl FnOnce() -> bool,
+) -> Verdict {
+    let aims_at_ground = aim_target_type & crate::combat::ability::TARGET_GROUND != 0;
+    if !crate::is_pickable(w, id)
+        || id == skips
+        || (w.creature_dead(id) && !has_lootable_body_bag())
+        || (aims_at_ground && !crate::targeting_rules::valid_target(w, id, aim_target_type))
+    {
+        Verdict::Skip
+    } else if w
+        .get(id)
+        .is_some_and(|o| o.state.get("interactive").copied().unwrap_or(1) != 0)
+    {
+        Verdict::Take
+    } else {
+        Verdict::Stop
+    }
 }
 
 /// `GameModeExplore::UpdateCursor` (0x0070F270): what is under the cursor after a pick, built anew each time (+0xCC to -1,
@@ -196,63 +304,316 @@ mod tests {
         );
     }
 
-    /// #256: the pick walks the ray's hits nearest first (0x0070EAA0).
+    /// Fixture ids: an object whose slot 0x194 answers true, one whose answers false, one passed over, a second taken
+    /// one, and a dead creature (taken by its verdict, slot 0x1D0 not 0).
+    const TAKEN: u32 = 7;
+    const REFUSED: u32 = 8;
+    const PASSED: u32 = 9;
+    const OTHER_TAKEN: u32 = 10;
+    const DEAD: u32 = 11;
+    /// The id the pick kept before, in the tests that watch it.
+    const BEFORE: u32 = 99;
+
+    fn ground(walkable: bool) -> Hit {
+        Hit {
+            distance: 0.0,
+            met: Met::Ground { walkable, at: [0.0; 3] },
+            selection: false,
+        }
+    }
+
+    /// A hit on an object's shape outside the selection group.
+    fn body(id: u32) -> Hit {
+        Hit {
+            distance: 0.0,
+            met: Met::Object(id),
+            selection: false,
+        }
+    }
+
+    /// A hit on a creature's selection actor.
+    fn selection(id: u32) -> Hit {
+        Hit::of(0.0, SELECTION, Some(id), [0.0; 3])
+    }
+
+    fn floor(walkable: bool) -> Picked {
+        let at = [0.0; 3];
+        Picked::Ground { walkable, at }
+    }
+
+    /// The pick's answer over `hits` with flag B, every room seen and no id kept.
+    fn seen(hits: &[Hit]) -> Picked {
+        walk(hits, true, false, None).0
+    }
+
+    /// The pick's answer and the id kept after, with flag B, every room seen and [`BEFORE`] kept.
+    fn kept(hits: &[Hit]) -> (Picked, Option<u32>) {
+        walk(hits, true, false, Some(BEFORE))
+    }
+
+    /// The pick over `hits` with every room seen (or none, `hidden`) and the fixture ids' verdicts; the id kept after.
+    fn walk(hits: &[Hit], flag_b: bool, hidden: bool, before: Option<u32>) -> (Picked, Option<u32>) {
+        let mut last = before;
+        let picked = pick(
+            hits,
+            flag_b,
+            &mut last,
+            |_| hidden,
+            |id| match id {
+                REFUSED => Verdict::Stop,
+                PASSED => Verdict::Skip,
+                _ => Verdict::Take,
+            },
+            |id| id != DEAD,
+        );
+        (picked, last)
+    }
+
+    /// 0x0070EB82-0x0070EB9B, 0x0070ED88: ground in a seen room is taken and ends the walk, so what is behind walkable
+    /// ground is not reached, with flag B or without.
     #[test]
-    fn the_pick_walks_the_hits_nearest_first() {
-        let ground = |walkable| Met::Ground { walkable, at: [0.0; 3] };
-        let seen = |_: [f32; 3]| false;
-        let take = |_: u32| Verdict::Take;
-        let walk = Picked::Ground {
-            walkable: true,
-            at: [0.0; 3],
-        };
-        let exit_then_floor = [(3.0, Met::Object(7)), (5.0, ground(true))];
-        // An exit with nothing drawn, met before the floor.
-        assert_eq!(pick(&exit_then_floor, true, seen, take), Picked::Object(7));
-        // The floor first: what is behind it is not reached.
-        assert_eq!(
-            pick(&[(3.0, ground(true)), (5.0, Met::Object(7))], true, seen, take),
-            walk
-        );
-        // An object passed over (a placeable not interactive, or its rooms not in view): the ground behind it.
-        assert_eq!(pick(&exit_then_floor, true, seen, |_| Verdict::Skip), walk);
-        // With flag B, unwalkable ground does not end the walk: the object behind it is picked; with none, that
-        // ground, which no move takes. Without B (the close camera), any ground ends it.
-        let wall_then_exit = [(3.0, ground(false)), (5.0, Met::Object(7))];
-        assert_eq!(pick(&wall_then_exit, true, seen, take), Picked::Object(7));
-        assert_eq!(
-            pick(&wall_then_exit, false, seen, take),
-            Picked::Ground {
-                walkable: false,
-                at: [0.0; 3]
-            }
-        );
-        assert_eq!(
-            pick(&[(3.0, ground(false))], true, seen, take),
-            Picked::Ground {
-                walkable: false,
-                at: [0.0; 3]
-            }
-        );
-        // Walkable ground in a room never seen ends the walk with nothing; unwalkable ground there, with B, is kept.
-        assert_eq!(
-            pick(&[(3.0, ground(true)), (5.0, Met::Object(7))], true, |_| true, take),
-            Picked::Nothing
-        );
-        assert_eq!(
-            pick(&[(3.0, ground(false))], true, |_| true, take),
-            Picked::Ground {
-                walkable: false,
-                at: [0.0; 3]
-            }
-        );
-        // A hit of neither kind ends it with nothing; so does an object with no id, or one refused.
-        assert_eq!(
-            pick(&[(3.0, Met::Other), (5.0, ground(true))], true, seen, take),
-            Picked::Nothing
-        );
-        assert_eq!(pick(&exit_then_floor, true, seen, |_| Verdict::Stop), Picked::Nothing);
-        assert_eq!(pick(&[], true, seen, take), Picked::Nothing);
+    fn pick_under_cursor_0x0070eaa0_walkable_ground_in_a_seen_room_ends_the_walk() {
+        let floor_then_exit = [ground(true), body(TAKEN)];
+        for flag_b in [true, false] {
+            assert_eq!(walk(&floor_then_exit, flag_b, false, None).0, floor(true));
+        }
+    }
+
+    /// 0x0070EB82-0x0070EB97: with flag B unwalkable ground is taken and the walk goes on, to the object behind it or,
+    /// with none, to that ground as the answer; without flag B any ground ends the walk.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_flag_b_walks_on_past_unwalkable_ground() {
+        let wall_then_exit = [ground(false), body(TAKEN)];
+        assert_eq!(seen(&wall_then_exit), Picked::Object(TAKEN));
+        assert_eq!(seen(&[ground(false)]), floor(false));
+        assert_eq!(walk(&wall_then_exit, false, false, None).0, floor(false));
+        // The last ground taken is the answer.
+        assert_eq!(seen(&[ground(false), ground(true)]), floor(true));
+    }
+
+    /// 0x0070EB5B-0x0070EB7D: ground in a room never seen ends the walk with no ground taken, unless flag B is set and
+    /// it is unwalkable, when it is taken and the walk goes on.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_ground_in_a_room_never_seen() {
+        let floor_then_exit = [ground(true), body(TAKEN)];
+        let wall_then_exit = [ground(false), body(TAKEN)];
+        assert_eq!(walk(&floor_then_exit, true, true, None).0, Picked::Nothing);
+        assert_eq!(walk(&wall_then_exit, false, true, None).0, Picked::Nothing);
+        assert_eq!(walk(&[ground(false)], true, true, None).0, floor(false));
+        assert_eq!(walk(&wall_then_exit, true, true, None).0, Picked::Object(TAKEN));
+    }
+
+    /// 0x0070EBC6 to 0x0070EDBE: a hit of neither kind ends the walk with a record that is no object and no ground,
+    /// ground taken before it included.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_hit_of_neither_kind_ends_with_nothing() {
+        let other = Hit::of(0.0, 0, None, [0.0; 3]);
+        assert_eq!(other.met, Met::Other);
+        assert_eq!(seen(&[other, ground(true)]), Picked::Nothing);
+        assert_eq!(seen(&[ground(false), other, body(TAKEN)]), Picked::Nothing);
+    }
+
+    /// 0x0070ED0C: an object passed over is walked past, to the object or the ground behind it.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_an_object_passed_over_is_walked_past() {
+        assert_eq!(seen(&[body(PASSED), ground(true)]), floor(true));
+        assert_eq!(seen(&[body(PASSED), body(TAKEN)]), Picked::Object(TAKEN));
+        assert_eq!(seen(&[selection(PASSED), ground(true)]), floor(true));
+    }
+
+    /// 0x0070ED8E-0x0070EDC1: an object met outside the selection group whose slot 0x194 answers is picked at once,
+    /// and the kept id becomes its id.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_direct_hit_is_taken_and_kept() {
+        let hits = [body(TAKEN), ground(true), body(OTHER_TAKEN)];
+        assert_eq!(kept(&hits), (Picked::Object(TAKEN), Some(TAKEN)));
+    }
+
+    /// 0x0070ED9A-0x0070EDA5: a direct hit whose slot 0x194 answers false ends the pick with nothing, the ground and
+    /// the fallback met before it included, and the kept id becomes none.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_direct_hit_refused_ends_with_nothing() {
+        assert_eq!(kept(&[body(REFUSED), ground(true)]), (Picked::Nothing, None));
+        let behind = [selection(TAKEN), ground(false), body(REFUSED)];
+        assert_eq!(kept(&behind), (Picked::Nothing, None));
+    }
+
+    /// 0x0070ECC7-0x0070ECFE, 0x0070ED2A-0x0070ED4B: a selection hit on a living creature takes nothing on the spot;
+    /// after the walk the creature beats the ground taken, and the kept id becomes its id.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_selection_hit_is_a_fallback_that_beats_the_ground() {
+        let taken = (Picked::Object(TAKEN), Some(TAKEN));
+        assert_eq!(kept(&[selection(TAKEN), ground(true)]), taken);
+        // The ground first ends the walk: the selection hit behind it is not reached.
+        assert_eq!(seen(&[ground(true), selection(TAKEN)]), floor(true));
+        // With nothing behind it the fallback is still the answer.
+        assert_eq!(seen(&[selection(TAKEN)]), Picked::Object(TAKEN));
+    }
+
+    /// 0x0070ED8E returns without reading the fallback: a direct hit later in the walk wins over a selection hit met
+    /// before it.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_direct_hit_behind_a_selection_hit_wins() {
+        let hits = [selection(TAKEN), body(OTHER_TAKEN), ground(true)];
+        assert_eq!(kept(&hits), (Picked::Object(OTHER_TAKEN), Some(OTHER_TAKEN)));
+    }
+
+    /// 0x0070ECE4-0x0070ECFE: of several living creatures' selection hits the first met is the fallback, unless a
+    /// later one is the creature the last pick kept, which replaces it.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_the_last_picks_creature_replaces_the_fallback() {
+        let two = [selection(TAKEN), selection(OTHER_TAKEN), ground(true)];
+        let with_last = |last: Option<u32>| walk(&two, true, false, last);
+        assert_eq!(with_last(None).0, Picked::Object(TAKEN));
+        assert_eq!(with_last(Some(BEFORE)).0, Picked::Object(TAKEN));
+        let other = (Picked::Object(OTHER_TAKEN), Some(OTHER_TAKEN));
+        assert_eq!(with_last(Some(OTHER_TAKEN)), other);
+        assert_eq!(with_last(Some(TAKEN)).0, Picked::Object(TAKEN));
+    }
+
+    /// 0x0070ECE0: a selection hit on a dead creature (slot 0x1D0 not 0) is no fallback, even the last pick's.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_dead_creatures_selection_hit_is_no_fallback() {
+        let dead_then_floor = [selection(DEAD), ground(true)];
+        assert_eq!(walk(&dead_then_floor, true, false, Some(DEAD)).0, floor(true));
+        assert_eq!(seen(&[selection(DEAD), selection(TAKEN)]), Picked::Object(TAKEN));
+        // The same creature's body is a direct hit, dead or not.
+        assert_eq!(seen(&[body(DEAD), ground(true)]), Picked::Object(DEAD));
+    }
+
+    /// 0x0070ED6E-0x0070ED77: a fallback whose slot 0x194 answers false gives nothing, even with ground taken, and
+    /// the kept id becomes none.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_fallback_refused_gives_nothing() {
+        assert_eq!(kept(&[selection(REFUSED), ground(true)]), (Picked::Nothing, None));
+    }
+
+    /// 0x0070EDD1-0x0070EDEE write nothing to +0x6E8: with the ground the answer the kept id is as it was. 0x0070EDF2:
+    /// with nothing met or taken it becomes none.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_the_ground_leaves_the_kept_id_and_nothing_clears_it() {
+        assert_eq!(kept(&[ground(true)]), (floor(true), Some(BEFORE)));
+        assert_eq!(kept(&[]), (Picked::Nothing, None));
+        assert_eq!(kept(&[body(PASSED)]), (Picked::Nothing, None));
+        // Ground in a room never seen, not taken.
+        let hidden = walk(&[ground(true)], true, true, Some(BEFORE));
+        assert_eq!(hidden, (Picked::Nothing, None));
+    }
+
+    /// A record's selection flag is its groups' 0x20000 bit (0x0070ECC7), beside the classifier's kind.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_record_is_a_selection_hit_by_its_groups() {
+        assert_eq!(selection(TAKEN).met, Met::Object(TAKEN));
+        assert!(selection(TAKEN).selection);
+        assert!(Hit::of(0.0, 0x2 | SELECTION, Some(TAKEN), [0.0; 3]).selection);
+        for groups in [0x1, 0x2, 0x4, 0x20] {
+            let hit = Hit::of(0.0, groups, Some(TAKEN), [0.0; 3]);
+            assert!(!hit.selection, "groups {groups:#x}");
+        }
+    }
+
+    use crate::combat::ability::TARGET_GROUND;
+    use crate::targeting_rules::{TARGET_HOSTILE, TARGET_SELF};
+    use crate::{OBJECT_INVALID, ObjectType, World};
+
+    /// A world with its hero alive, active in the party and the one selected (so controlled), and a living creature
+    /// outside the party.
+    fn with_stranger() -> (World, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.get(hero).map_or(0, |o| o.area);
+        let stranger = w.add(ObjectType::Creature, "s", "s", area, crate::math::Vec3::ZERO);
+        crate::party::set_follower_state(&mut w, hero, 1);
+        w.party_state.selection = vec![hero];
+        crate::test_support::set_health(&mut w, hero, 10.0);
+        crate::test_support::set_health(&mut w, stranger, 10.0);
+        (w, hero, stranger)
+    }
+
+    /// The verdict with `skips` the creature the pick skips, nothing aimed and no body bag.
+    fn skipping(w: &World, id: u32, skips: u32) -> Verdict {
+        creature_verdict(w, id, skips, 0, || false)
+    }
+
+    /// The verdict with no creature skipped, nothing aimed and no body bag.
+    fn plain(w: &World, id: u32) -> Verdict {
+        skipping(w, id, OBJECT_INVALID)
+    }
+
+    /// 0x0070EC18-0x0070EC1C: a creature whose slot 0x190 (`IsPickable` 0x006BA810) answers false is passed over: one
+    /// stealthed outside the party.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_creature_not_pickable_is_passed_over() {
+        let (mut w, _, stranger) = with_stranger();
+        assert_eq!(plain(&w, stranger), Verdict::Take);
+        w.get_mut(stranger).unwrap().state.insert("stealth", 1);
+        assert_eq!(plain(&w, stranger), Verdict::Skip);
+    }
+
+    /// 0x0070EC41-0x0070EC88: the one selected member is passed over only while the camera is not the tactical one and
+    /// nothing is aimed; any other creature is not.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_the_one_selected_member_is_passed_over() {
+        let (w, hero, stranger) = with_stranger();
+        let skips = |tactical, aiming| crate::gui_rules::pick_skips(&w, tactical, aiming);
+        assert_eq!(skips(false, false), hero);
+        assert_eq!(skipping(&w, hero, skips(false, false)), Verdict::Skip);
+        assert_eq!(skipping(&w, stranger, skips(false, false)), Verdict::Take);
+        for (tactical, aiming) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(skips(tactical, aiming), OBJECT_INVALID);
+            assert_eq!(skipping(&w, hero, skips(tactical, aiming)), Verdict::Take);
+        }
+    }
+
+    /// 0x0070EC9A-0x0070ECA8: a dead creature with no lootable body bag is passed over, one with a lootable body bag
+    /// is not; a living one's body bag is not asked for.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_dead_creature_needs_a_lootable_body_bag() {
+        let (mut w, _, stranger) = with_stranger();
+        let mut asked = false;
+        let alive = creature_verdict(&w, stranger, OBJECT_INVALID, 0, || {
+            asked = true;
+            false
+        });
+        assert_eq!((alive, asked), (Verdict::Take, false));
+        crate::test_support::set_health(&mut w, stranger, 0.0);
+        assert!(w.creature_dead(stranger));
+        assert_eq!(plain(&w, stranger), Verdict::Skip);
+        let with_bag = creature_verdict(&w, stranger, OBJECT_INVALID, 0, || true);
+        assert_eq!(with_bag, Verdict::Take);
+    }
+
+    /// 0x0070ECAA-0x0070ECC5: with the aim's ground bit 0x20 a creature `ValidTarget` (0x0070D550) refuses is passed
+    /// over and one it takes is not; without the bit `ValidTarget` is not asked. The controlled creature needs the
+    /// self bit.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_an_aim_at_the_ground_passes_over_an_invalid_target() {
+        let (w, hero, _) = with_stranger();
+        let controlled = crate::controlled(&w);
+        assert_eq!(controlled, hero);
+        let aimed = |target_type| creature_verdict(&w, controlled, OBJECT_INVALID, target_type, || false);
+        assert!(!crate::targeting_rules::valid_target(&w, controlled, TARGET_GROUND));
+        assert_eq!(aimed(TARGET_GROUND), Verdict::Skip);
+        assert_eq!(aimed(TARGET_GROUND | TARGET_HOSTILE), Verdict::Skip);
+        assert_eq!(aimed(TARGET_GROUND | TARGET_SELF), Verdict::Take);
+        assert_eq!(aimed(TARGET_HOSTILE), Verdict::Take);
+        assert_eq!(aimed(0), Verdict::Take);
+    }
+
+    /// 0x0070ED8E-0x0070ED9C: a creature not passed over is taken when its interactive byte (+0x42C, slot 0x194,
+    /// `GetObjectInteractive` 0x0069A020) is set, and ends the walk with nothing when it is clear. A party member is
+    /// pickable whatever the byte (0x006BA82F), so it is the hero that reaches the test with it clear.
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_a_creature_is_taken_by_its_interactive_byte() {
+        let (mut w, hero, stranger) = with_stranger();
+        assert!(crate::is_pickable(&w, hero));
+        assert_eq!(plain(&w, hero), Verdict::Take);
+        w.get_mut(hero).unwrap().state.insert("interactive", 0);
+        assert!(crate::is_pickable(&w, hero));
+        assert_eq!(plain(&w, hero), Verdict::Stop);
+        // Outside the party a clear byte fails slot 0x190 first: passed over.
+        w.get_mut(stranger).unwrap().state.insert("interactive", 0);
+        assert_eq!(plain(&w, stranger), Verdict::Skip);
     }
 
     /// World::ClassifyHit (0x00648B70): Items 0x1, Creatures 0x2, Placeables 0x4 or the selection group with an owner

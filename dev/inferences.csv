@@ -74,7 +74,7 @@ unknown,crates/paragon/src/conversation/dialogue.rs,"the repeated settings, whic
 0x0070BB70,crates/paragon/src/input/aim.rs,there is no ability row to give one).,seed
 0x00710120,crates/paragon/src/input/contexts.rs,"a creature's slot 0x1D0 (through its +0x10), which makes it `CursorOverUsableObject`, taken as",seed
 0x00710120,crates/paragon/src/input/controls.rs,a release after the orbit latched does not act (the move is disarmed: 0x00710120 clears the,seed
-0x0076EF50,crates/paragon/src/input/controls.rs,here the controlled creature is always left out,seed
+0x0070EDBE,crates/core/src/input/pick.rs,"a hit of neither kind, whose record's id the exe keeps",runtime-state: the id (+0x14) of a ray record the classifier 0x00648B70 gave no kind
 0x0074F9D0,crates/paragon/src/input/controls.rs,so a placeable that,seed
 0x0074EC9A,crates/paragon/src/input/controls.rs,"taken as clear for a placeable with RoomIDs and set for one with none, and a room Paragon",seed
 0x00648B70,crates/core/src/input/pick.rs,"taken as kind 0, neither.",seed

@@ -562,12 +562,14 @@ pub fn bar_value(world: &crate::World, id: u32, property: i32) -> (f32, f32) {
 }
 
 /// The creature the pick passes over (`GameModeExplore::PickUnderCursor` 0x0070EAA0): a creature that is the one selected
-/// member is skipped while the camera is not the tactical one (slot 0x3C, `IsTacticalCamera` 0x0076EF50) and no ability is
-/// aimed (the caller's test); no creature at all (`OBJECT_INVALID`) otherwise.
-pub fn pick_skips(world: &crate::World, tactical: bool) -> u32 {
+/// member (the selection's size 1 at 0x0070EC46, its entry the creature's id at 0x0070EC5E) is skipped while the camera is
+/// not the tactical one (slot 0x3C, `IsTacticalCamera` 0x0076EF50, 0x0070EC76) and nothing is aimed (`aiming`: the
+/// targeting attribute `g_abilityTargeting` 0x00C35F60 reads 0, 0x0070EC81); no creature at all (`OBJECT_INVALID`)
+/// otherwise.
+pub fn pick_skips(world: &crate::World, tactical: bool, aiming: bool) -> u32 {
     let alone = crate::selection(world);
     match alone.as_slice() {
-        [only] if !tactical => *only,
+        [only] if !tactical && !aiming => *only,
         _ => crate::OBJECT_INVALID,
     }
 }
@@ -600,18 +602,23 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
 
-    /// `PickUnderCursor` (0x0070EC76): the one selected member is passed over only while the camera is not the tactical
-    /// one (`IsTacticalCamera` 0x0076EF50); with the tactical camera, or more than one selected, nothing is.
+    /// `PickUnderCursor` (0x0070EC46-0x0070EC88): the one selected member is passed over only while the camera is not the
+    /// tactical one (`IsTacticalCamera` 0x0076EF50) and nothing is aimed (the targeting attribute at 0, 0x0070EC81); with
+    /// the tactical camera, an aim, or a selection of any other size, nothing is.
     #[test]
-    fn pick_skips_the_one_selected_member_only_outside_the_tactical_camera() {
+    fn pick_skips_the_one_selected_member_only_outside_the_tactical_camera_and_an_aim() {
         let mut w = crate::World::default();
         let hero = w.hero();
         w.party_state.selection = vec![hero];
-        assert_eq!(pick_skips(&w, false), hero);
-        assert_eq!(pick_skips(&w, true), crate::OBJECT_INVALID);
+        assert_eq!(pick_skips(&w, false, false), hero);
+        assert_eq!(pick_skips(&w, true, false), crate::OBJECT_INVALID);
+        assert_eq!(pick_skips(&w, false, true), crate::OBJECT_INVALID);
+        assert_eq!(pick_skips(&w, true, true), crate::OBJECT_INVALID);
         let other = w.add(crate::world::ObjectType::Creature, "m", "m", 1, Vec3::ZERO);
         w.party_state.selection = vec![hero, other];
-        assert_eq!(pick_skips(&w, false), crate::OBJECT_INVALID);
+        assert_eq!(pick_skips(&w, false, false), crate::OBJECT_INVALID);
+        w.party_state.selection = Vec::new();
+        assert_eq!(pick_skips(&w, false, false), crate::OBJECT_INVALID);
     }
 
     /// `UpdateCursor` (0x0070F2A7, 0x0070F2AB): GUITargetedPlayer at 0 or -1 is no portrait's creature, so the pick decides;

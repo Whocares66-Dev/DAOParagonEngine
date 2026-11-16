@@ -40,7 +40,7 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_core::input::pick::{Met, Picked, Verdict, classify, pick};
+use paragon_core::input::pick::{Hit, Met, Picked, Verdict, creature_verdict, pick};
 
 /// Which button acts and which selects.
 #[derive(Resource, Clone, Copy)]
@@ -161,6 +161,11 @@ pub enum UnderCursor {
     },
 }
 
+/// The id the pick keeps from one pick to the next (`GameModeExplore` +0x6E8, -1 for none; core's `pick` says what
+/// writes it): of two living creatures whose selection actors the ray meets, the one the last pick took stays picked.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastPick(pub Option<u32>);
+
 pub struct ControlsPlugin;
 
 impl Plugin for ControlsPlugin {
@@ -171,6 +176,7 @@ impl Plugin for ControlsPlugin {
             .init_resource::<GroundClick>()
             .init_resource::<DragBox>()
             .init_resource::<UnderCursor>()
+            .init_resource::<LastPick>()
             .add_systems(Startup, spawn_drag_outline)
             .add_systems(
                 PreUpdate,
@@ -185,7 +191,7 @@ impl Plugin for ControlsPlugin {
     }
 }
 
-/// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]): the controlled creature never picked. At most 15 times a second, as
+/// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]). At most 15 times a second, as
 /// the mode's update's countdown lets it ([`paragon_core::input::cursor::PickCountdown`]: +0x6E4, 0x0071302D..0x007130A6),
 /// at every frame while an ability is aimed, and on the frame after one with no pointer in the window. Between runs the last
 /// answer stands, and so do the cursor shape's and the look-at hover's (their own dt is the frame's: INFERRED, that
@@ -204,6 +210,7 @@ pub fn update_cursor(
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     mut under: ResMut<UnderCursor>,
+    mut last: ResMut<LastPick>,
 ) {
     // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client area.
     let point = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
@@ -240,9 +247,13 @@ pub fn update_cursor(
         // With no scene in reach the pick has no records: no object and no ground (0x0070EB21 -> 0x0070EDF2), so nothing
         // is under the cursor and a click finds nowhere to walk (below, `act_button`). No walk grid, mesh or terrain stands in.
         let Some(collision) = scene.scene() else {
+            last.set_if_neq(LastPick(None)); // MOV dword ptr [EBX + 0x6e8], ESI at 0x0070EDF2
             break 'pick Picked::Nothing;
         };
-        cursor_pick(w, &install.0, cast, controlled, collision, &scene, &creatures)
+        let mut kept = last.0;
+        let picked = cursor_pick(w, &install.0, cast, &mut kept, collision, &scene, &creatures);
+        last.set_if_neq(LastPick(kept));
+        picked
     };
     // `UpdateCursor`'s rule (core `input::pick::update_cursor`): the portrait's creature over the pick, the pick's ground
     // judged by CanMoveTo.
@@ -408,6 +419,7 @@ fn pick_system(
     install: Res<crate::world::level::Install>,
     scene: PickScene,
     world: Res<ScriptWorld>,
+    last: Res<LastPick>,
 ) -> Result<(&'static str, Option<u32>, bool, Vec<String>), String> {
     let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active).ok_or("no camera")?;
     let cast = match from {
@@ -424,11 +436,13 @@ fn pick_system(
     let w = &world.0;
     let collision = scene.scene().ok_or("the area has no physics scene")?;
     let mut trace = Vec::new();
+    // A pick beside the cursor's: the id the cursor's pick keeps is read, not written.
+    let mut kept = last.0;
     let picked = cursor_pick_traced(
         w,
         &install.0,
         cast,
-        paragon_core::controlled(w),
+        &mut kept,
         collision,
         &scene,
         &creatures,
@@ -451,6 +465,7 @@ pub struct PickScene<'w, 's> {
     cutoff: Option<Res<'w, crate::camera::cutoff::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
     near_fade: Option<Res<'w, crate::camera::near_fade::NearFade>>,
+    aim: Option<Res<'w, crate::input::aim::AbilityTargeting>>,
     pub(crate) aspect: Res<'w, crate::camera::projection::PixelAspect>,
     pub(crate) clip: Res<'w, crate::camera::projection::SceneClip>,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
@@ -619,22 +634,40 @@ impl PickScene<'_, '_> {
             _ => true,
         }
     }
+
+    /// The creature the pick passes over (0x0070EC41 to 0x0070EC88, core's `pick_skips`): by the explore camera
+    /// controller's `IsTacticalCamera` (slot 0x3C, 0x0076EF50) and the targeting attribute (`g_abilityTargeting` 0x00C35F60).
+    fn skips(&self, w: &paragon_core::World) -> u32 {
+        let tactical = self.camera.as_ref().is_some_and(|c| c.is_tactical_view());
+        let aiming = self.aim.as_ref().is_some_and(|a| a.is_in_targeting_mode());
+        paragon_core::gui_rules::pick_skips(w, tactical, aiming)
+    }
+
+    /// `GameModeExplore::GetAimTargetType` (0x0070ABE0): the aimed ability's TargetType (+0x4C) or the script request's
+    /// mask (+0x54), which the aim keeps as one; 0 with no aim (`ResetAbilityTargeting` 0x0070AB60 clears both).
+    fn aim_target_type(&self) -> i32 {
+        self.aim
+            .as_ref()
+            .and_then(|a| a.aim.as_ref())
+            .map_or(0, |aim| aim.target_type)
+    }
 }
 
-/// The creature the cursor's ray picks: the engine's pick (`cursor_pick`) when it answers a creature, but `except` (the
-/// controlled creature) never. Shared by the right button's action and the left button's selection (hud.rs `pick`; the
-/// engine has one pick for both: UpdateCursor 0x0070F270, SelectPartyMemberUnderCursorMessage 0x0070C0B0 selecting
-/// explore+0xCC). With no scene in reach the pick has no records and answers nobody.
+/// The creature the cursor's ray picks: the engine's pick (`cursor_pick`) when it answers a creature, with `last` the id
+/// the cursor's pick keeps ([`LastPick`], read and not written). Shared by the right button's action and the left
+/// button's selection (hud.rs `pick`; the engine has one pick for both: UpdateCursor 0x0070F270,
+/// SelectPartyMemberUnderCursorMessage 0x0070C0B0 selecting explore+0xCC). With no scene in reach the pick has no
+/// records and answers nobody.
 pub fn creature_under_ray(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
     cast: Segment,
-    except: u32,
+    mut last: Option<u32>,
     scene: &PickScene,
     creatures: &Creatures,
 ) -> Option<u32> {
     let is_creature = |id: u32| w.get(id).is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
-    match cursor_pick(w, install, cast, except, scene.scene()?, scene, creatures) {
+    match cursor_pick(w, install, cast, &mut last, scene.scene()?, scene, creatures) {
         Picked::Object(id) if is_creature(id) => Some(id),
         _ => None,
     }
@@ -672,53 +705,59 @@ pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32
     )
 }
 
-/// The creatures' bodies the ray meets and how far along it, but `except`'s: each creature's selection capsule (the
-/// living's only, [`selection_capsule`]) and its body capsules (its model's `.phy` bone shapes under the cursor's mask
-/// bit 2, for the living and the dead alike, `body`), the nearer of the two; active and drawn creatures only. Both
-/// carry the creature's id.
+/// The creatures' shapes the ray meets, each with the creature's id, how far along the ray, and whether it is the
+/// selection actor's: each creature's selection capsule (the living's only, [`selection_capsule`]; the selection group,
+/// whose hit the pick keeps as a fallback, 0x0070ECC7) and the nearest of its body capsules (its model's `.phy` bone
+/// shapes under the cursor's mask bit 2, for the living and the dead alike, `body`; a hit that ends the walk); active
+/// and drawn creatures only.
 fn creature_bodies<'a>(
     w: &paragon_core::World,
     size: impl Fn(&paragon_core::Object) -> (f32, f32),
     body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
     faded: impl Fn(Entity) -> bool,
     ray: Ray3d,
-    except: u32,
     creatures: impl Iterator<Item = (Entity, &'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
-) -> Vec<(u32, f32)> {
+) -> Vec<(u32, f32, bool)> {
     creatures
         // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at 0x0070EBF4).
-        .filter(|(e, o, _, v)| o.0 != except && **v != Visibility::Hidden && !faded(*e))
+        .filter(|(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
         .filter_map(|(entity, o, at, _)| {
             let c = w
                 .get(o.0)
                 .filter(|c| c.kind == paragon_core::ObjectType::Creature && c.active)?;
             let (ps, height) = size(c);
-            let selection = (!w.creature_dead(o.0)).then(|| selection_capsule(at.translation(), ps, height));
-            selection
+            let met = |(a, b, r): (Vec3, Vec3, f32)| body_hit(ray, a, b, r);
+            let selection = (!w.creature_dead(o.0))
+                .then(|| selection_capsule(at.translation(), ps, height))
+                .and_then(met)
+                .map(|t| (o.0, t, true));
+            let bodies = body(entity)
                 .into_iter()
-                .chain(body(entity))
-                .filter_map(|(a, b, r)| body_hit(ray, a, b, r))
+                .filter_map(met)
                 .min_by(f32::total_cmp)
-                .map(|t| (o.0, t))
+                .map(|t| (o.0, t, false));
+            Some(selection.into_iter().chain(bodies))
         })
+        .flatten()
         .collect()
 }
 
 /// The engine's pick of what is under the cursor (#256): `GameModeExplore::CastCursorRay` (0x0070B590) casts the ray
 /// through the physics scene (ground.rs `cursor_hits`: `World::Raycast` 0x006497A0, mask 0x2607 and the selection
-/// group, nearest the camera first by `World::CompareHitsByCameraDistance` 0x0070B1A0), the creatures' bodies merged in
-/// by distance, and the pick (0x0070EAA0) walks them ([`pick`]). What is drawn plays no part: an invisible area exit
-/// (a `.phy` and no mesh) is met, and a ray between an open gate's wings meets the ground behind.
+/// group, nearest the camera first by `World::CompareHitsByCameraDistance` 0x0070B1A0), the creatures' selection actors
+/// and bodies merged in by distance, and the pick (0x0070EAA0) walks them ([`pick`]), `last` the id it keeps between
+/// picks (+0x6E8). What is drawn plays no part: an invisible area exit (a `.phy` and no mesh) is met, and a ray between
+/// an open gate's wings meets the ground behind.
 fn cursor_pick(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
     cast: Segment,
-    controlled: u32,
+    last: &mut Option<u32>,
     collision: &crate::movement::ground::Ground,
     scene: &PickScene,
     creatures: &Creatures,
 ) -> Picked {
-    cursor_pick_traced(w, install, cast, controlled, collision, scene, creatures, None)
+    cursor_pick_traced(w, install, cast, last, collision, scene, creatures, None)
 }
 
 /// [`cursor_pick`], each hit it walks (distance, kind, groups, owner) also written to `trace` when given: the remote
@@ -727,7 +766,7 @@ fn cursor_pick_traced(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
     cast: Segment,
-    controlled: u32,
+    last: &mut Option<u32>,
     collision: &crate::movement::ground::Ground,
     scene: &PickScene,
     creatures: &Creatures,
@@ -776,9 +815,9 @@ fn cursor_pick_traced(
             }
         }
     }
-    let mut hits: Vec<(f32, Met)> = raw
+    let mut hits: Vec<Hit> = raw
         .into_iter()
-        .map(|(h, owner)| (h.distance, classify(h.bits0, owner, h.point)))
+        .map(|(h, owner)| Hit::of(h.distance, h.bits0, owner, h.point))
         .collect();
     hits.extend(
         creature_bodies(
@@ -787,22 +826,31 @@ fn cursor_pick_traced(
             |e| scene.body_capsules(e),
             |e| scene.is_faded_object(e), // CALL 0x006c37a0 at 0x0070ebf4
             ray,
-            controlled,
             creatures.iter(),
         )
         .into_iter()
-        .map(|(id, t)| (t, Met::Object(id))),
+        .map(|(id, distance, selection)| Hit {
+            distance,
+            met: Met::Object(id),
+            selection,
+        }),
     );
-    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
     // `CCArea::RoomAt` (0x0067B3A0, the area layout's slot +8 at +0x658: `IAreaLayout::RoomAt` 0x005D1E00, read
     // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the layout chunk):
     // its room's seen state (+0x100) 0, never seen.
     let hidden_room = |at: [f32; 3]| {
         collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(paragon_core::room_rules::NEVER_SEEN)
     };
-    pick(&hits, scene.flag_b(), hidden_room, |id| {
-        object_verdict(w, install, collision, &scene.rooms, controlled, id)
-    })
+    let (skips, aim_target_type) = (scene.skips(w), scene.aim_target_type());
+    pick(
+        &hits,
+        scene.flag_b(),
+        last,
+        hidden_room,
+        |id| object_verdict(w, install, collision, &scene.rooms, skips, aim_target_type, id),
+        |id| !w.creature_dead(id), // slot 0x1D0 (`CCCreature::IsDead` 0x006A3660) at 0, 0x0070ECDE
+    )
 }
 
 /// An object the pick met (0x0070EAA0; DAOLib dev/GUI.md "The slots the pick asks"):
@@ -814,12 +862,9 @@ fn cursor_pick_traced(
 ///   creature's +0x23C is its own (in a room under 0.7 dark, DAOLib dev/EFFECTS.md), here its being drawn (the bodies),
 ///   and its slot 0x190 (0x006BA810) `(+0x42C && !stealth +0x7F0) || +0x4F8`. So a placeable that is not interactive
 ///   is passed over, and the ray goes on through it to what is behind;
-/// - a creature: passed over when it is dead (its slot 0x1D0) with no lootable body bag
-///   (`CCCreature::HasLootableBodyBag` 0x006AB100); the ability-targeting test (0x0070ABE0's bit 0x20,
-///   `GameModeExplore::ValidTarget`) not ported; else picked by its body when slot 0x194 (+0x42C) answers, else
-///   nothing at all. The engine passes over the one creature selected when the camera's view flag (0x0076EF50,
-///   ctl+0x90 == 1) is clear, outside targeting; INFERRED (#169): here the controlled creature is always left out
-///   (`creature_bodies`);
+/// - a creature: core's `creature_verdict` (the one selected creature passed over outside the tactical camera and an
+///   aim, a dead one with no lootable body bag, one the aim at the ground refuses; else as its slot 0x194, its
+///   interactive byte, answers);
 /// - a placeable: picked when slot 0x194 (0x00750F90: +0x42C and not +0x6CC) answers, else nothing at all, ground
 ///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
 ///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `PLACEABLE_TRANSITION`, kept in the
@@ -857,21 +902,18 @@ fn object_verdict(
     install: &daolib_sys::Index,
     scene: &crate::movement::ground::Ground,
     rooms: &crate::world::rooms::RoomVisibility,
-    controlled: u32,
+    skips: u32,
+    aim_target_type: i32,
     id: u32,
 ) -> Verdict {
     let Some(o) = w.get(id) else { return Verdict::Stop };
-    let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
     match o.kind {
-        paragon_core::ObjectType::Creature => {
-            // Slot 0x190 (the pick's call at 0x0070EC10) is `CCCreature::IsPickable` 0x006BA810, its +0x4F8 fallback (0x006BA822)
-            // included.
-            let passed = id == controlled
-                || !paragon_core::is_pickable(w, id) // CALL [EDX + 0x190] at 0x0070EC10
-                || (w.creature_dead(id) && crate::scripting::install_data::lootable_body_bag(w, install, id).is_none());
-            if passed { Verdict::Skip } else { Verdict::Take }
-        }
+        paragon_core::ObjectType::Creature => creature_verdict(w, id, skips, aim_target_type, || {
+            // CALL 0x006ab100 at 0x0070eca1
+            crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
+        }),
         paragon_core::ObjectType::Placeable => {
+            let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
             if interactive && placeable_in_view(w, Some(scene), rooms, id) {
                 // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
                 // false and the walk ends with nothing picked.
@@ -1274,11 +1316,11 @@ mod tests {
     /// Fixture: the entity index of a creature the camera is fading.
     const FADED_CREATURE: u32 = 99;
 
-    /// #253: the pick's creature bodies are the capsules of the active, drawn creatures but the one excepted: a ray passing
-    /// 0.7 m beside a follower picks nobody, one through it picks it, the controlled one and a hidden one never.
+    /// #253: the pick's creature shapes are the capsules of the active, drawn creatures: a ray passing 0.7 m beside a
+    /// follower meets nobody, one through it meets it, a hidden one (its +0x23C clear, 0x0070EC01) never.
     #[test]
-    fn a_ray_beside_a_follower_or_through_the_excepted_or_hidden_picks_nobody() {
-        let (mut w, hero, area) = with_hero();
+    fn a_ray_beside_a_follower_or_through_a_hidden_or_faded_one_meets_nobody() {
+        let (mut w, _, area) = with_hero();
         let friend = w.add(
             ObjectType::Creature,
             "friend",
@@ -1290,23 +1332,21 @@ mod tests {
         let size = |_: &paragon_core::Object| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
         let faded = Entity::from_raw_u32(FADED_CREATURE).unwrap();
-        let pick = |ray: Ray3d, except: u32, visible: Visibility| {
+        let pick = |ray: Ray3d, visible: Visibility| {
             creature_bodies(
                 &w,
                 size,
                 |_| Vec::new(),
                 |e| e == faded,
                 ray,
-                except,
                 std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
             )
             .first()
-            .map(|(id, _)| *id)
+            .map(|(id, _, _)| *id)
         };
-        assert_eq!(pick(ray(0.0), hero, Visibility::Inherited), Some(friend));
-        assert_eq!(pick(ray(0.7), hero, Visibility::Inherited), None);
-        assert_eq!(pick(ray(0.0), friend, Visibility::Inherited), None);
-        assert_eq!(pick(ray(0.0), hero, Visibility::Hidden), None);
+        assert_eq!(pick(ray(0.0), Visibility::Inherited), Some(friend));
+        assert_eq!(pick(ray(0.7), Visibility::Inherited), None);
+        assert_eq!(pick(ray(0.0), Visibility::Hidden), None);
         // A creature the camera rig is fading is passed over (`IsFadedObject`, 0x0070EBF4).
         let (inherited, none) = (Visibility::Inherited, |_: Entity| Vec::new());
         let faded_one = creature_bodies(
@@ -1315,10 +1355,30 @@ mod tests {
             none,
             |e| e == faded,
             ray(0.0),
-            hero,
             std::iter::once((faded, &object, &place, &inherited)),
         );
         assert!(faded_one.is_empty());
+    }
+
+    /// 0x0070EC41: the one selected creature is passed over by the pick's verdict, not left out of the ray's hits: its
+    /// shapes are met like any other's (with the tactical camera or an aim it is picked).
+    #[test]
+    fn pick_under_cursor_0x0070eaa0_the_selected_creatures_shapes_are_met() {
+        let (w, hero, _) = with_hero();
+        let (object, place, visible) = (
+            ScriptObject(hero),
+            GlobalTransform::from(Transform::IDENTITY),
+            Visibility::Inherited,
+        );
+        let met = creature_bodies(
+            &w,
+            |_| (0.4, 1.8),
+            |_| Vec::new(),
+            |_| false,
+            Ray3d::new(Vec3::new(0.0, 1.0, 10.0), Dir3::NEG_Z),
+            std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
+        );
+        assert_eq!(met.iter().map(|(id, _, _)| *id).collect::<Vec<_>>(), vec![hero]);
     }
 
     /// #253: the interface's press is the interface's release too, per button.
@@ -1375,12 +1435,12 @@ mod tests {
     }
 
     /// It carries the creature's id (SetActorObjectId at 0x006A196B): with its group, ClassifyHit (0x00648B70) makes a hit
-    /// on it that creature, and a ray meeting the capsule alone (no body shapes) picks the creature.
+    /// on it that creature, and a ray meeting the capsule alone (no body shapes) meets the creature, as a selection hit.
     #[test]
     fn create_coarse_selection_actor_0x006a1730_a_hit_on_it_is_the_creature() {
         use paragon_core::input::pick::{Met, SELECTION, classify};
         assert_eq!(classify(SELECTION, Some(7), [0.0; 3]), Met::Object(7));
-        let (mut w, hero, area) = with_hero();
+        let (mut w, _, area) = with_hero();
         let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
         let (object, place, visible) = (
             ScriptObject(friend),
@@ -1394,17 +1454,22 @@ mod tests {
             |_| Vec::new(),
             |_| false,
             ray,
-            hero,
             std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
         );
-        assert_eq!(met.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![friend]);
+        assert_eq!(
+            met.iter()
+                .map(|(id, _, selection)| (*id, *selection))
+                .collect::<Vec<_>>(),
+            vec![(friend, true)]
+        );
     }
 
     /// One actor a creature (the name's lookup at 0x006A17D5 makes none where one is): a ray through both the selection
-    /// capsule and a body capsule meets the creature once, at the nearer.
+    /// capsule and a body capsule meets one selection hit and, apart from it, the body's (the pick tells the two apart
+    /// by the record's groups, 0x0070ECC7).
     #[test]
     fn create_coarse_selection_actor_0x006a1730_a_creature_has_one_selection_actor() {
-        let (mut w, hero, area) = with_hero();
+        let (mut w, _, area) = with_hero();
         let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
         let (object, place, visible) = (
             ScriptObject(friend),
@@ -1416,16 +1481,17 @@ mod tests {
         let met = creature_bodies(
             &w,
             |_| (0.4, 1.8),
-            |_| vec![body],
+            |_| vec![body, body],
             |_| false,
             ray,
-            hero,
             std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
         );
-        assert_eq!(met.len(), 1);
-        assert_eq!(met[0].0, friend);
+        assert_eq!(met.len(), 2);
+        assert_eq!((met[0].0, met[0].2), (friend, true));
+        assert_eq!((met[1].0, met[1].2), (friend, false));
         // The selection capsule (radius 0.4) is met before the body (0.2).
         assert!((met[0].1 - 9.6).abs() < 1e-3);
+        assert!((met[1].1 - 9.8).abs() < 1e-3);
     }
 
     /// Once made it is posed by UpdateCoarseSelectionActor (0x006A6FF0 at 0x006A19C3), not left where MakeCapsuleBody put
