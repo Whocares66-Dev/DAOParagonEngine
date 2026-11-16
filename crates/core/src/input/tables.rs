@@ -4063,6 +4063,96 @@ mod tests {
         assert_eq!(parse("+++"), InputWord::NONE);
     }
 
+    /// `BuildKeyNames` 0x00882680 adds each record under its device's map and the key's code alone (`KeyRecordMap::Add`
+    /// 0x00881C70 on 0xC3B654, 0xC3B68C, 0xC3B6C4, 0xC3B6FC): the same code on two devices is two records, each from its
+    /// own device's row.
+    #[test]
+    fn build_key_names_0x00882680_keys_records_by_device_and_code() {
+        use super::super::word::Device;
+        let records = KeyRecords::build(|row| u32::try_from(row).ok());
+        assert_eq!(records.string_id(Device::Axis, 0), Some(2000));
+        assert_eq!(records.string_id(Device::Numbered, 0), Some(3000));
+        assert_eq!(records.string_id(Device::Keyboard, 0), None, "BUTTON_NONE");
+        let keyboard_0c = KEY_NAMES
+            .iter()
+            .find(|(_, w)| w.device() == Some(Device::Keyboard) && w.code() == 0x0C)
+            .map(|(_, w)| *w)
+            .expect("a keyboard key with code 0x0C");
+        let keyboard_row = key_rows().find(|(w, _)| *w == keyboard_0c).map(|(_, r)| r);
+        assert_eq!(
+            records.string_id(Device::Keyboard, 0x0C).map(i64::from),
+            keyboard_row.map(i64::from)
+        );
+        assert_eq!(records.string_id(Device::Mouse, 0x0C), Some(1000), "the left button");
+    }
+
+    /// 0x0088B30C: `Keyboard::BUTTON_NONE` gets a record of the empty text (the literal 0x00ADEF14), and no row is read
+    /// for it.
+    #[test]
+    fn build_key_names_0x00882680_button_none_is_the_empty_text_without_a_row() {
+        use super::super::word::Device;
+        let read = std::cell::RefCell::new(Vec::new());
+        let records = KeyRecords::build(|row| {
+            read.borrow_mut().push(row);
+            u32::try_from(row).ok()
+        });
+        assert_eq!(records.string_id(Device::Keyboard, 0), None);
+        assert_eq!(
+            read.borrow().len(),
+            KEY_NAMES.len(),
+            "one row per named key, none for BUTTON_NONE"
+        );
+        let none_with_strings = KeyRecords::build(|_| Some(7));
+        assert_eq!(none_with_strings.string_id(Device::Keyboard, 0), None);
+    }
+
+    /// `InputNames::Register` 0x00882010 takes each named key's word as `MakeKeyboard` 0x00880570, `MakeMouse` 0x00880590,
+    /// `MakeAxis` 0x008805B0 or `MakeNumbered` 0x008805D0 build it, no modifiers; `BUTTON_NONE` is not registered, so its
+    /// name parses to no key.
+    #[test]
+    fn build_key_names_0x00882680_registers_each_name_with_its_bare_word() {
+        use super::super::word::Device;
+        for (name, word) in KEY_NAMES {
+            assert_eq!(word.modifiers(), Modifiers::NONE, "{name}");
+            assert_eq!(key_named(name), Some(*word), "{name}");
+            let device = match name.split("::").next() {
+                Some("Keyboard") => Device::Keyboard,
+                Some("Mouse") => Device::Mouse,
+                Some("Cursor") => Device::Axis,
+                Some("Gamepad") => Device::Numbered,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(word.device(), Some(device), "{name}");
+        }
+        assert_eq!(key_named("Keyboard::BUTTON_NONE"), None);
+        assert_eq!(parse("Keyboard::BUTTON_NONE"), InputWord::NONE);
+    }
+
+    /// 0x0088271E to 0x00882752: the Shift, Ctrl and Alt prefixes and "Unknown Key" are the strings 0x5A460, 0x5B226,
+    /// 0x5B227 and 0x5A461.
+    #[test]
+    fn build_key_names_0x00882680_sets_the_prefix_and_unknown_strings() {
+        assert_eq!(SHIFT_PREFIX_TEXT, 0x5A460);
+        assert_eq!(CTRL_PREFIX_TEXT, 0x5B226);
+        assert_eq!(ALT_PREFIX_TEXT, 0x5B227);
+        assert_eq!(UNKNOWN_KEY_TEXT, 0x5A461);
+    }
+
+    /// 0x00882680: every named key has a row of its own and a record, so every name the parser knows has a display name;
+    /// no two keys of a device share a row.
+    #[test]
+    fn build_key_names_0x00882680_gives_every_named_key_a_record() {
+        let records = KeyRecords::build(|row| u32::try_from(row).ok());
+        let rows: Vec<(InputWord, i32)> = key_rows().collect();
+        assert_eq!(rows.len(), KEY_NAMES.len());
+        let mut seen = std::collections::HashSet::new();
+        for (word, row) in &rows {
+            assert!(seen.insert(*row), "row {row} read twice");
+            let device = word.device().expect("a device");
+            assert_eq!(records.string_id(device, word.code()), u32::try_from(*row).ok());
+        }
+    }
+
     /// `ToIniText` 0x0088E560 then 0x008823C0: every combination of modifiers on a named key reads back as written.
     #[test]
     fn input_word_parse_0x008823c0_reads_back_every_ini_text() {
