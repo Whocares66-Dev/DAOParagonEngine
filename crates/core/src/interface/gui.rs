@@ -383,10 +383,16 @@ fn read_word<'a>(rest: &mut &'a str) -> &'a str {
 /// - `GetM2DAValue` 0x00520AD0, "<table> <row ID> <column hash>": two ints (0x00520B66, 0x00520B78) and an unsigned int
 ///   (0x00520B8A); the cell by the row's ID and the column's hash (the table's slots +0x50 for its type, 0x00520BEA, then
 ///   +0x28 int, +0x24 float, +0x2C bool, +0x20 text), typed.
+/// - `Get2DAValue` 0x00520D30, "<table> <row ID> <column hash>": two ints (0x00520DC6, 0x00520DD8) and an unsigned int
+///   (0x00520DEA), each zeroed first (0x00520DC2, 0x00520DD4, 0x00520DE6); the cell by the row's ID and the column's hash
+///   (slot +0x50 for its type, 0x00520E3E, then +0x28 int and +0x2C bool through `IntToString`, +0x24 float through
+///   `FloatToString`, +0x20 text), as text: always a string (type 5, 0x00520F24), empty where there is no table
+///   (0x00520E1A) or no cell of a known type (0x00520EE8).
 ///
 /// None for another command.
 pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellAsk<'a>> {
     let (row_is_index, named, typed) = match command {
+        "Get2DAValue" => (false, false, false),
         "Get2DAValueByColumnName" => (false, true, false),
         "Get2DAValueByRowIndexColumnName" => (true, true, false),
         "Get2DAValueByRowIndexColumnHash" => (true, false, false),
@@ -418,6 +424,17 @@ pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellA
         column,
         typed,
     })
+}
+
+/// The answer of `GuiFSCommand::Get2DAValue` 0x00520D30 (and the other untyped 2DA forms) for the cell found, given as
+/// its number, its text and whether its column is a float: the cell written by its column's type
+/// ([`gui_get_2da_cell_as_string`](crate::gui_get_2da_cell_as_string): an int with `IntToString` at 0x00520E6D, a float
+/// with `FloatToString` at 0x00520EA5, a bool as 1 or 0 at 0x00520ECF, a text as it is at 0x00520EFF). With no table
+/// (`JZ` at 0x00520E1A) or no cell of a known type (0x00520EE8) the wide string stays empty. It is always answered as a
+/// string (type 5, 0x00520F24).
+pub fn gui_fs_command_get_2da_value(cell: Option<(Option<f64>, Option<&str>, bool)>) -> String {
+    cell.and_then(|(number, text, float)| crate::gui_get_2da_cell_as_string(number, text, float))
+        .unwrap_or_default()
 }
 
 /// A table cell found by an M2DA fscommand, by its column's type as the table's slot +0x50 answers it (0x00520BEA): a
@@ -1214,7 +1231,93 @@ mod tests {
         assert_eq!((ask.table, ask.row, ask.column), (109, 0, CellColumn::Hash(0)));
         let ask = gui_fs_command_cell_ask("Get2DAValueByColumnName", "x 3 Label").unwrap();
         assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Name("")));
-        assert_eq!(gui_fs_command_cell_ask("Get2DAValue", "1 2 3"), None);
+        assert_eq!(gui_fs_command_cell_ask("GetNum2DARows", "1 2 3"), None);
+    }
+
+    /// 0x00520D30: "<table> <row ID> <column hash>": an int, an int and an unsigned int in turn (0x00520DC6, 0x00520DD8,
+    /// 0x00520DEA), blanks skipped, each number ending at the first non-digit; a hash past i32 is read whole.
+    #[test]
+    fn get_2da_value_0x00520d30_reads_table_row_and_hash() {
+        let ask = gui_fs_command_cell_ask("Get2DAValue", "  109\t-3 3735928559").unwrap();
+        assert_eq!(
+            (ask.table, ask.row, ask.column),
+            (109, -3, CellColumn::Hash(0xDEAD_BEEF))
+        );
+        let ask = gui_fs_command_cell_ask("Get2DAValue", "109 3 5x").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (109, 3, CellColumn::Hash(5)));
+    }
+
+    /// 0x00520D30: what the stream does not give stays its preset 0 (0x00520DC2, 0x00520DD4, 0x00520DE6), and after a
+    /// failed read nothing more is read.
+    #[test]
+    fn get_2da_value_0x00520d30_reads_missing_values_as_zero() {
+        let ask = gui_fs_command_cell_ask("Get2DAValue", "x 3 5").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Hash(0)));
+        let ask = gui_fs_command_cell_ask("Get2DAValue", "109 x 5").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (109, 0, CellColumn::Hash(0)));
+        let ask = gui_fs_command_cell_ask("Get2DAValue", "109").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (109, 0, CellColumn::Hash(0)));
+        let ask = gui_fs_command_cell_ask("Get2DAValue", "").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Hash(0)));
+    }
+
+    /// 0x00520D30: the row is the row's ID (slot +0x50 by ID, 0x00520E3E), not its place, and the column a hash, not a
+    /// name.
+    #[test]
+    fn get_2da_value_0x00520d30_takes_the_row_as_an_id_and_the_column_as_a_hash() {
+        let ask = gui_fs_command_cell_ask("Get2DAValue", "89 2 12").unwrap();
+        assert!(!ask.row_is_index);
+        assert_eq!(ask.row, 2);
+        assert_eq!(ask.column, CellColumn::Hash(12));
+    }
+
+    /// 0x00520D30: an int cell answers its decimal text (`IntToString` at 0x00520E6D).
+    #[test]
+    fn get_2da_value_0x00520d30_writes_an_int_in_decimal() {
+        assert_eq!(gui_fs_command_get_2da_value(Some((Some(-7.0), None, false))), "-7");
+        assert_eq!(gui_fs_command_get_2da_value(Some((Some(42.0), None, false))), "42");
+    }
+
+    /// 0x00520D30: a float cell answers `FloatToString`'s `%f`, six decimals (0x00520EA5).
+    #[test]
+    fn get_2da_value_0x00520d30_writes_a_float_with_six_decimals() {
+        assert_eq!(gui_fs_command_get_2da_value(Some((Some(1.5), None, true))), "1.500000");
+        assert_eq!(gui_fs_command_get_2da_value(Some((Some(2.0), None, true))), "2.000000");
+    }
+
+    /// 0x00520D30: a bool cell answers "1" or "0" (`SETNZ` at 0x00520ECF, then `IntToString`), not "true"/"false".
+    #[test]
+    fn get_2da_value_0x00520d30_writes_a_bool_as_one_or_zero() {
+        assert_eq!(gui_fs_command_get_2da_value(Some((Some(1.0), None, false))), "1");
+        assert_eq!(gui_fs_command_get_2da_value(Some((Some(0.0), None, false))), "0");
+    }
+
+    /// 0x00520D30: a string or resource cell answers its text unchanged (slot +0x20 at 0x00520EFF).
+    #[test]
+    fn get_2da_value_0x00520d30_writes_a_text_as_it_is() {
+        assert_eq!(
+            gui_fs_command_get_2da_value(Some((None, Some(" Mixed Case.tga "), false))),
+            " Mixed Case.tga "
+        );
+        assert_eq!(gui_fs_command_get_2da_value(Some((None, Some(""), false))), "");
+    }
+
+    /// 0x00520D30: no table (`JZ` at 0x00520E1A) or no cell of a known type (0x00520EE8) answers the empty string.
+    #[test]
+    fn get_2da_value_0x00520d30_answers_empty_without_a_cell() {
+        assert_eq!(gui_fs_command_get_2da_value(None), "");
+        assert_eq!(gui_fs_command_get_2da_value(Some((None, None, false))), "");
+    }
+
+    /// 0x00520D30: the answer is always a string (type 5 at 0x00520F24): the form is untyped, unlike `GetM2DAValue`
+    /// 0x00520AD0, which takes the same argument and answers null with no cell.
+    #[test]
+    fn get_2da_value_0x00520d30_always_answers_a_string() {
+        let ask = gui_fs_command_cell_ask("Get2DAValue", "89 2 12").unwrap();
+        assert!(!ask.typed);
+        let m2da = gui_fs_command_cell_ask("GetM2DAValue", "89 2 12").unwrap();
+        assert!(m2da.typed);
+        assert_eq!(gui_fs_command_get_2da_value(None), String::new());
     }
 
     /// 0x00715CA0: the creature and the ability are the argument's two unsigned ints, the ability asked of that

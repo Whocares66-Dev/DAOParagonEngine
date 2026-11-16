@@ -2051,10 +2051,11 @@ impl Host for Hook {
             }
             // "<table> <row> <column>" as core reads each form (`gui_fs_command_cell_ask`: `Get2DAValueByColumnName` 0x00521320,
             // `ByRowIndexColumnName` 0x00521120, `ByRowIndexColumnHash` 0x00520F80, `GetM2DAValueByIndex` 0x00520870,
-            // `GetM2DAValue` 0x00520AD0). The cell is written by its column's type ([`cell_as_string`]); a table, row or column
-            // not found answers the empty string (type 5 always: 0x005210B4), the M2DA forms null (type 1, preset at
-            // 0x00520945 and 0x00520BA5).
-            "Get2DAValueByColumnName"
+            // `GetM2DAValue` 0x00520AD0). The cell is written by its column's type (core's `gui_fs_command_get_2da_value`); a table, row or column
+            // not found answers the empty string (type 5 always: 0x005210B4; `Get2DAValue` 0x00520D30's 0x00520F24), the
+            // M2DA forms null (type 1, preset at 0x00520945 and 0x00520BA5).
+            "Get2DAValue"
+            | "Get2DAValueByColumnName"
             | "Get2DAValueByRowIndexColumnHash"
             | "Get2DAValueByRowIndexColumnName"
             | "GetM2DAValueByIndex"
@@ -2097,9 +2098,12 @@ impl Host for Hook {
                     };
                     return Some(value.into());
                 }
-                let text =
-                    found.and_then(|(row, hash, cell)| cell_as_string(&self.install, ask.table, row, hash, &cell));
-                Some(text.unwrap_or(ExternalValue::String(String::new())).into())
+                let text = paragon_core::gui_fs_command_get_2da_value(found.as_ref().map(|(row, hash, cell)| {
+                    let number = cell.number();
+                    let float = number.is_some() && self.install.worksheet_cell_is_float(ask.table, *row, *hash);
+                    (number, cell.text(), float)
+                }));
+                Some(ExternalValue::String(text).into())
             }
             // "<table> <row index> <column index or name>" (`Get2DAValueByIndex` 0x005215D0, through
             // `Gui_Get2DACellAsString` 0x0051C580). The cell is written by its column's type ([`cell_as_string`]).
@@ -2124,19 +2128,6 @@ impl Host for Hook {
                 let cell = self.install.worksheet_cell_hashed(table, row, hash).ok()?;
                 // The exe's call of `Gui_Get2DACellAsString` (from `Get2DAValueByIndex`).
                 let text = cell_as_string(&self.install, table, row, hash, &cell); // 0x005216CC
-                Some(text?.into())
-            }
-            // "<table> <row> <column hash>": a cell of the table (a worksheet), its text; the numbers as the game writes them
-            // (`Get2DAValue` 0x00520D30, [`cell_as_string`]).
-            "Get2DAValue" => {
-                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-                let [table, row, column] = n.as_slice() else {
-                    return None;
-                };
-                let (table, row, column) = (*table as i32, *row as i32, *column as u32);
-                let cell = self.install.worksheet_cell_hashed(table, row, column).ok()?;
-                // `Get2DAValue` writes the float with `FloatToString` itself.
-                let text = cell_as_string(&self.install, table, row, column, &cell); // 0x00520EA5
                 Some(text?.into())
             }
             // The markup the designers wrote (`<header>`, `<b>`...; FS `ReplaceDesignerTags` 0x0051F410, EI 0x0051F2F0) turned into what a text field takes: left as it is,
