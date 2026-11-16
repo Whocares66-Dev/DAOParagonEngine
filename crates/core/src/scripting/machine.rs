@@ -333,6 +333,20 @@ const ARRAY_INDEX_MAX: i32 = 1024;
 /// The most cells `SaveStack` keeps of the globals, and of the locals: its `cmp 0x10000` (0x00A2FBCD, 0x00A2FBEB).
 const SAVED_CELLS_MAX: i32 = 0x10000;
 
+/// What a run that divides by zero ends with: the exe's code -644 (`MOV EAX,0xFFFFFD7C` at 0x00A31BD8), which DIV and
+/// MOD of ints and DIV of floats and of a vector by a float all jump to.
+const DIVISION_BY_ZERO: &str = "division by zero (-644)";
+
+/// A float divisor as DIV tests it before dividing (0x00A31648 for two numbers, 0x00A3153B for a vector by a float):
+/// `FLDZ`, `FUCOM`, `TEST AH,0x44`, `JNP 0x00A31BD6`. A divisor equal to zero, of either sign, ends the run; a NaN
+/// compares unordered, does not take that exit, and is divided by.
+fn nonzero_divisor(divisor: f32) -> Result<(), String> {
+    if divisor == 0.0 {
+        return Err(DIVISION_BY_ZERO.into());
+    }
+    Ok(())
+}
+
 /// An array index as the exe's element instructions take it.
 fn array_index(index: i32) -> Result<usize, String> {
     if (0..=ARRAY_INDEX_MAX).contains(&index) {
@@ -658,8 +672,9 @@ impl Machine {
             Op::Mod => {
                 let b = self.pop_int()?;
                 let a = self.pop_int()?;
+                // MOD's divisor is tested before the IDIV (`TEST ECX,ECX; JZ 0x00A31BD8` at 0x00A316BA).
                 if b == 0 {
-                    return Err("modulo by zero".into());
+                    return Err(DIVISION_BY_ZERO.into());
                 }
                 self.stack.push(Value::Int(a.wrapping_rem(b)));
             }
@@ -903,7 +918,8 @@ impl Machine {
                     Arith::Add => a.wrapping_add(b),
                     Arith::Sub => a.wrapping_sub(b),
                     Arith::Mul => a.wrapping_mul(b),
-                    Arith::Div if b == 0 => return Err("division by zero".into()),
+                    // `TEST ECX,ECX; JZ 0x00A31BD8` at 0x00A313A2, before the IDIV.
+                    Arith::Div if b == 0 => return Err(DIVISION_BY_ZERO.into()),
                     Arith::Div => a.wrapping_div(b),
                 };
                 self.stack.push(Value::Int(v));
@@ -916,6 +932,9 @@ impl Machine {
                 };
                 let b = number(self.pop()?)?;
                 let a = number(self.pop()?)?;
+                if op == Arith::Div {
+                    nonzero_divisor(b)?; // 0x00A3164E, an int divisor already made a float (FILD at 0x00A31598)
+                }
                 self.stack.push(Value::Float(op.floats(a, b)));
             }
             Pair::StringString if op == Arith::Add => {
@@ -931,12 +950,24 @@ impl Machine {
             Pair::VectorFloat if matches!(op, Arith::Mul | Arith::Div) => {
                 let b = self.pop_float()?;
                 let a = self.pop_vector()?;
+                if op == Arith::Div {
+                    nonzero_divisor(b)?; // 0x00A31541
+                }
                 self.push_vector(Vec3::new(op.floats(a.x, b), op.floats(a.y, b), op.floats(a.z, b)));
             }
             Pair::FloatVector if op == Arith::Mul => {
                 let b = self.pop_vector()?;
                 let a = self.pop_float()?;
                 self.push_vector(Vec3::new(a * b.x, a * b.y, a * b.z));
+            }
+            // DIV of a float and a vector takes the same path as a vector and a float (0x00A31488: the two pairs differ
+            // only in which is popped first): the float is the divisor, tested against zero at 0x00A31541, and the
+            // result is the vector divided by it (`Vector3::DivideScalar` 0x004D47E0).
+            Pair::FloatVector if op == Arith::Div => {
+                let a = self.pop_vector()?;
+                let b = self.pop_float()?;
+                nonzero_divisor(b)?;
+                self.push_vector(Vec3::new(a.x / b, a.y / b, a.z / b));
             }
             other => return Err(format!("{op:?} of {other:?}")),
         }
@@ -1357,6 +1388,78 @@ mod tests {
         ]);
         result.unwrap();
         assert_eq!(host.printed, ["1", "0", "1", "1", "0", "0", "0"]);
+    }
+
+    /// DIV and MOD by zero end the run with -644 (0x00A31BD8) and the script goes no further: an int divisor (`TEST
+    /// ECX,ECX` at 0x00A313A2 for DIV, 0x00A316BA for MOD), a float divisor of two numbers (`FUCOM` against `FLDZ` at
+    /// 0x00A3164E, `JNP 0x00A31BD6` at 0x00A31657), an int divisor made a float (0x00A31598), and the float a vector
+    /// is divided by (0x00A31541). What the script did before the division stays done.
+    #[test]
+    fn division_or_modulo_by_zero_ends_the_run() {
+        let print = Op::Action {
+            command: PRINT_FLOAT,
+            args: 1,
+        };
+        let int = |i| Op::Const(Value::Int(i));
+        let float = |f| Op::Const(Value::Float(f));
+        let vector = [1.0, 2.0, 3.0].map(float);
+        let cases: Vec<(&str, Vec<Op>)> = vec![
+            ("int / 0", vec![int(7), int(0), Op::Div(Pair::IntInt)]),
+            ("int % 0", vec![int(7), int(0), Op::Mod]),
+            ("float / 0.0", vec![float(7.0), float(0.0), Op::Div(Pair::FloatFloat)]),
+            ("float / -0.0", vec![float(7.0), float(-0.0), Op::Div(Pair::FloatFloat)]),
+            ("float / int 0", vec![float(7.0), int(0), Op::Div(Pair::FloatInt)]),
+            ("int / 0.0", vec![int(7), float(0.0), Op::Div(Pair::IntFloat)]),
+            (
+                "vector / 0.0",
+                [&vector[..], &[float(0.0), Op::Div(Pair::VectorFloat)][..]].concat(),
+            ),
+            (
+                "0.0 and a vector",
+                [&[float(0.0)][..], &vector[..], &[Op::Div(Pair::FloatVector)][..]].concat(),
+            ),
+        ];
+        for (case, ops) in cases {
+            let mut script = vec![int(1), print.clone()];
+            script.extend(ops);
+            script.extend([int(2), print.clone(), Op::Retn]);
+            let (host, result) = run(script);
+            let error = result.expect_err(case);
+            assert!(error.what.contains(DIVISION_BY_ZERO), "{case}: {error}");
+            assert_eq!(host.printed, ["1"], "{case}: the script stops at the division");
+        }
+    }
+
+    /// A NaN divisor is not zero to DIV's test (`FUCOM` leaves C3, C2 and C0 set, `TEST AH,0x44` is then even and `JNP
+    /// 0x00A31BD6` at 0x00A31657 is not taken): the division is made and the run goes on. A divisor that is not zero
+    /// divides: the vector by the float whichever of the two is on top (0x00A31488).
+    #[test]
+    fn division_by_a_nan_or_a_nonzero_float_goes_on() {
+        let float = |f| Op::Const(Value::Float(f));
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                float(7.0),
+                float(f32::NAN),
+                Op::Div(Pair::FloatFloat),
+                float(2.0),
+                float(4.0),
+                float(6.0),
+                float(2.0),
+                Op::Div(Pair::VectorFloat),
+                float(4.0),
+                float(2.0),
+                float(4.0),
+                float(6.0),
+                Op::Div(Pair::FloatVector),
+                Op::AbortScript,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Recorder::default()).unwrap();
+        let floats: Vec<f32> = machine.stack().iter().map(|v| v.float().unwrap()).collect();
+        assert!(floats[0].is_nan(), "7 / NaN is made, not refused");
+        assert_eq!(floats[1..], [1.0, 2.0, 3.0, 0.5, 1.0, 1.5]);
     }
 
     #[test]
