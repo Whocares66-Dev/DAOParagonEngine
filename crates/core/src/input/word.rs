@@ -202,6 +202,41 @@ mod tests {
         assert_eq!(InputWord::NONE.code(), 0);
     }
 
+    /// `InputWord::GetModifiers` 0x00880620: Shift 0x100000, Ctrl 0x200000 and Alt 0x400000, in any combination.
+    #[test]
+    fn input_word_get_modifiers_0x00880620_reads_shift_ctrl_alt() {
+        assert_eq!(InputWord(0x1010_003B).modifiers(), Modifiers::SHIFT);
+        assert_eq!(InputWord(0x1020_003B).modifiers(), Modifiers::CTRL);
+        assert_eq!(InputWord(0x1040_003B).modifiers(), Modifiers::ALT);
+        assert_eq!(InputWord(0x1050_003B).modifiers(), Modifiers::SHIFT | Modifiers::ALT);
+        assert_eq!(
+            InputWord(0x1070_003B).modifiers(),
+            Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT
+        );
+        for m in Modifiers::every() {
+            assert_eq!(InputWord::key(0x3B).with(m).modifiers(), m);
+        }
+    }
+
+    /// `InputWord::GetModifiers` 0x00880620 masks off the device, the trigger bits 16-19 and the code.
+    #[test]
+    fn input_word_get_modifiers_0x00880620_ignores_device_trigger_and_code() {
+        let shift_ctrl = Modifiers::SHIFT | Modifiers::CTRL;
+        assert_eq!(InputWord(0x1030_003B).modifiers(), shift_ctrl);
+        assert_eq!(InputWord(0x2030_000C).modifiers(), shift_ctrl);
+        assert_eq!(InputWord(0x403F_0005).modifiers(), shift_ctrl);
+        assert_eq!(InputWord(0x0030_FFFF).modifiers(), shift_ctrl);
+        assert_eq!(InputWord(0x100F_FFFF).modifiers(), Modifiers::NONE);
+    }
+
+    /// `InputWord::GetModifiers` 0x00880620 of a word without modifier bits, or of no word, is none.
+    #[test]
+    fn input_word_get_modifiers_0x00880620_of_a_plain_word_is_none() {
+        assert_eq!(InputWord::key(0x3B).modifiers(), Modifiers::NONE);
+        assert_eq!(InputWord::mouse(mouse::LEFT).modifiers(), Modifiers::NONE);
+        assert_eq!(InputWord::NONE.modifiers(), Modifiers::NONE);
+    }
+
     /// `InputWord::ToDisplayText` 0x00881090 over the records `BuildKeyNames` 0x00882680 makes: the key's name is its row's
     /// string from the talk table, not its ini name; Shift, then Alt, then Ctrl put in front, so Ctrl is outermost
     /// (0x00881206, 0x00881245, 0x00881284); the left and right buttons swapped under `SwapMouseButtons` (0x00881133);
