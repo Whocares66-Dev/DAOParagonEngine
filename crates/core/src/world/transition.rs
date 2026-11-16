@@ -538,6 +538,119 @@ mod tests {
         }
     }
 
+    /// Lists "l" (a, b) and "m" (d), the party in a, so "l" is the list in memory.
+    fn in_list_l() -> World {
+        let mut w = World::default();
+        let areas = [("a", "l"), ("b", "l"), ("d", "m")];
+        w.list_order = ListOrder(areas.iter().map(|(a, l)| ListEntry::read(a, l, None)).collect());
+        w.set_area_lists(areas.iter().map(|(a, l)| (a.to_string(), l.to_string())));
+        let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        w.enter(a);
+        w
+    }
+
+    /// The kind `ReadArrivalPoint` sets for `target`, run as `UpdateAreaTransition` (0x006C7380) calls it.
+    fn read_kind(w: &mut World, target: &str) -> i32 {
+        use crate::interface::mode_effects::LoadKind;
+        let same = same_list(w.current_list(), w.list_of(target).as_deref());
+        w.begin_loading(LoadKind::AreaTransition as i32);
+        let failed = w.update_area_transition(target, |w| {
+            w.set_load_kind(arrival_load_kind(same) as i32);
+            true
+        });
+        assert!(failed.is_none());
+        w.interface.loading_kind
+    }
+
+    /// 0x006C71C3 (`CResRef::EqualsWString` false): an area of another list than the one in memory sets the swap (4,
+    /// `PUSH 0x4` at 0x006C732C) and the load goes on.
+    #[test]
+    fn read_arrival_point_0x006c71c3_an_area_of_another_list_sets_the_swap() {
+        use crate::interface::mode_effects::LoadKind;
+        let mut w = in_list_l();
+        assert_eq!(read_kind(&mut w, "d"), LoadKind::AreaListSwap as i32);
+        assert!(w.interface.loading.active);
+    }
+
+    /// 0x006C71DB (the module's area list, +0x2CC, null): with no list in memory any area sets the swap (4).
+    #[test]
+    fn read_arrival_point_0x006c71db_no_list_in_memory_sets_the_swap() {
+        use crate::interface::mode_effects::LoadKind;
+        let mut w = World::default();
+        w.set_area_lists([("b".to_string(), "l".to_string())]);
+        assert_eq!(w.current_list(), None);
+        assert_eq!(read_kind(&mut w, "b"), LoadKind::AreaListSwap as i32);
+    }
+
+    /// `PUSH 0x5` at 0x006C72AE / 0x006C7300 / 0x006C7318: another area of the list in memory sets the light loading (5),
+    /// whatever the case of its tag.
+    #[test]
+    fn read_arrival_point_0x006c72ae_an_area_of_the_list_in_memory_sets_the_light_loading() {
+        use crate::interface::mode_effects::LoadKind;
+        let mut w = in_list_l();
+        assert_eq!(read_kind(&mut w, "b"), LoadKind::LightLoading as i32);
+        let mut w = in_list_l();
+        assert_eq!(read_kind(&mut w, "B"), LoadKind::LightLoading as i32);
+        assert!(w.interface.loading.active);
+    }
+
+    /// 0x006C7246: the area the party is in is the current one (its tag without case), so nothing is set and the answer is
+    /// false. `UpdateAreaTransition` then sets [`LOAD_KIND_NO_ARRIVAL`](crate::interface::mode_effects::LOAD_KIND_NO_ARRIVAL)
+    /// (0x006C73AE), which ends the load.
+    #[test]
+    fn read_arrival_point_0x006c7246_the_area_the_party_is_in_answers_false_and_ends_the_load() {
+        use crate::interface::mode_effects::{LOAD_KIND_NO_ARRIVAL, LoadKind};
+        assert!(is_current_area(Some("a"), "A"));
+        assert!(!is_current_area(Some("a"), "b"));
+        let mut w = in_list_l();
+        w.begin_loading(LoadKind::AreaTransition as i32);
+        assert!(w.update_area_transition("a", |_| false).is_none());
+        assert_eq!(w.interface.loading_kind, LOAD_KIND_NO_ARRIVAL);
+        assert!(LoadKind::ends_load(LOAD_KIND_NO_ARRIVAL));
+    }
+
+    /// 0x006C7112: an area the module has no row for answers false without setting a kind; the caller's kind 1 follows,
+    /// not a failure (no `FailLoad`: the load's error stays 0).
+    #[test]
+    fn read_arrival_point_0x006c7112_an_area_with_no_row_answers_false_and_sets_kind_1() {
+        use crate::interface::mode_effects::{LOAD_KIND_NO_ARRIVAL, LoadKind};
+        let mut w = in_list_l();
+        w.begin_loading(LoadKind::AreaTransition as i32);
+        let mut read = false;
+        let failed = w.update_area_transition("nowhere", |_| {
+            read = true;
+            false
+        });
+        assert!(read);
+        assert!(failed.is_none());
+        assert_eq!(w.interface.loading_error, 0);
+        assert_eq!(w.interface.loading_kind, LOAD_KIND_NO_ARRIVAL);
+    }
+
+    /// 0x006C7292 .. 0x006C72A7: a named waypoint gives the arrival its point and turn, found by tag without case
+    /// (`GetWaypointIdByTag` 0x005FF890).
+    #[test]
+    fn read_arrival_point_0x006c7292_a_named_waypoint_gives_its_point_and_turn() {
+        let at = Vec3::new(3.0, 4.0, 5.0);
+        let turn = crate::math::Quat::from_rotation_z(1.0);
+        let mut w = with_waypoints(&[("wp_arrive", at)]);
+        let id = w.get_waypoint_id_by_tag("wp_arrive").unwrap();
+        w.get_mut(id).unwrap().rotation = turn;
+        assert_eq!(find_waypoint(&w, "WP_Arrive"), Some((at, turn)));
+    }
+
+    /// 0x006C7288 / 0x006C728E to 0x006C7316: an empty tag (+0x74 zero) or one no waypoint has finds none, and the arrival
+    /// is the origin facing +y; a waypoint of the tag that is not a waypoint is not taken.
+    #[test]
+    fn read_arrival_point_0x006c7316_an_empty_or_unknown_waypoint_finds_none() {
+        let mut w = with_waypoints(&[("wp_a", Vec3::new(1.0, 0.0, 0.0))]);
+        let m = w.module();
+        w.add(ObjectType::Placeable, "wp_b", "wp_b", m, Vec3::new(2.0, 0.0, 0.0));
+        assert_eq!(find_waypoint(&w, ""), None);
+        assert_eq!(find_waypoint(&w, "wp_c"), None);
+        assert_eq!(find_waypoint(&w, "wp_b"), None);
+    }
+
     #[test]
     fn the_hero_put_by_a_transition_drops_its_queued_place() {
         let mut world = World::default();
