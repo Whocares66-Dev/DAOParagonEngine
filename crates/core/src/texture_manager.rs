@@ -61,6 +61,21 @@ pub fn texture_manager_load(name: &str, has: impl Fn(&str) -> bool) -> TextureLo
     }
 }
 
+/// The file of the texture `TexManager::TextureManager::Load` (0x00845D80) gives for `name`: its own
+/// ([`texture_manager_load`]), or, where the resources have none, the one its second call finds for
+/// [`MISSING_TEXTURE`] (0x008461D4), whose texture it keeps under `name` (0x00846246). None for the blank texture of
+/// an empty name, and where the missing texture has no resource either (0x008461BE: no texture).
+pub fn texture_manager_load_file(name: &str, has: impl Fn(&str) -> bool) -> Option<String> {
+    let load = match texture_manager_load(name, &has) {
+        TextureLoad::Missing => texture_manager_load(MISSING_TEXTURE, &has),
+        load => load,
+    };
+    match load {
+        TextureLoad::File(file) => Some(file),
+        TextureLoad::Missing | TextureLoad::None | TextureLoad::Blank => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +130,43 @@ mod tests {
         let none = |_: &str| false;
         assert_eq!(texture_manager_load(MISSING_TEXTURE, none), TextureLoad::None);
         assert_eq!(texture_manager_load("Default_Missing.tga", none), TextureLoad::None);
+    }
+
+    /// 0x00846233-0x00846246: the missing texture loaded for a name is kept under that name's own cache name, not
+    /// under the missing texture's, so the name is answered apart from it: the load says Missing, not a file.
+    #[test]
+    fn a_missing_name_keeps_its_own_cache_name() {
+        let has = |f: &str| f == "default_missing.dds";
+        assert_eq!(texture_manager_load("Nothing.DDS", has), TextureLoad::Missing);
+        assert_eq!(texture_cache_name("Nothing.DDS"), "nothing");
+        assert_ne!(texture_cache_name("Nothing.DDS"), texture_cache_name(MISSING_TEXTURE));
+        assert_eq!(texture_cache_name(MISSING_TEXTURE), MISSING_TEXTURE);
+    }
+
+    /// 0x008461AE-0x008461FB: the file behind the texture Load gives is the name's own where found, else the one the
+    /// second Load finds for the missing texture (by the extensions' order, as any name); none where that has no
+    /// resource either, and none for the blank texture of an empty name.
+    #[test]
+    fn the_file_loaded_is_the_names_own_or_the_missing_textures() {
+        let both = |f: &str| f == "rock.dds" || f == "default_missing.tga";
+        assert_eq!(texture_manager_load_file("Rock", both).as_deref(), Some("rock.dds"));
+        assert_eq!(texture_manager_load_file("rock.dds", both).as_deref(), Some("rock.dds"));
+        assert_eq!(
+            texture_manager_load_file("rock.tga", both).as_deref(),
+            Some("default_missing.tga")
+        );
+        assert_eq!(
+            texture_manager_load_file("nothing", both).as_deref(),
+            Some("default_missing.tga")
+        );
+        assert_eq!(
+            texture_manager_load_file(MISSING_TEXTURE, both).as_deref(),
+            Some("default_missing.tga")
+        );
+        let only_rock = |f: &str| f == "rock.dds";
+        assert_eq!(texture_manager_load_file("nothing", only_rock), None);
+        assert_eq!(texture_manager_load_file(MISSING_TEXTURE, only_rock), None);
+        assert_eq!(texture_manager_load_file("", |_| true), None);
     }
 
     /// 0x00845F29: an empty name is a blank texture of no resource, whatever the resources hold.

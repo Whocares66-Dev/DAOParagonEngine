@@ -29,7 +29,7 @@ use paragon_core::animation::clip_set::Sampling;
 use paragon_core::light_group::{LightLimits, apply_quality};
 use paragon_core::material_instance::StaticVariant;
 use paragon_core::material_instance::{TextureRequest, add_texture_request};
-use paragon_core::texture_manager::{TextureLoad, texture_cache_name, texture_manager_load};
+use paragon_core::texture_manager::{MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -971,8 +971,15 @@ impl Loader<'_> {
         self.find_image(name, srgb, sampler)
     }
 
-    /// Core's `texture_manager_load` over the install, kept under core's `texture_cache_name` (with the decoding and
-    /// sampler Bevy's Image holds). A blank texture (an empty name) is none here: no picture to bind.
+    /// TextureManager::Load 0x00845D80: core's `texture_manager_load` over the install, kept under core's
+    /// `texture_cache_name` (with the decoding and sampler Bevy's Image holds). A name with no resource is the missing
+    /// texture's own load (0x008461D4), kept under this name too (0x00846246). A blank texture (an empty name) is none
+    /// here: no picture to bind.
+    ///
+    /// Not here, as Paragon's Loader is the one owner of its cache and reads every texture on its task pool: the
+    /// loading mode (`flags`, 0x00845DC0; `allowAsync` and the queue's tests, 0x0084635F), which gives the same
+    /// texture either way; the lock on the cache (0x00845E77) and the two threads' loading names (0x00845EBD); and the
+    /// blank texture's own fields (0x00846032).
     fn find_image(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
         let key = (texture_cache_name(name), srgb, sampler);
         if let Some(found) = self.cache.images.get(&key) {
@@ -984,7 +991,7 @@ impl Loader<'_> {
                 self.cache
                     .missing
                     .push(format!("{name}: no resource {name} ({MISSING_TEXTURE} drawn)"));
-                self.find_image(paragon_core::texture_manager::MISSING_TEXTURE, srgb, sampler)
+                self.find_image(MISSING_TEXTURE, srgb, sampler)
             }
             TextureLoad::None => {
                 self.cache.missing.push(format!("{name}: no resource {name}"));
@@ -2646,9 +2653,6 @@ impl Loader<'_> {
 }
 
 /// Unsigned normalised D3DDECLTYPEs, which the core gives in [0, 1]: D3DCOLOR, UBYTE4N, USHORT2N, USHORT4N.
-/// The texture the game draws for a name it does not find (TextureManager::Load, GOG 0x00845D80).
-pub(crate) const MISSING_TEXTURE: &str = "default_missing.dds";
-
 /// The material object the game takes for a name it does not find: the global 0x00C30918, set to
 /// "Default_Miss01.mao" (0x00AF2B98) by the static init at 0x00ACF000, which the load at 0x004F78E0 asks again for
 /// (0x004F6F30 gives it) when the name's own is not found by 0x004F72D0.
