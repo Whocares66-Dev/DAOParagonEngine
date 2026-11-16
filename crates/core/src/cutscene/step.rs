@@ -142,6 +142,11 @@ pub struct ActorState {
     /// was last handed with storeBase set (MoveSpline's `SetStagePlace` CALL 0x007D3388, `ActionJumpToPlace::Update`
     /// 0x007DC863, `ActionJumpToCamera::Update` 0x007DF46A, the walkmesh snap's first CALL 0x007DCDDD). Only the walkmesh
     /// snap (0x007DCD81) reads it.
+    ///
+    /// Left: `ActionLinkToActor::Update` (0x007D3CF0) also stores it (`PUSH 0x1` at 0x007D3F45, `SetModelPlace` CALL
+    /// 0x007D3F7F) with the place it reads off the target's node. The step only records the link and the host puts the
+    /// model on the node, so the step holds no such place: a walkmesh snap after a link moves the base the actor had
+    /// before the link.
     pub base: Vec3,
     /// The light subset its model holds (`Actor::SetModelPlace` 0x007CF450).
     pub subset: CutActorSubset,
@@ -3383,6 +3388,22 @@ mod tests {
             Vec3::ZERO,
             "JumpToPlace with no stage file stores the origin"
         );
+    }
+
+    /// `ActionJumpToCamera::Update` (0x007DF2F0) hands `SetModelPlace` its camera's place with storeBase (`PUSH 0x1` at
+    /// 0x007DF464, CALL 0x007DF46A): the base is that world place, which a walkmesh snap after it then moves by the delta.
+    #[test]
+    fn the_base_is_the_stage_cameras_place_after_a_jump_to_camera() {
+        let host = Cameras {
+            camera: Some(stage_camera_pose()),
+            asked: std::cell::Cell::new(0),
+        };
+        let mut state = ActorState::default();
+        jump_to_camera_at(&host, 1.0, &mut state);
+        assert_eq!(state.base, Vec3::new(1.0, 2.0, 3.0));
+        snap_once(&snapper(), Some(0.5), UNTURNED, None, None, &mut state);
+        assert_eq!(state.base, Vec3::new(1.0, 2.0, 0.5));
+        assert_eq!(state.position, Some(Vec3::new(1.0, 2.0, 0.5)));
     }
 
     /// The first `SetStagePlace` (CALL 0x007DCDDD) puts the model at the base's place before the second puts it where it
