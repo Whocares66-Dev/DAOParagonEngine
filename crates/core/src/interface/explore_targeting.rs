@@ -254,9 +254,49 @@ pub fn aim_cursor_name(
     }
 }
 
+/// The aim mark's row in visual effects for a circle in reach, and any shape not a circle or cone ("AOE Selection").
+pub const RING_CIRCLE: i64 = 30017;
+/// The aim mark's row for a cone ("Cone Selection").
+pub const RING_CONE: i64 = 30018;
+/// The aim mark's row for a circle out of the controlled creature's reach ("AOE No Selection").
+pub const RING_OUT_OF_REACH: i64 = 30019;
+
+/// `GameModeExplore::AimRingEffect` (0x0070AB20): the aim mark's visual-effect row for the shape. A circle's is
+/// [`RING_OUT_OF_REACH`] when `far`, else [`RING_CIRCLE`]; a cone's [`RING_CONE`], `far` unread; any other shape's
+/// [`RING_CIRCLE`].
+pub fn aim_ring_effect(shape: AimShape, far: bool) -> i64 {
+    match shape {
+        AimShape::Circle if far => RING_OUT_OF_REACH,
+        AimShape::Cone => RING_CONE,
+        _ => RING_CIRCLE,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x0070AB3E: a circle whose target is in reach is marked "AOE Selection".
+    #[test]
+    fn a_circle_in_reach_is_marked_aoe_selection() {
+        assert_eq!(aim_ring_effect(AimShape::Circle, false), RING_CIRCLE);
+        assert_eq!(RING_CIRCLE, 30017);
+    }
+
+    /// 0x0070AB44: a circle out of reach is marked "AOE No Selection", two rows past it.
+    #[test]
+    fn a_circle_out_of_reach_is_marked_aoe_no_selection() {
+        assert_eq!(aim_ring_effect(AimShape::Circle, true), RING_OUT_OF_REACH);
+        assert_eq!(RING_OUT_OF_REACH, 30019);
+    }
+
+    /// 0x0070AB36: a cone is marked "Cone Selection", in reach or not.
+    #[test]
+    fn a_cone_is_marked_cone_selection_whatever_its_reach() {
+        assert_eq!(aim_ring_effect(AimShape::Cone, false), RING_CONE);
+        assert_eq!(aim_ring_effect(AimShape::Cone, true), RING_CONE);
+        assert_eq!(RING_CONE, 30018);
+    }
 
     /// 0x0070F600: the names are the exe's strings (`target_circle`, `target_cone_invalid`, ...). Over walkable ground an
     /// ability with the ground bit has its shape's own cursor, `_pressed` with the select button held; over ground that is

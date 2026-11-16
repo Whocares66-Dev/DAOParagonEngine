@@ -73,7 +73,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::OBJECT_INVALID;
 use paragon_core::targeting_rules::valid_target;
-use paragon_core::targeting_rules::{Order, on_caster, order_off_caster};
+use paragon_core::targeting_rules::{Order, aim_ring_effect, on_caster, order_off_caster};
 
 /// abi_* (Abilities), ranges.gda, apr_* (Appearances) and vfx_persistent: their worksheets (m2da_base).
 const ABILITIES: i32 = 1;
@@ -85,11 +85,6 @@ const TARGET_GROUND: i32 = 0x20;
 
 /// `UseType` 2: a mode, switched on and off.
 const USE_MODE: i32 = 2;
-
-/// The mark's rows (`AimRingEffect` 0x0070AB20).
-const RING_CIRCLE: i64 = 30017;
-const RING_CONE: i64 = 30018;
-const RING_OUT_OF_REACH: i64 = 30019;
 
 /// A reach is never more than this (0x0069F330).
 const REACH_LIMIT: f32 = 60.0;
@@ -686,7 +681,7 @@ fn update_aim(
                 AimShape::Circle => {
                     let far = out_of_reach(aim, at, me_at);
                     Mark {
-                        row: if far { RING_OUT_OF_REACH } else { RING_CIRCLE },
+                        row: aim_ring_effect(aim.shape, far),
                         at,
                         direction: None,
                         scale: aim.scale,
@@ -694,7 +689,7 @@ fn update_aim(
                     }
                 }
                 _ => Mark {
-                    row: RING_CONE,
+                    row: aim_ring_effect(aim.shape, false),
                     at: me_at,
                     direction: Some((me_at - at).truncate().normalize_or_zero()),
                     scale: aim.scale,
