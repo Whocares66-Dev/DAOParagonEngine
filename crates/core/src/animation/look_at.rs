@@ -3638,9 +3638,9 @@ mod look_at_tests {
     use crate::animation::look_at::{
         AIM_LIMIT_DEGREES, Aim, AimInfo, AttackSlot, Controller, EyePlacement, FRAME_SECONDS, Globals, Mode, ModelPose,
         PartConfig, Parts, Pose, RESET_TO_NEUTRAL_DT, RETURN_DONE_ABOVE, RETURN_DONE_W_MAX, RETURN_DONE_W_MIN, RawRow,
-        WRITE_THRESHOLD, Which, attack_slot, clamp_degrees, eyes_of, limit_target, model_eye_placement,
-        model_eye_rotation, model_level_at_most_2_or_null, normalized_to_clip_time, object_eye_placement, pick,
-        set_target_slot, start_clips_sweep_length, turn_of, yaw_pitch,
+        WRITE_THRESHOLD, Which, attack_slot, clamp_degrees, eyes_of, get_model_placement, limit_target,
+        model_eye_placement, model_eye_rotation, model_level_at_most_2_or_null, normalized_to_clip_time,
+        object_eye_placement, pick, set_target_slot, start_clips_sweep_length, turn_of, yaw_pitch,
     };
 
     fn pose(ids: &[i32]) -> ModelPose {
@@ -3999,7 +3999,7 @@ mod look_at_tests {
     }
 
     /// Actor::GetModelPlacement 0x007D07A0: a model with an eye hook gives the whole placement (GetModelEyePlacement 0x006CA450
-    /// true, the JNZ at 0x007D07E3), and the actor's own place and orientation are not read.
+    /// true, the JNZ at 0x007D07E3 jumps past the GetPosition and GetOrientation calls to the return at 0x007D0846).
     #[test]
     fn actor_get_model_placement_0x007d07a0_a_model_with_an_eye_hook_gives_it_all() {
         let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
