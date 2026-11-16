@@ -2033,6 +2033,74 @@ mod tests {
         assert_eq!(stack, [text("ABC\u{e9}Z"), text("abc\u{c9}z")]);
     }
 
+    /// 0x004C09BD: `String::WideToLong` is `_wcstoul(text, &end, 0)`; decimal text is its unsigned value.
+    #[test]
+    fn wide_to_long_0x004c0990_reads_decimal() {
+        assert_eq!(wcstoul("255"), 255);
+        assert_eq!(
+            wcstoul("4294967295"),
+            u32::MAX,
+            "the greatest unsigned long, not clamped as a long"
+        );
+    }
+
+    /// 0x004C09B5 pushes base 0: a `0x` or `0X` prefix reads hex.
+    #[test]
+    fn wide_to_long_0x004c0990_reads_hex_after_0x() {
+        assert_eq!(wcstoul("0xff"), 255);
+        assert_eq!(wcstoul("0XFF"), 255);
+        assert_eq!(wcstoul("0xFFFFFFFF"), u32::MAX);
+    }
+
+    /// 0x004C09B5 pushes base 0: a leading `0` reads octal, so an 8 or 9 ends the digits.
+    #[test]
+    fn wide_to_long_0x004c0990_reads_octal_after_0() {
+        assert_eq!(wcstoul("0377"), 255);
+        assert_eq!(wcstoul("08"), 0);
+        assert_eq!(wcstoul("0"), 0);
+    }
+
+    /// `_wcstoul` (0x008E8388) skips C's blanks before the number.
+    #[test]
+    fn wide_to_long_0x004c0990_skips_leading_blanks() {
+        assert_eq!(wcstoul(" \t\n\u{b}\u{c}\r255"), 255);
+    }
+
+    /// `_wcstoul` reads as far as the base's digits go; the rest is ignored (the end pointer is discarded, 0x004C09C5).
+    #[test]
+    fn wide_to_long_0x004c0990_stops_at_the_first_non_digit() {
+        assert_eq!(wcstoul("255 rest"), 255);
+        assert_eq!(wcstoul("0x1Fg"), 31);
+        assert_eq!(wcstoul("12.9"), 12);
+    }
+
+    /// Text with no digits is 0.
+    #[test]
+    fn wide_to_long_0x004c0990_reads_no_digits_as_zero() {
+        assert_eq!(wcstoul(""), 0);
+        assert_eq!(wcstoul("abc"), 0);
+        assert_eq!(wcstoul("0x"), 0);
+        assert_eq!(wcstoul("   "), 0);
+    }
+
+    /// A `+` is taken; a `-` negates the value modulo 2^32.
+    #[test]
+    fn wide_to_long_0x004c0990_takes_a_sign_and_wraps_a_minus() {
+        assert_eq!(wcstoul("+255"), 255);
+        assert_eq!(wcstoul("-1"), u32::MAX);
+        assert_eq!(wcstoul("-255"), 0xFFFF_FF01);
+        assert_eq!(wcstoul("-0x10"), 0xFFFF_FFF0);
+    }
+
+    /// A value past 32 bits is ULONG_MAX whatever its sign.
+    #[test]
+    fn wide_to_long_0x004c0990_is_the_greatest_past_32_bits() {
+        assert_eq!(wcstoul("4294967296"), u32::MAX);
+        assert_eq!(wcstoul("-4294967296"), u32::MAX);
+        assert_eq!(wcstoul("99999999999999999999999"), u32::MAX);
+        assert_eq!(wcstoul("0x100000000"), u32::MAX);
+    }
+
     #[test]
     fn numbers_are_read_as_the_crt_reads_them() {
         // wcstol with base 0 (0x004C0950): prefixes choose the base, the end is clamped, junk is ignored; HexStringToInt
