@@ -859,7 +859,7 @@ mod tests {
     /// 0x00646386: a save with no name (an autosave's, a quicksave's) is `savegame.das`.
     #[test]
     fn save_game_write_0x00646280_names_a_save_without_a_name_savegame() {
-        let dir = scratch("unnamed");
+        let dir = scratch("nameless");
         let made = write_own(&dir, "").expect("written");
         assert!(
             made.das
