@@ -265,23 +265,26 @@ impl Instance {
     }
 }
 
-/// The dialogue's depth of field's values, m2da_base 203 (`GdaStore::FindTable`, `PUSH 0xcb` at 0x0068FB40).
-pub const DOF_VALUES_TABLE: &str = "conversation_dof_values.gda";
+/// The dialogue's depth of field's values, conversation_dof_values: m2da_base 203, the merged table
+/// `GdaStore::FindTable` gives (`PUSH 0xcb` at 0x0068FB40).
+pub const DOF_VALUES_TABLE: i32 = 0xCB;
 
 /// The column of [`DOF_VALUES_TABLE`] whose negative cell marks the dialogue's row (the string at 0x00B0E488).
 pub const DOF_FOCUS_DISTANCE: &str = "FocusDistance";
 
-/// The names of the da_dof floats the dialogue sets, m2da_base 204 (`PUSH 0xcc` at 0x0068FC03).
-pub const DOF_PARAMETERS_TABLE: &str = "conversation_dof_parameters.gda";
+/// The names of the da_dof floats the dialogue sets, conversation_dof_parameters: m2da_base 204, the merged table
+/// (`PUSH 0xcc` at 0x0068FC03).
+pub const DOF_PARAMETERS_TABLE: i32 = 0xCC;
 
 /// The column of [`DOF_PARAMETERS_TABLE`] that names a float (the string at 0x00AF4F00).
 pub const DOF_PARAMETER: &str = "Parameter";
 
 /// `GameModeDialog::InitDepthOfField` (0x0068FA70), from GameModeDialog's constructor: the values the dialogue's own
 /// da_dof is given, once, each a float's name and its value, in the parameters' table's order.
-/// - The dialogue's row is the first of [`DOF_VALUES_TABLE`]'s `value_rows` rows, by index, whose [`DOF_FOCUS_DISTANCE`]
-///   reads (the float getter, slot +0x34, at 0x0068FBD2) and is below 0 (`FLDZ; FCOMP; TEST AH,0x41` at 0x0068FBD8:
-///   0 and NaN are not); none where no row is.
+/// - The dialogue's row is the first of [`DOF_VALUES_TABLE`]'s `value_rows` rows, by index in the merged table's row
+///   vector (0 up, `ADD EDI,0x1` at 0x0068FBEC; the host's rows sorted by ID), whose [`DOF_FOCUS_DISTANCE`] reads (the
+///   float getter by row index, slot +0x34, at 0x0068FBD2) and is below 0 (`FLDZ; FCOMP; TEST AH,0x41` at 0x0068FBD8:
+///   0 and NaN are not); none where no row is. `value`: that getter, by row index and column name.
 /// - Each of `parameters`, the [`DOF_PARAMETER`] cells of [`DOF_PARAMETERS_TABLE`] in its rows' order (the string getter,
 ///   slot +0x30, at 0x0068FCAD; a row with none is passed over), is set to the dialogue's row's cell in the column so
 ///   named, in any case (lowered and hashed, 0x0068FCC0 to 0x0068FCE1), where that cell reads (0x0068FCEE). With no
@@ -294,7 +297,9 @@ pub const DOF_PARAMETER: &str = "Parameter";
 /// Left: the exe loads da_dof's file here (`LoadFrameBufferEffects` 0x004558F0) and keeps the first instance (+0x2CC);
 /// with no such file it does nothing more (0x0068FB2A), which is `set_dialogue`'s missing program here. The cast to a
 /// float resource (`__RTDynamicCast` at 0x0068FD36) is null for a name of another kind of resource and SetValue would
-/// write through it; the shipped parameters' table names da_dof's floats only.
+/// write through it; the shipped parameters' table names da_dof's floats only. The table store's global (0x00C1D090)
+/// and `FindTable` loading a worksheet on first use (0x004DF580) are the host's tables; the row count asked again on
+/// each pass (slot +0x14, 0x0068FBEF, 0x0068FD57) is one count here, the tables not changing under the walk.
 pub fn init_depth_of_field(
     value_rows: usize,
     value: impl Fn(usize, &str) -> Option<f32>,
@@ -2852,6 +2857,9 @@ mod tests {
     fn init_depth_of_field_0x0068fa70_searches_the_tables_rows_only() {
         let values = dof_values(&[&[(DOF_FOCUS_DISTANCE, 1.0)], &[(DOF_FOCUS_DISTANCE, -1.0), ("X", 2.0)]]);
         assert!(init_depth_of_field(1, values, names(&["X"])).is_empty());
+        // An empty table has no row (JLE at 0x0068FBC2).
+        let values = dof_values(&[&[(DOF_FOCUS_DISTANCE, -1.0), ("X", 2.0)]]);
+        assert!(init_depth_of_field(0, values, names(&["X"])).is_empty());
     }
 
     /// Each parameter, in the parameters' table's order, takes the dialogue's row's cell in the column so named, in any

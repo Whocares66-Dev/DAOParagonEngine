@@ -20,29 +20,29 @@
 //! (`paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START`).
 
 /// The dialogue's own da_dof's values, on a conversation's line with no cut: `GameModeDialog::InitDepthOfField`
-/// (0x0068FA70, `paragon_core::frame_effects::lists::init_depth_of_field`) over the install's
-/// conversation_dof_values.gda and conversation_dof_parameters.gda, read once. Each frame the exe sets the speaker's
-/// distance under the key "focus", which da_dof.ffx.xml doesn't name, so the FocusDistance stays the file's 5
-/// (lib-agent-2's reading, 2026-10-20).
+/// (0x0068FA70, `paragon_core::frame_effects::lists::init_depth_of_field`) over the install's merged tables 203 and 204
+/// (conversation_dof_values, conversation_dof_parameters), each walked by row index, a place in its rows sorted by ID,
+/// read once. Each frame the exe sets the speaker's distance under the key "focus", which da_dof.ffx.xml doesn't name,
+/// so the FocusDistance stays the file's 5 (lib-agent-2's reading, 2026-10-20).
 pub fn of_dialogue(install: &daolib_sys::Index) -> Vec<(String, f32)> {
     use paragon_core::frame_effects::lists::{
         DOF_PARAMETER, DOF_PARAMETERS_TABLE, DOF_VALUES_TABLE, init_depth_of_field,
     };
-    let rows = install.table_rows(DOF_VALUES_TABLE).unwrap_or_default();
+    let rows = install.worksheet_rows(DOF_VALUES_TABLE).unwrap_or_default();
     let value = |row: usize, column: &str| {
         install
-            .table_cell(DOF_VALUES_TABLE, rows[row], column)
+            .worksheet_cell(DOF_VALUES_TABLE, rows[row], column)
             .ok()
             .and_then(|c| c.number())
             .map(|v| v as f32)
     };
     let parameters = install
-        .table_rows(DOF_PARAMETERS_TABLE)
+        .worksheet_rows(DOF_PARAMETERS_TABLE)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|id| {
             install
-                .table_cell(DOF_PARAMETERS_TABLE, id, DOF_PARAMETER)
+                .worksheet_cell(DOF_PARAMETERS_TABLE, id, DOF_PARAMETER)
                 .ok()?
                 .text()
                 .map(str::to_owned)
