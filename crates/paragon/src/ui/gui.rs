@@ -2614,9 +2614,9 @@ struct Raw<'w, 's> {
     /// The GUI system's viewport cache, made with the system (`GUISystem::GUISystem` 0x00524240) on the first frame the
     /// window has a size.
     viewport: Local<'s, Option<ViewportCache>>,
-    /// The time gathered toward the minimap's next batch (`DragonAgeGUISystem` +0x158): the GUI system's, so a map movie made
-    /// again starts on it as it stands.
-    map_batch: Local<'s, f32>,
+    /// The serials of the last batches sent to the minimap and the full map (map.rs builds them, core's
+    /// `update_shared_map_creatures`): each is sent once, when its movie has started.
+    map_batch: Local<'s, (u64, u64)>,
 }
 
 /// What the movies share with the engine's side, in one parameter (a system takes sixteen).
@@ -3287,31 +3287,29 @@ fn drive(
         }
         // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
         //
-        // The minimap's is built at most 15 times a second (`UpdateSharedMapCreatures` 0x00610D50 lets the Minimap scene's through once
-        // 1/15 s has gathered in the GUI system's +0x158, 0x00610DB8), with the rim's rule on its creatures (map.rs `rim`). The
-        // exe's only other gate is that the scene's movie is found (`ScaleformManager::FindMovie`): a movie that has started.
-        if matches!(movie.name.as_str(), "minimap" | "map")
-            && movie.started
-            && paragon_core::panels::map::shared_map_batch_due(&mut raw.map_batch, dt, movie.name == "minimap")
-        {
-            let (ids, positions, flags, fogged) = {
-                let t = tree.0.lock().unwrap();
-                if movie.name == "minimap" {
-                    (
-                        t.mapview.ids.clone(),
-                        t.mapview.minimap_positions.clone(),
-                        t.mapview.minimap_flags.clone(),
-                        t.mapview.fogged,
-                    )
-                } else {
-                    (
-                        t.mapview.ids.clone(),
-                        t.mapview.positions.clone(),
-                        t.mapview.flags.clone(),
-                        t.mapview.fogged,
-                    )
-                }
+        // map.rs builds each scene's batch when `UpdateSharedMapCreatures` (0x00610D50) would: the minimap's at most 15 times a
+        // second, the full map's when it is shown. Each is sent once its movie has started (the exe's gate: the scene's movie
+        // found, `ScaleformManager::FindMovie`).
+        let pending = if matches!(movie.name.as_str(), "minimap" | "map") && movie.started {
+            let t = tree.0.lock().unwrap();
+            let (built, sent) = if movie.name == "minimap" {
+                (&t.mapview.minimap_batch, &mut raw.map_batch.0)
+            } else {
+                (&t.mapview.map_batch, &mut raw.map_batch.1)
             };
+            (built.serial != *sent).then(|| {
+                *sent = built.serial;
+                (
+                    built.ids.clone(),
+                    built.positions.clone(),
+                    built.flags.clone(),
+                    t.mapview.fogged,
+                )
+            })
+        } else {
+            None
+        };
+        if let Some((ids, positions, flags, fogged)) = pending {
             // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs, fog.rs), shown
             // as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does not make of them what the
             // game's Scaleform does: that clip is drawn normally and the two copies of the picture are hidden.

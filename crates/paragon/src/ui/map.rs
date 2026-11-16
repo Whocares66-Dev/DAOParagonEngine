@@ -35,9 +35,9 @@ use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
 use paragon_core::panels::map::{
-    AreaMap, Built, DestinationView, Leg, MINIMAP_PERIOD, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT,
+    AreaMap, Built, DestinationView, Leg, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT,
     MapObject, MapView, MiniMapInfo, NoteView, WorldMapView, area_load_minimap, camera_orientation,
-    update_shared_map_creatures,
+    shared_map_batch_due, update_shared_map_creatures,
 };
 use paragon_core::worldmap_rules::map_image_name;
 
@@ -156,11 +156,14 @@ impl Fog {
 pub struct Batch {
     /// The area's `North`, by its tag.
     north: Option<(String, i32)>,
-    /// The time since the batch was built.
+    /// The GUI system's accumulator (+0x158, core's `shared_map_batch_due`).
     since: f32,
-    /// The area and map it was built for.
-    last: Option<(String, AreaMap)>,
-    built: Option<Built>,
+    /// The last batch built for each map scene, and the count of builds.
+    minimap: Built,
+    map: Built,
+    serial: u64,
+    /// Whether the full map was up last frame: its batch is built when it is shown (`GUIMap::OnShow` 0x0072F410).
+    map_was_up: bool,
 }
 
 /// The map views, made each frame while a map movie is up (and the area's map when the level changes).
@@ -342,29 +345,31 @@ pub fn map_view(
                 .map(|(_, focus)| ((focus.x, focus.y), camera_orientation(c.yaw())))
         })
         .unwrap_or(((hx, hy), 0.0));
-    // The batch is built when the minimap's period has passed (the full map's, every frame), with the time since the last as
-    // the icons' step (0x00610D50: `+0x158`, reset after each build).
-    batch.since += time.delta_secs();
-    if screens_up || batch.since >= MINIMAP_PERIOD || batch.last.as_ref().is_none_or(|(t, m)| *t != tag || *m != map) {
-        let dt = std::mem::take(&mut batch.since);
-        batch.last = Some((tag.clone(), map.clone()));
+    // `UpdateSharedMapCreatures` (0x00610D50) is called for the minimap each frame (`CCParty::UpdateHostileIndicators`
+    // 0x00633E10) and for the full map when it is shown (`GUIMap::OnShow` 0x0072F410, with -1 s), on the one accumulator.
+    let shown_now = map_up && !batch.map_was_up;
+    batch.map_was_up = map_up;
+    let scale = tree.0.lock().unwrap().minimap_scale;
+    for (minimap, dt) in [(true, time.delta_secs()), (false, MAP_ON_SHOW_DT)] {
+        if !minimap && !shown_now {
+            continue;
+        }
+        let Some(step) = shared_map_batch_due(&mut batch.since, dt, minimap) else {
+            continue;
+        };
         // The icons' places are the creatures' (`World::map_icons`, +0xD10), lent to the build and put back.
         let mut icons = std::mem::take(&mut world.0.map_icons);
-        batch.built = Some(update_shared_map_creatures(
-            &world.0,
-            &map,
-            pivot,
-            look,
-            dt,
-            tree.0.lock().unwrap().minimap_scale,
-            &mut icons,
-        ));
+        let mut built = update_shared_map_creatures(&world.0, &map, pivot, look, step, scale, minimap, &mut icons);
         world.0.map_icons = icons;
+        batch.serial += 1;
+        built.serial = batch.serial;
+        if minimap {
+            batch.minimap = built;
+        } else {
+            batch.map = built;
+        }
     }
     let w = &world.0;
-    let Some(built) = batch.built.clone() else {
-        return;
-    };
     let Fog { grid, names, .. } = &mut *fog;
     let (givers, destinations, notes) = pins(
         w,
@@ -379,11 +384,8 @@ pub fn map_view(
         map,
         north,
         pivot,
-        ids: built.ids,
-        positions: built.positions,
-        flags: built.flags,
-        minimap_positions: built.minimap_positions,
-        minimap_flags: built.minimap_flags,
+        minimap_batch: batch.minimap.clone(),
+        map_batch: batch.map.clone(),
         givers,
         destinations,
         notes,

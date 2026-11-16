@@ -373,17 +373,22 @@ pub fn update_map_icon_position(
 /// full map's every frame.
 pub const MINIMAP_PERIOD: f32 = 0.066_666_67;
 
-/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): whether a map scene's call builds and sends the batch. The
-/// frame's `dt` is added to the GUI system's accumulator (+0x158) on every call; the Minimap scene (0x2A) goes on only once it
-/// holds [`MINIMAP_PERIOD`], any other scene always; the accumulator is zeroed after the batch is sent (0x006114C6), whichever
+/// The time `GUIMap::OnShow` (0x0072F410) passes `UpdateSharedMapCreatures` when the full map is shown (the float -1.0 at
+/// 0x00AE2E00): the accumulator it leaves is negative, so the icons are drawn at the creatures' own places and do not move.
+pub const MAP_ON_SHOW_DT: f32 = -1.0;
+
+/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): whether a map scene's call builds and sends the batch, and
+/// with what step for the icons. The call's `dt` is added to the GUI system's accumulator (+0x158, rounded to a float at
+/// 0x00610E79) on every call; the Minimap scene (0x2A) goes on only once it holds [`MINIMAP_PERIOD`] (an unordered sum does
+/// not, 0x00610E8F), any other scene always. The batch's icons step by the accumulator as it stands
+/// (`UpdateMapIconPosition` is passed +0x158, 0x0061108F), and it is zeroed after the batch is sent (0x006114C6), whichever
 /// scene sent it. The accumulator is the GUI system's, so a movie made again (an area's load) starts on it as it stands.
-pub fn shared_map_batch_due(accumulated: &mut f32, dt: f32, minimap: bool) -> bool {
+pub fn shared_map_batch_due(accumulated: &mut f32, dt: f32, minimap: bool) -> Option<f32> {
     *accumulated += dt;
-    let due = !minimap || *accumulated >= MINIMAP_PERIOD;
-    if due {
-        *accumulated = 0.0;
+    if minimap && !(*accumulated >= MINIMAP_PERIOD) {
+        return None;
     }
-    due
+    Some(std::mem::take(accumulated))
 }
 
 /// What the map movies read of the area.
@@ -393,13 +398,9 @@ pub struct MapView {
     pub north: i32,
     /// The hero's place, which the camera is where the map is large.
     pub pivot: (f32, f32),
-    /// The creatures in the batch the movies are given: ids, three floats each (x, y, turn in the map's pixels) and flags.
-    pub ids: Vec<i32>,
-    pub positions: Vec<f32>,
-    pub flags: Vec<i32>,
-    /// The minimap's batch: the same creatures with those beyond its rim put on it (`rim`), when the minimap has told the area its scale.
-    pub minimap_positions: Vec<f32>,
-    pub minimap_flags: Vec<i32>,
+    /// The last batches built for the minimap and the full map ([`update_shared_map_creatures`]), each sent to its movie once.
+    pub minimap_batch: Built,
+    pub map_batch: Built,
     /// The plot givers, the plot destinations and the map notes of the player's area (`Journal.PlotGivers`,
     /// `Journal.PlotDestinations`, `MapNoteList.MapNotes`), as the engine rebuilds them (exe 0x006F1FE0, 0x006F20E0, 0x007C4370).
     pub givers: Vec<MapObject>,
@@ -530,20 +531,26 @@ pub enum Leg {
     Loading,
 }
 
-/// The batches the movies are given: the full map's and the minimap's, as `UpdateSharedMapCreatures` builds them.
-#[derive(Clone, Default)]
+/// The batch a map scene's movie is given (`SharedLibrary.SharedMap.BatchCreatureIDs`, `...BatchCreaturePositionsOrientations`,
+/// `...BatchCreatureFlags`), as `UpdateSharedMapCreatures` builds it: an id, three floats (x, y, turn in the map's pixels) and
+/// flags for each element. `serial` counts the builds, so the host sends each batch once.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Built {
     pub ids: Vec<i32>,
     pub positions: Vec<f32>,
     pub flags: Vec<i32>,
-    pub minimap_positions: Vec<f32>,
-    pub minimap_flags: Vec<i32>,
+    pub serial: u64,
 }
 
-/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): element 0 is the camera (the pivot's place on the map, the
-/// way it looks), then each listed creature at its icon's place (`UpdateMapIconPosition` over the time since the last build),
-/// the icon's turn 0 inside the rim (the creature's facing is not sent), its id and `GetMinimapFlags`. The minimap's list
-/// puts those past its rim on it (`ClampToMapRadius` about the pivot, 73 for the minimap and 0 for the full map).
+/// The flag added to an element [`clamp_to_map_radius`] leaves inside the rim (`ADD dword ptr [EAX], 0x10` at 0x00611234).
+pub const MINIMAP_INSIDE: i32 = 0x10;
+
+/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50), the batch of one map scene, the Minimap (0x2A) or the full
+/// map (0xF): element 0 is the camera (id 0, the pivot's place on the map, the way it looks, flags 0), then each listed
+/// creature at its icon's place (`UpdateMapIconPosition` stepped by `dt`, the accumulator [`shared_map_batch_due`] answers),
+/// put on the rim past it (`ClampToMapRadius` about the pivot with the area's `scale`, radius [`MINIMAP_RADIUS`] for the
+/// minimap and 0 for the full map), with its id and `GetMinimapFlags`, plus [`MINIMAP_INSIDE`] when inside the rim.
+#[allow(clippy::too_many_arguments)]
 pub fn update_shared_map_creatures(
     w: &World,
     map: &AreaMap,
@@ -551,18 +558,19 @@ pub fn update_shared_map_creatures(
     look: f32,
     dt: f32,
     scale: f32,
+    minimap: bool,
     shown: &mut HashMap<u32, Option<(f32, f32)>>,
 ) -> Built {
     let area = w.get(w.hero()).map(|h| h.area);
     let (px, py) = map.world_to_map_position(pivot.0, pivot.1);
+    // 0x006110BB: the float 73 for the Minimap scene, else 0 (every place inside).
+    let radius = if minimap { MINIMAP_RADIUS } else { 0.0 };
     let mut b = Built {
         ids: vec![0],
         positions: vec![px, py, look],
         flags: vec![0],
-        ..Built::default()
+        serial: 0,
     };
-    b.minimap_positions = b.positions.clone();
-    b.minimap_flags = b.flags.clone();
     let members = crate::party_members(w);
     let controlled = crate::controlled(w);
     for id in map_creatures(w, &members, controlled) {
@@ -579,20 +587,12 @@ pub fn update_shared_map_creatures(
         let (x, y) = map.world_to_map_position(at.0, at.1);
         // `GetMinimapFlags` (0x006A4270): hostile, in the party, shown as an ally (ShowAsAllyOnMap), the controlled one.
         // CALL 0x00611201 in 0x00610D50 (`UpdateSharedMapCreatures`).
-        let base = crate::get_minimap_flags(w, id, controlled);
-        // The full map has no rim (radius 0): everything is inside.
-        let ((fx, fy, fh), _) = clamp_to_map_radius((x, y), (px, py), scale, 0.0);
+        let flags = crate::get_minimap_flags(w, id, controlled);
+        // A scale the minimap has not told (0) makes every distance 0: inside.
+        let ((cx, cy, heading), inside) = clamp_to_map_radius((x, y), (px, py), scale, radius);
         b.ids.push(id as i32);
-        b.positions.extend([fx, fy, fh]);
-        b.flags.push(base | (1 << 4));
-        // The minimap's own: the rim's rule once it has been told its scale (0x0067A370), else everything inside.
-        let ((mx, my, mh), inside) = if scale > 0.0 {
-            clamp_to_map_radius((x, y), (px, py), scale, MINIMAP_RADIUS)
-        } else {
-            ((x, y, 0.0), true)
-        };
-        b.minimap_positions.extend([mx, my, mh]);
-        b.minimap_flags.push(base | (i32::from(inside) << 4));
+        b.positions.extend([cx, cy, heading]);
+        b.flags.push(if inside { flags + MINIMAP_INSIDE } else { flags });
     }
     b
 }
@@ -987,7 +987,9 @@ mod batch_clock_tests {
     #[test]
     fn minimap_sends_once_a_fifteenth_of_a_second_has_gathered() {
         let mut since = 0.0;
-        let sent: Vec<bool> = (0..8).map(|_| shared_map_batch_due(&mut since, FRAME, true)).collect();
+        let sent: Vec<bool> = (0..8)
+            .map(|_| shared_map_batch_due(&mut since, FRAME, true).is_some())
+            .collect();
         assert_eq!(sent, [false, false, false, true, false, false, false, true]);
     }
 
@@ -995,10 +997,10 @@ mod batch_clock_tests {
     #[test]
     fn full_map_sends_every_call_and_zeroes_the_shared_sum() {
         let mut since = 0.0;
-        assert!(!shared_map_batch_due(&mut since, 0.05, true));
-        assert!(shared_map_batch_due(&mut since, FRAME, false));
+        assert!(shared_map_batch_due(&mut since, 0.05, true).is_none());
+        assert!(shared_map_batch_due(&mut since, FRAME, false).is_some());
         assert_eq!(since, 0.0);
-        assert!(!shared_map_batch_due(&mut since, 0.05, true));
+        assert!(shared_map_batch_due(&mut since, 0.05, true).is_none());
     }
 
     /// The sum is the GUI system's, not the movie's: a minimap made again after a load (its own clock back at zero after
@@ -1010,7 +1012,7 @@ mod batch_clock_tests {
         for _ in 0..(300.0 / FRAME) as usize {
             shared_map_batch_due(&mut since, FRAME, true);
         }
-        let first = (1..=8).find(|_| shared_map_batch_due(&mut since, FRAME, true));
+        let first = (1..=8).find(|_| shared_map_batch_due(&mut since, FRAME, true).is_some());
         assert!(first.is_some_and(|n| n as f32 * FRAME <= MINIMAP_PERIOD + FRAME));
     }
 }
@@ -1662,6 +1664,170 @@ mod tests {
         assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), false)]);
         w.interface.plot_destinations.clear();
         assert!(rebuild(&w, true).is_empty());
+    }
+
+    use super::{
+        AreaMap, MAP_ON_SHOW_DT, MINIMAP_INSIDE, MINIMAP_PERIOD, MINIMAP_RADIUS, clamp_to_map_radius,
+        shared_map_batch_due, update_shared_map_creatures,
+    };
+    use std::collections::HashMap;
+
+    /// A 400 by 400 map, one world unit a pixel: x as it is, y from the top (400) down.
+    fn batch_map() -> AreaMap {
+        AreaMap {
+            left: 0.0,
+            right: 400.0,
+            bottom: 0.0,
+            top: 400.0,
+            width: 1.0,
+            height: 1.0,
+            pixels: (400.0, 400.0),
+            ..Default::default()
+        }
+    }
+
+    /// The pivot (200, 200), which is pixel (200, 200).
+    const PIVOT: (f32, f32) = (200.0, 200.0);
+
+    /// The controlled hero at the pivot and a hostile it perceives 100 units (pixels) to the east, both in one area.
+    fn batch_world() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.get_mut(hero).unwrap().position = Vec3::new(200.0, 200.0, 0.0);
+        w.party_state.selection = vec![hero];
+        let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(300.0, 200.0, 0.0));
+        w.get_mut(foe).unwrap().state.insert("group", 1);
+        w.get_mut(hero).unwrap().creature.perceived.push(foe);
+        // Tracked too, so it is listed whether or not the default world counts the hero a member.
+        w.tracked = vec![foe];
+        (w, hero, foe)
+    }
+
+    fn build(w: &World, minimap: bool, dt: f32, shown: &mut HashMap<u32, Option<(f32, f32)>>) -> super::Built {
+        update_shared_map_creatures(w, &batch_map(), PIVOT, 37.0, dt, 1.0, minimap, shown)
+    }
+
+    /// 0x00610E70-0x00610E97: the Minimap scene's call adds its dt and goes on only at a sum of at least 1/15 s; below it, or
+    /// with a NaN sum, nothing is sent and the sum is kept.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_minimap_waits_for_its_period_and_keeps_the_sum() {
+        let mut sum = 0.0;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
+        assert_eq!(sum, 0.05);
+        assert_eq!(
+            shared_map_batch_due(&mut sum, MINIMAP_PERIOD, true),
+            Some(0.05 + MINIMAP_PERIOD)
+        );
+        assert_eq!(sum, 0.0);
+        let mut nan = f32::NAN;
+        assert_eq!(shared_map_batch_due(&mut nan, 1.0, true), None);
+        assert!(nan.is_nan());
+        let mut at = 0.0;
+        assert_eq!(
+            shared_map_batch_due(&mut at, MINIMAP_PERIOD, true),
+            Some(MINIMAP_PERIOD)
+        );
+    }
+
+    /// 0x00610E94: any scene but the Minimap goes on at every call, whatever the sum: the full map's show with -1 s too.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_the_full_map_goes_on_at_every_call() {
+        let mut sum = 0.0;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.001, false), Some(0.001));
+        assert_eq!(shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false), Some(-1.0));
+        let mut nan = f32::NAN;
+        assert!(shared_map_batch_due(&mut nan, 0.0, false).is_some());
+    }
+
+    /// 0x006114C6: the sum is zeroed after a send whichever scene sent, so a full map's send restarts the minimap's wait.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_a_send_zeroes_the_shared_sum() {
+        let mut sum = 0.0;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
+        assert!(shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false).is_some());
+        assert_eq!(sum, 0.0);
+        assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
+        let mut sum = 0.0;
+        assert!(shared_map_batch_due(&mut sum, 0.1, true).is_some());
+        assert_eq!(sum, 0.0);
+    }
+
+    /// 0x0061108F: the icons step by +0x158 with this call's dt in it. The full map's show passes -1, a negative step: the
+    /// icon is drawn at the creature's own place and its followed place is left as it was.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_icons_step_by_the_sum_and_the_shows_minus_one_leaves_them() {
+        let (w, _, foe) = batch_world();
+        let mut sum = 0.03;
+        let step = shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false).unwrap();
+        assert_eq!(step, 0.03 + MAP_ON_SHOW_DT);
+        let mut shown = HashMap::from([(foe, Some((299.0, 200.0)))]);
+        let b = build(&w, false, step, &mut shown);
+        assert_eq!(&b.positions[3..5], &[300.0, 200.0]);
+        assert_eq!(shown[&foe], Some((299.0, 200.0)));
+        // A positive step moves the icon from its followed place toward the real one, not onto it.
+        let b = build(&w, false, 0.01, &mut shown);
+        assert!(b.positions[3] > 299.0 && b.positions[3] < 300.0);
+        assert_eq!(shown[&foe], Some((b.positions[3], 200.0)));
+    }
+
+    /// 0x00610F29-0x00611022: element 0 is the camera: id 0, flags 0 (no inside flag), the pivot's map place and the
+    /// orientation given, on either scene.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_element_zero_is_the_camera() {
+        let (w, _, _) = batch_world();
+        for minimap in [true, false] {
+            let b = build(&w, minimap, 0.0, &mut HashMap::new());
+            assert_eq!(b.ids[0], 0);
+            assert_eq!(b.flags[0], 0);
+            assert_eq!(&b.positions[..3], &[200.0, 200.0, 37.0]);
+        }
+    }
+
+    /// 0x006110BB-0x0061110A: the Minimap scene clamps with radius 73, so a creature 100 pixels out is put on the rim with its
+    /// arrow's heading; any other scene passes 0, so the same creature stays where it is with turn 0.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_only_the_minimap_puts_creatures_on_its_rim() {
+        let (w, _, _) = batch_world();
+        let mini = build(&w, true, 0.0, &mut HashMap::new());
+        let ((rx, ry, heading), inside) = clamp_to_map_radius((300.0, 200.0), PIVOT, 1.0, MINIMAP_RADIUS);
+        assert!(!inside);
+        assert_eq!(&mini.positions[3..6], &[rx, ry, heading]);
+        assert_eq!(rx, 200.0 + MINIMAP_RADIUS);
+        assert!((heading - 90.0).abs() < 1e-4);
+        let full = build(&w, false, 0.0, &mut HashMap::new());
+        assert_eq!(&full.positions[3..6], &[300.0, 200.0, 0.0]);
+    }
+
+    /// 0x00611201-0x00611234: a creature's flags are `GetMinimapFlags`, plus 0x10 when it is inside the rim: the hostile on
+    /// the minimap's rim gets none, on the full map it does, and the hero at the pivot gets it on both.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_flags_add_the_inside_bit_inside_the_rim() {
+        let (w, hero, foe) = batch_world();
+        let (foe_flags, hero_flags) = (
+            crate::get_minimap_flags(&w, foe, hero),
+            crate::get_minimap_flags(&w, hero, hero),
+        );
+        let mini = build(&w, true, 0.0, &mut HashMap::new());
+        assert_eq!(mini.ids[1..], [foe as i32, hero as i32]);
+        assert_eq!(mini.flags[1..], [foe_flags, hero_flags + MINIMAP_INSIDE]);
+        let full = build(&w, false, 0.0, &mut HashMap::new());
+        assert_eq!(
+            full.flags[1..],
+            [foe_flags + MINIMAP_INSIDE, hero_flags + MINIMAP_INSIDE]
+        );
+    }
+
+    /// 0x006112B2: one element per listed creature plus the camera, three floats each, in the list's order.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_one_element_per_creature_and_the_camera() {
+        let (w, hero, foe) = batch_world();
+        let b = build(&w, true, 0.0, &mut HashMap::new());
+        assert_eq!(b.ids, [0, foe as i32, hero as i32]);
+        assert_eq!(b.flags.len(), b.ids.len());
+        assert_eq!(b.positions.len(), 3 * b.ids.len());
+        assert_eq!(&b.positions[6..8], &[200.0, 200.0]);
     }
 }
 
