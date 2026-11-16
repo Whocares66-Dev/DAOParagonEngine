@@ -187,6 +187,22 @@ mod tests {
         }
     }
 
+    /// 0x0076EEA5-0x0076EEE3: the difference, each axis's product and the sum are floats (`SUBPS`, the float stores,
+    /// `ADDPS`), so each axis is from + (to - from) * share in floats to the bit, the share being the scalar ease's from 0
+    /// to 1; the scalar ease's own value, held in the register, is rounded once and may differ in the last bit.
+    #[test]
+    fn sine_ease_vector_0x0076ee60_adds_the_float_product_on_each_axis() {
+        let (from, to) = (Vec3::new(-3.1, 0.7, 8.3), Vec3::new(5.9, -1.3, 2.2));
+        for i in 0..=40 {
+            let t = i as f32 / 40.0;
+            let share = sine_ease(0.0, 1.0, t);
+            let at = sine_ease_vector(from, to, t);
+            assert_eq!(at.x.to_bits(), (from.x + (to.x - from.x) * share).to_bits(), "{t}");
+            assert_eq!(at.y.to_bits(), (from.y + (to.y - from.y) * share).to_bits(), "{t}");
+            assert_eq!(at.z.to_bits(), (from.z + (to.z - from.z) * share).to_bits(), "{t}");
+        }
+    }
+
     /// 0x0076EE69-0x0076EE8C: no compare before the sine, so a t past 1 turns back from `to`; `VectorEase::Update`
     /// (0x0076F7F0, `Camera::step_ease`) holds the share at 1 instead.
     #[test]
