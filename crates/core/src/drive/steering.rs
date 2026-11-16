@@ -202,6 +202,81 @@ mod tests {
         assert!(!PlayerSteering::ends_drive(Vec3::Y, true));
     }
 
+    /// 0x00764174..0x00764190: any component of the kept direction (+0x10, +0x14, +0x18) not 0 takes `ApplySteering`
+    /// (0x007641BC), driven or not: no stop.
+    #[test]
+    fn update_any_component_not_zero_steers_and_never_stops() {
+        for direction in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(0.0, 0.0, -1.0)] {
+            for driven in [false, true] {
+                assert!(!PlayerSteering::ends_drive(direction, driven), "{direction:?} {driven}");
+            }
+        }
+    }
+
+    /// `TEST AH, 0x44` / `JP` jumps on unordered: a NaN component is not zero, so it steers and does not stop.
+    #[test]
+    fn update_a_nan_component_is_not_zero() {
+        for direction in [
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, f32::NAN, 0.0),
+            Vec3::new(0.0, 0.0, f32::NAN),
+        ] {
+            assert!(!PlayerSteering::ends_drive(direction, true), "{direction:?}");
+        }
+    }
+
+    /// `FCOM` holds -0.0 equal to 0.0: a direction of negative zeros is nothing, and a driven creature is stopped.
+    #[test]
+    fn update_negative_zeros_are_zero() {
+        assert!(PlayerSteering::ends_drive(Vec3::new(-0.0, -0.0, -0.0), true));
+        assert!(PlayerSteering::ends_drive(Vec3::new(-0.0, 0.0, -0.0), true));
+        assert!(!PlayerSteering::ends_drive(Vec3::new(-0.0, -0.0, -0.0), false));
+    }
+
+    /// Only +0x10 to +0x18 are compared: the length kept (+0x20) does not decide the stop.
+    #[test]
+    fn update_the_length_does_not_decide_the_stop() {
+        let mut kept = PlayerSteering::default();
+        kept.keep_direction(Vec3::ZERO, 1.0);
+        assert!(PlayerSteering::ends_drive(kept.direction, true));
+        kept.keep_direction(Vec3::Y, 0.0);
+        assert!(!PlayerSteering::ends_drive(kept.direction, true));
+    }
+
+    /// 0x0076416D before 0x00764172: the test reads the direction `UpdateDirection` has just kept, so the frame the keys go
+    /// up a driven creature is stopped, though the direction kept before was not zero; and the frame they go down it steers.
+    #[test]
+    fn update_tests_the_direction_kept_this_frame() {
+        let mut kept = PlayerSteering::default();
+        kept.keep_direction(Vec3::Y, 1.0);
+        kept.changed = false;
+        let mut trail = Trail::default();
+        let (unit, length) = read_direction(Vec3::ZERO, &mut trail);
+        let direction = kept.limit_turn_rate(unit, 0.05);
+        kept.keep_direction(direction, length);
+        assert!(PlayerSteering::ends_drive(kept.direction, true));
+        let (unit, length) = read_direction(Vec3::new(0.0, 1.0, 0.0), &mut trail);
+        let direction = kept.limit_turn_rate(unit, 0.05);
+        kept.keep_direction(direction, length);
+        assert!(!PlayerSteering::ends_drive(kept.direction, true));
+    }
+
+    /// 0x007641B2, 0x007641C3: `Update` clears the changed flag (+0x25) after each frame, so the next frame like it, driven,
+    /// asks no drive; a flag left set would ask it again every frame.
+    #[test]
+    fn update_the_changed_flag_cleared_each_frame_asks_no_drive_again() {
+        let mut kept = PlayerSteering::default();
+        kept.keep_direction(Vec3::Y, 1.0);
+        assert!(kept.apply_steering(Some(30.0), false).is_some());
+        kept.changed = false;
+        kept.keep_direction(Vec3::Y, 1.0);
+        assert!(kept.apply_steering(Some(30.0), true).is_none());
+        // The flag not cleared: the same frame asks again.
+        kept.changed = true;
+        kept.keep_direction(Vec3::Y, 1.0);
+        assert!(kept.apply_steering(Some(30.0), true).is_some());
+    }
+
     /// 0x00763D89..0x00763D92: a key direction clears the trail (following off, countdown -1), on or counting down.
     #[test]
     fn a_key_direction_clears_the_trail() {

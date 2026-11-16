@@ -324,6 +324,43 @@ mod tests {
         assert_eq!(app.world().get::<Walker>(other).unwrap().motion, Motion::Moving);
     }
 
+    /// Fixture: the app with a creature in its world, alive or dead (health current 0), controlled and driven.
+    fn with_creature(dead: bool) -> (App, Entity) {
+        let mut app = app();
+        let mut script = app.world_mut().resource_mut::<crate::scripting::ScriptWorld>();
+        let id = script.0.add(
+            paragon_core::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        paragon_core::Functions::new(&mut script.0).set_health(id, if dead { 0 } else { 5 });
+        assert_eq!(script.0.creature_dead(id), dead);
+        let controlled = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                driven_walker(),
+                Controlled,
+                crate::scripting::ScriptObject(id),
+            ))
+            .id();
+        (app, controlled)
+    }
+
+    /// `PlayerSteering::Update` (0x00764150, 0x0076415D..0x00764161): a creature whose slot 0x1D0 answers (dead) is neither
+    /// steered nor stopped: its drive is left as it is, with no key down; the same creature alive is stopped.
+    #[test]
+    fn player_steering_update_0x00764150_does_nothing_for_a_dead_creature() {
+        let (mut app, controlled) = with_creature(true);
+        app.update();
+        assert_eq!(app.world().get::<Walker>(controlled).unwrap().motion, Motion::Moving);
+        let (mut app, controlled) = with_creature(false);
+        app.update();
+        assert_eq!(app.world().get::<Walker>(controlled).unwrap().motion, Motion::Stopping);
+    }
+
     /// `GameModeExplore::Update` (0x00712F90, 0x0071314E and 0x00713155): `UpdatePlayerSteering` runs only while the
     /// `CClientExoApp` byte +0x100, the world clocks stopped, is 0: with the world held the controlled creature's drive is left
     /// as it is, and once the world goes on the steering runs and stops it.
