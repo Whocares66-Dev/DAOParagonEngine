@@ -219,6 +219,49 @@ mod tests {
         assert!(ids.contains(&here) && ids.contains(&hero) && !ids.contains(&there));
     }
 
+    /// 0x007C5440: with nobody controlled nothing is collected, even with objects in areas.
+    #[test]
+    fn nothing_is_collected_with_nobody_controlled() {
+        use crate::world::ObjectType;
+        let mut w = crate::World::default();
+        let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = a;
+        w.add(ObjectType::Creature, "h", "h", a, Vec3::ZERO);
+        assert!(!AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
+        // A selection of a non-creature leaves nobody controlled.
+        crate::set_selection(&mut w, a, false);
+        assert!(AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
+    }
+
+    /// 0x007C54BD: of the area's objects only those the rule accepts are candidates; a rejected one is never stepped to.
+    #[test]
+    fn only_the_objects_the_rule_accepts_are_stepped_to() {
+        use crate::world::ObjectType;
+        let mut w = crate::World::default();
+        let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = a;
+        let near = w.add(ObjectType::Creature, "n", "n", a, Vec3::ZERO);
+        let ids = AreaObjectsIterator::new(&w).collect_candidates(&w);
+        let cs: Vec<Candidate> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| {
+                let mut c = creature(id, i as i32);
+                c.on_screen = id != near;
+                c
+            })
+            .collect();
+        for step in [1, -1] {
+            let mut at = None;
+            for _ in 0..cs.len() + 1 {
+                at = step_sorted_target(&cs, TargetRule::Creature, at, step);
+                assert_ne!(at, Some(near));
+            }
+        }
+    }
+
     fn creature(id: u32, x: i32) -> Candidate {
         Candidate {
             id,
