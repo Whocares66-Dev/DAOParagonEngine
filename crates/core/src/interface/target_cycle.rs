@@ -146,11 +146,24 @@ pub fn select_target(
     )
 }
 
-/// `GameModeExplore::HandleMessage_ActivateLinearTargetModeMessage` (0x0070D650): [`select_target`] of
-/// [`get_targeting_start_object_id`] (0x0070D661, 0x0070D669), its answer [`select_target`]'s; the message is always taken
-/// (`MOV AL, 1`, 0x0070D66E). `ActivateAnalogTargetModeMessage` (0x0070D680) selects the same start (0x0070D68B). Not
-/// kept: the zeroing of the pad stick's +0xB4 and +0xB8 (0x0070D655), which no analog targeting here reads.
+/// `GameModeExplore::HandleMessage_ActivateLinearTargetModeMessage` (0x0070D650): the analog handler's selection
+/// ([`handle_message_activate_analog_target_mode_message`], the same calls at 0x0070D661 and 0x0070D669); the message is
+/// always taken (`MOV AL, 1`, 0x0070D66E). Not kept: its zeroing of the pad stick's +0xB4 and +0xB8 first (0x0070D655),
+/// which no analog targeting here reads.
 pub fn handle_message_activate_linear_target_mode_message(
+    world: &crate::World,
+    pending: Option<u32>,
+    selected: &mut Option<u32>,
+    can_glow: impl FnOnce(u32, &crate::Object) -> bool,
+    name: impl FnOnce(&crate::Object) -> String,
+) -> Option<Option<String>> {
+    handle_message_activate_analog_target_mode_message(world, pending, selected, can_glow, name)
+}
+
+/// `GameModeExplore::HandleMessage_ActivateAnalogTargetModeMessage` (0x0070D680): [`select_target`] of
+/// [`get_targeting_start_object_id`] (0x0070D683, 0x0070D68B), its answer [`select_target`]'s; the message is always taken
+/// (`MOV AL, 1`, 0x0070D690).
+pub fn handle_message_activate_analog_target_mode_message(
     world: &crate::World,
     pending: Option<u32>,
     selected: &mut Option<u32>,
@@ -492,6 +505,113 @@ mod tests {
             let mut selected = before;
             let start = get_targeting_start_object_id(&w, pending_id, before, |_, _| true);
             handle_message_activate_linear_target_mode_message(
+                &w,
+                pending_id,
+                &mut selected,
+                |_, _| true,
+                |o| o.tag.clone(),
+            );
+            assert_eq!(selected, start);
+        }
+    }
+
+    /// 0x0070D683 .. 0x0070D68B: the analog message selects the targeting start: the live glowing pending target, else the
+    /// selected one kept, else the controlled creature, else none.
+    #[test]
+    fn handle_message_activate_analog_target_mode_message_0x0070d680_selects_the_targeting_start() {
+        let (mut w, hero, pending) = targeting_world();
+        let other = w.add(crate::world::ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        let tag = |o: &crate::Object| o.tag.clone();
+        let mut selected = Some(other);
+        handle_message_activate_analog_target_mode_message(&w, Some(pending), &mut selected, |_, _| true, tag);
+        assert_eq!(selected, Some(pending), "the pending target");
+        let mut selected = Some(other);
+        w.set_dead_for_test(pending, true);
+        handle_message_activate_analog_target_mode_message(&w, Some(pending), &mut selected, |_, _| true, tag);
+        assert_eq!(selected, Some(other), "the selected target, the pending one dead");
+        let mut selected = None;
+        handle_message_activate_analog_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
+        assert_eq!(selected, Some(hero), "the controlled creature");
+        w.party_state.selection.clear();
+        let mut selected = None;
+        handle_message_activate_analog_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
+        assert_eq!(selected, None, "none");
+    }
+
+    /// 0x0070D68B into 0x0070D09B: a start that is the selected target already changes nothing.
+    #[test]
+    fn handle_message_activate_analog_target_mode_message_0x0070d680_of_the_selected_start_changes_nothing() {
+        let (w, _, pending) = targeting_world();
+        let mut selected = Some(pending);
+        let answer =
+            handle_message_activate_analog_target_mode_message(&w, None, &mut selected, |_, _| true, |o| o.tag.clone());
+        assert_eq!(answer, None);
+        assert_eq!(selected, Some(pending));
+    }
+
+    /// A new start becomes `g_selectedTarget` and has the console sent its name and [`TARGETED`].
+    #[test]
+    fn handle_message_activate_analog_target_mode_message_0x0070d680_selects_a_new_start_with_its_line() {
+        let (w, hero, pending) = targeting_world();
+        let mut selected = Some(hero);
+        let answer = handle_message_activate_analog_target_mode_message(
+            &w,
+            Some(pending),
+            &mut selected,
+            |_, _| true,
+            |o| o.tag.clone(),
+        );
+        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
+        assert_eq!(selected, Some(pending));
+    }
+
+    /// 0x0070D680 .. 0x0070D693 against 0x0070D650 .. 0x0070D671: the two handlers differ only in the linear one's
+    /// zeroing of the stick's +0xB4/+0xB8, so from one state they select the same and answer the same.
+    #[test]
+    fn handle_message_activate_analog_target_mode_message_0x0070d680_selects_as_the_linear_handler_does() {
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        let (w, hero, pending) = targeting_world();
+        for (pending_id, before, glows) in [
+            (Some(pending), Some(hero), true),
+            (Some(pending), Some(hero), false),
+            (None, Some(GONE), true),
+            (None, None, true),
+        ] {
+            let (mut analog, mut linear) = (before, before);
+            let a = handle_message_activate_analog_target_mode_message(
+                &w,
+                pending_id,
+                &mut analog,
+                |_, _| glows,
+                |o| o.tag.clone(),
+            );
+            let l = handle_message_activate_linear_target_mode_message(
+                &w,
+                pending_id,
+                &mut linear,
+                |_, _| glows,
+                |o| o.tag.clone(),
+            );
+            assert_eq!((a, analog), (l, linear));
+        }
+    }
+
+    /// 0x0070D690 (`MOV AL, 1`): the message is always taken: whatever the state, the start is selected.
+    #[test]
+    fn handle_message_activate_analog_target_mode_message_0x0070d680_always_takes_the_message() {
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        let (w, hero, pending) = targeting_world();
+        for (pending_id, before) in [
+            (None, None),
+            (Some(GONE), Some(GONE)),
+            (Some(pending), None),
+            (None, Some(hero)),
+        ] {
+            let mut selected = before;
+            let start = get_targeting_start_object_id(&w, pending_id, before, |_, _| true);
+            handle_message_activate_analog_target_mode_message(
                 &w,
                 pending_id,
                 &mut selected,

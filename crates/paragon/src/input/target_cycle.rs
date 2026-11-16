@@ -212,16 +212,28 @@ pub fn perform_actions(
         let (target, secondary) = match m {
             // The pad's targeting modes select the object they begin from: `ActivateLinearTargetModeMessage` (0x0070D650,
             // [`paragon_core::handle_message_activate_linear_target_mode_message`]) and `ActivateAnalogTargetModeMessage`
-            // (0x0070D680, the same selection at 0x0070D68B).
-            KeyMessage::Other("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage") => {
+            // (0x0070D680, [`paragon_core::handle_message_activate_analog_target_mode_message`]).
+            KeyMessage::Other(text @ ("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage")) => {
                 let w = &world.0;
-                let line = paragon_core::handle_message_activate_linear_target_mode_message(
-                    w,
-                    pending.0,
-                    &mut selected.0,
-                    |id, o| pending_can_glow(w, &install.0, ground.as_deref(), &rooms, id, o),
-                    object_name,
-                );
+                let can_glow =
+                    |id, o: &paragon_core::Object| pending_can_glow(w, &install.0, ground.as_deref(), &rooms, id, o);
+                let line = if *text == "ActivateLinearTargetModeMessage" {
+                    paragon_core::handle_message_activate_linear_target_mode_message(
+                        w,
+                        pending.0,
+                        &mut selected.0,
+                        can_glow,
+                        object_name,
+                    )
+                } else {
+                    paragon_core::handle_message_activate_analog_target_mode_message(
+                        w,
+                        pending.0,
+                        &mut selected.0,
+                        can_glow,
+                        object_name,
+                    )
+                };
                 if let Some(Some(line)) = line {
                     info!("console: {line}");
                 }
