@@ -10039,6 +10039,46 @@ pub(crate) mod tests {
         assert_eq!((answer, cast), (Answer::NoPath, 0));
     }
 
+    /// A level whose physics walk line is clear, keeping the clearance each cast is given.
+    struct Climbs(std::cell::RefCell<Vec<f32>>);
+
+    impl Scene for Climbs {
+        fn ground_height(&self, at: Vec3) -> f32 {
+            at.z
+        }
+        fn segment_clear_except_creatures(&self, _: Vec3, _: Vec3) -> bool {
+            true
+        }
+        fn walk_line(&self, _: Vec3, _: Vec3, _: f32, clearance: f32) -> bool {
+            self.0.borrow_mut().push(clearance);
+            true
+        }
+        fn location_ray_clear(&self, _: &crate::SafeProbe, _: Vec3) -> bool {
+            true
+        }
+    }
+
+    /// `CCArea::GetGridClearance` (0x0067C950): WalkSegment's climb cap is the area's own grid clearance, whatever ends
+    /// the line has: the point passed in is overwritten with the area's id (0x0067C959) before
+    /// `Pathfinding::Grid::GetClearance` (0x00A46830) reads the grid's +0x34. Each physics line RequestPath's last fallback
+    /// casts is given the grid's clearance as written, 0 and above 1 included.
+    #[test]
+    fn get_grid_clearance_0x0067c950_the_walk_line_climbs_the_grid_clearance_whatever_its_ends() {
+        for clearance in [2.5, 0.0, 0.75] {
+            let mut g = make(vec![0u8; 100], 10);
+            g.clearance = clearance;
+            let scene = Climbs(Default::default());
+            for (start, goal) in [
+                (Vec2::new(1000.0, 1000.0), g.centre(5, 5).xy()),
+                (Vec2::new(-500.0, 2000.0), g.centre(2, 7).xy()),
+            ] {
+                let answer = request_once(&g, &mut None, start, goal, Some(&scene)).answer;
+                assert!(matches!(answer, Answer::Path { done: true, .. }), "{answer:?}");
+            }
+            assert_eq!(*scene.0.borrow(), [clearance, clearance]);
+        }
+    }
+
     #[test]
     fn a_long_route_answers_with_a_partial_path_first_and_the_later_calls_lengthen_it_to_the_goal() {
         let (start, goal) = ((1, 1), (1, 8 * 8 - 3));
