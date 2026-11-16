@@ -630,19 +630,44 @@ mod angle_between_tests {
     use super::array_forms::*;
     use super::{DEGREES_PER_RADIAN, NO_DIRECTION_SQUARED};
 
-    /// The signed angle is positive counterclockwise (toward +y from +x), negative clockwise, 0 ahead and pi behind, and
-    /// swapping the vectors flips its sign (0x004D4CC0).
+    /// 0x004D4D10: the radians of 0x004D4CC0 times the double at 0x00AF0E50 (FMUL 0x004D4D20), rounded to a float (FSTP
+    /// 0x004D4D26), so a quarter turn is not exactly 90.
     #[test]
-    fn the_signed_angle_turns_counterclockwise_positive() {
-        let x = [1.0, 0.0, 0.0];
-        let y = [0.0, 1.0, 0.0];
-        assert!((signed_angle_between(x, y) - 90.0).abs() < 1e-3);
-        assert!((signed_angle_between(y, x) + 90.0).abs() < 1e-3);
-        assert_eq!(signed_angle_between(x, x), 0.0);
-        assert!(
-            (signed_angle_between(x, [-1.0, 0.0, 0.0]) - 180.0).abs() < 1e-3,
-            "pi behind, positive"
+    fn signed_angle_between_is_the_radians_times_the_exe_constant() {
+        let b = [0.6, 0.8, 0.0];
+        for (a, b) in [(X, Y), (X, b), (Y, X), (X, [0.6, -0.8, 0.0])] {
+            let radians = signed_angle_between_radians(a, b);
+            assert_eq!(
+                signed_angle_between(a, b),
+                (f64::from(radians) * DEGREES_PER_RADIAN) as f32,
+                "{a:?} {b:?}"
+            );
+        }
+        let quarter = std::f64::consts::FRAC_PI_2 as f32;
+        assert_eq!(
+            signed_angle_between(X, Y),
+            (f64::from(quarter) * DEGREES_PER_RADIAN) as f32
         );
+        assert_ne!(signed_angle_between(X, Y), 90.0);
+    }
+
+    /// 0x004D4D10 keeps the radians' sign: counterclockwise from a to b positive, clockwise negative.
+    #[test]
+    fn signed_angle_between_is_positive_counterclockwise_negative_clockwise() {
+        let quarter = (f64::from(std::f64::consts::FRAC_PI_2 as f32) * DEGREES_PER_RADIAN) as f32;
+        assert_eq!(signed_angle_between(X, Y), quarter);
+        assert_eq!(signed_angle_between(Y, X), -quarter);
+    }
+
+    /// 0x004D4D10 of the same vector is 0, and of the opposite one pi times the constant, positive in either order (a zero
+    /// cross is not negated at 0x004D4CF5).
+    #[test]
+    fn signed_angle_between_ahead_is_zero_and_behind_is_positive() {
+        let half = (f64::from(std::f32::consts::PI) * DEGREES_PER_RADIAN) as f32;
+        let west = [-1.0, 0.0, 0.0];
+        assert_eq!(signed_angle_between(X, X), 0.0);
+        assert_eq!(signed_angle_between(X, west), half);
+        assert_eq!(signed_angle_between(west, X), half);
     }
 
     const X: [f32; 3] = [1.0, 0.0, 0.0];
