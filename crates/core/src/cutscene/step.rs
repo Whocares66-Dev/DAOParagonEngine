@@ -464,14 +464,14 @@ pub fn update_between_categories(
 /// A clip's delta turned as the engine turns it before it is added or stored (`RotateGadDelta` 0x007D3C80): by the
 /// actor's own orientation when it is the cut's henchman, then by the product of the extended GADs' orientations that
 /// were applied directly ([`super::get_extended_gad_orientation`] 0x007D3A90). The henchman's own turn is
-/// `GetStageLocalOrientation` applied to the vector first (0x007D3C80). The henchman is taken to be the actor the cut's
-/// CutsceneHenchmanTag names: that the player's +0x22C holds that actor is not shown by 0x007D3C80 itself (#169,
-/// dev/inferences.csv).
+/// `GetStageLocalOrientation` applied to the vector first (0x007D3CA7), read off the model (`GetOrientation`
+/// 0x007CDEA0): how the actor stands turned ([`standing`]), whether or not a track or action has set its turn yet. The
+/// henchman is taken to be the actor the cut's CutsceneHenchmanTag names: that the player's +0x22C holds that actor is
+/// not shown by 0x007D3C80 itself (#169, dev/inferences.csv).
 pub fn rotate_gad_delta(ctx: &Ctx, a: usize, state: &ActorState, delta: Vec3) -> Vec3 {
     let mut delta = delta;
-    if ctx.henchman == Some(a)
-        && let Some(own) = state.orientation
-    {
+    if ctx.henchman == Some(a) {
+        let (_, own) = standing(ctx, a, state);
         delta = super::get_stage_local_orientation(own, ctx.stage.1).rotate(delta);
     }
     super::get_extended_gad_orientation(&state.extended).rotate(delta)
@@ -1417,6 +1417,134 @@ mod tests {
         light_update(ActionKind::LightColor, 1.0, 3.0, 60.0, &mut fast);
         assert_eq!(slow.light.colour, fast.light.colour);
         assert_eq!(slow.light.colour, Some([3.0, 103.0, 203.0]));
+    }
+
+    /// An extended GAD applied directly that turns the clips after it, of turn `orientation`.
+    fn future_gad(orientation: Quat) -> Extended {
+        Extended {
+            position: Vec3::ZERO,
+            orientation,
+            weight: None,
+            future: true,
+        }
+    }
+
+    /// `rotate_gad_delta` of `delta` for actor 0 of one, on a stage at the origin turned by `stage`, the henchman being
+    /// actor 0 or none, the actor bound standing turned `bound` (none for an unbound one).
+    fn gad_delta(henchman: bool, stage: Quat, bound: Option<Quat>, state: &ActorState, delta: Vec3) -> Vec3 {
+        let actors = [actor(7, Vec::new())];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, stage),
+            henchman: henchman.then_some(0),
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[bound.is_some()],
+            pose_clip: &[None],
+            bound_at: &[bound.map(|q| (Vec3::ZERO, q))],
+            host: &host,
+        };
+        rotate_gad_delta(&ctx, 0, state, delta)
+    }
+
+    /// 0x007D3C80: an actor that is not the henchman (the `JNZ` at 0x007D3C9F) has its delta turned by the extended
+    /// GADs' orientation alone (0x007D3CC9 to 0x007D3CE0), however it is itself turned.
+    #[test]
+    fn rotate_gad_delta_0x007d3c80_not_the_henchman_turns_by_the_extended_gads_alone() {
+        let state = ActorState {
+            orientation: Some(Quat::from_rotation_z(1.0)),
+            extended: vec![future_gad(Quat::from_rotation_z(0.5))],
+            ..ActorState::default()
+        };
+        let delta = Vec3::new(1.0, 2.0, 3.0);
+        let got = gad_delta(false, Quat::IDENTITY, None, &state, delta);
+        assert!(near(got, Quat::from_rotation_z(0.5).rotate(delta)), "{got:?}");
+    }
+
+    /// 0x007D3C80: with no extended GAD applied and the actor not the henchman, the delta comes back as it was.
+    #[test]
+    fn rotate_gad_delta_0x007d3c80_with_nothing_to_turn_by_keeps_the_delta() {
+        let state = ActorState {
+            orientation: Some(Quat::from_rotation_z(1.0)),
+            ..ActorState::default()
+        };
+        let delta = Vec3::new(1.0, -2.0, 0.5);
+        assert!(near(
+            gad_delta(false, Quat::from_rotation_z(0.3), None, &state, delta),
+            delta
+        ));
+    }
+
+    /// 0x007D3C80: the henchman's delta is turned by its stage-local orientation, conj(stage) x its turn
+    /// (`GetStageLocalOrientation` 0x007CF6F0 at 0x007D3CA7): a henchman turned as the stage is has its delta unturned,
+    /// and one turned a quarter beyond the stage has it turned a quarter.
+    #[test]
+    fn rotate_gad_delta_0x007d3c80_turns_the_henchman_by_its_stage_local_orientation() {
+        let stage = Quat::from_rotation_z(0.7);
+        let delta = Vec3::new(1.0, 0.0, 0.0);
+        let as_stage = ActorState {
+            orientation: Some(stage),
+            ..ActorState::default()
+        };
+        assert!(near(gad_delta(true, stage, None, &as_stage, delta), delta));
+        let quarter = ActorState {
+            orientation: Some(stage * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+            ..ActorState::default()
+        };
+        let got = gad_delta(true, stage, None, &quarter, delta);
+        assert!(near(got, Vec3::new(0.0, 1.0, 0.0)), "{got:?}");
+    }
+
+    /// 0x007D3C80 turns the henchman's delta by its own turn first (stored at 0x007D3CBD) and then by the extended GADs'
+    /// (0x007D3CD4): a quarter about z then a quarter about x takes x to z, where the other order would give y.
+    #[test]
+    fn rotate_gad_delta_0x007d3c80_own_turn_comes_before_the_extended_gads() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let state = ActorState {
+            orientation: Some(Quat::from_rotation_z(quarter)),
+            extended: vec![future_gad(Quat::from_rotation_x(quarter))],
+            ..ActorState::default()
+        };
+        let got = gad_delta(true, Quat::IDENTITY, None, &state, Vec3::new(1.0, 0.0, 0.0));
+        assert!(near(got, Vec3::new(0.0, 0.0, 1.0)), "{got:?}");
+    }
+
+    /// 0x007D3C80 reads the henchman's turn off its model (`GetOrientation` 0x007CDEA0 under 0x007CF6F0): with no track
+    /// or action having set its turn, a bound henchman is turned by how it stood when bound.
+    #[test]
+    fn rotate_gad_delta_0x007d3c80_a_henchman_no_track_has_turned_turns_by_where_it_stands() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let got = gad_delta(
+            true,
+            Quat::IDENTITY,
+            Some(quarter),
+            &ActorState::default(),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        assert!(near(got, Vec3::new(0.0, 1.0, 0.0)), "{got:?}");
+    }
+
+    /// 0x007D3C80 only rotates (`Quaternion::RotateVector` 0x004CB6D0, twice): the delta keeps its length.
+    #[test]
+    fn rotate_gad_delta_0x007d3c80_keeps_the_deltas_length() {
+        let state = ActorState {
+            orientation: Some(Quat::from_yaw_pitch_roll(0.4, 1.1, -0.6)),
+            extended: vec![future_gad(Quat::from_yaw_pitch_roll(-1.3, 0.2, 0.9))],
+            ..ActorState::default()
+        };
+        let delta = Vec3::new(3.0, -4.0, 12.0);
+        let got = gad_delta(true, Quat::from_rotation_z(0.3), None, &state, delta);
+        assert!((got.length() - 13.0).abs() < 1e-4, "{got:?}");
     }
 
     /// 0x007D1280: with no place set yet the lift starts from where the creature was bound, else from the origin on the
