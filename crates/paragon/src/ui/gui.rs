@@ -2275,9 +2275,10 @@ impl Host for Hook {
             // "<id>": an object's name (the per-follower targets' and conditions').
             // `GuiFSCommand::GetObjectNameByID` 0x007160B0: the object's name, "" with none.
             "GetObjectNameByID" => {
-                let id = args.trim().parse::<f64>().map_or(-1, |v| v as i64);
-                // The name lookup of 0x007160B0: `GetObjectById`, then the +0xD4 text (0x007160B0 reads it at 0x00716194)
-                let name = paragon_core::panels::tactics::name_of(&self.tree.lock().unwrap().object_names, id); // 0x00716194
+                let name = paragon_core::panels::tactics::gui_fs_command_get_object_name_by_id(
+                    &self.tree.lock().unwrap().object_names,
+                    args,
+                );
                 Some(ExternalValue::String(name).into())
             }
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).
