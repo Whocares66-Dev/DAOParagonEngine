@@ -2108,6 +2108,137 @@ mod tests {
         assert!((2..=4).contains(&m.before.len()), "{}", m.before.len());
     }
 
+    /// Runs `WorldMapStartTravelling` from `start` (a pin, or `OBJECT_INVALID` for the player's), with an encounter or not.
+    fn travel_from(w: &mut World, start: u32, encounter: bool) {
+        let (area, waypoint) = if encounter { ("ran100ar", "wp") } else { ("", "") };
+        let cells = vec![
+            Value::Object(start),
+            Value::String(waypoint.into()),
+            Value::String(area.into()),
+        ];
+        assert!(start_travelling(w, cells, 3).is_ok());
+    }
+
+    /// Puts a pin at (x, y) on the map.
+    fn place_pin(w: &mut World, pin: u32, x: i32, y: i32) {
+        let def = &mut w.interface.world_map.pins.get_mut(&pin).unwrap().def;
+        (def.x, def.y) = (x, y);
+    }
+
+    /// `BuildTravelPath` 0x007C7720 empties both lists first (0x007C7781, 0x007C779A): a travel with no route, or with no
+    /// start on the map, keeps nothing of the route before it.
+    #[test]
+    fn build_travel_path_0x007c7720_clears_both_lists_first() {
+        for player in [None, Some(OBJECT_INVALID)] {
+            let (mut w, map, camp, ..) = ready_to_travel();
+            let m = w.interface.world_map.maps.get_mut(&map).unwrap();
+            m.before = vec![(5.0, 5.0)];
+            m.after = vec![(6.0, 6.0), (7.0, 7.0)];
+            match player {
+                // No route: the start is the destination.
+                None => w.interface.world_map.travel.destination = camp,
+                // No start: the map has no player pin.
+                Some(p) => w.interface.world_map.maps.get_mut(&map).unwrap().player = p,
+            }
+            travel_from(&mut w, OBJECT_INVALID, false);
+            let m = &w.interface.world_map.maps[&map];
+            assert!(m.before.is_empty(), "{player:?}");
+            assert!(m.after.is_empty(), "{player:?}");
+        }
+    }
+
+    /// 0x007C77B8 and 0x007C77D8: the start pin is found on the map by its tag (0x007C5F40). A start whose tag no pin of the
+    /// map has gives no route, and both lists stay empty.
+    #[test]
+    fn build_travel_path_0x007c7720_a_start_whose_tag_is_not_on_the_map_gives_no_route() {
+        let (mut w, map, camp, ..) = ready_to_travel();
+        w.interface.world_map.pins.get_mut(&camp).unwrap().def.tag = "wml_nowhere".into();
+        travel_from(&mut w, OBJECT_INVALID, false);
+        let m = &w.interface.world_map.maps[&map];
+        assert!(m.before.is_empty() && m.after.is_empty());
+    }
+
+    /// 0x007C7899..0x007C7A06: each trail is walked forward when the tag reached so far is its first end, else backward,
+    /// and the tag becomes its other end: from Redcliffe to the camp, the Redcliffe–Lothering trail is walked as drawn and the
+    /// camp–Lothering trail backward.
+    #[test]
+    fn build_travel_path_0x007c7720_walks_each_trail_from_the_end_reached() {
+        let (mut w, map, camp, _, redcliffe) = ready_to_travel();
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = redcliffe;
+        w.interface.world_map.travel.destination = camp;
+        travel_from(&mut w, OBJECT_INVALID, false);
+        let m = &w.interface.world_map.maps[&map];
+        assert_eq!(m.after, points(&[(9, 9), (8, 8), (3, 3), (2, 2), (1, 1)]));
+        assert!(m.before.is_empty());
+    }
+
+    /// 0x007C7830 and 0x007C7841: the start at the destination, or no trail joining them, leaves the route empty.
+    #[test]
+    fn build_travel_path_0x007c7720_no_trail_or_no_distance_gives_an_empty_route() {
+        let (mut w, map, camp, ..) = ready_to_travel();
+        w.interface.world_map.travel.destination = camp;
+        travel_from(&mut w, OBJECT_INVALID, false);
+        assert!(w.interface.world_map.maps[&map].after.is_empty());
+        let (mut w, map, ..) = ready_to_travel();
+        w.interface.world_map.maps.get_mut(&map).unwrap().trails.clear();
+        travel_from(&mut w, OBJECT_INVALID, false);
+        assert!(w.interface.world_map.maps[&map].after.is_empty());
+    }
+
+    /// 0x007C7AD8..0x007C7B86: with an encounter, one rand() of the C runtime gives k = rand() % (n - 2(n/3)) + n/3 + 1,
+    /// and the first k points of the route move, in order, to the list before the encounter.
+    #[test]
+    fn build_travel_path_0x007c7720_an_encounter_moves_the_first_k_points_before_it() {
+        for seed_draws in 0..6 {
+            let (mut w, map, ..) = ready_to_travel();
+            for _ in 0..seed_draws {
+                w.random.crt_rand();
+            }
+            let mut stream = w.random;
+            let n = CAMP_TO_REDCLIFFE.len();
+            let k = stream.crt_rand() as usize % (n - 2 * (n / 3)) + n / 3 + 1;
+            travel_from(&mut w, OBJECT_INVALID, true);
+            assert_eq!(w.random, stream, "one draw");
+            let m = &w.interface.world_map.maps[&map];
+            let whole = points(&CAMP_TO_REDCLIFFE);
+            assert_eq!(m.before, whole[..k], "{seed_draws}");
+            assert_eq!(m.after, whole[k..], "{seed_draws}");
+        }
+    }
+
+    /// 0x007C7B91..0x007C7C61: with an encounter and no route, the one point before it is halfway between the map's player
+    /// pin (+0x16C, not the start given) and the destination, and no rand() is drawn.
+    #[test]
+    fn build_travel_path_0x007c7720_an_encounter_with_no_route_is_halfway_from_the_players_pin() {
+        let (mut w, map, camp, lothering, redcliffe) = ready_to_travel();
+        w.interface.world_map.maps.get_mut(&map).unwrap().trails.clear();
+        place_pin(&mut w, camp, 2, 4);
+        place_pin(&mut w, lothering, 100, 100);
+        place_pin(&mut w, redcliffe, 7, 10);
+        let stream = w.random;
+        travel_from(&mut w, lothering, true);
+        assert_eq!(w.random, stream, "no draw");
+        let m = &w.interface.world_map.maps[&map];
+        assert_eq!(m.before, [(4.5, 7.0)]);
+        assert!(m.after.is_empty());
+    }
+
+    /// 0x007C7BB1 and 0x007C7BB9: with an encounter and no route, no player pin or no destination pin puts no point.
+    #[test]
+    fn build_travel_path_0x007c7720_no_halfway_point_without_both_pins() {
+        let (mut w, map, _, lothering, _) = ready_to_travel();
+        w.interface.world_map.maps.get_mut(&map).unwrap().trails.clear();
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = OBJECT_INVALID;
+        travel_from(&mut w, lothering, true);
+        let m = &w.interface.world_map.maps[&map];
+        assert!(m.before.is_empty() && m.after.is_empty());
+        let (mut w, map, ..) = ready_to_travel();
+        w.interface.world_map.travel.destination = OBJECT_INVALID;
+        travel_from(&mut w, OBJECT_INVALID, true);
+        let m = &w.interface.world_map.maps[&map];
+        assert!(m.before.is_empty() && m.after.is_empty());
+    }
+
     /// 0x00700990 sets the state (1 for an encounter at 0x00700A12, 2 at 0x00700A1A) and announces it (slot +0x24 at
     /// 0x00700A27): the screen's driver takes it as a fresh state, `started` cleared, even where the state is unchanged.
     #[test]
