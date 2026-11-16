@@ -2148,6 +2148,75 @@ mod tests {
         assert!(offered(&mut world, &HashSet::new(), 3, &l));
     }
 
+    /// A Visibility 2 line of text `text`.
+    fn once_in_game(text: u32) -> L {
+        L {
+            visibility: 2,
+            text,
+            ..L::default()
+        }
+    }
+
+    /// `WasLineSeenInGame` (0x007F0C80) answers false for a Visibility 2 line whose text the party's list (+0x2F0) does not
+    /// hold (`VectorContains` 0x008663A0 at 0x007F0CFE): `IsLineAvailable` offers it.
+    #[test]
+    fn was_line_seen_in_game_0x007f0c80_an_unseen_line_is_offered() {
+        let mut world = World::default();
+        world.lines_spoken = vec![10, 30];
+        assert!(offered(&mut world, &HashSet::new(), 3, &once_in_game(20)));
+    }
+
+    /// A Visibility 2 line once spoken (`MarkLineSeenInGame` 0x007F1700 pushes its text's id) is seen: `IsLineAvailable`
+    /// refuses it (`SETZ` at 0x007F0DEA, ANDed in).
+    #[test]
+    fn was_line_seen_in_game_0x007f0c80_a_spoken_line_is_refused() {
+        let mut world = World::default();
+        let mut once = HashSet::new();
+        let l = once_in_game(20);
+        assert!(offered(&mut world, &once, 3, &l));
+        spoken(&mut world, &mut once, 3, &l);
+        assert!(!visible(&world, &once, 3, &l));
+        assert!(!offered(&mut world, &once, 3, &l));
+    }
+
+    /// The list holds the text's string reference (GetLineText 0x007EF520, the id at +4 read at 0x007F0CEC), not the line's
+    /// index: another line of the same text is refused, and one at the same index with other text is offered.
+    #[test]
+    fn was_line_seen_in_game_0x007f0c80_is_by_text_not_index() {
+        let mut world = World::default();
+        let mut once = HashSet::new();
+        spoken(&mut world, &mut once, 3, &once_in_game(20));
+        assert!(!offered(&mut world, &once, 7, &once_in_game(20)));
+        assert!(offered(&mut world, &once, 3, &once_in_game(21)));
+    }
+
+    /// The list is the party's (+0x2F0 at 0x007F0CF8), for the game: a new conversation, its own used list empty, still
+    /// refuses a line seen in another.
+    #[test]
+    fn was_line_seen_in_game_0x007f0c80_a_seen_line_stays_refused_in_a_new_conversation() {
+        let mut world = World::default();
+        let mut first = HashSet::new();
+        spoken(&mut world, &mut first, 3, &once_in_game(20));
+        assert!(!offered(&mut world, &HashSet::new(), 3, &once_in_game(20)));
+        assert!(!offered(&mut world, &HashSet::new(), 0, &once_in_game(20)));
+    }
+
+    /// Only Visibility 2 is checked (`CMP EAX,2; JNZ` at 0x007F0CC9 to `XOR AL,AL`): a line of Visibility 0 (or none, which
+    /// ReadDword's default makes 0, 0x004E433A) or 1 is not seen in the game though its text is in the list.
+    #[test]
+    fn was_line_seen_in_game_0x007f0c80_only_visibility_two_is_seen() {
+        let mut world = World::default();
+        world.lines_spoken = vec![20];
+        for visibility in [0, 1] {
+            let l = L {
+                visibility,
+                text: 20,
+                ..L::default()
+            };
+            assert!(offered(&mut world, &HashSet::new(), 3, &l), "visibility {visibility}");
+        }
+    }
+
     fn npc(children: &[u32]) -> L {
         L {
             children: children.into(),
