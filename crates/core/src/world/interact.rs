@@ -950,6 +950,22 @@ mod tests {
         }
     }
 
+    /// 0x0070C0A3: the id given is stored as the hover (attribute 0x00C36048) after the old one's clear and the new one's
+    /// mark, so the marks afterwards are the given hover's alone, whatever the hover was before.
+    #[test]
+    fn game_mode_explore_set_hover_object_0x0070c040_marks_follow_the_stored_hover_alone() {
+        let mut world = World::default();
+        let (c, bag) = creature_with_bag(&mut world, 1);
+        let p = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let q = world.add(ObjectType::Placeable, "q", "q", 0, Vec3::ZERO);
+        let all = [c, bag, p, q];
+        let marked = |hover: u32| -> Vec<bool> { all.iter().map(|&id| set_mouse_over(&world, hover, id)).collect() };
+        for hover in all {
+            let expected: Vec<bool> = all.iter().map(|&id| id == hover || (hover == c && id == bag)).collect();
+            assert_eq!(marked(hover), expected, "hover {hover}");
+        }
+    }
+
     fn placeable(world: &mut World, trapped: bool) -> u32 {
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         if trapped {
