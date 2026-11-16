@@ -1916,6 +1916,119 @@ mod tests {
         }
     }
 
+    /// Whether the mapper sends `text` on the event.
+    fn sends(mapper: &Mapper, word: InputWord, trigger: Trigger, text: &str) -> bool {
+        mapper.texts(Event { word, trigger }).any(|t| t == text)
+    }
+
+    /// `AddMapping` 0x00894BB0 makes one entry per slot (AddEntry at 0x00894BDA and 0x00894BFA, filed in +0xF0 and +0x100):
+    /// a key in either slot sends the mapping's text on its trigger.
+    #[test]
+    fn add_mapping_0x00894bb0_maps_the_text_under_both_keys() {
+        let (first, second) = (InputWord::key(0x1E), InputWord::key(0x30));
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::Screenshot, 1, second).is_some());
+        let mapper = Mapper::build(&keys);
+        assert!(
+            sends(&mapper, second, Trigger::Press, "TakeScreenshotMessage"),
+            "slot 1 alone"
+        );
+        assert!(!sends(&mapper, first, Trigger::Press, "TakeScreenshotMessage"));
+        assert!(keys.set_key(Action::Screenshot, 0, first).is_some());
+        let mapper = Mapper::build(&keys);
+        assert!(sends(&mapper, first, Trigger::Press, "TakeScreenshotMessage"));
+        assert!(sends(&mapper, second, Trigger::Press, "TakeScreenshotMessage"));
+        assert!(
+            !sends(&mapper, first, Trigger::Release, "TakeScreenshotMessage"),
+            "only on its trigger"
+        );
+    }
+
+    /// The entries start with no key (0x00894BCB, 0x00894BEB): with both slots empty, nothing sends the text.
+    #[test]
+    fn add_mapping_0x00894bb0_sends_nothing_from_an_empty_slot() {
+        let mapper = Mapper::build(&ActionKeys::default());
+        for trigger in [Trigger::Press, Trigger::Release] {
+            assert!(!sends(&mapper, InputWord::NONE, trigger, "TakeScreenshotMessage"));
+        }
+        for code in 0..0x100 {
+            assert!(
+                !sends(&mapper, InputWord::key(code), Trigger::Press, "TakeScreenshotMessage"),
+                "{code:#x}"
+            );
+        }
+    }
+
+    /// Flag 0 files the entry in the exact map (+0x14; AddEntry's strip at 0x0087D4C6 not taken): only the key's own
+    /// modifiers send it.
+    #[test]
+    fn add_mapping_0x00894bb0_keys_the_entry_with_exactly_its_modifiers() {
+        let plain = InputWord::key(0x1E);
+        let ctrl = InputWord::key(0x30).with(Modifiers::CTRL);
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::Screenshot, 0, plain).is_some());
+        assert!(keys.set_key(Action::Screenshot, 1, ctrl).is_some());
+        let mapper = Mapper::build(&keys);
+        assert!(sends(&mapper, plain, Trigger::Press, "TakeScreenshotMessage"));
+        assert!(!sends(
+            &mapper,
+            plain.with(Modifiers::SHIFT),
+            Trigger::Press,
+            "TakeScreenshotMessage"
+        ));
+        assert!(sends(&mapper, ctrl, Trigger::Press, "TakeScreenshotMessage"));
+        assert!(
+            !sends(&mapper, InputWord::key(0x30), Trigger::Press, "TakeScreenshotMessage"),
+            "Ctrl missing"
+        );
+        for m in Modifiers::every().filter(|&m| m != Modifiers::CTRL) {
+            assert!(
+                !sends(&mapper, ctrl.with(m), Trigger::Press, "TakeScreenshotMessage"),
+                "{m:?}"
+            );
+        }
+    }
+
+    /// The entry's state word (its trigger with the mapping's device) is what IsKeyValid 0x00893840 puts a key with:
+    /// a keyboard mapping refuses the mouse's movement, and ZoomIn's wheel mapping takes the wheel.
+    #[test]
+    fn add_mapping_0x00894bb0_state_word_decides_which_keys_the_action_takes() {
+        assert!(!is_key_valid(Action::Screenshot, InputWord::mouse(mouse::MOVE_X)));
+        assert!(is_key_valid(Action::Screenshot, InputWord::key(0x1E)));
+        assert!(is_key_valid(Action::ZoomIn, InputWord::mouse(mouse::WHEEL_UP)));
+        let mut keys = ActionKeys::default();
+        assert_eq!(
+            keys.set_key(Action::Screenshot, 0, InputWord::mouse(mouse::MOVE_X)),
+            None
+        );
+        assert_eq!(keys.get(Action::Screenshot, 0), InputWord::NONE);
+        assert!(
+            keys.set_key(Action::ZoomIn, 0, InputWord::mouse(mouse::WHEEL_UP))
+                .is_some()
+        );
+        let mapper = Mapper::build(&keys);
+        assert!(sends(
+            &mapper,
+            InputWord::mouse(mouse::WHEEL_UP),
+            Trigger::Scroll,
+            "CameraZoomInMessage"
+        ));
+    }
+
+    /// An action with two message mappings (HighlightObjects: press and release) has both under its key, each on its own
+    /// trigger.
+    #[test]
+    fn add_mapping_0x00894bb0_keeps_every_mapping_of_an_action() {
+        let key = InputWord::key(0x1E);
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::HighlightObjects, 0, key).is_some());
+        let mapper = Mapper::build(&keys);
+        assert!(sends(&mapper, key, Trigger::Press, "EnableObjectGlowMessage"));
+        assert!(sends(&mapper, key, Trigger::Release, "DisableObjectGlowMessage"));
+        assert!(!sends(&mapper, key, Trigger::Press, "DisableObjectGlowMessage"));
+        assert!(!sends(&mapper, key, Trigger::Release, "EnableObjectGlowMessage"));
+    }
+
     /// `SaveToConfig` 0x00895980 writes only the slots changed since `LoadFromConfig` 0x00895580 (which leaves set the
     /// slots its file lacks), `(UNASSIGNED)` for no key, and clears the bits; what it writes reads back.
     #[test]
