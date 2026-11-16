@@ -5811,6 +5811,112 @@ mod tests {
         );
     }
 
+    /// 0x007C914F: the image is the language's name whenever the resource manager has it, asked for that name only; where it
+    /// has not, the "_en-us.dds" name is taken without asking again (0x007C9151..0x007C9191).
+    #[test]
+    fn map_object_load_from_resource_0x007c8e40_falls_back_to_en_us_only_without_the_languages_image() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let has = |f: &str| {
+            asked.borrow_mut().push(f.to_owned());
+            false
+        };
+        assert_eq!(map_image_name("map_b", FIXTURE_LANGUAGE, has), "map_b_en-us.dds");
+        assert_eq!(*asked.borrow(), ["map_b_fr-fr.dds"]);
+        assert_eq!(
+            map_image_name("map_b", FIXTURE_LANGUAGE, |f| f == "map_b_fr-fr.dds"),
+            "map_b_fr-fr.dds"
+        );
+    }
+
+    /// 0x007C8EB7..0x007C8EED: the tag is read with an empty default, so a map with no tag is still a map, with "" its tag.
+    #[test]
+    fn map_object_load_from_resource_0x007c8e40_keeps_a_map_with_no_tag() {
+        let mut w = World::default();
+        w.add_world_maps(vec![fixture_map("", vec![fixture_pin("p_a", "area")])]);
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.maps.len(), 1);
+        let id = wm.map_tagged("").expect("the map of the empty tag");
+        assert_eq!(wm.maps[&id].tag, "");
+    }
+
+    /// 0x007C8F7B: ".map" goes after the parent only when it is not empty; a map of no parent is no child, even where a
+    /// map's resource name is ".map" itself.
+    #[test]
+    fn map_object_load_from_resource_0x007c8e40_a_map_of_no_parent_is_no_child() {
+        let got = merged(vec![
+            loaded(".map", "wm_dot", "", "p_dot"),
+            loaded("b.map", "wm_b", "", "p_b"),
+        ]);
+        assert_eq!(got, [entry("wm_dot", &["p_dot"]), entry("wm_b", &["p_b"])]);
+        let got = merged(vec![
+            loaded("a.map", "wm_a", "", "p_a"),
+            loaded("c.map", "wm_c", "a", "p_c"),
+        ]);
+        assert_eq!(got, [entry("wm_a", &["p_a", "p_c"])]);
+    }
+
+    /// 0x007C8F90..0x007C8FCD: the map's kind (+0x70), its world map number, is the file's.
+    #[test]
+    fn map_object_load_from_resource_0x007c8e40_keeps_the_files_kind() {
+        let mut w = World::default();
+        w.add_world_maps(vec![MapDef {
+            kind: 7,
+            ..fixture_map("wm_k", Vec::new())
+        }]);
+        let id = w.interface.world_map.map_tagged("wm_k").unwrap();
+        assert_eq!(w.interface.world_map.maps[&id].kind, 7);
+    }
+
+    /// 0x007C9220..0x007C92F9: each pin of the list is made in the file's order and appended to the map's pins (+0xD0), its
+    /// owner the map (0x007C9261).
+    #[test]
+    fn map_object_load_from_resource_0x007c8e40_appends_the_pins_in_order_owned_by_the_map() {
+        let mut w = World::default();
+        let tags = ["p_3", "p_1", "p_2"];
+        w.add_world_maps(vec![
+            fixture_map("wm_a", tags.iter().map(|t| fixture_pin(t, "area")).collect()),
+            fixture_map("wm_b", vec![fixture_pin("p_b", "area")]),
+        ]);
+        let wm = &w.interface.world_map;
+        let a = wm.map_tagged("wm_a").unwrap();
+        let got: Vec<_> = wm.maps[&a].pins.iter().map(|p| wm.pins[p].def.tag.as_str()).collect();
+        assert_eq!(got, tags);
+        assert!(wm.maps[&a].pins.iter().all(|p| wm.pins[p].map == a));
+    }
+
+    /// 0x007C9377..0x007C93E0: each trail of the list is appended to the map's trails (+0xEC) in the file's order.
+    #[test]
+    fn map_object_load_from_resource_0x007c8e40_appends_the_trails_in_order() {
+        let trail = |a: &str, b: &str, x: i32| TrailDef {
+            pins: (a.into(), b.into()),
+            points: vec![(x, x)],
+        };
+        let trails = vec![trail("p_b", "p_a", 1), trail("p_a", "p_c", 2), trail("p_c", "p_b", 3)];
+        let mut w = World::default();
+        w.add_world_maps(vec![MapDef {
+            trails: trails.clone(),
+            ..fixture_map("wm_t", Vec::new())
+        }]);
+        let id = w.interface.world_map.map_tagged("wm_t").unwrap();
+        let got = &w.interface.world_map.maps[&id].trails;
+        let key = |t: &TrailDef| (t.pins.clone(), t.points.clone());
+        assert_eq!(
+            got.iter().map(key).collect::<Vec<_>>(),
+            trails.iter().map(key).collect::<Vec<_>>()
+        );
+    }
+
+    /// 0x007C91D5 and 0x007C932B: a file with no pin list or no trail list gives a map with no pins or no trails.
+    #[test]
+    fn map_object_load_from_resource_0x007c8e40_no_lists_give_no_pins_or_trails() {
+        let mut w = World::default();
+        w.add_world_maps(vec![fixture_map("wm_e", Vec::new())]);
+        let wm = &w.interface.world_map;
+        let id = wm.map_tagged("wm_e").unwrap();
+        assert!(wm.maps[&id].pins.is_empty() && wm.maps[&id].trails.is_empty());
+        assert!(wm.pins.is_empty());
+    }
+
     /// Fixture: a language the install may have a map image for.
     const FIXTURE_LANGUAGE: &str = "fr-fr";
 }
