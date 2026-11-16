@@ -48,7 +48,7 @@
 //! the controlled creature; a cone at the controlled creature, its direction the level one from the point to the
 //! creature. None for a creature's shape, or when neither the record nor the cursor object is good.
 //!
-//! What is inside (0x00710B90, the objects' +0x42E, which `UpdateGlow` lights, glow.rs): with a circle or a cone and a
+//! What is inside (0x00710B90, core's `mark_aimed_area`; the objects' +0x42E, which `UpdateGlow` lights, glow.rs): with a circle or a cone and a
 //! good record or cursor object, an object of the area that is not a creature, by its position alone; a creature near
 //! the centre (the room's query, within the radius and 5 m) that is interactive (+0x42C) and not the controlled
 //! creature, by its position and its size (apr_base `PerSpace`, its slot 39). A circle takes what its disc meets on the
@@ -90,9 +90,6 @@ const USE_MODE: i32 = 2;
 
 /// A reach is never more than this (0x0069F330).
 const REACH_LIMIT: f32 = 60.0;
-
-/// The room's query for creatures reaches this past the radius (0x00710B90: the sphere's radius + 5).
-const QUERY_MARGIN: f32 = 5.0;
 
 /// `sound_gui`'s row the cancel plays, in its "Click" column (0x00711AC0: the GUI's slot 0x124 with 3, "Click").
 const CANCEL_SOUND: i32 = 3;
@@ -662,8 +659,13 @@ fn update_aim(
         .as_ref()
         .and_then(|aim| {
             let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-            let good = pick.object().is_some_and(|id| valid_target(w, id, aim.target_type))
-                || pick.record_valid(w, aim, portrait);
+            let good = paragon_core::targeting_rules::aim_good(
+                w,
+                aim.target_type,
+                pick.object(),
+                pointed(&pick.under),
+                portrait,
+            );
             if aim.shape == AimShape::Creature || !good {
                 return None;
             }
@@ -695,64 +697,25 @@ fn update_aim(
                     generation: aim.generation,
                 },
             };
-            let size_of = |o: &paragon_core::Object, spaces: &mut HashMap<i32, f32>| {
-                *spaces
-                    .entry(o.appearance)
-                    .or_insert_with(|| number(&install.0, APPEARANCES, o.appearance, "PerSpace").unwrap_or(0.0))
-            };
-            let area_of = me.area;
-            let mut inside = Vec::new();
-            let reach_of_query = match aim.shape {
-                AimShape::Cone => aim.length,
-                _ => aim.size,
-            } + QUERY_MARGIN;
-            // Pass 2 (0x00710E09): the creatures come only from the room query about the aim's centre, which is not made where
-            // there is no room at the centre (0x00710DD7: `RoomAt` none returns); `creatures_near` is the area's tree
-            // (`SpatialQuerySphere` 0x00686F70: the 3-D distance inclusive, the leaves alive and active), the rooms its `view`.
-            // It is made with that room's mask (its +0x278, 0x00710E14).
+            // The room at the centre (`RoomAt` 0x0067B3A0) and its mask (+0x278), the query core's `mark_aimed_area` makes.
             let query = match ground.as_ref() {
                 Some(g) => g.room_at(mark.at.to_array()).map(|room| g.seen_from(room)),
                 None => Some(paragon_core::RoomMask::ALL),
             };
-            let queried = query.map_or_else(Vec::new, |query| {
-                paragon_core::creatures_near(w, area_of, query, mark.at.core(), reach_of_query)
-            });
-            // Pass 1 (0x00710C83) tests every object of the area that is no creature, active or not; of those only a placeable
-            // ever glows (glow.rs).
-            let candidates = w.ids().into_iter().filter(|id| {
-                queried.contains(id)
-                    || w.get(*id)
-                        .is_some_and(|o| o.area == area_of && o.kind == paragon_core::ObjectType::Placeable)
-            });
-            for id in candidates {
-                let Some(o) = w.get(id) else { continue };
-                let creature = o.kind == paragon_core::ObjectType::Creature;
-                let place = o.position.glam().truncate();
-                if creature {
-                    // Then +0x42C and not the controlled creature.
-                    let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
-                    if !interactive || id == controlled {
-                        continue;
-                    }
-                }
-                // Slot 0x9C (0x00710D06, 0x00710D36, 0x00710EDD, 0x00710F0D) reaches only the creature's personal space
-                // (0x006A21A0) and `Stub::ReturnZeroFloat` (0x0083A430): every other kind's radius is 0.
-                let radius = if creature { size_of(o, &mut spaces) } else { 0.0 };
-                let hit = match (aim.shape, mark.direction) {
-                    (AimShape::Cone, Some(back)) => paragon_core::in_cone_2d(
-                        o.position,
-                        radius,
-                        mark.at.core(),
-                        (-back).extend(0.0).core(),
-                        aim.size,
-                        aim.length,
-                    ),
-                    _ => discs_meet(place, radius, mark.at.truncate(), aim.size),
-                };
-                if hit {
-                    inside.push(id);
-                }
-            }
+            let aimed = paragon_core::targeting_rules::AimedArea {
+                shape: aim.shape,
+                size: aim.size,
+                length: aim.length,
+                centre: mark.at.core(),
+                direction: mark.direction.unwrap_or_default().extend(0.0).core(),
+            };
+            // Slot 0x9C, `CCCreature::PersonalSpace` (0x006A21A0): the appearance row's PerSpace.
+            let mut personal_space = |o: &paragon_core::Object| {
+                *spaces
+                    .entry(o.appearance)
+                    .or_insert_with(|| number(&install.0, APPEARANCES, o.appearance, "PerSpace").unwrap_or(0.0))
+            };
+            let inside = paragon_core::targeting_rules::mark_aimed_area(w, good, &aimed, query, &mut personal_space);
             Some((mark, inside))
         })
         .unzip();
@@ -763,11 +726,6 @@ fn update_aim(
     if area.inside != inside {
         area.inside = inside;
     }
-}
-
-/// 0x004EB340 (`paragon_core::math::angle::within_radius_2d`): two discs on the ground meet.
-fn discs_meet(a: Vec2, ra: f32, b: Vec2, rb: f32) -> bool {
-    a.core().within_radius(ra, b.core(), rb)
 }
 
 /// The cursor's name while aiming (core's `aim_cursor_name`, 0x0070F600), from what the pick answered.
@@ -794,13 +752,6 @@ fn pointed(under: &UnderCursor) -> paragon_core::targeting_rules::Pointed {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A disc meets a circle across the ground (0x004EB340): the sum of the radii.
-    #[test]
-    fn discs_meet_by_the_sum_of_their_radii() {
-        assert!(discs_meet(Vec2::ZERO, 0.5, Vec2::new(3.0, 0.0), 2.5));
-        assert!(!discs_meet(Vec2::ZERO, 0.4, Vec2::new(3.0, 0.0), 2.5));
-    }
 
     /// A cone 35 degrees wide and 10 long along +x: ahead inside, beside and behind not, a large disc at its edge met.
     #[test]

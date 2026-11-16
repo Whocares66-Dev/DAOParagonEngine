@@ -295,6 +295,87 @@ pub fn aim_ring_effect(shape: AimShape, far: bool) -> i64 {
     }
 }
 
+/// The aim's judgement of what is under the cursor, as `MarkAimedArea` (0x00710BD7 to 0x00710C1F) makes it: the cursor object
+/// (+0xCC) taken by `AimObjectValid` (0x0070F090, [`valid_target`]), else the pick's record by [`aim_record_valid`]
+/// (0x0070F030), both with the aim's target type (`GetAimTargetType` 0x0070ABE0).
+pub fn aim_good(w: &World, target_type: i32, cursor: Option<u32>, pointed: Pointed, portrait: Option<u32>) -> bool {
+    cursor.is_some_and(|id| valid_target(w, id, target_type)) || aim_record_valid(w, target_type, pointed, portrait)
+}
+
+/// The room query for creatures reaches this past the circle's radius or the cone's length (0x00710DBE: the sphere's radius
+/// + 5, the double 0x00B02CD0).
+pub const AIM_QUERY_MARGIN: f32 = 5.0;
+
+/// The aimed area as `UpdateAim` (0x00710F80) leaves it for [`mark_aimed_area`]: the shape (0x00C35F74), the circle's
+/// radius or the cone's angle in degrees (0x00C35F78), the cone's length (0x00C35F7C), the centre (0x00C35F80) and the
+/// direction (0x00C35F90, from the point to the caster; the cone opens along its opposite).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AimedArea {
+    pub shape: AimShape,
+    pub size: f32,
+    pub length: f32,
+    pub centre: Vec3,
+    pub direction: Vec3,
+}
+
+/// `GameModeExplore::MarkAimedArea` (0x00710B90): what is inside the aimed area, the objects whose +0x42E it sets (the rest
+/// it clears), for `UpdateGlow`. `good` is the aim's judgement of what is under the cursor (`AimObjectValid` 0x0070F090 or
+/// `AimRecordValid` 0x0070F030); `query` the room mask of the room at the centre (`CCArea::RoomAt` 0x0067B3A0, its +0x278),
+/// `None` for no room; `personal_space` a creature's slot 0x9C (`CCCreature::PersonalSpace` 0x006A21A0, PerSpace).
+///
+/// Nothing with no good aim, or a creature's shape. Else, first, every placeable of the controlled creature's area (the
+/// exe tests every object that is no creature; only a placeable can glow), active or not, by its position alone (slot 0x9C is `Stub::ReturnZeroFloat` 0x0083A430 for those); then the
+/// creatures of the room query about the centre (`SpatialQuerySphere` 0x00686F70, the radius or length and
+/// [`AIM_QUERY_MARGIN`]), by their personal space, interactive (+0x42C) and not the controlled creature. A circle takes what
+/// its disc meets on the ground (`WithinRadius2D` 0x004EB340), a cone what [`crate::in_cone_2d`] takes (0x004EB3B0).
+pub fn mark_aimed_area(
+    w: &World,
+    good: bool,
+    area: &AimedArea,
+    query: Option<crate::RoomMask>,
+    personal_space: &mut dyn FnMut(&crate::Object) -> f32,
+) -> Vec<u32> {
+    if !good || area.shape == AimShape::Creature {
+        return Vec::new();
+    }
+    let controlled = crate::controlled(w);
+    let Some(home) = w.get(controlled).map(|o| o.area) else {
+        return Vec::new();
+    };
+    let hit = |o: &crate::Object, radius: f32| match area.shape {
+        AimShape::Cone => crate::in_cone_2d(o.position, radius, area.centre, -area.direction, area.size, area.length),
+        _ => crate::math::Vec2::new(o.position.x, o.position.y).within_radius(
+            radius,
+            crate::math::Vec2::new(area.centre.x, area.centre.y),
+            area.size,
+        ),
+    };
+    // Pass 1 (0x00710C40): the area's objects that are no creature (0x00710C83); of those only a placeable ever glows
+    // (`UpdateGlow` 0x006965E0: slot 0x19C answers false for every other kind).
+    let mut inside: Vec<u32> = w
+        .ids()
+        .into_iter()
+        .filter(|&id| {
+            w.get(id)
+                .is_some_and(|o| o.area == home && o.kind == crate::ObjectType::Placeable && hit(o, 0.0))
+        })
+        .collect();
+    // Pass 2 (0x00710DD7 to 0x00710F55): the room query's creatures.
+    let reach = match area.shape {
+        AimShape::Cone => area.length,
+        _ => area.size,
+    } + AIM_QUERY_MARGIN;
+    let queried = query.map_or_else(Vec::new, |q| crate::creatures_near(w, home, q, area.centre, reach));
+    for id in queried {
+        let Some(o) = w.get(id) else { continue };
+        let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
+        if id != controlled && interactive && hit(o, personal_space(o)) && !inside.contains(&id) {
+            inside.push(id);
+        }
+    }
+    inside
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -710,5 +791,205 @@ mod tests {
         assert!(!valid_target(&w, p, TARGET_HOSTILE));
         assert!(!valid_target(&w, p, 0));
         assert!(!valid_target(&w, p, !TARGET_PLACEABLE));
+    }
+
+    /// A world with an area and the controlled creature in it, far from the aims below.
+    fn aimed_world() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::new(-50.0, 0.0, 0.0));
+        w.party_state.selection = vec![me];
+        (w, area, me)
+    }
+
+    /// The area's creatures put in its tree, every one in a room.
+    fn build_trees(w: &mut World) {
+        crate::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+    }
+
+    /// A circle of radius 2 at the origin.
+    fn circle() -> AimedArea {
+        AimedArea {
+            shape: AimShape::Circle,
+            size: 2.0,
+            length: 0.0,
+            centre: Vec3::ZERO,
+            direction: Vec3::ZERO,
+        }
+    }
+
+    /// A cone 35 degrees wide and 10 long at the origin, the point toward +x (its direction from the point to the caster, -x).
+    fn cone() -> AimedArea {
+        AimedArea {
+            shape: AimShape::Cone,
+            size: 35.0,
+            length: 10.0,
+            centre: Vec3::ZERO,
+            direction: Vec3::new(-1.0, 0.0, 0.0),
+        }
+    }
+
+    fn marked(w: &World, good: bool, area: &AimedArea, query: Option<crate::RoomMask>, space: f32) -> Vec<u32> {
+        mark_aimed_area(w, good, area, query, &mut |_| space)
+    }
+
+    /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710C21, 0x00710D8F): with no good aim nothing is marked, the
+    /// placeable and the creature at the centre included.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_marks_nothing_without_a_good_aim() {
+        let (mut w, area, _) = aimed_world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        build_trees(&mut w);
+        assert!(marked(&w, false, &circle(), Some(crate::RoomMask::ALL), 0.5).is_empty());
+        let both = marked(&w, true, &circle(), Some(crate::RoomMask::ALL), 0.5);
+        assert!(both.contains(&p) && both.contains(&c));
+    }
+
+    /// 0x00710BEC to 0x00710C1F: the aim is good by the cursor object (`AimObjectValid` 0x0070F090) alone, or by the pick's
+    /// record (`AimRecordValid` 0x0070F030) alone, both with the aim's target type; neither, it is not.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_is_good_by_the_cursor_object_or_the_record() {
+        let (w, p) = with_placeable();
+        let ground = Pointed::Ground { walkable: true };
+        assert!(
+            aim_good(&w, TARGET_PLACEABLE, Some(p), Pointed::Nothing, None),
+            "the object alone"
+        );
+        assert!(
+            aim_good(&w, TARGET_PLACEABLE, None, Pointed::Object(p), None),
+            "the record's object alone"
+        );
+        assert!(
+            aim_good(&w, crate::combat::ability::TARGET_GROUND, Some(p), ground, None),
+            "the record's ground alone"
+        );
+        assert!(!aim_good(&w, TARGET_HOSTILE, Some(p), Pointed::Object(p), None));
+        assert!(!aim_good(
+            &w,
+            TARGET_PLACEABLE,
+            None,
+            Pointed::Ground { walkable: false },
+            None
+        ));
+    }
+
+    /// 0x00710C9A, 0x00710E89: the creature's shape marks nothing, even with a good aim.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_the_creatures_shape_marks_nothing() {
+        let (mut w, area, _) = aimed_world();
+        w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        build_trees(&mut w);
+        let shape = AimedArea {
+            shape: AimShape::Creature,
+            ..circle()
+        };
+        assert!(marked(&w, true, &shape, Some(crate::RoomMask::ALL), 0.5).is_empty());
+    }
+
+    /// 0x00710D1D (`WithinRadius2D` 0x004EB340, the object's radius 0): a placeable of the area, active or not, is marked
+    /// within the circle's radius on the ground, the edge included, its height not counted; beyond, or in another area, not.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_a_circle_marks_the_areas_placeables_on_its_disc() {
+        let (mut w, area, _) = aimed_world();
+        let edge = w.add(ObjectType::Placeable, "e", "e", area, Vec3::new(2.0, 0.0, 0.0));
+        let high = w.add(ObjectType::Placeable, "h", "h", area, Vec3::new(0.0, 1.0, 30.0));
+        let out = w.add(ObjectType::Placeable, "o", "o", area, Vec3::new(2.1, 0.0, 0.0));
+        let elsewhere = w.add(ObjectType::Placeable, "x", "x", w.module(), Vec3::ZERO);
+        let asleep = w.add(ObjectType::Placeable, "s", "s", area, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(asleep).unwrap().active = false;
+        let m = marked(&w, true, &circle(), None, 0.5);
+        assert!(m.contains(&edge) && m.contains(&high) && m.contains(&asleep));
+        assert!(!m.contains(&out) && !m.contains(&elsewhere));
+    }
+
+    /// 0x00710CA0 (`InCone2D` 0x004EB3B0): a placeable is marked within the cone, which opens against the aim's direction,
+    /// with the cone's angle and length; behind its apex, beside it or past its length, not.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_a_cone_marks_what_lies_within_it() {
+        let (mut w, area, _) = aimed_world();
+        let ahead = w.add(ObjectType::Placeable, "a", "a", area, Vec3::new(5.0, 0.5, 0.0));
+        let behind = w.add(ObjectType::Placeable, "b", "b", area, Vec3::new(-5.0, 0.0, 0.0));
+        let beside = w.add(ObjectType::Placeable, "s", "s", area, Vec3::new(5.0, 3.0, 0.0));
+        let past = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(11.0, 0.0, 0.0));
+        let m = marked(&w, true, &cone(), None, 0.5);
+        assert_eq!(m, vec![ahead]);
+        assert!(!m.contains(&behind) && !m.contains(&beside) && !m.contains(&past));
+    }
+
+    /// 0x00710C83: the first pass passes creatures over; a creature at the centre the room query does not return (no room
+    /// at the centre) is not marked.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_is_marked_only_by_the_room_query() {
+        let (mut w, area, _) = aimed_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert!(
+            marked(&w, true, &circle(), Some(crate::RoomMask::ALL), 0.5).is_empty(),
+            "no tree built"
+        );
+        build_trees(&mut w);
+        assert!(
+            marked(&w, true, &circle(), None, 0.5).is_empty(),
+            "no room at the centre"
+        );
+        assert_eq!(marked(&w, true, &circle(), Some(crate::RoomMask::ALL), 0.5), vec![c]);
+    }
+
+    /// 0x00710DD7, 0x00710E1C: the room query is a sphere about the centre, of the circle's radius or the cone's length (not
+    /// its angle) and [`AIM_QUERY_MARGIN`]: a creature beyond it is not marked whatever its personal space.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_the_query_reaches_the_radius_or_length_and_the_margin() {
+        let (mut w, area, _) = aimed_world();
+        let reach = circle().size + AIM_QUERY_MARGIN;
+        let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(0.0, 0.0, reach + 1.0));
+        let low = w.add(ObjectType::Creature, "l", "l", area, Vec3::new(0.0, 0.0, reach));
+        let near_tip = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(14.0, 0.0, 0.0));
+        let far_tip = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(16.0, 0.0, 0.0));
+        build_trees(&mut w);
+        let all = Some(crate::RoomMask::ALL);
+        let m = marked(&w, true, &circle(), all, 0.5);
+        assert!(m.contains(&low), "the sphere's edge is in");
+        assert!(!m.contains(&high), "the distance is the sphere's, not the ground's");
+        let m = marked(&w, true, &cone(), all, 10.0);
+        assert!(m.contains(&near_tip));
+        assert!(
+            !m.contains(&far_tip),
+            "the cone's query is its length and 5, not its angle"
+        );
+    }
+
+    /// 0x00710EDD, 0x00710F0D: a creature counts by its personal space (slot 0x9C, `CCCreature::PersonalSpace` 0x006A21A0):
+    /// one whose centre is outside the circle is marked when its space reaches it.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_counts_by_its_personal_space() {
+        let (mut w, area, _) = aimed_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(2.5, 0.0, 0.0));
+        build_trees(&mut w);
+        let all = Some(crate::RoomMask::ALL);
+        assert_eq!(marked(&w, true, &circle(), all, 0.5), vec![c]);
+        assert!(marked(&w, true, &circle(), all, 0.4).is_empty());
+    }
+
+    /// 0x00710F26: a creature that is not interactive (+0x42C clear) is not marked, though inside.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_not_interactive_is_not_marked() {
+        let (mut w, area, _) = aimed_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("interactive", 0);
+        build_trees(&mut w);
+        assert!(marked(&w, true, &circle(), Some(crate::RoomMask::ALL), 0.5).is_empty());
+    }
+
+    /// 0x00710F35 to 0x00710F3C: the controlled creature is never marked, though inside.
+    #[test]
+    fn game_mode_explore_mark_aimed_area_0x00710b90_the_controlled_creature_is_not_marked() {
+        let (mut w, _, me) = aimed_world();
+        let at_me = AimedArea {
+            centre: w.get(me).unwrap().position,
+            ..circle()
+        };
+        build_trees(&mut w);
+        assert!(marked(&w, true, &at_me, Some(crate::RoomMask::ALL), 0.5).is_empty());
     }
 }
