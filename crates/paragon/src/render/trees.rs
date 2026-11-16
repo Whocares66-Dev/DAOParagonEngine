@@ -1964,6 +1964,38 @@ mod tests {
         assert_eq!(faded_alpha(&mut world, &parts), vec![1.0; 4]);
     }
 
+    /// `SOSMRenderFadedSpeedTrees::Execute` (0x0046F590) draws the faded trees in the main view (`DrawFadedInstances`
+    /// 0x00534CF0): below a cutoff of 1, a cut-away tree's four kinds are drawn at max(cutoff, 0.12) (0x00AF6E98), not
+    /// hidden, and its billboard is not among them.
+    #[test]
+    fn sosm_render_faded_speed_trees_execute_0x0046f590_draws_the_cut_away_tree_faded() {
+        use super::LodSlot;
+        let slots = [
+            LodSlot::Branch,
+            LodSlot::Frond,
+            LodSlot::Leaf(0),
+            LodSlot::LeafMesh(0),
+            LodSlot::Billboard,
+        ];
+        let (mut world, parts) = cut_tree(0.5, true, &slots);
+        assert_eq!(faded_alpha(&mut world, &parts), vec![0.5, 0.5, 0.5, 0.5, 1.0]);
+        let (mut world, parts) = cut_tree(0.05, true, &slots);
+        assert_eq!(faded_alpha(&mut world, &parts), vec![0.12, 0.12, 0.12, 0.12, 1.0]);
+    }
+
+    /// The group runs every frame with the cutoff of that frame (0x00BF73FC): when the cutoff moves, the faded draw
+    /// takes the new alpha, and back at 1 the tree is drawn whole again.
+    #[test]
+    fn sosm_render_faded_speed_trees_execute_0x0046f590_follows_the_cutoff_each_frame() {
+        use super::LodSlot;
+        let (mut world, parts) = cut_tree(0.5, true, &[LodSlot::Leaf(0)]);
+        assert_eq!(faded_alpha(&mut world, &parts), vec![0.5]);
+        world.resource_mut::<crate::camera::cutoff::SceneCutoff>().0 = 0.25;
+        assert_eq!(faded_alpha(&mut world, &parts), vec![0.25]);
+        world.resource_mut::<crate::camera::cutoff::SceneCutoff>().0 = 1.0;
+        assert_eq!(faded_alpha(&mut world, &parts), vec![1.0]);
+    }
+
     /// The billboards are none of the four materials CreateMaterials overrides, and not a kind `DrawFadedInstances`
     /// draws: a cut-away tree's billboard is not faded.
     #[test]
