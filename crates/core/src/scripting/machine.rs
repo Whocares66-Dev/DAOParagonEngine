@@ -856,7 +856,8 @@ impl Machine {
         }
     }
 
-    /// Pops two operands and says whether they are equal.
+    /// Pops two operands and says whether they are equal, as EQUAL and NEQUAL compare them (0x00A30B18 to 0x00A30C1D):
+    /// cell by cell, each by its own tag, a string's or a resource's text without regard to ASCII case ([`same_cell`]).
     fn same(&mut self, pair: Pair) -> Result<bool, String> {
         let cells = match pair {
             Pair::Structs(bytes) => usize::from(bytes / 4),
@@ -869,14 +870,7 @@ impl Machine {
             .checked_sub(cells * 2)
             .ok_or("a comparison past the stack")?;
         let (a, b) = self.stack[start..].split_at(cells);
-        // A string comparison compares text: the compiler types a resource as a string, so one
-        // side may be a resource (gen00tr_talk's `rDialogOverride != NONE`, a resource local
-        // against the string "NONE") and the cells' kinds differ where their texts do not.
-        let same = if pair == Pair::StringString {
-            text_of(&a[0]) == text_of(&b[0])
-        } else {
-            a == b
-        };
+        let same = a.iter().zip(b).all(|(a, b)| same_cell(a, b));
         self.stack.truncate(start);
         Ok(same)
     }
@@ -969,11 +963,15 @@ impl Arith {
     }
 }
 
-/// A string's or a resource's text, for a string comparison; another kind is none.
-fn text_of(v: &Value) -> Option<&str> {
-    match v {
-        Value::String(s) | Value::Resource(s) => Some(s),
-        _ => None,
+/// Whether two cells are equal to EQUAL and NEQUAL. A string or a resource cell (tags 5 and 0x60, tested at 0x00A30B93
+/// and 0x00A30B98) is compared by `ECBase::ECString::EqualsNoCase` 0x004C0A50 (the CALL at 0x00A30BFE): the same length,
+/// then `WideEqualNoCase` 0x004C0350, which folds A to Z and no other letter. The compiler types a resource as a string,
+/// so one side may be a resource and the other a string (gen00tr_talk's `rDialogOverride != NONE`): the texts are
+/// compared whichever each is. Every other cell is compared by its value.
+fn same_cell(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::String(a) | Value::Resource(a), Value::String(b) | Value::Resource(b)) => a.eq_ignore_ascii_case(b),
+        _ => a == b,
     }
 }
 
@@ -1309,6 +1307,56 @@ mod tests {
         ]);
         result.unwrap();
         assert_eq!(host.printed, ["0", "0"]);
+    }
+
+    /// EQUAL and NEQUAL on a string or a resource cell (tags 5 and 0x60, tested at 0x00A30B93 and 0x00A30B98) call
+    /// `ECBase::ECString::EqualsNoCase` 0x004C0A50 at 0x00A30BFE: the same length, then `WideEqualNoCase` 0x004C0350,
+    /// which folds A to Z only. So a script's `==` on a tag or a resource name ignores ASCII case and nothing else.
+    #[test]
+    fn equal_on_strings_and_resources_ignores_ascii_case() {
+        let print = Op::Action {
+            command: PRINT_FLOAT,
+            args: 1,
+        };
+        let text = |s: &str| Op::Const(Value::String(Arc::from(s)));
+        let (host, result) = run(vec![
+            text("GEN00FL_Alistair"),
+            text("gen00fl_alistair"),
+            Op::Equal(Pair::StringString),
+            print.clone(),
+            text("GEN00FL_Alistair"),
+            text("gen00fl_alistair"),
+            Op::NotEqual(Pair::StringString),
+            print.clone(),
+            Op::Const(Value::Resource(Arc::from("None"))),
+            text("NONE"),
+            Op::Equal(Pair::StringString),
+            print.clone(),
+            // A struct's string field is a string cell like any other: the loop tests each cell's own tag.
+            Op::Const(Value::Int(1)),
+            text("Door"),
+            Op::Const(Value::Int(1)),
+            text("door"),
+            Op::Equal(Pair::Structs(8)),
+            print.clone(),
+            // Only A to Z fold (0x004C0350: a unit less 0x41 below 0x1A gets 0x20 added).
+            text("\u{c9}t\u{e9}"),
+            text("\u{e9}t\u{e9}"),
+            Op::Equal(Pair::StringString),
+            print.clone(),
+            // The lengths are compared first (0x004C0A50).
+            text("door"),
+            text("doors"),
+            Op::Equal(Pair::StringString),
+            print.clone(),
+            text("door"),
+            text("moor"),
+            Op::Equal(Pair::StringString),
+            print,
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["1", "0", "1", "1", "0", "0", "0"]);
     }
 
     #[test]
