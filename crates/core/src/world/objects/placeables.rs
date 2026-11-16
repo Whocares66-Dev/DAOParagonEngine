@@ -629,19 +629,26 @@ pub fn placeable_update_turn(
 /// rooms' state worked out, its shown-in-room flag (+0x23C) set from it and the state stored.
 ///
 /// - The state (0 where the placeable is in no area, `CCObject::Area` 0x00695180 null at 0x0074D8DD): with +0x610 set, the
-///   state (+0x100) of the room it stands in (+0x150, `stands_in`: the host's `CCObject::UpdateRoom`), 0 with none; with
-///   +0x610 clear, from its RoomIDs (+0x6A8 first, then +0x6AC, -1 none): [`IN_VIEW`](crate::room_rules::IN_VIEW) where either is in
-///   view, else [`SEEN_BEFORE`](crate::room_rules::SEEN_BEFORE) where either was seen before, else
+///   state (+0x100) of the room it stands in (+0x150, `stands_in`: the host's `CCObject::UpdateRoom`, whose `SetRoom`
+///   0x00695D10 keeps the room at +0x41C and its id at +0x150 together), 0 with none; with +0x610 clear, from its RoomIDs
+///   (+0x6A8 first, then +0x6AC; -1 none, and 0 for one that names no room of the area, `CCArea::GetRoomById` 0x0067B430
+///   null at 0x0074D97F and 0x0074D99C): [`IN_VIEW`](crate::room_rules::IN_VIEW) where either is in view, else
+///   [`SEEN_BEFORE`](crate::room_rules::SEEN_BEFORE) where either was seen before, else
 ///   [`NEVER_SEEN`](crate::room_rules::NEVER_SEEN) (0x0074D9A4-0x0074D9C2).
+/// - +0x610 is `!door`: `InitFields` (0x0074EA90) sets it at 0x0074EC9A and `SetLocation` (0x00750B10) clears it at
+///   0x00750C47, right after it registers the placeable as a door between its rooms (`RegisterDoorBetweenRooms` 0x0068C190,
+///   CALL at 0x00750C39); nothing else writes it but the copy (0x00752373). So `door` is whether the placeable is a
+///   registered door ([`crate::room_rules::door_of`], which reads the install's state table and so is the host's to ask):
+///   a placeable with RoomIDs that is no door goes by the room it stands in.
 /// - The flag (slot +0x134, `CCPlaceable::SetShownInRoom` 0x0074BDC0, [`crate::set_shown_in_room`]): set for a state other
 ///   than 0 (0x0074D9F7), unless +0x610 is set and the placeable has no room (+0x41C null, 0x0074D9D9-0x0074D9E9), cleared
 ///   otherwise (0x0074DA10). So a placeable is drawn, and its effects emit, in a room in view or seen before.
 /// - The state stored (`SetRoomSeenState` 0x0074BDE0, CALL at 0x0074DA19; [`crate::room_rules::room_seen_state`]), which its slot 0x1A4 asks
 ///   ([`crate::room_rules::placeable_room_in_view`]).
 ///
-/// INFERRED (#169): +0x610 (set at 0x0074EC9A, cleared by `SetLocation` 0x00750B10 when the model has a physics object) taken
-/// as clear for a placeable with RoomIDs and set for one with none; a room the host keeps no state for (a level of no rooms, or
-/// a room not in its list: [`crate::room_rules::RoomVisibility::state_of`] none) taken as in view.
+/// INFERRED (#169): an area whose rooms the host does not hide (`rooms.engaged` clear: outdoors, a level of no rooms, or no
+/// party in one) has every room in view; and the layout chunk a placeable stands in where it is over no room
+/// ([`crate::room_rules::LAYOUT_CHUNK`], whose +0x100 the host does not keep) is in view, as its darkness is 0.
 ///
 /// Done elsewhere: its animation events (`DispatchAnimationEvents` 0x0069A600, at 0x0074D8C9) are the app's clip readers;
 /// the repeat byte +0x6CD cleared (0x0074D9D0) is [`crate::traps::PlaceableCollisions`]'s once a frame; the fade applied
@@ -657,21 +664,23 @@ pub fn placeable_ai_update(
     world: &mut crate::world::World,
     rooms: &crate::room_rules::RoomVisibility,
     o: u32,
+    door: bool,
     stands_in: Option<i32>,
 ) -> Option<f32> {
     use crate::room_rules::{IN_VIEW, NEVER_SEEN, ROOM_1, ROOM_2, ROOM_SEEN_STATE, SEEN_BEFORE};
     let p = world.get(o).filter(|p| p.kind == ObjectType::Placeable)?;
     let in_area = world.get(p.area).is_some_and(|a| a.kind == ObjectType::Area);
-    let room_ids = [ROOM_1, ROOM_2].map(|k| p.state.get(k).copied().unwrap_or(-1));
-    let stands_alone = room_ids.iter().all(|r| *r == -1); // +0x610, INFERRED (see the doc)
-    let state_of = |room: i32| rooms.state_of(room).unwrap_or(IN_VIEW);
+    // The room +0x150 names, as the area is asked for it (0x0074D8F6): a door does not ask.
+    let own_room = stands_in.filter(|_| in_area && !door);
     let state = if !in_area {
         NEVER_SEEN
-    } else if stands_alone {
-        stands_in.map_or(NEVER_SEEN, state_of) // 0x0074D8F6, the room's +0x100 at 0x0074D95C
-    } else {
+    } else if door {
         // 0x0074D978 and 0x0074D995, each room's +0x100 (0x0074D981, 0x0074D99E).
-        let [a, b] = room_ids.map(|r| if r == -1 { NEVER_SEEN } else { state_of(r) });
+        let [a, b] = [ROOM_1, ROOM_2].map(|k| match p.state.get(k).copied().unwrap_or(-1) {
+            -1 => NEVER_SEEN,
+            _ if !rooms.engaged => IN_VIEW, // INFERRED (see the doc)
+            room => rooms.state.get(&room).copied().unwrap_or(NEVER_SEEN),
+        });
         if a == IN_VIEW || b == IN_VIEW {
             IN_VIEW
         } else if a == SEEN_BEFORE || b == SEEN_BEFORE {
@@ -679,14 +688,17 @@ pub fn placeable_ai_update(
         } else {
             NEVER_SEEN
         }
+    } else {
+        // The room's +0x100 at 0x0074D95C; in view where the host keeps none for it, INFERRED (see the doc).
+        own_room.map_or(NEVER_SEEN, |room| rooms.state_of(room).unwrap_or(IN_VIEW))
     };
     // 0x0074D905-0x0074D95A: the darkness of the room a +0x610 placeable stands in, given to its model on a change.
-    let darkness = (in_area && stands_alone)
-        .then(|| rooms.darkness_of_room(stands_in))
-        .flatten();
     let kept = room_darkness(p);
-    let tint_alpha = darkness.filter(|d| !crate::world::area::within_tolerance(*d, kept, DARKNESS_TOLERANCE));
-    let shown = state != NEVER_SEEN && !(stands_alone && stands_in.is_none());
+    let tint_alpha = own_room
+        .and_then(|room| rooms.darkness_of_room(Some(room)))
+        .filter(|d| !crate::world::area::within_tolerance(*d, kept, DARKNESS_TOLERANCE));
+    // 0x0074D9D9-0x0074D9E9: +0x41C is the room `stands_in` names (`SetRoom` 0x00695D10 writes both together).
+    let shown = state != NEVER_SEEN && (door || stands_in.is_some());
     crate::set_shown_in_room(world, o, shown);
     if let Some(p) = world.get_mut(o) {
         if let Some(d) = tint_alpha {
@@ -4235,9 +4247,10 @@ mod tests {
         };
         use crate::world::{ObjectType, World};
 
-        /// Fixture: the rooms a test names.
+        /// Fixture: the rooms a test names, and a number no room of the area has.
         const A: i32 = 1;
         const B: i32 = 2;
+        const NO_ROOM: i32 = 9;
 
         /// A world with an area and a placeable in it, its RoomIDs `ids` (-1 none).
         fn placeable(ids: [i32; 2]) -> (World, u32) {
@@ -4265,78 +4278,102 @@ mod tests {
             vis
         }
 
-        /// The state a placeable with RoomIDs `ids` is given, its rooms in `states`.
-        fn state_of(ids: [i32; 2], states: &[(i32, u8)]) -> u8 {
+        /// The state a registered door with RoomIDs `ids` is given, the area's rooms in `states`.
+        fn door_state(ids: [i32; 2], states: &[(i32, u8)]) -> u8 {
             let (mut w, p) = placeable(ids);
-            placeable_ai_update(&mut w, &rooms(states, &[]), p, None);
+            placeable_ai_update(&mut w, &rooms(states, &[]), p, true, None);
             room_seen_state(w.get(p).unwrap())
         }
 
-        /// 0x0074D968-0x0074D9C2: either RoomID's room in view makes the placeable's rooms in view, the first or the second;
-        /// a RoomID of -1 adds nothing.
+        /// 0x0074D968-0x0074D9C2: either RoomID's room in view makes a door's rooms in view, the first or the second; a
+        /// RoomID of -1 adds nothing.
         #[test]
-        fn ai_update_0x0074d8c0_either_room_in_view_is_in_view() {
-            assert_eq!(state_of([A, B], &[(A, IN_VIEW), (B, NEVER_SEEN)]), IN_VIEW);
-            assert_eq!(state_of([A, B], &[(A, SEEN_BEFORE), (B, IN_VIEW)]), IN_VIEW);
-            assert_eq!(state_of([A, -1], &[(A, IN_VIEW)]), IN_VIEW);
-            assert_eq!(state_of([-1, B], &[(B, IN_VIEW)]), IN_VIEW);
+        fn ai_update_0x0074d8c0_a_door_with_either_room_in_view_is_in_view() {
+            assert_eq!(door_state([A, B], &[(A, IN_VIEW), (B, NEVER_SEEN)]), IN_VIEW);
+            assert_eq!(door_state([A, B], &[(A, SEEN_BEFORE), (B, IN_VIEW)]), IN_VIEW);
+            assert_eq!(door_state([A, -1], &[(A, IN_VIEW)]), IN_VIEW);
+            assert_eq!(door_state([-1, B], &[(B, IN_VIEW)]), IN_VIEW);
         }
 
         /// 0x0074D9AE-0x0074D9B8: with neither in view, either seen before makes it seen before; else never seen.
         #[test]
-        fn ai_update_0x0074d8c0_else_seen_before_else_never_seen() {
-            assert_eq!(state_of([A, B], &[(A, NEVER_SEEN), (B, SEEN_BEFORE)]), SEEN_BEFORE);
-            assert_eq!(state_of([A, B], &[(A, SEEN_BEFORE), (B, NEVER_SEEN)]), SEEN_BEFORE);
-            assert_eq!(state_of([A, B], &[(A, NEVER_SEEN), (B, NEVER_SEEN)]), NEVER_SEEN);
-            assert_eq!(state_of([A, -1], &[(A, NEVER_SEEN), (B, IN_VIEW)]), NEVER_SEEN);
+        fn ai_update_0x0074d8c0_a_door_is_else_seen_before_else_never_seen() {
+            assert_eq!(door_state([A, B], &[(A, NEVER_SEEN), (B, SEEN_BEFORE)]), SEEN_BEFORE);
+            assert_eq!(door_state([A, B], &[(A, SEEN_BEFORE), (B, NEVER_SEEN)]), SEEN_BEFORE);
+            assert_eq!(door_state([A, B], &[(A, NEVER_SEEN), (B, NEVER_SEEN)]), NEVER_SEEN);
+            assert_eq!(door_state([A, -1], &[(A, NEVER_SEEN), (B, IN_VIEW)]), NEVER_SEEN);
         }
 
-        /// 0x0074D8ED-0x0074D95C: a placeable with no RoomIDs (+0x610 set) takes the state of the room it stands in, each of
-        /// them; standing in none (GetRoomById null, 0x0074D8FF) it is never seen.
+        /// 0x0074D97F, 0x0074D99C: a RoomID that names no room of the area (`GetRoomById` null) counts as 0, so the door goes
+        /// by its other room, and with that one never seen it is not shown, though it stands in a room in view.
         #[test]
-        fn ai_update_0x0074d8c0_a_placeable_without_room_ids_takes_its_own_rooms_state() {
-            for state in [IN_VIEW, SEEN_BEFORE, NEVER_SEEN] {
-                let (mut w, p) = placeable([-1, -1]);
-                placeable_ai_update(&mut w, &rooms(&[(A, state), (B, IN_VIEW)], &[]), p, Some(A));
-                assert_eq!(room_seen_state(w.get(p).unwrap()), state, "state {state}");
-            }
-            let (mut w, p) = placeable([-1, -1]);
-            placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW)], &[]), p, None);
+        fn ai_update_0x0074d8c0_a_doors_room_id_of_no_room_counts_as_never_seen() {
+            assert_eq!(door_state([A, NO_ROOM], &[(A, SEEN_BEFORE)]), SEEN_BEFORE);
+            assert_eq!(door_state([NO_ROOM, A], &[(A, IN_VIEW)]), IN_VIEW);
+            let (mut w, p) = placeable([NO_ROOM, A]);
+            w.get_mut(p).unwrap().shown_in_room = true;
+            placeable_ai_update(&mut w, &rooms(&[(A, NEVER_SEEN), (B, IN_VIEW)], &[]), p, true, Some(B));
             assert_eq!(room_seen_state(w.get(p).unwrap()), NEVER_SEEN);
             assert!(!w.get(p).unwrap().shown_in_room);
+        }
+
+        /// 0x0074D8ED-0x0074D95C: a placeable that is no registered door (+0x610 set) takes the state of the room it stands in,
+        /// each of them, its RoomIDs not read; standing in none (`GetRoomById` null, 0x0074D8FF) it is never seen.
+        #[test]
+        fn ai_update_0x0074d8c0_a_placeable_that_is_no_door_takes_its_own_rooms_state() {
+            for ids in [[-1, -1], [B, -1], [B, B]] {
+                for state in [IN_VIEW, SEEN_BEFORE, NEVER_SEEN] {
+                    let (mut w, p) = placeable(ids);
+                    placeable_ai_update(&mut w, &rooms(&[(A, state), (B, IN_VIEW)], &[]), p, false, Some(A));
+                    assert_eq!(room_seen_state(w.get(p).unwrap()), state, "ids {ids:?}, state {state}");
+                }
+            }
+            let (mut w, p) = placeable([A, -1]);
+            placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW)], &[]), p, false, None);
+            assert_eq!(room_seen_state(w.get(p).unwrap()), NEVER_SEEN);
         }
 
         /// 0x0074D8DD: a placeable in no area (its area the module, no area object) is never seen and not shown, though its
-        /// rooms are in view.
+        /// rooms are in view, a door or not; no darkness is asked.
         #[test]
         fn ai_update_0x0074d8c0_a_placeable_in_no_area_is_never_seen() {
-            let mut w = World::default();
-            let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-            let o = w.get_mut(p).unwrap();
-            o.state.insert(ROOM_1, A);
-            o.state.insert(ROOM_2, B);
-            o.shown_in_room = true;
-            placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW), (B, IN_VIEW)], &[]), p, Some(A));
-            assert_eq!(room_seen_state(w.get(p).unwrap()), NEVER_SEEN);
-            assert!(!w.get(p).unwrap().shown_in_room);
+            for door in [true, false] {
+                let mut w = World::default();
+                let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+                let o = w.get_mut(p).unwrap();
+                o.state.insert(ROOM_1, A);
+                o.state.insert(ROOM_2, B);
+                o.shown_in_room = true;
+                let vis = rooms(&[(A, IN_VIEW), (B, IN_VIEW)], &[(A, 0.5)]);
+                assert_eq!(placeable_ai_update(&mut w, &vis, p, door, Some(A)), None);
+                assert_eq!(room_seen_state(w.get(p).unwrap()), NEVER_SEEN, "door {door}");
+                assert!(!w.get(p).unwrap().shown_in_room, "door {door}");
+            }
         }
 
         /// 0x0074D9CB-0x0074DA10: the flag is set for in view and seen before, so the placeable is drawn and its effects
-        /// emit; cleared for never seen. +0x610 set with no room (+0x41C null) clears it too.
+        /// emit; cleared for never seen. A placeable that is no door and has no room (+0x41C null) has it cleared too.
         #[test]
         fn ai_update_0x0074d8c0_shown_in_view_or_seen_before() {
-            for (state, shown) in [(IN_VIEW, true), (SEEN_BEFORE, true), (NEVER_SEEN, false)] {
-                let (mut w, p) = placeable([A, B]);
-                let vis = rooms(&[(A, state), (B, NEVER_SEEN)], &[]);
-                placeable_ai_update(&mut w, &vis, p, None);
-                assert_eq!(w.get(p).unwrap().shown_in_room, shown, "state {state}");
-                assert_eq!(crate::shown_in_its_room(&w, &vis, p), shown, "drawn, state {state}");
-                assert_eq!(crate::holder_emits(&w, Some(p)), shown, "emits, state {state}");
+            for door in [true, false] {
+                for (state, shown) in [(IN_VIEW, true), (SEEN_BEFORE, true), (NEVER_SEEN, false)] {
+                    let (mut w, p) = placeable([A, B]);
+                    w.get_mut(p).unwrap().shown_in_room = !shown;
+                    let vis = rooms(&[(A, state), (B, NEVER_SEEN)], &[]);
+                    placeable_ai_update(&mut w, &vis, p, door, Some(A));
+                    assert_eq!(w.get(p).unwrap().shown_in_room, shown, "door {door}, state {state}");
+                    assert_eq!(crate::shown_in_its_room(&w, &vis, p), shown, "drawn, state {state}");
+                    assert_eq!(crate::holder_emits(&w, Some(p)), shown, "emits, state {state}");
+                }
             }
             let (mut w, p) = placeable([-1, -1]);
             w.get_mut(p).unwrap().shown_in_room = true;
-            placeable_ai_update(&mut w, &rooms(&[], &[]), p, None);
+            placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW)], &[]), p, false, None);
             assert!(!w.get(p).unwrap().shown_in_room);
+            // A door needs no room of its own (0x0074D9E2 passes with +0x610 clear).
+            let (mut w, p) = placeable([A, B]);
+            placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW)], &[]), p, true, None);
+            assert!(w.get(p).unwrap().shown_in_room);
         }
 
         /// 0x0074DA19: the state is stored (+0x6E4, `SetRoomSeenState` 0x0074BDE0) and slot 0x1A4 (0x0074CA70) is true for
@@ -4344,13 +4381,13 @@ mod tests {
         #[test]
         fn ai_update_0x0074d8c0_stores_the_state_slot_0x1a4_reads() {
             let (mut w, p) = placeable([A, B]);
-            placeable_ai_update(&mut w, &rooms(&[(A, SEEN_BEFORE)], &[]), p, None);
+            placeable_ai_update(&mut w, &rooms(&[(A, SEEN_BEFORE)], &[]), p, true, None);
             let o = w.get(p).unwrap();
             assert_eq!(room_seen_state(o), SEEN_BEFORE);
             assert!(o.shown_in_room && !placeable_room_in_view(o));
-            placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW)], &[]), p, None);
+            placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW)], &[]), p, true, None);
             assert!(placeable_room_in_view(w.get(p).unwrap()));
-            placeable_ai_update(&mut w, &rooms(&[(A, NEVER_SEEN)], &[]), p, None);
+            placeable_ai_update(&mut w, &rooms(&[(A, NEVER_SEEN)], &[]), p, true, None);
             assert_eq!(room_seen_state(w.get(p).unwrap()), NEVER_SEEN);
         }
 
@@ -4363,50 +4400,53 @@ mod tests {
             let area = w.get(p).unwrap().area;
             crate::suspend_for_cutscene(&mut w, area, true);
             assert!(w.get(p).unwrap().shown_in_room);
-            placeable_ai_update(&mut w, &rooms(&[(A, NEVER_SEEN), (B, NEVER_SEEN)], &[]), p, None);
+            placeable_ai_update(&mut w, &rooms(&[(A, NEVER_SEEN), (B, NEVER_SEEN)], &[]), p, true, None);
             assert!(!w.get(p).unwrap().shown_in_room);
             crate::suspend_for_cutscene(&mut w, area, false);
-            placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW)], &[]), p, None);
+            placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW)], &[]), p, true, None);
             assert!(w.get(p).unwrap().shown_in_room);
         }
 
-        /// 0x0074D905-0x0074D95A: a placeable with no RoomIDs (+0x610 set) keeps its room's darkness (+0x65C) and answers it
+        /// 0x0074D905-0x0074D95A: a placeable that is no door (+0x610 set) keeps its room's darkness (+0x65C) and answers it
         /// for its model's tint alpha (`Object::SetTintAlpha` 0x00546970) on a change, following the room's fade; the same
         /// darkness again answers nothing.
         #[test]
         fn ai_update_0x0074d8c0_gives_the_model_its_rooms_darkness_on_a_change() {
+            use crate::room_rules::DARK_SEEN_BEFORE;
             let (mut w, p) = placeable([-1, -1]);
-            let seen = rooms(&[(A, SEEN_BEFORE)], &[(A, crate::room_rules::DARK_SEEN_BEFORE)]);
+            let seen = rooms(&[(A, SEEN_BEFORE)], &[(A, DARK_SEEN_BEFORE)]);
             assert_eq!(
-                placeable_ai_update(&mut w, &seen, p, Some(A)),
-                Some(crate::room_rules::DARK_SEEN_BEFORE)
+                placeable_ai_update(&mut w, &seen, p, false, Some(A)),
+                Some(DARK_SEEN_BEFORE)
             );
-            assert_eq!(room_darkness(w.get(p).unwrap()), crate::room_rules::DARK_SEEN_BEFORE);
-            assert_eq!(placeable_ai_update(&mut w, &seen, p, Some(A)), None, "unchanged");
+            assert_eq!(room_darkness(w.get(p).unwrap()), DARK_SEEN_BEFORE);
+            assert_eq!(placeable_ai_update(&mut w, &seen, p, false, Some(A)), None, "unchanged");
             let fading = rooms(&[(A, IN_VIEW)], &[(A, 0.35)]);
-            assert_eq!(placeable_ai_update(&mut w, &fading, p, Some(A)), Some(0.35));
+            assert_eq!(placeable_ai_update(&mut w, &fading, p, false, Some(A)), Some(0.35));
             let lit = rooms(&[(A, IN_VIEW)], &[(A, 0.0)]);
-            assert_eq!(placeable_ai_update(&mut w, &lit, p, Some(A)), Some(0.0));
+            assert_eq!(placeable_ai_update(&mut w, &lit, p, false, Some(A)), Some(0.0));
             assert_eq!(room_darkness(w.get(p).unwrap()), 0.0);
         }
 
         /// +0x65C starts at 0.0 (`InitFields` 0x0074EA90, 0x0074EE0C): a room at darkness 0 gives the model nothing, nor a move
-        /// within 1e-6 (0x00B1BC9C); one beyond it does. A placeable with RoomIDs, or standing in no room, is never given one.
+        /// within 1e-6 (0x00B1BC9C); one beyond it does. A door, or a placeable standing in no room, is never given one and
+        /// its kept darkness stays.
         #[test]
         fn ai_update_0x0074d8c0_the_darkness_starts_at_zero_and_moves_beyond_the_tolerance() {
             let (mut w, p) = placeable([-1, -1]);
             assert_eq!(room_darkness(w.get(p).unwrap()), 0.0);
             let at = |d: f32| rooms(&[(A, IN_VIEW)], &[(A, d)]);
-            assert_eq!(placeable_ai_update(&mut w, &at(0.0), p, Some(A)), None);
+            assert_eq!(placeable_ai_update(&mut w, &at(0.0), p, false, Some(A)), None);
             assert_eq!(
-                placeable_ai_update(&mut w, &at(DARKNESS_TOLERANCE / 2.0), p, Some(A)),
+                placeable_ai_update(&mut w, &at(DARKNESS_TOLERANCE / 2.0), p, false, Some(A)),
                 None
             );
             assert_eq!(room_darkness(w.get(p).unwrap()), 0.0, "kept only on a change");
-            assert_eq!(placeable_ai_update(&mut w, &at(0.5), p, Some(A)), Some(0.5));
-            assert_eq!(placeable_ai_update(&mut w, &at(0.5), p, None), None, "no room");
+            assert_eq!(placeable_ai_update(&mut w, &at(0.5), p, false, Some(A)), Some(0.5));
+            assert_eq!(placeable_ai_update(&mut w, &at(0.25), p, false, None), None, "no room");
+            assert_eq!(room_darkness(w.get(p).unwrap()), 0.5);
             let (mut w, p) = placeable([A, -1]);
-            assert_eq!(placeable_ai_update(&mut w, &at(0.5), p, Some(A)), None, "RoomIDs");
+            assert_eq!(placeable_ai_update(&mut w, &at(0.5), p, true, Some(A)), None, "a door");
             assert_eq!(room_darkness(w.get(p).unwrap()), 0.0);
         }
     }

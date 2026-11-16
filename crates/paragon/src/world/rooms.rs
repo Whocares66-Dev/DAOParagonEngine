@@ -276,6 +276,8 @@ pub(crate) fn update_rooms(
 fn placeable_ai_updates(
     mut commands: Commands,
     ground: Option<Res<crate::movement::ground::Ground>>,
+    install: Option<Res<Install>>,
+    mut kinds: Local<HashMap<(i32, i32), Option<bool>>>,
     mut script: ResMut<ScriptWorld>,
     objects: Query<(Entity, &ScriptObject)>,
     vis: Res<RoomVisibility>,
@@ -298,8 +300,13 @@ fn placeable_ai_updates(
         {
             continue;
         }
+        // +0x610 clear: the placeable is a registered door (`SetLocation` 0x00750C47), which the install's state table says.
+        let door = install
+            .as_deref()
+            .zip(script.0.get(object.0))
+            .is_some_and(|(install, o)| door_of(o, &install.0, &mut kinds).is_some());
         let stands_in = ground.as_deref().and_then(|g| g.room_of(&script.0, object.0));
-        let Some(alpha) = paragon_core::placeable_ai_update(&mut script.0, &vis, object.0, stands_in) else {
+        let Some(alpha) = paragon_core::placeable_ai_update(&mut script.0, &vis, object.0, door, stands_in) else {
             continue;
         };
         crate::render::glow::tint_meshes(
