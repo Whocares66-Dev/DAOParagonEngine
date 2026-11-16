@@ -1767,6 +1767,61 @@ mod tests {
         assert_eq!(crust_step(true, false, false, true, true, false), CrustStep::default());
     }
 
+    /// `PartyPickerEntry::PlaceEffect` (0x00765F90): an entry already holding an effect (+0x30 not -1, the JNZ at
+    /// 0x00765FBA) places none, on a pick or on the opening frame.
+    #[test]
+    fn place_effect_places_nothing_over_an_effect_held() {
+        assert!(!crust_step(true, false, true, false, true, false).place);
+        assert!(!crust_step(true, true, true, true, true, false).place);
+    }
+
+    /// `PartyPickerEntry::PlaceEffect` (0x00765F90): a row naming no effect (+0x2C zero, the JZ at 0x00765FC1) places
+    /// nothing, whatever the entry's state.
+    #[test]
+    fn place_effect_places_nothing_for_a_row_without_one() {
+        for opening in [false, true] {
+            for picked in [false, true] {
+                for was_picked in [false, true] {
+                    for flag in [false, true] {
+                        assert_eq!(
+                            crust_step(false, opening, picked, was_picked, false, flag),
+                            CrustStep::default()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// `PartyPickerEntry::PlaceEffect` (0x00765F90): a row's effect with none held is placed and its id kept in +0x30
+    /// (0x00766013), so the next call, with the effect held, places no second one.
+    #[test]
+    fn place_effect_places_once_and_keeps_it() {
+        assert!(crust_step(true, false, true, false, false, false).place);
+        assert!(crust_step(true, true, true, true, false, false).place);
+        assert!(!crust_step(true, false, true, true, true, false).place);
+    }
+
+    /// `PartyPickerEntry::PlaceEffect` (0x00765F90): the effect placed is held unstarted. A pick (`SelectEntry`
+    /// 0x00766040) leaves it held until the pose's event 8, while the opening frame (`SetOpeningPoses` 0x00766AB0)
+    /// starts it at once by `EndEffect` (0x00765400).
+    #[test]
+    fn place_effect_holds_the_effect_until_end_effect() {
+        let held = crust_step(true, false, true, false, false, false);
+        assert!(held.place && !held.start && !held.remove);
+        let opening = crust_step(true, true, true, true, false, false);
+        assert!(opening.place && opening.start);
+        assert!(crust_step(true, false, true, true, true, true).start);
+    }
+
+    /// An effect placed by a pick on the frame of the event 8 is the one `EndEffect` (0x00765400) starts: the place's
+    /// id is in +0x30 before the update reads it.
+    #[test]
+    fn place_effect_on_the_events_frame_is_started() {
+        let step = crust_step(true, false, true, false, false, true);
+        assert!(step.place && step.start && !step.remove);
+    }
+
     /// `PartyPickerEntry::Update` (0x00765880): a set +0xCF4 with a chosen or locked entry ends its effect by
     /// `EndEffect` (0x007658D4), which starts the held effect and neither places nor removes it.
     #[test]
