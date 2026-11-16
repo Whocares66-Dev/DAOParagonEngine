@@ -4338,7 +4338,7 @@ mod conversation_tests {
     }
 
     /// 0x0069465D (`GameMode::Update`): the frame tail runs `LodManager::Update` only where the mode's slot 0x44 says so: the dialogue
-    /// mode's while no movie plays (0x00692200), the loading mode's never (its +0xC7, 0x006C58E0), every other mode's always
+    /// mode's while no movie plays (0x00692200), the loading mode's by its byte +0x14B (0x006C58E0), every other mode's always
     /// (0x004137C0). The jumps at 0x006946AC and 0x006946B9 are the module update's gates, the exe's other slot (0x50).
     #[test]
     fn game_mode_update_runs_the_lod_pass_where_the_mode_says() {

@@ -634,6 +634,45 @@ mod tests {
             (Vec3::new(0.0, 0.0, 6.0), Vec3::new(0.0, 30.0, 0.0))
         );
     }
+
+    /// GameModeLoading::ShouldUpdateLod 0x006C58E0 (`MOV AL, [ECX+0x14B]; RET`): the answer is the mode's own byte as it stands.
+    /// A playing movie, which decides the dialogue mode's answer (0x00692200), does not enter it.
+    #[test]
+    fn should_update_lod_0x006c58e0_answers_the_loading_modes_byte() {
+        for movie_playing in [false, true] {
+            assert!(!GameMode::Loading.should_update_lod(movie_playing, false));
+            assert!(GameMode::Loading.should_update_lod(movie_playing, true));
+        }
+    }
+
+    /// GameModeLoading::ShouldUpdateLod 0x006C58E0 has no store: asking leaves the gate and the load's other bytes as they
+    /// were, a second ask answers the same, and the active and interruptible bytes do not enter the answer.
+    #[test]
+    fn should_update_lod_0x006c58e0_reads_only_its_byte_and_writes_nothing() {
+        for gate in [false, true] {
+            for interruptible in [false, true] {
+                let mut world = crate::World::default();
+                world.begin_loading(7);
+                if gate {
+                    world.set_loading_lod();
+                }
+                world.interface.loading.interruptible = interruptible;
+                let before = (
+                    world.interface.loading_lod,
+                    world.interface.loading,
+                    world.interface.game_mode,
+                );
+                assert_eq!(world.should_update_lod(false), gate);
+                assert_eq!(world.should_update_lod(false), gate);
+                let after = (
+                    world.interface.loading_lod,
+                    world.interface.loading,
+                    world.interface.game_mode,
+                );
+                assert_eq!(before, after);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
