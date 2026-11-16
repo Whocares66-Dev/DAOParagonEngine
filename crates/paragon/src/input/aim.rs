@@ -73,7 +73,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::OBJECT_INVALID;
 use paragon_core::targeting_rules::valid_target;
-use paragon_core::targeting_rules::{Order, aim_ring_effect, on_caster, order_off_caster};
+use paragon_core::targeting_rules::{Order, on_caster, order_off_caster};
 
 /// abi_* (Abilities), ranges.gda, apr_* (Appearances) and vfx_persistent: their worksheets (m2da_base).
 const ABILITIES: i32 = 1;
@@ -87,9 +87,6 @@ const TARGET_GROUND: i32 = 0x20;
 
 /// `UseType` 2: a mode, switched on and off.
 const USE_MODE: i32 = 2;
-
-/// A reach is never more than this (0x0069F330).
-const REACH_LIMIT: f32 = 60.0;
 
 /// `sound_gui`'s row the cancel plays, in its "Click" column (0x00711AC0: the GUI's slot 0x124 with 3, "Click").
 const CANCEL_SOUND: i32 = 3;
@@ -258,15 +255,6 @@ pub fn perform_ability(
         ),
         Order::Nothing => {}
     }
-}
-
-/// Whether the aim's circle is out of reach (`UpdateAim` 0x00710F80): only an ability's circle has a reach to be beyond
-/// (0x0071105B: with no ability the reach is not computed), and a script's request is never out of reach (0x007110E9).
-fn out_of_reach(aim: &Aim, at: Vec3, caster_at: Vec3) -> bool {
-    aim.ability != 0
-        && aim.script.is_none()
-        // CALL 0x0067A000 at 0x007110C6.
-        && paragon_core::distance_2d(at.core(), caster_at.core()) > aim.reach.min(REACH_LIMIT)
 }
 
 /// `BeginTargeting` (0x0070BA30) and the shape and area the order then sets (0x00711E0D, `UpdateAim`'s numbers). With the
@@ -666,36 +654,21 @@ fn update_aim(
                 pointed(&pick.under),
                 portrait,
             );
-            if aim.shape == AimShape::Creature || !good {
-                return None;
-            }
-            let controlled = paragon_core::controlled(w);
-            let me = w.get(controlled)?;
-            let me_at = me.position.glam();
+            let me = w.get(paragon_core::controlled(w))?;
             let at = pick
                 .object()
                 .and_then(|id| w.get(id))
                 .map(|o| o.position.glam())
                 .or_else(|| pick.point(w))
                 .unwrap_or_default();
-            let mark = match aim.shape {
-                AimShape::Circle => {
-                    let far = out_of_reach(aim, at, me_at);
-                    Mark {
-                        row: aim_ring_effect(aim.shape, far),
-                        at,
-                        direction: None,
-                        scale: aim.scale,
-                        generation: aim.generation,
-                    }
-                }
-                _ => Mark {
-                    row: aim_ring_effect(aim.shape, false),
-                    at: me_at,
-                    direction: Some((me_at - at).truncate().normalize_or_zero()),
-                    scale: aim.scale,
-                    generation: aim.generation,
-                },
+            let reach = (aim.ability != 0).then_some(aim.reach);
+            let placed = paragon_core::targeting_rules::update_aim(good, aim.shape, at.core(), me.position, reach)?;
+            let mark = Mark {
+                row: placed.row,
+                at: placed.centre.glam(),
+                direction: placed.direction.map(|d| Vec2::new(d.x, d.y)),
+                scale: aim.scale,
+                generation: aim.generation,
             };
             // The room at the centre (`RoomAt` 0x0067B3A0) and its mask (+0x278), the query core's `mark_aimed_area` makes.
             let query = match ground.as_ref() {
@@ -707,7 +680,7 @@ fn update_aim(
                 size: aim.size,
                 length: aim.length,
                 centre: mark.at.core(),
-                direction: mark.direction.unwrap_or_default().extend(0.0).core(),
+                direction: placed.direction.unwrap_or_default(),
             };
             // Slot 0x9C, `CCCreature::PersonalSpace` (0x006A21A0): the appearance row's PerSpace.
             let mut personal_space = |o: &paragon_core::Object| {
@@ -776,74 +749,8 @@ mod tests {
 
     /// Fixture: an ability row.
     const ABILITY: i32 = 7;
-    /// Fixture: how far the cursor is from the caster, in metres.
-    const DISTANCE: f32 = 5.0;
-    /// Fixture: an ability's reach short of `DISTANCE`.
-    const SHORT_REACH: f32 = DISTANCE - 1.0;
-    /// Fixture: a reach that `REACH_LIMIT` clamps.
-    const LONG_REACH: f32 = REACH_LIMIT * 2.0;
     /// Fixture: an aim's size.
     const SIZE: f32 = 10.0;
-
-    /// `UpdateAim` 0x00710F80 at 0x0071105B and 0x007110E9: an aim with no ability, or a script's request, is never out of reach;
-    /// an ability's circle is beyond its reach, clamped to `REACH_LIMIT`.
-    #[test]
-    fn update_aim_0x00710f80_reach_is_only_an_abilitys() {
-        let mut aim = Aim {
-            ability: 0,
-            item: OBJECT_INVALID,
-            target_type: 0,
-            caster: 0,
-            shape: AimShape::Circle,
-            size: SIZE,
-            length: 0.0,
-            scale: 1.0,
-            reach: 0.0,
-            generation: 0,
-            script: None,
-        };
-        let (me, far) = (Vec3::ZERO, Vec3::new(DISTANCE, 0.0, 0.0));
-        assert!(!out_of_reach(&aim, far, me));
-        aim.ability = ABILITY;
-        aim.reach = SHORT_REACH;
-        assert!(out_of_reach(&aim, far, me));
-        aim.reach = DISTANCE;
-        assert!(!out_of_reach(&aim, far, me));
-        aim.reach = LONG_REACH;
-        assert!(out_of_reach(&aim, Vec3::new(REACH_LIMIT + 1.0, 0.0, 0.0), me));
-        aim.script = Some(paragon_core::ScriptTarget {
-            target_type: 0,
-            event: 0,
-            caller: OBJECT_INVALID,
-            receiver: OBJECT_INVALID,
-            text: String::new(),
-            size: SIZE,
-        });
-        assert!(!out_of_reach(&aim, Vec3::new(REACH_LIMIT + 1.0, 0.0, 0.0), me));
-    }
-
-    /// `UpdateAim` 0x00710F80 measures the mark from the caster by `Distance2D` (CALL 0x0067A000 at 0x007110C6) and is
-    /// out of reach only strictly above it (0x007110D6): a mark exactly at the reach on the ground is in reach however far
-    /// above the caster, and one farther on the ground is out.
-    #[test]
-    fn update_aim_0x00710f80_measures_the_reach_on_the_ground() {
-        let aim = Aim {
-            ability: ABILITY,
-            item: OBJECT_INVALID,
-            target_type: 0,
-            caster: 0,
-            shape: AimShape::Circle,
-            size: SIZE,
-            length: 0.0,
-            scale: 1.0,
-            reach: DISTANCE,
-            generation: 0,
-            script: None,
-        };
-        let me = Vec3::new(1.0, 2.0, 0.0);
-        assert!(!out_of_reach(&aim, me + Vec3::new(3.0, 4.0, 100.0), me));
-        assert!(out_of_reach(&aim, me + Vec3::new(3.0, 4.5, 0.0), me));
-    }
 
     /// Fixture: the caster, the item and the ability's TargetType given to BeginTargeting.
     const CASTER: u32 = 11;

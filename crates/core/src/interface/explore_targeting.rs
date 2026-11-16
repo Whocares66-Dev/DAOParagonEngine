@@ -302,6 +302,48 @@ pub fn aim_good(w: &World, target_type: i32, cursor: Option<u32>, pointed: Point
     cursor.is_some_and(|id| valid_target(w, id, target_type)) || aim_record_valid(w, target_type, pointed, portrait)
 }
 
+/// Where `UpdateAim` (0x00710F80) puts the aim's mark (`g_aimRing` 0x00C0679C): its visual-effect row, its centre
+/// (0x00C35F80) and, a cone's, its direction (0x00C35F90).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AimPlacement {
+    pub row: i64,
+    pub centre: Vec3,
+    pub direction: Option<Vec3>,
+}
+
+/// `GameModeExplore::UpdateAim` (0x00710F80): the aim's mark, none (the ring removed, 0x007113B5) with no good aim
+/// ([`aim_good`]) or the creature's shape. `at` is the cursor object's position where there is one, else the pick's point,
+/// else the origin (0x00711028 to 0x0071103A); `caster_at` the controlled creature's position; `reach` the ability's
+/// `PrimaryRange` (ranges.gda at its `Range`), none for a script's request, which has no ability (0x0071105B, 0x007110E9).
+///
+/// A circle is centred at `at`, out of reach (`AimRingEffect` 0x0070AB20's `far`) when its ground distance from the caster
+/// (`Distance2D` 0x0067A000) is above the reach capped by `ClampReach60` (0x0069F330, [`crate::combat::ability::MAX_RANGE`]);
+/// its direction is not set (the `Vector3::Zero` at 0x00711106 is thrown away). A cone is centred at the caster, never out
+/// of reach, its direction the level one from `at` to the caster (`at` given the caster's height, 0x00711138), made unit by
+/// `Vector3::Normalized` (0x00451A30): (1, 0, 0) where the two are within a millimetre.
+pub fn update_aim(good: bool, shape: AimShape, at: Vec3, caster_at: Vec3, reach: Option<f32>) -> Option<AimPlacement> {
+    match shape {
+        _ if !good => None,
+        AimShape::Creature => None,
+        AimShape::Circle => {
+            let far = reach.is_some_and(|r| {
+                crate::distance_2d(at, caster_at) > r.min(crate::combat::ability::MAX_RANGE) // 0x007110CF
+            });
+            Some(AimPlacement {
+                row: aim_ring_effect(shape, far),
+                centre: at,
+                direction: None,
+            })
+        }
+        AimShape::Cone => Some(AimPlacement {
+            row: aim_ring_effect(shape, false),
+            centre: caster_at,
+            // SUBPS at 0x00711150, CALL 0x00451A30 at 0x00711159.
+            direction: Some(Vec3::new(caster_at.x - at.x, caster_at.y - at.y, 0.0).normalized()),
+        }),
+    }
+}
+
 /// The room query for creatures reaches this past the circle's radius or the cone's length (0x00710DBE: the sphere's radius
 /// + 5, the double 0x00B02CD0).
 pub const AIM_QUERY_MARGIN: f32 = 5.0;
@@ -991,5 +1033,114 @@ mod tests {
         };
         build_trees(&mut w);
         assert!(marked(&w, true, &at_me, Some(crate::RoomMask::ALL), 0.5).is_empty());
+    }
+
+    /// GameModeExplore::UpdateAim 0x00710F80 (0x00710FFD to 0x007113C4): with no good aim there is no mark, whatever the shape.
+    #[test]
+    fn game_mode_explore_update_aim_0x00710f80_no_good_aim_has_no_mark() {
+        let at = Vec3::new(3.0, 0.0, 0.0);
+        for shape in [AimShape::Circle, AimShape::Cone, AimShape::Creature] {
+            assert_eq!(update_aim(false, shape, at, Vec3::ZERO, Some(10.0)), None, "{shape:?}");
+        }
+    }
+
+    /// 0x00710FEE: the creature's shape has no mark, even with a good aim.
+    #[test]
+    fn game_mode_explore_update_aim_0x00710f80_the_creatures_shape_has_no_mark() {
+        assert_eq!(
+            update_aim(
+                true,
+                AimShape::Creature,
+                Vec3::new(3.0, 0.0, 0.0),
+                Vec3::ZERO,
+                Some(10.0)
+            ),
+            None
+        );
+    }
+
+    /// 0x007110FF: a circle's mark is centred at the aimed point, its height kept, with no direction.
+    #[test]
+    fn game_mode_explore_update_aim_0x00710f80_a_circle_is_centred_at_the_point() {
+        let at = Vec3::new(3.0, 4.0, 2.0);
+        let placed = update_aim(true, AimShape::Circle, at, Vec3::new(1.0, 1.0, 0.0), Some(10.0)).unwrap();
+        assert_eq!(placed.centre, at);
+        assert_eq!(placed.direction, None);
+        assert_eq!(placed.row, RING_CIRCLE);
+    }
+
+    /// 0x007110C6 to 0x007110DB (`Distance2D` 0x0067A000): out of reach only strictly beyond the reach on the ground; at
+    /// the reach, however far above the caster, in reach.
+    #[test]
+    fn game_mode_explore_update_aim_0x00710f80_a_circle_is_out_of_reach_strictly_beyond_it_on_the_ground() {
+        let me = Vec3::new(1.0, 2.0, 0.0);
+        let row = |at: Vec3| update_aim(true, AimShape::Circle, at, me, Some(5.0)).unwrap().row;
+        assert_eq!(
+            row(Vec3::new(4.0, 6.0, 100.0)),
+            RING_CIRCLE,
+            "5 on the ground, high above"
+        );
+        assert_eq!(row(Vec3::new(4.0, 6.5, 0.0)), RING_OUT_OF_REACH);
+        assert_eq!(row(Vec3::new(2.0, 2.0, 0.0)), RING_CIRCLE);
+    }
+
+    /// `ClampReach60` (0x0069F330, at 0x007110B1): a reach above [`crate::combat::ability::MAX_RANGE`] is taken as it.
+    #[test]
+    fn game_mode_explore_update_aim_0x00710f80_the_reach_is_capped_at_60() {
+        let cap = crate::combat::ability::MAX_RANGE;
+        let row = |x: f32| {
+            update_aim(
+                true,
+                AimShape::Circle,
+                Vec3::new(x, 0.0, 0.0),
+                Vec3::ZERO,
+                Some(cap * 2.0),
+            )
+            .unwrap()
+            .row
+        };
+        assert_eq!(row(cap + 1.0), RING_OUT_OF_REACH);
+        assert_eq!(row(cap), RING_CIRCLE);
+    }
+
+    /// 0x0071105B, 0x007110E2 to 0x007110EB: a circle with no ability (a script's request) is never out of reach.
+    #[test]
+    fn game_mode_explore_update_aim_0x00710f80_a_circle_with_no_ability_is_never_out_of_reach() {
+        let placed = update_aim(true, AimShape::Circle, Vec3::new(500.0, 0.0, 0.0), Vec3::ZERO, None).unwrap();
+        assert_eq!(placed.row, RING_CIRCLE);
+    }
+
+    /// 0x00711061, 0x0071112A: a cone is centred at the caster and never out of reach, however far the point.
+    #[test]
+    fn game_mode_explore_update_aim_0x00710f80_a_cone_is_at_the_caster_never_out_of_reach() {
+        let me = Vec3::new(1.0, 2.0, 3.0);
+        let placed = update_aim(true, AimShape::Cone, Vec3::new(500.0, 0.0, 0.0), me, Some(1.0)).unwrap();
+        assert_eq!(placed.centre, me);
+        assert_eq!(placed.row, RING_CONE);
+    }
+
+    /// 0x00711138 to 0x00711164: the cone's direction is the level unit vector from the point to the caster, the
+    /// point's height not counted.
+    #[test]
+    fn game_mode_explore_update_aim_0x00710f80_a_cones_direction_is_level_from_the_point_to_the_caster() {
+        let me = Vec3::new(0.0, 0.0, 0.0);
+        let at = Vec3::new(3.0, 4.0, 20.0);
+        let d = update_aim(true, AimShape::Cone, at, me, None)
+            .unwrap()
+            .direction
+            .unwrap();
+        assert!((d.x + 0.6).abs() < 1e-6 && (d.y + 0.8).abs() < 1e-6, "{d:?}");
+        assert_eq!(d.z, 0.0);
+    }
+
+    /// `Vector3::Normalized` (0x00451A30, at 0x00711159): the point on the caster (within a millimetre on the ground) gives
+    /// the direction (1, 0, 0), not none or zero.
+    #[test]
+    fn game_mode_explore_update_aim_0x00710f80_a_cone_aimed_at_the_caster_points_along_x() {
+        let me = Vec3::new(2.0, 3.0, 0.0);
+        let on_me = update_aim(true, AimShape::Cone, Vec3::new(2.0, 3.0, 5.0), me, None).unwrap();
+        assert_eq!(on_me.direction, Some(Vec3::X));
+        let near = update_aim(true, AimShape::Cone, Vec3::new(2.0005, 3.0, 0.0), me, None).unwrap();
+        assert_eq!(near.direction, Some(Vec3::X));
     }
 }
