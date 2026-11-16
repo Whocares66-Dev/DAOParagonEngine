@@ -2217,6 +2217,254 @@ mod tests {
         }
     }
 
+    /// Scripts that log, in order, each script run and each plot flag asked. "set" sets flag 1 of plot "p" as it runs,
+    /// "yes" answers 1, "no" 0; any other cannot be run. A flag asked is set where a script set it.
+    #[derive(Default)]
+    struct Asks {
+        log: Vec<String>,
+        set: bool,
+    }
+    impl Scripts for Asks {
+        fn run(&mut self, _: &mut World, name: &str, _: u32) -> Result<Option<i32>, String> {
+            self.log.push(format!("run {name}"));
+            match name {
+                "set" => {
+                    self.set = true;
+                    Ok(Some(1))
+                }
+                "yes" => Ok(Some(1)),
+                "no" => Ok(Some(0)),
+                _ => Err("no such script".into()),
+            }
+        }
+        fn plot_flag(&mut self, _: &mut World, plot: &str, flag: i32, _: u32) -> bool {
+            self.log.push(format!("ask {plot} {flag}"));
+            self.set && plot == "p" && flag == 1
+        }
+        fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    /// A line whose condition runs `script` and tests flag 1 of plot "p" against `test` (no plot where `test` is None).
+    fn conditioned(script: &str, test: Option<u8>) -> L {
+        L {
+            condition: C {
+                script: script.into(),
+                plot: if test.is_some() { "p".into() } else { String::new() },
+                flag: 1,
+                test: test.unwrap_or(0),
+                ..C::default()
+            },
+            ..L::default()
+        }
+    }
+
+    /// `IsLineAvailable` (0x007F0D30): a line with no condition, not seen nor used, under [`PASS_LIMIT`] is available.
+    #[test]
+    fn is_line_available_0x007f0d30_a_plain_line_is_available() {
+        let mut world = World::default();
+        let mut scripts = Asks::default();
+        assert!(is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            0,
+            0,
+            &L::default()
+        ));
+        assert!(scripts.log.is_empty(), "no condition, nothing run or asked");
+    }
+
+    /// The condition script's answer (`RunLineConditionScript` 0x007F0420, its AL kept at 0x007F0D84 and ANDed at
+    /// 0x007F0E01): a script answering 0, or one that cannot be run, refuses the line; one answering 1 lets it be.
+    #[test]
+    fn is_line_available_0x007f0d30_a_failed_condition_script_refuses() {
+        let mut world = World::default();
+        for (script, available) in [("yes", true), ("no", false), ("missing", false)] {
+            let mut scripts = Asks::default();
+            let ok = is_line_available(
+                &mut world,
+                &mut scripts,
+                0,
+                &HashSet::new(),
+                0,
+                0,
+                &conditioned(script, None),
+            );
+            assert_eq!(ok, available, "{script}");
+        }
+    }
+
+    /// The plot condition (`PlotConditionHolds` 0x007EF090, ANDed at 0x007F0DFD) with the test made a bool (`TEST AL,AL;
+    /// SETNZ AL` at 0x007F0DAA): a clear flag holds for test 0 and refuses for 1 and 255.
+    #[test]
+    fn is_line_available_0x007f0d30_a_plot_condition_that_fails_refuses() {
+        let mut world = World::default();
+        for (test, available) in [(0, true), (1, false), (255, false)] {
+            let mut scripts = Asks::default();
+            let ok = is_line_available(
+                &mut world,
+                &mut scripts,
+                0,
+                &HashSet::new(),
+                0,
+                0,
+                &conditioned("", Some(test)),
+            );
+            assert_eq!(ok, available, "test {test}");
+        }
+    }
+
+    /// `WasLineSeenInGame` (0x007F0C80) and `WasLineUsedThisConversation` (0x007F05B0), each negated (`SETZ` at 0x007F0DEA
+    /// and 0x007F0DF6) and ANDed in: a Visibility 2 line whose text is seen, or a Visibility 1 line used, is refused.
+    #[test]
+    fn is_line_available_0x007f0d30_a_seen_or_used_line_is_refused() {
+        let mut world = World::default();
+        world.lines_spoken = vec![20];
+        let mut scripts = Asks::default();
+        let seen = L {
+            visibility: 2,
+            text: 20,
+            ..L::default()
+        };
+        assert!(!is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            0,
+            0,
+            &seen
+        ));
+        let used = L {
+            visibility: 1,
+            ..L::default()
+        };
+        assert!(!is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::from([4]),
+            0,
+            4,
+            &used
+        ));
+        assert!(is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::from([4]),
+            0,
+            5,
+            &used
+        ));
+    }
+
+    /// The passed-over count (+0x90, `CMP 0x3E8; SETC BL` at 0x007F0D6B): under [`PASS_LIMIT`] a line may be available, at
+    /// it or past it none is.
+    #[test]
+    fn is_line_available_0x007f0d30_refuses_from_the_pass_limit_on() {
+        let mut world = World::default();
+        let mut scripts = Asks::default();
+        for (passed, available) in [
+            (0, true),
+            (PASS_LIMIT - 1, true),
+            (PASS_LIMIT, false),
+            (PASS_LIMIT + 1, false),
+        ] {
+            let ok = is_line_available(&mut world, &mut scripts, 0, &HashSet::new(), passed, 0, &L::default());
+            assert_eq!(ok, available, "passed {passed}");
+        }
+    }
+
+    /// Every check is asked (the ANDs at 0x007F0DF9..0x007F0E07 follow all the calls): a failing script still has its plot
+    /// asked, and a line refused for the pass limit, or for being seen or used, still runs its script and asks its plot.
+    #[test]
+    fn is_line_available_0x007f0d30_asks_every_check_without_short_circuit() {
+        let mut world = World::default();
+        let mut scripts = Asks::default();
+        assert!(!is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            0,
+            0,
+            &conditioned("no", Some(0))
+        ));
+        assert_eq!(scripts.log, ["run no", "ask p 1"]);
+
+        let mut scripts = Asks::default();
+        let l = conditioned("yes", Some(0));
+        assert!(!is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            PASS_LIMIT,
+            0,
+            &l
+        ));
+        assert_eq!(scripts.log, ["run yes", "ask p 1"], "past the limit");
+
+        world.lines_spoken = vec![20];
+        let mut scripts = Asks::default();
+        let seen = L {
+            visibility: 2,
+            text: 20,
+            ..conditioned("yes", Some(0))
+        };
+        assert!(!is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            0,
+            0,
+            &seen
+        ));
+        assert_eq!(scripts.log, ["run yes", "ask p 1"], "seen");
+
+        let mut scripts = Asks::default();
+        let used = L {
+            visibility: 1,
+            ..conditioned("yes", Some(0))
+        };
+        assert!(!is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::from([0]),
+            0,
+            0,
+            &used
+        ));
+        assert_eq!(scripts.log, ["run yes", "ask p 1"], "used");
+    }
+
+    /// The condition script runs first (0x007F0D79), the plot is asked after (0x007F0DC0): a script that sets the flag the
+    /// plot tests makes the plot condition hold.
+    #[test]
+    fn is_line_available_0x007f0d30_runs_the_script_before_asking_the_plot() {
+        let mut world = World::default();
+        let mut scripts = Asks::default();
+        let l = conditioned("set", Some(1));
+        assert!(is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            0,
+            0,
+            &l
+        ));
+        assert_eq!(scripts.log, ["run set", "ask p 1"]);
+    }
+
     fn npc(children: &[u32]) -> L {
         L {
             children: children.into(),
