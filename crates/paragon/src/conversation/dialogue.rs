@@ -1282,8 +1282,11 @@ pub(crate) struct BarkVoice<'w> {
 
 /// A bark's entry gone (`EndEntry(entry, flag)` 0x006FF020, its conversation's end action run by the caller): the speaker's
 /// voice stopped, its face easing to rest or, with `cancel_fade`, at rest at once (`AnimBase::StopVoice(1, flag)` at
-/// 0x006FF0B0), and the entry gone. The voice bank's unload after it (`SoundManager::UnloadProject`) frees what Paragon
-/// reads per line, so nothing is left to unload.
+/// 0x006FF0B0), and the entry gone. Its line's floaty goes with it (`RemoveFloaty` at 0x006FF080): core's
+/// `FloatyLayer::end_entries`, for each entry no longer there. The voice bank's unload after it
+/// (`SoundManager::UnloadProject` at 0x006FF0DD) frees what Paragon reads per line, so nothing is left to unload.
+/// Left: `SetLookAtTarget(-1, 1)` on the keyed creature and the conversation's +0x2C one (0x006FF10D, 0x006FF12E) undoes
+/// the pair a bark's `PlayLine` sets (0x006FE7F6, 0x006FE808), which Paragon does not set yet: it is ported with it.
 fn end_entry(commands: &mut Commands, voice: &mut BarkVoice<'_>, entity: Entity, cancel_fade: bool) {
     if cancel_fade {
         voice.cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Bark(entity)));
