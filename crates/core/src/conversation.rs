@@ -3634,6 +3634,131 @@ mod tests {
         assert!(scripts.seen.is_empty());
     }
 
+    /// Taking the reply `reply` from an NPC line in `world`, as [`steps_taking`] does: what the conversation's owner 7 runs
+    /// and sets.
+    fn steps_taking_in(world: &mut World, reply: L) -> Vec<Step> {
+        let mut log = Log::default();
+        let npc = L {
+            children: vec![1],
+            ..L::default()
+        };
+        let reply = L { player: true, ..reply };
+        let lines = [Some(npc), Some(reply)];
+        advance(world, &mut log, 7, &lines, &mut HashSet::new(), 0, 0, Some(1), false);
+        log.0
+    }
+
+    /// A reply whose action runs `script` with `parameter`.
+    fn acting_with(script: &str, parameter: i32) -> L {
+        L {
+            action: C {
+                script: script.into(),
+                parameter,
+                ..C::default()
+            },
+            ..L::default()
+        }
+    }
+
+    /// The parameter each script run in `steps` saw.
+    fn parameters_seen(steps: &[Step]) -> Vec<i32> {
+        steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Ran(_, _, globals) => Some(globals.parameter),
+                Step::Set(..) => None,
+            })
+            .collect()
+    }
+
+    /// `GetLineActionScriptParameter` (0x007EFBA0) answers the action struct's 0x3010 dword: `RunLineAction` (0x007F0560)
+    /// leaves it for the action's script, which sees it as it runs, and it stays after.
+    #[test]
+    fn get_line_action_script_parameter_0x007efba0_the_actions_script_sees_its_parameter() {
+        let mut world = World::default();
+        let steps = steps_taking_in(&mut world, acting_with("act", 3));
+        assert_eq!(ran(&steps), [("act".to_string(), 7)]);
+        assert_eq!(parameters_seen(&steps), [3]);
+        assert_eq!(world.conversation_globals.parameter, 3);
+    }
+
+    /// A line without an action struct answers 0 (`JZ` at 0x007EFBE0 to `XOR EAX,EAX` at 0x007EFC19): what an earlier
+    /// line left is overwritten with 0.
+    #[test]
+    fn get_line_action_script_parameter_0x007efba0_a_line_without_an_action_gives_zero() {
+        let mut world = World::default();
+        steps_taking_in(&mut world, acting_with("first", 9));
+        assert_eq!(world.conversation_globals.parameter, 9);
+        let l = L::default();
+        assert_eq!(l.action().parameter(), 0);
+        assert!(steps_taking_in(&mut world, l).is_empty());
+        assert_eq!(world.conversation_globals.parameter, 0);
+    }
+
+    /// An action struct without the parameter field answers ReadDword's default, 0 (stored at 0x007EFBF0): its script
+    /// runs seeing 0, not what an earlier line's action left.
+    #[test]
+    fn get_line_action_script_parameter_0x007efba0_an_action_without_the_field_gives_zero() {
+        let mut world = World::default();
+        steps_taking_in(&mut world, acting_with("first", 9));
+        let steps = steps_taking_in(
+            &mut world,
+            L {
+                action: scripted("second"),
+                ..L::default()
+            },
+        );
+        assert_eq!(ran(&steps), [("second".to_string(), 7)]);
+        assert_eq!(parameters_seen(&steps), [0]);
+        assert_eq!(world.conversation_globals.parameter, 0);
+    }
+
+    /// The whole dword is answered (ReadDword 0x004E4300's EAX, returned as it is at 0x007EFC16): a parameter past 16
+    /// bits is kept and a negative one stays negative.
+    #[test]
+    fn get_line_action_script_parameter_0x007efba0_the_script_sees_the_whole_dword() {
+        let mut world = World::default();
+        for parameter in [0x0001_0005, -2] {
+            let steps = steps_taking_in(&mut world, acting_with("s", parameter));
+            assert_eq!(parameters_seen(&steps), [parameter]);
+            assert_eq!(world.conversation_globals.parameter, parameter);
+        }
+    }
+
+    /// The parameter is the action struct's (`PUSH 0x2FB1` at 0x007EFBB5), not the condition's (0x2FB0): a parameter only
+    /// the condition carries is not the one the action's script sees.
+    #[test]
+    fn get_line_action_script_parameter_0x007efba0_reads_the_action_not_the_condition() {
+        let mut world = World::default();
+        let steps = steps_taking_in(
+            &mut world,
+            L {
+                condition: C {
+                    parameter: 5,
+                    ..C::default()
+                },
+                action: C {
+                    script: "act".into(),
+                    parameter: 2,
+                    ..C::default()
+                },
+                ..L::default()
+            },
+        );
+        assert_eq!(parameters_seen(&steps), [2]);
+        assert_eq!(world.conversation_globals.parameter, 2);
+    }
+
+    /// The parameter is read without the script (0x007EFBA0 reads 0x2FB1 and 0x3010 only): an action naming no script
+    /// still leaves its parameter, and none is run.
+    #[test]
+    fn get_line_action_script_parameter_0x007efba0_an_action_without_a_script_still_gives_its_parameter() {
+        let mut world = World::default();
+        let steps = steps_taking_in(&mut world, acting_with("", -7));
+        assert!(steps.is_empty());
+        assert_eq!(world.conversation_globals.parameter, -7);
+    }
+
     /// Conversation::Start's probe (0x007F2210, PlayLine 0x007F1EF0 with +0x3C = -1): a blank opening with worded replies refuses
     /// the conversation; a blank one with none is spoken (its action run, its own start switches not applied) and the probe goes
     /// on to the line below. Covers 0x007F1F2B (the probe's branch, no switches), 0x007F1F76/0x007F1F82 (passed over), 0x007F2177
