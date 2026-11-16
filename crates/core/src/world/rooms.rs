@@ -1514,6 +1514,73 @@ mod tests {
         assert!(!room_test(&g, &|a, b| pair_blocked(&shut_last, a, b), 1, 3));
     }
 
+    /// 0x00687ECA-0x00687EF9: a target that is there, with an empty connection list (+0xD0) and seen by the origin
+    /// (slot +0x54), passes though every door blocks and no connection leads to it.
+    #[test]
+    fn rooms_connected_for_sight_0x00687ec0_a_seen_unconnected_target_passes_whatever_the_doors() {
+        let g = graph(&[(1, &[3]), (3, &[])], &[(1, &[]), (3, &[])]);
+        assert!(room_test(&g, &|_, _| true, 1, 3));
+        // No connection list at all is as empty.
+        let g = graph(&[(1, &[3]), (3, &[])], &[]);
+        assert!(room_test(&g, &|_, _| true, 1, 3));
+    }
+
+    /// Slot +0x54 (0x005D22E0) counts the room itself as seen: an unconnected room tested against itself passes.
+    #[test]
+    fn rooms_connected_for_sight_0x00687ec0_an_unconnected_room_passes_against_itself() {
+        let g = graph(&[(1, &[])], &[]);
+        assert!(room_test(&g, &|_, _| true, 1, 1));
+    }
+
+    /// 0x00687EE4: a target with connections gets no shortcut though the origin sees it; the walk alone decides.
+    #[test]
+    fn rooms_connected_for_sight_0x00687ec0_a_connected_target_is_left_to_the_walk() {
+        // 1 sees 2, but 2 connects to 5 and nothing leads from 1 to 2.
+        let g = graph(&[(1, &[2]), (2, &[1]), (5, &[])], &[(2, &[5]), (5, &[2])]);
+        assert!(!room_test(&g, &|_, _| false, 1, 2));
+        // A connection from 1 to 2: the walk reaches it, unless its door blocks.
+        let g = graph(&[(1, &[2]), (2, &[1]), (5, &[])], &[(1, &[2]), (2, &[5, 1]), (5, &[2])]);
+        assert!(room_test(&g, &|_, _| false, 1, 2));
+        assert!(!room_test(&g, &|_, _| true, 1, 2));
+    }
+
+    /// 0x00687EF2: an unconnected target the origin does not see goes to the walk, and passes only when it reaches it.
+    #[test]
+    fn rooms_connected_for_sight_0x00687ec0_an_unseen_unconnected_target_needs_the_walk() {
+        let g = graph(&[(1, &[]), (2, &[])], &[]);
+        assert!(!room_test(&g, &|_, _| false, 1, 2));
+        // 1 lists 2 among its connections (2 listing none back): the walk's first step lands on it.
+        let g = graph(&[(1, &[]), (2, &[])], &[(1, &[2])]);
+        assert!(room_test(&g, &|_, _| false, 1, 2));
+        assert!(!room_test(&g, &|_, _| true, 1, 2));
+    }
+
+    /// 0x00687ED5: an id naming no room gets no shortcut, even seen by the origin; the walk reaches it only as a
+    /// connection of a room it walks.
+    #[test]
+    fn rooms_connected_for_sight_0x00687ec0_a_target_the_area_lacks_is_left_to_the_walk() {
+        let g = graph(&[(1, &[9])], &[]);
+        assert!(g.sees(9).is_none());
+        assert!(!room_test(&g, &|_, _| false, 1, 9));
+        let g = graph(&[(1, &[9])], &[(1, &[9])]);
+        assert!(room_test(&g, &|_, _| false, 1, 9));
+        assert!(!room_test(&g, &|_, _| true, 1, 9));
+    }
+
+    /// 0x00687EFC-0x00687F04: the visited list is emptied before each walk, so one test's rooms do not end the next's.
+    #[test]
+    fn rooms_connected_for_sight_0x00687ec0_each_walk_starts_with_nothing_visited() {
+        let g = graph(
+            &[(1, &[2, 3]), (2, &[1, 3]), (3, &[1, 2])],
+            &[(1, &[2]), (2, &[1, 3]), (3, &[2])],
+        );
+        assert!(room_test(&g, &|_, _| false, 1, 3));
+        assert!(room_test(&g, &|_, _| false, 1, 2));
+        assert!(room_test(&g, &|_, _| false, 1, 3));
+        // In the order RoomsSeen asks them, both are in view each time.
+        assert_eq!(rooms_in_view(&g, &|_, _| false, &[1, 1]), vec![1, 2, 3]);
+    }
+
     /// A door with one room unset (-1, registered at 0x00750C19) is found from either side. The exe orders the pair
     /// unsigned (0x0068510F), so -1 is the higher room; the order only makes one key, so it is found either way round.
     #[test]
