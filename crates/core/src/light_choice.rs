@@ -152,8 +152,13 @@ pub fn choose<'a, L: PointLightNode>(
 /// the root (`Math::FastSqrt` 0x0052CFF0, `RSQRTSS` with a Newton step; the exact root here) of the squared distance
 /// (`SUBPS` at 0x0053D44D, the squares summed and stored as a float, 0x0053D472), stored as a float; a distance of
 /// exactly 0 is taken as [`PROBE_LEAST_DISTANCE`] (`TEST AH, 0x44` / `JP` at 0x0053D491, 0x0053D496), any other as it is.
-/// The reciprocal is `RCPSS` with a Newton step (0x0053D4A6-0x0053D4C1), exact here. The room test (0x0053D210) in front
-/// of it is [`nearest_probe`]'s.
+/// The reciprocal is `RCPSS` with a Newton step (0x0053D4A6-0x0053D4C1), exact here.
+///
+/// The room test (0x0053D210) in front of it is [`nearest_probe`]'s, on the one room: a probe that fails it is left out
+/// of the choice, where the exe stores it a score of 0 (0x0053D411) that `ChooseFor` does not count (0x00463FF9). The
+/// second room the exe tries when the first fails (0x0053D400) is left as [`point_light_score`]'s is: -1 from
+/// `ChooseForMoving` (0x00464560), and `ChooseForLevel` (0x00464310) passes one only for an object of flag 0x100000,
+/// read through its slot +0x178 (0x0046437E), which Paragon's level props do not read yet.
 pub fn light_probe_score(place: Vec3, at: Vec3) -> f32 {
     let d = place.distance(at);
     let d = if d == 0.0 { PROBE_LEAST_DISTANCE } else { d };
@@ -421,18 +426,37 @@ mod tests {
         );
     }
 
-    /// `ObjectNodeLightProbe::Score` (0x0053D489-0x0053D49C): only a distance of exactly 0 is divided by in its place
-    /// (1e-5, 0x00AF7D38); a nearer distance than that is divided by as it is, so a probe a hair away outscores one on
-    /// the body and is chosen over it.
+    /// `ObjectNodeLightProbe::Score` (0x0053D489-0x0053D49C): a distance of exactly 0 is divided by as 1e-5 (0x00AF7D38),
+    /// wherever the probe and the body are.
     #[test]
-    fn light_probe_score_0x0053d3e0_only_a_distance_of_zero_takes_the_least() {
+    fn light_probe_score_0x0053d3e0_a_distance_of_zero_divides_by_the_least() {
         assert_eq!(light_probe_score(Vec3::ZERO, Vec3::ZERO), 1.0 / PROBE_LEAST_DISTANCE);
-        let hair = Vec3::new(1e-6, 0.0, 0.0);
+        let place = Vec3::new(7.0, -2.0, 3.5);
+        assert_eq!(light_probe_score(place, place), 1.0 / PROBE_LEAST_DISTANCE);
+    }
+
+    /// `ObjectNodeLightProbe::Score` (the `JP` at 0x0053D494): a distance other than 0 is divided by as it is, one
+    /// below 1e-5 too, so a probe a hair away outscores one on the body and is chosen over it.
+    #[test]
+    fn light_probe_score_0x0053d3e0_a_distance_below_the_least_is_divided_by_as_it_is() {
+        // 2^-20, under 1e-5: its square, root and reciprocal are all exact.
+        let hair = Vec3::new(0.0, 1.0 / 1_048_576.0, 0.0);
         let score = light_probe_score(hair, Vec3::ZERO);
-        assert_eq!(score, 1.0 / hair.distance(Vec3::ZERO));
+        assert_eq!(score, 1_048_576.0);
         assert!(score > 1.0 / PROBE_LEAST_DISTANCE, "{score}");
         let probes = [(Vec3::ZERO, None), (hair, None)];
         assert_eq!(nearest_probe(probes, no_lists, Vec3::ZERO, None), Some(1));
+    }
+
+    /// `ObjectNodeLightProbe::Score` (0x0053D3F4-0x0053D413): a probe failing the room test scores none, so it is not
+    /// chosen even on the body, and with every probe failing none is chosen; one in the body's own room is scored by
+    /// its distance.
+    #[test]
+    fn light_probe_score_0x0053d3e0_a_probe_failing_the_room_test_is_never_chosen() {
+        let probes = [(Vec3::ZERO, Some(5)), (Vec3::new(50.0, 0.0, 0.0), Some(9))];
+        assert_eq!(nearest_probe(probes, no_lists, Vec3::ZERO, Some(9)), Some(1));
+        assert_eq!(nearest_probe(probes, no_lists, Vec3::ZERO, Some(5)), Some(0));
+        assert_eq!(nearest_probe(probes, no_lists, Vec3::ZERO, Some(7)), None);
     }
 
     /// A subset a cut set on the model (`SetModelPlace` 0x007CF450) is the one it is shaded by, -1 none; with none set
