@@ -1786,6 +1786,50 @@ mod tests {
         assert_eq!(b.create_ids.len(), b.create_symbols.len());
     }
 
+    /// 0x007647E0: a show marks the floaty shown (+0x18): staying on screen it is not shown again, and leaving the screen
+    /// it is hidden once (`Floaty::Update` 0x00764820's checks of +0x18).
+    #[test]
+    fn show_0x007647e0_marks_the_floaty_shown() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let on = Still { shows: true };
+        layer.pass(0.1, &on);
+        let id = layer.pass(0.1, &on).show_ids[0];
+        for _ in 0..3 {
+            assert!(layer.pass(0.1, &on).show_ids.is_empty(), "already shown");
+        }
+        let off = Still { shows: false };
+        assert_eq!(layer.pass(0.1, &off).hide_ids, [id], "shown, so hidden");
+        assert!(layer.pass(0.1, &off).hide_ids.is_empty());
+    }
+
+    /// `OffscreenIndicatorFloaty::Update` (0x00765210) shows through the same mark: an arrow that keeps showing is shown once.
+    #[test]
+    fn show_0x007647e0_an_arrow_is_shown_once() {
+        let mut layer = FloatyLayer::default();
+        layer.signal_damage(3, false);
+        let scene = Still { shows: true };
+        let id = layer.pass(0.1, &scene).create_ids[0];
+        assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
+        for _ in 0..3 {
+            assert!(layer.pass(0.1, &scene).show_ids.is_empty(), "already shown");
+        }
+    }
+
+    /// 0x007647E4-0x007647ED: each show queues the floaty's own id (+0x14), after those already queued, once a show: a
+    /// floaty hidden and shown again is queued again.
+    #[test]
+    fn show_0x007647e0_queues_its_own_id_each_show() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        layer.show_floaty_icon(7, "PlotGiver");
+        let on = Still { shows: true };
+        let made = layer.pass(0.1, &on).create_ids;
+        assert_eq!(layer.pass(0.1, &on).show_ids, made, "each its own id, in order");
+        layer.pass(0.1, &Still { shows: false });
+        assert_eq!(layer.pass(0.1, &on).show_ids, made, "shown again, queued again");
+    }
+
     /// Gives `owner` `n` plain message floaties (style 0), each made.
     fn messages(layer: &mut FloatyLayer, owner: u32, n: usize) {
         for i in 0..n {
