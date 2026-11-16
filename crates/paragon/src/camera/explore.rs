@@ -304,6 +304,13 @@ pub(crate) fn place(
     // FlagSteeringReset sets the byte 0x00C371B8, which nothing clears (a reference scan: the writer and one reader), and while
     // it is set `PlayerSteering::UpdateDirection` (0x00763CD0, at 0x00763E5B) skips the idle leader's turn to the camera's way
     // (0x00763FFA): ported in movement/steer.rs (`steering_reset`), the turn gone from the first explore entered.
+    // The party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80): the reset's and the
+    // update's.
+    let collected = paragon_core::camera::collect_active_party_members(&world.0);
+    let members: Vec<(paragon_core::math::Vec3, bool)> = collected
+        .iter()
+        .filter_map(|&(m, selected)| Some((world.0.get(m)?.position, selected)))
+        .collect();
     for target in waiting.drain(..) {
         match target {
             // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0): the rule is
@@ -315,7 +322,7 @@ pub(crate) fn place(
             CameraTarget::ClearPullIn => game.clear_pull_in(), // CALL ClearPullIn 0x006C2350 at 0x006C289E
             // Reset behind the creature when it is new (an area entered), `Camera::target_entered`.
             CameraTarget::Entered => {
-                game.target_entered(at.rotation.to_euler(EulerRot::ZYX).0, tall);
+                game.target_entered(at.rotation.to_euler(EulerRot::ZYX).0, tall, &members);
                 resets.write(CameraReset);
             }
         }
@@ -343,14 +350,8 @@ pub(crate) fn place(
         .iter()
         .next()
         .map_or(Vec2::new(1920.0, 1080.0), |w| Vec2::new(w.width(), w.height()));
-    // The party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80).
-    let collected = paragon_core::camera::collect_active_party_members(&world.0);
     let party: Vec<u32> = collected.iter().map(|&(m, _)| m).collect();
     let controlled = paragon_core::controlled(&world.0);
-    let members: Vec<(paragon_core::math::Vec3, bool)> = collected
-        .iter()
-        .filter_map(|&(m, selected)| Some((world.0.get(m)?.position, selected)))
-        .collect();
     // The hostile targets are only the tactical view's (`TacticalStep` returns before them otherwise).
     let hostile_targets = if game.setting > -1.0 {
         Vec::new()

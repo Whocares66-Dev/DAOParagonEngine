@@ -124,6 +124,9 @@ const PAN_MIN_SQ: f32 = 1e-6;
 /// The squared distance a member must be nearer than for `PullToParty` to choose it over member 0 (the float 65505 at
 /// 0x00B07ECC, stored at 0x0076FE4E).
 const NEAREST_START: f32 = 65505.0;
+/// The step `ResetBehind` (0x00770FF0) gives the party's height ease (`EaseTacticalHeight` 0x00770030), seconds: the float
+/// 65505 at 0x00B07ECC, loaded at 0x00771030; it closes any gap at once.
+const RESET_HEIGHT_STEP: f32 = 65505.0;
 /// The time the party's height ease closes the gap over (0x00C0E03C).
 pub const PARTY_EASE: f32 = 0.33;
 /// `EaseTacticalHeight`'s least gap (the `1e-06` at 0x00B1D930, compared at 0x007701BC): a party height nearer its goal
@@ -1274,8 +1277,9 @@ impl Camera {
 
     /// Reset behind the creature when it is new (an area entered; `ResetBehind` 0x007EE9A0, `TurnBehind` 0x007EE880 for the
     /// yaw, `SetTarget` 0x007EE840 having told a new creature from a switch of control): the yaw behind its `facing` (radians about z), the pitch
-    /// lerp(45, the close pitch, the setting's normalised zoom), no pan; the zoom kept. `tall` is the creature's height.
-    pub fn target_entered(&mut self, facing: f32, tall: f32) {
+    /// lerp(45, the close pitch, the setting's normalised zoom), no pan; the zoom kept. `tall` is the creature's height,
+    /// `members` the active party with each one's selection (`CollectActivePartyMembers` 0x00770E80, [`collect_active_party_members`]).
+    pub fn target_entered(&mut self, facing: f32, tall: f32, members: &[(Vec3, bool)]) {
         let forward = [-facing.sin(), facing.cos()];
         self.yaw = (-forward[1]).atan2(-forward[0]);
         // `SetPitchFromZoom` (0x0076F550, the reset's 0x00770FFD): from the setting's normalised zoom, not the eased one.
@@ -1292,10 +1296,13 @@ impl Camera {
         // `BeginFocusEase` 0x007707D0 clears them, for a far target).
         self.clear_pull_in();
         self.placed = None;
-        // The explore reset passes a step of 65505 s to the party's height (0x00770FF0, 0x00B07ECC): it snaps, and only in
-        // the tactical view: the view flag (+0x90) not 1 skips the call (JNZ 0x00771025), the height (+0xE8) staying as it was.
+        // `SetCollisionMode(0, true)` (0x00771010): its clear is the call above; the mode it writes is not kept here, as
+        // the pull-in runs only after the explore update has written its own (`UpdateCollisionMode`, 0x0077151E).
+        // The explore reset passes a step of 65505 s to the party's height with the active party (0x00771027..0x00771041):
+        // it snaps to the party's, and only in the tactical view: the view flag (+0x90) not 1 skips the call (JNZ
+        // 0x00771025), the height (+0xE8) staying as it was, as it does with no members.
         if self.tactical_view {
-            self.party_z = None;
+            self.step_party_height(members, RESET_HEIGHT_STEP);
         }
     }
 
@@ -6884,7 +6891,7 @@ mod tests {
             pitch: 0.3,
             ..Camera::default()
         };
-        cam.target_entered(0.0, 1.8);
+        cam.target_entered(0.0, 1.8, &[]);
         let want = degrees_to_radians(0.5 * TACTICAL_PITCH + 0.5 * RESET_PITCH);
         assert!((cam.far_pitch - want).abs() < 1e-6);
     }
@@ -7738,7 +7745,7 @@ mod tests {
             far_pitch: 2.0,
             ..Camera::default()
         };
-        cam.target_entered(0.0, 1.75);
+        cam.target_entered(0.0, 1.75, &[]);
         cam
     }
 
@@ -7898,7 +7905,7 @@ mod tests {
     fn camera_controller_explore_0x0076f890_a_close_reset_keeps_the_0_to_ease() {
         let party = [(Vec3::new(0.0, 0.0, 10.0), true)];
         let mut close = Camera::default();
-        close.target_entered(0.0, 1.75);
+        close.target_entered(0.0, 1.75, &party);
         assert_eq!(close.party_z, Some(0.0));
         close.step_party_height(&party, 1.0 / 60.0);
         assert!(close.party_z.unwrap() < 10.0);
@@ -7906,28 +7913,123 @@ mod tests {
             tactical_view: true,
             ..Camera::default()
         };
-        tactical.target_entered(0.0, 1.75);
+        tactical.target_entered(0.0, 1.75, &party);
         tactical.step_party_height(&party, 1.0 / 60.0);
         assert_eq!(tactical.party_z, Some(10.0));
     }
 
-    /// `ResetBehind` (0x00770FF0): the party's height snaps only in the tactical view (the flag test, 0x00771025); in
-    /// the close view it stays as it was.
+    /// `ResetBehind` (0x00770FF0): outside the tactical view (+0x90 not 1, JNZ 0x00771025) `EaseTacticalHeight` is not
+    /// called and the party's height stays as it was, a party far from it notwithstanding.
     #[test]
-    fn reset_behind_snaps_the_party_height_only_in_the_tactical_view() {
-        /// Fixture: a party height under way.
-        const FIXTURE_PARTY_Z: Option<f32> = Some(3.0);
-        /// Fixture: the creature's height.
-        const FIXTURE_TALL: f32 = 1.75;
+    fn reset_behind_0x00770ff0_keeps_the_party_height_outside_the_tactical_view() {
+        let party = [(Vec3::new(0.0, 0.0, 10.0), true)];
         let mut cam = Camera {
-            party_z: FIXTURE_PARTY_Z,
+            party_z: Some(3.0),
             ..Camera::default()
         };
-        cam.target_entered(0.0, FIXTURE_TALL);
-        assert_eq!(cam.party_z, FIXTURE_PARTY_Z);
-        cam.tactical_view = true;
-        cam.target_entered(0.0, FIXTURE_TALL);
-        assert_eq!(cam.party_z, None);
+        cam.target_entered(0.0, 1.75, &party);
+        assert_eq!(cam.party_z, Some(3.0));
+    }
+
+    /// `ResetBehind` (0x00771027..0x00771041): in the tactical view the party's height is eased with a step of 65505 s,
+    /// so it is on the party's goal at once, before any frame's step.
+    #[test]
+    fn reset_behind_0x00770ff0_snaps_the_party_height_in_the_tactical_view() {
+        let party = [(Vec3::new(0.0, 0.0, 10.0), true), (Vec3::new(2.0, 0.0, 4.0), false)];
+        let goal = party_height(&party).unwrap();
+        let mut cam = Camera {
+            tactical_view: true,
+            party_z: Some(3.0),
+            ..Camera::default()
+        };
+        cam.target_entered(0.0, 1.75, &party);
+        let z = cam.party_z.unwrap();
+        assert!((z - goal).abs() < 1e-5, "{z} against {goal}");
+    }
+
+    /// `ResetBehind` in the tactical view with no active party (`CollectActivePartyMembers` 0x00770E80 empty):
+    /// `EaseTacticalHeight` (0x00770030) has no goal and leaves the height as it was.
+    #[test]
+    fn reset_behind_0x00770ff0_keeps_the_party_height_with_no_members() {
+        let mut cam = Camera {
+            tactical_view: true,
+            party_z: Some(3.0),
+            ..Camera::default()
+        };
+        cam.target_entered(0.0, 1.75, &[]);
+        assert_eq!(cam.party_z, Some(3.0));
+    }
+
+    /// `ResetBehind` (0x00770FF6 -> `CameraControllerBase::ResetBehind` 0x007EE9A0 -> `TurnBehind` 0x007EE880): the yaw
+    /// puts the camera behind the creature, its way out from the creature the opposite of the creature's forward.
+    #[test]
+    fn reset_behind_0x00770ff0_turns_the_yaw_behind_the_creature() {
+        for facing in [0.0f32, 1.0, -2.0, 3.0] {
+            let mut cam = Camera {
+                yaw: 0.4,
+                ..Camera::default()
+            };
+            cam.target_entered(facing, 1.75, &[]);
+            let forward = (-facing.sin(), facing.cos());
+            assert!((cam.yaw.cos() + forward.0).abs() < 1e-5, "facing {facing}");
+            assert!((cam.yaw.sin() + forward.1).abs() < 1e-5, "facing {facing}");
+        }
+    }
+
+    /// `ResetBehind` (0x00771004 -> `ClearPan` 0x0076EC00): the pan, its height and a grab's drag offset are zeroed.
+    #[test]
+    fn reset_behind_0x00770ff0_clears_the_pan() {
+        let mut cam = Camera {
+            pan: Vec2::new(3.0, -2.0),
+            pan_rise: 1.5,
+            grab: Some(([100, 50], Vec2::new(1.0, 1.0))),
+            ..Camera::default()
+        };
+        cam.target_entered(0.0, 1.75, &[]);
+        assert_eq!(cam.pan, Vec2::ZERO);
+        assert_eq!(cam.pan_rise, 0.0);
+        assert_eq!(cam.grab, Some(([100, 50], Vec2::ZERO)));
+    }
+
+    /// `ResetBehind` (0x0077100C..0x00771010, `CameraRig::SetCollisionMode(0, true)` 0x006C2890 -> `ClearPullIn`
+    /// 0x006C2350): the pull-in (+0x34) and its release speed (+0x38) are zeroed.
+    #[test]
+    fn reset_behind_0x00770ff0_clears_the_pull_in() {
+        let mut cam = Camera {
+            pull: 2.0,
+            release: 7.0,
+            ..Camera::default()
+        };
+        cam.target_entered(0.0, 1.75, &[]);
+        assert_eq!((cam.pull, cam.release), (0.0, 0.0));
+    }
+
+    /// `ResetBehind` (0x00770FF0): none of its calls writes the zoom: the setting and the eased zoom stay as they were.
+    #[test]
+    fn reset_behind_0x00770ff0_keeps_the_zoom() {
+        let mut cam = Camera {
+            zoom: 0.3,
+            setting: -0.6,
+            ..Camera::default()
+        };
+        cam.target_entered(0.0, 1.75, &[]);
+        assert_eq!((cam.zoom, cam.setting), (0.3, -0.6));
+    }
+
+    /// `ResetBehind` (PUSH 0x1 at 0x00771015 -> `UpdateRoofFade` 0x0076F5A0): with the reset the fade lands on the test's
+    /// answer at once, a fade under way toward it included, rather than over [`ROOF_FADE`].
+    #[test]
+    fn reset_behind_0x00770ff0_sets_the_roof_fade_at_once() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, false, ROOF_FADE / 4.0);
+        assert!(fade.value > 0.0 && fade.value < 1.0, "{}", fade.value);
+        fade.follow(true, true, 0.0);
+        assert_eq!(fade.value, 0.0);
+        let mut fade = RoofFade::default();
+        fade.follow(false, true, 0.0);
+        assert_eq!(fade.value, 1.0);
+        fade.follow(true, true, 0.0);
+        assert_eq!(fade.value, 0.0);
     }
 
     /// `GameModeExplore::HandleMessage_CameraZoomInMessage` (0x0070BD70 over `AddWheelZoomIn` 0x007EDB60, the ADD at
@@ -9546,7 +9648,7 @@ mod camera_tests {
             height_ramp: Some(RAMP),
             ..Camera::default()
         };
-        camera.target_entered(0.0, TALL);
+        camera.target_entered(0.0, TALL, &[]);
         assert_eq!(camera.easing, Some(EASE));
         assert_eq!(camera.height_ramp, Some(RAMP));
     }
