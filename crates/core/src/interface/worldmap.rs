@@ -3934,6 +3934,94 @@ mod tests {
         );
     }
 
+    /// `WorldMap::LoadMapResources` 0x00701990: each listed map is pushed in the order listed (0x00701B36), its pins in
+    /// their file's order: made objects, the maps' ids and their pins keep those orders.
+    #[test]
+    fn load_map_resources_0x00701990_makes_the_maps_in_the_order_listed() {
+        let mut w = World::default();
+        let mut two = loaded("two.map", "wm_two", "", "p_two_a");
+        two.pins.push(fixture_pin("p_two_b", "b"));
+        w.add_world_maps(vec![
+            loaded("zed.map", "wm_zed", "", "p_zed"),
+            two,
+            loaded("alpha.map", "wm_alpha", "", "p_alpha"),
+        ]);
+        let wm = &w.interface.world_map;
+        let names: Vec<_> = wm.maps.values().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["zed.map", "two.map", "alpha.map"]);
+        let two = wm.map_tagged("wm_two").unwrap();
+        let pins: Vec<_> = wm.maps[&two].pins.iter().map(|p| wm.pins[p].def.tag.as_str()).collect();
+        assert_eq!(pins, ["p_two_a", "p_two_b"]);
+    }
+
+    /// `WorldMap::LoadMapResources` 0x00701990 merges the loaded maps (MergeLoadedMaps 0x00701550, called at 0x00701BD6)
+    /// before they are objects: a merged child is no map by its tag, and its pins are found on its parent.
+    #[test]
+    fn load_map_resources_0x00701990_merges_the_maps_before_making_them() {
+        let mut w = World::default();
+        w.add_world_maps(vec![
+            loaded("add.map", "wm_add", "base", "p_add"),
+            loaded("base.map", "wm_base", "", "p_base"),
+        ]);
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.maps.len(), 1);
+        assert_eq!(wm.map_tagged("wm_add"), None);
+        assert!(w.by_tag("wm_add", 0).is_none());
+        let base = wm.map_tagged("wm_base").unwrap();
+        let add = w.by_tag("p_add", 0).unwrap();
+        assert_eq!(wm.pin_tagged(base, "p_add"), Some(add));
+        assert_eq!(wm.pins[&add].map, base);
+    }
+
+    /// `WorldMap::LoadMapResources` 0x00701990: the FadeMap (+0x88, Set at 0x00701B88) is the map whose resource name is
+    /// "fade_map.map" by the wide-string == (0x00701B58), exactly: another case, or the tag, is not it.
+    #[test]
+    fn load_map_resources_0x00701990_the_fade_map_is_the_resource_named_so() {
+        use crate::interface::panels::fademap::map_for_fading;
+        let mut w = World::default();
+        w.add_world_maps(vec![
+            loaded("Fade_Map.map", "wm_case", "", "p_case"),
+            loaded("other.map", "fade_map", "", "p_tag"),
+        ]);
+        assert!(map_for_fading(&w.interface.world_map).is_none());
+        let mut w = World::default();
+        w.add_world_maps(vec![
+            loaded("other.map", "fade_map", "", "p_tag"),
+            loaded("fade_map.map", "cir_fade", "", "p_fade"),
+        ]);
+        let fade = map_for_fading(&w.interface.world_map).expect("the map of fade_map.map");
+        assert_eq!(fade.tag, "cir_fade");
+    }
+
+    /// `WorldMap::LoadMapResources` 0x00701990 → `ResolveMapConnections` 0x00700E60 (0x00701BDD, after the merge): a trail is
+    /// linked to the two pins of its map whose tags are its ends, compared exactly (0x007C6072), so a child's trail to its
+    /// parent's pin is walked by the route; a trail whose end differs in case joins nothing and there is no route.
+    #[test]
+    fn load_map_resources_0x00701990_links_merged_trails_to_the_pins() {
+        for (end, expected) in [("p_base", vec![(4.0, 5.0), (6.0, 7.0)]), ("P_BASE", Vec::new())] {
+            let mut add = loaded("add.map", "wm_add", "base", "p_add");
+            add.trails = vec![TrailDef {
+                pins: (end.into(), "p_add".into()),
+                points: vec![(4, 5), (6, 7)],
+            }];
+            let mut w = World::default();
+            w.add_world_maps(vec![loaded("base.map", "wm_base", "", "p_base"), add]);
+            let base = w.interface.world_map.map_tagged("wm_base").unwrap();
+            let (from, to) = (w.by_tag("p_base", 0).unwrap(), w.by_tag("p_add", 0).unwrap());
+            let wm = &mut w.interface.world_map;
+            wm.primary = base;
+            wm.maps.get_mut(&base).unwrap().player = from;
+            wm.travel.destination = to;
+            let cells = vec![
+                Value::Object(OBJECT_INVALID),
+                Value::String("".into()),
+                Value::String("".into()),
+            ];
+            assert!(start_travelling(&mut w, cells, 3).is_ok(), "{end}");
+            assert_eq!(w.interface.world_map.maps[&base].after, expected, "{end}");
+        }
+    }
+
     /// 0x00700F91: the resource name (+0x150) is compared, not the tag: a parent that is a map's tag finds nothing.
     #[test]
     fn find_loaded_map_by_name_0x00700f50_compares_the_resource_name_not_the_tag() {
