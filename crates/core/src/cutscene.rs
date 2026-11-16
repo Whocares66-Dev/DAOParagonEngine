@@ -790,6 +790,45 @@ pub fn strips_with_no_entry(has_pose: bool, pose_humanoid: bool, plays_humanoid:
     has_pose && pose_humanoid && plays_humanoid == Some(false)
 }
 
+/// The pose loop a stripped follower with no table 289 entry plays: the literal `L"pause"` at 0x00B23674, which
+/// `ApplyFollowerAniHack` (0x007E3621) assigns to the loop's name (+0x478).
+pub const FOLLOWER_ANI_HACK_DEFAULT_IDLE: &str = "pause";
+
+/// What `ApplyFollowerAniHack` does to an actor it strips: which of its actions it takes off the list, and the loop it plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FollowerAniHack {
+    /// For each action in the list's order, whether it is taken off (`RemoveAt` 0x004A62E0 at 0x007E35E6).
+    pub removed: Vec<bool>,
+    /// The pose loop's name (+0x478, 0x007E3641): the entry's `IdleAnimation`, else [`FOLLOWER_ANI_HACK_DEFAULT_IDLE`].
+    pub idle: String,
+}
+
+/// `EC::Cutscene::Actor::ApplyFollowerAniHack` (0x007E33C0), at the end of `Actor::Bind`: an actor whose creature has an entry
+/// in table 289 (`entry`, `FindFollowerAniHackEntry` 0x007E2210), or that [`strips_with_no_entry`] (0x007E340E-0x007E3456),
+/// is stripped; else nothing changes (None). A stripped actor loses each animation action (type 4, 0x007E34B6) its entry
+/// does not keep ([`AniHack::keeps`], 0x007E34F3-0x007E35A3), every one where it has no entry, and plays the entry's idle,
+/// or `pause` with none (0x007E361D-0x007E3647); its pose timer is [`PoseTimer::strip`]ped. `animation_clips` gives each
+/// action in the list's order: its clip file for an animation action, None for any other.
+pub fn apply_follower_ani_hack(
+    entry: Option<&AniHack>,
+    has_pose: bool,
+    pose_humanoid: bool,
+    plays_humanoid: Option<bool>,
+    animation_clips: impl IntoIterator<Item = Option<String>>,
+) -> Option<FollowerAniHack> {
+    if entry.is_none() && !strips_with_no_entry(has_pose, pose_humanoid, plays_humanoid) {
+        return None;
+    }
+    let removed = animation_clips
+        .into_iter()
+        .map(|clip| clip.is_some_and(|c| !entry.is_some_and(|e| e.keeps(&c))))
+        .collect();
+    let idle = entry
+        .map_or(FOLLOWER_ANI_HACK_DEFAULT_IDLE, |e| e.idle.as_str())
+        .to_owned();
+    Some(FollowerAniHack { removed, idle })
+}
+
 /// A vertex of a curve (`EC::Cutscene::Curve`, `GetVertexTime`/`GetVertexValue` 0x007D02C0/0x007D0310): its time and value,
 /// the transition to the next (0 bezier, 1 linear, 2 step) and the bezier's two controls as (time, value).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -4971,6 +5010,178 @@ mod tests {
         assert!(!strips_with_no_entry(true, true, None));
         assert!(!strips_with_no_entry(false, true, Some(false)));
         assert!(!strips_with_no_entry(true, false, Some(false)));
+    }
+
+    /// Fixture: a table 289 entry keeping `exact` (its AllowedList name), any clip under `prefix*`, and idling on `idle`.
+    fn hack_entry(exact: &str, prefix: &str, idle: &str) -> AniHack {
+        let mut hack = AniHack::default();
+        hack.add(exact);
+        hack.add(&format!("{prefix}*"));
+        hack.idle = idle.to_owned();
+        hack
+    }
+
+    /// Fixture: the actions' clips as `apply_follower_ani_hack` takes them, None for an action that is not an animation.
+    fn clips(list: &[Option<&str>]) -> Vec<Option<String>> {
+        list.iter().map(|c| c.map(str::to_owned)).collect()
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0): an entry found (0x007E3403) strips the actor whatever its pose flags.
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_strips_an_actor_with_an_entry_whatever_its_pose() {
+        let entry = hack_entry("a", "b", "idle");
+        let hack = apply_follower_ani_hack(Some(&entry), false, false, None, clips(&[Some("x.ani")]));
+        assert_eq!(hack.map(|h| h.removed), Some(vec![true]));
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0): with no entry, only an actor with a pose (+0x450), PoseHumanoid (+0x451) and an
+    /// appearance whose PlayHumanoidAnimations is clear is stripped (0x007E340E-0x007E3456); else nothing changes.
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_strips_with_no_entry_only_a_humanoid_pose_that_plays_none() {
+        let list = || clips(&[Some("x.ani")]);
+        assert!(apply_follower_ani_hack(None, true, true, Some(false), list()).is_some());
+        assert_eq!(apply_follower_ani_hack(None, false, true, Some(false), list()), None);
+        assert_eq!(apply_follower_ani_hack(None, true, false, Some(false), list()), None);
+        assert_eq!(
+            apply_follower_ani_hack(None, true, true, None, list()),
+            None,
+            "no appearance (-1)"
+        );
+        assert_eq!(apply_follower_ani_hack(None, true, true, Some(true), list()), None);
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0): with no entry, every animation action (type 4, 0x007E34B6) is removed
+    /// (0x007E34ED to `RemoveAt` 0x007E35E6), and no action of another type.
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_with_no_entry_removes_every_animation() {
+        let hack = apply_follower_ani_hack(
+            None,
+            true,
+            true,
+            Some(false),
+            clips(&[Some("a.ani"), None, Some("cs_b.ani")]),
+        );
+        assert_eq!(hack.unwrap().removed, vec![true, false, true]);
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip is exactly an allowed name, lower-cased with
+    /// `.ani` (`StringList::Contains` 0x004C5B30 at 0x007E34FA, a case-sensitive compare).
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_keeps_an_exact_allowed_clip() {
+        let entry = hack_entry("MH.Wave", "zz", "idle");
+        let hack = apply_follower_ani_hack(
+            Some(&entry),
+            false,
+            false,
+            None,
+            clips(&[Some("mh.wave.ani"), Some("MH.Wave.ani"), Some("mh.wave")]),
+        );
+        assert_eq!(hack.unwrap().removed, vec![false, true, true]);
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip begins with one of its prefixes in any case
+    /// (`substr` + `EqualsNoCase` 0x004C0A50, 0x007E3581-0x007E3596); a clip shorter than the prefix does not match (0x007E3574),
+    /// nor one holding it further in.
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_keeps_a_clip_under_a_prefix_in_any_case() {
+        let entry = hack_entry("zz", "cs_", "idle");
+        let hack = apply_follower_ani_hack(
+            Some(&entry),
+            false,
+            false,
+            None,
+            clips(&[Some("CS_shale.ani"), Some("cs"), Some("x_cs_a.ani")]),
+        );
+        assert_eq!(hack.unwrap().removed, vec![false, true, true]);
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0): with an entry, every other animation is removed (0x007E35DB to `RemoveAt`), and the
+    /// actions of other types and the kept ones stay, in their order.
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_with_an_entry_removes_the_rest_of_the_animations() {
+        let entry = hack_entry("wave", "cs_", "idle");
+        let hack = apply_follower_ani_hack(
+            Some(&entry),
+            false,
+            false,
+            None,
+            clips(&[
+                Some("other.ani"),
+                None,
+                Some("cs_a.ani"),
+                Some("wave.ani"),
+                Some("more.ani"),
+            ]),
+        );
+        assert_eq!(hack.unwrap().removed, vec![true, false, false, false, true]);
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0): the stripped actor's loop (+0x478) is its entry's IdleAnimation, else `pause`
+    /// (0x00B23674, 0x007E361D-0x007E3647).
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_plays_the_entry_idle_else_pause() {
+        let entry = hack_entry("a", "b", "fidget");
+        let with = apply_follower_ani_hack(Some(&entry), false, false, None, clips(&[]));
+        assert_eq!(with.unwrap().idle, "fidget");
+        let without = apply_follower_ani_hack(None, true, true, Some(false), clips(&[]));
+        assert_eq!(without.unwrap().idle, FOLLOWER_ANI_HACK_DEFAULT_IDLE);
+    }
+
+    /// Fixture: a pose timer mid-transition, every field set.
+    fn posed_timer() -> PoseTimer {
+        PoseTimer {
+            pose: Some(4),
+            previous: Some(2),
+            start: 1.5,
+            length: 2.0,
+            rate: 0.5,
+            offset: 3.0,
+            entering: true,
+            transition: true,
+            stripped: false,
+        }
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0): a stripped actor has no pose and none before (+0x454, +0x458 = -1, 0x007E360C,
+    /// 0x007E3612), and its entering and transition clips are emptied (0x007E366B, 0x007E367B).
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_clears_the_poses_and_the_clips() {
+        let mut timer = posed_timer();
+        timer.strip();
+        assert_eq!((timer.pose, timer.previous), (None, None));
+        assert_eq!((timer.entering_clip(), timer.transition_clip()), (None, None));
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0): the length (+0x4D0) and start (+0x4D8) are 0 and the rate (+0x4D4) 1.0, whatever the
+    /// file's PoseSpeed (0x007E3680-0x007E3690).
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_zeroes_the_length_and_start_and_plays_at_rate_one() {
+        let mut timer = posed_timer();
+        timer.strip();
+        assert_eq!((timer.length, timer.start, timer.rate), (0.0, 0.0, HACKED_POSE_RATE));
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0) sets +0x4DF (0x007E345C), so the bind's `UpdatePoseTransition` (0x007CE490, the test
+    /// at 0x007CE4E4) names no entering or transition clip and leaves the length, the start and the record's time, even
+    /// where the record's pose differs.
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_marks_the_actor_so_the_bind_names_no_transition() {
+        let mut timer = posed_timer();
+        timer.strip();
+        assert!(timer.stripped);
+        let mut record = PoseRecord { pose: 7, time: 5.0 };
+        timer.update_pose_transition(Some(&mut record));
+        assert!(!timer.entering && !timer.transition);
+        assert_eq!((timer.length, timer.start), (0.0, 0.0));
+        assert_eq!(record, PoseRecord { pose: -1, time: 5.0 });
+    }
+
+    /// `ApplyFollowerAniHack` (0x007E33C0) does not write the loop's offset (+0x4CC): the participant's last loop time stands.
+    #[test]
+    fn apply_follower_ani_hack_0x007e33c0_keeps_the_loop_offset() {
+        let mut timer = posed_timer();
+        timer.strip();
+        assert_eq!(timer.offset, 3.0);
     }
 }
 

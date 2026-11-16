@@ -401,7 +401,7 @@ fn ani_hacks(install: &daolib_sys::Index) -> HashMap<String, AniHack> {
     hacks
 }
 
-use paragon_core::cutscene::strips_with_no_entry;
+use paragon_core::cutscene::apply_follower_ani_hack;
 use paragon_core::cutscene::{AniHack, letterbox};
 
 /// An animation's row by its AnimName, for the hack's idle: the clip of the creature's own trees (the actor's tree name
@@ -2822,12 +2822,17 @@ fn prepare(
                 .and_then(|c| c.number())
                 .is_some_and(|p| p != 0.0)
         });
-        let stripping = entry.is_some()
-            || strips_with_no_entry(
-                playing.cut.actors[i].pose.is_some(),
-                playing.cut.actors[i].pose_humanoid,
-                plays_humanoid,
-            );
+        let hack = apply_follower_ani_hack(
+            entry,
+            playing.cut.actors[i].pose.is_some(),
+            playing.cut.actors[i].pose_humanoid,
+            plays_humanoid,
+            playing.cut.actors[i].actions.iter().map(|x| {
+                (x.kind_type == ANIMATION)
+                    .then(|| install.0.tree_node_clip(&tree_name, &x.animation).unwrap_or_default())
+            }),
+        );
+        let stripping = hack.is_some();
         if stripping && !acted.state.pose.stripped {
             // `ApplyFollowerAniHack` (0x007E33C0, at 0x007E3CED) runs before the bind's `UpdatePoseTransition` (0x007E3CF4):
             // the transition is made again from the record as the bind found it, with +0x4DF set.
@@ -2840,14 +2845,11 @@ fn prepare(
                 *record = found;
             }
         }
-        if stripping {
+        if let Some(hack) = &hack {
             playing.plain = None;
-            for x in &mut playing.cut.actors[i].actions {
-                if x.kind_type == ANIMATION {
-                    let clip = install.0.tree_node_clip(&tree_name, &x.animation).unwrap_or_default();
-                    if !entry.is_some_and(|e| e.keeps(&clip)) {
-                        x.kind_type = STRIPPED;
-                    }
+            for (x, &removed) in playing.cut.actors[i].actions.iter_mut().zip(&hack.removed) {
+                if removed {
+                    x.kind_type = STRIPPED;
                 }
             }
         }
@@ -2916,9 +2918,9 @@ fn prepare(
                 None => warn!("cutscene {}: {tree_name} has no {}", playing.name, x.animation),
             }
         }
-        if stripping {
+        if let Some(hack) = &hack {
             // Its pose gives way to the entry's IdleAnimation, `pause` with none (0x007E360C-0x007E3647).
-            let idle = entry.map_or("pause", |e| e.idle.as_str());
+            let idle = hack.idle.as_str();
             if let Some(file) = tree.and_then(|t| idle_clip(&install.0, t, idle)) {
                 let clip = node_of(file.clone(), &mut graph);
                 acted.pose = with_sounds(acted, &install.0, clip, &file);
