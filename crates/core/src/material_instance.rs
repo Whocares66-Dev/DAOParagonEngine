@@ -168,6 +168,69 @@ pub fn parse_material_categories(list: &str) -> u64 {
         .fold(0, |categories, token| categories | parse_material_category(token))
 }
 
+/// The object flag a terrain-category mesh gives its object (the `PUSH 0x400` at 0x0055A1E5).
+pub const OBJECT_TERRAIN: u32 = 0x400;
+/// The object flag a water-category mesh gives its object (the `PUSH 0x40000` at 0x0055A219).
+pub const OBJECT_WATER: u32 = 0x4_0000;
+/// The object flag a vista-category mesh gives its object (the `PUSH 0x800` at 0x0055A24D).
+pub const OBJECT_VISTA: u32 = 0x800;
+/// The object flag a character-category mesh gives its object (the `PUSH 0x100` at 0x0055A281; scene_object's
+/// `FLAG_0X100`).
+pub const OBJECT_CHARACTER: u32 = crate::scene_object::FLAG_0X100;
+/// The object flag a prop-class mesh gives its object (the `PUSH 0x10000` at 0x0055A2D5): what makes its level meshes
+/// lit as props (light_choice's `OWNER_PROP`).
+pub const OBJECT_PROP: u32 = crate::light_choice::OWNER_PROP;
+/// The mesh node's own flag (its renderable's +0x24, the object's +0x1A4) a character-category mesh sets (the
+/// `OR EAX, 0x4000` at 0x0055A296): lit as a moving object (light_choice's `LIT_AS_MOVING`).
+pub const NODE_CHARACTER: u32 = crate::light_choice::LIT_AS_MOVING;
+/// The mesh node's flag a material with a "PSSM" semantic clears (the `AND EAX, 0xfffdffff` at 0x0055A329).
+pub const NODE_NO_PSSM: u32 = 0x2_0000;
+/// The semantic `CreateMaterialInstance` looks the instance's material up for (the wide string at 0x00AF7000).
+pub const PSSM_SEMANTIC: &str = "PSSM";
+
+/// What a mesh node's new material instance makes of the node and its object ([`create_material_instance`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MeshInstanceFlags {
+    /// The flags set on the node's object (its slot 0x9C).
+    pub object: u32,
+    /// The node's own flag word after.
+    pub node: u32,
+}
+
+/// `GraphicsStructures::ObjectNodeMesh::CreateMaterialInstance` (0x0055A050): a mesh node given a new instance of its
+/// material, whose semantic's categories (`MaterialObjectInstance::GetCategories` 0x004F2510, the semantic's +0x30; 0
+/// for an instance with no semantic) give its object a flag each: terrain [`OBJECT_TERRAIN`], water [`OBJECT_WATER`],
+/// vista [`OBJECT_VISTA`], character [`OBJECT_CHARACTER`] and prop [`OBJECT_PROP`], each category's bit parsed from its
+/// name (`ParseMaterialCategory` 0x004F6660, `ParseMaterialCategories` 0x004F6B40). A character sets the node's
+/// [`NODE_CHARACTER`] too, and a material that has a "PSSM" semantic (`has_pssm`, `MaterialObjectRef::FindSemantic`
+/// 0x004F27B0) clears the node's [`NODE_NO_PSSM`]. `node` is the node's flag word before.
+///
+/// Left: the instance the node had, released first (0x0055A08F), and an instance not made (no material object even
+/// the default's, 0x0055A0A5), which change no flag: the caller holds one material object per node. The function-static
+/// guards (0x00C31B88) only cache the parsed bits. A changed node word is handed to Umbra (`SyncUmbraProperties`
+/// 0x0053AD40, 0x0055A2A3 and 0x0055A338), which Paragon has none of.
+pub fn create_material_instance(categories: u64, has_pssm: bool, node: u32) -> MeshInstanceFlags {
+    let mut flags = MeshInstanceFlags { object: 0, node };
+    for (name, object) in [
+        ("terrain", OBJECT_TERRAIN),
+        ("water", OBJECT_WATER),
+        ("vista", OBJECT_VISTA),
+        ("character", OBJECT_CHARACTER),
+        ("prop", OBJECT_PROP),
+    ] {
+        if categories & parse_material_categories(name) != 0 {
+            flags.object |= object;
+            if object == OBJECT_CHARACTER {
+                flags.node |= NODE_CHARACTER;
+            }
+        }
+    }
+    if has_pssm {
+        flags.node &= !NODE_NO_PSSM;
+    }
+    flags
+}
+
 /// `GraphicsStructures::Morph::NodeInfo::ApplyMaterialParams` (0x005696E0): a morph node's material parameters put
 /// on a mesh node's material object instance, or taken off it. Nothing is done for a node with no material object
 /// (`node`, 0x005696E9: `Morph::ReadNode` 0x00588A60 makes one only for a node that lists a texture, a vector or a
@@ -851,6 +914,140 @@ mod tests {
         );
         assert_eq!(parse_material_categories("opaque;terrain"), 0);
         assert_eq!(parse_material_categories("opaque\tterrain"), 0);
+    }
+
+    /// 0x0055A1C3..0x0055A1EA: a terrain semantic flags its object 0x400 and leaves the node as it was.
+    #[test]
+    fn a_terrain_mesh_flags_its_object_terrain() {
+        let flags = create_material_instance(parse_material_category("terrain"), false, 0x21);
+        assert_eq!(
+            flags,
+            MeshInstanceFlags {
+                object: OBJECT_TERRAIN,
+                node: 0x21
+            }
+        );
+        assert_eq!(OBJECT_TERRAIN, 0x400);
+    }
+
+    /// 0x0055A1F7..0x0055A21E: water's bit is in the high dword (EDX, 1 << 34), and gives the object 0x40000.
+    #[test]
+    fn a_water_mesh_flags_its_object_water_from_the_high_word() {
+        let flags = create_material_instance(1 << 34, false, 0);
+        assert_eq!(
+            flags,
+            MeshInstanceFlags {
+                object: OBJECT_WATER,
+                node: 0
+            }
+        );
+        assert_eq!(OBJECT_WATER, 0x4_0000);
+    }
+
+    /// 0x0055A22B..0x0055A252: a vista semantic flags its object 0x800.
+    #[test]
+    fn a_vista_mesh_flags_its_object_vista() {
+        let flags = create_material_instance(parse_material_categories("Opaque, Vista"), false, 0);
+        assert_eq!(
+            flags,
+            MeshInstanceFlags {
+                object: OBJECT_VISTA,
+                node: 0
+            }
+        );
+        assert_eq!(OBJECT_VISTA, 0x800);
+    }
+
+    /// 0x0055A25F..0x0055A29D: a character semantic flags its object 0x100 and ORs 0x4000 into the node, its other bits
+    /// kept; the node bit is what light_choice lights as moving.
+    #[test]
+    fn a_character_mesh_flags_its_object_and_its_node() {
+        let flags = create_material_instance(parse_material_category("character"), false, 0x201);
+        assert_eq!(
+            flags,
+            MeshInstanceFlags {
+                object: OBJECT_CHARACTER,
+                node: 0x201 | NODE_CHARACTER
+            }
+        );
+        assert_eq!((OBJECT_CHARACTER, NODE_CHARACTER), (0x100, 0x4000));
+        assert_eq!(
+            crate::light_choice::choose_lights_of(crate::light_choice::RENDERABLE_MESH, flags.node, flags.object),
+            Some(crate::light_choice::LightsChoice::Moving)
+        );
+    }
+
+    /// 0x0055A2B3..0x0055A2DA: a prop semantic (1 << 28) flags its object 0x10000, which light_choice reads as a prop.
+    #[test]
+    fn a_prop_mesh_flags_its_object_prop() {
+        let flags = create_material_instance(1 << 28, false, 0);
+        assert_eq!(
+            flags,
+            MeshInstanceFlags {
+                object: OBJECT_PROP,
+                node: 0
+            }
+        );
+        assert_eq!(OBJECT_PROP, 0x1_0000);
+        assert_eq!(
+            crate::light_choice::choose_lights_of(crate::light_choice::RENDERABLE_MESH, flags.node, flags.object),
+            Some(crate::light_choice::LightsChoice::Level { prop: true })
+        );
+    }
+
+    /// Each of the five tests is its own: several categories set every flag that applies; other categories, and an
+    /// instance with no semantic (0, 0x004F2510), set none.
+    #[test]
+    fn categories_set_their_flags_each_and_others_none() {
+        let all = parse_material_categories("terrain water vista character prop");
+        assert_eq!(
+            create_material_instance(all, false, 0),
+            MeshInstanceFlags {
+                object: OBJECT_TERRAIN | OBJECT_WATER | OBJECT_VISTA | OBJECT_CHARACTER | OBJECT_PROP,
+                node: NODE_CHARACTER
+            }
+        );
+        let others = parse_material_categories("opaque, static1, distortion_diffuse, transparent, sky");
+        assert_eq!(
+            create_material_instance(others, false, 0x7),
+            MeshInstanceFlags { object: 0, node: 0x7 }
+        );
+        assert_eq!(create_material_instance(0, false, 0), MeshInstanceFlags::default());
+    }
+
+    /// 0x0055A320..0x0055A330: a material with a PSSM semantic clears the node's 0x20000 after the categories, the
+    /// other bits kept; without one the node keeps it.
+    #[test]
+    fn a_pssm_semantic_clears_the_node_bit() {
+        assert_eq!(NODE_NO_PSSM, 0x2_0000);
+        let node = NODE_NO_PSSM | 0x5;
+        assert_eq!(
+            create_material_instance(0, true, node),
+            MeshInstanceFlags { object: 0, node: 0x5 }
+        );
+        assert_eq!(
+            create_material_instance(0, false, node),
+            MeshInstanceFlags { object: 0, node }
+        );
+        let character = parse_material_category("character");
+        assert_eq!(
+            create_material_instance(character, true, node),
+            MeshInstanceFlags {
+                object: OBJECT_CHARACTER,
+                node: 0x5 | NODE_CHARACTER
+            }
+        );
+    }
+
+    /// The level loader's prop test: a pass's RenderClass parsed is the semantic's categories, and only one naming prop
+    /// flags the model's object; prop.mat's class does, DistortionMaskDiffuse.mat's Distortion_Diffuse does not.
+    #[test]
+    fn only_a_render_class_naming_prop_flags_the_object_prop() {
+        let flags = |class: &str| create_material_instance(parse_material_categories(class), false, 0).object;
+        assert_ne!(flags("Opaque, Prop") & OBJECT_PROP, 0);
+        assert_ne!(flags("PunchThrough,prop") & OBJECT_PROP, 0);
+        assert_eq!(flags("Distortion_Diffuse") & OBJECT_PROP, 0);
+        assert_eq!(flags("Opaque,Static1") & OBJECT_PROP, 0);
     }
 
     /// `wcstok` skips runs of separators and the ones at a list's ends: they give no name, and an empty list or one of

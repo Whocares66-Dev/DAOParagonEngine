@@ -305,6 +305,10 @@ struct MaterialObject {
     /// Whether its definition's second pass is DistortionGeom.vsh with DistortionGeom.psh (DistortionMaskDiffuse.mat's
     /// Prop and Static semantics: "Pass 1", DistortionMask.sta), drawn over the first (see [`Loader::distortion_over`]).
     distortion_pass: bool,
+    /// Its semantic's categories, its RenderClass parsed (`MaterialSemantic::SetCategories` 0x004F6D60); 0 with no pass.
+    categories: u64,
+    /// Whether its definition has a "PSSM" semantic, in any case (`MaterialObjectRef::FindSemantic` 0x004F27B0).
+    pssm: bool,
     /// Its pass's render state (`render::state::draw`): the pipeline settings and the alpha test.
     draw: crate::render::state::Draw,
     /// For a hair card (HairAlpha.mat's Default semantic, whose first pass is Hair0_Pass1.psh), the states of its passes 2
@@ -374,11 +378,13 @@ impl MaterialObject {
             || (self.pixel_shader == "cloth1.psh" && self.state.starts_with("damshnorm"))
     }
 
-    /// Whether its render class has "prop" (0x0055A050 -> class bit 0x10000000): prop.mat's semantics, Default, Punch and
-    /// Blend, alone of the install's 475 materials (read from materials.erf, 2026-10-24). DistortionMaskDiffuse.mat
-    /// draws Prop1's shaders under the class Distortion_Diffuse, so it is not.
+    /// Whether a mesh node drawn with it flags its object a prop (core's `create_material_instance`, 0x0055A050): its
+    /// render class has "prop", as prop.mat's semantics, Default, Punch and Blend, alone of the install's 475 materials
+    /// have (read from materials.erf, 2026-10-24). DistortionMaskDiffuse.mat draws Prop1's shaders under the class
+    /// Distortion_Diffuse, so it is not.
     fn is_prop_class(&self) -> bool {
-        self.definition == "prop.mat"
+        use paragon_core::material_instance::{OBJECT_PROP, create_material_instance};
+        create_material_instance(self.categories, self.pssm, 0).object & OBJECT_PROP != 0
     }
 
     /// The ported static shader drawing it, if its pixel shader is one: Static1.psh and its
@@ -1184,6 +1190,18 @@ impl Loader<'_> {
                         MISSING_TEXTURE,
                     );
                 }
+                let categories = pass.as_ref().map_or(0, |p| {
+                    paragon_core::material_instance::parse_material_categories(&p.render_class)
+                });
+                let pssm = self
+                    .definitions
+                    .semantics(&mao.material(), loads)
+                    .is_ok_and(|semantics| {
+                        semantics.iter().any(|s| {
+                            s.name
+                                .eq_ignore_ascii_case(paragon_core::material_instance::PSSM_SEMANTIC)
+                        })
+                    });
                 let later_passes = if pixel_shader == "hair0_pass1.psh" {
                     (1..4)
                         .map_while(|at| self.definitions.pass_loaded(&mao.material(), &semantic, at, loads).ok())
@@ -1200,6 +1218,8 @@ impl Loader<'_> {
                     pixel_shader,
                     state,
                     distortion_pass,
+                    categories,
+                    pssm,
                     draw,
                     later_passes,
                     // The default object is bound whether or not it is valid (`SetMaterialObject` 0x004F49B0 replaces once,
