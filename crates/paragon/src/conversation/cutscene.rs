@@ -4771,6 +4771,162 @@ mod tests {
         assert!(pose.position.glam().abs_diff_eq(placed, 1e-5), "{:?}", pose.position);
     }
 
+    /// The field of view of the stage camera `ActionJumpToCamera::Update` (0x007DF2F0) finds for actor 0's JumpToCamera
+    /// `action`, through the host's public `stage_camera`; none where none is found. The stage's cameras are "own" (fov 10),
+    /// "cam_a" (20) and "cam_b" (30); its place "a" defaults to cam_a, "b" to cam_b, "bare" to none. `henchman` is actor 1's
+    /// actions, the cut's henchman actor, where given; `file` false gives the cut no stage file.
+    fn jump_to_camera_fov(action: CutsceneAction, henchman: Option<Vec<CutsceneAction>>, file: bool) -> Option<f32> {
+        let mut actors = vec![CutsceneActor {
+            id: 1,
+            actions: vec![action],
+            ..default()
+        }];
+        let henchman_at = henchman.map(|actions| {
+            actors.push(CutsceneActor {
+                id: 2,
+                actions,
+                ..default()
+            });
+            1
+        });
+        let cut = Cutscene { actors, ..default() };
+        let camera = |tag: &str, fov: f32| daolib_sys::StageCamera {
+            tag: tag.into(),
+            fov,
+            ..stage_cam([0.0; 3], Quat::IDENTITY)
+        };
+        let place = |tag: &str, default_camera: &str| daolib_sys::StagePlace {
+            tag: tag.into(),
+            position: [0.0; 3],
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            default_camera: default_camera.into(),
+        };
+        let stage = daolib_sys::Stage {
+            places: vec![place("a", "cam_a"), place("b", "cam_b"), place("bare", "")],
+            cameras: vec![camera("own", 10.0), camera("cam_a", 20.0), camera("cam_b", 30.0)],
+        };
+        let order: Vec<usize> = (0..cut.actors.len()).collect();
+        let host = StepHost {
+            name: "t",
+            cut: &cut,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            stage_file: file.then_some(&stage),
+            henchman: henchman_at,
+            heights: &[],
+            order: &order,
+            ground: None,
+            overlays: &[],
+        };
+        step::Host::stage_camera(&host, 0, 0).and_then(|pose| pose.fov)
+    }
+
+    /// A JumpToCamera tagged `tag`, with StageCameraDefault (+0x44) and the henchman flag (+0x45) as given.
+    fn jump_to_camera(tag: &str, default_flag: bool, henchman_flag: bool) -> CutsceneAction {
+        CutsceneAction {
+            kind_type: JUMP_TO_CAMERA,
+            start: 0.0,
+            stop: 1.0,
+            tag: tag.into(),
+            stage_camera_default: default_flag,
+            stage_camera_henchman: henchman_flag,
+            ..default()
+        }
+    }
+
+    /// A JumpToPlace to `tag`.
+    fn jump_to(tag: &str) -> CutsceneAction {
+        CutsceneAction {
+            kind_type: JUMP_TO_PLACE,
+            start: 0.0,
+            stop: 1.0,
+            tag: tag.into(),
+            ..default()
+        }
+    }
+
+    /// 0x007DF331..0x007DF359: without a stage file nothing is looked for, even a tag the stage would have.
+    #[test]
+    fn action_jump_to_camera_update_0x007df2f0_finds_no_camera_without_a_stage_file() {
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("own", false, false), None, true),
+            Some(10.0)
+        );
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("own", false, false), None, false),
+            None
+        );
+    }
+
+    /// `PlaceStageCamera` (0x007DEAF0) places nothing where the stage has no camera of the tag.
+    #[test]
+    fn action_jump_to_camera_update_0x007df2f0_finds_no_camera_the_stage_lacks() {
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("nowhere", false, false), None, true),
+            None
+        );
+    }
+
+    /// 0x007DF415..0x007DF419: with neither flag the camera is the action's own tag, even one that names a place.
+    #[test]
+    fn action_jump_to_camera_update_0x007df2f0_takes_its_own_tag_with_neither_flag() {
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("own", false, false), None, true),
+            Some(10.0)
+        );
+        assert_eq!(jump_to_camera_fov(jump_to_camera("a", false, false), None, true), None);
+    }
+
+    /// 0x007DF430: StageCameraDefault takes the default camera of the place its tag names (`GetPlaceDefaultCamera`
+    /// 0x007D1E10), "" where no place has the tag or the place names none.
+    #[test]
+    fn action_jump_to_camera_update_0x007df2f0_takes_the_places_default_camera_with_the_default_flag() {
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("a", true, false), None, true),
+            Some(20.0)
+        );
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("b", true, false), None, true),
+            Some(30.0)
+        );
+        assert_eq!(jump_to_camera_fov(jump_to_camera("own", true, false), None, true), None);
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("bare", true, false), None, true),
+            None
+        );
+    }
+
+    /// 0x007DF3B1, 0x007DF3EA: the henchman flag takes the default camera of the place the henchman actor's first
+    /// JumpToPlace names, not a later one's, and not the action's own tag.
+    #[test]
+    fn action_jump_to_camera_update_0x007df2f0_takes_the_henchmans_first_places_camera() {
+        let henchman = vec![jump_to("b"), jump_to("a")];
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("own", false, true), Some(henchman), true),
+            Some(30.0)
+        );
+    }
+
+    /// 0x007DF3C5: a henchman actor with no JumpToPlace leaves the action's own tag.
+    #[test]
+    fn action_jump_to_camera_update_0x007df2f0_keeps_its_tag_when_the_henchman_has_no_place() {
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("own", false, true), Some(vec![]), true),
+            Some(10.0)
+        );
+    }
+
+    /// 0x007DF406: the henchman flag with no henchman actor (+0x22C null) is the empty tag, no camera; the henchman flag is
+    /// read before the default flag, so it wins where both are set.
+    #[test]
+    fn action_jump_to_camera_update_0x007df2f0_henchman_flag_without_a_henchman_finds_nothing_and_wins_over_default() {
+        assert_eq!(jump_to_camera_fov(jump_to_camera("own", false, true), None, true), None);
+        assert_eq!(jump_to_camera_fov(jump_to_camera("a", true, true), None, true), None);
+        assert_eq!(
+            jump_to_camera_fov(jump_to_camera("a", true, true), Some(vec![jump_to("b")]), true),
+            Some(30.0)
+        );
+    }
+
     fn vertex(time: f32, value: f32, transition: u8) -> CurveVertex {
         CurveVertex {
             time,
