@@ -1738,6 +1738,54 @@ mod tests {
         assert_eq!(layer.add_floaty(1, Kind::Message), 1);
     }
 
+    /// 0x007647B0-0x007647B9: the create queued is the floaty's own id (+0x14), the one its kind's data is sent under.
+    #[test]
+    fn queue_create_0x007647b0_queues_the_floatys_own_id() {
+        let mut layer = FloatyLayer::default();
+        let message = layer.add_message_floaty(3, "Hello", 0, WHITE, 1.0, None).unwrap();
+        layer.show_floaty_icon(4, "PlotGiver");
+        let b = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(b.create_ids[0], message);
+        assert_eq!(b.message_ids, [message]);
+        assert_eq!(b.create_ids[1..], b.icon_ids[..], "the icon's create is its named id");
+    }
+
+    /// 0x007647BE-0x007647C8: the symbol given is queued beside the id: each kind's, the kind less one.
+    #[test]
+    fn queue_create_0x007647b0_queues_the_symbol_given() {
+        let scene = Still { shows: true };
+        let mut layer = FloatyLayer::default();
+        layer.add_message_floaty(3, "Hello", 0, WHITE, 1.0, None).unwrap();
+        assert_eq!(layer.pass(0.1, &scene).create_symbols, [Kind::Message.symbol()]);
+        layer.show_floaty_icon(3, "PlotGiver");
+        assert_eq!(layer.pass(0.1, &scene).create_symbols, [Kind::Icon.symbol()]);
+        layer.signal_damage(3, true);
+        assert_eq!(layer.pass(0.1, &scene).create_symbols, [Kind::Offscreen.symbol()]);
+        assert_eq!(
+            [Kind::Message, Kind::Icon, Kind::Offscreen].map(Kind::symbol),
+            [1, 2, 4]
+        );
+    }
+
+    /// 0x006F1340 (`push_back`) on both lists: the creates of one frame go in the order made, each id at its own symbol's
+    /// place, after those already queued.
+    #[test]
+    fn queue_create_0x007647b0_creates_go_in_order_paired() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(1, "PlotGiver");
+        let message = layer.add_message_floaty(2, "Hello", 0, WHITE, 1.0, None).unwrap();
+        layer.signal_damage(3, true);
+        let b = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(b.create_ids.len(), 3);
+        assert!(b.create_ids.windows(2).all(|w| w[0] < w[1]), "in the order made");
+        assert_eq!(b.create_ids[1], message);
+        assert_eq!(
+            b.create_symbols,
+            [Kind::Icon.symbol(), Kind::Message.symbol(), Kind::Offscreen.symbol()]
+        );
+        assert_eq!(b.create_ids.len(), b.create_symbols.len());
+    }
+
     /// Gives `owner` `n` plain message floaties (style 0), each made.
     fn messages(layer: &mut FloatyLayer, owner: u32, n: usize) {
         for i in 0..n {
