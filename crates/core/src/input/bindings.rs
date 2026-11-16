@@ -638,6 +638,27 @@ pub fn bind_with_modifier_variants(key: InputWord, any_modifiers: bool) -> Vec<I
     }
 }
 
+/// `Input::BindPairWithModifierVariants` (0x00892DC0): the chords two fixed keys are bound under, first and second, each
+/// appended to its input's bindings (`AppendBindingPair` 0x008922A0) and down while both words are. Without
+/// `any_modifiers`, the pair as given. With it and a keyboard or mouse first word, the pair once under each Shift, Ctrl
+/// and Alt combination, the same on both words; with an axis or numbered-input first word, as given (0x00892DF0,
+/// 0x00893763).
+///
+/// Left: as [`bind_with_modifier_variants`], the order of the eight and the code-only rebuild. The exe also gives the
+/// second word the first's device (one maker for both, 0x00892E3B); both chords of [`REGISTRATIONS`] are two mouse
+/// buttons, so that is not met.
+pub fn bind_pair_with_modifier_variants(
+    first: InputWord,
+    second: InputWord,
+    any_modifiers: bool,
+) -> Vec<(InputWord, InputWord)> {
+    if any_modifiers && matches!(first.device(), Some(Device::Keyboard | Device::Mouse)) {
+        Modifiers::every().map(|m| (first.with(m), second.with(m))).collect()
+    } else {
+        vec![(first, second)]
+    }
+}
+
 /// Each numbered input's bindings.
 #[derive(Clone, Debug, Default)]
 pub struct Bindings(HashMap<NumberedInput, Vec<Binding>>);
@@ -656,11 +677,20 @@ impl Bindings {
         let mut b = Self::default();
         let mut add = |input, first: InputWord, second: Option<InputWord>, any_modifiers: bool| {
             let list = b.0.entry(input).or_default();
-            for word in bind_with_modifier_variants(first, any_modifiers) {
-                list.push(Binding {
-                    first: word,
-                    second: second.map(|s| s.with(word.modifiers())),
-                });
+            match second {
+                None => list.extend(
+                    bind_with_modifier_variants(first, any_modifiers)
+                        .into_iter()
+                        .map(|first| Binding { first, second: None }),
+                ),
+                Some(second) => list.extend(
+                    bind_pair_with_modifier_variants(first, second, any_modifiers)
+                        .into_iter()
+                        .map(|(first, second)| Binding {
+                            first,
+                            second: Some(second),
+                        }),
+                ),
             }
         };
         for r in REGISTRATIONS {
@@ -2975,7 +3005,103 @@ mod tests {
         }
     }
 
-    /// `AppendBinding` 0x00892210: the variants join the input's other bindings. FlyCamMoveForward is down by its
+    /// 0x00893796: without the flag the pair is bound once, as given, each word with its own modifiers, first first.
+    #[test]
+    fn bind_pair_with_modifier_variants_0x00892dc0_without_the_flag_binds_the_pair_as_given() {
+        let (first, second) = (InputWord(0x2010_000C), InputWord(0x2040_000D));
+        assert_eq!(
+            bind_pair_with_modifier_variants(first, second, false),
+            vec![(first, second)]
+        );
+        let (x, y) = (InputWord(0x1000_001E), InputWord(0x2000_000D));
+        assert_eq!(bind_pair_with_modifier_variants(x, y, false), vec![(x, y)]);
+    }
+
+    /// 0x00892E0E, 0x008932C6: with the flag a mouse or keyboard pair is bound under all eight combinations, the same
+    /// modifiers on both words.
+    #[test]
+    fn bind_pair_with_modifier_variants_0x00892dc0_binds_the_pair_under_every_modifier() {
+        for (first, second) in [
+            (InputWord(0x2000_000C), InputWord(0x2000_000D)),
+            (InputWord(0x1000_001E), InputWord(0x1000_0020)),
+        ] {
+            let mut got: Vec<(u32, u32)> = bind_pair_with_modifier_variants(first, second, true)
+                .into_iter()
+                .map(|(a, b)| (a.0, b.0))
+                .collect();
+            got.sort_unstable();
+            let mut want: Vec<(u32, u32)> = VARIANT_BITS.iter().map(|m| (first.0 | m, second.0 | m)).collect();
+            want.sort_unstable();
+            assert_eq!(got, want);
+        }
+    }
+
+    /// 0x00892DF0, 0x00893763: with the flag an axis or numbered-input first word binds the pair once, as given.
+    #[test]
+    fn bind_pair_with_modifier_variants_0x00892dc0_binds_an_axis_or_numbered_pair_once() {
+        for (first, second) in [
+            (InputWord(0x3000_0000), InputWord(0x3000_0001)),
+            (InputWord(0x4000_0000), InputWord(0x4000_0001)),
+        ] {
+            assert_eq!(
+                bind_pair_with_modifier_variants(first, second, true),
+                vec![(first, second)]
+            );
+        }
+    }
+
+    /// `IsDown` 0x00892340 over the chord: LookAndRunForward (left and right button) is down only with both held,
+    /// under any modifiers; one button alone is not enough.
+    #[test]
+    fn bind_pair_with_modifier_variants_0x00892dc0_the_chord_needs_both_words_down() {
+        let bindings = Bindings::build(&ActionKeys::default());
+        for m in Modifiers::every() {
+            for (buttons, want) in [
+                (vec![mouse::LEFT, mouse::RIGHT], true),
+                (vec![mouse::LEFT], false),
+                (vec![mouse::RIGHT], false),
+                (vec![], false),
+            ] {
+                let held = Held {
+                    buttons: buttons.clone(),
+                    ..Held::default()
+                };
+                let down = bindings.read(&devices(&held, m), |_| true).down;
+                assert_eq!(
+                    down.contains(&NumberedInput::LookAndRunForward),
+                    want,
+                    "{m:?} {buttons:?}"
+                );
+            }
+        }
+    }
+
+    /// `AxisPair` 0x00892670 reads the input's first binding: the chord's modifier-free variant, first word then
+    /// second. With no modifier held, the left and right buttons answer in that order; under Shift that variant is up.
+    #[test]
+    fn bind_pair_with_modifier_variants_0x00892dc0_the_first_binding_is_the_modifier_free_pair() {
+        let first = bind_pair_with_modifier_variants(InputWord(0x2000_000C), InputWord(0x2000_000D), true)[0];
+        assert_eq!(first, (InputWord(0x2000_000C), InputWord(0x2000_000D)));
+        let bindings = Bindings::build(&ActionKeys::default());
+        let pair = |buttons: Vec<u16>, m| {
+            let held = Held {
+                buttons,
+                ..Held::default()
+            };
+            bindings
+                .read(&devices(&held, m), |_| true)
+                .pairs
+                .into_iter()
+                .find(|(input, _)| *input == NumberedInput::LookAndRunForward)
+                .map(|(_, v)| v)
+        };
+        assert_eq!(pair(vec![mouse::LEFT], Modifiers::NONE), Some((1, 0)));
+        assert_eq!(pair(vec![mouse::RIGHT], Modifiers::NONE), Some((0, 1)));
+        assert_eq!(pair(vec![mouse::LEFT, mouse::RIGHT], Modifiers::SHIFT), Some((0, 0)));
+    }
+
+    /// `AppendBinding` 0x00892210 and `AppendBindingPair` 0x008922A0 (0x00892DC0): the variants and the chord join the
+    /// input's other bindings. FlyCamMoveForward is down by its
     /// key 0x11 under any modifier and, apart, by its left-and-right-button chord.
     #[test]
     fn bind_with_modifier_variants_0x00892850_appends_beside_the_inputs_other_bindings() {
