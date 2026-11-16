@@ -7772,6 +7772,98 @@ mod tests {
         assert_eq!(w.world_timer(), (450_382, 1_000), "into the next day");
     }
 
+    /// `WorldTimer::Load` (0x00A36010) sets the saved day (16701) and milliseconds (16702) through `SetWorldTime(day, ms,
+    /// false)` (0x00A36054): the timer reads the saved pair at once, whatever the host's clock stands at.
+    #[test]
+    fn load_0x00a36010_reads_the_saved_pair_at_once() {
+        for now in [0.0, 120.0, 987.654_3] {
+            let mut w = World {
+                now,
+                ..World::default()
+            };
+            w.set_clocks(450_280, 5_610_030, 0.0);
+            assert_eq!(w.world_timer(), (450_280, 5_610_030), "now {now}");
+        }
+    }
+
+    /// `WorldTimer::Load` (0x00A36010) passes the milliseconds as read (0x00A36050): a day's worth or more carries into the
+    /// day, a negative count borrows from the day before.
+    #[test]
+    fn load_0x00a36010_does_not_reduce_the_saved_milliseconds() {
+        let mut w = World {
+            now: 50.0,
+            ..World::default()
+        };
+        w.set_clocks(450_280, DAY_MS as i32 + 7, 0.0);
+        assert_eq!(w.world_timer(), (450_281, 7));
+        w.set_clocks(450_280, -5, 0.0);
+        assert_eq!(w.world_timer(), (450_279, DAY_MS as i32 - 5));
+    }
+
+    /// After `WorldTimer::Load` (0x00A36010) the timer runs on from the saved pair with the host's clock: N seconds later it
+    /// reads the pair plus N x 1,000 ms.
+    #[test]
+    fn load_0x00a36010_runs_on_from_the_saved_pair() {
+        let mut w = World {
+            now: 120.0,
+            ..World::default()
+        };
+        w.set_clocks(450_280, 5_610_030, 0.0);
+        w.tick(123.0);
+        assert_eq!(w.world_timer(), (450_280, 5_613_030));
+        w.tick(130.5);
+        assert_eq!(w.world_timer(), (450_280, 5_620_530));
+    }
+
+    /// The load runs under `UpdateGameLoad`'s `SetPaused(1)` (0x006C76F0), so `WorldTimer::Load` (0x00A36010) sets a frozen
+    /// timer: the pair is kept as its reading (0x00A35AE0), its two `Advance`s add nothing, and the unpause at the load's end
+    /// lets it go at the saved pair, from which it runs on.
+    #[test]
+    fn load_0x00a36010_under_the_loads_pause_keeps_the_pair_until_let_go() {
+        let mut w = World {
+            now: 100.0,
+            ..World::default()
+        };
+        assert!(w.set_paused(true));
+        w.set_clocks(450_280, 5_610_030, 0.0);
+        assert_eq!(w.world_timer(), (450_280, 5_610_030));
+        w.tick(160.0);
+        assert_eq!(
+            w.world_timer(),
+            (450_280, 5_610_030),
+            "the clock moved, the timer stood"
+        );
+        assert!(w.set_paused(false));
+        assert_eq!(w.world_timer(), (450_280, 5_610_030), "let go at the saved pair");
+        w.tick(161.0);
+        assert_eq!(w.world_timer(), (450_280, 5_611_030));
+    }
+
+    /// What `WorldTimer::Save` (0x00A35FD0) writes is `WorldTime`, [`World::world_timer`]: right after
+    /// `WorldTimer::Load` (0x00A36010) it is the pair loaded, and loaded again at another clock, the same pair again.
+    #[test]
+    fn load_0x00a36010_then_save_writes_the_pair_loaded() {
+        let mut w = World {
+            now: 40.0,
+            ..World::default()
+        };
+        w.set_clocks(450_280, 5_610_030, 0.0);
+        let saved = w.world_timer();
+        assert_eq!(saved, (450_280, 5_610_030));
+        let mut again = World {
+            now: 900.0,
+            ..World::default()
+        };
+        again.set_clocks(saved.0, saved.1, 0.0);
+        assert_eq!(again.world_timer(), saved);
+        again.tick(905.0);
+        assert_eq!(
+            again.world_timer(),
+            (450_280, 5_615_030),
+            "a later save, the clock run since"
+        );
+    }
+
     /// The constructor (0x00A35F30) leaves the timer unfrozen (+0x58 cleared at 0x00A35FAD): its reading moves with the
     /// clock, and a freeze afterwards stands it where it has come to.
     #[test]
