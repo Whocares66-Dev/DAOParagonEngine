@@ -1464,10 +1464,10 @@ mod tests {
         frown[1] = 0.25;
         frown[4] = 0.5;
         pose.apply_pose(true, 2.0, 0.5, frame(&[], &frown), false);
-        for i in 0..EMOTIONS {
+        for ((got, face), was) in pose.emotions().iter().zip(frown).zip(emotions) {
             assert!(
-                (pose.emotions()[i] - (frown[i] + 0.5 * emotions[i])).abs() < 1e-6,
-                "{i}"
+                (got - (face + 0.5 * was)).abs() < 1e-6,
+                "{got} against {face} and {was}"
             );
         }
         for w in [0.0, -1.0, f32::NAN] {
@@ -1477,8 +1477,8 @@ mod tests {
         pose.apply_pose(true, 2.0, 0.0, None, false);
         assert_eq!(pose.emotions(), [0.0; EMOTIONS], "the rest");
         pose.apply_pose(true, 2.0, 0.5, None, false);
-        for i in 0..EMOTIONS {
-            assert!((pose.emotions()[i] - 0.5 * emotions[i]).abs() < 1e-6, "{i}");
+        for (got, was) in pose.emotions().iter().zip(emotions) {
+            assert!((got - 0.5 * was).abs() < 1e-6, "{got} against {was}");
         }
     }
 
