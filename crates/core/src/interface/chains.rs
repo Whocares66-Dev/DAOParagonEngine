@@ -944,32 +944,81 @@ mod ability_chains_tests {
         assert_eq!(at, [(10, 0, 0), (11, 0, 1), (12, 0, 2), (13, 1, 1)]);
     }
 
-    /// `GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090 (the null test at 0x007180A9) and the character-generation
-    /// mode's 0x00719450 (0x00719466): `GetCreatureById` (0x005D58C0) answers null for an id that is no creature, and the handler
-    /// returns false without making a list, so the lists served stay.
-    /// Fixture: the talents' type.
+    /// Fixture: the talents' type, the type of every row of [`Tree`].
     const TALENTS: i32 = 1;
-    /// Fixture: the level-up screen's mode.
+    /// Fixture: the spells' type, which no row of [`Tree`] has.
+    const SPELLS: i32 = 2;
+    /// Fixture: the level-up screen's mode, a bit of every row's ShowInCharGen (7) in [`Tree`].
     const LEVEL_UP: i32 = 2;
+    /// Fixture: a mode with no bit of [`Tree`]'s ShowInCharGen (7), so no child is walked.
+    const UNSHOWN_MODE: i32 = 8;
     /// Fixture: an id no object has.
     const NO_SUCH_OBJECT: u32 = 0x7FFF_FFF0;
 
+    /// `GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090: `GetCreatureById` (0x005D58C0, at 0x007180A0) answers
+    /// null for an id no object has, and the handler returns false at 0x007180A9 without calling `FindAbilityChains`, so no list
+    /// is made.
     #[test]
-    fn find_ability_chains_0x00718090_makes_no_list_for_an_id_that_is_no_creature() {
+    fn find_ability_chains_0x00718090_makes_no_list_for_an_id_with_no_object() {
         let (mut w, _) = world();
-        let hero = w.hero();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Tree);
+        assert_eq!(
+            handle_message_find_ability_chains_message(&mut f, NO_SUCH_OBJECT, TALENTS, LEVEL_UP),
+            None
+        );
+    }
+
+    /// 0x00718090: `GetCreatureById` (0x005D58C0) answers null for an object whose type is not a creature (6), so the handler
+    /// returns false at 0x007180A9 and makes no list, even where tables would give one.
+    #[test]
+    fn find_ability_chains_0x00718090_makes_no_list_for_an_object_that_is_no_creature() {
+        let (mut w, _) = world();
         let module = w.module();
         let mut f = Functions::new(&mut w);
         f.data = Some(&Tree);
-        let listed = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, LEVEL_UP);
-        assert_eq!(listed.map(|l| l.len()), Some(ROWS.len()));
-        assert!(
-            handle_message_find_ability_chains_message(&mut f, module, TALENTS, LEVEL_UP).is_none(),
-            "an object of another type"
+        assert_eq!(
+            handle_message_find_ability_chains_message(&mut f, module, TALENTS, LEVEL_UP),
+            None
         );
-        assert!(
-            handle_message_find_ability_chains_message(&mut f, NO_SUCH_OBJECT, TALENTS, LEVEL_UP).is_none(),
-            "no object"
+    }
+
+    /// 0x00718090 for a creature: the message's +8 (the type) and +0xC (the mode) go to `FindAbilityChains` (0x00719A90 ->
+    /// 0x0062E9C0) at 0x007180B6-0x007180BD, so the handler's list is the creature's list for that type and mode, and it
+    /// answers true (0x007180CD) with it.
+    #[test]
+    fn find_ability_chains_0x00718090_gives_a_creatures_list_for_the_type_and_mode() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Tree);
+        let talents = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, LEVEL_UP);
+        assert_eq!(
+            talents.as_ref().map(|l| l.iter().map(|e| e.id).collect::<Vec<_>>()),
+            Some(vec![10, 11, 12, 13])
+        );
+        assert_eq!(talents, Some(ability_chains(&mut f, hero, TALENTS, LEVEL_UP)));
+    }
+
+    /// 0x007180B6 / 0x007180B9: the type is the message's +8 and the mode its +0xC, not the other way: a type no row has
+    /// gives a creature an empty list (and still true), and a mode no row is shown in walks no child.
+    #[test]
+    fn find_ability_chains_0x00718090_passes_the_type_and_the_mode_in_their_places() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Tree);
+        assert_eq!(
+            handle_message_find_ability_chains_message(&mut f, hero, SPELLS, LEVEL_UP),
+            Some(Vec::new()),
+            "a type no row has"
+        );
+        let unshown = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, UNSHOWN_MODE);
+        assert_eq!(unshown, Some(ability_chains(&mut f, hero, TALENTS, UNSHOWN_MODE)));
+        assert_ne!(
+            unshown,
+            Some(ability_chains(&mut f, hero, TALENTS, LEVEL_UP)),
+            "a mode none of the children is shown in"
         );
     }
 }
