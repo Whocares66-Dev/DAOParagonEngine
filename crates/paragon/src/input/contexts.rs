@@ -21,7 +21,7 @@ use bevy::prelude::*;
 use paragon_core::GameMode;
 use paragon_core::input::contexts::ContextCommand;
 use paragon_core::input::contexts::{
-    POST_CUTSCENE_FILTER_SECONDS, apply, explore_enter_clears_cursor, mode_group, training_group,
+    POST_CUTSCENE_FILTER_SECONDS, apply, explore_enter_clears_cursor, mode_group, training_group, update_input_context,
 };
 use paragon_core::input::modes::Slot;
 use paragon_core::input::tables::Group;
@@ -197,11 +197,7 @@ pub fn cursor(
     let w = &world.0;
     if !w.interface.game_mode.is_explore_or_combat() {
         orbit.move_context = false;
-        if over.over {
-            modes.activate(Slot::Cursor, Group::CursorOverGUI);
-        } else {
-            modes.deactivate(Slot::Cursor, Group::CursorOverGUI);
-        }
+        update_input_context(&mut modes.0, over.over);
         return;
     }
     let object = match *under {

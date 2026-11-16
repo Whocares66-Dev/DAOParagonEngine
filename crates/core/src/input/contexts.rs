@@ -1,7 +1,7 @@
 //! The movies' commands on the gate's groups ([`ContextCommand`], DAOLib dev/GUI.md's fscommand table), the game modes'
 //! groups and the tutorial's; the app's input/contexts.rs keeps which are on when (read for #352), and calls these.
 
-use super::modes::InputModes;
+use super::modes::{InputModes, Slot};
 use super::tables::Group;
 use crate::GameMode;
 
@@ -154,6 +154,17 @@ pub fn training_group(entered: bool, mode: GameMode, training: i32, was: i32) ->
         return (was != 0).then_some(false);
     }
     (mode.is_explore_or_combat() && (entered || was == 0)).then_some(true)
+}
+
+/// `GameMode::UpdateInputContext` (0x00694730), the cursor's group in every mode but explore and combat: with the pointer
+/// over the interface (its slot 0x11C, the CALL at 0x00694766) `CursorOverGUI` is activated in the cursor's slot
+/// (0x0069479B), else deactivated from it (0x006947D0), so a cursor group the explore mode left stays.
+pub fn update_input_context(modes: &mut InputModes, over_gui: bool) {
+    if over_gui {
+        modes.activate(Slot::Cursor, Group::CursorOverGUI);
+    } else {
+        modes.deactivate(Slot::Cursor, Group::CursorOverGUI);
+    }
 }
 
 #[cfg(test)]
@@ -366,6 +377,73 @@ mod tests {
         modes.activate(Slot::GameMode, mode_group(GameMode::Cutscene, false).unwrap());
         assert!(modes.allows_text("SkipCutsceneMessage"));
         assert!(!modes.allows_text("SaveGameMessage -1 2"));
+    }
+
+    /// The cursor's slot (slot 2, `PUSH 2` at 0x0069478C and 0x006947C1) as a group.
+    fn cursor(modes: &InputModes) -> Option<super::super::modes::GroupId> {
+        modes.slot(Slot::Cursor)
+    }
+
+    /// 0x00694730 over the interface: `CursorOverGUI` goes into the cursor's slot (Activate, 0x0069479B), in place of
+    /// the group the explore mode left there.
+    #[test]
+    fn update_input_context_0x00694730_over_the_interface_puts_cursor_over_gui() {
+        let mut modes = InputModes::default();
+        update_input_context(&mut modes, true);
+        assert_eq!(cursor(&modes), Some(Group::CursorOverGUI.into()));
+        let mut modes = InputModes::default();
+        modes.activate(Slot::Cursor, Group::CursorOverHostileNPC);
+        update_input_context(&mut modes, true);
+        assert_eq!(cursor(&modes), Some(Group::CursorOverGUI.into()));
+    }
+
+    /// Activate (0x00890CA0) refuses a group in the set: with `CursorOverGUI` pushed, the cursor's slot keeps its group.
+    #[test]
+    fn update_input_context_0x00694730_leaves_the_slot_when_cursor_over_gui_is_pushed() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::Cursor, Group::CursorOverFriendlyNPC);
+        modes.push(Group::CursorOverGUI);
+        update_input_context(&mut modes, true);
+        assert_eq!(cursor(&modes), Some(Group::CursorOverFriendlyNPC.into()));
+        assert!(modes.is_pushed(Group::CursorOverGUI));
+    }
+
+    /// 0x00694730 off the interface: `CursorOverGUI` is taken from the cursor's slot (Deactivate, 0x006947D0), leaving
+    /// it empty.
+    #[test]
+    fn update_input_context_0x00694730_off_the_interface_takes_cursor_over_gui() {
+        let mut modes = InputModes::default();
+        update_input_context(&mut modes, true);
+        update_input_context(&mut modes, false);
+        assert_eq!(cursor(&modes), None);
+    }
+
+    /// Deactivate (0x00890DB0) empties the slot only when it holds the group: the explore mode's cursor group stays
+    /// through the other modes when the pointer is off the interface.
+    #[test]
+    fn update_input_context_0x00694730_off_the_interface_keeps_another_cursor_group() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::Cursor, Group::CursorOverHostileNPC);
+        update_input_context(&mut modes, false);
+        assert_eq!(cursor(&modes), Some(Group::CursorOverHostileNPC.into()));
+        let mut empty = InputModes::default();
+        update_input_context(&mut empty, false);
+        assert_eq!(cursor(&empty), None);
+    }
+
+    /// Only the cursor's slot is touched: the game mode's and the interface's slots and the set stay as they were.
+    #[test]
+    fn update_input_context_0x00694730_touches_only_the_cursor_slot() {
+        for over in [true, false] {
+            let mut modes = InputModes::default();
+            modes.activate(Slot::GameMode, Group::GameModeDialog);
+            modes.activate(Slot::Interface, Group::CursorOverGUI);
+            modes.push(Group::PostCutsceneInputFilter);
+            update_input_context(&mut modes, over);
+            assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeDialog.into()));
+            assert_eq!(modes.slot(Slot::Interface), Some(Group::CursorOverGUI.into()));
+            assert!(modes.is_pushed(Group::PostCutsceneInputFilter));
+        }
     }
 
     /// The input's groups after the movies' commands.
