@@ -9050,6 +9050,125 @@ mod gff4_get_uint8_tests {
 }
 
 #[cfg(test)]
+mod gff4_get_list_element_dword_tests {
+    //! `Gff4::BlockRef::GetListElementDword` (0x0067D330): element n of a struct's 32-bit list, as its raw bits; 0 where the
+    //! struct has no list or the element lies past it. Paragon reads the list whole ([`super::Gff4Node::numbers`]).
+    use super::{Element, Gff4, Gff4Node};
+
+    /// A GFF4 field's flag: the field holds a list (DAOLib dao/core/Gff4.h `kList`).
+    const LIST: u32 = 0x8000;
+    /// A GFF4 field's types: unsigned and signed 32-bit numbers (`Element::U32`, `Element::S32`).
+    const U32: u32 = Element::U32 as u32;
+    const S32: u32 = Element::S32 as u32;
+    /// What a list's slot holds when the struct has no list (DAOLib dao/core/Gff4.cpp `kNull`).
+    const NULL: u32 = 0xFFFF_FFFF;
+    /// The list fields of the top struct [`with_list`] writes.
+    const VALUES: u32 = 100;
+    const MISSING: u32 = 101;
+
+    /// A GFF4 file built as the game lays one out: the header, each template (label, size, fields as
+    /// (id, type | flags << 16, offset)), then the data block.
+    fn file(templates: &[(&[u8; 4], u32, &[(u32, u32, u32)])], data: &[u8]) -> Vec<u8> {
+        let mut b = b"GFF V4.0PC  TESTV1.0".to_vec();
+        b.extend_from_slice(&(templates.len() as u32).to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        let mut fields_at = 28 + 16 * templates.len();
+        let mut fields = Vec::new();
+        for (label, size, list) in templates {
+            b.extend_from_slice(*label);
+            b.extend_from_slice(&(list.len() as u32).to_le_bytes());
+            b.extend_from_slice(&(fields_at as u32).to_le_bytes());
+            b.extend_from_slice(&size.to_le_bytes());
+            for (id, kind, offset) in list.iter() {
+                for v in [id, kind, offset] {
+                    fields.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            fields_at += 12 * list.len();
+        }
+        b.extend_from_slice(&fields);
+        let data_at = b.len() as u32;
+        b[24..28].copy_from_slice(&data_at.to_le_bytes());
+        b.extend_from_slice(data);
+        b
+    }
+
+    /// A file whose top struct has field [`VALUES`], a list of `element` holding `values` (no list where `None`), and
+    /// field [`MISSING`], a list slot holding [`NULL`].
+    fn with_list(element: u32, values: Option<&[u32]>) -> Gff4 {
+        let root: &[(u32, u32, u32)] = &[
+            (VALUES, element | (LIST << 16), 0),
+            (MISSING, element | (LIST << 16), 4),
+        ];
+        let mut data = Vec::new();
+        data.extend(values.map_or(NULL, |_| 8).to_le_bytes());
+        data.extend(NULL.to_le_bytes());
+        if let Some(values) = values {
+            data.extend((values.len() as u32).to_le_bytes());
+            for v in values {
+                data.extend(v.to_le_bytes());
+            }
+        }
+        Gff4::parse(&file(&[(b"ROOT", 8, root)], &data)).expect("a GFF4 file")
+    }
+
+    fn root(file: &Gff4) -> Gff4Node<'_> {
+        file.root().expect("the top struct")
+    }
+
+    /// A list the struct does not have gives nothing (FindChild 0x004D9DB0 finds no block; 0x0067D380 returns 0): a slot
+    /// holding the null offset, and a field the template does not list.
+    #[test]
+    fn get_list_element_dword_0x0067d330_a_list_the_struct_lacks_gives_nothing() {
+        let file = with_list(U32, None);
+        let root = root(&file);
+        assert!(root.numbers(VALUES).is_empty());
+        assert!(root.numbers(MISSING).is_empty());
+        assert!(root.numbers(999).is_empty());
+    }
+
+    /// Element n is the little-endian value at 4 + 4n in the list's block, past its count (0x0067D361, 0x0067D36C).
+    #[test]
+    fn get_list_element_dword_0x0067d330_element_n_is_the_nth_value_past_the_count() {
+        let file = with_list(U32, Some(&[7, 0x0102_0304, 0]));
+        let list = root(&file).numbers(VALUES);
+        assert_eq!(list[0], 7);
+        assert_eq!(list[1], 0x0102_0304);
+        assert_eq!(list[2], 0);
+    }
+
+    /// The stride is the element type's size (GetTypeSize 0x004DA630): a U32 and an S32 list both step 4 bytes, so each
+    /// element is its own value, in the list's order.
+    #[test]
+    fn get_list_element_dword_0x0067d330_u32_and_s32_lists_step_four_bytes() {
+        let values = [10, 20, 30, 40];
+        for element in [U32, S32] {
+            let file = with_list(element, Some(&values));
+            assert_eq!(root(&file).numbers(VALUES), values);
+        }
+    }
+
+    /// An element past the list (its 4 bytes beyond the block, ReadUint32Checked 0x00479A97) is no value: the list has
+    /// as many elements as its count, and the bytes after it are not read as more.
+    #[test]
+    fn get_list_element_dword_0x0067d330_nothing_past_the_list_is_read() {
+        let file = with_list(U32, Some(&[5, 6]));
+        let list = root(&file).numbers(VALUES);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.get(2), None);
+        let empty = with_list(U32, Some(&[]));
+        assert!(root(&empty).numbers(VALUES).is_empty());
+    }
+
+    /// The value is the raw 32 bits, unsigned: an S32 list's -1 and minimum come back as their two's-complement patterns.
+    #[test]
+    fn get_list_element_dword_0x0067d330_a_negative_s32_comes_back_as_its_bits() {
+        let file = with_list(S32, Some(&[(-1i32) as u32, i32::MIN as u32, 3]));
+        assert_eq!(root(&file).numbers(VALUES), [0xFFFF_FFFF, 0x8000_0000, 3]);
+    }
+}
+
+#[cfg(test)]
 mod conversation_line_has_cut_tests {
     //! `Conversation::LineHasCut` (0x007EFC30): a line has a cut where its ConversationLineCut reference is not -1.
     use super::Conversation;
