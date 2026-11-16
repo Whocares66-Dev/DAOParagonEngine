@@ -800,7 +800,8 @@ impl Default for Camera {
             target_was: None,
             pull_party: 0.0,
             pan_rise: 0.0,
-            height: 1.75,
+            // `CameraControllerBase` (0x007EE9E1): +0x2C is 0; only `UpdateTargetHeight` (0x007EEA70) writes it after.
+            height: 0.0,
             // 0x0076FA3A: +0xE8 is 0 (the FLDZ of 0x0076F8FF still on the stack).
             party_z: Some(0.0),
             yaw_speed: 0.0,
@@ -7352,6 +7353,45 @@ mod tests {
     /// The change one frame of `n` notches makes to the setting at [`NO_INPUT`]'s sensitivity.
     fn change_of(n: f32) -> f32 {
         n * NO_INPUT.sensitivity * ZOOM_STEP
+    }
+
+    /// `CameraControllerBase` (0x007EEA0F): +0x50 is -9999, no script zoom pending, so the first update's zoom is the
+    /// player's notch (the base update's pending test, 0x007EEB70).
+    #[test]
+    fn camera_controller_base_0x007ee9b0_has_no_zoom_pending() {
+        let mut cam = Camera::default();
+        assert_eq!(cam.zoom_pending, None);
+        let was = cam.setting;
+        cam.zoom_frame(notches(-1.0), None, 1.0 / 60.0);
+        assert_eq!(cam.setting, was + change_of(-1.0));
+    }
+
+    /// `CameraControllerBase` (0x007EE9F0): +0x26 starts clear, so a frame of no notches runs no `OnZoomChanged`
+    /// (0x007EE680): at the setting's maximum that would have raised the zoom event.
+    #[test]
+    fn camera_controller_base_0x007ee9b0_starts_with_the_zoom_unblocked() {
+        let mut cam = Camera::default();
+        assert!(!cam.zoom_blocked);
+        assert_eq!(cam.setting, 1.0);
+        cam.zoom_frame(notches(0.0), None, 1.0 / 60.0);
+        assert!(!cam.take_zoom_event());
+        assert_eq!(cam.setting, 1.0);
+    }
+
+    /// `CameraControllerBase` (0x007EEA32): the turn ramp (+0x6C) starts at 0.
+    #[test]
+    fn camera_controller_base_0x007ee9b0_starts_the_turn_ramp_at_0() {
+        assert_eq!(Camera::default().turn_ramp, 0.0);
+    }
+
+    /// `CameraControllerBase` (0x007EE9E1): the pivot height (+0x2C) starts at 0, and `UpdateTargetHeight` (0x007EEA70)
+    /// eases it up from there: one frame toward a 1.75 m creature goes part of the way, not all of it.
+    #[test]
+    fn camera_controller_base_0x007ee9b0_eases_the_pivot_height_up_from_0() {
+        let mut cam = Camera::default();
+        assert_eq!(cam.height, 0.0);
+        cam.ease_height(1.75, 1.0 / 60.0);
+        assert!(cam.height > 0.0 && cam.height < 1.75, "{}", cam.height);
     }
 
     /// `OnZoomChanged` (0x0076FAA0): in the tactical view (+0x90) with the scene's flag (+0x26) up, a setting under the
