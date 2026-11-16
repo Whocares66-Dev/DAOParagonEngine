@@ -688,4 +688,27 @@ mod tests {
         assert!(!aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), Some(p)));
         assert!(aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), Some(p + 1)));
     }
+
+    /// `GameModeExplore::AimObjectValid` 0x0070F090: an id that finds no object (`GetObjectById` null, 0x0070F0A3) is
+    /// refused (`ValidTarget` returns 0 for null, 0x0070D550), whatever the target type, every bit set included.
+    #[test]
+    fn aim_object_valid_an_id_with_no_object_is_refused() {
+        let (w, p) = with_placeable();
+        for t in [-1, 0, TARGET_PLACEABLE, TARGET_SELF | TARGET_FRIENDLY | TARGET_HOSTILE] {
+            assert!(!valid_target(&w, OBJECT_INVALID, t), "{t:#x}");
+            assert!(!valid_target(&w, p + 1, t), "{t:#x}");
+        }
+    }
+
+    /// 0x0070F09B-0x0070F0AB: the object found is judged by `ValidTarget` with the target type passed through unchanged:
+    /// a placeable is taken by the placeable bit, alone or among others, and refused without it.
+    #[test]
+    fn aim_object_valid_an_object_is_judged_by_valid_target_with_the_target_type() {
+        let (w, p) = with_placeable();
+        assert!(valid_target(&w, p, TARGET_PLACEABLE));
+        assert!(valid_target(&w, p, TARGET_PLACEABLE | TARGET_HOSTILE));
+        assert!(!valid_target(&w, p, TARGET_HOSTILE));
+        assert!(!valid_target(&w, p, 0));
+        assert!(!valid_target(&w, p, !TARGET_PLACEABLE));
+    }
 }
