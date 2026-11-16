@@ -366,6 +366,61 @@ mod tests {
                 .is_changed(LocalKind::Text, RUNSCRIPT_VAR)
         );
     }
+
+    /// Console::ExecuteCommand 0x008425C0: a line that is not empty (0x00842602) but is only spaces, tabs and newlines once
+    /// expanded has no word: the search at 0x0084264A finds none and the substr at 0x00842678 throws, so nothing runs
+    /// and no answer is given.
+    #[test]
+    fn console_execute_0x008425c0_fails_on_a_line_of_only_whitespace() {
+        let mut world = World::default();
+        let mut f = Functions::new(&mut world);
+        for line in [" ", " \t\n ", "\n"] {
+            assert!(f.console_command(line).is_err(), "{line:?}");
+        }
+        assert!(f.log.is_empty(), "{:?}", f.log);
+        assert!(f.world.recipes.is_empty());
+    }
+
+    /// Console::ExecuteCommand 0x008425C0: the argument is the line from the first character after the word that is not
+    /// whitespace (0x008426AF) to its end (the substr at 0x008426D0): the whitespace inside it and after it is kept.
+    /// Here the argument "echo  a\tb " reaches runscript (0x006D8130), whose text after the name is "a\tb ".
+    #[test]
+    fn console_execute_0x008425c0_keeps_the_arguments_whitespace_after_its_start() {
+        let mut world = world_with_the_variable();
+        let (answer, log) = console(&mut world, " \t runscript \t echo  a\tb ");
+        assert_eq!(answer, "Success");
+        assert_eq!(log[0], "a\tb ");
+        assert_eq!(variable(&world).as_deref(), Some("a\tb "));
+    }
+
+    /// Console::ExecuteCommand 0x008425C0 under ExpandNestedCommands (0x00841660, the flag 1 at 0x0084191B): an unknown
+    /// nested command answers "" (0x00842755, the jump at 0x00842762), not the error, so nothing of it reaches the
+    /// outer command's argument. "addrecipe [nosuch]5" expands to "addrecipe   5" and learns 5.
+    #[test]
+    fn console_execute_0x008425c0_answers_an_unknown_nested_command_with_nothing() {
+        let mut world = World::default();
+        let mut f = Functions::new(&mut world);
+        assert_eq!(f.console_command("addrecipe [nosuch]5").unwrap(), "Added recipe 5");
+        assert_eq!(f.world.recipes, [5]);
+    }
+
+    /// Console::ExecuteCommand 0x008425C0: with the flag clear the answer is printed (PrintAt, slot +0x30, at 0x0084287C for
+    /// an unknown word and 0x008428D2 for a registered one; logged here, under the line as given); a nested command,
+    /// run with the flag set, prints nothing (0x008428B5, 0x00842762).
+    #[test]
+    fn console_execute_0x008425c0_prints_only_the_unflagged_answer() {
+        let mut world = World::default();
+        let mut f = Functions::new(&mut world);
+        let line = "refreshmoduleresources [refreshmoduleresources] [nosuch]";
+        assert_eq!(f.console_command(line).unwrap(), "Module Resources Refreshed");
+        assert_eq!(f.log, [format!("console: {line}: Module Resources Refreshed")]);
+        f.log.clear();
+        assert_eq!(
+            f.console_command("nosuch").unwrap(),
+            "ERROR: Cannot execute function \"nosuch\""
+        );
+        assert_eq!(f.log, ["console: nosuch: ERROR: Cannot execute function \"nosuch\""]);
+    }
 }
 
 /// Contracts of the console (`DEBUG_ConsoleCommand`, script command 704), through the script machine's public entry point.
