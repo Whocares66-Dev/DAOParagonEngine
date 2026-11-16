@@ -1583,6 +1583,59 @@ mod explore_mode_tests {
         assert_eq!(w.get(user).unwrap().commands.len(), before);
     }
 
+    /// 0x0070BC6B..0x0070BC83: the message's +0x4 is `UseObject`'s user and +0x8 its object: the creature user is given the use of
+    /// the placeable, with the message's action, and the placeable is given nothing.
+    #[test]
+    fn perform_use_object_0x0070bc60_orders_the_user_on_the_object_with_the_action() {
+        let (mut w, area) = world();
+        let user = creature(&mut w, area, 0, Vec3::ZERO);
+        let chest = w.add(crate::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        perform_use_object(&mut Functions::new(&mut w), user, chest, 2);
+        let queued = w.get(user).unwrap().commands.back().cloned().expect("a command queued");
+        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.objects, [chest]);
+        assert_eq!(queued.ints, [2]);
+        assert!(w.get(chest).unwrap().commands.is_empty());
+    }
+
+    /// 0x0070BC6B..0x0070BC83 with the fields swapped: a placeable as the user is no creature, so `UseObject` orders nothing
+    /// (0x007F65B0): the handler does not reorder its fields.
+    #[test]
+    fn perform_use_object_0x0070bc60_a_user_that_is_no_creature_is_ordered_nothing() {
+        let (mut w, area) = world();
+        let creature_id = creature(&mut w, area, 0, Vec3::ZERO);
+        let chest = w.add(crate::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        perform_use_object(&mut Functions::new(&mut w), chest, creature_id, 2);
+        assert!(w.get(chest).unwrap().commands.is_empty());
+        assert!(w.get(creature_id).unwrap().commands.is_empty());
+    }
+
+    /// 0x0070BC64 `MOVZX ECX, word ptr [EAX+0xc]`: only the action's low 16 bits reach `UseObject`, so the use command carries
+    /// the action & 0xFFFF.
+    #[test]
+    fn perform_use_object_0x0070bc60_passes_the_actions_low_word() {
+        let (mut w, area) = world();
+        let user = creature(&mut w, area, 0, Vec3::ZERO);
+        let chest = w.add(crate::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        perform_use_object(&mut Functions::new(&mut w), user, chest, 0x0001_0002);
+        let queued = w.get(user).unwrap().commands.back().cloned().expect("a command queued");
+        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.ints, [2]);
+    }
+
+    /// 0x0070BC64 then `UseObject`'s `CMP BX,0x4` (0x007F6586): an action whose low word is 4 is the attack (`Orders::Attack`,
+    /// 0x007F6410), whatever its high bits, not a use.
+    #[test]
+    fn perform_use_object_0x0070bc60_a_low_word_of_4_is_an_attack() {
+        let (mut w, area) = world();
+        let user = creature(&mut w, area, 0, Vec3::ZERO);
+        let chest = w.add(crate::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        perform_use_object(&mut Functions::new(&mut w), user, chest, 0x0001_0004);
+        let commands = &w.get(user).unwrap().commands;
+        assert!(commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [chest]));
+        assert!(commands.iter().all(|c| c.kind != crate::USE_OBJECT));
+    }
+
     /// AreaObjectsIterator::CollectCandidates 0x007C5430 (0x007C5440, 0x007C5456): with no controlled creature in an area nothing
     /// is collected; with one, only the objects of its area.
     #[test]
