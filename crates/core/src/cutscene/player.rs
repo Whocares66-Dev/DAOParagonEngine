@@ -157,8 +157,8 @@ pub enum Started {
     Movie(usize, usize),
     /// A started movie's run at or past its length stops it (its own Stop, slot 0xC at 0x007CE85E).
     MovieStopped(usize, usize),
-    /// A sound starts, this many seconds into its event (`ActionSound`'s update 0x007D3100).
-    Sound(usize, usize, f32),
+    /// A sound starts, from its event's beginning (`ActionSound::Update` 0x007D3100).
+    Sound(usize, usize),
     /// A spoken line starts (`ActionSpeakLine::Update`).
     Line(usize, usize),
 }
@@ -176,10 +176,12 @@ pub enum Started {
 /// starts the movie and plays the OnMovie ducking event; started, a run at or past its length stops it (its own Stop, slot
 /// 0xC at 0x007CE85E), which clears the started flag. A movie whose window a seek passed over never starts.
 ///
-/// A sound (ACSP) is started by its action's update (0x007D3100) once while the action is live and not yet started, and
-/// again only when the cut's clock goes back to its start; it is not stopped at the action's stop but lives with the
-/// action, to the cut's end. Started past the action's start, it begins where the cut is (0x007D32A5:
-/// `SetPlaybackPositionMs((t - start) * 1000)` only where that is above 0).
+/// A sound (ACSP) is started by `ActionSound::Update` (0x007D3100), run at each of the step's times while the action is live:
+/// the first such run starts it (`SoundEventInstance::Start` at 0x007D32CB, its started byte +0x48 set from the answer),
+/// wherever in the action that run falls, and no later run starts it again. It begins at its event's beginning: the late
+/// start `SetPlaybackPositionMs((time - start) * 1000)` (0x007D32B7) is only on the path of the player's state 5
+/// (`CMP [ECX + 0x94], 5` at 0x007D325C), which the player never enters ([`super::action_play_movie_stop`]'s note on
+/// +0x99 bit 4). It is not stopped at the action's stop but lives with the action, to the cut's end.
 ///
 /// A spoken line sounds only by `ActionSpeakLine::Update`'s gate ([`super::speak_line_starts`]) at one of the step's times: a
 /// line whose start the steps passed over, as a seek does, never sounds.
@@ -239,20 +241,24 @@ pub fn starts(
                 }
                 continue;
             }
-            if ![SPEAK_LINE, SOUND].contains(&x.kind_type) || x.start - NEAR > t || x.stop < t - NEAR {
+            if x.kind_type == SOUND {
+                // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB).
+                if !started.contains(&(a, n)) && times.iter().any(|&s| super::live(x.start, x.stop, s)) {
+                    started.insert((a, n));
+                    out.push(Started::Sound(a, n));
+                }
                 continue;
             }
-            if x.kind_type == SPEAK_LINE && !first_run(x, super::speak_line_starts) {
+            if x.kind_type != SPEAK_LINE || x.start - NEAR > t || x.stop < t - NEAR {
+                continue;
+            }
+            if !first_run(x, super::speak_line_starts) {
                 continue;
             }
             if !started.insert((a, n)) {
                 continue;
             }
-            if x.kind_type == SOUND {
-                out.push(Started::Sound(a, n, (t - x.start).max(0.0)));
-            } else {
-                out.push(Started::Line(a, n));
-            }
+            out.push(Started::Line(a, n));
         }
     }
     out
@@ -981,27 +987,86 @@ mod tests {
         }
     }
 
-    /// `ActionSound`'s update (0x007D3100): a sound is started once while its action is live, and one started past the
-    /// action's start begins where the cut is (0x007D32A5); a spoken line only at a step's time in its first-run window, so
-    /// one a seek passed over never sounds.
+    /// `ActionSound::Update` (0x007D3100): the first run while the action is live, the instance not playing and the started
+    /// byte (+0x48) clear (0x007D3230..0x007D324D), starts the sound (`Start` at 0x007D32CB) and sets the byte (0x007D32D1).
     #[test]
-    fn a_sound_starts_late_where_the_cut_is_and_a_line_only_in_its_first_run() {
+    fn action_sound_update_0x007d3100_the_first_live_run_starts_the_sound() {
+        let actors = [actor(vec![action(ActionKind::Sound, 1.0, 5.0)])];
+        let mut started = HashSet::new();
+        assert!(
+            starts(&actors, &[0.9], 0.8, 0.9, false, &mut started).is_empty(),
+            "not yet live"
+        );
+        assert_eq!(
+            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            [Started::Sound(0, 0)]
+        );
+        assert!(started.contains(&(0, 0)));
+    }
+
+    /// 0x007D325C: outside the player's state 5 (never entered) `Start` is called with no position: a sound first run late,
+    /// as at a seek's landing, begins at its event's beginning (no `SetPlaybackPositionMs`, 0x007D32B7); a spoken line
+    /// first run there, past its window, does not sound.
+    #[test]
+    fn action_sound_update_0x007d3100_a_late_start_begins_at_the_events_beginning() {
         let actors = [actor(vec![
             action(ActionKind::Sound, 1.0, 5.0),
             action(ActionKind::SpeakLine, 1.0, 5.0),
         ])];
         let mut started = HashSet::new();
-        // A seek's step lands at 3.0 with no time at the actions' start.
-        let late = starts(&actors, &[3.0], 3.0, 3.0, false, &mut started);
-        assert_eq!(late, [Started::Sound(0, 0, 2.0)]);
-        assert!(
-            starts(&actors, &[3.5], 3.0, 3.5, false, &mut started).is_empty(),
-            "once"
+        assert_eq!(
+            starts(&actors, &[3.0], 3.0, 3.0, false, &mut started),
+            [Started::Sound(0, 0)]
         );
-        // A frame's step through the start: both, the sound at its own beginning.
+    }
+
+    /// The update runs at each of the step's times while the action is live (0x007DA1E0 over `step_times`): a sound action
+    /// that begins and ends within one frame's step starts, though the frame's last time is past its stop.
+    #[test]
+    fn action_sound_update_0x007d3100_starts_at_any_of_the_steps_times() {
+        let actors = [actor(vec![action(ActionKind::Sound, 1.0, 1.01)])];
         let mut started = HashSet::new();
-        let on_time = starts(&actors, &[1.0], 0.9, 1.0, false, &mut started);
-        assert_eq!(on_time, [Started::Sound(0, 0, 0.0), Started::Line(0, 1)]);
+        assert_eq!(
+            starts(&actors, &[1.0, 1.01, 1.033], 0.967, 1.033, false, &mut started),
+            [Started::Sound(0, 0)]
+        );
+        // A step whose times all miss the action starts nothing.
+        let mut started = HashSet::new();
+        assert!(starts(&actors, &[1.033], 1.0101, 1.033, false, &mut started).is_empty());
+    }
+
+    /// 0x007D324D: the started byte set, later runs start nothing, at a later time of the same step or a later step, even
+    /// once the event has ended and no longer plays.
+    #[test]
+    fn action_sound_update_0x007d3100_starts_a_sound_once() {
+        let actors = [actor(vec![action(ActionKind::Sound, 1.0, 5.0)])];
+        let mut started = HashSet::new();
+        assert_eq!(
+            starts(&actors, &[1.0, 2.0], 0.9, 2.0, false, &mut started),
+            [Started::Sound(0, 0)]
+        );
+        assert!(starts(&actors, &[3.0], 2.0, 3.0, false, &mut started).is_empty());
+        assert!(starts(&actors, &[4.9], 4.8, 4.9, false, &mut started).is_empty());
+    }
+
+    /// A seek's `ResetActions` runs `ActionSound::Stop` (0x007CD2D0), which clears the started byte (0x007CD2E1): the seek's
+    /// own step then starts the sound again, from its beginning; another action's stop leaves it begun.
+    #[test]
+    fn action_sound_stop_0x007cd2d0_lets_the_next_live_run_start_the_sound_again() {
+        let actors = [actor(vec![
+            action(ActionKind::Sound, 1.0, 5.0),
+            action(ActionKind::Sound, 1.0, 5.0),
+        ])];
+        let mut started = HashSet::new();
+        assert_eq!(
+            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            [Started::Sound(0, 0), Started::Sound(0, 1)]
+        );
+        crate::cutscene::action_sound_stop(&mut started, (0, 0));
+        assert_eq!(
+            starts(&actors, &[3.0], 3.0, 3.0, false, &mut started),
+            [Started::Sound(0, 0)]
+        );
     }
 
     /// `ActionSpeakLine::Update` (0x007CF840): +0x48, set at 0x007CF8C5 by the first run in the window, ends every later run

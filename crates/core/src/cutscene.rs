@@ -1429,6 +1429,16 @@ pub fn action_play_movie_stop(
     started.remove(&action); // MOV byte ptr [ESI + 0x44], 0x0 at 0x007CE909
 }
 
+/// `EC::Cutscene::Actor::ActionSound::Stop` (0x007CD2D0), a sound action's slot +0xC, as a seek's `Actor::ResetActions`
+/// (0x007D0B20) runs it on every action before the seek's step: its instance is stopped (`SoundEventInstance::Stop`, CALL
+/// 0x005B9330: the host's) and its started byte (+0x48) cleared (0x007CD2E1: `action`, its actor and action, out of the cut's
+/// `started`), so the sound's next live run ([`player::starts`], `ActionSound::Update` 0x007D3100) starts it again from its
+/// beginning. An action with no instance (no event path: the constructor 0x007DA670 makes none) is left as it is, and its
+/// update starts nothing either, so its byte is not read.
+pub fn action_sound_stop(started: &mut std::collections::HashSet<(usize, usize)>, action: (usize, usize)) {
+    started.remove(&action); // MOV byte ptr [ESI + 0x48], 0x0 at 0x007CD2E1
+}
+
 /// How `~ActionAnimateFace` stops its actor's face player ([`action_animate_face_destructor`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FaceStop {

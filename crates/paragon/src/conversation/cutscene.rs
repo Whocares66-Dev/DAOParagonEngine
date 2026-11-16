@@ -116,7 +116,6 @@ const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;
 /// The ducking event a cut's movie plays as it starts: the string built at 0x007CE7D0 for `ForScript_PlaySound` (CALL 0x007CE7F3).
 const ON_MOVIE_DUCKING: &str = "audio_categories/ducking/OnMovie";
 /// ActionSound (`ACSP`, vtable 0x00B231F0; ctor 0x007DA670, update 0x007D3100, dtor 0x007D91A0): an FMOD event by its path.
-#[cfg(test)]
 const SOUND: u8 = ActionKind::Sound as u8;
 const FRAME_BUFFER_EFFECT: u8 = ActionKind::FrameBufferEffect as u8;
 /// ActionHeadtracking (`ACHT`, ctor 0x007DA820, update 0x007D0D00): the actor's look-at turned toward another actor.
@@ -236,14 +235,9 @@ fn set_fog_override(
 #[derive(Message, Clone, Debug)]
 pub enum CutsceneSound {
     /// The event's path and the index of its actor, whose emitter (`Playing::emitter_position`) the instance is attached to
-    /// (`ActionSound::ActionSound` 0x007DA670 calls `AttachInstance` at 0x007DA7C1), and how far into the event it starts.
-    Play {
-        path: String,
-        actor: usize,
-        /// Seconds the cut is past the action's start when the sound starts: the event is set that far in
-        /// (`SetPlaybackPositionMs((t - start) * 1000)`, 0x007D32A5).
-        offset: f32,
-    },
+    /// (`ActionSound::ActionSound` 0x007DA670 calls `AttachInstance` at 0x007DA7C1); it starts at the event's beginning
+    /// (`ActionSound::Update` 0x007D3100 sets a position only in the player's state 5, never entered).
+    Play { path: String, actor: usize },
     /// A seek's `ResetActions` (each `ActionSound::Stop` 0x007CD2D0): every sound of the cut cut short.
     StopAll,
     /// The cut let go: each sound action's destructor (0x007D91A0) stops its instance where the player's +0x1B4 byte is set
@@ -366,7 +360,7 @@ pub struct Playing {
     voice_ended: Option<u32>,
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's index, whose sound
     /// emitter the instance is attached to.
-    sound_requests: Vec<(String, usize, f32)>,
+    sound_requests: Vec<(String, usize)>,
     /// The face actions (actor, action) whose first run fell in this frame's runs and that have not yet begun
     /// (`ActionAnimateFace::Update` 0x007CE9A0's first-run window); the drive begins the latest of each actor.
     face_requests: Vec<(usize, usize)>,
@@ -892,7 +886,7 @@ impl Playing {
 
     /// The movies, spoken lines, sounds and faces whose start the time shown has reached, once each (core's
     /// `player::starts`, which has the rules), asked of the host's players here: a movie by its name, ".bik" appended to one
-    /// with no "." (0x007DCF20), with its ducking event; a sound by its event's path, where the cut is; a line's voice by its
+    /// with no "." (0x007DCF20), with its ducking event; a sound by its event's path, from its beginning; a line's voice by its
     /// bank and string reference, for the actor's bound creature, whose face moves with the line (face.rs).
     ///
     /// A sound lives with its action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30, the
@@ -927,10 +921,10 @@ impl Playing {
                 Started::MovieStopped(a, n) => {
                     rules::action_play_movie_stop(&mut self.movie_stops, &mut self.started, (a, n));
                 }
-                Started::Sound(a, n, at) => {
+                Started::Sound(a, n) => {
                     let x = &self.cut.actors[a].actions[n];
                     if !x.sound.is_empty() {
-                        self.sound_requests.push((x.sound.clone(), a, at));
+                        self.sound_requests.push((x.sound.clone(), a));
                     }
                 }
                 Started::Line(a, n) => {
@@ -1110,6 +1104,7 @@ impl Playing {
         if go.reset {
             // The seek's `ResetActions` (0x007D0B20, CALLs at 0x007E4354 and 0x007E4365) runs before its `Step`.
             self.stop_movies();
+            self.stop_sounds();
         }
         // State 3's call of Step, 0x007E4406; a seek's is the same call with `playAll` false (state 5's, 0x007E44C6, is the
         // scrub's: the player enters it only with the +0x99 bit 4 at 0x007E3D30, which none of its writers sets).
@@ -1134,6 +1129,17 @@ impl Playing {
                 .filter(|(_, x)| x.kind_type == PLAY_MOVIE)
             {
                 rules::action_play_movie_stop(&mut self.movie_stops, &mut self.started, (a, n));
+            }
+        }
+    }
+
+    /// `ActionSound::Stop` (0x007CD2D0) on every sound action of the cut, as a seek's `ResetActions` (0x007D0B20, slot +0xC)
+    /// runs it: [`rules::action_sound_stop`] for each; the instances themselves are stopped by the caller's
+    /// [`CutsceneSound::StopAll`].
+    fn stop_sounds(&mut self) {
+        for (a, actor) in self.cut.actors.iter().enumerate() {
+            for (n, _) in actor.actions.iter().enumerate().filter(|(_, x)| x.kind_type == SOUND) {
+                rules::action_sound_stop(&mut self.started, (a, n));
             }
         }
     }
@@ -3007,9 +3013,9 @@ fn update(
     for path in playing.engine_sounds.drain(..) {
         sounds.write(CutsceneSound::Engine { path });
     }
-    for (path, actor, offset) in playing.sound_requests.drain(..) {
+    for (path, actor) in playing.sound_requests.drain(..) {
         info!("cutscene {}: sound {path} at {:.2} s", playing.name, playing.clock.t);
-        sounds.write(CutsceneSound::Play { path, actor, offset });
+        sounds.write(CutsceneSound::Play { path, actor });
     }
     // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
     let female = paragon_core::conversation::playing::voice_female(&world.0);
@@ -4613,10 +4619,11 @@ mod tests {
         assert_eq!(playing.actors[0].position.glam(), Some(Vec3::ZERO));
     }
 
-    /// `ActionSound::Update` (0x007D3100): a sound started past its action's start is set where the cut is (0x007D32A5,
-    /// `SetPlaybackPositionMs` at 0x007D32B7); one started at its start, from its beginning.
+    /// `ActionSound::Update` (0x007D3100): a sound started past its action's start begins at its event's beginning, as one
+    /// started at its start does (`SetPlaybackPositionMs` at 0x007D32B7 is only on the path of the player's state 5,
+    /// `CMP [ECX + 0x94], 5` at 0x007D325C, never entered).
     #[test]
-    fn action_sound_update_0x007d3100_starts_a_late_sound_where_the_cut_is() {
+    fn action_sound_update_0x007d3100_starts_a_late_sound_at_its_beginning() {
         /// Fixture: the sound action's start in the cut, in seconds.
         const SOUND_START: f32 = 1.0;
         /// Fixture: how far past it the cut is when the sound starts.
@@ -4641,11 +4648,11 @@ mod tests {
         let mut playing = Playing::new("t".into(), cut.clone(), (Vec3::ZERO, Quat::IDENTITY), None);
         playing.clock.t = SOUND_START + LATE;
         playing.start_actions(SOUND_START + LATE);
-        assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0, LATE)]);
+        assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)]);
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.clock.t = SOUND_START;
         playing.start_actions(SOUND_START);
-        assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0, 0.0)]);
+        assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)]);
     }
 
     /// `ActionSound::ActionSound` (0x007DA670): an action whose event path (field 5670) is empty builds no instance (the
@@ -4701,7 +4708,7 @@ mod tests {
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.clock.t = SOUND_START;
         playing.start_actions(SOUND_START);
-        assert_eq!(playing.sound_requests, [("fx/bell".to_string(), 1, 0.0)]);
+        assert_eq!(playing.sound_requests, [("fx/bell".to_string(), 1)]);
         // Until the actor is placed its emitter is at the origin (`SoundEmitter::SoundEmitter` 0x005B8AA0).
         assert_eq!(playing.emitter_position(1), Vec3::ZERO);
     }

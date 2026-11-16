@@ -251,7 +251,8 @@ struct CutsceneVoices(Vec<(VoiceId, bool, usize)>);
 /// switch events, `music/cutscene/arl220_connor_intro_swt`, have no sound of their own), played out to its end; a loop
 /// is let go with its cut (core's `action_sound_destructor`, 0x007D91A0, says why). The start's cutscene
 /// block is the event's (`start_event`: the `cutscene` parameter at 1 and `sound_settings` row 14's widening of the custom
-/// rolloff, 0x005BAC80); a late start begins where the cut is (`SetPlaybackPositionMs`, 0x007D32B7). Its `#duck:` and `#pause:`
+/// rolloff, 0x005BAC80); it begins at the event's beginning however late in its action it starts (`ActionSound::Update`
+/// 0x007D3100 seeks it, `SetPlaybackPositionMs` at 0x007D32B7, only in the player's state 5, never entered). Its `#duck:` and `#pause:`
 /// orders are its start's (`Mixer::on_start`, 0x005B9170).
 ///
 /// A cut's pause does not reach its sounds: `ActionSound::SetPaused` (0x007CD2F0) pauses or resumes the instance, but nothing
@@ -285,7 +286,7 @@ fn cutscene_sounds(
     }
     for a in asked.read() {
         match a {
-            crate::conversation::cutscene::CutsceneSound::Play { path, actor, offset } => {
+            crate::conversation::cutscene::CutsceneSound::Play { path, actor } => {
                 let mut looping = false;
                 let event = mixer.bank.event(path);
                 if let Some(event) = &event {
@@ -308,13 +309,6 @@ fn cutscene_sounds(
                     &[],
                     "cutscene",
                 );
-                // Started late, the event is put where the cut is (0x007D32A5: only for an offset above 0).
-                if *offset > 0.0 {
-                    let ms = std::time::Duration::from_secs_f32(*offset).as_millis() as u64;
-                    for &v in &voices {
-                        mixer.set_playback_position_ms(v, ms); // CALL 0x007D32B7
-                    }
-                }
                 kept.0.extend(voices.into_iter().map(|v| (v, looping, *actor)));
             }
             // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener, not the cut's to stop.
