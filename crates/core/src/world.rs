@@ -7722,6 +7722,74 @@ mod tests {
         assert_eq!(w.world_timer(), (450_381, 3_295_000), "less the machine's clock");
     }
 
+    /// The constructor (0x00A35F30) reads the date right after it is made, whatever the host's clock stands at: the
+    /// running total it subtracts is the one it starts with (+0x28 from ITimer's +8, 0x00A35F8C), not a later one.
+    #[test]
+    fn world_timer_0x00a35f30_reads_the_date_whatever_the_hosts_clock_stands_at() {
+        for now in [0.0, 10.0, 1_234.5] {
+            let mut w = World {
+                now,
+                ..World::default()
+            };
+            world_timer(&mut w, 0);
+            assert_eq!(w.world_timer(), (450_381, 3_296_000), "now {now}");
+        }
+    }
+
+    /// The constructor (0x00A35F30) takes the clock off in whole milliseconds (`SetWorldTime` 0x00A35A80, `__alldiv` by
+    /// 1,000): the microseconds below a millisecond are dropped, and a clock past a day takes days off.
+    #[test]
+    fn world_timer_0x00a35f30_takes_the_clock_off_in_whole_milliseconds() {
+        let mut w = World {
+            now: 0.0,
+            ..World::default()
+        };
+        world_timer(&mut w, 999);
+        assert_eq!(w.world_timer(), (450_381, 3_296_000), "under a millisecond");
+        world_timer(&mut w, 1_999_999);
+        assert_eq!(w.world_timer(), (450_381, 3_294_001));
+        world_timer(&mut w, DAY_MS * TIMER_US_PER_MS);
+        assert_eq!(w.world_timer(), (450_380, 3_296_000), "a day's clock, a day before");
+        world_timer(&mut w, 3_296_001_000);
+        assert_eq!(w.world_timer(), (450_380, DAY_MS as i32 - 1), "borrowing a day");
+    }
+
+    /// After the constructor (0x00A35F30) the timer counts on with the host's clock (`Advance` 0x00A35A10): the
+    /// constructed reading plus the milliseconds run since.
+    #[test]
+    fn world_timer_0x00a35f30_runs_on_from_the_constructed_reading() {
+        let mut w = World {
+            now: 0.0,
+            ..World::default()
+        };
+        world_timer(&mut w, 5_000_000);
+        assert_eq!(w.world_timer(), (450_381, 3_291_000));
+        w.now = 2.5;
+        assert_eq!(w.world_timer(), (450_381, 3_293_500));
+        w.now = 3_610.0;
+        assert_eq!(w.world_timer(), (450_381, 6_901_000));
+        w.now = 3_910.0;
+        assert_eq!(w.world_timer(), (450_382, 1_000), "into the next day");
+    }
+
+    /// The constructor (0x00A35F30) leaves the timer unfrozen (+0x58 cleared at 0x00A35FAD): its reading moves with the
+    /// clock, and a freeze afterwards stands it where it has come to.
+    #[test]
+    fn world_timer_0x00a35f30_starts_the_timer_unfrozen() {
+        let mut w = World {
+            now: 0.0,
+            ..World::default()
+        };
+        world_timer(&mut w, 0);
+        w.now = 1.0;
+        assert_eq!(w.world_timer(), (450_381, 3_297_000), "not frozen at the date");
+        w.set_held(true);
+        w.now = 5.0;
+        assert_eq!(w.world_timer(), (450_381, 3_297_000), "frozen where it came to");
+        w.set_held(false);
+        assert_eq!(w.world_timer(), (450_381, 3_297_000));
+    }
+
     /// `SetDateTime` (0x00A35E80) counts an hour as the minutes per hour the constructor set: 24 hours make the day.
     #[test]
     fn set_minutes_per_hour_0x00a35e50_sets_the_hour_set_date_time_counts() {
