@@ -1613,7 +1613,8 @@ pub fn swing_timing(duration: Option<f32>, length: Option<f32>, fallback: f32) -
 /// The swing's impact (the exe's `0x006A6080`): `EVENT_TYPE_ATTACK_IMPACT` queued, due now, for
 /// each hand that attacks, to the attacker's script: creator the attacker, object 0 the attacker
 /// and 1 the target, int 0 the hand's result and 1 its damage effect's id; its target field the
-/// target, as the engine's, and delivered to the attacker (`World::queue_to`). The weapons'
+/// target, as the engine's, and delivered to the attacker: `AIMaster::AddEventDeltaTime(0, 0, attacker, attacker, 10,
+/// event)`, the call at 0x006A615F, a queued event (`World::queue_delayed_to`). The weapons'
 /// on-hit events are `item_props::landed_blow`'s.
 pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swing) {
     for hand in swing.hands.iter().filter(|h| h.result != 0) {
@@ -1623,7 +1624,7 @@ pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swin
         e.objects = vec![attacker, target];
         e.ints = vec![hand.result, hand.effect];
         let at = world.now;
-        world.queue_to(
+        world.queue_delayed_to(
             attacker,
             Queued {
                 at,

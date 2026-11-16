@@ -521,9 +521,10 @@ fn arm(world: &mut World, data: Option<&dyn crate::world::game::Data>, perceiver
 /// `AddEventDeltaTime` with no delay). Object 0 is `other`, int 0 whether it is hostile.
 ///
 /// As the engine's, the event has `other` in its target field and is delivered to the perceiver
-/// (`World::queue_to`). The creator and the addressee are the perceiver: `AddEventDeltaTime` (0x0064ACE0) is called at
-/// 0x006B8BEA with the perceiver's id pushed twice for DISAPPEAR, and APPEAR (0x006AFCF0) queues the same way (DAOLib
-/// dev/COMBAT.md, "DISAPPEAR carries the perceiver as creator and target").
+/// (`World::queue_delayed_to`). The creator and the addressee are the perceiver: `AddEventDeltaTime` (0x0064ACE0) is called
+/// at 0x006B8BEA with the perceiver's id pushed twice for DISAPPEAR, and APPEAR (0x006AFCF0) queues the same way, the call
+/// at 0x006AFE21 (DAOLib dev/COMBAT.md, "DISAPPEAR carries the perceiver as creator and target"). Both pass a delay of
+/// (0, 0): a queued event, which waits for `AIMaster::Update` (0x0064AF00) as any other.
 fn send(world: &mut World, kind: i32, perceiver: u32, other: u32, ints: Vec<i32>) {
     let mut event = EventData::new(kind);
     event.creator = perceiver;
@@ -531,7 +532,7 @@ fn send(world: &mut World, kind: i32, perceiver: u32, other: u32, ints: Vec<i32>
     event.objects = vec![other];
     event.ints = ints;
     let at = world.now;
-    world.queue_to(
+    world.queue_delayed_to(
         perceiver,
         Queued {
             at,
@@ -1130,6 +1131,20 @@ mod tests {
         let other = w.add(ObjectType::Creature, "o", "o", area, at);
         w.get_mut(other).unwrap().state.insert("group", group);
         (w, area, me, other)
+    }
+
+    /// A perception event is `AIMaster::AddEventDeltaTime(0, 0, perceiver, perceiver, 10, event)` (APPEAR's 0x006AFCF0 at
+    /// 0x006AFE21, DISAPPEAR's call at 0x006B8BEA): a queued event, which only `AIMaster::Update` (0x0064AF00) delivers, so
+    /// one raised while a cutscene holds the world waits for the hold's end.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_queues_a_perception_event_that_waits_while_the_world_is_held() {
+        let (mut w, _, me, other) = setup(1, Vec3::ZERO);
+        while w.next_due().is_some() {}
+        w.set_held(true);
+        send(&mut w, 25, me, other, vec![1]);
+        assert!(w.next_due_to().is_none(), "held: the event waits");
+        w.set_held(false);
+        assert_eq!(events(&mut w), [(me, 25, other, vec![1])]);
     }
 
     /// The events due, each as (to, kind, object 0, ints); each one's target field the other.

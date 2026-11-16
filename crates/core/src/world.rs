@@ -2656,7 +2656,8 @@ impl World {
             spawn.target = object;
             spawn.creator = object;
             let at = self.now;
-            self.queue(Queued {
+            // AIMaster::AddEventDeltaTime(0, 0, self, self, 10, event): CALL 0x006B6C7F, 0x00750BB1, 0x0079B78D.
+            self.queue_delayed(Queued {
                 at,
                 event: spawn,
                 script: None,

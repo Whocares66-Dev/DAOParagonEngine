@@ -1913,6 +1913,60 @@ mod tests {
         assert_eq!(world.queue_len(), 0);
     }
 
+    /// A SPAWN is `AIMaster::AddEventDeltaTime(0, 0, self, self, 10, event)` in each class's add-to-area (a creature's
+    /// 0x006B6BC0 at 0x006B6C7F, a placeable's 0x00750B10 at 0x00750BB1, a trigger's 0x0079B6B0 at 0x0079B78D): a queued
+    /// event, which only `AIMaster::Update` (0x0064AF00) delivers. Queued while a cutscene holds the world, it waits for
+    /// the hold's end, where a delivery made at once (`AIMaster::DeliverNow` 0x0064AD80) still runs.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_queues_a_spawn_that_waits_while_the_world_is_held() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        world.get_mut(p).unwrap().script = "rec".into();
+        world.set_held(true);
+        world.add_to_area(p);
+        assert!(
+            dispatch(&mut world, &mut table(), None).ran.is_empty(),
+            "held: the SPAWN waits"
+        );
+        world.set_held(false);
+        let done = dispatch(&mut world, &mut table(), None);
+        assert_eq!(done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(), [(p, 3)]);
+    }
+
+    /// The swing's ATTACK_IMPACT is `AIMaster::AddEventDeltaTime(0, 0, attacker, attacker, 10, event)` (0x006A6080, the call
+    /// at 0x006A615F): a queued event, which waits while a cutscene holds the world.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_queues_an_attack_impact_that_waits_while_the_world_is_held() {
+        use crate::game::combat::attack::{Hand, Swing, attack_impact};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let attacker = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let target = world.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+        world.get_mut(attacker).unwrap().script = "rec".into();
+        while world.next_due().is_some() {}
+        world.set_held(true);
+        let hit = Hand {
+            result: 1,
+            target,
+            effect: -1,
+        };
+        let swing = Swing {
+            hands: [hit, Hand::RESET],
+            duration: None,
+            aim_loop: None,
+            left: false,
+        };
+        attack_impact(&mut world, attacker, target, &swing);
+        assert!(
+            dispatch(&mut world, &mut table(), None).ran.is_empty(),
+            "held: the impact waits"
+        );
+        world.set_held(false);
+        let done = dispatch(&mut world, &mut table(), None);
+        assert_eq!(done.ran.iter().map(|r| r.1).collect::<Vec<_>>(), [attacker]);
+    }
+
     /// `AIMaster::UpdateState` (0x0064AE30) pops the queue's front (`PopEvent`, the call at 0x0064AEC4) and hands it to
     /// `AIMaster::ProcessEvent` (0x0064A8C0, the call at 0x0064AED4), a destroy (kind 0xB, `CCObject::EventHandler`
     /// 0x00698A50) as any other: a script that signals an event to an object and then destroys it with no delay has both
