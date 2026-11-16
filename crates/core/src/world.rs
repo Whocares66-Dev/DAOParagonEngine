@@ -9325,6 +9325,59 @@ mod tests {
         w
     }
 
+    /// `WorldTime` (0x00A35AF0) on a frozen timer (0x00A35AFB) answers the kept pair as it is (+0x38/+0x3C): not reduced,
+    /// even with milliseconds below zero.
+    #[test]
+    fn world_time_0x00a35af0_answers_a_frozen_timers_kept_pair_as_it_is() {
+        let mut w = timed_world();
+        w.set_held(true);
+        w.set_clocks(450_400, -5, 0.0);
+        assert_eq!(w.world_timer(), (450_400, -5));
+        w.tick(300.0);
+        assert_eq!(w.world_timer(), (450_400, -5));
+    }
+
+    /// A running timer answers the offsets plus the running total's whole days and leftover milliseconds (0x00A35B43,
+    /// 0x00A35B4E), the milliseconds within a day.
+    #[test]
+    fn world_time_0x00a35af0_adds_the_running_totals_days_and_milliseconds() {
+        let mut w = timed_world();
+        w.set_clocks(450_400, 1_000, 0.0);
+        let day_seconds = (DAY_MS / 1000) as f64;
+        w.tick(100.0 + 3.0 * day_seconds + 2.0);
+        assert_eq!(w.world_timer(), (450_403, 3_000));
+    }
+
+    /// Milliseconds below zero borrow from the day, a day at a time (0x00A35B60): they read at the end of the day before.
+    #[test]
+    fn world_time_0x00a35af0_borrows_a_day_for_milliseconds_below_zero() {
+        let mut w = timed_world();
+        w.set_clocks(450_400, -5, 0.0);
+        assert_eq!(w.world_timer(), (450_399, DAY_MS as i32 - 5));
+        w.set_clocks(450_400, -2 * DAY_MS as i32 - 5, 0.0);
+        assert_eq!(w.world_timer(), (450_397, DAY_MS as i32 - 5));
+    }
+
+    /// Milliseconds of a day or more carry into the day, however many days they make (0x00A35B70).
+    #[test]
+    fn world_time_0x00a35af0_carries_whole_days_of_milliseconds() {
+        let mut w = timed_world();
+        w.set_clocks(450_400, 3 * DAY_MS as i32 + 9, 0.0);
+        assert_eq!(w.world_timer(), (450_403, 9));
+    }
+
+    /// The milliseconds are below a day (JC at 0x00A35B6B only for ms < day): a day's milliseconds exactly read as the next
+    /// day at 0, set so or run up to.
+    #[test]
+    fn world_time_0x00a35af0_reads_a_whole_day_as_the_next_day_at_zero() {
+        let mut w = timed_world();
+        w.set_clocks(450_400, DAY_MS as i32, 0.0);
+        assert_eq!(w.world_timer(), (450_401, 0));
+        w.set_clocks(450_400, DAY_MS as i32 - 1_000, 0.0);
+        w.tick(101.0);
+        assert_eq!(w.world_timer(), (450_401, 0));
+    }
+
     /// `SetWorldTime` (0x00A35A80): the offsets are the time given less the running total (0x00A35AC8, 0x00A35AD3), so the
     /// timer reads that time at once.
     #[test]
