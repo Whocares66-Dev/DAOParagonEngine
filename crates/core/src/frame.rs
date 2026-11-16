@@ -1,0 +1,1318 @@
+//! The creatures' updates of a frame, each creature's whole before the next's (`World_Update` 0x0064B010, issue #435).
+//!
+//! `World_Update` drains the AI events (`AIMaster::Update` 0x0064AF00, the host's [`crate::dispatch_budgeted`]), rebuilds
+//! perception's creature trees (`CCArea::RebuildCreatureTree` 0x00686C10), then walks the AI levels 4 to 0 and, for each
+//! creature its time slice reaches ([`crate::ai_slice::next_creature`], the budget measured between creatures), runs that
+//! creature's `CCCreature::Update` (0x006BE4B0) through to its commands' step before it takes the next. So what one
+//! creature's update does (a COMMAND_COMPLETE run at once, a target killed, a ring refreshed, a creature moved by a step) is
+//! seen by the updates after it in the same frame, as vanilla's are; what it queues (`AIMaster::AddEventDeltaTime`
+//! 0x0064ACE0: one list, due-time order, FIFO among equals) waits for the next frame's drain, as the drain is behind it.
+//!
+//! The update, in the exe's order (audit order-creature-frame.md, V8a to V8h):
+//! - V8a its `ObjectTimer` read: [`crate::ai_slice::next_creature`];
+//! - V8b the ambient flag, the ambient clock and its AMBIENT_CONTINUE run at once ([`ambient_part`]), then the host's
+//!   twitch where the flag is set;
+//! - V8c the effects' ageing and the death ([`crate::age_effects`]), the pending effect ([`crate::pending_effect`]);
+//! - V8d a hidden corpse's decay ([`crate::decay_corpse_hidden`]);
+//! - V8e perception, in the modes that perceive ([`crate::perceive_one`]);
+//! - V8f the statue block: the party byte, the threat table, the roam check, `ClearTargetIfGone`, regeneration, the melee
+//!   rings ([`statue_block`]); then the host's part of it, the party's update for the controlled creature, and the twitch
+//!   where the ambient flag is clear;
+//! - V8g the heartbeat, and V8h the head of the commands' step ([`after_statue_block`]), then the host's command step.
+//!
+//! The host's parts sit between these calls because they need its own data (walkers, clips, the animation player), which
+//! [`CreatureHost`] gives where the core asks for it. The approach countdown (`TickApproachTimer` 0x006A2D10, between the
+//! threat table and the roam check, its one caller 0x006BE7F5) is ticked in the host's part of the statue block
+//! (scripting/abilities.rs `tick_approach`), where the countdown's state is kept.
+//!
+//! The idle twitch has its two places (0x006BE6D2 in the ambient branch, 0x006BE884 at the statue block's end), chosen by
+//! the update's ambient flag ([`Turn`]): the host runs it after [`ambient_part`] where the flag is set, after its part of the
+//! statue block where it is clear.
+//!
+//! The level lists hold the placeables, triggers and areas of effect too, at level 0 ([`crate::ai_slice`]); their turns run
+//! their own updates ([`object_update`]).
+
+use crate::combat::perception::PerceptionFrame;
+use crate::math::Vec2;
+use crate::scripting::events::Dispatched;
+use crate::scripting::functions::Functions;
+use crate::world::World;
+
+/// What the creatures' updates ask of the host: its level's rooms, sight and walk grid, and its animation.
+pub trait CreatureHost {
+    /// Whether the second creature stands in a room the first's room sees (perception's room part, 0x00685B50).
+    fn views(&self, _world: &World, _a: u32, _b: u32) -> bool {
+        true
+    }
+    /// The rooms a creature's room sees ([`crate::combat::perception::RoomsSeen`]), which the creature trees' branches
+    /// keep at the rebuild (`KDCreatureBranch::GetNodeMasks` 0x0067E420) and a perceiver's query is made with (0x006B8674).
+    fn rooms_seen(&self, _world: &World, _id: u32) -> crate::RoomMask {
+        crate::RoomMask::ALL
+    }
+    /// Whether the first creature sees the second: the room walk (0x00687EC0) and the eye-to-eye ray (0x0067C530).
+    fn sees(&self, _world: &World, _a: u32, _b: u32) -> bool {
+        true
+    }
+    /// Whether a ring of `radius` about `centre` is clear of the walk grid's walls (0x00A46FC0).
+    fn ring_clear(&self, _centre: Vec2, _radius: f32) -> bool {
+        true
+    }
+    /// Whether a melee place's wedge is clear (0x00A471E0).
+    fn wedge_clear(&self, _wedge: [Vec2; 3]) -> bool {
+        true
+    }
+    /// The height of the walk grid's cell a point is in (`Pathfinding::World::GetCellHeight` 0x00A473A0); 0 with no grid
+    /// (0x00A473EA) or off it.
+    fn cell_height(&self, _at: Vec2) -> f32 {
+        0.0
+    }
+    /// The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), if it has a body.
+    fn playing(&self, _id: u32) -> Option<i32> {
+        None
+    }
+}
+
+/// A host with no level and no bodies: every room in view, every sight clear, no walls (a test, a tool).
+pub struct OpenHost;
+
+impl CreatureHost for OpenHost {}
+
+/// What the frame's head leaves the creatures' updates.
+#[derive(Debug)]
+pub struct Frame {
+    /// The frame's milliseconds on the world clock: what a creature is given where no pass is made.
+    pub frame_ms: f32,
+    perception: Option<PerceptionFrame>,
+}
+
+/// The frame's head after the drain (`World_Update` 0x0064B010, from 0x0064B05F): perception's creature trees rebuilt, in
+/// every mode (perception's own frame is made only where `perceives` asks: not in a conversation, whose mode does not
+/// perceive), then the time slice's pass opened ([`crate::ai_slice::begin_frame`]). The host then takes the creatures with
+/// [`crate::ai_slice::next_creature`] and runs each one's update. None where the world does not update this frame (held,
+/// paused, a mode without the world pass): no creature is taken.
+pub fn begin(
+    world: &mut World,
+    frame_ms: f32,
+    loading: bool,
+    perceives: bool,
+    host: &dyn CreatureHost,
+) -> Option<Frame> {
+    // The hold byte (app+0x100) returns the whole function before the trees are rebuilt (`JNZ` 0x0064B027).
+    if world.world_held() {
+        return None;
+    }
+    let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
+    let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
+    let perception = if perceives {
+        crate::combat::perception::begin_perception(world, &view, &rooms)
+    } else {
+        crate::combat::perception::rebuild_creature_trees(world, &view, &rooms);
+        None
+    };
+    crate::ai_slice::begin_frame(world, frame_ms, loading).then_some(Frame { frame_ms, perception })
+}
+
+/// A creature's turn: whose it is, and which parts of `CCCreature::Update` (0x006BE4B0) run for it, decided once at the
+/// update's head ([`turn_of`]). This is the one place that decides: the core's parts and the host's per-creature systems run
+/// as it says and test none of its conditions again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Turn {
+    pub id: u32,
+    /// The update's ambient flag (`[ESP+0x17]`, set at 0x006BE5F4): not in the party (0x006BE55F) and AMBIENT_SYSTEM_STATE's
+    /// ENABLED bit (0x006BE5EC). The ambient branch runs, and the twitch's first call (0x006BE6D2).
+    pub ambient: bool,
+    /// The `Combatant` (+0xBD4) = 0 block (0x006BE77F): perception (0x006BE786).
+    pub combatant_block: bool,
+    /// Inside it, the statue (+0xC94) = 0 block (0x006BE7A9): the party byte to the rings, the party's update, the twitch's
+    /// second call.
+    pub statue_block: bool,
+    /// The controlled creature (0x006BE575, `GetControlledCreatureId` against its own id), whose statue block runs the
+    /// party's update (0x006BE876).
+    pub controlled: bool,
+}
+
+impl Turn {
+    /// The twitch's first call, after the ambient branch (0x006BE6D2).
+    pub fn twitch_in_ambient(&self) -> bool {
+        self.ambient
+    }
+
+    /// The twitch's second call, at the statue block's end where the ambient flag is clear (0x006BE87B, 0x006BE884).
+    pub fn twitch_in_statue_block(&self) -> bool {
+        self.statue_block && !self.ambient
+    }
+
+    /// The party's update (`CCParty::Update` 0x00630F60, CALL at 0x006BE876): the controlled creature's statue block.
+    pub fn party_update(&self) -> bool {
+        self.statue_block && self.controlled
+    }
+}
+
+/// The head of `CCCreature::Update` (0x006BE4B0): `None` where it returns at once and nothing of it runs (0x006BE4D9 the
+/// active byte +0x2C5, 0x006BE4F0 no mode controller, 0x006BE51C a participant of the conversation playing, and a creature
+/// the pass did not take: [`crate::creature_update::updates`]); else its [`Turn`], the blocks decided in the function's order.
+pub fn turn_of(world: &World, id: u32) -> Option<Turn> {
+    crate::creature_update::updates(world, id).then(|| blocks(world, id))
+}
+
+/// The blocks of an update that is past its head, in the function's order.
+fn blocks(world: &World, id: u32) -> Turn {
+    let state = |key: &str| world.get(id).and_then(|o| o.state.get(key).copied()).unwrap_or(0);
+    let combatant_block = state("combatant") == 0; // 0x006BE77F `CMP [ESI+0xBD4], 0`
+    Turn {
+        id,
+        ambient: crate::creature_update::ambient_branch(world, id),
+        combatant_block,
+        statue_block: combatant_block && state("statue") == 0, // 0x006BE7A9 `CMP byte [ESI+0xC94], 0`
+        controlled: crate::party::controlled(world) == id,
+    }
+}
+
+/// A creature's update called out of the pass's order, as it stood at the call ([`update_out_of_turn`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Owed {
+    pub id: u32,
+    /// What its `ObjectTimer` read at the call (+8, 0x006BE59A): the milliseconds since its last update, the time a
+    /// conversation held it included.
+    pub ms: f32,
+    /// Whether the mode at the call perceives (its slot +0x4C, asked at 0x006BE786): the dialogue mode does not.
+    pub perceives: bool,
+}
+
+/// `CCCreature::Update` (0x006BE4B0) called on a creature directly, through its slot 0x15C, and not by the pass
+/// (`Conversation::SendAmbientContinue` 0x007F26F0 at 0x007F27B3). Its head is asked here, at the call: nothing for a
+/// creature that is not active (+0x2C5, 0x006BE4D9) or, in the dialogue mode, one `GameModeDialog::IsParticipant` names
+/// (0x006BE51C), which names none while the conversation is deleted or the mode left: a participant released as its
+/// conversation ends is updated, one released between two lines is not. The AI level lists and the time slice are the
+/// pass's and are not asked. Past the head the creature's `ObjectTimer` is read and set (0x006BE58D): the update is given
+/// all the time since its last one, and the pass's next counts from here.
+///
+/// The update itself is owed to the world pass, whose hosts hold its parts (the twitch, the approach timer, the commands'
+/// step): it runs whole at the head of the next pass ([`take_owed`]), not inside the call.
+pub fn update_out_of_turn(world: &mut World, id: u32) {
+    use crate::gui::GameMode;
+    if !world
+        .get(id)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature && o.active)
+    {
+        return;
+    }
+    let dialogue = world.interface.game_mode == GameMode::Dialog;
+    if dialogue && world.is_participant(id) {
+        return;
+    }
+    let ms = world.slice.object_timer_update(id);
+    world.owed_updates.push(Owed {
+        id,
+        ms,
+        perceives: !dialogue,
+    });
+}
+
+/// The updates called out of the pass's order since the last pass ([`update_out_of_turn`]), in the order they were called:
+/// the host runs each whole ([`owed_part`], [`owed_statue_block`], [`after_statue_block`], its own parts between them as in
+/// a turn of the pass, then [`end_owed`]) once the pass is begun and before it takes its first creature.
+pub fn take_owed(world: &mut World) -> Vec<Owed> {
+    std::mem::take(&mut world.owed_updates)
+}
+
+/// [`ambient_part`] of an owed update: its blocks decided (the head was passed at the call; `None` only for a creature gone
+/// or made inactive since), the creature due with the time its timer read at the call, then the ambient branch.
+pub fn owed_part(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, done: &mut Dispatched) -> Option<Turn> {
+    let id = owed.id;
+    if !f
+        .world
+        .get(id)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature && o.active)
+    {
+        return None;
+    }
+    f.world.slice.begin_out_of_turn(id, owed.ms);
+    let turn = blocks(f.world, id);
+    if turn.ambient
+        && let Some(scripts) = f.scripts.as_deref_mut()
+    {
+        crate::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
+    }
+    Some(turn)
+}
+
+/// [`statue_block`] of an owed update: perception only where the mode at the call perceived.
+pub fn owed_statue_block(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, turn: Turn, host: &dyn CreatureHost) {
+    let perception = frame.perception.as_ref().filter(|_| owed.perceives);
+    statue_block_with(f, frame.frame_ms, perception, turn, host);
+}
+
+/// An owed update is over: the creature is the pass's again, to be taken at its own turn with the time since the call.
+pub fn end_owed(world: &mut World, owed: &Owed) {
+    world.slice.end_out_of_turn(owed.id);
+}
+
+/// The head of a creature's update at its turn (V8b): its [`Turn`] decided ([`turn_of`]; with `None` the update returns and
+/// none of its parts runs, the host's included), then the ambient branch where the flag is set
+/// ([`crate::creature_update::ambient`], its AMBIENT_CONTINUE run at once, logged in `done`). The host's twitch follows where
+/// the flag is set (0x006BE6D2), before the effects.
+pub fn ambient_part(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) -> Option<Turn> {
+    let turn = turn_of(f.world, id)?;
+    if turn.ambient
+        && let Some(scripts) = f.scripts.as_deref_mut()
+    {
+        crate::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
+    }
+    Some(turn)
+}
+
+/// The update of one creature from its effects through the statue block's melee rings (V8c to V8f), at its turn: each block
+/// run as its [`Turn`] says, the parts testing none of its conditions.
+pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn CreatureHost) {
+    statue_block_with(f, frame.frame_ms, frame.perception.as_ref(), turn, host);
+}
+
+/// [`statue_block`] with the frame's milliseconds and the perception's frame the update runs with (none where its mode does
+/// not perceive).
+fn statue_block_with(
+    f: &mut Functions<'_>,
+    ms: f32,
+    perception: Option<&PerceptionFrame>,
+    turn: Turn,
+    host: &dyn CreatureHost,
+) {
+    let id = turn.id;
+    // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
+    crate::effects::age_effects(f, id);
+    if let Some(data) = f.data {
+        crate::effects::animation::pending_effect(f.world, id, data, host.playing(id));
+    }
+    // V8d: a hidden corpse (0x006BE771).
+    crate::combat::decay::decay_corpse_hidden(f, id, crate::ai_slice::secs_of_ms(ms));
+    // V8e: perception in the Combatant block (0x006BE786, the mode's slot +0x4C).
+    if turn.combatant_block
+        && let Some(perception) = perception
+    {
+        let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
+        let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
+        let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
+        crate::combat::perception::perceive_one(f.world, perception, id, f.data, &view, &rooms, &sight);
+    }
+    if !turn.statue_block {
+        return;
+    }
+    // V8f: the statue block (0x006BE7A9): the party byte (0x006BE7E8), the threat table (0x006BE7EE), the roam check
+    // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
+    crate::creature_update::statue_party_byte(f.world, id);
+    crate::combat::threat::threat_update(f, id, ms);
+    crate::creature_update::check_roam_distance(f.world, id, ms);
+    f.world.clear_target_if_gone(id);
+    crate::world::properties::regenerate_one(f, id, crate::ai_slice::secs_of_ms(ms));
+    let ring_clear = |c: Vec2, r: f32| host.ring_clear(c, r);
+    let wedge_clear = |t: [Vec2; 3]| host.wedge_clear(t);
+    let cell_height = |at: Vec2| host.cell_height(at);
+    let walls = crate::combat::melee_ring::RingWalls {
+        ring_clear: &ring_clear,
+        wedge_clear: &wedge_clear,
+        cell_height: &cell_height,
+    };
+    crate::combat::melee_ring::refresh_melee_ring(f, id, &walls);
+}
+
+/// The end of one creature's update after the host's part of the statue block (the party's update, then the twitch where the
+/// ambient flag is clear, 0x006BE884): the heartbeat (V8g, 0x006BE889), then the head of its commands' step (V8h,
+/// `CCObject::StepCommands` 0x0073D320 at 0x006BE958): a command whose sub-actions a past step finished ends in success, its
+/// COMMAND_COMPLETE run at once ([`crate::end_finished_command`]), so the objects after it see what its handler did. The
+/// host's command step follows.
+pub fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
+    crate::creature_update::heartbeat(f.world, id, frame.frame_ms);
+    crate::scripting::events::end_finished_command(f.world, f.scripts.as_deref_mut(), f.data, id, done);
+}
+
+/// The update of an object of level 0 that is no creature, at its turn: a placeable's (`CCPlaceable::Update` 0x0074DA40: its
+/// `ObjectTimer`, its room while it has none, its effects holder (+0x70, slot +0x10), then `StepCommands`; its tail, the
+/// item location's dirty byte at 0x0074DA8E and the jump to its slot +4 at 0x0074DA9B, runs nothing: the location is the
+/// `ItemRepository` that `InitFields` 0x0074EA90 alone puts at +0x678, whose vtable 0x00B26558 holds `Stub::NoOp`
+/// 0x005BDCF0 there), a trigger's
+/// (`CCTrigger::Update` 0x00798DB0: its `ObjectTimer`, then `StepCommands`), an item's a script gave a level
+/// (`CCItem::Update` 0x00752B40: its `ObjectTimer`, its effects holder, then `StepCommands`) or an area of effect's
+/// ([`crate::update_area_of_effect`], then `StepCommands`). The step's head ends a finished command
+/// ([`crate::end_finished_command`]); no host runs these objects' sub-actions.
+pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
+    use crate::world::ObjectType;
+    match f.world.get(id).map(|o| o.kind) {
+        Some(ObjectType::Placeable) => {
+            // Its turn toward the angle `SetFacingAngle` was given (`UpdateTurn` 0x0074CE50, called by `CCPlaceable::AIUpdate`
+            // 0x0074D8C0 at 0x0074DA28 with the frame's seconds; the exe's is the client pass's, here the object's own turn; the
+            // rest of that update is `placeable_ai_update`, the app's client pass).
+            crate::world::objects::placeables::placeable_update_turn(
+                f.world,
+                f.data,
+                id,
+                (f64::from(frame.frame_ms) * crate::ai_slice::SECONDS_PER_MS) as f32,
+            );
+            crate::effects::age_effects(f, id)
+        }
+        // Its effects holder (+0x70 slot +0x10, 0x007E4C43), the placeable's call, after the duration's countdown; an area of
+        // effect whose duration is used up has destroyed itself and returned before it and the step.
+        Some(ObjectType::AreaOfEffect) => {
+            if !crate::combat::aoe::update_area_of_effect(f, id, frame.frame_ms) {
+                return;
+            }
+            crate::effects::age_effects(f, id);
+        }
+        // An item's update (`CCItem::Update` 0x00752B40): its `ObjectTimer` (0x00752B54), its effects holder (+0x70 slot
+        // +0x10, `UpdateEffects` 0x007A1800, CALL at 0x00752B62), then `StepCommands` (0x00752B68).
+        Some(ObjectType::Item) => crate::effects::age_effects(f, id),
+        // A trigger's update has no effects holder call (`CCTrigger::Update` 0x00798DB0: `ObjectTimer`, `StepCommands`).
+        _ => {}
+    }
+    crate::scripting::events::end_finished_command(f.world, f.scripts.as_deref_mut(), f.data, id, done);
+}
+
+/// What `CSAreaList::UpdateStep` (0x006FA700) does of the area step, called by `CCModule::UpdateAreaList` at the end of
+/// the world update: the cursor (`CSAreaList` +0xC4) in the current list's entries, in their read order
+/// ([`World::current_list_entries`]), updates that entry's area (`GetAreaById` at 0x006FA75E, then
+/// `CCArea::UpdateTimerAndEffects`: its effects holder's update; an entry whose area is not there, 0x006FA766 taken, is
+/// passed over), the cursor moves on and the step answers true; a cursor out of range goes back to 0 and the step answers
+/// false (where the module's own `ObjectTimer::Update` follows, which keeps only a clock). One entry a frame.
+/// A new list's cursor starts at 0 (its constructor, 0x006FBEA7): [`World::enter`] zeroes it as a list is made.
+///
+/// Left to other code: the head of the function (0x006FA703-0x006FA711), the list's scripts run on its first step
+/// (`RunPRCScripts` 0x006FA480, +0xDC set after), is `vm::list_scripts::run_due`, which `vm::events::dispatch` calls
+/// where that first step falls in an area's load (after PRELOADEXIT, before POSTLOADEXIT: the load machine's step 5,
+/// 0x006C915E), since Paragon's load is those events and not the exe's machine. Left out: the negative cursor's exit
+/// (0x006FA748), which no code makes (the cursor is only zeroed or incremented: 0x006FBEA7, 0x006FA76F, 0x006FA77D).
+pub fn update_step(f: &mut Functions<'_>) -> bool {
+    let cursor = f.world.area_cursor;
+    let Some(tag) = f.world.current_list_entries().get(cursor).map(|t| (*t).to_owned()) else {
+        f.world.area_cursor = 0; // 0x006FA77D
+        return false;
+    };
+    if let Some(area) = crate::transition::area_named(f.world, &tag) {
+        crate::effects::update_timer_and_effects(f, area); // CALL 0x006FA76A
+    }
+    f.world.area_cursor = cursor + 1;
+    true
+}
+
+/// A whole frame of the creatures' updates for a host with no parts of its own (a test, a tool): [`begin`], then each
+/// creature the pass takes updated whole, `step` standing for the host's command step.
+pub fn update_creatures(
+    f: &mut Functions<'_>,
+    frame_ms: f32,
+    loading: bool,
+    host: &dyn CreatureHost,
+    step: &mut dyn FnMut(&mut Functions<'_>, u32),
+) -> Dispatched {
+    let mut done = Dispatched::default();
+    let perceives = f.world.interface.game_mode != crate::gui::GameMode::Dialog;
+    let Some(frame) = begin(f.world, frame_ms, loading, perceives, host) else {
+        return done;
+    };
+    // The updates called out of the pass's order since the last pass, each whole, before the levels' walk.
+    for owed in take_owed(f.world) {
+        if let Some(turn) = owed_part(f, &frame, &owed, &mut done) {
+            owed_statue_block(f, &frame, &owed, turn, host);
+            after_statue_block(f, &frame, owed.id, &mut done);
+            step(f, owed.id);
+        }
+        end_owed(f.world, &owed);
+    }
+    while let Some(id) = crate::ai_slice::next_creature(f.world) {
+        if f.world
+            .get(id)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        {
+            // `CCCreature::Update` returns at its head (0x006BE4D9-0x006BE51C): none of it runs, its step included.
+            let turn = ambient_part(f, &frame, id, &mut done); // CALL 0x0064B169
+            let Some(turn) = turn else {
+                continue;
+            };
+            statue_block(f, &frame, turn, host);
+            after_statue_block(f, &frame, id, &mut done);
+            step(f, id);
+        } else {
+            object_update(f, &frame, id, &mut done);
+        }
+    }
+    // The module's area step follows the levels' walk (`CCModule::UpdateAreaList`, its CALL of UpdateStep at 0x005FE20D).
+    update_step(f); // CALL 0x005FE20D
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec2;
+    use crate::math::Vec3;
+    use crate::world::ObjectType;
+
+    /// `GetCellHeight` (0x00A473A0): an area with no walk grid (`AreaGridMap::Find` null, 0x00A473AF) answers 0 (`FLDZ`
+    /// 0x00A473EA) wherever the point: a host with no level reads every cell as ground at 0.
+    #[test]
+    fn get_cell_height_0x00a473a0_no_walk_grid_answers_0() {
+        for p in [Vec2::new(0.0, 0.0), Vec2::new(12.5, -3.0), Vec2::new(-1e6, 1e6)] {
+            assert_eq!(OpenHost.cell_height(p), 0.0, "{p:?}");
+        }
+    }
+
+    fn creature(w: &mut World, tag: &str, level: i32) -> u32 {
+        let area = w.get(w.hero()).unwrap().area;
+        let id = w.add(ObjectType::Creature, tag, "", area, Vec3::ZERO);
+        let o = w.get_mut(id).unwrap();
+        o.active = true;
+        o.state.insert("ai_level", level);
+        id
+    }
+
+    /// Fixture: an area cursor off the start of the module's list, so a step of the list is seen (no list here: the step
+    /// past its end puts the cursor back to 0, 0x006FA77D).
+    const CURSOR_OFF_START: usize = 1;
+
+    /// `World_Update` (0x0064B010) tests the app's hold byte (+0x100) first and returns (`JNZ` 0x0064B027): with the world
+    /// held in a mode that runs the world, no object is updated and the module's area list does not step.
+    #[test]
+    fn world_update_0x0064b010_does_nothing_while_the_world_is_held() {
+        let mut w = World::default();
+        let c = creature(&mut w, "c", 1);
+        w.switch_mode(crate::gui::GameMode::Explore, true);
+        w.switch_mode(crate::gui::GameMode::Cutscene, true);
+        // The hold byte alone: the mode put back to one that runs the world, the cut's hold kept.
+        w.interface.game_mode = crate::gui::GameMode::Explore;
+        assert!(w.world_held(), "fixture: held");
+        w.area_cursor = CURSOR_OFF_START;
+        let mut stepped = Vec::new();
+        update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |_, id| {
+            stepped.push(id)
+        });
+        assert!(stepped.is_empty(), "{stepped:?}");
+        assert!(w.update_skipped(c));
+        assert_eq!(w.area_cursor, CURSOR_OFF_START, "the area list did not step");
+    }
+
+    /// `World_Update` (0x0064B010) steps the module's area list once after the levels' walk (`JMP 0x005FE200` at
+    /// 0x0064B203): while the objects update, the list has not stepped; after them, it has.
+    #[test]
+    fn world_update_0x0064b010_steps_the_area_list_after_the_levels() {
+        let mut w = World::default();
+        let c = creature(&mut w, "c", 0);
+        w.area_cursor = CURSOR_OFF_START;
+        let mut during = Vec::new();
+        update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |f, id| {
+            during.push((id, f.world.area_cursor))
+        });
+        assert!(during.contains(&(c, CURSOR_OFF_START)), "{during:?}");
+        assert!(during.iter().all(|(_, cursor)| *cursor == CURSOR_OFF_START));
+        assert_eq!(w.area_cursor, 0, "stepped once, past the end of no list");
+    }
+
+    /// The order of the frame is each creature whole, level 4 to 0 (World_Update 0x0064B010): a creature's step runs before
+    /// the next creature's update begins, so the next one's update sees what the step did. A's step kills C: C's own step
+    /// never runs in the frame (the host's step skips the dead), and B's `ClearTargetIfGone` (0x007C3490, in B's statue
+    /// block, after A's step) clears B's target on C in the same frame.
+    #[test]
+    fn a_creature_killed_by_an_earlier_step_does_not_step_and_its_attackers_see_it_dead() {
+        let mut w = World::default();
+        let a = creature(&mut w, "a", 4);
+        let b = creature(&mut w, "b", 3);
+        let c = creature(&mut w, "c", 1);
+        w.get_mut(b).unwrap().creature.attack_target = Some(c);
+        let mut stepped = Vec::new();
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
+            if f.world.creature_dead(id) || id == f.world.hero() {
+                return;
+            }
+            stepped.push(id);
+            if id == a {
+                f.world.set_dead_for_test(c, true);
+            }
+        });
+        assert_eq!(stepped, [a, b], "the dead creature's step does not run");
+        assert_eq!(
+            w.get(b).unwrap().creature.attack_target,
+            None,
+            "B saw C dead in the same frame"
+        );
+    }
+
+    /// A creature past the budget is untouched in every respect this frame: its update's parts do not run (here its
+    /// heartbeat's clock does not move) and its step is not called; next frame it runs right after its level's always-run
+    /// first creature, from the cursor (LevelList::NextObject 0x0064AC10, +0x10).
+    #[test]
+    fn a_creature_past_the_budget_is_untouched_and_runs_next_frame() {
+        let mut w = World::default();
+        let clock = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let c = clock.clone();
+        w.slice.set_clock(move || c.load(std::sync::atomic::Ordering::Relaxed));
+        let ids: Vec<u32> = (0..9).map(|i| creature(&mut w, &format!("w{i}"), 1)).collect();
+        for id in &ids {
+            w.get_mut(*id).unwrap().creature.heartbeat = Some(1000.0);
+        }
+        let frame = |w: &mut World| {
+            let mut stepped = Vec::new();
+            let mut f = Functions::new(w);
+            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
+                if id == f.world.hero() {
+                    return;
+                }
+                stepped.push(id);
+                // Each update costs 50 us of level 1's 192: four fit.
+                clock.fetch_add(50, std::sync::atomic::Ordering::Relaxed);
+            });
+            stepped
+        };
+        frame(&mut w);
+        let first = frame(&mut w);
+        assert_eq!(first.len(), 4);
+        let left: Vec<u32> = ids.iter().copied().filter(|i| !first.contains(i)).collect();
+        for id in &left {
+            assert_eq!(
+                w.get(*id).unwrap().creature.timers.heartbeat_s,
+                0.0,
+                "{id} was not updated"
+            );
+        }
+        let second = frame(&mut w);
+        assert!(left.contains(&second[0]) && !first.contains(&second[0]));
+    }
+
+    /// A placeable is in AI level 0's list from its making (`CCPlaceable::InitFields`, `SetAILevel(this, 0)` at 0x0074EF7A) and
+    /// runs its own update at its turn (`CCPlaceable::Update` 0x0074DA40): a command of it that a past step finished ends at
+    /// its step's head, and an effect whose time is up ends then, not before its turn.
+    #[test]
+    fn a_placeable_updates_in_level_zero_its_finished_command_ending_at_its_turn() {
+        let mut w = World::default();
+        let area = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "lever", "", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().active = true;
+        w.get_mut(p).unwrap().commands.push_back(crate::CommandData {
+            kind: crate::WAIT,
+            ..Default::default()
+        });
+        w.start_next(p);
+        w.complete(p, crate::SUCCESSFUL);
+        w.step += 1;
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert_eq!(w.slice.list(0), &[p], "the placeable is level 0's");
+        assert!(
+            w.get(p).unwrap().current.is_none(),
+            "its finished command ended at its turn"
+        );
+    }
+
+    /// An active placeable in the hero's area.
+    fn placeable(w: &mut World) -> u32 {
+        let area = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().active = true;
+        p
+    }
+
+    /// One frame of `ms` milliseconds with no scripts.
+    fn frame(w: &mut World, ms: f32) {
+        let mut f = Functions::new(w);
+        update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+    }
+
+    /// `CCCreature::Update` (0x006BE4B0) called on a creature directly (`Conversation::SendAmbientContinue` 0x007F26F0 at
+    /// 0x007F27B3) is a whole update of its own, its commands' step included (0x006BE958), given the time its `ObjectTimer`
+    /// read at the call (0x006BE58D): the frames a conversation held the creature. It is not the pass's turn: the pass
+    /// then updates the creature again at its own turn, with the time since the call.
+    #[test]
+    fn update_0x006be4b0_called_out_of_turn_runs_whole_with_the_held_time_before_the_pass_takes_the_creature() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let c = creature(&mut w, "c", 1);
+        w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
+        for _ in 0..2 {
+            frame(&mut w, 16.0);
+        }
+        let before = w.get(c).unwrap().creature.timers.heartbeat_s;
+        w.frozen.insert(c);
+        for _ in 0..5 {
+            frame(&mut w, 16.0);
+        }
+        w.frozen.clear();
+        assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, before, "held: no update");
+        crate::conversation::send_ambient_continue(&mut Functions::new(&mut w), c);
+        let mut stepped = Vec::new();
+        update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |f, id| {
+            stepped.push((id, f.world.update_ms(id, 0.0)))
+        });
+        assert_eq!(stepped.first(), Some(&(c, 80.0)), "first, with the five frames held");
+        let own: Vec<f32> = stepped.iter().filter(|(id, _)| *id == c).map(|(_, ms)| *ms).collect();
+        assert_eq!(own, [80.0, 16.0], "then its turn of the pass, counted from the call");
+        // The heartbeat's clock (+0xC9C) counted both updates' seconds (0x006BE89C).
+        let counted = before + crate::ai_slice::secs_of_ms(80.0) + crate::ai_slice::secs_of_ms(16.0);
+        assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, counted);
+        assert!(take_owed(&mut w).is_empty(), "run once");
+    }
+
+    /// Fixture: a scripted effect type, one with no native remove handler, so its end raises REMOVE_EFFECT.
+    const SCRIPTED_EFFECT: i32 = 1100;
+
+    /// `CCPlaceable::Update` (0x0074DA40) runs `ObjectTimer::Update` (0x006FA1D0) on its own timer first and always (CALL at
+    /// 0x0074DA54): the first update only sets the timer (0 ms), and each later one is given the milliseconds since the
+    /// placeable's own last update.
+    #[test]
+    fn update_0x0074da40_the_first_update_sets_the_timer_and_the_next_are_given_the_time_since() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let p = placeable(&mut w);
+        let mut given = Vec::new();
+        for ms in [16.0, 100.0, 40.0] {
+            frame(&mut w, ms);
+            given.push(w.update_ms(p, 0.0));
+        }
+        assert_eq!(given, [0.0, 100.0, 40.0]);
+    }
+
+    /// `CCPlaceable::Update` (0x0074DA40) updates its effects holder on every update (+0x70 slot +0x10, `UpdateEffects`
+    /// 0x007A1800, CALL at 0x0074DA72): a timed effect stays while its time is not up and ends at the placeable's first turn
+    /// after it is.
+    #[test]
+    fn update_0x0074da40_a_timed_effect_ends_at_the_placeables_turn_once_its_time_is_up() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let p = placeable(&mut w);
+        let ends = w.now + 10.0;
+        w.get_mut(p).unwrap().effects.push(crate::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            duration: 10.0,
+            ends: Some(ends),
+            ..Default::default()
+        });
+        frame(&mut w, 16.0);
+        assert_eq!(w.get(p).unwrap().effects.len(), 1, "its time is not up");
+        w.now = ends + 1.0;
+        assert_eq!(w.get(p).unwrap().effects.len(), 1, "not before its turn");
+        frame(&mut w, 16.0);
+        assert!(w.get(p).unwrap().effects.is_empty(), "ended at its turn");
+    }
+
+    /// `CCPlaceable::Update` (0x0074DA40) updates the effects holder (0x0074DA72) before it steps the commands (0x0074DA78):
+    /// the REMOVE_EFFECT of an effect whose time is up runs while the command a past step finished is still the current one,
+    /// and the command ends after it, in the same update.
+    #[test]
+    fn update_0x0074da40_the_effects_end_before_the_finished_command_does() {
+        use crate::scripting::commands::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
+        use crate::scripting::machine::{Op, Script};
+        use crate::scripting::value::Value;
+        use std::sync::Arc;
+        /// The placeable's script: PrintString(IntToString(GetCommandType(GetCurrentCommand(OBJECT_SELF))), 0).
+        struct Handler(Arc<Script>);
+        impl crate::scripting::events::Scripts for Handler {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == "chest_events").then(|| self.0.clone())
+            }
+        }
+        let action = |command, args| Op::Action { command, args };
+        let mut scripts = Handler(Arc::new(Script::assemble(
+            "chest_events",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::SelfObject,
+                action(GET_CURRENT_COMMAND, 1),
+                action(GET_COMMAND_TYPE, 1),
+                action(INT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                Op::Retn,
+            ],
+        )));
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let p = placeable(&mut w);
+        w.get_mut(p).unwrap().script = "chest_events".into();
+        let due = w.now;
+        w.get_mut(p).unwrap().effects.push(crate::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            ends: Some(due),
+            ..Default::default()
+        });
+        w.add_command(
+            p,
+            crate::CommandData {
+                kind: crate::WAIT,
+                ..Default::default()
+            },
+        );
+        assert!(w.start_next(p).is_some());
+        w.complete(p, crate::SUCCESSFUL);
+        w.step += 1;
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert_eq!(
+            f.log.first(),
+            Some(&crate::WAIT.to_string()),
+            "the REMOVE_EFFECT ran with the command still current: {:?}",
+            f.log
+        );
+        assert!(w.get(p).unwrap().effects.is_empty(), "the effect ended");
+        assert!(w.get(p).unwrap().current.is_none(), "then the command did");
+    }
+
+    /// The tail of `CCPlaceable::Update` (0x0074DA7D-0x0074DA9B) runs nothing: the item location at +0x678 is the
+    /// `ItemRepository` `InitFields` (0x0074EA90) puts there, and slot +4 of its vtable 0x00B26558, jumped to when its dirty
+    /// byte is set, is `Stub::NoOp` (0x005BDCF0). A placeable that holds an item is updated with its items as they were and
+    /// nothing sent to it.
+    #[test]
+    fn update_0x0074da40_the_tail_leaves_a_placeables_items_as_they_were() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let p = placeable(&mut w);
+        let area = w.get(p).unwrap().area;
+        let item = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().inventory.push(item);
+        w.take_due_for_test();
+        for _ in 0..2 {
+            frame(&mut w, 16.0);
+        }
+        assert_eq!(w.get(p).unwrap().inventory, [item]);
+        assert!(w.get(item).is_some(), "the item is still there");
+        let sent: Vec<_> = w
+            .take_due_for_test()
+            .into_iter()
+            .filter(|(to, e)| *to == p || *to == item || e.target == p || e.target == item)
+            .collect();
+        assert!(sent.is_empty(), "nothing is sent: {sent:?}");
+    }
+
+    /// An active item in the hero's area, at the AI level a script gave it (`SetAILevel`, `ForScript_SetAILevel` 0x0064B480);
+    /// `None` leaves it at the -1 it is made with.
+    fn item(w: &mut World, level: Option<i32>) -> u32 {
+        let area = w.get(w.hero()).unwrap().area;
+        let i = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
+        w.get_mut(i).unwrap().active = true;
+        if let Some(level) = level {
+            crate::party::set_ai_level(w, i, level);
+        }
+        i
+    }
+
+    /// An item a script gave a level stays in that level's list from frame to frame and is taken by the pass, its own
+    /// update run (`CCItem::Update` 0x00752B40, slot 87); an item with no level (-1) is in no list.
+    #[test]
+    fn update_0x00752b40_an_item_a_script_levelled_stays_listed_and_one_without_is_in_none() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let levelled = item(&mut w, Some(2));
+        let plain = item(&mut w, None);
+        for ms in [16.0, 40.0] {
+            frame(&mut w, ms);
+            assert!(w.slice.list(2).contains(&levelled), "still level 2's");
+            assert!((0..5).all(|l| !w.slice.list(l).contains(&plain)), "-1 is in no list");
+        }
+        assert_eq!(w.update_ms(levelled, 0.0), 40.0, "its update read its timer");
+    }
+
+    /// `CCItem::Update` (0x00752B40) updates its effects holder (+0x70 slot +0x10, `UpdateEffects` 0x007A1800, CALL at
+    /// 0x00752B62): a levelled item's timed effect ends at its first turn after its time is up; an unlevelled item's stays.
+    #[test]
+    fn update_0x00752b40_a_levelled_items_timed_effect_ends_at_its_turn() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let levelled = item(&mut w, Some(0));
+        let plain = item(&mut w, None);
+        let ends = w.now + 10.0;
+        for i in [levelled, plain] {
+            w.get_mut(i).unwrap().effects.push(crate::effects::EffectData {
+                id: 1,
+                kind: SCRIPTED_EFFECT,
+                duration_type: crate::effects::DURATION_TEMPORARY,
+                duration: 10.0,
+                ends: Some(ends),
+                ..Default::default()
+            });
+        }
+        frame(&mut w, 16.0);
+        assert_eq!(w.get(levelled).unwrap().effects.len(), 1, "its time is not up");
+        w.now = ends + 1.0;
+        frame(&mut w, 16.0);
+        assert!(w.get(levelled).unwrap().effects.is_empty(), "ended at its turn");
+        assert_eq!(w.get(plain).unwrap().effects.len(), 1, "never updated");
+    }
+
+    /// An item with a command a past step finished, at the given level.
+    fn finished_item(w: &mut World, level: Option<i32>) -> u32 {
+        let i = item(w, level);
+        w.add_command(
+            i,
+            crate::CommandData {
+                kind: crate::WAIT,
+                ..Default::default()
+            },
+        );
+        w.start_next(i);
+        w.complete(i, crate::SUCCESSFUL);
+        w.step += 1;
+        i
+    }
+
+    /// `CCItem::Update` (0x00752B40) steps its commands (`StepCommands` 0x0073D320, CALL at 0x00752B68): a levelled item's
+    /// command finished at an earlier step ends at its turn; an unlevelled item's stays current.
+    #[test]
+    fn update_0x00752b40_a_levelled_item_ends_its_finished_command_at_its_turn() {
+        let mut w = World::default();
+        let levelled = finished_item(&mut w, Some(1));
+        let plain = finished_item(&mut w, None);
+        frame(&mut w, 16.0);
+        assert!(w.get(levelled).unwrap().current.is_none(), "its finished command ended");
+        assert!(w.finished(plain), "not updated: still current, still finished");
+    }
+
+    /// An item no script gave a level is made in no list (`CCItem::CCItem` 0x00756A40 calls no `SetAILevel`; it holds -1), so
+    /// `CCItem::Update` (0x00752B40) never runs for it: frame after frame it is given no time, an effect whose time is up
+    /// stays and a command a past step finished stays current.
+    #[test]
+    fn update_0x00752b40_an_item_no_script_levelled_is_never_updated() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let plain = finished_item(&mut w, None);
+        let due = w.now;
+        w.get_mut(plain).unwrap().effects.push(crate::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            ends: Some(due),
+            ..Default::default()
+        });
+        for ms in [16.0, 40.0, 16.0] {
+            w.now += 1.0;
+            frame(&mut w, ms);
+        }
+        assert_eq!(
+            w.get(plain).unwrap().effects.len(),
+            1,
+            "its effects holder is not updated"
+        );
+        assert!(w.finished(plain), "its commands are not stepped");
+        assert!(
+            (0..5).all(|l| !w.slice.list(l).contains(&plain)),
+            "it is in no level's list"
+        );
+        assert_eq!(
+            w.update_ms(plain, 16.0),
+            0.0,
+            "its update is given no time: its timer was never read"
+        );
+    }
+
+    /// `CCItem::Update` (0x00752B40) updates the effects holder (0x00752B62) before it steps the commands (0x00752B68): the
+    /// REMOVE_EFFECT of an effect whose time is up runs while the command a past step finished is still the current one.
+    #[test]
+    fn update_0x00752b40_the_effects_end_before_the_finished_command_does() {
+        use crate::scripting::commands::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
+        use crate::scripting::machine::{Op, Script};
+        use crate::scripting::value::Value;
+        use std::sync::Arc;
+        /// The item's script: PrintString(IntToString(GetCommandType(GetCurrentCommand(OBJECT_SELF))), 0).
+        struct Handler(Arc<Script>);
+        impl crate::scripting::events::Scripts for Handler {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == "gem_events").then(|| self.0.clone())
+            }
+        }
+        let action = |command, args| Op::Action { command, args };
+        let mut scripts = Handler(Arc::new(Script::assemble(
+            "gem_events",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::SelfObject,
+                action(GET_CURRENT_COMMAND, 1),
+                action(GET_COMMAND_TYPE, 1),
+                action(INT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                Op::Retn,
+            ],
+        )));
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let i = finished_item(&mut w, Some(0));
+        w.get_mut(i).unwrap().script = "gem_events".into();
+        let due = w.now;
+        w.get_mut(i).unwrap().effects.push(crate::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            ends: Some(due),
+            ..Default::default()
+        });
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert_eq!(
+            f.log.first(),
+            Some(&crate::WAIT.to_string()),
+            "the REMOVE_EFFECT ran with the command still current: {:?}",
+            f.log
+        );
+        assert!(w.get(i).unwrap().effects.is_empty(), "the effect ended");
+        assert!(w.get(i).unwrap().current.is_none(), "then the command did");
+    }
+
+    /// A trigger with a command a past step finished, its active byte as given.
+    fn finished_trigger(w: &mut World, active: bool) -> u32 {
+        let area = w.get(w.hero()).unwrap().area;
+        let t = w.add(ObjectType::Trigger, "trap", "", area, Vec3::ZERO);
+        w.get_mut(t).unwrap().active = true;
+        w.add_command(
+            t,
+            crate::CommandData {
+                kind: crate::WAIT,
+                ..Default::default()
+            },
+        );
+        w.start_next(t);
+        w.complete(t, crate::SUCCESSFUL);
+        w.get_mut(t).unwrap().active = active;
+        w.step += 1;
+        t
+    }
+
+    /// `CCTrigger::Update` (0x00798DB0) steps its commands (`StepCommands` at 0x00798DCD): at its turn in level 0 an
+    /// active trigger's command finished at an earlier step ends.
+    #[test]
+    fn update_0x00798db0_a_trigger_ends_its_finished_command_at_its_turn() {
+        let mut w = World::default();
+        let t = finished_trigger(&mut w, true);
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert!(w.slice.list(0).contains(&t), "the trigger is level 0's");
+        assert!(w.get(t).unwrap().current.is_none(), "its finished command ended");
+    }
+
+    /// An inactive trigger's finished command stays current: `World_Update` (0x0064B010) passes it by and `StepCommands`
+    /// (0x0073D320) tests the active byte +0x2C5 at its head.
+    #[test]
+    fn update_0x00798db0_an_inactive_trigger_keeps_its_finished_command() {
+        let mut w = World::default();
+        let t = finished_trigger(&mut w, false);
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert!(w.finished(t), "still current, still finished");
+    }
+
+    /// `CCTrigger::Update` (0x00798DB0) calls only `ObjectTimer::Update` and `StepCommands`: no effects holder (a placeable's
+    /// slot +0x10, 0x0074DA72), so a trigger's effects do not age at its turn while a placeable's do.
+    #[test]
+    fn update_0x00798db0_a_trigger_ages_no_effects() {
+        let mut w = World::default();
+        let area = w.get(w.hero()).unwrap().area;
+        let with_instant = |w: &mut World, kind: ObjectType| {
+            let id = w.add(kind, "o", "", area, Vec3::ZERO);
+            let o = w.get_mut(id).unwrap();
+            o.active = true;
+            o.effects.push(crate::effects::EffectData {
+                duration_type: crate::effects::DURATION_INSTANT,
+                ..Default::default()
+            });
+            id
+        };
+        let trigger = with_instant(&mut w, ObjectType::Trigger);
+        let placeable = with_instant(&mut w, ObjectType::Placeable);
+        for _ in 0..2 {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        }
+        assert!(w.get(placeable).unwrap().effects.is_empty(), "the placeable's aged");
+        assert_eq!(w.get(trigger).unwrap().effects.len(), 1, "the trigger's did not");
+    }
+
+    /// A turn that changes another creature's level moves it at once (`AIMaster::SetAILevel` 0x0064B400: `LevelList::Remove`
+    /// 0x0064B210 from its list, `AddUnique` 0x0064B2B0 to the end of the new one), so the pass under way meets it in its new
+    /// level, once: B, moved by A's step from level 1 to level 2, runs in level 2's turn and not in level 1's. The cursor is
+    /// not moved by the list's change (+0x10 is left as it was), so level 2's walk, stepping it on first, starts at B.
+    #[test]
+    fn a_level_changed_in_a_turn_moves_the_creature_in_the_pass_under_way() {
+        let mut w = World::default();
+        let a = creature(&mut w, "a", 4);
+        let c = creature(&mut w, "c", 2);
+        let b = creature(&mut w, "b", 1);
+        let mut stepped = Vec::new();
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
+            if id == f.world.hero() {
+                return;
+            }
+            stepped.push(id);
+            if id == a {
+                crate::party::store_ai_level(f.world, b, 2);
+            }
+        });
+        assert_eq!(stepped, [a, b, c]);
+        assert_eq!(w.slice.list(2), &[c, b]);
+        assert!(w.slice.list(1).is_empty());
+    }
+
+    /// An area of effect ages its effects at its turn, after its duration's countdown (`CCAreaOfEffectObject::Update` 0x007E4AF0:
+    /// the effects holder at 0x007E4C43); one whose duration is used up destroys itself and returns before (0x007E4C18), its
+    /// effects left as they were.
+    #[test]
+    fn an_area_of_effect_ages_its_effects_unless_its_duration_ran_out() {
+        let aoe = |w: &mut World, duration_ms: u32| {
+            let area = w.get(w.hero()).unwrap().area;
+            let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
+            let o = w.get_mut(id).unwrap();
+            o.active = true;
+            o.aoe = Some(crate::combat::aoe::AoeData {
+                row: 0,
+                shape: 0,
+                radius: 1.0,
+                width: 0.0,
+                length: 0.0,
+                creator: crate::scripting::value::OBJECT_INVALID,
+                duration_ms,
+                duration_type: crate::effects::DURATION_TEMPORARY,
+                ability: 0,
+                flags: 0,
+                stationary: true,
+                linked: false,
+                corners: [Vec2::ZERO; 4],
+                owner: crate::scripting::value::OBJECT_INVALID,
+                effect: 0,
+                heartbeat_pending: false,
+            });
+            // An instant effect: its holder's next age drops it (`EffectsManager::Update` 0x007A1500).
+            o.effects.push(crate::effects::EffectData {
+                duration_type: crate::effects::DURATION_INSTANT,
+                ..Default::default()
+            });
+            id
+        };
+        let mut w = World::default();
+        let lasting = aoe(&mut w, 60_000);
+        let spent = aoe(&mut w, 0);
+        // Two frames: the first update of each only sets its ObjectTimer.
+        for _ in 0..2 {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        }
+        assert!(w.get(lasting).unwrap().effects.is_empty(), "aged at its turn");
+        // Its destroy comes due with its owner gone (neither an area nor an object), so the handler goes on to
+        // `CCObject::EventHandler` and the area of effect is destroyed (0x007E4AAA), its effects not aged first.
+        assert!(w.get(spent).is_none(), "destroyed, its effects not aged");
+    }
+
+    /// `CCAreaOfEffectObject::Update` (0x007E4AF0) runs `StepCommands` (0x0073D320, at 0x007E4C52) only when it goes on: an
+    /// area of effect whose duration lasts ends its finished command with success at its turn; one whose duration is used up
+    /// destroys itself and returns at 0x007E4C3A, before the step, its finished command still current.
+    #[test]
+    fn update_0x007e4af0_steps_the_commands_only_of_an_area_of_effect_that_goes_on() {
+        let aoe = |w: &mut World, duration_ms: u32| {
+            let area = w.get(w.hero()).unwrap().area;
+            let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
+            let o = w.get_mut(id).unwrap();
+            o.active = true;
+            o.aoe = Some(crate::combat::aoe::AoeData {
+                duration_ms,
+                duration_type: crate::effects::DURATION_TEMPORARY,
+                heartbeat_pending: false,
+                ..Default::default()
+            });
+            w.add_command(
+                id,
+                crate::commands::CommandData {
+                    kind: crate::commands::WAIT,
+                    floats: vec![1.0],
+                    ..Default::default()
+                },
+            );
+            assert!(w.start_next(id).is_some());
+            w.complete(id, crate::commands::SUCCESSFUL);
+            id
+        };
+        let mut w = World::default();
+        let lasting = aoe(&mut w, 60_000);
+        let spent = aoe(&mut w, 0);
+        w.step += 1;
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert!(w.get(lasting).unwrap().current.is_none(), "its finished command ended");
+        assert!(w.finished(spent), "destroying itself, its step not run");
+        assert!(w.get(spent).unwrap().destroy_pending);
+    }
+
+    /// The order is the slice's lists, never a hash map's: the same world updates its creatures in the same order every run.
+    /// The slice's clock stands still, so no level's budget (Clock::Microseconds 0x004BFFF0) ends a pass early on a loaded
+    /// machine: only the order is pinned here; the budget's cut has its own tests over a fake clock.
+    #[test]
+    fn the_order_is_the_same_every_run() {
+        let run = || {
+            let mut w = World::default();
+            w.slice.set_clock(|| 0);
+            for (i, level) in [1, 4, 2, 1, 3, 0, 2].into_iter().enumerate() {
+                creature(&mut w, &format!("c{i}"), level);
+            }
+            let mut order = Vec::new();
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, id| order.push(id));
+            order
+        };
+        let first = run();
+        assert!((0..8).all(|_| run() == first), "{first:?}");
+    }
+
+    /// `CCCreature::Update` (0x006BE4B0) decides once, at its head, what of it runs: nothing where it returns there (0x006BE4D9,
+    /// the active byte); the Combatant block (0x006BE77F) holds perception and, inside it, the statue block (0x006BE7A9) the
+    /// party's update for the controlled creature (0x006BE876) and the twitch's second call where the ambient flag is clear
+    /// (0x006BE87B); the ambient flag (0x006BE5F4) gives the twitch's first call (0x006BE6D2) instead.
+    #[test]
+    fn turn_of_0x006be4b0_decides_each_block_once_at_the_head() {
+        let mut w = World::default();
+        let c = creature(&mut w, "c", 1);
+        let turn = turn_of(&w, c).expect("an active creature in a level list is updated");
+        assert!(turn.combatant_block && turn.statue_block && !turn.ambient && !turn.controlled);
+        assert!(turn.twitch_in_statue_block() && !turn.twitch_in_ambient() && !turn.party_update());
+        // A statue: perception still, nothing of the statue block, so no twitch's second call.
+        w.get_mut(c).unwrap().state.insert("statue", 1);
+        let turn = turn_of(&w, c).unwrap();
+        assert!(turn.combatant_block && !turn.statue_block && !turn.twitch_in_statue_block());
+        // A non-combatant: neither block.
+        w.get_mut(c).unwrap().state.insert("statue", 0);
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        let turn = turn_of(&w, c).unwrap();
+        assert!(!turn.combatant_block && !turn.statue_block);
+        // The ambient flag: the twitch's first call, never its second.
+        w.get_mut(c).unwrap().state.insert("combatant", 0);
+        w.get_mut(c)
+            .unwrap()
+            .locals
+            .ints
+            .insert("AMBIENT_SYSTEM_STATE".into(), 1);
+        let turn = turn_of(&w, c).unwrap();
+        assert!(turn.twitch_in_ambient() && !turn.twitch_in_statue_block());
+        // The controlled creature's statue block runs the party's update.
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().active = true;
+        /// Fixture: the controlled creature's AI level (`CSERVERAIMASTER_AI_LEVEL_VERY_HIGH`).
+        const CONTROLLED_LEVEL: i32 = 4;
+        w.get_mut(hero).unwrap().state.insert("ai_level", CONTROLLED_LEVEL);
+        assert!(turn_of(&w, hero).is_some_and(|t| t.controlled && t.party_update()));
+        // Inactive: the update returns at its head, and nothing of it runs.
+        w.get_mut(c).unwrap().active = false;
+        assert_eq!(turn_of(&w, c), None);
+    }
+
+    /// `CCCreature::Update` (0x006BE4B0) returns at its head for a conversation's participant (0x006BE51C), before its
+    /// `ObjectTimer` is read (0x006BE58D): none of its update runs, its step included, while it is one, and its first update
+    /// after is given all the time since its last (0x006BE59A, `[ObjectTimer+8]`), which its heartbeat counts (0x006BE89C).
+    #[test]
+    fn update_0x006be4b0_a_participant_runs_nothing_and_is_given_all_its_time_after() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let c = creature(&mut w, "c", 1);
+        w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
+        let frame = |w: &mut World, ms: f32| {
+            let mut stepped = false;
+            let mut f = Functions::new(w);
+            update_creatures(&mut f, ms, false, &OpenHost, &mut |_, id| stepped |= id == c);
+            stepped
+        };
+        // The first update only sets the timer.
+        assert!(frame(&mut w, 100.0));
+        w.frozen.insert(c);
+        for _ in 0..3 {
+            assert!(!frame(&mut w, 100.0), "a participant's step does not run");
+            assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
+        }
+        w.frozen.remove(&c);
+        assert!(frame(&mut w, 100.0));
+        let counted = w.get(c).unwrap().creature.timers.heartbeat_s;
+        assert!((counted - 0.4).abs() < 1e-4, "{counted}");
+    }
+
+    /// The heartbeat (0x006BE889) is outside the Combatant (0x006BE786) and statue (0x006BE7A9) blocks: a statue and a
+    /// non-combatant count it too. With the interval (+0xC98) above 0, the update's seconds are added to +0xC9C and, strictly
+    /// past the interval (0x006BE8BA), HEARTBEAT2 (0x51, 0x006BE904) is queued with float 0 the sum (0x006BE90B), the creature
+    /// its creator and target, and the sum reset to 0 (0x006BE946).
+    #[test]
+    fn update_0x006be4b0_a_statue_and_a_non_combatant_beat_with_the_sum_as_float_0() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let statue = creature(&mut w, "s", 1);
+        let idle = creature(&mut w, "n", 1);
+        w.get_mut(statue).unwrap().state.insert("statue", 1);
+        w.get_mut(idle).unwrap().state.insert("combatant", 1);
+        for c in [statue, idle] {
+            w.get_mut(c).unwrap().creature.heartbeat = Some(0.05);
+        }
+        for ms in [16.0, 100.0] {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+        }
+        let beats: Vec<_> = w
+            .take_due_events_for_test()
+            .into_iter()
+            .filter(|e| e.kind == crate::creature_update::HEARTBEAT2)
+            .collect();
+        for c in [statue, idle] {
+            let e = beats.iter().find(|e| e.creator == c).expect("beat");
+            assert_eq!(e.target, c);
+            assert_eq!(e.floats, [crate::ai_slice::secs_of_ms(100.0)]);
+            assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
+        }
+    }
+
+    /// At exactly the interval the heartbeat does not beat (0x006BE8C1 `JP` past it when the interval is not below the sum),
+    /// and an interval of 0 counts nothing (0x006BE896).
+    #[test]
+    fn update_0x006be4b0_the_heartbeat_beats_only_strictly_past_a_positive_interval() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let at = creature(&mut w, "a", 1);
+        let off = creature(&mut w, "o", 1);
+        w.get_mut(at).unwrap().creature.heartbeat = Some(crate::ai_slice::secs_of_ms(250.0));
+        w.get_mut(off).unwrap().creature.heartbeat = Some(0.0);
+        for ms in [16.0, 250.0] {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+        }
+        assert!(
+            !w.take_due_events_for_test()
+                .iter()
+                .any(|e| e.kind == crate::creature_update::HEARTBEAT2)
+        );
+        assert_eq!(w.get(off).unwrap().creature.timers.heartbeat_s, 0.0);
+    }
+
+    /// The commands' step (`StepCommands`, 0x006BE958) is the update's last call, after the heartbeat (0x006BE889): at the
+    /// step the heartbeat has counted this update's seconds.
+    #[test]
+    fn update_0x006be4b0_the_step_runs_after_the_heartbeat() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let c = creature(&mut w, "c", 1);
+        w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
+        let mut seen = Vec::new();
+        for ms in [16.0, 100.0] {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, ms, false, &OpenHost, &mut |f, id| {
+                if id == c {
+                    seen.push(f.world.get(c).unwrap().creature.timers.heartbeat_s);
+                }
+            });
+        }
+        assert_eq!(seen, [0.0, crate::ai_slice::secs_of_ms(100.0)]);
+    }
+
+    /// With no turn nothing of the update runs, its step included: an inactive creature's step is never called
+    /// (0x006BE4D9 jumps past `StepCommands`, 0x006BE958).
+    #[test]
+    fn a_creature_whose_update_returns_at_its_head_does_not_step() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let a = creature(&mut w, "a", 1);
+        let b = creature(&mut w, "b", 1);
+        w.get_mut(b).unwrap().active = false;
+        /// Fixture: one frame's milliseconds.
+        const FRAME_MS: f32 = 16.0;
+        let mut stepped = Vec::new();
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, FRAME_MS, false, &OpenHost, &mut |_, id| stepped.push(id));
+        assert!(stepped.contains(&a) && !stepped.contains(&b), "{stepped:?}");
+    }
+}

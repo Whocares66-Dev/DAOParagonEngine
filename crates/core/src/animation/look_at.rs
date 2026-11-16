@@ -3619,7 +3619,7 @@ mod tests {
             ObjectType::Projectile,
             "",
             "",
-            crate::vm::value::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
         let shot = |target| Projectile {
@@ -3629,8 +3629,8 @@ mod tests {
             crust: 0,
             hook: 6,
             wide_angle: false,
-            event_target: crate::vm::value::OBJECT_INVALID,
-            owner: crate::vm::value::OBJECT_INVALID,
+            event_target: crate::scripting::value::OBJECT_INVALID,
+            owner: crate::scripting::value::OBJECT_INVALID,
             base_item: 0,
             launched: false,
             impact: None,
@@ -3641,7 +3641,7 @@ mod tests {
             landed: false,
             marked_for_removal: false,
         };
-        world.get_mut(arrow).unwrap().projectile = Some(shot(crate::vm::value::OBJECT_INVALID));
+        world.get_mut(arrow).unwrap().projectile = Some(shot(crate::scripting::value::OBJECT_INVALID));
         world
             .get_mut(archer)
             .unwrap()

@@ -500,7 +500,7 @@ mod tests {
     /// SetLocation (0x00696F90) with `area` and `mode`, which takes the object out of its area through its class's slot 0xFC.
     fn set_location(world: &mut crate::World, id: u32, area: u32, mode: i32) {
         crate::commands::functions::set_location(
-            &mut crate::vm::functions::Functions::new(world),
+            &mut crate::scripting::functions::Functions::new(world),
             id,
             area,
             Vec3::new(3.0, 4.0, 1.0),

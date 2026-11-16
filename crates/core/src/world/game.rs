@@ -5,7 +5,7 @@
 
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::vm::commands::{
+use crate::scripting::commands::{
     DEBUG_PRINT_TO_SCREEN, GET_APPEARANCE_TYPE, GET_ARRAY_SIZE, GET_CREATURE_GORE_LEVEL, GET_CREATURE_PROPERTY,
     GET_CREATURE_PROPERTY_TYPE, GET_FOLLOWER_STATE, GET_GAME_DIFFICULTY, GET_GAME_MODE, GET_HERO, GET_LOW_RES_TIMER,
     GET_M2DA_COLUMNS, GET_M2DA_FLOAT, GET_M2DA_INT, GET_M2DA_RESOURCE, GET_M2DA_STRING, GET_NAME, GET_PARTY,
@@ -16,10 +16,10 @@ use crate::vm::commands::{
 };
 use std::sync::Arc;
 
-use crate::interface::GameMode;
-use crate::vm::functions::Functions;
-use crate::vm::machine::Machine;
-use crate::vm::value::{OBJECT_INVALID, Value};
+use crate::gui::GameMode;
+use crate::scripting::functions::Functions;
+use crate::scripting::machine::Machine;
+use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::ObjectType;
 
 /// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
@@ -43,8 +43,8 @@ impl Data for HumanSpaces {
 
 /// Functions over `world` with [`HumanSpaces`] for tables.
 #[cfg(test)]
-pub(crate) fn human_spaces(world: &mut crate::World) -> crate::vm::functions::Functions<'_> {
-    let mut f = crate::vm::functions::Functions::new(world);
+pub(crate) fn human_spaces(world: &mut crate::World) -> crate::scripting::functions::Functions<'_> {
+    let mut f = crate::scripting::functions::Functions::new(world);
     f.data = Some(&HumanSpaces);
     f
 }
@@ -1172,15 +1172,15 @@ mod tests {
     /// ToString (TO_STRING) of a float, as a script gets it: the text `ForScript_FloatToString` 0x004C2B80 makes.
     fn float_to_string(f: f32) -> String {
         let mut world = crate::world::World::default();
-        let script = Arc::new(crate::vm::machine::Script::assemble(
+        let script = Arc::new(crate::scripting::machine::Script::assemble(
             "test",
             vec![
-                crate::vm::machine::Op::Const(Value::Float(f)),
-                crate::vm::machine::Op::Action {
+                crate::scripting::machine::Op::Const(Value::Float(f)),
+                crate::scripting::machine::Op::Action {
                     command: TO_STRING,
                     args: 1,
                 },
-                crate::vm::machine::Op::Retn,
+                crate::scripting::machine::Op::Retn,
             ],
         ));
         let mut machine = Machine::default();
@@ -1270,7 +1270,7 @@ mod tests {
     /// A script that pushes 7, then `args` (the last pushed is the first popped), then calls GetTlkTableString with
     /// [`TwoStrings`] as the talk table: whether the run ended without an error, and the stack it leaves.
     fn tlk_table_string(args: Vec<Value>) -> (bool, Vec<Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
         let mut ops = vec![Op::Const(Value::Int(7))];
         ops.extend(args.into_iter().map(Op::Const));
@@ -1335,16 +1335,16 @@ mod tests {
         }
         // No talk table at all: the same empty string.
         let mut world = crate::world::World::default();
-        let script = Arc::new(crate::vm::machine::Script::assemble(
+        let script = Arc::new(crate::scripting::machine::Script::assemble(
             "test",
             vec![
-                crate::vm::machine::Op::Const(Value::Int(0)),
-                crate::vm::machine::Op::Const(Value::Int(42)),
-                crate::vm::machine::Op::Action {
+                crate::scripting::machine::Op::Const(Value::Int(0)),
+                crate::scripting::machine::Op::Const(Value::Int(42)),
+                crate::scripting::machine::Op::Action {
                     command: GET_TLK_TABLE_STRING,
                     args: 2,
                 },
-                crate::vm::machine::Op::Retn,
+                crate::scripting::machine::Op::Retn,
             ],
         ));
         let mut machine = Machine::default();
@@ -1369,7 +1369,7 @@ mod tests {
     /// A script that pushes the int 7, then `cell`, then calls GetAppearanceType, run on `world`: whether the run ended
     /// without an error, and the stack it leaves.
     fn appearance_type_of(world: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -1475,7 +1475,7 @@ mod tests {
     /// cells `args(creature, placeable)` gives (the last pushed is the first popped), then calls SetCreatureGoreLevel:
     /// whether the run ended without an error, the stack it leaves, and the creature's and the placeable's gore after.
     fn set_creature_gore_level(args: impl Fn(u32, u32) -> Vec<Value>) -> (bool, Vec<Value>, f32, f32) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
         let area = world.module();
         let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -1603,7 +1603,7 @@ mod tests {
     /// A script that pushes the int 7, then `cells` (the last pushed is the first popped), then calls SetCreatureProperty:
     /// whether the run ended without an error, and the stack it leaves.
     fn run_set_creature_property(world: &mut crate::world::World, cells: Vec<Value>) -> (bool, Vec<Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut ops = vec![Op::Const(Value::Int(7))];
         ops.extend(cells.into_iter().map(Op::Const));
         ops.push(Op::Action {
@@ -1775,7 +1775,7 @@ mod tests {
     /// A script that pushes the int 7, then `cell`, then calls IsStringEmpty on it: whether the run ended without an
     /// error, and the stack it leaves.
     fn is_string_empty(cell: Value) -> (bool, Vec<Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
         let script = Arc::new(Script::assemble(
             "test",
@@ -1845,7 +1845,7 @@ mod tests {
     /// A script that pushes the int 7, then calls GetGameDifficulty with no arguments, run on a world whose client options
     /// hold `difficulty`: whether the run ended without an error, and the stack it leaves.
     fn game_difficulty(difficulty: i32) -> (bool, Vec<Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
         world.interface.game_difficulty = difficulty;
         let script = Arc::new(Script::assemble(
@@ -1894,15 +1894,15 @@ mod tests {
             now,
             ..Default::default()
         };
-        let script = Arc::new(crate::vm::machine::Script::assemble(
+        let script = Arc::new(crate::scripting::machine::Script::assemble(
             "test",
             vec![
-                crate::vm::machine::Op::Const(Value::Int(7)),
-                crate::vm::machine::Op::Action {
+                crate::scripting::machine::Op::Const(Value::Int(7)),
+                crate::scripting::machine::Op::Action {
                     command: GET_LOW_RES_TIMER,
                     args: 0,
                 },
-                crate::vm::machine::Op::Retn,
+                crate::scripting::machine::Op::Retn,
             ],
         ));
         let mut machine = Machine::default();
@@ -2069,7 +2069,7 @@ mod tests {
 
     /// A script that pushes 9, then calls the M2DA `command` with `args` over `host`, or no tables: the stack it leaves.
     fn get_m2da(command: u16, host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut ops = vec![Op::Const(Value::Int(9))];
         ops.extend(args.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
@@ -2646,7 +2646,7 @@ mod tests {
 
     /// A script that pushes 7, then calls GetGameMode in `world`: the stack it leaves.
     fn get_game_mode(world: &mut crate::world::World) -> Vec<Value> {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -2753,7 +2753,7 @@ mod tests {
     /// A script that pushes 7, then `arg`, then calls GetPlotResRef, with [`OnePlot`] as the plots where `plots` is set:
     /// whether the run ended without an error, and the stack it leaves.
     fn get_plot_res_ref(arg: Value, plots: bool) -> (bool, Vec<Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
         let script = Arc::new(Script::assemble(
             "test",
@@ -2832,7 +2832,7 @@ mod tests {
     /// A script that pushes 7, then `args` (the last pushed is the first popped), then calls GetPlotFlagName, with
     /// [`OnePlot`] as the plots where `plots` is set: whether the run ended without an error, and the stack it leaves.
     fn plot_flag_name(args: Vec<Value>, plots: bool) -> (bool, Vec<Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
         let mut ops = vec![Op::Const(Value::Int(7))];
         ops.extend(args.into_iter().map(Op::Const));
@@ -2926,7 +2926,7 @@ mod tests {
     /// A script that pushes 7, then `arg`, then calls GetPlotName (GET_PLOT_ENTRY_NAME), with [`OnePlot`] as the plots
     /// where `plots` is set: whether the run ended without an error, and the stack it leaves.
     fn get_plot_name(arg: Value, plots: bool) -> (bool, Vec<Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
         let script = Arc::new(Script::assemble(
             "test",
@@ -2990,7 +2990,7 @@ mod tests {
 
     /// A script that pushes 7, then calls GetHero in `world`: the stack it leaves.
     fn get_hero(world: &mut crate::world::World) -> Vec<Value> {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -3052,7 +3052,7 @@ mod tests {
     /// A script that pushes 7, then `arg`, then calls SetCreaturesGlobalMaxTimeBeforeDecay: whether the run ended
     /// without an error, and the stack it leaves.
     fn set_time_before_decay(world: &mut crate::world::World, arg: Value) -> (bool, Vec<Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -3117,7 +3117,7 @@ mod tests {
 
     /// A script that pushes 7, then calls GetPartyLeader: the stack it leaves.
     fn get_party_leader(world: &mut crate::world::World) -> Vec<Value> {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -3184,7 +3184,7 @@ mod tests {
     /// A script that pushes 7, then `target`, `entry` and `channel` (the channel on top, the first popped), then calls
     /// LogTrace: whether the run ended without an error, the stack it leaves and the log lines written.
     fn log_trace(channel: Value, entry: Value, target: Value) -> (bool, Vec<Value>, Vec<String>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
         let script = Arc::new(Script::assemble(
             "test",
@@ -3274,7 +3274,7 @@ mod tests {
     /// GetCreatureProperty(o, property, kind) as a script calls it, over the int 7: the kind pushed first, the object
     /// last. The stack it leaves.
     fn get_creature_property(world: &mut crate::world::World, o: u32, property: i32, kind: i32) -> Vec<Value> {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let ops = vec![
             Op::Const(Value::Int(7)),
             Op::Const(Value::Int(kind)),
@@ -3373,7 +3373,7 @@ mod tests {
 
     /// Runs one command with [`TwoStrings`] as the talk table: the stack it leaves.
     fn run_named(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command,

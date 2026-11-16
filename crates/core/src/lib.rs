@@ -13,103 +13,51 @@
 //! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
 //! instructions by hand, for tests.
 
+pub mod ai;
+pub mod app;
+pub mod game;
+pub mod game_modes;
 pub mod math;
+pub mod physics;
+pub mod rendering;
+pub mod video;
+// Stand-ins: each module moved into a folder, under its old flat name until every use is rewritten.
+pub use {
+    ai::ai_slice, ai::drive, ai::grid_cell, ai::in_way, ai::move_update, ai::movement, ai::multi_move, ai::strafe,
+    animation::idle_twitch, app::language, app::time_scale, audio::reverb, audio::sound_set, camera::camera_rig,
+    conversation::cutscene, game::approach, game::carrier, game::carry_out, game::cast, game::chanters, game::crafting,
+    game::creature_throttle, game::end_shared, game::move_marker, game::performing, game::store, game::swing,
+    game::sync, game::traps, game_modes::chargen, game_modes::screens, game_modes::staging, gui::floaty_stats,
+    gui::tutorials, physics::object_node, physics::physics_actor, physics::physics_scene, rendering::cloth_wind,
+    rendering::display_gamma, rendering::effect_light, rendering::emitter, rendering::emitter_update,
+    rendering::frame_effects, rendering::frame_target, rendering::geodesic, rendering::gore, rendering::light,
+    rendering::light_camera, rendering::light_choice, rendering::light_group, rendering::material_instance,
+    rendering::mesh_particle, rendering::model_node, rendering::particle_orientation, rendering::particle_pull,
+    rendering::pillarbox, rendering::random_wave, rendering::remote_material, rendering::scene_object,
+    rendering::screenshot, rendering::selection_ring, rendering::shadow_maps, rendering::shadow_partition,
+    rendering::speedtree_wind, rendering::splat_object_vertex_pool, rendering::texture_manager, rendering::tree_lod,
+    rendering::vignette, rendering::visual_effect, rendering::weapon_trail, video::movie_player,
+};
+pub(crate) use {game::combat, game::commands, game::creature_update, game::effects, game::items, game::party};
 #[cfg(test)]
 pub(crate) mod test_support;
 pub use math::angle::wrap_degrees;
-pub mod ai_slice;
-pub mod approach;
-pub mod carrier;
-pub mod carry_out;
-pub mod cast;
-pub mod creature_throttle;
 
 pub mod animation;
 pub mod audio;
 pub mod camera;
-pub mod camera_rig;
-pub mod chanters;
-pub mod chargen;
-pub mod cloth_wind;
-mod combat;
-mod commands;
-pub mod crafting;
-mod creature_update;
-pub mod display_gamma;
-pub mod drive;
 pub mod ec_string;
-pub mod effect_light;
-mod effects;
-pub mod emitter;
-pub mod emitter_update;
-pub mod end_shared;
-pub mod frame_target;
-pub mod geodesic;
-pub mod gore;
-pub mod grid_cell;
-pub mod idle_twitch;
-pub mod in_way;
+mod gui;
 pub mod input;
-mod interface;
-mod items;
-pub mod language;
-pub mod light;
-pub mod light_camera;
-pub mod light_choice;
-pub mod light_group;
-pub mod material_instance;
-pub mod mesh_particle;
-pub mod model_node;
-pub mod move_marker;
-pub mod move_update;
-pub mod movement;
-pub mod movie_player;
 pub mod msvc_sort;
-pub mod multi_move;
-pub mod object_node;
-pub mod particle_orientation;
-pub mod particle_pull;
-mod party;
-pub mod performing;
-pub mod physics_actor;
-pub mod physics_scene;
-pub mod pillarbox;
 pub mod random;
-pub mod random_wave;
-pub mod remote_material;
-pub mod reverb;
 pub use items::runes;
 pub use items::{clear_newly_acquired, get_inventory_size};
 pub mod conversation;
-pub mod cutscene;
-pub mod floaty_stats;
-pub mod frame_effects;
-pub mod scene_object;
-pub mod screens;
-pub mod screenshot;
-pub mod selection_ring;
-pub mod shadow_maps;
-pub mod shadow_partition;
-pub mod sound_set;
-pub mod speedtree_wind;
-pub mod splat_object_vertex_pool;
-pub mod staging;
-pub mod store;
-pub mod strafe;
-pub mod swing;
-pub mod sync;
+pub mod frame;
+mod scripting;
 mod tables;
-pub mod texture_manager;
-pub mod time_scale;
-pub mod traps;
-pub mod tree_lod;
-pub mod tutorials;
-pub mod vignette;
-pub mod visual_effect;
-mod vm;
-pub mod weapon_trail;
 mod world;
-pub mod world_update;
 
 pub use ai_slice::{MS_PER_SECOND, get_microseconds, secs_of_ms};
 pub use chanters::{ChanterBoard, ChanterEntry};
@@ -237,11 +185,18 @@ pub use effects::{
     should_start_effect_visual, start_held_visual_effect,
 };
 pub use end_shared::{CommandEnd, LOADED_LOOK_PARTS, LoadedShots, RootHold};
-pub use interface::chains::{
+pub use gui::chains::{
     ChainEntry, SHOW_HEADER_SKILL_TYPE, ability_chains, handle_message_find_ability_chains_message,
     handle_message_hide_ability_header_message, handle_message_show_ability_header_message,
 };
-pub use interface::gui::{
+pub use gui::levelup::{
+    ATTRIBUTE_POINTS, ATTRIBUTES, CHARGEN_ASSIGN_ABILITIES, CHARGEN_ASSIGN_ATTRIBUTES, CHARGEN_AUTOLEVEL, CHARGEN_END,
+    Points, SKILL_POINTS, SPECIALIZATION_POINTS, Spending, Step, TALENT_POINTS, plan as plan_level_up,
+    points as level_up_points,
+};
+pub use gui::load_slot::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad, failed_popup, load_add_in_names};
+pub use gui::panels;
+pub use gui::system::{
     CellAsk, CellColumn, GUI_FS_COMMAND_ADVANCE_FRAME_DT, GUI_MOVIE_TIME_SCALE, GUI_OPENED, M2daCell, M2daValue,
     go_to_gui_with_follower, gui_closed, gui_external_ability_exists, gui_external_get_current_module_name,
     gui_external_get_number, gui_external_get_value, gui_external_id, gui_external_replace_designer_tags,
@@ -251,50 +206,41 @@ pub use interface::gui::{
     gui_fs_command_set_value, gui_fs_command_set_value_unicode, gui_fs_command_stop_movie, gui_movie_set_time_scale,
     gui_opened, movie_record_step_dt,
 };
-pub use interface::levelup::{
-    ATTRIBUTE_POINTS, ATTRIBUTES, CHARGEN_ASSIGN_ABILITIES, CHARGEN_ASSIGN_ATTRIBUTES, CHARGEN_AUTOLEVEL, CHARGEN_END,
-    Points, SKILL_POINTS, SPECIALIZATION_POINTS, Spending, Step, TALENT_POINTS, plan as plan_level_up,
-    points as level_up_points,
-};
-pub use interface::load_slot::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad, failed_popup, load_add_in_names};
-pub use interface::panels;
 pub use party::PARTY_GROUP;
 pub use party::is_pickable;
 pub use party::restore_state;
 pub use party::scene_controlled_list;
 pub use party::take_input_group_refreshes;
 // The game modes' tables and the fly-cam, fixed and movie modes (GameModes triage): the app's wiring calls them.
-pub use interface::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
-pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
+pub use gui::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
+pub use gui::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
 // calls them.
 pub use effects::{EFFECT_TYPE_AOE, held_pictures, s_effects_holder_create_visual, visual_of};
 // A saved game's rules over plain records (#392): the app copies the shim's records into them and back.
 pub use combat::tactics::SAVED_NO_OBJECT;
 pub use commands::saved::{DataArrays, LiveSubactions, SavedCommand};
-pub use interface::explore_actions::{
+pub use gui::explore_actions::{
     AbilityOrder, ActionHost, CURSOR_ATTACK, CURSOR_CHEST, CURSOR_CONVERSE, CURSOR_EXAMINE, CURSOR_INVALID,
     CURSOR_STANDARD, KIND_ATTACK, KIND_DESELECT, KIND_INVALID, KIND_ITEM, KIND_NONE, KIND_SELECT, KIND_TALK, KIND_USE,
     creature_cursor_name, game_mode_explore_use_ability, get_object_cursor_name, get_primary_action_kind,
     get_secondary_action_kind, hostile_target_of_creature, is_hostile, perform_action_on_target,
     perform_primary_action, perform_secondary_action, perform_use_object, select_hostile_under_cursor, use_ability,
 };
-pub use interface::explore_targeting::{ScriptTarget, auto_level_up_party};
-pub use interface::functions::set_load_hint;
-pub use interface::quickbar::{
+pub use gui::explore_targeting::{ScriptTarget, auto_level_up_party};
+pub use gui::functions::set_load_hint;
+pub use gui::quickbar::{
     QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, game_mode_explore_handle_message_set_quickslot_message,
     handle_message_set_quickslot_message, handle_message_switch_weapon_set_message, quickslot_usable,
     rebuild_movie_quick_slots, set_quickslot, set_selected_char, update_quickbar_usable, update_quickbars,
     update_quickbars_in_client_update,
 };
-pub use interface::quickbar::{
-    SavedQuickbarState, SavedQuickslot, load_quickbars, save_quickbars, save_quickbars_state,
-};
-pub use interface::sound::{
+pub use gui::quickbar::{SavedQuickbarState, SavedQuickslot, load_quickbars, save_quickbars, save_quickbars_state};
+pub use gui::sound::{
     MUSIC_VOLUME_TRIGGER, SOUND_ACTIVE, SOUND_PLAYING, SoundRequest, gui_fs_command_play_gui_sound,
     gui_fs_command_play_sound, gui_fs_command_stop_gui_sound, play_gui_sound,
 };
-pub use interface::target_cycle::{
+pub use gui::target_cycle::{
     AreaObjectsIterator, Candidate, TARGET_RADIUS, TargetRule, get_targeting_start_object_id,
     handle_message_activate_analog_target_mode_message, handle_message_activate_linear_target_mode_message,
     handle_message_select_next_creature_target_message, handle_message_select_next_hostile_target_message,
@@ -302,18 +248,18 @@ pub use interface::target_cycle::{
     handle_message_select_previous_hostile_target_message, handle_message_select_previous_usable_object_message,
     select_target, step_sorted_target,
 };
-pub use interface::views;
-pub use interface::worldmap::{
+pub use gui::views;
+pub use gui::worldmap::{
     LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, Map, MapDef, PinDef, SavedPinDetails, TRAVEL_STATE_EVENT, TrailDef, WorldMap,
     merge_loaded_maps,
 };
-pub use interface::{
+pub use gui::{
     AlertRequest, ConversationRequest, FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice,
     may_autosave,
 };
-pub use interface::{explore_targeting as targeting_rules, gui as gui_rules, portrait, worldmap as worldmap_rules};
-pub use interface::{floaty as floaty_layer, scenes, tree as gui_tree};
-pub use interface::{hero_stats, paperdoll as gui_paperdoll, screens as gui_screens};
+pub use gui::{explore_targeting as targeting_rules, portrait, system as gui_rules, worldmap as worldmap_rules};
+pub use gui::{floaty as floaty_layer, scenes, tree as gui_tree};
+pub use gui::{hero_stats, paperdoll as gui_paperdoll, screens as gui_screens};
 pub use items::can_use::{
     EquipmentLayout, NO_ITEM_ABILITY, RESTRICTION, RequirementsCreature, equipment_layout, get_item_requirements,
     get_item_requirements_ids, has_item_ability, ignores_requirements, item_requirement, item_restriction_answer,
@@ -376,19 +322,19 @@ pub use party::{
     approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,
     take_items_alert, take_level_up_notices, take_post_campaign_save,
 };
-pub use store::{Refused, SavedStoreState, StoreData, StoreStock, StoreTemplate, store_load_from_struct};
-pub use tables::{TABLE_APPEARANCE, TABLE_GLOBAL, global_float, gui_get_2da_cell_as_string, number_text};
-pub use vm::commands as script_commands;
-pub use vm::decode::{Fields, op_of};
-pub use vm::events::{
+pub use scripting::commands as script_commands;
+pub use scripting::decode::{Fields, op_of};
+pub use scripting::events::{
     Dispatched, EventData, Queued, Scripts, controlled_exits_area, dispatch, dispatch_budgeted, end_finished_command,
     run_event,
 };
-pub use vm::functions::{Functions, NO_PERM_DEATH_CLEAR, arity_of};
-pub use vm::list_scripts::list_scripts_of;
-pub use vm::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
-pub use vm::strings::{atol, wcstod_f32, wcstol};
-pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
+pub use scripting::functions::{Functions, NO_PERM_DEATH_CLEAR, arity_of};
+pub use scripting::list_scripts::list_scripts_of;
+pub use scripting::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
+pub use scripting::strings::{atol, wcstod_f32, wcstol};
+pub use scripting::value::{Engine, Kind, OBJECT_INVALID, Value};
+pub use store::{Refused, SavedStoreState, StoreData, StoreStock, StoreTemplate, store_load_from_struct};
+pub use tables::{TABLE_APPEARANCE, TABLE_GLOBAL, global_float, gui_get_2da_cell_as_string, number_text};
 pub use world::NO_MODEL;
 pub use world::area as area_rules;
 pub use world::area_index;
@@ -396,7 +342,7 @@ pub use world::properties::{saved_base, saved_own_properties};
 pub use world::{Pictures, set_object_active};
 pub use world::{SavedVar, set_gender};
 // The game modes' enter, leave and load rules (GameModes triage, second pass): the app's mode hosts call them.
-pub use interface::mode_effects;
+pub use gui::mode_effects;
 
 pub use combat::{HEALTH, MANA_STAMINA};
 pub use world::codex::{

@@ -2,9 +2,9 @@
 
 use super::shapes::kind_of;
 use crate::commands::Location;
-use crate::interface::GameMode;
-use crate::vm::functions::Functions;
-use crate::vm::value::OBJECT_INVALID;
+use crate::gui::GameMode;
+use crate::scripting::functions::Functions;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::ObjectType;
 use crate::world::pool::PARKING;
 

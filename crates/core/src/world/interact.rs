@@ -4,8 +4,8 @@
 use crate::commands::CommandData;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::vm::events::EventData;
-use crate::vm::functions::Functions;
+use crate::scripting::events::EventData;
+use crate::scripting::functions::Functions;
 use crate::world::Object;
 
 /// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's edges
@@ -123,7 +123,7 @@ pub fn creature_can_glow(
         return crate::lootable_body_bag(world, data, creature).is_some();
     }
     creature == crate::party::controlled(world)
-        || crate::interface::explore_actions::is_hostile(world, creature)
+        || crate::gui::explore_actions::is_hostile(world, creature)
         || crate::party::in_party(world, creature)
         || world.interface.game_mode != crate::GameMode::Combat
         || o.state.get("combat_state").copied().unwrap_or(0) != 0
@@ -306,7 +306,7 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
     let action = action & 0xFFFF;
     // 0x007F6550: `007f6586 CMP BX,0x4 / JNZ 0x007f659c`, before the user's creature test.
     if action == 4 {
-        crate::interface::explore_actions::attack_order(f, user, object);
+        crate::gui::explore_actions::attack_order(f, user, object);
         return;
     }
     if !f
@@ -333,7 +333,7 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
     click.creator = user;
     click.ints = vec![action];
     f.run_event_script(user, click);
-    crate::interface::explore_actions::order_received(f, user, object);
+    crate::gui::explore_actions::order_received(f, user, object);
 }
 
 /// EVENT_TYPE_PLACEABLE_ONCLICK (`Orders::UseObject` 0x007F6550 makes the event 0x4E).
@@ -1182,7 +1182,7 @@ mod tests {
         let p = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         for id in [c, bag, p] {
             assert!(
-                !set_mouse_over(&world, crate::vm::value::OBJECT_INVALID, id),
+                !set_mouse_over(&world, crate::scripting::value::OBJECT_INVALID, id),
                 "object {id}"
             );
         }
@@ -1525,7 +1525,7 @@ mod tests {
         let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
         let mut f = Functions::new(&mut world);
         f.data = Some(&crate::commands::queue::CommandsGda);
-        use_order(&mut f, crate::vm::value::OBJECT_INVALID, user, 0);
+        use_order(&mut f, crate::scripting::value::OBJECT_INVALID, user, 0);
         assert!(f.world.get(user).unwrap().commands.is_empty());
         /// Fixture: an object id other than -1 (any is ordered, a high one as much as another).
         const ANY_OTHER: u32 = 0x7F00_0000;

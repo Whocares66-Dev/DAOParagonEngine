@@ -1,0 +1,425 @@
+//! Commands and locations (dev/plan.md, workstream 6). A command is one of the engine's
+//! structures (script.ldf's ENGINE_STRUCTURE_2): what a creature is to do, made by a
+//! constructor (`CommandPlayAnimation`, `CommandWait`, `CommandMoveToLocation`, ...) and given
+//! with `AddCommand`. Each object keeps a queue and a current command; the host carries the
+//! current one out (Paragon's animation and walking) and says how it ended, and the object's
+//! script is sent `EVENT_TYPE_COMMAND_COMPLETE` with the command's type and status, as
+//! `rules_core` reads it (its integers 0, 1 and 2: type, status, sub-command).
+//!
+//! A location is ENGINE_STRUCTURE_1: an area, a position and a facing.
+
+use crate::math::{Vec2, Vec3};
+pub(crate) mod animation;
+pub(crate) mod functions;
+pub mod interact;
+pub(crate) mod queue;
+pub mod saved;
+
+#[cfg(test)]
+mod tests;
+
+use crate::scripting::value::OBJECT_INVALID;
+
+/// The type byte of a location's handle and a command's (ENGINE_STRUCTURE_1 and 2, 0x10 up).
+pub const LOCATION: u8 = 0x11;
+pub const COMMAND: u8 = 0x12;
+
+/// script.ldf's `COMMAND_TYPE_*` of the commands made here.
+pub const JUMP_TO_OBJECT: i32 = 9;
+pub const JUMP_TO_LOCATION: i32 = 10;
+pub const WAIT: i32 = 13;
+pub const PLAY_ANIMATION: i32 = 14;
+pub const MOVE_TO_LOCATION: i32 = 20;
+pub const MOVE_TO_OBJECT: i32 = 21;
+/// More of commands.gda's rows, which script.ldf leaves unnamed.
+pub const ATTACK: i32 = 1;
+pub const MOVE_AWAY_FROM_OBJECT: i32 = 16;
+pub const START_CONVERSATION: i32 = 18;
+pub const MOVE_TO_POINTS: i32 = 22;
+pub const USE_ABILITY: i32 = 25;
+pub const USE_OBJECT: i32 = 31;
+pub const INTERACT: i32 = 37;
+/// `CCObject::IsNotDeathblowing` (0x006953C0) is the current command's type not being this.
+pub const DEATHBLOW: i32 = 38;
+pub const SHEATHING: i32 = 39;
+pub const SWITCH_WEAPON_SETS: i32 = 40;
+pub const TURN: i32 = 41;
+/// commands.gda's `Drive` (33, `CCObject::QueueDriveCommand` 0x006A21C0): its end is the move-to-object end (0x00746DD0).
+pub const DRIVE: i32 = 33;
+pub const FLY: i32 = 42;
+/// commands.gda's `ExecuteEffect` (32): the engine's own command that shows a creature's top effect, queued by the effects'
+/// `CCObject::QueueEffectAnimation` (0x006977C0) through `CCObject::QueueExecuteEffect` (0x00695F20): at the front, static.
+/// Its start (0x00742B70) adds sub-action 51 (`CSSubActionHandler::ExecuteEffect` 0x007AAC10) for a creature alone; its end is
+/// `Commands::ExecuteEffectEnd` (0x00747250). The host carries the sub-action out (paragon's `effect_poses`).
+pub const EXECUTE_EFFECT: i32 = 32;
+/// script.ldf's COMMAND_TYPE_EQUIP_ITEM and UNEQUIP_ITEM.
+pub const EQUIP_ITEM: i32 = 29;
+pub const UNEQUIP_ITEM: i32 = 30;
+
+/// script.ldf's `EVENT_TYPE_COMMAND_COMPLETE`.
+pub const COMMAND_COMPLETE: i32 = 36;
+/// script.ldf's `COMMAND_FAILED_PATH_ACTION_REQUIRED`: the move's path search answered 6, a door in the way.
+pub const PATH_ACTION_REQUIRED: i32 = -9;
+/// script.ldf's `COMMAND_SUCCESSFUL`, `COMMAND_FAILED_COMMAND_CLEARED`.
+pub const SUCCESSFUL: i32 = 1;
+pub const CLEARED: i32 = -2;
+/// What a command ends with when its start handler answered 0 and queued no sub-action (a deathblow's refused start,
+/// `Commands::DeathblowStart` 0x00745E10 at 0x00745EAF and 0x00745F3D): `CSCommandHandler::Start` (0x00742DA0) marks the command
+/// current and returns the handler's answer, which `StartNextCommand` (0x0073C7D0) drops; the command then has no sub-action
+/// (+0x14 == 0), `RunCurrentCommand` (0x0073CB60) answers 1 and the next step's head ends it with `ClearCurrentCommand(1, 1, 1, 0)`
+/// (`CCObject::StepCommands` 0x0073D320 at 0x0073D377): COMMAND_SUCCESSFUL, not a failure.
+pub const START_REFUSED_END: i32 = SUCCESSFUL;
+
+/// A place: its area, its position in the game's axes, its facing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Location {
+    pub area: u32,
+    pub position: Vec3,
+    pub facing: f32,
+    /// The orientation vector where it is not the flat unit direction of `facing`, which is all a place made from a facing has
+    /// (the exe's `CScriptLocation` holds a vector, DAOLib dev/script_commands/locations.md): `Some` for the default location's
+    /// empty vector (0, 0, 0: `IsLocationValid` reads it, `GetOrientationFromLocation` gives it), for a normalized one with a
+    /// z (`SetLocationOrientation`), for an object's own (`Location::of`) and for the script command Location's (0x0065ACE0:
+    /// `FromAngle` of the script facing, y negated). Every writer of `facing` clears it.
+    pub orientation: Option<Vec3>,
+}
+
+impl Location {
+    /// The exe's default `CScriptLocation` (0x007ABD00): both vectors zero and the area OBJECT_INVALID; its empty orientation
+    /// reads back as the facing -90 (the zero vector normalized is (1, 0, 0), locations.md).
+    pub fn empty() -> Self {
+        Self {
+            area: OBJECT_INVALID,
+            position: Vec3::ZERO,
+            facing: -90.0,
+            orientation: Some(Vec3::ZERO),
+        }
+    }
+
+    /// The same place with no orientation: a move `QueueMoveToLocation` (0x0069EF30) builds, a click's, a follow's or a push
+    /// aside's, sets vector 0 alone, as real saves show.
+    pub fn unoriented(self) -> Self {
+        Self {
+            orientation: Some(Vec3::ZERO),
+            ..self
+        }
+    }
+
+    /// Where an object is, as `GetLocation` (0x0065B2A0) copies it: its position, its orientation vector (+0x130) as it
+    /// is and its area. The facing is the vector's as `GetFacingFromLocation` (0x0065B630) reads it: normalized first, so a
+    /// vector of squared length 1e-6 or less is (1, 0, 0), -90.
+    pub fn of(o: &crate::world::Object) -> Self {
+        Self {
+            area: o.area,
+            position: o.position,
+            ..Self::default()
+        }
+        .with_vector(o.orientation)
+    }
+
+    /// The same place with the orientation vector `v`, kept as it is.
+    pub fn with_vector(self, v: Vec3) -> Self {
+        Self {
+            facing: v.normalized().to_angle(),
+            orientation: Some(v),
+            ..self
+        }
+    }
+
+    /// Its orientation vector as the exe's `CScriptLocation` holds it (+0x10): the vector kept, else the flat unit
+    /// direction of its facing (`Vector::FromAngle` 0x004EAE30, (-sin a, cos a, 0)). `SetLocation`, `CreateObject` and
+    /// `JumpToLocation` copy it to an object raw (`CCObject::SetOrientation` 0x00694CE0 at 0x0065B4A3, 0x00669734,
+    /// 0x007A4359), so a default location's (0, 0, 0) is stored as (0, 0, 0).
+    pub fn vector(&self) -> Vec3 {
+        self.orientation.unwrap_or_else(|| Vec3::from_angle(self.facing))
+    }
+
+    /// The way sub-action 42 turns to (`CSSubActionHandler::Turn` 0x007A6BA0: `TurnToward(owner, data, vector 0, -1, 1)` at
+    /// 0x007A6BF4, its vector 0 the command's vector 1 that `MoveToLocationStart` 0x00745630 copies in, unfiltered): its
+    /// orientation vector ([`Self::vector`]); none for one whose squared length in three dimensions is under
+    /// [`crate::combat::attack::TURN_NO_WAY_SQUARED`], which `TurnToward` (0x007A51F0, the compare at 0x007A521F) answers 1 at
+    /// once. One straight up has a length, so it turns: its ground direction (0, 0) normalized is (1, 0, 0), the engine's -90.
+    pub fn turn(&self) -> Option<Vec3> {
+        let v = self.vector();
+        (v.length_squared() >= crate::combat::attack::TURN_NO_WAY_SQUARED).then_some(v)
+    }
+}
+
+/// A sub-action of the command under way as a save keeps it (`SAC1`; the exe's sub-action record, 0x00744FC0): its type,
+/// its two bytes, its elapsed and last elapsed milliseconds, its duration (0 untimed), the delay still to spend, and its
+/// data's ints. Durations on the creature's own clock, not stamps.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Subaction {
+    pub kind: u32,
+    pub flag: bool,
+    pub interruptable: u8,
+    pub elapsed_ms: i32,
+    pub last_ms: i32,
+    pub length_ms: i32,
+    pub delay_ms: i32,
+    pub ints: Vec<i32>,
+    /// The data's flags array (saved as 0x4103; the shim's `bools`): flag 0 is the handlers' "set up done" (DAOLib
+    /// dev/SAVES.md :98).
+    pub flags: Vec<bool>,
+    /// The rest of the data's arrays as a save holds them, kept as read and written back as they are (an animation's four
+    /// floats, a move's vectors): the host's own sub-actions have none, the engine's handlers' use of them is not read.
+    pub floats: Vec<f32>,
+    pub objects: Vec<u32>,
+    pub strings: Vec<String>,
+    pub vectors: Vec<Vec3>,
+    pub quaternions: Vec<[f32; 4]>,
+}
+
+/// The sub-action types the host resumes (`CSSubActionHandler`'s numbers: DAOLib dev/script_commands/commands.md):
+/// a wait (36) and an animation (37). Sub-action 50 is the ability's or attack's COMMAND_PENDING step.
+pub const SUBACTION_WAIT: u32 = 36;
+pub const SUBACTION_ANIMATION: u32 = 37;
+/// The swing (1), the conjure (7) and the move through points (52).
+pub const SUBACTION_SWING: u32 = 1;
+pub const SUBACTION_CONJURE: u32 = 7;
+/// An ability's approach: to the target's melee ring (4, `Range` 0), to within range of an object (15) or of a point (14)
+/// (0x00743F50, DAOLib dev/ABILITIES.md), and the turn after it, toward an object (39) or a point (40).
+pub const SUBACTION_APPROACH_MELEE: u32 = 4;
+pub const SUBACTION_APPROACH_OBJECT: u32 = 15;
+pub const SUBACTION_APPROACH_POINT: u32 = 14;
+pub const SUBACTION_TURN_OBJECT: u32 = 39;
+pub const SUBACTION_TURN_POINT: u32 = 40;
+/// The ability's cast (ABILITY_CAST_START and the impact, `UseAbility` 0x007A7440).
+pub const SUBACTION_CAST: u32 = 8;
+pub const SUBACTION_MOVE_POINTS: u32 = 52;
+pub const SUBACTION_PENDING: u32 = 50;
+/// ExecuteEffect's, which shows a creature's top effect (0x007AAC10).
+pub const SUBACTION_EXECUTE_EFFECT: u32 = 51;
+
+/// `CCObject::GetCurrentCommandType` (0x0073C600): the type of the command at the head of the object's list (+0x2DC),
+/// the one it is doing or, with none begun, the next queued (the list holds both); 0 for an empty list (0x0073C60A) or
+/// no object.
+pub fn current_command_type(world: &crate::World, o: u32) -> i32 {
+    world
+        .get(o)
+        .and_then(|o| o.current.as_ref().or(o.commands.front()))
+        .map_or(0, |c| c.kind)
+}
+
+/// A command: its type and its arguments, each kind by index as the constructor took them (an
+/// animation's id, loops, play-next and blend-in; a wait's seconds; a move's location and run).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommandData {
+    /// Which command this is, so `RemoveCommand` finds it in a queue: its sequence number, 1 to 65535
+    /// (`World::next_command_id`), 0 for none.
+    pub id: u64,
+    pub kind: i32,
+    pub ints: Vec<i32>,
+    pub floats: Vec<f32>,
+    pub objects: Vec<u32>,
+    pub location: Option<Location>,
+    /// A move through several places (CommandMoveToMultiLocations).
+    pub locations: Vec<Location>,
+    pub strings: Vec<String>,
+    /// Its flags by index, as the exe's parameter block keeps them (`CDataArrays` +0xC: a move's
+    /// run in flag 1, ...: DAOLib dev/script_commands/commands.md); none set where none is given.
+    pub flags: Vec<bool>,
+    /// A static command (the record's +0xC), which `RemoveCommand` does not clear while it is
+    /// under way: `CommandFly`'s alone of the constructors (commands.md).
+    pub is_static: bool,
+    /// The player's command (the record's +0x10): `QueueNewCommand`'s player argument (0x0073D000), 1 from
+    /// `QueuePlayerCommand` (0x0073D060), a click's move (`MoveToLocation`, CALL 0x006AE08B, and its retarget's store at
+    /// 0x006ADF95) and a push aside (CALL 0x006AC20B); 0 from the party's follow (CALL 0x007610D0) and a script's. It raises
+    /// PLAYER_COMMAND_ADDED, `GetCommandIsPlayerIssued` reads it, the hold position spares it, and a save keeps it (field
+    /// 0x4156, read at 0x00744E6C). Not a move's data flag 6 ([`FLAG_PLAYER`]), which the click sets from its own argument.
+    pub player_issued: bool,
+    /// A command whose end raises no COMMAND_COMPLETE: the record's +8 clear (`Commands::EndShared` 0x00746900 tests it at
+    /// 0x007469EA before `SendCommandComplete`). The constructor sets it (0x00741F1D, so every script's command sends one);
+    /// `QueueNewCommand`'s last argument (0x0073D000, stored at 0x0073D03A) clears it for the engine's own idle commands: the
+    /// idle twitch's PlayAnimations (0x006AB838, 0x006AB8C5) and the weapons' Sheathing of `RecheckWeaponsDrawn`
+    /// (0x006A865E), `EnterCombat` (0x006ABB0F) and `LeaveCombat` (0x006ABD15). A copy keeps it (0x00741F30); a save does not
+    /// (`Command::Read` 0x00744DF0 reads no +8), so a loaded command sends one.
+    pub silent: bool,
+    /// The data's vectors (`CDataArrays::SetVector` 0x00A5A9B0), where a constructor keeps one apart from its location: a
+    /// turn's direction ([`command_turn`]).
+    pub vectors: Vec<Vec3>,
+}
+
+/// What `ScriptCommand::COMMANDTURN` (0x0066E9D0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
+/// 0x0066EAA3): the script facing's mirror of the engine's `Vector3::FromAngle`.
+pub const COMMAND_TURN_Y_SCALE: f32 = -1.0;
+
+/// `ScriptCommand::COMMANDTURN` (0x0066E9D0): CommandTurn(fFacing)'s command, type 41 (`Command::SetType(0x29)` at
+/// 0x0066EAC5), not static (+0xC zeroed at 0x0066EACA), its one datum vector 0, the script facing's direction:
+/// `Vector3::FromAngle(fFacing)` (0x004EAE30, (-sin a, cos a, 0)) with its y times -1 (0x0066EAA3), so (-sin a, -cos a, 0).
+/// No float is kept: GetCommandFloat of it answers 0.
+pub fn command_turn(facing: f32) -> CommandData {
+    let Vec2 { x, y } = Vec3::from_angle(facing).xy();
+    CommandData {
+        kind: TURN,
+        vectors: vec![Vec3::new(x, y * COMMAND_TURN_Y_SCALE, 0.0)],
+        ..CommandData::default()
+    }
+}
+
+/// A facing as the exe reads one back from a location's orientation (`GetFacingFromLocation`,
+/// `Vector::ToAngle` 0x004EE570: atan2(-x, y) in degrees, DAOLib dev/script_commands/
+/// locations.md): from -180 to 180, 180 itself kept.
+pub(crate) fn facing_from(facing: f32) -> f32 {
+    let f = facing.rem_euclid(360.0);
+    if f > 180.0 { f - 360.0 } else { f }
+}
+
+/// Between the engine angle an object and a location keep here (`Object::facing`, `Location::facing`: degrees,
+/// orientation (-sin a, cos a), 0 along +y, the exe's `Vector::FromAngle`/`ToAngle` 0x004EAE30, 0x004EE570) and the
+/// script facing (bMirrorYAxis TRUE, script.ldf's DIRECTION_*: orientation (-sin a, -cos a), 0 south): each is 180
+/// minus the other, from -180 to 180 (DAOLib dev/script_commands/posorient.md, "Two angle conventions"; locations.md).
+/// The map is its own inverse.
+pub fn mirror_facing(facing: f32) -> f32 {
+    facing_from(180.0 - facing)
+}
+
+/// What `GetFacingFromLocation` (0x0065B630) multiplies the unit orientation's y by (`FMUL double ptr [0x00AF0E48]` at
+/// 0x0065B68C): the script facing's mirror of the engine's `Vector3::ToAngle`.
+pub const FACING_FROM_LOCATION_Y_SCALE: f32 = -1.0;
+
+/// `ScriptCommand::GETFACINGFROMLOCATION` (0x0065B630): the script facing of a location, read from its orientation vector
+/// (+0x10, [`Location::vector`]). The vector is made unit (`Vector3::Normalized` 0x00451A30: (1, 0, 0) for one of squared
+/// length 1e-6 or less, so the empty one reads -90), its y times [`FACING_FROM_LOCATION_Y_SCALE`], and its angle taken
+/// (`Vector3::ToAngle` 0x004EE570, atan2(-x, y) in degrees): from -180 to 180. A tilt does not change it, and (0, 1, 0)
+/// reads -180, its -x being -0.
+pub fn get_facing_from_location(l: &Location) -> f32 {
+    let v = l.vector().normalized();
+    Vec3::new(v.x, v.y * FACING_FROM_LOCATION_Y_SCALE, v.z).to_angle()
+}
+
+/// #34: a move's flag 1, run (as `flags` holds it; CommandMoveToLocation keeps its run in int 0
+/// too).
+pub const FLAG_RUN: usize = 1;
+/// #34: a move's flag 6, given by the player: the click's move sets it (0x006ADF70, for the
+/// controlled creature and each member moved with it), CommandMoveToLocation (559) never (it sets
+/// flags 1 and 10 only); the engine's party follow (follow.rs) leaves such a move alone, where it
+/// retargets its own or a script's (lib-agent-2's party-rules reading).
+pub const FLAG_PLAYER: usize = 6;
+/// A move's flag 3, the move sub-action's "goal chosen again": `MoveToLocation` (0x006ADF70) and `PartyFollow::Update`
+/// (0x00761042) set it when they retarget a move under way in place (the new goal in vector 1), and `MoveUpdate` (0x007A9130)
+/// takes it as the order to search a path afresh (`bVar9`, 0x007A9240: stop the walker, free the path, `RequestPath`) and
+/// clears it right after the request (`SetFlag(3, 0)`, 0x007A9307). Whether the goal moved is not asked: a retarget to the
+/// spot it already has searches again.
+pub const FLAG_REGOAL: usize = 3;
+/// script.ldf's `EVENT_TYPE_PLAYER_COMMAND_ADDED` (0x5E): a player's order queued (`World::add_command`).
+pub const PLAYER_COMMAND_ADDED: i32 = 94;
+/// CommandMoveToLocation's flag 10, bDeactivateAtEnd (0x0066F080, lib-agent-2's reading): popped only
+/// when the call passes more than 2 arguments, which a compiled call always does here (the
+/// machine checks each call's count against script.ldf's 3).
+pub const FLAG_DEACTIVATE: usize = 10;
+
+impl CommandData {
+    /// Its flag `index`, false where none is given.
+    pub fn flag(&self, index: usize) -> bool {
+        self.flags.get(index).copied().unwrap_or(false)
+    }
+
+    /// Sets its flag `index`, the flags before it kept or false.
+    pub fn set_flag(&mut self, index: usize, value: bool) {
+        put(&mut self.flags, index, false, value);
+    }
+
+    /// Its integer `index` as the exe's parameter block holds it (`CDataArrays::GetInteger` 0x00A5A220): the ints of
+    /// [`Self::to_saved`]'s layout, where a wait keeps its whole milliseconds in int 0 (`CommandWait` 0x0066FDB0), an
+    /// attack its forced result in int 2 (0x0066E710), an animation its eight ints (0x0066FC20) and a move to a location
+    /// none (0x0066F080); 0 past the list. `GetCommandInt` (0x0066EC70) reads it.
+    ///
+    /// Left: a move through points' int 1, which holds its first place for the host here (`multi_move`) and which
+    /// `CommandMoveToMultiLocations` (0x00673280) never sets (it sets ints 4, 5 and 6 alone): it reads that place, not
+    /// the exe's 0. The layout is [`Self::to_saved`]'s to correct, with the save's.
+    pub fn get_integer(&self, index: usize) -> i32 {
+        self.to_saved().data.ints.get(index).copied().unwrap_or(0)
+    }
+
+    /// Its float `index` as the exe's parameter block holds it (`CDataArrays::GetFloat` 0x00A5A250): the floats of
+    /// [`Self::to_saved`]'s layout, so a wait, whose time is whole milliseconds in int 0 there (`CommandWait` 0x0066FDB0),
+    /// and an animation keep none; 0.0 at or past the list's end, the index compared unsigned (`JNC` at 0x00A5A26C, `FLDZ`
+    /// at 0x00A5A279). `GetCommandFloat` (0x0066EDB0) reads it.
+    pub fn get_float(&self, index: usize) -> f32 {
+        self.to_saved().data.floats.get(index).copied().unwrap_or(0.0)
+    }
+
+    /// Sets its float `index` (`CDataArrays::SetFloat` 0x00A5B7D0), as `SetCommandFloat` (0x0066EE60) does: the floats
+    /// before it kept or 0.0 (`std::vector<float>::resize` to index + 1 when the index is not below the size, the
+    /// compare unsigned). A negative index resizes to index + 1 as unsigned, 0 for -1: the floats are cleared and the
+    /// value, written to the shared default (`ECDynArray<float>::s_default`), is lost.
+    ///
+    /// A wait keeps no float in the exe's layout (its time is int 0's milliseconds, `CommandWait` 0x0066FDB0), so a set
+    /// never changes its time; Paragon's float 0 holds that time ([`Self::to_saved`]), so the set is not kept at all.
+    ///
+    /// Left: the float the exe keeps on a wait, and on an animation (kept here, but [`Self::to_saved`]'s layout gives an
+    /// animation no floats, so neither [`Self::get_float`] nor a save has it): the exe's `GetCommandFloat` would read
+    /// both back. The layout is [`Self::to_saved`]'s to correct, with the save's. An index below -1, which asks the
+    /// exe's vector for index + 1 as unsigned, up to four thousand million floats (`LEA EAX, [EDI + 0x1]` at
+    /// 0x00A5B84B), more than its process can hold: the floats are cleared here as for -1.
+    pub fn set_float(&mut self, index: i32, value: f32) {
+        if self.kind == WAIT {
+            return;
+        }
+        match usize::try_from(index) {
+            Ok(i) => put(&mut self.floats, i, 0.0, value),
+            Err(_) => self.floats.clear(),
+        }
+    }
+
+    /// Sets its integer `index` (`CDataArrays::SetInteger` 0x00A5B710), the integers before it kept or 0.
+    pub fn set_int(&mut self, index: usize, value: i32) {
+        put(&mut self.ints, index, 0, value);
+    }
+
+    /// Its object `index`, OBJECT_INVALID where none is given. A jump to a location's object 0 is its location's area:
+    /// `CommandJumpToLocation` (`ScriptCommand::COMMANDJUMPTOLOCATION` 0x00670010) sets it (`CDataArrays::SetObject(0, ..)` at
+    /// 0x0067012A, of the location's +0x20) and `CSSubActionHandler::JumpToLocation` (0x007A4100) reads its area back from
+    /// it (`GetObject(0)`); here the area is kept once, in the location.
+    pub fn object(&self, index: usize) -> u32 {
+        match (self.kind, index, self.location) {
+            (JUMP_TO_LOCATION, 0, Some(l)) => l.area,
+            _ => self.objects.get(index).copied().unwrap_or(OBJECT_INVALID),
+        }
+    }
+
+    /// Sets its object `index` (`CDataArrays::SetObject` 0x00A5B950): an index past the end grows the list to index + 1
+    /// (`resize` at 0x00A5B9CF), the gap the id 0 (`EVENT_OBJECT_FILL`, the same `vector<unsigned int>` resize), not
+    /// OBJECT_INVALID; a jump to a location's object 0 is its location's area ([`Self::object`]), which the jump then
+    /// goes to.
+    pub fn set_object(&mut self, index: usize, value: u32) {
+        match (self.kind, index, self.location.as_mut()) {
+            (JUMP_TO_LOCATION, 0, Some(l)) => l.area = value,
+            _ => put(
+                &mut self.objects,
+                index,
+                crate::scripting::functions::EVENT_OBJECT_FILL,
+                value,
+            ),
+        }
+    }
+
+    /// `CDataArrays::SetObject` (0x00A5B950) given the index -1: the unsigned compare (`JC` at 0x00A5B9C9) takes it as
+    /// past the end, `resize(index + 1)` (0x00A5B9CF) is `resize(0)`, and the value goes to the array's static default
+    /// (0x00C313C0, at 0x00A5B9EF), so every object is lost; a jump to a location loses its area with its object 0
+    /// ([`Self::object`]), which then reads OBJECT_INVALID.
+    ///
+    /// Left: an index below -1, which asks the exe's vector for index + 1 as unsigned, up to four thousand million ids
+    /// (`LEA EAX, [EDI + 0x1]` at 0x00A5B9CB), more than its process can hold: the objects are cleared here as for -1.
+    /// A jump emptied this way and then grown again by [`Self::set_object`] past index 0 has the id 0 as its object 0 in
+    /// the exe (the resize's fill); here its area stays OBJECT_INVALID, which a jump made to a location of no area also
+    /// has and keeps. Neither is an area, so the jump goes nowhere either way.
+    pub fn clear_objects(&mut self) {
+        self.objects.clear();
+        if let (JUMP_TO_LOCATION, Some(l)) = (self.kind, self.location.as_mut()) {
+            l.area = OBJECT_INVALID;
+        }
+    }
+}
+
+fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
+    if list.len() <= index {
+        list.resize(index + 1, zero);
+    }
+    list[index] = value;
+}
+
+/// script.ldf's `COMMAND_LOOPING` and `COMMAND_FAILED_INVALID_DATA`.
+pub const LOOPING: i32 = 2;
+pub const INVALID_DATA: i32 = -3;

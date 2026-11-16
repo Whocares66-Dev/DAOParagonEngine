@@ -28,11 +28,11 @@ use std::hash::Hash;
 
 use crate::commands::{CommandData, Location};
 use crate::effects::EffectData;
-use crate::interface::GameMode;
-use crate::interface::worldmap::NO_STRING;
+use crate::gui::GameMode;
+use crate::gui::worldmap::NO_STRING;
 use crate::random::Randoms;
-use crate::vm::events::{EventData, Queued};
-use crate::vm::value::OBJECT_INVALID;
+use crate::scripting::events::{EventData, Queued};
+use crate::scripting::value::OBJECT_INVALID;
 
 /// script.ldf's `EVENT_TYPE_GAMEMODE_CHANGE`, raised to the module when the game mode changes.
 /// An inventory owner's state key: its backpack's most slots (`SetMaxInventorySize`, 0x007CA4F0).
@@ -223,9 +223,9 @@ pub struct Locals {
     pub locations: HashMap<String, Location>,
     /// Players and item properties by name, as the handles the scripts gave (objects.rs). `GetSaveLabelForType` (0x007024A0)
     /// and `WriteValueField` (0x00702BC0) handle only int, float, string, object and resource, so these are not saved.
-    pub players: HashMap<String, crate::vm::value::Value>,
+    pub players: HashMap<String, crate::scripting::value::Value>,
     pub commands: HashMap<String, CommandData>,
-    pub item_properties: HashMap<String, crate::vm::value::Value>,
+    pub item_properties: HashMap<String, crate::scripting::value::Value>,
 }
 
 /// The kinds of variable a save keeps (`ScriptVarTable`'s SVI1, SVF1, SVS1, SVO1 and SVR1 elements): `GetSaveLabelForType`
@@ -824,7 +824,7 @@ pub struct Object {
     /// for the object running the script; an area's is +0x3C4, the module's +0x390): `DeliverEventScript` (0x006985F0) sets it
     /// before the script runs (0x00698669) and puts back what it was after (0x00698828), so a script run on another object
     /// reads that object's own, none outside a delivery. Set by [`crate::vm::events::run_event`].
-    pub current_event: Option<crate::vm::events::EventData>,
+    pub current_event: Option<crate::scripting::events::EventData>,
     /// The effects on it (their ids the game's, effects.rs).
     pub effects: Vec<EffectData>,
     /// Its properties (properties.gda's rows) by (property, value type: total, base, current,
@@ -1527,7 +1527,7 @@ pub struct ReadEvent {
 /// names one.
 #[derive(Clone, Debug)]
 pub struct ReadScriptEvent {
-    pub event: crate::vm::events::EventData,
+    pub event: crate::scripting::events::EventData,
     pub script: Option<String>,
 }
 
@@ -1604,7 +1604,7 @@ pub struct World {
     pub cutscene_replacements: Vec<(String, u32)>,
     /// A conversation request for the host to start: asked while the mode took it, or taken from the stack (the mode is
     /// still the one left until the host has accepted it, `Self::enter_conversation`, or refused it, `Self::refuse_conversation`).
-    pub conversation: Option<crate::interface::ConversationRequest>,
+    pub conversation: Option<crate::gui::ConversationRequest>,
     /// Cutscenes the scripts asked to load (LoadCutscene), for the host to read (`Self::ask_cutscene`).
     pub cutscenes_asked: Vec<(String, Vec<(String, u32)>)>,
     /// `conversation` came off the stack: accepting it switches the mode as the take does, refusing it goes on to the next.
@@ -1664,7 +1664,7 @@ pub struct World {
     pub declared_vars: HashMap<u32, Locals>,
     /// What the interface, the options and the game's meta functions keep (interface.rs): the
     /// game mode, the world map, map pins, level-up flags, achievements, ...
-    pub interface: crate::interface::Interface,
+    pub interface: crate::gui::Interface,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
     pub melee: crate::combat::melee_ring::Rings,
     /// The area's script triggers and their outlines in x and y, as the host read them from its layout (the area's +0x1C0
@@ -1850,7 +1850,7 @@ pub struct World {
     /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's slot
     /// 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its `ObjectTimer`
     /// read at the call: the world pass runs them whole before its levels' walk ([`crate::world_update::take_owed`]).
-    pub(crate) owed_updates: Vec<crate::world_update::Owed>,
+    pub(crate) owed_updates: Vec<crate::frame::Owed>,
     /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`, an
     /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
     /// are the host's (its ambient manager), which ends each one a request takes, in order, and takes the list.
@@ -1882,7 +1882,7 @@ pub struct World {
     /// lists are not known, and then `by_tag` searches every object.
     pub current_list: Option<String>,
     /// The add-in scripts the current area list runs once (list_scripts.rs: `CSAreaList` +0xCC/+0xDC).
-    pub list_scripts: crate::vm::list_scripts::ListScripts,
+    pub list_scripts: crate::scripting::list_scripts::ListScripts,
     /// The current area list's update cursor (`CSAreaList` +0xC4, 0x006FA700): the index of the area its next step updates.
     pub area_cursor: usize,
     /// The module's name, `CCModule::ForScript_GetName` 0x0051B370 (module +0x230): the start menu's LoadModule argument,
@@ -2335,7 +2335,7 @@ impl World {
             return false; // CAIEvent::ReadFromSave, the switch at 0x0079C0F0: deleted at 0x0064ABBF
         }
         {
-            let mut event = crate::vm::events::EventData::new(id);
+            let mut event = crate::scripting::events::EventData::new(id);
             event.creator = caller;
             event.target = target;
             event.plain = Some(id);
@@ -2370,7 +2370,7 @@ impl World {
         self.queue = kept;
         for (target, q, _) in due {
             if q.event.kind == 0x10 && self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
-                crate::vm::functions::Functions::new(self).consume_one(target);
+                crate::scripting::functions::Functions::new(self).consume_one(target);
             }
         }
     }
@@ -2404,7 +2404,7 @@ impl World {
         let Some(area) = self.area(receiver) else { return };
         let place = Vec3::from_array(std::array::from_fn(float));
         crate::commands::functions::set_location(
-            &mut crate::vm::functions::Functions::new(self),
+            &mut crate::scripting::functions::Functions::new(self),
             mover,
             area,
             place,
@@ -3046,7 +3046,7 @@ impl World {
     /// Left: `SetFocusObject`'s `SelectFrameBufferEffects` (0x0067E350), which eases to the room's own frame-effect list
     /// (`CRoom` +0x260) where it has entries: no room's own list is read yet (0x0067F5C0 has no port).
     pub fn set_load_kind(&mut self, kind: i32) -> bool {
-        use crate::interface::mode_effects::LoadKind;
+        use crate::gui::mode_effects::LoadKind;
         self.interface.loading_kind = kind;
         let Some(load_kind) = LoadKind::from_i32(kind) else {
             // The kinds 0 and 1 end the load: the state's active byte cleared (0x006C64EB), so `IsFinished` answers true.
@@ -3089,8 +3089,8 @@ impl World {
     /// 0x006C5B38) are made by its start-over when it sees the pregame mode entered from the game (the world made again,
     /// its loaded save let go). That start-over makes a new world, and the start menu's host shows no script-side box, so
     /// the failure's box is asked for here and not yet seen there.
-    pub fn fail_load(&mut self, code: i32) -> crate::interface::mode_effects::LoadFailure {
-        let failure = crate::interface::mode_effects::fail_load(self.interface.loading_kind, code);
+    pub fn fail_load(&mut self, code: i32) -> crate::gui::mode_effects::LoadFailure {
+        let failure = crate::gui::mode_effects::fail_load(self.interface.loading_kind, code);
         self.interface.loading_error = code; // MOV dword ptr [EBP], EBX at 0x006C5B3D
         self.set_load_kind(0); // slot +0x38 with 0, the CALL at 0x006C5B49
         self.interface.pregame_scene = -1; // the data's +4, 0x006C5BC0
@@ -3148,8 +3148,8 @@ impl World {
         &mut self,
         area: &str,
         read_arrival_point: impl FnOnce(&mut Self) -> bool,
-    ) -> Option<crate::interface::mode_effects::LoadFailure> {
-        use crate::interface::mode_effects::{FAIL_LOAD_AREA, LOAD_KIND_NO_ARRIVAL};
+    ) -> Option<crate::gui::mode_effects::LoadFailure> {
+        use crate::gui::mode_effects::{FAIL_LOAD_AREA, LOAD_KIND_NO_ARRIVAL};
         if self.interface.loading_error != 0 {
             return None;
         }
@@ -3195,7 +3195,7 @@ impl World {
     /// before them. Only the loading mode sets a kind: an area shown with no load (a level from the command line) has none.
     /// Answers whether `BeginFade`'s camera work is due ([`Self::set_load_kind`]).
     pub fn begin_area_load_steps(&mut self) -> bool {
-        use crate::interface::mode_effects::LoadKind;
+        use crate::gui::mode_effects::LoadKind;
         self.interface.game_mode == GameMode::Loading && self.set_load_kind(LoadKind::AreaLoadSteps as i32)
     }
 
@@ -3305,7 +3305,7 @@ impl World {
 
     /// A stack mode's request filed on the controller's stack (0x00641220): it waits for the current mode's take.
     fn request(&mut self, mode: GameMode, force: bool) {
-        self.interface.mode_requests.push_back(crate::interface::ModeRequest {
+        self.interface.mode_requests.push_back(crate::gui::ModeRequest {
             mode,
             force,
             cutscene: None,
@@ -3318,11 +3318,11 @@ impl World {
     /// cuts' requests, first in first out, and the take hands it to the host as it comes to it; otherwise it is the host's
     /// now. The host answers with `Self::enter_conversation` or, where `Conversation::Start` refuses it
     /// (`GameModeDialog::AcceptData` 0x0068FDA0), `Self::refuse_conversation`.
-    pub fn ask_conversation(&mut self, request: crate::interface::ConversationRequest) {
+    pub fn ask_conversation(&mut self, request: crate::gui::ConversationRequest) {
         if matches!(self.interface.game_mode, GameMode::Cutscene | GameMode::Dialog)
             || (self.interface.game_mode == GameMode::Loading && self.mode_request_waits(GameMode::Loading))
         {
-            self.interface.mode_requests.push_back(crate::interface::ModeRequest {
+            self.interface.mode_requests.push_back(crate::gui::ModeRequest {
                 mode: GameMode::Dialog,
                 force: true,
                 cutscene: None,
@@ -3371,7 +3371,7 @@ impl World {
     pub fn load_cutscene(&mut self, name: String, replacements: Vec<(String, u32)>) {
         // Filed with its cut, whatever the mode (`SetGameMode(5, 1, data)`, the CALL at 0x0066D467): the controller's update takes it
         // (`Self::tick`) once the mode takes requests, and hands the cut over as the mode is entered.
-        self.interface.mode_requests.push_back(crate::interface::ModeRequest {
+        self.interface.mode_requests.push_back(crate::gui::ModeRequest {
             mode: GameMode::Cutscene,
             force: true,
             cutscene: Some((name, replacements)),
@@ -3413,7 +3413,7 @@ impl World {
     /// is taken; the start menu is asked once. The player's stop (slot +0x18 of the graphics' movie player, 0x006DC091) and
     /// the queue that gates all of it are the host's.
     pub fn finish_movie(&mut self) {
-        self.interface.sounds.push(crate::interface::sound::SoundRequest::Stop {
+        self.interface.sounds.push(crate::gui::sound::SoundRequest::Stop {
             event: crate::audio::ON_MOVIE.into(),
         }); // CALL 0x005BA100 at 0x006DC0DC
         self.interface.movie.finish(); // MOV byte ptr [ESI + 0x84], 0x0 at 0x006DC0F9
@@ -3792,7 +3792,7 @@ impl World {
     /// for no module and no tutorial control (0x0070E872, 0x0070E885, 0x0070EA22), which explore and combat always have.
     fn game_mode_explore_enter(&mut self, mode: GameMode) {
         if mode == GameMode::Explore {
-            let members = crate::interface::explore_targeting::auto_level_up_party(self);
+            let members = crate::gui::explore_targeting::auto_level_up_party(self);
             self.interface.auto_level_requests.extend(members);
         }
         // The `TrainingTutorialMode` group pushed with the pause (0x0070EA6D) is the host's (`training_group`).
@@ -3850,7 +3850,7 @@ impl World {
         let logged_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let event = crate::interface::StoryEvent {
+        let event = crate::gui::StoryEvent {
             id: id as u32,
             play_time: self.play_time() as u32,
             logged_at,
@@ -3889,7 +3889,7 @@ impl World {
             h.state.insert("group", 0);
         }
         // `CCPlayer::CreateHero` puts the hero in the pool (`AddToPool` 0x0063A020), which makes its party data (0x0063A11C).
-        crate::interface::quickbar::ensure_party_data(self, self.hero);
+        crate::gui::quickbar::ensure_party_data(self, self.hero);
         self.hero
     }
 
@@ -4197,13 +4197,13 @@ impl World {
 
     /// The events waiting, taken, for a test.
     #[cfg(test)]
-    pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::vm::events::EventData> {
+    pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::scripting::events::EventData> {
         self.queue.drain(..).map(|(_, q, _)| q.event).collect()
     }
 
     /// The events waiting, taken with the object each is to be delivered to, for a test.
     #[cfg(test)]
-    pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::vm::events::EventData)> {
+    pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::scripting::events::EventData)> {
         self.queue.drain(..).map(|(to, q, _)| (to, q.event)).collect()
     }
 
@@ -4256,7 +4256,7 @@ impl World {
         to: u32,
         days: i32,
         ms: i32,
-        event: crate::vm::events::EventData,
+        event: crate::scripting::events::EventData,
         script: Option<String>,
     ) -> bool {
         if i64::from(ms) >= DAY_MS {
@@ -4362,10 +4362,10 @@ impl World {
                 continue; // CAIEvent::ReadFromSave answers false: deleted at 0x0064ABCD
             }
             let ReadScriptEvent { mut event, script } = record.data.unwrap_or(ReadScriptEvent {
-                event: crate::vm::events::EventData::new(0),
+                event: crate::scripting::events::EventData::new(0),
                 script: None,
             });
-            if event.target == crate::vm::value::OBJECT_INVALID {
+            if event.target == crate::scripting::value::OBJECT_INVALID {
                 event.target = record.target;
             }
             let queued = Queued { at, event, script };
@@ -4442,7 +4442,7 @@ impl World {
                 .get(&id)
                 .is_some_and(|o| self.objects.get(&o.area).is_some_and(|a| a.kind == ObjectType::Area));
         if in_area {
-            crate::commands::functions::remove_from_area(&mut crate::vm::functions::Functions::new(self), id); // CALL 0x006BB143
+            crate::commands::functions::remove_from_area(&mut crate::scripting::functions::Functions::new(self), id); // CALL 0x006BB143
         }
         if creature {
             // Off the corpses waiting to decay (`VectorRemoveValue` on 0x00C3552C, 0x006BB15D), the list's only remover
@@ -4520,7 +4520,7 @@ impl World {
             .item
             .iter()
             .flat_map(|i| i.runes.iter().copied())
-            .filter(|&r| r != crate::vm::value::OBJECT_INVALID);
+            .filter(|&r| r != crate::scripting::value::OBJECT_INVALID);
         let held: Vec<u32> = o
             .equipped
             .values()
@@ -4799,7 +4799,7 @@ impl World {
         // the shared character stage is none.
         let stage = self
             .get(area)
-            .is_some_and(|a| crate::vm::list_scripts::is_shared_stage(&a.tag));
+            .is_some_and(|a| crate::scripting::list_scripts::is_shared_stage(&a.tag));
         let list = self.current_list.clone().filter(|_| !stage);
         // A new list's step starts at its first entry: the constructor 0x006FBE50 zeroes the cursor +0xC4 (0x006FBEA7), and
         // `CSAreaList::ReadAreas` (0x006FBFF0) zeroes it again with the load cursor +0xC8 once the entries are read (0x006FC361).
@@ -5122,8 +5122,8 @@ mod lod_state_tests {
 #[cfg(test)]
 mod clock_tests {
     use super::*;
-    use crate::vm::commands::IS_HERO;
-    use crate::vm::events::Queued;
+    use crate::scripting::commands::IS_HERO;
+    use crate::scripting::events::Queued;
 
     /// #52: IsHero (500) answers the creature's CharType == 1 (0x00660A20): the world's hero has it from its make, a
     /// template's CharType 1 (aluviandarkstar's) gives it, any other value or none (the constructor's 0xFF) does not, an
@@ -5131,7 +5131,7 @@ mod clock_tests {
     #[test]
     fn is_hero_reads_the_char_type() {
         use crate::combat::tests::call;
-        use crate::vm::value::Value::{Int as I, Object as O};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
@@ -5158,16 +5158,16 @@ mod clock_tests {
     }
 
     /// IsHero on one object: what the command left on the stack.
-    fn is_hero_of(w: &mut World, o: u32) -> Vec<crate::vm::value::Value> {
+    fn is_hero_of(w: &mut World, o: u32) -> Vec<crate::scripting::value::Value> {
         let hero = w.hero();
-        crate::combat::tests::call(w, hero, IS_HERO, &[crate::vm::value::Value::Object(o)])
+        crate::combat::tests::call(w, hero, IS_HERO, &[crate::scripting::value::Value::Object(o)])
     }
 
     /// A creature whose CharType byte (+0x7D4) is 1 is a hero: 1 is pushed (`CMP byte [EAX+0x7D4],1` at 0x00660A6C,
     /// `MOV EDI,1` at 0x00660A75).
     #[test]
     fn is_hero_0x00660a20_char_type_1_creature_pushes_1() {
-        use crate::vm::value::Value::Int as I;
+        use crate::scripting::value::Value::Int as I;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -5179,7 +5179,7 @@ mod clock_tests {
     /// (the JNZ at 0x00660A73 past `MOV EDI,1`; EDI zeroed at 0x00660A49).
     #[test]
     fn is_hero_0x00660a20_other_char_type_creature_pushes_0() {
-        use crate::vm::value::Value::Int as I;
+        use crate::scripting::value::Value::Int as I;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let two = w.add(ObjectType::Creature, "two", "two", area, Vec3::ZERO);
@@ -5196,7 +5196,7 @@ mod clock_tests {
     /// gives null and the JZ at 0x00660A61 skips the read.
     #[test]
     fn is_hero_0x00660a20_not_a_creature_pushes_0() {
-        use crate::vm::value::Value::Int as I;
+        use crate::scripting::value::Value::Int as I;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -5210,7 +5210,7 @@ mod clock_tests {
     /// 0x00660A54).
     #[test]
     fn is_hero_0x00660a20_no_object_pushes_0() {
-        use crate::vm::value::Value::Int as I;
+        use crate::scripting::value::Value::Int as I;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let gone = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -5226,9 +5226,9 @@ mod clock_tests {
     /// pushes nothing (the JNZ at 0x00660A32 to the failed return).
     #[test]
     fn is_hero_0x00660a20_pops_one_object_pushes_one_int() {
-        use crate::vm::functions::Functions;
-        use crate::vm::machine::{Machine, Op, Script};
-        use crate::vm::value::Value::{Int as I, Object as O, String as S};
+        use crate::scripting::functions::Functions;
+        use crate::scripting::machine::{Machine, Op, Script};
+        use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         use std::sync::Arc;
         let mut w = World::default();
         let hero = w.hero();
@@ -5326,7 +5326,7 @@ mod clock_tests {
         assert_eq!(w.play_time() as i32, 4_251);
         let event = |kind: i32, at: f64| Queued {
             at,
-            event: crate::vm::events::EventData::new(kind),
+            event: crate::scripting::events::EventData::new(kind),
             script: None,
         };
         w.queue_to(7, event(1, 140.0));
@@ -5342,7 +5342,7 @@ mod clock_tests {
     fn event(kind: i32, at: f64) -> Queued {
         Queued {
             at,
-            event: crate::vm::events::EventData::new(kind),
+            event: crate::scripting::events::EventData::new(kind),
             script: None,
         }
     }
@@ -5764,7 +5764,7 @@ mod id_pool_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interface::mode_effects::{
+    use crate::gui::mode_effects::{
         FAIL_BAD_SAVE, FAIL_CHARACTER, FAIL_LOAD_AREA, FAIL_NO_IFO, FAIL_POPUP_BUTTON, FAIL_POPUP_EVENT, FAIL_VERSION,
     };
 
@@ -5879,7 +5879,7 @@ mod tests {
     fn waiting(kind: i32) -> Queued {
         Queued {
             at: 0.0,
-            event: crate::vm::events::EventData::new(kind),
+            event: crate::scripting::events::EventData::new(kind),
             script: None,
         }
     }
@@ -5946,9 +5946,9 @@ mod tests {
     fn unload_module_0x005d6a50_turns_the_gui_highlights_off() {
         let mut w = World::default();
         w.interface.gui_highlights[0] = Some(1);
-        w.interface.gui_highlights[crate::interface::GUI_HIGHLIGHTS - 1] = Some(7);
+        w.interface.gui_highlights[crate::gui::GUI_HIGHLIGHTS - 1] = Some(7);
         w.unload_module(World::default());
-        assert_eq!(w.interface.gui_highlights, [None; crate::interface::GUI_HIGHLIGHTS]);
+        assert_eq!(w.interface.gui_highlights, [None; crate::gui::GUI_HIGHLIGHTS]);
     }
 
     /// No instruction of the unload touches the scripts' random streams: the next module draws what the old one would
@@ -6073,7 +6073,7 @@ mod tests {
     /// becomes 1 through `SetLoadKind`, which ends the load; no error is set.
     #[test]
     fn update_area_transition_0x006c7380_ends_the_load_where_no_arrival_is_found() {
-        use crate::interface::mode_effects::LOAD_KIND_NO_ARRIVAL;
+        use crate::gui::mode_effects::LOAD_KIND_NO_ARRIVAL;
         let mut w = loading(crate::LoadKind::AreaTransition as i32);
         let mut read = false;
         let failed = w.update_area_transition("a", |_| {
@@ -6303,7 +6303,7 @@ mod tests {
     /// (0x005DD4F6..0x005DD4FD).
     #[test]
     fn return_to_start_menu_0x005dd310_gives_the_data_the_credits_scene_or_none() {
-        use crate::interface::{scenes, screens::NO_PREGAME_SCENE, tree::Screen};
+        use crate::gui::{scenes, screens::NO_PREGAME_SCENE, tree::Screen};
         let mut w = World::default();
         w.return_to_start_menu(true);
         assert_eq!(w.interface.pregame_scene, scenes::def(Screen::Credits).id);
@@ -7350,7 +7350,7 @@ mod tests {
         assert_eq!(world.projectile_update_secs(0.05), None, "held");
         world.set_held(false);
         assert_eq!(world.projectile_update_secs(0.05), Some(0.05));
-        world.interface.game_mode = crate::interface::GameMode::Cutscene;
+        world.interface.game_mode = crate::gui::GameMode::Cutscene;
         assert!(!world.interface.game_mode.runs_world());
         assert_eq!(
             world.projectile_update_secs(0.05),
@@ -8552,7 +8552,7 @@ mod tests {
             let (to, q) = pending[0];
             assert_eq!(to, 4);
             assert_eq!(q.event.kind, 0);
-            assert_eq!(q.event.creator, crate::vm::value::OBJECT_INVALID);
+            assert_eq!(q.event.creator, crate::scripting::value::OBJECT_INVALID);
             assert!(q.event.ints.is_empty() && q.event.floats.is_empty() && q.event.objects.is_empty());
             assert!(q.script.is_none());
             assert_eq!(w.write_event_queue()[0].id, id);
@@ -8564,7 +8564,7 @@ mod tests {
     /// 0x18 is kept with its event, whatever its fields, with or without its struct.
     #[test]
     fn read_from_save_with_data_0x0079c000_always_keeps_the_record() {
-        let invalid = crate::vm::value::OBJECT_INVALID;
+        let invalid = crate::scripting::value::OBJECT_INVALID;
         for id in SAVED_DATA_EVENTS {
             let mut w = World::default();
             w.set_clocks(3, 1000, 0.0);
@@ -8759,7 +8759,7 @@ mod tests {
     /// `ReadFromSave` sends to it is kept, whatever its day, time, caller or target, an invalid object included.
     #[test]
     fn read_base_from_save_0x0079bf60_always_keeps_the_record() {
-        let invalid = crate::vm::value::OBJECT_INVALID;
+        let invalid = crate::scripting::value::OBJECT_INVALID;
         for id in SAVED_PLAIN_EVENTS.iter().chain(SAVED_DATA_EVENTS.iter()).copied() {
             let mut w = World::default();
             w.set_clocks(3, 1000, 0.0);
@@ -10561,7 +10561,7 @@ mod tests {
     /// clears the tutorial control's +0x84 in every mode.
     #[test]
     fn on_paused_changed_0x006402f0_clears_the_tutorial_pause_in_every_mode() {
-        use crate::interface::GameMode;
+        use crate::gui::GameMode;
         for mode in [
             GameMode::Explore,
             GameMode::Combat,
@@ -11107,7 +11107,7 @@ mod tests {
     /// (0x00641F72): the HUD is the new mode's when the event is delivered.
     #[test]
     fn switch_mode_0x00641d30_tells_the_gui_system_before_the_event() {
-        use crate::interface::views::Hud;
+        use crate::gui::views::Hud;
         let mut w = World::default();
         w.switch_mode(GameMode::Dialog, true);
         drain_events(&mut w);
@@ -11246,7 +11246,7 @@ mod tests {
     /// the take goes round again (0x00640DEC to 0x00640C70) to the next request, else, the mode finished, the base slot.
     #[test]
     fn take_request_0x00640c60_goes_on_past_a_refused_conversation() {
-        let request = || crate::interface::ConversationRequest {
+        let request = || crate::gui::ConversationRequest {
             owner: 7,
             other: crate::OBJECT_INVALID,
             tag: "talker".to_owned(),
@@ -11279,11 +11279,11 @@ mod tests {
         let mut w = World::default();
         w.enter_gui_mode(false);
         assert_eq!(w.interface.game_mode, GameMode::Gui);
-        w.interface.mode_requests.push_back(crate::interface::ModeRequest {
+        w.interface.mode_requests.push_back(crate::gui::ModeRequest {
             mode: GameMode::Dialog,
             force: true,
             cutscene: None,
-            conversation: Some(crate::interface::ConversationRequest {
+            conversation: Some(crate::gui::ConversationRequest {
                 owner: 7,
                 other: crate::OBJECT_INVALID,
                 tag: "talker".to_owned(),
@@ -11680,9 +11680,9 @@ mod tests {
             crate::OBJECT_INVALID,
             crate::math::Vec3::ZERO,
         );
-        let mut event = crate::vm::events::EventData::new(SCRIPT_EVENT);
+        let mut event = crate::scripting::events::EventData::new(SCRIPT_EVENT);
         event.target = placeable;
-        w.queue(crate::vm::events::Queued {
+        w.queue(crate::scripting::events::Queued {
             at: w.now,
             event,
             script: None,
@@ -12845,7 +12845,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::party::select(&mut crate::vm::functions::Functions::new(&mut w), hero, false);
+        crate::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("group", 1);
         crate::combat::perception::cache_hostility(&mut w, c);
@@ -13984,7 +13984,7 @@ mod explore_enter_tests {
 #[cfg(test)]
 mod finish_movie_tests {
     use super::*;
-    use crate::interface::sound::SoundRequest;
+    use crate::gui::sound::SoundRequest;
 
     fn stop_on_movie() -> SoundRequest {
         SoundRequest::Stop {

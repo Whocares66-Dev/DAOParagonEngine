@@ -9,6 +9,8 @@ use crate::math::{Vec2, Vec3};
 pub mod emitters;
 pub mod event;
 pub mod materials;
+pub mod reverb;
+pub mod sound_set;
 pub mod voice;
 
 // --- A sound object (CCSoundObject, 0x4B0 bytes) ---------------------------------------------------------------------

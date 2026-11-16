@@ -6,7 +6,7 @@
 //! save writes the event with the rest of the queue (`AIMaster::WriteEventQueue` 0x0064A9D0, `CAIEvent::WriteToSave`
 //! 0x0079BF10); the flag is no field of the save (`CCObject`'s load, 0x00698ED0, reads none), so a loaded object has it clear.
 
-use crate::vm::events::{EventData, Queued};
+use crate::scripting::events::{EventData, Queued};
 use crate::world::{ObjectType, World};
 
 /// The engine event `DestroyObject` queues (`AddEventDeltaTime(.., 0xB, null)` in 0x00696A60; handler 0xB, NWN's EVENT_DESTROY_OBJECT).

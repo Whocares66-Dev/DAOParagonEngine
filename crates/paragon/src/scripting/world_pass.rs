@@ -30,7 +30,7 @@ use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::world_update::CreatureHost;
+use paragon_core::frame::CreatureHost;
 
 /// The creature whose turn it is in the world pass, its entities (none for a creature with no body; more than one while an
 /// area's stale drawing is kept beside the walked one), and its turn: what of its update runs, which the systems of its
@@ -39,7 +39,7 @@ use paragon_core::world_update::CreatureHost;
 pub(crate) struct PassCreature {
     pub id: u32,
     pub entities: Vec<Entity>,
-    pub turn: paragon_core::world_update::Turn,
+    pub turn: paragon_core::frame::Turn,
     /// Every creature's bodies this frame, by id: a step that acts on another creature (an interaction's partner) finds its
     /// entities here, not by a search.
     pub bodies: std::sync::Arc<HashMap<u32, Vec<Entity>>>,
@@ -198,11 +198,11 @@ impl Core<'_, '_> {
 fn creature_update(
     world: &mut World,
     core: &mut SystemState<Core>,
-    frame: &paragon_core::world_update::Frame,
+    frame: &paragon_core::frame::Frame,
     doors: &[paragon_core::room_rules::Door],
     entities: &std::sync::Arc<HashMap<u32, Vec<Entity>>>,
     id: u32,
-    owed: Option<&paragon_core::world_update::Owed>,
+    owed: Option<&paragon_core::frame::Owed>,
 ) {
     // V8b: the turn decided at the update's head, the ambient branch, then the twitch's first place. With no turn the
     // update returns at its head (0x006BE4D9-0x006BE51C): none of it runs, the host's parts and the step included.
@@ -211,8 +211,8 @@ fn creature_update(
         .expect("the world pass's resources")
         .turn(|f, done| {
             turn = match owed {
-                Some(owed) => paragon_core::world_update::owed_part(f, frame, owed, done),
-                None => paragon_core::world_update::ambient_part(f, frame, id, done), // CALL 0x0064B169
+                Some(owed) => paragon_core::frame::owed_part(f, frame, owed, done),
+                None => paragon_core::frame::ambient_part(f, frame, id, done), // CALL 0x0064B169
             }
         });
     core.apply(world);
@@ -254,8 +254,8 @@ fn creature_update(
             playing,
         };
         with_functions(sw, &install.0, cache, talks.as_deref(), |f| match owed {
-            Some(owed) => paragon_core::world_update::owed_statue_block(f, frame, owed, turn, &host),
-            None => paragon_core::world_update::statue_block(f, frame, turn, &host),
+            Some(owed) => paragon_core::frame::owed_statue_block(f, frame, owed, turn, &host),
+            None => paragon_core::frame::statue_block(f, frame, turn, &host),
         });
         // The deaths the turn finished are DEATH (4) delivered by the host, not through the queue: traced as the queued
         // ones are.
@@ -276,7 +276,7 @@ fn creature_update(
     }
     core.get_mut(world)
         .expect("the world pass's resources")
-        .turn(|f, done| paragon_core::world_update::after_statue_block(f, frame, id, done));
+        .turn(|f, done| paragon_core::frame::after_statue_block(f, frame, id, done));
     core.apply(world);
     run_timed(world, id, "step", CreatureStep);
 }
@@ -305,7 +305,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         };
         // Perception stops for all while a conversation plays (dialogue mode, 4); the creature trees are rebuilt in every
         // mode (World_Update's, 0x0064B05F).
-        let frame = paragon_core::world_update::begin(
+        let frame = paragon_core::frame::begin(
             &mut c.world.0,
             ms,
             mode == paragon_core::GameMode::Loading,
@@ -326,11 +326,10 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
     world.init_resource::<PassCreature>();
     // The updates called out of the pass's order since the last pass (a release's, `SendAmbientContinue` 0x007F26F0 at
     // 0x007F27B3), each whole with the time its timer read at the call, before the levels' walk.
-    let owed =
-        paragon_core::world_update::take_owed(&mut core.get_mut(world).expect("the world pass's resources").world.0);
+    let owed = paragon_core::frame::take_owed(&mut core.get_mut(world).expect("the world pass's resources").world.0);
     for owed in owed {
         creature_update(world, core, &frame, &doors, &entities, owed.id, Some(&owed));
-        paragon_core::world_update::end_owed(
+        paragon_core::frame::end_owed(
             &mut core.get_mut(world).expect("the world pass's resources").world.0,
             &owed,
         );
@@ -347,7 +346,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
             .get(id)
             .is_some_and(|o| o.kind != paragon_core::ObjectType::Creature)
         {
-            c.turn(|f, done| paragon_core::world_update::object_update(f, &frame, id, done));
+            c.turn(|f, done| paragon_core::frame::object_update(f, &frame, id, done));
             core.apply(world);
             continue;
         }
@@ -357,7 +356,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
     // levels' walk).
     core.get_mut(world)
         .expect("the world pass's resources")
-        .turn(|f, _| _ = paragon_core::world_update::update_step(f)); // CALL 0x005FE20D
+        .turn(|f, _| _ = paragon_core::frame::update_step(f)); // CALL 0x005FE20D
     core.apply(world);
     let c = core.get_mut(world).expect("the world pass's resources");
     if let Some(report) = c.world.0.slice.report() {

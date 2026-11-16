@@ -3,8 +3,8 @@
 
 use crate::commands::Location;
 use crate::math::Vec3;
-use crate::vm::functions::Functions;
-use crate::vm::value::{OBJECT_INVALID, Value};
+use crate::scripting::functions::Functions;
+use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::ObjectType;
 
 /// script.ldf's `SHAPE_*`.

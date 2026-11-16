@@ -35,8 +35,8 @@
 
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::vm::functions::Functions;
-use crate::vm::value::OBJECT_INVALID;
+use crate::scripting::functions::Functions;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::ObjectType;
 
 /// The most the creature's height is taken as (0x0069EE10's cap, the double at 0x00B0F310 and the float at 0x00B0F30C).
@@ -544,13 +544,7 @@ impl Functions<'_> {
             return false;
         }
         // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at 0x006B1F5F, called at 0x006B1F67).
-        if o.locals
-            .ints
-            .get(crate::interface::PHYSICS_DISABLED)
-            .copied()
-            .unwrap_or(0)
-            != 0
-        {
+        if o.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied().unwrap_or(0) != 0 {
             return false;
         }
         if self.world.creature_dead(object) && crate::combat::decay::behaviour(self, object) != 2 {
@@ -1334,9 +1328,9 @@ mod tests {
         };
         set(&mut world, crate::effects::death::SPAWN_DEAD, 1);
         assert!(Functions::new(&mut world).has_controller(other));
-        set(&mut world, crate::interface::PHYSICS_DISABLED, 1);
+        set(&mut world, crate::gui::PHYSICS_DISABLED, 1);
         assert!(!Functions::new(&mut world).has_controller(other));
-        set(&mut world, crate::interface::PHYSICS_DISABLED, 0);
+        set(&mut world, crate::gui::PHYSICS_DISABLED, 0);
         assert!(Functions::new(&mut world).has_controller(other));
     }
 
@@ -1488,7 +1482,7 @@ mod tests {
             .unwrap()
             .locals
             .ints
-            .insert(crate::interface::PHYSICS_DISABLED.into(), 1);
+            .insert(crate::gui::PHYSICS_DISABLED.into(), 1);
         let mut f = Functions::new(&mut world);
         f.data = Some(&EVERYTHING);
         assert!(!f.placement_overlaps(hero, Vec3::ZERO));

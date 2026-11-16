@@ -14,10 +14,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::vm::events::EventData;
-use crate::vm::functions::Functions;
-use crate::vm::machine::Machine;
-use crate::vm::value::Value;
+use crate::scripting::events::EventData;
+use crate::scripting::functions::Functions;
+use crate::scripting::machine::Machine;
+use crate::scripting::value::Value;
 
 /// script.ldf's `EVENT_TYPE_SET_PLOT` and `EVENT_TYPE_GET_PLOT`.
 pub const SET_PLOT: i32 = 27;
@@ -353,7 +353,7 @@ impl Functions<'_> {
         }
         // `PlotManager::HasFlag` 0x0075F640 (the call at 0x007601B2): the flag struct is found and its +0xC is non-zero.
         if data.flag(flag + 1).is_some() {
-            self.set_plot_flag(plot, flag + 1, true, crate::vm::value::OBJECT_INVALID, false);
+            self.set_plot_flag(plot, flag + 1, true, crate::scripting::value::OBJECT_INVALID, false);
         }
     }
 
@@ -373,7 +373,7 @@ impl Functions<'_> {
     /// flag that ends the plot completes an entry already listed whatever its text (0x007600A7 to 0x00760101;
     /// PlotFlagEndsPlot, 13005, read by Plots::GetFlagEndsPlot 0x0075C7D0).
     fn journal_flag(&mut self, plot: &str, flag: i32) {
-        use crate::interface::{QuestBanner, QuestNotice};
+        use crate::gui::{QuestBanner, QuestNotice};
         let Some(data) = self.plot(plot) else { return };
         let Some(f) = data.flag(flag) else {
             return;
@@ -726,7 +726,7 @@ impl Functions<'_> {
         let at = self.world.now;
         self.world.queue_delayed_to(
             module,
-            crate::vm::events::Queued {
+            crate::scripting::events::Queued {
                 at,
                 event: e,
                 script: None,
@@ -813,7 +813,7 @@ impl Functions<'_> {
     /// nothing), as the engine's RunScript and GetRunScriptReturnValue do.
     pub(crate) fn run_for_answer(&mut self, name: &str, caller: u32, event: EventData) -> Result<i32, String> {
         let scripts = self.scripts.as_deref_mut().ok_or("no scripts to run")?;
-        let stem = crate::vm::functions::script_stem(name);
+        let stem = crate::scripting::functions::script_stem(name);
         let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
         let mut inner = Functions {
             world: &mut *self.world,
@@ -944,14 +944,14 @@ pub fn plot_manager_load<'a>(
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::vm::commands::{
+    use crate::scripting::commands::{
         GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING, GET_EVENT_TYPE, GET_PARTY_PLOT_FLAG,
         GET_PLOT_ENTRY_NAME, GET_PLOT_FLAG_NAME, GET_PLOT_FLAG_REWARD_ID, GET_PLOT_GUID, GET_PLOT_RES_REF,
         INT_TO_STRING, PRINT_OBJECT, PRINT_STRING, SET_PARTY_PLOT_FLAG,
     };
-    use crate::vm::events::Scripts;
-    use crate::vm::machine::{Op, Pair, Script};
-    use crate::vm::value::OBJECT_INVALID;
+    use crate::scripting::events::Scripts;
+    use crate::scripting::machine::{Op, Pair, Script};
+    use crate::scripting::value::OBJECT_INVALID;
     use crate::world::{ObjectType, World};
     use crate::{Data, JournalEntry, PlotData, PlotFlagData};
     use std::collections::HashMap;
@@ -1522,7 +1522,7 @@ mod tests {
     /// The quest alerts `SetPlotFlag` raises (paragon-alert.md, "The cases"; 0x0075FEF6 to 0x00760106).
     mod alerts {
         use super::*;
-        use crate::interface::{QuestBanner, QuestNotice};
+        use crate::gui::{QuestBanner, QuestNotice};
         use crate::world::JournalEntry;
 
         /// Flags: 0 text; 1 text, ends; 2 text; 3 no text, ends; 5 text (the board's VisibleFlag of "board_top").
@@ -1654,11 +1654,11 @@ mod tests {
         #[test]
         fn a_notice_keeps_the_mode_it_was_raised_in() {
             let mut w = World::default();
-            w.interface.game_mode = crate::interface::GameMode::Loading;
+            w.interface.game_mode = crate::gui::GameMode::Loading;
             set(&mut w, "top2", 0);
-            w.interface.game_mode = crate::interface::GameMode::Explore;
+            w.interface.game_mode = crate::gui::GameMode::Explore;
             assert_eq!(w.interface.quest_notices.len(), 1);
-            assert_eq!(w.interface.quest_notices[0].mode, crate::interface::GameMode::Loading);
+            assert_eq!(w.interface.quest_notices[0].mode, crate::gui::GameMode::Loading);
         }
 
         /// Priority 2 or more has no banner: "updated" at once.
@@ -2925,7 +2925,7 @@ mod tests {
 
 #[cfg(test)]
 mod journal_tests {
-    use crate::vm::functions::Functions;
+    use crate::scripting::functions::Functions;
     use crate::world::{Journal, JournalEntry, World};
 
     fn entry(resref: &str, group: &str) -> JournalEntry {
@@ -3910,7 +3910,7 @@ mod journal_tests {
 #[cfg(test)]
 mod root_tests {
     use super::*;
-    use crate::vm::functions::Functions;
+    use crate::scripting::functions::Functions;
     use crate::world::World;
 
     struct Plots(Vec<PlotData>);
@@ -4154,7 +4154,7 @@ mod codex_flag_tests {
         w.journal.codex.add_codex_entry(5, "cod_a", 1);
         let mut f = Functions::new(&mut w);
         f.data = Some(&CodexData);
-        f.set_plot_flag("cod_a", 2, true, crate::vm::value::OBJECT_INVALID, false);
+        f.set_plot_flag("cod_a", 2, true, crate::scripting::value::OBJECT_INVALID, false);
         let c = &w.journal.codex;
         assert!(!c.groups[0].entries[0].locked);
         assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
@@ -4166,7 +4166,7 @@ mod codex_flag_tests {
     /// completes its plot (`Journal::CompletePlot` at 0x00760101); one whose byte is 0 leaves it active.
     mod get_flag_ends_plot {
         use super::*;
-        use crate::vm::value::OBJECT_INVALID;
+        use crate::scripting::value::OBJECT_INVALID;
         use crate::{Data, JournalEntry};
 
         /// A quest "quest" (type 1, no parent), its flags 0, 1 and 2 all with journal text, flag 1 alone ending the plot.
@@ -4236,13 +4236,13 @@ mod codex_flag_tests {
         use super::*;
         use crate::Data;
         use crate::math::Vec3;
-        use crate::vm::commands::{
+        use crate::scripting::commands::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING,
             GET_EVENT_TYPE, INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
         };
-        use crate::vm::events::Scripts;
-        use crate::vm::machine::{Op, Script};
-        use crate::vm::value::OBJECT_INVALID;
+        use crate::scripting::events::Scripts;
+        use crate::scripting::machine::{Op, Script};
+        use crate::scripting::value::OBJECT_INVALID;
         use crate::world::ObjectType;
         use std::collections::HashMap;
 
@@ -4642,7 +4642,7 @@ mod codex_flag_tests {
     mod is_tutorial_type {
         use super::*;
         use crate::Data;
-        use crate::vm::value::OBJECT_INVALID;
+        use crate::scripting::value::OBJECT_INVALID;
 
         /// IsTutorial 2: a tutorial type of a value other than 1.
         const TUTORIAL_TWO: i32 = 20;
@@ -4749,7 +4749,7 @@ mod codex_flag_tests {
     mod has_flag_0x0075f640 {
         use super::*;
         use crate::Data;
-        use crate::vm::value::OBJECT_INVALID;
+        use crate::scripting::value::OBJECT_INVALID;
 
         /// A plottypes row with IsTutorial 1.
         const TUTORIAL: i32 = 40;
@@ -4859,7 +4859,7 @@ mod codex_flag_tests {
     mod set_plot_flag_0x0075f7e0 {
         use super::*;
         use crate::Data;
-        use crate::vm::value::OBJECT_INVALID;
+        use crate::scripting::value::OBJECT_INVALID;
 
         /// A plottypes row with IsTutorial 1.
         const TUTORIAL: i32 = 40;
@@ -5066,7 +5066,7 @@ mod codex_flag_tests {
     mod set_stored_flag {
         use super::*;
         use crate::Data;
-        use crate::vm::value::OBJECT_INVALID;
+        use crate::scripting::value::OBJECT_INVALID;
 
         /// One plot, "words", of no script, defining every stored flag, its file's words those given.
         struct Words([u32; 4]);

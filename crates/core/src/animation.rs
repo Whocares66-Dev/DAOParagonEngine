@@ -7,6 +7,7 @@ pub mod body_overlay;
 pub mod character;
 pub mod clip_set;
 pub mod face;
+pub mod idle_twitch;
 pub mod look_at;
 pub mod play;
 pub mod rows;

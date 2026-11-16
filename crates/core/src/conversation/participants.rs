@@ -405,12 +405,12 @@ mod tests {
     fn bind_look_at_0x007f2460_shows_what_set_active_leaves_to_the_band_pass() {
         let inactive = || {
             let mut world = crate::World::default();
-            world.interface.game_mode = crate::interface::GameMode::Cutscene;
+            world.interface.game_mode = crate::gui::GameMode::Cutscene;
             let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
             // Deactivated outside the fading modes: hidden at once and out of the scene's list.
             world.set_active(c, false);
             assert!(!world.get(c).unwrap().scene.listed(), "fixture: out of the scene");
-            world.interface.game_mode = crate::interface::GameMode::Explore;
+            world.interface.game_mode = crate::gui::GameMode::Explore;
             (world, c)
         };
         // What `SetActive(1)` alone does here: the band pass asked, nothing shown.
@@ -432,11 +432,11 @@ mod tests {
     #[test]
     fn bind_look_at_0x007f2460_shows_a_placeable_too() {
         let mut world = crate::World::default();
-        world.interface.game_mode = crate::interface::GameMode::Cutscene;
+        world.interface.game_mode = crate::gui::GameMode::Cutscene;
         let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         world.set_active(chest, false);
         assert!(!world.get(chest).unwrap().scene.shown(), "fixture: hidden");
-        world.interface.game_mode = crate::interface::GameMode::Explore;
+        world.interface.game_mode = crate::gui::GameMode::Explore;
         bind_effects(&mut world, &mut Bare, chest);
         let o = world.get(chest).unwrap();
         assert!(o.active);

@@ -129,7 +129,7 @@ impl World {
     /// loading mode, for a size outside 1 to 50 and for a template that already has a pool there.
     pub fn create_pool(&mut self, area: u32, name: &str, size: i32) -> bool {
         let key = pool_key(name);
-        if self.interface.game_mode != crate::interface::GameMode::Loading
+        if self.interface.game_mode != crate::gui::GameMode::Loading
             || !(1..=50).contains(&size)
             || self.pool(area, &key).is_some()
         {
@@ -505,7 +505,7 @@ mod tests {
     fn add_pooled_object_0x00687360_appends_after_the_pools_slots() {
         let mut w = World::default();
         let (area, c) = pooled_in_area(&mut w, "hurlock");
-        w.interface.game_mode = crate::interface::GameMode::Loading;
+        w.interface.game_mode = crate::gui::GameMode::Loading;
         assert!(w.create_pool(area, "hurlock", 2));
         w.add_pooled_object(area, c);
         assert_eq!(w.pool(area, "hurlock"), Some(&[EMPTY_SLOT, EMPTY_SLOT, c][..]));
@@ -550,7 +550,7 @@ mod tests {
 
     /// A world in the loading mode with one area.
     fn loading_area(w: &mut World) -> u32 {
-        w.interface.game_mode = crate::interface::GameMode::Loading;
+        w.interface.game_mode = crate::gui::GameMode::Loading;
         w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO)
     }
 
@@ -560,7 +560,7 @@ mod tests {
     fn create_pool_0x00687410_refuses_outside_the_loading_mode() {
         let mut w = World::default();
         let area = loading_area(&mut w);
-        w.interface.game_mode = crate::interface::GameMode::Explore;
+        w.interface.game_mode = crate::gui::GameMode::Explore;
         assert!(!w.create_pool(area, "wolf.utc", 3));
         assert_eq!(w.pool(area, "wolf.utc"), None);
     }

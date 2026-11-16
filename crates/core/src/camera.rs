@@ -14,6 +14,7 @@
 //! the pitch goes from the close one kept to 45 degrees ([`Camera::update_pitch`]), the pivot's height to 1.8 m, the field
 //! of view from 60 to 42.5 degrees.
 
+pub mod camera_rig;
 pub mod look_latch;
 pub mod near_fade;
 

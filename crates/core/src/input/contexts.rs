@@ -235,7 +235,7 @@ pub fn explore_update_input_context(w: &crate::World, c: &ExploreCursor) -> Curs
         }
     } else if let Some((record_valid, target_type)) = c.aim {
         let valid = record_valid
-            || object.is_some_and(|(id, _)| crate::interface::explore_targeting::valid_target(w, id, target_type));
+            || object.is_some_and(|(id, _)| crate::gui::explore_targeting::valid_target(w, id, target_type));
         if valid {
             Group::TargetingModeOverValidTarget
         } else {
@@ -457,7 +457,7 @@ mod tests {
         };
         assert_eq!(group(&c.w, portrait), Group::CursorOverPortrait);
         let aimed = ExploreCursor {
-            aim: Some((false, crate::interface::explore_targeting::TARGET_FRIENDLY)),
+            aim: Some((false, crate::gui::explore_targeting::TARGET_FRIENDLY)),
             ..portrait
         };
         assert_eq!(group(&c.w, aimed), Group::TargetingModeOverValidTarget);
@@ -467,7 +467,7 @@ mod tests {
     /// object, else invalid.
     #[test]
     fn update_input_context_0x00710120_the_aim_judges_the_record_then_the_object() {
-        use crate::interface::explore_targeting::{TARGET_HOSTILE, TARGET_PLACEABLE};
+        use crate::gui::explore_targeting::{TARGET_HOSTILE, TARGET_PLACEABLE};
         let c = cast();
         let aim = |record: bool, target_type: i32, object: Option<u32>| ExploreCursor {
             aim: Some((record, target_type)),

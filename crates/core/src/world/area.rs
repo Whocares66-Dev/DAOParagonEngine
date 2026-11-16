@@ -3,10 +3,10 @@
 //! stores and sound objects become objects of the script world. The app reads the files (`.are`, templates), draws what is
 //! placed and applies a save's overlay; this is the script world's side of it.
 
-use crate::interface::sound::{SOUND_ACTIVE, SOUND_PLAYING};
+use crate::gui::sound::{SOUND_ACTIVE, SOUND_PLAYING};
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::vm::events::{EventData, Queued};
+use crate::scripting::events::{EventData, Queued};
 use crate::world::{Locals, ObjectType, World};
 
 /// A VarTable text's type for a resource (`GetLocalResource`'s); any other is a string's (3).
@@ -911,7 +911,7 @@ mod tests {
             ObjectType::Trigger,
             "t",
             "t",
-            crate::vm::value::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
         let at = Vec3::new(3.0, 4.0, 0.0);
@@ -1822,7 +1822,7 @@ mod tests {
     /// makes the pin of the area entered the primary map's player pin.
     #[test]
     fn area_load_steps_0x006c8ef0_refreshes_the_world_maps_player_pins() {
-        use crate::interface::worldmap::{MapDef, PinDef};
+        use crate::gui::worldmap::{MapDef, PinDef};
         let (mut w, _, _, area) = at_the_load_steps(7);
         let pin = |tag: &str, area: &str| PinDef {
             tag: tag.into(),
@@ -1856,7 +1856,7 @@ mod tests {
     /// travel state) and a travel in progress (`WorldMap` +0x100), POSTTRANSITION (103) goes to the module.
     #[test]
     fn area_load_steps_0x006c8ef0_raises_posttransition_under_the_world_map_while_travelling() {
-        use crate::interface::worldmap::POST_TRANSITION;
+        use crate::gui::worldmap::POST_TRANSITION;
         let (mut w, _, _, area) = at_the_load_steps(7);
         w.interface.world_map.travel.state = 1;
         w.interface.world_map.travelling = true;
@@ -1873,7 +1873,7 @@ mod tests {
     /// though +0x100 is set.
     #[test]
     fn area_load_steps_0x006c8ef0_raises_no_posttransition_under_another_screen() {
-        use crate::interface::worldmap::POST_TRANSITION;
+        use crate::gui::worldmap::POST_TRANSITION;
         let (mut w, _, _, area) = at_the_load_steps(2);
         w.interface.world_map.travel.state = 1;
         w.interface.world_map.travelling = true;
@@ -1892,7 +1892,7 @@ mod tests {
     /// Step 2's `JZ` at 0x006C8FDD: the world map the screen but `IsTravelInProgress` (0x006FFB20) false, no POSTTRANSITION.
     #[test]
     fn area_load_steps_0x006c8ef0_raises_no_posttransition_with_no_travel_in_progress() {
-        use crate::interface::worldmap::POST_TRANSITION;
+        use crate::gui::worldmap::POST_TRANSITION;
         let (mut w, _, _, area) = at_the_load_steps(7);
         w.interface.world_map.travel.state = 2;
         w.interface.world_map.travelling = false;
@@ -1974,7 +1974,7 @@ mod tests {
     /// once a load.
     #[test]
     fn area_load_steps_0x006c8ef0_raises_its_events_in_the_steps_order_once_each() {
-        use crate::interface::worldmap::POST_TRANSITION;
+        use crate::gui::worldmap::POST_TRANSITION;
         let (mut w, hero, _, area) = at_the_load_steps(7);
         w.interface.world_map.travel.state = 2;
         w.interface.world_map.travelling = true;

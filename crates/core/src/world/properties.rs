@@ -35,7 +35,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::vm::functions::Functions;
+use crate::scripting::functions::Functions;
 use crate::world::game::Data;
 use crate::world::{Object, ObjectType, World};
 
@@ -1417,7 +1417,7 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
 pub(crate) fn regenerate(f: &mut Functions<'_>, seconds: f32) {
     tick_cooldowns(f.world, seconds);
     for id in f.world.update_order() {
-        if crate::world_update::turn_of(f.world, id).is_some_and(|t| t.statue_block) {
+        if crate::frame::turn_of(f.world, id).is_some_and(|t| t.statue_block) {
             regenerate_one(f, id, seconds);
         }
     }
@@ -1427,14 +1427,14 @@ pub(crate) fn regenerate(f: &mut Functions<'_>, seconds: f32) {
 mod tests {
     use super::*;
     use crate::MANA_STAMINA;
-    use crate::interface::GameMode;
+    use crate::gui::GameMode;
     use crate::math::Vec3;
-    use crate::test_support::{events, world};
-    use crate::vm::commands::{
+    use crate::scripting::commands::{
         ADD_ABILITY, CLEAR_CREATURE_PROPERTIES, CREATE_ITEM_ON_OBJECT, ENGINE_SET_IMMORTAL, EQUIP_ITEM, IS_IMMORTAL,
         IS_PLOT, REMOVE_ABILITY, SET_CREATURE_PROPERTY, SET_PLOT, UPDATE_CREATURE_PROPERTY,
     };
-    use crate::vm::value::Value;
+    use crate::scripting::value::Value;
+    use crate::test_support::{events, world};
 
     fn rows() -> Rows {
         let attribute = |link| Row {
@@ -4016,7 +4016,7 @@ mod tests {
     #[test]
     fn plot_holds_regeneration_and_immortal_keeps_one_health() {
         use crate::combat::tests::call;
-        use crate::vm::value::Value::{Float as F, Int as I, Object as O};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
         let mut w = World {
             property_rows: Some(Arc::new(rows())),
             ..Default::default()
@@ -4353,8 +4353,12 @@ mod tests {
     }
 
     /// Runs a script function with the passives' tables; what it left.
-    fn run(w: &mut World, command: u16, args: Vec<crate::vm::value::Value>) -> Vec<crate::vm::value::Value> {
-        use crate::vm::machine::{Machine, Op, Script};
+    fn run(
+        w: &mut World,
+        command: u16,
+        args: Vec<crate::scripting::value::Value>,
+    ) -> Vec<crate::scripting::value::Value> {
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command,
@@ -4371,7 +4375,7 @@ mod tests {
 
     #[test]
     fn a_conditional_passive_follows_the_hands_on_equip_and_unequip() {
-        use crate::vm::value::Value::{Int as I, Object as O, String as S};
+        use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         let mut w = World::default();
         let c = creature(&mut w);
         let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
@@ -4384,7 +4388,7 @@ mod tests {
                 w,
                 CREATE_ITEM_ON_OBJECT,
                 vec![
-                    crate::vm::value::Value::Resource(Arc::from(resref)),
+                    crate::scripting::value::Value::Resource(Arc::from(resref)),
                     O(c),
                     I(1),
                     S(Arc::from("")),
@@ -4424,7 +4428,7 @@ mod tests {
     #[test]
     fn on_item_unequipped_0x006c19f0_reapplies_the_passives_lootable_corpse_or_not() {
         use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
-        use crate::vm::value::Value::{Int as I, Object as O, String as S};
+        use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         let mut w = World::default();
         let c = creature(&mut w);
         let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
@@ -4434,7 +4438,7 @@ mod tests {
                 w,
                 CREATE_ITEM_ON_OBJECT,
                 vec![
-                    crate::vm::value::Value::Resource(Arc::from("sword")),
+                    crate::scripting::value::Value::Resource(Arc::from("sword")),
                     O(c),
                     I(1),
                     S(Arc::from("")),
@@ -4447,7 +4451,13 @@ mod tests {
         };
         let (sword, second) = (make(&mut w), make(&mut w));
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
-        let loot = w.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
+        let loot = w.add(
+            ObjectType::Item,
+            "i",
+            "i",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
         w.get_mut(loot).unwrap().item = Some(crate::ItemData::of(&crate::ItemTemplate {
             base_item: 2,
             stack: 1,
@@ -4489,7 +4499,7 @@ mod tests {
     #[test]
     fn a_restored_creature_takes_its_conditional_passives_from_its_restored_weapons() {
         use crate::items::saved::{Holding, SavedItem, restore_item};
-        use crate::vm::value::Value::{Int as I, Object as O};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let c = creature(&mut w);
         let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
@@ -4529,7 +4539,7 @@ mod tests {
     /// (0x0071EB21).
     #[test]
     fn add_ability_0x0071eac0_puts_a_new_abilitys_passive_on_for_the_current_condition() {
-        use crate::vm::value::Value::{Int as I, Object as O};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let c = creature(&mut w);
         let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
@@ -4549,7 +4559,7 @@ mod tests {
     /// `RemoveAbility` 0x0071EF00 count them by name), so abilities sharing one never apply or drop it twice.
     #[test]
     fn a_shared_animation_tree_is_applied_once_and_removed_with_the_last_ability() {
-        use crate::vm::value::Value::{Int as I, Object as O};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let c = creature(&mut w);
         let orders = |w: &World| -> Vec<(i32, String)> {
@@ -4575,7 +4585,7 @@ mod tests {
 
     #[test]
     fn an_items_ability_keeps_its_passive_and_clearing_keeps_the_modifiers() {
-        use crate::vm::value::Value::{Int as I, Object as O};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let c = creature(&mut w);
         let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
@@ -4597,7 +4607,7 @@ mod tests {
         run(
             &mut w,
             SET_CREATURE_PROPERTY,
-            vec![O(c), I(11), crate::vm::value::Value::Float(4.0), I(BASE)],
+            vec![O(c), I(11), crate::scripting::value::Value::Float(4.0), I(BASE)],
         );
         assert_eq!(get(&Rows::new(), w.get(c).unwrap(), 11, BASE), 4.0);
         run(&mut w, CLEAR_CREATURE_PROPERTIES, vec![O(c)]);
@@ -4613,12 +4623,12 @@ mod tests {
         run(
             &mut w,
             SET_CREATURE_PROPERTY,
-            vec![O(c), I(7), crate::vm::value::Value::Float(10.0), I(BASE)],
+            vec![O(c), I(7), crate::scripting::value::Value::Float(10.0), I(BASE)],
         );
         run(
             &mut w,
             SET_CREATURE_PROPERTY,
-            vec![O(c), I(7), crate::vm::value::Value::Float(5.0), I(CURRENT)],
+            vec![O(c), I(7), crate::scripting::value::Value::Float(5.0), I(CURRENT)],
         );
         run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
         assert_eq!((health(&w, CURRENT), health(&w, TOTAL)), (5.0, 30.0));
@@ -4659,7 +4669,7 @@ mod tests {
     /// A creature over `reset_rows()`, with no modifiers, cleared by ClearCreatureProperties (0x0066BE50 into 0x00795C10)
     /// after `seed` set its properties.
     fn reset_creature(seed: impl FnOnce(&mut World, u32)) -> (World, u32) {
-        use crate::vm::value::Value::Object as O;
+        use crate::scripting::value::Value::Object as O;
         let mut w = World {
             property_rows: Some(Arc::new(reset_rows())),
             ..Default::default()
@@ -4789,8 +4799,8 @@ mod tests {
 
     #[test]
     fn an_abilitys_passive_goes_on_the_modifiers_and_off_again() {
-        use crate::vm::machine::{Machine, Op, Script};
-        use crate::vm::value::Value;
+        use crate::scripting::machine::{Machine, Op, Script};
+        use crate::scripting::value::Value;
         let mut w = World::default();
         let c = creature(&mut w);
         // A template's ability (as a placed creature has it before its spawn), synced once:
@@ -5280,7 +5290,7 @@ mod tests {
         crate::test_support::call(
             w,
             c,
-            crate::vm::commands::DEPRECATED_GET_MAX_HEALTH,
+            crate::scripting::commands::DEPRECATED_GET_MAX_HEALTH,
             &[Value::Object(c)],
         )
     }
@@ -6336,7 +6346,7 @@ mod tests {
         assert_eq!(f.property(a, 2001, BASE), Some(100000.0));
         assert_eq!(f.property(a, 2001, TOTAL), Some(99999.0));
         // No object, no answer.
-        assert_eq!(f.property(crate::vm::value::OBJECT_INVALID, 2001, TOTAL), None);
+        assert_eq!(f.property(crate::scripting::value::OBJECT_INVALID, 2001, TOTAL), None);
     }
 
     /// `TickCooldowns` (0x0071CA70) is the client update's (slot 0x160): a creature off `ClientAIMaster`'s list or throttled
@@ -7714,7 +7724,7 @@ mod tests {
 
     /// A creature for `update_can_level_up`'s tests, outside the party, with the three points' bases as given.
     fn with_points(w: &mut World, [attribute, skill, talent]: [f32; 3]) -> u32 {
-        use crate::interface::levelup::{ATTRIBUTE_POINTS, SKILL_POINTS, TALENT_POINTS};
+        use crate::gui::levelup::{ATTRIBUTE_POINTS, SKILL_POINTS, TALENT_POINTS};
         let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
         let props = &mut w.get_mut(c).unwrap().properties;
         props.insert((ATTRIBUTE_POINTS, BASE), attribute);
@@ -7748,7 +7758,7 @@ mod tests {
     /// decide, and a creature with none of them cannot level up.
     #[test]
     fn update_can_level_up_0x006aca10_a_missing_property_counts_zero() {
-        use crate::interface::levelup::SKILL_POINTS;
+        use crate::gui::levelup::SKILL_POINTS;
         let mut w = World::default();
         let none = w.add(ObjectType::Creature, "n", "", w.module(), Vec3::ZERO);
         update_can_level_up(&mut w, none);
@@ -7763,7 +7773,7 @@ mod tests {
     /// 0x00631830), 0 for anyone else, and the flag is stored for both, on and off.
     #[test]
     fn update_can_level_up_0x006aca10_a_change_tells_the_alerts_and_stores_the_flag() {
-        use crate::interface::levelup::ATTRIBUTE_POINTS;
+        use crate::gui::levelup::ATTRIBUTE_POINTS;
         let mut w = World::default();
         let member = with_points(&mut w, [1.0, 0.0, 0.0]);
         crate::party::set_follower_state(&mut w, member, crate::party::ACTIVE);
@@ -7814,7 +7824,10 @@ mod tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&Hands);
         assert_eq!(f.weapon_condition(p), NO_CONDITION);
-        assert_eq!(f.weapon_condition(crate::vm::value::OBJECT_INVALID), NO_CONDITION);
+        assert_eq!(
+            f.weapon_condition(crate::scripting::value::OBJECT_INVALID),
+            NO_CONDITION
+        );
     }
 }
 

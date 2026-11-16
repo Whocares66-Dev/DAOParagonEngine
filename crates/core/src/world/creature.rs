@@ -13,9 +13,9 @@
 //! item-ability instances, are party/item_abilities.rs (called from 0x0062FB25, 0x0062FC4F, 0x0062FCAC);
 //! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
 
-use crate::interface::GameMode;
+use crate::gui::GameMode;
 use crate::math::Vec3;
-use crate::vm::commands::{
+use crate::scripting::commands::{
     ADD_ABILITY,
     ENGINE_SET_IMMORTAL,
     ENGINE_SET_MODAL_ABILITY_GUI,
@@ -84,9 +84,9 @@ use crate::vm::commands::{
     SET_STEALTH_ENABLED,
     SHOW_AS_ALLY_ON_MAP,
 };
-use crate::vm::functions::Functions;
-use crate::vm::machine::Machine;
-use crate::vm::value::Value;
+use crate::scripting::functions::Functions;
+use crate::scripting::machine::Machine;
+use crate::scripting::value::Value;
 use crate::world::ObjectType;
 
 /// A state's getter and setter by their script.ldf numbers (0 for none), its key in the
@@ -360,12 +360,10 @@ pub const MODEL_LEVEL_SWAPPED: i32 = 1;
 /// Left: the debug name `"(%u)%ls"` of the id and tag handed to slot +0x70 (0x006C2183), which no rule reads, and slot +0x64's
 /// call (0x006C218C), whose answer is dropped.
 pub fn on_created(f: &mut Functions, creature: u32) {
-    let disabled = f.world.get(creature).is_some_and(|o| {
-        o.locals
-            .ints
-            .get(crate::interface::PHYSICS_DISABLED)
-            .is_some_and(|&v| v != 0)
-    });
+    let disabled = f
+        .world
+        .get(creature)
+        .is_some_and(|o| o.locals.ints.get(crate::gui::PHYSICS_DISABLED).is_some_and(|&v| v != 0));
     if disabled {
         crate::movement::set_controller_interaction_count(f.world, creature, 0); // CALL 0x0069EBB0 at 0x006C2074
     }
@@ -725,7 +723,7 @@ pub(crate) fn remove_ability(f: &mut Functions<'_>, o: u32, ability: i32) {
         if member {
             f.refresh_survival();
         }
-        crate::interface::quickbar::remove_quickslots_for(f.world, o, ability, None);
+        crate::gui::quickbar::remove_quickslots_for(f.world, o, ability, None);
         f.world.remove_queued_ability_commands(o, ability);
     }
 }
@@ -1439,8 +1437,7 @@ pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
     if crate::party::leader(world) != o {
         return; // JNZ at 0x006A68F5
     }
-    let female =
-        world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(crate::interface::portrait::GENDER_FEMALE); // CMP [ECX + 0x50], 2 at 0x006A68FD
+    let female = world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(crate::gui::portrait::GENDER_FEMALE); // CMP [ECX + 0x50], 2 at 0x006A68FD
     world.party_state.talk_female = Some(female);
 }
 
@@ -1508,7 +1505,7 @@ pub fn get_minimap_flags(world: &crate::world::World, creature: u32, controlled:
     let ally = o.state.get("show_as_ally_on_map").is_some_and(|v| *v != 0);
     let flag = |set: bool, bit: i32| if set { bit } else { MINIMAP_NONE };
     flag(
-        crate::interface::explore_actions::is_hostile(world, creature),
+        crate::gui::explore_actions::is_hostile(world, creature),
         MINIMAP_HOSTILE,
     ) | flag(crate::party::in_party(world, creature), MINIMAP_PARTY)
         | flag(ally, MINIMAP_ALLY)
@@ -1736,7 +1733,7 @@ mod tests {
     use crate::combat::tests::call;
     use crate::math::Vec3;
     use crate::script_commands::GET_ITEM_IN_EQUIP_SLOT;
-    use crate::vm::commands::{
+    use crate::scripting::commands::{
         ENGINE_SET_IMMORTAL,
         ENGINE_SET_MODAL_ABILITY_GUI,
         GET_ACTIVE_WEAPON_SET,
@@ -1772,26 +1769,26 @@ mod tests {
         SET_TEAM_ID,
         SWITCH_WEAPON_SET,
     };
-    use crate::vm::value::Value;
-    use crate::vm::value::Value::{Int as I, Object as O};
+    use crate::scripting::value::Value;
+    use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::world::{ObjectType, World};
 
     /// Runs `GetAILevel(object)` and answers the stack it leaves, or the script's failure.
-    fn get_ai_level(world: &mut World, object: Value) -> Result<Vec<Value>, crate::vm::machine::Error> {
-        use crate::vm::machine::{Machine, Op, Script};
+    fn get_ai_level(world: &mut World, object: Value) -> Result<Vec<Value>, crate::scripting::machine::Error> {
+        use crate::scripting::machine::{Machine, Op, Script};
         let script = std::sync::Arc::new(Script::assemble(
             "test",
             vec![
                 Op::Const(object),
                 Op::Action {
-                    command: crate::vm::commands::GET_AI_LEVEL,
+                    command: crate::scripting::commands::GET_AI_LEVEL,
                     args: 1,
                 },
                 Op::Retn,
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut crate::vm::functions::Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::functions::Functions::new(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -1852,7 +1849,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         crate::party::ccobject_set_ai_level(&mut w, c, 2);
         assert_eq!(
-            get_ai_level(&mut w, O(crate::vm::value::OBJECT_INVALID)).unwrap(),
+            get_ai_level(&mut w, O(crate::scripting::value::OBJECT_INVALID)).unwrap(),
             [I(-1)]
         );
         assert_eq!(get_ai_level(&mut w, O(c + 1000)).unwrap(), [I(-1)]);
@@ -1985,19 +1982,19 @@ mod tests {
     /// The script's AddAbility (253, the native 0x00669AB0 calling `AddAbility` 0x0071EAC0 at 0x00669BCB) of `ability` on
     /// `o`, no banner asked, with [`AddRows`].
     fn add(w: &mut World, o: u32, ability: i32) {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let ops = vec![
             Op::Const(I(0)),
             Op::Const(I(ability)),
             Op::Const(O(o)),
             Op::Action {
-                command: crate::vm::commands::ADD_ABILITY,
+                command: crate::scripting::commands::ADD_ABILITY,
                 args: 3,
             },
             Op::Retn,
         ];
         let script = std::sync::Arc::new(Script::assemble("t", ops));
-        let mut f = crate::vm::functions::Functions::new(w);
+        let mut f = crate::scripting::functions::Functions::new(w);
         f.data = Some(&AddRows);
         Machine::default().run(&script, &mut f).unwrap();
     }
@@ -2005,7 +2002,7 @@ mod tests {
     /// One of the abilities' script commands (HasAbility 252, AddAbility 253, RemoveAbility 254: the native 0x00669AB0)
     /// run with `args` and [`AddRows`]; what it left on the stack, or its failure.
     fn ability_command(w: &mut World, command: u16, args: &[Value]) -> Result<Vec<Value>, String> {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command,
@@ -2015,7 +2012,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("t", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = crate::vm::functions::Functions::new(w);
+        let mut f = crate::scripting::functions::Functions::new(w);
         f.data = Some(&AddRows);
         machine.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
         Ok(machine.stack().to_vec())
@@ -2023,7 +2020,7 @@ mod tests {
 
     /// HasAbility (252) of `ability` on `o`, the one int it pushes.
     fn has(w: &mut World, o: u32, ability: i32) -> Vec<Value> {
-        ability_command(w, crate::vm::commands::HAS_ABILITY, &[O(o), I(ability)]).unwrap()
+        ability_command(w, crate::scripting::commands::HAS_ABILITY, &[O(o), I(ability)]).unwrap()
     }
 
     /// `ability` put straight in `o`'s list, past every command's gate.
@@ -2094,11 +2091,16 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         for ability in [0, -3, 99, 13] {
-            ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(ability), I(1)]).unwrap();
+            ability_command(
+                &mut w,
+                crate::scripting::commands::ADD_ABILITY,
+                &[O(hero), I(ability), I(1)],
+            )
+            .unwrap();
             assert!(!held(&w, hero).contains(&ability), "{ability}");
         }
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(p), I(10), I(1)]).unwrap();
+        ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(p), I(10), I(1)]).unwrap();
         assert!(held(&w, p).is_empty());
         assert!(crate::take_alert_requests(&mut w).is_empty());
     }
@@ -2117,11 +2119,11 @@ mod tests {
             "no banner without the flag"
         );
         let s = stranger(&mut w);
-        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(s), I(11), I(1)]).unwrap();
+        ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(s), I(11), I(1)]).unwrap();
         assert!(crate::take_alert_requests(&mut w).is_empty(), "none outside the pool");
         assert!(held(&w, s).contains(&11), "given all the same");
         for _ in 0..2 {
-            ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(11), I(1)]).unwrap();
+            ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(hero), I(11), I(1)]).unwrap();
             let banners = crate::take_alert_requests(&mut w);
             assert!(
                 matches!(banners[..], [UberAbility { creature, ability: 11, kind: 2, .. }] if creature == hero),
@@ -2136,10 +2138,10 @@ mod tests {
     fn add_uber_ability_alert_0x006291c0_none_for_a_hidden_or_missing_record() {
         let mut w = World::default();
         let hero = w.hero();
-        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(14), I(1)]).unwrap();
+        ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(hero), I(14), I(1)]).unwrap();
         assert!(held(&w, hero).contains(&14));
         assert!(crate::take_alert_requests(&mut w).is_empty());
-        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(99), I(1)]).unwrap();
+        ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(hero), I(99), I(1)]).unwrap();
         assert!(crate::take_alert_requests(&mut w).is_empty());
     }
 
@@ -2150,7 +2152,7 @@ mod tests {
         use crate::AlertRequest::UberAbility;
         let mut w = World::default();
         let hero = w.hero();
-        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(11), I(1)]).unwrap();
+        ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(hero), I(11), I(1)]).unwrap();
         let banners = crate::take_alert_requests(&mut w);
         assert_eq!(
             banners,
@@ -2196,10 +2198,17 @@ mod tests {
             [O(c), Value::Float(10.0), I(0)],
             [O(c), I(10), Value::Float(0.0)],
         ] {
-            assert!(ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &args).is_err());
+            assert!(ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &args).is_err());
             assert!(held(&w, c).is_empty());
         }
-        assert!(ability_command(&mut w, crate::vm::commands::HAS_ABILITY, &[O(c), Value::Float(10.0)]).is_err());
+        assert!(
+            ability_command(
+                &mut w,
+                crate::scripting::commands::HAS_ABILITY,
+                &[O(c), Value::Float(10.0)]
+            )
+            .is_err()
+        );
     }
 
     /// AddAbility and RemoveAbility push nothing (0x00669BA7 returns without `StackPushInteger`).
@@ -2207,9 +2216,9 @@ mod tests {
     fn has_add_or_remove_ability_0x00669ab0_add_and_remove_push_nothing() {
         let mut w = World::default();
         let c = stranger(&mut w);
-        let added = ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(c), I(10), I(0)]).unwrap();
+        let added = ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(c), I(10), I(0)]).unwrap();
         assert!(added.is_empty(), "{added:?}");
-        let removed = ability_command(&mut w, crate::vm::commands::REMOVE_ABILITY, &[O(c), I(10)]).unwrap();
+        let removed = ability_command(&mut w, crate::scripting::commands::REMOVE_ABILITY, &[O(c), I(10)]).unwrap();
         assert!(removed.is_empty(), "{removed:?}");
         assert!(held(&w, c).is_empty());
     }
@@ -2225,7 +2234,7 @@ mod tests {
 
     /// GetDistanceBetween (command 37, handler 0x00655A50) of `a` and `b`, as the one float it pushes.
     fn distance_between(w: &mut World, a: u32, b: u32) -> f32 {
-        match call(w, a, crate::vm::commands::GET_DISTANCE_BETWEEN, &[O(a), O(b)])[..] {
+        match call(w, a, crate::scripting::commands::GET_DISTANCE_BETWEEN, &[O(a), O(b)])[..] {
             [Value::Float(d)] => d,
             ref other => panic!("pushed {other:?}"),
         }
@@ -2413,18 +2422,18 @@ mod tests {
     /// The script's RemoveAbility (254, the native 0x00669AB0 calling `RemoveAbility` 0x0071EF00 at 0x00669BA2, mode 3) of
     /// `ability` on `o`, with [`AddRows`].
     fn remove(w: &mut World, o: u32, ability: i32) {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let ops = vec![
             Op::Const(I(ability)),
             Op::Const(O(o)),
             Op::Action {
-                command: crate::vm::commands::REMOVE_ABILITY,
+                command: crate::scripting::commands::REMOVE_ABILITY,
                 args: 2,
             },
             Op::Retn,
         ];
         let script = std::sync::Arc::new(Script::assemble("t", ops));
-        let mut f = crate::vm::functions::Functions::new(w);
+        let mut f = crate::scripting::functions::Functions::new(w);
         f.data = Some(&AddRows);
         Machine::default().run(&script, &mut f).unwrap();
     }
@@ -2454,11 +2463,10 @@ mod tests {
 
     /// `o` given party data, with `slots` ((bar, slot), ability) on its bars; the current bar's number.
     fn with_slots(w: &mut World, o: u32, slots: &[((i32, i32), i32)]) -> i32 {
-        crate::interface::quickbar::ensure_party_data(w, o);
+        crate::gui::quickbar::ensure_party_data(w, o);
         let bar = w.interface.quickbars.get_mut(&o).unwrap();
         for &(at, ability) in slots {
-            bar.slots
-                .insert(at, crate::interface::quickbar::QuickSlot::ability(ability));
+            bar.slots.insert(at, crate::gui::quickbar::QuickSlot::ability(ability));
         }
         bar.current
     }
@@ -2599,7 +2607,7 @@ mod tests {
     #[test]
     fn get_weapon_style_reads_the_stored_style() {
         use super::{WEAPON_STYLE, weapon_style};
-        use crate::vm::commands::GET_WEAPON_STYLE;
+        use crate::scripting::commands::GET_WEAPON_STYLE;
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         for style in [1, 2, 3] {
@@ -2615,7 +2623,7 @@ mod tests {
     #[test]
     fn get_weapon_style_without_one_is_zero() {
         use super::{WEAPON_STYLE, weapon_style};
-        use crate::vm::commands::GET_WEAPON_STYLE;
+        use crate::scripting::commands::GET_WEAPON_STYLE;
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
@@ -3303,7 +3311,7 @@ mod tests {
     /// command (-0x27F, 0x0065A5A9).
     #[test]
     fn getcreatureracialtype_0x0065a590_a_failed_pop_fails() {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         for bad in [I(1), Value::Float(1.0)] {
@@ -3320,7 +3328,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::functions::Functions::new(&mut w))
                     .is_err()
             );
         }
@@ -3364,13 +3372,18 @@ mod tests {
     /// GetGroupHostility as a script calls it: the groups `a` and `b`; what it left on the stack.
     fn group_hostility(w: &mut World, a: i32, b: i32) -> Vec<Value> {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        call(w, c, crate::vm::commands::GET_GROUP_HOSTILITY, &[I(a), I(b)])
+        call(w, c, crate::scripting::commands::GET_GROUP_HOSTILITY, &[I(a), I(b)])
     }
 
     /// SetGroupHostility as a script calls it: groups `a` and `b` made hostile (1) or not (0).
     fn set_group_hostility(w: &mut World, a: i32, b: i32, value: i32) {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        call(w, c, crate::vm::commands::SET_GROUP_HOSTILITY, &[I(a), I(b), I(value)]);
+        call(
+            w,
+            c,
+            crate::scripting::commands::SET_GROUP_HOSTILITY,
+            &[I(a), I(b), I(value)],
+        );
     }
 
     /// `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920) pops two group ints (0x0065B931, 0x0065B951) and pushes exactly one int
@@ -3459,13 +3472,13 @@ mod tests {
     /// second (`JZ` 0x0065B958) fails the command (-0x27F, 0x0065B93A).
     #[test]
     fn getgrouphostility_0x0065b920_a_failed_pop_fails() {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         for args in [[O(c), I(1)], [I(1), Value::Float(1.0)]] {
             let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
             ops.push(Op::Action {
-                command: crate::vm::commands::GET_GROUP_HOSTILITY,
+                command: crate::scripting::commands::GET_GROUP_HOSTILITY,
                 args: 2,
             });
             ops.push(Op::Retn);
@@ -3474,7 +3487,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::functions::Functions::new(&mut w))
                     .is_err()
             );
         }
@@ -3507,7 +3520,12 @@ mod tests {
     fn setgrouphostility_0x0065b9a0_pops_the_groups_then_the_value() {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let left = call(&mut w, c, crate::vm::commands::SET_GROUP_HOSTILITY, &[I(4), I(9), I(1)]);
+        let left = call(
+            &mut w,
+            c,
+            crate::scripting::commands::SET_GROUP_HOSTILITY,
+            &[I(4), I(9), I(1)],
+        );
         assert!(left.is_empty(), "{left:?}");
         assert!(w.hostile(4, 9));
         assert!(!w.hostile(9, 1));
@@ -3637,7 +3655,7 @@ mod tests {
     /// command (-0x27F, 0x0065B9B7) and sets nothing.
     #[test]
     fn setgrouphostility_0x0065b9a0_a_failed_pop_fails_and_sets_nothing() {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let before = w.groups_set();
@@ -3648,7 +3666,7 @@ mod tests {
         ] {
             let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
             ops.push(Op::Action {
-                command: crate::vm::commands::SET_GROUP_HOSTILITY,
+                command: crate::scripting::commands::SET_GROUP_HOSTILITY,
                 args: 3,
             });
             ops.push(Op::Retn);
@@ -3657,7 +3675,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::functions::Functions::new(&mut w))
                     .is_err()
             );
             assert!(!w.hostile(3, 6));
@@ -3710,7 +3728,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(0x7777_7777)]), [I(-1)]);
         assert_eq!(
-            call(&mut w, c, GET_GROUP_ID, &[O(crate::vm::value::OBJECT_INVALID)]),
+            call(&mut w, c, GET_GROUP_ID, &[O(crate::scripting::value::OBJECT_INVALID)]),
             [I(-1)]
         );
     }
@@ -3836,7 +3854,7 @@ mod tests {
     /// 0x0065BB16) and writes nothing.
     #[test]
     fn setgroupid_0x0065bb00_a_failed_pop_fails_and_writes_nothing() {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         for args in [[I(1), I(5)], [O(c), Value::Float(5.0)]] {
@@ -3851,7 +3869,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::functions::Functions::new(&mut w))
                     .is_err()
             );
             assert_eq!(w.get(c).unwrap().state.get("group"), None);
@@ -3954,7 +3972,7 @@ mod tests {
     /// 0x0065BB86) and stores nothing.
     #[test]
     fn setreactionoverride_0x0065bb70_a_failed_pop_fails_and_stores_nothing() {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         for args in [[I(1), I(1)], [O(c), Value::Float(1.0)]] {
@@ -3969,7 +3987,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::functions::Functions::new(&mut w))
                     .is_err()
             );
             assert_eq!(w.get(c).unwrap().state.get("reaction_override"), None);
@@ -4071,7 +4089,7 @@ mod tests {
     /// nothing.
     #[test]
     fn resetreaction_0x0065bbe0_a_failed_pop_fails_and_clears_nothing() {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
@@ -4088,7 +4106,7 @@ mod tests {
         machine.caller = c;
         assert!(
             machine
-                .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                .run(&script, &mut crate::scripting::functions::Functions::new(&mut w))
                 .is_err()
         );
         assert_eq!(w.get(c).unwrap().state.get("reaction_override"), Some(&1));
@@ -4098,7 +4116,7 @@ mod tests {
     /// 0x0065BAB4).
     #[test]
     fn getgroupid_0x0065baa0_a_failed_pop_fails() {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let ops = vec![
@@ -4114,7 +4132,7 @@ mod tests {
         machine.caller = c;
         assert!(
             machine
-                .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                .run(&script, &mut crate::scripting::functions::Functions::new(&mut w))
                 .is_err()
         );
     }
@@ -4153,7 +4171,12 @@ mod tests {
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
         assert!(!w.unstuck.contains(&c));
         assert_eq!(super::sound_set(&w, c), "ss_scripted");
-        call(&mut w, c, crate::vm::commands::SET_CREATURE_GENDER, &[O(c), I(2)]);
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::SET_CREATURE_GENDER,
+            &[O(c), I(2)],
+        );
         assert!(w.unstuck.contains(&c));
     }
 
@@ -4227,7 +4250,7 @@ mod tests {
     /// (`JZ` 0x0065A633) fails the command (-0x27F, 0x0065A616) before anything is found: no race is stored.
     #[test]
     fn setcreatureracialtype_0x0065a600_a_failed_pop_fails_and_stores_nothing() {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         for args in [[I(1), I(3)], [O(c), Value::Float(3.0)]] {
@@ -4242,7 +4265,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::functions::Functions::new(&mut w))
                     .is_err()
             );
         }
@@ -4545,7 +4568,7 @@ mod tests {
     fn health_thirty_of_fifty(w: &mut World) -> u32 {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let mut f = crate::vm::functions::Functions::new(w);
+        let mut f = crate::scripting::functions::Functions::new(w);
         f.set_property(c, crate::combat::HEALTH, crate::world::properties::BASE, 50.0);
         f.set_property(c, crate::combat::HEALTH, crate::world::properties::CURRENT, 30.0);
         c
@@ -4553,7 +4576,7 @@ mod tests {
 
     /// Sets the creature's Health current as `SetCreatureProperty` does, and reads it back.
     fn set_health_current(w: &mut World, c: u32, value: f32) -> f32 {
-        crate::vm::functions::Functions::new(w).set_property(
+        crate::scripting::functions::Functions::new(w).set_property(
             c,
             crate::combat::HEALTH,
             crate::world::properties::CURRENT,
@@ -4644,7 +4667,7 @@ mod tests {
 
     /// Runs Engine_SetImmortal with `args` as a script's ACTION does; whether the run failed.
     fn set_immortal_fails(w: &mut World, caller: u32, args: &[Value]) -> bool {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: ENGINE_SET_IMMORTAL,
@@ -4655,7 +4678,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.caller = caller;
         machine
-            .run(&script, &mut crate::vm::functions::Functions::new(w))
+            .run(&script, &mut crate::scripting::functions::Functions::new(w))
             .is_err()
     }
 
@@ -4818,7 +4841,7 @@ mod tests {
         let (hero, module) = (w.hero(), w.module());
         w.get_mut(hero).unwrap().area = module;
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        let mut f = crate::vm::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
         f.set_property(c, crate::combat::HEALTH, BASE, 50.0);
         f.set_property(c, crate::combat::HEALTH, CURRENT, 10.0);
         f.set_property(c, crate::combat::MANA_STAMINA, BASE, 30.0);
@@ -4830,7 +4853,7 @@ mod tests {
 
     /// One regeneration pass of 3.1 s, past the 3 s period out of combat, so one step runs.
     fn regenerate_step(w: &mut World) {
-        crate::world::properties::regenerate(&mut crate::vm::functions::Functions::new(w), 3.1);
+        crate::world::properties::regenerate(&mut crate::scripting::functions::Functions::new(w), 3.1);
     }
 
     fn current(w: &World, c: u32, property: i32) -> f32 {
@@ -5234,7 +5257,7 @@ mod tests {
     /// nothing, and the script goes on.
     #[test]
     fn set_object_property_0x0066be50_creature_cases_store_nothing_on_another_object() {
-        use crate::vm::commands::{SET_CAN_USE_ITEM, SET_CREATURE_IS_GHOST, SET_STEALTH_ENABLED};
+        use crate::scripting::commands::{SET_CAN_USE_ITEM, SET_CREATURE_IS_GHOST, SET_STEALTH_ENABLED};
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
@@ -5257,7 +5280,7 @@ mod tests {
     /// the int is not 0 (`SETNZ` at 0x0066BF90).
     #[test]
     fn set_object_property_0x0066be50_a_creatures_ints_are_kept_whole_and_the_statue_as_a_flag() {
-        use crate::vm::commands::{SET_CAN_USE_ITEM, SET_CREATURE_IS_GHOST, SET_STEALTH_ENABLED};
+        use crate::scripting::commands::{SET_CAN_USE_ITEM, SET_CREATURE_IS_GHOST, SET_STEALTH_ENABLED};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         for (command, key, kept) in [
@@ -5544,7 +5567,7 @@ mod tests {
     /// `GetPackage` (0x00661430, command 317) of `o`, asked by the hero.
     fn get_package(w: &mut World, o: u32) -> Vec<Value> {
         let hero = w.hero();
-        call(w, hero, crate::vm::commands::GET_PACKAGE, &[O(o)])
+        call(w, hero, crate::scripting::commands::GET_PACKAGE, &[O(o)])
     }
 
     /// `GetPackage` (0x00661430): a creature answers the package it holds (+0x7E8, read at 0x00661466).
@@ -5599,7 +5622,7 @@ mod tests {
     /// `GetPackageAI` (0x00661490, command 318) of `o`, asked by the hero.
     fn get_package_ai(w: &mut World, o: u32) -> Vec<Value> {
         let hero = w.hero();
-        call(w, hero, crate::vm::commands::GET_PACKAGE_AI, &[O(o)])
+        call(w, hero, crate::scripting::commands::GET_PACKAGE_AI, &[O(o)])
     }
 
     /// `GetPackageAI` (0x00661490): a creature answers its AI package (+0x7EC, read at 0x006614C6), not its package
@@ -5663,8 +5686,13 @@ mod tests {
         w.get_mut(c).unwrap().state.insert("package_ai", 9);
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         for (o, answer) in [(c, 9), (door, 0), (crate::OBJECT_INVALID, 0)] {
-            let stack =
-                crate::test_support::call_counted(&mut w, hero, crate::vm::commands::GET_PACKAGE_AI, &[O(o), I(77)], 1);
+            let stack = crate::test_support::call_counted(
+                &mut w,
+                hero,
+                crate::scripting::commands::GET_PACKAGE_AI,
+                &[O(o), I(77)],
+                1,
+            );
             assert_eq!(stack, [I(77), I(answer)], "{o}");
         }
     }
@@ -5672,7 +5700,7 @@ mod tests {
     /// `GetCombatantType` (0x00664640, command 763) of `o`, asked by the hero.
     fn get_combatant_type(w: &mut World, o: u32) -> Vec<Value> {
         let hero = w.hero();
-        call(w, hero, crate::vm::commands::GET_COMBATANT_TYPE, &[O(o)])
+        call(w, hero, crate::scripting::commands::GET_COMBATANT_TYPE, &[O(o)])
     }
 
     /// `GetCombatantType` (0x00664640): a creature answers its `Combatant` (+0xBD4, read at 0x0066467E) as stored, any int.
@@ -5734,7 +5762,7 @@ mod tests {
             let stack = crate::test_support::call_counted(
                 &mut w,
                 hero,
-                crate::vm::commands::GET_COMBATANT_TYPE,
+                crate::scripting::commands::GET_COMBATANT_TYPE,
                 &[O(o), I(77)],
                 1,
             );
@@ -6243,8 +6271,8 @@ mod tests {
     /// The location a GetRoamLocation (0x006668D0) of `o` pushes, the stack holding that one value.
     fn get_roam_location(w: &mut World, o: u32) -> crate::commands::Location {
         let hero = w.hero();
-        let got = call(w, hero, crate::vm::commands::GET_ROAM_LOCATION, &[O(o)]);
-        let [Value::Engine(crate::vm::value::Engine { kind, id })] = &got[..] else {
+        let got = call(w, hero, crate::scripting::commands::GET_ROAM_LOCATION, &[O(o)]);
+        let [Value::Engine(crate::scripting::value::Engine { kind, id })] = &got[..] else {
             panic!("{got:?}")
         };
         assert_eq!(*kind, crate::commands::LOCATION);
@@ -6333,13 +6361,18 @@ mod tests {
     fn getroamlocation_0x006668d0_pops_one_object_and_pushes_one_location() {
         let (mut w, _, _, c) = roaming_world();
         let hero = w.hero();
-        let stack =
-            crate::test_support::call_counted(&mut w, hero, crate::vm::commands::GET_ROAM_LOCATION, &[O(c), I(77)], 1);
+        let stack = crate::test_support::call_counted(
+            &mut w,
+            hero,
+            crate::scripting::commands::GET_ROAM_LOCATION,
+            &[O(c), I(77)],
+            1,
+        );
         assert_eq!(stack.len(), 2);
         assert_eq!(stack[0], I(77));
         assert!(matches!(
             stack[1],
-            Value::Engine(crate::vm::value::Engine {
+            Value::Engine(crate::scripting::value::Engine {
                 kind: crate::commands::LOCATION,
                 ..
             })
@@ -6362,12 +6395,17 @@ mod tests {
             }
             .with_vector(Vec3::new(1.0, 0.0, 0.0)),
         ));
-        let place = Value::Engine(crate::vm::value::Engine {
+        let place = Value::Engine(crate::scripting::value::Engine {
             kind: crate::commands::LOCATION,
             id,
         });
         let hero = w.hero();
-        call(&mut w, hero, crate::vm::commands::SET_ROAM_LOCATION, &[O(c), place]);
+        call(
+            &mut w,
+            hero,
+            crate::scripting::commands::SET_ROAM_LOCATION,
+            &[O(c), place],
+        );
         let l = get_roam_location(&mut w, c);
         assert_eq!(
             (l.area, l.position, l.orientation),
@@ -6385,7 +6423,7 @@ mod tests {
             }
             .with_vector(Vec3::new(1.0, 0.0, 0.0)),
         ));
-        Value::Engine(crate::vm::value::Engine {
+        Value::Engine(crate::scripting::value::Engine {
             kind: crate::commands::LOCATION,
             id,
         })
@@ -6394,7 +6432,7 @@ mod tests {
     /// SetRoamLocation (0x00666A10) of `o` to `l`, run by the hero: what is left on the stack.
     fn set_roam_location(w: &mut World, o: u32, l: Value) -> Vec<Value> {
         let hero = w.hero();
-        call(w, hero, crate::vm::commands::SET_ROAM_LOCATION, &[O(o), l])
+        call(w, hero, crate::scripting::commands::SET_ROAM_LOCATION, &[O(o), l])
     }
 
     /// SetRoamLocation (0x00666A10): a creature's roam position (+0xCD0..+0xCD8) takes the location's position (`MOVAPS` at
@@ -6458,7 +6496,7 @@ mod tests {
         let stack = crate::test_support::call_counted(
             &mut w,
             hero,
-            crate::vm::commands::SET_ROAM_LOCATION,
+            crate::scripting::commands::SET_ROAM_LOCATION,
             &[O(d), l, I(77)],
             2,
         );
@@ -6473,7 +6511,12 @@ mod tests {
     /// SetRoamRadius (0x00666AB0) of `o` to `r`, run by the hero: what is left on the stack.
     fn set_roam_radius(w: &mut World, o: u32, r: f32) -> Vec<Value> {
         let hero = w.hero();
-        call(w, hero, crate::vm::commands::SET_ROAM_RADIUS, &[O(o), Value::Float(r)])
+        call(
+            w,
+            hero,
+            crate::scripting::commands::SET_ROAM_RADIUS,
+            &[O(o), Value::Float(r)],
+        )
     }
 
     /// SetRoamRadius (0x00666AB0): a creature's +0xCE0 takes the float as given (`FLD`/`FSTP` at 0x00666AF8-0x00666AFC), no
@@ -6529,7 +6572,7 @@ mod tests {
         let stack = crate::test_support::call_counted(
             &mut w,
             hero,
-            crate::vm::commands::SET_ROAM_RADIUS,
+            crate::scripting::commands::SET_ROAM_RADIUS,
             &[O(d), Value::Float(6.0), I(77)],
             2,
         );
@@ -6541,7 +6584,7 @@ mod tests {
     /// ShowAsAllyOnMap (0x006665C0) on `o` with `v`, run by the hero.
     fn show_as_ally_on_map(w: &mut World, o: u32, v: i32) -> Vec<Value> {
         let hero = w.hero();
-        call(w, hero, crate::vm::commands::SHOW_AS_ALLY_ON_MAP, &[O(o), I(v)])
+        call(w, hero, crate::scripting::commands::SHOW_AS_ALLY_ON_MAP, &[O(o), I(v)])
     }
 
     /// ShowAsAllyOnMap (0x006665C0): a creature's +0xCB4 takes the int as a flag, any value other than 0 as 1 (`SETNZ DL` at
@@ -6587,14 +6630,14 @@ mod tests {
         let hero = w.hero();
         let friend = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(hero).unwrap().creature.perceived.push(friend);
-        assert_eq!(crate::interface::panels::map::map_creatures(&w, &[hero], hero), [hero]);
+        assert_eq!(crate::gui::panels::map::map_creatures(&w, &[hero], hero), [hero]);
         show_as_ally_on_map(&mut w, friend, 2);
         assert_eq!(
-            crate::interface::panels::map::map_creatures(&w, &[hero], hero),
+            crate::gui::panels::map::map_creatures(&w, &[hero], hero),
             [friend, hero]
         );
         show_as_ally_on_map(&mut w, friend, 0);
-        assert_eq!(crate::interface::panels::map::map_creatures(&w, &[hero], hero), [hero]);
+        assert_eq!(crate::gui::panels::map::map_creatures(&w, &[hero], hero), [hero]);
     }
 
     /// ShowAsAllyOnMap (0x006665C0): `GetCreatureById` (0x005D58C0) answers null for anything not a creature, and the `JZ` at
@@ -6629,7 +6672,7 @@ mod tests {
         let stack = crate::test_support::call_counted(
             &mut w,
             hero,
-            crate::vm::commands::SHOW_AS_ALLY_ON_MAP,
+            crate::scripting::commands::SHOW_AS_ALLY_ON_MAP,
             &[O(d), I(1), I(77)],
             2,
         );
@@ -6830,7 +6873,7 @@ mod tests {
             nearest_ids(call(
                 &mut w,
                 me,
-                crate::vm::commands::GET_NEAREST_OBJECT_TO_LOCATION,
+                crate::scripting::commands::GET_NEAREST_OBJECT_TO_LOCATION,
                 &[l, I(creature), I(count)],
             ))
         };
@@ -6844,11 +6887,11 @@ mod tests {
     #[test]
     fn get_nearest_objects_to_location_in_no_area_is_empty() {
         let mut w = World::default();
-        let nowhere = crate::vm::value::OBJECT_INVALID;
+        let nowhere = crate::scripting::value::OBJECT_INVALID;
         let me = w.add(ObjectType::Creature, "me", "", nowhere, Vec3::ZERO);
         w.add(ObjectType::Creature, "other", "", nowhere, Vec3::new(1.0, 0.0, 0.0));
         let l = place(&mut w, nowhere, Vec3::new(0.5, 0.0, 0.0));
-        let command = crate::vm::commands::GET_NEAREST_OBJECT_TO_LOCATION;
+        let command = crate::scripting::commands::GET_NEAREST_OBJECT_TO_LOCATION;
         let got = call(&mut w, me, command, &[l, I(-1), I(5)]);
         assert_eq!(got, [Value::Array(0x43, vec![])]);
     }
@@ -7155,7 +7198,7 @@ mod tests {
     #[test]
     fn get_minimap_flags_no_controlled_creature_gives_no_eight() {
         let (w, hero, other) = minimap_world();
-        let none = crate::vm::value::OBJECT_INVALID;
+        let none = crate::scripting::value::OBJECT_INVALID;
         assert_eq!(super::get_minimap_flags(&w, hero, none), super::MINIMAP_PARTY);
         assert_eq!(super::get_minimap_flags(&w, other, none), super::MINIMAP_NONE);
     }
@@ -7185,7 +7228,7 @@ mod tests {
 
     /// Removes `item` from its holder and answers who was told INVENTORY_REMOVED of it.
     fn told_of_removal(w: &mut World, item: u32) -> Vec<u32> {
-        crate::vm::functions::Functions::new(w).take_item(item);
+        crate::scripting::functions::Functions::new(w).take_item(item);
         w.pending_events()
             .into_iter()
             .filter(|(_, q)| q.event.kind == crate::items::EVENT_INVENTORY_REMOVED && q.event.objects == [item])
@@ -7262,7 +7305,7 @@ mod tests {
     fn told_of_add(w: &mut World, to: u32) -> (u32, Vec<u32>) {
         let item = w.add(ObjectType::Item, "i", "i", crate::OBJECT_INVALID, Vec3::ZERO);
         w.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate::default()));
-        crate::vm::functions::Functions::new(w).add_item(item, to);
+        crate::scripting::functions::Functions::new(w).add_item(item, to);
         let told = w
             .pending_events()
             .into_iter()
@@ -7555,7 +7598,7 @@ mod tests {
 
     /// `OnCreated` (0x006C2010) run on `c`, as a creature's load ends.
     fn created(w: &mut World, c: u32) {
-        super::on_created(&mut crate::vm::functions::Functions::new(w), c);
+        super::on_created(&mut crate::scripting::functions::Functions::new(w), c);
     }
 
     /// 0x006C2052-0x006C2074: a PHYSICS_DISABLED local that is not 0 sets the controller interaction count to 0, so the
@@ -7567,7 +7610,7 @@ mod tests {
             w.get_mut(c)
                 .unwrap()
                 .locals
-                .set_int(crate::interface::PHYSICS_DISABLED, value);
+                .set_int(crate::gui::PHYSICS_DISABLED, value);
             created(&mut w, c);
             let o = w.get(c).unwrap();
             assert_eq!(crate::movement::interaction_count(o), 0, "{value}");
@@ -7582,10 +7625,7 @@ mod tests {
         for value in [Some(0), None] {
             let (mut w, c) = loaded_creature();
             if let Some(v) = value {
-                w.get_mut(c)
-                    .unwrap()
-                    .locals
-                    .set_int(crate::interface::PHYSICS_DISABLED, v);
+                w.get_mut(c).unwrap().locals.set_int(crate::gui::PHYSICS_DISABLED, v);
             }
             created(&mut w, c);
             let o = w.get(c).unwrap();
@@ -7965,7 +8005,7 @@ mod tests {
     /// (0xFFFFFD81).
     #[test]
     fn get_item_in_equip_slot_0x00669c70_a_failed_pop_fails() {
-        use crate::vm::machine::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = stranger(&mut w);
         for args in [
@@ -7984,7 +8024,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::functions::Functions::new(&mut w))
                     .is_err(),
                 "{args:?}"
             );
@@ -8032,7 +8072,7 @@ mod tests {
     /// in the area's list gives an empty result, though the area holds others.
     #[test]
     fn get_nearest_objects_0x00684aee_needs_the_source_in_the_area() {
-        use crate::vm::functions::Functions;
+        use crate::scripting::functions::Functions;
         let (mut w, area) = crate::test_support::world();
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let source = crate::test_support::creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 0.0));
@@ -8179,8 +8219,8 @@ mod tests {
     fn set_get_combat_state_0x0065dd60_leave_a_non_creature_alone() {
         use crate::ObjectType;
         use crate::script_commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -8411,8 +8451,8 @@ mod tests {
     #[test]
     fn get_creature_treasure_category_0x0065f430_a_creature_answers_its_category() {
         use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
@@ -8428,8 +8468,8 @@ mod tests {
     fn get_creature_treasure_category_0x0065f430_answers_0_for_a_non_creature() {
         use crate::ObjectType;
         use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
@@ -8449,8 +8489,8 @@ mod tests {
     #[test]
     fn get_creature_treasure_category_0x0065f430_an_id_naming_nothing_answers_0() {
         use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let gone = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
@@ -8469,8 +8509,8 @@ mod tests {
     #[test]
     fn get_creature_treasure_category_0x0065f430_a_creature_without_one_answers_0() {
         use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
@@ -8482,10 +8522,10 @@ mod tests {
     /// +0x50, 0x006A3656), answered as stored; `GetCreatureGender` (0x0065A400) reads it.
     #[test]
     fn get_gender_0x006a3650_answers_the_stored_gender() {
-        use crate::interface::portrait::GENDER_FEMALE;
+        use crate::gui::portrait::GENDER_FEMALE;
+        use crate::scripting::commands::GET_CREATURE_GENDER;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::commands::GET_CREATURE_GENDER;
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let woman = creature(&mut w, area, 0, Vec3::ZERO);
@@ -8500,10 +8540,10 @@ mod tests {
     /// appearance (CAppearance::SetGender, called at 0x0065A52F) and the getter reads the new value.
     #[test]
     fn get_gender_0x006a3650_follows_set_creature_gender() {
-        use crate::interface::portrait::GENDER_FEMALE;
+        use crate::gui::portrait::GENDER_FEMALE;
+        use crate::scripting::commands::{GET_CREATURE_GENDER, SET_CREATURE_GENDER};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::commands::{GET_CREATURE_GENDER, SET_CREATURE_GENDER};
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
@@ -8518,10 +8558,10 @@ mod tests {
     /// rebuild (no stuck projectiles let go, no LOD class filed) and the talk tables untouched, even for the leader.
     #[test]
     fn set_creature_gender_0x0065a470_the_held_gender_does_nothing() {
-        use crate::interface::portrait::GENDER_FEMALE;
+        use crate::gui::portrait::GENDER_FEMALE;
+        use crate::scripting::commands::SET_CREATURE_GENDER;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::vm::commands::SET_CREATURE_GENDER;
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, _) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().state.insert("gender", GENDER_FEMALE);
@@ -8536,9 +8576,9 @@ mod tests {
     /// kept, 0 and 4 stored as 1.
     #[test]
     fn set_creature_gender_0x0065a470_stores_the_gender_clamped() {
+        use crate::scripting::commands::SET_CREATURE_GENDER;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::commands::SET_CREATURE_GENDER;
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
@@ -8552,9 +8592,9 @@ mod tests {
     /// stored.
     #[test]
     fn set_creature_gender_0x0065a470_leaves_a_thing_not_a_creature() {
+        use crate::scripting::commands::SET_CREATURE_GENDER;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::vm::commands::SET_CREATURE_GENDER;
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -8566,7 +8606,7 @@ mod tests {
             &mut w,
             hero,
             SET_CREATURE_GENDER,
-            &[O(crate::vm::value::OBJECT_INVALID), I(2)],
+            &[O(crate::scripting::value::OBJECT_INVALID), I(2)],
         );
         assert!(w.unstuck.is_empty());
         assert_eq!(w.party_state.talk_female, None);
@@ -8576,9 +8616,9 @@ mod tests {
     /// nothing is pushed (the return at 0x0065A573).
     #[test]
     fn set_creature_gender_0x0065a470_pops_the_object_then_the_integer_and_pushes_nothing() {
+        use crate::scripting::commands::SET_CREATURE_GENDER;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::commands::SET_CREATURE_GENDER;
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
@@ -8591,9 +8631,9 @@ mod tests {
     /// go (0x006C15AA).
     #[test]
     fn set_creature_gender_0x0065a470_another_gender_rebuilds_changed() {
+        use crate::scripting::commands::SET_CREATURE_GENDER;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::commands::SET_CREATURE_GENDER;
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
@@ -8609,9 +8649,9 @@ mod tests {
     /// projectile let go.
     #[test]
     fn set_creature_gender_0x0065a470_a_number_clamped_to_the_held_gender_rebuilds_unchanged() {
+        use crate::scripting::commands::SET_CREATURE_GENDER;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::commands::SET_CREATURE_GENDER;
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
@@ -8627,10 +8667,10 @@ mod tests {
     /// female for 2 (0x006A68FD); a creature that is not the leader leaves them (JNZ at 0x006A68F5).
     #[test]
     fn set_gender_0x006a68c0_orders_the_talk_tables_for_the_leader_alone() {
-        use crate::interface::portrait::GENDER_FEMALE;
+        use crate::gui::portrait::GENDER_FEMALE;
+        use crate::scripting::commands::SET_CREATURE_GENDER;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::vm::commands::SET_CREATURE_GENDER;
-        use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
@@ -8725,8 +8765,8 @@ mod tests {
 mod hands {
     use super::*;
     use crate::combat::tests::call;
-    use crate::vm::commands::GET_WEAPONS_UNSHEATHED_STATUS;
-    use crate::vm::value::Value::{Int as I, Object as O};
+    use crate::scripting::commands::GET_WEAPONS_UNSHEATHED_STATUS;
+    use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::world::World;
 
     fn creature(record: i32) -> (World, u32) {
@@ -8749,7 +8789,10 @@ mod hands {
     fn combat_data_0x007c37a0_starts_out_of_combat() {
         let (mut w, c) = made();
         assert!(!crate::approach::is_in_combat(&w, c));
-        assert_eq!(call(&mut w, c, crate::vm::commands::GET_COMBAT_STATE, &[O(c)]), [I(0)]);
+        assert_eq!(
+            call(&mut w, c, crate::scripting::commands::GET_COMBAT_STATE, &[O(c)]),
+            [I(0)]
+        );
     }
 
     /// `CCCombatData::CCCombatData` (0x007C37A0): the attack target +4 is -1 (0x007C37FB), none.
@@ -8801,7 +8844,10 @@ mod hands {
     fn combat_data_0x007c37a0_starts_with_no_weapon_style() {
         let (mut w, c) = made();
         assert_eq!(weapon_style(w.get(c).unwrap()), 0);
-        assert_eq!(call(&mut w, c, crate::vm::commands::GET_WEAPON_STYLE, &[O(c)]), [I(0)]);
+        assert_eq!(
+            call(&mut w, c, crate::scripting::commands::GET_WEAPON_STYLE, &[O(c)]),
+            [I(0)]
+        );
     }
 
     /// `CCCombatData::CCCombatData` (0x007C37A0): the aim loop time +0x60 and the attack time +0x64 are 0 (0x007C380E,

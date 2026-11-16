@@ -1,0 +1,35 @@
+//! What the renderer is told: emitters, lights, shadows, the frame's effects, materials, scene objects.
+
+pub mod cloth_wind;
+pub mod display_gamma;
+pub mod effect_light;
+pub mod emitter;
+pub mod emitter_update;
+pub mod frame_effects;
+pub mod frame_target;
+pub mod geodesic;
+pub mod gore;
+pub mod light;
+pub mod light_camera;
+pub mod light_choice;
+pub mod light_group;
+pub mod material_instance;
+pub mod mesh_particle;
+pub mod model_node;
+pub mod particle_orientation;
+pub mod particle_pull;
+pub mod pillarbox;
+pub mod random_wave;
+pub mod remote_material;
+pub mod scene_object;
+pub mod screenshot;
+pub mod selection_ring;
+pub mod shadow_maps;
+pub mod shadow_partition;
+pub mod speedtree_wind;
+pub mod splat_object_vertex_pool;
+pub mod texture_manager;
+pub mod tree_lod;
+pub mod vignette;
+pub mod visual_effect;
+pub mod weapon_trail;

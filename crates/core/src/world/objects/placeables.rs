@@ -4,7 +4,7 @@ use super::{PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, PLACEABLE_TRANSITION};
 use crate::math::Mat4;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::vm::functions::Functions;
+use crate::scripting::functions::Functions;
 use crate::world::ObjectType;
 
 impl Functions<'_> {
@@ -529,7 +529,10 @@ impl Functions<'_> {
             .unwrap_or(0);
         let base_item = self.item(item).map_or(0, |i| i.base_item);
         // Its own area (`GetArea`); the start takes the controlled creature's where that is none (`add_projectile`).
-        let area = self.world.get(o).map_or(crate::vm::value::OBJECT_INVALID, |p| p.area);
+        let area = self
+            .world
+            .get(o)
+            .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.area);
         // The constructor's source: nothing here writes it; the start hangs the model on its owner's hold node
         // (`AttachToHoldNode` 0x007E6F70, the host's).
         let source = crate::effects::projectiles::CONSTRUCTED_SOURCE;
@@ -1080,7 +1083,13 @@ mod rules {
 
     /// An item of base 1, stack 1, with no ability (200000, the shipped items' none), held by no one.
     fn loose_item(w: &mut World) -> u32 {
-        let id = w.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
+        let id = w.add(
+            ObjectType::Item,
+            "i",
+            "i",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
         let t = crate::items::ItemTemplate {
             base_item: 1,
             stack: 1,
@@ -1351,7 +1360,13 @@ mod rules {
 
     /// An item of a base item put in a placeable's inventory, at its end.
     fn give(w: &mut World, p: u32, base: i32) -> u32 {
-        let id = w.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
+        let id = w.add(
+            ObjectType::Item,
+            "i",
+            "i",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
         let t = crate::items::ItemTemplate {
             base_item: base,
             stack: 1,
@@ -1492,8 +1507,8 @@ mod rules {
         give(&mut w, p, 9);
         let id = load(&mut w, &data, p).unwrap();
         assert!(!shot(&w, id).launched);
-        assert_eq!(shot(&w, id).target, crate::vm::value::OBJECT_INVALID);
-        assert_eq!(shot(&w, id).event_target, crate::vm::value::OBJECT_INVALID);
+        assert_eq!(shot(&w, id).target, crate::scripting::value::OBJECT_INVALID);
+        assert_eq!(shot(&w, id).event_target, crate::scripting::value::OBJECT_INVALID);
         let at = w.get(id).unwrap().position;
         for _ in 0..3 {
             w.now += 0.5;
@@ -2936,7 +2951,7 @@ mod placeable_rule_tests {
         call_with(
             &mut w,
             SET_PLACEABLE_STATE,
-            &[Value::Object(crate::vm::value::OBJECT_INVALID), Value::Int(1)],
+            &[Value::Object(crate::scripting::value::OBJECT_INVALID), Value::Int(1)],
         );
         assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_STATE));
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(2)]);

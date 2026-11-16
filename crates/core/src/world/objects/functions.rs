@@ -5,7 +5,7 @@ use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::effects::EFFECT;
 use crate::math::Vec3;
-use crate::vm::commands::{
+use crate::scripting::commands::{
     BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, CLEAR_AMBIENT_DIALOGS, CREATE_OBJECT,
     DEPRECATED_GET_MAX_HEALTH, DESTROY_OBJECT, DIALOG_IS_AMBIENT, DO_AREA_TRANSITION, FILTER_OBJECTS_IN_SHAPE,
     GET_ANGLE_BETWEEN_OBJECTS, GET_AOE_FLAGS, GET_CLUSTER_CENTER, GET_CONVERSATION_ENTRY_PARAMETER,
@@ -25,9 +25,9 @@ use crate::vm::commands::{
     SET_PLOT_ACTIONS_ENABLED, SET_PLOT_GIVER, SET_POSITION, SET_TAG, SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
 };
 
-use crate::vm::functions::Functions;
-use crate::vm::machine::Machine;
-use crate::vm::value::{Engine, OBJECT_INVALID, Value};
+use crate::scripting::functions::Functions;
+use crate::scripting::machine::Machine;
+use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::{EngineData, ObjectType, World};
 use std::sync::Arc;
 
@@ -178,7 +178,7 @@ impl Functions<'_> {
     /// 0x007A1920): an instant visual is never kept, so it goes to the host to play once (`World::instant_visuals`). The
     /// host calls this where its clip raises the event.
     pub fn anim_event_vfx_instant(&mut self, object: u32, text: &str) {
-        let row = crate::vm::strings::wcstol(text);
+        let row = crate::scripting::strings::wcstol(text);
         if row == 0 || self.world.get_model_lod_level(object) > VFX_INSTANT_LAST_MODEL_LEVEL {
             return;
         }
@@ -1258,7 +1258,7 @@ impl Functions<'_> {
                 // (0x00657BFC) does not find.
                 let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 if let Some(o) = self.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
-                    crate::vm::functions::store(&mut o.locals.resources, name, r, declared_first);
+                    crate::scripting::functions::store(&mut o.locals.resources, name, r, declared_first);
                 }
             }
             // Locals of type location, player and item property (a location's: `ScriptBackend::ForScript_GetLocalLocation`
@@ -1296,7 +1296,7 @@ impl Functions<'_> {
                 // (0x00656E1B) does not find.
                 let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 if let Some(o) = self.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
-                    crate::vm::functions::store(&mut o.locals.locations, name, l, declared_first);
+                    crate::scripting::functions::store(&mut o.locals.locations, name, l, declared_first);
                 }
             }
             // A player and an item property are kept as the handles given (no player or item
@@ -1458,7 +1458,7 @@ impl World {
         };
         command.set_flag(0, reachable);
         // Override -1: commands.gda's add behaviour of the jump's row, read through `data` as QueueCommand reads it (0x0073CD10).
-        let mut f = crate::vm::functions::Functions::new(self);
+        let mut f = crate::scripting::functions::Functions::new(self);
         f.data = data;
         crate::commands::queue::queue_new_command(&mut f, object, command, -1, front)
     }
@@ -1537,7 +1537,7 @@ impl World {
             // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two: run
             // here with the tables, else asked of the holder for the host to run with them.
             if data.is_some() {
-                let mut f = crate::vm::functions::Functions::new(self);
+                let mut f = crate::scripting::functions::Functions::new(self);
                 f.data = data;
                 f.remove_sync_effects(o);
             } else {
@@ -1601,7 +1601,7 @@ impl World {
         let Some(at) = self.get(o).map(|x| x.position) else {
             return;
         };
-        let mut f = crate::vm::functions::Functions::new(self);
+        let mut f = crate::scripting::functions::Functions::new(self);
         f.data = data;
         let landed = f.snap_placement_forced(o, at);
         if landed == at {
@@ -2961,7 +2961,7 @@ mod tests {
         crate::test_support::call(
             w,
             caller,
-            crate::vm::commands::DEPRECATED_GET_MAX_HEALTH,
+            crate::scripting::commands::DEPRECATED_GET_MAX_HEALTH,
             &[Value::Object(p)],
         )
     }
@@ -3875,8 +3875,8 @@ mod set_location_position_tests {
     use crate::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
     use crate::script_commands::SET_LOCATION_POSITION;
+    use crate::scripting::value::Engine;
     use crate::test_support::{call_counted, world};
-    use crate::vm::value::Engine;
     use crate::world::EngineData;
     use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
     use std::sync::Arc;
@@ -4029,8 +4029,8 @@ mod set_location_facing_tests {
     use crate::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
     use crate::script_commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_FACING};
+    use crate::scripting::value::Engine;
     use crate::test_support::{call, world};
-    use crate::vm::value::Engine;
     use crate::world::EngineData;
     use crate::{Functions, Machine, OBJECT_INVALID, Op, Script, Value, World};
     use std::sync::Arc;
@@ -4158,8 +4158,8 @@ mod get_orientation_from_location_tests {
     use crate::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
     use crate::script_commands::GET_ORIENTATION_FROM_LOCATION;
+    use crate::scripting::value::Engine;
     use crate::test_support::{call, world};
-    use crate::vm::value::Engine;
     use crate::world::EngineData;
     use crate::{Functions, Machine, Op, Script, Value, World};
     use std::sync::Arc;
@@ -4258,8 +4258,8 @@ mod set_location_orientation_tests {
     use crate::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
     use crate::script_commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_ORIENTATION};
+    use crate::scripting::value::Engine;
     use crate::test_support::{call, call_counted, world};
-    use crate::vm::value::Engine;
     use crate::world::EngineData;
     use crate::{Functions, Machine, OBJECT_INVALID, Op, Script, Value, World};
     use std::sync::Arc;
@@ -4524,8 +4524,8 @@ mod get_local_location_tests {
     use crate::script_commands::{
         GET_FACING_FROM_LOCATION, GET_LOCAL_LOCATION, SET_LOCAL_LOCATION, SET_LOCATION_POSITION,
     };
+    use crate::scripting::value::Engine;
     use crate::test_support::{call, call_counted, creature, world};
-    use crate::vm::value::Engine;
     use crate::world::EngineData;
     use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
     use std::sync::Arc;
@@ -4976,7 +4976,7 @@ mod reactivate_hostiles_tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::party::select(&mut crate::vm::functions::Functions::new(&mut w), hero, false);
+        crate::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         (w, area)
     }
 
@@ -5093,7 +5093,7 @@ mod deactivate_hostiles_tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::party::select(&mut crate::vm::functions::Functions::new(&mut w), hero, false);
+        crate::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         (w, area)
     }
 
@@ -5673,7 +5673,7 @@ mod set_active_tests {
         let held = |w: &World| w.get(c).unwrap().effects.iter().map(|e| e.id).collect::<Vec<_>>();
         let rows = SyncRows;
         let set = |w: &mut World, active: bool| {
-            let mut f = crate::vm::functions::Functions::new(w);
+            let mut f = crate::scripting::functions::Functions::new(w);
             f.data = Some(&rows);
             f.set_active(c, active);
         };
@@ -5761,7 +5761,7 @@ mod creature_set_active_tests {
 
     /// The creature's slot 0x140 with the host's tables, as a script's SetObjectActive calls it.
     fn set(w: &mut World, host: &Ground, c: u32, active: bool) {
-        let mut f = crate::vm::functions::Functions::new(w);
+        let mut f = crate::scripting::functions::Functions::new(w);
         f.data = Some(host);
         f.set_active(c, active);
     }
@@ -5986,7 +5986,7 @@ mod creature_set_active_tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        let mut f = crate::vm::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
         f.data = Some(&host);
         machine.run(&script, &mut f).unwrap();
         drop(f);
@@ -6001,11 +6001,11 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_a_deactivation_destroys_the_controller() {
         let (mut w, area) = world();
         let c = alive(&mut w, area);
-        assert!(crate::vm::functions::Functions::new(&mut w).has_controller(c));
+        assert!(crate::scripting::functions::Functions::new(&mut w).has_controller(c));
         w.set_active(c, false);
-        assert!(!crate::vm::functions::Functions::new(&mut w).has_controller(c));
+        assert!(!crate::scripting::functions::Functions::new(&mut w).has_controller(c));
         w.set_active(c, true);
-        assert!(crate::vm::functions::Functions::new(&mut w).has_controller(c));
+        assert!(crate::scripting::functions::Functions::new(&mut w).has_controller(c));
     }
 }
 
@@ -6017,8 +6017,8 @@ mod get_local_player_tests {
     use super::{NO_TABLE_PLAYER, PLAYER};
     use crate::math::Vec3;
     use crate::script_commands::GET_LOCAL_PLAYER;
+    use crate::scripting::value::Engine;
     use crate::test_support::{call, creature, world};
-    use crate::vm::value::Engine;
     use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
     use std::sync::Arc;
 
@@ -6180,8 +6180,8 @@ mod set_local_player_tests {
     use super::PLAYER;
     use crate::math::Vec3;
     use crate::script_commands::{GET_LOCAL_PLAYER, SET_LOCAL_PLAYER};
+    use crate::scripting::value::Engine;
     use crate::test_support::{call, creature, world};
-    use crate::vm::value::Engine;
     use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
     use std::sync::Arc;
 
@@ -6219,7 +6219,7 @@ mod set_local_player_tests {
         object: Value,
         name: Value,
         value: Value,
-    ) -> (Result<(), crate::vm::machine::Error>, Vec<Value>) {
+    ) -> (Result<(), crate::scripting::machine::Error>, Vec<Value>) {
         let ops = vec![
             Op::Const(Value::Int(5)),
             Op::Const(value),
@@ -8128,7 +8128,7 @@ mod get_m2da_rows_tests {
             vectors,
             ..crate::effects::EffectData::default()
         }));
-        Value::Engine(crate::vm::value::Engine {
+        Value::Engine(crate::scripting::value::Engine {
             kind: crate::effects::EFFECT,
             id,
         })
@@ -8158,7 +8158,7 @@ mod get_m2da_rows_tests {
         let (ok, stack) = get_visual_effect_location_run(w, effect);
         assert!(ok);
         match &stack[..] {
-            [Value::Int(7), Value::Engine(crate::vm::value::Engine { id, .. })] => match w.engine(*id) {
+            [Value::Int(7), Value::Engine(crate::scripting::value::Engine { id, .. })] => match w.engine(*id) {
                 Some(crate::world::EngineData::Location(l)) => *l,
                 d => panic!("{d:?}"),
             },
@@ -8296,7 +8296,7 @@ mod get_m2da_rows_tests {
         assert!(ok);
         assert!(matches!(
             &stack[..],
-            [Value::Int(7), Value::Engine(crate::vm::value::Engine { kind, .. })] if *kind == crate::commands::LOCATION
+            [Value::Int(7), Value::Engine(crate::scripting::value::Engine { kind, .. })] if *kind == crate::commands::LOCATION
         ));
         let (ok, _) = get_visual_effect_location_run(&mut w, Value::Int(1));
         assert!(!ok);

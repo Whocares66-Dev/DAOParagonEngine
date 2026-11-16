@@ -9,8 +9,8 @@
 //! engine does with an update beyond the codex itself is returned, not done: the alert (`Notifications::AddCodexAlert`
 //! 0x00629D00, dropped in game mode 9, the loading mode; `AddUberCodexAlert` 0x006290E0) belongs to the host's interface.
 
-use crate::vm::events::{EventData, Queued};
-use crate::vm::functions::Functions;
+use crate::scripting::events::{EventData, Queued};
+use crate::scripting::functions::Functions;
 
 /// The event `UpdateCodexEntry` queues to the module (the type stored at CScriptEvent +0, 0x006F45xx: 100), string 0 the entry's
 /// resref, int 0 whether it was just unlocked, int 1 its name's strref and int 2 the text's.

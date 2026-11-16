@@ -438,7 +438,7 @@ impl WorldIds {
     /// when the pool is full (the exe's -1). An id of -1 ([`crate::vm::value::OBJECT_INVALID`]) is none asked for
     /// (`CMP EAX, -0x1` at 0x004D6626), as `AddObject` passes its caller's id through to `AddObjectWithId` unchanged.
     pub fn take(&mut self, asked: Option<u32>, exists: impl Fn(u32) -> bool) -> Option<u32> {
-        let asked = asked.filter(|&id| id != crate::vm::value::OBJECT_INVALID);
+        let asked = asked.filter(|&id| id != crate::scripting::value::OBJECT_INVALID);
         let pool = match asked {
             Some(id) => {
                 let pool = self.pool_of(id);
@@ -1133,7 +1133,7 @@ mod tests {
         let ids = WorldIds::default();
         assert_eq!(ids.pool_of(0x8000_0000), 2);
         assert_eq!(ids.pool_of(0xFFFF_FFFE), 2);
-        assert_ne!(ids.pool_of(crate::vm::value::OBJECT_INVALID), 2);
+        assert_ne!(ids.pool_of(crate::scripting::value::OBJECT_INVALID), 2);
     }
 
     /// `IdPool::IdPool` (0x004D5920): each pool starts unwrapped with its cursor one below its base, so the first id it hands
@@ -1153,7 +1153,7 @@ mod tests {
     /// takes the first pool's next free id like `None`, and no pool's cursor moves to -1.
     #[test]
     fn world_database_add_object_0x004d6760_minus_one_asks_for_no_id() {
-        let invalid = crate::vm::value::OBJECT_INVALID;
+        let invalid = crate::scripting::value::OBJECT_INVALID;
         let mut ids = WorldIds::default();
         assert_eq!(ids.take(Some(invalid), |_| false), Some(1));
         assert_eq!(ids.take(Some(invalid), |_| false), Some(2));
@@ -1238,7 +1238,10 @@ mod tests {
     fn world_database_add_object_with_id_0x004d6610_no_id_asked_takes_the_first_pools_next() {
         let mut ids = WorldIds::default();
         assert_eq!(ids.take(None, |_| false), Some(1));
-        assert_eq!(ids.take(Some(crate::vm::value::OBJECT_INVALID), |_| false), Some(2));
+        assert_eq!(
+            ids.take(Some(crate::scripting::value::OBJECT_INVALID), |_| false),
+            Some(2)
+        );
         assert_eq!(ids.cursors(), [2, 0x3FFF_FFFF, 0x7FFF_FFFF]);
     }
 

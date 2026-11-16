@@ -1,6 +1,6 @@
 //! The plot actions control: the actions offered on screen, by set and state.
 
-use crate::vm::functions::Functions;
+use crate::scripting::functions::Functions;
 use std::collections::HashMap;
 
 /// The plot actions control (ArmyControl, 0x006FD5C2): which set it shows (0 hides it), whether the player can use it
@@ -239,8 +239,8 @@ pub const USE_PLOT_ACTION: i32 = 0x44;
 /// The event a click on plot action `id` sends (`ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480): made by the
 /// controlled creature (its object id, the attribute at creature+4, set at 0x006FC535), int 0 the action's id, the target
 /// (+0x28) left invalid from the constructor. The caller delivers it at once to the creature's area (creature+0x254).
-pub fn use_plot_action_event(controlled: u32, id: i32) -> crate::vm::events::EventData {
-    let mut e = crate::vm::events::EventData::new(USE_PLOT_ACTION);
+pub fn use_plot_action_event(controlled: u32, id: i32) -> crate::scripting::events::EventData {
+    let mut e = crate::scripting::events::EventData::new(USE_PLOT_ACTION);
     e.creator = controlled;
     e.ints = vec![id];
     e
@@ -253,7 +253,7 @@ pub fn use_plot_action_event(controlled: u32, id: i32) -> crate::vm::events::Eve
 pub fn handle_message_use_plot_action_message(
     world: &crate::world::World,
     slot: usize,
-) -> Option<(u32, crate::vm::events::EventData)> {
+) -> Option<(u32, crate::scripting::events::EventData)> {
     let controlled = crate::party::controlled(world);
     let area = world.get(controlled)?.area;
     let id = world.plot_actions.shown.get(slot).copied().filter(|&id| id != 0)?;
@@ -306,7 +306,7 @@ impl Functions<'_> {
             if c.remaining != 0.0 {
                 continue;
             }
-            let mut e = crate::vm::events::EventData::new(c.event);
+            let mut e = crate::scripting::events::EventData::new(c.event);
             e.creator = controlled;
             e.ints = vec![id];
             let script = c.script.clone();
@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn set_plot_action_set_0x006fdb40_the_script_command_lists_the_loaded_table() {
         use crate::Value::Int as I;
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let (mut w, _, _) = army();
         w.plot_actions = PlotActions::default();
         w.plot_actions.read_from_save(4, 1, 0, None);
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn set_plot_action_set_0x006658e0_pops_one_int_and_pushes_nothing() {
         use crate::Value::Int as I;
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let run = |w: &mut crate::world::World, top: crate::Value| {
             let ops = vec![
                 Op::Const(I(9)),
@@ -506,7 +506,7 @@ mod tests {
 
     /// `SETPLOTACTIONSENABLED` (0x00665930) run over `w` with 9 under `top`: whether the call succeeded and the stack after.
     fn run_set_plot_actions_enabled(w: &mut crate::world::World, top: crate::Value) -> (bool, Vec<crate::Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let ops = vec![
             Op::Const(crate::Value::Int(9)),
             Op::Const(top),
@@ -585,7 +585,7 @@ mod tests {
     /// `ArmyControl.Enabled`, of a view made from the control after the call, answers 0 and then 1.
     #[test]
     fn set_plot_actions_enabled_0x006fc450_its_readers_see_the_flag_at_once() {
-        use crate::interface::panels::army::{ArmyView, get};
+        use crate::gui::panels::army::{ArmyView, get};
         let enabled = |w: &crate::world::World| {
             let view = ArmyView {
                 enabled: w.plot_actions.enabled,
@@ -603,7 +603,7 @@ mod tests {
     /// `SETPLOTACTIONSTATE` (0x00665980) run over `w` with `pushed` on the stack, the last pushed on top: whether the call
     /// succeeded and the stack after.
     fn run_set_plot_action_state(w: &mut crate::world::World, pushed: &[crate::Value]) -> (bool, Vec<crate::Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: crate::script_commands::SET_PLOT_ACTION_STATE,
@@ -689,7 +689,7 @@ mod tests {
     /// `SETPLOTACTIONCOUNT` (0x00665A50) run over `w` with `pushed` on the stack, the last pushed on top: whether the call
     /// succeeded and the stack after.
     fn run_set_plot_action_count(w: &mut crate::world::World, pushed: &[crate::Value]) -> (bool, Vec<crate::Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: crate::script_commands::SET_PLOT_ACTION_COUNT,
@@ -908,7 +908,7 @@ mod tests {
         pushed: &[crate::Value],
         data: Option<&Defines>,
     ) -> (bool, Vec<crate::Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: crate::script_commands::GET_PLOT_ACTION_COUNT,
@@ -993,7 +993,7 @@ mod tests {
         pushed: &[crate::Value],
         data: Option<&Defines>,
     ) -> (bool, Vec<crate::Value>) {
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: crate::script_commands::GET_PLOT_ACTION_STATE,
@@ -1246,7 +1246,7 @@ mod tests {
     #[test]
     fn load_army_infos_from_gda_0x006fda30_the_scripts_see_the_loaded_list() {
         use crate::Value::{Int as I, Object as O, String as S};
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let (mut w, _, target) = army();
         w.plot_actions = PlotActions::default();
         let defines = Defines(vec![(Some(4), Some(1))]);
@@ -1485,7 +1485,7 @@ mod tests {
     #[test]
     fn set_plot_action_cooldown_0x006fcf40_the_caller_is_the_scripts() {
         use crate::Value::{Float as F, Int as I, Object as O, String as S};
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let (mut w, hero, target) = army();
         let ops = vec![
             Op::Const(S("named".into())),
@@ -1567,7 +1567,7 @@ mod tests {
     #[test]
     fn set_plot_action_cooldown_0x00665b20_a_wrong_type_fails_and_sets_nothing() {
         use crate::Value::{Int as I, Object as O, String as S};
-        use crate::vm::machine::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         let (mut w, hero, target) = army();
         // The seconds given as an int: StackPopFloat (0x00665B7B) fails.
         let ops = vec![
@@ -1697,35 +1697,35 @@ mod tests {
     }
 
     /// The events waiting (a world with no script runner has `DeliverNow`'s event queued, due now).
-    fn queued(w: &crate::world::World) -> Vec<crate::vm::events::Queued> {
+    fn queued(w: &crate::world::World) -> Vec<crate::scripting::events::Queued> {
         w.pending_events().into_iter().map(|(_, q)| q.clone()).collect()
     }
 
     /// Scripts by name, each ending in a return.
     #[derive(Default)]
-    struct Table(HashMap<String, std::sync::Arc<crate::vm::machine::Script>>);
+    struct Table(HashMap<String, std::sync::Arc<crate::scripting::machine::Script>>);
 
     impl Table {
-        fn with(mut self, name: &str, mut ops: Vec<crate::vm::machine::Op>) -> Self {
-            ops.push(crate::vm::machine::Op::Retn);
+        fn with(mut self, name: &str, mut ops: Vec<crate::scripting::machine::Op>) -> Self {
+            ops.push(crate::scripting::machine::Op::Retn);
             self.0.insert(
                 name.into(),
-                std::sync::Arc::new(crate::vm::machine::Script::assemble(name, ops)),
+                std::sync::Arc::new(crate::scripting::machine::Script::assemble(name, ops)),
             );
             self
         }
     }
 
     impl crate::Scripts for Table {
-        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
             self.0.get(name).cloned()
         }
     }
 
     /// `SetLocalInt(object, name, value)` (64).
-    fn set_int(object: u32, name: &str, value: i32) -> Vec<crate::vm::machine::Op> {
+    fn set_int(object: u32, name: &str, value: i32) -> Vec<crate::scripting::machine::Op> {
         use crate::Value::{Int as I, Object as O, String as S};
-        use crate::vm::machine::Op;
+        use crate::scripting::machine::Op;
         vec![
             Op::Const(I(value)),
             Op::Const(S(name.into())),
@@ -1850,7 +1850,7 @@ mod tests {
         assert_eq!(q.event.kind, 1001);
         assert_eq!(q.event.creator, hero);
         assert_eq!(q.event.ints, [1]);
-        assert_eq!(q.event.target, crate::vm::value::OBJECT_INVALID);
+        assert_eq!(q.event.target, crate::scripting::value::OBJECT_INVALID);
     }
 
     /// 0x006FC9DC-0x006FC9EF: the cooldown's script is the event's own script (+0x2C), not its string 0; with none, none.
@@ -1902,7 +1902,7 @@ mod tests {
     #[test]
     fn update_cooldowns_0x006fc7b0_reads_the_list_again_after_each_event() {
         use crate::Value::Int as I;
-        use crate::vm::machine::Op;
+        use crate::scripting::machine::Op;
         let (mut w, _, target) = army();
         w.plot_actions.set_state(2, 1);
         assert_eq!(w.plot_actions.shown, [1, 2, 0, 0, 0]);

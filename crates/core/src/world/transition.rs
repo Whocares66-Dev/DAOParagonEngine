@@ -55,8 +55,8 @@ pub fn same_list(current: Option<&str>, target: Option<&str>) -> bool {
 /// The kind `ReadArrivalPoint` (0x006C7080) sets through the loading mode's slot +0x38 (`SetLoadKind`, 0x006C7337) for an area
 /// it finds the arrival in: the light loading (5, `PUSH 0x5` at 0x006C72AE, 0x006C7300, 0x006C7318) where the area is of the
 /// list in memory, the area list swap (4, `PUSH 0x4` at 0x006C732C) where its list is another or none is current.
-pub fn arrival_load_kind(same_list: bool) -> crate::interface::mode_effects::LoadKind {
-    use crate::interface::mode_effects::LoadKind;
+pub fn arrival_load_kind(same_list: bool) -> crate::gui::mode_effects::LoadKind {
+    use crate::gui::mode_effects::LoadKind;
     if same_list {
         LoadKind::LightLoading
     } else {
@@ -543,7 +543,7 @@ mod tests {
     /// the load active with the world map as its screen.
     #[test]
     fn update_area_transition_0x006c7380_the_arrival_sets_the_light_loading_or_the_swap() {
-        use crate::interface::mode_effects::LoadKind;
+        use crate::gui::mode_effects::LoadKind;
         assert_eq!(arrival_load_kind(true), LoadKind::LightLoading);
         assert_eq!(arrival_load_kind(false), LoadKind::AreaListSwap);
         for same in [true, false] {
@@ -573,7 +573,7 @@ mod tests {
 
     /// The kind `ReadArrivalPoint` sets for `target`, run as `UpdateAreaTransition` (0x006C7380) calls it.
     fn read_kind(w: &mut World, target: &str) -> i32 {
-        use crate::interface::mode_effects::LoadKind;
+        use crate::gui::mode_effects::LoadKind;
         let same = same_list(w.current_list(), w.list_of(target).as_deref());
         w.begin_loading(LoadKind::AreaTransition as i32);
         let failed = w.update_area_transition(target, |w| {
@@ -588,7 +588,7 @@ mod tests {
     /// `PUSH 0x4` at 0x006C732C) and the load goes on.
     #[test]
     fn read_arrival_point_0x006c71c3_an_area_of_another_list_sets_the_swap() {
-        use crate::interface::mode_effects::LoadKind;
+        use crate::gui::mode_effects::LoadKind;
         let mut w = in_list_l();
         assert_eq!(read_kind(&mut w, "d"), LoadKind::AreaListSwap as i32);
         assert!(w.interface.loading.active);
@@ -597,7 +597,7 @@ mod tests {
     /// 0x006C71DB (the module's area list, +0x2CC, null): with no list in memory any area sets the swap (4).
     #[test]
     fn read_arrival_point_0x006c71db_no_list_in_memory_sets_the_swap() {
-        use crate::interface::mode_effects::LoadKind;
+        use crate::gui::mode_effects::LoadKind;
         let mut w = World::default();
         w.set_area_lists([("b".to_string(), "l".to_string())]);
         assert_eq!(w.current_list(), None);
@@ -608,7 +608,7 @@ mod tests {
     /// whatever the case of its tag.
     #[test]
     fn read_arrival_point_0x006c72ae_an_area_of_the_list_in_memory_sets_the_light_loading() {
-        use crate::interface::mode_effects::LoadKind;
+        use crate::gui::mode_effects::LoadKind;
         let mut w = in_list_l();
         assert_eq!(read_kind(&mut w, "b"), LoadKind::LightLoading as i32);
         let mut w = in_list_l();
@@ -621,7 +621,7 @@ mod tests {
     /// (0x006C73AE), which ends the load.
     #[test]
     fn read_arrival_point_0x006c7246_the_area_the_party_is_in_answers_false_and_ends_the_load() {
-        use crate::interface::mode_effects::{LOAD_KIND_NO_ARRIVAL, LoadKind};
+        use crate::gui::mode_effects::{LOAD_KIND_NO_ARRIVAL, LoadKind};
         assert!(is_current_area(Some("a"), "A"));
         assert!(!is_current_area(Some("a"), "b"));
         let mut w = in_list_l();
@@ -635,7 +635,7 @@ mod tests {
     /// not a failure (no `FailLoad`: the load's error stays 0).
     #[test]
     fn read_arrival_point_0x006c7112_an_area_with_no_row_answers_false_and_sets_kind_1() {
-        use crate::interface::mode_effects::{LOAD_KIND_NO_ARRIVAL, LoadKind};
+        use crate::gui::mode_effects::{LOAD_KIND_NO_ARRIVAL, LoadKind};
         let mut w = in_list_l();
         w.begin_loading(LoadKind::AreaTransition as i32);
         let mut read = false;
@@ -945,9 +945,9 @@ mod tests {
     }
 
     /// The light loading's kind (`GameModeLoading::UpdateLightLoading` 0x006C8420, the routine of kind 5).
-    const LIGHT_LOADING: i32 = crate::interface::mode_effects::LoadKind::LightLoading as i32;
+    const LIGHT_LOADING: i32 = crate::gui::mode_effects::LoadKind::LightLoading as i32;
     /// The area load steps' kind, which the light loading's last step sets (0x006C8689).
-    const AREA_LOAD_STEPS: i32 = crate::interface::mode_effects::LoadKind::AreaLoadSteps as i32;
+    const AREA_LOAD_STEPS: i32 = crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32;
 
     /// `UpdateLightLoading` (0x006C8420) step 0xD: `PlaceParty` (CALL 0x006C8647) puts the controlled creature at the arrival
     /// point itself, facing the arrival's way.
@@ -1005,7 +1005,7 @@ mod tests {
     /// leaves the screen as it was.
     #[test]
     fn update_light_loading_0x006c8420_uses_the_world_map_as_the_screen() {
-        let transition = crate::interface::mode_effects::LoadKind::AreaTransition as i32;
+        let transition = crate::gui::mode_effects::LoadKind::AreaTransition as i32;
         for kind in [LIGHT_LOADING, transition] {
             let mut world = World::default();
             world.begin_loading(kind);
@@ -1389,7 +1389,7 @@ mod tests {
 #[cfg(test)]
 mod area_list_step_tests {
     use crate::math::Vec3;
-    use crate::{EffectData, Functions, ObjectType, World, world_update::update_step};
+    use crate::{EffectData, Functions, ObjectType, World, frame::update_step};
 
     /// A world with two areas of the list "l", the party in the first, the second holding a timed effect that is due.
     fn two_areas() -> (World, u32, u32) {
