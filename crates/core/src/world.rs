@@ -11968,6 +11968,29 @@ mod saved_tests {
         assert!(w.is_participant(b));
     }
 
+    /// `HasParticipant` (0x007F0930) asks `FindParticipant` (0x007EF400) alone, never the record's bound or marked state: a
+    /// participant is named once bound, and still once released (`ReleaseParticipant` 0x007F0790 leaves it listed, unbound
+    /// and marked), until its record is erased.
+    #[test]
+    fn has_participant_0x007f0930_names_a_listed_record_bound_or_released() {
+        use crate::conversation::participants::{Participants, admit, erase, let_go};
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        w.switch_mode(GameMode::Dialog, true);
+        let mut list = Participants::default();
+        admit(&mut w, &mut list, a);
+        assert!(w.is_participant(a));
+        assert!(list.bind_participant(a));
+        assert!(w.is_participant(a));
+        let released = list.release(a).expect("a bound record is released");
+        let_go(&mut w, &released);
+        assert_eq!(list.ids(), [a]);
+        assert!(w.is_participant(a));
+        let (_, erased) = list.remove_marked();
+        erase(&mut w, &erased);
+        assert!(!w.is_participant(a));
+    }
+
     /// `CCModule::SetNamedSlot` (0x00602650): the entry holds the tag and the object's id (0x006026CC), so the object is
     /// found by its tag once its tag is set.
     #[test]
