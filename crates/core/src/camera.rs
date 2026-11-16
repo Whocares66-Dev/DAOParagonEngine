@@ -882,6 +882,12 @@ impl Camera {
         };
     }
 
+    /// `CameraControllerExplore::IsPanDragging` (0x0076EF60): the middle button's grab is anchored, its anchor (+0xE0,
+    /// +0xE4) off the no-drag point (0x00BF4D84, 0x00BF4D88), which [`Camera::grab`] keeps as none.
+    pub fn is_pan_dragging(&self) -> bool {
+        self.grab.is_some()
+    }
+
     /// `ClearPan` (0x0076EC00): no pan. It writes the drag offset (+0xF0..+0xF8) and the pan (+0x100..+0x108) and nothing
     /// else (0x0076EC02..0x0076EC20): the frame's asked pan is an argument of `TacticalStep`, not state it could drop
     /// ([`Camera::pan_wanted`]), and a grab keeps the pixel it began at (+0xE0, +0xE4), its pan of then being the zero it
@@ -4695,6 +4701,67 @@ mod tests {
         assert_eq!(game.grab.map(|g| g.0), Some(GRAB_PIXEL));
         game.player_pan_drag([5, 5], [1, 1], |p| Some(Vec2::new(p[0] as f32, p[1] as f32)));
         assert_eq!(game.grab.map(|g| g.0), Some(GRAB_PIXEL));
+    }
+
+    /// `IsPanDragging` 0x0076EF60 (0x0076EF7C): with the anchor at the no-drag point, no grab, the pan is not dragging.
+    #[test]
+    fn is_pan_dragging_0x0076ef60_no_grab_is_not_dragging() {
+        assert!(!Camera::default().is_pan_dragging());
+        assert!(
+            !Camera {
+                grab: None,
+                ..tactical_camera()
+            }
+            .is_pan_dragging()
+        );
+    }
+
+    /// `IsPanDragging` 0x0076EF60 (the JNZs at 0x0076EF6C, 0x0076EF7A): a grab anchored at any pixel is dragging, the
+    /// window's corner and a held pan of nothing too.
+    #[test]
+    fn is_pan_dragging_0x0076ef60_an_anchored_grab_is_dragging() {
+        for anchor in [GRAB_PIXEL, [0, 0], [0, 7], [7, 0]] {
+            let game = Camera {
+                grab: Some((anchor, Vec2::ZERO)),
+                ..tactical_camera()
+            };
+            assert!(game.is_pan_dragging(), "anchor {anchor:?}");
+        }
+    }
+
+    /// `IsPanDragging` 0x0076EF60 follows the anchor `PlayerPan` and `KeepInView` leave: a still mouse anchors nothing
+    /// (0x00770497), a drag anchors the grab (0x007705BD..0x007705D0), and `KeepInView` puts the anchor back to the no-drag
+    /// point (0x00770BFE..0x00770C21).
+    #[test]
+    fn is_pan_dragging_0x0076ef60_follows_player_pan_and_keep_in_view() {
+        let mut game = Camera {
+            pan: Vec2::new(1.0, 0.0),
+            ..tactical_camera()
+        };
+        let ground = |p: [i32; 2]| Some(Vec2::new(p[0] as f32, p[1] as f32));
+        game.player_pan_drag([5, 5], [0, 0], ground);
+        assert!(!game.is_pan_dragging());
+        game.player_pan_drag([5, 5], [1, 1], ground);
+        assert!(game.is_pan_dragging());
+        // The next frame asks no pan, so `TacticalStep` runs `KeepInView`.
+        game.pan_wanted = None;
+        let game = keep_in_view_step(game);
+        assert!(!game.is_pan_dragging());
+    }
+
+    /// `IsPanDragging` 0x0076EF60 only reads (0x0076EF60..0x0076EF96): the grab's anchor and held pan are as they were.
+    #[test]
+    fn is_pan_dragging_0x0076ef60_changes_nothing() {
+        let grab = Some((GRAB_PIXEL, Vec2::new(2.0, 3.0)));
+        let game = Camera {
+            grab,
+            pan: Vec2::new(1.0, 1.0),
+            ..tactical_camera()
+        };
+        assert!(game.is_pan_dragging());
+        assert!(game.is_pan_dragging());
+        assert_eq!(game.grab, grab);
+        assert_eq!(game.pan, Vec2::new(1.0, 1.0));
     }
 
     /// `KeepInView` 0x00770BB0: with no hostile target in the centre and the creature on the screen (0x00770E72) the pan

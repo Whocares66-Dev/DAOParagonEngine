@@ -108,9 +108,9 @@ impl GameCamera {
             .map(|(eye, focus)| (eye.glam(), focus.glam()))
     }
 
-    /// The middle button's grab of the tactical view is under way.
+    /// The middle button's grab of the tactical view is under way ([`CameraState::is_pan_dragging`], 0x0076EF60).
     pub fn grabbing(&self) -> bool {
-        self.grab.is_some()
+        self.is_pan_dragging()
     }
 }
 
