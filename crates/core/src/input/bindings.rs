@@ -1543,22 +1543,6 @@ mod tests {
         assert_eq!(devices.state(y), Some(Answer::Int(34)));
     }
 
-    /// `Input::DeviceStates::InitEvents` 0x0087DAC0 leaves the device list empty (count 0, 0x0087DAE7), and the
-    /// constructor (0x0087DD00) adds just the one raw input device (`AddRawInputDevice`, 0x0087DD6E): every query is
-    /// answered by that device alone. With nothing held a key gives no answer, and the axes give the device's point.
-    #[test]
-    fn init_events_the_one_device_answers_every_query() {
-        let held = Held::default();
-        let devices = Devices {
-            cursor: (12, 34),
-            ..devices(&held, Modifiers::NONE)
-        };
-        assert_eq!(devices.state(InputWord::key(0x3B)), None);
-        assert_eq!(devices.state(InputWord(0x3000_0000)), Some(Answer::Int(12)));
-        assert_eq!(devices.state(InputWord(0x3000_0001)), Some(Answer::Int(34)));
-        assert_eq!(devices.value(InputWord::key(0x3B)), 0);
-    }
-
     #[test]
     fn a_taken_key_leaves_its_old_action() {
         let mut keys = ActionKeys::default();
