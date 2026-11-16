@@ -898,41 +898,62 @@ pub struct Placed {
 /// `ApplyBlendGads` 0x007D8240 at 0x007D8649). Each extended entry in the order they were made: a stored weight of 0 or more
 /// goes on the blend list (0x007D8557..0x007D85F4), a negative one is added directly, its position as stored (turned by the
 /// stage's `stage_turn`) and its orientation `ext x cur` (0x007D85B9). Then the blend list `blend` (weight, position,
-/// orientation): with the weights' sum W above 1e-6, each entry in order has `s = w / W`, the place `+= pos x s` and the
-/// orientation `slerp(identity, quat, s) x cur` (0x007D8469); the list is cleared whether or not (0x007D8481). Alone, a clip
-/// applies whole at any weight above 1e-6; one of weight 0 changes nothing. The extended entries follow the live clips on the
+/// orientation) is resolved and cleared ([`apply_blend_gads`] 0x007D8240). The extended entries follow the live clips on the
 /// list, in the order they were made (`AddExtendedGad` 0x007D81E0 pushes at the end, from `AddExtendedGadAtEnd` 0x007D9450 as an
 /// action ends), which is by stop, ties by the action vector's order (`Advance` 0x007DA1E0 updates the actions in it). `placed` is none for an actor
-/// not placed yet, which the blends then leave be.
+/// not placed yet, which the blends then leave be. True when an entry moved the actor (the engine's `SetStagePlace` ran).
 pub fn cross_twenty(
     placed: &mut Option<Placed>,
     stage_turn: Quat,
     extended: &[Extended],
     blend: &mut Vec<(f32, Vec3, Quat)>,
-) {
-    let turned = |p: Vec3, scale: f32| stage_turn.rotate(p) * scale;
+) -> bool {
+    let mut moved = false;
     for e in extended {
         match e.weight {
             None => {
+                moved = true;
                 if let Some(p) = placed.as_mut() {
-                    p.position += turned(e.position, 1.0);
+                    p.position += stage_turn.rotate(e.position);
                     p.orientation = e.orientation * p.orientation;
                 }
             }
             Some(w) => blend.push((w, e.position, e.orientation)),
         }
     }
+    let applied = apply_blend_gads(placed.as_mut(), stage_turn, blend);
+    moved || applied
+}
+
+/// The weights' sum the blend list must pass before it applies (`FCOMP double ptr [0x00B231B0]` at 0x007D8316, a double
+/// 1e-6 the float sum is compared against, strictly: `TEST AH, 0x41` at 0x007D831E skips on less or equal).
+pub const BLEND_WEIGHT_MIN: f64 = 1e-6;
+
+/// `EC::Cutscene::Actor::ApplyBlendGads` (0x007D8240): the actor's blend list (+0x538; weight, position, orientation each)
+/// resolved and cleared. The weights are summed in order from 0 (0x007D82A3..0x007D8310, each sum kept as a float); with
+/// the sum W above [`BLEND_WEIGHT_MIN`], each entry in order has `s = w / W` (0x007D83C2) and moves the actor in the stage's
+/// frame: its stage-local place (`GetStageLocalPosition` CALL 0x007D842A) plus the position times `s` (0x007D83E2..0x007D843D)
+/// set back by `SetStagePlace` (CALL 0x007D8448), so the world place gains the position turned by `stage_turn`, times `s`;
+/// its stage-local turn (`GetStageLocalOrientation` CALL 0x007D8456) multiplied on the left by `Slerp(UnitW, quat, s)`
+/// (0x007D840C..0x007D8417, `Multiply` CALL 0x007D8469) and set back by `SetStageLocalOrientation` (CALL 0x007D8474), so the
+/// world turn becomes `stage x slerp x conj(stage) x cur`. The list is emptied whether or not (`_Tidy` CALL 0x007D8485).
+/// Alone, an entry applies whole at any weight above the minimum; entries of weight 0 alone change nothing. `placed` is
+/// none for an actor not placed yet, left be. True when an entry was applied.
+pub fn apply_blend_gads(mut placed: Option<&mut Placed>, stage_turn: Quat, blend: &mut Vec<(f32, Vec3, Quat)>) -> bool {
     let list = std::mem::take(blend);
-    let total: f32 = list.iter().map(|b| b.0).sum();
-    if total > 1e-6 {
-        for (w, position, orientation) in list {
-            let s = w / total;
-            if let Some(p) = placed.as_mut() {
-                p.position += turned(position, s);
-                p.orientation = Quat::IDENTITY.slerp(orientation, s) * p.orientation;
-            }
+    let total = list.iter().fold(0.0f32, |sum, b| b.0 + sum);
+    if f64::from(total) <= BLEND_WEIGHT_MIN || list.is_empty() {
+        return false;
+    }
+    for (w, position, orientation) in list {
+        let s = w / total;
+        if let Some(p) = placed.as_deref_mut() {
+            p.position += stage_turn.rotate(position * s);
+            let local = get_stage_local_orientation(p.orientation, stage_turn);
+            p.orientation = stage_turn * (Quat::IDENTITY.slerp(orientation, s) * local);
         }
     }
+    true
 }
 
 /// The dialogue mode's box in xy that walkers are kept out of (`GameModeDialog` +0x2D0..+0x2E4, tested by `IsPointInBounds`
@@ -1650,6 +1671,146 @@ mod tests {
     /// Whether two turns agree to within float rounding.
     fn near_turn(a: Quat, b: Quat) -> bool {
         (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5 && (a.w - b.w).abs() < 1e-5
+    }
+
+    /// Fixture: an actor's place and turn before the blend list is resolved.
+    fn standing_at() -> Placed {
+        Placed {
+            position: Vec3::new(10.0, -2.0, 1.0),
+            orientation: Quat::from_rotation_z(0.4),
+        }
+    }
+
+    /// 0x007D8312..0x007D8321: the float sum of the weights is compared with the double 1e-6 at 0x00B231B0, strictly; at
+    /// or below it nothing moves (a lone weight of 0, an empty list, a sum of the float nearest 1e-6, which is below the
+    /// double), above it the list applies.
+    #[test]
+    fn apply_blend_gads_0x007d8240_applies_only_above_the_minimum() {
+        let entry = |w: f32| (w, Vec3::new(3.0, 0.0, 0.0), Quat::from_rotation_x(0.5));
+        for list in [
+            vec![],
+            vec![entry(0.0)],
+            vec![entry(BLEND_WEIGHT_MIN as f32)],
+            vec![entry(0.0), entry(0.0)],
+        ] {
+            let mut placed = standing_at();
+            let mut blend = list;
+            assert!(!apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend));
+            assert_eq!(placed.position, standing_at().position);
+            assert_eq!(placed.orientation, standing_at().orientation);
+        }
+        let mut placed = standing_at();
+        let mut blend = vec![entry(2.0 * BLEND_WEIGHT_MIN as f32)];
+        assert!(apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend));
+        assert!(
+            near(placed.position, Vec3::new(13.0, -2.0, 1.0)),
+            "{:?}",
+            placed.position
+        );
+    }
+
+    /// FDIV at 0x007D83C2: each entry's share is its weight over the sum, so a lone entry of any weight applies whole and
+    /// entries split the move by their weights.
+    #[test]
+    fn apply_blend_gads_0x007d8240_shares_by_weight_over_the_sum() {
+        let mut placed = standing_at();
+        let mut blend = vec![(0.01, Vec3::new(5.0, 0.0, 0.0), Quat::IDENTITY)];
+        apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend);
+        assert!(
+            near(placed.position, Vec3::new(15.0, -2.0, 1.0)),
+            "{:?}",
+            placed.position
+        );
+        let mut placed = standing_at();
+        let mut blend = vec![
+            (1.0, Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY),
+            (3.0, Vec3::new(0.0, 8.0, 0.0), Quat::IDENTITY),
+        ];
+        apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend);
+        // (4, 0, 0) x 1/4 + (0, 8, 0) x 3/4.
+        assert!(
+            near(placed.position, Vec3::new(11.0, 4.0, 1.0)),
+            "{:?}",
+            placed.position
+        );
+        // A turn at half share: slerp(identity, q, 1/2).
+        let q = Quat::from_rotation_x(0.8);
+        let mut placed = standing_at();
+        let mut blend = vec![(1.0, Vec3::ZERO, q), (1.0, Vec3::ZERO, Quat::IDENTITY)];
+        apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend);
+        assert!(near_turn(
+            placed.orientation,
+            Quat::IDENTITY.slerp(q, 0.5) * standing_at().orientation
+        ));
+    }
+
+    /// 0x007D842A..0x007D8448: the share of the position is added to the stage-local place and set back by `SetStagePlace`,
+    /// so the world place gains the position turned by the stage's turn; the stored position is not turned before.
+    #[test]
+    fn apply_blend_gads_0x007d8240_moves_the_place_in_the_stage_frame() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let mut placed = standing_at();
+        let mut blend = vec![(1.0, Vec3::new(2.0, 0.0, 0.0), Quat::IDENTITY)];
+        apply_blend_gads(Some(&mut placed), quarter, &mut blend);
+        assert!(
+            near(placed.position, Vec3::new(10.0, 0.0, 1.0)),
+            "{:?}",
+            placed.position
+        );
+    }
+
+    /// 0x007D8456..0x007D8474: the slerped turn multiplies the stage-local turn on the left and is set back stage-local, so
+    /// the world turn is `stage x slerp x conj(stage) x cur`, not `slerp x cur`.
+    #[test]
+    fn apply_blend_gads_0x007d8240_turns_in_the_stage_frame() {
+        let stage = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let q = Quat::from_rotation_x(0.5);
+        let mut placed = standing_at();
+        let mut blend = vec![(1.0, Vec3::ZERO, q)];
+        apply_blend_gads(Some(&mut placed), stage, &mut blend);
+        let cur = standing_at().orientation;
+        let expected = stage * (q * get_stage_local_orientation(cur, stage));
+        assert!(near_turn(placed.orientation, expected), "{:?}", placed.orientation);
+        assert!(near_turn(expected, Quat::from_rotation_y(0.5) * cur));
+        assert!(!near_turn(placed.orientation, q * cur));
+    }
+
+    /// 0x007D8360..0x007D847C: the entries apply in list order, each from what the one before left, so a later entry's
+    /// turn lands on the left of an earlier one's.
+    #[test]
+    fn apply_blend_gads_0x007d8240_applies_in_list_order() {
+        let (a, b) = (Quat::from_rotation_x(0.6), Quat::from_rotation_z(0.6));
+        let half = |q: Quat| Quat::IDENTITY.slerp(q, 0.5);
+        let mut placed = standing_at();
+        let mut blend = vec![(1.0, Vec3::new(2.0, 0.0, 0.0), a), (1.0, Vec3::new(0.0, 2.0, 0.0), b)];
+        apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend);
+        let cur = standing_at().orientation;
+        assert!(
+            near_turn(placed.orientation, half(b) * half(a) * cur),
+            "{:?}",
+            placed.orientation
+        );
+        assert!(!near_turn(placed.orientation, half(a) * half(b) * cur));
+        assert!(
+            near(placed.position, Vec3::new(11.0, -1.0, 1.0)),
+            "{:?}",
+            placed.position
+        );
+    }
+
+    /// `_Tidy` CALL 0x007D8485: the list is emptied whether or not its weights passed the minimum.
+    #[test]
+    fn apply_blend_gads_0x007d8240_always_empties_the_list() {
+        let mut placed = standing_at();
+        let mut blend = vec![(0.0, Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY)];
+        apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend);
+        assert!(blend.is_empty());
+        let mut blend = vec![(1.0, Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY)];
+        apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend);
+        assert!(blend.is_empty());
+        let mut blend = vec![(1.0, Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY)];
+        assert!(apply_blend_gads(None, Quat::IDENTITY, &mut blend));
+        assert!(blend.is_empty());
     }
 
     /// `~ActionAnimateFace` 0x007D98D0 asks nothing of the face it stops (no test of the face between the player's fetch at

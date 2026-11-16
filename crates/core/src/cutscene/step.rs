@@ -607,23 +607,18 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
 
 /// The crossing of category 20 (`UpdateBetweenCategories` 0x007D8610 -> `ApplyExtendedGads` 0x007D84A0 at 0x007D8642,
 /// then `ApplyBlendGads` 0x007D8240 at 0x007D8649): [`super::cross_twenty`] over the actor's extended and blend lists.
-/// The actor keeps its place and its turn apart, each none until an action sets it; the crossing moves both, and only
-/// the part the actor has is taken back (the place and the turn change independently there).
+/// Both start from where the actor stands ([`standing`]: the model's place and turn, as `GetStageLocalPosition` and
+/// `GetStageLocalOrientation` read them, ApplyBlendGads' CALL 0x007D842A and 0x007D8456), and an entry applied sets both
+/// (`SetStagePlace` and `SetStageLocalOrientation`), so an actor no track has placed yet moves from its bound or drawn pose.
 pub fn cross_twenty(ctx: &Ctx, a: usize, state: &mut ActorState) {
     let mut blend = std::mem::take(&mut state.blend);
-    let mut placed = Some(Placed {
-        position: state.position.unwrap_or(Vec3::ZERO),
-        orientation: state.orientation.unwrap_or(Quat::IDENTITY),
-    });
-    super::cross_twenty(&mut placed, ctx.stage.1, &state.extended, &mut blend);
-    if let Some(placed) = placed {
-        if state.position.is_some() {
-            state.position = Some(placed.position);
-            set_model_place(ctx, a, state); // ApplyExtendedGads' SetStagePlace CALL 0x007D859C, ApplyBlendGads' 0x007D8448
-        }
-        if state.orientation.is_some() {
-            state.orientation = Some(placed.orientation);
-        }
+    let (position, orientation) = standing(ctx, a, state);
+    let mut placed = Some(Placed { position, orientation });
+    let moved = super::cross_twenty(&mut placed, ctx.stage.1, &state.extended, &mut blend);
+    if moved && let Some(placed) = placed {
+        state.position = Some(placed.position);
+        set_model_place(ctx, a, state); // ApplyExtendedGads' SetStagePlace CALL 0x007D859C, ApplyBlendGads' 0x007D8448
+        state.orientation = Some(placed.orientation);
     }
 }
 
@@ -3309,6 +3304,49 @@ mod tests {
         with_ctx(&actors, host, (Vec3::ZERO, stage), None, |ctx| {
             gad_update(ctx, 0, 0, 1.0, state)
         });
+    }
+
+    /// `ApplyBlendGads` 0x007D8240 reads the model's place and turn (`GetStageLocalPosition` CALL 0x007D842A,
+    /// `GetStageLocalOrientation` CALL 0x007D8456) and sets both (`SetStagePlace` 0x007D8448, `SetStageLocalOrientation`
+    /// 0x007D8474): an actor no track has placed moves from where it was bound; a list below the minimum leaves it unset.
+    #[test]
+    fn apply_blend_gads_0x007d8240_starts_from_where_the_actor_stands() {
+        let host = Travel {
+            weight: 0.0,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+        };
+        let actors = [actor(7, vec![])];
+        let bound = (Vec3::new(4.0, 5.0, 6.0), Quat::from_rotation_z(0.3));
+        let q = Quat::from_rotation_x(0.5);
+        let mut state = ActorState {
+            blend: vec![(1.0, Vec3::new(1.0, 0.0, 0.0), q)],
+            ..Default::default()
+        };
+        with_ctx(&actors, &host, (Vec3::ZERO, Quat::IDENTITY), Some(bound), |ctx| {
+            cross_twenty(ctx, 0, &mut state)
+        });
+        assert!(
+            state.position.is_some_and(|p| near(p, Vec3::new(5.0, 5.0, 6.0))),
+            "{:?}",
+            state.position
+        );
+        assert!(
+            state.orientation.is_some_and(|o| same_turn(o, q * bound.1)),
+            "{:?}",
+            state.orientation
+        );
+        assert!(state.blend.is_empty());
+        let mut state = ActorState {
+            blend: vec![(0.0, Vec3::new(1.0, 0.0, 0.0), q)],
+            ..Default::default()
+        };
+        with_ctx(&actors, &host, (Vec3::ZERO, Quat::IDENTITY), Some(bound), |ctx| {
+            cross_twenty(ctx, 0, &mut state)
+        });
+        assert_eq!(state.position, None);
+        assert_eq!(state.orientation, None);
+        assert!(state.blend.is_empty());
     }
 
     /// `f` over a context of the one actor in `actors`, over `host`, on the stage `stage`, the actor bound standing at
