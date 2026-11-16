@@ -15,6 +15,19 @@ pub fn stop_row(named: i32) -> Option<i32> {
 /// The least a stop's travel is scaled to, and the part of it the stop band counts from (double 0x00AE7FE8).
 pub const STOP_TRAVEL_FLOOR: f32 = 0.25;
 
+/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0): a quarter (the double 0x00AE7FE8, [`STOP_TRAVEL_FLOOR`]) of the
+/// length of `end`, the end translation (the clip node's +0x20..+0x28) of the clip `GetTransitionClipId` (0x00A69BA0, argument
+/// 0) names; 0 with no such clip (`GetNodeById` 0x00A5E390 answering none, 0x00A6AD09). The squares are summed x, y then z on
+/// the x87 stack and rounded to a float once (0x00A6AD24), the root rounded to a float (0x00A6AD2F) before the quarter is taken.
+pub fn stop_trigger_guard(end: Option<Vec3>) -> f32 {
+    end.map_or(0.0, |end| {
+        let (x, y, z) = (f64::from(end.x), f64::from(end.y), f64::from(end.z));
+        let squared = (x * x + y * y + z * z) as f32;
+        let length = f64::from(squared).sqrt() as f32;
+        STOP_TRAVEL_FLOOR * length
+    })
+}
+
 /// The tolerance of the controller's comparisons (double 0x00AE09B0).
 pub const EPSILON: f32 = 1e-6;
 
@@ -289,6 +302,67 @@ pub fn turns_left(facing: Vec3, toward: Vec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `StopTriggerGuard` (0x00A6ACF0): no node for the clip named (0x00A6AD09) leaves the 0 loaded at 0x00A6ACF1.
+    #[test]
+    fn stop_trigger_guard_0x00a6acf0_is_zero_with_no_clip() {
+        assert_eq!(stop_trigger_guard(None), 0.0);
+    }
+
+    /// A quarter (0x00AE7FE8) of the end translation's length.
+    #[test]
+    fn stop_trigger_guard_0x00a6acf0_is_a_quarter_of_the_travel() {
+        assert_eq!(
+            stop_trigger_guard(Some(Vec3::new(0.0, 0.4, 0.0))),
+            STOP_TRAVEL_FLOOR * 0.4
+        );
+        assert_eq!(stop_trigger_guard(Some(Vec3::new(0.0, 0.4, 0.0))), 0.1);
+        assert_eq!(stop_trigger_guard(Some(Vec3::ZERO)), 0.0);
+    }
+
+    /// The length counts +0x28 (z) as well as x and y (0x00A6AD11, 0x00A6AD20).
+    #[test]
+    fn stop_trigger_guard_0x00a6acf0_counts_all_three_components() {
+        assert_eq!(stop_trigger_guard(Some(Vec3::new(3.0, 0.0, 4.0))), 1.25);
+        assert_eq!(stop_trigger_guard(Some(Vec3::new(0.0, 0.0, 2.0))), 0.5);
+        assert_eq!(stop_trigger_guard(Some(Vec3::new(2.0, 3.0, 6.0))), 1.75);
+    }
+
+    /// Squared components: the sign of the travel does not matter, and the guard is never negative.
+    #[test]
+    fn stop_trigger_guard_0x00a6acf0_ignores_the_travels_sign() {
+        assert_eq!(stop_trigger_guard(Some(Vec3::new(-3.0, -4.0, 0.0))), 1.25);
+        assert_eq!(
+            stop_trigger_guard(Some(Vec3::new(-3.0, -4.0, 0.0))),
+            stop_trigger_guard(Some(Vec3::new(3.0, 4.0, 0.0)))
+        );
+        assert!(stop_trigger_guard(Some(Vec3::new(-0.1, -0.2, -0.3))) > 0.0);
+    }
+
+    /// The clip measured is `GetTransitionClipId`'s (0x00A69BA0) with argument 0 (0x00A6ACF3): the stop clip held in mode 8
+    /// (+0x5C), else the one event 25 named (+0x60); the pause is none, so the guard is 0.
+    #[test]
+    fn stop_trigger_guard_0x00a6acf0_measures_the_clip_the_chooser_names() {
+        use crate::movement::{ANIM_MODE_STOP, PAUSE_CLIP_ID, get_transition_clip_id};
+        assert_eq!(
+            get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 101, 102),
+            101
+        );
+        assert_eq!(get_transition_clip_id(true, false, false, 4, 101, 102), 102);
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 0, 102), 102);
+        let travels = |id: i32| match id {
+            101 => Some(Vec3::new(0.0, 0.4, 0.0)),
+            102 => Some(Vec3::new(0.0, 2.0, 0.0)),
+            _ => None,
+        };
+        let guard = |mode, playing, named| {
+            let id = get_transition_clip_id(true, false, false, mode, playing, named);
+            stop_trigger_guard((id != 0).then(|| travels(id)).flatten())
+        };
+        assert_eq!(guard(ANIM_MODE_STOP, 101, 102), 0.1);
+        assert_eq!(guard(4, 101, 102), 0.5);
+        assert_eq!(guard(0, 0, PAUSE_CLIP_ID), 0.0);
+    }
 
     #[test]
     fn the_start_clip_goes_by_the_angle() {

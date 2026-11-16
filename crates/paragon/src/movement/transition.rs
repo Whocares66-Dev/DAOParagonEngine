@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use paragon_core::movement::Motion;
-use paragon_core::movement::transition::{Kind, STOP_TRAVEL_FLOOR};
+use paragon_core::movement::transition::Kind;
 
 /// The id the chooser gives `StopClipTravelLeft` and `StopTriggerGuard` (`GetTransitionClipId` 0x00A69BA0 with argument 0,
 /// called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last one event
@@ -81,7 +81,9 @@ pub fn stop_trigger_guard(install: &Index, tree: Option<&ClipTree>, in_combat: b
         let file = install.anim_clip(tree.appearance, tree.gender, travel_query_row(walker)?)?;
         crate::creature::root_motion::gad(install, &file)
     });
-    end.map_or(0.0, |gad| STOP_TRAVEL_FLOOR * Vec3::from_array(gad.travel()).length())
+    paragon_core::movement::transition::stop_trigger_guard(
+        end.map(|gad| paragon_core::math::Vec3::from_array(gad.travel())),
+    )
 }
 
 /// A clip's event 25 (`MvmtSetTransition`), reached: the row its text names (0 for a name with no row), and whether the
