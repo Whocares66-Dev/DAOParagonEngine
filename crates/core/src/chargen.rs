@@ -2340,17 +2340,82 @@ mod tests {
         }
     }
 
-    /// A save's portrait is overwritten by the paper creature's, only if the save has one (0x007FECF0).
+    /// A paper creature's portrait with every field distinct, so a field written to the wrong place shows.
+    fn distinct_portrait() -> PortraitRecord {
+        PortraitRecord {
+            pitch: 1.5,
+            yaw: -2.25,
+            distance: 3.75,
+            move_h: -0.5,
+            move_v: 0.125,
+            background: 6.0,
+            expression: 7.0,
+        }
+    }
+
+    /// SavePortraitSettingsToPlayerChar (0x007FECF0): each of the seven goes to its own save field, pitch +0x58
+    /// (0x007FED5A), yaw +0x5C (0x007FED92), distance +0x60 (0x007FEDCA), left/right +0x64 (0x007FEE02), up/down +0x68
+    /// (0x007FEE3A), background +0x6C (0x007FEE81), expression +0x7C (0x007FEEB9).
     #[test]
-    fn the_paper_portrait_is_saved_over_the_saves_own() {
+    fn save_portrait_settings_0x007fed5a_writes_each_field_to_its_own() {
+        let mine = distinct_portrait();
+        let mut saved = PortraitRecord::default();
+        assert!(mine.save_portrait_settings_to_player_char(Some(&mut saved)));
+        assert_eq!(saved.pitch, 1.5);
+        assert_eq!(saved.yaw, -2.25);
+        assert_eq!(saved.distance, 3.75);
+        assert_eq!(saved.move_h, -0.5);
+        assert_eq!(saved.move_v, 0.125);
+        assert_eq!(saved.background, 6.0);
+        assert_eq!(saved.expression, 7.0);
+    }
+
+    /// SavePortraitSettingsToPlayerChar (0x007FECF0): the values go as the paper creature holds them, no clamp, scale or
+    /// sign change (the record's address pushed straight to SetFloat; the background's plain read, FSTP at 0x007FEE6F),
+    /// so the save's portrait reads back as the paper creature's, out-of-range values too.
+    #[test]
+    fn save_portrait_settings_0x007fee6f_writes_values_as_held() {
         let mine = PortraitRecord {
-            pitch: 1.0,
-            ..PortraitRecord::default()
+            pitch: -400.0,
+            yaw: 1000.0,
+            distance: -3.0,
+            move_h: 250.0,
+            move_v: -250.0,
+            background: -1.0,
+            expression: 99.5,
         };
-        let mut theirs = PortraitRecord::default();
-        assert!(mine.save_portrait_settings_to_player_char(Some(&mut theirs)));
-        assert_eq!(theirs, mine);
-        assert!(!mine.save_portrait_settings_to_player_char(None));
+        let mut saved = PortraitRecord::default();
+        assert!(mine.save_portrait_settings_to_player_char(Some(&mut saved)));
+        assert_eq!(saved, mine);
+        assert_eq!(saved.to_list(), mine.to_list());
+    }
+
+    /// SavePortraitSettingsToPlayerChar (0x007FECF0): with no hero record in the save (`GetPlayerCharCharStruct`
+    /// 0x00643420 gives a null handle, JZ at 0x007FED21) nothing is written.
+    #[test]
+    fn save_portrait_settings_0x007fed21_without_a_record_writes_nothing() {
+        assert!(!distinct_portrait().save_portrait_settings_to_player_char(None));
+    }
+
+    /// SavePortraitSettingsToPlayerChar (0x007FECF0): a save without the portrait fields (HasField false at 0x007FED37
+    /// and each after) gets none added: the hero's saved portrait stays absent.
+    #[test]
+    fn save_portrait_settings_0x007fed37_adds_no_missing_fields() {
+        let mut saved: Option<PortraitRecord> = None;
+        assert!(!distinct_portrait().save_portrait_settings_to_player_char(saved.as_mut()));
+        assert_eq!(saved, None);
+    }
+
+    /// SavePortraitSettingsToPlayerChar (0x007FECF0): a portrait the save already held is replaced whole, every one of
+    /// the seven SetFloat calls made (0x007FED5A to 0x007FEEB9), nothing of the old kept, zeros included.
+    #[test]
+    fn save_portrait_settings_0x007feeb9_overwrites_the_old_portrait_whole() {
+        let old = distinct_portrait();
+        let mine = PortraitRecord::default();
+        let mut saved = old;
+        assert!(mine.save_portrait_settings_to_player_char(Some(&mut saved)));
+        assert_eq!(saved, mine);
+        assert_ne!(saved, old);
     }
 
     /// SetPortraitBackground (0x007FF450): the value given goes, as it is, into the party hero's own record (+0x6C; the
