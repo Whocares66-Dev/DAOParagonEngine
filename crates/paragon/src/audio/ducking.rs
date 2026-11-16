@@ -12,7 +12,7 @@
 //! - the engine's own in `audio_categories/ducking`, by the game mode as it changes (0x005BD220): `OnDeath` from the
 //!   death mode's start to its end, `OnCutscene` through a conversation or a cutscene (one for both, running on between
 //!   them), by the pause (0x005D6740) `OnGamePause` from a pause begun in explore, combat, death, conversation or
-//!   cutscene to the unpause,
+//!   cutscene to the unpause (`paragon_core::audio::Ducking::set_paused`),
 //!   `OnGameLoading` through a load (the exe's own spelling, the string at 0x00AFEF60; the bank's event is found by
 //!   `SoundBank::event`, which compares paths ignoring ASCII case),
 //!   and by the music's track as it changes (0x005BCCD0) `OnExploreMusic` from when `main` sounds, `OnCombatMusic`
@@ -45,19 +45,20 @@ fn orders(event: &EventRef) -> Vec<DuckOrder> {
         .collect()
 }
 
-/// What ducks: an engine event by its path, or an event's instance by its first voice.
+/// What ducks: an instance of an engine event, or an event's instance by its first voice.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Source {
-    Engine(&'static str),
-    /// An instance of an event the manager played (the game modes' and the music's ducking events), by its number in
-    /// [`paragon_core::audio::MusicDucks`], and its path.
+pub(crate) enum Source {
+    /// An instance of an event the manager played (the game modes', the pause's and the music's ducking events), by its
+    /// number in [`paragon_core::audio::MusicDucks`], and its path.
     Music(u32, &'static str),
     Event(VoiceId),
 }
 
-/// The ducks running, by their source, each with its envelopes ([`paragon_core::audio::Ducking`]).
+/// The ducks running, by their source, each with its envelopes ([`paragon_core::audio::Ducking`]). The pause's
+/// `OnGamePause` is played and stopped in it as the game's pause flag changes (`CClientExoApp::SetPaused` 0x005D6740,
+/// mixer.rs `track_mode`).
 #[derive(Resource, Default)]
-pub struct Ducking(paragon_core::audio::Ducking<Source>);
+pub struct Ducking(pub(crate) paragon_core::audio::Ducking<Source>);
 
 pub struct DuckingPlugin;
 
@@ -78,10 +79,6 @@ fn duck(
     let _phase = daolib_sys::profile::phase("sys ducking::duck");
     let dt = time.delta_secs();
     let mut on: Vec<(Source, Option<EventRef>)> = Vec::new();
-    // The pause's own, started and stopped by its edges (`CClientExoApp::SetPaused` 0x005D6740, mixer.rs `track_mode`).
-    for path in mixer.pause.engine_events() {
-        on.push((Source::Engine(path), None));
-    }
     // `ApplyVolumeOptions` (0x005BC2F0): a music option silenced stops the music's ducking events.
     ducking.0.music.apply_volume_options(volumes.music);
     ducking
@@ -99,8 +96,8 @@ fn duck(
         }
         // Started (again): its orders from its event, the attack from 0 (0x005B9170 → 0x005B6240).
         let event = event.clone().or_else(|| match source {
-            Source::Engine(path) | Source::Music(_, path) => mixer.bank.event(path),
-            _ => None,
+            Source::Music(_, path) => mixer.bank.event(path),
+            Source::Event(_) => None,
         });
         // A duck the event already made is restarted by `OnStart`; the orders are made as the instance is.
         let count = ducking

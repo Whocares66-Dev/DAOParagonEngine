@@ -387,9 +387,6 @@ pub struct Mixer {
     /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice of one
     /// does not move on, whether it began before the pause or after.
     paused_categories: std::collections::HashSet<String>,
-    /// The game's pause flag as the last frame saw it, for the edge `SetPaused` (0x005D6740) acts on, and the duck that
-    /// edge started (ducking.rs).
-    pub pause: paragon_core::audio::PauseSounds,
     /// The manager's game mode (+0x5C), as `SoundManager::Update` 0x005BD880 is given it each frame.
     pub mode: GameMode,
     /// The events started as instances ([`Mixer::on_start`]) that have `#duck:` orders, each by its first voice, which stands
@@ -450,7 +447,6 @@ impl Mixer {
             settings: SoundSettings::default(),
             buses: Arc::default(),
             paused_categories: Default::default(),
-            pause: Default::default(),
             mode: GameMode::default(),
             ducking: Vec::new(),
             music: Vec::new(),
@@ -812,15 +808,20 @@ impl Plugin for MixerPlugin {
 
 /// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. The two callers of
 /// `SetCategoryPaused` outside the sound events are taken from the same two facts: `CClientExoApp::SetPaused` (0x005D6740) as
-/// the game's pause flag changes, with the mode it is then in, and `GameModePartyPicker::Enter` and `Leave` (0x0076CF40,
-/// 0x0076BEC0) as the mode switches to and from the picker (`paragon_core::audio`).
-fn track_mode(world: Option<Res<crate::scripting::ScriptWorld>>, mut mixer: ResMut<Mixer>) {
+/// the game's pause flag changes, with the mode it is then in (its duck too: `paragon_core::audio::Ducking::set_paused`),
+/// and `GameModePartyPicker::Enter` and `Leave` (0x0076CF40, 0x0076BEC0) as the mode switches to and from the picker
+/// (`paragon_core::audio`).
+fn track_mode(
+    world: Option<Res<crate::scripting::ScriptWorld>>,
+    mut mixer: ResMut<Mixer>,
+    ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
+) {
     let Some(world) = world else { return };
     let (from, to) = (mixer.mode, world.0.interface.game_mode);
     mixer.mode = to;
     let orders = [
         paragon_core::audio::party_picker_categories(from, to),
-        mixer.pause.set_paused(world.0.paused(), to),
+        ducking.and_then(|mut d| d.0.set_paused(world.0.paused(), to)),
     ];
     for (categories, paused) in orders.into_iter().flatten() {
         for category in categories {
