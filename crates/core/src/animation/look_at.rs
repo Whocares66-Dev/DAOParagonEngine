@@ -1694,26 +1694,108 @@ mod tests {
     }
     pub(super) const HEAD: usize = 1;
 
-    /// The camera's heading and pitch minus the creature's facing, in degrees: nothing under free look or with no rig, nothing at
-    /// all past 120 degrees of yaw, no pitch in the tactical view.
+    /// `UpdateLookAtOffset` (0x0070B896-0x0070B8D6): the yaw is the rig's heading (`ToAngle`, atan2(-x, y)) less the facing's.
     #[test]
-    fn the_controlled_look_follows_the_camera() {
-        // The creature faces +y (0 degrees); the camera looks along -x (90 degrees: ToAngle = atan2(-x, y)) and 20 down.
-        let view = Some(Vec3::new(-0.9397, 0.0, -0.342));
+    fn update_look_at_offset_yaw_is_view_heading_less_facing_heading() {
+        // The creature faces +y (0 degrees); the camera looks along -x (90 degrees) and 20 down.
+        let view = Vec3::new(-0.9397, 0.0, -0.342);
         let facing = Vec3::new(0.0, 1.0, 0.0);
-        let (yaw, pitch) = controlled_look_offset(view, facing, false, false);
-        assert!((yaw - 90.0).abs() < 0.1 && (pitch + 20.0).abs() < 0.1, "{yaw} {pitch}");
-        assert_eq!(controlled_look_offset(view, facing, true, false), (0.0, 0.0));
-        assert_eq!(controlled_look_offset(None, facing, false, false), (0.0, 0.0));
-        let (yaw, pitch) = controlled_look_offset(view, facing, false, true);
-        assert!((yaw - 90.0).abs() < 0.1 && pitch == 0.0);
-        // 130 degrees away: both zero; a camera 10 degrees the other way wraps to -10.
-        assert_eq!(
-            controlled_look_offset(Some(Vec3::new(-0.766, -0.643, -0.2)), facing, false, false),
-            (0.0, 0.0)
-        );
-        let (yaw, _) = controlled_look_offset(Some(Vec3::new(0.1736, 0.9848, 0.0)), facing, false, false);
-        assert!((yaw + 10.0).abs() < 0.1, "{yaw}");
+        let (yaw, _) = controlled_look_offset(Some(view), facing, false, false);
+        assert!((yaw - 90.0).abs() < 0.01, "{yaw}");
+        // A facing of 30 and a view of 80 give 50, the facing taken off.
+        let view = Vec3::new(-0.9848, 0.1736, 0.0);
+        let facing = Vec3::new(-0.5, 0.866, 0.0);
+        let (yaw, _) = controlled_look_offset(Some(view), facing, false, false);
+        assert!((yaw - 50.0).abs() < 0.01, "{yaw}");
+        assert_eq!(yaw, view.to_angle() - facing.to_angle());
+    }
+
+    /// `UpdateLookAtOffset` (0x0070B846-0x0070B883): the pitch is the rig's elevation (atan2(z, hypot(x, y))) less the facing's.
+    #[test]
+    fn update_look_at_offset_pitch_is_view_elevation_less_facing_elevation() {
+        let view = Vec3::new(-0.9397, 0.0, -0.342);
+        let (_, pitch) = controlled_look_offset(Some(view), Vec3::new(0.0, 1.0, 0.0), false, false);
+        assert!((pitch + 20.0).abs() < 0.01, "{pitch}");
+        // A facing tilted 10 up is taken off: -20 - 10 = -30.
+        let facing = Vec3::new(0.0, 0.9848, 0.1736);
+        let (_, pitch) = controlled_look_offset(Some(view), facing, false, false);
+        assert!((pitch + 30.0).abs() < 0.01, "{pitch}");
+        assert_eq!(pitch, view.elevation() - facing.elevation());
+    }
+
+    /// `Angle::Wrap` (0x004EDD70) with -180 and 180: a heading of 170 less one of -170 is -20, not 340.
+    #[test]
+    fn update_look_at_offset_wraps_the_yaw_into_a_half_turn() {
+        let (yaw, _) = controlled_look_offset(Some(Vec3::from_angle(170.0)), Vec3::from_angle(-170.0), false, false);
+        assert!((yaw + 20.0).abs() < 0.01, "{yaw}");
+        let (yaw, _) = controlled_look_offset(Some(Vec3::from_angle(-170.0)), Vec3::from_angle(170.0), false, false);
+        assert!((yaw - 20.0).abs() < 0.01, "{yaw}");
+        // A camera 10 degrees the other way from the facing gives -10.
+        let (yaw, _) = controlled_look_offset(Some(Vec3::from_angle(-10.0)), Vec3::from_angle(0.0), false, false);
+        assert!((yaw + 10.0).abs() < 0.01, "{yaw}");
+    }
+
+    /// FreeLookMode (input 25) held (0x0070B811): both offsets are 0, whatever the camera.
+    #[test]
+    fn update_look_at_offset_free_look_gives_none() {
+        let facing = Vec3::new(0.0, 1.0, 0.0);
+        for view in [
+            Vec3::new(-0.9397, 0.0, -0.342),
+            Vec3::from_angle(30.0),
+            Vec3::new(0.0, 0.9, 0.4),
+        ] {
+            for tactical in [false, true] {
+                assert_eq!(controlled_look_offset(Some(view), facing, true, tactical), (0.0, 0.0));
+            }
+        }
+    }
+
+    /// More than 120 degrees of yaw (the double at 0x00AFE6B8, 0x0070B8F0) zeroes both, the pitch too.
+    #[test]
+    fn update_look_at_offset_past_120_degrees_gives_none() {
+        let facing = Vec3::new(0.0, 1.0, 0.0);
+        for heading in [121.0, 130.0, 179.0, -121.0, -150.0] {
+            let mut view = Vec3::from_angle(heading);
+            view.z = -0.3;
+            assert_eq!(
+                controlled_look_offset(Some(view), facing, false, false),
+                (0.0, 0.0),
+                "{heading}"
+            );
+        }
+        // Under it the pitch stays.
+        let mut view = Vec3::from_angle(119.0);
+        view.z = -0.3;
+        let (yaw, pitch) = controlled_look_offset(Some(view), facing, false, false);
+        assert!((yaw - 119.0).abs() < 0.01 && pitch < -1.0, "{yaw} {pitch}");
+    }
+
+    /// A yaw of exactly 120 is kept with its pitch: `TEST AH,0x41` (0x0070B8F8) skips the zeroing on equal.
+    #[test]
+    fn update_look_at_offset_exactly_120_degrees_is_kept() {
+        for target in [120.0f32, -120.0] {
+            // Step x by ulps from the vector at the heading until `ToAngle` answers the heading exactly.
+            let base = Vec3::from_angle(target);
+            let found = (0..4000i32)
+                .flat_map(|i| [i, -i])
+                .map(|d| Vec3::new(f32::from_bits((base.x.to_bits() as i32 + d) as u32), base.y, -0.3))
+                .find(|v| v.to_angle() == target)
+                .expect("a vector at the exact heading");
+            let (yaw, pitch) = controlled_look_offset(Some(found), Vec3::new(0.0, 1.0, 0.0), false, false);
+            assert_eq!(yaw, target);
+            assert!(pitch < -1.0, "{pitch}");
+        }
+    }
+
+    /// The tactical view (controller vtable +0x38, 0x0070B91D) zeroes the pitch alone; the yaw stays.
+    #[test]
+    fn update_look_at_offset_tactical_view_drops_only_the_pitch() {
+        let view = Vec3::new(-0.9397, 0.0, -0.342);
+        let facing = Vec3::new(0.0, 1.0, 0.0);
+        let (yaw, pitch) = controlled_look_offset(Some(view), facing, false, true);
+        assert_eq!(pitch, 0.0);
+        assert_eq!(yaw, controlled_look_offset(Some(view), facing, false, false).0);
+        assert!((yaw - 90.0).abs() < 0.01, "{yaw}");
     }
 
     /// `GameModeExplore::UpdateCamera` (0x0070B6C0) with no rig (`this+0x58` null, the JZ at 0x0070B6EE) does not call
