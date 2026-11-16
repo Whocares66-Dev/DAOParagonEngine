@@ -570,7 +570,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     if !c.sound_set.is_empty() {
         paragon_core::world::creature::set_sound_set(f.world, id, &c.sound_set, false);
     }
-    // The three property lists through `CreatureProperties::Load` (0x00795E30, core's `load_properties`): the own (0x3FDE),
+    // The three property lists through `CreatureProperties::Load` (0x00795E30, core's `world::properties::load`): the own (0x3FDE),
     // the heroic (0x3FDF) and the party-wide (0x3FE0), which it reads for the hero only, after its follower state has
     // built the set (DAOLib dev/PROPERTIES.md, dev/SAVES.md). A creature whose save has no stats keeps its template's own
     // ones (core's `stats` none: the template's Combatant flag).
@@ -1991,7 +1991,7 @@ pub fn aoe_of(o: &paragon_core::world::Object) -> Option<daolib_sys::save::Saved
 
 /// An area of effect put back in `area` under its saved id, as its load (0x007E5060, the GFF4 part from 0x007E52C0)
 /// reads it: the object's own fields (its place, turn, event script 16221 and tag), then its own fields as saved, which
-/// core's `aoe_read_fields` takes (its shape set again, its first heartbeat not to run, its tag its row's Label again).
+/// core's `game::combat::aoe::read_fields` takes (its shape set again, its first heartbeat not to run, its tag its row's Label again).
 /// No effect linked (+0x49C stays the constructor's -1, not saved); no owner (+0x118 is read only by the older format's
 /// `LinkedToObject`). The creatures inside are found by their next crossing (`creatures_moved`), each sent ENTER again,
 /// as nothing kept them.

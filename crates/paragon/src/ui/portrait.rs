@@ -938,7 +938,7 @@ fn place_camera(scene: &GlobalTransform, head: Option<Vec3>, pose: &Pose, rig: &
     }
 }
 
-/// A copy of a figure for the book's paperdoll (gui_paperdoll.rs): its meshes, bones and materials, none of what moves it
+/// A copy of a figure for the book's paperdoll (gui::paperdoll.rs): its meshes, bones and materials, none of what moves it
 /// (no animation player, no look-at, no script object), put 1000 m aside, shown, on the portrait layer.
 pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut Transform, Without<Rig>>) -> Entity {
     let clone = commands

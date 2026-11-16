@@ -6987,7 +6987,7 @@ pub fn spawn_area(
     };
     shown_area.0 = Some(area_object);
     // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
-    // for a new game, MODULE_START (19), to the module (area_rules::send_module_events queues them with the module as the
+    // for a new game, MODULE_START (19), to the module (world::area::send_module_events queues them with the module as the
     // target and no script of their own, so the queue's drain runs the target's event script). That script is the campaign's
     // (singleplayer.cif through core's CampaignOf, scripting::world_of_campaign: sp_module), so they reach it.
     // The hero's event script is default_player.utc's, given when the world is made

@@ -51,7 +51,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Mutex;
 
 // The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the room
-// graph, the doors) are paragon-core's `room_rules`.
+// graph, the doors) are paragon-core's `world::rooms`.
 use paragon_core::world::rooms::room_shown;
 use paragon_core::world::rooms::{ROOM_1, ROOM_2};
 

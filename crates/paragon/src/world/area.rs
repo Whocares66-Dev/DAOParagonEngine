@@ -397,7 +397,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         "utp" => {
             let bytes = install.read(template).ok()?;
             let file = Placeable::parse(&bytes).ok()?;
-            // The same file by its labels, for the fields core's `placeable_read_fields` asks by name.
+            // The same file by its labels, for the fields core's `world::objects::placeables::read_fields` asks by name.
             let fields = daolib_sys::Gff3::parse(&bytes).ok()?;
             Some(placeable_script(&file, &fields))
         }
@@ -496,7 +496,7 @@ fn creature_script(file: &Creature) -> TemplateScript {
 /// A placeable template's script, VarTable, state, key and conversation, through core's typed view
 /// (`templates::utp::Placeable`; the creature-only fields the generic access also asked of it, such as IsPlotGiver,
 /// Race and TalentList, are in no placeable template: crates/daolib-sys/tests/templates.rs). The whole-number fields
-/// `CCPlaceable::ReadFields` (0x00750370) itself reads are core's rule (`placeable_read_fields`), given the file's fields by
+/// `CCPlaceable::ReadFields` (0x00750370) itself reads are core's rule (`world::objects::placeables::read_fields`), given the file's fields by
 /// their labels (`fields`); what `CCObject::ReadFields` (0x0069AAD0) reads before them is listed here.
 fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScript {
     let state = [

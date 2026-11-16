@@ -2448,7 +2448,7 @@ impl Functions<'_> {
         // (`CMP byte ptr [EDI+0x7D4],0x1 / JNZ` at 0x0063A14D, `CALL 0x00630240` at 0x0063A159), which names the party
         // after it ([`names::set_hero`]), and its tag is not looked at (`JMP 0x0063A1AA` at 0x0063A15E). The world's own
         // hero is in the pool as the world makes it (`in_pool`), so it never comes here; its names are set where it is made
-        // (`set_party_hero`: chargen and a load).
+        // (`game::party::names::set_hero`: chargen and a load).
         // Any other creature whose tag (+0xB8) is gen00fl_dog (0x0063A172) gives the party's dog name (+0x48C) its own
         // LocString text (+0xD4), here the object's "name" string where the host has given it one (core keeps no template
         // LocString, so a dog with no name there leaves the dog's name as it was).

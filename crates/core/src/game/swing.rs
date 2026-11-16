@@ -377,7 +377,7 @@ pub struct SwingState {
     pub aim_wait: Option<(f32, f32)>,
     /// A shot's projectile, for its sounds: none for a swing or a weapon without one.
     pub shot: Option<Shot>,
-    /// The creature's seconds out of the scene (`paragon_core::scene_away`) the events have been put back for.
+    /// The creature's seconds out of the scene (`paragon_core::game::party::away`) the events have been put back for.
     pub away: f64,
 }
 

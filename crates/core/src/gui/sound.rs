@@ -152,7 +152,7 @@ impl crate::world::Object {
 
 impl crate::world::World {
     /// The sound object `id` of `area`, while it is one: an area's own sound list's objects are the area's
-    /// (`CCArea::ReadSoundList` 0x0067DA40, `area_rules::add_sound`), and a world made again by a load holds other objects
+    /// (`CCArea::ReadSoundList` 0x0067DA40, `world::area::add_sound`), and a world made again by a load holds other objects
     /// under the ids, which are left alone.
     pub fn sound_object_mut(&mut self, id: u32, area: u32) -> Option<&mut crate::world::Object> {
         self.get_mut(id)
@@ -223,7 +223,7 @@ impl Functions<'_> {
             ACTIVATE_SOUND_BY_TAG => {
                 // ActivateSoundByTag (0x0065D0C0 over `CCArea::ActivateSoundByTag` 0x0067C230 and
                 // `SetActive` 0x007C2190): each sound object of the tag in the controlled creature's
-                // area (the area's own list, whose objects its load makes: `area_rules::add_sound`)
+                // area (the area's own list, whose objects its load makes: `world::area::add_sound`)
                 // given Active, any non-zero as 1, and played or stopped where that changes it; the
                 // same value again restarts nothing. Sound objects of other areas are not touched.
                 let tag = m.pop_string()?;

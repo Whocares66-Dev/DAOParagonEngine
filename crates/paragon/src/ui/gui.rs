@@ -10,7 +10,7 @@
 //! copies into the image a UI node shows. The window's pointer is the movie's, in pixels, and the movie is given
 //! the window's size (NoScale, centred, as the engine does: `Stage.width` is the window's).
 //!
-//! The engine's side: the movie's `fscommand`s and `ExternalInterface` calls read the data tree (gui_tree.rs: the party,
+//! The engine's side: the movie's `fscommand`s and `ExternalInterface` calls read the data tree (gui::tree.rs: the party,
 //! the quickbar), and the token observers it queues are served every frame as the engine serves them
 //! (`Gui::pump_tokens`), so the bars, the names and the slots show live values. `img://` pictures are served from the
 //! install's atlases and textures, the game's missing-texture picture for a name not found.
@@ -845,7 +845,7 @@ struct Movie {
     held: [bool; 3],
     /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
     art_hidden: bool,
-    /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui_paperdoll.rs).
+    /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui::paperdoll.rs).
     picture_bound: bool,
     /// The movie has been drawn once, so its picture holds something to keep while nothing changes.
     drawn: bool,
@@ -887,7 +887,7 @@ const HUD: [&str; 15] = [
 /// The clip over each page movie's paperdoll window that holds the window's frame art (365 by 485 round the 270 by 459 window;
 /// the movies name no clip, so by the instance names Ruffle gives them, which are the file's). The game's picture shows the figure
 /// on black between the page's own frame, the art being no part of what is drawn there (the figure's window is the movie's
-/// picture `paperdoll`, given the figure's render target, gui_paperdoll.rs), so it is hidden. These are also the movies whose
+/// picture `paperdoll`, given the figure's render target, gui::paperdoll.rs), so it is hidden. These are also the movies whose
 /// picture `paperdoll` is that target.
 const PAPERDOLL_ART: [(&str, &str); 2] = [
     ("inventory", "_root.instance29"),
@@ -3167,7 +3167,7 @@ fn drive(
             continue;
         }
         // The page's paperdoll, given its movie as the engine gives it (0x007BC600 -> 0x0051A5D0): the movie's picture
-        // `paperdoll` is the figure's render target, before the movie's first frame is drawn (gui_paperdoll.rs).
+        // `paperdoll` is the figure's render target, before the movie's first frame is drawn (gui::paperdoll.rs).
         if !movie.picture_bound {
             movie.picture_bound = true;
             if let Some(target) = paperdoll

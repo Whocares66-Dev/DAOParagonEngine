@@ -22,7 +22,7 @@
 //!     (0x00C0CBD8).
 //!   - A creature: 0x19C (0x006AD200) is 0x00695640, then for a corpse its lootable body bag, else true when
 //!     0x006A7D30, +0x4E8 (hostile), +0x4F8 (in the party), the game mode not combat (0x005D5E70) or its combat word
-//!     (+0xC60) not 0 (core's `use_rules::creature_can_glow`);
+//!     (+0xC60) not 0 (core's `world::interact::creature_can_glow`);
 //!     0x1A4 true. Drawn (0x006A1B80) at 1 in (130, 40, 40)/255 when +0x4E8 (0x00C0220C), else (120, 100, 50)/255
 //!     (0x00C02218); there is no 2.
 //!   - Anything else: never.
