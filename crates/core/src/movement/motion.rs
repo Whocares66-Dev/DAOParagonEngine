@@ -220,7 +220,9 @@ impl Lean {
         }
         let dt = frame_seconds(ms);
         let mut target = ((f64::from(angle) / (f64::from(FULL_TURN) * f64::from(dt))) as f32).clamp(0.0, 1.0);
-        if prev.cross(heading) > 0.0 {
+        // The cross's z, taken wide as the dot is (0x00A6E0B2..0x00A6E0BF): a float's products could round it to 0.
+        let cross = (f64::from(prev.x) * f64::from(heading.y) - f64::from(prev.y) * f64::from(heading.x)) as f32;
+        if cross > 0.0 {
             target = -target;
         }
         if target == self.value {
@@ -876,8 +878,47 @@ mod tests {
         assert_eq!(still.rate, 0.3);
     }
 
-    /// 0x00A6E01C..0x00A6E08F: the target is the angle over FULL_TURN times the frame's seconds, clamped to 1; a 0 ms
-    /// frame's target is a full lean.
+    /// 0x00A6DFE7: a turn just over a thousandth of a radian is a turn, not a decay: a lean of 0 leaves it by the first step.
+    #[test]
+    fn update_from_a_thousandth_of_a_radian_is_a_turn() {
+        let mut lean = lean_from(0.0, 0.0);
+        assert_eq!(lean.update(20, heading_at(0.0011)), -frame_seconds(20));
+        assert_eq!(lean.rate, frame_seconds(20));
+    }
+
+    /// 0x00A6E016..0x00A6E02C: a frame of 0 ms has no floor under its seconds: the target is a full lean, the first step 0
+    /// (the lean stays), a grown step kept over the reversal's cap of 0.
+    #[test]
+    fn update_of_a_zero_ms_frame_targets_a_full_lean() {
+        let mut first = lean_from(0.5, 0.0);
+        assert_eq!(first.update(0, heading_at(0.5)), 0.5);
+        assert_eq!(first.rate, 0.0);
+        // The target -1, a reversal from 0.5: the step 0.4 x 1.5.
+        let mut grown = lean_from(0.5, 0.4);
+        assert_eq!(grown.update(0, heading_at(0.5)), 0.5 - (f64::from(0.4f32) * 1.5) as f32);
+        // The target -1 is the lean: the step zeroed.
+        let mut full = lean_from(-1.0, 0.4);
+        assert_eq!(full.update(0, heading_at(0.5)), -1.0);
+        assert_eq!(full.rate, 0.0);
+    }
+
+    /// 0x00A6E0B2..0x00A6E0BF: the cross's z is taken from products not rounded to floats. Here they differ by 2^-46
+    /// (a float's products are equal): above 0, so a left turn.
+    #[test]
+    fn update_cross_is_taken_from_unrounded_products() {
+        let e = f32::EPSILON;
+        let mut lean = Lean {
+            heading: Some(Vec2::new(-(1.0 + e), 1.0)),
+            value: 0.0,
+            rate: 0.0,
+        };
+        assert_eq!(
+            lean.update(20, Vec2::new(1.0 + 2.0 * e, -(1.0 + e))),
+            -frame_seconds(20)
+        );
+    }
+
+    /// 0x00A6E01C..0x00A6E08F: the target is the angle over FULL_TURN times the frame's seconds, clamped to 1.
     #[test]
     fn update_target_is_the_angle_over_full_turn_seconds_clamped() {
         // A 1 s frame's first step is 1: the lean reaches the target, 0.5 / FULL_TURN.
@@ -887,9 +928,6 @@ mod tests {
         // 1 rad in half a second: past a full lean, clamped to 1 (the step 1, the cap 500 x 0.002).
         let mut fast = lean_from(0.0, 1.0);
         assert_eq!(fast.update(500, heading_at(1.0)), -1.0);
-        // 0 ms: the target -1, a reversal from 0.5, the step 0.4 x 1.5 kept over the cap of 0.
-        let mut none = lean_from(0.5, 0.4);
-        assert_eq!(none.update(0, heading_at(0.5)), 0.5 - (f64::from(0.4f32) * 1.5) as f32);
     }
 
     /// 0x00A6E0B2..0x00A6E0E6: a left turn (old x new above 0) leans negative, a right one positive.
