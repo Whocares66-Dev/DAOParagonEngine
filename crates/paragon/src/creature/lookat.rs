@@ -788,10 +788,12 @@ pub(crate) fn look_at(
             // The glance decision (core: every 1.5 to 4 s, 70 % to look at the player when not looking, half to go on
             // looking when looking; the controlled creature has none), then the slots in order: slot 1 with no limit, slot
             // 3 within 5 m.
+            // The controlled creature is the one whose id is the glances' (`CMP EBX, EAX` at 0x006CAF1F), the hero too where
+            // none is controlled: it never glances at itself.
             let globals = look.globals;
             look.glance.decide(
                 dt,
-                leader.is_some() && leader == object,
+                object == Some(player),
                 player,
                 &globals,
                 &mut world.bypass_change_detection().0.random,

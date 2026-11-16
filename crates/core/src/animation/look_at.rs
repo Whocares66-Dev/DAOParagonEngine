@@ -1176,7 +1176,9 @@ impl Glance {
     /// (`least + (most - least) * r` of the look-at's own stream, 0.75 to 1) or lost (0.4 to 0.6, the shared stream's unit), against
     /// whether the aim had one (+0x130, [`Aim::is_aimed`], which a far update's `SetTargetPosition` clears too), and set on the parts
     /// (`SetTurnSpeedMultiplier` 0x006C9F10); then the target is the aim's (`SetTargetPosition` 0x006CA100 at 0x006CB2FC). Returns
-    /// the multiplier when one was drawn.
+    /// the multiplier when one was drawn. The two globals are floats and so is the unit (stored as one at 0x006CB221 and
+    /// 0x0053DF1A), but their difference, its product with the unit and the sum are carried in double (the `FSTP double` at
+    /// 0x006CB1EE, 0x006CB229, 0x006CB2AE and 0x006CB2BE) and rounded to a float once, at the end (0x006CB247, 0x006CB2DC).
     pub fn acquire(
         &mut self,
         aim: &mut Aim,
@@ -1185,13 +1187,14 @@ impl Glance {
         globals: &Globals,
         rng: &mut Randoms,
     ) -> Option<f32> {
+        let between = |(least, most): (f32, f32), unit: f32| {
+            (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(unit)) as f32
+        };
         let had = aim.is_aimed();
         let changed = if !had && target.is_some() {
-            let (least, most) = globals.look_speed;
-            Some(least + (most - least) * rng.look_at_unit())
+            Some(between(globals.look_speed, rng.look_at_unit()))
         } else if had && target.is_none() {
-            let (least, most) = globals.away_speed;
-            Some(least + (most - least) * rng.random_unit_float())
+            Some(between(globals.away_speed, rng.random_unit_float()))
         } else {
             None
         };
@@ -3181,7 +3184,8 @@ mod tests {
         let mut rng = Randoms::default();
         let mut expected_rng = rng;
         let r = expected_rng.look_at_unit();
-        let k = globals.look_speed.0 + (globals.look_speed.1 - globals.look_speed.0) * r;
+        let (least, most) = globals.look_speed;
+        let k = (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(r)) as f32;
         let mut g = Glance::default();
         let mut aim = Aim::default();
         let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
@@ -3211,7 +3215,8 @@ mod tests {
         aim.set_target_position(Some(Vec3::new(0.0, 3.0, 1.0)));
         let mut expected_rng = rng;
         let r = expected_rng.random_unit_float();
-        let k = globals.away_speed.0 + (globals.away_speed.1 - globals.away_speed.0) * r;
+        let (least, most) = globals.away_speed;
+        let k = (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(r)) as f32;
         let mut expected_parts = parts;
         expected_parts.set_turn_speed_multiplier(k);
         assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), Some(k));
@@ -3228,6 +3233,36 @@ mod tests {
             None
         );
         assert_eq!((rng, parts), before);
+    }
+
+    /// LookAt::Update 0x006CAD80, the tail: both multipliers are the float globals and the float unit carried in double (the
+    /// `FSTP double` at 0x006CB229 and 0x006CB2BE) and rounded to a float once (0x006CB247, 0x006CB2DC), draw after draw, each
+    /// from its own stream: gaining draws the look-at's alone, losing the shared one alone.
+    #[test]
+    fn look_at_update_0x006cad80_carries_the_multiplier_in_double() {
+        let globals = Globals {
+            look_speed: (0.7, 1.3),
+            away_speed: (0.3, 0.9),
+            ..Globals::shipped()
+        };
+        let between = |(least, most): (f32, f32), unit: f32| {
+            (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(unit)) as f32
+        };
+        let mut rng = Randoms::default();
+        let mut g = Glance::default();
+        let mut aim = Aim::default();
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+        let there = Some(Vec3::new(0.0, 3.0, 1.0));
+        for _ in 0..300 {
+            let mut expected = rng;
+            let look = between(globals.look_speed, expected.look_at_unit());
+            assert_eq!(g.acquire(&mut aim, &mut parts, there, &globals, &mut rng), Some(look));
+            assert_eq!(rng, expected, "the look-at's stream alone");
+            let away = between(globals.away_speed, expected.random_unit_float());
+            assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), Some(away));
+            assert_eq!(rng, expected, "the shared stream alone");
+            assert_eq!(g.multiplier, away);
+        }
     }
 
     /// LookAt::Update 0x006CAD80, the tail: `SetTargetPosition(found, place)` (0x006CB2FC) sets the aim's target, which the automatic
