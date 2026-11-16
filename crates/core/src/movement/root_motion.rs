@@ -428,6 +428,100 @@ mod tests {
         assert!(!motion.is_root_motion_clip_held(), "reset at the end (0x00A65CF0)");
     }
 
+    /// `RootMotion::Start` (0x00A65BD0, +0x3C = 0 at 0x00A65BE2): the clip's clock starts at 0, so the first update's pose
+    /// is the clip at that update's milliseconds.
+    #[test]
+    fn root_motion_start_0x00a65bd0_starts_the_clock_at_zero() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        let pose = motion.update(FRAME_MS).expect("a step");
+        let walked = ms_seconds(FRAME_MS);
+        assert!(
+            near(pose.place.expect("a place"), Vec3::new(0.0, walked, 0.0)),
+            "{pose:?}"
+        );
+    }
+
+    /// `RootMotion::Start` (0x00A65BD0, +0x40 = the clip at 0x00A65BF6): a clip with a gob track is held, and the root
+    /// motion runs.
+    #[test]
+    fn root_motion_start_0x00a65bd0_holds_a_clip_with_a_gob_track() {
+        let motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        assert!(motion.is_root_motion_clip_held());
+        assert!(motion.runs());
+    }
+
+    /// `RootMotion::Start` (0x00A65BD0, +0x0 from the position at 0x00A65C0A-0x00A65C14): the clip's translation is measured
+    /// from the place given.
+    #[test]
+    fn root_motion_start_0x00a65bd0_places_the_clip_from_the_position_given() {
+        let from = Vec3::new(10.0, -4.0, 2.0);
+        let mut motion = RootMotion::start(walking(), from, Vec3::Y, 1.0, 1.0, 1.0);
+        let pose = motion.update(FRAME_MS).expect("a step");
+        let walked = ms_seconds(FRAME_MS);
+        assert!(
+            near(pose.place.expect("a place"), from + Vec3::new(0.0, walked, 0.0)),
+            "{pose:?}"
+        );
+    }
+
+    /// `RootMotion::Start` (0x00A65BD0, `Quaternion::Yaw` 0x004EE310 then `FromYawPitchRoll(yaw, 0, 0)` 0x004EE200): the base
+    /// is the yaw alone; an orientation tipped up out of the ground keeps only its bearing, so a clip that does not turn
+    /// answers a level orientation.
+    #[test]
+    fn root_motion_start_0x00a65bd0_keeps_only_the_yaw_of_the_orientation() {
+        let tipped = Vec3::new(-1.0, 0.0, 1.0);
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, tipped, 1.0, 1.0, 1.0);
+        let pose = motion.update(FRAME_MS).expect("a step");
+        assert!(near(pose.orientation.expect("a turn"), -Vec3::X), "{pose:?}");
+    }
+
+    /// `RootMotion::Start` (0x00A65BD0, +0x20 = +0x10 at 0x00A65C48-0x00A65C5D): the frame is the base, so a clip walking its
+    /// +y, begun facing +x (a bearing of -90), carries the creature along +x.
+    #[test]
+    fn root_motion_start_0x00a65bd0_frames_the_translation_by_the_start_yaw() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::X, 1.0, 1.0, 1.0);
+        let pose = motion.update(FRAME_MS).expect("a step");
+        let walked = ms_seconds(FRAME_MS);
+        assert!(
+            near(pose.place.expect("a place"), Vec3::new(walked, 0.0, 0.0)),
+            "{pose:?}"
+        );
+    }
+
+    /// `RootMotion::Start` (0x00A65BD0, +0x30 = the rate at 0x00A65C60): the clock goes on by `ftol(ms x rate)`; at a rate
+    /// of 2 a frame's update plays twice its milliseconds of the clip.
+    #[test]
+    fn root_motion_start_0x00a65bd0_keeps_the_play_rate() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 2.0);
+        let pose = motion.update(FRAME_MS).expect("a step");
+        let walked = ms_seconds(2 * FRAME_MS);
+        assert!(
+            near(pose.place.expect("a place"), Vec3::new(0.0, walked, 0.0)),
+            "{pose:?}"
+        );
+    }
+
+    /// `RootMotion::Start` (0x00A65BD0, +0x34 and +0x38 = 1.0 at 0x00A65C66-0x00A65C6B): with the scales left at 1 the clip's
+    /// translation and turn are its own, unscaled.
+    #[test]
+    fn root_motion_start_0x00a65bd0_sets_both_scales_to_one() {
+        let clip = Straight {
+            length: LENGTH,
+            speed: 1.0,
+            turn: 90.0,
+        };
+        let mut motion = RootMotion::start(clip, Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        let pose = motion.update(FRAME_MS).expect("a step");
+        let walked = ms_seconds(FRAME_MS);
+        assert!(
+            near(pose.place.expect("a place"), Vec3::new(0.0, walked, 0.0)),
+            "{pose:?}"
+        );
+        let facing = pose.orientation.expect("a turn").to_angle();
+        let expected = 90.0 * walked;
+        assert!((facing - expected).abs() < 1e-2, "{facing} against {expected}");
+    }
+
     /// `RootMotion::Update` (0x00A65ED0): a step under a millisecond does nothing, and the time is whole milliseconds of the
     /// rate's share (0x00A65F0F).
     #[test]

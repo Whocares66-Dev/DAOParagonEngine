@@ -301,6 +301,21 @@ mod tests {
         assert!(!turn_done(1.0, false));
     }
 
+    /// `RootMotion::Start` (0x00A65BD0, +0x40 = 0 at 0x00A65BFB when `AnimClip::HasGobAnim` 0x00A38F20 says no): a clip
+    /// without a gob track lets go the clip held and holds none, so the root motion runs no more.
+    #[test]
+    fn root_motion_start_0x00a65bd0_holds_no_clip_without_a_gob_track() {
+        let mut h = RootHold {
+            clip: true,
+            time_ms: 400,
+            ..Default::default()
+        };
+        h.start(false);
+        assert!(!h.clip);
+        assert_eq!(h.time_ms, 0);
+        assert!(!h.runs());
+    }
+
     /// RootMotion::Start/Reset (0x00A65BD0, 0x00A65CF0) and the play that calls Start (0x00A5E670, 0x00A5F9C0).
     #[test]
     fn root_motion_start_replaces_the_clip_and_reset_is_a_no_op_without_one() {
