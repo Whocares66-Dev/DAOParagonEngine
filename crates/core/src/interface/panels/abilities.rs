@@ -8,10 +8,12 @@
 //!   file to `abilities`, writes the GUI system's attribute +0x248 through its setter (slot +0x54), and shows the scene.
 //! - That attribute is the data tree's `GUI.AbilityScene`: DragonAgeGUISystem's constructor registers +0x248 under the
 //!   name `AbilityScene` (0x00614A31 to 0x00614A76, the wide string at 0x00B0392C).
-//! - Skills writes 3. SpellsTalents writes 2 or 1 by a test of the creature the party has selected (CClientExoApp's party
-//!   +0xD0, its +0x5C; 0x005D5CA0), `CCCreatureStats::ClassHasMana` (0x0071A060) over the creature's stats (+0x7C4): 2
-//!   when its class uses mana, 1 when not, and nothing at all (the old value stays) when there is no such creature. The
-//!   movie's `GetAbilityType` makes the same choice again from `Attributes.27` and the class table's `bUsesMana`.
+//! - Skills writes 3. SpellsTalents writes 2 or 1 by a test of the creature the party controls (CClientExoApp's party
+//!   +0xD0, its +0x5C; `GetControlledCreatureId` 0x005D5CA0), not the screens' selected one (`GUI.SelectedChar`, which the
+//!   arrows and `SetFollowerForGui` move apart from it): `CCCreatureStats::ClassHasMana` (0x0071A060) over the creature's
+//!   stats (+0x7C4), 2 when its class uses mana, 1 when not, and nothing at all (the old value stays) when there is no
+//!   such creature. The movie's `GetAbilityType` makes the same choice again, for the creature selected, from
+//!   `Attributes.27` and the class table's `bUsesMana`.
 //!
 //! Read in the movie (`AbilityScene.as`): it reads `GUI.AbilityScene` for its list (1 talents, 2 spells, 3 skills), asks for it
 //! with `GameModeController.FindAbilityChains <creature> <type> 4` (DISPLAYMODE_SPELLBOOK), and reads it at once under
@@ -33,6 +35,9 @@ pub const SPELLBOOK: i32 = 4;
 /// (`GUISpellsTalents::OnShow` 0x0072FF10) the controlled creature's (`GetControlledCreatureId` 0x005D5CA0 at 0x0072FF58,
 /// not the screens' selected one) by [`spells_or_talents`]. The exe writes it once, as the scene shows; control does not
 /// move while the book is up, so reading it from the controlled creature now is the same value.
+///
+/// Left: the show with no controlled creature (the `JZ` at 0x0072FF6D), which writes neither the file nor the attribute.
+/// The book opens only in game (the navbar, the keys K and P), where the party controls a creature; this answers none.
 pub fn kind(tree: &Tree) -> Option<i32> {
     match tree.screen {
         Screen::Skills => Some(SKILL),
@@ -126,7 +131,7 @@ mod tests {
         assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SKILL.to_string()));
     }
 
-    /// Skills' show writes its 3 with no test of the creature the party has selected, unlike SpellsTalents' (0x0072FF10,
+    /// Skills' show writes its 3 with no test of the creature the party controls, unlike SpellsTalents' (0x0072FF10,
     /// `ClassHasMana`): a mage, a warrior or no creature at all all read the skills.
     #[test]
     fn gui_skills_on_show_0x0072fbb0_skills_whatever_the_creature() {
@@ -206,6 +211,28 @@ mod tests {
             assert_eq!(kind(&tree), Some(want), "controlled has mana: {controlled}");
             assert_eq!(get(&tree, "GUI.AbilityScene"), Some(want.to_string()));
         }
+    }
+
+    /// The show gives the scene the file `abilities` (0xB1A0B0, pushed at 0x0072FF6F and set at 0x0072FF93) before the
+    /// common show: the spells' scene plays the movie the Skills scene plays.
+    #[test]
+    fn gui_spells_talents_on_show_0x0072ff10_gives_the_scene_the_abilities_file() {
+        use crate::interface::scenes::{def, of_movie};
+        assert_eq!(def(Screen::SpellsTalents).movie, "abilities");
+        assert_eq!(def(Screen::SpellsTalents).movie, def(Screen::Skills).movie);
+        assert_eq!(of_movie("spellstalents"), Screen::None);
+    }
+
+    /// The show ends in the common `GUIScene::OnShow` (0x00A55820 at 0x0072FFDD): the SpellsTalents screen is the one up,
+    /// an abilities screen, and the list it reads is there from the show on, not before.
+    #[test]
+    fn gui_spells_talents_on_show_0x0072ff10_shows_the_scene() {
+        let mut tree = party(true, false);
+        assert_eq!(get(&tree, "GUI.AbilityScene"), None);
+        tree.show_screen(Screen::SpellsTalents);
+        assert_eq!(tree.screen, Screen::SpellsTalents);
+        assert!(tree.abilities_up());
+        assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SPELL.to_string()));
     }
 
     /// The choice the show makes for one creature (0x0072FFA6 to 0x0072FFC8): 2 for a class with mana, 1 without.
