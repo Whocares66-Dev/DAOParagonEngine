@@ -2624,4 +2624,245 @@ mod explore_mode_tests {
             assert_eq!(w.party_state.selection, selection);
         }
     }
+
+    /// `kind` carried out on `target` (GameModeExplore::PerformActionOnTarget 0x00712830), `secondary` its third argument,
+    /// with `data` for the tables.
+    fn perform(w: &mut crate::World, data: &dyn crate::Data, target: u32, kind: i32, secondary: bool) {
+        let mut f = Functions::new(w);
+        f.data = Some(data);
+        crate::perform_action_on_target(&mut f, target, kind, secondary);
+    }
+
+    /// commands.gda, for the orders of a talk or an attack.
+    fn gda() -> &'static dyn crate::Data {
+        &crate::commands::queue::CommandsGda
+    }
+
+    /// The hero (controlled, first) and a second member, both selected.
+    fn two_selected(w: &mut crate::World, area: u32) -> (u32, u32) {
+        let hero = w.hero();
+        let second = bystander(w, area);
+        restore_follower_state(w, second, 1);
+        w.party_state.selection = vec![hero, second];
+        (hero, second)
+    }
+
+    /// Bars `member`'s orders: an effect with `FLAG_DISABLE_INPUT` (0x80, the filter `PUSH 0x80` at 0x007128D5).
+    fn bar_orders(w: &mut crate::World, member: u32) {
+        w.get_mut(member).unwrap().effects.push(crate::EffectData {
+            flags: crate::effects::FLAG_DISABLE_INPUT,
+            ..crate::EffectData::default()
+        });
+    }
+
+    fn kinds_queued(w: &crate::World, c: u32) -> Vec<i32> {
+        w.get(c).unwrap().commands.iter().map(|q| q.kind).collect()
+    }
+
+    /// 0x007128D0..0x00712924: kind 3 gives the first filtered member `Orders::Talk` on the target: a conversation with it.
+    #[test]
+    fn perform_action_on_target_0x00712830_talk_orders_the_first_member_to_converse() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let npc = bystander(&mut w, area);
+        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
+        let q = w
+            .get(hero)
+            .unwrap()
+            .commands
+            .back()
+            .cloned()
+            .expect("a conversation queued");
+        assert_eq!(q.kind, crate::commands::START_CONVERSATION);
+        assert_eq!(q.objects, [npc]);
+    }
+
+    /// 0x007128E7 / 0x007128F6: kind 3 with no member able to take orders orders nothing.
+    #[test]
+    fn perform_action_on_target_0x00712830_talk_with_no_member_orders_nothing() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let npc = bystander(&mut w, area);
+        bar_orders(&mut w, hero);
+        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
+        assert!(w.get(hero).unwrap().commands.is_empty());
+        w.party_state.selection.clear();
+        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
+        assert!(w.get(hero).unwrap().commands.is_empty());
+    }
+
+    /// 0x0071290C `operator[](0)`: only the first filtered member talks; a barred first member is passed over for the next.
+    #[test]
+    fn perform_action_on_target_0x00712830_talk_is_the_first_filtered_members_alone() {
+        let (mut w, area) = controlled_world();
+        let (hero, second) = two_selected(&mut w, area);
+        let npc = bystander(&mut w, area);
+        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
+        assert_eq!(kinds_queued(&w, hero), [crate::commands::START_CONVERSATION]);
+        assert!(kinds_queued(&w, second).is_empty());
+        w.get_mut(hero).unwrap().commands.clear();
+        bar_orders(&mut w, hero);
+        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
+        assert!(kinds_queued(&w, hero).is_empty());
+        assert_eq!(kinds_queued(&w, second), [crate::commands::START_CONVERSATION]);
+    }
+
+    /// 0x00712B70..0x00712C0F: kind 4 orders every filtered member to attack the target (ATTACK, object 0 the target).
+    #[test]
+    fn perform_action_on_target_0x00712830_attack_orders_every_member() {
+        let (mut w, area) = controlled_world();
+        let (hero, second) = two_selected(&mut w, area);
+        let enemy = foe(&mut w, area);
+        perform(&mut w, gda(), enemy, crate::KIND_ATTACK, false);
+        for m in [hero, second] {
+            assert!(
+                w.get(m)
+                    .unwrap()
+                    .commands
+                    .iter()
+                    .any(|c| c.kind == crate::ATTACK && c.objects == [enemy]),
+                "{m} ordered to attack"
+            );
+        }
+    }
+
+    /// 0x00712BDF..0x00712C05: after its order each member's attack target (combat data +4) is the target.
+    #[test]
+    fn perform_action_on_target_0x00712830_attack_sets_each_members_attack_target() {
+        let (mut w, area) = controlled_world();
+        let (hero, second) = two_selected(&mut w, area);
+        let enemy = foe(&mut w, area);
+        perform(&mut w, gda(), enemy, crate::KIND_ATTACK, false);
+        for m in [hero, second] {
+            assert_eq!(w.get(m).unwrap().creature.attack_target, Some(enemy));
+        }
+    }
+
+    /// 0x00712B60 `PUSH 0x80`: a member whose effects bar orders is neither ordered nor given the attack target.
+    #[test]
+    fn perform_action_on_target_0x00712830_attack_skips_a_barred_member() {
+        let (mut w, area) = controlled_world();
+        let (hero, second) = two_selected(&mut w, area);
+        let enemy = foe(&mut w, area);
+        bar_orders(&mut w, second);
+        perform(&mut w, gda(), enemy, crate::KIND_ATTACK, false);
+        assert_eq!(w.get(hero).unwrap().creature.attack_target, Some(enemy));
+        assert!(w.get(second).unwrap().commands.is_empty());
+        assert_eq!(w.get(second).unwrap().creature.attack_target, None);
+    }
+
+    /// 0x00712D1E..0x00712D45: kind 5 selects the target alone (`CCParty::Select(target, 0)`).
+    #[test]
+    fn perform_action_on_target_0x00712830_select_selects_the_target_alone() {
+        let (mut w, area) = controlled_world();
+        let member = bystander(&mut w, area);
+        restore_follower_state(&mut w, member, 1);
+        perform(&mut w, gda(), member, crate::KIND_SELECT, false);
+        assert_eq!(w.party_state.selection, [member]);
+    }
+
+    /// 0x00712D57..0x00712D7C: kind 6 takes the target out of the selection (`CCParty::Deselect`), the rest kept.
+    #[test]
+    fn perform_action_on_target_0x00712830_deselect_takes_the_target_out() {
+        let (mut w, area) = controlled_world();
+        let (hero, second) = two_selected(&mut w, area);
+        perform(&mut w, gda(), second, crate::KIND_DESELECT, false);
+        assert_eq!(w.party_state.selection, [hero]);
+    }
+
+    /// 0x00712C81..0x00712CD4: kind 8 on a placeable orders the first member to use it with its action for the third
+    /// argument: Action0 with 0, Action1 with 1; the second member is not ordered.
+    #[test]
+    fn perform_action_on_target_0x00712830_use_takes_the_placeables_action_by_the_third_argument() {
+        let (mut w, area) = controlled_world();
+        let (hero, second) = two_selected(&mut w, area);
+        let host = Cursors::default();
+        for (secondary, action) in [(false, 3), (true, 5)] {
+            let chest = offering(&mut w, area, 3, 5);
+            w.get_mut(hero).unwrap().commands.clear();
+            perform(&mut w, &host, chest, crate::KIND_USE, secondary);
+            let q = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
+            assert_eq!(
+                (q.kind, q.objects, q.ints),
+                (crate::USE_OBJECT, vec![chest], vec![action])
+            );
+            assert!(w.get(second).unwrap().commands.is_empty());
+        }
+    }
+
+    /// 0x00712C9A `TEST AX,AX / JZ`: an action of 0 for the slot asked orders no use.
+    #[test]
+    fn perform_action_on_target_0x00712830_use_with_action_0_orders_nothing() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let host = Cursors::default();
+        let chest = offering(&mut w, area, 3, 0);
+        perform(&mut w, &host, chest, crate::KIND_USE, true);
+        assert!(w.get(hero).unwrap().commands.is_empty());
+        let other = offering(&mut w, area, 0, 5);
+        perform(&mut w, &host, other, crate::KIND_USE, false);
+        assert!(w.get(hero).unwrap().commands.is_empty());
+    }
+
+    /// 0x00712C14..0x00712C53: kind 8 on a dead creature whose bag link names a placeable in the world uses the bag, with
+    /// the bag's action.
+    #[test]
+    fn perform_action_on_target_0x00712830_use_on_a_corpse_uses_its_body_bag() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let corpse = looted_corpse(&mut w, area);
+        let bag = w.get(corpse).unwrap().state["body_bag"] as u32;
+        perform(&mut w, &Cursors::default(), corpse, crate::KIND_USE, false);
+        let q = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
+        assert_eq!((q.kind, q.objects, q.ints), (crate::USE_OBJECT, vec![bag], vec![1]));
+    }
+
+    /// 0x00712C3D / 0x00712C4D: a dead creature with no bag link, or a link to an object no longer in the world, stays the
+    /// target; a creature's slot 0x100 answers 0, so no use is ordered.
+    #[test]
+    fn perform_action_on_target_0x00712830_use_on_a_corpse_without_a_bag_orders_nothing() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let corpse = looted_corpse(&mut w, area);
+        for link in [None, Some(0x0BAD_0005)] {
+            match link {
+                None => w.get_mut(corpse).unwrap().state.remove("body_bag"),
+                Some(l) => w.get_mut(corpse).unwrap().state.insert("body_bag", l),
+            };
+            perform(&mut w, &Cursors::default(), corpse, crate::KIND_USE, false);
+            assert!(w.get(hero).unwrap().commands.is_empty(), "{link:?}");
+        }
+    }
+
+    /// 0x00712C6C / 0x00712C7B: kind 8 with no member able to take orders orders nothing.
+    #[test]
+    fn perform_action_on_target_0x00712830_use_with_no_member_orders_nothing() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let chest = offering(&mut w, area, 3, 5);
+        bar_orders(&mut w, hero);
+        perform(&mut w, &Cursors::default(), chest, crate::KIND_USE, false);
+        assert!(w.get(hero).unwrap().commands.is_empty());
+    }
+
+    /// 0x007128B5 `CMP EAX,0x5 / JA` (the default 0x00712D8E): kinds 0, 1, 2, 7 and past 8 do nothing, on a hostile and on
+    /// a placeable alike: no order, no attack target, the selection as it was.
+    #[test]
+    fn perform_action_on_target_0x00712830_any_other_kind_does_nothing() {
+        let (mut w, area) = controlled_world();
+        let (hero, second) = two_selected(&mut w, area);
+        let enemy = foe(&mut w, area);
+        let chest = offering(&mut w, area, 3, 5);
+        let host = Cursors::default();
+        for kind in [crate::KIND_NONE, 1, 2, crate::KIND_ITEM, 9, crate::KIND_INVALID] {
+            for target in [enemy, chest, second] {
+                perform(&mut w, &host, target, kind, false);
+                for m in [hero, second] {
+                    assert!(w.get(m).unwrap().commands.is_empty(), "kind {kind}");
+                    assert_eq!(w.get(m).unwrap().creature.attack_target, None);
+                }
+                assert_eq!(w.party_state.selection, [hero, second]);
+            }
+        }
+    }
 }
