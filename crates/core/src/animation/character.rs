@@ -722,6 +722,18 @@ pub fn apply_heraldry(heraldry: u8, file: impl Fn(i32, i32) -> Option<String>) -
     file(HERALDRY, i32::from(heraldry)).filter(|f| !f.is_empty())
 }
 
+/// The appearance slot of the main hand's weapon (`AnimBaseWield::GetWeapon` 0x00A66B44: slot - 3 indexes its two).
+pub const MAIN_HAND_SLOT: i32 = 3;
+/// The appearance slot of the off hand's weapon (GetWeapon 0x00A66B44, the second of its two).
+pub const OFF_HAND_SLOT: i32 = 4;
+
+/// `AnimBaseWield::SetWeaponHeraldryMap` (0x00A675D0): the `mml_tHeraldryMap` a weapon in `slot` sets on each of its
+/// materials. None, so the materials keep their own map, for a slot other than the two hands (0x00A675FE) and for an
+/// empty name (0x00A6760E).
+pub fn set_weapon_heraldry_map(slot: i32, map: Option<String>) -> Option<String> {
+    map.filter(|m| (MAIN_HAND_SLOT..=OFF_HAND_SLOT).contains(&slot) && !m.is_empty())
+}
+
 /// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation
 /// stump, its texture a gore cap and a bloodied band) is loaded with every humanoid head, and the
 /// engine hides its NeckM1..NeckM9 nodes after each head build (0x006A6B90: flag 0x400 on each
@@ -860,6 +872,45 @@ mod tests {
     fn apply_heraldry_0x006a1290_an_empty_cell_sets_no_map() {
         assert_eq!(apply_heraldry(7, heraldry_files), None);
         assert_eq!(apply_heraldry(200, heraldry_files), None);
+    }
+
+    /// SetWeaponHeraldryMap 0x00A675D0 (0x00A676A1): a non-empty name is the one every weapon material takes as its
+    /// mml_tHeraldryMap, passed on as the cell holds it.
+    #[test]
+    fn set_weapon_heraldry_map_0x00a675d0_a_named_map_is_set_as_it_stands() {
+        for slot in [MAIN_HAND_SLOT, OFF_HAND_SLOT] {
+            assert_eq!(
+                set_weapon_heraldry_map(slot, Some("Heraldry_Lion".into())).as_deref(),
+                Some("Heraldry_Lion")
+            );
+        }
+        let file = apply_heraldry(4, |_, _| Some("Heraldry_Lion".to_string()));
+        assert_eq!(
+            set_weapon_heraldry_map(MAIN_HAND_SLOT, file).as_deref(),
+            Some("Heraldry_Lion")
+        );
+    }
+
+    /// 0x00A6760E: an empty name sets nothing, in either hand.
+    #[test]
+    fn set_weapon_heraldry_map_0x00a675d0_an_empty_name_sets_nothing() {
+        for slot in [MAIN_HAND_SLOT, OFF_HAND_SLOT] {
+            assert_eq!(set_weapon_heraldry_map(slot, Some(String::new())), None);
+            assert_eq!(set_weapon_heraldry_map(slot, None), None);
+        }
+    }
+
+    /// 0x00A675FE-0x00A67604: a slot outside the two hands sets nothing, whatever the name.
+    #[test]
+    fn set_weapon_heraldry_map_0x00a675d0_only_the_hands_take_it() {
+        assert_eq!((MAIN_HAND_SLOT, OFF_HAND_SLOT), (3, 4));
+        for slot in [0, 1, 2, 5, 6, 0xFF, -1] {
+            assert_eq!(
+                set_weapon_heraldry_map(slot, Some("Heraldry_Lion".into())),
+                None,
+                "slot {slot}"
+            );
+        }
     }
 
     /// A quarter turn about +Z, which takes +Y to -X.
