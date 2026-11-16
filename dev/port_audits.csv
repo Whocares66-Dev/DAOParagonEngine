@@ -2568,6 +2568,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070BC60,GameModeExplore::HandleMessage_PerformUseObjectMessage,changed,False,,b12-1115-220136-7880,3.0,1.9
 0x0070BD70,GameModeExplore::HandleMessage_CameraZoomInMessage,changed,False,,b8-1115-084108-49640,1.21,2.4
 0x0070BD90,GameModeExplore::HandleMessage_CameraZoomOutMessage,changed,False,,b1-1115-092735-49640,0.32,1.8
+0x0070BDB0,GameModeExplore::BeginDragSelect,changed,True,,b4-1116-091632-2616,1.74,3.6
 0x0070BE30,GameModeExplore::HandleMessage_SetQuickslotMessage,changed,True,,b6-1116-010735-38920,1.36,2.8
 0x0070BE60,GameModeExplore::UpdatePlayerSteering,changed,True,,b10-1115-040749-33612,1.18,3.9
 0x0070BE80,GameModeExplore::MoveTo,changed,False,,b12-1115-163341-7880,0.87,2.2
@@ -2628,6 +2629,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00711B50,GameModeExplore::HandleMessage_PerformAbilityMessage,changed,True,,b11-1116-021203-38920,4.02,8.0
 0x00711E80,GameModeExplore::CheckTargeting,changed,True,,b11-1116-021203-38920,1.8,3.8
 0x007121E0,GameModeExplore::RebuildDragSelection,changed,True,,b4-1115-224207-7880,2.47,5.2
+0x00712450,GameModeExplore::UpdateDragSelect,changed,True,,b4-1116-091632-2616,3.17,6.4
 0x00712700,GameModeExplore::UpdateSelectedTargetMarker,changed,True,,b1-1116-005311-38920,2.96,6.1
 0x00712830,GameModeExplore::PerformActionOnTarget,changed,False,,b7-1116-020214-38920,1.15,2.6
 0x00712DE0,GameModeExplore::HandleMessage_SelectHostileUnderCursorMessage,changed,False,,b2-1115-231017-7880,0.66,2.1
@@ -3561,6 +3563,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007BD030,GUI::GUIPaperdoll::RegisterTokens,changed,False,True,b1-1113-141207-18144,2.08,7.4
 0x007BE490,GUI::GUIPaperdoll::WriteCharFile,changed,True,False,b5-1112-190750-48028,4.2,4.3
 0x007BFE10,GUI::GUIPaperdoll::GUIPaperdoll,changed,True,,b6-1116-040046-38920,4.0,6.8
+0x007C0190,GUI::GUIPaperdoll::UpdateCharGenScreenshot,changed,True,,b4-1116-091632-2616,10.54,15.1
 0x007C11D0,GUI::GUIPaperdoll::CommandCreateMorph::Execute,changed,True,False,b4-1113-110947-18144,4.24,13.3
 0x007C1390,GUI::GUIPaperdoll::CommandApplyMorph::Execute,changed,True,False,b3-1113-124808-18144,6.02,19.8
 0x007C1550,SyncAlign::SyncAlign,changed,False,,b8-1115-162118-7880,0.22,0.8

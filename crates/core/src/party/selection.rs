@@ -87,7 +87,7 @@ pub const DRAG_SELECT_BEGIN: i32 = 7;
 /// Whether the select hold, begun at `start` (`s_dragSelectStart` 0x00C36010) and now at `cursor`
 /// (`AxisPair(CursorPosition)` at 0x00712575), begins the box: `UpdateDragSelect` (0x00712450) calls
 /// `GameModeExplore::BeginDragSelect` (0x0070BDB0) once twice the horizontal distance exceeds [`DRAG_SELECT_BEGIN`] (4
-/// pixels); the vertical is not read (0x0071257A). BeginDragSelect sets the dragging flag (0x00C35E75), which holds until
+/// pixels); x alone is loaded and compared (0x0071257A). BeginDragSelect sets the dragging flag (0x00C35E75), which holds until
 /// the release (0x00712613); the box it puts at the start (0x0070BDE3) is given its corners ([`drag_select_corners`]) in the
 /// same frame (0x00712654 -> 0x007126F2).
 ///
@@ -1287,7 +1287,7 @@ mod tests {
     }
 
     /// 0x00712589: once twice the horizontal distance exceeds 7 the drag begins, and the box is shown that frame between
-    /// the start and the cursor (0x007126F2); under it, hidden with the start kept, the vertical not read.
+    /// the start and the cursor (0x007126F2); under it, hidden with the start kept, x alone compared (0x0071257A).
     #[test]
     fn update_drag_select_0x00712450_begins_and_shows_the_box_four_pixels_across() {
         let (mut w, ..) = party_of_three();
