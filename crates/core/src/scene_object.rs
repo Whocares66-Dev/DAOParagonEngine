@@ -831,6 +831,50 @@ mod tests {
         assert_eq!(frame_delta(PAUSE_ANIMATE, GAME, REAL, 0.0), 0.0);
     }
 
+    /// Without flag 0x2000 the inverted bit is 1 (0x005502E3..0x005502E8), so `AnimationManager::GetFrameDelta` gives the
+    /// game clock's delta (+0x88, 0x00810347), the real one unread, and none while the game is paused.
+    #[test]
+    fn frame_delta_without_pause_animate_is_the_game_clocks() {
+        assert_eq!(frame_delta(0, 0.25, 0.5, ANIMATION_SPEED), 0.25);
+        assert_eq!(frame_delta(0, 0.0, 0.5, ANIMATION_SPEED), 0.0);
+    }
+
+    /// With flag 0x2000 the bit is 0, so the real clock's delta (+0x80, 0x00810350) is given, the game one unread: it goes
+    /// on while the game is paused.
+    #[test]
+    fn frame_delta_with_pause_animate_is_the_real_clocks() {
+        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.25, 0.5, ANIMATION_SPEED), 0.5);
+        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.0, 0.5, ANIMATION_SPEED), 0.5);
+    }
+
+    /// Only bit 13 picks the clock (the AND with 1 at 0x005502E8 after the shift): every other bit, on or off, leaves the
+    /// pick as flag 0x2000 alone makes it.
+    #[test]
+    fn frame_delta_reads_only_pause_animate_of_the_word() {
+        let others = !PAUSE_ANIMATE;
+        assert_eq!(frame_delta(others, 0.25, 0.5, ANIMATION_SPEED), 0.25);
+        assert_eq!(frame_delta(u32::MAX, 0.25, 0.5, ANIMATION_SPEED), 0.5);
+        assert_eq!(
+            frame_delta(
+                SHOWN | SUPPRESSED | VISIBLE | PROXY_ONLY | NEW_OR_SWAPPED,
+                0.25,
+                0.5,
+                ANIMATION_SPEED
+            ),
+            0.25
+        );
+    }
+
+    /// The delta is multiplied by the object's speed (`FMUL` of the double +0x2E8 at 0x005502F3): the constructor's 1 gives
+    /// the delta itself, a half gives half, 0 stops it, 2 doubles it, whichever clock was picked.
+    #[test]
+    fn frame_delta_is_times_the_objects_speed() {
+        assert_eq!(frame_delta(0, 0.25, 0.5, ANIMATION_SPEED), 0.25);
+        assert_eq!(frame_delta(0, 0.25, 0.5, 0.5), 0.125);
+        assert_eq!(frame_delta(0, 0.25, 0.5, 0.0), 0.0);
+        assert_eq!(frame_delta(PAUSE_ANIMATE, 0.25, 0.5, 2.0), 1.0);
+    }
+
     /// 0x00543C2C-0x00543C92: the effect object is attached at the owner's node named GOB (0x00AF83B8), wherever it is
     /// in the walk.
     #[test]
