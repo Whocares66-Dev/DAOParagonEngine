@@ -5842,6 +5842,20 @@ mod tests {
         assert!(w.interface.popups.is_empty());
     }
 
+    /// `GameModePregame::Enter` (0x0064CB50) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x0064CBA6): the start menu's
+    /// mode, taken by the controller's update after ShowStartMenu's request, asks the band pass and seeds the idle cursor.
+    #[test]
+    fn game_mode_pregame_enter_0x0064cb50_runs_the_base_enter() {
+        let mut w = World::default();
+        w.return_to_start_menu(false);
+        w.band_pass_due = false;
+        let entries = w.interface.mode_entries;
+        w.tick(w.now);
+        assert_eq!(w.interface.game_mode, GameMode::Pregame);
+        assert!(w.band_pass_due, "the base enter asks the band pass");
+        assert_eq!(w.interface.mode_entries, entries.wrapping_add(1));
+    }
+
     /// `FailLoad` (0x006C5A60) reads the kind (0x006C5AA1) before it clears it (0x006C5B49): the box has the kind's string
     /// although the kind is 0 when the call returns.
     #[test]

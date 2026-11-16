@@ -90,14 +90,25 @@ pub(crate) fn pregame(
     }
     let menu = t.front_end == 0 && !t.movie_playing;
     if menu && !*in_menu {
-        music.write(MusicCommand::Theme("music/_menu".into()));
-        if std::mem::replace(&mut t.pregame_scene, -1) == CREDITS_SCENE {
-            // The base game's (ShowStartMenu names the credits `dao`, 0x00AEB428; the file is made by 0x0064CD70).
-            t.credits_name = credits_file_name(BASE_CREDITS_ENTRY, &daolib_sys::language()); // 0x0064CD70
-            t.pushed.push(Screen::Credits);
-        }
+        music.write(enter_pregame(&mut t));
     }
     *in_menu = menu;
+}
+
+/// The theme `GameModePregame::Enter` (0x0064CB50) sets: the wide string at 0x00B06C0C, `SetTheme` with false at 0x0064CC91.
+pub(crate) const PREGAME_THEME: &str = "music/_menu";
+
+/// `GameModePregame::Enter` (0x0064CB50) on the tree, the start menu shown: the data's scene pushed when it is not -1 (`CMP -1`
+/// at 0x0064CCCF, `ShowAndPushScene` 0x00610CE0 at 0x0064CCD7), and taken, so the menu shown again pushes nothing; the scene
+/// is ShowStartMenu's 62 (the credits) or -1 ([`paragon_core::World::return_to_start_menu`], `fail_load`). Answers the theme
+/// [`PREGAME_THEME`] for the music.
+pub(crate) fn enter_pregame(t: &mut paragon_core::gui_tree::Tree) -> MusicCommand {
+    if std::mem::replace(&mut t.pregame_scene, -1) == CREDITS_SCENE {
+        // The base game's (ShowStartMenu names the credits `dao`, 0x00AEB428; the file is made by 0x0064CD70).
+        t.credits_name = credits_file_name(BASE_CREDITS_ENTRY, &daolib_sys::language()); // 0x0064CD70
+        t.pushed.push(Screen::Credits);
+    }
+    MusicCommand::Theme(PREGAME_THEME.into()) // SetTheme, CALL 0x005BB510 at 0x0064CC91
 }
 
 /// The theme the credits play at the game's end (the string at 0x00AFED64).
@@ -398,6 +409,48 @@ mod tests {
             assert_eq!(play_track(false, delay), PlayTrack::Refused);
             assert_eq!(play_track(true, delay), PlayTrack::Now);
         }
+    }
+
+    /// `GameModePregame::Enter` (0x0064CB50) pushes the data's scene unless it is -1 (`CMP -1` at 0x0064CCCF): with
+    /// ShowStartMenu(TRUE)'s 62 the credits are pushed (0x0064CCD7) with the base game's file and the data's scene taken, so a
+    /// second enter pushes nothing; with -1 (ShowStartMenu(FALSE), a failed load) none is pushed (`JZ` at 0x0064CCD2).
+    #[test]
+    fn pregame_enter_0x0064cb50_pushes_the_data_scene_unless_minus_one() {
+        let mut t = paragon_core::gui_tree::Tree {
+            pregame_scene: CREDITS_SCENE,
+            ..Default::default()
+        };
+        enter_pregame(&mut t);
+        assert_eq!(t.pushed, [Screen::Credits]);
+        assert_eq!(
+            t.credits_name,
+            credits_file_name(BASE_CREDITS_ENTRY, &daolib_sys::language())
+        );
+        assert_eq!(t.pregame_scene, -1);
+        enter_pregame(&mut t);
+        assert_eq!(t.pushed, [Screen::Credits], "pushed once");
+
+        let mut t = paragon_core::gui_tree::Tree {
+            pregame_scene: -1,
+            ..Default::default()
+        };
+        enter_pregame(&mut t);
+        assert!(t.pushed.is_empty());
+        assert!(!t.up(Screen::Credits));
+    }
+
+    /// `GameModePregame::Enter` (0x0064CB50) sets the theme `music/_menu` (0x00B06C0C, `SetTheme` at 0x0064CC91), with or
+    /// without a scene.
+    #[test]
+    fn pregame_enter_0x0064cb50_sets_the_menu_theme() {
+        for scene in [-1, CREDITS_SCENE] {
+            let mut t = paragon_core::gui_tree::Tree {
+                pregame_scene: scene,
+                ..Default::default()
+            };
+            assert_eq!(theme(&enter_pregame(&mut t)), Some(PREGAME_THEME));
+        }
+        assert_eq!(PREGAME_THEME, "music/_menu");
     }
 
     /// The start writes no flag: the tree's `end_credits` and `credits_chargen` are as before, and the end (0x005BBB00)

@@ -208,6 +208,15 @@ mod tests {
         }
     }
 
+    /// `GameModePregame::Enter` (0x0064CB50): `InputModes::Activate` (0x00890CA0 at 0x0064CBDA) of the group named
+    /// "GameModePregame" (0x00B06C18), with or without a level-up byte.
+    #[test]
+    fn game_mode_pregame_enter_0x0064cb50_activates_the_pregame_group() {
+        assert_eq!(mode_group(GameMode::Pregame, false), Some(Group::GameModePregame));
+        assert_eq!(mode_group(GameMode::Pregame, true), Some(Group::GameModePregame));
+        assert_eq!(Group::GameModePregame.name(), "GameModePregame");
+    }
+
     /// `GameModeDialog::BeginConversation` (0x006913E0): `InputModes::Activate` (0x00691716) of the group named
     /// "GameModeDialog" (0x00B0E600), with or without a level-up under way.
     #[test]
