@@ -729,8 +729,8 @@ mod tests {
         assert!(modes.allows_text(""));
     }
 
-    /// The byte is read only for texts: `AllowsInput` (0x0088EC00) does not read +0x2C, so MapInputs alone lets no input
-    /// through.
+    /// The byte is for texts: `AllowsInput` (0x0088EC00) answers from the group's allowed-input map at +4 alone
+    /// (0x0088EC18), so MapInputs, allowing every text and no input, alone lets no input through.
     #[test]
     fn set_allow_all_text_allows_no_input() {
         let mut modes = InputModes::default();
