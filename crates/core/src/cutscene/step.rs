@@ -1405,6 +1405,39 @@ mod tests {
         assert_eq!(state.position, Some(Vec3::new(1.0, 1.0, 1.0)));
     }
 
+    /// 0x007D108A: a type 2 move goes through `SetStagePlace` to `SetModelPlace` (CALL 0x007D06A8), which gives a bound
+    /// creature's model the subset under its place where the cut occludes lights (-1 with no cell found); a type 1 turn
+    /// places nothing.
+    #[test]
+    fn a_moving_shake_places_the_model_and_a_turning_one_does_not() {
+        let host = steady(Vec3::new(1.0, 0.0, 0.0));
+        let shaken = |kind: u8| {
+            let actors = [shaker(kind, Vec3::ZERO)];
+            let ctx = Ctx {
+                actors: &actors,
+                stage: UNTURNED,
+                henchman: None,
+                auto_lift: 0.0,
+                conversation: false,
+                incoming: Vec3::ZERO,
+                seeking: false,
+                fps: 30.0,
+                grid: None,
+                light_occlusion: true,
+                has_look_at: &[false],
+                mapped: &[true],
+                pose_clip: &[None],
+                bound_at: &[Some((Vec3::ZERO, Quat::IDENTITY))],
+                host: &host,
+            };
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            shake(&ctx, 0, 0, 0.5, &mut state, &mut player);
+            state.subset.held
+        };
+        assert_eq!(shaken(SHAKE_MOVES), Some(NO_CELL_SUBSET));
+        assert_eq!(shaken(SHAKE_TURNS), None);
+    }
+
     /// One actor's step at `t` on a stage, with a lift for AutoAdjustHeight and the place already set.
     fn step_placed(actors: &[Actor], host: &Flat, stage: (Vec3, Quat), lift: f32, place: Vec3) -> ActorState {
         let ctx = Ctx {
