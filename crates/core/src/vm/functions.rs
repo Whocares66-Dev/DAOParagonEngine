@@ -3390,6 +3390,32 @@ mod tests {
         assert_eq!(stack, [I(0)]);
     }
 
+    /// GetLocalEvent (0x006571F0): the event table alone is searched (FindVariable 0x00702D50 with type 8, `PUSH 0x8` at
+    /// 0x007030E5): a name held only as an int, a float, a string or an object answers the default event, type 0 with
+    /// creator and target -1 (CScriptEvent() 0x0069BAC0).
+    #[test]
+    fn get_local_event_0x006571f0_reads_the_event_table_alone() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.ints.insert("I".to_owned(), 3);
+        l.floats.insert("F".to_owned(), 1.5);
+        l.strings.insert("S".to_owned(), "x".to_owned());
+        l.objects.insert("O".to_owned(), a);
+        for name in ["I", "F", "S", "O"] {
+            let stack = call(&mut world, c, GET_LOCAL_EVENT, &[O(c), st(name)]);
+            let e = event_of(&world, &stack[0]).expect("not the null event");
+            assert_eq!(e, EventData::new(0), "{name}");
+            assert_eq!(
+                (e.kind, e.creator, e.target),
+                (0, OBJECT_INVALID, OBJECT_INVALID),
+                "{name}"
+            );
+        }
+    }
+
     /// GetLocalEvent (0x006571F0): an id GetGameObjectById does not find (`JZ` at 0x006572A1) pushes the null event
     /// (StackPushEngineStructure(0, null) at 0x0065731D), which GetEventInteger answers -1 for.
     #[test]
