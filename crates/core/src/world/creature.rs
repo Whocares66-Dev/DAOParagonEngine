@@ -3099,6 +3099,59 @@ mod tests {
         ));
     }
 
+    /// `Messages::Send` (0x004D20C0): a send to no receiver (`TEST EAX, EAX / JZ` at 0x004D20C4) answers false
+    /// (`XOR AL, AL` at 0x004D20DB) and runs no handler: nothing is stored nor loaded.
+    #[test]
+    fn send_to_no_receiver_answers_false_and_runs_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let before = w.get(c).unwrap().strings.clone();
+        assert!(!super::handle_message_set_sound_set_message(
+            &mut w,
+            crate::OBJECT_INVALID,
+            "ss_a"
+        ));
+        assert!(w.sound_set_loads.is_empty());
+        assert!(w.sound_set_unloads.is_empty());
+        assert_eq!(w.get(c).unwrap().strings, before);
+    }
+
+    /// `Messages::Send` (0x004D20C0) runs the handler inside the call (`Dispatch` 0x004D8330, its slot +4 call at 0x004D836C):
+    /// the sender reads the handler's work as soon as the send returns, and a second send sees the first's.
+    #[test]
+    fn send_runs_the_handler_before_it_returns() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::handle_message_set_sound_set_message(&mut w, c, "ss_a");
+        assert_eq!(super::sound_set(&w, c), "ss_a");
+        assert_eq!(default_set(&w, c), Some("ss_a"));
+        super::handle_message_set_sound_set_message(&mut w, c, "ss_b");
+        assert_eq!(super::sound_set(&w, c), "ss_b");
+        assert_eq!(w.sound_set_unloads, [(1, "ss_a".to_owned())]);
+    }
+
+    /// `Messages::Send` answers the handler's answer (AL from `Dispatch`, returned at 0x004D20DA): true where the receiver's
+    /// handler takes the message.
+    #[test]
+    fn send_answers_what_the_handler_answers() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        assert!(super::handle_message_set_sound_set_message(&mut w, c, "ss_a"));
+    }
+
+    /// A receiver whose class files no handler for the message (`Find` 0x004D82A0 null, `XOR AL, AL` at 0x004D8375): the
+    /// send answers false and the receiver is left as it was, its sets set before kept.
+    #[test]
+    fn send_to_a_receiver_without_the_handler_changes_nothing() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let before = w.get(p).unwrap().strings.clone();
+        assert!(!super::handle_message_set_sound_set_message(&mut w, p, "ss_a"));
+        assert_eq!(w.get(p).unwrap().strings, before);
+        assert!(w.sound_set_loads.is_empty());
+        assert!(w.sound_set_unloads.is_empty());
+    }
+
     /// The function is `CCCreature`'s: for another object, or none, nothing is stored nor loaded.
     #[test]
     fn set_sound_set_on_no_creature_does_nothing() {
