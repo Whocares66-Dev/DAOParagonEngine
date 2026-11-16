@@ -2801,6 +2801,25 @@ mod tests {
         state
     }
 
+    /// 0x007D1280: with nothing set yet a figure is lifted from where its origin puts it on the stage, and with no track
+    /// setting the place afresh it climbs by the lift on every live update (CALL 0x007D1294 reads the place the last
+    /// update's CALL 0x007D12B2 set).
+    #[test]
+    fn the_height_adjust_climbs_each_update_from_the_origin() {
+        let mut figure = actor(7, vec![action(ActionKind::AutoAdjustHeight, 30, 0.0, 2.0)]);
+        figure.origin_position = Vec3::new(1.0, 2.0, 3.0);
+        let actors = [figure];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(&actors, &host, 0.5, &mut state, &mut player);
+        assert_eq!(state.position, Some(Vec3::new(1.0, 2.0, 3.25)));
+        run(&actors, &host, 1.0, &mut state, &mut player);
+        assert_eq!(state.position, Some(Vec3::new(1.0, 2.0, 3.5)), "it climbs again");
+    }
+
     /// 0x007D1280: the lift goes on the stage-local place (`ADDPS` at 0x007D12AA) and `SetStagePlace` (0x007D0660, CALL
     /// 0x007D12B2) turns it by the stage: on a stage rolled a quarter about x the actor moves along the stage's z.
     #[test]
