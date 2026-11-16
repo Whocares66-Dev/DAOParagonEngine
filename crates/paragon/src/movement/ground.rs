@@ -2996,6 +2996,21 @@ mod tests {
         assert!(hits.windows(2).all(|w| w[0].0.distance <= w[1].0.distance));
     }
 
+    /// `World::CompareHitsByCameraDistance` (0x0070B1A0) answers 0 for two hits equally far from the camera (0x0070B270),
+    /// so the qsort promises no order between them: two objects' boxes in one place are both met at one distance, in
+    /// either order, and the nearer box in front of them still comes first.
+    #[test]
+    fn compare_hits_by_camera_distance_0x0070b1a0_equally_far_hits_have_no_order() {
+        let g = boxes_at(&[(9, [8.0, 0.0, 0.0]), (8, [8.0, 0.0, 0.0]), (OWNER, [4.0, 0.0, 0.0])]);
+        let hits = g.cursor_hits([0.0; 3], [1.0, 0.0, 0.0]);
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].1, Some(OWNER));
+        let mut tied: Vec<Option<u32>> = hits[1..].iter().map(|(_, o)| *o).collect();
+        tied.sort();
+        assert_eq!(tied, [Some(8), Some(9)]);
+        assert!((hits[1].0.distance - hits[2].0.distance).abs() < 1e-3);
+    }
+
     /// `World::Raycast` (0x006497A0) keeps one hit for each object (0x006498A0..0x006498D8): a placeable of two boxes on the
     /// ray gives one hit, its nearer.
     #[test]
