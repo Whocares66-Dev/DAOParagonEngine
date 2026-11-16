@@ -2045,7 +2045,8 @@ pub(super) fn step_seconds(
     paragon_core::movement::ms_seconds(paragon_core::animation::animation_step_length(
         &paragon_core::animation::StepRows {
             length_ms: &node,
-            has_node: &|r| clips.contains_key(&r),
+            // `FindNodeByAnimationId` (0x00A5E500) over the creature's trees: a row loaded through its Replacement is no node.
+            has_node: &|r| tree_clip(install, clips.trees(), r).is_some(),
             loops: &looping,
             transition_to: &next,
             event_ms: &|r, id| file(r).and_then(|f| clip_event_ms(install, &f, id as u32)),
@@ -2224,7 +2225,7 @@ pub(crate) fn tree_clip(
     trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
 ) -> Option<String> {
-    trees.ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), row))
+    trees.find_node_by_animation_id(row, |name, row| install.anim_clip_in_tree(&format!("{name}.anb"), row))
 }
 
 pub(crate) fn load_row(

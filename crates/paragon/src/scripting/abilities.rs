@@ -724,7 +724,7 @@ fn cast_command_seconds_of(
             &fallback
         }
     };
-    let in_trees = |r: i32| trees.ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), r));
+    let in_trees = |r: i32| super::performer::tree_clip(install, trees, r);
     let data = InstallData::new(install, talks);
     let own_length = |r: i32| own_node_seconds(install, trees, loaded, r);
     // No node of its own in the creature's trees: the row's AnimName is asked of the model (0x005CB720, 0x00A5EE50; core's

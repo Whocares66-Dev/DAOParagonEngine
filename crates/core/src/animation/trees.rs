@@ -274,6 +274,17 @@ impl TreeSet {
         }
     }
 
+    /// `AnimBase::FindNodeByAnimationId` (0x00A5E500): the node the first tree of the list, from index 0, holds for the
+    /// animation row, `node` answering for one tree (the tree found by its name in the set's map at +0x38, 0x00A5E5C7, and
+    /// its id map at +4 asked for the row, `Core::MapFindValue` 0x005D0AB0 at 0x00A5E620). A tree with no node for the row
+    /// passes on to the next (0x00A5E62F); none where no tree has one, and none for row 0, which asks no tree (0x00A5E533).
+    pub fn find_node_by_animation_id<T>(&self, row: i32, node: impl Fn(&str, i32) -> Option<T>) -> Option<T> {
+        if row == 0 {
+            return None;
+        }
+        self.names().find_map(|tree| node(tree, row))
+    }
+
     /// The facade's query: `ask` of the tree named, or, with no name, of each tree in order until one answers.
     pub fn ask<T>(&self, tree: &str, ask: impl Fn(&str) -> Option<T>) -> Option<T> {
         if tree.is_empty() {
@@ -928,6 +939,84 @@ mod tests {
         // Row 6 lacks a node; say its Replacement is row 5, which "own" has.
         assert!(!has_animation(&s, 6));
         assert!(has_animation(&s, 5));
+    }
+
+    /// A tree's id map as `MapFindValue` (0x005D0AB0) answers it: the node `(tree, row)` where `nodes` holds the pair.
+    /// Records each tree asked and the row it was asked for.
+    fn find_node(
+        s: &TreeSet,
+        row: i32,
+        nodes: &[(&str, i32)],
+        asked: &std::cell::RefCell<Vec<(String, i32)>>,
+    ) -> Option<String> {
+        s.find_node_by_animation_id(row, |tree, row| {
+            asked.borrow_mut().push((tree.to_owned(), row));
+            nodes.contains(&(tree, row)).then(|| format!("{tree}:{row}"))
+        })
+    }
+
+    /// 0x00A5E52B, 0x00A5E533: row 0 answers none before the lock, and no tree is asked, even one holding a node of id 0.
+    #[test]
+    fn find_node_by_animation_id_0x00a5e500_row_0_asks_no_tree() {
+        let s = set(&["a", "b"]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(find_node(&s, 0, &[("a", 0), ("b", 0)], &asked), None);
+        assert!(asked.borrow().is_empty());
+    }
+
+    /// 0x00A5E62D: the first tree of the list holding the node answers, and no later tree is asked.
+    #[test]
+    fn find_node_by_animation_id_0x00a5e500_first_tree_in_order_wins() {
+        let s = set(&["a", "b", "c"]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let found = find_node(&s, 5, &[("b", 5), ("c", 5)], &asked);
+        assert_eq!(found.as_deref(), Some("b:5"));
+        let trees: Vec<_> = asked.borrow().iter().map(|(t, _)| t.clone()).collect();
+        assert_eq!(trees, ["a", "b"]);
+    }
+
+    /// 0x00A5E629, 0x00A5E62F: a tree without the node passes the search on to the next one, which answers.
+    #[test]
+    fn find_node_by_animation_id_0x00a5e500_a_tree_without_the_node_passes_on() {
+        let s = set(&["a", "b", "c"]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let found = find_node(&s, 7, &[("a", 5), ("c", 7)], &asked);
+        assert_eq!(found.as_deref(), Some("c:7"));
+        assert_eq!(asked.borrow().len(), 3);
+    }
+
+    /// 0x00A5E563, 0x00A5E585, 0x00A5E653: no tree with the node, or no trees at all, answers none, every tree asked.
+    #[test]
+    fn find_node_by_animation_id_0x00a5e500_no_tree_has_it_is_none() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(find_node(&set(&["a", "b"]), 9, &[("a", 5)], &asked), None);
+        let trees: Vec<_> = asked.borrow().iter().map(|(t, _)| t.clone()).collect();
+        assert_eq!(trees, ["a", "b"]);
+        asked.borrow_mut().clear();
+        assert_eq!(find_node(&TreeSet::default(), 9, &[("a", 9)], &asked), None);
+        assert!(asked.borrow().is_empty());
+    }
+
+    /// 0x00A5E613-0x00A5E61C: the row is each tree's key unchanged.
+    #[test]
+    fn find_node_by_animation_id_0x00a5e500_asks_each_tree_for_the_row_itself() {
+        let s = set(&["a", "b"]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(find_node(&s, 0x150, &[], &asked), None);
+        assert_eq!(*asked.borrow(), [("a".to_owned(), 0x150), ("b".to_owned(), 0x150)]);
+    }
+
+    /// The list's order (`MoveTree` 0x00A60810) is the search's: a tree moved first answers over the one before it.
+    #[test]
+    fn find_node_by_animation_id_0x00a5e500_follows_the_lists_moves() {
+        let mut s = set(&["own", "combat"]);
+        let nodes = [("own", 5), ("combat", 5)];
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(find_node(&s, 5, &nodes, &asked).as_deref(), Some("own:5"));
+        s.move_tree("combat", 0);
+        assert_eq!(find_node(&s, 5, &nodes, &asked).as_deref(), Some("combat:5"));
+        s.move_tree("combat", LAST);
+        assert_eq!(find_node(&s, 5, &nodes, &asked).as_deref(), Some("own:5"));
     }
 
     #[test]
