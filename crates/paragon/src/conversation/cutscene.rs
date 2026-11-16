@@ -928,6 +928,8 @@ impl Playing {
                     let x = &self.cut.actors[a].actions[n];
                     // The line's first run hands its text to the cutscene's GUI (SetSubtitle, CALL 0x007CFA94).
                     self.subtitle = rules::action_speak_line_update(x.text);
+                    // Set anew, the text stands whatever was cleared before it (0x006920B0 only empties the GUI's text).
+                    self.voice_ended = None;
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips the
                     // project load, the event and the face.
                     if x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game {
@@ -5636,6 +5638,68 @@ mod tests {
         assert_eq!(cuts.subtitle(1), Some(7));
         cuts.playing.take();
         assert_eq!(cuts.subtitle(1), None);
+    }
+
+    /// A cut of one actor with a spoken line for each start and text of `lines`, each a second long.
+    fn cut_of_lines(lines: &[(f32, u32)]) -> Playing {
+        let actions = lines
+            .iter()
+            .map(|&(start, text)| CutsceneAction {
+                kind_type: SPEAK_LINE,
+                start,
+                stop: start + 1.0,
+                text,
+                ..default()
+            })
+            .collect();
+        let actor = CutsceneActor {
+            id: 1,
+            actions,
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![actor],
+            ..default()
+        };
+        Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None)
+    }
+
+    /// `ActionSpeakLine::Update` (0x007CF840): `SetSubtitle` (CALL 0x007CFA94) writes the GUI's text at a line's first run,
+    /// so the same text cleared when an earlier line's voice ended (`ClearSubtitle`, CALL 0x007CFC50) shows again.
+    #[test]
+    fn action_speak_line_update_0x007cf840_a_line_set_anew_shows_after_the_same_text_was_cleared() {
+        let mut playing = cut_of_lines(&[(1.0, 7), (5.0, 7)]);
+        playing.clock.t = 1.0;
+        playing.start_actions(0.9);
+        assert_eq!(playing.subtitle_shown(), Some(7));
+        // The first line's voice is over: its text is cleared.
+        playing.voice_ended = Some(7);
+        assert_eq!(playing.subtitle_shown(), None);
+        playing.clock.t = 5.0;
+        playing.start_actions(4.9);
+        assert_eq!(
+            playing.subtitle_shown(),
+            Some(7),
+            "the second line's first run sets it again"
+        );
+    }
+
+    /// `ActionSpeakLine::Update` (0x007CF840): only the first run sets the subtitle (0x007CF8B7 past the window's tests); a
+    /// line whose start the steps passed over takes 0x007CFB50 and leaves the line before it shown, and a line with no
+    /// string reference hands the empty text.
+    #[test]
+    fn action_speak_line_update_0x007cf840_only_a_first_run_changes_the_subtitle() {
+        let mut playing = cut_of_lines(&[(1.0, 7), (5.0, 8), (9.0, u32::MAX)]);
+        playing.clock.t = 1.0;
+        playing.start_actions(0.9);
+        assert_eq!(playing.subtitle_shown(), Some(7));
+        // The second line is first met half a second in: its window is past.
+        playing.clock.t = 5.5;
+        playing.start_actions(5.4);
+        assert_eq!(playing.subtitle_shown(), Some(7));
+        playing.clock.t = 9.0;
+        playing.start_actions(8.9);
+        assert_eq!(playing.subtitle_shown(), None);
     }
 
     /// `Curve::SlopeAt` (0x007D2760) and OrientationFollowsCurve (0x007CFD60): the heading of a track's velocity, kept

@@ -153,7 +153,7 @@ pub fn live(start: f32, stop: f32, t: f32) -> bool {
 /// since the actor's last run: only when `local < 0.001` (the double at 0x00B23130), `local - dt <= 0` (against the float zero at
 /// 0x00ADE210) and the cut is not seeking (the player's +0x118, tested at 0x007CF877..0x007CF8B1). A line first run later, or run
 /// while seeking, never sounds: the rest of the update only goes on with what is already begun. Once begun it is not begun again
-/// (the action's +0x48, set at 0x007CF8BA).
+/// (the action's +0x48, tested at 0x007CF8B7 and set at 0x007CF8C5).
 pub fn speak_line_starts(local: f32, dt: f32, seeking: bool) -> bool {
     f64::from(local) < 0.001 && local - dt <= 0.0 && !seeking
 }
@@ -161,7 +161,14 @@ pub fn speak_line_starts(local: f32, dt: f32, seeking: bool) -> bool {
 /// `EC::Cutscene::Actor::ActionSpeakLine::Update` (0x007CF840): the subtitle a line's first run ([`speak_line_starts`]) hands
 /// the cutscene's GUI (`GameModeCutscene::SetSubtitle` 0x00691FF0, CALL at 0x007CFA94), the line's string reference; a line
 /// with none hands the empty text, which shows nothing in place of the line before. Only that run sets it: a line run later,
-/// or one whose start a seek passed over, leaves the subtitle as it was.
+/// or one whose start a seek passed over, leaves the subtitle as it was. Set anew, the text is shown even where the same
+/// line's was cleared before (`ClearSubtitle` 0x006920B0 only empties the GUI's text): the host forgets that clearing.
+///
+/// Left to the host or out: a line cut's first run hands the same text to the conversation's GUI instead
+/// (`GameModeDialog::SetNPCLine` 0x0068CED0, CALL 0x007CFAB7, mode 4), which the conversation's own view of its line
+/// already shows (`ConversationView::line`); the log at 0x007CFABC is behind `Stub::ReturnFalse`; the face's seek at
+/// 0x007CFB59 needs the player's state 5 while seeking, where the step leaves a spoken line out ([`skips_when_seeking`]);
+/// with no movie capture (`IsCapturingMovie` 0x0068CD60, CALL 0x007CF96F) the face is always handed the line's event.
 pub fn action_speak_line_update(text: u32) -> Option<u32> {
     (text != u32::MAX).then_some(text)
 }
@@ -3140,8 +3147,6 @@ mod cutscene_tests {
         assert_eq!(step.len(), 5);
     }
 
-    /// ActionSpeakLine::Update 0x007CF840 (0x007CF877..0x007CF8B1): the voice starts only at a run within 0.001 s of the action's
-    /// start that follows one at or before it, and not while the cut seeks.
     /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0) reads table 6 at the column its caller passes (GetInt at 0x007CFE29):
     /// `Update` (0x007D1210) and `Reset` (0x007D1260) pass slot 3's 0x48859B70 drawn or 0x7083F7D4 sheathed, slot 4's
     /// 0x9CC4A4AF or 0xA4C2C80B; the four are distinct, so neither hand nor state reads another's node.
@@ -3156,6 +3161,8 @@ mod cutscene_tests {
         assert_eq!(columns, [0x4885_9B70, 0x7083_F7D4, 0x9CC4_A4AF, 0xA4C2_C80B]);
     }
 
+    /// `ActionSpeakLine::Update` (0x007CF840): the text its first run hands `SetSubtitle` (CALL 0x007CFA94) is the line's
+    /// (`LocString::GetText` of +0x70, 0x007CFA32), empty for a line with no string reference.
     #[test]
     fn action_speak_line_update_0x007cf840_gives_the_subtitle_the_lines_text() {
         assert_eq!(action_speak_line_update(321), Some(321));
@@ -3163,6 +3170,8 @@ mod cutscene_tests {
         assert_eq!(action_speak_line_update(u32::MAX), None);
     }
 
+    /// ActionSpeakLine::Update 0x007CF840 (0x007CF877..0x007CF8B1): the voice starts only at a run within 0.001 s of the action's
+    /// start that follows one at or before it, and not while the cut seeks.
     #[test]
     fn action_speak_line_update_starts_the_voice_only_at_its_first_moment() {
         assert!(speak_line_starts(0.0, 0.033, false), "the run at the action's start");
