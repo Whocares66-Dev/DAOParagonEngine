@@ -108,24 +108,32 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
         // `GetPlaceableById` answering null (0x006A92EA `JZ 0x006A9370`): nothing more.
         return;
     };
-    if let Some(b) = world.get_mut(bag) {
-        b.position = position;
-        b.orientation = orientation;
-        b.state.insert("interactive", 1);
-        // The bag's vtable slot 0x164 with 1 (0x006A9343..0x006A934D): `CCObject::ForScript_SetPlot` (0x00699FD0, CCPlaceable's
-        // vftable 0x00B1C084 + 0x164), so the bag is plot (IsPlot; the scripts' plot tests leave it be).
-        b.state.insert("plot", 1);
-        b.state.insert("body_bag_of", creature as i32);
-        // The creature's appearance is not taken here: `CacheBodyBagAppearanceType` (0x0074CB30) takes it at the first ask of
-        // the bag's use radius ([`crate::world::doors::cache_body_bag_appearance_type`]).
-    }
-    // Slot 0x130 (0x0074CFC0) copies the creature's name to the bag, so the loot panel is titled with it and keeps
-    // it after the corpse has decayed.
-    let (text, strref) = name;
-    crate::world::objects::placeables::for_script_set_loc_name(world, bag, text, strref);
-    // SpawnBodyBag's `CCPlaceable::SetIsBodyBag(1)` (0x006A933C): the bag is not drawn, the corpse is.
-    crate::world::objects::placeables::set_is_body_bag(world, bag, 1);
+    // `CCObject::AddInteractiveEffect` on the creature (0x006A92F2), first: its slot 0x94 decides (a dead, interactive creature
+    // with something to loot shows the marker).
+    f.add_interactive_effect(creature);
+    let world = &mut *f.world;
     if let Some(o) = world.get_mut(creature) {
         o.state.insert("body_bag", bag as i32);
     }
+    if let Some(b) = world.get_mut(bag) {
+        b.state.insert("body_bag_of", creature as i32);
+        b.position = position;
+        b.orientation = orientation;
+        // The creature's appearance is not taken here: `CacheBodyBagAppearanceType` (0x0074CB30) takes it at the first ask of
+        // the bag's use radius ([`crate::world::doors::cache_body_bag_appearance_type`]).
+    }
+    // SpawnBodyBag's `CCPlaceable::SetIsBodyBag(1)` (0x006A933C): the bag is not drawn, the corpse is.
+    crate::world::objects::placeables::set_is_body_bag(world, bag, 1);
+    // The bag's vtable slot 0x164 with 1 (0x006A9343..0x006A934D): `CCObject::ForScript_SetPlot` (0x00699FD0, CCPlaceable's
+    // vftable 0x00B1C084 + 0x164), so the bag is plot (IsPlot; the scripts' plot tests leave it be).
+    if let Some(b) = world.get_mut(bag) {
+        b.state.insert("plot", 1);
+    }
+    // `CCObject::SetObjectInteractive(1)` on the bag (0x0069BA70, CALL at 0x006A9353): the byte, then its marker by its slot
+    // 0x94 (an empty bag shows none).
+    f.set_object_interactive(bag, true);
+    // Slot 0x130 (0x0074CFC0) copies the creature's name to the bag, so the loot panel is titled with it and keeps
+    // it after the corpse has decayed.
+    let (text, strref) = name;
+    crate::world::objects::placeables::for_script_set_loc_name(f.world, bag, text, strref);
 }

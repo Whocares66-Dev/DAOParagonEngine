@@ -10457,3 +10457,65 @@ fn set_object_property_0x0066be50_clear_creature_properties_leaves_a_placeable()
     call(&mut w, c, CLEAR_CREATURE_PROPERTIES, &[O(p)]);
     assert_eq!(w.get(p).unwrap().properties.get(&(11, 1)), Some(&4.0));
 }
+
+/// The valid innate effects of type 2 on an object: the interactive marker.
+fn interactive_markers(w: &World, o: u32) -> usize {
+    let listed = &w.get(o).unwrap().effects;
+    listed
+        .iter()
+        .filter(|e| {
+            e.kind == INTERACTIVE_EFFECT_TYPE && e.duration_type == crate::game::effects::DURATION_INNATE && !e.invalid
+        })
+        .count()
+}
+
+/// `CCCreature::ForScript_SpawnBodyBag` (0x006A91E0) with a bag made or found calls `CCObject::AddInteractiveEffect` on the
+/// creature (0x006A92F2): a dead, interactive creature with something to loot (its slot 0x94,
+/// `CCCreature::ShouldShowInteractiveEffect` 0x006BA840) carries the interactive marker after SpawnBodyBag, once however
+/// often it is spawned; a living one spawned by force carries none.
+#[test]
+fn for_script_spawn_body_bag_0x006a91e0_gives_the_lootable_corpse_the_interactive_marker() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_dead_for_test(c, true);
+    item(&mut w, c, true);
+    assert_eq!(interactive_markers(&w, c), 0);
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    assert_eq!(interactive_markers(&w, c), 1);
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    assert_eq!(interactive_markers(&w, c), 1, "one already held: none added");
+    let living = creature(&mut w);
+    item(&mut w, living, true);
+    call(&mut w, living, SPAWN_BODY_BAG, &[O(living), I(1)]);
+    assert_eq!(interactive_markers(&w, living), 0);
+}
+
+/// The bag is made interactive by `CCObject::SetObjectInteractive(1)` (0x0069BA70, CALL at 0x006A9353), the whole function:
+/// after the byte the bag's slot 0x94 (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) decides its marker. The bag
+/// holds nothing when it is spawned (the items move when it is opened), so the slot answers no and an innate type 2 effect
+/// a recorded bag still carried is ended (`RemoveInnateType2Effects` 0x0069B830).
+#[test]
+fn for_script_spawn_body_bag_0x006a91e0_makes_the_bag_interactive_through_set_object_interactive() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_dead_for_test(c, true);
+    item(&mut w, c, true);
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
+        panic!()
+    };
+    assert_eq!(w.get(bag).unwrap().state["interactive"], 1);
+    assert_eq!(interactive_markers(&w, bag), 0, "an empty bag shows none");
+    w.get_mut(bag).unwrap().effects = vec![crate::game::effects::EffectData {
+        id: 9001,
+        kind: INTERACTIVE_EFFECT_TYPE,
+        duration_type: crate::game::effects::DURATION_INNATE,
+        ..Default::default()
+    }];
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    assert_eq!(
+        interactive_markers(&w, bag),
+        0,
+        "the recorded bag's stale marker is ended"
+    );
+}
