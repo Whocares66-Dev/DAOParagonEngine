@@ -423,13 +423,15 @@ impl LookAt {
     }
 
     /// The look-at put back to neutral, as a creature's death hook does (`SEffectsHolder_OnDeath` 0x006B3620, for a SimulateDeath's
-    /// holder): no conversation partner, no glance, no cut's tracking, both parts looking straight ahead and none turning.
+    /// holder): no conversation partner, no glance, no cut's tracking, the look-at back to neutral and off
+    /// (`ResetToNeutralNoRestart` 0x006CAB40) until the revive enables it.
     pub fn neutral(&mut self) {
         self.talk = None;
         self.glance.target = None;
         self.track = None;
         self.glance.had = false;
-        self.parts.reset();
+        self.aim.reset_to_neutral_no_restart(&mut self.parts);
+        self.on = false;
     }
 
     /// The parts' clips begun again where they are (`LookAt::StartPartClips` 0x006C9EF0), as `CCCreature::ApplyAnimationTree`
@@ -666,13 +668,16 @@ pub(crate) fn look_at(
         if acting && !look.bound {
             look.bound = true;
             look.track = None;
-            look.parts.reset();
+            let look = &mut *look;
+            look.aim.reset_to_neutral(&mut look.parts); // ResetToNeutral CALL 0x006CAB90 at 0x007F25CB
+            look.on = look.aim.mode != Mode::Off;
         } else if look.bound && !acting && !talking {
             look.bound = false;
             look.track = None;
             look.glance.multiplier = 1.0;
             look.glance.had = false;
-            look.parts.reset();
+            let look = &mut *look;
+            look.aim.reset_to_neutral(&mut look.parts); // ResetToNeutral CALL 0x006CAB90 at 0x007F2AB2
             look.parts.set_turn_speed_multiplier(1.0);
             // ResetToNeutral leaves it on, then ResumeLookAt follows.
             look.on = true;
@@ -682,8 +687,9 @@ pub(crate) fn look_at(
         resume &= animated;
         if resume && let (Some(install), Some(row)) = (install.as_deref(), row) {
             if crate::scripting::performer::disables_look_at(&install.0, row) {
+                let look = &mut *look;
+                look.aim.reset_to_neutral_no_restart(&mut look.parts); // ResetToNeutralNoRestart 0x006CAB40
                 look.on = false;
-                look.parts.reset();
             } else {
                 look.on = true;
             }

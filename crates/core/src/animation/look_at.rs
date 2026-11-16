@@ -236,12 +236,6 @@ impl Controller {
         self.written.time
     }
 
-    /// Looking straight ahead and none turning (`ResetToNeutral` 0x006CAB90's reset of the controllers).
-    pub fn reset(&mut self) {
-        self.current = Quat::IDENTITY;
-        self.forget_turn();
-    }
-
     /// The part's blend timer back to -1.0 (+0x24, +0x68, +0xAC of the look-at: `Enable` 0x006CAB00, `ResetToNeutral` 0x006CAB90).
     pub fn forget_turn(&mut self) {
         self.speed = -1.0;
@@ -441,13 +435,6 @@ impl Parts {
     pub fn start_part_clips(&mut self) {
         for c in [&mut self.eyes, &mut self.head, &mut self.body] {
             c.start_clips();
-        }
-    }
-
-    /// All three looking straight ahead and none turning (`ResetToNeutral` 0x006CAB90).
-    pub fn reset(&mut self) {
-        for c in [&mut self.eyes, &mut self.head, &mut self.body] {
-            c.reset();
         }
     }
 
@@ -3020,9 +3007,10 @@ mod look_at_tests {
 
     use super::tests::{EYE_TARGET, placed_at};
     use crate::animation::look_at::{
-        AIM_LIMIT_DEGREES, Aim, AimInfo, EyePlacement, Globals, Mode, ModelPose, PartConfig, Parts, RETURN_DONE_ABOVE,
-        RETURN_DONE_W_MAX, RETURN_DONE_W_MIN, Which, attack_slot, clamp_degrees, eyes_of, model_eye_placement,
-        model_eye_rotation, model_level_at_most_2_or_null, object_eye_placement, pick, set_target_slot, yaw_pitch,
+        AIM_LIMIT_DEGREES, Aim, AimInfo, EyePlacement, Globals, Mode, ModelPose, PartConfig, Parts,
+        RESET_TO_NEUTRAL_DT, RETURN_DONE_ABOVE, RETURN_DONE_W_MAX, RETURN_DONE_W_MIN, Which, attack_slot,
+        clamp_degrees, eyes_of, model_eye_placement, model_eye_rotation, model_level_at_most_2_or_null,
+        object_eye_placement, pick, set_target_slot, yaw_pitch,
     };
 
     fn pose(ids: &[i32]) -> ModelPose {
@@ -3964,6 +3952,121 @@ mod look_at_tests {
         assert_eq!(after, held, "mode 0: Apply returns at once");
         let (_, after) = turn(Mode::Returning);
         assert_eq!(after, (0.0, 0.0), "any other mode: snapped to neutral");
+    }
+
+    /// Parts with all three clips, all three switched on, turned mid-way toward a big turn (a short frame: every part still turning).
+    fn turning_parts() -> Parts {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        parts.switches.primary = [true; 3];
+        parts.apply(Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 20.0, 0.0), SHORT_FRAME);
+        parts
+    }
+
+    /// LookAt::ResetToNeutral 0x006CAB90: an automatic or returning look-at goes to mode 2 with the aim dirty (0x006CAB9E, 0x006CABA8),
+    /// and its one Apply (0x006CABBB) of [`RESET_TO_NEUTRAL_DT`] snaps all three parts to neutral.
+    #[test]
+    fn reset_to_neutral_0x006cab90_snaps_every_part_of_an_on_look_at() {
+        for mode in [Mode::Automatic, Mode::Returning] {
+            let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+            parts.switches.primary = [true; 3];
+            parts.apply(Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 20.0, 0.0), LONG_FRAME);
+            for c in [parts.eyes, parts.head, parts.body] {
+                assert_ne!(c.angles(), (0.0, 0.0), "turned before, from {mode:?}");
+            }
+            let mut aim = Aim { mode, ..Aim::default() };
+            aim.reset_to_neutral(&mut parts);
+            for c in [parts.eyes, parts.head, parts.body] {
+                assert_eq!(c.angles(), (0.0, 0.0), "from {mode:?}");
+            }
+        }
+    }
+
+    /// LookAt::ResetToNeutral 0x006CAB90: an off look-at is not applied (Apply's mode-0 exit, 0x006CA996): every part stays where it
+    /// was and the look-at stays off.
+    #[test]
+    fn reset_to_neutral_0x006cab90_leaves_an_off_look_ats_parts_and_mode() {
+        let mut parts = turning_parts();
+        let before = [parts.eyes.current(), parts.head.current(), parts.body.current()];
+        let mut aim = Aim::default();
+        aim.reset_to_neutral(&mut parts);
+        assert_eq!(
+            [parts.eyes.current(), parts.head.current(), parts.body.current()],
+            before
+        );
+        assert_eq!(aim.mode, Mode::Off);
+    }
+
+    /// LookAt::ResetToNeutral 0x006CAB90: a returning look-at ends off (0x006CABCC); only mode 1 passes `CMP EDI, 1` (0x006CABC6) to
+    /// Enable.
+    #[test]
+    fn reset_to_neutral_0x006cab90_ends_a_returning_look_at_off() {
+        let mut parts = turning_parts();
+        let mut aim = Aim {
+            mode: Mode::Returning,
+            ..Aim::default()
+        };
+        aim.reset_to_neutral(&mut parts);
+        assert_eq!(aim.mode, Mode::Off);
+    }
+
+    /// LookAt::ResetToNeutral 0x006CAB90: an automatic look-at ends automatic, through the tail jump to Enable (0x006CABE5) on the mode 0
+    /// just written: one Apply of the automatic aim with a dt of 0, the turns forgotten again.
+    #[test]
+    fn reset_to_neutral_0x006cab90_enables_an_automatic_look_at_again() {
+        let mut parts = turning_parts();
+        let mut expected = parts;
+        expected.apply(Quat::IDENTITY, RESET_TO_NEUTRAL_DT);
+        expected.forget_turns();
+        expected.apply(Quat::IDENTITY, 0.0);
+        expected.forget_turns();
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.reset_to_neutral(&mut parts);
+        assert_eq!(aim.mode, Mode::Automatic);
+        assert_eq!(parts, expected);
+    }
+
+    /// LookAt::ResetToNeutral 0x006CAB90: the three turn timers (+0x24, +0x68, +0xAC) are -1.0 after it in every mode (0x006CABC9 to
+    /// 0x006CABDA), an off look-at's too, though nothing was applied.
+    #[test]
+    fn reset_to_neutral_0x006cab90_forgets_the_turns_in_every_mode() {
+        let parts = turning_parts();
+        let mut unforgotten = parts;
+        let mut expected = parts;
+        expected.forget_turns();
+        assert_ne!(unforgotten, expected, "the parts are mid-turn");
+        let mut off = parts;
+        Aim::default().reset_to_neutral(&mut off);
+        assert_eq!(off, expected, "off");
+        unforgotten.apply(Quat::IDENTITY, RESET_TO_NEUTRAL_DT);
+        let mut expected = unforgotten;
+        expected.forget_turns();
+        let mut returning = parts;
+        Aim {
+            mode: Mode::Returning,
+            ..Aim::default()
+        }
+        .reset_to_neutral(&mut returning);
+        assert_eq!(returning, expected, "returning");
+    }
+
+    /// LookAt::ResetToNeutral 0x006CAB90 then Enable 0x006CAB00: Enable's Apply has a dt of 0 (0x006CAB24), so the parts the reset
+    /// left at neutral stay there even where the automatic aim is a turned neutral offset (`SetNeutralOffset` 0x006C9FE0).
+    #[test]
+    fn reset_to_neutral_0x006cab90_leaves_the_parts_at_neutral_through_enable() {
+        let mut parts = turning_parts();
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_neutral_offset(30.0, 10.0);
+        aim.reset_to_neutral(&mut parts);
+        assert_eq!(aim.mode, Mode::Automatic);
+        for c in [parts.eyes, parts.head, parts.body] {
+            assert_eq!(c.angles(), (0.0, 0.0));
+        }
     }
 
     /// GameModeExplore::UpdateCursorShape 0x0070F600, the hover countdown (0x0070FE4F to 0x0070FE9E): the frame the countdown reaches 0
