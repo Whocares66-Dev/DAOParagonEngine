@@ -644,9 +644,11 @@ pub fn bind_with_modifier_variants(key: InputWord, any_modifiers: bool) -> Vec<I
 /// and Alt combination, the same on both words; with an axis or numbered-input first word, as given (0x00892DF0,
 /// 0x00893763).
 ///
-/// Left: as [`bind_with_modifier_variants`], the order of the eight and the code-only rebuild. The exe also gives the
-/// second word the first's device (one maker for both, 0x00892E3B); both chords of [`REGISTRATIONS`] are two mouse
-/// buttons, so that is not met.
+/// Left: as [`bind_with_modifier_variants`], the order of the eight (0x00892E0E: none, Shift, Alt, Ctrl, ...; the
+/// first, all `AxisPair` 0x00892670 reads, is the modifier-free pair in both) and the code-only rebuild (0x00892E1E).
+/// The exe also gives the second word the first's device (one maker for both, 0x00892E3B) and, with the flag, binds
+/// nothing for a first word of no device (0x00892E08); both chords of [`REGISTRATIONS`] are two plain mouse buttons, so
+/// none of these is met.
 pub fn bind_pair_with_modifier_variants(
     first: InputWord,
     second: InputWord,
