@@ -279,10 +279,9 @@ pub(crate) fn pointer(
     if runs {
         picker.over = described;
     }
-    // The click's entry is the one the update last wrote (+0x9C).
-    let over = picker.over.as_ref().map(|o| o.0);
-    // A click on the world, not on the movie: SelectPartyMemberUnderCursorMessage.
-    // The interface's slot 0x11C (the pointer over it) is what the movie took; the remote's press is over none.
+    // A click: SelectPartyMemberUnderCursorMessage (0x00768AE0), which picks its own entry under the cursor (`over`, the
+    // call at 0x00768B2F). The interface's slot 0x11C (the pointer over it) is what the movie took; the remote's press is
+    // over none.
     let remote_click = remote.last_press.take().is_some();
     let over_gui = gui.0 && !remote_click;
     gui.0 = true;
@@ -290,13 +289,13 @@ pub(crate) fn pointer(
         let status = t.picker_status;
         let phase = t.picker_phase;
         let picker = t.picker.as_mut().unwrap();
-        // paragon-core's `handle_message_select_party_member_under_cursor_message` (0x00768AE0).
+        // paragon-core's `handle_message_select_party_member_under_cursor_message`.
         if paragon_core::screens::handle_message_select_party_member_under_cursor_message(
             &mut world.0,
             &mut picker.chosen,
             &phase,
             status,
-            over_gui && !remote_press,
+            over_gui,
             over,
         ) {
             info!("party picker: {over:?} toggled, chosen {:?}", picker.chosen);

@@ -184,9 +184,11 @@ pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who:
 /// the entry toggled ([`picker_toggle`]: `DeselectEntry` 0x007661B0 at 0x00768B66, `SelectEntry` 0x00766040 at
 /// 0x00768B50). True where it changed; the handler answers handled either way (`MOV AL, 0x1` at 0x00768B5D and 0x00768B73).
 ///
-/// The mouse-over tint redrawn after (`RedrawMouseOverTint` 0x007658E0 at 0x00768B57 and 0x00768B6D, for any entry but the
-/// leader's) follows the entry's state on the host's stage
-/// ([`crate::mode_effects::PartyPickerPhase::mouse_over_is_unavailable`]).
+/// Left: the mouse-over tint redrawn after (`RedrawMouseOverTint` 0x007658E0 at 0x00768B57 and 0x00768B6D, for any entry
+/// but the leader's): `SetTint` with an amount of 0, which puts back the pointed entry's untinted look after the toggle's
+/// `RefreshTint`. An entry the click changes (state 1 or 2) has an amount of 0 from `RefreshTint` already
+/// ([`crate::refresh_tint`]), so nothing shows; only an unavailable entry's (3) differs, and that is the mouse-over tint
+/// the update gives the pointed entry, which the host's stage does not draw (it tints by state alone).
 pub fn handle_message_select_party_member_under_cursor_message(
     world: &mut World,
     chosen: &mut Vec<u32>,
