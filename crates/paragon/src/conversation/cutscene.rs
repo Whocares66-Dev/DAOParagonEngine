@@ -1113,7 +1113,7 @@ impl Playing {
         }
         // State 3's call of Step, 0x007E4406; a seek's is the same call with `playAll` false (state 5's, 0x007E44C6, is the
         // scrub's: the player enters it only with the +0x99 bit 4 at 0x007E3D30, which none of its writers sets).
-        self.step_to(self.clock.t, go.play_all);
+        self.step_to(self.clock.t, go.dt, go.play_all);
         // Ended, a cut not held at its end (+0x110, a line's) is skipped (0x007E440B-0x007E441C), which ends its play.
         if self.clock.ended && !was_ended && self.line.is_none() {
             self.skip();
@@ -1163,8 +1163,10 @@ impl Playing {
     ///
     /// `play_all` is `Step`'s flag (0x007DD4C0's second argument, `playAll`): set for a frame's step, clear for a
     /// seek's (`seek_marker`), which leaves out the actions that skip when seeking ([`rules::skips_when_seeking`]).
-    fn step_to(&mut self, t: f32, play_all: bool) {
-        let before = std::mem::replace(&mut self.stepped, t);
+    /// `dt` is `Step`'s seconds (the clock's step): the window starts at `t - dt` (0x007DA0F0, [`rules::step_window_start`]).
+    fn step_to(&mut self, t: f32, dt: f32, play_all: bool) {
+        self.stepped = t;
+        let before = rules::step_window_start(t, dt);
         // The step's own time is among them (0x007DA0F0's final rule).
         let times = step_times(&self.cut, &self.actors, !play_all, before, t);
         let heights: Vec<f32> = self.actors.iter().map(|a| rules::get_height(a.height)).collect();
@@ -1312,13 +1314,14 @@ impl Playing {
     /// A step to `t` as a normal frame makes it (tests).
     #[cfg(test)]
     fn run_to(&mut self, t: f32) {
-        self.step_to(t, true);
+        self.step_to(t, t - self.stepped, true);
     }
 
     /// The state as of the time shown, stepped to it (tests).
     #[cfg(test)]
     fn pose_all(&mut self) {
-        self.step_to(self.clock.t, true);
+        let t = self.clock.t;
+        self.step_to(t, t - self.stepped, true);
     }
 
     /// An actor's animations live at t, each its action, weight and clip time.

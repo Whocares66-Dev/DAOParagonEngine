@@ -273,7 +273,8 @@ pub fn follower_pose_end(has_pose: bool, length: f32, start: f32) -> Option<f32>
 /// each action's start and stop that lies in [`before`, `t`], once each in the order met, then the `extra` times (an actor's
 /// follower pose's end, `+0x4D8 + +0x4D0` (the pose's start, read from the file by the constructor 0x007DFC60, and its clip's length, which
 /// `UpdateFollowerAniHack` 0x007D6140 sets) while it has a pose (+0x450) and a positive length: 0x007D8CED; [`follower_pose_end`]), the whole sorted
-/// ascending, and `t` itself added when there is none or the last is more than 1e-4 below it. `intervals` are the actions'
+/// ascending, and `t` itself added when there is none or the last is more than 1e-4 ([`SEEK_NEAR`], a double, the sum not
+/// rounded to a float) below it. `before` is the window's start ([`step_window_start`]). `intervals` are the actions'
 /// (start, stop). `substeps` are the 1/30 s times a seeking step's head-tracking actions add ([`seek_substeps`]), kept as they come, not
 /// limited to the window or sorted before the sort here (0x007D8DF0..0x007D8E8A push them without the window's test).
 pub fn step_times(
@@ -303,10 +304,22 @@ pub fn step_times(
         }
     }
     times.sort_by(f32::total_cmp);
-    if times.last().is_none_or(|&last| last + 0.0001 < t) {
+    // `FADD double [0x00B10B98]` at 0x007DA1B7, the sum compared unrounded with `t` (`FCOMPP`, `TEST AH, 0x41` at 0x007DA1C6).
+    if times
+        .last()
+        .is_none_or(|&last| f64::from(last) + SEEK_NEAR < f64::from(t))
+    {
         times.push(t);
     }
     times
+}
+
+/// Where a step's window starts (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, 0x007DA145..0x007DA154): the time less the
+/// step's seconds (`Step`'s `dt`, the clock's [`ClockStep::dt`]), rounded to a float, which each actor's `CollectStepTimes`
+/// (0x007D8B00) is given as the time before ([`step_times`]' `before`). A cut's first step is by none (the clock's warm-up,
+/// [`Clock::update`]), so its window is its time alone.
+pub fn step_window_start(t: f32, dt: f32) -> f32 {
+    t - dt
 }
 
 /// `CutscenePlayer::FindActorById` (0x007D0470): the first actor whose id is `id`.
@@ -557,7 +570,8 @@ pub fn has_realign_cont_at(tracks: &[(bool, f32, f32)], time: f32) -> bool {
     })
 }
 
-/// The double 1e-4 at 0x00B10B98 a time is compared with for the cut's start (`UpdateBetweenCategories` 0x007D8687, 0x007D86D0).
+/// The double 1e-4 at 0x00B10B98 a time is compared with for the cut's start (`UpdateBetweenCategories` 0x007D8687, 0x007D86D0),
+/// and the margin a step's own time must clear past its last other time to be added (`CutscenePlayer::CollectStepTimes` 0x007DA1B7).
 pub const SEEK_NEAR: f64 = 1e-4;
 
 /// The angle `RealignOrientation` (0x007D0850) holds the offset to, in degrees: the float at 0x00C111DC (10.0 in the exe's image,
@@ -2749,6 +2763,67 @@ mod tests {
             step_times([(1.5, 1.5), (1.5, 1.8), (1.2, 1.8)], [1.2], &[1.5, 1.8], PREV, TIME),
             [1.2, 1.5, 1.8, TIME]
         );
+    }
+
+    /// 0x007DA138..0x007DA154: each actor's window starts at the time less `Step`'s seconds, so a step by none (the clock's
+    /// warm-up, the cut's first) has its time alone: an action that starts and stops before 0 adds nothing to it.
+    #[test]
+    fn collect_step_times_0x007da0f0_the_window_starts_at_the_time_less_the_steps_seconds() {
+        assert_eq!(step_window_start(TIME, TIME - PREV), PREV);
+        let mut clock = Clock::new(30.0, 10.0);
+        let first = clock.update(0.5);
+        let start = step_window_start(clock.t, first.dt);
+        assert_eq!(start, 0.0, "the warm-up steps by none");
+        assert_eq!(step_times([(-1.0, -0.5)], [], &[], start, clock.t), [0.0]);
+        clock.update(0.5);
+        let later = clock.update(0.5);
+        assert_eq!(
+            step_window_start(clock.t, later.dt),
+            0.0,
+            "a later step starts where the last one ended"
+        );
+        assert_eq!(step_times([(0.0, 0.2)], [], &[], 0.0, clock.t), [0.0, 0.2, clock.t]);
+    }
+
+    /// 0x007DA100..0x007DA15F: every actor adds to one list, in the player's order; a time two actors share is listed once.
+    #[test]
+    fn collect_step_times_0x007da0f0_pools_every_actors_times_once() {
+        let first_actor = [(1.2, 1.6)];
+        let second_actor = [(1.6, 1.4)];
+        let times = step_times(first_actor.into_iter().chain(second_actor), [], &[], PREV, TIME);
+        assert_eq!(times, [1.2, 1.4, 1.6, TIME]);
+    }
+
+    /// 0x007DA18B: the gathered times are sorted ascending before the step's own time is considered.
+    #[test]
+    fn collect_step_times_0x007da0f0_sorts_the_times_ascending() {
+        let times = step_times([(1.8, 1.3)], [1.5], &[1.9, 1.1], PREV, TIME);
+        assert_eq!(times, [1.1, 1.3, 1.5, 1.8, 1.9, TIME]);
+    }
+
+    /// 0x007DA195..0x007DA1A5: with no time from any actor the step's only time is its own.
+    #[test]
+    fn collect_step_times_0x007da0f0_with_no_times_steps_to_its_time_alone() {
+        assert_eq!(step_times([], [], &[], PREV, TIME), [TIME]);
+        assert_eq!(times_of(5.0, 6.0), [TIME]);
+    }
+
+    /// 0x007DA1B5..0x007DA1CE: the time is added only where the last time plus 1e-4 is below it; within 1e-4 it is not.
+    #[test]
+    fn collect_step_times_0x007da0f0_adds_its_time_only_past_1e4_above_the_last() {
+        assert_eq!(times_of(1.5, 1.5), [1.5, TIME]);
+        assert_eq!(times_of(1.99995, 1.99995), [1.99995], "within 1e-4 of the time");
+        assert_eq!(times_of(TIME, TIME), [TIME], "the time itself, once");
+    }
+
+    /// 0x007DA1B7..0x007DA1C2: the 1e-4 is the double at 0x00B10B98 and the sum is not rounded to a float. 0.9999 plus 1e-4
+    /// is below 1 in double, so 1 is added, where the float sum rounds up to 1 and would leave it out.
+    #[test]
+    fn collect_step_times_0x007da0f0_tests_the_margin_in_double() {
+        let last = 0.9999_f32;
+        assert!(f64::from(last) + SEEK_NEAR < 1.0);
+        assert!(last + 0.0001_f32 >= 1.0, "the float sum would leave the time out");
+        assert_eq!(step_times([(last, last)], [], &[], 0.5, 1.0), [last, 1.0]);
     }
 
     /// 0x007D8CED..0x007D8D48: an actor with a pose and a length above 0 adds its pose's end, its start plus its length, in
