@@ -463,14 +463,15 @@ pub fn set_current_frame_effects_curve(curve: Option<&str>) -> Option<&str> {
 mod tests {
     use super::*;
 
-    /// 0x0067B1DA: an area whose curve has a name has that curve loaded (SetAreaColorCurve 0x00458990).
+    /// 0x0067B1DA: an area whose curve has a name has that curve loaded (SetAreaColorCurve 0x00458990), so its slot
+    /// 0x00C1EB18 is full and GetColorCurveTextureRef 0x004560D0 hands the frame the area's curve (0x004560DE).
     #[test]
     fn an_area_naming_a_curve_has_that_curve() {
         assert_eq!(set_current_frame_effects_curve(Some("cc_camp")), Some("cc_camp"));
     }
 
-    /// 0x0067B1C2-0x0067B1CB: an empty curve name (+0x6CC 0), or no row at all, clears the area's slot, so the default
-    /// curve is drawn.
+    /// 0x0067B1C2-0x0067B1CB: an empty curve name (+0x6CC 0), or no row at all, clears the area's slot, so
+    /// GetColorCurveTextureRef 0x004560D0 hands the frame the default curve's slot 0x00C1EB20 (0x004560D7, 0x004560DC).
     #[test]
     fn an_area_with_no_curve_has_the_default() {
         assert_eq!(set_current_frame_effects_curve(Some("")), None);
