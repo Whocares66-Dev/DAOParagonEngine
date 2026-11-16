@@ -656,6 +656,66 @@ mod tests {
         assert_eq!(idle.update(1, (3, 3), 0.1), Some(STANDARD));
     }
 
+    /// `GameMode::UpdateIdleCursor` 0x00694880: a pointer moved in either coordinate alone (0x006948C7, 0x006948D0) sets
+    /// "standard" and the idle time back to 0 (0x006948E1), even when the idle time was already past the hide time.
+    #[test]
+    fn update_idle_cursor_0x00694880_a_move_in_either_axis_shows_standard_and_restarts() {
+        let mut idle = Idle::default();
+        idle.enter(1, (4, 4));
+        assert_eq!(idle.step((5, 4), 10.0), Some(STANDARD));
+        assert_eq!(idle.step((5, 5), 10.0), Some(STANDARD));
+        // The idle time restarted from 0: a still pointer is not hidden until it is over the hide time again.
+        assert_eq!(idle.step((5, 5), 2.0), None);
+    }
+
+    /// `GameMode::UpdateIdleCursor` 0x00694880: a still pointer adds dt to the idle time and is hidden only once the sum
+    /// is strictly over `IDLE_HIDE_TIME` (0x00694920, TEST AH,0x41 at 0x00694928).
+    #[test]
+    fn update_idle_cursor_0x00694880_hides_only_over_the_hide_time() {
+        let mut idle = Idle::default();
+        assert_eq!(idle.step((1, 1), 0.0), Some(STANDARD));
+        assert_eq!(idle.step((1, 1), 1.0), None);
+        assert_eq!(idle.step((1, 1), 2.0), None);
+        assert_eq!(idle.step((1, 1), 0.25), Some("hidden_cursor"));
+    }
+
+    /// `GameMode::UpdateIdleCursor` 0x00694880: still at or under the hide time, nothing is set that frame (the jump to
+    /// 0x0069496B), a frame of no time included.
+    #[test]
+    fn update_idle_cursor_0x00694880_sets_nothing_while_still_under_the_hide_time() {
+        let mut idle = Idle::default();
+        assert_eq!(idle.step((2, 3), 0.5), Some(STANDARD));
+        assert_eq!(idle.step((2, 3), 0.0), None);
+        assert_eq!(idle.step((2, 3), IDLE_HIDE_TIME), None);
+    }
+
+    /// `GameMode::UpdateIdleCursor` 0x00694880: once over the hide time, every still frame sets "hidden_cursor" again; the
+    /// still path never resets the idle time.
+    #[test]
+    fn update_idle_cursor_0x00694880_keeps_hiding_every_still_frame() {
+        let mut idle = Idle::default();
+        idle.enter(1, (9, 9));
+        for _ in 0..5 {
+            assert_eq!(idle.step((9, 9), 0.0), Some("hidden_cursor"));
+        }
+    }
+
+    /// `GameMode::UpdateIdleCursor` 0x00694880: the pointer is stored on both paths (0x00694973, 0x00694976), so the next
+    /// frame compares with this one's, not with where it was when last shown or hidden.
+    #[test]
+    fn update_idle_cursor_0x00694880_stores_the_pointer_every_frame() {
+        let mut idle = Idle::default();
+        assert_eq!(idle.step((0, 0), 0.1), Some(STANDARD));
+        assert_eq!(idle.step((1, 0), 0.1), Some(STANDARD));
+        // Compared with (1, 0), not (0, 0): still.
+        assert_eq!(idle.step((1, 0), 0.1), None);
+        // Back to (0, 0) is a move again.
+        assert_eq!(idle.step((0, 0), 0.1), Some(STANDARD));
+        // Stored on the still path too: still past the hide time, then hidden, then the same spot stays still.
+        assert_eq!(idle.step((0, 0), IDLE_HIDE_TIME + 1.0), Some("hidden_cursor"));
+        assert_eq!(idle.step((0, 0), 0.0), Some("hidden_cursor"));
+    }
+
     /// `GameModeDialog::UpdateCursorShape` (0x0068CD50) hands its dt to the idle cursor unchanged (0x0068CD55): the still
     /// time grows by exactly each frame's dt, so still frames summing to the hide time show nothing and one more hides.
     #[test]
