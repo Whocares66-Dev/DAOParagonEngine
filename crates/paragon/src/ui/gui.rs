@@ -5728,14 +5728,12 @@ fn actions(
 /// A button released on a movie: the up reaches Ruffle's hit areas (left) and the movie's listeners, a double click's up as
 /// button + 4 and then the plain one.
 fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool; 3], id: u8, x: f64, y: f64) {
-    let slot = usize::from(id);
     if id == 0 {
         gui.mouse_button(x, y, 0, false);
     }
-    if double[slot] {
-        gui.mouse_event("onMouseUp", id + pointer::DOUBLE_CLICK);
+    for up in pointer::mouse_up(id, pointer::held_mask(*held, *double)) {
+        gui.mouse_event("onMouseUp", up);
     }
-    gui.mouse_event("onMouseUp", id);
     // `MouseUp` 0x00518A50 forgets every button's mask.
     (*held, *double) = pointer::after_mouse_up(*held, *double);
 }

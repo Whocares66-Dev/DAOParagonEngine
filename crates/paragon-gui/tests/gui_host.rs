@@ -426,19 +426,6 @@ fn mouse_up_0x00518a50() {
     assert_eq!(pointer::held_mask(held, double), 0);
 }
 
-/// GuiMovie::MouseUp 0x00518A50: the plain up is sent whatever the mask holds (0x00518B27), the double-click up first only when a
-/// double bit is set (0x00518A9B); the view references of 0x00518B11 and 0x00518B97 are the player's own. After it the mask is
-/// empty (see `mouse_up_0x00518a50`).
-#[test]
-fn mouse_up_0x00518a50_plain_up_is_unconditional() {
-    // A release with nothing held leaves nothing held, and SyncButtons does not ask for one (0x00518BF5).
-    assert!(pointer::sync_buttons(0, [false; 3]).is_empty());
-    assert_eq!(
-        pointer::after_mouse_up([false; 3], [false; 3]),
-        ([false; 3], [false; 3])
-    );
-}
-
 /// FinishSceneFromGame 0x00518CD0: the move to the off-screen point (0x00518CE7) comes with the invoke (0x00518CEF, a movie that
 /// has a view) and the state set to 1 (0x00518D06) makes later moves go off-screen too.
 #[test]

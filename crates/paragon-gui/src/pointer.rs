@@ -309,6 +309,21 @@ pub fn hide_movie(found: bool) -> Vec<HideCall> {
 /// A double click is the button's number plus this, as the engine numbers the events (`DispatchMouseDown` 0x00512340).
 pub const DOUBLE_CLICK: u8 = 4;
 
+/// `GuiMovie::MouseUp` 0x00518A50: the button numbers of the up events (type 3) it sends the movie for `button`'s release,
+/// in its order, given the movie's held mask (+0x34). With the button's double-click bit (1 << (button + `DOUBLE_CLICK`))
+/// set, the double click's up, numbered button + `DOUBLE_CLICK`, goes first (the test at 0x00518A98, the number stored at
+/// 0x00518ABB); the plain up follows whatever the mask holds (0x00518B27). Both are at the pointer the caller gives.
+/// The mask after it is [`after_mouse_up`]'s.
+pub fn mouse_up(button: u8, held_mask: u8) -> Vec<u8> {
+    let double = button + DOUBLE_CLICK;
+    let mut ups = Vec::with_capacity(2);
+    if held_mask & 1 << double != 0 {
+        ups.push(double);
+    }
+    ups.push(button);
+    ups
+}
+
 /// `GuiMovie::MouseUp` 0x00518A50: the up is sent whatever the mask says (0x00518B27) and the whole mask is cleared, the other
 /// buttons' bits too (0x00518B24, 0x00518BAC): the held and double-click flags after one button's release.
 pub fn after_mouse_up(_held: [bool; 3], _double: [bool; 3]) -> ([bool; 3], [bool; 3]) {
@@ -820,6 +835,68 @@ mod tests {
                 StopCall::Finished,
             ]
         );
+    }
+
+    /// `GuiMovie::MouseUp` 0x00518A50: with the button's double-click bit in the held mask (0x00518A98), the double click's
+    /// up, numbered button + `DOUBLE_CLICK` (0x00518ABB), is sent first, then the plain one.
+    #[test]
+    fn mouse_up_0x00518a50_sends_the_double_clicks_up_first() {
+        assert_eq!(mouse_up(0, 1 << DOUBLE_CLICK), vec![DOUBLE_CLICK, 0]);
+        assert_eq!(mouse_up(1, 1 << (1 + DOUBLE_CLICK)), vec![1 + DOUBLE_CLICK, 1]);
+        assert_eq!(
+            mouse_up(2, held_mask([false; 3], [false, false, true])),
+            vec![2 + DOUBLE_CLICK, 2]
+        );
+        assert_eq!(mouse_up(0, held_mask([true; 3], [true; 3])), vec![DOUBLE_CLICK, 0]);
+    }
+
+    /// 0x00518A50: without the button's own double-click bit the test at 0x00518A98 jumps to 0x00518B27 and no double-click
+    /// up is sent; another button's double-click bit does not count.
+    #[test]
+    fn mouse_up_0x00518a50_sends_no_double_up_without_its_bit() {
+        assert_eq!(mouse_up(0, 0x01), vec![0]);
+        assert_eq!(mouse_up(0, 0x20 | 0x40), vec![0]);
+        assert_eq!(mouse_up(1, 0x10 | 0x02), vec![1]);
+        assert_eq!(mouse_up(2, held_mask([false; 3], [true, true, false])), vec![2]);
+    }
+
+    /// 0x00518A50: the plain up is sent whatever the mask holds (0x00518B27), the button's plain bit clear or the whole
+    /// mask empty too, and it is the last call.
+    #[test]
+    fn mouse_up_0x00518a50_plain_up_is_unconditional() {
+        for button in 0..3 {
+            assert_eq!(mouse_up(button, 0), vec![button]);
+            assert_eq!(mouse_up(button, 0x77).last(), Some(&button));
+        }
+    }
+
+    /// 0x00518A50 sends its ups at the point the caller gives (0x00518AA1, 0x00518B27): `StopMovie` 0x00511940's release of a
+    /// held double click is at the pointer in the viewport, not at the origin.
+    #[test]
+    fn mouse_up_0x00518a50_is_at_the_callers_point() {
+        assert_eq!(
+            stop_movie(true, 0x10, (12, 34))[0],
+            StopCall::Up {
+                button: 0,
+                at: (12, 34)
+            }
+        );
+        assert_eq!(
+            stop_movie(true, 0x04, (-3, 9))[0],
+            StopCall::Up { button: 2, at: (-3, 9) }
+        );
+    }
+
+    /// 0x00518A50 clears the whole held mask, every button's plain and double-click bits (0x00518B24, 0x00518BAC), whichever
+    /// button is released and whatever was held.
+    #[test]
+    fn mouse_up_0x00518a50_clears_the_whole_mask() {
+        let (held, double) = after_mouse_up([true, true, true], [true, true, true]);
+        assert_eq!(held_mask(held, double), 0);
+        let (held, double) = after_mouse_up([false, true, false], [false, false, true]);
+        assert_eq!(held_mask(held, double), 0);
+        // After the release, a second release finds no double-click bit.
+        assert_eq!(mouse_up(0, held_mask(held, double)), vec![0]);
     }
 
     /// `RemoveUnshownMovies` 0x00515320: a movie destroyed after it took a press is no longer the capture, nor in the hit
