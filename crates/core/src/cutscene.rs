@@ -1264,21 +1264,32 @@ pub fn action_play_movie(movie: &str) -> String {
     }
 }
 
-/// `CutscenePlayer::Update` (0x007E3D30), the end of state 2 once the actors are bound (0x007E421A-0x007E427E): a cut naming a
-/// movie of its own (field 5008, the player's +0x124; its size +0x138 not 0, 0x007E421A) plays it in place of the cut. The name
-/// always gets [`MOVIE_EXTENSION`] (`operator+` with 0x00B235F8 at 0x007E424D, no test for a '.'), goes to
-/// `ForScript_PlayMovie` (0x006DC680, CALL at 0x007E426D: queued, the movie mode filed unforced,
-/// [`crate::interface::Interface::play_movie`]), and the player goes to its ending state 7 (0x007E4243): no step is made and its
-/// next update answers false (0x007E458F), so the cut ends. The clock's `ended` is that state here. Answers whether the
-/// movie was asked for; a cut with no movie, or one already ended, is left alone.
-pub fn update_cut_movie(movie: &str, clock: &mut Clock, interface: &mut crate::interface::Interface) -> bool {
-    if movie.is_empty() || clock.ended {
-        return false;
+/// `CutscenePlayer::Update` (0x007E3D30), a cut naming a movie of its own (field 5008, the player's +0x124): the movie plays
+/// in place of the cut. `ending` is the player's state 7 as this branch sets it. Answers what the update answers where it
+/// makes no step, none where the cut plays on.
+/// - With no movie (the size +0x138 0, `JZ` at 0x007E4221) the player stays in state 3 and steps.
+/// - With one, at the end of state 2 once the actors are bound (0x007E421A-0x007E427E), the state becomes 7 (0x007E4243) and
+///   the name with [`MOVIE_EXTENSION`] (`operator+` with 0x00B235F8 at 0x007E424D, with no test for a '.', unlike
+///   [`action_play_movie`]) goes to `ForScript_PlayMovie` (0x006DC680, CALL at 0x007E426D): queued (`QueueMovie` 0x006DC660), the
+///   movie mode filed unforced ([`crate::interface::Interface::play_movie`]). That update makes no step (0x007E42A8) and
+///   answers true (state 7 is above 2, 0x007E44D2 to 0x007E44F5).
+/// - Every update after it, in state 7, does nothing and answers false (0x007E458F-0x007E45A7): the cutscene mode marks
+///   itself finished (`GameModeCutscene::Update` 0x00692C60); the dialogue mode ignores the answer (CALL at 0x0068DF79), and
+///   its `IsFinished` (0x007CD290) stays false, the clock's end (+0x18) never being set.
+///
+/// Left: the test of EclipseGame +0x259 (0x007E422C), which keeps the cut playing while set: only the `capturemovie`
+/// command-line switch sets it (0x00404CEA, cleared by the constructor at 0x0040DF0C).
+pub fn update_cut_movie(movie: &str, ending: &mut bool, interface: &mut crate::interface::Interface) -> Option<bool> {
+    if *ending {
+        return Some(false);
     }
-    interface.movies.push(format!("{movie}{MOVIE_EXTENSION}")); // QueueMovie 0x006DC660
-    interface.play_movie();
-    clock.ended = true;
-    true
+    if movie.is_empty() {
+        return None;
+    }
+    *ending = true; // MOV dword ptr [ESI + 0x94], 7 at 0x007E4243
+    interface.movies.push(format!("{movie}{MOVIE_EXTENSION}")); // QueueMovie 0x006DC660, CALL at 0x006DC6BA
+    interface.play_movie(); // CALL 0x006DC680 at 0x007E426D
+    Some(true)
 }
 
 /// What `ActionPlayMovie::Update` (0x007CE740) does in a step: nothing while the player seeks (state 5); the first step at or
@@ -5203,24 +5214,23 @@ mod tests {
 
     /// `CutscenePlayer::Update` (0x007E3D30), state 2: a cut with a movie of its own (+0x138 not 0, 0x007E421A) hands it to
     /// `ForScript_PlayMovie` with ".bik" appended (0x00B235F8, 0x007E424D): queued, the OnMovie ducking played and the movie
-    /// mode's byte set; the player goes to state 7 (0x007E4243), the clock's end here, with no step made.
+    /// mode filed unforced and its not-finished byte set; the player goes to state 7 (0x007E4243) and that update, with no
+    /// step made, answers true (0x007E44F5).
     #[test]
-    fn update_0x007e3d30_a_cut_with_its_own_movie_plays_it_and_ends() {
-        let mut clock = Clock::new(30.0, 10.0);
+    fn update_0x007e3d30_a_cut_with_its_own_movie_asks_for_it_and_answers_true() {
+        let mut ending = false;
         let mut interface = crate::interface::Interface::default();
-        assert!(update_cut_movie("intro", &mut clock, &mut interface));
+        let before = interface.game_mode;
+        assert_eq!(update_cut_movie("intro", &mut ending, &mut interface), Some(true));
+        assert!(ending, "state 7");
         assert_eq!(interface.movies, vec![format!("intro{MOVIE_EXTENSION}")]);
         assert!(interface.movie.active);
+        assert!(interface.mode_request_waiting());
+        assert_eq!(interface.game_mode, before, "filed, not switched");
         assert!(
             interface
                 .sounds
                 .contains(&crate::SoundRequest::Engine(crate::audio::ON_MOVIE))
-        );
-        assert!(clock.ended);
-        assert_eq!((clock.t, clock.acc), (0.0, 0.0), "no step");
-        assert!(
-            crate::cutscene::player::is_finished(clock.ended, false, false),
-            "its next update answers false (state 7, 0x007E458F)"
         );
     }
 
@@ -5228,24 +5238,66 @@ mod tests {
     /// name holds a '.', unlike a movie action's ([`action_play_movie`]).
     #[test]
     fn update_0x007e3d30_appends_bik_to_the_cut_movie_whatever_its_name() {
-        let mut clock = Clock::new(30.0, 10.0);
+        let mut ending = false;
         let mut interface = crate::interface::Interface::default();
-        assert!(update_cut_movie("intro.bik", &mut clock, &mut interface));
+        update_cut_movie("intro.bik", &mut ending, &mut interface);
         assert_eq!(interface.movies, vec![format!("intro.bik{MOVIE_EXTENSION}")]);
         assert_eq!(action_play_movie("intro.bik"), "intro.bik");
     }
 
-    /// `CutscenePlayer::Update` (0x007E3D30): with no movie of its own (+0x138 0, 0x007E4221) nothing is queued and the cut plays
-    /// on (state 3, 0x007E41D6); a cut already ended asks for no movie again.
+    /// `CutscenePlayer::Update` (0x007E3D30): once its own movie was asked for, the player's later updates (state 7,
+    /// 0x007E458F) do nothing: the movie is asked for once.
     #[test]
-    fn update_0x007e3d30_a_cut_with_no_movie_plays_as_usual() {
-        let mut clock = Clock::new(30.0, 10.0);
+    fn update_0x007e3d30_asks_for_the_cut_movie_once() {
+        let mut ending = false;
         let mut interface = crate::interface::Interface::default();
-        assert!(!update_cut_movie("", &mut clock, &mut interface));
-        assert!(interface.movies.is_empty() && !interface.movie.active && !clock.ended);
-        assert!(update_cut_movie("intro", &mut clock, &mut interface));
-        assert!(!update_cut_movie("intro", &mut clock, &mut interface));
-        assert_eq!(interface.movies.len(), 1, "asked once");
+        update_cut_movie("intro", &mut ending, &mut interface);
+        let asked = (interface.movies.clone(), interface.sounds.len());
+        update_cut_movie("intro", &mut ending, &mut interface);
+        update_cut_movie("intro", &mut ending, &mut interface);
+        assert_eq!((interface.movies.clone(), interface.sounds.len()), asked);
+        assert!(ending);
+    }
+
+    /// `CutscenePlayer::Update` (0x007E3D30): the state 7 its own movie sets (0x007E4243) is not the clock's end (+0x18, set
+    /// only at 0x007E43AC): the clock is as it was, so a line's cut is not finished by it (`IsFinished` 0x007CD290 reads +0x18,
+    /// and the dialogue mode ignores the update's answer, 0x0068DF79).
+    #[test]
+    fn update_0x007e3d30_the_cut_movie_does_not_end_the_clock() {
+        let clock = Clock::new(30.0, 10.0);
+        let mut ending = false;
+        let mut interface = crate::interface::Interface::default();
+        update_cut_movie("intro", &mut ending, &mut interface);
+        update_cut_movie("intro", &mut ending, &mut interface);
+        assert_eq!(clock, Clock::new(30.0, 10.0), "no step, no end");
+        assert!(!crate::cutscene::player::is_finished(clock.ended, false, false));
+    }
+
+    /// `CutscenePlayer::Update` (0x007E3D30): with no movie of its own (+0x138 0, 0x007E4221) nothing is queued, the state
+    /// stays 3 (0x007E41D6) and the cut steps, every update.
+    #[test]
+    fn update_0x007e3d30_a_cut_with_no_movie_plays_on() {
+        let mut ending = false;
+        let mut interface = crate::interface::Interface::default();
+        for _ in 0..3 {
+            assert_eq!(update_cut_movie("", &mut ending, &mut interface), None);
+        }
+        assert!(!ending);
+        assert!(interface.movies.is_empty() && interface.sounds.is_empty());
+        assert!(!interface.movie.active && !interface.mode_request_waiting());
+    }
+
+    /// `CutscenePlayer::Update` (0x007E3D30): in state 7 the update makes no step and answers false (0x007E458F-0x007E45A7),
+    /// from the update after the one that set it, which answers true (0x007E44D2, 0x007E44F5).
+    #[test]
+    fn update_0x007e3d30_answers_false_in_the_ending_state() {
+        let mut ending = false;
+        let mut interface = crate::interface::Interface::default();
+        assert_eq!(update_cut_movie("intro", &mut ending, &mut interface), Some(true));
+        assert_eq!(update_cut_movie("intro", &mut ending, &mut interface), Some(false));
+        assert_eq!(update_cut_movie("intro", &mut ending, &mut interface), Some(false));
+        // The state alone decides it, whatever the name.
+        assert_eq!(update_cut_movie("", &mut true, &mut interface), Some(false));
     }
 
     /// `CutscenePlayer::Update` (0x007E3D30), state 3: the first update (warm-up 0) steps by none with `playAll` false and adds
@@ -5287,11 +5339,15 @@ mod tests {
         clock.update(0.0);
         clock.update(0.0);
         clock.update(1.0);
-        clock.seek_target = 0.5;
-        let step = clock.update(0.1);
+        // The marker at 1.5 is ahead when asked for, and behind once the frame's seconds are added.
+        assert!(clock.seek_to_next_skip_marker(&[1.5]));
+        let step = clock.update(1.0);
         assert!(!step.reset && step.play_all);
-        assert_eq!(clock.seek_target, 0.0);
-        assert!((clock.acc - 1.1).abs() < 1e-6);
+        assert!((clock.acc - 2.0).abs() < 1e-6, "the seconds are not the target");
+        // Cleared: the next update does not go back to it.
+        let later = clock.update(0.1);
+        assert!(!later.reset && later.play_all);
+        assert!((clock.acc - 2.1).abs() < 1e-6);
     }
 
     /// `CutscenePlayer::Update` (0x007E3D30), state 3: the frame is `ftol(seconds * fps + 0.5)` (0x007E4389-0x007E4392, the

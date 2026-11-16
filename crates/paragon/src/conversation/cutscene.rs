@@ -352,6 +352,9 @@ pub struct Playing {
     /// where the time shown has reached the run time ([`rules::skip`]): as the cut is let go a face still playing keeps its
     /// voice where it is set (`~ActionAnimateFace` 0x007D98D0).
     skipped: bool,
+    /// The player's state 7 (+0x94) as its own movie sets it (`CutscenePlayer::Update` 0x007E4243,
+    /// [`rules::update_cut_movie`]): no update steps it again. The clock's end (+0x18) is not set by it.
+    ending: bool,
     /// The line (a string reference) whose voice was found and started last.
     voiced: Option<u32>,
     /// That voice seen sounding (its `Speaking` entity, spawned the frame after the request), and the line whose voice
@@ -878,6 +881,7 @@ impl Playing {
             no_voice: false,
             stop_on_release: false,
             skipped: false,
+            ending: false,
             voiced: None,
             voice_heard: false,
             voice_ended: None,
@@ -3086,10 +3090,13 @@ fn update(
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
     };
-    // A cut with a movie of its own plays the movie in its place and ends with no step (state 2, 0x007E421A-0x007E427E).
-    if rules::update_cut_movie(&playing.cut.movie, &mut playing.clock, &mut world.0.interface) {
-        info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);
-        if playing.line.is_none()
+    // A cut with a movie of its own plays the movie in its place with no step (state 2, 0x007E421A-0x007E427E); from its next
+    // update on the player answers false (state 7, 0x007E458F), which finishes a script's cutscene (`MarkFinished` 0x00691F40)
+    // and which the dialogue mode ignores (0x0068DF79).
+    if let Some(plays) = rules::update_cut_movie(&playing.cut.movie, &mut playing.ending, &mut world.0.interface) {
+        if plays {
+            info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);
+        } else if playing.line.is_none()
             && let Some(done) = cutscenes.playing.take()
         {
             finish(
