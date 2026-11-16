@@ -1436,6 +1436,104 @@ mod tests {
         assert_eq!(node_flags_after(0x205, false), (0x5, true));
     }
 
+    /// `OnFlagsChanged` (0x005489A0): a change of flag 1 or 2 shows the nodes only with 1 and not 2 in the new word
+    /// (0x005489F5..0x00548A03), hides them for every other pair, and syncs the proxy (0x00548A5D).
+    #[test]
+    fn on_flags_changed_0x005489a0_a_change_of_shown_or_suppressed_decides_the_nodes() {
+        let shown = FlagsChanged {
+            nodes_hidden: Some(false),
+            sync_proxy: true,
+        };
+        let hidden = FlagsChanged {
+            nodes_hidden: Some(true),
+            sync_proxy: true,
+        };
+        assert_eq!(on_flags_changed(0, SHOWN), shown);
+        assert_eq!(on_flags_changed(SHOWN | SUPPRESSED, SHOWN), shown);
+        assert_eq!(on_flags_changed(SHOWN, 0), hidden);
+        assert_eq!(on_flags_changed(SHOWN, SHOWN | SUPPRESSED), hidden);
+        assert_eq!(on_flags_changed(0, SUPPRESSED), hidden);
+        assert_eq!(on_flags_changed(SUPPRESSED, 0), hidden);
+        assert_eq!(on_flags_changed(SUPPRESSED, SHOWN | SUPPRESSED), hidden);
+        // Other bits of the new word do not touch the verdict.
+        assert_eq!(on_flags_changed(VISIBLE, SHOWN | VISIBLE), shown);
+    }
+
+    /// 0x00548A3B, 0x00548A42, 0x00548A47: only bit 0x200 of a node's word moves, and a node is synced with Umbra only
+    /// when its word changed.
+    #[test]
+    fn on_flags_changed_0x005489a0_a_node_moves_only_its_hidden_bit() {
+        assert_eq!(node_flags_after(0x5, true), (0x5 | NODE_HIDDEN, true));
+        assert_eq!(node_flags_after(0x5 | NODE_HIDDEN, true), (0x5 | NODE_HIDDEN, false));
+        assert_eq!(node_flags_after(0x5 | NODE_HIDDEN, false), (0x5, true));
+        assert_eq!(node_flags_after(0x5, false), (0x5, false));
+        assert_eq!(node_flags_after(u32::MAX, false), (u32::MAX & !NODE_HIDDEN, true));
+    }
+
+    /// 0x005489D0..0x005489E9: with 1 and 2 as they were, a change of 0x4000 syncs only the proxy.
+    #[test]
+    fn on_flags_changed_0x005489a0_a_change_of_proxy_only_syncs_only_the_proxy() {
+        let proxy = FlagsChanged {
+            nodes_hidden: None,
+            sync_proxy: true,
+        };
+        assert_eq!(on_flags_changed(0, PROXY_ONLY), proxy);
+        assert_eq!(on_flags_changed(SHOWN | PROXY_ONLY, SHOWN), proxy);
+    }
+
+    /// 0x005489E1: no change of 1, 2 or 0x4000 does nothing, whatever other bits moved.
+    #[test]
+    fn on_flags_changed_0x005489a0_other_bits_do_nothing() {
+        let nothing = FlagsChanged {
+            nodes_hidden: None,
+            sync_proxy: false,
+        };
+        assert_eq!(on_flags_changed(SHOWN, SHOWN), nothing);
+        assert_eq!(on_flags_changed(SHOWN, SHOWN | VISIBLE | NODE_HIDDEN), nothing);
+        assert_eq!(on_flags_changed(u32::MAX, u32::MAX), nothing);
+    }
+
+    /// The 0x4000 test is never reached once 1 or 2 changed: the proxy is synced once, with the nodes' verdict, whether
+    /// or not 0x4000 moved too.
+    #[test]
+    fn on_flags_changed_0x005489a0_shown_or_suppressed_wins_over_proxy_only() {
+        let shown = FlagsChanged {
+            nodes_hidden: Some(false),
+            sync_proxy: true,
+        };
+        assert_eq!(on_flags_changed(0, SHOWN | PROXY_ONLY), shown);
+        assert_eq!(on_flags_changed(PROXY_ONLY, SHOWN), shown);
+        assert_eq!(
+            on_flags_changed(SHOWN | PROXY_ONLY, SHOWN | SUPPRESSED),
+            FlagsChanged {
+                nodes_hidden: Some(true),
+                sync_proxy: true
+            }
+        );
+    }
+
+    /// Its callers: `SetFlagBits` (0x00549640) asks it always, so a set changing nothing answers nothing;
+    /// `ClearFlagBits` (0x00549660) asks only when the word changed.
+    #[test]
+    fn on_flags_changed_0x005489a0_as_its_callers_ask_it() {
+        let mut f = ObjectFlags(SHOWN);
+        assert_eq!(
+            f.set_flag_bits(SHOWN),
+            FlagsChanged {
+                nodes_hidden: None,
+                sync_proxy: false
+            }
+        );
+        assert_eq!(f.clear_flag_bits(SUPPRESSED), None);
+        assert_eq!(
+            f.clear_flag_bits(SHOWN),
+            Some(FlagsChanged {
+                nodes_hidden: Some(true),
+                sync_proxy: true
+            })
+        );
+    }
+
     /// The two tint setters each keep the object's other half (0x00546920, 0x00546970).
     #[test]
     fn tint_color_and_alpha_are_set_apart() {
