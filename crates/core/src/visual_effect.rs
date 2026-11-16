@@ -175,8 +175,9 @@ pub fn update_float_controller(
 /// A bound channel's value this frame from the active clips (heaviest last), each as its value where it keys the
 /// channel, its weight and its list. The normal tree is their weighted mean (0x00544410), a clip that does not key the
 /// channel counting as its `rest`, as nothing active does. A float channel's lanes are each the float controller's
-/// ([`update_float_controller`], 0x00544F30), its override and additive clips over the normal tree's; a rotation's keeps
-/// every clip in the tree's mean.
+/// ([`update_float_controller`], 0x00544F30), its override and additive clips over the normal tree's: the vec3 and vec4
+/// controllers (0x00544E20, 0x00545170) are the same steps with each lane meant alone (0x00811030, 0x00810F40). A
+/// rotation's keeps every clip in the tree's mean: its controller (0x00545020) is not this rule.
 pub fn channel_value(parameter: u32, rest: [f32; 4], active: &[(Option<[f32; 4]>, f32, Sampling)]) -> [f32; 4] {
     let rotation = matches!(parameter, tag::ROTATION | tag::GOB_ROTATION);
     let (mut normal, mut total) = (rest, 0.0);
