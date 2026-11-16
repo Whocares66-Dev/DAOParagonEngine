@@ -340,9 +340,12 @@ fn turn_figure(
 /// and its draws, from the C runtime's `rand`): the row drawn is played where the figure has a clip for it, and the pause
 /// put back at its end. Its seconds are the mode's update's (`GameModeCharGen::Update` 0x007193C0 hands its `dt` to
 /// `UpdatePaperdoll`, the CALL at 0x0071940E), which `FrameUpdate` takes from the frame's own clock (the game's +0xB4, slot 8,
-/// 0x005D759B), not the world timer: they run while character creation's mode pauses the world.
+/// 0x005D759B), not the world timer: they run while character creation's mode pauses the world. The wait runs and the
+/// draws are taken only while a screen with a paperdoll is up ([`paragon_core::gui_paperdoll::update_runs`]): creation's,
+/// whose figure plays the row, and the book's inventory and record, whose still copy plays none.
 fn twitch_figure(
     time: Res<Time<Real>>,
+    tree: Res<SharedTree>,
     mut stage: ResMut<Stage>,
     mut world: ResMut<ScriptWorld>,
     mut figures: Query<(&Performer, &mut AnimationPlayer, &mut ClipSet), With<Paperdoll>>,
@@ -365,6 +368,9 @@ fn twitch_figure(
         } else {
             stage.twitching = Some(left - dt);
         }
+    }
+    if !paragon_core::gui_paperdoll::update_runs(&tree.0.lock().unwrap()) {
+        return;
     }
     let Some(row) = stage.twitch(dt, || world.0.random.crt_rand()) else {
         return;

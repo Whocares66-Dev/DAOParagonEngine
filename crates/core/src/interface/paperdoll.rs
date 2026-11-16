@@ -14,6 +14,7 @@
 //!   half a degree: it faces the camera. The buttons and the drag turn it from there, each by a quaternion multiplied on.
 
 use super::portrait::fit_distance;
+use super::tree::{Screen, Tree};
 use crate::camera_rig::Rig;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
@@ -73,6 +74,38 @@ const TWITCH_WAIT_SPAN: u32 = 0x28;
 /// The least wait between twitches, seconds (the double at 0x00AE7D48, `FADD` at 0x007B4C57 in `Update` and at
 /// 0x007C009B in the constructor).
 const TWITCH_WAIT_LEAST: f32 = 10.0;
+
+/// The front end with character creation up ([`Tree::front_end`]).
+const FRONT_END_CREATION: u8 = 1;
+/// The front end in the game, where the book's screens show ([`Tree::front_end`]).
+const FRONT_END_GAME: u8 = 2;
+
+/// Whether `GUIPaperdoll::Update` (0x007B4BB0) runs this frame: only a screen that is shown and has a paperdoll calls it.
+/// Creation's does (`GUICharGen::UpdatePaperdoll` 0x007343C0, from `GameModeCharGen::Update` 0x007193C0 and, for scene 1,
+/// `GameModeGUI::Update` at 0x00718033), and the book's two with a paperdoll do, the inventory (scene 8, 0x0071800C) and
+/// the character record (scene 0, 0x0071805A), both through 0x0073BF60, each only while its scene's shown byte (+0xBC)
+/// is set and its paperdoll is made. With no such screen up there is no paperdoll: no wait runs down and `rand` is not
+/// drawn.
+///
+/// What `Update` does beside the twitch ([`Paperdoll::twitch`]) and the camera's blend ([`PaperdollCamera::update`]):
+/// - The twitch played (slot +0xB0 at 0x007B4C35) and the creature's animation events dispatched (0x0069A600 at
+///   0x007B4C82) are the app's: creation's figure is a creature of the world, which plays the row (ui/stage.rs) and whose
+///   events the world's own pass dispatches. The book's figure is a still copy of the member's (ui/paperdoll.rs,
+///   `copy_of`), with no animation of its own: its wait runs down and its draws are taken, as with no creature
+///   (0x007B4C0D), but no twitch is played on it. Left: it needs an animated paper creature in the book's scene.
+/// - In mode 1 the module's area is updated (`CCArea::Update` 0x0068AF30 at 0x007B4E20): the stage is the world's
+///   current area, updated by the world's frame. The effects' and the levels of detail's updates (0x0079EE20,
+///   0x00619060) are the app's frame too.
+/// - The queue of paperdoll commands (+0x2DC, the front one run each frame by its slot +4 and removed once its byte +4
+///   is clear, 0x007B4E4B on) is not kept: the app builds the figure again from the hero's look whenever it changes
+///   ([`crate::chargen::command_apply_morph_execute`]), which comes to the queue's end state.
+pub fn update_runs(tree: &Tree) -> bool {
+    match tree.front_end {
+        FRONT_END_CREATION => true,
+        FRONT_END_GAME => matches!(tree.screen, Screen::Inventory | Screen::CharacterRecord),
+        _ => false,
+    }
+}
 
 /// The wait to a twitch from a draw of the C runtime's `rand`: the draw modulo [`TWITCH_WAIT_SPAN`], whole seconds, and
 /// [`TWITCH_WAIT_LEAST`] more (the constructor 0x007BFE10 at 0x007C0082..0x007C009B, `Update` 0x007B4BB0 at 0x007B4C57).
@@ -922,6 +955,181 @@ mod tests {
         stage.twitch_in = 0.5;
         assert_eq!(stage.twitch(5.0, || panic!("no draw")), None);
         assert_eq!(stage.twitch_in, 0.5);
+    }
+
+    /// A camera whose blend from the whole body's preset to the head's has begun: the camera, and the two targets.
+    fn blending_camera() -> (PaperdollCamera, Target, Target) {
+        let mut cam = PaperdollCamera::default();
+        let body = target_of(mark(), 0, None).unwrap();
+        cam.set_camera_target(body);
+        let head = target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4))).unwrap();
+        cam.set_camera_target(head);
+        (cam, body, head)
+    }
+
+    /// Only a shown screen with a paperdoll calls `Update`: creation's (0x007343C0 from 0x007193C0 and 0x00718033), the
+    /// inventory's (scene 8, 0x0071800C) and the character record's (scene 0, 0x0071805A). The start menu, the game with
+    /// no screen up and the book's other pages have no paperdoll to update.
+    #[test]
+    fn update_0x007b4bb0_runs_only_while_a_screen_with_a_paperdoll_is_up() {
+        let tree = |front_end, screen| Tree {
+            front_end,
+            screen,
+            ..Tree::default()
+        };
+        assert!(update_runs(&tree(1, Screen::None)), "character creation");
+        assert!(update_runs(&tree(2, Screen::Inventory)));
+        assert!(update_runs(&tree(2, Screen::CharacterRecord)));
+        assert!(!update_runs(&tree(0, Screen::None)), "the start menu");
+        assert!(!update_runs(&tree(2, Screen::None)), "the game with no screen up");
+        assert!(!update_runs(&tree(2, Screen::Journal)), "a page with no paperdoll");
+        assert!(!update_runs(&tree(3, Screen::None)), "a new game's opening");
+    }
+
+    /// 0x007B4BC9: the wait (+0x1CC) loses `dt` in any camera mode but 1, where the FSUB is jumped over.
+    #[test]
+    fn update_0x007b4bb0_runs_the_wait_down_except_in_the_head_mode() {
+        let mut stage = doll();
+        stage.twitch_in = 8.0;
+        assert_eq!(stage.twitch(0.5, || panic!("no draw")), None);
+        assert_eq!(stage.twitch_in, 7.5);
+        stage.preset = 1;
+        assert_eq!(stage.twitch(0.5, || panic!("no draw")), None);
+        assert_eq!(stage.twitch_in, 7.5);
+    }
+
+    /// 0x007B4BDF: `FLDZ; FCOMP wait; TEST AH, 1; JNZ` skips only where 0 is below the wait, so a wait of exactly 0
+    /// fires, in the head's mode too (the test is of the wait alone), and any wait above 0 does not.
+    #[test]
+    fn update_0x007b4bb0_fires_the_twitch_at_a_wait_of_exactly_zero() {
+        let mut stage = doll();
+        stage.twitch_in = 0.5;
+        assert!(stage.twitch(0.5, || 0).is_some(), "0.5 - 0.5 is 0: it fires");
+        stage.twitch_in = 0.5;
+        assert_eq!(stage.twitch(0.25, || panic!("no draw")), None, "0.25 left");
+        stage.preset = 1;
+        stage.twitch_in = 0.0;
+        assert!(
+            stage.twitch(1.0, || 0).is_some(),
+            "a spent wait fires in the head's mode"
+        );
+    }
+
+    /// 0x007B4BEC..0x007B4C00 then 0x007B4C37..0x007B4C57: the first draw is the row, `rand() % 5 + 0x280`, the second
+    /// the wait's gain, `rand() % 0x28 + 10`.
+    #[test]
+    fn update_0x007b4bb0_draws_the_row_first_and_the_wait_second() {
+        let mut stage = doll();
+        stage.twitch_in = 0.0;
+        let mut draws = [9u32, 85].into_iter();
+        let row = stage.twitch(0.0, || draws.next().expect("two draws"));
+        assert_eq!(row, Some(0x280 + 4), "9 % 5");
+        assert_eq!(stage.twitch_in, 5.0 + 10.0, "85 % 40, and ten more");
+        assert_eq!(draws.next(), None, "both draws taken");
+        // The rows are 0x280 to 0x284, the gains 10 to 49 seconds.
+        for draw in 0..80u32 {
+            stage.twitch_in = 0.0;
+            let row = stage.twitch(0.0, || draw).unwrap();
+            assert!((0x280..=0x284).contains(&row));
+            assert!((10.0..=49.0).contains(&stage.twitch_in));
+        }
+    }
+
+    /// 0x007B4C5D: the gain is added to the wait as it stands (`FADD [ESI + 0x1CC]`), so what the wait overshot below 0
+    /// comes off the next one.
+    #[test]
+    fn update_0x007b4bb0_adds_the_gain_to_what_is_left_of_the_wait() {
+        let mut stage = doll();
+        stage.twitch_in = 1.0;
+        assert!(stage.twitch(3.0, || 0).is_some());
+        assert_eq!(stage.twitch_in, -2.0 + 10.0);
+    }
+
+    /// 0x007B4C0D: with no creature only the play is jumped over; the row's draw is already taken and the wait's follows
+    /// (0x007B4C37). The rule takes no creature: both draws happen on every twitch and the row is answered for whoever
+    /// has a figure to play it.
+    #[test]
+    fn update_0x007b4bb0_takes_both_draws_whether_or_not_there_is_a_creature() {
+        let mut stage = Paperdoll::new(|| 0);
+        stage.twitch_in = 0.0;
+        let mut taken = 0;
+        let row = stage.twitch(0.0, || {
+            taken += 1;
+            3
+        });
+        assert_eq!(taken, 2);
+        assert_eq!(row, Some(0x280 + 3));
+        assert_eq!(stage.twitch_in, 3.0 + 10.0);
+    }
+
+    /// 0x007B4C94 and 0x007B4CB4: with no blend under way nothing moves; with one under way and the current place within
+    /// 1e-6 squared of the target, the step is jumped over whole: the camera stays and the blend's flag stays set.
+    #[test]
+    fn update_0x007b4bb0_leaves_the_camera_with_no_blend_or_at_its_target() {
+        let mut cam = PaperdollCamera::default();
+        let body = target_of(mark(), 0, None).unwrap();
+        cam.set_camera_target(body);
+        cam.update(1.0);
+        assert_eq!(cam.view().0, body.place);
+        assert!(!cam.blending());
+        // The same target again: a blend begins, with nowhere to go.
+        cam.set_camera_target(body);
+        cam.update(1.0);
+        cam.update(10.0);
+        assert_eq!(cam.view().0, body.place);
+        assert!(cam.blending(), "the flag +0x1C0 is not cleared by an arrived camera");
+    }
+
+    /// 0x007B4CC8..0x007B4DCF: the seconds gain `dt` and are kept; up to 4 the place is lerped and the orientation slerped
+    /// by elapsed / 4 from where they are, not from the blend's start, and the blend stays under way. At exactly 4
+    /// seconds the fraction is 1 (the compare at 0x007B4CF3 takes the lerp where 4 is not below the seconds).
+    #[test]
+    fn update_0x007b4bb0_lerps_from_the_current_place_by_the_seconds_over_four() {
+        let (mut cam, body, head) = blending_camera();
+        cam.update(1.0);
+        let first = body.place.lerp(head.place, 0.25);
+        assert!(near(cam.view().0, first, 1e-5));
+        assert!(cam.blending());
+        // The seconds are kept: the next step is at 3 / 4, from the place the first step left.
+        cam.update(2.0);
+        let second = first.lerp(head.place, 0.75);
+        assert!(near(cam.view().0, second, 1e-5));
+        assert!(
+            !near(cam.view().0, body.place.lerp(head.place, 0.75), 1e-3),
+            "not from the start"
+        );
+        assert!(cam.blending());
+        // 4 seconds exactly is still the lerp, at the fraction 1: at the target, the blend not yet ended.
+        cam.update(1.0);
+        assert!(near(cam.view().0, head.place, 1e-5));
+        assert!(cam.blending());
+    }
+
+    /// 0x007B4CFC..0x007B4D3E: past 4 seconds the place and orientation are the target's (copied, not lerped), the flag
+    /// +0x1C0 is cleared and the seconds zeroed; a later `Update` moves nothing.
+    #[test]
+    fn update_0x007b4bb0_snaps_to_the_target_past_four_seconds_and_ends_the_blend() {
+        let (mut cam, _, head) = blending_camera();
+        cam.update(4.5);
+        assert_eq!(cam.view().0, head.place);
+        assert!(cam.rig.orientation.dot(head.orientation).abs() > 1.0 - 1e-6);
+        assert!(!cam.blending());
+        cam.update(1.0);
+        assert_eq!(cam.view().0, head.place);
+        assert!(!cam.blending());
+    }
+
+    /// 0x007B4DE6 and 0x007B4E03 (0x007B4D57 for the snap): each step hands the rig the place and the orientation with 0
+    /// seconds, so the rig holds them at once, with no blend of its own.
+    #[test]
+    fn update_0x007b4bb0_gives_the_rig_each_steps_place_and_orientation_at_once() {
+        let (mut cam, body, head) = blending_camera();
+        cam.update(2.0);
+        let place = body.place.lerp(head.place, 0.5);
+        let p = cam.rig.place;
+        assert!(near(Vec3::new(p[0], p[1], p[2]), place, 1e-5));
+        let turn = body.orientation.slerp(head.orientation, 0.5);
+        assert!(cam.rig.orientation.dot(turn).abs() > 1.0 - 1e-6);
     }
 
     use std::cell::RefCell;
