@@ -2348,6 +2348,32 @@ mod tests {
         assert_eq!(stage_bounds(&[], Vec3::ZERO, Quat::IDENTITY), None);
     }
 
+    /// `FindActorByTag` (0x007D0510) returns at the first actor whose name is the tag (0x007D0586), in the array's order.
+    #[test]
+    fn find_actor_by_tag_0x007d0510_finds_the_first_named_actor() {
+        assert_eq!(find_actor_by_tag(&["a", "b", "b", "a"], "b"), Some(1));
+        assert_eq!(find_actor_by_tag(&["a", "b", "b", "a"], "a"), Some(0));
+        assert_eq!(find_actor_by_tag(&["x", "y", "z"], "z"), Some(2));
+    }
+
+    /// The names are compared by `std::operator==` (0x004C0DE0, a `wstring::compare`): exact, with case and whitespace.
+    #[test]
+    fn find_actor_by_tag_0x007d0510_compares_exactly() {
+        let names = ["guard", "Captain"];
+        for tag in ["captain", "CAPTAIN", "Guard", " guard", "guard ", "guar", "guards"] {
+            assert_eq!(find_actor_by_tag(&names, tag), None, "{tag}");
+        }
+        assert_eq!(find_actor_by_tag(&names, "Captain"), Some(1));
+    }
+
+    /// No actor named the tag, or no actors at all, is no actor (the null at 0x007D059E).
+    #[test]
+    fn find_actor_by_tag_0x007d0510_finds_nothing_without_a_name_match() {
+        assert_eq!(find_actor_by_tag(&["a", "b"], "c"), None);
+        assert_eq!(find_actor_by_tag(&[], "a"), None);
+        assert_eq!(find_actor_by_tag(&[], ""), None);
+    }
+
     /// The actor lists: lookups find the first match, the henchmen and the crust-parented go last in their order, a dependent
     /// follows what it waits for, and a skip ends the cut.
     #[test]
