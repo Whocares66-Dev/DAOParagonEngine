@@ -636,6 +636,227 @@ mod tests {
         assert!(exact.held);
     }
 
+    /// `Execute` (0x007A7300) begins a sub-action only on its first step: a step that has spent time (record +0xC non-zero,
+    /// 0x007A7346) leaves the record alone, whatever it holds.
+    #[test]
+    fn execute_leaves_the_record_on_a_step_that_has_spent_time() {
+        let records = [
+            SubActionProgress::default(),
+            SubActionProgress {
+                kind: crate::commands::SUBACTION_CONJURE,
+                value: 0.4,
+                held: false,
+            },
+            SubActionProgress {
+                kind: crate::commands::SUBACTION_ANIMATION,
+                value: 1.0,
+                held: true,
+            },
+        ];
+        for record in records {
+            for kind in [crate::commands::SUBACTION_CONJURE, crate::commands::SUBACTION_ANIMATION] {
+                for spent in [1, 5, -3] {
+                    let mut bar = record;
+                    bar.begin(kind, spent);
+                    assert_eq!(bar, record, "kind {kind} spent {spent}");
+                }
+            }
+        }
+    }
+
+    /// A record of no kind (0) is taken by any sub-action, and set empty though its value stood partway (0x007A734C).
+    #[test]
+    fn execute_gives_a_record_of_no_kind_to_the_new_sub_action() {
+        let mut bar = SubActionProgress {
+            kind: 0,
+            value: 0.5,
+            held: false,
+        };
+        bar.begin(crate::commands::SUBACTION_ANIMATION, 0);
+        assert_eq!(bar.kind, crate::commands::SUBACTION_ANIMATION);
+        assert_eq!(bar.value, 0.0);
+        assert!(!bar.held);
+    }
+
+    /// A record exactly empty (0.0, 0x00B190A4) or full (1.0, 0x00ADDC94) is taken by any kind and set empty, whoever held it.
+    #[test]
+    fn execute_gives_an_empty_or_full_record_to_any_kind() {
+        for value in [0.0, 1.0] {
+            let mut bar = SubActionProgress {
+                kind: crate::commands::SUBACTION_CONJURE,
+                value,
+                held: false,
+            };
+            bar.begin(crate::commands::SUBACTION_ANIMATION, 0);
+            assert_eq!(bar.kind, crate::commands::SUBACTION_ANIMATION, "value {value}");
+            assert_eq!(bar.value, 0.0, "value {value}");
+            assert!(!bar.held, "value {value}");
+        }
+    }
+
+    /// The conjure, the one kind in the handler's list at +0x50, takes a record another kind holds partway and resets it
+    /// (0x007A7387's `VectorContains` true).
+    #[test]
+    fn execute_lets_the_conjure_take_a_partway_record() {
+        let mut bar = SubActionProgress {
+            kind: crate::commands::SUBACTION_ANIMATION,
+            value: 0.6,
+            held: false,
+        };
+        bar.begin(crate::commands::SUBACTION_CONJURE, 0);
+        assert_eq!(bar.kind, crate::commands::SUBACTION_CONJURE);
+        assert_eq!(bar.value, 0.0);
+        // Its own partway bar too: a second conjure starts it again from empty.
+        let mut own = SubActionProgress {
+            kind: crate::commands::SUBACTION_CONJURE,
+            value: 0.3,
+            held: false,
+        };
+        own.begin(crate::commands::SUBACTION_CONJURE, 0);
+        assert_eq!((own.kind, own.value), (crate::commands::SUBACTION_CONJURE, 0.0));
+    }
+
+    /// A kind that keeps no bar, finding a partway record, only sets the held byte (0x007A7390): kind and value stand. That
+    /// is so even when the record is its own kind's, as the test is the list, not the kind it holds.
+    #[test]
+    fn execute_holds_a_partway_record_for_a_kind_that_keeps_no_bar() {
+        for holder in [crate::commands::SUBACTION_CONJURE, crate::commands::SUBACTION_ANIMATION] {
+            for kind in [
+                crate::commands::SUBACTION_ANIMATION,
+                crate::commands::SUBACTION_CAST,
+                crate::commands::SUBACTION_PENDING,
+            ] {
+                let mut bar = SubActionProgress {
+                    kind: holder,
+                    value: 0.25,
+                    held: false,
+                };
+                bar.begin(kind, 0);
+                assert_eq!(
+                    bar,
+                    SubActionProgress {
+                        kind: holder,
+                        value: 0.25,
+                        held: true
+                    },
+                    "holder {holder} kind {kind}"
+                );
+            }
+        }
+    }
+
+    /// Taking the record sets it with `SetValue(0.0)` (0x007A73A0), and 0 is a value `SetValue` (0x0069F8D0) leaves the held
+    /// byte for: a held byte stands through the take.
+    #[test]
+    fn execute_taking_a_record_keeps_its_held_byte() {
+        let mut empty = SubActionProgress {
+            kind: crate::commands::SUBACTION_CONJURE,
+            value: 0.0,
+            held: true,
+        };
+        empty.begin(crate::commands::SUBACTION_ANIMATION, 0);
+        assert_eq!(
+            (empty.kind, empty.value, empty.held),
+            (crate::commands::SUBACTION_ANIMATION, 0.0, true)
+        );
+        let mut partway = SubActionProgress {
+            kind: crate::commands::SUBACTION_ANIMATION,
+            value: 0.5,
+            held: true,
+        };
+        partway.begin(crate::commands::SUBACTION_CONJURE, 0);
+        assert_eq!(
+            (partway.kind, partway.value, partway.held),
+            (crate::commands::SUBACTION_CONJURE, 0.0, true)
+        );
+    }
+
+    /// After the step a conjure stores its answer (`StoreProgress` 0x007A3130): its own progress going on (0), full done (1),
+    /// empty for any other answer.
+    #[test]
+    fn execute_stores_a_conjures_answer_after_its_step() {
+        let conjure = crate::commands::SUBACTION_CONJURE;
+        for (result, want) in [(0, 0.4), (1, 1.0), (-1, 0.0), (2, 0.0), (-7, 0.0)] {
+            let mut bar = SubActionProgress::default();
+            bar.begin(conjure, 0);
+            bar.end(conjure, 400, 1000, result);
+            assert_eq!(bar.kind, conjure);
+            assert!((bar.value - want).abs() < 1e-6, "result {result}");
+        }
+    }
+
+    /// A kind that keeps no bar stores nothing after its step (0x007A73CE): the record is as its begin left it.
+    #[test]
+    fn execute_stores_nothing_for_a_kind_that_keeps_no_bar() {
+        for kind in [
+            crate::commands::SUBACTION_ANIMATION,
+            crate::commands::SUBACTION_CAST,
+            crate::commands::SUBACTION_PENDING,
+        ] {
+            for result in [0, 1, -1] {
+                let record = SubActionProgress {
+                    kind: crate::commands::SUBACTION_CONJURE,
+                    value: 0.25,
+                    held: true,
+                };
+                let mut bar = record;
+                bar.end(kind, 500, 1000, result);
+                assert_eq!(bar, record, "kind {kind} result {result}");
+            }
+        }
+    }
+
+    /// The stored value clears the held byte only when it is neither 0 nor 1 (`SetValue` 0x0069F8D0): partway clears it, a
+    /// value past the length clamps to full but still clears it, and done or failed leaves it.
+    #[test]
+    fn execute_store_clears_the_held_byte_only_for_a_value_strictly_between() {
+        let conjure = crate::commands::SUBACTION_CONJURE;
+        let held = SubActionProgress {
+            kind: conjure,
+            value: 0.5,
+            held: true,
+        };
+        for (spent, result, cleared) in [
+            (500, 0, true),
+            (2000, 0, true),
+            (500, 1, false),
+            (500, -1, false),
+            (0, 0, false),
+        ] {
+            let mut bar = held;
+            bar.end(conjure, spent, 1000, result);
+            assert_eq!(bar.held, !cleared, "spent {spent} result {result}");
+        }
+    }
+
+    /// A conjure begun after a held animation step takes the bar, and its first stored partway value releases the hold:
+    /// begin and store together over a creature's record (0x007A7300 around 0x007A3130).
+    #[test]
+    fn execute_a_conjure_after_a_held_step_takes_and_releases_the_bar() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        let conjure = crate::commands::SUBACTION_CONJURE;
+        sub_action_begin(&mut w, c, conjure, 0);
+        sub_action_end(&mut w, c, conjure, 700, 1000, 0);
+        sub_action_begin(&mut w, c, crate::commands::SUBACTION_ANIMATION, 0);
+        sub_action_end(&mut w, c, crate::commands::SUBACTION_ANIMATION, 100, 1000, 0);
+        assert!(w.get(c).unwrap().progress.held);
+        sub_action_begin(&mut w, c, conjure, 0);
+        assert_eq!(
+            w.get(c).unwrap().progress,
+            SubActionProgress {
+                kind: conjure,
+                value: 0.0,
+                held: true
+            }
+        );
+        sub_action_end(&mut w, c, conjure, 200, 1000, 0);
+        let p = w.get(c).unwrap().progress;
+        assert!((p.value - 0.2).abs() < 1e-6);
+        assert!(!p.held);
+    }
+
     /// A world with one creature standing at (4, 5, 0), its model posed with the nodes given.
     fn target_with_nodes(nodes: Vec<(i32, Vec3)>) -> (World, u32) {
         let mut w = World::default();
