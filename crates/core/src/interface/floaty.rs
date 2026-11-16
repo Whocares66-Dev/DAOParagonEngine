@@ -10,7 +10,8 @@
 //!   (`RemoveFloaty` 0x0063DD00, `ReleaseFloaty` 0x0063CDE0). [`FloatyLayer`] holds them.
 //! - **Each frame** a floaty's update (slot 4) counts its lifetime down (none at -1), projects its owner's place raised by its
 //!   height and 0.1 m (or the place it was fixed at), and shows it while on screen in the explore, combat or party picker
-//!   mode; its stage place and distance, when they change, mark it dirty (`Floaty::Update` 0x00764820). The stats floaty
+//!   mode, an icon or an action bar only with its owner's room in view and the ray from the camera to the place clear; its
+//!   stage place and distance, when they change, mark it dirty (`Floaty::Update` 0x00764820). The stats floaty
 //!   then sends its flags, name, health and rank when one of the numbers changed (0x00764E40); the arrow sends its type and
 //!   the place where the line from the camera crosses the view's edge (0x00765210, 0x006960C0).
 //! - **The layer's pass** (0x0063E5B0) counts each owner's messages, updates every floaty not made this frame, removes the
@@ -33,7 +34,7 @@
 //! floaty point (layout +0x550) is the ChunkManager's origin (`World::layout_origin`, `crate::floaty_stats::is_object_near_camera_focus`); `IsInCombat` is
 //! `[[+0xC60]] == 1`, the combat word `GetCombatState` (0x0065DDD0) returns, the creature's `combat_state`; the arrow's
 //! start is the explore controller's focus plus its pivot offset (0x006960C0: slots 0x30 and 0x34). Not
-//! ported: the icons' and action bars' line of sight (`World::IsRayClear`, mask 0x3024) and room test, a placeable's room
+//! ported: a placeable's room
 //! test on a room level (`CCParty::IsObjectInMemberRoom`), the action bar (kind 4: what writes its record, +0xB64, is not
 //! read).
 
@@ -860,7 +861,9 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
     }
 
     /// 0x00764922-0x0076497F: a room not in view (+0x100 other than 1, 0x0076492F) gives no sight; with no room, or in one
-    /// in view, the ray from the camera's place (slot 0x38, 0x00764952) to the floaty's place decides (0x00764978).
+    /// in view, the ray from the camera's place (slot 0x38, 0x00764952) to the floaty's place decides (0x00764978). A room
+    /// with no state kept is in view: a terrain or layout chunk's +0x100 is 1 from its making (`CExteriorChunk` 0x005CF84D)
+    /// and nothing hides it.
     fn in_sight(&self, owner: u32, at: Vec3) -> bool {
         let f = self.0;
         let room_in_view = f
