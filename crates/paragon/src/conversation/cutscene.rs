@@ -86,7 +86,7 @@ use bevy::prelude::*;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::conversation::participants::{
-    Participants, Released as LetGo, admit, bind_effects, erase, let_go, release_effects,
+    Participants, Released as LetGo, admit, bind_object, erase, let_go, release_effects,
 };
 
 use paragon_core::cutscene::player::{
@@ -1586,16 +1586,9 @@ fn bind(
             // first time only (BindParticipant 0x007F1E90); BindLookAt (0x007F2460) direct for a script's. A participant is
             // frozen while it is listed (participants.rs), so only a script's cut's actor is given its update back at its
             // release.
-            let first = participants.as_deref_mut().is_none_or(|p| p.bind_participant(object));
-            // A participant's first bind ends its barks before the bind (`Clear(id, 0, 0)` at 0x007F1EBA), the ambient
-            // manager's (`World::bark_clears`, taken by dialogue.rs in the same frame).
-            if first && participants.is_some() {
-                world
-                    .0
-                    .bark_clears
-                    .push(paragon_core::conversation::BarkClear::of(object, false));
-            }
-            if first && bind_effects(&mut world.0, scripts, object) && participants.is_none() {
+            // A participant's barks it ends go to `World::bark_clears`, taken by dialogue.rs in the same frame.
+            let script_cut = participants.is_none();
+            if bind_object(&mut world.0, scripts, participants.as_deref_mut(), object) && script_cut {
                 playing.froze.push(object);
             }
             // The end of Actor::Bind (UpdatePoseTransition 0x007CE490, called at 0x007E3CF4, once per actor): the creature's

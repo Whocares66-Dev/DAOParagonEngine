@@ -184,6 +184,27 @@ pub fn erase(world: &mut crate::World, erased: &[u32]) {
     }
 }
 
+/// `CutscenePlayer::BindObject` (0x007CF390): a cut's object bound through the player's conversation when it has one (+0x23C):
+/// `BindParticipant` (0x007F1E90) lists it and, on its first bind only, ends its barks (`Clear(id, 0, 0)` at 0x007F1EBA) and
+/// binds it ([`bind_effects`]); without one, `BindLookAt` (0x007F2460, at 0x007CF3B8) binds it every time. Whether the bind
+/// froze it.
+pub fn bind_object(
+    world: &mut World,
+    scripts: &mut dyn crate::conversation::Scripts,
+    participants: Option<&mut Participants>,
+    object: u32,
+) -> bool {
+    if let Some(list) = participants {
+        if !list.bind_participant(object) {
+            return false;
+        }
+        world
+            .bark_clears
+            .push(crate::conversation::BarkClear::of(object, false));
+    }
+    bind_effects(world, scripts, object)
+}
+
 /// What binding a creature does to the world (`BindLookAt` 0x007F2460, as far as the world holds it): the module told
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) at once, so its handler runs before the clear (0x007F25A7), then its commands
 /// cleared as `ClearAllCommands(1, 0)` clears them (0x007F25F3 `push 0`, 0x007F25F5 `push 1`, 0x007F25F9 `call 0x0073c930`), so
@@ -500,6 +521,100 @@ mod tests {
             assert!(!ints(id).contains_key("AMBIENT_ANIM_PATTERN"));
         }
         assert_eq!(list.ambient(given), Some(-1), "the release writes -1");
+    }
+
+    /// Scripts that count the CREATURE_ENTERS_DIALOGUE events told to the module.
+    #[derive(Default)]
+    struct Told(usize);
+
+    impl crate::conversation::Scripts for Told {
+        fn run(&mut self, _: &mut crate::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Ok(None)
+        }
+        fn plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut crate::World, _: u32) -> Option<crate::conversation::ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut crate::World, _: u32, event: crate::EventData) {
+            if event.kind == crate::staging::EVENT_CREATURE_ENTERS_DIALOGUE {
+                self.0 += 1;
+            }
+        }
+    }
+
+    fn queued_creature(world: &mut crate::World) -> u32 {
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        world
+            .get_mut(c)
+            .unwrap()
+            .commands
+            .push_back(crate::CommandData::default());
+        c
+    }
+
+    /// 0x007CF397..0x007CF3AA: with a conversation, the object is bound through it: listed, bound and unmarked, the module told
+    /// event 86, its commands cleared, frozen, and its barks ended (BindParticipant's `Clear(id, 0, 0)` at 0x007F1EBA).
+    #[test]
+    fn bind_object_with_a_conversation_binds_through_its_participants() {
+        let mut world = crate::World::default();
+        let c = queued_creature(&mut world);
+        let mut list = Participants::default();
+        let mut told = Told::default();
+        assert!(bind_object(&mut world, &mut told, Some(&mut list), c));
+        assert!(list.is_bound(c));
+        assert_eq!(list.remove_marked(), (Vec::new(), Vec::new()), "unmarked");
+        assert_eq!(told.0, 1);
+        assert!(world.get(c).unwrap().commands.is_empty());
+        assert!(world.frozen.contains(&c));
+        assert_eq!(world.bark_clears, [crate::conversation::BarkClear::of(c, false)]);
+    }
+
+    /// BindParticipant (0x007F1E90) binds on the first bind only: a second BindObject of the same creature, even after a cut
+    /// marked it, tells nothing, clears nothing and ends no barks, and leaves it bound and unmarked.
+    #[test]
+    fn bind_object_with_a_conversation_binds_a_creature_once() {
+        let mut world = crate::World::default();
+        let c = queued_creature(&mut world);
+        let mut list = Participants::default();
+        let mut told = Told::default();
+        bind_object(&mut world, &mut told, Some(&mut list), c);
+        list.mark(c);
+        world.bark_clears.clear();
+        world
+            .get_mut(c)
+            .unwrap()
+            .commands
+            .push_back(crate::CommandData::default());
+        assert!(!bind_object(&mut world, &mut told, Some(&mut list), c));
+        assert_eq!(told.0, 1, "event 86 once");
+        assert_eq!(world.get(c).unwrap().commands.len(), 1, "not cleared again");
+        assert!(world.bark_clears.is_empty());
+        assert!(list.is_bound(c));
+        assert_eq!(list.remove_marked(), (Vec::new(), Vec::new()), "unmarked");
+    }
+
+    /// 0x007CF399 → 0x007CF3B8: without a conversation, BindLookAt binds the object directly on every call: event 86 each time,
+    /// its commands cleared, frozen, and no barks ended (that is BindParticipant's).
+    #[test]
+    fn bind_object_without_a_conversation_binds_every_time() {
+        let mut world = crate::World::default();
+        let c = queued_creature(&mut world);
+        let mut told = Told::default();
+        assert!(bind_object(&mut world, &mut told, None, c));
+        assert!(world.get(c).unwrap().commands.is_empty());
+        assert!(world.frozen.contains(&c));
+        world
+            .get_mut(c)
+            .unwrap()
+            .commands
+            .push_back(crate::CommandData::default());
+        bind_object(&mut world, &mut told, None, c);
+        assert_eq!(told.0, 2, "told again");
+        assert!(world.get(c).unwrap().commands.is_empty(), "cleared again");
+        assert!(world.bark_clears.is_empty());
     }
 
     fn ids(released: &[Released]) -> Vec<u32> {
