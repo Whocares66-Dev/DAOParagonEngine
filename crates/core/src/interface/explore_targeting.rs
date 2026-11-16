@@ -333,6 +333,11 @@ pub struct CancelledAim {
 /// [`crate::CLICK_SOUND_INDEX`] and [`crate::CLICK_SOUND`]), then the aim ended ([`end_targeting`] at 0x00711B2B). There
 /// is no test: the sound is played and the aim ended whether or not one was up; the input contexts that bind the
 /// message are the targeting ones alone (0x00710120). The message is always taken (`MOV AL, 1` at 0x00711B30).
+///
+/// Left: the answer itself (AL 1 at 0x00711B30, on the one path there is), which no host reads: the app calls the cancel
+/// straight from Escape's press and the act button's release, with no dispatcher to tell the message was taken; the SEH
+/// frame, security cookie and saved registers (0x00711AC0 to 0x00711AE4, 0x00711B32 to 0x00711B42), the compiler's; the
+/// wstring's making and destroying (0x00711AEF, 0x00711B24), how the name is passed.
 pub fn handle_message_cancel_ability_targeting_message<A>(aim: &mut Option<A>) -> CancelledAim {
     let sound = (crate::CLICK_SOUND_INDEX, crate::CLICK_SOUND);
     CancelledAim {
