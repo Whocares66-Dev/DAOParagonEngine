@@ -709,6 +709,55 @@ mod tests {
         }
     }
 
+    /// A dialogue mode's tree in the game, its conversation a slideshow's or not.
+    fn dialog_tree(slideshow: bool) -> Tree {
+        Tree {
+            front_end: IN_GAME,
+            game_mode: GameMode::Dialog,
+            hud: crate::views::hud_on_mode(GameMode::Dialog, false, false, 0),
+            conversation: Some(crate::views::ConversationView {
+                slideshow,
+                ..Default::default()
+            }),
+            ..Tree::default()
+        }
+    }
+
+    /// `ShowSlideshow` (0x00610880) is `ShowScene(0x30)` (PUSH 0x30 at 0x00610885, slot +0x34): a slideshow's conversation
+    /// brings up the Slideshow scene in the Conversation's place.
+    #[test]
+    fn show_slideshow_0x00610880_shows_the_slideshow_in_the_conversations_place() {
+        let t = dialog_tree(true);
+        assert!(t.screen_open("slideshow"));
+        assert!(!t.screen_open("conversation"));
+    }
+
+    /// 0x00610880 shows scene 0x30, not 4: the scenes the scripts are told of (ShowScene's GUI_OPENED) hold the slideshow's.
+    #[test]
+    fn show_slideshow_0x00610880_reports_scene_0x30_not_4() {
+        let up = dialog_tree(true).scenes_up();
+        assert!(up.contains(&(SCENE_SLIDESHOW, false)));
+        assert!(!up.iter().any(|&(id, _)| id == SCENE_CONVERSATION));
+    }
+
+    /// 0x00610880 goes through `ShowScene` (slot +0x34), whose scenes are hidden, not closed: the slideshow's movie is kept.
+    #[test]
+    fn show_slideshow_0x00610880_shows_a_scene_hidden_not_closed() {
+        assert!(HIDDEN_NOT_CLOSED.contains(&"slideshow"));
+    }
+
+    /// Slot 0x90 (0x00610880) is the forced conversation's alone: an unforced one takes slot 0x88's `ShowScene(4)`, the
+    /// Conversation scene, and no slideshow.
+    #[test]
+    fn show_slideshow_0x00610880_is_not_shown_for_an_unforced_conversation() {
+        let t = dialog_tree(false);
+        assert!(t.screen_open("conversation"));
+        assert!(!t.screen_open("slideshow"));
+        let up = t.scenes_up();
+        assert!(up.contains(&(SCENE_CONVERSATION, false)));
+        assert!(!up.iter().any(|&(id, _)| id == SCENE_SLIDESHOW));
+    }
+
     /// `CloseConversation` (0x00610870) closes scene 4 (`CloseScene`, slot 0x38), not hides it (slot 0x3C): the conversation
     /// is not among the scenes whose movies are kept down, while the slideshow (0x30) and the HUD's seven are.
     #[test]
