@@ -1105,6 +1105,156 @@ mod tests {
         assert!(p.mouse_up_targets(false).is_empty());
     }
 
+    const SHOWN: MovieInfo = MovieInfo {
+        flags: 0,
+        state: STATE_SHOWN,
+    };
+
+    fn mv(movie: usize, to: (i32, i32)) -> Call {
+        Call::Move { movie, to }
+    }
+
+    /// `SendMouseMoves` 0x00515680 outside the viewport (0x005156C7, 0x005156CD): each hit-list movie is let go in the list's
+    /// order (0x0051570D), the list emptied (0x0051571B), and nothing more: no drag-list move, no capture move or sync, the
+    /// capture kept with every button up.
+    #[test]
+    fn send_mouse_moves_0x00515680_outside_lets_the_hit_list_go_and_nothing_else() {
+        let movies = [SHOWN; 3];
+        let mut p = pointer_over(vec![0, 1]);
+        p.drag = vec![2];
+        p.capture = Some(1);
+        let calls = p.send_mouse_moves(OUTSIDE, vec![2], &movies, [false; 3]);
+        assert_eq!(calls, vec![mv(0, OFF_SCREEN), mv(1, OFF_SCREEN)]);
+        assert!(p.hits().is_empty());
+        assert_eq!(p.capture, Some(1));
+        assert_eq!(p.drag, vec![2]);
+    }
+
+    /// `SendMouseMoves` 0x00515680: a movie of the old hit list not under the pointer now is let go (0x005157C5) before the moves
+    /// of the new list; one still under it is not let go.
+    #[test]
+    fn send_mouse_moves_0x00515680_lets_go_the_movies_the_pointer_left_first() {
+        let movies = [SHOWN; 3];
+        let mut p = pointer_over(vec![0, 1]);
+        let calls = p.send_mouse_moves((7, 8), vec![1, 2], &movies, [false; 3]);
+        assert_eq!(calls, vec![mv(0, OFF_SCREEN), mv(2, (7, 8)), mv(1, (7, 8))]);
+    }
+
+    /// `SendMouseMoves` 0x00515680: the hit list is this frame's movies under the pointer, in the order given (0x005157D6).
+    #[test]
+    fn send_mouse_moves_0x00515680_makes_the_hit_list_the_frames_answer() {
+        let movies = [SHOWN; 3];
+        let mut p = pointer_over(vec![0, 1]);
+        p.send_mouse_moves((7, 8), vec![2, 0], &movies, [false; 3]);
+        assert_eq!(p.hits(), &[2, 0]);
+        assert_eq!(p.front(), Some(0));
+    }
+
+    /// `SendMouseMoves` 0x00515680: the hit list is moved front to back; the modal movie (`FLAG_MODAL`) gets the point and those
+    /// behind it are let go (0x00515826, the flag read after its move at 0x00515852).
+    #[test]
+    fn send_mouse_moves_0x00515680_lets_go_the_movies_behind_a_modal_one() {
+        let modal = MovieInfo {
+            flags: FLAG_MODAL,
+            state: STATE_SHOWN,
+        };
+        let movies = [SHOWN, modal, SHOWN];
+        let mut p = Pointer::default();
+        let calls = p.send_mouse_moves((7, 8), vec![0, 1, 2], &movies, [false; 3]);
+        assert_eq!(calls, vec![mv(2, (7, 8)), mv(1, (7, 8)), mv(0, OFF_SCREEN)]);
+        // The modal movie in front: all behind are let go.
+        let mut p = Pointer::default();
+        let calls = p.send_mouse_moves((7, 8), vec![0, 2, 1], &movies, [false; 3]);
+        assert_eq!(calls, vec![mv(1, (7, 8)), mv(2, OFF_SCREEN), mv(0, OFF_SCREEN)]);
+    }
+
+    /// `SendMouseMoves` 0x00515680: after the hit list, each drag-list movie gets the point in the list's order (0x005158AF), a
+    /// movie also under the pointer, and one behind a modal movie, all the same.
+    #[test]
+    fn send_mouse_moves_0x00515680_moves_the_drag_list_inside() {
+        let modal = MovieInfo {
+            flags: FLAG_MODAL,
+            state: STATE_SHOWN,
+        };
+        let movies = [SHOWN, modal, SHOWN];
+        let mut p = Pointer::default();
+        p.drag = vec![2, 0];
+        let calls = p.send_mouse_moves((7, 8), vec![0, 1], &movies, [false; 3]);
+        assert_eq!(
+            calls,
+            vec![mv(1, (7, 8)), mv(0, OFF_SCREEN), mv(2, (7, 8)), mv(0, (7, 8))]
+        );
+    }
+
+    /// `SendMouseMoves` 0x00515680: a shown capture is moved last with the point (0x005158E1), then synced to the input's left,
+    /// middle and right (0x00515959).
+    #[test]
+    fn send_mouse_moves_0x00515680_moves_then_syncs_a_shown_capture() {
+        let movies = [SHOWN; 3];
+        let mut p = Pointer::default();
+        p.drag = vec![1];
+        p.capture = Some(2);
+        let down = [false, true, false];
+        let calls = p.send_mouse_moves((7, 8), vec![0], &movies, down);
+        assert_eq!(
+            calls,
+            vec![
+                mv(0, (7, 8)),
+                mv(1, (7, 8)),
+                mv(2, (7, 8)),
+                Call::Sync { movie: 2, down },
+            ]
+        );
+    }
+
+    /// `SendMouseMoves` 0x00515680: a shown capture is kept while any of the three buttons is down and dropped when none is
+    /// (0x00515960, 0x00515966, 0x0051596C).
+    #[test]
+    fn send_mouse_moves_0x00515680_drops_a_shown_capture_with_no_button_down() {
+        let movies = [SHOWN; 3];
+        for down in [[true, false, false], [false, true, false], [false, false, true]] {
+            let mut p = Pointer::default();
+            p.capture = Some(1);
+            p.send_mouse_moves((7, 8), vec![], &movies, down);
+            assert_eq!(p.capture, Some(1));
+        }
+        let mut p = Pointer::default();
+        p.capture = Some(1);
+        p.send_mouse_moves((7, 8), vec![], &movies, [false; 3]);
+        assert_eq!(p.capture, None);
+    }
+
+    /// `SendMouseMoves` 0x00515680: a capture not shown (`IsShown` 0x005184D0 false at 0x005158CE) is neither moved nor synced,
+    /// and kept with every button up.
+    #[test]
+    fn send_mouse_moves_0x00515680_leaves_a_capture_not_shown() {
+        let finished = MovieInfo {
+            flags: 0,
+            state: STATE_FINISHED,
+        };
+        let movies = [SHOWN, finished];
+        let mut p = Pointer::default();
+        p.capture = Some(1);
+        let calls = p.send_mouse_moves((7, 8), vec![0], &movies, [false; 3]);
+        assert_eq!(calls, vec![mv(0, (7, 8))]);
+        assert_eq!(p.capture, Some(1));
+    }
+
+    /// The moves go through `SendMouseMove` 0x00518860: a finished movie (`STATE_FINISHED`) under the pointer or on the drag list
+    /// is sent `OFF_SCREEN` though inside (0x00518890), and a movie behind a finished modal one is still let go.
+    #[test]
+    fn send_mouse_moves_0x00515680_a_finished_movie_is_moved_off_screen() {
+        let finished_modal = MovieInfo {
+            flags: FLAG_MODAL,
+            state: STATE_FINISHED,
+        };
+        let movies = [SHOWN, finished_modal];
+        let mut p = Pointer::default();
+        p.drag = vec![1];
+        let calls = p.send_mouse_moves((7, 8), vec![0, 1], &movies, [false; 3]);
+        assert_eq!(calls, vec![mv(1, OFF_SCREEN), mv(0, OFF_SCREEN), mv(1, OFF_SCREEN)]);
+    }
+
     /// `GuiMovieSet::LayerLess` (0x00510900) orders the set by layer: the book's backing (2) under the inventory's pages (3),
     /// which multiply with it, and the navbar (4) over them, so a click on it is the navbar's; the tooltips (8) over all.
     #[test]
