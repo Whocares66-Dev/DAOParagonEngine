@@ -13,7 +13,8 @@
 //! 0x00747D50, so the hair a helmet hides is there), in a scene of its own: a root of the studio's, the game's axes, the
 //! figure at its origin turned by the row's rotation (`SetOrientation` with (sin(-rot), cos(-rot), 0), 0x007F35CD), held in
 //! the portrait expression clip at the row's Expression (anim_base 677 or 678, 0x007F4440's SetTime) where its appearance
-//! is its original one and a humanoid's (`refresh_clone`), nothing else moving it. The camera is PlaceCamera's (0x007F3130): from the figure's `head` node, (0, 3 d, 0) turned by the pitch about X,
+//! is its original one and a humanoid's (`refresh_clone`), nothing else moving it. The camera is PlaceCamera's
+//! (0x007F3130): from the figure's `head` node, (0, 3 d, 0) turned by the pitch about X,
 //! the X and Z adjusts along the camera's own right and up, looking back along the pitched line; 10 degrees of view, near
 //! 0.15 and far 40. The lights are the rig's (el_lr_new_day2.mmh's three figure lights) at the row's LightX/Y/Z in the
 //! scene's frame, no ambient, no sun, no fog. The hero and the paperdoll are framed by the creature's own record (Render
@@ -635,13 +636,23 @@ fn make(
     if member == PAPERDOLL {
         pose.apply_moves(&paper_moves(&tree.0.lock().unwrap()));
     }
-    // The figure's looks, without the weapons and the helmet (0x007F4440: the appearance's slots 3, 4 and 5, which the
-    // inventory's MAIN, OFFHAND, RANGEDAMMO and HEAD fill).
-    let (file, look) = sitter_look(&install.0, &world.0, member, paper.iter().next().map(|(_, p)| p));
-    let look = look.map(|mut look| {
-        look.equipment.retain(|item| !matches!(item.slot, 0 | 1 | 2 | 5));
-        look
-    });
+    // The appearance's type as a humanoid's or not (`ForScript_IsHumanoid` 0x006A25A0).
+    let humanoid = crate::scripting::install_data::body_states(&install.0, appearance)[0].1 != 0;
+    // The figure's looks, without the weapons and the helmet, and the clip it is held in (`refresh_clone`, 0x007F4440).
+    let (file, mut look) = sitter_look(&install.0, &world.0, member, paper.iter().next().map(|(_, p)| p));
+    let worn = look.as_mut().map(|look| std::mem::take(&mut look.equipment));
+    let clone = refresh_clone(
+        worn.unwrap_or_default(),
+        |item| item.slot,
+        appearance,
+        original,
+        humanoid,
+        gender,
+    );
+    let posed = clone.clip;
+    if let Some(look) = look.as_mut() {
+        look.equipment = clone.wears;
+    }
     // The portrait's scene: the game's axes (Z up), far under the level, the figure at its origin turned by the rotation.
     let scene = commands
         .spawn((
@@ -672,11 +683,9 @@ fn make(
             ChildOf(scene),
         ))
         .id();
-    // The clip it is posed by (`refresh_clone`: anim_base 677 male, 678 female, the portrait expression, where the
+    // The clip it is posed by (`refresh_clone`'s: anim_base 677 male, 678 female, the portrait expression, where the
     // appearance is its original one and a humanoid's; for the appearance as it stands, the clip behind it by the name
     // pattern if the table's row has no file).
-    let humanoid = crate::scripting::install_data::body_states(&install.0, appearance)[0].1 != 0;
-    let posed = refresh_clone(appearance, original, humanoid, gender);
     let clip = posed
         .and_then(|id| {
             install

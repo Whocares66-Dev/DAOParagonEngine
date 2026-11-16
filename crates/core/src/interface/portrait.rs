@@ -358,13 +358,65 @@ pub fn expression_clip(gender: i32) -> i32 {
     }
 }
 
-/// `PortraitRenderer::RefreshClone` (0x007F4440): the expression clip the renderer's clone is held in, where it is held in
-/// one. The clone is posed only where the creature's appearance type (+0x58) is its original one (+0x5A, `CMP CX, AX` at
-/// 0x007F45F0) and it is a humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x007F45FF, `humanoid`); the clip is then
-/// [`expression_clip`] of its gender (0x007F4612-0x007F4623), held at the record's expression time (+0x7C, 0x007F4681:
-/// [`Pose::expression`]). A creature changed into another shape, or no humanoid, is given no clip.
-pub fn refresh_clone(appearance: i32, original: i32, humanoid: bool, gender: i32) -> Option<i32> {
-    (appearance == original && humanoid).then(|| expression_clip(gender))
+/// The appearance slots `PortraitRenderer::RefreshClone` (0x007F4440) empties in the clone's copy of the creature's
+/// appearance, in its order: the `PUSH 0x5`, `PUSH 0x3` and `PUSH 0x4` at 0x007F44B7, 0x007F44DE and 0x007F44FE, each
+/// handed to `CAppearance::SetSlotBaseItem` (0x00747D10) with 0xFFFF, no base item, and to `SetSlotVariation`
+/// (0x00747D50) with 0xFF, no variation. They are the head's, the main hand's and the off hand's
+/// ([`crate::animation::character::slot_of_inventory_slot`]).
+pub const CLONE_BARE_SLOTS: [u8; 3] = [5, 3, 4];
+
+/// What `PortraitRenderer::RefreshClone` (0x007F4440) makes of the renderer's clone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefreshClone<T> {
+    /// What the clone wears: the creature's items but those drawn in [`CLONE_BARE_SLOTS`].
+    pub wears: Vec<T>,
+    /// The expression clip the clone is held in, none where it is held in none.
+    pub clip: Option<i32>,
+}
+
+/// `PortraitRenderer::RefreshClone` (0x007F4440): the renderer's clone (+0x20) dressed anew from a copy of the creature's
+/// appearance and posed for the picture.
+///
+/// - `worn` is what the creature wears, each item's inventory slot given by `inventory_slot`. The items drawn in the
+///   appearance slots [`CLONE_BARE_SLOTS`] are taken off the copy (0x007F44B2-0x007F4514) before it is loaded
+///   (`CCCreature::LoadAppearance` 0x006C1E00 at 0x007F45A3): the clone holds no weapon and is bare-headed with the hair
+///   its helmet hides; every other item stays.
+/// - The clone is posed only where the creature's appearance type (+0x58, `appearance`) is its original one (+0x5A,
+///   `original`; `CMP CX, AX` at 0x007F45F0) and it is a humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x007F45FF,
+///   `humanoid`); the clip is then [`expression_clip`] of its `gender` (0x007F4612-0x007F4623), played from its start
+///   (slot +0xB0 at 0x007F464E) and pinned at the record's expression time (+0x7C at 0x007F4681, [`Pose::expression`];
+///   `AnimBase::SetAnimationTimeById` 0x00A5C980). A creature changed into another shape, or no humanoid, is given no clip.
+///
+/// The clone's appearance type and gender for its clips (`SetAppearanceType` 0x00A63D10 at 0x007F4536) and its level 0
+/// alone (`SetUnavailableLevels` with 0xE at 0x007F454B) are as [`setup`] gives them. Its model's gore threshold is put
+/// at 0 (`SetModelGoreThreshold` 0x006B1BC0 at 0x007F45CD), so the picture shows no blood: the host's figure is no
+/// creature of the world and is given no gore.
+///
+/// Left: the appearance given in place of the creature's own (0x007F449E), which the host hands over as `worn`, the
+/// creature's own untouched; the return for a renderer with no creature or no scene (0x007F448D-0x007F4498), which
+/// Render (0x007F46E0) rules out by calling Setup first; the clone's script local 0xB set to 1 (`ForScript_SetLocalInt`
+/// 0x00703DB0 at 0x007F457A), the clone kept out of the AI (slot +0x144 with 0 at 0x007F455B), its animation base made
+/// anew (`CreateAnimBase` 0x00694DB0 with 8) and its fade reset (`ResetFade` 0x006951D0 at 0x007F45D7): the host's figure
+/// is no object of the world, runs no script, plays nothing (its bones are put where the clip has them at that time) and
+/// is faded by nothing. The texture manager's byte +0xA8 cleared for the load and put back (0x007F4584-0x007F45AF): the
+/// host reads the picture once the figure's materials have settled. And the developer's time `s_expressionTimeOverride`
+/// (0x00C39058, 0x007F4652), which stands in for the record's only where it is not zero: nothing shipped writes it.
+pub fn refresh_clone<T>(
+    worn: Vec<T>,
+    inventory_slot: impl Fn(&T) -> i32,
+    appearance: i32,
+    original: i32,
+    humanoid: bool,
+    gender: i32,
+) -> RefreshClone<T> {
+    use crate::animation::character::slot_of_inventory_slot;
+    RefreshClone {
+        wears: worn
+            .into_iter()
+            .filter(|item| !CLONE_BARE_SLOTS.contains(&slot_of_inventory_slot(inventory_slot(item))))
+            .collect(),
+        clip: (appearance == original && humanoid).then(|| expression_clip(gender)),
+    }
 }
 
 /// The Background slider's id, as `CharGenStartAppearanceScene` adds it to the screen (`PUSH 0x38`, 0x0073A438).
@@ -1910,64 +1962,86 @@ mod pose_tests {
     /// and it is a humanoid (0x007F45FF): a creature in its own shape and humanoid is given the expression clip.
     #[test]
     fn refresh_clone_poses_a_humanoid_in_its_own_shape() {
-        assert_eq!(refresh_clone(1, 1, true, 1), Some(EXPRESSION_CLIP_MALE));
-        assert_eq!(refresh_clone(15, 15, true, GENDER_FEMALE), Some(EXPRESSION_CLIP_FEMALE));
+        assert_eq!(clip_of(1, 1, true, 1), Some(EXPRESSION_CLIP_MALE));
+        assert_eq!(clip_of(15, 15, true, GENDER_FEMALE), Some(EXPRESSION_CLIP_FEMALE));
     }
 
     /// RefreshClone (0x007F4440): a creature whose type is not its original one (a shapechanged mage) is given no clip
     /// (`JNZ 0x007F469D` at 0x007F45F3), even a humanoid one, either way round.
     #[test]
     fn refresh_clone_does_not_pose_a_changed_shape() {
-        assert_eq!(refresh_clone(2, 1, true, 1), None);
-        assert_eq!(refresh_clone(1, 2, true, GENDER_FEMALE), None);
+        assert_eq!(clip_of(2, 1, true, 1), None);
+        assert_eq!(clip_of(1, 2, true, GENDER_FEMALE), None);
     }
 
     /// RefreshClone (0x007F4440): a creature that is no humanoid is given no clip (`JZ 0x007F469D` at 0x007F4606), even
     /// in its own shape.
     #[test]
     fn refresh_clone_does_not_pose_a_creature_that_is_no_humanoid() {
-        assert_eq!(refresh_clone(3, 3, false, 1), None);
-        assert_eq!(refresh_clone(3, 3, false, GENDER_FEMALE), None);
+        assert_eq!(clip_of(3, 3, false, 1), None);
+        assert_eq!(clip_of(3, 3, false, GENDER_FEMALE), None);
     }
 
     /// RefreshClone (0x007F4440): the clip is 0x2A6 for gender 2 and 0x2A5 for any other (0x007F4612-0x007F4623), the
     /// gender read of the creature.
     #[test]
     fn refresh_clone_takes_the_female_clip_for_gender_2_alone() {
-        assert_eq!(refresh_clone(1, 1, true, GENDER_FEMALE), Some(EXPRESSION_CLIP_FEMALE));
+        assert_eq!(EXPRESSION_CLIP_FEMALE, 0x2A6);
+        assert_eq!(EXPRESSION_CLIP_MALE, 0x2A5);
+        assert_eq!(clip_of(1, 1, true, GENDER_FEMALE), Some(EXPRESSION_CLIP_FEMALE));
         for gender in [0, 1, 3] {
             assert_eq!(
-                refresh_clone(1, 1, true, gender),
+                clip_of(1, 1, true, gender),
                 Some(EXPRESSION_CLIP_MALE),
                 "gender {gender}"
             );
         }
     }
 
+    /// `refresh_clone` of a creature that wears nothing: the clip it is held in.
+    fn clip_of(appearance: i32, original: i32, humanoid: bool, gender: i32) -> Option<i32> {
+        refresh_clone(Vec::<i32>::new(), |slot| *slot, appearance, original, humanoid, gender).clip
+    }
+
+    /// `refresh_clone` of a humanoid in its own shape wearing an item in each of `slots`: the slots it still wears.
+    fn wears_of(slots: &[i32]) -> Vec<i32> {
+        refresh_clone(slots.to_vec(), |slot| *slot, 1, 1, true, 1).wears
+    }
+
     /// RefreshClone (0x007F4440) empties appearance slots 5, 3 and 4 of the copy (0x007F44B2-0x007F4514): the inventory's
-    /// main hand (0), off hand (1), ranged ammo (2) and head (5) are the items drawn there
+    /// main hand (0), off hand (1), ranged ammunition (2) and head (5) are the items drawn there
     /// (`CAppearance::SlotOfInventorySlot` 0x007480D0), so the clone wears none of them.
     #[test]
-    fn refresh_clone_empties_the_weapons_and_the_helmet() {
-        use crate::animation::character::slot_of_inventory_slot;
-        for inventory in [0, 1, 2, 5] {
-            assert!(
-                [3, 4, 5].contains(&slot_of_inventory_slot(inventory)),
-                "inventory slot {inventory}"
-            );
+    fn refresh_clone_takes_off_the_weapons_and_the_helmet() {
+        assert_eq!(CLONE_BARE_SLOTS, [5, 3, 4]);
+        assert_eq!(wears_of(&[0, 1, 2, 5]), Vec::<i32>::new());
+        for slot in [0, 1, 2, 5] {
+            assert_eq!(wears_of(&[slot]), Vec::<i32>::new(), "inventory slot {slot}");
         }
     }
 
-    /// RefreshClone (0x007F4440) empties slots 3, 4 and 5 alone: the items drawn in every other appearance slot (the
-    /// chest, the gloves, the boots, the cloak) stay on the clone.
+    /// RefreshClone (0x007F4440) empties slots 5, 3 and 4 alone: the chest (4), the boots (6), the gloves (7) and the
+    /// cloak (8) stay on the clone in the order given, and so does an item of an inventory slot drawn in no appearance
+    /// slot (3, 9), which the three writes do not touch.
     #[test]
-    fn refresh_clone_keeps_every_other_item() {
-        use crate::animation::character::slot_of_inventory_slot;
-        for inventory in [4, 6, 7, 8] {
-            assert!(
-                !([3, 4, 5].contains(&slot_of_inventory_slot(inventory))),
-                "inventory slot {inventory}"
-            );
-        }
+    fn refresh_clone_keeps_every_other_item_in_its_order() {
+        assert_eq!(wears_of(&[8, 0, 4, 5, 7, 1, 6, 2]), [8, 4, 7, 6]);
+        assert_eq!(wears_of(&[3, 5, 9]), [3, 9]);
+    }
+
+    /// RefreshClone (0x007F4440): the slots are emptied (0x007F44B2-0x007F4514) whatever the pose test at 0x007F45F0 then
+    /// finds. A creature that wears nothing gives a clone that wears nothing and its clip all the same; a changed shape
+    /// and a creature that is no humanoid lose their weapons and helmet as any other.
+    #[test]
+    fn refresh_clone_dresses_and_poses_apart() {
+        let bare = refresh_clone(Vec::<i32>::new(), |slot| *slot, 1, 1, true, GENDER_FEMALE);
+        assert_eq!(bare.wears, Vec::<i32>::new());
+        assert_eq!(bare.clip, Some(EXPRESSION_CLIP_FEMALE));
+        let changed = refresh_clone(vec![0, 4, 5], |slot| *slot, 2, 1, true, 1);
+        assert_eq!(changed.wears, [4]);
+        assert_eq!(changed.clip, None);
+        let beast = refresh_clone(vec![0, 4, 5], |slot| *slot, 3, 3, false, 1);
+        assert_eq!(beast.wears, [4]);
+        assert_eq!(beast.clip, None);
     }
 }
