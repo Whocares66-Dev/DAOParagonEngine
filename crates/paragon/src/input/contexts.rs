@@ -63,7 +63,7 @@ pub struct ModeContext {
 pub fn game_mode(
     world: Res<ScriptWorld>,
     lines: Res<crate::conversation::dialogue::Dialogue>,
-    time: Res<Time>,
+    time: crate::frame::ModeClock,
     mut context: ResMut<ModeContext>,
     mut modes: ResMut<InputModes>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
@@ -148,7 +148,8 @@ pub fn game_mode(
     if mode == GameMode::Dialog && lines.is_playing() {
         modes.activate(Slot::GameMode, Group::GameModeDialog);
     }
-    // The timer runs in `GameModeExplore::Update` (0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls at 0x0076E6C8) only.
+    // The timer runs in `GameModeExplore::Update` (0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls at 0x0076E6C8) only,
+    // by the mode's seconds, which the game's pause does not stop ([`crate::frame::ModeClock`]).
     if mode.is_explore_or_combat() && context.filter_left != 0.0 {
         context.filter_left -= time.delta_secs();
         if context.filter_left <= 0.0 {
@@ -237,13 +238,17 @@ mod tests {
         world.interface.game_mode = mode;
         app.insert_resource(ScriptWorld(world))
             .init_resource::<crate::conversation::dialogue::Dialogue>()
-            .init_resource::<Time>()
+            .init_resource::<Time<Real>>() // the mode's clock (frame.rs `ModeClock`)
             .init_resource::<ModeContext>()
             .init_resource::<InputModes>()
             .init_resource::<crate::camera::projection::SceneClip>()
             .init_resource::<Orbit>()
             .add_message::<crate::camera::CameraTarget>()
             .add_systems(Update, game_mode);
+        // A real clock's first update has no delta: taken here, so a test's later step is its whole duration.
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .update_with_duration(std::time::Duration::ZERO);
         app.update();
         app
     }
@@ -290,10 +295,10 @@ mod tests {
         enter(&mut app, GameMode::Explore);
         assert!(filtered(&app));
         let half = std::time::Duration::from_secs_f32(POST_CUTSCENE_FILTER_SECONDS / 2.0);
-        app.world_mut().resource_mut::<Time>().advance_by(half);
+        app.world_mut().resource_mut::<Time<Real>>().update_with_duration(half);
         app.update();
         assert!(filtered(&app), "half the time left");
-        app.world_mut().resource_mut::<Time>().advance_by(half);
+        app.world_mut().resource_mut::<Time<Real>>().update_with_duration(half);
         app.update();
         assert!(!filtered(&app), "at 0 the group is popped");
         // Stored back at 0: a later frame, and a later entry from a mode not 4 or 5, push nothing.

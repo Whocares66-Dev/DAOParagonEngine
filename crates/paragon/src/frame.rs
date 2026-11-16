@@ -105,6 +105,25 @@ pub fn world_clock() -> Time<Virtual> {
     Time::<Virtual>::from_max_delta(world_frame_max())
 }
 
+/// The seconds the game mode's update is given (`CClientExoApp::FrameUpdate` 0x005D7560 passes `GameModeController::Update`
+/// the frame clock's step, `EclipseGame` +0xB4 slot 8 at 0x005D759B, to the call at 0x005D75BA; `FrameStep` 0x004025C0 steps
+/// that clock each frame). The game's pause stops only the world timer (`WorldTimer::Advance` 0x00A35A10 is jumped over at
+/// 0x005D757E while `pausedFlag` is set),
+/// so the mode's countdowns run while paused: the cursor's pick (+0x6E4) and the post-cutscene filter in
+/// `GameModeExplore::Update` (0x00712F90). Paragon's world clock is `Time<Virtual>`, paused with the game, so these take
+/// Bevy's real clock: on the world's, a pause froze the pick, and a paused training step's move click found no ground (#519).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ModeClock<'w> {
+    real: Res<'w, Time<Real>>,
+}
+
+impl ModeClock<'_> {
+    /// This frame's seconds for the mode's update.
+    pub fn delta_secs(&self) -> f32 {
+        self.real.delta_secs()
+    }
+}
+
 /// The world timer's speed (+0x54), which `EC::WorldTimer::Update` (0x00A358F0) multiplies the frame by after capping it
 /// (0x00A3593E the cap, 0x00A35963 the product): a long frame steps [`world_frame_max()`] times the speed. Bevy scales the
 /// frame first and caps the product, so the clock's cap is kept at the speed's share of [`world_frame_max()`], which gives the
@@ -180,6 +199,36 @@ mod tests {
             .add_systems(Update, log("input").in_set(InputDispatchSet));
         app.update();
         assert_eq!(app.world().resource::<Log>().0, ["input", "events", "world", "mode"]);
+    }
+
+    /// `FrameUpdate` (0x005D7560) skips only the world timer's `Advance` while paused (0x005D757E) and gives the mode's update
+    /// the frame clock's step (0x005D759B): with the world's clock paused, the mode's clock still runs, so the explore mode's
+    /// pick goes on under a paused training step (#519).
+    #[test]
+    fn the_modes_clock_runs_while_the_world_is_paused() {
+        #[derive(Resource, Default)]
+        struct Seen(f32, f32);
+        let mut app = App::new();
+        app.init_resource::<Seen>()
+            .insert_resource(Time::<Real>::new(std::time::Instant::now()))
+            .insert_resource(world_clock())
+            .add_systems(
+                Update,
+                |mode: ModeClock, world: Res<Time<Virtual>>, mut seen: ResMut<Seen>| {
+                    seen.0 += mode.delta_secs();
+                    seen.1 += world.delta_secs();
+                },
+            );
+        let start = std::time::Instant::now();
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        for frame in 1..=3u32 {
+            let at = start + Duration::from_millis(u64::from(frame) * 50);
+            app.world_mut().resource_mut::<Time<Real>>().update_with_instant(at);
+            app.update();
+        }
+        let seen = app.world().resource::<Seen>();
+        assert!(seen.0 > 0.0, "the mode's clock stood still under the pause");
+        assert_eq!(seen.1, 0.0, "the world's clock moved under the pause");
     }
 
     /// `FrameUpdate` (0x005D7560) gives the animation manager the scale of the frame, which `FrameStep` (0x004025C0) steps by
