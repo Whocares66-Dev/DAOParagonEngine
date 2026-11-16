@@ -1964,8 +1964,8 @@ mod tests {
 
     /// A character written and read back is the same character, with the reader's quirks: a portrait float equal to an
     /// earlier one is dropped and the rest shift down (0x007BA7F0), so a seeded character whose seven values repeat has no
-    /// portrait to put on the screen; abilities are listed once; and the preset name the writer put in field 0x3D0FD is
-    /// not read back, the record keeping the constructor's empty one.
+    /// portrait to put on the screen; abilities are listed once; and the reader asks for no field 0x3D0FD, where the writer
+    /// put the preset name, so the record keeps the constructor's empty one.
     #[test]
     fn a_written_character_reads_back_but_for_repeated_floats() {
         let picks = {
