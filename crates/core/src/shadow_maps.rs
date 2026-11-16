@@ -533,6 +533,18 @@ mod tests {
         assert_eq!(reach.update(1.0), 20.0);
     }
 
+    /// SetDetailLevel 0x004556E0: `ResetMatrices` runs after the far is stored (the tail call at 0x0045579B), so while a
+    /// cut's range override is above 0 it stands over the far of the level changed to.
+    #[test]
+    fn set_detail_level_0x004556e0_resets_the_matrices_so_a_cuts_override_stands_over_the_far() {
+        let mut maps = ShadowMaps::at_start(&options("1", "3"));
+        let mut reach = ShadowReach::default();
+        reach.begin_cut(50.0);
+        change_level(&mut maps, &mut reach, 2);
+        assert_eq!(maps.reaches(), (7.0, 20.0));
+        assert_eq!(reach.update(1.0), 50.0, "0x00452D1A: the override, not level 2's 20");
+    }
+
     /// SetGraphicsDetailLevel 0x00458EB0: the level is stored (0x00458ED3) and the maps are given it (0x00458FF7), so the
     /// maps' level and their reaches are the level applied.
     #[test]
