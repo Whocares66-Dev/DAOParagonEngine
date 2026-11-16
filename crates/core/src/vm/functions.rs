@@ -1270,9 +1270,13 @@ const FLOAT_TO_STRING_MAX_WIDTH: i32 = 18;
 const FLOAT_TO_STRING_MAX_DECIMALS: i32 = 9;
 
 /// The significant digits the static CRT's `%f` takes of a double before it rounds to the precision asked: `_fltout2`
-/// asks `$I10_OUTPUT` for 17 (the CRT `__cftof_l` 0x008EF123 that `_vswprintf_p` reaches through `ECString::Format`
-/// 0x004C3030); every digit past them prints as '0'.
+/// (0x009035F1) asks `$I10_OUTPUT` (0x009071FF) for 17 (under the CRT `__cftof_l` 0x008EF123 that `_vswprintf_p`
+/// reaches through `ECString::Format` 0x004C3030); every digit past them prints as '0'.
 const CRT_SIGNIFICANT_DIGITS: usize = 17;
+
+/// The float the x87 answers an invalid operation with (0.0 / 0.0): the sign set and the quiet bit alone. Of the NaNs
+/// it is the one `$I10_OUTPUT` (0x009071FF) names "1#IND" (the sign and the mantissa 0xC0000000, tested at 0x00907302).
+const X87_INDEFINITE: u32 = 0xFFC0_0000;
 
 /// `ScriptCommand::FLOATTOSTRING` (0x00669100): the width clamped to 0..=18 and the decimals to 0..=9 (0x006691B0-0x006691E0),
 /// put in the format `%{width}.{decimals:02}f` (0x00B0836C for a width under 10, 0x00B08384 else; `ECString::Format` at
@@ -1283,60 +1287,76 @@ const CRT_SIGNIFICANT_DIGITS: usize = 17;
 /// the next digit alone, 5 or more away from zero, so a tie (0.5 with no decimals, 0.125 with two) rounds up where Rust
 /// rounds it to even. The sign is the double's sign bit, so a value that rounds to nothing keeps its '-'. Right-aligned in
 /// the width with spaces (no '-' or '0' flag: a width of 0 is "%0.0Nf", the zero flag with no width, which pads nothing).
+///
+/// An infinity and a NaN go the same way, their digits `$I10_OUTPUT`'s names for them (0x009071FF: "1#INF", "1#IND" for
+/// [`X87_INDEFINITE`], "1#QNAN" for any other NaN), so the rounding raises a character of the name where the precision
+/// cuts it before a letter: "1.#INF00" with six decimals, "1.#J" with two, "1.$" with one, "1" with none. "1#SNAN" is
+/// not reached: the `FLD` of the float (0x00669218) quiets a signalling NaN before the CRT sees it.
+///
+/// Left: `$I10_OUTPUT`'s 80-bit arithmetic, which can put the 17th digit one off the exactly rounded one written here.
+/// It shows only at a magnitude of 1e16 and more, where a script's float is no number a shipped script prints. The -638
+/// for a push that fails (0x00669262): `Machine::push` cannot fail. The two format strings (0x006691E9), which spell
+/// the same width in one or two digits. The wide strings' constructors and destructors (0x004C0D90, 0x004C0DB0).
 fn float_to_string(f: f32, width: i32, decimals: i32) -> String {
     let decimals = decimals.clamp(0, FLOAT_TO_STRING_MAX_DECIMALS) as usize;
     let width = width.clamp(0, FLOAT_TO_STRING_MAX_WIDTH) as usize;
-    let value = f64::from(f);
-    if !value.is_finite() {
-        // Left: the CRT's own forms for these ("1.#INF00", "1.#QNAN0" and their roundings); Rust's are written.
-        return format!("{f:>width$.decimals$}");
-    }
-    // `$I10_OUTPUT`: the significant digits and the decimal point's place (decpt: the digits before it).
-    let scientific = format!("{:.*e}", CRT_SIGNIFICANT_DIGITS - 1, value.abs());
-    let (mantissa, exponent) = scientific.split_once('e').expect("{:e} writes an exponent");
-    let mut digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).map(|d| d - b'0').collect();
-    let mut decpt = exponent.parse::<i64>().expect("{:e}'s exponent is an integer") + 1;
-    if digits.iter().all(|&d| d == 0) {
-        decpt = 0;
-    }
-    // `__fptostr`: the digits up to the precision's place, padded with zeros, rounded up by the next digit.
-    let kept = decpt + decimals as i64;
-    let digit = |digits: &[u8], i: i64| {
-        usize::try_from(i)
-            .ok()
-            .and_then(|i| digits.get(i).copied())
-            .unwrap_or(0)
+    // `$I10_OUTPUT` (0x009071FF): the significant characters and the decimal point's place (decpt: how many of them
+    // stand before it). A non-finite value's are its name's, the point after the '1' (`*fos = 1` at its 0x7FFF exponent).
+    let (mantissa, mut decpt): (Vec<u8>, i64) = if f.is_infinite() {
+        (b"1#INF".to_vec(), 1)
+    } else if f.to_bits() == X87_INDEFINITE {
+        (b"1#IND".to_vec(), 1)
+    } else if f.is_nan() {
+        (b"1#QNAN".to_vec(), 1)
+    } else {
+        let scientific = format!("{:.*e}", CRT_SIGNIFICANT_DIGITS - 1, f64::from(f).abs());
+        let (mantissa, exponent) = scientific.split_once('e').expect("{:e} writes an exponent");
+        let digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).collect();
+        let decpt = if digits.iter().all(|&d| d == b'0') {
+            0
+        } else {
+            exponent.parse::<i64>().expect("{:e}'s exponent is an integer") + 1
+        };
+        (digits, decpt)
     };
-    let round_up = kept >= 0 && digit(&digits, kept) >= 5;
-    let mut out: Vec<u8> = (0..kept.max(0)).map(|i| digit(&digits, i)).collect();
-    if round_up {
+    // `__fptostr`: the characters up to the precision's place, padded with '0', the last one raised by one where the
+    // next is '5' or more (a '9' raised is '0' and carries).
+    let kept = decpt + decimals as i64;
+    let at = |i: i64| usize::try_from(i).ok().and_then(|i| mantissa.get(i).copied());
+    let mut out: Vec<u8> = (0..kept.max(0)).map(|i| at(i).unwrap_or(b'0')).collect();
+    if kept >= 0 && at(kept).is_some_and(|next| next >= b'5') {
         let mut i = out.len();
         loop {
             if i == 0 {
-                out.insert(0, 1);
+                out.insert(0, b'1');
                 decpt += 1;
                 break;
             }
             i -= 1;
-            if out[i] == 9 {
-                out[i] = 0;
+            if out[i] == b'9' {
+                out[i] = b'0';
             } else {
                 out[i] += 1;
                 break;
             }
         }
     }
-    digits = out;
     // `_cftof2`: the whole part ("0" for none), then the decimals, zeros before the first digit where decpt < 0.
+    let placed = |i: i64| {
+        char::from(
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| out.get(i).copied())
+                .unwrap_or(b'0'),
+        )
+    };
     let whole: String = if decpt <= 0 {
         "0".into()
     } else {
-        (0..decpt).map(|i| char::from(b'0' + digit(&digits, i))).collect()
+        (0..decpt).map(placed).collect()
     };
-    let fraction: String = (decpt..decpt + decimals as i64)
-        .map(|i| char::from(b'0' + if i < 0 { 0 } else { digit(&digits, i) }))
-        .collect();
-    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let fraction: String = (decpt..decpt + decimals as i64).map(placed).collect();
+    let sign = if f.is_sign_negative() { "-" } else { "" };
     let number = if decimals > 0 {
         format!("{sign}{whole}.{fraction}")
     } else {
@@ -7135,8 +7155,6 @@ mod tests {
     fn conversions() {
         assert_eq!(leading_int("  -42abc"), -42);
         assert_eq!(leading_int("x"), 0);
-        assert_eq!(float_to_string(1.5, 18, 2), "              1.50");
-        assert_eq!(float_to_string(0.25, 0, 3), "0.250");
     }
 
     /// `ScriptCommand::GETMODULE` (0x00669850): nothing popped, one object pushed (StackPushObject at 0x00669874).
@@ -7211,6 +7229,47 @@ mod tests {
         (answer, machine.stack().to_vec())
     }
 
+    /// The string FloatToString pushes for a float, a width and a count of decimals.
+    fn float_to_string_text(f: f32, width: i32, decimals: i32) -> String {
+        let (answer, stack) = float_to_string_command(&[I(decimals), I(width), F(f)]);
+        assert_eq!(answer, Ok(()));
+        match &stack[..] {
+            [Value::String(s)] => s.to_string(),
+            other => panic!("FloatToString left {other:?}"),
+        }
+    }
+
+    /// An infinity's digits are `$I10_OUTPUT`'s "1#INF" (0x009071FF), the point after the '1': padded with '0' past the
+    /// name, and where the precision cuts it the last character kept is raised by one if the next is '5' or more, as a
+    /// digit is ('F' raises 'N' to 'O', 'N' raises 'I' to 'J', 'I' raises '#' to '$'; '#' raises nothing).
+    #[test]
+    fn float_to_string_0x00669100_writes_an_infinity_as_the_crt_names_it() {
+        assert_eq!(float_to_string_text(f32::INFINITY, 0, 6), "1.#INF00");
+        assert_eq!(float_to_string_text(f32::INFINITY, 0, 4), "1.#INF");
+        assert_eq!(float_to_string_text(f32::INFINITY, 0, 3), "1.#IO");
+        assert_eq!(float_to_string_text(f32::INFINITY, 0, 2), "1.#J");
+        assert_eq!(float_to_string_text(f32::INFINITY, 0, 1), "1.$");
+        assert_eq!(float_to_string_text(f32::INFINITY, 0, 0), "1");
+        assert_eq!(float_to_string_text(f32::NEG_INFINITY, 0, 6), "-1.#INF00");
+        assert_eq!(float_to_string_text(f32::INFINITY, 10, 4), "    1.#INF");
+    }
+
+    /// A NaN's digits (0x009071FF): "1#IND" for the x87's indefinite (the sign and the quiet bit alone, 0x00907302),
+    /// "1#QNAN" for any other, a signalling one too (the `FLD` at 0x00669218 quiets it).
+    #[test]
+    fn float_to_string_0x00669100_writes_a_nan_as_the_crt_names_it() {
+        let indefinite = f32::from_bits(X87_INDEFINITE);
+        assert_eq!(float_to_string_text(indefinite, 0, 6), "-1.#IND00");
+        assert_eq!(float_to_string_text(indefinite, 0, 4), "-1.#IND");
+        assert_eq!(float_to_string_text(indefinite, 0, 3), "-1.#IO");
+        let quiet = f32::from_bits(0x7FC0_0000);
+        assert_eq!(float_to_string_text(quiet, 0, 6), "1.#QNAN0");
+        assert_eq!(float_to_string_text(quiet, 0, 4), "1.#QNB");
+        assert_eq!(float_to_string_text(quiet, 0, 2), "1.#R");
+        assert_eq!(float_to_string_text(f32::from_bits(0xFFC0_0001), 0, 5), "-1.#QNAN");
+        assert_eq!(float_to_string_text(f32::from_bits(0x7F80_0001), 0, 5), "1.#QNAN");
+    }
+
     /// `ScriptCommand::FLOATTOSTRING` (0x00669100): the float, then the width, then the decimals popped (0x00669157,
     /// 0x00669193, 0x006691A7), and one string pushed (0x0066923B).
     #[test]
@@ -7224,9 +7283,9 @@ mod tests {
     #[test]
     fn float_to_string_0x00669100_clamps_the_width() {
         let widest = FLOAT_TO_STRING_MAX_WIDTH as usize;
-        assert_eq!(float_to_string(1.0, 25, 0), format!("{:>widest$}", "1"));
-        assert_eq!(float_to_string(1.0, 25, 0).len(), widest);
-        assert_eq!(float_to_string(1.0, -5, 2), "1.00");
+        assert_eq!(float_to_string_text(1.0, 25, 0), format!("{:>widest$}", "1"));
+        assert_eq!(float_to_string_text(1.0, 25, 0).len(), widest);
+        assert_eq!(float_to_string_text(1.0, -5, 2), "1.00");
     }
 
     /// 0x006691CE-0x006691E0: the decimals are held to 0..=9; none writes no point.
@@ -7234,27 +7293,27 @@ mod tests {
     fn float_to_string_0x00669100_clamps_the_decimals() {
         let most = FLOAT_TO_STRING_MAX_DECIMALS as usize;
         assert_eq!(
-            float_to_string(0.5, 0, 12),
+            float_to_string_text(0.5, 0, 12),
             format!("0.{}", "5".to_owned() + &"0".repeat(most - 1))
         );
-        assert_eq!(float_to_string(1.0, 0, -3), "1");
+        assert_eq!(float_to_string_text(1.0, 0, -3), "1");
     }
 
     /// The `%Nf` field: right-aligned with spaces, a longer text written whole, a width of 0 padding nothing.
     #[test]
     fn float_to_string_0x00669100_right_aligns_in_the_width() {
-        assert_eq!(float_to_string(1.5, 6, 2), "  1.50");
-        assert_eq!(float_to_string(123.25, 2, 2), "123.25");
-        assert_eq!(float_to_string(1.5, 0, 1), "1.5");
+        assert_eq!(float_to_string_text(1.5, 6, 2), "  1.50");
+        assert_eq!(float_to_string_text(123.25, 2, 2), "123.25");
+        assert_eq!(float_to_string_text(1.5, 0, 1), "1.5");
     }
 
     /// The CRT's `__fptostr` (0x00903479) rounds by the next digit alone, 5 or more away from zero: a tie rounds up.
     #[test]
     fn float_to_string_0x00669100_rounds_a_tie_away_from_zero() {
-        assert_eq!(float_to_string(0.5, 0, 0), "1");
-        assert_eq!(float_to_string(2.5, 0, 0), "3");
-        assert_eq!(float_to_string(0.125, 0, 2), "0.13");
-        assert_eq!(float_to_string(-0.5, 0, 0), "-1");
+        assert_eq!(float_to_string_text(0.5, 0, 0), "1");
+        assert_eq!(float_to_string_text(2.5, 0, 0), "3");
+        assert_eq!(float_to_string_text(0.125, 0, 2), "0.13");
+        assert_eq!(float_to_string_text(-0.5, 0, 0), "-1");
     }
 
     /// `_fltout2` takes [`CRT_SIGNIFICANT_DIGITS`] digits of the double: 1e20 as a float is 100000002004087734272, written
@@ -7262,20 +7321,20 @@ mod tests {
     #[test]
     fn float_to_string_0x00669100_writes_zeros_past_17_digits() {
         assert_eq!(CRT_SIGNIFICANT_DIGITS, 17);
-        assert_eq!(float_to_string(1e20, 0, 0), "100000002004087730000");
+        assert_eq!(float_to_string_text(1e20, 0, 0), "100000002004087730000");
     }
 
     /// The sign is the sign bit's: a negative value rounding to nothing keeps its '-'.
     #[test]
     fn float_to_string_0x00669100_keeps_the_sign_of_a_negative_rounding_to_nothing() {
-        assert_eq!(float_to_string(-0.001, 0, 2), "-0.00");
+        assert_eq!(float_to_string_text(-0.001, 0, 2), "-0.00");
     }
 
     /// A carry through every digit kept adds a place, also from no digit kept at all.
     #[test]
     fn float_to_string_0x00669100_carries_into_a_new_place() {
-        assert_eq!(float_to_string(9.996, 0, 2), "10.00");
-        assert_eq!(float_to_string(0.006, 0, 2), "0.01");
+        assert_eq!(float_to_string_text(9.996, 0, 2), "10.00");
+        assert_eq!(float_to_string_text(0.006, 0, 2), "0.01");
     }
 
     /// 0x0066915E, 0x0066919A, 0x006691AE: a pop of the wrong type fails the command (-639), and no string is pushed.
