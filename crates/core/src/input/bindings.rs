@@ -2024,6 +2024,130 @@ mod tests {
         assert!(open.down.is_empty() && barred.down.is_empty(), "nothing is held");
     }
 
+    /// Fixture: `MoveCameraRight`'s bindings with the scancode 0x20 in slot 0 and, if given, a second key in slot 1.
+    fn camera_right(second: Option<InputWord>) -> Bindings {
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::MoveCameraRight, 0, InputWord::key(0x20)).is_some());
+        if let Some(second) = second {
+            assert!(keys.set_key(Action::MoveCameraRight, 1, second).is_some());
+        }
+        Bindings::build(&keys)
+    }
+
+    /// `IsDown` 0x00892340: an input the groups bar (`AllowsInput` 0x0088EDE0 false, the return at 0x00892360) is not
+    /// down even with its key held.
+    #[test]
+    fn is_down_0x00892340_a_barred_input_is_not_down_though_held() {
+        let bindings = camera_right(None);
+        let held = Held {
+            keys: vec![0x20],
+            ..Held::default()
+        };
+        let devices = devices(&held, Modifiers::NONE);
+        assert!(
+            bindings
+                .read(&devices, |_| true)
+                .down
+                .contains(&NumberedInput::MoveCameraRight)
+        );
+        let barred = bindings.read(&devices, |input| input != NumberedInput::MoveCameraRight);
+        assert!(!barred.down.contains(&NumberedInput::MoveCameraRight));
+    }
+
+    /// `IsDown` 0x00892340: any one binding down makes the input down, whichever it is (0x008924C0); one that is up does
+    /// not clear it.
+    #[test]
+    fn is_down_0x00892340_any_binding_down_is_enough() {
+        let bindings = camera_right(Some(InputWord::key(0x21)));
+        for key in [0x20, 0x21] {
+            let held = Held {
+                keys: vec![key],
+                ..Held::default()
+            };
+            let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
+            assert!(frame.down.contains(&NumberedInput::MoveCameraRight), "key {key:#x}");
+        }
+    }
+
+    /// `IsDown` 0x00892340: a single-key binding is down when its key's state answers true, the key held with exactly
+    /// the word's modifiers (`GetInputState` 0x0087DA50, `FUN_008973f0` at 0x008924B0).
+    #[test]
+    fn is_down_0x00892340_a_single_key_needs_its_key_with_exactly_its_modifiers() {
+        let bindings = camera_right(Some(InputWord::key(0x20).with(Modifiers::SHIFT)));
+        let held = Held {
+            keys: vec![0x20],
+            ..Held::default()
+        };
+        let down = |modifiers| {
+            bindings
+                .read(&devices(&held, modifiers), |_| true)
+                .down
+                .contains(&NumberedInput::MoveCameraRight)
+        };
+        assert!(down(Modifiers::NONE), "slot 0's plain key");
+        assert!(down(Modifiers::SHIFT), "slot 1's Shift with it");
+        assert!(!down(Modifiers::CTRL), "no binding names Ctrl");
+    }
+
+    /// `IsDown` 0x00892340: a binding with no key (0, the compare at 0x00892482) is skipped, even where a word of no
+    /// code would answer the modifiers held.
+    #[test]
+    fn is_down_0x00892340_a_binding_with_no_key_is_not_down() {
+        let bindings = Bindings::build(&ActionKeys::default());
+        let held = Held {
+            keys: vec![0x20],
+            ..Held::default()
+        };
+        let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
+        assert!(
+            !frame.down.contains(&NumberedInput::MoveCameraRight),
+            "{:?}",
+            frame.down
+        );
+    }
+
+    /// `IsDown` 0x00892340: a chord (the flag at binding +9) is down only with both its keys answering true
+    /// (0x0089245E and 0x008924B0): `LookAndRunForward`'s two mouse buttons, under any modifiers.
+    #[test]
+    fn is_down_0x00892340_a_chord_needs_both_keys() {
+        let bindings = Bindings::build(&ActionKeys::default());
+        let down = |buttons: Vec<u16>, modifiers| {
+            let held = Held {
+                buttons,
+                ..Held::default()
+            };
+            bindings
+                .read(&devices(&held, modifiers), |_| true)
+                .down
+                .contains(&NumberedInput::LookAndRunForward)
+        };
+        assert!(!down(vec![mouse::LEFT], Modifiers::NONE));
+        assert!(!down(vec![mouse::RIGHT], Modifiers::NONE));
+        assert!(down(vec![mouse::LEFT, mouse::RIGHT], Modifiers::NONE));
+        assert!(down(vec![mouse::LEFT, mouse::RIGHT], Modifiers::SHIFT));
+    }
+
+    /// `IsDown` 0x00892340: an input with no bindings is not down (false at 0x0089238A, the loop over at once).
+    #[test]
+    fn is_down_0x00892340_an_input_with_no_bindings_is_not_down() {
+        let held = Held {
+            keys: vec![0x20],
+            buttons: vec![mouse::LEFT, mouse::RIGHT],
+        };
+        let frame = Bindings::default().read(&devices(&held, Modifiers::NONE), |_| true);
+        assert!(frame.down.is_empty());
+    }
+
+    /// `IsDown` 0x00892340: a key the devices leave unanswered (a keyboard key up, the state's tag left at 3 by
+    /// `FUN_008973e0`) is not down (`FUN_008973f0` false for tag 3), though the modifiers held match the word's.
+    #[test]
+    fn is_down_0x00892340_an_unanswered_key_is_not_down() {
+        let bindings = camera_right(None);
+        let held = Held::default();
+        let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
+        assert!(!frame.down.contains(&NumberedInput::MoveCameraRight));
+    }
+
     /// Fixture: a scancode.
     const FIRST_KEY: u16 = 0x1E;
     /// Fixture: another scancode.
