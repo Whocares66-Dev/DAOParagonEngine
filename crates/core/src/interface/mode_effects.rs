@@ -1700,6 +1700,31 @@ mod tests {
         assert!(counted(&mut count, false, 0.01));
     }
 
+    /// `HandleMessage_SaveKeyFrameMessage` 0x006CB370: FLDZ / FSTP [ECX+0x16C], whatever the count held; the timer
+    /// (0x006CB330) then adds the frame's seconds to 0.
+    #[test]
+    fn handle_message_save_key_frame_message_0x006cb370_zeroes_the_count() {
+        let mut count = 0.375;
+        assert!(!counted(&mut count, true, 0.125));
+        assert_eq!(count, 0.125);
+        // A count already past the wait does not let the save go on in the key frame's frame.
+        let mut count = KEY_FRAME_WAIT;
+        assert!(!counted(&mut count, true, 0.25));
+        assert_eq!(count, 0.25);
+    }
+
+    /// After the key frame the save waits a whole [`KEY_FRAME_WAIT`] again, however long it had waited before.
+    #[test]
+    fn handle_message_save_key_frame_message_0x006cb370_the_wait_starts_again() {
+        let mut count = 0.0;
+        assert!(!counted(&mut count, false, 0.375));
+        assert!(!counted(&mut count, true, 0.25));
+        assert!(!counted(&mut count, false, 0.25));
+        assert_eq!(count, KEY_FRAME_WAIT);
+        assert!(counted(&mut count, false, 0.125));
+        assert_eq!(count, 0.0);
+    }
+
     #[test]
     fn key_frame_timer_0x006cb330_adds_the_frames_seconds_to_the_count() {
         let mut count = 0.125;
