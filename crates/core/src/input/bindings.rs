@@ -1099,6 +1099,101 @@ mod tests {
         }
     }
 
+    /// `GetInputState` 0x0087E350: a keyboard word (0x1 nibble) goes to `IsKeyDownWithModifiers` 0x0087E080 with its
+    /// modifiers and code whole: a down key a bool, an up key with a code no answer.
+    #[test]
+    fn get_input_state_sends_a_keyboard_word_to_the_key_query() {
+        let held = Held {
+            keys: vec![J],
+            ..Held::default()
+        };
+        let shift_j = InputWord::key(J).with(Modifiers::SHIFT);
+        assert_eq!(
+            devices(&held, Modifiers::SHIFT).state(shift_j),
+            Some(Answer::Bool(true))
+        );
+        assert_eq!(
+            devices(&held, Modifiers::NONE).state(shift_j),
+            Some(Answer::Bool(false))
+        );
+        assert_eq!(devices(&Held::default(), Modifiers::SHIFT).state(shift_j), None);
+    }
+
+    /// `GetInputState` 0x0087E350: a mouse word (0x2 nibble) goes to `QueryMouseState` 0x0087E0E0: the movement ints,
+    /// a button a bool.
+    #[test]
+    fn get_input_state_sends_a_mouse_word_to_the_mouse_query() {
+        let held = Held {
+            buttons: vec![mouse::RIGHT],
+            ..Held::default()
+        };
+        let devices = Devices {
+            motion: (7, 9),
+            ..devices(&held, Modifiers::NONE)
+        };
+        assert_eq!(devices.state(InputWord::mouse(mouse::MOVE_X)), Some(Answer::Int(7)));
+        assert_eq!(devices.state(InputWord::mouse(mouse::MOVE_Y)), Some(Answer::Int(9)));
+        assert_eq!(devices.state(InputWord::mouse(mouse::RIGHT)), Some(Answer::Bool(true)));
+        assert_eq!(devices.state(InputWord::mouse(mouse::LEFT)), Some(Answer::Bool(false)));
+    }
+
+    /// `GetInputState` 0x0087E350: an axis word (0x3 nibble) goes to `QueryAxisState` 0x0087DE70: the codes 0 and 1
+    /// the cursor's x and y.
+    #[test]
+    fn get_input_state_sends_an_axis_word_to_the_axis_query() {
+        let held = Held::default();
+        let devices = Devices {
+            cursor: (12, 34),
+            ..devices(&held, Modifiers::NONE)
+        };
+        assert_eq!(devices.state(InputWord(0x3000_0000)), Some(Answer::Int(12)));
+        assert_eq!(devices.state(InputWord(0x3000_0001)), Some(Answer::Int(34)));
+    }
+
+    /// `GetInputState` 0x0087E350: any other nibble, a numbered input's (0x4), the empty word's or one no device has,
+    /// returns unanswered (0x0087E38B): it reads 0.
+    #[test]
+    fn get_input_state_leaves_a_word_of_no_device_unanswered() {
+        let held = Held {
+            keys: vec![0, 1, J],
+            buttons: (0..=0x20).collect(),
+        };
+        let devices = Devices {
+            motion: (7, 9),
+            cursor: (12, 34),
+            ..devices(&held, Modifiers::NONE)
+        };
+        for word in [
+            InputWord::NONE,
+            InputWord(0x4000_0000),
+            InputWord(0x4000_0001),
+            InputWord(0x5000_0000),
+            InputWord(0xF000_0001),
+            InputWord(0x0000_0001),
+        ] {
+            assert_eq!(devices.state(word), None, "{:#x}", word.0);
+            assert_eq!(devices.value(word), 0, "{:#x}", word.0);
+        }
+    }
+
+    /// `GetInputState` 0x0087E350: only the top nibble picks the device (0x0087E356), so code 0 is the modifiers alone
+    /// to the keyboard, the cursor's x to the axes and nothing to the mouse.
+    #[test]
+    fn get_input_state_picks_the_device_by_the_top_nibble_alone() {
+        let held = Held::default();
+        let devices = Devices {
+            motion: (7, 9),
+            cursor: (12, 34),
+            ..devices(&held, Modifiers::NONE)
+        };
+        assert_eq!(devices.state(InputWord(0x1000_0000)), Some(Answer::Bool(true)));
+        assert_eq!(devices.state(InputWord(0x2000_0000)), None);
+        assert_eq!(devices.state(InputWord(0x3000_0000)), Some(Answer::Int(12)));
+        // Code 0x14 is the x movement to the mouse alone.
+        assert_eq!(devices.state(InputWord(0x2000_0014)), Some(Answer::Int(7)));
+        assert_eq!(devices.state(InputWord(0x3000_0014)), None);
+    }
+
     /// `Input::AxisPair` 0x00892670: the first binding's two keys as ints.
     #[test]
     fn input_axis_pair_answers_the_first_bindings_two_keys() {
