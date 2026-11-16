@@ -1202,6 +1202,130 @@ mod face_tests {
         );
     }
 
+    /// FacialAnimationPlayer::Update 0x00850FB0 keeps its frame time (+0x70, 0x00850FF2): a stop after it begins the fade there.
+    #[test]
+    fn facial_animation_player_update_0x00850fb0_keeps_the_frame_time() {
+        let mut pose = FacePose::new([Some(0)]);
+        pose.update(3.0, true);
+        pose.update(3.25, true);
+        pose.stop_animation(true, false);
+        assert_eq!(pose.fade_since(), Some(3.25));
+    }
+
+    /// FacialAnimationPlayer::Update 0x00850FB0 weighs the fade 1 - 0.5 d only for a start of 0 or more and d in (0, 2.0)
+    /// (0x00851005 to 0x00851036): a start at 0 counts, and no fade (-1.0, `CancelFadeOut`) weighs 0.
+    #[test]
+    fn facial_animation_player_update_0x00850fb0_weighs_the_fade_from_a_start_of_zero_or_more() {
+        assert_eq!(fade_weight(1.0, 0.0), 1.0 - FADE_PER_SECOND);
+        assert_eq!(fade_weight(1.5, 0.0), 0.25);
+        assert_eq!(fade_weight(-1.0, 0.0), 0.0, "before its start");
+        assert_eq!(fade_weight(f64::from(FADE) - 0.5, 0.0), 0.25);
+        assert_eq!(fade_weight(f64::from(FADE), 0.0), 0.0, "from 2 s on");
+        let (mut pose, ..) = handed_at(1.0);
+        pose.stop_animation(true, false);
+        pose.cancel_fade_out();
+        assert_eq!(pose.update(1.5, false), (Update::Nothing, 0.0));
+    }
+
+    /// FacialAnimationPlayer::Update 0x00850FB0 with the rest flag (+0x7D): the rest pose at the fade's weight, the face not
+    /// ticked, the flag cleared (0x0085103E to 0x0085106E), so the next update ticks the face again.
+    #[test]
+    fn facial_animation_player_update_0x00850fb0_puts_the_rest_on_once() {
+        let (mut pose, ..) = handed_at(1.0);
+        pose.stop_animation(true, true);
+        assert_eq!(
+            pose.update(2.0, true),
+            (Update::Rest, 0.5),
+            "a playing face is not ticked"
+        );
+        pose.apply_pose(0.0, 0.5, None, false);
+        assert_eq!(pose.update(2.5, true), (Update::Face, 0.25));
+    }
+
+    /// FacialAnimationPlayer::Update 0x00850FB0 puts a playing face on at the fade's weight (0x00851197 to 0x008511B3): the
+    /// snapshot of the face before goes on under it.
+    #[test]
+    fn facial_animation_player_update_0x00850fb0_puts_a_playing_face_on_with_the_fade() {
+        let (mut pose, face, _) = handed_at(1.0);
+        pose.play_animation(true, 0);
+        let (what, w) = pose.update(2.0, true);
+        assert_eq!((what, w), (Update::Face, 0.5));
+        let next = [moved(0.0, 0.0, 0.0), moved(0.0, 0.0, 0.0)];
+        pose.apply_pose(2.0, w, frame(&next, &[0.0; EMOTIONS]), false);
+        assert!(near(pose.bones()[1].last.moved, face[1].moved * 0.5));
+    }
+
+    /// FacialAnimationPlayer::Update 0x00850FB0 hands ApplyPose `tick == 2` (0x0085119B): the tick that finishes the face
+    /// snapshots what it puts on and begins the fade there, so it eases out over 2 s.
+    #[test]
+    fn facial_animation_player_update_0x00850fb0_a_finishing_tick_begins_the_fade() {
+        let mut instance = Instance::play(0.0, 1.0);
+        let mut pose = FacePose::new([Some(0)]);
+        pose.play_animation(false, 0);
+        assert_eq!(instance.tick(10.0, -1.0), Tick::NotStarted);
+        let tick = instance.tick(11.0, -1.0);
+        assert_eq!(tick, Tick::Finished);
+        let face = [moved(2.0, 0.0, 0.0)];
+        let (_, w) = pose.update(11.0, true);
+        pose.apply_pose(11.0, w, frame(&face, &[0.0; EMOTIONS]), tick == Tick::Finished);
+        assert_eq!(pose.fade_since(), Some(11.0));
+        assert_eq!(pose.bones()[0].snapshot, face[0]);
+        assert_eq!(pose.update(12.0, instance.is_playing()), (Update::Fade, 0.5));
+    }
+
+    /// FacialAnimationPlayer::Update 0x00850FB0 ticks at the sound's position where it has one and the ignore flag is clear,
+    /// else -1 (0x008510DE to 0x00851146); the first tick at local time 0 or more starts the attached voice (0x00851188).
+    #[test]
+    fn facial_animation_player_update_0x00850fb0_ticks_at_the_voice_and_starts_it() {
+        assert_eq!(clock_position(Some(1.5), false), Some(1.5));
+        assert_eq!(clock_position(Some(1.5), true), None);
+        assert_eq!(clock_position(None, false), None);
+        let mut heard = Instance::play(0.0, 4.0);
+        let tick = heard.tick(10.0, 1.5);
+        assert_eq!((tick, heard.local_time()), (Tick::NotStarted, 1.5));
+        assert!(step(tick, true, false, true).voice_start);
+        let mut led = Instance::play(-0.5, 4.0);
+        assert_eq!(led.tick(10.0, -1.0), Tick::Running, "the lead runs first");
+        let tick = led.tick(10.5, -1.0);
+        assert_eq!(tick, Tick::NotStarted);
+        assert!(step(tick, true, false, true).voice_start);
+        assert!(!step(led.tick(10.6, -1.0), true, false, true).voice_start, "once");
+    }
+
+    /// FacialAnimationPlayer::Update 0x00850FB0: a looping face that finishes stops its voice and plays again (`PlayAnim`,
+    /// 0x00851272), not `PlayAnimation`: the player is not stopped, so the fade the finish began goes on under it.
+    #[test]
+    fn facial_animation_player_update_0x00850fb0_a_looping_face_plays_again_under_its_fade() {
+        let mut instance = Instance::play(0.0, 1.0);
+        let mut pose = FacePose::new([Some(0)]);
+        pose.play_animation(false, 0);
+        instance.tick(10.0, -1.0);
+        let tick = instance.tick(11.0, -1.0);
+        assert!(step(tick, true, true, true).restart);
+        assert!(!step(tick, true, false, true).restart);
+        let (_, w) = pose.update(11.0, true);
+        pose.apply_pose(11.0, w, frame(&[moved(1.0, 0.0, 0.0)], &[0.0; EMOTIONS]), true);
+        let again = Instance::play(0.0, 1.0);
+        assert!(again.is_playing());
+        assert_eq!(pose.update(11.5, again.is_playing()), (Update::Face, 0.75));
+        assert_eq!(pose.fade_since(), Some(11.0));
+    }
+
+    /// FacialAnimationPlayer::Update 0x00850FB0 with the instance stopped: the rest with the snapshot while the weight is above
+    /// 0 (0x008510B1 to 0x008510D4), then nothing, the nodes keeping what they were last handed.
+    #[test]
+    fn facial_animation_player_update_0x00850fb0_a_stopped_face_fades_then_puts_nothing_on() {
+        let (mut pose, face, _) = handed_at(1.0);
+        pose.stop_animation(true, false);
+        let (what, w) = pose.update(2.5, false);
+        assert_eq!((what, w), (Update::Fade, 0.25));
+        pose.apply_pose(2.5, w, None, false);
+        assert!(near(pose.bones()[1].last.moved, face[1].moved * 0.25));
+        let kept = pose.bones()[1].last;
+        assert_eq!(pose.update(3.0, false), (Update::Nothing, 0.0));
+        assert_eq!(pose.bones()[1].last, kept);
+    }
+
     /// FxActorInstance::Tick 0x00A0BAF0: the curves are evaluated at the local time, before 0 during the lead, held at the end.
     #[test]
     fn fx_actor_instance_tick_0x00a0baf0_evaluates_curves_at_the_local_time() {
