@@ -364,21 +364,55 @@ mod tests {
         assert_eq!(evaluate_age_map(&keys, 1.0).1, 6.0);
     }
 
-    /// `PrepareAgeMap` 0x00560620 halves every key's ScaleX and ScaleY (0.5 at 0x00AE70F8; key 0 at 0x00560673-0x005606B3,
-    /// the rest in the loop at 0x0056075C-0x0056079B), its time and colour left.
+    /// `PrepareAgeMap` 0x00560620 halves every key's ScaleX and ScaleY (0.5 at 0x00AE70F8): key 0's (0x00560673-0x005606B3)
+    /// and each later key's to the map's end (the loop at 0x0056075C-0x0056079B), each scale by itself.
     #[test]
-    fn prepare_age_map_halves_every_keys_scales_alone() {
-        let key = |t: f32, x: f32, y: f32| AgeKey {
-            life_elapsed: t,
+    fn prepare_age_map_halves_every_keys_scales() {
+        let key = |x: f32, y: f32| AgeKey {
             scale_x: x,
             scale_y: y,
-            colour: [0.1, 0.2, 0.3, 0.4],
+            ..Default::default()
         };
-        let mut keys = [key(0.0, 2.0, 6.0), key(0.25, 3.0, -1.0), key(1.0, 0.5, 8.0)];
+        let mut keys = [key(2.0, 6.0), key(3.0, -1.0), key(0.5, 8.0), key(0.0, 5.0)];
         prepare_age_map(&mut keys);
-        assert_eq!(keys, [key(0.0, 1.0, 3.0), key(0.25, 1.5, -0.5), key(1.0, 0.25, 4.0)]);
-        let mut none: [AgeKey; 0] = [];
-        prepare_age_map(&mut none);
+        let scales: Vec<_> = keys.iter().map(|k| (k.scale_x, k.scale_y)).collect();
+        assert_eq!(scales, [(1.0, 3.0), (1.5, -0.5), (0.25, 4.0), (0.0, 2.5)]);
+        let mut one = [key(7.0, 9.0)];
+        prepare_age_map(&mut one);
+        assert_eq!((one[0].scale_x, one[0].scale_y), (3.5, 4.5), "a map of key 0 alone");
+    }
+
+    /// `PrepareAgeMap` writes a key's +0x4, +0x18 and +0x1C only (0x0056064C, 0x00560739; 0x0056067C, 0x00560765;
+    /// 0x005606B3, 0x0056079B): its time and its colour stay as the file gave them, in key 0 and the rest.
+    #[test]
+    fn prepare_age_map_leaves_each_keys_time_and_colour() {
+        let key = |t: f32, c: [f32; 4]| AgeKey {
+            life_elapsed: t,
+            scale_x: 2.0,
+            scale_y: 2.0,
+            colour: c,
+        };
+        let mut keys = [
+            key(0.5, [0.1, 0.2, 0.3, 0.4]),
+            key(0.75, [2.0, 4.0, 6.0, 8.0]),
+            key(1.0, [1.0; 4]),
+        ];
+        prepare_age_map(&mut keys);
+        assert_eq!(keys.map(|k| k.life_elapsed), [0.5, 0.75, 1.0]);
+        assert_eq!(
+            keys.map(|k| k.colour),
+            [[0.1, 0.2, 0.3, 0.4], [2.0, 4.0, 6.0, 8.0], [1.0; 4]]
+        );
+    }
+
+    /// An empty map makes no key (the size test at 0x005606BD): its writes land on the all-zero default key (0x00560645,
+    /// s_default 0x00C31BC4), a 0 gap and halved zeros, so it still reads as the zero key.
+    #[test]
+    fn prepare_age_map_leaves_an_empty_map_the_zero_key() {
+        let mut keys: Vec<AgeKey> = Vec::new();
+        prepare_age_map(&mut keys);
+        assert!(keys.is_empty());
+        assert_eq!(evaluate_age_map(&keys, 0.5), ([0.0; 4], 0.0, 0.0));
     }
 
     /// The gap `PrepareAgeMap` stores in each later key (1 / (time - previous time), 0x00560730-0x00560739) is what
