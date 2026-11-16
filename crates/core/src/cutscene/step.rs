@@ -893,12 +893,6 @@ mod tests {
         )
     }
 
-    fn near(a: Vec3, b: Vec3) -> bool {
-        (a - b).length() < 1e-5
-    }
-
-    const UNTURNED: (Vec3, Quat) = (Vec3::ZERO, Quat::IDENTITY);
-
     /// 0x007CFD60 faces its actor along `ToAngle` (0x004EE570) of the stored velocity: atan2(-x, y) degrees, 0 along +y and
     /// counter-clockwise, so a velocity along +x is -90 degrees and the actor faces +x, one along -x +90, a diagonal 45.
     #[test]
