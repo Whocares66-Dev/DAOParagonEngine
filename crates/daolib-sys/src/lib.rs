@@ -7934,6 +7934,108 @@ mod texture_quality_tests {
 }
 
 #[cfg(test)]
+mod sample_rotation_keys_tests {
+    //! `AnimClip::SampleRotationKeys` (0x00A38D20), as a cut's travel samples its orientation keys
+    //! ([`super::CutsceneAction::travel_at`]): keys of (time, x, y, z, w).
+    use super::CutsceneAction;
+
+    const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+    /// A turn of `degrees` about y as (x, y, z, w).
+    fn about_y(degrees: f32) -> [f32; 4] {
+        let half = degrees.to_radians() / 2.0;
+        [0.0, half.sin(), 0.0, half.cos()]
+    }
+
+    /// The orientation sampled at `time` from keys of (time, quaternion), the action starting at 0.
+    fn sample(keys: &[(f32, [f32; 4])], time: f32) -> [f32; 4] {
+        let action = CutsceneAction {
+            gad_orientations: keys.iter().flat_map(|(t, q)| std::iter::once(*t).chain(*q)).collect(),
+            ..Default::default()
+        };
+        action.travel_at(time).1.expect("orientation keys sample")
+    }
+
+    fn assert_near(got: [f32; 4], want: [f32; 4], what: &str) {
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-5, "{what}: {got:?} is not {want:?}");
+        }
+    }
+
+    /// 0x00A38D36: a first key later than the time answers the first key's value, unblended.
+    #[test]
+    fn a_time_before_the_first_key_answers_the_first_key() {
+        let keys = [(2.0, about_y(30.0)), (4.0, about_y(90.0))];
+        assert_near(sample(&keys, 1.0), about_y(30.0), "before the first");
+        assert_near(sample(&keys, -5.0), about_y(30.0), "well before the first");
+    }
+
+    /// 0x00A38D3C: one key answers itself before, on and after its time.
+    #[test]
+    fn a_single_key_answers_itself_at_any_time() {
+        let keys = [(1.0, about_y(45.0))];
+        for time in [0.0, 1.0, 3.0] {
+            assert_near(sample(&keys, time), about_y(45.0), &format!("time {time}"));
+        }
+    }
+
+    /// 0x00A38D55 to 0x00A38D7C: no key after the time leaves the walk on the last key, whose value is answered.
+    #[test]
+    fn a_time_at_or_after_the_last_key_answers_the_last_key() {
+        let keys = [(0.0, IDENTITY), (1.0, about_y(45.0)), (2.0, about_y(90.0))];
+        assert_near(sample(&keys, 2.0), about_y(90.0), "on the last");
+        assert_near(sample(&keys, 7.0), about_y(90.0), "after the last");
+    }
+
+    /// `InterpolateRotationKeys` (0x00A38BF0): the slerp from the earlier key at (time - t0) / (t1 - t0).
+    #[test]
+    fn a_time_between_keys_slerps_by_the_fraction_of_the_span() {
+        let keys = [(2.0, IDENTITY), (6.0, about_y(90.0))];
+        assert_near(sample(&keys, 3.0), about_y(22.5), "a quarter of the way");
+        assert_near(sample(&keys, 4.0), about_y(45.0), "half the way");
+    }
+
+    /// 0x00A38D5B: the later key is the first strictly after the time, so a time on a key answers that key.
+    #[test]
+    fn a_time_on_a_key_answers_that_key() {
+        let keys = [(0.0, IDENTITY), (1.0, about_y(90.0)), (2.0, about_y(180.0))];
+        assert_near(sample(&keys, 0.0), IDENTITY, "on the first");
+        assert_near(sample(&keys, 1.0), about_y(90.0), "on an inner key");
+    }
+
+    /// 0x00A38C1A to 0x00A38C39: a dot below 0 negates the later key, so the blend takes the short way round.
+    #[test]
+    fn a_later_key_on_the_far_side_is_negated_for_the_short_way() {
+        let [x, y, z, w] = about_y(90.0);
+        let keys = [(0.0, IDENTITY), (1.0, [-x, -y, -z, -w])];
+        assert_near(sample(&keys, 0.5), about_y(45.0), "the short way to the same turn");
+    }
+
+    /// 0x00A38C2A: the JP takes a dot of exactly 0 as not below 0, so the later key is blended as written.
+    #[test]
+    fn a_dot_of_exactly_zero_is_not_negated() {
+        let keys = [(0.0, IDENTITY), (1.0, [0.0, 1.0, 0.0, 0.0])];
+        assert_near(sample(&keys, 0.5), about_y(90.0), "half of the half turn as written");
+    }
+
+    /// `ApplyGadStep` (0x007D92E0) samples at the time into the clip: the cut's clock less the action's start.
+    #[test]
+    fn the_keys_are_sampled_at_the_time_since_the_action_started() {
+        let action = CutsceneAction {
+            start: 10.0,
+            gad_orientations: [0.0, 0.0, 0.0, 0.0, 1.0]
+                .into_iter()
+                .chain([1.0])
+                .chain(about_y(90.0))
+                .collect(),
+            ..Default::default()
+        };
+        assert_near(action.travel_at(10.5).1.unwrap(), about_y(45.0), "half a second in");
+        assert_near(action.travel_at(9.0).1.unwrap(), IDENTITY, "before the start");
+    }
+}
+
+#[cfg(test)]
 mod grid_clearance_tests {
     use super::{DEFAULT_CLEARANCE, get_clearance};
 
