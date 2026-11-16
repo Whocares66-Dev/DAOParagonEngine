@@ -3814,7 +3814,9 @@ mod tests {
     }
 
     /// The reply an ambient `Advance` (0x007F1910) takes itself is spoken as a chosen one is (0x007F1983): marked, its
-    /// action run with the conversation's ambient flag set in the globals, its NPC child answered.
+    /// action run with the conversation's ambient flag (+0x35) set in the globals (`RunAction` 0x007EEE00), its NPC child
+    /// answered. The children's conditions then set the globals again from each child's own line (0x007F04CA), so the
+    /// action's flag is seen where the reply has no child to search.
     #[test]
     fn advance_0x007f1910_ambient_marks_and_runs_the_reply_it_takes() {
         let mut world = World::default();
@@ -3830,7 +3832,29 @@ mod tests {
         assert_eq!(next, Some(2));
         assert_eq!(once, HashSet::from([1]));
         assert_eq!(scripts.ran, ["yes"]);
-        assert!(world.conversation_globals.ambient);
+
+        let mut world = World::default();
+        let r = L {
+            action: scripted("yes"),
+            ..reply(&[])
+        };
+        let lines = vec![Some(npc(&[1])), Some(r)];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            0,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            None,
+            true,
+        );
+        assert_eq!(next, None, "no NPC child");
+        assert!(
+            world.conversation_globals.ambient,
+            "the action ran with the conversation's ambient flag"
+        );
     }
 
     /// A reply taken is recorded as spoken (0x007F1700 for Visibility 2, by its text; 0x007F1640 for Visibility 1, by its
