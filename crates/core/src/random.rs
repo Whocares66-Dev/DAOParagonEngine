@@ -480,6 +480,51 @@ mod tests {
         }
     }
 
+    /// `RandomBelow(n)` (0x0053DF70) steps the shared state at 0x00C31994 once a call, `state * 0x343FD + 0x269EC3` wrapping
+    /// (0x0053DF75 to 0x0053DF80), from 0 at launch, and answers the new state's bits 16 to 30 modulo n, unsigned (`DIV` at
+    /// 0x0053DF8F): call after call, the exe's sequence, whatever n each call is given.
+    #[test]
+    fn random_below_0x0053df70_steps_the_shared_state_and_takes_bits_16_to_30_modulo_n() {
+        let mut r = Randoms::default();
+        let mut state = 0u32;
+        for i in 0..1000u32 {
+            let n = [1, 2, 7, 100, 1000, 32767, 32768, u32::MAX][(i % 8) as usize];
+            state = state.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
+            let draw = (state >> LCG_SHIFT) & LCG_MASK;
+            assert_eq!(r.random_below(n), draw % n);
+        }
+    }
+
+    /// The answer is always below n; for n above 32767 it is the 15-bit draw itself (38, then 7719, from launch); n of 1
+    /// answers 0 but still steps the stream.
+    #[test]
+    fn random_below_0x0053df70_is_below_n_and_the_draw_itself_past_15_bits() {
+        let mut r = Randoms::default();
+        assert_eq!(r.random_below(32_768), 38);
+        assert_eq!(r.random_below(u32::MAX), 7719);
+        let mut one = Randoms::default();
+        assert_eq!(one.random_below(1), 0);
+        assert_eq!(one.random_below(100_000), 7719);
+        let mut s = Randoms::default();
+        for n in 1..2000u32 {
+            assert!(s.random_below(n) < n);
+        }
+    }
+
+    /// A roll of 100, as `ReactToCreatureInTheWay` (0x007A3A20) and `LookAt::Update` (0x006CAD80) draw it, gives every
+    /// number from 0 to 99 and nothing else.
+    #[test]
+    fn random_below_0x0053df70_a_roll_of_100_covers_0_to_99() {
+        let mut r = Randoms::default();
+        let mut seen = [false; 100];
+        for _ in 0..100_000 {
+            let v = r.random_below(100);
+            assert!(v < 100, "{v}");
+            seen[v as usize] = true;
+        }
+        assert!(seen.iter().all(|&s| s));
+    }
+
     /// The shared stream is not `RandomFloat`'s (0x00C349AC) nor the look-at's (0x00C35780): drawing those leaves
     /// `RandomUnitFloat`'s sequence where it was.
     #[test]
