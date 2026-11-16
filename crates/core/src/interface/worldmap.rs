@@ -3360,6 +3360,96 @@ mod tests {
         assert_eq!(route_between(&["a", "b"], &other, 0, 1), points(&[(2, 0)]));
     }
 
+    /// `MapPathSearch::RelaxNeighbours` 0x007C6480 opens a new neighbour at the pin's distance plus the trail's cost
+    /// (0x007C6548-0x007C654D): searched from `c`, `b` is at 3 and `a` by `b` at 5, more than `a`'s own trail to `c` (4), so
+    /// the route keeps that trail. Were the cost alone the distance, `a` by `b` (2) would win.
+    #[test]
+    fn relax_neighbours_0x007c6480_opens_a_neighbour_at_the_distance_plus_the_cost() {
+        let trails: [(&str, &str, &[(i32, i32)]); 3] = [
+            ("a", "b", &[(1, 0), (1, 1)]),
+            ("b", "c", &[(2, 0), (2, 1), (2, 2)]),
+            ("a", "c", &[(3, 0), (3, 1), (3, 2), (3, 3)]),
+        ];
+        assert_eq!(
+            route_between(&["a", "b", "c"], &trails, 0, 2),
+            points(&[(3, 0), (3, 1), (3, 2), (3, 3)])
+        );
+    }
+
+    /// 0x007C6480 skips a neighbour already done (`JNZ` at 0x007C6521): from `c`, the done `b` is not reopened by `c`'s
+    /// free trail, so `a`'s route still goes by `b` straight to `d`.
+    #[test]
+    fn relax_neighbours_0x007c6480_skips_a_done_neighbour() {
+        let trails: [(&str, &str, &[(i32, i32)]); 4] = [
+            ("d", "b", &[(1, 0)]),
+            ("d", "c", &[(2, 0)]),
+            ("b", "c", &[]),
+            ("a", "b", &[(3, 0)]),
+        ];
+        assert_eq!(
+            route_between(&["d", "b", "c", "a"], &trails, 3, 0),
+            points(&[(3, 0), (1, 0)])
+        );
+    }
+
+    /// 0x007C6480 leaves an open neighbour whose distance is no larger (`JNC` at 0x007C6593, unsigned >=): `a` reached at 2
+    /// by `b` first is not replaced by the equal 2 by `c`.
+    #[test]
+    fn relax_neighbours_0x007c6480_keeps_an_open_neighbour_on_a_tie() {
+        let trails: [(&str, &str, &[(i32, i32)]); 4] = [
+            ("b", "a", &[(10, 0)]),
+            ("c", "a", &[(20, 0)]),
+            ("d", "b", &[(11, 0)]),
+            ("d", "c", &[(21, 0)]),
+        ];
+        assert_eq!(
+            route_between(&["a", "b", "c", "d"], &trails, 0, 3),
+            points(&[(10, 0), (11, 0)])
+        );
+    }
+
+    /// 0x007C6480 replaces an open neighbour's distance by a strictly smaller one, with its previous pin and trail
+    /// (0x007C6599-0x007C65FE): `a`, opened at 6 by its own trail to `c`, takes 5 by `b`, and the route goes by `b`.
+    #[test]
+    fn relax_neighbours_0x007c6480_replaces_a_larger_distance() {
+        let direct: Vec<(i32, i32)> = (0..6).map(|i| (3, i)).collect();
+        let trails: [(&str, &str, &[(i32, i32)]); 3] = [
+            ("a", "b", &[(1, 0), (1, 1)]),
+            ("b", "c", &[(2, 0), (2, 1), (2, 2)]),
+            ("a", "c", &direct),
+        ];
+        assert_eq!(
+            route_between(&["a", "b", "c"], &trails, 0, 2),
+            points(&[(1, 0), (1, 1), (2, 0), (2, 1), (2, 2)])
+        );
+    }
+
+    /// 0x007C6480 records the pin relaxed from as the neighbour's previous (+0x48, 0x007C65BA) and the connection's trail
+    /// (+0x58, 0x007C65FE): the route walks back pin by pin along those trails, each forward from the end it is walked from
+    /// or reversed.
+    #[test]
+    fn relax_neighbours_0x007c6480_records_the_previous_pin_and_the_trail() {
+        let trails: [(&str, &str, &[(i32, i32)]); 3] = [
+            ("a", "b", &[(1, 0)]),
+            ("c", "b", &[(2, 0), (2, 1)]),
+            ("c", "d", &[(3, 0)]),
+        ];
+        assert_eq!(
+            route_between(&["a", "b", "c", "d"], &trails, 0, 3),
+            points(&[(1, 0), (2, 1), (2, 0), (3, 0)])
+        );
+    }
+
+    /// 0x007C6480 relaxes the connections in their stored order (0x007C64E2-0x007C664E): of two trails of equal cost from
+    /// the destination to the start, whichever way each is drawn, the first in the file is the one walked.
+    #[test]
+    fn relax_neighbours_0x007c6480_relaxes_in_the_stored_order() {
+        let one: [(&str, &str, &[(i32, i32)]); 2] = [("b", "a", &[(1, 0), (1, 1)]), ("a", "b", &[(2, 0), (2, 1)])];
+        assert_eq!(route_between(&["a", "b"], &one, 0, 1), points(&[(1, 1), (1, 0)]));
+        let other: [(&str, &str, &[(i32, i32)]); 2] = [("a", "b", &[(2, 0), (2, 1)]), ("b", "a", &[(1, 0), (1, 1)])];
+        assert_eq!(route_between(&["a", "b"], &other, 0, 1), points(&[(2, 0), (2, 1)]));
+    }
+
     /// 0x007C57E0: the open pin of the lowest cost is taken (a later one replaces the best only for a strictly lower cost,
     /// 0x007C5877): the search from `d` takes `c` (5) before `a` (11, by `b`), and `a` is then reached by `c` (6). Taking
     /// the first open pin instead would take `a` by `b`.
