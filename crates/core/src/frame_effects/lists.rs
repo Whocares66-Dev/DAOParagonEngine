@@ -619,6 +619,12 @@ impl<F: EffectFiles> FrameEffects<F> {
     /// The area's row of areadata.gda over its list's da_hsvmatrix, where it has one (0x0067AFD0): an area's list without
     /// one has no matrix and no curve drawn. The matrix is the first of the list named so in any case (`Find` 0x00456CA0
     /// at 0x0067B03E); each value goes by `SetFloatParameter` 0x0067A1D0, the resource named exactly and set at once.
+    ///
+    /// Left: a row giving some of the four values and not the others (each `GetFloat` is tested alone, 0x0067B0C8 and
+    /// after), since a row of areadata.gda has every column and is read whole; the null list (0x0067B019), which
+    /// `CCArea::Load` 0x0068B1B0 never has and is here an empty list with no matrix; a resource of the name that is not
+    /// a float (0x0067A22F), the four being floats of the program; and the row's curve name kept at +0x6B8
+    /// (0x0067B08C), which is `set_current_frame_effects_curve`'s.
     pub fn apply_grade(&mut self, grade: Option<&Grade>) {
         let Some(grade) = grade else { return };
         if let Some(matrix) = self.find_area("da_hsvmatrix") {
