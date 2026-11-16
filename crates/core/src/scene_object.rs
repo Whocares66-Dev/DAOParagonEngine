@@ -169,7 +169,8 @@ impl ObjectFlags {
 
     /// `Animation::AnimationTask::Execute` (0x008154D0): one frame of the object's animation. The delta is the object's
     /// [`frame_delta`] (the clock its flag word picks, 0x008154E5..0x008154FE, times its speed, the `FMUL` at 0x00815500),
-    /// kept as a double and handed to every phase of the object's slot +0x64. The tree weights and the controllers run
+    /// the same one delta handed to every phase of the object's slot +0x64 (the exe keeps it a double, the spill at
+    /// 0x0081550E; here it is the float [`frame_delta`] gives, as Paragon's clocks are floats). The tree weights and the controllers run
     /// always; the clip lists, the pose and the bounds only when the object [`Self::is_visible`] (slot 0x94) or, when it
     /// is not, [`Self::take_new_or_swapped_flag`] (slot 0x98) says yes, so the new-or-swapped flag is taken only from an
     /// object unseen (the `JNZ` at 0x00815544 passes over the take); the closing phase runs always.
