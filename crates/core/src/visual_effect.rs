@@ -1263,13 +1263,14 @@ mod tests {
         assert!(!same_turn(v, turn(1.0 + (0.21 - 1.0) * 0.3)), "{v:?}");
     }
 
-    /// A weight of 0 is a share of 0 (0x008111A5): the accumulated rotation and its total stay as they were.
+    /// A weight of 0 on a total above 0 is a share of 0 (0x008111A5): the accumulated rotation stays as it was. The
+    /// rotation controller drops such an entry before the step, so this is the tree's step of a rotation channel.
     #[test]
     fn accumulate_weighted_rotation_0x00811130_at_weight_0_changes_nothing() {
-        let v = update_rotation_controller(turn(2.0), [(turn(0.4), 1.0), (turn(2.5), 0.0)], no_turns());
-        assert!(same_turn(v, turn(0.4)), "{v:?}");
-        let v = update_rotation_controller(turn(1.0), [(turn(0.2), 0.25), (turn(1.5), 0.0)], no_turns());
-        assert!(same_turn(v, turn(0.8)), "{v:?}");
+        let v = blend_value(tag::ROTATION, turn(0.4).to_array(), turn(2.5).to_array(), 1.0, 0.0);
+        assert!(same_turn(Quat::from_array(v), turn(0.4)), "{v:?}");
+        let v = blend_value(tag::ROTATION, turn(0.2).to_array(), turn(1.5).to_array(), 0.25, 0.0);
+        assert!(same_turn(Quat::from_array(v), turn(0.2)), "{v:?}");
     }
 
     /// Each additive entry above 0 turns the rotation on its left by its key from no turn by its weight, after the
