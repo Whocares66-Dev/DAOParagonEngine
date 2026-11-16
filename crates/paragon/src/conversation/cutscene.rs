@@ -915,13 +915,8 @@ impl Playing {
                 Started::Movie(a, n) => {
                     let x = &self.cut.actors[a].actions[n];
                     if !x.movie.is_empty() {
-                        let name = if x.movie.contains('.') {
-                            x.movie.clone()
-                        } else {
-                            format!("{}.bik", x.movie)
-                        };
                         self.movie_requests.push(crate::ui::video::Request {
-                            name,
+                            name: rules::action_play_movie(&x.movie),
                             origin: crate::ui::video::Origin::Cutscene,
                         });
                     }

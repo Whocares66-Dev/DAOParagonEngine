@@ -59,6 +59,7 @@ pub mod step;
 // 0x007e26e0 CutscenePlayer::CutscenePlayer
 // 0x007e2a70 CutscenePlayer::CutscenePlayer
 // 0x007e36b0 EC::Cutscene::Actor::Bind
+// 0x007dcf20 EC::Cutscene::Actor::ActionPlayMovie::ActionPlayMovie
 
 use crate::math::{Quat, Vec2, Vec3};
 
@@ -1132,6 +1133,26 @@ pub fn link_offset(
 /// seen only on the frames before its length. Reset and the destructor detach too.
 pub fn link_attached(start: f32, stop: f32, t_local: f32) -> bool {
     t_local < stop - start
+}
+
+/// The extension a movie action's name takes when it has none (the wide string at 0x00B235F8, PUSH at 0x007DCFBC).
+pub const MOVIE_EXTENSION: &str = ".bik";
+
+/// `EC::Cutscene::Actor::ActionPlayMovie::ActionPlayMovie` (0x007DCF20): the name a movie action's player is asked for, from
+/// the file's field 5740 (0x166C, read at 0x007DCF8C..0x007DCFA8): as written where it holds a "." anywhere (`find('.')` at
+/// 0x007DCFB3, `JGE` at 0x007DCFBA), else with [`MOVIE_EXTENSION`] appended (0x007DCFC8..0x007DCFD5). The started byte
+/// (+0x44) begins clear (0x007DD031).
+///
+/// Left to the host: a name with no ":" is looked up among the folder sources (`ResolveFilePath` 0x004C5950, CALL at
+/// 0x007DCFFF), the host's install lookup; outside the seeking state (player +0x94 not 5, 0x007DD00D) the graphics' movie
+/// player (slot +0xC0) is handed the name ahead of the start (its slot 0, CALL at 0x007DD02D), which the host does as the
+/// movie starts.
+pub fn action_play_movie(movie: &str) -> String {
+    if movie.contains('.') {
+        movie.to_owned()
+    } else {
+        format!("{movie}{MOVIE_EXTENSION}")
+    }
 }
 
 /// What `ActionPlayMovie::Update` (0x007CE740) does in a step: nothing while the player seeks (state 5); the first step at or
@@ -3500,6 +3521,58 @@ mod tests {
             movie_step(false, true, 0.0, 0.1, 5.0),
             MovieStep::Advance,
             "not started again"
+        );
+    }
+
+    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: a name with an extension has a '.', so `find('.')` is at least 0 and
+    /// the `JGE` at 0x007DCFBA skips the append: the name is asked for as written.
+    #[test]
+    fn action_play_movie_0x007dcf20_keeps_a_name_with_an_extension() {
+        assert_eq!(action_play_movie("intro.bik"), "intro.bik");
+        assert_eq!(action_play_movie("intro.BIK"), "intro.BIK");
+        assert_eq!(action_play_movie("intro.wmv"), "intro.wmv");
+    }
+
+    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: `find('.', 0)` (0x007DCFB3) searches the whole name, so a '.' at its
+    /// start or in its middle also means nothing is appended.
+    #[test]
+    fn action_play_movie_0x007dcf20_counts_a_dot_anywhere() {
+        assert_eq!(action_play_movie("a.b_c"), "a.b_c");
+        assert_eq!(action_play_movie(".intro"), ".intro");
+        assert_eq!(action_play_movie("intro."), "intro.");
+    }
+
+    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: with no '.' (`find` below 0 at 0x007DCFBA), ".bik" (0x00B235F8) is
+    /// appended to the end (operator+ at 0x007DCFC8, assigned back at 0x007DCFD5).
+    #[test]
+    fn action_play_movie_0x007dcf20_appends_the_extension_to_a_bare_name() {
+        assert_eq!(action_play_movie("intro"), format!("intro{MOVIE_EXTENSION}"));
+        assert_eq!(MOVIE_EXTENSION, ".bik");
+    }
+
+    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: an empty name (the read's default at 0x00ADEF14) has no '.', so it
+    /// becomes the bare extension.
+    #[test]
+    fn action_play_movie_0x007dcf20_makes_an_empty_name_the_bare_extension() {
+        assert_eq!(action_play_movie(""), MOVIE_EXTENSION);
+    }
+
+    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20 clears the started byte (+0x44, 0x007DD031): an action that was just
+    /// made starts on its first run inside the window (`ActionPlayMovie::Update` 0x007CE740), unless the cut is seeking.
+    #[test]
+    fn action_play_movie_0x007dcf20_begins_not_started() {
+        assert_eq!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
+        assert_eq!(movie_step(true, false, 0.0, 0.1, 5.0), MovieStep::Nothing);
+    }
+
+    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20 writes nothing to +0x8: a movie action keeps the file's stop as
+    /// `Action::Action` 0x007DA530 read it, unlike a spoken line (0x007DC3EC).
+    #[test]
+    fn action_play_movie_0x007dcf20_keeps_the_files_stop() {
+        assert_eq!(action_speak_line(ActionKind::PlayMovie as u8, 5.0), 5.0);
+        assert_eq!(
+            action_speak_line(ActionKind::SpeakLine as u8, 5.0),
+            ACTION_SPEAK_LINE_STOP
         );
     }
 
