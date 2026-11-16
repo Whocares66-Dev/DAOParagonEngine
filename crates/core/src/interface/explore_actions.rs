@@ -2427,4 +2427,86 @@ mod explore_mode_tests {
             assert_eq!(w.party_state.selection, selection);
         }
     }
+
+    /// GameModeExplore::HandleMessage_PerformSecondaryActionOnTargetMessage 0x00713390 (0x007133AC, 0x007133BA): the selected
+    /// target's secondary kind is carried out: a hostile gives 4, so the selected member is ordered to attack it and has it
+    /// as its attack target.
+    #[test]
+    fn perform_secondary_action_on_target_0x00713390_attacks_a_hostile_target() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let foe = foe(&mut w, area);
+        secondary(&mut w, &Cursors::default(), foe);
+        let o = w.get(hero).unwrap();
+        assert!(
+            o.commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [foe]),
+            "the hero is ordered to attack"
+        );
+        assert_eq!(o.creature.attack_target, Some(foe));
+    }
+
+    /// 0x007133B4 `PUSH 0x1`: the secondary action on the target uses a placeable by its Action1, not its Action0.
+    #[test]
+    fn perform_secondary_action_on_target_0x00713390_uses_a_placeable_by_its_action1() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let chest = offering(&mut w, area, 5, 3);
+        secondary(&mut w, &Cursors::default(), chest);
+        let queued = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
+        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.objects, [chest]);
+        assert_eq!(queued.ints, [3]);
+    }
+
+    /// 0x007133AC calls GetSecondaryActionKind, which tests no stealth: a stealthed hostile still gives 4 and is attacked,
+    /// where the default action (0x00713350, the primary kind) does nothing.
+    #[test]
+    fn perform_secondary_action_on_target_0x00713390_takes_the_secondary_kind_so_stealth_does_not_bar_the_attack() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let foe = foe(&mut w, area);
+        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        primary(&mut w, foe);
+        assert!(
+            w.get(hero).unwrap().commands.is_empty(),
+            "the default action does nothing"
+        );
+        secondary(&mut w, &Cursors::default(), foe);
+        let o = w.get(hero).unwrap();
+        assert!(o.commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [foe]));
+        assert_eq!(o.creature.attack_target, Some(foe));
+    }
+
+    /// 0x007133A7 / 0x007133A9: no object under the selected id (-1, or one not in the world), nothing is done.
+    #[test]
+    fn perform_secondary_action_on_target_0x00713390_does_nothing_without_an_object() {
+        let (mut w, _) = controlled_world();
+        let hero = w.hero();
+        for id in [crate::OBJECT_INVALID, 0x0BAD_0004] {
+            secondary(&mut w, &Cursors::default(), id);
+            assert!(w.get(hero).unwrap().commands.is_empty());
+            assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+            assert_eq!(w.party_state.selection, [hero]);
+        }
+    }
+
+    /// 0x007133AC on a member of the party (kind -1, though it has a conversation) or the controlled creature (kind 0):
+    /// nothing is done, no order and the selection as it was.
+    #[test]
+    fn perform_secondary_action_on_target_0x00713390_does_nothing_on_a_member_or_the_controlled_creature() {
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let member = bystander(&mut w, area);
+        restore_follower_state(&mut w, member, 1);
+        let host = Cursors { talkers: vec![member] };
+        let selection = w.party_state.selection.clone();
+        let queued = |w: &crate::World, c: u32| w.get(c).unwrap().commands.len();
+        let before = (queued(&w, hero), queued(&w, member));
+        for target in [member, hero] {
+            secondary(&mut w, &host, target);
+            assert_eq!((queued(&w, hero), queued(&w, member)), before, "{target}");
+            assert_eq!(w.get(member).unwrap().creature.attack_target, None);
+            assert_eq!(w.party_state.selection, selection);
+        }
+    }
 }
