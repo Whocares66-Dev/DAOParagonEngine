@@ -1912,6 +1912,73 @@ mod tests {
         }
     }
 
+    /// CutscenePlayer::Skip 0x007CD0F0 clears bit 1 of +0x99 (AND 0xFD at 0x007CD0F3) whatever the times are.
+    #[test]
+    fn skip_always_clears_flag_bit_1() {
+        for (start, now) in [(0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (f32::NAN, 1.0)] {
+            assert!(skip(start, now).clear_flag_bit_1, "{start} {now}");
+        }
+    }
+
+    /// CutscenePlayer::Skip 0x007CD0F0 writes the ending state (7) at 0x007CD0FD whatever the times are.
+    #[test]
+    fn skip_always_sets_the_ending_state() {
+        for (start, now) in [(0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (1.0, f32::NAN)] {
+            assert_eq!(skip(start, now).state, STATE_ENDING, "{start} {now}");
+        }
+    }
+
+    /// CutscenePlayer::Skip 0x007CD0F0: a start before the time sets C0 alone, odd parity, so the skipped flag is set.
+    #[test]
+    fn skip_marks_skipped_when_the_start_is_before_the_time() {
+        assert!(skip(0.0, 1.0).set_skipped);
+        assert!(skip(-3.0, 0.0).set_skipped);
+    }
+
+    /// CutscenePlayer::Skip 0x007CD0F0: a start equal to the time sets C3 alone, odd parity, so the skipped flag is set.
+    #[test]
+    fn skip_marks_skipped_when_the_start_is_the_time() {
+        assert!(skip(1.0, 1.0).set_skipped);
+        assert!(skip(0.0, 0.0).set_skipped);
+    }
+
+    /// CutscenePlayer::Skip 0x007CD0F0: a start after the time sets neither bit, so JP at 0x007CD10E jumps past the flag.
+    #[test]
+    fn skip_leaves_skipped_when_the_start_is_after_the_time() {
+        assert!(!skip(2.0, 1.0).set_skipped);
+        assert!(!skip(0.001, 0.0).set_skipped);
+    }
+
+    /// CutscenePlayer::Skip 0x007CD0F0: an unordered compare sets C0 and C3, even parity, so a NaN time leaves the flag.
+    #[test]
+    fn skip_leaves_skipped_when_a_time_is_nan() {
+        assert!(!skip(f32::NAN, 1.0).set_skipped);
+        assert!(!skip(1.0, f32::NAN).set_skipped);
+        assert!(!skip(f32::NAN, f32::NAN).set_skipped);
+    }
+
+    /// CutscenePlayer::Skip 0x007CD0F0 only ever stores 1 at +0x119 (0x007CD110): the untaken path writes nothing, so the whole
+    /// effect of a skip past the time is the flag bit and the state, with no skipped flag to write.
+    #[test]
+    fn skip_never_clears_the_skipped_flag() {
+        assert_eq!(
+            skip(2.0, 1.0),
+            SkipEffect {
+                clear_flag_bit_1: true,
+                state: STATE_ENDING,
+                set_skipped: false,
+            }
+        );
+        assert_eq!(
+            skip(1.0, 2.0),
+            SkipEffect {
+                clear_flag_bit_1: true,
+                state: STATE_ENDING,
+                set_skipped: true,
+            }
+        );
+    }
+
     /// IsPointInBounds 0x0068CCF0 returns 1 at 0x0068CD3A when the point is strictly inside on both axes.
     #[test]
     fn is_point_in_bounds_holds_a_point_strictly_inside() {
