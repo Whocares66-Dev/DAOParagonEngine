@@ -1692,13 +1692,19 @@ impl View {
 /// - only while a member is on the screen (`PartyInView` 0x00770230): `PlayerPan` (0x007703F0) when the player pans, which
 ///   holds the view against the creature's move and keeps the result when the moved camera still shows a member, or drops
 ///   the frame's pan and starts a grab again at the cursor ([`Camera::pan_cursor`]); otherwise `KeepInView` (0x00770BB0,
-///   [`View::keeps_still`]). Left of `PlayerPan`: the no-drag point's value (the ints at 0x00BF4D84 and 0x00BF4D88) is
+///   [`View::keeps_in_view`]). Left of `PlayerPan`: the no-drag point's value (the ints at 0x00BF4D84 and 0x00BF4D88) is
 ///   data its code does not give, so a refused pan with no cursor (the device's -1, -1) leaves no grab here, and an
 ///   anchor that happened to equal the point is not told from none; the scene camera being null (0x0077044B), which
 ///   the area's camera never is while `TacticalStep` runs; and the w lanes (+0xFC, +0x10C) the `MOVAPS` at 0x0077072F
 ///   and 0x0077073B also write, which nothing reads.
-///   Then the pan is no longer than the creature's distance from where the focus was (0x00770DDB), so a creature walking
-///   toward a panned focus leaves the view where it is.
+///   `KeepInView` first ends a grab (0x00770BE6..0x00770C21), its drag staying in the pan. Then the pan, its height
+///   counted, is no longer than the creature's flat distance from where the focus was (0x00770DDB), so a creature walking
+///   toward a panned focus leaves the view where it is; a pan cut so loses its height (0x00770E52).
+///   Left of `KeepInView`: the z of the drag (+0xF8) it adds to the pan's height and zeroes (0x00770BF4, 0x00770C0A),
+///   a drag being the difference of two points of one horizontal plane ([`Camera::player_pan_drag`]), its z 0; the w
+///   lanes (+0x10C) its `ADDPS` and `MOVAPS` also write (0x00770BF7, 0x00770DD4, 0x00770E52), which nothing reads; and
+///   the empty element 0x00C37A84 for an index past the members' end (0x00770D68, 0x00770D8D), the index being under
+///   the list's size (0x00770DBD).
 ///
 ///   A pan is kept only if the moved camera is also clear of the level (`PanClearsLevel` 0x0076F420, #336): the camera's
 ///   place (+0x70) moved by the pan's change, a 0.25 m sphere there meeting nothing under 0x1024
@@ -4415,6 +4421,19 @@ mod tests {
         let game = keep_in_view_step(Camera {
             pan: Vec2::new(1.0, 0.0),
             grab: Some((GRAB_PIXEL, Vec2::new(0.5, 0.0))),
+            ..tactical_camera()
+        });
+        assert_eq!(game.grab, None);
+        assert_eq!(game.pan, Vec2::new(1.0, 0.0));
+    }
+
+    /// `KeepInView` 0x00770BB0 (0x00770BF7 before 0x00770E02): the cut measures the pan with the ended grab's drag folded
+    /// in: a held pan of nothing under a 3 m drag is cut to the 1 m way.
+    #[test]
+    fn keep_in_view_0x00770bb0_the_cut_measures_the_folded_drag() {
+        let game = keep_in_view_step(Camera {
+            pan: Vec2::new(3.0, 0.0),
+            grab: Some((GRAB_PIXEL, Vec2::ZERO)),
             ..tactical_camera()
         });
         assert_eq!(game.grab, None);
