@@ -399,10 +399,6 @@ pub fn map_view(
     if !screens_up {
         return;
     }
-    let area_tag = area
-        .and_then(|a| w.get(a))
-        .map(|a| a.tag.to_ascii_lowercase())
-        .unwrap_or_default();
     // The primary map the scripts set (`SetWorldMapPrimary`), its pins as the script world keeps them.
     let wm = &w.interface.world_map;
     if let Some(m) = wm.maps.get(&wm.primary) {
@@ -417,7 +413,8 @@ pub fn map_view(
             kind: m.kind,
             other: wm.maps.get(&wm.secondary).map(|s| s.kind),
             resource,
-            player_area: area_tag,
+            // The player pin's area (`PlayerLocation.AreaTag`), not the party's: the travel's source (#522).
+            player_area: wm.player_area(m),
             travel_status: wm.travel.state,
             before: m.before.clone(),
             after: m.after.clone(),

@@ -71,11 +71,8 @@ pub(crate) fn open(
     }
     let w = &world.0;
     let wm = &w.interface.world_map;
-    let player_area = w
-        .get(paragon_core::controlled(w))
-        .and_then(|c| w.get(c.area))
-        .map(|a| a.tag.to_ascii_lowercase())
-        .unwrap_or_default();
+    // The Fade map's player pin's area (`PlayerLocation.AreaTag`, `WorldMap::player_area`), not the party's area.
+    let player_area = map_for_fading(wm).map(|m| wm.player_area(m)).unwrap_or_default(); // 0x00701B3B
     let pins = map_for_fading(wm) // 0x00701B3B
         .map(|m| {
             m.pins

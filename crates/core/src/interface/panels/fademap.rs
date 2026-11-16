@@ -17,7 +17,7 @@ pub struct FadeMapView {
     pub pins: Vec<PinView>,
     /// Each pin's `LastState` (+0x98), by the pins' order.
     pub last_states: Vec<i32>,
-    /// The area the party is in (`PlayerLocation.AreaTag`).
+    /// The Fade map's player pin's area (`PlayerLocation.AreaTag`, [`crate::WorldMap::player_area`]).
     pub player_area: String,
 }
 

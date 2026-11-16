@@ -292,6 +292,19 @@ impl WorldMap {
             .flat_map(|m| m.pins.iter())
             .filter_map(|id| self.pins.get(id).map(|p| (*id, p)))
     }
+
+    /// A map's `PlayerLocation.AreaTag` as the movie reads it: `MapObject::MapObject` (0x007C89F0) registers `PlayerLocation`
+    /// on the map's player pin (+0x16C) and `MapLocation::MapLocation` (0x007F7AE0) registers the pin's `AreaTag` on its area
+    /// string (+0x158). So it is the player pin's area, the one `SetWorldMapPlayerLocation` or `SetPlayerLocationByArea` last
+    /// set, not the area the party is in: from an area no pin names (an interior: Arl Eamon's estate inside) it stays the
+    /// last pin's, and the travel's source (`GameModeController.AreaTransition <it> <index>`, then `FindPinByString`
+    /// 0x007C5E30) is a pin the scripts' target tables have a row for. Empty with no player pin.
+    pub fn player_area(&self, map: &Map) -> String {
+        self.pins
+            .get(&map.player)
+            .map(|p| p.def.area.clone())
+            .unwrap_or_default()
+    }
 }
 
 fn map_player(wm: &WorldMap, map: u32) -> u32 {
@@ -1149,6 +1162,19 @@ mod tests {
         let mut m = Machine::default();
         m.run(&script, &mut f).unwrap();
         m.stack().to_vec()
+    }
+
+    /// `PlayerLocation.AreaTag` (0x007C89F0 registers PlayerLocation on +0x16C, 0x007F7AE0 the pin's AreaTag on +0x158):
+    /// the player pin's area string, whatever area the party is in, and empty with no player pin (#522: from Arl Eamon's
+    /// estate inside, which no pin names, the source stays the estate's exterior pin, which the target table has a row for).
+    #[test]
+    fn player_location_area_tag_0x007c89f0_is_the_player_pins_area_not_the_partys() {
+        let (mut w, map, camp, _) = world();
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.player_area(&wm.maps[&map]), "");
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.player_area(&wm.maps[&map]), "camp");
     }
 
     #[test]

@@ -483,7 +483,8 @@ pub struct WorldMapView {
     pub other: Option<i32>,
     pub resource: String,
     pub pins: Vec<PinView>,
-    /// The area the party is in, which the player's marker is at.
+    /// The player pin's area (`PlayerLocation.AreaTag`, [`crate::WorldMap::player_area`]): the player's marker, and the
+    /// travel's source the movie sends.
     pub player_area: String,
     /// `GUITravelStatus`: the travel's state (0 none, 1 to a random encounter, 2 to the destination), which the movie observes
     /// to draw the route and animate it.
