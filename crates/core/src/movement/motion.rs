@@ -23,7 +23,8 @@ use crate::math::Vec2;
 
 /// The run blend (`ComputeRunBlend`, 0x00A69B50): 0 going backward, 1 in combat, else the speed over Game_RunSpeed once
 /// it is past Game_WalkSpeed and 0 below (a NaN speed too: the unordered compare, 0x00A69B7C), not clamped. The divisor is
-/// the run speed as it is (`FDIV [ECX + 0x34]`, 0x00A69B81), with no floor: apr_base's Game_RunSpeed is never 0.
+/// the run speed as it is (`FDIV [ECX + 0x34]`, 0x00A69B81), with no floor (the app loads no run speed of 0: it falls to
+/// the walk speed). The x87 stack slot the answer passes through (0x00A69B54..0x00A69B90) is the compiler's, not a rule.
 pub fn run_blend(speed: f32, walk_speed: f32, run_speed: f32, combat: bool, backward: bool) -> f32 {
     if backward {
         0.0
@@ -294,6 +295,7 @@ mod tests {
     #[test]
     fn run_blend_of_a_nan_speed_is_zero() {
         assert_eq!(run_blend(f32::NAN, 1.5, 4.0, false, false), 0.0);
+        assert_eq!(run_blend(2.0, f32::NAN, 4.0, false, false), 0.0);
     }
 
     /// 0x00A69B81: the run speed divides as it is, with no floor.
