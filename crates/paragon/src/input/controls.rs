@@ -185,15 +185,15 @@ impl Plugin for ControlsPlugin {
     }
 }
 
-/// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]): the controlled creature never picked. At most 15 times a second: the
-/// mode's update takes the frame off a countdown (+0x6E4) and calls it when that is below 0, setting it to 1/15 s (the float at
-/// 0x00B16148), or at every frame while an ability is aimed (0x0071302D..0x0071306A; lib-agent-2). Between runs the last answer
-/// stands, and so do the cursor shape's and the look-at hover's (their own dt is the frame's: INFERRED, that `UpdateCursorShape`
-/// is called every frame).
+/// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]): the controlled creature never picked. At most 15 times a second, as
+/// the mode's update's countdown lets it ([`paragon_core::input::cursor::PickCountdown`]: +0x6E4, 0x0071302D..0x007130A6),
+/// at every frame while an ability is aimed, and on the frame after one with no pointer in the window. Between runs the last
+/// answer stands, and so do the cursor shape's and the look-at hover's (their own dt is the frame's: INFERRED, that
+/// `UpdateCursorShape` is called every frame).
 pub fn update_cursor(
     time: Res<Time>,
     targeting: Res<crate::input::aim::AbilityTargeting>,
-    mut countdown: Local<f32>,
+    mut countdown: Local<paragon_core::input::cursor::PickCountdown>,
     pointer: Pointer,
     inputs: Res<crate::input::Inputs>,
     over: Res<crate::ui::hud::PointerOverGui>,
@@ -205,11 +205,11 @@ pub fn update_cursor(
     mut cache: ResMut<crate::scripting::ScriptCache>,
     mut under: ResMut<UnderCursor>,
 ) {
-    *countdown -= time.delta_secs();
-    if *countdown >= 0.0 && !targeting.is_in_targeting_mode() {
+    // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client area.
+    let pointer = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
+    if !countdown.explore_update(time.delta_secs(), targeting.is_in_targeting_mode(), pointer) {
         return;
     }
-    *countdown = 1.0 / 15.0;
     // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other creatures'
     // controllers). Read through the script functions, which borrow the world mutably; nothing in it changes.
     let controlled = paragon_core::controlled(&world.0);
@@ -228,7 +228,7 @@ pub fn update_cursor(
         // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), the window's
         // pixels as ints; a negative one casts nothing (0x0070B5C4). The point is -1 on both with the cursor held or out of
         // the client area (`OnWindowMessage` 0x00414970, `bindings::held_cursor_point`).
-        let (x, y) = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
+        let (x, y) = pointer;
         let (true, Some((camera, eye))) = (
             pointer.physical().is_some() && x >= 0 && y >= 0,
             cameras.iter().find(|(c, _)| c.is_active),

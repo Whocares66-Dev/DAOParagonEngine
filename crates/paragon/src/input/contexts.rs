@@ -339,6 +339,27 @@ mod tests {
         assert!(filtered(&app), "the 2 s are still left");
     }
 
+    /// `GameModeExplore::Update` (0x00712F90, 0x00712FD4 to 0x00713023): the filter's timer loses each frame's dt; while it is
+    /// above 0 the filter stays, and the frame that leaves it at 0 pops the group.
+    #[test]
+    fn game_mode_explore_update_0x00712f90_pops_the_filter_when_its_timer_runs_out() {
+        let mut app = app(GameMode::Cutscene);
+        enter(&mut app, GameMode::Explore);
+        assert!(filtered(&app));
+        let half = std::time::Duration::from_secs_f32(POST_CUTSCENE_FILTER_SECONDS / 2.0);
+        app.world_mut().resource_mut::<Time>().advance_by(half);
+        app.update();
+        assert!(filtered(&app), "half the time left");
+        app.world_mut().resource_mut::<Time>().advance_by(half);
+        app.update();
+        assert!(!filtered(&app), "at 0 the group is popped");
+        // Stored back at 0: a later frame, and a later entry from a mode not 4 or 5, push nothing.
+        app.update();
+        enter(&mut app, GameMode::Gui);
+        enter(&mut app, GameMode::Explore);
+        assert!(!filtered(&app));
+    }
+
     /// The enter pushes `TrainingTutorialMode` while a training is under way (0x0070EA6D), the session begun in another mode.
     #[test]
     fn game_mode_explore_enter_0x0070e820_pushes_the_training_group() {

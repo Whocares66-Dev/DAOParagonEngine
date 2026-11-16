@@ -181,6 +181,37 @@ impl Idle {
     }
 }
 
+/// The time between two cursor picks, seconds: the float 1/15 (0x3D888889) at 0x00B16148, which `GameModeExplore::Update`
+/// (0x00712F90) loads at 0x0071305C into the pick's countdown (+0x6E4) as it picks.
+pub const PICK_INTERVAL_SECONDS: f32 = 1.0 / 15.0;
+
+/// The pointer's position while it has none in the world (`AxisPair(CursorPosition)` -1 on both: the cursor held or out of the
+/// client area, `OnWindowMessage` 0x00414970), compared at 0x00713094 and 0x0071309A.
+pub const NO_POINTER: (i32, i32) = (-1, -1);
+
+/// The explore mode's countdown to its next cursor pick (`GameModeExplore` +0x6E4).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PickCountdown(f32);
+
+impl PickCountdown {
+    /// `GameModeExplore::Update` (0x00712F90, 0x0071302D to 0x007130A6): the frame `dt` is taken off the countdown; where it
+    /// is then below 0, or an ability is being aimed (`g_abilityTargeting`, 0x00713053), the cursor is picked (`UpdateCursor`
+    /// 0x0070F270 and `UpdateHighlightedObject` 0x0070D6E0) and the countdown set to [`PICK_INTERVAL_SECONDS`]. After it, with
+    /// the pointer at [`NO_POINTER`], the countdown is -1 (the float at 0x00AE2E00, 0x007130A6), so the next frame picks.
+    /// Answers whether this frame picks.
+    pub fn explore_update(&mut self, dt: f32, aiming: bool, pointer: (i32, i32)) -> bool {
+        self.0 -= dt;
+        let pick = self.0 < 0.0 || aiming;
+        if pick {
+            self.0 = PICK_INTERVAL_SECONDS;
+        }
+        if pointer == NO_POINTER {
+            self.0 = -1.0;
+        }
+        pick
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +387,71 @@ mod tests {
 
     fn s(v: &str) -> String {
         v.to_owned()
+    }
+
+    /// `GameModeExplore::Update` (0x00712F90, 0x0071302D to 0x00713071): the frame's dt is taken off the countdown; below 0 the
+    /// cursor is picked and the countdown is set to 1/15 s (0x00B16148); while it is 0 or more nothing is picked.
+    #[test]
+    fn game_mode_explore_update_0x00712f90_picks_once_the_countdown_runs_below_zero() {
+        let mut countdown = PickCountdown::default();
+        let pointer = (10, 20);
+        // From 0, any frame takes it below 0: the first frame picks.
+        assert!(countdown.explore_update(0.01, false, pointer));
+        // Now at the interval: frames adding up to less than it pick nothing.
+        assert!(!countdown.explore_update(PICK_INTERVAL_SECONDS / 2.0, false, pointer));
+        assert!(!countdown.explore_update(PICK_INTERVAL_SECONDS / 4.0, false, pointer));
+        // Left at exactly 0: not below it (`TEST AH, 0x5` / `JNP`, 0x0071304C), no pick.
+        let mut at_zero = PickCountdown::default();
+        assert!(!at_zero.explore_update(0.0, false, pointer));
+        // The rest of the interval and a little more: below 0, a pick, and the countdown back at the interval.
+        assert!(countdown.explore_update(PICK_INTERVAL_SECONDS / 2.0, false, pointer));
+        assert!(!countdown.explore_update(PICK_INTERVAL_SECONDS * 0.9, false, pointer));
+        assert!(countdown.explore_update(PICK_INTERVAL_SECONDS * 0.2, false, pointer));
+    }
+
+    /// 0x0071304E to 0x0071305A: while an ability is aimed (`g_abilityTargeting` not 0) the cursor is picked every frame, the
+    /// countdown being set back to the interval each time, so the frame after the aim ends does not pick.
+    #[test]
+    fn game_mode_explore_update_0x00712f90_picks_every_frame_while_an_ability_is_aimed() {
+        let mut countdown = PickCountdown::default();
+        let pointer = (10, 20);
+        assert!(countdown.explore_update(0.01, false, pointer));
+        for _ in 0..5 {
+            assert!(countdown.explore_update(0.001, true, pointer));
+        }
+        assert!(
+            !countdown.explore_update(0.001, false, pointer),
+            "set back to 1/15 s by the last aimed pick"
+        );
+    }
+
+    /// 0x00713094 to 0x007130A6: with the cursor position (input 0x2B) at -1 on both axes, the countdown is set to -1 after the
+    /// pick's test, so the next frame picks whatever its dt; at -1 on only one axis it is not.
+    #[test]
+    fn game_mode_explore_update_0x00712f90_a_pointer_at_minus_one_picks_the_next_frame() {
+        let mut countdown = PickCountdown::default();
+        assert!(countdown.explore_update(0.01, false, (10, 20)));
+        // This frame's test came first: within the interval, no pick now.
+        assert!(!countdown.explore_update(0.0, false, NO_POINTER));
+        // The next frame picks even with no time gone.
+        assert!(countdown.explore_update(0.0, false, (10, 20)));
+        assert!(!countdown.explore_update(0.0, false, (10, 20)));
+        // One axis at -1 only: the countdown stands.
+        assert!(!countdown.explore_update(0.0, false, (-1, 20)));
+        assert!(!countdown.explore_update(0.0, false, (10, -1)));
+        assert!(!countdown.explore_update(0.0, false, (10, 20)));
+    }
+
+    /// 0x00713045 to 0x0071304C: the compare with 0 is unordered for a NaN countdown and the parity jump takes it to the
+    /// targeting test: no pick unless an ability is aimed.
+    #[test]
+    fn game_mode_explore_update_0x00712f90_a_nan_countdown_does_not_pick() {
+        let mut countdown = PickCountdown::default();
+        assert!(!countdown.explore_update(f32::NAN, false, (10, 20)));
+        assert!(
+            countdown.explore_update(0.0, true, (10, 20)),
+            "the aim still picks, and sets the interval"
+        );
+        assert!(!countdown.explore_update(0.0, false, (10, 20)));
     }
 }

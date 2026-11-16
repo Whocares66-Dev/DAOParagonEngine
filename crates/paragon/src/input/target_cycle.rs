@@ -336,6 +336,39 @@ mod tests {
         assert_eq!(app.world().resource::<PendingTarget>().0, None);
     }
 
+    /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4): the controlled creature's attack target is stored as
+    /// the pending target (+0xBC) each frame it has one; with none (-1, the jump at 0x007130CF) the last one stays.
+    #[test]
+    fn game_mode_explore_update_0x00712f90_stores_the_controlled_creatures_attack_target() {
+        let mut world = paragon_core::World::default();
+        let hero = world.hero();
+        world.party_state.selection = vec![hero];
+        world.interface.game_mode = paragon_core::GameMode::Explore;
+        let mut app = App::new();
+        app.insert_resource(ScriptWorld(world))
+            .init_resource::<PendingTarget>()
+            .add_systems(Update, track_pending_target);
+        let set = |app: &mut App, target: Option<u32>| {
+            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            w.get_mut(hero).unwrap().creature.attack_target = target;
+        };
+        app.update();
+        assert_eq!(app.world().resource::<PendingTarget>().0, None);
+        set(&mut app, Some(9));
+        app.update();
+        assert_eq!(app.world().resource::<PendingTarget>().0, Some(9));
+        set(&mut app, Some(12));
+        app.update();
+        assert_eq!(app.world().resource::<PendingTarget>().0, Some(12));
+        set(&mut app, None);
+        app.update();
+        assert_eq!(
+            app.world().resource::<PendingTarget>().0,
+            Some(12),
+            "no attack target: the last one stays"
+        );
+    }
+
     /// `World::ObjectScreenX` (0x007C4EB0) keeps the projection's own x for a place behind the camera (the in-front flag
     /// is never read, 0x007C4F1F): the shared projection answers it, where Bevy's viewport projection refused it.
     #[test]

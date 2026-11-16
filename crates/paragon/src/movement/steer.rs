@@ -323,4 +323,28 @@ mod tests {
         assert_eq!(app.world().get::<Walker>(controlled).unwrap().motion, Motion::Stopping);
         assert_eq!(app.world().get::<Walker>(other).unwrap().motion, Motion::Moving);
     }
+
+    /// `GameModeExplore::Update` (0x00712F90, 0x0071314E and 0x00713155): `UpdatePlayerSteering` runs only while the
+    /// `CClientExoApp` byte +0x100, the world clocks stopped, is 0: with the world held the controlled creature's drive is left
+    /// as it is, and once the world goes on the steering runs and stops it.
+    #[test]
+    fn game_mode_explore_update_0x00712f90_runs_no_steering_while_the_world_is_held() {
+        let mut app = app();
+        let controlled = app
+            .world_mut()
+            .spawn((Transform::default(), driven_walker(), Controlled))
+            .id();
+        app.world_mut()
+            .resource_mut::<crate::scripting::ScriptWorld>()
+            .0
+            .set_held(true);
+        app.update();
+        assert_eq!(app.world().get::<Walker>(controlled).unwrap().motion, Motion::Moving);
+        app.world_mut()
+            .resource_mut::<crate::scripting::ScriptWorld>()
+            .0
+            .set_held(false);
+        app.update();
+        assert_eq!(app.world().get::<Walker>(controlled).unwrap().motion, Motion::Stopping);
+    }
 }
