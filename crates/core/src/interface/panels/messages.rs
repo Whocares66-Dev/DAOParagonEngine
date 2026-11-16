@@ -1597,4 +1597,63 @@ mod tests {
         assert_eq!(find(name_of(&sent)).unwrap().name, "SetCursorMessage");
         assert_eq!(set_cursor_name(&sent).as_deref(), Some("hand2"));
     }
+
+    fn stop_dragging(values: &[Value]) -> String {
+        let mut all = vec![Value::String("GUI.StopDragging".into())];
+        all.extend_from_slice(values);
+        from_values(&all).unwrap()
+    }
+
+    /// `Messages::GFxValueDataStream::ReadBool` 0x005270F0 gives a Boolean's own byte (0x005270FE, 0x00527106): true reads 1,
+    /// false 0.
+    #[test]
+    fn read_bool_0x005270f0_reads_a_booleans_byte() {
+        assert_eq!(stop_dragging(&[Value::Bool(true)]), "GUI.StopDragging 1");
+        assert_eq!(stop_dragging(&[Value::Bool(false)]), "GUI.StopDragging 0");
+    }
+
+    /// 0x005270F0 tests no type: a number gives its payload's first byte (+8, 0x005270FE), the low byte of the double's bits,
+    /// not its truth.
+    #[test]
+    fn read_bool_0x005270f0_takes_a_numbers_low_byte() {
+        // 1.0 is 0x3FF0000000000000: its low byte is 0.
+        assert_eq!(stop_dragging(&[Value::Number(1.0)]), "GUI.StopDragging 0");
+        assert_eq!(stop_dragging(&[Value::Number(f64::from_bits(1))]), "GUI.StopDragging 1");
+        assert_eq!(
+            stop_dragging(&[Value::Number(f64::from_bits(0x1FF))]),
+            "GUI.StopDragging 255"
+        );
+        assert_eq!(stop_dragging(&[Value::Number(0.0)]), "GUI.StopDragging 0");
+    }
+
+    /// 0x005270F0 consumes one value a read (0x00527108): two bool fields with an unsigned between take the first, second and
+    /// third values in order, and a value past them is read by none.
+    #[test]
+    fn read_bool_0x005270f0_takes_one_value_a_field_in_order() {
+        let sent = from_values(&[
+            Value::String("GUI.ShowInventoryGUI".into()),
+            Value::Bool(false),
+            Value::Number(5.0),
+            Value::Bool(true),
+            Value::Bool(false),
+        ])
+        .unwrap();
+        assert_eq!(sent, "GUI.ShowInventoryGUI 0 5 1");
+        let sent = from_values(&[
+            Value::String("GUI.ShowContainerGUI".into()),
+            Value::Number(3.0),
+            Value::Bool(true),
+        ])
+        .unwrap();
+        assert_eq!(sent, "GUI.ShowContainerGUI 3 1");
+    }
+
+    /// 0x005270F0 past the last value (JNC 0x005270F6) writes nothing and moves nothing: the field keeps its default and the
+    /// text carries no value for it.
+    #[test]
+    fn read_bool_0x005270f0_past_the_last_value_leaves_the_field() {
+        assert_eq!(stop_dragging(&[]), "GUI.StopDragging");
+        let sent = from_values(&[Value::String("GUI.ShowInventoryGUI".into()), Value::Bool(true)]).unwrap();
+        assert_eq!(sent, "GUI.ShowInventoryGUI 1");
+    }
 }
