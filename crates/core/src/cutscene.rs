@@ -3526,6 +3526,84 @@ mod cutscene_tests {
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "c", 6.0), None);
     }
 
+    /// FindActorJumpedToPlaceAt 0x007D0360: the tag is matched exactly (std::operator== at 0x007D041A); a tag differing in case,
+    /// by a space or as a prefix picks no actor.
+    #[test]
+    fn find_actor_jumped_to_place_at_matches_the_tag_exactly() {
+        use crate::cutscene::find_actor_jumped_to_place_at;
+        let jumps = vec![
+            vec![("Place", 0.0, 4.0)],
+            vec![("place ", 0.0, 5.0), ("Plac", 0.0, 6.0)],
+        ];
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "Place", 1.0), Some(0));
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "place", 1.0), None);
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "Pla", 1.0), None);
+    }
+
+    /// FindActorJumpedToPlaceAt 0x007D0360: an action counts from its start on (start <= time, the FCOMPP at 0x007D042A takes
+    /// equality), and still counts after its own stop; a start of NaN never counts.
+    #[test]
+    fn find_actor_jumped_to_place_at_counts_an_action_from_its_start_and_past_its_stop() {
+        use crate::cutscene::find_actor_jumped_to_place_at;
+        let jumps = vec![vec![("a", 2.0, 3.0)]];
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 2.0), Some(0));
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.5), None);
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 100.0), Some(0));
+        let nan = vec![vec![("a", f32::NAN, 3.0)]];
+        assert_eq!(find_actor_jumped_to_place_at(&nan, "a", 100.0), None);
+    }
+
+    /// FindActorJumpedToPlaceAt 0x007D0360: the best stop starts at 0 (0x007D0363), so an action stopping before 0 never counts and
+    /// one stopping at 0 does; a later stop replaces an earlier one whatever the list order.
+    #[test]
+    fn find_actor_jumped_to_place_at_takes_the_latest_stop_from_zero() {
+        use crate::cutscene::find_actor_jumped_to_place_at;
+        assert_eq!(
+            find_actor_jumped_to_place_at(&[vec![("a", -5.0, -1.0)]], "a", 0.0),
+            None
+        );
+        assert_eq!(
+            find_actor_jumped_to_place_at(&[vec![("a", -5.0, 0.0)]], "a", 0.0),
+            Some(0)
+        );
+        let jumps = vec![vec![("a", 0.0, 8.0)], vec![("a", 0.0, 2.0)]];
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.0), Some(0));
+    }
+
+    /// FindActorJumpedToPlaceAt 0x007D0360: a stop equal to the best so far replaces it (best <= stop at 0x007D043A), so of tied
+    /// actors the later in the list wins, and a later action of an earlier actor taking the tie back wins again.
+    #[test]
+    fn find_actor_jumped_to_place_at_gives_a_tie_to_the_later() {
+        use crate::cutscene::find_actor_jumped_to_place_at;
+        let jumps = vec![vec![("a", 0.0, 5.0)], vec![("a", 0.0, 5.0)], vec![("a", 0.0, 4.0)]];
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.0), Some(1));
+        let within = vec![
+            vec![("a", 0.0, 5.0)],
+            vec![("a", 0.0, 5.0)],
+            vec![("b", 0.0, 9.0), ("a", 0.0, 5.0)],
+        ];
+        assert_eq!(find_actor_jumped_to_place_at(&within, "a", 1.0), Some(2));
+    }
+
+    /// FindActorJumpedToPlaceAt 0x007D0360: with no actor, or no action of the tag begun, it answers none (local_c starts null at
+    /// 0x007D0371).
+    #[test]
+    fn find_actor_jumped_to_place_at_answers_none_when_nothing_counts() {
+        use crate::cutscene::find_actor_jumped_to_place_at;
+        assert_eq!(find_actor_jumped_to_place_at(&[], "a", 1.0), None);
+        assert_eq!(find_actor_jumped_to_place_at(&[vec![], vec![]], "a", 1.0), None);
+        assert_eq!(find_actor_jumped_to_place_at(&[vec![("a", 2.0, 9.0)]], "a", 1.0), None);
+    }
+
+    /// FindActorJumpedToPlaceAt 0x007D0360: the answer is the actor's position in the list it is given (the player's list at
+    /// +0x1CC), an actor with no matching action keeping its place.
+    #[test]
+    fn find_actor_jumped_to_place_at_answers_the_position_in_the_list() {
+        use crate::cutscene::find_actor_jumped_to_place_at;
+        let jumps = vec![vec![], vec![("b", 0.0, 7.0)], vec![], vec![("a", 0.0, 1.0)]];
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.0), Some(3));
+    }
+
     /// ApplyLookAtPitch 0x007DE220 (0x007DE35C..0x007DE439): the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d being its
     /// z less place A's; its turn is multiplied by the pitch atan(vertical / horizontal) about its own X axis.
     #[test]
