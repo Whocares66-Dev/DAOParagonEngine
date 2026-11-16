@@ -167,6 +167,8 @@ fn copy_figure(
 struct View {
     made: Option<Made>,
     clone: Option<Copied>,
+    /// The page whose paperdoll is up: another page shown is a paperdoll made anew.
+    page: Option<Screen>,
 }
 
 struct Made {
@@ -200,7 +202,7 @@ struct Figures<'w, 's> {
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rigs: Query<'w, 's, &'static mut Transform, With<Rig>>,
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
-    world: Res<'w, crate::scripting::ScriptWorld>,
+    world: ResMut<'w, crate::scripting::ScriptWorld>,
     install: Res<'w, crate::world::level::Install>,
 }
 
@@ -210,15 +212,27 @@ fn paperdoll(
     mut view: ResMut<View>,
     mut images: ResMut<Assets<Image>>,
     mut characters: ResMut<Assets<DaoCharacter>>,
-    stage: Res<crate::ui::stage::Stage>,
+    mut stage: ResMut<crate::ui::stage::Stage>,
     target: Res<FigureTarget>,
-    figures: Figures,
+    mut figures: Figures,
 ) {
-    let (page, member) = {
+    let (screen, member) = {
         let tree = tree.0.lock().unwrap();
         let page = tree.front_end == 2 && matches!(tree.screen, Screen::Inventory | Screen::CharacterRecord);
-        (page, tree.members.get(tree.selected).map(|m| m.id).filter(|_| page))
+        (
+            page.then_some(tree.screen),
+            tree.members.get(tree.selected).map(|m| m.id).filter(|_| page),
+        )
     };
+    let page = screen.is_some();
+    if view.page != screen {
+        view.page = screen;
+        // The page's `OnShow` (the inventory's 0x00731280, the record's 0x0073C1D0) makes its paperdoll anew (0x007BFE10).
+        if page {
+            let world = &mut figures.world;
+            stage.construct(|| world.0.random.crt_rand());
+        }
+    }
     if !page {
         // No page with a paperdoll up: nothing is kept (the record's Close 0x0073BF30 deletes its paperdoll and its show 0x0073C1D0
         // makes it anew; `UpdatePaperdoll` 0x0073BF60, the per-frame `GUIPaperdoll::Update`, is this system's frame).

@@ -70,12 +70,11 @@ pub struct Stage {
 /// Made as the exe's `GUIPaperdoll` is (0x007BFE10), its first twitch's wait drawn from the world's C runtime `rand`.
 impl FromWorld for Stage {
     fn from_world(world: &mut World) -> Self {
-        let (at, orientation) = waypoint(MARK, MARK_TURN);
         let mut script = world.resource_mut::<ScriptWorld>();
-        let doll = paragon_core::gui_paperdoll::Paperdoll::new(at, orientation, || script.0.random.crt_rand());
+        let doll = paragon_core::gui_paperdoll::Paperdoll::new(|| script.0.random.crt_rand());
         Self {
-            first: doll.orientation,
             doll,
+            first: paragon_core::math::Quat::IDENTITY,
             was_open: false,
             twitching: None,
         }
@@ -97,6 +96,16 @@ impl std::ops::DerefMut for Stage {
 }
 
 impl Stage {
+    /// A screen with a paperdoll shows: the screen's `OnShow` makes its paperdoll anew (0x007BFE10, from creation's
+    /// 0x007354D0, the inventory's 0x00731280 and the record's 0x0073C1D0; one is up at a time), its first twitch's
+    /// wait drawn from `rand`. Its turn is read against none ([`Stage::yaw`] from the identity), so the book's figure
+    /// stands at the constructor's turn until it is turned.
+    pub fn construct(&mut self, rand: impl FnMut() -> u32) {
+        self.doll = paragon_core::gui_paperdoll::Paperdoll::new(rand);
+        self.first = paragon_core::math::Quat::IDENTITY;
+        self.twitching = None;
+    }
+
     /// The figure's turn: its first, then the buttons' and the drag's about the vertical.
     pub fn turn(&self) -> Quat {
         self.doll.orientation.glam()
@@ -195,17 +204,19 @@ fn keep_figure(
 ) {
     let open = open(&tree);
     if open && !stage.was_open {
-        // Creation opens: the camera placed at once, the figure at its mark as the waypoint has it.
+        // Creation opens: its paperdoll made anew (`GUICharGen::OnShow` 0x007354D0), then `Setup` (0x007BB890): the camera
+        // placed at once, the figure at its mark as the waypoint has it (the mark read from the file where the area's
+        // own objects are not read yet).
         let mark = shown
             .0
             .as_ref()
             .and_then(|a| a.waypoints.iter().find(|w| w.tag.eq_ignore_ascii_case("char_chargen")))
-            .map(|w| waypoint(w.at, w.turn));
+            .map(|w| waypoint(w.at, w.turn))
+            .or_else(|| Some(waypoint(MARK, MARK_TURN)));
+        stage.construct(|| world.0.random.crt_rand());
         stage.opened(mark);
-        if mark.is_some() {
-            let first = stage.orientation;
-            stage.first = first;
-        }
+        let first = stage.orientation;
+        stage.first = first;
         // The creature the screen is given is default_player's: a human man in the common clothes, which the game shows
         // from the first page (the template's race, gender, appearance and equipment).
         let hero = world.0.hero();

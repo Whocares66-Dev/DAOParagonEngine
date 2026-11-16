@@ -55,6 +55,10 @@ const HEAD_PRESET: u8 = 1;
 /// The turn buttons' speed, degrees a second (the paperdoll's +0x11C, which the buttons' handlers read): the float at
 /// 0x00AE7528, stored by the constructor 0x007BFE10 at 0x007BFF7D and written nowhere else.
 const TURN_SPEED: f32 = 25.0;
+/// The figure's turn as the paperdoll is made, degrees about the vertical: the float at 0x00ADEBCC, the yaw the
+/// constructor 0x007BFE10 hands `FromYawPitchRoll` for +0x120 (0x007BFF96). The book's paperdolls keep it until a
+/// button or a drag turns them; creation's `Setup` replaces it with its waypoint's.
+pub const CONSTRUCTED_YAW: f32 = 30.0;
 /// The buttons' handlers take the frame's time in milliseconds and scale it to seconds (the last factor of the yaw, the
 /// double at 0x00AE7118: `FMUL` at 0x007B233A in 0x007B2310 and at 0x007B23CC in 0x007B23A0).
 const SECONDS_PER_MS: f32 = 0.001;
@@ -248,17 +252,23 @@ pub struct Paperdoll {
 }
 
 impl Paperdoll {
-    /// The paperdoll at a waypoint: its place, and its first turn from the waypoint's orientation vector. The wait to
-    /// the first twitch is drawn as the constructor (0x007BFE10) draws it: `rand() % 0x28` + 10 seconds (the C runtime's
-    /// `rand` at 0x007C007B, stored to +0x1CC at 0x007C00AE).
-    pub fn new(position: Vec3, waypoint: Vec3, mut rand: impl FnMut() -> u32) -> Self {
+    /// `GUI::GUIPaperdoll::GUIPaperdoll` (0x007BFE10), made anew each time a screen with a paperdoll shows (creation,
+    /// the inventory, the character record): the figure at the origin (+0x130, 0x007BFFA7) turned by
+    /// `FromYawPitchRoll(`[`CONSTRUCTED_YAW`]`, 0, 0)` (+0x120, 0x007BFFA0), the whole body's preset (+0x144), the camera's
+    /// pitch at [`PITCH`] (+0x164, 0x007BFFF5) and its first call due (+0x1C4 = 1, 0x007C0071). The wait to the first
+    /// twitch is drawn as `Update` draws each later one: `rand() % 0x28` + 10 seconds (the C runtime's `rand` at
+    /// 0x007C007B, stored to +0x1CC at 0x007C00AE). Creation's `Setup` then puts it at its waypoint ([`Self::opened`]).
+    pub fn new(mut rand: impl FnMut() -> u32) -> Self {
         Self {
             preset: 0,
-            camera: PaperdollCamera::default(),
+            camera: PaperdollCamera {
+                pitch: PITCH,
+                ..PaperdollCamera::default()
+            },
             recamera: true,
             reportrait: false,
-            orientation: first_turn(waypoint),
-            position,
+            orientation: Quat::from_yaw_pitch_roll(CONSTRUCTED_YAW, 0.0, 0.0),
+            position: Vec3::ZERO,
             twitch_in: twitch_wait(rand()),
         }
     }
@@ -434,7 +444,9 @@ mod tests {
     const WAYPOINT: Vec3 = Vec3::new(-0.5, 0.866, 0.0);
 
     fn doll() -> Paperdoll {
-        Paperdoll::new(mark(), WAYPOINT, || 0)
+        let mut doll = Paperdoll::new(|| 0);
+        doll.opened(Some((mark(), WAYPOINT)));
+        doll
     }
 
     fn mark() -> Vec3 {
@@ -597,6 +609,80 @@ mod tests {
         let expect = head + Vec3::Z * HEAD_HEIGHT_OFFSET - forward * HEAD_DISTANCE - right * HEAD_SIDE_OFFSET;
         assert!(near(t.place, expect, 1e-5));
         assert_eq!(t.pivot, head);
+    }
+
+    /// The constructor 0x007BFE10: +0x120 is `FromYawPitchRoll(30, 0, 0)` (the float at 0x00ADEBCC, 0x007BFFA0).
+    #[test]
+    fn gui_paperdoll_0x007bfe10_turns_the_figure_thirty_degrees() {
+        let doll = Paperdoll::new(|| 0);
+        assert_eq!(doll.orientation, Quat::from_yaw_pitch_roll(CONSTRUCTED_YAW, 0.0, 0.0));
+        assert_eq!(CONSTRUCTED_YAW, 30.0);
+    }
+
+    /// The constructor 0x007BFE10: +0x130..+0x138 zeroed (0x007BFFA5..0x007BFFBA).
+    #[test]
+    fn gui_paperdoll_0x007bfe10_stands_the_figure_at_the_origin() {
+        assert_eq!(Paperdoll::new(|| 0).position, Vec3::ZERO);
+    }
+
+    /// The constructor 0x007BFE10: the camera-mode attribute +0x144 starts at 0, the whole body (0x007BFFD1).
+    #[test]
+    fn gui_paperdoll_0x007bfe10_starts_in_the_whole_bodys_preset() {
+        assert_eq!(Paperdoll::new(|| 0).preset, 0);
+    }
+
+    /// The constructor 0x007BFE10: +0x164 is -10 (0x00B217E8, 0x007BFFEF).
+    #[test]
+    fn gui_paperdoll_0x007bfe10_pitches_the_camera_down_ten_degrees() {
+        assert_eq!(Paperdoll::new(|| 0).camera.pitch, PITCH);
+    }
+
+    /// The constructor 0x007BFE10: +0x1C4 = 1 and no blend (0x007C0065..0x007C0071): the first `UpdateCamera` puts the
+    /// camera at its target at once.
+    #[test]
+    fn gui_paperdoll_0x007bfe10_first_camera_call_puts_the_camera_at_once() {
+        let mut doll = Paperdoll::new(|| 0);
+        assert!(doll.recamera);
+        assert!(!doll.camera.blending());
+        assert!(doll.update_camera(None));
+        assert_eq!(doll.camera.view().0, target_of(Vec3::ZERO, 0, None).unwrap().place);
+        assert!(!doll.camera.blending());
+    }
+
+    /// The constructor 0x007BFE10 draws `rand` once (0x007C007B) for the first wait, `% 0x28` + 10 seconds.
+    #[test]
+    fn gui_paperdoll_0x007bfe10_draws_its_first_wait_once() {
+        let mut draws = 0;
+        let doll = Paperdoll::new(|| {
+            draws += 1;
+            85
+        });
+        assert_eq!(draws, 1);
+        assert_eq!(doll.twitch_in, (85 % TWITCH_WAIT_SPAN) as f32 + TWITCH_WAIT_LEAST);
+    }
+
+    /// The constructor 0x007BFE10 stores the buttons' speed at +0x11C (0x00AE7528, 0x007BFF7D): a new paperdoll's left
+    /// button turns it [`TURN_SPEED`] degrees a second from the constructor's turn.
+    #[test]
+    fn gui_paperdoll_0x007bfe10_turns_by_the_buttons_speed() {
+        let mut doll = Paperdoll::new(|| 0);
+        let start = doll.orientation;
+        assert!(doll.message("Paperdoll.RotatePaperdollLeft", 1000.0));
+        assert!(((start.conjugate() * doll.orientation).yaw() - TURN_SPEED).abs() < 1e-3);
+    }
+
+    /// The screens' `OnShow` (0x007354D0, 0x00731280, 0x0073C1D0) each make a paperdoll anew: a turned figure and a spent
+    /// wait do not carry over to the next screen's.
+    #[test]
+    fn gui_paperdoll_0x007bfe10_a_new_paperdoll_keeps_nothing_of_the_last() {
+        let mut doll = Paperdoll::new(|| 0);
+        assert!(doll.message("Paperdoll.RotatePaperdollLeft", 1000.0));
+        doll.twitch_in = -1.0;
+        doll.preset = HEAD_PRESET;
+        doll = Paperdoll::new(|| 5);
+        assert_eq!(doll.orientation, Quat::from_yaw_pitch_roll(CONSTRUCTED_YAW, 0.0, 0.0));
+        assert_eq!(doll.twitch_in, 5.0 + TWITCH_WAIT_LEAST);
+        assert_eq!(doll.preset, 0);
     }
 
     /// Setup 0x007BB9D6..0x007BBA2D: the figure takes the char_chargen waypoint's place (+0x120 into +0x130).
@@ -815,12 +901,8 @@ mod tests {
     /// (0x007C007B..0x007C00AE).
     #[test]
     fn the_first_twitch_waits_a_drawn_number_of_seconds_past_ten() {
-        assert_eq!(
-            Paperdoll::new(mark(), WAYPOINT, || 43).twitch_in,
-            3.0 + 10.0,
-            "43 % 40, and ten more"
-        );
-        assert_eq!(Paperdoll::new(mark(), WAYPOINT, || 39).twitch_in, 49.0);
+        assert_eq!(Paperdoll::new(|| 43).twitch_in, 3.0 + 10.0, "43 % 40, and ten more");
+        assert_eq!(Paperdoll::new(|| 39).twitch_in, 49.0);
     }
 
     /// 0x007B4BB0: the wait runs down outside the head's preset; spent, the row is drawn first (`rand() % 5 + 0x280`) and
