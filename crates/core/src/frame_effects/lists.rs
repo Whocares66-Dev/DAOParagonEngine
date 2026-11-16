@@ -775,19 +775,21 @@ impl<F: EffectFiles> FrameEffects<F> {
     }
 
     /// `FrameBufferEffect::SetEnabled` 0x0045FA10: the byte stored; nothing more if it did not change. On a rising edge the Start
-    /// event (slot 4 with 0, Run 0x004600B0, whose BroadcastEvent puts `effect_time` to 0 where the effect runs) then
-    /// `UpdateDependencies(1)` (0x0045FA50). On a falling edge the Stop event (slot 4 with 1, 0x0045FA2E) then
-    /// `UpdateDependencies(2)` (0x0045FA34). Run tests the byte first (0x004600B3), already cleared for the Stop event, so
-    /// that event does nothing to port.
+    /// event (slot 4 with 0, Run 0x004600B0, whose BroadcastEvent puts `effect_time` to 0) then `UpdateDependencies(1)`
+    /// (0x0045FA50). Run passes the event on where the byte is set (0x004600B3) and the effect's `minlod` is not above the
+    /// detail setting (0x004600BF); unlike `Draw` (0x00456C10, [`Self::runs`]) it does not ask the frame effects' switch
+    /// nor whether the effect is available, so the Start zeroes the time with the frame effects off too. On a falling edge
+    /// the Stop event (slot 4 with 1, 0x0045FA2E) then `UpdateDependencies(2)` (0x0045FA34); Run finds the byte already
+    /// cleared, so that event does nothing to port.
     pub fn set_enabled(&mut self, at: Slot, enabled: bool) {
-        let (on, detail) = (self.on, self.detail);
+        let detail = self.detail;
         let was = std::mem::replace(&mut self.instance_mut(at).enabled, enabled);
         if enabled == was {
             return;
         }
         if enabled {
             let instance = self.instance_mut(at);
-            if Self::runs(on, detail, instance) && !instance.time_held {
+            if instance.program.min_lod <= detail && !instance.time_held {
                 instance.time = 0.0;
             }
             self.update_dependencies(at, UPDATE_ENABLE);
@@ -1497,7 +1499,8 @@ mod tests {
         assert_eq!(e.book_state, BLUR_OFF);
     }
 
-    /// SetEnabled 0x0045FA10: the Start event (effect_time to 0) on a rising edge only, and only where the effect runs.
+    /// SetEnabled 0x0045FA10: the Start event (effect_time to 0) on a rising edge only; the falling edge's Stop finds the
+    /// byte cleared (0x004600B3) and leaves the time.
     #[test]
     fn enabling_restarts_the_time_on_the_edge() {
         let mut effects = Effects::default();
@@ -1511,6 +1514,109 @@ mod tests {
         assert_eq!(effects.last[0].time, FIXTURE_TIME);
         effects.set_enabled(at, true);
         assert_eq!(effects.last[0].time, 0.0);
+    }
+
+    /// An effect `id` of minlod 0, not available, requiring `requires`.
+    fn requiring(id: &str, requires: &[&str]) -> Arc<Program> {
+        Arc::new(Program {
+            requires: requires.iter().map(|&r| r.to_owned()).collect(),
+            ..Arc::unwrap_or_clone(named(id, 0, 0, false))
+        })
+    }
+
+    /// SetEnabled 0x0045FA10 stores the byte it is given (0x0045FA1C), each way and again over the same value.
+    #[test]
+    fn set_enabled_0x0045fa10_stores_the_byte() {
+        let mut effects = Effects::default();
+        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
+        let at = (List::First, 0);
+        for enabled in [false, false, true, true, false] {
+            effects.set_enabled(at, enabled);
+            assert_eq!(effects.first[0].enabled, enabled);
+        }
+    }
+
+    /// An unchanged byte returns at once (0x0045FA23, 0x0045FA3F): no Start, and the requirements are neither enabled
+    /// nor released.
+    #[test]
+    fn set_enabled_0x0045fa10_an_unchanged_byte_does_nothing_more() {
+        let mut effects = Effects::default();
+        effects
+            .area
+            .push(Instance::new(requiring("needing", &["needed"]), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("needed", 0, 0, false), Owner::Game));
+        effects.area[0].time = FIXTURE_TIME;
+        effects.first[0].enabled = false;
+        effects.set_enabled((List::Area, 0), true);
+        assert_eq!(effects.area[0].time, FIXTURE_TIME);
+        assert!(!effects.first[0].enabled, "already on: nothing enabled");
+        effects.area[0].enabled = false;
+        effects.first[0].enabled = true;
+        effects.set_enabled((List::Area, 0), false);
+        assert!(effects.first[0].enabled, "already off: nothing released");
+    }
+
+    /// The Start's Run (0x004600B0) tests only the byte (0x004600B3) and minlod against the detail (0x004600BF), not the
+    /// frame effects' switch nor the available byte, which are Draw's (0x00456C10): with the frame effects off an effect
+    /// not available still has its time put to 0; one whose minlod is above the detail keeps its time.
+    #[test]
+    fn set_enabled_0x0045fa10_starts_by_minlod_alone_with_the_frame_effects_off() {
+        let mut effects = Effects::default();
+        let detail = effects.detail();
+        effects.apply_changed_options(false, detail);
+        effects
+            .first
+            .push(Instance::new(named("plain", 0, detail, false), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("high", 0, detail + 1, false), Owner::Game));
+        for k in 0..2 {
+            effects.first[k].time = FIXTURE_TIME;
+            effects.set_enabled((List::First, k), false);
+            effects.set_enabled((List::First, k), true);
+        }
+        assert_eq!(effects.first[0].time, 0.0);
+        assert_eq!(effects.first[1].time, FIXTURE_TIME);
+    }
+
+    /// A rising edge's UpdateDependencies(1) (0x0045FA50) switches on what the effect requires, the Start's time with it.
+    #[test]
+    fn set_enabled_0x0045fa10_a_rising_edge_enables_the_requirements() {
+        let mut effects = Effects::default();
+        effects
+            .area
+            .push(Instance::new(requiring("needing", &["needed"]), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("needed", 0, 0, false), Owner::Game));
+        effects.area[0].enabled = false;
+        effects.first[0].enabled = false;
+        effects.first[0].time = FIXTURE_TIME;
+        effects.set_enabled((List::Area, 0), true);
+        assert!(effects.first[0].enabled);
+        assert_eq!(effects.first[0].time, 0.0);
+    }
+
+    /// A falling edge's UpdateDependencies(2) (0x0045FA34) switches off a requirement no other enabled effect needs
+    /// (ReleaseRequirements 0x0045FAE0); one another enabled dependent holds stays on.
+    #[test]
+    fn set_enabled_0x0045fa10_a_falling_edge_releases_the_requirements() {
+        let mut effects = Effects::default();
+        effects
+            .area
+            .push(Instance::new(requiring("one", &["needed"]), Owner::Game));
+        effects
+            .area
+            .push(Instance::new(requiring("two", &["needed"]), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("needed", 0, 0, false), Owner::Game));
+        effects.set_enabled((List::Area, 0), false);
+        assert!(effects.first[0].enabled, "the other dependent holds it");
+        effects.set_enabled((List::Area, 1), false);
+        assert!(!effects.first[0].enabled);
     }
 
     /// `minlod` above the detail is skipped (0x004600B9), and with the frame effects off only an available effect runs
