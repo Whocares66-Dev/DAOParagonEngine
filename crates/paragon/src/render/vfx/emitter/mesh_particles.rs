@@ -63,7 +63,7 @@ pub(crate) fn draw_mesh_particles(
             continue;
         };
         // The mesh emitter's RenderPasses also reads the age map, and its readings do not agree.
-        let look = object_node_emitter_mesh_render(&emitter.age_map, up, live, p, opacity, tint.map(Vec4::to_array));
+        let look = object_node_emitter_mesh_render(&emitter.age_map, up, live, p, opacity, tint.map(|t| t.to_array()));
         if let Some(mut m) = materials.get_mut(material) {
             m.params.external_colour = Vec4::from_array(look.colour);
         }

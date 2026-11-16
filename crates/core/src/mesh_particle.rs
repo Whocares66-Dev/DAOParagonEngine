@@ -33,7 +33,7 @@ pub fn object_node_emitter_mesh_shown(opacity: f32, count: usize) -> usize {
 /// - The particle's share of life as `GetPercentLifeElapsed` gives it, inlined (0x00583769-0x005837B5, [`life_share`]).
 /// - The age map there ([`evaluate_age_map`], the call at 0x00583802), its tail (0x0056098A) multiplying the colour by
 ///   the emitter's colour multiplier (+0x21C) and ScaleX by its multiplier (+0x22C), then by the particle's size (+0x28);
-///   ScaleY is not read.
+///   the model's scale call (slot +0xAC, 0x005838E1) is passed that ScaleX alone (`FLD [ESP + 0x2c]` at 0x005838CF).
 /// - The alpha times the opacity (0x00583807), not saturated; then, where the blueprint answers its slot +0x28 (its
 ///   UseVariationTint), every channel times the owner's tint (+0x2D4, 0x00583826-0x00583859), after the opacity.
 /// - Its place the particle's, its turn [`get_orientation`] with the emitter's up axis (+0x280, 0x005838BC).
@@ -1046,8 +1046,9 @@ mod tests {
         assert_eq!(plain.colour, [1.0, 1.0, 1.0, a * opacity]);
     }
 
-    /// 0x005609AE-0x005609CC, 0x005838CF-0x005838E1 (RenderPasses 0x00583BEF-0x00583C01): one scale, the age map's ScaleX x its multiplier x the particle's
-    /// size; ScaleY (key or multiplier) is not read.
+    /// 0x005609AE-0x005609CC, 0x005838CF-0x005838E1 (RenderPasses 0x00583BEF-0x00583C01): one scale, the age map's
+    /// ScaleX x its multiplier x the particle's size; the scale call is passed that alone (`FLD [ESP + 0x2c]` at
+    /// 0x005838CF), so a ScaleY key or multiplier changes nothing.
     #[test]
     fn the_scale_is_scale_x_times_its_multiplier_times_the_size() {
         let map = [key(0.0, 2.0, [1.0; 4])];
