@@ -52,7 +52,7 @@ use paragon_core::frame_effects::RenderTarget;
 #[cfg(test)]
 use paragon_core::frame_effects::Runtime;
 use paragon_core::frame_effects::lists::{Draw, PlannedStep, Program, Source, Step, Surface, TargetSize, Texture};
-use paragon_core::frame_effects::lists::{EffectFiles, FloatResource, Grade, Instance, Owner};
+use paragon_core::frame_effects::lists::{EffectFiles, FloatResource, Grade};
 use paragon_core::frame_effects::{engine_value, fb_eclipse_resource_set_attribute, float_default};
 use paragon_core::frame_target::{self, SharedTargets};
 use paragon_core::texture_manager::texture_manager_load_file;
@@ -483,11 +483,7 @@ fn frame_buffer_effects_startup(
     }
     // LoadStandardMaterials 0x004F8500, from StartRenderer at 0x00529DDD: DistortionMaskDiffuse.mat's EffectParameter.
     effects.load_named_by_material("da_distortion");
-    if let Some(program) = effects.program("da_blurdesaturate") {
-        let mut blur = Instance::new(program, Owner::Book);
-        blur.enabled = false;
-        effects.add_last(blur);
-    }
+    effects.create_effects();
     commands.insert_resource(effects);
 }
 
@@ -562,7 +558,7 @@ fn tick(real: Res<Time<Real>>, game: Res<Time<Virtual>>, effects: Option<ResMut<
 mod tests {
     use super::*;
     use daolib_sys::read_frame_effects;
-    use paragon_core::frame_effects::lists::PlannedValue;
+    use paragon_core::frame_effects::lists::{Instance, Owner, PlannedValue};
     use paragon_core::frame_effects::lists::{List, Slot, blend_values_from};
     use paragon_core::frame_effects::parse_size;
 

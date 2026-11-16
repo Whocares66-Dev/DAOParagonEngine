@@ -416,6 +416,9 @@ pub fn blend_values_from(list: &mut [Instance], other: &[Instance], t: f32) {
     }
 }
 
+/// The blur behind the book's effect file (the string at 0x00B06B7C, `ScreenFade::CreateEffects` 0x0064C8B9).
+pub const BLUR_EFFECT: &str = "da_blurdesaturate";
+
 /// ScreenFade's state +0x10 for off (`SetBlurState` 0x0064C420 mode 2).
 pub const BLUR_OFF: u8 = 2;
 
@@ -864,6 +867,22 @@ impl<F: EffectFiles> FrameEffects<F> {
         // An effect not found (Find returned 0, tested at 0x00651A45) is ignored.
         if let Some(at) = self.area_slot(effect) {
             self.set_enabled(at, enabled); // CALL 0x0045FA10 at 0x00651A52
+        }
+    }
+
+    /// `ScreenFade::CreateEffects` 0x0064C630, from `CClientExoApp::Initialize` 0x005DB7F0: [`BLUR_EFFECT`] loaded
+    /// (LoadFrameBufferEffects 0x004558F0 at 0x0064C8E0, its requirements into the first list), switched off
+    /// (`SetEnabled(false)` at 0x0064C9F4 on an effect that starts off, so no edge) and added to the last list with the
+    /// sort (Add 0x00457400 with 1, 0x0064C9FB). No file, no blur (0x0064C94B).
+    ///
+    /// Left: the colour fade (da_colorfade, 0x0064C665 to 0x0064C89B) is loaded, given its colours and TimeToFade and
+    /// switched on, but put in no list: its value stays 0 in the shipped game ([`crate::mode_effects::ColorFade`]), so it
+    /// is never drawn. The resources cached for SetBlurState (+0x4, +0x8, +0xC) are found by name where they are used.
+    pub fn create_effects(&mut self) {
+        if let Some(program) = self.program(BLUR_EFFECT) {
+            let mut blur = Instance::new(program, Owner::Book);
+            blur.enabled = false;
+            self.add_last(blur);
         }
     }
 
@@ -2684,6 +2703,86 @@ mod tests {
         assert_eq!(effects.last.len(), 2);
         assert_eq!(last_ids(&effects), ["da_dof", "da_dof"]);
         assert_eq!(effects.last[0].owner, Owner::Cut(1, 2));
+    }
+
+    /// Add 0x00457400 with 1 at 0x0064CA03: the blur goes into the last list in layer order, as the book's own.
+    #[test]
+    fn create_effects_0x0064c630_adds_the_blur_to_the_last_list_sorted_by_layer() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, BLUR_EFFECT, 20, &[]);
+        effects.add_last(Instance::new(named("high", 30, 0, false), Owner::Game));
+        effects.add_last(Instance::new(named("low", 10, 0, false), Owner::Game));
+        effects.create_effects();
+        assert_eq!(last_ids(&effects), ["low", BLUR_EFFECT, "high"]);
+        assert_eq!(effects.book_slot(), Some((List::Last, 1)));
+    }
+
+    /// `SetEnabled(false)` at 0x0064C9F4: the blur is added off.
+    #[test]
+    fn create_effects_0x0064c630_adds_the_blur_switched_off() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, BLUR_EFFECT, 0, &[]);
+        effects.create_effects();
+        assert_eq!(effects.last.len(), 1);
+        assert!(!effects.last[0].enabled);
+        assert_eq!(effects.last[0].owner, Owner::Book);
+    }
+
+    /// LoadFrameBufferEffects 0x004558F0 at 0x0064C8E0 processes the blur's requests: what it requires is in the first
+    /// list, on, and the blur's own `SetEnabled(false)` (no edge) does not switch it off.
+    #[test]
+    fn create_effects_0x0064c630_loads_the_blurs_requirements_into_the_first_list() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, BLUR_EFFECT, 0, &["needed"]);
+        put_requiring(&mut effects, "needed", 0, &[]);
+        effects.create_effects();
+        assert_eq!(first_ids(&effects), ["needed"]);
+        assert!(effects.first[0].enabled);
+    }
+
+    /// A requirement already in the first list is not loaded again (ApplyFBEffectRequestToLoaded 0x00457590).
+    #[test]
+    fn create_effects_0x0064c630_does_not_load_a_requirement_already_there_again() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, BLUR_EFFECT, 0, &["needed"]);
+        put_requiring(&mut effects, "needed", 0, &[]);
+        effects.load_named_by_material("needed");
+        effects.create_effects();
+        assert_eq!(first_ids(&effects), ["needed"]);
+    }
+
+    /// No file gives the blur: +0 stays 0 and the add is skipped (0x0064C94B).
+    #[test]
+    fn create_effects_0x0064c630_adds_nothing_without_the_blurs_file() {
+        let mut effects = Effects::default();
+        effects.create_effects();
+        assert!(effects.last.is_empty());
+        assert!(effects.first.is_empty());
+        assert_eq!(effects.book_slot(), None);
+    }
+
+    /// Add is called for the blur alone (0x0064CA03): da_colorfade, though its file is there, is in no list.
+    #[test]
+    fn create_effects_0x0064c630_puts_the_colour_fade_in_no_list() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, BLUR_EFFECT, 0, &[]);
+        put_requiring(&mut effects, "da_colorfade", 0, &[]);
+        effects.create_effects();
+        let lists = [&effects.first, &effects.area, &effects.last];
+        assert!(lists.iter().all(|l| l.iter().all(|i| i.program.id != "da_colorfade")));
+        assert_eq!(last_ids(&effects), [BLUR_EFFECT]);
+    }
+
+    /// The blur made by CreateEffects is the one SetBlurState 0x0064C420 drives: off at the start, the state is off
+    /// ([`BLUR_OFF`]), so mode 0 switches it on.
+    #[test]
+    fn create_effects_0x0064c630_leaves_a_blur_set_blur_state_fades_in() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, BLUR_EFFECT, 0, &[]);
+        effects.create_effects();
+        assert_eq!(effects.book_state, BLUR_OFF);
+        effects.set_blur_state(0);
+        assert!(effects.last[0].enabled);
     }
 
     /// An effect `id` of `layer` that requires `requires`, put in the library under its name as its file would give it.

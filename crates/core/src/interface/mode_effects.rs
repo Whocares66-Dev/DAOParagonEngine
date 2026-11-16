@@ -1947,6 +1947,18 @@ mod tests {
         assert_eq!(fade.value, 0.5, "a new fade holds again from its start");
     }
 
+    /// `ScreenFade::CreateEffects` 0x0064C630 stores 0 at +0x1C (0x0064C750): the fade starts at 0, not shown, and the
+    /// explore mode's fade-out leaves it there.
+    #[test]
+    fn create_effects_0x0064c630_leaves_the_colour_fade_at_0() {
+        let mut fade = ColorFade::default();
+        assert_eq!(fade.value, 0.0);
+        assert!(!fade.shown());
+        fade.explore_update(3.0);
+        assert_eq!(fade.value, 0.0);
+        assert!(!fade.shown());
+    }
+
     /// 0x0064C60E, 0x0064C627: the value passed is stored at +0x1C on every path.
     #[test]
     fn set_color_fade_keeps_the_value() {
