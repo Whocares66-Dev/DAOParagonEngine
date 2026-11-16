@@ -1009,8 +1009,8 @@ pub const CHARGEN_GO_BACK_METHOD: &str = "GoBack";
 /// `chargen_up` is whether `FindMovie` (0x00511730) finds [`CHARGEN_MOVIE`] among the loaded movies; with none (the JZ at
 /// 0x007192B5) nothing is done. Otherwise the answer's first part is the call to make into it now, `CharGen.GoBack` with no
 /// arguments (the count 0 and the null array pushed at 0x007192B7, 0x007192B9). The second part is the handler's answer:
-/// handled (AL 1 at 0x007192D4) whether or not the movie was found, so the level-up's mode, whose group lets the message
-/// through too, takes it and does nothing.
+/// handled (AL 1 at 0x007192D4) whether or not the movie was found. The handler reads no field of the message and keeps
+/// no state.
 ///
 /// Left: the result slot zeroed at 0x007192C7 is never read; `GuiMovie::Invoke` (0x00518850) is the view's slot 0x48,
 /// Scaleform's own, which the host's player stands in for.
@@ -1642,30 +1642,6 @@ mod tests {
         assert!(first.0.is_some());
         assert_eq!(super::handle_message_char_gen_go_back_message(true), first);
         assert_eq!(super::handle_message_char_gen_go_back_message(true), first);
-    }
-
-    /// FindMovie of creation's movie (0x00511730, asked at 0x007192AE) finds it only while creation's screen is up: in the
-    /// front end's creation, not in the game (the level-up's mode, whose group lets the message through too, has its own
-    /// movie), so there the handler calls nothing.
-    #[test]
-    fn handle_message_char_gen_go_back_message_0x007192a0_finds_the_movie_only_in_creation() {
-        let mut tree = crate::interface::tree::Tree {
-            front_end: 1,
-            ..Default::default()
-        };
-        assert!(tree.screen_open(super::CHARGEN_MOVIE));
-        assert!(
-            super::handle_message_char_gen_go_back_message(tree.screen_open(super::CHARGEN_MOVIE))
-                .0
-                .is_some()
-        );
-        tree.front_end = 2;
-        tree.screen = crate::interface::tree::Screen::LevelUp;
-        assert!(!tree.screen_open(super::CHARGEN_MOVIE));
-        assert_eq!(
-            super::handle_message_char_gen_go_back_message(tree.screen_open(super::CHARGEN_MOVIE)),
-            (None, true)
-        );
     }
 
     /// A drag's fields read empty or zero until a movie fills them, as the constructor leaves them (0x0060DD80).

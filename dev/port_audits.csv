@@ -221,8 +221,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005159A0,GUI::ScaleformManager::StartDragging,changed,False,,b5-1115-203459-7880,0.42,0.9
 0x00515A70,GUI::ScaleformManager::LoadAtlasDescriptors,changed,True,True,b4-1113-004741-46964,2.67,6.5
 0x00516760,GUI::ScaleformManager::Update,changed,False,,b7-1116-010849-38920,0.89,2.3
-0x00518A50,GuiMovie::MouseUp,changed,True,,b1-1116-051030-38920,1.45,3.3
-0x00518CD0,GuiMovie::FinishSceneFromGame,changed,True,,b1-1116-051030-38920,1.73,3.6
 0x00519340,GuiMovie::HasTokenObserver,changed,True,True,b6-1113-005748-46964,0.73,7.0
 0x00519AA0,GuiMovie::QueueTokenValue,changed,True,True,b1-1113-005838-46964,0.73,4.7
 0x00519B00,GuiMovie::DeliverTokens,changed,False,,b3-1116-041038-38920,0.47,1.7
@@ -661,7 +659,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00606910,GUI::DragonAgeGUISystem::HandleMessage_GoToCodexMessage,same,False,,fork-guisystem,,
 0x006069C0,GUI::DragonAgeGUISystem::HandleMessage_GoToJournalPRCTabMessage,same,False,,fork-guisystem,,
 0x00606A70,GUI::DragonAgeGUISystem::HandleMessage_GoToItemMessage,same,False,,fork-guisystem,,
-0x00606BD0,GUI::DragonAgeGUISystem::ShowPopup,changed,True,,b1-1116-051030-38920,1.31,3.1
 0x00606C60,GUI::DragonAgeGUISystem::SetFollowerForGui,same,False,,fork-guisystem,,
 0x00606CA0,GUI::DragonAgeGUISystem::ShowHud,same,False,,fork-guisystem,,
 0x00606CF0,GUI::DragonAgeGUISystem::CloseHud,changed,False,,b9-1115-152555-7880,0.42,1.1
@@ -4204,7 +4201,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A552E0,Pathfinding::FineSearch::PushOpenNode,same,False,,by-hand-1114,0.0,0.0
 0x00A55480,Pathfinding::FineSearch::RelaxOpenNode,same,False,,by-hand-1114,0.0,0.0
 0x00A555B0,Pathfinding::FineSearch::Search,same,False,,by-hand-1114,0.0,0.0
-0x00A55820,GUI::GUIScene::OnShow,same,False,,b1-1116-051030-38920,1.99,4.2
 0x00A55910,GUI::GUIScene::Close,changed,True,,b9-1116-034744-38920,3.13,6.6
 0x00A55990,GUI::GUIScene::Hide,same,False,,fork-screens,,
 0x00A55A70,GUI::GUIScene::OnNotified,changed,True,False,b2-1112-172229-48472,3.49,10.6
