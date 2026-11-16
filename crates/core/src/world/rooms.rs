@@ -2,6 +2,7 @@
 //! through the doors between them, a room's darkness fade, and which placeable is a door between two rooms. The app keeps the
 //! room entities, the visibility resource and the materials; the install's reads (a state's BlockVis) come in as closures.
 
+use crate::math::ease::sine_ease;
 use crate::world::Object;
 use std::collections::{HashMap, HashSet};
 
@@ -65,13 +66,6 @@ impl SineFade {
         }
     }
 
-    /// The level at `t` of the way (0x005CBC90; the constants pi, pi/2, 1.0, 0.5 at 0x00AF14C8, 0x00AFFE90,
-    /// 0x00ADE218, 0x00AE70F8).
-    pub fn ease(from: f32, to: f32, t: f32) -> f32 {
-        let s = (t * std::f32::consts::PI - std::f32::consts::FRAC_PI_2).sin();
-        (s + 1.0) * 0.5 * (to - from) + from
-    }
-
     /// `CRoom::StartDarknessFade` (0x005D2150), reached through `CRoom::SetSeen` (0x005D2210): the fade starts again toward
     /// `seen`'s darkness ([`dark_target`]) from the level it has reached (+0x334 into +0x328), its elapsed 0 (+0x33C), even
     /// to the target it already had. Its length (+0x330) is [`FADE_SECONDS`], or 0 when `immediate` (the caller's flag, or
@@ -92,7 +86,7 @@ impl SineFade {
     pub fn advance(&mut self, dt: f32) {
         if self.elapsed < FADE_SECONDS {
             self.elapsed = (self.elapsed + dt).min(FADE_SECONDS);
-            self.level = Self::ease(self.from, self.to, self.elapsed / FADE_SECONDS);
+            self.level = sine_ease(self.from, self.to, self.elapsed / FADE_SECONDS);
         }
     }
 }
@@ -1062,11 +1056,11 @@ mod tests {
 
     #[test]
     fn the_sine_fade_eases_from_one_end_to_the_other() {
-        assert_eq!(SineFade::ease(1.0, 0.0, 0.0), 1.0);
-        assert!((SineFade::ease(1.0, 0.0, 0.5) - 0.5).abs() < 1e-6);
-        assert!(SineFade::ease(1.0, 0.0, 1.0).abs() < 1e-6);
+        assert_eq!(sine_ease(1.0, 0.0, 0.0), 1.0);
+        assert!((sine_ease(1.0, 0.0, 0.5) - 0.5).abs() < 1e-6);
+        assert!(sine_ease(1.0, 0.0, 1.0).abs() < 1e-6);
         // Slower at the ends than a straight line.
-        assert!(SineFade::ease(0.0, 1.0, 0.1) < 0.1);
+        assert!(sine_ease(0.0, 1.0, 0.1) < 0.1);
     }
 
     #[test]

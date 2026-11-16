@@ -104,8 +104,7 @@ impl TimeScale {
         }
         self.elapsed = (self.elapsed + dt).min(self.duration);
         let t = self.elapsed / self.duration;
-        self.current = self.from
-            + (self.to - self.from) * ((t * std::f32::consts::PI - std::f32::consts::FRAC_PI_2).sin() + 1.0) * 0.5;
+        self.current = crate::math::ease::sine_ease(self.from, self.to, t);
     }
 }
 

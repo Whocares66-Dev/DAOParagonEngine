@@ -19,6 +19,7 @@
 //! keeps glam for Bevy and converts where it calls the rules.
 
 pub mod angle;
+pub mod ease;
 pub mod legacy;
 mod mat4;
 mod quat;

@@ -2135,8 +2135,7 @@ impl RoofFade {
         if self.length > 0.0 && self.time < self.length {
             self.time = (self.time + dt).min(self.length);
             let t = self.time / self.length;
-            let s = (PI * t - FRAC_PI_2).sin();
-            self.value = self.from + (self.to - self.from) * (s + 1.0) * 0.5;
+            self.value = crate::math::ease::sine_ease(self.from, self.to, t);
         }
     }
 
