@@ -884,4 +884,96 @@ mod tests {
             assert_eq!(t.update(10.0), 0.3, "blend {blend}");
         }
     }
+
+    /// 0x008151A0 to 0x008151E2: a target the weight already has changes nothing, and a fade under way goes on.
+    #[test]
+    fn set_eased_0x00815190_a_target_reached_changes_nothing() {
+        let mut rest = WeightTween::at(0.5);
+        rest.set_eased(0.5, 1.0);
+        assert_eq!(rest, WeightTween::at(0.5));
+
+        let mut t = WeightTween::at(0.0);
+        t.set_linear_rate(1.0, 1.0);
+        assert_eq!(t.update(0.5), 0.5);
+        let before = t;
+        t.set_eased(0.5, 1.0);
+        assert_eq!(t, before, "the tween is untouched");
+        assert_eq!(t.update(0.25), 0.75, "the line toward 1 goes on");
+        assert_eq!(t.update(1.0), 1.0);
+    }
+
+    /// 0x008151A4..0x008151BD: another target is mode 2 from the weight now, along the smoothstep, in place of a linear or a
+    /// curve fade under way.
+    #[test]
+    fn set_eased_0x00815190_another_target_eases_from_the_weight_now() {
+        let mut t = WeightTween::at(0.0);
+        t.set_linear_rate(1.0, 1.0);
+        assert_eq!(t.update(0.5), 0.5);
+        t.set_eased(0.0, 2.0);
+        assert_eq!(t.weight(), 0.5, "the weight is not moved by the call");
+        // A quarter of the time (the half unit at 2 a second takes a quarter second) covers QUARTER_SHAPED of the way.
+        assert!((t.update(0.0625) - (0.5 - 0.5 * QUARTER_SHAPED)).abs() < EPSILON);
+        assert_eq!(t.update(1.0), 0.0, "toward 0, not the line's 1");
+
+        let mut curved = WeightTween::at(0.5);
+        curved.set_curve(SLOPE, false);
+        curved.set_eased(1.0, 1.0);
+        assert!(
+            (curved.update(0.125) - (0.5 + 0.5 * QUARTER_SHAPED)).abs() < EPSILON,
+            "the curve is gone"
+        );
+        assert_eq!(curved.update(1.0), 1.0);
+    }
+
+    /// 0x008151DC: the share a second is `blend / |target - weight|`: the ease lasts `|target - weight| / blend`, half way at
+    /// half the time.
+    #[test]
+    fn set_eased_0x00815190_the_blend_is_units_a_second() {
+        let mut t = WeightTween::at(0.0);
+        t.set_eased(2.0, 4.0);
+        assert!(
+            (t.update(0.25) - 1.0).abs() < EPSILON,
+            "half the way in half of the half second"
+        );
+        assert_eq!(t.update(0.25), 2.0, "two units at 4 a second take half a second");
+    }
+
+    /// 0x008151AA: the elapsed time is zeroed and the start is the weight now, so a call mid-ease starts a new ease, slowly,
+    /// from where the old one got to.
+    #[test]
+    fn set_eased_0x00815190_starts_now_from_where_a_fade_got_to() {
+        let mut t = WeightTween::at(0.0);
+        t.set_eased(1.0, 1.0);
+        assert!((t.update(0.5) - 0.5).abs() < EPSILON);
+        t.set_eased(0.0, 1.0);
+        let w = t.update(0.125);
+        assert!(
+            (w - (0.5 - 0.5 * QUARTER_SHAPED)).abs() < EPSILON,
+            "{w}: eased afresh, not the line's 0.375"
+        );
+        assert_eq!(t.update(0.375), 0.0, "the half unit at 1 a second takes half a second");
+    }
+
+    /// `Update` 0x008151F0's `SetImmediate` at a share of 1: the target is reached exactly and held, the tween at rest there.
+    #[test]
+    fn set_eased_0x00815190_the_target_reached_is_held() {
+        let mut t = WeightTween::at(0.25);
+        t.set_eased(0.75, 1.0);
+        assert_eq!(t.update(2.0), 0.75, "no overshoot");
+        assert_eq!(t, WeightTween::at(0.75));
+        assert_eq!(t.update(5.0), 0.75);
+    }
+
+    /// A blend of 0 or below stores a share of 0 or below a second: the weight never moves, and there is no immediate set.
+    #[test]
+    fn set_eased_0x00815190_a_blend_of_zero_or_below_never_moves() {
+        for blend in [0.0, BLEND_IMMEDIATE] {
+            let mut t = WeightTween::at(0.3);
+            t.set_eased(1.0, blend);
+            assert_eq!(t.weight(), 0.3, "blend {blend}");
+            assert_eq!(t.update(10.0), 0.3, "blend {blend}");
+            assert_eq!(t.update(10.0), 0.3, "blend {blend}");
+            assert!(t != WeightTween::at(1.0), "blend {blend}: not set at once");
+        }
+    }
 }
