@@ -43,12 +43,16 @@ pub struct RandomWave {
 }
 
 impl RandomWave {
-    /// The constructor (0x008155F0): three draws, cycle length, `from`, `to`.
+    /// `Animation::RandomWaveController<float>::RandomWaveController` (0x008155F0): three draws, each stored as a float
+    /// (0x00815669, 0x008156AB, 0x008156C5), for the cycle length, `from` and `to`. The rest stays on the x87 stack
+    /// unrounded: the cycle `period + r * delta` is stored as a double (0x0081569B), and the amplitude `variation * base`
+    /// (0x008156A1) is kept on the stack for both values, each `r * amplitude + base` rounded once, at its float store
+    /// (0x008156BC, 0x008156D0).
     pub fn new(base: f32, variation: f32, period: f32, period_delta: f32, seed: &mut RandomWaveSeed) -> Self {
-        let cycle = f64::from(seed.draw() * period_delta + period);
-        let amplitude = base * variation;
-        let from = seed.draw() * amplitude + base;
-        let to = amplitude * seed.draw() + base;
+        let cycle = f64::from(seed.draw()) * f64::from(period_delta) + f64::from(period);
+        let amplitude = f64::from(variation) * f64::from(base);
+        let from = (f64::from(seed.draw()) * amplitude + f64::from(base)) as f32;
+        let to = (amplitude * f64::from(seed.draw()) + f64::from(base)) as f32;
         Self {
             base,
             variation,
@@ -108,6 +112,77 @@ mod tests {
             (f64::from(0x7FFFu32) * f64::from((2.0f64 / 32767.0) as f32) - 1.0) as f32
         );
         assert!(f64::from(0x7FFFu32) * crate::random::SIGNED_UNIT_SCALE < 2.0);
+    }
+
+    /// The three draws the constructor takes, from a seed of 0, as the exe makes them: the C runtime's step, the 15 bits,
+    /// scaled, less one, stored as a float.
+    fn three_draws() -> [f32; 3] {
+        let mut state = 0u32;
+        [(); 3].map(|()| {
+            state = state.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
+            (f64::from((state >> 16) & 0x7FFF) * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
+        })
+    }
+
+    fn made() -> RandomWave {
+        RandomWave::new(0.7, 0.3, 0.1, 0.03, &mut RandomWaveSeed(0))
+    }
+
+    #[test]
+    fn making_a_wave_takes_three_steps_of_the_shared_seed() {
+        let mut seed = RandomWaveSeed(0);
+        RandomWave::new(0.7, 0.3, 0.1, 0.03, &mut seed);
+        let mut state = 0u32;
+        for _ in 0..3 {
+            state = state.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
+        }
+        assert_eq!(seed.0, state);
+        // A second controller goes on from where the first left the seed.
+        let mut next = RandomWaveSeed(state);
+        RandomWave::new(0.7, 0.3, 0.1, 0.03, &mut next);
+        RandomWave::new(0.7, 0.3, 0.1, 0.03, &mut seed);
+        assert_eq!(seed, next);
+    }
+
+    #[test]
+    fn a_draw_is_the_scaled_bits_less_one_stored_as_a_float() {
+        let mut seed = RandomWaveSeed(0);
+        let draws = [seed.draw(), seed.draw(), seed.draw()];
+        assert_eq!(draws, three_draws());
+    }
+
+    #[test]
+    fn the_first_cycle_is_period_plus_the_first_draw_times_delta_unrounded() {
+        let [r1, _, _] = three_draws();
+        assert_eq!(made().cycle, f64::from(r1) * f64::from(0.03f32) + f64::from(0.1f32));
+    }
+
+    #[test]
+    fn the_value_to_start_from_is_base_plus_the_second_draw_times_the_amplitude() {
+        let [_, r2, _] = three_draws();
+        let amplitude = f64::from(0.3f32) * f64::from(0.7f32);
+        assert_eq!(made().from, (f64::from(r2) * amplitude + f64::from(0.7f32)) as f32);
+    }
+
+    #[test]
+    fn the_value_to_go_to_is_base_plus_the_amplitude_times_the_third_draw() {
+        let [_, _, r3] = three_draws();
+        let amplitude = f64::from(0.3f32) * f64::from(0.7f32);
+        assert_eq!(made().to, (amplitude * f64::from(r3) + f64::from(0.7f32)) as f32);
+    }
+
+    #[test]
+    fn the_time_gone_starts_at_zero() {
+        assert_eq!(made().time, 0.0);
+    }
+
+    #[test]
+    fn the_wave_keeps_its_base_variation_period_and_delta() {
+        let wave = made();
+        assert_eq!(
+            (wave.base, wave.variation, wave.period, wave.period_delta),
+            (0.7, 0.3, 0.1, 0.03)
+        );
     }
 
     #[test]
