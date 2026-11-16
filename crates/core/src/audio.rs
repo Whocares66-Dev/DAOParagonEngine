@@ -2707,6 +2707,29 @@ mod occlusion_tests {
         );
     }
 
+    // 0x00A2C560 (called each pass by SoundManager::Update 0x005BD880): every cached ray is marked empty, so the next
+    // pass's query of the same segment casts it afresh: a wall added, moved or removed since gives the new answer, and
+    // the sound's target follows it.
+    #[test]
+    fn invalidate_0x00a2c560_a_later_pass_answers_the_walls_as_they_are_now() {
+        let mut state = OcclusionState::default();
+        // First pass: a wall stands on the ray.
+        state.store(direct_occlusion(&[wall(5.0, 22.5, None)]));
+        assert_eq!(state.applied(), 0.5);
+        // Next pass, same two ends: the wall is gone, and the answer is not the earlier pass's.
+        let now = direct_occlusion(&[]);
+        assert_eq!(now, 0.0);
+        state.store(now);
+        state.smooth_occlusion(10.0);
+        assert_eq!(state.applied(), 0.0);
+        // A pass later the wall is back, moved and turned: its new factor, not either earlier answer.
+        let back = direct_occlusion(&[wall(7.0, 9.0, None)]);
+        assert_eq!(back, 9.0 / 45.0);
+        state.store(back);
+        state.smooth_occlusion(10.0);
+        assert_eq!(state.applied(), back);
+    }
+
     // 0x00A2CAF6: an unordered compare takes the JP to the 1, so a fold that is not a number answers 1.
     #[test]
     fn query_0x00a2c700_a_fold_that_is_not_a_number_is_one() {
