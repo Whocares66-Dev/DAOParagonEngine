@@ -1248,6 +1248,68 @@ mod tests {
     /// Fixture: the most allowed in pitch.
     const ALLOWED_PITCH: f32 = 10.0;
 
+    /// Fixture: a globals table holding only the given rows of its Value column.
+    struct GlobalRows(Vec<(i32, f32)>);
+
+    impl Data for GlobalRows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            if table != TABLE_GLOBALS || column != "Value" {
+                return None;
+            }
+            self.0.iter().find(|r| r.0 == row).map(|r| r.1)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `Animation::InitializeLookAtThresholds` (0x006C9E80): the attack target's slot and slot 1 are limited to 65505.0
+    /// squared metres (the float at 0x00B07ECC, stored at 0x006C9E88 and 0x006C9E8E), whatever the globals hold.
+    #[test]
+    fn initialize_look_at_thresholds_0x006c9e80_holds_the_first_two_slots_at_65505() {
+        for globals in [
+            Globals::load(&GlobalRows(vec![(9, 3.0), (10, 2.0)])),
+            Globals::load(&GlobalRows(Vec::new())),
+        ] {
+            let limits = globals.slot_limits();
+            assert_eq!(limits[0], SLOT_LIMIT);
+            assert_eq!(limits[1], SLOT_LIMIT);
+        }
+        assert_eq!(SLOT_LIMIT, f32::from_bits(0x477F_E100));
+    }
+
+    /// `Animation::InitializeLookAtThresholds` (0x006C9E80): the player-select slot's limit is the square of global row 9
+    /// (`GetGlobalFloat(9, Value)` at 0x006C9EAC, squared at 0x006C9EBC).
+    #[test]
+    fn initialize_look_at_thresholds_0x006c9e80_squares_row_9_for_the_player_select_slot() {
+        let limits = Globals::load(&GlobalRows(vec![(9, 3.0), (10, 2.0)])).slot_limits();
+        assert_eq!(limits[2], 9.0);
+    }
+
+    /// `Animation::InitializeLookAtThresholds` (0x006C9E80): the nearby-NPC slot's limit is the square of global row 10
+    /// (0x006C9ED0, squared at 0x006C9EDD); rows 9 and 10 are not swapped.
+    #[test]
+    fn initialize_look_at_thresholds_0x006c9e80_squares_row_10_for_the_nearby_slot() {
+        let limits = Globals::load(&GlobalRows(vec![(9, 3.0), (10, 2.0)])).slot_limits();
+        assert_eq!(limits[3], 4.0);
+        assert_eq!(limits[2], 9.0);
+    }
+
+    /// `Animation::InitializeLookAtThresholds` (0x006C9E80): a row 9 or 10 the globals table lacks reads the default 0.0
+    /// (FLDZ at 0x006C9EA0 and 0x006C9EC4), so that slot's limit is 0.
+    #[test]
+    fn initialize_look_at_thresholds_0x006c9e80_takes_a_missing_row_as_0() {
+        let limits = Globals::load(&GlobalRows(vec![(10, 2.0)])).slot_limits();
+        assert_eq!(limits[2], 0.0);
+        assert_eq!(limits[3], 4.0);
+        let limits = Globals::load(&GlobalRows(vec![(9, 3.0)])).slot_limits();
+        assert_eq!(limits[2], 9.0);
+        assert_eq!(limits[3], 0.0);
+    }
+
     /// `PartConfig::Load` (0x007F5C40): a range's end below 0 holds the allowed turn at 0 (0x007F5E92 to 0x007F5E99), and the slow
     /// and fast angles halve through a float before the cosine (0x007F5DF5, 0x007F5DFB, 0x007F5E03).
     #[test]
