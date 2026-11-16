@@ -1873,23 +1873,6 @@ fn flash_if_full(tree: &SharedTree, failed: bool) {
     }
 }
 
-/// A table cell as the interface's `Gui_Get2DACellAsString` (0x0051C580) writes it, by its column's type: an int (type 1,
-/// `IntToString`, `%d`) or a bool (type 3, 0 or 1) in decimal, a float (type 2, `FloatToString`,
-/// `%f`, 0x0051C603; type 2 reads the float through the M2DA's float slot, 0x0051C5DF) with six decimals, a string or resource (types 0 and 4) as it is.
-/// The type is the cell's own, as the table's rows hold it; a cell of no type (the exe's "any other type", 0x0051C646)
-/// writes nothing.
-fn cell_as_string(
-    install: &daolib_sys::Index,
-    table: i32,
-    row: i32,
-    column: u32,
-    cell: &daolib_sys::Cell,
-) -> Option<ExternalValue> {
-    let (n, t) = (cell.number(), cell.text());
-    paragon_core::gui_get_2da_cell_as_string(n, t, n.is_some() && install.worksheet_cell_is_float(table, row, column))
-        .map(ExternalValue::String)
-}
-
 /// `GuiFSCommand::SetCursor` 0x0051C420: the movie's cursor (+0xE4, 0x0051C474) becomes the command's whole argument as it
 /// is, empty included, in place of what it last asked for; no other movie's is touched and nothing is answered.
 pub(crate) fn gui_fs_command_set_cursor(tree: &mut Tree, movie: &str, args: &str) {
@@ -2051,10 +2034,12 @@ impl Host for Hook {
             }
             // "<table> <row> <column>" as core reads each form (`gui_fs_command_cell_ask`: `Get2DAValueByColumnName` 0x00521320,
             // `ByRowIndexColumnName` 0x00521120, `ByRowIndexColumnHash` 0x00520F80, `GetM2DAValueByIndex` 0x00520870,
-            // `GetM2DAValue` 0x00520AD0). The cell is written by its column's type (core's `gui_fs_command_get_2da_value`); a table, row or column
-            // not found answers the empty string (type 5 always: 0x005210B4; `Get2DAValue` 0x00520D30's 0x00520F24), the
-            // M2DA forms null (type 1, preset at 0x00520945 and 0x00520BA5).
+            // `GetM2DAValue` 0x00520AD0, `Get2DAValueByIndex` 0x005215D0). The cell is written by its column's type (core's
+            // `gui_fs_command_get_2da_value`); a table, row or column not found answers the empty string (type 5 always:
+            // 0x005210B4; `Get2DAValue` 0x00520D30's 0x00520F24; `Get2DAValueByIndex`'s 0x005216F3), the M2DA forms null
+            // (type 1, preset at 0x00520945 and 0x00520BA5).
             "Get2DAValue"
+            | "Get2DAValueByIndex"
             | "Get2DAValueByColumnName"
             | "Get2DAValueByRowIndexColumnHash"
             | "Get2DAValueByRowIndexColumnName"
@@ -2074,6 +2059,12 @@ impl Host for Hook {
                     let hash = match ask.column {
                         paragon_core::CellColumn::Name(name) => daolib_sys::gda_column_hash(name),
                         paragon_core::CellColumn::Hash(hash) => hash,
+                        // The column's place, the ID column counted (`Index::worksheet_columns` lists it first).
+                        paragon_core::CellColumn::Place(place) => *self
+                            .install
+                            .worksheet_columns(ask.table)
+                            .ok()?
+                            .get(usize::try_from(place).ok()?)?,
                     };
                     let cell = self.install.worksheet_cell_hashed(ask.table, row, hash).ok()?;
                     Some((row, hash, cell))
@@ -2104,31 +2095,6 @@ impl Host for Hook {
                     (number, cell.text(), float)
                 }));
                 Some(ExternalValue::String(text).into())
-            }
-            // "<table> <row index> <column index or name>" (`Get2DAValueByIndex` 0x005215D0, through
-            // `Gui_Get2DACellAsString` 0x0051C580). The cell is written by its column's type ([`cell_as_string`]).
-            "Get2DAValueByIndex" => {
-                let mut p = args.split_whitespace();
-                let table: i32 = p.next()?.parse().ok()?;
-                let row: i64 = p.next()?.parse().ok()?;
-                let column = p.next()?;
-                let row = *self
-                    .install
-                    .worksheet_rows(table)
-                    .ok()?
-                    .get(usize::try_from(row).ok()?)?;
-                let hash = match column.parse::<i64>() {
-                    Ok(i) => *self
-                        .install
-                        .worksheet_columns(table)
-                        .ok()?
-                        .get(usize::try_from(i).ok()?)?,
-                    Err(_) => daolib_sys::gda_column_hash(column),
-                };
-                let cell = self.install.worksheet_cell_hashed(table, row, hash).ok()?;
-                // The exe's call of `Gui_Get2DACellAsString` (from `Get2DAValueByIndex`).
-                let text = cell_as_string(&self.install, table, row, hash, &cell); // 0x005216CC
-                Some(text?.into())
             }
             // The markup the designers wrote (`<header>`, `<b>`...; FS `ReplaceDesignerTags` 0x0051F410, EI 0x0051F2F0) turned into what a text field takes: left as it is,
             // the text fields' own HTML takes it.
