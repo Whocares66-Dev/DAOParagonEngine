@@ -86,8 +86,10 @@ pub fn low_detail_sun(
     let (x, y, z) = (cx - lx, cy - ly, cz - lz);
     // The epsilon at 0x00AE7110 (0x00464809, 0x0046482C, 0x0046484D).
     let direction = if [x, y, z].iter().any(|c| c.abs() > 0.001) {
-        let n = (x * x + y * y + z * z).sqrt();
-        Vec3::new(x / n, y / n, z / n)
+        // `Vector3::Normalized` (0x00451A30): one over the length (0x00451AC2..0x00451AC6), each component times it. Its
+        // (1, 0, 0) for a squared length at or under 1e-6 (0x00451A64) is not reached: a component is above 0.001.
+        let f = 1.0 / (x * x + y * y + z * z).sqrt();
+        Vec3::new(x * f, y * f, z * f)
     } else {
         Vec3::Y
     };
@@ -421,6 +423,107 @@ mod tests {
         s.set_player_position([1.0, 2.0, 3.0, 1.0]);
         s.prepare_frame(rooms([1.0, 2.0, 3.0, 1.0], true));
         assert_eq!(s.get_shadow_direction(), [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    fn two_lamps() -> [(Vec3, [f32; 3]); 2] {
+        [
+            (Vec3::new(5.0, 5.0, 5.0), [9.0, 9.0, 9.0]),
+            (Vec3::ZERO, [0.25, 0.5, 1.0]),
+        ]
+    }
+
+    /// ChooseForMoving 0x00464560: any graphics detail but 0 (0x00BF22C8, JNZ 0x00464724) leaves the sun.
+    #[test]
+    fn choose_for_moving_0x00464560_only_detail_zero_overrides() {
+        let lamps = two_lamps();
+        for detail in [1, 2, 3, -1] {
+            assert!(low_detail_sun(detail, [0.0; 3], &lamps, Vec3::new(1.0, 0.0, 0.0)).is_none());
+        }
+        assert!(low_detail_sun(0, [0.0; 3], &lamps, Vec3::new(1.0, 0.0, 0.0)).is_some());
+    }
+
+    /// 0x00464560: an empty static list (0x00464732) or one of a single light ((end - begin) >> 3 <= 1, 0x00464743) leaves
+    /// the sun; two or more override it.
+    #[test]
+    fn choose_for_moving_0x00464560_needs_two_lights_in_the_list() {
+        let lamps = two_lamps();
+        assert!(low_detail_sun(0, [0.0; 3], &[], Vec3::X).is_none());
+        assert!(low_detail_sun(0, [0.0; 3], &lamps[..1], Vec3::X).is_none());
+        assert!(low_detail_sun(0, [0.0; 3], &lamps, Vec3::X).is_some());
+    }
+
+    /// 0x00464560: the sun colour's r, g and b must each equal 0 (0x00464758, 0x00464766, 0x00464774); -0.0 equals 0, a
+    /// NaN is unordered and takes the JP away.
+    #[test]
+    fn choose_for_moving_0x00464560_only_an_exactly_black_sun_is_overridden() {
+        let lamps = two_lamps();
+        assert!(low_detail_sun(0, [-0.0, -0.0, 0.0], &lamps, Vec3::X).is_some());
+        for sun in [[1e-30, 0.0, 0.0], [0.0, -1e-30, 0.0], [0.0, 0.0, 2.0]] {
+            assert!(low_detail_sun(0, sun, &lamps, Vec3::X).is_none(), "{sun:?}");
+        }
+        for sun in [[f32::NAN, 0.0, 0.0], [0.0, f32::NAN, 0.0], [0.0, 0.0, f32::NAN]] {
+            assert!(low_detail_sun(0, sun, &lamps, Vec3::X).is_none(), "{sun:?}");
+        }
+    }
+
+    /// 0x00464560: the sun's colour is the second light's own (index 1, 0x0046477A; Color 0x0053CD90), whatever the
+    /// first's.
+    #[test]
+    fn choose_for_moving_0x00464560_the_colour_is_the_second_lights() {
+        let mut lamps = two_lamps();
+        let (_, colour) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::X).expect("a sun");
+        assert_eq!(colour, [0.25, 0.5, 1.0]);
+        lamps[0].1 = [0.0, 0.0, 0.0];
+        lamps[0].0 = Vec3::new(-3.0, 7.0, 1.0);
+        let (_, again) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::X).expect("a sun");
+        assert_eq!(again, [0.25, 0.5, 1.0]);
+    }
+
+    /// 0x00464560 with a component above 0.001: `Vector3::Normalized` (0x00451A30) of centre minus light, each component
+    /// times one over the length (0x00451AC2..0x00451AE0).
+    #[test]
+    fn choose_for_moving_0x00464560_the_way_is_centre_minus_light_normalised() {
+        let light = Vec3::new(1.0, 2.0, 3.0);
+        let lamps = [(Vec3::ZERO, [1.0; 3]), (light, [1.0; 3])];
+        let centre = Vec3::new(8.0, -1.0, 3.5);
+        let (d, _) = low_detail_sun(0, [0.0; 3], &lamps, centre).expect("a sun");
+        let (x, y, z) = (7.0f32, -3.0f32, 0.5f32);
+        let f = 1.0 / (x * x + y * y + z * z).sqrt();
+        assert_eq!(
+            [d.x, d.y, d.z].map(f32::to_bits),
+            [x * f, y * f, z * f].map(f32::to_bits)
+        );
+        // From the light toward the mesh: a light straight above casts down.
+        let (down, _) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::new(1.0, 2.0, -7.0)).expect("a sun");
+        assert_eq!(down, Vec3::new(0.0, 0.0, -1.0));
+    }
+
+    /// 0x00464560: the tests against 0.001 (0x00AE7110) are strict, so a centre 0.001 off on every axis is lit along +y
+    /// (0x0046484F..0x00464859), and one a float above it on one axis is normalised.
+    #[test]
+    fn choose_for_moving_0x00464560_within_a_thousandth_is_lit_along_y() {
+        let lamps = [(Vec3::ZERO, [1.0; 3]), (Vec3::ZERO, [1.0; 3])];
+        let (at, _) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::new(0.001, -0.001, 0.001)).expect("a sun");
+        assert_eq!(at, Vec3::new(0.0, 1.0, 0.0));
+        let above = f32::from_bits(0.001f32.to_bits() + 1);
+        for centre in [
+            Vec3::new(above, 0.0, 0.0),
+            Vec3::new(0.0, -above, 0.0),
+            Vec3::new(0.0, 0.0, above),
+        ] {
+            let (d, _) = low_detail_sun(0, [0.0; 3], &lamps, centre).expect("a sun");
+            assert!((d.x.abs() + d.y.abs() + d.z.abs() - 1.0).abs() < 1e-6, "{d:?}");
+            assert_ne!(d, Vec3::new(0.0, 1.0, 0.0));
+        }
+    }
+
+    /// 0x00464560: a NaN difference fails every compare with 0.001 (unordered, none of 0x00464809, 0x0046482C, 0x0046484D
+    /// jumps), so the way is +y.
+    #[test]
+    fn choose_for_moving_0x00464560_a_nan_difference_is_lit_along_y() {
+        let lamps = [(Vec3::ZERO, [1.0; 3]), (Vec3::ZERO, [1.0; 3])];
+        let (at, _) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::new(f32::NAN, 0.0, 0.0)).expect("a sun");
+        assert_eq!(at, Vec3::new(0.0, 1.0, 0.0));
     }
 
     #[test]
