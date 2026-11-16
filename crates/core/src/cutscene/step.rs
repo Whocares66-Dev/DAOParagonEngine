@@ -299,7 +299,7 @@ pub fn set_model_place(ctx: &Ctx, a: usize, state: &mut ActorState) {
 /// curves' values, O the actor's origin and S the stage.
 pub fn track_position(actor: &Actor, c: Vec3, stage: (Vec3, Quat)) -> Vec3 {
     let local = actor.origin_position + actor.origin_orientation.rotate(c);
-    stage.0 + stage.1.rotate(local)
+    super::set_stage_place(local, stage.0, stage.1)
 }
 
 /// How an orientation track turns its actor (`SetStageLocalOrientation` 0x007CF6B0): S.q O.q and the yaw, pitch and roll
@@ -1474,6 +1474,28 @@ mod tests {
         assert!(!near(snapped, Vec3::new(1.0, 2.0, 0.5)), "{snapped:?}");
         let flat = step_placed(&actors, &host, (Vec3::new(3.0, 0.0, 1.0), Quat::IDENTITY), 0.0, place);
         assert!(near(flat.position.unwrap(), Vec3::new(1.0, 2.0, 0.5)));
+    }
+
+    /// MoveSpline (0x007D32F0) places through `SetStagePlace` (0x007D0660, CALL 0x007D3388): the stage's place plus the
+    /// stage's turn of the origin's place plus the origin's turn of the curves' values.
+    #[test]
+    fn a_track_places_its_actor_through_the_stage() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let mut placed = actor(7, Vec::new());
+        placed.origin_position = Vec3::new(0.0, 3.0, 0.0);
+        placed.origin_orientation = quarter;
+        // The curves' (1, 0, 0) turned by the origin is (0, 1, 0); from the origin's place, (0, 4, 0) on the stage;
+        // turned by the stage, (-4, 0, 0); from the stage's place, (6, 0, 2).
+        let world = track_position(&placed, Vec3::new(1.0, 0.0, 0.0), (Vec3::new(10.0, 0.0, 2.0), quarter));
+        assert!(near(world, Vec3::new(6.0, 0.0, 2.0)), "{world:?}");
+        // On an unturned stage with an unturned origin: the three places summed.
+        placed.origin_orientation = Quat::IDENTITY;
+        let flat = track_position(
+            &placed,
+            Vec3::new(1.0, 0.0, 0.0),
+            (Vec3::new(10.0, 0.0, 2.0), Quat::IDENTITY),
+        );
+        assert_eq!(flat, Vec3::new(11.0, 3.0, 2.0));
     }
 
     /// Fixture: the id of a link's target actor.
