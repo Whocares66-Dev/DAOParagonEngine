@@ -3551,4 +3551,31 @@ mod tests {
         assert_eq!(out, vec!["UH_JAW_01a_0"]);
         assert_eq!(edits[0], Edit::Part(BEARD_PART, String::new()));
     }
+
+    /// `QueueMorphUpdate` (0x00802BF0, 0x00802C1E on): once a head is built (the create command started, +4), a setter asks
+    /// for a new one. The head stands made from [`moved`]'s list, and a slider moved after it makes that list differ.
+    #[test]
+    fn queue_morph_update_a_move_after_the_build_asks_for_a_new_head() {
+        let sliders = vec![built_slider(0), built_slider(4)];
+        let mut written = std::collections::HashMap::new();
+        let made = moved(&sliders, &written);
+        assert!(made.is_empty());
+        written.insert(value_path(1), "-0.2".to_string());
+        let now = moved(&sliders, &written);
+        assert_ne!(now, made);
+        assert_eq!(now, vec![(4, -0.2)]);
+    }
+
+    /// `QueueMorphUpdate` (0x00802BF0): while a create command for the same hero waits unstarted, a setter queues nothing
+    /// (0x00802C18), so several moves give one head, made from where all the sliders stand when it is built: [`moved`]
+    /// reads each slider's last value, once.
+    #[test]
+    fn queue_morph_update_folds_moves_before_the_build_into_one_head() {
+        let sliders = vec![built_slider(0), built_slider(4)];
+        let mut written = std::collections::HashMap::new();
+        written.insert(value_path(0), "0.2".to_string());
+        written.insert(value_path(1), "0.3".to_string());
+        written.insert(value_path(0), "-0.4".to_string());
+        assert_eq!(moved(&sliders, &written), vec![(0, -0.4), (4, 0.3)]);
+    }
 }
