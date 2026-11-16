@@ -952,6 +952,18 @@ mod tests {
         assert!(!r.reached);
     }
 
+    /// 0x007C1A51 into `SetRate`'s 0x007C16BE-0x007C1736: a running record that has lost one of its lookups takes no reverse; its
+    /// rate is set to 0 and the host is told nothing.
+    #[test]
+    fn reverse_if_positive_stops_a_record_missing_a_lookup() {
+        let mut s = stepping(RATE);
+        s.record_mut().a = None;
+        assert_eq!(s.reverse_if_positive(), RateEffects::default());
+        let r = s.record().unwrap();
+        assert_eq!(r.rate, 0.0);
+        assert_eq!(r.creature, Some(2), "the partner is kept");
+    }
+
     /// `SetDwarfOffsetFromTable` (0x007C1600): a creature of appearance row 3 with a table value above 1e-6 takes that value as
     /// its dwarf offset (`SetDwarfOffset` 0x007C15C0), and the record is made where it had none (`GetRecord` 0x007C1570).
     #[test]
