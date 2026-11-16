@@ -306,6 +306,50 @@ mod tests {
         assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeCutscene.into()));
     }
 
+    /// `Deactivate` (0x00890DB0) empties a slot holding the group (compare 0x00890DEF, store of 0 at 0x00890DFF): its
+    /// rules no longer gate anything.
+    #[test]
+    fn deactivate_empties_the_slot_holding_the_group() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+        modes.deactivate(Slot::GameMode, Group::GameModeExplore);
+        assert_eq!(modes.slot(Slot::GameMode), None);
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+    }
+
+    /// A slot holding another group, or none, keeps it (JNZ 0x00890DFD), even when the named group sits in another slot.
+    #[test]
+    fn deactivate_keeps_a_slot_holding_another_group() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeCutscene);
+        modes.activate(Slot::Interface, Group::GameModeExplore);
+        modes.deactivate(Slot::GameMode, Group::GameModeExplore);
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeCutscene.into()));
+        assert_eq!(modes.slot(Slot::Interface), Some(Group::GameModeExplore.into()));
+        modes.deactivate(Slot::Cursor, Group::GameModeExplore);
+        assert_eq!(modes.slot(Slot::Cursor), None);
+        assert_eq!(modes.slot(Slot::Interface), Some(Group::GameModeExplore.into()));
+    }
+
+    /// Only the given slot changes (the store indexes +0xB0 by the slot); the set at +0xBC is never read or written.
+    #[test]
+    fn deactivate_leaves_the_other_slots_and_the_set() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.activate(Slot::Interface, Group::TutorialActive);
+        modes.activate(Slot::Cursor, Group::CursorOverFriendlyNPC);
+        modes.push(Group::Console);
+        modes.deactivate(Slot::Interface, Group::TutorialActive);
+        assert_eq!(modes.slot(Slot::Interface), None);
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeExplore.into()));
+        assert_eq!(modes.slot(Slot::Cursor), Some(Group::CursorOverFriendlyNPC.into()));
+        assert!(modes.is_pushed(Group::Console));
+        // Naming a group in the set leaves it there.
+        modes.deactivate(Slot::Interface, Group::Console);
+        assert!(modes.is_pushed(Group::Console));
+    }
+
     #[test]
     fn a_group_is_in_a_slot_or_the_set_never_both() {
         let mut modes = InputModes::default();
