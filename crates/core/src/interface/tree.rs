@@ -1814,8 +1814,10 @@ mod tests {
         };
         t.handle_message_dialog_box_closed_message();
         assert!(!t.popup);
-        let mut ui = crate::interface::Interface::default();
-        ui.popup_up = true;
+        let mut ui = crate::interface::Interface {
+            popup_up: true,
+            ..Default::default()
+        };
         t.report_screens(&mut ui);
         assert!(!ui.popup_up);
     }
