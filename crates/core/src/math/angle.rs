@@ -55,4 +55,63 @@ mod tests {
         assert_eq!(wrap_degrees(180.0, -180.0, 180.0), 180.0);
         assert_eq!(wrap_degrees(37.25, -180.0, 180.0), 37.25);
     }
+
+    /// 0x004EDD82 and 0x004EDDBB: an angle inside the range skips both loops and comes back to the bit.
+    #[test]
+    fn wrap_0x004edd70_leaves_an_angle_inside_the_range_to_the_bit() {
+        for a in [-179.99f32, -0.0, 0.1, 123.456_79, 179.999_98] {
+            assert_eq!(wrap_degrees(a, -HALF_TURN, HALF_TURN).to_bits(), a.to_bits());
+        }
+        for a in [0.0f32, 0.000_1, 270.5, 359.999_97] {
+            assert_eq!(wrap_degrees(a, 0.0, 360.0).to_bits(), a.to_bits());
+        }
+    }
+
+    /// The add loop runs only on `angle < min` (TEST AH,0x41 at 0x004EDD82) and the subtract loop only on `angle > max`
+    /// (TEST AH,0x5 at 0x004EDDB8): the range's own ends stay.
+    #[test]
+    fn wrap_0x004edd70_keeps_the_ends_of_the_range() {
+        assert_eq!(wrap_degrees(-HALF_TURN, -HALF_TURN, HALF_TURN), -HALF_TURN);
+        assert_eq!(wrap_degrees(HALF_TURN, -HALF_TURN, HALF_TURN), HALF_TURN);
+        assert_eq!(wrap_degrees(0.0, 0.0, 360.0), 0.0);
+        assert_eq!(wrap_degrees(360.0, 0.0, 360.0), 360.0);
+        // One turn past an end lands on that end, not the other.
+        assert_eq!(wrap_degrees(-540.0, -HALF_TURN, HALF_TURN), -HALF_TURN);
+        assert_eq!(wrap_degrees(540.0, -HALF_TURN, HALF_TURN), HALF_TURN);
+        assert_eq!(wrap_degrees(720.0, 0.0, 360.0), 360.0);
+        assert_eq!(wrap_degrees(-360.0, 0.0, 360.0), 0.0);
+    }
+
+    /// The loop at 0x004EDD91..0x004EDDA2 adds whole turns until the angle is no longer below `min`.
+    #[test]
+    fn wrap_0x004edd70_raises_an_angle_below_the_range_by_whole_turns() {
+        assert_eq!(wrap_degrees(-190.0, -HALF_TURN, HALF_TURN), 170.0);
+        assert_eq!(wrap_degrees(-725.0, 0.0, 360.0), 355.0);
+        assert_eq!(wrap_degrees(-1090.0, -HALF_TURN, HALF_TURN), -10.0);
+        assert_eq!(wrap_degrees(-90.0, 0.0, 360.0), 270.0);
+    }
+
+    /// The loop at 0x004EDDC2..0x004EDDD7 takes whole turns off until the angle is no longer above `max`.
+    #[test]
+    fn wrap_0x004edd70_lowers_an_angle_above_the_range_by_whole_turns() {
+        assert_eq!(wrap_degrees(190.0, -HALF_TURN, HALF_TURN), -170.0);
+        assert_eq!(wrap_degrees(450.0, 0.0, 360.0), 90.0);
+        assert_eq!(wrap_degrees(1090.0, -HALF_TURN, HALF_TURN), 10.0);
+        assert_eq!(wrap_degrees(340.0, -HALF_TURN, HALF_TURN), -20.0);
+    }
+
+    /// Each step is stored as a float (0x004EDD93, 0x004EDDC8): -0.000001 plus 360 rounds to 360 itself, which is not above
+    /// 360, so the answer is 360 and not 359.999999.
+    #[test]
+    fn wrap_0x004edd70_rounds_each_turn_to_a_float() {
+        assert_eq!(wrap_degrees(-1.0e-6, 0.0, 360.0), 360.0);
+        assert_eq!(wrap_degrees(-1.0e-6, 0.0, 360.0).to_bits(), 360.0f32.to_bits());
+    }
+
+    /// An unordered compare skips the add loop (JNZ at 0x004EDD8B) and returns before the subtract loop (JNP at 0x004EDDBB).
+    #[test]
+    fn wrap_0x004edd70_answers_nan_as_nan() {
+        assert!(wrap_degrees(f32::NAN, -HALF_TURN, HALF_TURN).is_nan());
+        assert!(wrap_degrees(f32::NAN, 0.0, 360.0).is_nan());
+    }
 }
