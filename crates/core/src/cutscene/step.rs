@@ -52,10 +52,11 @@ const EXTEND_NEAR_END: f32 = 1e-5;
 /// clamped 0x007DB45A to 0x007DB486).
 pub(super) const WEIGHT_SCALE: f32 = 100.0;
 
-/// The range `SnapToWalkmesh` (0x007DA4F0) casts its ray down from first: 2.0 above the place (`PUSH 2.0`), then from
-/// [`SNAP_FAR_RANGE`] if that met nothing.
+/// The range `SnapToWalkmesh` (0x007DA4F0) casts its ray down from first: 2.0 above the place (the float at 0x00AE1998,
+/// `FLD` at 0x007DA4F0), then from [`SNAP_FAR_RANGE`] if that met nothing.
 pub const SNAP_NEAR_RANGE: f32 = 2.0;
-/// The second range of `SnapToWalkmesh` (0x007DA4F0, 100000.0).
+/// The second range of `SnapToWalkmesh` (0x007DA4F0): 100000.0 above the place (the float at 0x00B23304, `FLD` at
+/// 0x007DA513), tried only when the near ray found no ground.
 pub const SNAP_FAR_RANGE: f32 = 100_000.0;
 
 /// An action as the step reads it: the fields of the cut's file its `Update` and the crossings use.
@@ -1043,19 +1044,64 @@ mod tests {
         advance(&ctx, 0, t, true, &vec![None; n], state, player);
     }
 
-    /// 0x007DA4F0: the near ray's hit first, else the far ray's, else the place is left.
+    /// 0x007DA503..0x007DA510: the first trace is from [`SNAP_NEAR_RANGE`] above the place; when it meets ground that is
+    /// the answer and the far trace is never cast.
     #[test]
-    fn snap_to_walkmesh_takes_the_near_ray_then_the_far_one() {
+    fn snap_to_walkmesh_0x007da4f0_a_near_hit_answers_without_the_far_trace() {
+        let ranges = std::cell::RefCell::new(Vec::new());
+        let snapped = snap_to_walkmesh(Vec3::new(1.0, 2.0, 3.0), |_, range| {
+            ranges.borrow_mut().push(range);
+            Some(0.5)
+        });
+        assert_eq!(snapped, Some(Vec3::new(1.0, 2.0, 0.5)));
+        assert_eq!(ranges.into_inner(), vec![SNAP_NEAR_RANGE]);
+    }
+
+    /// The near ray wins over ground the far ray would meet higher up: over [`super::super::trace_ground_height`] (the
+    /// highest accepted hit below the ray's start), an actor under a floor 50 above it snaps to the ground 1 above it.
+    #[test]
+    fn snap_to_walkmesh_0x007da4f0_prefers_ground_within_the_near_range() {
+        let ground = [(1.0, false), (50.0, false)];
+        let trace = |at: Vec3, range: f32| {
+            let below: Vec<(f32, bool)> = ground.iter().copied().filter(|h| h.0 <= at.z + range).collect();
+            crate::cutscene::trace_ground_height(&below)
+        };
+        assert_eq!(snap_to_walkmesh(Vec3::ZERO, trace), Some(Vec3::new(0.0, 0.0, 1.0)));
+        // From well above both the far ray would have found the floor, as the near one does from there.
+        assert_eq!(
+            snap_to_walkmesh(Vec3::new(0.0, 0.0, 49.0), trace),
+            Some(Vec3::new(0.0, 0.0, 50.0))
+        );
+    }
+
+    /// 0x007DA513..0x007DA520: when the near trace meets nothing, a second is cast at the same place from
+    /// [`SNAP_FAR_RANGE`], and its hit is the answer.
+    #[test]
+    fn snap_to_walkmesh_0x007da4f0_falls_back_to_the_far_trace_at_the_same_place() {
         let at = Vec3::new(1.0, 2.0, 3.0);
-        assert_eq!(
-            snap_to_walkmesh(at, |_, range| (range == SNAP_NEAR_RANGE).then_some(0.5)),
-            Some(Vec3::new(1.0, 2.0, 0.5))
-        );
-        assert_eq!(
-            snap_to_walkmesh(at, |_, range| (range == SNAP_FAR_RANGE).then_some(-4.0)),
-            Some(Vec3::new(1.0, 2.0, -4.0))
-        );
-        assert_eq!(snap_to_walkmesh(at, |_, _| None), None);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let snapped = snap_to_walkmesh(at, |p, range| {
+            calls.borrow_mut().push((p, range));
+            (range == SNAP_FAR_RANGE).then_some(-4.0)
+        });
+        assert_eq!(snapped, Some(Vec3::new(1.0, 2.0, -4.0)));
+        assert_eq!(calls.into_inner(), vec![(at, SNAP_NEAR_RANGE), (at, SNAP_FAR_RANGE)]);
+    }
+
+    /// 0x007DA525: with neither trace meeting ground the snap answers false, and the place is left as it is.
+    #[test]
+    fn snap_to_walkmesh_0x007da4f0_with_no_ground_answers_none() {
+        assert_eq!(snap_to_walkmesh(Vec3::new(1.0, 2.0, 3.0), |_, _| None), None);
+    }
+
+    /// A snap changes only the height: x and y are the place's, z the ground's, whichever ray met it.
+    #[test]
+    fn snap_to_walkmesh_0x007da4f0_changes_only_the_height() {
+        let at = Vec3::new(-7.0, 11.0, 3.0);
+        for range in [SNAP_NEAR_RANGE, SNAP_FAR_RANGE] {
+            let snapped = snap_to_walkmesh(at, |_, r| (r == range).then_some(8.0));
+            assert_eq!(snapped, Some(Vec3::new(-7.0, 11.0, 8.0)), "the ray from {range}");
+        }
     }
 
     /// 0x007DC720: with no stage file the pose is the constructor's, the origin unmoved and the stage's turn alone.
