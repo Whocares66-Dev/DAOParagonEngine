@@ -2823,7 +2823,7 @@ mod tests {
     }
 
     /// The path of the `WriteCharFile` step among `steps`.
-    fn char_file(steps: &[SaveInfoStep]) -> Option<std::path::PathBuf> {
+    fn save_info_char_file(steps: &[SaveInfoStep]) -> Option<std::path::PathBuf> {
         steps.iter().find_map(|s| match s {
             SaveInfoStep::WriteCharFile(path) => path.clone(),
             _ => None,
@@ -2900,9 +2900,15 @@ mod tests {
         let world = world_with_named_hero("Ana Maria");
         let players = std::path::Path::new("players");
         let (steps, ..) = save_info(&world, true, Some("AnaMaria1"), true);
-        assert_eq!(char_file(&steps), Some(players.join("AnaMaria1").join("Ana Maria.chr")));
+        assert_eq!(
+            save_info_char_file(&steps),
+            Some(players.join("AnaMaria1").join("Ana Maria.chr"))
+        );
         let (steps, ..) = save_info(&world, true, None, true);
-        assert_eq!(char_file(&steps), Some(players.join("Fresh").join("Ana Maria.chr")));
+        assert_eq!(
+            save_info_char_file(&steps),
+            Some(players.join("Fresh").join("Ana Maria.chr"))
+        );
     }
 
     /// 0x007371C0: where the party's hero is no creature (`GetCreatureById` null, `JZ` at 0x0073726C) the file is named
@@ -2914,7 +2920,7 @@ mod tests {
         assert!(world.get(world.hero()).is_none(), "the party's hero is no object");
         let (steps, ..) = save_info(&world, true, Some("Kept"), true);
         let players = std::path::Path::new("players");
-        assert_eq!(char_file(&steps), Some(players.join("Kept").join("Hero.chr")));
+        assert_eq!(save_info_char_file(&steps), Some(players.join("Kept").join("Hero.chr")));
     }
 
     /// 0x007371C0: a hero creature's name is used as it is (0x0073726E to 0x0073727B, no test of its length): an empty
@@ -2924,7 +2930,7 @@ mod tests {
         let world = world_with_named_hero("");
         let (steps, ..) = save_info(&world, true, Some("Kept"), true);
         let players = std::path::Path::new("players");
-        assert_eq!(char_file(&steps), Some(players.join("Kept").join(".chr")));
+        assert_eq!(save_info_char_file(&steps), Some(players.join("Kept").join(".chr")));
     }
 
     /// 0x007371C0, the whole order: the scene shown (0x0073722A), the pictures (0x00737249), the file (0x0073739F), the
