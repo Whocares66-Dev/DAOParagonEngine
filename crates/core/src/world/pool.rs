@@ -380,6 +380,95 @@ mod tests {
         assert_eq!(w.first_available_pooled(0, "hurlock"), Some(first));
     }
 
+    /// A creature in a new area with a pool reference of `name`; returns (area, creature).
+    fn pooled_in_area(w: &mut World, name: &str) -> (u32, u32) {
+        let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.ensure_pool_ref(c, name);
+        (area, c)
+    }
+
+    /// `CCArea::AddPooledObject` (0x00687360): an empty name (the length at +0x14 is 0, JZ at 0x0068738A) changes nothing.
+    #[test]
+    fn add_pooled_object_0x00687360_with_an_empty_name_does_nothing() {
+        let mut w = World::default();
+        let (area, c) = pooled_in_area(&mut w, "");
+        w.add_pooled_object(area, c);
+        assert_eq!(w.pool(area, ""), None);
+        assert_eq!(w.first_available_pooled(area, ""), None);
+    }
+
+    /// `CCArea::AddPooledObject` (0x00687360): a creature with no pool reference (the caller's check of +0xB60 at 0x006B6DF7)
+    /// joins no pool.
+    #[test]
+    fn add_pooled_object_0x00687360_without_a_pool_reference_does_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "hurlock", "hurlock", area, Vec3::ZERO);
+        w.add_pooled_object(area, c);
+        assert_eq!(w.pool(area, "hurlock"), None);
+    }
+
+    /// `CCArea::AddPooledObject` (0x00687360): a pool the area lacks (`count` 0x005066E0 false) is made empty (`vector(0)`
+    /// 0x00519A40, `Insert` 0x005CB460) and the id is its only member.
+    #[test]
+    fn add_pooled_object_0x00687360_opens_a_missing_pool_with_the_id() {
+        let mut w = World::default();
+        let (area, c) = pooled_in_area(&mut w, "hurlock");
+        assert_eq!(w.pool(area, "hurlock"), None);
+        w.add_pooled_object(area, c);
+        assert_eq!(w.pool(area, "hurlock"), Some(&[c][..]));
+    }
+
+    /// `CCArea::AddPooledObject` (0x00687360): an existing pool gets the id at its end (`FindOrAppend` 0x0076B540); its members
+    /// keep their order and its empty slots stay empty where they are.
+    #[test]
+    fn add_pooled_object_0x00687360_appends_after_the_pools_slots() {
+        let mut w = World::default();
+        let (area, c) = pooled_in_area(&mut w, "hurlock");
+        w.interface.game_mode = crate::interface::GameMode::Loading;
+        assert!(w.create_pool(area, "hurlock", 2));
+        w.add_pooled_object(area, c);
+        assert_eq!(w.pool(area, "hurlock"), Some(&[EMPTY_SLOT, EMPTY_SLOT, c][..]));
+        let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
+        w.ensure_pool_ref(d, "hurlock");
+        w.add_pooled_object(area, d);
+        assert_eq!(w.pool(area, "hurlock"), Some(&[EMPTY_SLOT, EMPTY_SLOT, c, d][..]));
+    }
+
+    /// `CCArea::AddPooledObject` (0x00687360): an id already in the pool is not added again (`FindOrAppend` 0x0076B540 finds it).
+    #[test]
+    fn add_pooled_object_0x00687360_adds_an_id_once() {
+        let mut w = World::default();
+        let (area, c) = pooled_in_area(&mut w, "hurlock");
+        let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
+        w.ensure_pool_ref(d, "hurlock");
+        w.add_pooled_object(area, c);
+        w.add_pooled_object(area, d);
+        w.add_pooled_object(area, c);
+        assert_eq!(w.pool(area, "hurlock"), Some(&[c, d][..]));
+    }
+
+    /// `CCArea::AddPooledObject` (0x00687360): only the given area's map (`this`+0x1D0, 0x0068738C) and only the pool of the
+    /// creature's name change.
+    #[test]
+    fn add_pooled_object_0x00687360_changes_only_that_areas_pool_of_the_name() {
+        let mut w = World::default();
+        let (here, c) = pooled_in_area(&mut w, "hurlock");
+        let there = w.add(ObjectType::Area, "there", "there", w.module(), Vec3::ZERO);
+        let d = w.add(ObjectType::Creature, "d", "d", there, Vec3::ZERO);
+        w.ensure_pool_ref(d, "hurlock");
+        let e = w.add(ObjectType::Creature, "e", "e", here, Vec3::ZERO);
+        w.ensure_pool_ref(e, "genlock");
+        w.add_pooled_object(there, d);
+        w.add_pooled_object(here, e);
+        w.add_pooled_object(here, c);
+        assert_eq!(w.pool(here, "hurlock"), Some(&[c][..]));
+        assert_eq!(w.pool(there, "hurlock"), Some(&[d][..]));
+        assert_eq!(w.pool(here, "genlock"), Some(&[e][..]));
+        assert_eq!(w.pool(there, "genlock"), None);
+    }
+
     fn creature(w: &mut World) -> u32 {
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         w.add(ObjectType::Creature, "ghoul", "ghoul", area, Vec3::new(1.0, 1.0, 0.0))
