@@ -92,7 +92,14 @@ fn frame_due(header: &BinkHeader, external: f32) -> u32 {
 /// late ones are skipped (+0xC after). Only with an external clock set (not 0, 0x00468611; `Play` 0x00469390 clears it at
 /// 0x004693EC, a cut's movie action sets it) and a key interval ([`BinkHeader::behind_allowed`]): when the frame the clock asks
 /// for is more than that interval past `next` (`JBE` at 0x00468677), the movie is that far behind; the first key frame past
-/// `shown` plus as far is gone to when there is one past it (0x00468739..0x00468741).
+/// `shown` plus as far is gone to when there is one past it (0x00468739..0x00468741). The host makes that key frame the one
+/// due next: the whole movie goes there, its sound with its picture.
+///
+/// Left: the player's lock (0x004685CB) and the driver kept for the texture upload (0x004685DE), which the host has no like
+/// of; the hidden player (+0x47, 0x004685FA), set only by `SetHidden` 0x004684B0, which nothing calls; the step that does
+/// not wait (0x0046860D), the one caller (`Renderer::RenderMovieFrame` 0x00459B90) passing 0; a looping movie's return to
+/// its first key frame (0x00468701), both `Play` callers passing no loop (0x006DBFB5, 0x007CE7C1); the plane textures
+/// locked round the decode (0x00468692), the host's decoder handing whole frames over.
 pub fn update(header: &BinkHeader, external: f32, next: u32, shown: u32) -> Option<u32> {
     // The last frame shown ends the movie instead (0x004686FC, the playing flag cleared at 0x00468707).
     if shown == header.frames || external == 0.0 {
@@ -103,7 +110,7 @@ pub fn update(header: &BinkHeader, external: f32, next: u32, shown: u32) -> Opti
     if due <= allowed.wrapping_add(next) {
         return None;
     }
-    let behind = due - next; // SUB EAX, EDX at 0x00468679
+    let behind = due.wrapping_sub(next); // SUB EAX, EDX at 0x00468679
     let target = shown.wrapping_add(behind); // LEA EDI, [ECX + EDX*0x1] at 0x00468734
     header.next_key_frame(target).filter(|&k| k > target)
 }
@@ -216,6 +223,16 @@ mod tests {
         let h = every_ten();
         assert_eq!(update(&h, 3.0, 2, 5), Some(41));
         assert_eq!(update(&h, 3.0, 2, 2), Some(31));
+    }
+
+    /// `BinkGoto` at 0x0046874A leaves the key frame the one due (+0xC): the next step, the clock a frame on, asks for a frame
+    /// within the interval of it and makes no second jump; with the frame due still one past the frame shown before, it would.
+    #[test]
+    fn the_step_after_a_jump_is_no_longer_behind() {
+        let h = every_ten();
+        assert_eq!(update(&h, 3.0, 2, 2), Some(31));
+        assert_eq!(update(&h, 3.1, 31, 31), None);
+        assert_eq!(update(&h, 3.1, 3, 31), Some(41));
     }
 
     /// 0x00468739 with 0x81: a target that is itself a key frame jumps to the next one (31 to 41).

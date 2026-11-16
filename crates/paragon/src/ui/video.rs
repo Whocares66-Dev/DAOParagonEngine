@@ -23,7 +23,7 @@
 //!   0x00469120: the movie's aspect against the back buffer's, bars on the side that is longer, unless `SetCropToFill` 0x004682D0 (off
 //!   from the constructor, 0x00468D00) asks to cover: `Movies::set_crop_to_fill`, which nothing in the exe is seen to call). `Update` 0x004685A0's pacing (BinkWait, frames
 //!   skipped while behind, the end clearing the playing flag) is the clock above; a cut's movie, its time the player's external
-//!   clock, jumps to a key frame once a key interval behind it (`paragon_core::movie_player::update`). A looping movie (+0x46)
+//!   clock, jumps to a key frame once a key interval behind it (`paragon_core::movie_player::update`), picture and sound. A looping movie (+0x46)
 //!   is never opened: both `Play` callers (`GameModeMovie::StartMovie` 0x006DBEF0 at 0x006DBFB5, the cut's movie action at
 //!   0x007CE7C1) pass 0.
 //!
@@ -156,6 +156,9 @@ impl Movies {
 /// The streamed sound of the movie playing: the decoder thread fills it, the device drains it.
 struct Stream {
     samples: Mutex<VecDeque<f32>>,
+    /// The movie's time, in seconds, that a jump to a key frame went to (`MoviePlayerInternal::Update` 0x004685A0, its
+    /// `BinkGoto` at 0x0046874A): sound from before it is not queued. 0 with no jump made.
+    skip_to: Mutex<f64>,
     done: AtomicBool,
     cancelled: AtomicBool,
     rate: u32,
@@ -271,8 +274,9 @@ struct Active {
     cut_began: Option<f32>,
     /// The file's Bink header, which the key frames come from; none where it could not be read (no jump is made).
     header: Option<paragon_core::movie_player::BinkHeader>,
-    /// The number of the frame shown last; 0 before the first.
-    shown: u32,
+    /// The number of the frame due next (Bink's +0xC): 1 as the movie opens, one past the frame shown (`BinkNextFrame`
+    /// 0x00468759) or the key frame a jump went to (`BinkGoto` 0x0046874A), the frames before which are not shown.
+    next: u32,
     started: bool,
     last_time: f64,
     ended: bool,
@@ -307,12 +311,16 @@ fn decode(mut video: Video, frames: SyncSender<Frame>, stream: Arc<Stream>, fail
                     }
                 }
             }
-            Ok(Decoded::Audio { samples, .. }) => {
+            Ok(Decoded::Audio { time, samples }) => {
                 while stream.samples.lock().unwrap().len() > ahead {
                     if stream.cancelled.load(Ordering::Relaxed) {
                         return;
                     }
                     std::thread::sleep(Duration::from_millis(4));
+                }
+                // Sound a jump to a key frame went past is gone with its frames.
+                if time >= 0.0 && time < *stream.skip_to.lock().unwrap() {
+                    continue;
                 }
                 stream.samples.lock().unwrap().extend(samples);
             }
@@ -436,7 +444,12 @@ fn read_header(path: &std::path::Path) -> Option<paragon_core::movie_player::Bin
     let mut file = std::fs::File::open(path).ok()?;
     let mut bytes = vec![0; BINK_HEADER_LEN];
     file.read_exact(&mut bytes).ok()?;
-    bytes.resize(BinkHeader::len(&bytes)?, 0);
+    let len = BinkHeader::len(&bytes)?;
+    // A header longer than its file is not one.
+    if len as u64 > file.metadata().ok()?.len() {
+        return None;
+    }
+    bytes.resize(len, 0);
     file.read_exact(&mut bytes[BINK_HEADER_LEN..]).ok()?;
     BinkHeader::parse(&bytes)
 }
@@ -527,6 +540,7 @@ fn play(
         let failed = Arc::new(Mutex::new(None));
         let stream = Arc::new(Stream {
             samples: Mutex::new(VecDeque::new()),
+            skip_to: Mutex::new(0.0),
             done: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
             rate: info.audio_rate.max(1),
@@ -590,7 +604,7 @@ fn play(
             cut,
             cut_began: None,
             header: read_header(&path),
-            shown: 0,
+            next: 1,
             started: false,
             last_time: -1.0,
             ended: false,
@@ -656,8 +670,8 @@ fn present(
     // The external clock (+0x48): a cut's time since its movie began, 0 for any other (`Play` 0x00469390 clears it).
     let external = cut_t.zip(active.cut_began).map_or(0.0, |(t, began)| t - began);
     // The frame due as the step begins (Bink's +0xC before `BinkDoFrame`).
-    let next = active.shown + 1;
-    // The latest frame whose time has come is the one shown.
+    let next = active.next;
+    // The latest frame whose time has come is the one shown; those a jump went past are not.
     let step = if active.info.fps > 0.0 {
         1.0 / active.info.fps
     } else {
@@ -670,24 +684,37 @@ fn present(
         } else {
             active.last_time + step
         };
-        if at > f64::from(active.clock) {
+        let passed = frame.number < next;
+        if !passed && at > f64::from(active.clock) {
             active.ahead = Some(Frame { time: at, ..frame });
             break;
         }
         active.last_time = at;
-        show = Some(frame);
+        if !passed {
+            show = Some(frame);
+        }
         if let Ok(f) = active.frames.lock().unwrap().try_recv() {
             active.ahead = Some(f);
         }
     }
     if let Some(frame) = show {
-        active.shown = frame.number;
+        active.next = frame.number + 1; // BinkNextFrame (0x00468759)
         // Not the last frame (0x004686FC), a movie a key interval behind its external clock goes to the key frame past
-        // where it should be (0x00468727..0x0046874A): the frames before it are dropped as late, from its time on.
+        // where it should be (0x00468727..0x0046874A): that frame is the one due next, at its time, and the frames and the
+        // sound before it are passed over (`BinkGoto` moves the whole movie, its sound with its picture).
         if let Some(header) = &active.header
             && let Some(key) = paragon_core::movie_player::update(header, external, next, frame.number)
         {
             let at = (key - 1) as f32 * header.frame_rate_div as f32 / header.frame_rate.max(1) as f32;
+            if let Some(stream) = &active.stream {
+                // What is queued begins at the movie's time; what the thread decodes after is dropped up to the key frame's.
+                *stream.skip_to.lock().unwrap() = f64::from(at);
+                let gone = ((at - active.clock).max(0.0) * stream.rate as f32) as usize * usize::from(stream.channels);
+                let mut samples = stream.samples.lock().unwrap();
+                let gone = gone.min(samples.len());
+                samples.drain(..gone);
+            }
+            active.next = key; // BinkGoto (0x0046874A)
             active.clock = active.clock.max(at);
         }
         if let Some(mut image) = images.get_mut(&active.image) {
