@@ -243,6 +243,45 @@ mod tests {
         assert!(queue.is_empty());
     }
 
+    /// IGraphicsInternal::EndFrame 0x00528BB0: a deferred screenshot is queued (`QueueScreenshot` at 0x00528E0D) and the
+    /// queue written at once (slot +0x90, `SaveScreenshots` 0x005284E0, at 0x00528E2D), before the movies are drawn
+    /// (0x00528E5E); the request is cleared (0x00528E3A to 0x00528E56), so it is one picture, and the frame's end has
+    /// nothing left to write.
+    #[test]
+    fn end_frame_0x00528bb0_writes_a_deferred_screenshot_at_once_and_only_once() {
+        let mut queue = Queue::default();
+        let deferred = Request {
+            path: "screen.dds".into(),
+            format: ImageFormat::Dds,
+        };
+        queue.queue_screenshot(deferred.clone());
+        let before_the_movies = queue.save_queued_screenshots::<u32>(None);
+        assert_eq!(before_the_movies, [Save::Frame(deferred)]);
+        assert!(queue.is_empty(), "0x00528E2D: nothing waits for the frame's end");
+        // The next frame: the request was cleared, so nothing is queued and nothing written.
+        assert!(queue.save_queued_screenshots::<u32>(None).is_empty());
+    }
+
+    /// IGraphicsInternal::EndFrame 0x00528BB0: with no deferred screenshot the queue is written once, after the frame is
+    /// drawn (slot +0x90 at 0x00528F05, past `EndRender` 0x00528EAE): the requests made since the last frame's end, in
+    /// the order made, and a request made after it waits for the next frame's.
+    #[test]
+    fn end_frame_0x00528bb0_writes_the_queue_after_the_frame_each_request_on_one_frame() {
+        let mut queue = Queue::default();
+        queue.queue_screenshot(request("first.jpg"));
+        queue.queue_screenshot(request("second.jpg"));
+        let frame = queue.save_queued_screenshots::<u32>(None);
+        assert_eq!(
+            frame,
+            [Save::Frame(request("first.jpg")), Save::Frame(request("second.jpg"))]
+        );
+        queue.queue_screenshot(request("third.jpg"));
+        assert_eq!(queue.len(), 1, "it waits for the next frame's end");
+        let next = queue.save_queued_screenshots::<u32>(None);
+        assert_eq!(next, [Save::Frame(request("third.jpg"))]);
+        assert!(queue.save_queued_screenshots::<u32>(None).is_empty());
+    }
+
     #[test]
     fn none_at_sixteen_nine_or_narrower() {
         for (w, h) in [(1920, 1080), (2560, 1440), (1280, 720), (1920, 1200), (1024, 768)] {

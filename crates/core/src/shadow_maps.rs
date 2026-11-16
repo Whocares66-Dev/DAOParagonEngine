@@ -384,6 +384,46 @@ mod tests {
         assert_eq!(emitter_lod_distances(2), [1000.0, 60.0, 30.0]);
         assert_eq!(emitter_lod_distances(3), [1000.0, 80.0, 30.0]);
     }
+
+    /// IGraphicsInternal::EndFrame 0x00528BB0: the switch is read (`IsEnabled` 0x00451820 at 0x00528BE2) and cleared
+    /// (`SetEnabled(0)` 0x00451800 at 0x00528C0F) for the side scenes, so a portrait or the paperdoll is drawn with the
+    /// maps off whatever the options say, and put back as it was (0x00528CF8) before the main scene's.
+    #[test]
+    fn end_frame_0x00528bb0_draws_the_side_scenes_with_the_maps_off_and_puts_the_switch_back() {
+        for (shadows, on) in [("1", true), ("0", false)] {
+            let mut maps = ShadowMaps::at_start(&options(shadows, "2"));
+            let kept = maps.enabled();
+            assert_eq!(kept, on);
+            maps.set_enabled(false);
+            assert!(!maps.enabled(), "0x00528C0F: off while the side scenes are drawn");
+            maps.set_enabled(kept);
+            assert_eq!(
+                maps.enabled(),
+                on,
+                "0x00528CF8: as the options had it, for the main scene"
+            );
+            assert_eq!(maps.detail(), 2, "the switch alone is touched, not the level");
+        }
+    }
+
+    /// IGraphicsInternal::EndFrame 0x00528BB0: `ShadowMaps::Update` (0x00453900 at 0x00528D36) runs once, after the side
+    /// scenes and with the switch put back (0x00528CF8), so a frame with the maps on has its far reach although the side
+    /// scenes were drawn with them off; with the options' shadows off the frame has none.
+    #[test]
+    fn end_frame_0x00528bb0_updates_the_maps_once_with_the_switch_put_back() {
+        let near = CREATED_REACHES.0;
+        for (shadows, far) in [("1", Some(CREATED_REACHES.1)), ("0", None)] {
+            let mut maps = ShadowMaps::at_start(&options(shadows, "2"));
+            let mut reach = ShadowReach::default();
+            for _frame in 0..2 {
+                let kept = maps.enabled();
+                maps.set_enabled(false);
+                // The side scenes: no Update is run for them.
+                maps.set_enabled(kept);
+                assert_eq!(reach.update_frame(near, maps.enabled()), far);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
