@@ -4136,11 +4136,13 @@ fn chargen_message(
         // the engine closes the movie, which is told so (`FinishSceneFromGame`, SceneManager.EndMovie), and the movie's
         // FinishScene sends CharGenEnd with its exit point when the player ended it (CharGen.bUserExit; DAOLib
         // dev/CHARGEN.md, "CharGenEnd's int 1").
-        // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0) first finishes character creation's mode
-        // (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3): the hero's folder is the save writer's, made as it
-        // first saves (savewrite.rs), so it stands made here.
+        // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0, core's `handle_message_hide_full_screen_gui_message`)
+        // first finishes character creation's mode (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3): the
+        // hero's folder is the save writer's, made as it first saves (savewrite.rs), so it stands made here. Then every
+        // full-screen screen is popped: creation's own, which is the front end here and not on the tree's stack, is told
+        // below.
         "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
-            world.0.interface.finish_chargen(true);
+            tree.handle_message_hide_full_screen_gui_message(&mut world.0.interface, true);
             tree.invokes
                 .push(Invoke::new("chargen", "_root", "FinishSceneFromGame"));
         }

@@ -1987,6 +1987,23 @@ mod tests {
         assert_eq!(world.interface.game_mode, GameMode::Explore);
     }
 
+    /// In character creation with the hero's folder not made (`SaveGame::CreateCharacterFolder` false, the JZ at
+    /// 0x0060B235) creation is not finished; the screens are popped all the same (the CALL at 0x0060B2EF).
+    #[test]
+    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_without_the_folder_only_pops() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Explore, true);
+        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.tick(0.0);
+        assert_eq!(world.interface.game_mode, GameMode::CharGen);
+        let mut t = stacked(Screen::LevelUp, &[]);
+        assert!(t.handle_message_hide_full_screen_gui_message(&mut world.interface, false));
+        assert!(world.interface.chargen.is_interruptible(), "creation is not finished");
+        assert!(t.closing, "the screen is closed all the same");
+        world.tick(0.0);
+        assert_eq!(world.interface.game_mode, GameMode::CharGen);
+    }
+
     /// Outside character creation the hide finishes no creation: explore stays explore.
     #[test]
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_outside_creation_finishes_no_mode() {
@@ -1995,6 +2012,8 @@ mod tests {
         world.tick(0.0);
         let mut t = stacked(Screen::Inventory, &[]);
         t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        assert!(world.interface.chargen.is_interruptible(), "no creation is finished");
+        assert!(t.closing, "the screen is closed");
         world.tick(0.0);
         assert_eq!(world.interface.game_mode, GameMode::Explore);
     }
