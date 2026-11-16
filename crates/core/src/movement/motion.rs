@@ -120,6 +120,8 @@ pub fn update_motion_weights(
 /// (`HasAnimationById` of rows 0x42 and 0x41; `lean_clips`), at the run speed (`IsRunSpeed` 0x00A69C70 of the speed the
 /// animation is given) and with neither strafe bit (0x10, 0x20). Else 0, the controller left as it was: its heading and lean
 /// are not touched.
+/// The exe's null check on the controller (+0x14, 0x00A6A9AA) is not ported: the caller's controller always holds a
+/// [`Lean`] (`MovementController`, movement_controller.rs).
 #[allow(clippy::too_many_arguments)]
 pub fn compute_run_lean(
     lean: &mut Lean,
@@ -586,8 +588,25 @@ mod tests {
         let mut lean = Lean::default();
         assert_eq!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.0)), 0.0);
         assert_eq!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.0)), 0.0);
-        // Recorded: a turn from it leans.
-        assert!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.01)) < 0.0);
+        // Recorded, and no decay's step begun: a turn from it leans by the first step, the frame's seconds.
+        let got = run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.01));
+        assert!((got + LEAN_DT).abs() < 1e-6, "{got}");
+    }
+
+    /// 0x00A6A9EC, 0x00A6AA13..0x00A6AA20: the gate is of the speed given against the run speed, and the milliseconds and
+    /// the heading go to the controller as given: a 50 ms frame's first step is 0.05.
+    #[test]
+    fn compute_run_lean_passes_its_speed_milliseconds_and_heading() {
+        let f = flags(true, false, true, false);
+        let mut lean = Lean::default();
+        compute_run_lean(&mut lean, true, false, &f, 6.0, 6.0, 50, heading_at(0.0));
+        // The same speed under a faster run: not asked.
+        assert_eq!(
+            compute_run_lean(&mut lean, true, false, &f, 6.0, 8.0, 50, heading_at(0.01)),
+            0.0
+        );
+        let got = compute_run_lean(&mut lean, true, false, &f, 6.0, 6.0, 50, heading_at(0.01));
+        assert!((got + 0.05).abs() < 1e-6, "{got}");
     }
 
     /// A frame the gates fail keeps the old heading: the next asked frame's turn is from it.
