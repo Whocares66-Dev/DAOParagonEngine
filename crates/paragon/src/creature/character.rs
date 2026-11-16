@@ -924,6 +924,41 @@ mod tests {
         assert_eq!(made_head(), Some(name));
     }
 
+    /// `ClearPlayerCharMorph` 0x007FEF0E: `ResizeList(0)` on the save's morph field (0x4236) leaves it without a byte, so
+    /// the head the save held is no longer the hero's to save.
+    #[test]
+    fn clear_player_char_morph_empties_the_saves_morph_field() {
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        embed_morph(b"saved".to_vec());
+        assert_eq!(hero_morph_bytes(), b"saved".to_vec());
+        clear_player_char_morph();
+        assert!(hero_morph_bytes().is_empty());
+    }
+
+    /// The emptied field answers `HasSavedPlayerMorph` (0x007FEF20, `GetListCount` then `SETNZ` at 0x007FEF69) false, so
+    /// the creation screen makes the paper creature again (`RebuildPaperCreature` 0x007356F0).
+    #[test]
+    fn clear_player_char_morph_leaves_no_saved_head() {
+        use paragon_core::chargen::{has_saved_player_morph, rebuild_paper_creature};
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        embed_morph(b"saved".to_vec());
+        assert!(has_saved_player_morph(Some(hero_morph_bytes().as_slice())));
+        clear_player_char_morph();
+        assert!(!has_saved_player_morph(Some(hero_morph_bytes().as_slice())));
+        assert!(rebuild_paper_creature(true, true, || has_saved_player_morph(Some(
+            hero_morph_bytes().as_slice()
+        ))));
+    }
+
+    /// 0x007FEEEC, 0x007FEF06: with nothing saved there is nothing to resize, and the field stays empty.
+    #[test]
+    fn clear_player_char_morph_on_an_empty_field_leaves_it_empty() {
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        embed_morph(Vec::new());
+        clear_player_char_morph();
+        assert!(hero_morph_bytes().is_empty());
+    }
+
     #[test]
     fn full_face_eyes_named() {
         assert_eq!(Resolved::full_face_eyes("cn_eye_glka").as_deref(), Some("cn_eye_glk2a"));
