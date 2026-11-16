@@ -166,12 +166,65 @@ pub fn animation_step(real: f32, scale: f32, paused: bool) -> f32 {
 mod tests {
     use super::*;
 
-    /// 0x0080E280: the real step capped at 0.1 s, then scaled by the scale of this frame; none while paused.
+    /// 0x0080E28F-0x0080E29C: a real step under 0.1 s is kept whole (JZ when 0.1 is above it), then multiplied by the
+    /// scale (0x0080E2A5 FMUL [ECX+0x98]).
     #[test]
-    fn the_animation_step_is_capped_then_scaled_and_stops_while_paused() {
-        assert!((animation_step(0.5, 0.5, false) - 0.05).abs() < 1e-7);
-        assert!((animation_step(0.02, 0.5, false) - 0.01).abs() < 1e-7);
+    fn a_short_frame_is_kept_whole_and_scaled() {
+        assert_eq!(animation_step(0.0625, 0.5, false), 0.03125);
+        assert_eq!(animation_step(0.0625, 1.0, false), 0.0625);
+        assert_eq!(animation_step(0.0, 1.0, false), 0.0);
+    }
+
+    /// 0x0080E298 FSTP ST1 keeps the 0.1 at 0x00AE7D70 when it is not above the delta: a long frame, or one of exactly
+    /// 0.1 s, steps 0.1 x scale.
+    #[test]
+    fn a_long_frame_is_cut_to_the_most_step() {
+        assert_eq!(animation_step(0.5, 1.0, false), ANIMATION_STEP_MAX);
+        assert_eq!(animation_step(0.5, 0.5, false), ANIMATION_STEP_MAX * 0.5);
+        assert_eq!(animation_step(ANIMATION_STEP_MAX, 0.5, false), ANIMATION_STEP_MAX * 0.5);
+        assert_eq!(animation_step(30.0, 0.25, false), ANIMATION_STEP_MAX * 0.25);
+    }
+
+    /// The cap is taken before the scale (FCOM at 0x0080E28F, FMUL at 0x0080E2A5): a long frame at a scale above 1 steps
+    /// more than 0.1 s.
+    #[test]
+    fn the_cap_comes_before_the_scale() {
+        assert_eq!(animation_step(0.5, 2.0, false), ANIMATION_STEP_MAX * 2.0);
+        assert!(animation_step(0.5, 2.0, false) > ANIMATION_STEP_MAX);
+        assert_eq!(animation_step(0.0625, 2.0, false), 0.125);
+    }
+
+    /// 0x0080E2B9-0x0080E2BF: with the pause byte (+0x94) set, the game delta (+0x88) is 0, whatever the frame and scale.
+    #[test]
+    fn a_paused_manager_steps_nothing() {
         assert_eq!(animation_step(0.5, 0.5, true), 0.0);
+        assert_eq!(animation_step(0.0625, 1.0, true), 0.0);
+        assert_eq!(animation_step(0.0625, 2.0, true), 0.0);
+    }
+
+    /// 0x0080E2CB FST [ECX+0x88]: unpaused, the game delta is the capped, scaled step itself.
+    #[test]
+    fn an_unpaused_manager_steps_the_capped_scaled_frame() {
+        assert_eq!(
+            animation_step(0.0625, 0.5, false),
+            0.0625_f32.min(ANIMATION_STEP_MAX) * 0.5
+        );
+        assert_eq!(animation_step(0.5, 0.5, false), 0.5_f32.min(ANIMATION_STEP_MAX) * 0.5);
+    }
+
+    /// `Update` tests the manager's own byte (0x0080E29E CMP [ECX+0x94]), not the world clocks: after creation's
+    /// `SetPaused(0)` (0x0071966D) with the clocks stopped the clips step; once the clocks stop afresh they do not.
+    #[test]
+    fn the_step_follows_the_managers_byte_not_the_clocks() {
+        let mut pause = AnimationPause::default();
+        pause.clocks_stopped(true);
+        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0);
+        pause.set_paused(false);
+        pause.clocks_stopped(true);
+        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0625);
+        pause.clocks_stopped(false);
+        pause.clocks_stopped(true);
+        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0);
     }
 
     /// `SetWorldClocksStopped` (0x005D5540) hands the manager a change of the clocks only; creation's enter (0x0071966D) unpauses
