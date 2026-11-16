@@ -1579,6 +1579,38 @@ mod start_restart_tests {
             "compared with the kept none, not the backward before it"
         );
     }
+
+    /// `UpdateMotion` in the stop's mode (8) or the turn's (0x10), 0x00A6BDA7..0x00A6BE04: a new move cuts the stop or the
+    /// turn at once and sets off as from idle (`SetMode(4, 0)`), its start entered: the stop row named forgotten.
+    #[test]
+    fn update_motion_0x00a6bd80_a_move_cuts_a_stop_or_a_turn_and_sets_off() {
+        for from in [Motion::Stopping, Motion::Turning] {
+            let mut w = walker();
+            w.set_state(from);
+            w.stop_row = STOP_ROW;
+            w.set_state(Motion::Idle);
+            w.set_off();
+            assert_eq!(w.motion, Motion::Moving, "from {from:?}");
+            assert_eq!(w.stop_row, 0, "from {from:?}");
+        }
+    }
+
+    /// `UpdateMotion` in the motion mode (2): neither a set-off nor a restart (0x00A6BDB4 `JNZ` to the return); with the
+    /// way kept, the stop row named stays and the controller keeps moving.
+    #[test]
+    fn update_motion_0x00a6bd80_leaves_the_motion_mode_as_it_is() {
+        let forward = MoveFlags {
+            forward: true,
+            ..MoveFlags::NONE
+        };
+        let mut w = walker();
+        w.set_off();
+        w.stop_row = STOP_ROW;
+        w.update_anim_flags(forward);
+        w.update_anim_flags(forward);
+        assert_eq!(w.motion, Motion::Moving);
+        assert_eq!(w.stop_row, STOP_ROW);
+    }
 }
 
 #[cfg(test)]
