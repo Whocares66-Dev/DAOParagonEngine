@@ -694,7 +694,7 @@ impl Bindings {
                     any_modifiers,
                 } => b.add(input, first, Some(second), any_modifiers),
                 Registration::Binding { key, input } => b.add_binding(input, key),
-                Registration::BindingPair { first, second, input } => b.add(input, first, Some(second), false),
+                Registration::BindingPair { first, second, input } => b.add_binding_pair(input, first, second),
                 _ => {}
             }
         }
@@ -706,6 +706,14 @@ impl Bindings {
     /// `InputBinding(int)` 0x008910A0).
     pub fn add_binding(&mut self, input: NumberedInput, key: InputWord) {
         self.add(input, key, None, false);
+    }
+
+    /// `Input::AddBindingPair` (0x008937F0): the two words, exactly as given (no modifier variants), join the input's
+    /// bindings after those it has as one chord, first and second, down while both are (`AppendBindingPair`
+    /// 0x008922A0, `InputBinding(int,int)` 0x008910C0); an axis pair's first binding is what `AxisPair` (0x00892670)
+    /// reads.
+    pub fn add_binding_pair(&mut self, input: NumberedInput, first: InputWord, second: InputWord) {
+        self.add(input, first, Some(second), false);
     }
 
     /// Appends a key, or a chord with `second`, to the input's bindings, under every modifier mix with
@@ -1021,6 +1029,120 @@ mod tests {
             ..Held::default()
         };
         assert!(down_with(&bindings, &held, Modifiers::NONE, NumberedInput::FlyCamPitch));
+    }
+
+    /// `AddBindingPair` 0x008937F0: `InputBinding(int,int)` 0x008910C0 stores both words unchanged, with no modifier
+    /// variants, so the chord is down with the words' own modifiers held, and with no others.
+    #[test]
+    fn add_binding_pair_0x008937f0_binds_the_words_exactly_as_given() {
+        let mut bindings = Bindings::default();
+        bindings.add_binding_pair(
+            NumberedInput::FlyCamYaw,
+            InputWord::key(0x11).with(Modifiers::CTRL),
+            InputWord::key(0x12).with(Modifiers::CTRL),
+        );
+        let held = Held {
+            keys: vec![0x11, 0x12],
+            ..Held::default()
+        };
+        assert!(down_with(&bindings, &held, Modifiers::CTRL, NumberedInput::FlyCamYaw));
+        for m in [Modifiers::NONE, Modifiers::SHIFT, Modifiers::CTRL | Modifiers::ALT] {
+            assert!(!down_with(&bindings, &held, m, NumberedInput::FlyCamYaw), "{m:?}");
+        }
+    }
+
+    /// `AddBindingPair` 0x008937F0: the binding is a chord (the second word at +4, byte +9 set, 0x008910C0), so the
+    /// input is down while both words are and not by either alone.
+    #[test]
+    fn add_binding_pair_0x008937f0_is_down_only_while_both_words_are() {
+        let mut bindings = Bindings::default();
+        bindings.add_binding_pair(
+            NumberedInput::FlyCamPitch,
+            InputWord::mouse(mouse::LEFT),
+            InputWord::mouse(mouse::RIGHT),
+        );
+        for (buttons, want) in [
+            (vec![mouse::LEFT, mouse::RIGHT], true),
+            (vec![mouse::LEFT], false),
+            (vec![mouse::RIGHT], false),
+            (vec![], false),
+        ] {
+            let held = Held {
+                buttons: buttons.clone(),
+                ..Held::default()
+            };
+            assert_eq!(
+                down_with(&bindings, &held, Modifiers::NONE, NumberedInput::FlyCamPitch),
+                want,
+                "{buttons:?}"
+            );
+        }
+    }
+
+    /// `AddBindingPair` 0x008937F0: `AppendBindingPair` 0x008922A0 pushes onto the input's list (0x00698C30), so the
+    /// input's earlier bindings still make it down, and the chord added after them does too.
+    #[test]
+    fn add_binding_pair_0x008937f0_appends_beside_the_inputs_other_bindings() {
+        let mut bindings = Bindings::default();
+        bindings.add_binding(NumberedInput::FlyCamYaw, InputWord::key(0x11));
+        bindings.add_binding_pair(
+            NumberedInput::FlyCamYaw,
+            InputWord::mouse(mouse::LEFT),
+            InputWord::mouse(mouse::RIGHT),
+        );
+        let key = Held {
+            keys: vec![0x11],
+            ..Held::default()
+        };
+        let chord = Held {
+            buttons: vec![mouse::LEFT, mouse::RIGHT],
+            ..Held::default()
+        };
+        assert!(down_with(&bindings, &key, Modifiers::NONE, NumberedInput::FlyCamYaw));
+        assert!(down_with(&bindings, &chord, Modifiers::NONE, NumberedInput::FlyCamYaw));
+    }
+
+    /// `AddBindingPair` 0x008937F0 then `AxisPair` 0x00892670: as the input's first binding, the pair answers the two
+    /// words' values, first then second; added after a single key, the input has no pair.
+    #[test]
+    fn add_binding_pair_0x008937f0_first_binding_is_the_axis_pair() {
+        let mut bindings = Bindings::default();
+        bindings.add_binding_pair(
+            NumberedInput::FlyCamYaw,
+            InputWord::mouse(mouse::MOVE_X),
+            InputWord::mouse(mouse::MOVE_Y),
+        );
+        bindings.add_binding(NumberedInput::FlyCamPitch, InputWord::key(0x11));
+        bindings.add_binding_pair(
+            NumberedInput::FlyCamPitch,
+            InputWord::mouse(mouse::MOVE_X),
+            InputWord::mouse(mouse::MOVE_Y),
+        );
+        let held = Held::default();
+        let devices = Devices {
+            motion: (3, -2),
+            ..devices(&held, Modifiers::NONE)
+        };
+        let frame = bindings.read(&devices, |_| true);
+        assert_eq!(frame.pairs, vec![(NumberedInput::FlyCamYaw, (3, -2))]);
+    }
+
+    /// `RegisterActions` 0x006E30D0 adds the pair 0x30000000, 0x30000001 to `CursorPosition` (0x2B) through
+    /// `AddBindingPair` 0x008937F0, so the built bindings answer the cursor as that input's axis pair.
+    #[test]
+    fn add_binding_pair_0x008937f0_gives_the_cursor_position_its_pair() {
+        let bindings = Bindings::build(&ActionKeys::default());
+        let held = Held::default();
+        let devices = Devices {
+            cursor: (12, 34),
+            ..devices(&held, Modifiers::NONE)
+        };
+        let frame = bindings.read(&devices, |_| true);
+        assert!(
+            frame.pairs.contains(&(NumberedInput::CursorPosition, (12, 34))),
+            "{:?}",
+            frame.pairs
+        );
     }
 
     /// `QueryMouseState` 0x0087E0E0: the code 0x14 answers the frame's x movement as an int (+0x14, 0x0087E110,
