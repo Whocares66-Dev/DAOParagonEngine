@@ -32,6 +32,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00454BD0,Renderer::IPartitionUmbraCommander::MarkObjectInPartition,changed,True,,b7-1115-142330-7880,2.59,5.4
 0x00454D70,Renderer::IPartitionUmbraCommander::MarkNodeInPartition,changed,False,,b7-1115-153513-7880,0.66,1.8
 0x00455580,Renderer::ShadowMaps::Create,changed,False,,b6-1116-023635-38920,0.41,1.3
+0x004556E0,Renderer::ShadowMaps::SetDetailLevel,changed,True,,b9-1116-055724-47444,2.3,4.8
 0x00455850,Stub::NoOp_4,changed,True,True,b4-1112-194333-21452,1.06,2.2
 0x00455D50,Renderer::CacheFrameParameters,changed,True,True,b4-1113-041541-28440,1.71,7.0
 0x004560D0,Renderer::GetColorCurveTextureRef,changed,False,,b10-1116-013232-38920,0.33,1.1
@@ -48,6 +49,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00458A10,Renderer::FrameBufferEffects::ClearAreaColorCurve,changed,False,True,b8-1116-055719-47444,1.2,1.9
 0x00458B10,Renderer::FrameBufferEffects::Startup,changed,True,False,b5-1113-031724-28440,3.2,7.7
 0x00458E50,Renderer::RegisterSharedTarget,changed,False,True,b5-1113-034922-28440,0.88,5.8
+0x00458EB0,SetGraphicsDetailLevel,changed,True,,b9-1116-055724-47444,3.39,6.5
 0x00459060,SetTextureQuality,cannot,False,,b2-1116-032313-38920,1.06,1.6
 0x004591C0,Renderer::SetLowEndHardwareMode,changed,True,False,b4-1112-215814-10424,1.85,6.7
 0x004597B0,Renderer::SetClearColor,cannot,False,,b6-1116-021316-38920,1.19,2.4
@@ -949,7 +951,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00648DA0,World::IsRayClear,changed,False,,b9-1115-062734-49640,0.47,2.0
 0x006490B0,World::SweepCapsuleNearest,changed,False,,b9-1115-062734-49640,0.96,3.4
 0x006493E0,World::OverlapSphereNearest,changed,False,,b9-1115-062734-49640,0.56,1.9
-0x006497A0,World::Raycast,changed,False,,b3-1116-055658-47444,0.85,2.2
 0x00649990,ClientAIMaster::DiscardDelayedPayload,changed,False,False,b5-1112-163542-48472,1.68,5.4
 0x006499D0,ClientAIMaster::IsFrontEventDue,changed,True,False,b2-1114-091713-38240,1.81,15.0
 0x00649A20,ClientAIMaster::PopFrontEvent,changed,True,True,b2-1114-091713-38240,0.71,3.7
@@ -1610,7 +1611,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0067B1B0,CCArea::SetCurrentFrameEffects,changed,True,,b1-1115-140639-7880,1.17,3.2
 0x0067B3A0,CCArea::RoomAt,changed,False,,b9-1115-114335-49640,0.29,0.8
 0x0067B430,CCArea::GetRoomById,changed,True,True,b1-1112-143457-41864,1.59,3.1
-0x0067B4D0,CCArea::IsChunkedLayout,changed,True,,b3-1116-055658-47444,1.42,3.0
 0x0067B580,KDCreatureList::PartitionAt,changed,False,,b5-1114-210952-44076,0.34,1.5
 0x0067B6F0,KDCreatureList::SplitAtMiddle,changed,False,,b5-1114-210952-44076,0.31,1.4
 0x0067B860,CCArea::IsCurrentAreaRoomLevel,changed,False,,b8-1115-020315-44076,1.1,2.1
@@ -1618,7 +1618,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0067BFB0,CCArea::RunEventScript,changed,False,,b11-1115-235806-38920,0.75,1.2
 0x0067C070,CCArea::SEffectsHolder_CreateVisual,changed,False,,b5-1115-033016-33612,0.56,1.3
 0x0067C3F0,CCArea::LineOfSight,changed,False,,b11-1115-135655-7880,0.48,1.3
-0x0067C530,CCArea::IsSegmentClear,changed,True,,b3-1116-055658-47444,2.54,5.0
 0x0067C610,CCArea::LineOfSightRaised,changed,True,,b8-1115-054702-49640,1.99,4.5
 0x0067C700,Combat::LineOfSightToPoint,changed,False,True,b3-1114-113533-26000,0.82,2.4
 0x0067C750,Combat::LineOfSight,changed,False,True,b3-1114-113533-26000,2.09,4.2
@@ -1646,7 +1645,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00684DD0,CCArea::GetNearestObjectsToLocation,changed,False,,b1-1115-145906-7880,0.77,3.2
 0x00685100,CCArea::GetDoorsBetweenRooms,changed,False,,b5-1115-140056-7880,0.36,1.3
 0x006851D0,CCArea::RaycastAllSegmentWalk,changed,False,,b10-1115-060013-49640,0.78,2.5
-0x00685430,CCArea::GroundHeight,changed,True,,b3-1116-055658-47444,1.94,4.1
 0x00685790,CCArea::WalkSegment,changed,True,,b7-1115-155545-7880,3.14,7.8
 0x00685920,CCArea::WalkLine,changed,False,,b10-1115-060013-49640,0.59,1.9
 0x00685B50,CCArea::SpatialQueryNode,changed,False,,b5-1114-210952-44076,1.5,3.0
@@ -2461,7 +2459,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070AB20,GameModeExplore::AimRingEffect,changed,True,,b8-1115-214757-7880,0.67,1.8
 0x0070AB60,GameModeExplore::ResetAbilityTargeting,changed,False,,b8-1115-214757-7880,0.35,1.1
 0x0070ABE0,GameModeExplore::GetAimTargetType,changed,True,,b12-1116-004121-38920,0.94,2.3
-0x0070B1A0,World::CompareHitsByCameraDistance,changed,True,,b3-1116-055658-47444,1.71,3.5
 0x0070B4E0,GameModeExplore::IsInTargetingMode,changed,False,,b8-1115-214757-7880,1.71,1.2
 0x0070B540,GameModeExplore::vfunction17,changed,False,,b6-1115-034521-33612,0.27,1.1
 0x0070B590,GameModeExplore::CastCursorRay,changed,True,,b12-1116-004121-38920,1.76,3.9
@@ -3260,6 +3257,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0079DF10,VfxManager::DestroyEffect,changed,False,,b1-1115-113511-49640,0.62,2.7
 0x0079E3E0,VfxManager::StopEffect,changed,True,True,b6-1113-103024-30288,1.87,5.7
 0x0079E8A0,VfxManager::CreateEffect,changed,True,,b5-1115-033016-33612,2.53,4.9
+0x0079EC20,VfxManager::RemoveEffectsOfObject,changed,True,,b9-1116-055724-47444,1.21,2.9
 0x0079ECA0,VfxManager::ApplyRemoteMaterial,changed,False,True,b1-1113-094829-17176,1.13,5.5
 0x0079F180,EffectsHolder::TryStartEffectAnimation,changed,False,,b2-1114-175556-32464,4.01,2.7
 0x0079F220,SEffectsHolder::ReadFromSave,same,False,,by-hand-1114,0.0,0.0
@@ -3753,11 +3751,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007E96B0,CPhysicsTriggerReport::OnTrigger,cannot,False,,b8-1115-011315-44076,3.9,6.5
 0x007E9950,CCVisualEffect::PlayPhaseAnimation,changed,False,True,b6-1113-103024-30288,1.26,4.9
 0x007E99D0,CCVisualEffect::FadeOutPhaseAnimation,changed,False,,b7-1115-191659-7880,0.86,2.0
+0x007E9A10,CCVisualEffect::SetPosition,changed,True,,b9-1116-055724-47444,2.18,4.5
 0x007E9AD0,CCVisualEffect::GetStopMode,changed,True,,b4-1116-025628-38920,1.15,2.7
 0x007E9C40,VfxObject::SetScale,changed,False,True,b1-1113-111653-18144,1.05,4.2
 0x007E9CA0,CCVisualEffect::GetRowPriority,changed,True,False,b6-1113-040132-28440,5.43,8.9
 0x007E9E00,VisualEffectCache::VisualEffectEntry::LoadRow,changed,True,False,b6-1113-040132-28440,6.35,12.8
 0x007EA220,CCVisualEffect::PlayPhaseSound,cannot,True,False,b1-1113-012715-46964,4.41,13.3
+0x007EA550,CCVisualEffect::LoadFromRow,changed,True,,b9-1116-055724-47444,3.12,6.4
 0x007EAB50,CCVisualEffect::SetPhase,cannot,True,False,b1-1113-012715-46964,1.77,6.3
 0x007EAC30,CCVisualEffect::AdvancePhase,changed,True,True,b6-1113-103024-30288,2.03,7.7
 0x007EB510,Store::SaveToStruct,changed,True,,b2-1115-080024-49640,1.78,5.0
