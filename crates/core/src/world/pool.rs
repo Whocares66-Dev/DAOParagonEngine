@@ -262,6 +262,42 @@ mod tests {
         s.encode_utf16().collect()
     }
 
+    /// `CResRef::FromWString` (0x00A2A2B0) lowers each character it copies (`tolower` at 0x00A2A283), so names that differ
+    /// only in case are one resref.
+    #[test]
+    fn from_wstring_0x00a2a2b0_lowers_every_character() {
+        assert_eq!(pool_key("Arl101Cr_Undead"), "arl101cr_undead");
+        assert_eq!(pool_key("WOLF"), pool_key("wolf"));
+        assert_eq!(pool_key("a_B-9"), "a_b-9");
+    }
+
+    /// `CResRef::FromWString` (0x00A2A2B0) copies at most 0x20 characters (the loop's bound at 0x00A2A250..0x00A2A25E):
+    /// a longer name is cut to its first [`RESREF_LEN`], and one of exactly that length is kept whole.
+    #[test]
+    fn from_wstring_0x00a2a2b0_keeps_at_most_resref_len_characters() {
+        let long = format!("{}{}", "B".repeat(RESREF_LEN), "XYZ");
+        assert_eq!(pool_key(&long), "b".repeat(RESREF_LEN));
+        let exact = "c".repeat(RESREF_LEN);
+        assert_eq!(pool_key(&exact), exact);
+        let one_short = "d".repeat(RESREF_LEN - 1);
+        assert_eq!(pool_key(&one_short), one_short);
+    }
+
+    /// `CResRef::FromWString` (0x00A2A2B0) of an empty string is the empty resref: the name is zeroed (0x00A2A230..0x00A2A246)
+    /// and no character copied (JBE 0x00A2A249).
+    #[test]
+    fn from_wstring_0x00a2a2b0_of_empty_text_is_empty() {
+        assert_eq!(pool_key(""), "");
+    }
+
+    /// `CResRef::FromWString` (0x00A2A2B0) copies an extension like any other character, so `wolf` and `wolf.utc` are
+    /// two resrefs; text within [`RESREF_LEN`] keeps its whole length.
+    #[test]
+    fn from_wstring_0x00a2a2b0_keeps_the_extension() {
+        assert_eq!(pool_key("Wolf.UTC"), "wolf.utc");
+        assert_ne!(pool_key("wolf.utc"), pool_key("wolf"));
+    }
+
     /// `Crc32Wide` (0x004CA9A0): a length of 0 reads no byte (JZ 0x004CA9F9), so the start value 0xFFFFFFFF is inverted to 0.
     #[test]
     fn crc_32_wide_of_an_empty_string_is_0() {
