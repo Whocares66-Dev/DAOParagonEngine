@@ -305,9 +305,12 @@ struct MaterialObject {
     /// Whether its definition's second pass is DistortionGeom.vsh with DistortionGeom.psh (DistortionMaskDiffuse.mat's
     /// Prop and Static semantics: "Pass 1", DistortionMask.sta), drawn over the first (see [`Loader::distortion_over`]).
     distortion_pass: bool,
-    /// Its semantic's categories, its RenderClass parsed (`MaterialSemantic::SetCategories` 0x004F6D60); 0 with no pass.
+    /// Its semantic's categories, its RenderClass parsed (`MaterialSemantic::SetCategories` 0x004F6D60). 0 with no pass:
+    /// the exe's semantic keeps its categories where no technique of it loads; the shim gives the class only with a
+    /// pass, so an object whose semantic has no loading technique flags nothing here (not checked against the install).
     categories: u64,
-    /// Whether its definition has a "PSSM" semantic, in any case (`MaterialObjectRef::FindSemantic` 0x004F27B0).
+    /// Whether its definition has a "PSSM" semantic, in any case (`MaterialObjectRef::FindSemantic` 0x004F27B0,
+    /// `Material::FindSemanticByName` 0x00503140).
     pssm: bool,
     /// Its pass's render state (`render::state::draw`): the pipeline settings and the alpha test.
     draw: crate::render::state::Draw,
@@ -1197,10 +1200,7 @@ impl Loader<'_> {
                     .definitions
                     .semantics(&mao.material(), loads)
                     .is_ok_and(|semantics| {
-                        semantics.iter().any(|s| {
-                            s.name
-                                .eq_ignore_ascii_case(paragon_core::material_instance::PSSM_SEMANTIC)
-                        })
+                        paragon_core::material_instance::has_pssm_semantic(semantics.iter().map(|s| s.name.as_str()))
                     });
                 let later_passes = if pixel_shader == "hair0_pass1.psh" {
                     (1..4)

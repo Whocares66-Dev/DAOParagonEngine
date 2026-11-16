@@ -188,6 +188,16 @@ pub const NODE_NO_PSSM: u32 = 0x2_0000;
 /// The semantic `CreateMaterialInstance` looks the instance's material up for (the wide string at 0x00AF7000).
 pub const PSSM_SEMANTIC: &str = "PSSM";
 
+/// Whether a material has the "PSSM" semantic `CreateMaterialInstance` (0x0055A050) asks for, among its semantics'
+/// names: `MaterialObjectRef::FindSemantic` (0x004F27B0) hands [`PSSM_SEMANTIC`] to the material's
+/// `Material::FindSemanticByName` (0x00503140), which compares each semantic's name with the case ignored
+/// (`EqualsNoCase` 0x004C0A50).
+pub fn has_pssm_semantic<'a>(semantics: impl IntoIterator<Item = &'a str>) -> bool {
+    semantics
+        .into_iter()
+        .any(|name| name.eq_ignore_ascii_case(PSSM_SEMANTIC))
+}
+
 /// What a mesh node's new material instance makes of the node and its object ([`create_material_instance`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MeshInstanceFlags {
@@ -203,7 +213,8 @@ pub struct MeshInstanceFlags {
 /// vista [`OBJECT_VISTA`], character [`OBJECT_CHARACTER`] and prop [`OBJECT_PROP`], each category's bit parsed from its
 /// name (`ParseMaterialCategory` 0x004F6660, `ParseMaterialCategories` 0x004F6B40). A character sets the node's
 /// [`NODE_CHARACTER`] too, and a material that has a "PSSM" semantic (`has_pssm`, `MaterialObjectRef::FindSemantic`
-/// 0x004F27B0) clears the node's [`NODE_NO_PSSM`]. `node` is the node's flag word before.
+/// 0x004F27B0, the name compared with its case ignored by `Material::FindSemanticByName` 0x00503140) clears the node's
+/// [`NODE_NO_PSSM`]. `node` is the node's flag word before.
 ///
 /// Left: the instance the node had, released first (0x0055A08F), and an instance not made (no material object even
 /// the default's, 0x0055A0A5), which change no flag: the caller holds one material object per node. The function-static
@@ -211,19 +222,20 @@ pub struct MeshInstanceFlags {
 /// 0x0053AD40, 0x0055A2A3 and 0x0055A338), which Paragon has none of.
 pub fn create_material_instance(categories: u64, has_pssm: bool, node: u32) -> MeshInstanceFlags {
     let mut flags = MeshInstanceFlags { object: 0, node };
-    for (name, object) in [
-        ("terrain", OBJECT_TERRAIN),
-        ("water", OBJECT_WATER),
-        ("vista", OBJECT_VISTA),
-        ("character", OBJECT_CHARACTER),
-        ("prop", OBJECT_PROP),
+    // In the exe's order: the first three names by `ParseMaterialCategory`, the last two as lists of one name.
+    for (category, object) in [
+        (parse_material_category("terrain"), OBJECT_TERRAIN),
+        (parse_material_category("water"), OBJECT_WATER),
+        (parse_material_category("vista"), OBJECT_VISTA),
+        (parse_material_categories("character"), OBJECT_CHARACTER),
+        (parse_material_categories("prop"), OBJECT_PROP),
     ] {
-        if categories & parse_material_categories(name) != 0 {
+        if categories & category != 0 {
             flags.object |= object;
-            if object == OBJECT_CHARACTER {
-                flags.node |= NODE_CHARACTER;
-            }
         }
+    }
+    if flags.object & OBJECT_CHARACTER != 0 {
+        flags.node |= NODE_CHARACTER;
     }
     if has_pssm {
         flags.node &= !NODE_NO_PSSM;
@@ -1037,6 +1049,20 @@ mod tests {
                 node: 0x5 | NODE_CHARACTER
             }
         );
+    }
+
+    /// 0x0055A2DC..0x0055A30C, 0x00503140: the "PSSM" semantic is found among all the material's semantics by its name
+    /// with the case ignored; another name, or no semantic, finds none.
+    #[test]
+    fn the_pssm_semantic_is_found_by_name_in_any_case() {
+        assert_eq!(PSSM_SEMANTIC, "PSSM");
+        assert!(has_pssm_semantic(["Default", "PSSM"]));
+        assert!(has_pssm_semantic(["pssm", "Default"]));
+        assert!(has_pssm_semantic(["Wireframe", "Pssm", "Blend"]));
+        assert!(!has_pssm_semantic(["Default", "PSSMSkin", "PSS"]));
+        assert!(!has_pssm_semantic([]));
+        let node = create_material_instance(0, has_pssm_semantic(["Default", "pSSm"]), NODE_NO_PSSM | 0x1).node;
+        assert_eq!(node, 0x1);
     }
 
     /// The level loader's prop test: a pass's RenderClass parsed is the semantic's categories, and only one naming prop
