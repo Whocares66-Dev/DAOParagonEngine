@@ -3932,4 +3932,109 @@ mod tests {
         assert!(p.is_some_and(|p| near(p, Vec3::new(-1.0, 3.0, 0.0))), "{p:?}");
         assert!(blend.is_empty(), "the crossing clears the list");
     }
+
+    /// A host whose stage file has `camera` for every JumpToCamera, counting how often it is asked.
+    struct Cameras {
+        camera: Option<JumpPose>,
+        asked: std::cell::Cell<usize>,
+    }
+
+    impl Host for Cameras {
+        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
+            0.0
+        }
+        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
+            (None, None)
+        }
+        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
+            (None, None)
+        }
+        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
+            Vec::new()
+        }
+        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
+            None
+        }
+        fn has_stage_file(&self) -> bool {
+            true
+        }
+        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
+            None
+        }
+        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
+            self.asked.set(self.asked.get() + 1);
+            self.camera
+        }
+        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
+            false
+        }
+    }
+
+    /// One JumpToCamera's updates at each of `times`, its actor's state carried from one to the next.
+    fn jump_to_camera(host: &Cameras, times: &[f32]) -> ActorState {
+        let actors = [actor(1, vec![action(ActionKind::JumpToCamera, 0, 0.0, 10.0)])];
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::new(5.0, 6.0, 7.0), Quat::from_rotation_z(0.5)),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host,
+        };
+        let mut state = ActorState::default();
+        let mut player = PlayerState::default();
+        for &t in times {
+            update_action(&ctx, 0, 0, t, &mut state, &mut player);
+        }
+        state
+    }
+
+    /// 0x007DC450 clears the found byte (+0x46 = 0 at 0x007DC55D): the action has looked for no camera before its first
+    /// update, which looks for it, and the later updates apply what that one found without looking again.
+    #[test]
+    fn action_jump_to_camera_0x007dc450_its_first_update_looks_for_the_camera_once() {
+        let camera = JumpPose {
+            position: Vec3::new(1.0, 2.0, 3.0),
+            orientation: Quat::from_rotation_z(1.0),
+            fov: Some(45.0),
+        };
+        let host = Cameras {
+            camera: Some(camera),
+            asked: std::cell::Cell::new(0),
+        };
+        assert!(
+            ActorState::default().jumps.is_empty(),
+            "no pose found before any update"
+        );
+        let state = jump_to_camera(&host, &[0.0, 1.0, 2.0]);
+        assert_eq!(host.asked.get(), 1, "found by the first update alone");
+        assert_eq!(state.position, Some(camera.position));
+        assert_eq!(state.orientation, Some(camera.orientation));
+        assert_eq!(state.fov, Some(45.0));
+    }
+
+    /// 0x007DC450's pose (+0x50..+0x58 zero, +0x60..+0x6C the unit quaternion, +0x70 the 60.0 at 0x00ADEF18) is what an
+    /// update that finds no stage camera applies: the world's origin, not the stage's, unturned, with a field of view of 60.
+    #[test]
+    fn action_jump_to_camera_0x007dc450_a_camera_not_found_keeps_the_constructors_pose() {
+        let host = Cameras {
+            camera: None,
+            asked: std::cell::Cell::new(0),
+        };
+        let state = jump_to_camera(&host, &[0.0, 1.0]);
+        assert_eq!(state.position, Some(Vec3::ZERO));
+        assert_eq!(state.orientation, Some(Quat::IDENTITY));
+        assert_eq!(state.fov, Some(STAGE_CAMERA_DEFAULT_FOV));
+        assert_eq!(STAGE_CAMERA_DEFAULT_FOV, 60.0);
+        assert_eq!(host.asked.get(), 1, "a miss is not looked for again");
+    }
 }
