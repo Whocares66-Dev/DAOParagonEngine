@@ -617,6 +617,78 @@ mod tests {
         assert!(world.bark_clears.is_empty());
     }
 
+    /// Scripts that note how many bark clears the world held as each CREATURE_ENTERS_DIALOGUE event was told.
+    #[derive(Default)]
+    struct ClearsAtEvent(Vec<usize>);
+
+    impl crate::conversation::Scripts for ClearsAtEvent {
+        fn run(&mut self, _: &mut crate::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Ok(None)
+        }
+        fn plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut crate::World, _: u32) -> Option<crate::conversation::ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, world: &mut crate::World, _: u32, event: crate::EventData) {
+            if event.kind == crate::staging::EVENT_CREATURE_ENTERS_DIALOGUE {
+                self.0.push(world.bark_clears.len());
+            }
+        }
+    }
+
+    /// BindParticipant ends the barks (0x007F1EBA) before it binds (0x007F1EC0): the module's handler of event 86 runs with
+    /// them ended already.
+    #[test]
+    fn bind_object_with_a_conversation_ends_barks_before_the_module_is_told() {
+        let mut world = crate::World::default();
+        let c = queued_creature(&mut world);
+        let mut list = Participants::default();
+        let mut seen = ClearsAtEvent::default();
+        bind_object(&mut world, &mut seen, Some(&mut list), c);
+        assert_eq!(seen.0, [1]);
+    }
+
+    /// A record released is unbound (ReleaseParticipant 0x007F0790), so the next BindObject through the conversation finds +4
+    /// clear (0x007F1EA8) and binds afresh: barks ended and event 86 again, the record bound and unmarked.
+    #[test]
+    fn bind_object_with_a_conversation_binds_afresh_after_a_release() {
+        let mut world = crate::World::default();
+        let c = queued_creature(&mut world);
+        let mut list = Participants::default();
+        let mut told = Told::default();
+        bind_object(&mut world, &mut told, Some(&mut list), c);
+        assert_eq!(ids(&list.release_all(false)), [c]);
+        world.bark_clears.clear();
+        bind_object(&mut world, &mut told, Some(&mut list), c);
+        assert_eq!(told.0, 2, "told again");
+        assert_eq!(world.bark_clears, [crate::conversation::BarkClear::of(c, false)]);
+        assert!(list.is_bound(c));
+        assert_eq!(list.remove_marked(), (Vec::new(), Vec::new()), "unmarked");
+    }
+
+    /// Only the direct bind's freeze is the cut's to give back: a participant is frozen from its listing (`admit`,
+    /// AddParticipant 0x007F19E0), so its bind through the conversation freezes nothing new, while a direct bind
+    /// (0x007CF3B8) of a creature nothing holds reports the freeze.
+    #[test]
+    fn bind_object_reports_a_freeze_only_where_the_bind_made_it() {
+        let mut world = crate::World::default();
+        let listed = queued_creature(&mut world);
+        let free = queued_creature(&mut world);
+        let mut list = Participants::default();
+        admit(&mut world, &mut list, listed);
+        assert!(!bind_object(&mut world, &mut Told::default(), Some(&mut list), listed));
+        assert!(list.is_bound(listed), "bound all the same");
+        assert!(world.frozen.contains(&listed));
+        assert!(bind_object(&mut world, &mut Told::default(), None, free));
+        assert!(
+            !bind_object(&mut world, &mut Told::default(), None, free),
+            "already held"
+        );
+    }
+
     /// UnbindObject (0x007CF3D0) with a conversation marks only (MarkParticipantForRemoval 0x007F0770, +5 set at 0x007F077E):
     /// the creature stays bound, listed and frozen, nothing is released, and the next RemoveMarked releases and erases it.
     #[test]
