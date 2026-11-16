@@ -1088,7 +1088,7 @@ mod tests {
         inc.set_curve(LINE, true);
         assert!((inc.update(0.15) - 0.85).abs() < CURVE_EPSILON);
 
-        // 0.05 then 0.1: the bracket's low x is 0.15 - 0.1 = 0.05 (not the curve's 0), so the first guess is s = 0.4 at
+        // 0.05 then 0.1: the bracket's low x is 0.15 - 0.1 = 0.05 (not the curve's 0), so the first parameter tried is s = 0.4 at
         // x = 0.1056, a miss of 0.0444 that moves the low end; the second, s = 0.537037 at x = 0.166636, misses by less than
         // the threshold, and the weight is 0.3 s.
         let mut t = WeightTween::at(0.0);
