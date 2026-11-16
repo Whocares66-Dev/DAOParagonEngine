@@ -392,7 +392,8 @@ pub const MAP_ON_SHOW_DT: f32 = -1.0;
 /// the GUI system's `MinimapOpen` byte (+0x148, 0x00610E2B), is 1 from the constructor and never cleared.
 pub fn shared_map_batch_due(accumulated: &mut f32, dt: f32, minimap: bool) -> Option<f32> {
     *accumulated += dt;
-    if minimap && !(*accumulated >= MINIMAP_PERIOD) {
+    // 0x00610E8F: C0 is set below the period and by an unordered compare.
+    if minimap && (accumulated.is_nan() || *accumulated < MINIMAP_PERIOD) {
         return None;
     }
     Some(std::mem::take(accumulated))
@@ -562,12 +563,13 @@ pub const MINIMAP_INSIDE: i32 = 0x10;
 /// (0x00611083-0x00611085). Both callers list creatures they have just found (`CCParty::UpdateHostileIndicators` 0x00633E10,
 /// `GUIMap::OnShow` 0x0072F410), so no such element is sent in play; here the id is skipped. The client finds only the
 /// creatures of the area it has loaded, which is the test on the area here.
-#[allow(clippy::too_many_arguments)]
+///
+/// `camera` is the explore camera's pivot and the way it looks (`GameModeExplore::s_cameraPivotPosition`,
+/// `s_cameraOrientationY`).
 pub fn update_shared_map_creatures(
     w: &World,
     map: &AreaMap,
-    pivot: (f32, f32),
-    look: f32,
+    (pivot, look): ((f32, f32), f32),
     dt: f32,
     scale: f32,
     minimap: bool,
@@ -1768,7 +1770,7 @@ mod tests {
     }
 
     fn build(w: &World, minimap: bool, dt: f32, shown: &mut HashMap<u32, Option<(f32, f32)>>) -> super::Built {
-        update_shared_map_creatures(w, &batch_map(), PIVOT, 37.0, dt, 1.0, minimap, shown)
+        update_shared_map_creatures(w, &batch_map(), (PIVOT, 37.0), dt, 1.0, minimap, shown)
     }
 
     /// 0x00610E70-0x00610E81: each call adds its dt to the accumulator as a float sum and stores it, so calls that send

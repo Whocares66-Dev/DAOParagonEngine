@@ -359,7 +359,7 @@ pub fn map_view(
         };
         // The icons' places are the creatures' (`World::map_icons`, +0xD10), lent to the build and put back.
         let mut icons = std::mem::take(&mut world.0.map_icons);
-        let mut built = update_shared_map_creatures(&world.0, &map, pivot, look, step, scale, minimap, &mut icons);
+        let mut built = update_shared_map_creatures(&world.0, &map, (pivot, look), step, scale, minimap, &mut icons);
         world.0.map_icons = icons;
         batch.serial += 1;
         built.serial = batch.serial;
