@@ -209,7 +209,19 @@ pub enum Started {
 /// wherever in the action that run falls, and no later run starts it again. It begins at its event's beginning: the late
 /// start `SetPlaybackPositionMs((time - start) * 1000)` (0x007D32B7) is only on the path of the player's state 5
 /// (`CMP [ECX + 0x94], 5` at 0x007D325C), which the player never enters ([`super::action_play_movie_stop`]'s note on
-/// +0x99 bit 4). It is not stopped at the action's stop but lives with the action, to the cut's end.
+/// +0x99 bit 4). It is not stopped at the action's stop but lives with the action, to the cut's end. A step whose
+/// `play_all` is clear (`Step`'s `playAll`: a seek's, 0x007E4379, and the cut's first, 0x007E43F3) runs no update of it
+/// (`Actor::Advance` 0x007DA1E0 leaves out an action whose slot 0x18 answers true, [`super::skips_when_seeking`]): a sound
+/// a seek's `ResetActions` stopped ([`super::action_sound_stop`]) starts again at the first frame's step after the seek
+/// that finds it live, not in the seek's own. `play_all` is read for the sound alone here: the other kinds' starts keep
+/// their first-run windows as they were.
+///
+/// Not ported, of `ActionSound::Update`:
+/// - the curves on the event's parameters (0x007D3169..0x007D31E8: `EvalCurve`, `(value + 100) / 100` clamped to the
+///   parameter's range, `SetParameterByIndex`): the host's mixer sets an event's parameters only as it starts;
+/// - the started byte's reset at a run in the action's first millisecond by a step that reached it (0x007D31F5..0x007D3229),
+///   which acts only on a sound begun and ended: the clock never goes back, and a seek clears the byte by `Stop`;
+/// - a refused `Start` (0x007D32D1 stores its answer) asked again at the next run: the host's start answers nothing.
 ///
 /// A spoken line sounds only by `ActionSpeakLine::Update`'s gate ([`super::speak_line_starts`]) at one of the step's times: a
 /// line whose start the steps passed over, as a seek does, never sounds.
@@ -219,6 +231,7 @@ pub fn starts(
     before: f32,
     t: f32,
     line: bool,
+    play_all: bool,
     started: &mut HashSet<(usize, usize)>,
 ) -> Vec<Started> {
     const ANIMATE_FACE: u8 = ActionKind::AnimateFace as u8;
@@ -270,8 +283,12 @@ pub fn starts(
                 continue;
             }
             if x.kind_type == SOUND {
-                // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB).
-                if !started.contains(&(a, n)) && times.iter().any(|&s| super::live(x.start, x.stop, s)) {
+                // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB). A step
+                // with `playAll` clear has no run of it (`Advance` 0x007DA40F: its slot 0x18 answers true).
+                if (play_all || !super::skips_when_seeking(x.kind_type))
+                    && !started.contains(&(a, n))
+                    && times.iter().any(|&s| super::live(x.start, x.stop, s))
+                {
                     started.insert((a, n));
                     out.push(Started::Sound(a, n));
                 }
@@ -1151,19 +1168,19 @@ mod tests {
         let actors = [actor(vec![action(ActionKind::Sound, 1.0, 5.0)])];
         let mut started = HashSet::new();
         assert!(
-            starts(&actors, &[0.9], 0.8, 0.9, false, &mut started).is_empty(),
+            starts(&actors, &[0.9], 0.8, 0.9, false, true, &mut started).is_empty(),
             "not yet live"
         );
         assert_eq!(
-            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [Started::Sound(0, 0)]
         );
         assert!(started.contains(&(0, 0)));
     }
 
-    /// 0x007D325C: outside the player's state 5 (never entered) `Start` is called with no position: a sound first run late,
-    /// as at a seek's landing, begins at its event's beginning (no `SetPlaybackPositionMs`, 0x007D32B7); a spoken line
-    /// first run there, past its window, does not sound.
+    /// 0x007D325C: outside the player's state 5 (never entered) `Start` is called with no position: a sound first run late
+    /// in its action, as in the frame's step after a seek's landing, begins at its event's beginning (no
+    /// `SetPlaybackPositionMs`, 0x007D32B7); a spoken line first run there, past its window, does not sound.
     #[test]
     fn action_sound_update_0x007d3100_a_late_start_begins_at_the_events_beginning() {
         let actors = [actor(vec![
@@ -1172,7 +1189,22 @@ mod tests {
         ])];
         let mut started = HashSet::new();
         assert_eq!(
-            starts(&actors, &[3.0], 3.0, 3.0, false, &mut started),
+            starts(&actors, &[3.0], 3.0, 3.0, false, true, &mut started),
+            [Started::Sound(0, 0)]
+        );
+    }
+
+    /// `Actor::Advance` (0x007DA1E0) leaves the update out of a step whose `playAll` is clear (0x007DA40F: the sound's slot
+    /// 0x18 answers true), a seek's (0x007E4379) or the cut's first (0x007E43F3): nothing starts in it and the byte stays
+    /// clear, and the next step with `playAll` set, at the same time shown, starts the sound.
+    #[test]
+    fn action_sound_update_0x007d3100_is_not_run_by_a_step_without_play_all() {
+        let actors = [actor(vec![action(ActionKind::Sound, 0.0, 5.0)])];
+        let mut started = HashSet::new();
+        assert!(starts(&actors, &[0.0], 0.0, 0.0, false, false, &mut started).is_empty());
+        assert!(started.is_empty());
+        assert_eq!(
+            starts(&actors, &[0.0], 0.0, 0.0, false, true, &mut started),
             [Started::Sound(0, 0)]
         );
     }
@@ -1184,12 +1216,12 @@ mod tests {
         let actors = [actor(vec![action(ActionKind::Sound, 1.0, 1.01)])];
         let mut started = HashSet::new();
         assert_eq!(
-            starts(&actors, &[1.0, 1.01, 1.033], 0.967, 1.033, false, &mut started),
+            starts(&actors, &[1.0, 1.01, 1.033], 0.967, 1.033, false, true, &mut started),
             [Started::Sound(0, 0)]
         );
         // A step whose times all miss the action starts nothing.
         let mut started = HashSet::new();
-        assert!(starts(&actors, &[1.033], 1.0101, 1.033, false, &mut started).is_empty());
+        assert!(starts(&actors, &[1.033], 1.0101, 1.033, false, true, &mut started).is_empty());
     }
 
     /// 0x007D324D: the started byte set, later runs start nothing, at a later time of the same step or a later step, even
@@ -1199,15 +1231,16 @@ mod tests {
         let actors = [actor(vec![action(ActionKind::Sound, 1.0, 5.0)])];
         let mut started = HashSet::new();
         assert_eq!(
-            starts(&actors, &[1.0, 2.0], 0.9, 2.0, false, &mut started),
+            starts(&actors, &[1.0, 2.0], 0.9, 2.0, false, true, &mut started),
             [Started::Sound(0, 0)]
         );
-        assert!(starts(&actors, &[3.0], 2.0, 3.0, false, &mut started).is_empty());
-        assert!(starts(&actors, &[4.9], 4.8, 4.9, false, &mut started).is_empty());
+        assert!(starts(&actors, &[3.0], 2.0, 3.0, false, true, &mut started).is_empty());
+        assert!(starts(&actors, &[4.9], 4.8, 4.9, false, true, &mut started).is_empty());
     }
 
-    /// A seek's `ResetActions` runs `ActionSound::Stop` (0x007CD2D0), which clears the started byte (0x007CD2E1): the seek's
-    /// own step then starts the sound again, from its beginning; another action's stop leaves it begun.
+    /// A seek's `ResetActions` runs `ActionSound::Stop` (0x007CD2D0), which clears the started byte (0x007CD2E1). The seek's
+    /// own step (`playAll` clear, 0x007E4379) runs no update of the sound; the frame's step after it starts the sound again,
+    /// from its beginning; another action's stop leaves it begun.
     #[test]
     fn action_sound_stop_0x007cd2d0_lets_the_next_live_run_start_the_sound_again() {
         let actors = [actor(vec![
@@ -1216,12 +1249,16 @@ mod tests {
         ])];
         let mut started = HashSet::new();
         assert_eq!(
-            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [Started::Sound(0, 0), Started::Sound(0, 1)]
         );
         crate::cutscene::action_sound_stop(&mut started, (0, 0));
+        assert!(
+            starts(&actors, &[3.0], 3.0, 3.0, false, false, &mut started).is_empty(),
+            "the seek's own step"
+        );
         assert_eq!(
-            starts(&actors, &[3.0], 3.0, 3.0, false, &mut started),
+            starts(&actors, &[3.033], 3.0, 3.033, false, true, &mut started),
             [Started::Sound(0, 0)]
         );
     }
@@ -1233,11 +1270,11 @@ mod tests {
         let actors = [actor(vec![action(ActionKind::SpeakLine, 1.0, 5.0)])];
         let mut started = HashSet::new();
         assert_eq!(
-            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [Started::Line(0, 0)]
         );
-        assert!(starts(&actors, &[1.0], 0.9, 1.0, false, &mut started).is_empty());
-        assert!(starts(&actors, &[1.0005], 1.0, 1.0005, false, &mut started).is_empty());
+        assert!(starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started).is_empty());
+        assert!(starts(&actors, &[1.0005], 1.0, 1.0005, false, true, &mut started).is_empty());
     }
 
     /// `ActionSpeakLine::Update` (0x007CF840): a line whose first run is past its window (0x007CF887, 0x007CF89B) takes the
@@ -1246,8 +1283,8 @@ mod tests {
     fn action_speak_line_update_0x007cf840_a_line_first_run_late_neither_sounds_nor_shows() {
         let actors = [actor(vec![action(ActionKind::SpeakLine, 1.0, 5.0)])];
         let mut started = HashSet::new();
-        assert!(starts(&actors, &[2.0], 2.0, 2.0, false, &mut started).is_empty());
-        assert!(starts(&actors, &[1.5, 3.0], 0.0, 3.0, false, &mut started).is_empty());
+        assert!(starts(&actors, &[2.0], 2.0, 2.0, false, true, &mut started).is_empty());
+        assert!(starts(&actors, &[1.5, 3.0], 0.0, 3.0, false, true, &mut started).is_empty());
         assert!(started.is_empty());
     }
 
@@ -1267,16 +1304,16 @@ mod tests {
         let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
         let mut started = HashSet::new();
         assert_eq!(
-            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [Started::Movie(0, 0)]
         );
-        assert!(starts(&actors, &[2.0], 1.0, 2.0, false, &mut started).is_empty());
+        assert!(starts(&actors, &[2.0], 1.0, 2.0, false, true, &mut started).is_empty());
         assert_eq!(
-            starts(&actors, &[3.0], 2.0, 3.0, false, &mut started),
+            starts(&actors, &[3.0], 2.0, 3.0, false, true, &mut started),
             [Started::MovieStopped(0, 0)]
         );
         assert!(started.is_empty(), "the stop clears the started flag");
-        assert!(starts(&actors, &[1.0], 0.9, 1.0, true, &mut HashSet::new()).is_empty());
+        assert!(starts(&actors, &[1.0], 0.9, 1.0, true, true, &mut HashSet::new()).is_empty());
     }
 
     /// `ActionPlayMovie::Update` (0x007CE740): the start sets the started flag (+0x44, 0x007CE809), so a later run inside the
@@ -1286,11 +1323,11 @@ mod tests {
         let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
         let mut started = HashSet::new();
         assert_eq!(
-            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [Started::Movie(0, 0)]
         );
         assert!(started.contains(&(0, 0)));
-        assert!(starts(&actors, &[1.0], 1.0, 1.0, false, &mut started).is_empty());
+        assert!(starts(&actors, &[1.0], 1.0, 1.0, false, true, &mut started).is_empty());
     }
 
     /// `ActionPlayMovie::Update` (0x007CE740): its Stop clears the started flag (0x007CE880 writes +0x44 = 0), so when the
@@ -1299,13 +1336,13 @@ mod tests {
     fn a_stopped_movie_starts_again_in_a_later_window() {
         let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
         let mut started = HashSet::new();
-        starts(&actors, &[1.0], 0.9, 1.0, false, &mut started);
+        starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started);
         assert_eq!(
-            starts(&actors, &[3.0], 2.0, 3.0, false, &mut started),
+            starts(&actors, &[3.0], 2.0, 3.0, false, true, &mut started),
             [Started::MovieStopped(0, 0)]
         );
         assert_eq!(
-            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [Started::Movie(0, 0)]
         );
     }
@@ -1316,8 +1353,8 @@ mod tests {
     fn a_movie_whose_window_was_passed_over_never_starts() {
         let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
         let mut started = HashSet::new();
-        assert!(starts(&actors, &[1.5], 1.4, 1.5, false, &mut started).is_empty());
-        assert!(starts(&actors, &[3.0], 1.5, 3.0, false, &mut started).is_empty());
+        assert!(starts(&actors, &[1.5], 1.4, 1.5, false, true, &mut started).is_empty());
+        assert!(starts(&actors, &[3.0], 1.5, 3.0, false, true, &mut started).is_empty());
         assert!(started.is_empty());
     }
 
@@ -1327,13 +1364,13 @@ mod tests {
     fn action_play_movie_stop_0x007ce880_clears_the_started_byte_so_the_movie_can_start_again() {
         let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
         let mut started = HashSet::new();
-        starts(&actors, &[1.0], 0.9, 1.0, false, &mut started);
+        starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started);
         assert_eq!(
-            starts(&actors, &[3.0], 2.0, 3.0, false, &mut started),
+            starts(&actors, &[3.0], 2.0, 3.0, false, true, &mut started),
             [Started::MovieStopped(0, 0)]
         );
         assert_eq!(
-            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [Started::Movie(0, 0)]
         );
     }
@@ -1344,11 +1381,11 @@ mod tests {
     fn a_face_is_asked_for_in_its_first_run_window_until_it_plays() {
         let actors = [actor(vec![action(ActionKind::AnimateFace, 1.0, 1e10)])];
         let mut started = HashSet::new();
-        let asked = starts(&actors, &[1.0], 0.9, 1.0, false, &mut started);
+        let asked = starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started);
         assert_eq!(asked, [Started::Face(0, 0)]);
         assert!(started.is_empty(), "the host marks it begun, once it plays");
         started.insert((0, 0));
-        assert!(starts(&actors, &[1.0], 0.9, 1.0, false, &mut started).is_empty());
+        assert!(starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started).is_empty());
     }
 
     /// `ActionAnimateFace::Update` (0x007CE9A0): a face whose first run is past its window (0x007CE9B3) takes the seek path,
@@ -1357,8 +1394,8 @@ mod tests {
     fn a_face_first_run_late_is_never_asked_for() {
         let actors = [actor(vec![action(ActionKind::AnimateFace, 1.0, 1e10)])];
         let mut started = HashSet::new();
-        assert!(starts(&actors, &[3.0], 3.0, 3.0, false, &mut started).is_empty());
-        assert!(starts(&actors, &[3.5], 3.0, 3.5, false, &mut started).is_empty());
+        assert!(starts(&actors, &[3.0], 3.0, 3.0, false, true, &mut started).is_empty());
+        assert!(starts(&actors, &[3.5], 3.0, 3.5, false, true, &mut started).is_empty());
         assert!(started.is_empty());
     }
 
@@ -1370,16 +1407,16 @@ mod tests {
         let actors = [actor(vec![action(ActionKind::AnimateFace, 1.0, 1e10)])];
         let mut started = HashSet::new();
         assert_eq!(
-            starts(&actors, &[1.0], 1.0, 1.0, false, &mut started),
+            starts(&actors, &[1.0], 1.0, 1.0, false, true, &mut started),
             [Started::Face(0, 0)]
         );
         assert_eq!(
-            starts(&actors, &[1.0], 1.0, 1.0, false, &mut started),
+            starts(&actors, &[1.0], 1.0, 1.0, false, true, &mut started),
             [Started::Face(0, 0)],
             "not yet begun: asked again"
         );
         assert!(
-            starts(&actors, &[1.0005], 1.0002, 1.0005, false, &mut started).is_empty(),
+            starts(&actors, &[1.0005], 1.0002, 1.0005, false, true, &mut started).is_empty(),
             "the run before was inside the action"
         );
     }
@@ -1392,7 +1429,7 @@ mod tests {
         let actors = [actor(vec![action(ActionKind::AnimateFace, 1.0, 1e10)])];
         let mut started = HashSet::from([(0, 0)]);
         for (before, t) in [(1.0, 1.0), (1.0, 2.0), (2.0, 50.0)] {
-            assert!(starts(&actors, &[t], before, t, false, &mut started).is_empty());
+            assert!(starts(&actors, &[t], before, t, false, true, &mut started).is_empty());
         }
         let mut clock = super::super::Clock::new(30.0, 10.0);
         let mut last = clock.t;

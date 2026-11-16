@@ -1433,7 +1433,7 @@ pub fn action_play_movie_stop(
 /// (0x007D0B20) runs it on every action before the seek's step: its instance is stopped (`SoundEventInstance::Stop`, CALL
 /// 0x005B9330: the host's) and its started byte (+0x48) cleared (0x007CD2E1: `action`, its actor and action, out of the cut's
 /// `started`), so the sound's next live run ([`player::starts`], `ActionSound::Update` 0x007D3100) starts it again from its
-/// beginning. An action with no instance (no event path: the constructor 0x007DA670 makes none) is left as it is, and its
+/// beginning: a run of a frame's step after the seek, the seek's own step running none of it. An action with no instance (no event path: the constructor 0x007DA670 makes none) is left as it is, and its
 /// update starts nothing either, so its byte is not read.
 pub fn action_sound_stop(started: &mut std::collections::HashSet<(usize, usize)>, action: (usize, usize)) {
     started.remove(&action); // MOV byte ptr [ESI + 0x48], 0x0 at 0x007CD2E1
@@ -1739,7 +1739,7 @@ mod tests {
         let actors = [line_actor(1.0, 0.5)];
         let mut started = std::collections::HashSet::new();
         assert_eq!(
-            player::starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            player::starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [player::Started::Line(0, 0)]
         );
         assert!(live(actors[0].actions[0].start, actors[0].actions[0].stop, 100.0));

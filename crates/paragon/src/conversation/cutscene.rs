@@ -893,8 +893,9 @@ impl Playing {
     /// project pinned until it ends) unless the player's +0x1B4 byte is set (0x007D9209), the "(Continue.)" flag
     /// [`Playing::shows_continue`] reads, which stops it ([`CutsceneSound::Release`]). A script cutscene's skip to its end sets
     /// that byte (0x00691E32), so its sounds stop as it is let go. Its curves on the event's parameters ((value + 100) / 100, clamped to the range,
-    /// 0x007D31E8) are not ported: the mixer sets an event's parameters only as it starts.
-    fn start_actions(&mut self, before: f32) {
+    /// 0x007D31E8) are not ported: the mixer sets an event's parameters only as it starts. `play_all` is the step's
+    /// (`Step`'s `playAll`): clear, a seek's step or the cut's first, no sound starts (core's `player::starts`).
+    fn start_actions(&mut self, play_all: bool, before: f32) {
         let t = self.clock.t;
         let times = step_times(&self.cut, &self.actors, false, before, t);
         if self.plain.is_none() {
@@ -903,7 +904,7 @@ impl Playing {
         let plain = self.plain.as_deref().unwrap_or_default();
         let line = self.line.is_some();
         self.face_requests.clear();
-        for start in rules::player::starts(plain, &times, before, t, line, &mut self.started) {
+        for start in rules::player::starts(plain, &times, before, t, line, play_all, &mut self.started) {
             match start {
                 Started::Face(a, n) => self.face_requests.push((a, n)),
                 Started::Movie(a, n) => {
@@ -1113,7 +1114,7 @@ impl Playing {
         if self.clock.ended && !was_ended && self.line.is_none() {
             self.skip();
         }
-        self.start_actions(if go.reset { self.clock.t } else { before });
+        self.start_actions(go.play_all, if go.reset { self.clock.t } else { before });
         go.reset
     }
 
@@ -4653,11 +4654,11 @@ mod tests {
         };
         let mut playing = Playing::new("t".into(), cut.clone(), (Vec3::ZERO, Quat::IDENTITY), None);
         playing.clock.t = SOUND_START + LATE;
-        playing.start_actions(SOUND_START + LATE);
+        playing.start_actions(true, SOUND_START + LATE);
         assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)]);
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.clock.t = SOUND_START;
-        playing.start_actions(SOUND_START);
+        playing.start_actions(true, SOUND_START);
         assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)]);
     }
 
@@ -4684,7 +4685,7 @@ mod tests {
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.clock.t = SOUND_START;
-        playing.start_actions(SOUND_START);
+        playing.start_actions(true, SOUND_START);
         assert!(playing.sound_requests.is_empty());
     }
 
@@ -4713,7 +4714,7 @@ mod tests {
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.clock.t = SOUND_START;
-        playing.start_actions(SOUND_START);
+        playing.start_actions(true, SOUND_START);
         assert_eq!(playing.sound_requests, [("fx/bell".to_string(), 1)]);
         // Until the actor is placed its emitter is at the origin (`SoundEmitter::SoundEmitter` 0x005B8AA0).
         assert_eq!(playing.emitter_position(1), Vec3::ZERO);
@@ -4750,13 +4751,13 @@ mod tests {
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.clock.t = MIDDLE;
-        playing.start_actions(BEFORE);
+        playing.start_actions(true, BEFORE);
         assert_eq!(playing.movie_requests.len(), 1);
         assert_eq!(playing.movie_requests[0].name, "cin_test.bik");
         assert_eq!(playing.engine_sounds, [ON_MOVIE_DUCKING]);
         assert!(playing.movie_stops.is_empty());
         playing.clock.t = AFTER;
-        playing.start_actions(MIDDLE);
+        playing.start_actions(true, MIDDLE);
         assert_eq!(playing.movie_stops.len(), 1, "stopped at its length");
         assert_eq!(playing.movie_requests.len(), 1, "not started again");
     }
@@ -6888,13 +6889,13 @@ mod tests {
     fn action_speak_line_update_0x007cf840_a_line_set_anew_shows_after_the_same_text_was_cleared() {
         let mut playing = cut_of_lines(&[(1.0, 7), (5.0, 7)]);
         playing.clock.t = 1.0;
-        playing.start_actions(0.9);
+        playing.start_actions(true, 0.9);
         assert_eq!(playing.subtitle_shown(), Some(7));
         // The first line's voice is over: its text is cleared.
         playing.voice_ended = Some(7);
         assert_eq!(playing.subtitle_shown(), None);
         playing.clock.t = 5.0;
-        playing.start_actions(4.9);
+        playing.start_actions(true, 4.9);
         assert_eq!(
             playing.subtitle_shown(),
             Some(7),
@@ -6909,14 +6910,14 @@ mod tests {
     fn action_speak_line_update_0x007cf840_only_a_first_run_changes_the_subtitle() {
         let mut playing = cut_of_lines(&[(1.0, 7), (5.0, 8), (9.0, u32::MAX)]);
         playing.clock.t = 1.0;
-        playing.start_actions(0.9);
+        playing.start_actions(true, 0.9);
         assert_eq!(playing.subtitle_shown(), Some(7));
         // The second line is first met half a second in: its window is past.
         playing.clock.t = 5.5;
-        playing.start_actions(5.4);
+        playing.start_actions(true, 5.4);
         assert_eq!(playing.subtitle_shown(), Some(7));
         playing.clock.t = 9.0;
-        playing.start_actions(8.9);
+        playing.start_actions(true, 8.9);
         assert_eq!(playing.subtitle_shown(), None);
     }
 
@@ -7598,13 +7599,13 @@ mod tests {
             ..Default::default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.start_actions(0.0);
+        playing.start_actions(true, 0.0);
         assert_eq!(playing.face_requests, [(0, 0)]);
         assert!(!playing.started.contains(&(0, 0)), "not begun by the asking");
-        playing.start_actions(0.0);
+        playing.start_actions(true, 0.0);
         assert_eq!(playing.face_requests, [(0, 0)], "asked again while the window holds");
         playing.clock.t = LATE;
-        playing.start_actions(BEFORE_LATE);
+        playing.start_actions(true, BEFORE_LATE);
         assert!(
             playing.face_requests.is_empty(),
             "a run outside the window asks for nothing"
