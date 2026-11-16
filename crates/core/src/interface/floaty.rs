@@ -4594,6 +4594,39 @@ mod tests {
         assert!(b.is_empty());
     }
 
+    /// `Floaty::Hide` (0x00764800) clears the shown byte (+0x18): a floaty hidden and then back on screen is shown again.
+    #[test]
+    fn hide_0x00764800_clears_the_shown_mark() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        let on = Still { shows: true };
+        let off = Still { shows: false };
+        let id = layer.pass(0.1, &on).create_ids[0];
+        layer.pass(0.1, &on);
+        assert!(layer.floaties[&id].shown, "fixture: shown");
+        layer.pass(0.1, &off);
+        assert!(!layer.floaties[&id].shown);
+        assert_eq!(layer.pass(0.1, &on).show_ids, [id], "shown again");
+    }
+
+    /// `Floaty::Hide` (0x00764800) files the id (+0x14) in the hide batch on the pass the floaty goes off screen.
+    #[test]
+    fn hide_0x00764800_queues_the_id_in_the_same_pass() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        layer.show_floaty_icon(6, "PlotGiver");
+        let on = Still { shows: true };
+        layer.pass(0.1, &on);
+        let b = layer.pass(0.1, &on);
+        assert_eq!(b.show_ids.len(), 2, "fixture: both shown");
+        let b = layer.pass(0.1, &Still { shows: false });
+        let mut hidden = b.hide_ids.clone();
+        hidden.sort();
+        let mut shown = layer.floaties.keys().copied().collect::<Vec<_>>();
+        shown.sort();
+        assert_eq!(hidden, shown);
+    }
+
     /// `Floaty::Hide` (0x00764800) queues with no test of the shown byte: a floaty removed before it ever showed still
     /// sends its hide.
     #[test]
