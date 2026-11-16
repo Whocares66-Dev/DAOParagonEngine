@@ -1606,4 +1606,119 @@ mod tests {
         assert_eq!(rig.blended, TARGET);
         assert!(!rig.is_position_blending());
     }
+
+    /// A rig holding one rotation blend (kind 1, key 0), filled by hand, its orientation the start.
+    fn rotation_rig(from: Quat, to: Quat, rate: f32, angle: f32, progress: f32, in_seconds: bool) -> Rig {
+        Rig {
+            orientation: from,
+            behaviours: vec![Behaviour {
+                kind: ROTATION_BLEND,
+                key: POSITION_KEY,
+                data: Data::Rotation {
+                    to,
+                    from,
+                    rate,
+                    angle,
+                    progress,
+                    in_seconds,
+                },
+            }],
+            ..Rig::default()
+        }
+    }
+
+    /// The rotation blend's progress (+0x88), none when the record is gone.
+    fn rotation_progress(rig: &Rig) -> Option<f32> {
+        rig.has_behaviour(ROTATION_BLEND, POSITION_KEY).then(|| rotation(rig).4)
+    }
+
+    /// 0x006C26E0..0x006C271D: a rate of 0 ends the blend on the end orientation at once, whatever the progress; a NaN rate
+    /// is not 0 and goes on to the step.
+    #[test]
+    fn update_rotation_blend_0x006c2680_with_rate_0_ends_on_the_end() {
+        let (from, to) = (Quat::from_rotation_z(0.2), Quat::from_rotation_z(1.2));
+        for in_seconds in [true, false] {
+            let mut rig = rotation_rig(from, to, 0.0, 30.0, 0.3, in_seconds);
+            rig.update_blends(0.01);
+            assert_eq!(rig.orientation, to);
+            assert_eq!(rotation_progress(&rig), None);
+        }
+        let mut rig = rotation_rig(from, to, f32::NAN, 30.0, 0.3, true);
+        rig.update_blends(0.01);
+        assert!(rotation_progress(&rig).unwrap().is_nan());
+    }
+
+    /// 0x006C2729: in seconds (+0x90 nonzero) the step adds dt / rate to the progress.
+    #[test]
+    fn update_rotation_blend_0x006c2680_in_seconds_steps_by_dt_over_rate() {
+        let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
+        let mut rig = rotation_rig(from, to, 2.0, 50.0, 0.25, true);
+        rig.update_blends(0.01);
+        let p: f32 = 0.25 + 0.01 / 2.0;
+        assert_eq!(rotation_progress(&rig), Some(p));
+        assert_eq!(rig.orientation, from.slerp(to, sine_ease_lookup(p)));
+    }
+
+    /// 0x006C272F..0x006C2733: in degrees a second (+0x90 zero) the step adds rate x dt / angle to the progress.
+    #[test]
+    fn update_rotation_blend_0x006c2680_in_degrees_steps_by_rate_dt_over_angle() {
+        let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
+        let mut rig = rotation_rig(from, to, 30.0, 60.0, 0.25, false);
+        rig.update_blends(0.01);
+        let p: f32 = 0.25 + 30.0 * 0.01 / 60.0;
+        assert_eq!(rotation_progress(&rig), Some(p));
+        assert_eq!(rig.orientation, from.slerp(to, sine_ease_lookup(p)));
+    }
+
+    /// 0x006C274B..0x006C2754: a progress of 1 or more after the step, 1 itself included, ends the blend on the end
+    /// orientation; below 1 it goes on.
+    #[test]
+    fn update_rotation_blend_0x006c2680_ends_at_progress_1_or_more() {
+        let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
+        // 0.5 + 0.01 / 0.02 is exactly 1.
+        let mut rig = rotation_rig(from, to, 0.02, 0.0, 0.5, true);
+        rig.update_blends(0.01);
+        assert_eq!(rig.orientation, to);
+        assert_eq!(rotation_progress(&rig), None);
+
+        let mut rig = rotation_rig(from, to, 2.0, 0.0, 1.5, true);
+        rig.update_blends(0.01);
+        assert_eq!(rig.orientation, to);
+        assert_eq!(rotation_progress(&rig), None);
+
+        let mut rig = rotation_rig(from, to, 2.0, 0.0, 0.9, true);
+        rig.update_blends(0.01);
+        assert_eq!(rotation_progress(&rig), Some(0.9 + 0.01 / 2.0));
+        assert_ne!(rig.orientation, to);
+    }
+
+    /// 0x006C2756..0x006C27A0: below 1 the orientation is `Quaternion::Slerp` (0x004CBC10) from the record's start (+0x70) to
+    /// its end (+0x60) by the sine table (0x004EDF40) of the progress, never the progress itself, and from the record's start
+    /// rather than the rig's present orientation.
+    #[test]
+    fn update_rotation_blend_0x006c2680_slerps_by_the_sine_table() {
+        let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
+        let mut rig = rotation_rig(from, to, 2.0, 0.0, 0.25, true);
+        rig.orientation = Quat::from_rotation_z(-2.0);
+        rig.update_blends(0.01);
+        let p: f32 = 0.25 + 0.01 / 2.0;
+        assert_eq!(rig.orientation, from.slerp(to, sine_ease_lookup(p)));
+        assert_ne!(rig.orientation, from.slerp(to, p));
+        assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+    }
+
+    /// 0x006C2754: a NaN progress is not 1 or more, so the blend goes on and its record stays: from a NaN rate, or in degrees
+    /// a second from an angle of 0 with no time passing (rate x 0 / 0).
+    #[test]
+    fn update_rotation_blend_0x006c2680_a_nan_progress_does_not_end_the_blend() {
+        let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
+        let mut rig = rotation_rig(from, to, f32::NAN, 0.0, 0.0, true);
+        rig.update_blends(0.01);
+        assert!(rotation_progress(&rig).unwrap().is_nan());
+
+        let mut rig = rotation_rig(from, to, 10.0, 0.0, 0.0, false);
+        rig.update_blends(0.0);
+        assert!(rotation_progress(&rig).unwrap().is_nan());
+        assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+    }
 }
