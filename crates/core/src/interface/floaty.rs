@@ -613,7 +613,8 @@ impl FloatyLayer {
     /// The layer's update (0x0063E5B0), once a frame while its movie plays: each owner's messages counted, every floaty but
     /// those made this frame updated in ascending ids, the expired removed, a place sent where it is dirty or its stack
     /// offset changed (the count read before it is taken down: the oldest of N gets N, the newest 1); then the frame's lists,
-    /// handed over and emptied.
+    /// handed over and emptied. An expired floaty is removed as the walk reaches it (`RemoveFloaty` at 0x0063E84B), so its
+    /// hide and destroy come in the lists among the later floaties' own, in id order.
     pub fn pass(&mut self, dt: f32, scene: &impl Scene) -> Batch {
         let mut per_owner: HashMap<u32, i32> = HashMap::new();
         for f in self.floaties.values().filter(|f| f.kind == Kind::Message) {
@@ -621,7 +622,6 @@ impl FloatyLayer {
         }
         let created = std::mem::take(&mut self.batch.create_ids);
         let ids: Vec<u32> = self.floaties.keys().copied().collect();
-        let mut expired = Vec::new();
         for id in ids {
             if created.contains(&id) {
                 continue;
@@ -635,7 +635,7 @@ impl FloatyLayer {
                 if message {
                     *per_owner.entry(f.owner).or_default() -= 1;
                 }
-                expired.push(id);
+                self.remove_floaty(id);
                 continue;
             }
             let offset = if message {
@@ -657,9 +657,6 @@ impl FloatyLayer {
             }
         }
         self.batch.create_ids = created;
-        for id in expired {
-            self.remove_floaty(id);
-        }
         std::mem::take(&mut self.batch)
     }
 }
@@ -4347,5 +4344,198 @@ mod tests {
         assert_eq!(b.destroy_ids, [icon5]);
         let b = layer.pass(0.1, &Still { shows: false });
         assert_eq!(b.hide_ids, [message, icon6], "the rest still update");
+    }
+
+    /// 0x0063E7C9: a floaty still in the create list is passed over: not shown, not placed, its lifetime not counted down
+    /// even by a long frame; the next update places it.
+    #[test]
+    fn update_0x0063e5b0_skips_a_floaty_made_this_frame() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let id = layer.add_message_floaty(7, "Hello", 0, WHITE, 1.0, None).unwrap();
+        let b = layer.pass(100.0, &scene);
+        assert_eq!(b.create_ids, [id]);
+        assert!(b.show_ids.is_empty());
+        assert!(b.update_ids.is_empty());
+        assert!(b.destroy_ids.is_empty(), "not counted down: not expired");
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [id]);
+        assert_eq!(b.update_ids, [id]);
+    }
+
+    /// 0x0063E724-0x0063E964: the walk is the map's, by ascending id, whatever the owners.
+    #[test]
+    fn update_0x0063e5b0_updates_in_ascending_ids() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        for owner in [9, 3, 6] {
+            layer.show_floaty_icon(owner, "PlotGiver");
+        }
+        let made = layer.pass(0.1, &scene).create_ids;
+        assert_eq!(made, [1, 2, 3]);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [1, 2, 3]);
+        assert_eq!(b.update_ids, [1, 2, 3]);
+    }
+
+    /// 0x0063E6B4-0x0063E6D7 and 0x0063E93F-0x0063E95C: each owner's messages stack from N (the oldest) to 1 (the newest),
+    /// each owner on its own; a floaty that is no message has offset 0.
+    #[test]
+    fn update_0x0063e5b0_stacks_each_owners_messages_oldest_highest() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let a = layer.add_message_floaty(7, "a", 0, WHITE, 5.0, None).unwrap();
+        let b = layer.add_message_floaty(7, "b", 0, WHITE, 5.0, None).unwrap();
+        layer.show_floaty_icon(7, "PlotGiver");
+        let other = layer.add_message_floaty(8, "c", 0, WHITE, 5.0, None).unwrap();
+        let c = layer.add_message_floaty(7, "d", 0, WHITE, 5.0, None).unwrap();
+        let icon = layer.pass(0.1, &scene).create_ids[2];
+        let sent = layer.pass(0.1, &scene);
+        assert_eq!(sent.update_ids, [a, b, icon, other, c]);
+        assert_eq!(sent.update_offsets, [3, 2, 0, 1, 1]);
+    }
+
+    /// 0x0063E88D-0x0063E928: a place is sent with its id, its five values (x, y, the distance, `CalcDistanceScale` and
+    /// `CalcNearScale` of the distance) and its offset; with nothing changed, nothing is sent.
+    #[test]
+    fn update_0x0063e5b0_sends_a_place_only_when_dirty_or_moved_in_the_stack() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let id = layer.add_message_floaty(7, "Hello", 0, WHITE, 5.0, None).unwrap();
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.update_ids, [id]);
+        assert_eq!(
+            b.update_values,
+            [700.0, 50.0, 10.0, distance_scale(10.0), near_alpha(10.0)]
+        );
+        assert_eq!(b.update_offsets, [1]);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.update_ids.is_empty(), "nothing changed");
+        assert!(b.update_values.is_empty());
+        assert!(b.update_offsets.is_empty());
+    }
+
+    /// 0x0063E84B: an expired floaty is removed as the walk reaches it, so its hide comes in id order before the later
+    /// floaties' own hides of the same update.
+    #[test]
+    fn update_0x0063e5b0_removes_an_expired_floaty_in_the_walk() {
+        let mut layer = FloatyLayer::default();
+        let hit = layer.add_message_floaty(7, "12", STYLE_HIT, 0xFF, 0.0, None).unwrap();
+        let line = layer.add_message_floaty(7, "Hello", 0, WHITE, 5.0, None).unwrap();
+        layer.show_floaty_icon(9, "PlotGiver");
+        let icon = layer.pass(0.1, &Still { shows: true }).create_ids[2];
+        assert_eq!(layer.pass(0.1, &Still { shows: true }).show_ids, [hit, line, icon]);
+        let b = layer.pass(1.2, &Still { shows: false });
+        assert_eq!(b.hide_ids, [hit, line, icon]);
+        assert_eq!(b.destroy_ids, [hit]);
+    }
+
+    /// 0x0063E841: an expired message takes its owner's count down as it goes, so the newer messages keep the offset counted
+    /// without it in that update; the older ones were counted with it and drop at the next.
+    #[test]
+    fn update_0x0063e5b0_an_expired_message_leaves_the_stack() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let old = layer.add_message_floaty(7, "a", 0, WHITE, 5.0, None).unwrap();
+        let hit = layer.add_message_floaty(7, "12", STYLE_HIT, 0xFF, 0.0, None).unwrap();
+        let new = layer.add_message_floaty(7, "b", 0, WHITE, 5.0, None).unwrap();
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.update_ids, [old, hit, new]);
+        assert_eq!(b.update_offsets, [3, 2, 1]);
+        let b = layer.pass(1.2, &scene);
+        assert_eq!(b.destroy_ids, [hit]);
+        assert!(
+            b.update_ids.is_empty(),
+            "the oldest still counted 3, the newest still 1"
+        );
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.update_ids, [old]);
+        assert_eq!(b.update_offsets, [2]);
+    }
+
+    /// 0x0063E971-0x0063F6C9: the groups in the engine's order, each only when its first list has something.
+    #[test]
+    fn update_0x0063e5b0_sends_the_groups_in_order_and_only_with_something() {
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(5, "PlotGiver");
+        layer.add_message_floaty(7, "Hello", 0, WHITE, 5.0, None);
+        let b = layer.pass(0.1, &Still { shows: true });
+        let names: Vec<&str> = b.arrays().iter().map(|(n, _)| *n).collect();
+        assert_eq!(
+            names,
+            [
+                "FloatyLayer.BatchCreateIDs",
+                "FloatyLayer.BatchCreateSymbolIDs",
+                "FloatyLayer.BatchUpdateMessageIDs",
+                "FloatyLayer.BatchUpdateMessageStrings",
+                "FloatyLayer.BatchUpdateMessageStyles",
+                "FloatyLayer.BatchUpdateMessageColours",
+                "FloatyLayer.BatchUpdateMessageDurations",
+                "FloatyLayer.BatchUpdateIconIDs",
+                "FloatyLayer.BatchUpdateIconNames",
+            ]
+        );
+        let b = layer.pass(0.1, &Still { shows: true });
+        let names: Vec<&str> = b.arrays().iter().map(|(n, _)| *n).collect();
+        assert_eq!(
+            names,
+            [
+                "FloatyLayer.BatchShowIDs",
+                "FloatyLayer.BatchUpdateIDs",
+                "FloatyLayer.BatchUpdatePositionsScalesAlphas",
+                "FloatyLayer.BatchUpdateOffsets",
+            ]
+        );
+    }
+
+    /// 0x0063F967: `ProcessBatchUpdates` follows when any array was set; with no array (nothing queued, or only the direct
+    /// calls: a status line, an action bar) there is none to set and no call.
+    #[test]
+    fn update_0x0063e5b0_no_arrays_no_process_call() {
+        let mut layer = FloatyLayer::default();
+        assert!(layer.pass(0.1, &Still { shows: true }).arrays().is_empty());
+        let direct = Batch {
+            status: vec![("Saved".into(), WHITE)],
+            bars: vec![(1, 0.5, false)],
+            ..Batch::default()
+        };
+        assert!(direct.arrays().is_empty(), "direct calls are no arrays");
+        layer.show_floaty_icon(5, "PlotGiver");
+        assert!(!layer.pass(0.1, &Still { shows: true }).arrays().is_empty());
+    }
+
+    /// 0x0063F97D-0x0063FAA1: the lists are emptied after the update: each entry is sent once.
+    #[test]
+    fn update_0x0063e5b0_empties_the_lists_after_sending() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        layer.add_message_floaty(7, "Hello", 0, WHITE, 5.0, None);
+        layer.show_floaty_icon(5, "PlotGiver");
+        assert!(!layer.pass(0.1, &scene).is_empty());
+        layer.pass(0.1, &scene);
+        assert!(layer.pass(0.1, &scene).is_empty(), "sent once each");
+    }
+
+    /// 0x0063E5FA: until the movie is found nothing is updated and nothing emptied: what was queued meanwhile (a create, a
+    /// message, a removal) comes whole in the first update, and a batch not yet taken keeps the next ones after it.
+    #[test]
+    fn update_0x0063e5b0_keeps_the_lists_until_the_movie_takes_them() {
+        let mut layer = FloatyLayer::default();
+        let line = layer.add_message_floaty(7, "Hello", 0, WHITE, 5.0, None).unwrap();
+        layer.show_floaty_icon(5, "PlotGiver");
+        layer.show_floaty_icon(5, "");
+        let b = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(b.create_ids, [line, line + 1]);
+        assert_eq!(b.message_ids, [line]);
+        assert_eq!(b.hide_ids, [line + 1]);
+        assert_eq!(b.destroy_ids, [line + 1]);
+        let mut kept = b.clone();
+        let next = layer.pass(0.1, &Still { shows: true });
+        kept.append(next.clone());
+        assert_eq!(kept.create_ids, b.create_ids);
+        assert_eq!(kept.show_ids, next.show_ids);
+        assert_eq!(kept.update_ids, next.update_ids);
     }
 }
