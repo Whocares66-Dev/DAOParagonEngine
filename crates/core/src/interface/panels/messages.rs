@@ -1518,4 +1518,83 @@ mod tests {
         let sent = from_values(&[Value::String("GUI.SetCursorMessage".into()), Value::Number(3.0)]).unwrap();
         assert_eq!(set_cursor_name(&sent).as_deref(), Some(""));
     }
+
+    /// `GuiExternal::BuildSendMessage` 0x00524E30 builds nothing without values (the count tested at 0x00524E7E, jump to
+    /// 0x00524F89, where both halves of the result are set to 0).
+    #[test]
+    fn build_send_message_0x00524e30_builds_nothing_without_values() {
+        assert_eq!(from_values(&[]), None);
+    }
+
+    /// 0x00524E30 names the message by the text after the last '.' (the last dot found at 0x00524EAA, substr from it + 1 at
+    /// 0x00524ED8): earlier dots stay in the path, and a class's name before the last dot is not the name.
+    #[test]
+    fn build_send_message_0x00524e30_names_the_message_after_the_last_dot() {
+        assert_eq!(find("A.B.GoToItem").unwrap().name, "GoToItemMessage");
+        assert_eq!(
+            from_values(&[Value::String("A.B.GoToItem".into()), Value::Number(4.5)]).as_deref(),
+            Some("A.B.GoToItem 4")
+        );
+        assert!(find("GUI.GoToItem.X").is_none());
+        assert!(find("GoToItem.").is_none());
+    }
+
+    /// 0x00524E30 with no dot in the text: the not-found position plus 1 wraps to 0 (0x00524EC3), so the whole text is the
+    /// name.
+    #[test]
+    fn build_send_message_0x00524e30_takes_a_text_without_a_dot_as_the_name() {
+        assert_eq!(find("GoToItem").unwrap().name, "GoToItemMessage");
+        assert_eq!(
+            from_values(&[Value::String("GoToItem".into()), Value::Number(2.5)]).as_deref(),
+            Some("GoToItem 2")
+        );
+    }
+
+    /// 0x00524E30 hands `FromGFxValues` the values after the first, count - 1 of them (0x00524F11, 0x00524F15): the fields
+    /// read them in order from the second value, and the first value (the name) fills no field.
+    #[test]
+    fn build_send_message_0x00524e30_reads_the_values_after_the_name() {
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.GoToQuest".into()),
+                Value::String("q".into()),
+                Value::Bool(true)
+            ])
+            .as_deref(),
+            Some("GUI.GoToQuest q 1")
+        );
+        // The name alone: GoToCodexMessage's string field is not filled with it.
+        assert_eq!(
+            from_values(&[Value::String("GUI.GoToCodex".into())]).as_deref(),
+            Some("GUI.GoToCodex")
+        );
+    }
+
+    /// Only the first value is split at its dots (0x00524E8B): a later value with a dot is a field's value as it is, and
+    /// does not rename the message.
+    #[test]
+    fn build_send_message_0x00524e30_splits_only_the_first_value() {
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.GoToCodex".into()),
+                Value::String("a.SetCursor".into())
+            ])
+            .as_deref(),
+            Some("GUI.GoToCodex a.SetCursor")
+        );
+    }
+
+    /// 0x00524E30 returns the message it made (out + 4, 0x00524F30), and the caller sends it (0x0051C85D): the text carries
+    /// the name it was called with, then its fields, and is a message of that class.
+    #[test]
+    fn build_send_message_0x00524e30_gives_the_message_it_made() {
+        let sent = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("hand2".into()),
+        ])
+        .unwrap();
+        assert_eq!(sent, "GUI.SetCursorMessage hand2");
+        assert_eq!(find(name_of(&sent)).unwrap().name, "SetCursorMessage");
+        assert_eq!(set_cursor_name(&sent).as_deref(), Some("hand2"));
+    }
 }
