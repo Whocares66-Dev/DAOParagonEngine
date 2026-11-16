@@ -47,7 +47,7 @@
 //! `Party.CapturedOnDeath`: its only setter (0x0062EBA0) is called by ShowDeathScreen alone, and neither that handler nor
 //! the mode's leave (0x0076E2D0) writes it, so it stays what ShowDeathScreen last gave it.
 
-use crate::interface::GameMode;
+use crate::interface::{GameMode, Interface};
 use crate::party::{ACTIVE, AVAILABLE, LOCKED_ACTIVE};
 use crate::vm::events::{EventData, Queued};
 use crate::vm::value::OBJECT_INVALID;
@@ -604,6 +604,13 @@ pub fn death_resurrect(world: &mut World) -> bool {
     true
 }
 
+/// `GUIDeath::Close` (0x0072E250): after the scene's own close (`GUIScene::Close` 0x00A55910, the host's), the screen's
+/// hint is set to an empty LocString (slot +0x54 on the GUI's +0xC0 at 0x0072E29C, the setter SetDeathHint uses at
+/// 0x00660EAE). The next death screen shows no hint unless SetDeathHint finds one again.
+pub fn gui_death_close(interface: &mut Interface) {
+    interface.death_hint = None;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,6 +640,44 @@ mod tests {
             .into_iter()
             .map(|(_, q)| (q.event.kind, q.event.objects.clone()))
             .collect()
+    }
+
+    /// `GUIDeath::Close` 0x0072E250: the hint is set to an empty LocString (0x0072E29C), so no hint is kept.
+    #[test]
+    fn gui_death_close_0x0072e250_empties_the_kept_hint() {
+        let mut ui = Interface {
+            death_hint: Some(20503),
+            ..Interface::default()
+        };
+        gui_death_close(&mut ui);
+        assert_eq!(ui.death_hint, None);
+    }
+
+    /// The death screen shown again with no SetDeathHint between: the hint from before the close does not come back.
+    #[test]
+    fn gui_death_close_0x0072e250_leaves_no_hint_for_the_next_death_screen() {
+        let mut w = World::default();
+        w.interface.death_hint = Some(20503);
+        w.interface.game_mode = GameMode::Dead;
+        gui_death_close(&mut w.interface);
+        w.interface.game_mode = GameMode::Explore;
+        w.interface.game_mode = GameMode::Dead;
+        assert_eq!(w.interface.death_hint, None);
+    }
+
+    /// The close writes the hint alone: CapturedOnDeath and the mode stay as they were.
+    #[test]
+    fn gui_death_close_0x0072e250_changes_only_the_hint() {
+        let mut ui = Interface {
+            death_hint: Some(7),
+            captured_on_death: true,
+            game_mode: GameMode::Dead,
+            ..Interface::default()
+        };
+        gui_death_close(&mut ui);
+        assert!(ui.captured_on_death);
+        assert_eq!(ui.game_mode, GameMode::Dead);
+        assert_eq!(ui.death_hint, None);
     }
 
     #[test]

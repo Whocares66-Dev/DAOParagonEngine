@@ -6218,6 +6218,20 @@ mod tests {
         assert_eq!(w.interface.death_hint, Some(27203));
     }
 
+    /// After the death screen's close (`GUIDeath::Close` 0x0072E250 empties the hint), a row not found keeps that empty
+    /// hint, not the one from before the close; a row found sets its own.
+    #[test]
+    fn set_death_hint_0x00660dc0_after_gui_death_close_0x0072e250_keeps_the_emptied_hint() {
+        let mut w = crate::World::default();
+        set_death_hint_with(&mut w, &[I(3)], true);
+        crate::screens::gui_death_close(&mut w.interface);
+        let (ran, _) = set_death_hint_with(&mut w, &[I(99)], true);
+        assert!(ran);
+        assert_eq!(w.interface.death_hint, None);
+        set_death_hint_with(&mut w, &[I(2)], true);
+        assert_eq!(w.interface.death_hint, Some(20502));
+    }
+
     /// The command pushes nothing (0x00660EC1); a failed pop of either int fails it (-639, 0x00660E00): with nothing to pop,
     /// or a table that is not an int.
     #[test]

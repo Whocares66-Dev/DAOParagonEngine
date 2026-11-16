@@ -29,7 +29,7 @@ use paragon_core::GameMode;
 /// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is entered.
 pub(crate) fn tell(
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     talks: Res<Talks>,
     mut was: Local<bool>,
@@ -61,8 +61,9 @@ pub(crate) fn tell(
             t.saves.files.len()
         );
     }
-    // The scene's close empties its hint (GUIDeath::Close 0x0072E250: DeathHint set to an empty TlkString, id -1).
+    // The scene's close empties its hint (GUIDeath::Close 0x0072E250): the kept hint and the text the movie reads.
     if *was && !dead {
+        paragon_core::screens::gui_death_close(&mut world.0.interface);
         tree.0.lock().unwrap().death_hint.clear();
     }
     tree.0.lock().unwrap().captured = world.0.interface.captured_on_death;
