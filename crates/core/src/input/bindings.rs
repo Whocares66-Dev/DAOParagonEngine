@@ -675,48 +675,58 @@ pub struct Frame {
 impl Bindings {
     pub fn build(keys: &ActionKeys) -> Self {
         let mut b = Self::default();
-        let mut add = |input, first: InputWord, second: Option<InputWord>, any_modifiers: bool| {
-            let list = b.0.entry(input).or_default();
-            match second {
-                None => list.extend(
-                    bind_with_modifier_variants(first, any_modifiers)
-                        .into_iter()
-                        .map(|first| Binding { first, second: None }),
-                ),
-                Some(second) => list.extend(
-                    bind_pair_with_modifier_variants(first, second, any_modifiers)
-                        .into_iter()
-                        .map(|(first, second)| Binding {
-                            first,
-                            second: Some(second),
-                        }),
-                ),
-            }
-        };
         for r in REGISTRATIONS {
             match *r {
                 Registration::Input { action, input } => {
                     for slot in 0..2 {
-                        add(input, keys.get(action, slot), None, false);
+                        b.add(input, keys.get(action, slot), None, false);
                     }
                 }
                 Registration::Bind {
                     key,
                     input,
                     any_modifiers,
-                } => add(input, key, None, any_modifiers),
+                } => b.add(input, key, None, any_modifiers),
                 Registration::BindChord {
                     first,
                     second,
                     input,
                     any_modifiers,
-                } => add(input, first, Some(second), any_modifiers),
-                Registration::Binding { key, input } => add(input, key, None, false),
-                Registration::BindingPair { first, second, input } => add(input, first, Some(second), false),
+                } => b.add(input, first, Some(second), any_modifiers),
+                Registration::Binding { key, input } => b.add_binding(input, key),
+                Registration::BindingPair { first, second, input } => b.add(input, first, Some(second), false),
                 _ => {}
             }
         }
         b
+    }
+
+    /// `Input::AddBinding` (0x008937D0): the word, exactly as given (its modifiers to be held exactly), joins the
+    /// input's bindings after those it has, a single key with no second (`AppendBinding` 0x00892210,
+    /// `InputBinding(int)` 0x008910A0).
+    pub fn add_binding(&mut self, input: NumberedInput, key: InputWord) {
+        self.add(input, key, None, false);
+    }
+
+    /// Appends a key, or a chord with `second`, to the input's bindings, under every modifier mix with
+    /// `any_modifiers` ([`bind_with_modifier_variants`], [`bind_pair_with_modifier_variants`]).
+    fn add(&mut self, input: NumberedInput, first: InputWord, second: Option<InputWord>, any_modifiers: bool) {
+        let list = self.0.entry(input).or_default();
+        match second {
+            None => list.extend(
+                bind_with_modifier_variants(first, any_modifiers)
+                    .into_iter()
+                    .map(|first| Binding { first, second: None }),
+            ),
+            Some(second) => list.extend(
+                bind_pair_with_modifier_variants(first, second, any_modifiers)
+                    .into_iter()
+                    .map(|(first, second)| Binding {
+                        first,
+                        second: Some(second),
+                    }),
+            ),
+        }
     }
 
     /// The frame's numbered inputs through the groups' gate (`allows`, `AllowsInput`): `IsDown` (0x00892340) for each, any
@@ -947,6 +957,70 @@ mod tests {
             motion: (0, 0),
             cursor: NO_CURSOR_POINT,
         }
+    }
+
+    /// Whether `input` is down for the keys and buttons held under `modifiers`.
+    fn down_with(bindings: &Bindings, held: &Held, modifiers: Modifiers, input: NumberedInput) -> bool {
+        bindings.read(&devices(held, modifiers), |_| true).down.contains(&input)
+    }
+
+    /// `AddBinding` 0x008937D0: `InputBinding(int)` 0x008910A0 builds the binding from the word unchanged, with no
+    /// modifier variants, so the input is down by that word with its own modifiers held, and with no others.
+    #[test]
+    fn add_binding_0x008937d0_binds_the_word_exactly_as_given() {
+        let mut bindings = Bindings::default();
+        bindings.add_binding(NumberedInput::FlyCamYaw, InputWord::key(0x11).with(Modifiers::SHIFT));
+        let held = Held {
+            keys: vec![0x11],
+            ..Held::default()
+        };
+        assert!(down_with(&bindings, &held, Modifiers::SHIFT, NumberedInput::FlyCamYaw));
+        for m in [Modifiers::NONE, Modifiers::ALT, Modifiers::SHIFT | Modifiers::CTRL] {
+            assert!(!down_with(&bindings, &held, m, NumberedInput::FlyCamYaw));
+        }
+        assert!(!down_with(
+            &bindings,
+            &Held::default(),
+            Modifiers::SHIFT,
+            NumberedInput::FlyCamYaw
+        ));
+    }
+
+    /// `AddBinding` 0x008937D0: the binding has no second key (`InputBinding(int)` 0x008910A0 stores 0 at +4), so the
+    /// one word alone makes the input down, and the input gives no axis pair (`AxisPair` 0x00892670).
+    #[test]
+    fn add_binding_0x008937d0_binds_a_single_key() {
+        let mut bindings = Bindings::default();
+        bindings.add_binding(NumberedInput::FlyCamPitch, InputWord::mouse(mouse::LEFT));
+        let held = Held {
+            buttons: vec![mouse::LEFT],
+            ..Held::default()
+        };
+        let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
+        assert_eq!(frame.down, vec![NumberedInput::FlyCamPitch]);
+        assert!(frame.pairs.is_empty());
+    }
+
+    /// `AddBinding` 0x008937D0: `AppendBinding` 0x00892210 pushes onto the input's list (0x00698C30), so each word added
+    /// to an input keeps making it down, and one word added to two inputs makes both down.
+    #[test]
+    fn add_binding_0x008937d0_appends_beside_the_inputs_other_bindings() {
+        let mut bindings = Bindings::default();
+        bindings.add_binding(NumberedInput::FlyCamYaw, InputWord::key(0x11));
+        bindings.add_binding(NumberedInput::FlyCamYaw, InputWord::key(0x12));
+        bindings.add_binding(NumberedInput::FlyCamPitch, InputWord::key(0x12));
+        for key in [0x11, 0x12] {
+            let held = Held {
+                keys: vec![key],
+                ..Held::default()
+            };
+            assert!(down_with(&bindings, &held, Modifiers::NONE, NumberedInput::FlyCamYaw));
+        }
+        let held = Held {
+            keys: vec![0x12],
+            ..Held::default()
+        };
+        assert!(down_with(&bindings, &held, Modifiers::NONE, NumberedInput::FlyCamPitch));
     }
 
     /// `QueryMouseState` 0x0087E0E0: the code 0x14 answers the frame's x movement as an int (+0x14, 0x0087E110,
