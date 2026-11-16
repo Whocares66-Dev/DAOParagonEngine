@@ -729,6 +729,32 @@ mod tests {
         assert!(modes.allows_text(""));
     }
 
+    /// Without byte +0x2C, `AllowsText` (0x0088F1D0) finds the text in the group's allowed-text map at +0x30: a node
+    /// other than the end returns 1 (0x0088F214).
+    #[test]
+    fn allows_text_lets_a_text_the_group_allows_through() {
+        let mut modes = InputModes::default();
+        let group = modes.create("SomeContext");
+        modes.allow_text(group, "SomeMessage");
+        modes.push(group);
+        assert!(modes.allows_text("SomeMessage"));
+    }
+
+    /// The end node (the head at +0x34) returns 0 (0x0088F20C): the std::map<wstring> lookup is exact, so a text the
+    /// group does not name, one differing only in case, and a prefix or extension of an allowed one are not allowed.
+    #[test]
+    fn allows_text_matches_the_allowed_text_exactly() {
+        let mut modes = InputModes::default();
+        let group = modes.create("SomeContext");
+        modes.allow_text(group, "SomeMessage");
+        modes.push(group);
+        assert!(!modes.allows_text("OtherMessage"));
+        assert!(!modes.allows_text("somemessage"));
+        assert!(!modes.allows_text("Some"));
+        assert!(!modes.allows_text("SomeMessage 1"));
+        assert!(!modes.allows_text(""));
+    }
+
     /// The byte is for texts: `AllowsInput` (0x0088EC00) answers from the group's allowed-input map at +4 alone
     /// (0x0088EC18), so MapInputs, allowing every text and no input, alone lets no input through.
     #[test]
