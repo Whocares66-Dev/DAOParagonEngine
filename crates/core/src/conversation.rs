@@ -202,7 +202,9 @@ pub fn run_action(world: &mut World, scripts: &mut dyn Scripts, owner: u32, chec
 
 /// A line's switches of one time (`ApplyLineActiveSwitches` 0x007F0620; its start is phase 0, after it phase 1): each tag
 /// resolved against the conversation's owner as a speaker's is, inactive objects included ([`resolve_object_tag`] with
-/// includeInactive 1), and only a creature (`GetCreatureById`) activated or deactivated through its SetActive (vtable 0x140):
+/// includeInactive 1), and only a creature (`GetCreatureById`) activated or deactivated through its SetActive (vtable 0x140,
+/// `CCCreature::SetActive` 0x006B5D90: [`World::set_active`], so an active party member is not deactivated, a pending
+/// deactivation is taken back, and a deactivation clears the creature's commands):
 /// phase 0 takes 1 (on) and 3 (off), phase 1 takes 2 (on) and 4 (off) (`LineActive` readers 0x007EFE90..0x007EFF80;
 /// ConversationLineActive, DAOLib #178).
 pub fn switch<L: Line>(world: &mut World, owner: u32, l: &L, at_start: bool) {
@@ -225,7 +227,8 @@ pub fn switch<L: Line>(world: &mut World, owner: u32, l: &L, at_start: bool) {
                 .get(id)
                 .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
         }) {
-            crate::world::set_object_active(world, id, activate); // CCObject::SetActive 0x00698CD0
+            // 0x007F0719 `call [edx+0x140]` on the creature: `CCCreature::SetActive` (0x006B5D90), the whole of it.
+            world.set_active(id, activate);
         }
     }
 }
@@ -2728,6 +2731,141 @@ mod tests {
         };
         switch(&mut world, owner, &l, true);
         assert!(world.get(chest).unwrap().active, "a placeable is not switched");
+    }
+
+    /// A world with an area, the conversation's owner `o` and the creatures `a` (inactive) and `b` (active): (world, area,
+    /// owner, a, b).
+    fn switch_world() -> (World, u32, u32, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(1.0, 0.0, 0.0));
+        let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(2.0, 0.0, 0.0));
+        world.get_mut(a).unwrap().active = false;
+        (world, area, owner, a, b)
+    }
+
+    /// A line with the switches `switches`.
+    fn switching(switches: &[(&str, i32)]) -> L {
+        L {
+            switches: switches.iter().map(|&(t, v)| (t.to_string(), v)).collect(),
+            ..L::default()
+        }
+    }
+
+    /// Whether each of `ids` is active.
+    fn actives(world: &World, ids: &[u32]) -> Vec<bool> {
+        ids.iter().map(|&i| world.get(i).unwrap().active).collect()
+    }
+
+    /// `ApplyLineActiveSwitches` (0x007F0620) at phase 0 (the line's start): 1 activates (0x007F0703 to `PUSH 1` at
+    /// 0x007F0769) and 3 deactivates (0x007F0708, `PUSH 0` at 0x007F070D); 2 and 4 wait for the line's end.
+    #[test]
+    fn apply_line_active_switches_0x007f0620_at_the_start_one_and_three_act() {
+        let (mut world, _, owner, a, b) = switch_world();
+        switch(&mut world, owner, &switching(&[("a", 1), ("b", 3)]), true);
+        assert_eq!(actives(&world, &[a, b]), [true, false]);
+        let (mut world, _, owner, a, b) = switch_world();
+        switch(&mut world, owner, &switching(&[("a", 2), ("b", 4)]), true);
+        assert_eq!(
+            actives(&world, &[a, b]),
+            [false, true],
+            "2 and 4 do nothing at the start"
+        );
+    }
+
+    /// At phase 1 (after the line, 0x007F075A): 2 activates (0x007F075F) and 4 deactivates (0x007F0764); 1 and 3 belong to
+    /// the start.
+    #[test]
+    fn apply_line_active_switches_0x007f0620_after_the_line_two_and_four_act() {
+        let (mut world, _, owner, a, b) = switch_world();
+        switch(&mut world, owner, &switching(&[("a", 2), ("b", 4)]), false);
+        assert_eq!(actives(&world, &[a, b]), [true, false]);
+        let (mut world, _, owner, a, b) = switch_world();
+        switch(&mut world, owner, &switching(&[("a", 1), ("b", 3)]), false);
+        assert_eq!(
+            actives(&world, &[a, b]),
+            [false, true],
+            "1 and 3 do nothing after the line"
+        );
+    }
+
+    /// Any other value falls to the skip (`JNZ 0x007F071B` at 0x007F070B): 0, 5, -1 and values past 16 bits whose low half
+    /// is 1..4 switch nothing at either time.
+    #[test]
+    fn apply_line_active_switches_0x007f0620_other_values_switch_nothing() {
+        for value in [0, 5, -1, 0x0001_0001, 0x0001_0002, 0x0001_0003, 0x0001_0004] {
+            for at_start in [true, false] {
+                let (mut world, _, owner, a, b) = switch_world();
+                switch(&mut world, owner, &switching(&[("a", value), ("b", value)]), at_start);
+                assert_eq!(
+                    actives(&world, &[a, b]),
+                    [false, true],
+                    "value {value} at_start {at_start}"
+                );
+            }
+        }
+    }
+
+    /// The tag is resolved with includeInactive 1 (`PUSH 0x1` at 0x007F06B6): an inactive creature is found, and switched
+    /// on; of two of the tag, the one nearer the owner.
+    #[test]
+    fn apply_line_active_switches_0x007f0620_finds_an_inactive_creature() {
+        let (mut world, area, owner, a, _) = switch_world();
+        let far = world.add(ObjectType::Creature, "a", "far", area, Vec3::new(9.0, 0.0, 0.0));
+        world.get_mut(far).unwrap().active = false;
+        switch(&mut world, owner, &switching(&[("a", 1)]), true);
+        assert_eq!(actives(&world, &[a, far]), [true, false]);
+    }
+
+    /// A tag that resolves to nothing (0x007F06DB `cmp esi, -1; jz`) or to an object that is no creature (GetCreatureById
+    /// 0x005D58C0 null, 0x007F06EE `jz`) is skipped to the loop's next index (0x007F071B): the switches after it still act.
+    #[test]
+    fn apply_line_active_switches_0x007f0620_an_unresolved_tag_skips_to_the_next() {
+        let (mut world, area, owner, a, b) = switch_world();
+        let chest = world.add(ObjectType::Placeable, "chest", "c", area, Vec3::new(3.0, 0.0, 0.0));
+        let l = switching(&[("nobody", 3), ("chest", 3), ("a", 1), ("b", 3)]);
+        switch(&mut world, owner, &l, true);
+        assert_eq!(actives(&world, &[chest, a, b]), [true, true, false]);
+    }
+
+    /// The switch is the creature's own SetActive (slot 0x140 at 0x007F0719, `CCCreature::SetActive` 0x006B5D90): a member
+    /// of the active party is not deactivated (`IsInParty` 0x00631830), and a deactivation clears the creature's waiting
+    /// commands that are not static (`ClearAllCommands(1, 1)` in `CCObject::SetActive` 0x00698CD0).
+    #[test]
+    fn apply_line_active_switches_0x007f0620_switches_through_the_creatures_set_active() {
+        let (mut world, area, owner, _, b) = switch_world();
+        let member = world.add(ObjectType::Creature, "m", "m", area, Vec3::new(4.0, 0.0, 0.0));
+        world
+            .get_mut(member)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::ACTIVE);
+        world
+            .get_mut(b)
+            .unwrap()
+            .commands
+            .push_back(crate::commands::CommandData {
+                is_static: false,
+                ..crate::commands::CommandData::default()
+            });
+        switch(&mut world, owner, &switching(&[("m", 3), ("b", 3)]), true);
+        assert_eq!(actives(&world, &[member, b]), [true, false]);
+        assert!(
+            world.get(b).unwrap().commands.is_empty(),
+            "the deactivated creature's commands cleared"
+        );
+    }
+
+    /// The switches go by index from 0 to `GetLineActiveCount` (0x007EFE90; `add edi, 1; cmp edi, [esp+0x14]; jc` at
+    /// 0x007F072C): of two switches of one creature at one time, the later one decides.
+    #[test]
+    fn apply_line_active_switches_0x007f0620_applies_switches_in_order() {
+        let (mut world, _, owner, a, _) = switch_world();
+        switch(&mut world, owner, &switching(&[("a", 3), ("a", 1)]), true);
+        assert_eq!(actives(&world, &[a]), [true]);
+        switch(&mut world, owner, &switching(&[("a", 1), ("a", 3)]), true);
+        assert_eq!(actives(&world, &[a]), [false]);
     }
 
     /// PlotConditionHolds (0x007EF090) asks GetPlotFlag for a flag of -1 as for any other; Advance (0x007F1910) applies none of
