@@ -447,8 +447,9 @@ impl World {
     /// set at load by 0x007F7090) from `activated`, the pins that have it. With `None` (a save of Paragon's older JSON, which kept
     /// no flag) a pin that was not "not active" is taken as having been active, so it does not flash again. `secondary` is the
     /// map the toggle swaps to (`SavegameWorldmapSecondaryMap` 16782, which the load reads into `WorldMap` +0x78, 0x00701250;
-    /// DAOLib dev/SAVES.md), left as it was for "" or a tag of no map. It is set after the primary's refresh, and the pins are refreshed again
-    /// (0x00701120 runs `SetWorldMapSecondary`, 0x00700A90).
+    /// DAOLib dev/SAVES.md), null for "" or a tag of no map as the primary is (0x007013EB stores FindMapByName's result
+    /// whatever it is). Both are set before any refresh; then the player pins are refreshed once for each that names a map,
+    /// the primary first (`WorldMap::ApplyLoadedMaps` 0x00701120 runs `SetWorldMapPrimary` and `SetWorldMapSecondary`, 0x00700A90).
     ///
     /// `details` is the rest of what the load reads (0x007F7090 and 0x00701250): each saved pin's flash is set to its saved byte
     /// (0x007F71FE: on for the pins listed, off for the others in `pins`), its name where the saved text was non-empty
@@ -483,18 +484,17 @@ impl World {
         }
         wm.gui_status = gui_status;
         wm.last_pin_clicked = details.last_pin_clicked;
-        // The primary attribute takes what FindMapByName gives, null for a tag that names no map (0x007013A9, Set with the
-        // result); the player pins are refreshed only for a map (0x00701120 acts on a non-null primary).
+        // Both attributes take what FindMapByName gives, null for a tag that names no map (0x007013A9 the primary, 0x007013EB
+        // the secondary, each Set with the result whatever it is).
         wm.primary = wm.map_tagged(primary).unwrap_or(OBJECT_INVALID);
-        if wm.primary != OBJECT_INVALID {
-            self.refresh_player_pins();
-        }
-        // The secondary map is set only where the saved tag names a map, and then the player pins are refreshed once more
-        // (`WorldMap::ApplyLoadedMaps` 0x00701120, 0x007011B5: SetWorldMapSecondary sets the map and calls RefreshPlayerPins);
-        // a tag that names none leaves it as it was.
-        if let Some(map) = self.interface.world_map.map_tagged(secondary) {
-            self.interface.world_map.secondary = map;
-            self.refresh_player_pins();
+        wm.secondary = wm.map_tagged(secondary).unwrap_or(OBJECT_INVALID);
+        // Then `WorldMap::ApplyLoadedMaps` 0x00701120 sets each non-null one again, the primary first, and each set refreshes
+        // the player pins (0x0070118E SetWorldMapPrimary, 0x007011B5 SetWorldMapSecondary, both ending in RefreshPlayerPins).
+        let (primary, secondary) = (wm.primary, wm.secondary);
+        for map in [primary, secondary] {
+            if map != OBJECT_INVALID {
+                self.refresh_player_pins();
+            }
         }
     }
 
@@ -3677,10 +3677,9 @@ mod tests {
             (other, map)
         );
         assert!(w.world_map_swap_maps(), "the toggle has its other map");
-        // A tag of no map leaves it (0x007011B5).
-        let kept = w.interface.world_map.secondary;
+        // "" names no map: the secondary is set null, not kept (0x007013EB).
         w.restore_world_map("wm_und", "", WM_GUI_STATUS_USE, &[], None, &SavedPinDetails::default());
-        assert_eq!(w.interface.world_map.secondary, kept);
+        assert_eq!(w.interface.world_map.secondary, OBJECT_INVALID);
     }
 
     fn fixture_pin(tag: &str, area: &str) -> PinDef {
@@ -3893,7 +3892,7 @@ mod tests {
     }
 
     /// `WorldMap::ReadFromSave` 0x00701250 over 0x00700EB0: a saved primary tag of another case finds no map, and the
-    /// primary is set null; a saved secondary that finds none leaves the secondary as it was.
+    /// primary is set null (0x007013A9), and so is the secondary (0x007013EB).
     #[test]
     fn find_map_by_name_0x00700eb0_a_saved_tag_of_another_case_names_no_map() {
         let mut w = World::default();
@@ -3903,7 +3902,7 @@ mod tests {
         w.interface.world_map.secondary = b;
         w.restore_world_map("WM_A", "WM_B", 2, &[], None, &SavedPinDetails::default());
         assert_eq!(w.interface.world_map.primary, OBJECT_INVALID);
-        assert_eq!(w.interface.world_map.secondary, b);
+        assert_eq!(w.interface.world_map.secondary, OBJECT_INVALID);
         w.restore_world_map("wm_b", "wm_a", 2, &[], None, &SavedPinDetails::default());
         assert_eq!((w.interface.world_map.primary, w.interface.world_map.secondary), (b, a));
     }
@@ -4116,6 +4115,86 @@ mod tests {
         )]);
         let camp = w.by_tag("p_camp", 0).unwrap();
         (w, camp)
+    }
+
+    /// `WorldMap::ReadFromSave` 0x00701250: a saved map struct is loaded only into the map its tag names, exactly
+    /// (FindMapByName 0x00700EB0 at 0x00701331, JZ 0x00701346): a struct of no map, or of another case, changes nothing.
+    #[test]
+    fn world_map_read_from_save_0x00701250_skips_a_map_struct_of_no_map() {
+        let (mut w, camp) = camp_world();
+        let a = w.by_tag("wm_a", 0).unwrap();
+        w.interface.world_map.maps.get_mut(&a).unwrap().player = camp;
+        for tag in ["nowhere", "WM_A"] {
+            w.restore_world_map_routes(&[(tag.to_owned(), "far".to_owned(), vec![(1.0, 2.0)], vec![(3.0, 4.0)])]);
+            let pins = vec![(tag.to_owned(), "p_camp".to_owned(), 5)];
+            w.restore_world_map("wm_a", "", 2, &pins, None, &SavedPinDetails::default());
+            let m = &w.interface.world_map.maps[&a];
+            assert_eq!(m.player, camp, "{tag}");
+            assert!(m.before.is_empty() && m.after.is_empty(), "{tag}");
+            assert_eq!(w.interface.world_map.pins[&camp].status, 2, "{tag}");
+        }
+        // Its own tag loads it.
+        w.restore_world_map_routes(&[("wm_a".to_owned(), "far".to_owned(), vec![(1.0, 2.0)], vec![])]);
+        let far = w.by_tag("p_far", 0).unwrap();
+        assert_eq!(w.interface.world_map.maps[&a].player, far);
+    }
+
+    /// `WorldMap::ReadFromSave` 0x00701250: the secondary (+0x78) is set with FindMapByName's result for field 0x418E
+    /// whatever it is (0x007013EB): the map it names, or null for a tag of no map or none, not the secondary before.
+    #[test]
+    fn world_map_read_from_save_0x00701250_sets_the_secondary_from_the_lookup() {
+        let mut w = World::default();
+        w.add_world_maps(vec![fixture_map("wm_a", Vec::new()), fixture_map("wm_b", Vec::new())]);
+        let (a, b) = (w.by_tag("wm_a", 0).unwrap(), w.by_tag("wm_b", 0).unwrap());
+        w.restore_world_map("wm_a", "wm_b", 2, &[], None, &SavedPinDetails::default());
+        assert_eq!(w.interface.world_map.secondary, b);
+        for tag in ["nowhere", ""] {
+            w.interface.world_map.secondary = b;
+            w.restore_world_map("wm_a", tag, 2, &[], None, &SavedPinDetails::default());
+            assert_eq!(w.interface.world_map.secondary, OBJECT_INVALID, "{tag:?}");
+            assert_eq!(w.interface.world_map.primary, a, "{tag:?}");
+        }
+    }
+
+    /// `WorldMap::ReadFromSave` 0x00701250 sets both maps (0x007013A9, 0x007013EB) before `ApplyLoadedMaps` 0x00701120 refreshes
+    /// the player pins (0x0060569D, after the read): a secondary the save does not name is null by then, so the refresh does
+    /// not move the player pin of the map that was the secondary before.
+    #[test]
+    fn world_map_read_from_save_0x00701250_sets_both_maps_before_the_refresh() {
+        let (mut w, a, _, b, b_camp, _) = loaded_maps_world();
+        w.interface.world_map.secondary = b;
+        w.restore_world_map("wm_a", "nowhere", 2, &[], None, &SavedPinDetails::default());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (a, OBJECT_INVALID));
+        assert_eq!(wm.maps[&b].player, b_camp, "the old secondary is not refreshed");
+    }
+
+    /// `WorldMap::ReadFromSave` 0x00701250: the GUI status (+0x98) is the saved dword of field 0x4196 as stored, with no range
+    /// check (0x0070141A), whatever it was before.
+    #[test]
+    fn world_map_read_from_save_0x00701250_stores_the_gui_status_as_saved() {
+        let (mut w, _) = camp_world();
+        for status in [WM_GUI_STATUS_USE, 0, 1, 7, -1] {
+            w.interface.world_map.gui_status = 3;
+            w.restore_world_map("wm_a", "", status, &[], None, &SavedPinDetails::default());
+            assert_eq!(w.interface.world_map.gui_status, status);
+        }
+    }
+
+    /// `WorldMap::ReadFromSave` 0x00701250: the last pin clicked (+0xB8) is the saved dword of field 0x4197 (0x00701445),
+    /// 0 included, whatever it was before.
+    #[test]
+    fn world_map_read_from_save_0x00701250_stores_the_last_pin_clicked() {
+        let (mut w, _) = camp_world();
+        for last in [3, 0] {
+            w.interface.world_map.last_pin_clicked = 9;
+            let details = SavedPinDetails {
+                last_pin_clicked: last,
+                ..Default::default()
+            };
+            w.restore_world_map("wm_a", "", 2, &[], None, &details);
+            assert_eq!(w.interface.world_map.last_pin_clicked, last);
+        }
     }
 
     /// `WorldMap::ReadFromSave` 0x00701250: the primary attribute is set with FindMapByName's result whatever it is (0x007013A9), so
