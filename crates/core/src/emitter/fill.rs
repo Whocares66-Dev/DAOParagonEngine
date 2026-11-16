@@ -161,9 +161,9 @@ pub struct Quad {
 /// (none) draws nothing this frame. A ribbon's are the 32-byte pool's whatever its material (0x00585234).
 ///
 /// A ribbon's fill (`ObjectNodeEmitterSpriteLinked::Fill` 0x005850E0) is gated first: nothing is filled, so nothing
-/// drawn (its filled byte +0x50C stays 0), unless the emitter's own opacity (+0x4E0) is above 0 (a NaN is not,
-/// `TEST AH, 0x1` at 0x00585125) and its object was seen (flag 0x20 of slot 0xA4, 0x00585141), whether or not it is
-/// updated only when seen. Granted, the ribbon's frame (+0x52C) moves on before its quads take it (0x005853F8): by the
+/// drawn (its filled byte +0x50C stays 0), while the emitter's own opacity (+0x4E0) is 0 or less (`FCOMP` of 0 against
+/// it, `TEST AH, 0x1` at 0x00585125: C0 alone, which a NaN sets too, so a NaN is let through) or its object was not
+/// seen (flag 0x20 of slot 0xA4, 0x00585141), whether or not it is updated only when seen. Granted, the ribbon's frame (+0x52C) moves on before its quads take it (0x005853F8): by the
 /// object's frame delta times the flipbook's frames a second over its rows times its columns, the bytes' product as it
 /// is (0x005851E6, unclamped), only with a flipbook type (0x005851AC); a refused fill leaves it.
 #[allow(clippy::too_many_arguments)]
@@ -178,7 +178,9 @@ pub fn quads(
     budget: &mut QuadBudget,
 ) -> Option<Vec<Quad>> {
     let ribbon = is_ribbon(emitter);
-    if ribbon && !(linked.emitter_opacity > 0.0 && linked.seen) {
+    // 0 against the opacity, `FCOMP`'s C0 tested alone: 0 or less leaves, and an unordered NaN (C0 set) goes on.
+    let no_opacity = linked.emitter_opacity <= 0.0;
+    if ribbon && (no_opacity || !linked.seen) {
         return None;
     }
     if sim.particles.is_empty() {
@@ -1426,13 +1428,14 @@ mod tests {
         (a - b).length() < 1e-5
     }
 
-    /// 0x00585116-0x00585128: an emitter opacity (+0x4E0) of 0, below 0 or NaN fills nothing: no pool asked, the frame
-    /// unmoved. The gate is the emitter's own opacity, not the faded one the alpha takes: a fade of 0 still fills.
+    /// 0x00585116-0x00585128: an emitter opacity (+0x4E0) of 0 or below fills nothing: no pool asked, the frame unmoved.
+    /// The gate is the emitter's own opacity, not the faded one the alpha takes: a fade of 0 still fills. A NaN, which
+    /// sets the C0 that `TEST AH, 0x1` reads, is let through.
     #[test]
     fn a_ribbon_at_no_opacity_fills_nothing_and_keeps_its_frame() {
         let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [1.0; 4], -1);
         let emitter = flipbook(emitter);
-        for gate in [0.0, -1.0, f32::NAN] {
+        for gate in [0.0, -1.0] {
             let mut budget = QuadBudget::default();
             let got = quads(
                 &mut sim,
@@ -1460,6 +1463,18 @@ mod tests {
             &mut budget,
         );
         assert_eq!(got.expect("filled").len(), 2);
+        let mut budget = QuadBudget::default();
+        let got = quads(
+            &mut sim,
+            &emitter,
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            false,
+            linked_fill(f32::NAN, true, 0.0),
+            &mut budget,
+        );
+        assert_eq!(got.expect("a NaN is not 0 or less").len(), 2);
     }
 
     /// 0x00585141: an object not seen (flag 0x20 clear) fills nothing, even for an emitter not updated only when seen.
@@ -1688,5 +1703,15 @@ mod tests {
         let mut budget = QuadBudget::default();
         assert!(quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, SHOWN, &mut budget).is_some());
         assert_eq!(sim.bounds, before);
+    }
+
+    /// The fill reads no object scale: a ribbon of a scaled object has the places and widths of an unscaled one.
+    #[test]
+    fn a_ribbon_takes_no_object_scale() {
+        let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 0.5, [1.0; 4], -1);
+        let mut budget = QuadBudget::default();
+        let got = quads(&mut sim, &emitter, Vec3::ZERO, 3.0, 1.0, false, SHOWN, &mut budget).expect("granted");
+        assert_eq!(got[0].corners[0].at, Vec3::Y * 0.5);
+        assert_eq!(got[0].corners[3].at, Vec3::X + Vec3::Y * 0.5);
     }
 }

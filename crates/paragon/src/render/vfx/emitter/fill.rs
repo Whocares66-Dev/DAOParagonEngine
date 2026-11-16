@@ -597,4 +597,53 @@ mod tests {
         assert_eq!(Vec3::from(aabb.center), Vec3::new(2.0, 1.0, 0.0));
         assert_eq!(Vec3::from(aabb.half_extents), Vec3::new(2.0, 1.0, 1.0));
     }
+
+    /// `ObjectNodeEmitterSpriteLinked::Fill` 0x005850E0 through the mesh write: an unseen object's ribbon writes nothing
+    /// and keeps its frame (0x00585141); seen, its frame moves by the frame delta times the frames a second over the
+    /// cells (0x005851BF-0x005853F8) and every vertex written takes the moved frame.
+    #[test]
+    fn a_ribbons_fill_is_gated_by_its_object_and_writes_its_moved_frame() {
+        let emitter = Emitter {
+            link_particles_together: true,
+            flipbook_type: 1,
+            flipbook_frames_per_second: 8.0,
+            flipbook_rows: 2,
+            flipbook_columns: 2,
+            ..physics_emitter([1.0; 4], 1.0, 1.0)
+        };
+        let mut meshes = Assets::<Mesh>::default();
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.live = Live::of(&emitter);
+        sim.mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
+        sim.particles = vec![particle(Vec3::ZERO, 1.0, 0.0), particle(Vec3::X, 1.0, 0.0)];
+        sim.ribbon = Some(paragon_core::emitter::sim::Ribbon {
+            frame: 0.0,
+            uv_count: -1,
+        });
+        let mut go = |sim: &mut EmitterSim, seen: bool| {
+            fill(
+                sim,
+                &emitter,
+                Vec3::ZERO,
+                1.0,
+                1.0,
+                false,
+                rules::LinkedFill {
+                    emitter_opacity: 1.0,
+                    seen,
+                    frame_delta: 0.5,
+                },
+                &mut QuadBudget::default(),
+                &mut meshes,
+                &mut VertexWrites::default(),
+            )
+            .map(|(_, quads)| quads)
+        };
+        assert_eq!(go(&mut sim, false), None);
+        assert_eq!(sim.ribbon.unwrap().frame, 0.0);
+        assert_eq!(go(&mut sim, true), Some(2));
+        assert_eq!(sim.ribbon.unwrap().frame, 1.0);
+        let filled = held(&meshes, &sim.mesh);
+        assert!(filled.frames[..2 * CORNERS].iter().all(|f| f[0] == 1.0));
+    }
 }
