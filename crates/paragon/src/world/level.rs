@@ -3008,7 +3008,6 @@ fn level_choice(
     paragon_core::light_choice::choose_for_level(
         &mut state,
         Default::default(),
-        Default::default(),
         paragon_core::light_choice::LevelCandidates {
             statics: &statics,
             probes: &probes,

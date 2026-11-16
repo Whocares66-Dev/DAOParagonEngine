@@ -320,6 +320,14 @@ impl LevelLight {
     }
 }
 
+/// The light manager's two stamps `ChooseForLevel` (0x00464310) reads: the layout's (+0xD4, 0x0046434E) and the lights'
+/// (+0xD0, 0x00464417), each 1 from the constructor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LevelStamps {
+    pub layout: LayoutStamp,
+    pub lights: LightsStamp,
+}
+
 /// The candidates of each of the level's lists for the body this frame, scored as `LightList::ChooseFor` (0x00463E40)
 /// scores them: the dynamic list (+0xC, its owner-flag test in front of the score is the caller's), the static lamps
 /// (+0x24, its light-subset filter of CanBeOccluded lamps the caller's), the probes (+0x3C) and the ambient lights (+0x54).
@@ -362,11 +370,9 @@ pub struct LevelSun<'a> {
 /// manager's frame count (+0xD8, 0x0046433C), a field this function never writes: both are the caller's, which holds the
 /// state and calls once for it. The second room of an owner flagged 0x100000 (0x0046437E) is [`point_light_score`]'s
 /// left. The bounds (`BoundsOf` 0x00462520) and the room (slot +0x6C) are in the candidates' scores, the caller's.
-#[allow(clippy::too_many_arguments)]
 pub fn choose_for_level(
     state: &mut LevelLight,
-    layout: LayoutStamp,
-    lights: LightsStamp,
+    LevelStamps { layout, lights }: LevelStamps,
     candidates: LevelCandidates<'_>,
     sun: LevelSun<'_>,
     still: bool,
@@ -1138,8 +1144,7 @@ mod tests {
     ) -> SunOf {
         choose_for_level(
             state,
-            layout,
-            lights,
+            LevelStamps { layout, lights },
             LevelCandidates {
                 statics,
                 probes,
@@ -1159,8 +1164,7 @@ mod tests {
         let mut state = LevelLight::new(apply_quality(1));
         let given = choose_for_level(
             &mut state,
-            LayoutStamp::default(),
-            LightsStamp::default(),
+            LevelStamps::default(),
             LevelCandidates {
                 statics: &[scored(0, 1.0)],
                 ..Default::default()
@@ -1185,8 +1189,7 @@ mod tests {
         let sun_call = |state: &mut LevelLight, layout, subset| {
             choose_for_level(
                 state,
-                layout,
-                lights,
+                LevelStamps { layout, lights },
                 LevelCandidates::default(),
                 level_sun(subset),
                 true,
@@ -1210,8 +1213,7 @@ mod tests {
         let dynamic_call = |state: &mut LevelLight, dynamic: &[Candidate]| {
             choose_for_level(
                 state,
-                layout,
-                lights,
+                LevelStamps { layout, lights },
                 LevelCandidates {
                     dynamic,
                     ..Default::default()
@@ -1329,8 +1331,7 @@ mod tests {
         let mut state = LevelLight::new(apply_quality(1));
         choose_for_level(
             &mut state,
-            LayoutStamp::default(),
-            LightsStamp::default(),
+            LevelStamps::default(),
             LevelCandidates {
                 dynamic: &[scored(10, 1.0)],
                 statics: &[scored(20, 1.0)],
@@ -1356,8 +1357,7 @@ mod tests {
         let ambient_call = |state: &mut LevelLight, ambient: &[Candidate], prop| {
             choose_for_level(
                 state,
-                layout,
-                lights,
+                LevelStamps { layout, lights },
                 LevelCandidates {
                     ambient,
                     ..Default::default()
@@ -1386,8 +1386,7 @@ mod tests {
             let mut state = LevelLight::new(apply_quality(1));
             choose_for_level(
                 &mut state,
-                LayoutStamp::default(),
-                LightsStamp::default(),
+                LevelStamps::default(),
                 LevelCandidates::default(),
                 level_sun(Some(SHADES)),
                 true,
@@ -1507,8 +1506,7 @@ mod tests {
             let mut state = LevelLight::new(apply_quality(1));
             choose_for_level(
                 &mut state,
-                LayoutStamp::default(),
-                LightsStamp::default(),
+                LevelStamps::default(),
                 LevelCandidates {
                     ambient: &[scored(0, 1.0)],
                     ..Default::default()
