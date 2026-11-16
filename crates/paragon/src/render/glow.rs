@@ -179,7 +179,8 @@ fn colour_of(
         mouse_over: glow
             .hover
             .is_some_and(|h| paragon_core::use_rules::set_mouse_over(w, h, id)),
-        drag_select: drag.contains(&id),
+        // The drag-select byte +0x430 (0x0070C900).
+        drag_select: paragon_core::use_rules::set_drag_select_highlight(w, drag, id),
         aimed_area: aimed.contains(&id),
     };
     match o.kind {

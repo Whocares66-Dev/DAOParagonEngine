@@ -193,6 +193,18 @@ pub fn set_mouse_over(world: &crate::world::World, hovered: u32, id: u32) -> boo
         })
 }
 
+/// Whether `id`'s drag-select byte (+0x430) is set, `marked` being the list `UpdateDragSelect` (0x00712450) last handed
+/// `GameModeExplore::SetDragSelectHighlight` (0x0070C900) with 1: it clears the old list (0) before it marks the rebuilt
+/// one (0x007125AB-0x007125C5) and clears it at the release and while no drag is on (0x007125CF, 0x00712639), so the
+/// caller hands an empty list then. Each id of the list that is a creature (`GetCreatureById`, 0x0070C940; any other id
+/// is skipped, 0x0070C947) has its byte written (0x0070C94B); one outside the list is not touched.
+pub fn set_drag_select_highlight(world: &crate::world::World, marked: &[u32], id: u32) -> bool {
+    marked.contains(&id)
+        && world
+            .get(id)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+}
+
 /// `CCCreature` slot 0x1B8's colour for a hostile creature (`SetGlow::s_glowColorHostile`, 0x00C0220C).
 pub const CREATURE_GLOW_HOSTILE: [f32; 3] = [130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0];
 /// `CCCreature` slot 0x1B8's colour for any other creature (`SetGlow::s_glowColorFriendly`, 0x00C02218).
@@ -941,6 +953,79 @@ mod tests {
             ..GlowMarks::default()
         };
         assert_eq!(update_glow(world.get(p).unwrap(), true, true, marks), GlowLevel::Lit);
+    }
+
+    /// 0x0070C94B: each creature of the list gets the flag in its +0x430: marked with 1 (the list handed), cleared with 0
+    /// (the caller hands none).
+    #[test]
+    fn set_drag_select_highlight_0x0070c900_writes_the_flag_into_each_listed_creature() {
+        let (w, c) = glow_world();
+        assert!(set_drag_select_highlight(&w, &[c], c));
+        assert!(!set_drag_select_highlight(&w, &[], c));
+    }
+
+    /// 0x0070C951: the creature marked is lit at level 1 by +0x430 alone (0x0069664D), where slots 0x19C and 0x1A4 let it
+    /// glow; where they do not, the mark lights nothing.
+    #[test]
+    fn set_drag_select_highlight_0x0070c900_a_marked_creature_glows_at_level_1() {
+        let (w, c) = glow_world();
+        let marks = GlowMarks {
+            drag_select: set_drag_select_highlight(&w, &[c], c),
+            ..GlowMarks::default()
+        };
+        let o = w.get(c).unwrap();
+        assert_eq!(update_glow(o, true, true, marks), GlowLevel::Lit);
+        assert_eq!(update_glow(o, false, true, marks), GlowLevel::None);
+    }
+
+    /// With the flag 0 the drag no longer lights the creature: level 0 with no other mark, still 1 by the key, the
+    /// mouse-over or an aimed area.
+    #[test]
+    fn set_drag_select_highlight_0x0070c900_a_cleared_creature_is_lit_only_by_another_mark() {
+        let (w, c) = glow_world();
+        let o = w.get(c).unwrap();
+        let cleared = GlowMarks {
+            drag_select: set_drag_select_highlight(&w, &[], c),
+            ..GlowMarks::default()
+        };
+        assert_eq!(update_glow(o, true, true, cleared), GlowLevel::None);
+        for other in [
+            GlowMarks { key: true, ..cleared },
+            GlowMarks {
+                mouse_over: true,
+                ..cleared
+            },
+            GlowMarks {
+                aimed_area: true,
+                ..cleared
+            },
+        ] {
+            assert_eq!(update_glow(o, true, true, other), GlowLevel::Lit);
+        }
+    }
+
+    /// Only the listed creatures are written: the caller's clear of the old list and mark of the rebuilt one
+    /// (0x007125AB-0x007125C5) leaves exactly the new list marked, one that left the box cleared.
+    #[test]
+    fn set_drag_select_highlight_0x0070c900_marks_only_the_listed_creatures() {
+        let (mut w, a) = glow_world();
+        let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
+        assert!(set_drag_select_highlight(&w, &[a], a));
+        assert!(!set_drag_select_highlight(&w, &[a], b));
+        assert!(!set_drag_select_highlight(&w, &[b], a));
+        assert!(set_drag_select_highlight(&w, &[b], b));
+    }
+
+    /// 0x0070C947: an id that is no creature (`GetCreatureById` null: nothing there, or another kind) is skipped, and the
+    /// walk goes on to the rest of the list.
+    #[test]
+    fn set_drag_select_highlight_0x0070c900_skips_an_id_with_no_creature() {
+        let (mut w, c) = glow_world();
+        let p = placeable(&mut w, false);
+        let list = [0x7fff_0000, p, c];
+        assert!(!set_drag_select_highlight(&w, &list, 0x7fff_0000));
+        assert!(!set_drag_select_highlight(&w, &list, p));
+        assert!(set_drag_select_highlight(&w, &list, c));
     }
 
     /// The aimed area's byte +0x42E alone gives 1 (0x00696656, PUSH 1 at 0x00696669).
