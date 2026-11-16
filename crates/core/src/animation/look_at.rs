@@ -2447,6 +2447,53 @@ mod tests {
         assert!((forward - expected).length() < 1e-6, "{forward:?}");
     }
 
+    /// `Actor::RealignOrientation` (0x007D0850): `SetEyePlacement` (the call at 0x007D09A7) always takes the eye and the orientation,
+    /// and the model's offset only when the flags pass it; else the look-at keeps the offset it holds. The dot is of the model's
+    /// offset with the one held (`Dot4` 0x004CB3B0 on +0x110, 0x007D0935), not with no turn.
+    #[test]
+    fn realign_orientation_0x007d0850_places_the_eyes_and_passes_the_offset_as_the_flags_say() {
+        let held = Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0);
+        let near = Quat::from_yaw_pitch_roll(41.0, 0.0, 0.0);
+        let far = Quat::from_yaw_pitch_roll(80.0, 0.0, 0.0);
+        let eye = Vec3::new(1.0, 2.0, 3.0);
+        let orientation = Quat::from_yaw_pitch_roll(15.0, 0.0, 0.0);
+        let holding = || {
+            let mut aim = Aim::default();
+            aim.set_eye_placement(Some(Vec3::ZERO), Some(Quat::IDENTITY), Some(held));
+            aim
+        };
+        let asking = || Realign {
+            offset: true,
+            ..Realign::default()
+        };
+
+        // Near the one held (1 degree), though 41 degrees from no turn: dropped, the held offset kept.
+        let mut aim = holding();
+        let mut r = asking();
+        aim.realign_placement(eye, orientation, near, &mut r);
+        let mut expected = holding();
+        expected.set_eye_placement(Some(eye), Some(orientation), None);
+        assert_eq!(aim, expected);
+        assert!(!r.passed);
+
+        // Beyond the limit of the one held: passed.
+        let mut aim = holding();
+        let mut r = asking();
+        aim.realign_placement(eye, orientation, far, &mut r);
+        let mut expected = holding();
+        expected.set_eye_placement(Some(eye), Some(orientation), Some(far));
+        assert_eq!(aim, expected);
+        assert!(r.passed);
+
+        // No offset asked for: the eye and orientation still placed, the offset kept.
+        let mut aim = holding();
+        let mut r = Realign::default();
+        aim.realign_placement(eye, orientation, far, &mut r);
+        let mut expected = holding();
+        expected.set_eye_placement(Some(eye), Some(orientation), None);
+        assert_eq!(aim, expected);
+    }
+
     /// `LookAt::InitState` (0x006C9F80): both part sets have the eyes and head on and the body off (+0x08..+0x0A and +0x0B..+0x0D
     /// = 1, 1, 0), and the primary set is the one in use (+0x0E = 0); the loaded shot's record starts from the same alternate set.
     #[test]

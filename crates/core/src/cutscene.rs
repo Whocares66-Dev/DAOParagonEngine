@@ -1785,6 +1785,105 @@ mod tests {
         assert!(!r.applied);
     }
 
+    /// `RealignOrientation` (0x007D0850): +0x162 with no realign clears +0x15E first (0x007D08C0), so even an offset passed last time
+    /// (+0x160) or one whose test is skipped (+0x15F) is not passed, and +0x160 ends clear (0x007D099E).
+    #[test]
+    fn realign_orientation_0x007d0850_applied_without_a_realign_clears_the_offset_first() {
+        let mut r = Realign {
+            applied: true,
+            passed: true,
+            skip_test: true,
+            ..asking()
+        };
+        assert!(!r.realign_orientation(FIXTURE_APART));
+        assert!(!r.offset);
+        assert!(!r.passed);
+    }
+
+    /// `RealignOrientation` (0x007D0850): with the realign (+0x161) set, +0x162 does not clear +0x15E (`TEST CL` at 0x007D08BC); the
+    /// offset stays asked for and is passed by the test as usual.
+    #[test]
+    fn realign_orientation_0x007d0850_a_realign_keeps_the_offset_asked_for() {
+        let mut r = Realign {
+            applied: true,
+            start: true,
+            ..asking()
+        };
+        assert!(
+            !r.realign_orientation(FIXTURE_SAME),
+            "within the limit: the test still runs"
+        );
+        assert!(r.offset);
+        assert!(r.realign_orientation(FIXTURE_APART));
+        assert!(r.offset);
+    }
+
+    /// `RealignOrientation` (0x007D0850): with +0x15E clear no offset is asked for (null at 0x007D08FD), whatever the dot and even
+    /// with +0x15F or +0x160 set, and +0x160 is cleared (0x007D099E).
+    #[test]
+    fn realign_orientation_0x007d0850_passes_nothing_when_no_offset_is_asked_for() {
+        for dot in [FIXTURE_SAME, FIXTURE_APART, 0.0] {
+            let mut r = Realign {
+                skip_test: true,
+                passed: true,
+                ..Realign::default()
+            };
+            assert!(!r.realign_orientation(dot));
+            assert!(!r.passed);
+        }
+    }
+
+    /// `RealignOrientation` (0x007D0850): with the offset asked for, +0x15F or +0x160 passes it without the test (0x007D092A,
+    /// 0x007D0933), even for an offset the same as the one held.
+    #[test]
+    fn realign_orientation_0x007d0850_skip_or_passed_last_time_skips_the_test() {
+        let mut skip = Realign {
+            skip_test: true,
+            ..asking()
+        };
+        assert!(skip.realign_orientation(FIXTURE_SAME));
+        let mut kept = Realign {
+            passed: true,
+            ..asking()
+        };
+        assert!(kept.realign_orientation(FIXTURE_SAME));
+    }
+
+    /// `RealignOrientation` (0x007D0850): the offset is dropped only where the limit's cosine is below the dot (`TEST AH,5` and `JP`
+    /// at 0x007D0988): a dot equal to the cosine is passed, the next float above it is not, and a NaN dot is passed (unordered).
+    #[test]
+    fn realign_orientation_0x007d0850_drops_only_an_offset_whose_dot_is_above_the_cosine() {
+        let cos = realign_cos_limit();
+        assert!(asking().realign_orientation(cos), "at the limit: passed");
+        let above = f32::from_bits(cos.to_bits() + 1);
+        assert!(!asking().realign_orientation(above), "within the limit: dropped");
+        let below = f32::from_bits(cos.to_bits() - 1);
+        assert!(asking().realign_orientation(below), "beyond the limit: passed");
+        assert!(asking().realign_orientation(f32::NAN), "unordered: passed");
+    }
+
+    /// `RealignOrientation` (0x007D0850): the dot is taken absolute (`FABS` at 0x007D0942), so a negated offset of one within the limit
+    /// is dropped too, and a negated one beyond it passed.
+    #[test]
+    fn realign_orientation_0x007d0850_takes_the_dot_absolute() {
+        assert!(!asking().realign_orientation(-FIXTURE_SAME));
+        assert!(asking().realign_orientation(-FIXTURE_APART));
+    }
+
+    /// `RealignOrientation` (0x007D0850): +0x160 is whether the offset was passed (0x007D099E); once set the next call passes without
+    /// the test, and a call that drops it clears it.
+    #[test]
+    fn realign_orientation_0x007d0850_records_whether_it_passed() {
+        let mut r = asking();
+        assert!(r.realign_orientation(FIXTURE_APART));
+        assert!(r.passed);
+        assert!(r.realign_orientation(FIXTURE_SAME), "passed last time: no test");
+        assert!(r.passed);
+        r.applied = true;
+        assert!(!r.realign_orientation(FIXTURE_APART));
+        assert!(!r.passed);
+    }
+
     /// `UpdateBetweenCategories` (0x007D8610), the crossing of category 20 for a head tracking: the start sets the offset and the
     /// realign (0x007D86E3, 0x007D86E9), a seek also skips the test (0x007D86F8), a `RealignCont` action sets the offset at any
     /// time (0x007D8710), and an actor with no look-at or no head tracking does nothing; `Advance` clears the three first.
