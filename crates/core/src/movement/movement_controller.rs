@@ -73,8 +73,6 @@ pub struct MovementController<N = ()> {
     pub held: Option<Held<N>>,
     /// The stop clip's row its clips' event 25 last named (`MovementAnimController` +0x60), 0 for none.
     pub stop_row: i32,
-    /// Whether its run weighs at least its walk (`OnAnimEvent`'s test for the run set's event 25).
-    pub run_dominant: bool,
     /// Where the next restart of its walk and run loops takes them up (`MovementAnimController` +0x64, set by a clip's event
     /// 26, `MvmtSetOffset`).
     pub leaf_phase: LeafPhase,
@@ -184,7 +182,6 @@ impl<N> Default for MovementController<N> {
             motion: Motion::Idle,
             held: None,
             stop_row: 0,
-            run_dominant: false,
             leaf_phase: LeafPhase::default(),
             slide: Slide::default(),
             capsule: None,
@@ -622,12 +619,36 @@ impl<N> MovementController<N> {
         Some(input)
     }
 
-    /// Whether its run weighs more than its walk (`OnAnimEvent`'s test for the run set's event 25, the motion class running:
-    /// the blend above 0.5, 0x00A6A7E0; the blend `ComputeRunBlend` 0x00A69B50 of the speed the animation is given, 1 in
-    /// combat).
-    pub fn weigh_run(&mut self, moving: bool, anim_speed: f32, combat: bool) {
-        let blend = super::motion::run_blend(anim_speed, self.walk_speed, self.run_speed, combat, false);
-        self.run_dominant = super::motion::motion_class(moving, false, blend) == super::motion::MotionClass::Run;
+    /// The movement tree's weights `OnAnimEvent` (0x00A6BFA0) compares for event 25 (`AnimBase::GetWeight` 0x00A5EFA0), as the
+    /// tree holds them now: none with its weights zeroed ([`Self::weights`] none: `ZeroTreeWeights` 0x00A69CF0). `paramRun` is
+    /// the tween's; `paramWalk` the rest of it (`UpdateMotionWeights` 0x00A6B7A0 sets it 1 - `paramRun` at the same rate, and
+    /// Paragon's tweens begin at their targets). `paramWalkForward` and `paramWalkBackward` are 1 and 0 by the backward bit of
+    /// the flags the anim controller kept (+0x44, the last `UpdateMotionWeights`' own, 0x00A6B930..0x00A6B99C): Paragon carries
+    /// no tween for them, so the quarter second they take to cross after the bit flips is not.
+    pub fn loop_weights(&self) -> super::transition::LoopWeights {
+        let Some(tweens) = self.weights else {
+            return super::transition::LoopWeights::default();
+        };
+        let run = tweens.weights().run;
+        let backward = self.kept_flags.backward;
+        super::transition::LoopWeights {
+            run,
+            walk: 1.0 - run,
+            forward: if backward { 0.0 } else { 1.0 },
+            backward: if backward { 1.0 } else { 0.0 },
+        }
+    }
+
+    /// `MovementAnimController::OnAnimEvent` (0x00A6BFA0) case 0x19, a clip's event 25 (`MvmtSetTransition`) reaching the anim
+    /// controller: `named`, the row its text names (`GetAnimId` 0x005CB780 of +0x1C, 0 for none), becomes the stop clip to play
+    /// next (+0x60, the store at 0x00A6C262) where [`super::transition::takes_set_transition`] lets the clip raising it
+    /// (`raising`, its Animations row) name it: the anim controller in its mode 2 (+0x54, the loops played: the controller
+    /// moving with no transition clip held) and the tree's weights ([`Self::loop_weights`]).
+    pub fn on_set_transition(&mut self, raising: i32, named: i32) {
+        let moving_mode = self.motion == Motion::Moving && self.held.is_none();
+        if super::transition::takes_set_transition(raising, moving_mode, self.loop_weights()) {
+            self.stop_row = named;
+        }
     }
 
     /// `SetState(3)` at the path's end, by the stop's band (0x00A643E6) or `AdvanceAlongPath`'s done (0x00A644B4): the speed 0;
@@ -3355,5 +3376,130 @@ mod slope_factor_tests {
         let factor = up_30_factor();
         assert_eq!(w.slope_factor(0.5, UP_30, NORTH, false), 0.5 * factor);
         assert_eq!(w.push_anim_input(true, 0.0, false).unwrap().speed, 4.0 * factor);
+    }
+}
+
+/// `MovementAnimController::OnAnimEvent` (0x00A6BFA0) case 0x19 on the controller: the stop row named (+0x60) by the clip
+/// raising event 25, in the anim controller's mode and with the tree's weights.
+#[cfg(test)]
+mod on_anim_event {
+    use super::*;
+    use crate::movement::MoveFlags;
+    use crate::movement::transition::{Held, Kind, RUN_LOOP_ROWS, WALK_LOOP_ROWS};
+
+    /// A controller moving (mode 2: no transition held) with its tree at `run` (paramWalk the rest), going backward or not.
+    fn moving(run: f32, backward: bool) -> MovementController {
+        let mut c = MovementController::default();
+        c.set_state(Motion::Moving);
+        c.weights = Some(MoveTweens::at(MoveWeights {
+            run,
+            straight: 1.0,
+            left: 0.0,
+            right: 0.0,
+        }));
+        c.kept_flags = MoveFlags {
+            backward,
+            forward: !backward,
+            ..MoveFlags::NONE
+        };
+        c
+    }
+
+    /// 0x00A6C239..0x00A6C262: a run loop's event in mode 2 with its run dominant stores the named row.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_run_loop_stores_the_named_row() {
+        let mut c = moving(0.8, false);
+        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.stop_row, 75);
+    }
+
+    /// 0x00A6C143: the walk above the run keeps the row named before.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_run_loop_walking_keeps_the_row_before() {
+        let mut c = moving(0.2, false);
+        c.stop_row = 74;
+        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.stop_row, 74);
+    }
+
+    /// 0x00A6C10C: with a transition clip held the anim controller is not in mode 2, and a loop's event stores nothing; nor
+    /// does it in any state but moving.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_loop_out_of_mode_2_stores_nothing() {
+        let mut c = moving(0.8, false);
+        c.held = Some(Held {
+            kind: Kind::Start,
+            row: 84,
+            node: (),
+        });
+        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.stop_row, 0);
+        let mut c = moving(0.8, false);
+        c.set_state(Motion::Stopping);
+        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.stop_row, 0);
+    }
+
+    /// 0x00A6C1CB: a transition clip's event stores at once, held or not, moving or not.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_transition_clip_stores_at_once() {
+        let mut c = MovementController::default();
+        c.held = Some(Held {
+            kind: Kind::Start,
+            row: 84,
+            node: (),
+        });
+        c.on_set_transition(84, 97);
+        assert_eq!(c.stop_row, 97);
+    }
+
+    /// 0x00A6C256..0x00A6C262: a text naming no row stores 0, forgetting the stop named before.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_name_of_no_row_clears_the_stop() {
+        let mut c = moving(0.8, false);
+        c.stop_row = 74;
+        c.on_set_transition(RUN_LOOP_ROWS[0], 0);
+        assert_eq!(c.stop_row, 0);
+    }
+
+    /// `GetWeight` (0x00A5EFA0) of a zeroed tree is 0 for every name: the compares tie, so a loop in mode 2 still stores.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_zeroed_tree_ties_and_stores() {
+        let mut c = moving(0.8, false);
+        c.weights = None;
+        assert_eq!(c.loop_weights(), crate::movement::transition::LoopWeights::default());
+        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.stop_row, 75);
+        c.on_set_transition(WALK_LOOP_ROWS[0], 74);
+        assert_eq!(c.stop_row, 74);
+    }
+
+    /// 0x00A6C15B..0x00A6C1C1: a walk loop's event stores walking forward, not walking backward (paramWalkBackward 1 and
+    /// paramWalkForward 0 by the backward bit, `UpdateMotionWeights` 0x00A6B930..0x00A6B99C), nor running.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_walk_loop_stores_only_walking_forward() {
+        let mut c = moving(0.2, false);
+        c.on_set_transition(WALK_LOOP_ROWS[0], 75);
+        assert_eq!(c.stop_row, 75);
+        let mut c = moving(0.2, true);
+        c.on_set_transition(WALK_LOOP_ROWS[0], 75);
+        assert_eq!(c.stop_row, 0);
+        let mut c = moving(0.8, false);
+        c.on_set_transition(WALK_LOOP_ROWS[0], 75);
+        assert_eq!(c.stop_row, 0);
+    }
+
+    /// paramWalk is the rest of paramRun (`UpdateMotionWeights` 0x00A6B7A0 sets 1 - run): a run of a half ties and stores
+    /// for both loops.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_paramwalk_is_the_rest_of_paramrun() {
+        let c = moving(0.5, false);
+        let w = c.loop_weights();
+        assert_eq!((w.run, w.walk, w.forward, w.backward), (0.5, 0.5, 1.0, 0.0));
+        let mut c = moving(0.5, false);
+        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.stop_row, 75);
+        c.on_set_transition(WALK_LOOP_ROWS[0], 74);
+        assert_eq!(c.stop_row, 74);
     }
 }

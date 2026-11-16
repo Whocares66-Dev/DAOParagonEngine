@@ -253,6 +253,50 @@ pub fn turn_yaw_scale(angle: f32, end_yaw: f32) -> f32 {
     }
 }
 
+/// The run loops' Animations rows (the five dwords at 0x00B59A84, which the vector at 0x00C4C89C holds): a clip of one of
+/// these raising event 25 names the stop only while the run weighs at least the walk ([`takes_set_transition`]).
+pub const RUN_LOOP_ROWS: [i32; 5] = [70, 71, 72, 66, 65];
+
+/// The walk loops' Animations rows (the eight dwords at 0x00B59A98, which the vector at 0x00C4C8AC holds): a clip of one of
+/// these raising event 25 names the stop only while the walk weighs at least the run and the forward walk at least the
+/// backward ([`takes_set_transition`]).
+pub const WALK_LOOP_ROWS: [i32; 8] = [56, 79, 78, 57, 52, 55, 54, 53];
+
+/// The movement tree's weights `OnAnimEvent` (0x00A6BFA0) reads by name (`AnimBase::GetWeight` 0x00A5EFA0): `paramRun`
+/// (0x00C4C5D8), `paramWalk` (0x00C4C5F4), `paramWalkForward` (0x00C4C62C) and `paramWalkBackward` (0x00C4C610). A tree with
+/// no weights answers 0 for each.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoopWeights {
+    pub run: f32,
+    pub walk: f32,
+    pub forward: f32,
+    pub backward: f32,
+}
+
+/// `MovementAnimController::OnAnimEvent` (0x00A6BFA0) case 0x19 (`MvmtSetTransition`): whether the row the event's text names
+/// (+0x1C) is stored as the stop to play next (+0x60), by the row of the clip raising it (`GetAnimId` 0x005CB780 of the
+/// event's clip name, +0x18; `raising`):
+/// - one of [`RUN_LOOP_ROWS`] (`VectorContains` 0x008663A0 at 0x00A6C0FF): only in the anim controller's mode 2 (+0x54, the
+///   loops played: `moving_mode`) and with `paramWalk` not above `paramRun` (`FCOMP` / `TEST AH, 0x41` at 0x00A6C134..0x00A6C13D:
+///   an unordered compare stores too);
+/// - else one of [`WALK_LOOP_ROWS`] (0x00A6C152): only in mode 2, with `paramRun` not above `paramWalk` (0x00A6C187..0x00A6C190)
+///   and `paramWalkBackward` not above `paramWalkForward` (0x00A6C1B8..0x00A6C1C1);
+/// - any other clip's (a start's, a stop's) at once (0x00A6C1CB).
+///
+/// The branch for row 0x37 (0x00A6C1C8..0x00A6C233: the walk dominant and the backward walk at least the forward) is not
+/// ported: 55 is in [`WALK_LOOP_ROWS`], whose test comes first, so no clip reaches it.
+pub fn takes_set_transition(raising: i32, moving_mode: bool, w: LoopWeights) -> bool {
+    // `FCOMP` sets C0 or C3 (the `TEST AH, 0x41`) for below, equal and unordered: all but above.
+    let not_above = |a: f32, b: f32| a.partial_cmp(&b) != Some(std::cmp::Ordering::Greater);
+    if RUN_LOOP_ROWS.contains(&raising) {
+        moving_mode && not_above(w.walk, w.run)
+    } else if WALK_LOOP_ROWS.contains(&raising) {
+        moving_mode && not_above(w.run, w.walk) && not_above(w.backward, w.forward)
+    } else {
+        true
+    }
+}
+
 /// Which transition a held clip is (the anim controller's mode while it plays: 4 a start, 8 a stop, 0x10 a turn).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -797,5 +841,90 @@ mod tests {
     fn play_transition_0x00a6a300_constants() {
         assert_eq!(LEFT_ANIMATION_RATE, 2.5);
         assert_eq!(FULL_WEIGHT, 0.999_999);
+    }
+
+    /// The tree's weights for `OnAnimEvent`'s event 25 test.
+    fn weights(run: f32, walk: f32, forward: f32, backward: f32) -> LoopWeights {
+        LoopWeights {
+            run,
+            walk,
+            forward,
+            backward,
+        }
+    }
+
+    /// 0x00A6C108..0x00A6C13D: a run loop's event 25 is taken in mode 2 with paramWalk not above paramRun.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_run_loop_names_the_stop_with_its_run_dominant() {
+        for row in RUN_LOOP_ROWS {
+            assert!(takes_set_transition(row, true, weights(0.8, 0.2, 1.0, 0.0)), "{row}");
+        }
+    }
+
+    /// 0x00A6C10C, 0x00A6C143: a run loop's is dropped out of mode 2 (a transition held) or with its walk above its run.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_run_loop_names_nothing_walk_dominant_or_out_of_mode_2() {
+        for row in RUN_LOOP_ROWS {
+            assert!(!takes_set_transition(row, true, weights(0.2, 0.8, 1.0, 0.0)), "{row}");
+            assert!(!takes_set_transition(row, false, weights(0.8, 0.2, 1.0, 0.0)), "{row}");
+        }
+    }
+
+    /// FCOMP / TEST AH, 0x41 (0x00A6C134..0x00A6C13D): equal weights store, and so does an unordered compare.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_tie_of_run_and_walk_names_the_stop() {
+        assert!(takes_set_transition(
+            RUN_LOOP_ROWS[0],
+            true,
+            weights(0.5, 0.5, 1.0, 0.0)
+        ));
+        assert!(takes_set_transition(
+            RUN_LOOP_ROWS[0],
+            true,
+            weights(f32::NAN, 0.5, 1.0, 0.0)
+        ));
+        assert!(takes_set_transition(
+            WALK_LOOP_ROWS[0],
+            true,
+            weights(0.5, 0.5, 0.5, 0.5)
+        ));
+    }
+
+    /// 0x00A6C15B..0x00A6C1C1: a walk loop's is taken in mode 2 with its walk not under its run and its forward walk not
+    /// under its backward one.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_walk_loop_names_the_stop_walking_forward() {
+        for row in WALK_LOOP_ROWS {
+            assert!(takes_set_transition(row, true, weights(0.2, 0.8, 1.0, 0.0)), "{row}");
+        }
+    }
+
+    /// 0x00A6C15F, 0x00A6C190, 0x00A6C1C3: a walk loop's is dropped out of mode 2, with the run above the walk, or with the
+    /// backward walk above the forward one.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_a_walk_loop_names_nothing_running_backing_or_out_of_mode_2() {
+        for row in WALK_LOOP_ROWS {
+            assert!(!takes_set_transition(row, false, weights(0.2, 0.8, 1.0, 0.0)), "{row}");
+            assert!(!takes_set_transition(row, true, weights(0.8, 0.2, 1.0, 0.0)), "{row}");
+            assert!(!takes_set_transition(row, true, weights(0.2, 0.8, 0.0, 1.0)), "{row}");
+        }
+    }
+
+    /// 0x00A6C1CB: any other clip's (a start's, a stop's, a clip of no row) is taken at once, whatever the mode and weights.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_any_other_clip_names_the_stop_at_once() {
+        for row in [0, 84, 74, 1] {
+            assert!(takes_set_transition(row, false, weights(0.0, 1.0, 0.0, 1.0)), "{row}");
+            assert!(takes_set_transition(row, true, weights(1.0, 0.0, 1.0, 0.0)), "{row}");
+        }
+    }
+
+    /// 55 (0x37) is a walk loop: its walk-set test (0x00A6C152) comes before the 0x37 branch, so a backward walk dominant does
+    /// not let it name the stop.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_row_55_is_tested_as_a_walk_loop() {
+        assert!(WALK_LOOP_ROWS.contains(&0x37));
+        assert!(!takes_set_transition(0x37, true, weights(0.2, 0.8, 0.0, 1.0)));
+        assert!(takes_set_transition(0x37, true, weights(0.2, 0.8, 1.0, 0.0)));
     }
 }

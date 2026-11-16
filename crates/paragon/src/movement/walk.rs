@@ -806,20 +806,27 @@ fn reached_walker<'a>(
 }
 
 /// Each clip's event 25 (`MvmtSetTransition`, `OnAnimEvent` 0x00A6BFA0 case 0x19) names the stop clip to play next
-/// (`MovementAnimController` +0x60): a movement loop's only while the controller moves with no transition held and its
-/// run weighs at least its walk; a transition clip's at once.
+/// (`MovementAnimController` +0x60), as core's `MovementController::on_set_transition` lets the clip raising it: its row
+/// found in the creature's trees ([`super::transition::raising_row`], kept once found), 0 for a creature with no tree.
 fn set_transitions(
     mut reached: MessageReader<SetTransition>,
     mut walkers: EventWalkers,
+    trees: Query<&ClipTree>,
+    install: Option<Res<Install>>,
     world: Res<crate::scripting::ScriptWorld>,
+    mut rows: Local<std::collections::HashMap<(i32, i32, Arc<str>), i32>>,
 ) {
     for e in reached.read() {
         let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) else {
             continue;
         };
-        if !e.from_loop || (walker.motion == Motion::Moving && walker.held.is_none() && walker.run_dominant) {
-            walker.stop_row = e.row;
-        }
+        let raising = match (trees.get(e.entity).ok(), install.as_deref()) {
+            (Some(tree), Some(install)) => *rows
+                .entry((tree.appearance, tree.gender, e.clip.clone()))
+                .or_insert_with(|| super::transition::raising_row(&install.0, tree, &e.clip)),
+            _ => 0,
+        };
+        walker.on_set_transition(raising, e.row);
     }
 }
 
@@ -1222,14 +1229,9 @@ fn walk(
             length
         };
         let slope = walker.slope.unwrap_or(1.0);
-        // The speed the animation is given (`PushAnimInput` +0x134: the speed times the slope factor): the run blend, the
-        // run-speed tests (the lean's gate, the start and stop clips') and the play rate all take it.
-        let anim_speed = walker.speed * slope;
-        // Whether its run weighs more than its walk (`OnAnimEvent`'s test, the motion class running: the blend above 0.5,
-        // 0x00A6A7E0; the blend is Run = speed / Game_RunSpeed past the walk speed, 1 in combat, 0x00A69B50).
+        // The combat tree's (the anim controller's combat byte +0x6C): its run is not the exploring tree's.
         let combat =
             performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != walker.run);
-        walker.weigh_run(moving, anim_speed, combat);
 
         // The step along the way, toward its next waypoint: the movement controller's target for the frame, which the
         // creature's controller then moves it toward (0x006B6880); the stop's band tested first (`FollowPath`), against

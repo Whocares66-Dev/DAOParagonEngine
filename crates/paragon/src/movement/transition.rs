@@ -86,13 +86,13 @@ pub fn stop_trigger_guard(install: &Index, tree: Option<&ClipTree>, in_combat: b
     )
 }
 
-/// A clip's event 25 (`MvmtSetTransition`), reached: the row its text names (0 for a name with no row), and whether the
-/// clip raising it is a loop of the movement tree (its `.gad` moves nothing) rather than a transition clip.
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+/// A clip's event 25 (`MvmtSetTransition`), reached: the row its text names (0 for a name with no row, the event's +0x1C),
+/// and the clip file raising it, whose row is the event's clip name (+0x18) as [`raising_row`] finds it.
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct SetTransition {
     pub entity: Entity,
     pub row: i32,
-    pub from_loop: bool,
+    pub clip: Arc<str>,
 }
 
 /// A clip's event 26 (`MvmtSetOffset`), reached: its text, the frame (at 30 a second) the walk and run loops next restart at
@@ -123,13 +123,8 @@ const SET_TRANSITION: u32 = 25;
 /// The event id of `MvmtSetOffset`.
 const SET_OFFSET: u32 = 26;
 
-/// A clip's event 25s put into the Bevy clip (the clip's `.evt`), each raising [`SetTransition`].
-///
-/// `OnAnimEvent` (0x00A6BFA0, case 0x19) takes the raising clip's row: one of the run set {70, 71, 72, 66, 65}
-/// (0x00B59A84) or the walk set (0x00B59A98) stores the name only while the controller moves (mode 2) with its branch
-/// dominant; any other clip's is stored at once. INFERRED (#169): the raising clip's row is not known here, so a clip
-/// whose `.gad` moves nothing is taken as a movement loop of the run set (a human's walk loop raises none), and one that
-/// moves as a transition clip.
+/// A clip's event 25s put into the Bevy clip (the clip's `.evt`), each raising [`SetTransition`] with the clip's file, which
+/// `OnAnimEvent` (0x00A6BFA0, case 0x19) tests by its row ([`paragon_core::movement::transition::takes_set_transition`]).
 pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent], clip: &mut AnimationClip) {
     for e in events.iter().filter(|e| e.id == SET_OFFSET) {
         let text = e.text.clone();
@@ -148,17 +143,36 @@ pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent],
             commands.write_message(MvmtLock { entity, locked, row });
         });
     }
-    let mut ours = events.iter().filter(|e| e.id == SET_TRANSITION).peekable();
-    if ours.peek().is_none() {
-        return;
-    }
-    let from_loop = crate::creature::root_motion::totals(install, file).is_none();
-    for e in ours {
+    let raising: Arc<str> = Arc::from(file);
+    for e in events.iter().filter(|e| e.id == SET_TRANSITION) {
         let row = row_named(install, e.text.trim());
+        let clip_file = raising.clone();
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
-            commands.write_message(SetTransition { entity, row, from_loop });
+            commands.write_message(SetTransition {
+                entity,
+                row,
+                clip: clip_file.clone(),
+            });
         });
     }
+}
+
+/// The row of the clip raising an event 25 for a creature of its tree (`GetAnimId` 0x005CB780 of the event's clip name, +0x18),
+/// as far as `OnAnimEvent` (0x00A6BFA0) asks it: the first of the run loops' rows, then the walk loops'
+/// ([`paragon_core::movement::transition::RUN_LOOP_ROWS`], [`WALK_LOOP_ROWS`](paragon_core::movement::transition::WALK_LOOP_ROWS))
+/// whose own clip in the creature's trees, exploring or combat, is `file`; 0 for a clip of none of them, which the test takes
+/// as any other clip's.
+pub fn raising_row(install: &Index, tree: &ClipTree, file: &str) -> i32 {
+    use paragon_core::movement::transition::{RUN_LOOP_ROWS, WALK_LOOP_ROWS};
+    let is_file = |clip: Option<String>| clip.is_some_and(|c| c.eq_ignore_ascii_case(file));
+    RUN_LOOP_ROWS
+        .into_iter()
+        .chain(WALK_LOOP_ROWS)
+        .find(|&row| {
+            is_file(install.anim_clip_exact(tree.appearance, tree.gender, row))
+                || is_file(install.anim_clip_combat(tree.appearance, tree.gender, row))
+        })
+        .unwrap_or(0)
 }
 
 /// The Animations row of an animation's name, read from the install (`GdaTables::GetAnimId` 0x005CB780, core's
