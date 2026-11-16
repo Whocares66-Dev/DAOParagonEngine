@@ -3061,4 +3061,170 @@ mod tests {
         // Along +y the heading is 0: the turn is the stage's own.
         assert!(same_turn(heading_turn(Vec3::new(0.0, 2.0, 0.0), stage), stage.1));
     }
+
+    /// A host whose curve 0 reads `weight` everywhere and whose clip travel is `position` and `orientation` at any time.
+    struct Travel {
+        weight: f32,
+        position: Vec3,
+        orientation: Quat,
+    }
+
+    impl Host for Travel {
+        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
+            self.weight
+        }
+        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
+            (Some(self.position), Some(self.orientation))
+        }
+        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
+            (Some(self.position), Some(self.orientation))
+        }
+        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
+            Vec::new()
+        }
+        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
+            None
+        }
+        fn has_stage_file(&self) -> bool {
+            false
+        }
+        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
+            None
+        }
+        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
+            None
+        }
+        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
+            false
+        }
+    }
+
+    /// A live BlendGad clip's update (`ApplyGadStep` 0x007D92E0 -> `AddBlendGad` 0x007D8180) at the cut's time 1 of a
+    /// clip from 0 to 2, over `host`, on a stage at the origin turned by `stage`, on `state`.
+    fn blend_step(host: &Travel, stage: Quat, state: &mut ActorState) {
+        let actors = [actor(7, vec![gad_clip(0.0, 2.0, true, true, false)])];
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, stage),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host,
+        };
+        gad_update(&ctx, 0, 0, 1.0, state);
+    }
+
+    /// 0x007D8187..0x007D818B: the record's weight (+0x0) is the one its caller passes, stored as it is; the caller's
+    /// weight is curve 0 over [`WEIGHT_SCALE`], and AddBlendGad neither clamps nor rescales it further.
+    #[test]
+    fn add_blend_gad_0x007d8180_keeps_the_weight_given() {
+        let host = Travel {
+            weight: 50.0,
+            position: Vec3::new(1.0, 2.0, 3.0),
+            orientation: Quat::IDENTITY,
+        };
+        let mut state = ActorState {
+            position: Some(Vec3::new(4.0, 0.0, 0.0)),
+            orientation: Some(Quat::IDENTITY),
+            ..Default::default()
+        };
+        blend_step(&host, Quat::IDENTITY, &mut state);
+        assert_eq!(state.blend.len(), 1);
+        assert_eq!(state.blend[0].0, 50.0 / WEIGHT_SCALE);
+        // The record only goes on the list: the place is not moved until the crossing of category 20.
+        assert_eq!(state.position, Some(Vec3::new(4.0, 0.0, 0.0)));
+        assert_eq!(state.orientation, Some(Quat::IDENTITY));
+    }
+
+    /// 0x007D81B8..0x007D81CC: the record's position (+0x4..+0xC) is the caller's x, y, z as given, not turned by the
+    /// stage: the stage's turn is applied when the list is resolved (`ApplyBlendGads` 0x007D8240).
+    #[test]
+    fn add_blend_gad_0x007d8180_keeps_the_position_unturned_by_the_stage() {
+        let host = Travel {
+            weight: 100.0,
+            position: Vec3::new(1.0, 0.0, 0.0),
+            orientation: Quat::IDENTITY,
+        };
+        let mut state = ActorState::default();
+        blend_step(&host, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), &mut state);
+        assert_eq!(state.blend.len(), 1);
+        assert!(
+            near(state.blend[0].1, Vec3::new(1.0, 0.0, 0.0)),
+            "{:?}",
+            state.blend[0].1
+        );
+    }
+
+    /// 0x007D8194..0x007D81B4: the record's orientation (+0x10..+0x1C) is the caller's x, y, z, w as given.
+    #[test]
+    fn add_blend_gad_0x007d8180_keeps_the_orientation_given() {
+        let turn = Quat::from_rotation_z(0.3);
+        let host = Travel {
+            weight: 100.0,
+            position: Vec3::ZERO,
+            orientation: turn,
+        };
+        let mut state = ActorState::default();
+        blend_step(&host, Quat::IDENTITY, &mut state);
+        assert_eq!(state.blend.len(), 1);
+        assert!(same_turn(state.blend[0].2, turn), "{:?}", state.blend[0].2);
+    }
+
+    /// CALL 0x007D6F50 (`push_back` on this+0x538): the record goes on the end of the list, after the records already
+    /// there, which are kept as they were.
+    #[test]
+    fn add_blend_gad_0x007d8180_appends_after_the_records_already_there() {
+        let earlier = (0.25, Vec3::new(9.0, 0.0, 0.0), Quat::from_rotation_x(0.1));
+        let host = Travel {
+            weight: 100.0,
+            position: Vec3::new(0.0, 1.0, 0.0),
+            orientation: Quat::IDENTITY,
+        };
+        let mut state = ActorState {
+            blend: vec![earlier],
+            ..Default::default()
+        };
+        blend_step(&host, Quat::IDENTITY, &mut state);
+        assert_eq!(state.blend.len(), 2);
+        assert_eq!(state.blend[0], earlier);
+        assert_eq!(state.blend[1].0, 1.0);
+        assert!(near(state.blend[1].1, Vec3::new(0.0, 1.0, 0.0)));
+        // A second step adds a second record after them both.
+        blend_step(&host, Quat::IDENTITY, &mut state);
+        assert_eq!(state.blend.len(), 3);
+        assert_eq!(state.blend[0], earlier);
+    }
+
+    /// `ApplyExtendedGads` 0x007D84A0 calls AddBlendGad for an extended entry with a weight of 0 or more, so it joins the
+    /// live clips' records on the list and the crossing (`ApplyBlendGads` 0x007D8240) shares the move by each weight
+    /// over their sum, every position turned by the stage there.
+    #[test]
+    fn add_blend_gad_0x007d8180_an_extended_entry_blends_with_the_live_records() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let mut placed = Some(Placed {
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+        });
+        let extended = [Extended {
+            position: Vec3::new(0.0, 4.0, 0.0),
+            orientation: Quat::IDENTITY,
+            weight: Some(1.0),
+            future: false,
+        }];
+        let mut blend = vec![(3.0, Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY)];
+        crate::cutscene::cross_twenty(&mut placed, quarter, &extended, &mut blend);
+        // Live (4, 0, 0) at 3/4 and extended (0, 4, 0) at 1/4: (3, 1, 0), turned a quarter about z: (-1, 3, 0).
+        let p = placed.map(|p| p.position);
+        assert!(p.is_some_and(|p| near(p, Vec3::new(-1.0, 3.0, 0.0))), "{p:?}");
+        assert!(blend.is_empty(), "the crossing clears the list");
+    }
 }
