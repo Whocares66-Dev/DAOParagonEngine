@@ -8346,6 +8346,40 @@ mod tests {
         assert_eq!((wheel_notch(1.0, true), wheel_notch(-1.0, true)), (0.0, 0.0));
     }
 
+    /// `CameraControllerBase::AddWheelZoomIn` (0x007EDB60): with the zoom-in key (input 23) up, a zoom-in message adds
+    /// one notch toward the close view (the ADD at 0x007EDB81).
+    #[test]
+    fn add_wheel_zoom_in_0x007edb60_adds_one_notch_with_the_key_up() {
+        assert_eq!(wheel_notch(1.0, false), 1.0);
+    }
+
+    /// `AddWheelZoomIn` (JNZ 0x007EDB7F): with the zoom-in key down the message adds nothing.
+    #[test]
+    fn add_wheel_zoom_in_0x007edb60_adds_nothing_with_the_key_down() {
+        assert_eq!(wheel_notch(1.0, true), 0.0);
+    }
+
+    /// `AddWheelZoomIn` adds to the count (+0x44) each message, and the frame's update moves the setting by the count
+    /// times MouseZoomSensitivity times [`ZOOM_STEP`]: three messages in a frame at a sensitivity of 2 move it by
+    /// 3 x 2 x 0.05.
+    #[test]
+    fn add_wheel_zoom_in_0x007edb60_the_frames_notches_move_the_setting() {
+        let notches: f32 = (0..3).map(|_| wheel_notch(1.0, false)).sum();
+        assert_eq!(notches, 3.0);
+        let mut cam = Camera {
+            zoom: 1.0,
+            setting: 0.0,
+            ..Camera::default()
+        };
+        let input = ZoomInput {
+            notches,
+            sensitivity: 2.0,
+            dialogue: false,
+        };
+        cam.zoom_frame(input, None, 1.0 / 60.0);
+        assert_eq!(cam.setting, 3.0 * 2.0 * ZOOM_STEP);
+    }
+
     /// A shake dies away to nothing by its end, and a second one asked for while it runs is refused
     /// (`CameraRig::StartShake` 0x006C2390, `CameraRigShake::Update` 0x006C2440).
     #[test]
