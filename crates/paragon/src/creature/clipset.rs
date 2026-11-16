@@ -232,8 +232,11 @@ impl ClipSet {
     ///
     /// Left:
     /// - the `FindBlendCurve` (0x00A5F350) branches at 0x00A6A44A, 0x00A6A571 and 0x00A6A689, with their `SetBlendCurveById`,
-    ///   `SetRootBlendCurveById` and slot 0x84 calls: no curve is found in the shipped game (`play_transition`), so the
-    ///   weights of `Motion`, `Run`, `Walk`, `WalkForward` and `WalkBackward` they choose a pair by are not read;
+    ///   `SetRootBlendCurveById` and slot 0x84 calls: no curve is found in the shipped game (`play_transition`). The exe
+    ///   chooses the pair's first row by `GetWeight` (0x00A5EFA0) of the tree's nodes: with `Motion` over 0.999999, row 0x46
+    ///   where `Run` is over it too (0x00A6A517), else, with `Walk` over it, row 0x38 where `WalkForward` weighs more than
+    ///   `WalkBackward` and 0x37 where not (0x00A6A56B, 0x00A6A56F); with `Motion` under it, the transition row held before
+    ///   (0x00A6A688). Each pair's curve is null, and the path goes to the tail (0x00A6A6B9);
     /// - `SetRootWeightById` (0x00A5F2A0 at 0x00A6A6E6): a clip here has one weight, its root's with it;
     /// - the fade of the left animation's tree and the rise of the empty-named one (`PlayCurrentAnimation` 0x00A5FBD4,
     ///   0x00A5FBF5): the clip set weighs clips, not trees.
