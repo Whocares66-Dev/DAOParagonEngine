@@ -255,7 +255,8 @@ pub(crate) fn pointer(
             .and_then(|n| talks.string(n as u32))
             .unwrap_or_default();
         let label = talks.string(0x4F7B7).unwrap_or_default();
-        (o, name, format!("{label} {level} {class}"))
+        let description = paragon_core::mode_effects::PartyPickerPhase::mouse_over_description(&label, level, &class);
+        (o, name, description)
     });
     // A click on the world, not on the movie: SelectPartyMemberUnderCursorMessage.
     let clicked = (mouse.just_pressed(MouseButton::Left) && !gui.0) || remote.last_press.take().is_some();

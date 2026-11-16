@@ -580,6 +580,13 @@ impl PartyPickerPhase {
     pub fn mouse_over_is_unavailable(state: i32) -> bool {
         matches!(state, 3 | 5)
     }
+
+    /// The description of the entry under the cursor (`GameModePartyPicker::Update` 0x0076C720, 0x0076C9E1 to 0x0076CADB):
+    /// string 0x4F7B7's text (`label`, "Level"), a space (0x00AF0CA4), the creature's level (`CCCreature::GetLevel`
+    /// 0x00630460, `ECString::FromLong`), a space and its class's name (`CCCreatureStats` +0x7C).
+    pub fn mouse_over_description(label: &str, level: i32, class: &str) -> String {
+        format!("{label} {level} {class}")
+    }
 }
 
 /// The picker's sound-set cooldown between a select's and a deselect's play (`s_selectSoundCooldownSeconds`, 0x00C0D718, a float).
@@ -1563,22 +1570,121 @@ mod tests {
         }
     }
 
+    /// `GameModePartyPicker::Update` 0x0076C720, opening (+0xA0): dt added to +0xD4 (0x0076C795), Wait while the cover is not
+    /// ready and the sum is below 2 s (0x00B1D0E4); the flag stays.
     #[test]
-    fn the_party_picker_opens_when_the_cover_is_ready_or_after_two_seconds() {
+    fn update_0x0076c720_opening_waits_and_adds_dt() {
         let mut picker = PartyPickerPhase::entered();
         assert_eq!(picker.update(0.5, false), PickerStep::Wait);
+        assert_eq!(picker.waited, 0.5);
+        assert_eq!(picker.update(0.75, false), PickerStep::Wait);
+        assert_eq!(picker.waited, 1.25);
+        assert!(picker.opening && !picker.closing && !picker.finished);
+    }
+
+    /// The opening's wait over: Open, +0xA0 cleared (0x0076C8A2), +0x98 not set; the next update runs.
+    #[test]
+    fn update_0x0076c720_opening_ends_with_open_and_clears_the_flag() {
+        let mut picker = PartyPickerPhase::entered();
         assert_eq!(picker.update(0.5, true), PickerStep::Open);
-        assert_eq!(picker.update(0.016, false), PickerStep::Run);
-        // Closing waits likewise, then finishes the mode.
-        picker.closing = true;
-        picker.waited = 0.0;
+        assert!(!picker.opening && !picker.closing && !picker.finished);
+        assert_eq!(picker.update(0.25, false), PickerStep::Run);
+
+        let mut slow = PartyPickerPhase::entered();
+        assert_eq!(slow.update(1.5, false), PickerStep::Wait);
+        assert_eq!(slow.update(1.0, false), PickerStep::Open);
+        assert!(!slow.opening && !slow.finished);
+    }
+
+    /// The time-out is `2.0 <= waited` (FCOMP 0x0076C7AF): exactly 2 s ends the wait, in opening and closing alike.
+    #[test]
+    fn update_0x0076c720_a_wait_of_exactly_two_seconds_ends() {
+        let mut picker = PartyPickerPhase::entered();
+        assert_eq!(picker.update(1.0, false), PickerStep::Wait);
+        assert_eq!(picker.update(PICKER_COVER_WAIT - 1.0, false), PickerStep::Open);
+
+        let mut closing = PartyPickerPhase {
+            closing: true,
+            ..PartyPickerPhase::default()
+        };
+        assert_eq!(closing.update(PICKER_COVER_WAIT, false), PickerStep::Close);
+    }
+
+    /// A ready cover ends the wait in that update whatever the seconds, dt still added first (0x0076C795 before 0x0076C79B).
+    #[test]
+    fn update_0x0076c720_a_ready_cover_ends_the_wait_at_once_after_the_add() {
+        let mut picker = PartyPickerPhase::entered();
+        assert_eq!(picker.update(0.0, true), PickerStep::Open);
+        assert_eq!(picker.waited, 0.0);
+
+        let mut closing = PartyPickerPhase {
+            closing: true,
+            waited: 0.5,
+            ..PartyPickerPhase::default()
+        };
+        assert_eq!(closing.update(0.25, true), PickerStep::Close);
+        assert_eq!(closing.waited, 0.75);
+    }
+
+    /// +0xA0 is tested first (0x0076C771): both flags set, the opening branch runs and +0xA1 is left set.
+    #[test]
+    fn update_0x0076c720_opening_comes_before_closing() {
+        let mut picker = PartyPickerPhase {
+            opening: true,
+            closing: true,
+            ..PartyPickerPhase::default()
+        };
+        assert_eq!(picker.update(0.5, true), PickerStep::Open);
+        assert!(!picker.opening && picker.closing && !picker.finished);
+        assert_eq!(picker.update(0.5, true), PickerStep::Close);
+    }
+
+    /// Closing (+0xA1) alone: dt added, Wait until the cover is ready or 2 s.
+    #[test]
+    fn update_0x0076c720_closing_waits_and_adds_dt() {
+        let mut picker = PartyPickerPhase {
+            closing: true,
+            ..PartyPickerPhase::default()
+        };
+        assert_eq!(picker.update(1.0, false), PickerStep::Wait);
+        assert_eq!(picker.update(0.5, false), PickerStep::Wait);
+        assert_eq!(picker.waited, 1.5);
+        assert!(picker.closing && !picker.finished);
+    }
+
+    /// The closing's wait over: Close, +0xA1 cleared (0x0076C912), +0x98 set (0x0076C919).
+    #[test]
+    fn update_0x0076c720_closing_ends_finished() {
+        let mut picker = PartyPickerPhase {
+            closing: true,
+            ..PartyPickerPhase::default()
+        };
         assert_eq!(picker.update(1.0, false), PickerStep::Wait);
         assert_eq!(picker.update(1.0, false), PickerStep::Close);
-        assert!(picker.finished && !picker.closing);
-        // A cover that never comes: opened by the time-out.
-        let mut slow = PartyPickerPhase::entered();
-        assert_eq!(slow.update(1.9, false), PickerStep::Wait);
-        assert_eq!(slow.update(0.2, false), PickerStep::Open);
+        assert!(picker.finished && !picker.closing && !picker.opening);
+    }
+
+    /// Neither flag: Run, the wait and the flags untouched.
+    #[test]
+    fn update_0x0076c720_neither_flag_runs_and_changes_nothing() {
+        let mut picker = PartyPickerPhase {
+            waited: 0.5,
+            ..PartyPickerPhase::default()
+        };
+        let before = picker;
+        assert_eq!(picker.update(0.25, true), PickerStep::Run);
+        assert_eq!(picker.update(5.0, false), PickerStep::Run);
+        assert_eq!(picker, before);
+    }
+
+    /// The mouse-over description (0x0076C9E1 to 0x0076CADB): the label, a space, the level, a space, the class's name.
+    #[test]
+    fn update_0x0076c720_description_is_label_level_class() {
+        assert_eq!(
+            PartyPickerPhase::mouse_over_description("Level", 7, "Warrior"),
+            "Level 7 Warrior"
+        );
+        assert_eq!(PartyPickerPhase::mouse_over_description("L", 12, "Mage"), "L 12 Mage");
     }
 
     #[test]
