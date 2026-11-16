@@ -340,18 +340,66 @@ mod tests {
         }
     }
 
-    /// 0x00A69BD0: `runleanr` the positive lean, `runleanl` the negative's size; no turn bit: both 0 and the controller reset.
+    /// `SetRunLeanWeights` (0x00A69BD0) of a forward move out of combat: the sides (`runleanl`, `runleanr`) and the reset.
+    fn set_run_lean_weights(turn_left: bool, turn_right: bool, lean: f32) -> MotionWeights {
+        update_motion_weights(&flags(true, false, turn_left, turn_right), false, 3.0, 1.5, 4.0, || {
+            lean
+        })
+    }
+
+    /// 0x00A69BDC..0x00A69C13: neither turn bit resets the lean controller and sets both sides 0.
     #[test]
-    fn the_lean_sides_and_the_reset() {
-        let right = update_motion_weights(&flags(true, false, false, true), false, 3.0, 1.5, 4.0, || 0.5);
-        assert_eq!(right.run_lean, Some((0.0, 0.5)));
-        assert!(!right.reset_lean);
-        let left = update_motion_weights(&flags(true, false, true, false), false, 3.0, 1.5, 4.0, || -0.5);
-        assert_eq!(left.run_lean, Some((0.5, 0.0)));
-        assert!(!left.reset_lean);
-        let straight = update_motion_weights(&flags(true, false, false, false), false, 3.0, 1.5, 4.0, || 0.5);
-        assert_eq!(straight.run_lean, Some((0.0, 0.0)));
-        assert!(straight.reset_lean);
+    fn set_run_lean_weights_without_a_turn_bit_resets_and_zeroes_both_sides() {
+        let w = set_run_lean_weights(false, false, 0.5);
+        assert_eq!(w.run_lean, Some((0.0, 0.0)));
+        assert!(w.reset_lean);
+    }
+
+    /// 0x00A69BEE..0x00A69BF5: a positive lean is `runleanr`'s, `runleanl` 0, no reset.
+    #[test]
+    fn set_run_lean_weights_positive_lean_is_the_right_side() {
+        let w = set_run_lean_weights(false, true, 0.5);
+        assert_eq!(w.run_lean, Some((0.0, 0.5)));
+        assert!(!w.reset_lean);
+    }
+
+    /// 0x00A69BFB..0x00A69C08: a negative lean's size is `runleanl`'s, `runleanr` 0, no reset.
+    #[test]
+    fn set_run_lean_weights_negative_lean_is_the_left_side() {
+        let w = set_run_lean_weights(true, false, -0.5);
+        assert_eq!(w.run_lean, Some((0.5, 0.0)));
+        assert!(!w.reset_lean);
+    }
+
+    /// 0x00A69C04: a lean of 0 or NaN (equal or unordered) leaves both sides 0, with no reset.
+    #[test]
+    fn set_run_lean_weights_zero_or_nan_lean_is_neither_side() {
+        for lean in [0.0, -0.0, f32::NAN] {
+            let w = set_run_lean_weights(true, false, lean);
+            assert_eq!(w.run_lean, Some((0.0, 0.0)));
+            assert!(!w.reset_lean);
+        }
+    }
+
+    /// 0x00A69BDC (`TEST [+0x40], 0xC`): either turn bit lets the lean through; the side is the lean's sign, not the bit's.
+    #[test]
+    fn set_run_lean_weights_side_follows_the_sign_not_the_bit() {
+        assert_eq!(set_run_lean_weights(true, false, 0.5).run_lean, Some((0.0, 0.5)));
+        assert_eq!(set_run_lean_weights(false, true, -0.5).run_lean, Some((0.5, 0.0)));
+        assert_eq!(set_run_lean_weights(true, true, 0.25).run_lean, Some((0.0, 0.25)));
+    }
+
+    /// 0x00A69C40, 0x00A69C66: each side is `SetNodeWeight(name, weight, blend, 0)` at the controller's blend
+    /// ([`WEIGHT_RATE`]): the tree moves toward it by at most that a second, each side to its own weight.
+    #[test]
+    fn set_run_lean_weights_sides_tween_at_the_weight_rate() {
+        use crate::movement::{MoveTweens, WEIGHT_RATE};
+        let w = set_run_lean_weights(false, true, 1.0);
+        let mut tweens = MoveTweens::default();
+        tweens.set(w.run, w.run_forward, w.run_lean);
+        let now = tweens.update(0.1);
+        assert!((now.right - WEIGHT_RATE * 0.1).abs() < 1e-5);
+        assert_eq!(now.left, 0.0);
     }
 
     /// 0x00A6B7E9: with neither bit no direction or lean weight is set, the lean neither asked nor reset; the params are.
