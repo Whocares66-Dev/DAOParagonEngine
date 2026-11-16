@@ -848,29 +848,109 @@ mod tests {
         assert_eq!(hostile_target_of_creature(&w, hero), Some(foe));
     }
 
-    /// A click on a hostile marks it as the attack target of every selected member, and orders the attack again only where the
-    /// controlled creature is already going for a hostile one (0x00712DE0).
-    #[test]
-    fn selecting_a_hostile_marks_it_and_attacks_only_when_already_fighting() {
+    /// The hero and a second member, both selected (the hero controlled), and two hostiles, `foe` (the cursor's) and `other`,
+    /// their groups set hostile and the byte cached.
+    fn two_selected_and_two_foes() -> (World, u32, u32, u32, u32) {
         let (mut w, hero) = party_of_one();
         let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        let second = creature(&mut w, "second", hero_group);
+        crate::party::set_follower_state(&mut w, second, 1);
+        crate::set_selection_list(&mut w, &[hero, second], true);
         let foe = creature(&mut w, "foe", hero_group + 1);
         let other = creature(&mut w, "other", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
-        select_hostile(&mut w, foe);
-        assert_eq!(w.get(hero).unwrap().creature.attack_target, Some(foe));
-        assert!(w.get(hero).unwrap().commands.is_empty());
-        w.get_mut(hero).unwrap().current = Some(CommandData {
+        assert_eq!(crate::party::controlled(&w), hero);
+        (w, hero, second, foe, other)
+    }
+
+    fn attacking(target: u32) -> CommandData {
+        CommandData {
             kind: ATTACK,
-            objects: vec![other],
+            objects: vec![target],
             ..CommandData::default()
+        }
+    }
+
+    fn ordered_to_attack(w: &World, member: u32, target: u32) -> bool {
+        w.get(member)
+            .unwrap()
+            .commands
+            .iter()
+            .any(|c| c.kind == ATTACK && c.objects == [target])
+    }
+
+    /// 0x00712E41 / 0x00712ED4: every selected member not barred gets the cursor's object as its attack target (combat data +4).
+    #[test]
+    fn select_hostile_under_cursor_0x00712de0_marks_every_selected_member() {
+        let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
+        select_hostile(&mut w, foe);
+        for m in [hero, second] {
+            assert_eq!(w.get(m).unwrap().creature.attack_target, Some(foe));
+        }
+    }
+
+    /// 0x00712E2D `PUSH 0x80`: a selected member whose effects bar input (`FLAG_DISABLE_INPUT`) is left out, its attack target
+    /// as it was.
+    #[test]
+    fn select_hostile_under_cursor_0x00712de0_skips_a_member_barred_from_orders() {
+        let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
+        w.get_mut(second).unwrap().effects.push(crate::EffectData {
+            flags: crate::effects::FLAG_DISABLE_INPUT,
+            ..crate::EffectData::default()
         });
         select_hostile(&mut w, foe);
-        assert_eq!(
-            w.get(hero).unwrap().commands.back().map(|c| c.objects.clone()),
-            Some(vec![foe])
-        );
+        assert_eq!(w.get(hero).unwrap().creature.attack_target, Some(foe));
+        assert_eq!(w.get(second).unwrap().creature.attack_target, None);
+    }
+
+    /// 0x00712E8E: with the controlled creature going for no hostile, no primary action is sent: nothing is queued.
+    #[test]
+    fn select_hostile_under_cursor_0x00712de0_orders_nothing_while_not_fighting() {
+        let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
+        select_hostile(&mut w, foe);
+        for m in [hero, second] {
+            assert!(w.get(m).unwrap().commands.is_empty());
+        }
+    }
+
+    /// 0x00712E7E / 0x00712EAC: the controlled creature going for a hostile, the primary action under the cursor is performed:
+    /// every selected member, fighting or not, is ordered to attack the cursor's object, and each is marked too (0x00712EC2 is
+    /// reached after the send).
+    #[test]
+    fn select_hostile_under_cursor_0x00712de0_attacks_with_all_when_the_controlled_one_fights() {
+        let (mut w, hero, second, foe, other) = two_selected_and_two_foes();
+        w.get_mut(hero).unwrap().current = Some(attacking(other));
+        select_hostile(&mut w, foe);
+        for m in [hero, second] {
+            assert!(ordered_to_attack(&w, m, foe), "member {m} ordered to attack");
+            assert_eq!(w.get(m).unwrap().creature.attack_target, Some(foe));
+        }
+    }
+
+    /// 0x00712E7E: it is the controlled creature's hostile target that is asked for, not the member's: a selected member
+    /// going for a hostile while the controlled one is not brings no order.
+    #[test]
+    fn select_hostile_under_cursor_0x00712de0_asks_the_controlled_creature_not_the_member() {
+        let (mut w, hero, second, foe, other) = two_selected_and_two_foes();
+        w.get_mut(second).unwrap().current = Some(attacking(other));
+        select_hostile(&mut w, foe);
+        for m in [hero, second] {
+            assert!(w.get(m).unwrap().commands.is_empty());
+            assert_eq!(w.get(m).unwrap().creature.attack_target, Some(foe));
+        }
+    }
+
+    /// 0x00712E56 / 0x00712E67: with nobody selected the loop never runs: no order even though the controlled creature fights,
+    /// and no attack target written.
+    #[test]
+    fn select_hostile_under_cursor_0x00712de0_does_nothing_with_no_selection() {
+        let (mut w, hero, _, foe, other) = two_selected_and_two_foes();
+        w.get_mut(hero).unwrap().current = Some(attacking(other));
+        w.party_state.selection.clear();
+        select_hostile(&mut w, foe);
+        assert!(w.get(hero).unwrap().commands.is_empty());
+        assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
     }
 
     /// After a talk (0x00712B42) and after a use (0x00712D0F) the explore camera controller's slot 0x28 is `Stub::NoOp_8`
