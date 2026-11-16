@@ -272,15 +272,28 @@ impl Tree {
     /// leave of the mode.
     pub fn handle_message_hide_gui_screen_message(&mut self, name: &str) {
         if let Some(screen) = Screen::named(name) {
-            if self.top() == screen {
-                self.closing = true;
-            } else {
-                self.pushed.retain(|s| *s != screen);
-                if self.screen == screen {
-                    self.screen = Screen::None;
-                }
-            }
+            self.hide_and_unstack(screen);
         }
+    }
+
+    /// `DragonAgeGUISystem::HideAndUnstack` (0x0060FAC0): the scene closed (`CloseScene` 0x00606650 through slot 0x38,
+    /// 0x0060FACF: its Close, and so its `FinishScene`, only where it is up), then every one of its ids taken off the
+    /// full-screen stack +0x1E4 (`VectorRemoveValue` 0x004E9640, at 0x0060FADC: the others keep their order). The screen on
+    /// top is closed through `closing` (its `FinishScene` first, then the pop); one under it is taken out at once, told
+    /// by its movie as it goes (`finishing`). A scene not up is neither closed nor on the stack: nothing changes.
+    pub fn hide_and_unstack(&mut self, screen: Screen) {
+        if screen == Screen::None || !self.up(screen) {
+            return;
+        }
+        if self.top() == screen {
+            self.closing = true;
+            return;
+        }
+        self.pushed.retain(|s| *s != screen);
+        if self.screen == screen {
+            self.screen = Screen::None;
+        }
+        self.finishing.push(screen);
     }
 
     /// `DragonAgeGUISystem::PopFullScreen` (0x0060F1E0): with the full-screen stack (+0x1E4: the base screen, then those
@@ -1308,6 +1321,80 @@ mod tests {
         assert_eq!(t.top(), Screen::SaveLoad, "still on the stack while told it closes");
         t.pop_full_screen();
         assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![]));
+    }
+
+    /// 0x0060FACF: the top's `CloseScene` (slot 0x38) closes it through `closing`. It is still the top while it is told
+    /// its `FinishScene`, then the pop takes it off and the screen under it is on top again. It is not in `finishing`.
+    #[test]
+    fn hide_and_unstack_0x0060fac0_closes_the_top_through_closing() {
+        let mut t = stacked(Screen::MainMenu, &[Screen::SaveLoad, Screen::Options]);
+        t.hide_and_unstack(Screen::Options);
+        assert!(t.closing);
+        assert_eq!(t.top(), Screen::Options);
+        assert!(t.finishing.is_empty());
+        t.pop_full_screen();
+        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
+    }
+
+    /// A scene under the top is closed by `CloseScene` (0x0060FACF: it is up, so its Close and `FinishScene`) and its id
+    /// is removed from the stack +0x1E4 (`VectorRemoveValue` 0x004E9640, at 0x0060FADC). The others keep their order, and
+    /// the top stays up without being closed.
+    #[test]
+    fn hide_and_unstack_0x0060fac0_takes_a_scene_under_the_top_off_and_tells_it() {
+        let mut t = stacked(
+            Screen::MainMenu,
+            &[Screen::SaveLoad, Screen::Options, Screen::ItemExamine],
+        );
+        t.hide_and_unstack(Screen::Options);
+        assert_eq!(
+            (t.screen, t.pushed.clone()),
+            (Screen::MainMenu, vec![Screen::SaveLoad, Screen::ItemExamine])
+        );
+        assert!(!t.closing, "the top is not closed");
+        assert_eq!(t.finishing, [Screen::Options]);
+    }
+
+    /// The base under pushed screens: closed and taken off (0x0060FADC), the pushed ones and the top as they were.
+    #[test]
+    fn hide_and_unstack_0x0060fac0_takes_the_base_off_under_pushed_screens() {
+        let mut t = stacked(Screen::MainMenu, &[Screen::SaveLoad]);
+        t.hide_and_unstack(Screen::MainMenu);
+        assert!(!t.up(Screen::MainMenu));
+        assert_eq!(t.pushed, [Screen::SaveLoad]);
+        assert_eq!(t.top(), Screen::SaveLoad);
+        assert!(!t.closing);
+        assert_eq!(t.finishing, [Screen::MainMenu]);
+    }
+
+    /// A scene that is not up: `CloseScene` (0x00606650) calls no Close on it (+0xBC and +0xBD clear, 0x00606675), and
+    /// `VectorRemoveValue` finds no id to remove. Nothing changes.
+    #[test]
+    fn hide_and_unstack_0x0060fac0_a_scene_not_up_changes_nothing() {
+        let mut t = stacked(Screen::MainMenu, &[Screen::SaveLoad]);
+        t.hide_and_unstack(Screen::Options);
+        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
+        assert!(!t.closing);
+        assert!(t.finishing.is_empty());
+        let mut empty = Tree::default();
+        empty.hide_and_unstack(Screen::Options);
+        assert!(!empty.closing);
+        assert!(empty.finishing.is_empty());
+        assert_eq!(empty.top(), Screen::None);
+    }
+
+    /// `HandleMessage_HideGUIScreenMessage` (0x0060FAF0): a name with no scene (`SceneIdByName` gives -1, 0x0060FB04) never
+    /// gets to `HideAndUnstack`. A scene's name does, and a scene under the top is told through `finishing`.
+    #[test]
+    fn handle_message_hide_gui_screen_message_0x0060faf0_hides_by_name_through_hide_and_unstack() {
+        let mut t = stacked(Screen::MainMenu, &[Screen::SaveLoad]);
+        t.handle_message_hide_gui_screen_message("NoSuchScene");
+        t.handle_message_hide_gui_screen_message("");
+        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
+        assert!(!t.closing);
+        assert!(t.finishing.is_empty());
+        t.handle_message_hide_gui_screen_message(Screen::MainMenu.name());
+        assert_eq!(t.finishing, [Screen::MainMenu]);
+        assert_eq!(t.top(), Screen::SaveLoad);
     }
 
     /// `OnGameModeChanged` (0x0060BC60) run on an interface in `mode` with the screens as given: the HUD and whether it
