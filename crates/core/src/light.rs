@@ -289,6 +289,53 @@ mod tests {
         assert_eq!(s.get_shadow_direction(), [0.6, 0.0, -0.8, 1.0]);
     }
 
+    /// GetShadowDirection 0x00462290: x, y and z are moved as dwords from +0xC0..+0xC8 (0x00462290..0x004622B0), bit for
+    /// bit, whatever the stored w.
+    #[test]
+    fn get_shadow_direction_0x00462290_copies_xyz_bit_for_bit() {
+        let mut s = ShadowDirection::default();
+        let stored = [-0.0, 1.0e-40, 3.25, 7.0];
+        s.prepare_frame(SceneLayout::Terrain { sun_direction: stored });
+        let d = s.get_shadow_direction();
+        assert_eq!(
+            [d[0].to_bits(), d[1].to_bits(), d[2].to_bits()],
+            [stored[0].to_bits(), stored[1].to_bits(), stored[2].to_bits()]
+        );
+    }
+
+    /// 0x00462290: w is always 1.0 (FLD1 0x00462296, FSTP [out+0xC] 0x004622AD), never the stored w.
+    #[test]
+    fn get_shadow_direction_0x00462290_w_is_always_one() {
+        for w in [0.0, 2.0, -1.0, 0.5] {
+            let mut s = ShadowDirection::default();
+            s.prepare_frame(SceneLayout::Terrain {
+                sun_direction: [0.1, 0.2, 0.3, w],
+            });
+            assert_eq!(s.get_shadow_direction()[3].to_bits(), 1.0f32.to_bits());
+        }
+    }
+
+    /// 0x00462290 after the constructor's (0, 0, -1, 0) (0x00464CF8..0x00464D14): straight down with w 1.
+    #[test]
+    fn get_shadow_direction_0x00462290_starts_straight_down() {
+        assert_eq!(ShadowDirection::default().get_shadow_direction(), [0.0, 0.0, -1.0, 1.0]);
+    }
+
+    /// 0x00462290 only reads the manager: two reads in a row give the same value, and the stored direction keeps its own
+    /// w (a later read still has the stored x, y and z).
+    #[test]
+    fn get_shadow_direction_0x00462290_reading_changes_nothing() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(SceneLayout::Terrain {
+            sun_direction: [0.3, -0.4, 0.5, 4.0],
+        });
+        let before = s;
+        let first = s.get_shadow_direction();
+        assert_eq!(s.get_shadow_direction(), first);
+        assert_eq!(s, before);
+        assert_eq!(first, [0.3, -0.4, 0.5, 1.0]);
+    }
+
     #[test]
     fn a_vector_with_no_length_normalises_to_the_x_axis() {
         assert_eq!(normalized_xyz([0.0, 0.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.0]);
