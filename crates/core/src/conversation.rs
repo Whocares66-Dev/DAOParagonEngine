@@ -3205,6 +3205,108 @@ mod tests {
         assert_eq!(world.conversation_globals.parameter, 5);
     }
 
+    /// Scripts that note the conversation parameter each script sees when it runs, and answer 1.
+    #[derive(Default)]
+    struct SeesParameter {
+        seen: Vec<(String, i32)>,
+    }
+    impl Scripts for SeesParameter {
+        fn run(&mut self, world: &mut World, name: &str, _: u32) -> Result<Option<i32>, String> {
+            self.seen.push((name.to_string(), world.conversation_globals.parameter));
+            Ok(Some(1))
+        }
+        fn plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    /// A line whose condition runs `script` with `parameter`.
+    fn with_parameter(script: &str, parameter: i32) -> L {
+        L {
+            condition: C {
+                script: script.into(),
+                parameter,
+                ..C::default()
+            },
+            ..L::default()
+        }
+    }
+
+    /// `GetLineConditionScriptParameter` (0x007EF8E0) answers the dword at 0x3010 of the condition struct 0x2FB0, all 32
+    /// bits (ReadDwordAt 0x004EBCF8): `RunLineConditionScript` (0x007F0420) leaves it for the condition's script, which
+    /// sees it as it runs, a value past 16 bits and a negative one as they are.
+    #[test]
+    fn get_line_condition_script_parameter_0x007ef8e0_the_script_sees_the_whole_dword() {
+        let mut world = World::default();
+        let mut scripts = SeesParameter::default();
+        for parameter in [3, 0x0001_0005, -2] {
+            assert!(script_holds(
+                &mut world,
+                &mut scripts,
+                0,
+                &with_parameter("s", parameter)
+            ));
+            assert_eq!(world.conversation_globals.parameter, parameter);
+        }
+        assert_eq!(
+            scripts.seen,
+            [
+                ("s".to_string(), 3),
+                ("s".to_string(), 0x0001_0005),
+                ("s".to_string(), -2)
+            ]
+        );
+    }
+
+    /// A line without a condition struct answers 0 (`JZ` at 0x007EF920 to `XOR EAX,EAX` at 0x007EF959): what an earlier
+    /// line's condition left is overwritten with 0.
+    #[test]
+    fn get_line_condition_script_parameter_0x007ef8e0_a_line_without_a_condition_gives_zero() {
+        let mut world = World::default();
+        let mut scripts = SeesParameter::default();
+        assert!(script_holds(&mut world, &mut scripts, 0, &with_parameter("s", 9)));
+        let l = L::default();
+        assert_eq!(l.condition().parameter(), 0);
+        assert!(script_holds(&mut world, &mut scripts, 0, &l));
+        assert_eq!(world.conversation_globals.parameter, 0);
+    }
+
+    /// A condition struct without the parameter field answers ReadDword's default, 0 (stored at 0x007EF930): its script
+    /// runs seeing 0, not what an earlier line's condition left.
+    #[test]
+    fn get_line_condition_script_parameter_0x007ef8e0_a_condition_without_the_field_gives_zero() {
+        let mut world = World::default();
+        let mut scripts = SeesParameter::default();
+        assert!(script_holds(&mut world, &mut scripts, 0, &with_parameter("first", 9)));
+        assert!(script_holds(
+            &mut world,
+            &mut scripts,
+            0,
+            &L {
+                condition: scripted("second"),
+                ..L::default()
+            }
+        ));
+        assert_eq!(scripts.seen, [("first".to_string(), 9), ("second".to_string(), 0)]);
+        assert_eq!(world.conversation_globals.parameter, 0);
+    }
+
+    /// The parameter is read without the script (0x007EF8E0 reads 0x2FB0 and 0x3010 only): a condition naming no script
+    /// still leaves its parameter, and none is run.
+    #[test]
+    fn get_line_condition_script_parameter_0x007ef8e0_a_condition_without_a_script_still_gives_its_parameter() {
+        let mut world = World::default();
+        let mut scripts = SeesParameter::default();
+        assert!(script_holds(&mut world, &mut scripts, 0, &with_parameter("", -7)));
+        assert_eq!(world.conversation_globals.parameter, -7);
+        assert!(scripts.seen.is_empty());
+    }
+
     /// Conversation::Start's probe (0x007F2210, PlayLine 0x007F1EF0 with +0x3C = -1): a blank opening with worded replies refuses
     /// the conversation; a blank one with none is spoken (its action run, its own start switches not applied) and the probe goes
     /// on to the line below. Covers 0x007F1F2B (the probe's branch, no switches), 0x007F1F76/0x007F1F82 (passed over), 0x007F2177
