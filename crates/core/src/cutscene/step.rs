@@ -558,7 +558,6 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
         return;
     }
     let weight = (ctx.sample(a, n, 0, t) / WEIGHT_SCALE).clamp(0.0, 1.0);
-    let turn_of = |orientation: Option<Quat>| orientation.map_or(Quat::IDENTITY, Quat::normalize);
     if x.extend_gad && t - x.start > (x.stop - x.start) - EXTEND_NEAR_END {
         if state.extended_done.insert(n) {
             // `AddExtendedGadAtEnd` (0x007D9450, called at 0x007DB77B's branch): the lists' last keys themselves.
@@ -576,7 +575,9 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
     }
     let (position, orientation) = ctx.host.travel_at(a, n, t);
     let delta = rotate_gad_delta(ctx, a, state, position.unwrap_or(Vec3::ZERO));
-    let orientation = turn_of(orientation);
+    // The sampled key as `SampleRotationKeys` (CALL 0x007D9375) gives it: handed on, multiplied in and kept as it is, not
+    // normalised (no call between 0x007D9375 and its uses at 0x007D93DC, 0x007D93FD and 0x007D943C touches it).
+    let orientation = orientation.unwrap_or(Quat::IDENTITY);
     if x.blend_gad {
         state.blend.push((weight, delta, orientation));
         return;
@@ -3421,6 +3422,96 @@ mod tests {
             state.orientation
         );
         assert!(state.applied.is_empty());
+    }
+
+    /// 0x007D9375..0x007D943C: the four floats `SampleRotationKeys` writes go as they are to `Multiply` (CALL
+    /// 0x007D93DC), to the applied record (+0xA0, 0x007D93FD..0x007D941B) and to `AddBlendGad` (CALL 0x007D943C): a key
+    /// of length 2 is not brought to length 1 on any of the three.
+    #[test]
+    fn apply_gad_step_0x007d92e0_uses_the_sampled_key_unnormalised() {
+        let key = Quat::from_xyzw(0.0, 0.0, 0.0, 2.0);
+        let host = travel(Vec3::ZERO, key);
+        let mut direct = ActorState {
+            position: Some(Vec3::ZERO),
+            orientation: Some(Quat::IDENTITY),
+            ..Default::default()
+        };
+        direct_step(
+            &actor(7, Vec::new()),
+            &host,
+            (Vec3::ZERO, Quat::IDENTITY),
+            None,
+            &mut direct,
+        );
+        let turn = direct.orientation.unwrap_or(Quat::IDENTITY).to_array();
+        assert!((turn[3] - 2.0).abs() < 1e-5, "{turn:?}");
+        assert_eq!(direct.applied[&0].1, key);
+        let mut blended = ActorState::default();
+        blend_step(&host, Quat::IDENTITY, &mut blended);
+        assert_eq!(blended.blend[0].2, key);
+    }
+
+    /// A host whose clip travel at a time is that time along x and that angle about z; curve 0 reads 100.
+    struct Clock;
+
+    impl Host for Clock {
+        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
+            100.0
+        }
+        fn travel_at(&self, _: usize, _: usize, time: f32) -> (Option<Vec3>, Option<Quat>) {
+            (Some(Vec3::new(time, 0.0, 0.0)), Some(Quat::from_rotation_z(time)))
+        }
+        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
+            (None, None)
+        }
+        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
+            Vec::new()
+        }
+        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
+            None
+        }
+        fn has_stage_file(&self) -> bool {
+            false
+        }
+        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
+            None
+        }
+        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
+            None
+        }
+        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
+            false
+        }
+    }
+
+    /// 0x007D9308, 0x007D934D: both lists are sampled at the one `tLocal` the caller passes (`FLD [EBP + 0x8]` twice),
+    /// the time of the update that runs the step: the host, which takes the clip's start off the cut's time, is asked
+    /// for the position and the orientation at the update's own time, not an earlier step's.
+    #[test]
+    fn apply_gad_step_0x007d92e0_samples_both_keys_at_the_updates_time() {
+        let actors = [actor(7, vec![gad_clip(0.0, 2.0, true, false, false)])];
+        for time in [0.5, 1.25] {
+            let mut state = ActorState {
+                position: Some(Vec3::ZERO),
+                orientation: Some(Quat::IDENTITY),
+                ..Default::default()
+            };
+            with_ctx(&actors, &Clock, (Vec3::ZERO, Quat::IDENTITY), None, |ctx| {
+                gad_update(ctx, 0, 0, time, &mut state)
+            });
+            assert!(
+                state.position.is_some_and(|p| near(p, Vec3::new(time, 0.0, 0.0))),
+                "{:?}",
+                state.position
+            );
+            assert!(
+                state
+                    .orientation
+                    .is_some_and(|o| same_turn(o, Quat::from_rotation_z(time))),
+                "{:?}",
+                state.orientation
+            );
+        }
     }
 
     /// A host whose curve 0 reads `weight`, whose travel at any time is `live` and whose lists' last keys are `last`.
