@@ -5820,6 +5820,60 @@ mod tests {
         assert!(on_selects(&w).is_empty());
     }
 
+    /// `GameModeExplore::HandleMessage_CenterOnObjectUnderCursorMessage` 0x0070C100 is `Select(hover, 0)` (0x0070C106
+    /// `PUSH 0x0`) and then the controller's slot 0x20 (`SnapToTarget` 0x0076FCE0): the member under the cursor replaces a
+    /// selection of several, is controlled, and the camera's pan is cleared.
+    #[test]
+    fn center_on_object_under_cursor_0x0070c100_selects_the_hovered_member_alone_and_snaps() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, b], true));
+        let mut cam = crate::camera::Camera {
+            pan: crate::math::Vec2::new(3.0, -4.0),
+            ..Default::default()
+        };
+        assert!(select(&mut Functions::new(&mut w), a, false));
+        cam.snap_to_target();
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
+    }
+
+    /// 0x0070C116-0x0070C12E: nothing tests the select's answer before the snap, so a member the select refuses (dead,
+    /// slot 0x1D0) leaves the selection with the controlled creature and the camera still snaps to it.
+    #[test]
+    fn center_on_object_under_cursor_0x0070c100_a_refused_member_still_snaps_to_the_controlled() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.set_dead_for_test(a, true);
+        w.truncate_queue(0);
+        let mut cam = crate::camera::Camera {
+            pan: crate::math::Vec2::new(1.0, 2.0),
+            ..Default::default()
+        };
+        assert!(!select(&mut Functions::new(&mut w), a, false));
+        cam.snap_to_target();
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
+    }
+
+    /// 0x0070C130 (`MOV AL, 0x1`): the message is handled every time, even when the hovered creature is already the whole
+    /// selection; the select sends no ON_SELECT then (0x00639F09), and the snap is made all the same.
+    #[test]
+    fn center_on_object_under_cursor_0x0070c100_the_selection_already_made_is_handled_and_snaps() {
+        let (mut w, hero, _, _) = hero_a_b();
+        w.truncate_queue(0);
+        let mut cam = crate::camera::Camera {
+            pan: crate::math::Vec2::new(-2.0, 5.0),
+            ..Default::default()
+        };
+        assert!(select(&mut Functions::new(&mut w), hero, false));
+        cam.snap_to_target();
+        assert_eq!(selection(&w), [hero]);
+        assert!(on_selects(&w).is_empty());
+        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
+    }
+
     /// `CCParty::HandleMessage_SelectCharacterMessage` 0x00639F90 is `Select(id, 0)` (0x00639F97 `PUSH 0x0`): the message's
     /// creature replaces a selection of several, never joins it, and is controlled.
     #[test]

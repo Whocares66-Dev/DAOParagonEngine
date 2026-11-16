@@ -374,11 +374,12 @@ fn double_click(
     let skipped = pick_skips(&world.0, game.is_tactical_view()); // IsTacticalCamera, 0x0070EC76 (0x0076EF50)
     let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, skipped, &scene, &creatures); // 0x0070F27B
     // Only where the hover is a party member: the contexts that bind the message (`UpdateInputContext` 0x00710120).
+    // The snap follows the select whatever the select answers (0x0070C116 to 0x0070C12E: no test between them), so a
+    // member the select refuses (dead, or not controllable) still has the camera snapped to the controlled creature.
     if let Some(object) = hit
         && paragon_core::members_in_order(&world.0).contains(&object)
-        && paragon_core::select(&mut paragon_core::Functions::new(&mut world.0), object, false)
     {
-        targets.write(crate::camera::CameraTarget::Snap);
+        center_on_object(&mut world.0, object, &mut targets);
     }
 }
 
@@ -398,8 +399,8 @@ fn center_on_party(
 }
 
 /// `CenterOnObjectMessage` (0x0070C140): the object selected alone (`CCParty::Select(id, 0)`), then the camera snapped to the
-/// controlled creature (slot 0x20).
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // the interface's message (ui/gui.rs)
+/// controlled creature (slot 0x20). `CenterOnObjectUnderCursorMessage` (0x0070C100, [`double_click`]) is the same with the
+/// hovered object's id.
 pub fn center_on_object(
     world: &mut paragon_core::World,
     id: u32,
