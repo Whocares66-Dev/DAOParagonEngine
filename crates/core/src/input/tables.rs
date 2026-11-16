@@ -3900,28 +3900,47 @@ pub const INI_SECTION: &str = "Key Bindings";
 /// The ini's text for a slot with no key (the literal `ReadIniString` turns to an empty value, 0x00895580).
 pub const UNASSIGNED: &str = "(UNASSIGNED)";
 
-/// A key's text as the ini and keymap.gda write it (`Shift + Keyboard::Button_F1`), parsed as 0x008823C0 does: split
-/// at `+`, each piece trimmed; every piece but the last a modifier (`shift`, `control`, `alt`, in any case and order;
-/// anything else ignored); the last the key's name, matched exactly in the key names (0x00882680). An unknown name
-/// is no key, its modifiers dropped.
+/// What `InputWord::Parse` (0x008823C0) cuts a key's text at: the wide string at 0x00B2EDA4 passed to `ECString::Split`
+/// (0x0088240F), a set of one character.
+const KEY_TEXT_SEPARATORS: [char; 1] = ['+'];
+
+/// The modifier pieces `InputWord::Parse` (0x008823C0) knows, each compared with ASCII case ignored (`EqualsNoCase`
+/// 0x004C0AA0) and the bit it sets: `shift` (the literal at 0x00B2ED98, 0x008824B8; 0x100000 at 0x008824DD), `control`
+/// (0x00B2ED88, 0x0088252B; 0x200000 at 0x00882550), `alt` (0x00B2ED80, 0x0088259C; 0x400000 at 0x008825C1), asked in
+/// that order.
+const MODIFIER_NAMES: [(&str, super::word::Modifiers); 3] = [
+    ("shift", super::word::Modifiers::SHIFT),
+    ("control", super::word::Modifiers::CTRL),
+    ("alt", super::word::Modifiers::ALT),
+];
+
+/// `InputWord::Parse` (0x008823C0): a key's text as the ini and keymap.gda write it (`Shift + Keyboard::Button_F1`) made
+/// a word. The word starts as none (0x00882403). The text is cut at `+` (`ECString::Split` 0x004C4C20 at 0x0088241A,
+/// an empty piece left out); no piece is no key (0x00882425, 0x00882446). Every piece but the last (the loop to
+/// count - 1, 0x00882473) is cut of spaces and tabs at its ends (`ECString::Trim` 0x004C3310 with 0x00ADEE0C) and is a
+/// modifier where it is one of [`MODIFIER_NAMES`], case aside; any other is passed over. The last piece (`back`
+/// 0x00507730), trimmed the same way, is the key's name, looked up as it is, case and all, in the names' map
+/// (`InputNames::HasName` 0x00881AA0, `WordOf` 0x008820F0; [`key_named`]): a name there is its word with the modifiers
+/// (0x0088262E), one not there leaves no key, its modifiers dropped (0x00882614).
+///
+/// A piece of nothing but spaces and tabs makes the exe's trim throw out of the function and its caller's load; the
+/// texts the game writes (`ini_text`) and the shipped keymap.gda have none, and here it is no key.
 pub fn parse(text: &str) -> InputWord {
-    let pieces: Vec<&str> = text.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
-    let Some((name, prefixes)) = pieces.split_last() else {
-        return InputWord::NONE;
-    };
-    let Some(key) = key_named(name) else {
-        return InputWord::NONE;
-    };
+    input_word_parse(text).unwrap_or(InputWord::NONE)
+}
+
+fn input_word_parse(text: &str) -> Option<InputWord> {
+    use crate::ec_string::{SPACE_AND_TAB, trim};
+    let pieces: Vec<&str> = text.split(KEY_TEXT_SEPARATORS).filter(|p| !p.is_empty()).collect();
+    let (name, prefixes) = pieces.split_last()?;
     let mut modifiers = super::word::Modifiers::NONE;
-    for p in prefixes {
-        match p.to_ascii_lowercase().as_str() {
-            "shift" => modifiers |= super::word::Modifiers::SHIFT,
-            "control" => modifiers |= super::word::Modifiers::CTRL,
-            "alt" => modifiers |= super::word::Modifiers::ALT,
-            _ => {}
+    for piece in prefixes {
+        let piece = trim(piece, &SPACE_AND_TAB)?;
+        if let Some((_, modifier)) = MODIFIER_NAMES.iter().find(|(n, _)| piece.eq_ignore_ascii_case(n)) {
+            modifiers |= *modifier;
         }
     }
-    key.with(modifiers)
+    Some(key_named(trim(name, &SPACE_AND_TAB)?)?.with(modifiers))
 }
 
 /// The prefix `InputWord::ToIniText` (0x0088E560) writes for the Shift bit (0x0088E5C1: 0x100000), the literal at 0x00B30F44.
@@ -3960,6 +3979,100 @@ mod tests {
 
     /// Fixture: a scancode in no key-name table.
     const UNBOUND_CODE: u16 = 0xFFFF;
+
+    use super::super::word::Modifiers;
+
+    /// Fixture: F1's word, as the name map holds it.
+    fn f1() -> InputWord {
+        key_named("Keyboard::Button_F1").expect("F1 is a named key")
+    }
+
+    /// 0x008823C0: a name alone is its word from the name map (`WordOf` 0x008820F0, stored at 0x00882632), no modifiers.
+    #[test]
+    fn input_word_parse_0x008823c0_a_name_alone_is_its_word() {
+        assert_eq!(parse("Keyboard::Button_F1"), f1());
+        assert_eq!(parse("Keyboard::Button_F1").modifiers(), Modifiers::NONE);
+        assert_eq!(parse("Keyboard::Button_A"), InputWord(0x1000001E));
+    }
+
+    /// 0x008823C0: `shift`, `control`, `alt` before the name, ASCII case aside (`EqualsNoCase` 0x004C0AA0), set 0x100000,
+    /// 0x200000, 0x400000 (0x008824DD, 0x00882550, 0x008825C1), in any order, a repeat setting its bit once.
+    #[test]
+    fn input_word_parse_0x008823c0_modifiers_set_their_bits_case_aside() {
+        assert_eq!(parse("Shift + Keyboard::Button_F1"), InputWord(f1().0 | 0x100000));
+        assert_eq!(parse("CONTROL+Keyboard::Button_F1"), InputWord(f1().0 | 0x200000));
+        assert_eq!(parse("aLt + Keyboard::Button_F1"), InputWord(f1().0 | 0x400000));
+        let all = InputWord(f1().0 | 0x700000);
+        assert_eq!(parse("Alt + shift + Control + Keyboard::Button_F1"), all);
+        assert_eq!(parse("Control + Alt + Shift + Keyboard::Button_F1"), all);
+        assert_eq!(
+            parse("Shift + shift + Keyboard::Button_F1"),
+            f1().with(Modifiers::SHIFT)
+        );
+    }
+
+    /// 0x008823C0: a piece before the name that is no modifier adds nothing and the parse goes on (0x008825BF).
+    #[test]
+    fn input_word_parse_0x008823c0_other_prefixes_are_passed_over() {
+        assert_eq!(parse("Ctrl + Keyboard::Button_F1"), f1());
+        assert_eq!(parse("Meta + Shift + Keyboard::Button_F1"), f1().with(Modifiers::SHIFT));
+        assert_eq!(
+            parse("Keyboard::Button_A + Alt + Keyboard::Button_F1"),
+            f1().with(Modifiers::ALT)
+        );
+    }
+
+    /// 0x008823C0: the name is looked up as it is, case and all (the map's find, 0x00881AB8); one not there is no key, its
+    /// modifiers dropped (0x00882614 skips the store of 0x00882632; the 0 of 0x00882403 stays).
+    #[test]
+    fn input_word_parse_0x008823c0_an_unknown_name_is_no_key_modifiers_and_all() {
+        assert_eq!(parse("keyboard::button_f1"), InputWord::NONE);
+        assert_eq!(parse("Shift + Keyboard::BUTTON_F1"), InputWord::NONE);
+        assert_eq!(parse("Shift + Alt + NoSuchKey"), InputWord::NONE);
+        assert_eq!(parse("Shift"), InputWord::NONE, "a modifier alone is the name");
+    }
+
+    /// 0x008823C0: each piece is cut of spaces and tabs at its ends (`Trim` 0x004C3310 with 0x00ADEE0C), nothing else: a
+    /// carriage return or newline at the name's end stays, and the name is then none of the map's.
+    #[test]
+    fn input_word_parse_0x008823c0_trims_only_spaces_and_tabs() {
+        assert_eq!(
+            parse(" \tShift\t +\t Keyboard::Button_F1 \t"),
+            f1().with(Modifiers::SHIFT)
+        );
+        assert_eq!(parse("Keyboard::Button_F1\r"), InputWord::NONE);
+        assert_eq!(parse("Shift + Keyboard::Button_F1\n"), InputWord::NONE);
+        assert_eq!(parse("Shift\r + Keyboard::Button_F1"), f1(), "not a modifier");
+    }
+
+    /// 0x008823C0 cuts at `+` (0x00B2EDA4) with `Split` 0x004C4C20, which leaves an empty piece out (0x004C4C63,
+    /// 0x004C4CB2): a leading, trailing or doubled `+` adds no piece.
+    #[test]
+    fn input_word_parse_0x008823c0_empty_pieces_are_left_out() {
+        assert_eq!(parse("+Keyboard::Button_F1"), f1());
+        assert_eq!(parse("Keyboard::Button_F1+"), f1());
+        assert_eq!(parse("Shift++Keyboard::Button_F1"), f1().with(Modifiers::SHIFT));
+        assert_eq!(parse("Shift+Keyboard::Button_F1++"), f1().with(Modifiers::SHIFT));
+    }
+
+    /// 0x008823C0: a text of no pieces is no key (0x00882425, 0x00882446 past the parse; the 0 of 0x00882403).
+    #[test]
+    fn input_word_parse_0x008823c0_no_pieces_is_no_key() {
+        assert_eq!(parse(""), InputWord::NONE);
+        assert_eq!(parse("+"), InputWord::NONE);
+        assert_eq!(parse("+++"), InputWord::NONE);
+    }
+
+    /// `ToIniText` 0x0088E560 then 0x008823C0: every combination of modifiers on a named key reads back as written.
+    #[test]
+    fn input_word_parse_0x008823c0_reads_back_every_ini_text() {
+        for (_, word) in KEY_NAMES {
+            for modifiers in Modifiers::every() {
+                let w = word.with(modifiers);
+                assert_eq!(parse(&ini_text(w)), w, "{}", ini_text(w));
+            }
+        }
+    }
 
     /// `WriteIniString` 0x004E1CD0's write: a key found in its section without regard to case is replaced; one the section
     /// lacks goes after its last line; a section the file lacks is added; [`ini_value`] reads each back.
