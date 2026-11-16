@@ -127,6 +127,13 @@ impl Playing {
         self.stages_line() && l.has_cutscene() && !l.skip()
     }
 
+    /// Whether the line `l` shown sets its speaker's and the camera partner's look-ats on each other (`GameModeDialog::ShowLine`
+    /// 0x0068E250, `SetLookAtTarget` at 0x0068E678 and 0x0068E6BC): only on the branch of a staged line
+    /// ([`Self::stages_line`]) with no cut (0x0068E60A); a line's cut and a slideshow's line set none.
+    pub fn sets_look_ats<L: Line>(&self, l: &L) -> bool {
+        self.stages_line() && !l.has_cutscene()
+    }
+
     /// Whether the first reply offered is the empty "continue" (`Skip` 0x0068DC10 and the update's lone-reply test, 0x0068DDD0).
     pub fn first_reply_empty<L: Line>(&self, lines: &[Option<L>], text_empty: &dyn Fn(u32) -> bool) -> bool {
         self.replies
@@ -672,6 +679,43 @@ mod tests {
         assert!(talk.plays_cut(shown.unwrap()));
         assert_eq!(talk.timer.seconds(), 0.0, "waiting on the cut");
         assert!(talk.cut_holds_replies(shown));
+    }
+
+    /// `GameModeDialog::ShowLine` 0x0068E250 (0x0068E35A-0x0068E3D4, before the +0x20D test at 0x0068E476): every line shown is
+    /// added to the journal with its speaker's name strref and its own, a slideshow's as much as any other.
+    #[test]
+    fn game_mode_dialog_show_line_0x0068e250_adds_the_journal_line_for_a_slideshow_too() {
+        let lines = vec![Some(L {
+            text: 5,
+            ..Default::default()
+        })];
+        for slideshow in [false, true] {
+            let mut world = World::default();
+            let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+            let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+            world.get_mut(owner).unwrap().state.insert("name_strref", 4242);
+            let mut playing = Playing::new(owner, "", "", 0, HashSet::new(), slideshow);
+            assert!(show_first(&mut world, owner, &mut playing, &lines));
+            assert_eq!(world.journal.conversations[0], [[4242, 5, 0]]);
+        }
+    }
+
+    /// `GameModeDialog::ShowLine` 0x0068E250 (`SetLookAtTarget` at 0x0068E678 and 0x0068E6BC, on the branch at 0x0068E60A): the
+    /// speaker and the camera partner are set to look at each other by a staged line with no cut only; a line's cut
+    /// (0x0068E549 not taken) and a slideshow's line (0x0068E485 not taken) set no look-at.
+    #[test]
+    fn game_mode_dialog_show_line_0x0068e250_sets_look_ats_for_a_staged_line_with_no_cut() {
+        let plain = L::default();
+        let cut = L {
+            cutscene: true,
+            ..Default::default()
+        };
+        let talk = playing_of(9, crate::OBJECT_INVALID);
+        assert!(talk.sets_look_ats(&plain));
+        assert!(!talk.sets_look_ats(&cut));
+        let slides = Playing::new(9, "", "", 0, HashSet::new(), true);
+        assert!(!slides.sets_look_ats(&plain));
+        assert!(!slides.sets_look_ats(&cut));
     }
 
     /// `GameModeDialog::ShowLine` 0x0068E250, a line's cut (0x0068E5BE-0x0068E5FF, then the tail 0x0068EBFC): the timer is the cut's

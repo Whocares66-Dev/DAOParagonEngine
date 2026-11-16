@@ -1044,6 +1044,36 @@ mod tests {
         assert_eq!(playing.queued.take(), None, "the slot is cleared once taken");
     }
 
+    /// `GameModeDialog::ShowLine` 0x0068E250, the no-cut branch (0x0068E8C2-0x0068E961): the line's length is its speaker's voice
+    /// length, or [`NO_VOICE_SECONDS`] (0x00C01814) for a NoVOIngame line whatever voice there is; the tail takes
+    /// [`LINE_LEAD`] off it.
+    #[test]
+    fn game_mode_dialog_show_line_0x0068e250_times_a_no_cut_line_by_its_voice() {
+        assert_eq!(line_length(4.3, false), 4.3);
+        assert_eq!(line_length(4.3, true), NO_VOICE_SECONDS);
+        assert_eq!(line_length(0.0, true), NO_VOICE_SECONDS);
+        let mut timer = LineTimer::default();
+        timer.show(Some(line_length(4.3, false)));
+        assert!((timer.seconds() - (4.3 - LINE_LEAD)).abs() < 1e-6);
+        timer.show(Some(line_length(4.3, true)));
+        assert!((timer.seconds() - (NO_VOICE_SECONDS - LINE_LEAD)).abs() < 1e-6);
+    }
+
+    /// `GameModeDialog::ShowLine` 0x0068E250, the common tail (0x0068EBFC-0x0068EC3D): [`LINE_LEAD`] (0x00C01810) comes off the
+    /// length, and a result of 0 or less is written as 0 (`FCOM` against 0, 0x0068EC18), so a line shown is never on offer
+    /// already.
+    #[test]
+    fn game_mode_dialog_show_line_0x0068e250_takes_the_lead_off_and_stops_at_zero() {
+        let mut timer = LineTimer::default();
+        timer.show(Some(2.0));
+        assert!((timer.seconds() - (2.0 - LINE_LEAD)).abs() < 1e-6);
+        for short in [LINE_LEAD, 0.1, 0.0] {
+            timer.show(Some(short));
+            assert_eq!(timer.seconds(), 0.0);
+            assert!(!timer.offered());
+        }
+    }
+
     /// 0x0068E250: event 86 once per no-cut line with a creature speaker.
     #[test]
     fn event_86_is_sent_for_a_no_cut_line_with_a_creature_speaker() {

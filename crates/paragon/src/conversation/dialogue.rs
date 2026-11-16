@@ -375,6 +375,13 @@ impl Dialogue {
         self.0.as_ref().is_some_and(|p| p.state.stages_line())
     }
 
+    /// Whether the line shown sets its speaker's and the camera partner's look-ats (core's `Playing::sets_look_ats`).
+    pub fn sets_look_ats(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|p| line(&p.conversation, p.line).is_some_and(|l| p.state.sets_look_ats(&LineRef::new(l))))
+    }
+
     /// What the conversation movie shows (`gui_tree::ConversationView`): the NPC line's text, the replies offered with their
     /// icons, whether they are offered yet (not while the line's cut holds them back). `cut_runs_on` is a line cut that
     /// does not wait on its voice (PlayUntilVo 0): it takes away an empty reply's "(Continue.)" (ShowResponses 0x00690B70

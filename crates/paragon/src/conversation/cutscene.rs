@@ -2140,7 +2140,7 @@ fn follow_dialogue(
                     dialogue.participants_mut(),
                 );
                 // `ShowLine` has the box walkers are kept out of set from the stage as the cut starts (`CutscenePlayer::GetStageBounds`
-                // 0x007D2CA0 into +0x2D0/+0x2E0, 0x0068E4A5): its places' and cameras' points turned by the stage's heading and moved
+                // 0x007D2CA0 into +0x2D0/+0x2E0, 0x0068E5B9): its places' and cameras' points turned by the stage's heading and moved
                 // to its place, widened by a metre. A stage with no file leaves the box as it was.
                 if let Some(file) = &playing.stage_file {
                     let points: Vec<paragon_core::math::Vec3> = file
@@ -2183,7 +2183,7 @@ fn follow_dialogue(
             paragon_core::OBJECT_INVALID,
         );
         // The box walkers are kept out of: the speaker's place and the camera partner's, widened by a metre (`ShowLine` 0x0068E250,
-        // 0x0068E3A0-0x0068E43A: set where the speaker is there, and the partner).
+        // 0x0068E9C0-0x0068EA77: set where the speaker is there, and the partner).
         if let (Some(speaker), Some(partner)) = (world.0.get(speaker), world.0.get(partner)) {
             let (speaker, partner) = (speaker.position, partner.position);
             world.0.keep_out.around(speaker, partner);

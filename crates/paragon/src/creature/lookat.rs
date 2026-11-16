@@ -476,9 +476,8 @@ fn deltas(clips: &Clips, part: &Controller) -> Vec<(Entity, Quat)> {
 /// controlled creature, unless it owns the conversation, and then the hero, `paragon_core::staging::partner_is`).
 fn talk_pair(dialogue: Option<&Dialogue>, world: &ScriptWorld, controlled: u32) -> Option<(u32, u32)> {
     let dialogue = dialogue?;
-    let (_, _, line, _) = dialogue.current_line()?;
-    // A slideshow's line sets no look-at (`ShowLine` 0x0068E476, core's `Playing::stages_line`).
-    if line.cutscene || !dialogue.stages_line() {
+    // A line's cut and a slideshow's line set no look-at (`ShowLine` 0x0068E476, core's `Playing::sets_look_ats`).
+    if !dialogue.sets_look_ats() {
         return None;
     }
     let partner = paragon_core::staging::partner_is(
