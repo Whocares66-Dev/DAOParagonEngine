@@ -109,6 +109,16 @@ impl ModelLods {
 /// first is the exe's model of another level taking over (`AnimModelLods::ActivatePendingModel` 0x00A68910 ->
 /// `AnimBase::OnModelActivated` 0x00A5D660 in mode 1), which calls back `CCCreature::OnModelLoaded` (0x006C04C0,
 /// [`paragon_core::on_model_loaded`]): `SetAppearance` (0x006C1400) hangs the callback on every creature's model (0x006C1565).
+///
+/// `AnimBaseWield::LodLevelFromBand` (slot 0x44, 0x00A669C0) is this over a body with held items: the base slot's choice
+/// (CALL 0x00A5D5D0 at 0x00A669CF) and, only where it answers a changed level (0x00A669D8), the reload of the main and the
+/// off hand's models (+0x230 and +0x234, CALL 0x00A68DB0 at 0x00A669E9), each at its owner's level (`GetOwnerLodLevel`
+/// 0x00A67AB0); the answer is the base slot's (0x00A669F9). A weapon's meshes are in its wielder's `ModelLods` (level.rs
+/// `spawn_creature`), so the one level shown is the body's and both hands'.
+///
+/// Left: the walk over the two slots as two reloads (0x00A669E1), there being no reload per item here; and the second
+/// argument, whether the game is not loading (0x00A669E8), which only chooses how `ReloadModel` asks for a file not yet
+/// loaded (`RequestLodLikeCurrent` 0x00A68640 where it is 1): every level's files are spawned with the creature.
 fn show_lod(
     mut world: ResMut<ScriptWorld>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut ModelLods)>,
