@@ -191,7 +191,7 @@ mod tests {
         scale.animation_event("0.5", 7);
         let mut time = Time::<Virtual>::default();
         assert_eq!(time.relative_speed(), 1.0);
-        let step = step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.016);
+        let step = step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.016);
         // The fade has begun to move (0x005CC4D0), so the scale is below 1 already: the clips take it now.
         assert!(scale.current() < 1.0);
         assert!((step - 0.016 * scale.current()).abs() < 1e-7, "{step}");
@@ -216,12 +216,12 @@ mod tests {
         time.pause();
         animations.clocks_stopped(true);
         animations.set_paused(false);
-        assert!((step_time_scale(&mut scale, &mut animations, &mut time, 0.016) - 0.016).abs() < 1e-7);
+        assert!((step_time_scale(&mut scale, &animations, &mut time, 0.016) - 0.016).abs() < 1e-7);
         assert!((scale.current() - 1.0).abs() < 1e-6, "the paused world holds the fade");
         // Without creation's unpause the same pause stops them.
         let mut animations = AnimationPause::default();
         animations.clocks_stopped(true);
-        assert_eq!(step_time_scale(&mut scale, &mut animations, &mut time, 0.016), 0.0);
+        assert_eq!(step_time_scale(&mut scale, &animations, &mut time, 0.016), 0.0);
     }
 
     /// `FrameUpdate` (0x005D77B3) advances the fade by the frame's seconds, once: a ramp of 1 s from 1 to 0.5 is half way
@@ -231,9 +231,9 @@ mod tests {
         let mut scale = TimeScale::default();
         scale.set_time_scale(0.5, 1.0, None);
         let mut time = Time::<Virtual>::default();
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.5);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.5);
         assert!((scale.current() - 0.75).abs() < 1e-6, "{}", scale.current());
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.5);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.5);
         assert!((scale.current() - 0.5).abs() < 1e-6, "{}", scale.current());
     }
 
@@ -245,11 +245,11 @@ mod tests {
         scale.set_time_scale(0.5, 1.0, None);
         let mut time = Time::<Virtual>::default();
         time.pause();
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.5);
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.5);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.5);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.5);
         assert!((scale.current() - 1.0).abs() < 1e-6, "{}", scale.current());
         time.unpause();
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.5);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.5);
         assert!((scale.current() - 0.75).abs() < 1e-6, "{}", scale.current());
     }
 
@@ -260,10 +260,10 @@ mod tests {
         let mut scale = TimeScale::default();
         let mut time = Time::<Virtual>::default();
         scale.set_time_scale(0.25, 0.0, None);
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.016);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.016);
         assert_eq!(time.relative_speed(), 0.25);
         scale.set_time_scale(0.0, 0.0, None);
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.016);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.016);
         assert_eq!(time.relative_speed(), 0.0);
     }
 
@@ -273,9 +273,9 @@ mod tests {
         let mut scale = TimeScale::default();
         let mut time = Time::<Virtual>::default();
         scale.set_time_scale(0.25, 0.0, None);
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.016);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.016);
         scale.set_time_scale(-0.5, 0.0, None);
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.016);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.016);
         assert_eq!(time.relative_speed(), 0.25);
     }
 
@@ -285,11 +285,11 @@ mod tests {
     fn the_animation_takes_the_scale_whatever_its_sign() {
         let mut scale = TimeScale::default();
         let mut time = Time::<Virtual>::default();
-        let mut animations = AnimationPause::default();
+        let animations = AnimationPause::default();
         scale.set_time_scale(0.25, 0.0, None);
-        assert!((step_time_scale(&mut scale, &mut animations, &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7);
+        assert!((step_time_scale(&mut scale, &animations, &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7);
         scale.set_time_scale(-0.5, 0.0, None);
-        assert!((step_time_scale(&mut scale, &mut animations, &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7);
+        assert!((step_time_scale(&mut scale, &animations, &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7);
     }
 
     /// The world's clock as the app starts it and the machine's, which has been read once.
@@ -378,7 +378,7 @@ mod tests {
         scale.acquire(7);
         scale.animation_event("0.5", 7);
         assert_eq!(frame(&mut clock, &mut real, 16_000), Duration::from_micros(16_000));
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut clock, 0.016);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut clock, 0.016);
         let speed = f64::from(scale.current());
         assert!(speed < 1.0);
         assert_eq!(
@@ -390,7 +390,7 @@ mod tests {
             frame(&mut clock, &mut real, 16_000),
             Duration::from_micros(16_000).mul_f64(speed)
         );
-        step_time_scale(&mut scale, &mut AnimationPause::default(), &mut clock, 0.0);
+        step_time_scale(&mut scale, &AnimationPause::default(), &mut clock, 0.0);
         assert_eq!(frame(&mut clock, &mut real, 400_000), world_frame_max().mul_f64(speed));
     }
 
@@ -417,7 +417,7 @@ mod tests {
     fn a_long_frame_steps_the_animation_by_the_cap() {
         let mut scale = TimeScale::default();
         let mut time = Time::<Virtual>::default();
-        assert!((step_time_scale(&mut scale, &mut AnimationPause::default(), &mut time, 0.5) - 0.1).abs() < 1e-7);
+        assert!((step_time_scale(&mut scale, &AnimationPause::default(), &mut time, 0.5) - 0.1).abs() < 1e-7);
     }
 
     /// The clip systems read the animation's step and the world's `Time` is whole again after them.
