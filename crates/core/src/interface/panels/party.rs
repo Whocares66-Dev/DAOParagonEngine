@@ -584,9 +584,17 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
         "PanCameraLeft" | "PanCameraLeftMessage" => return handle_message_pan_camera_left_message(&mut picker.rig),
         "PanCameraRight" | "PanCameraRightMessage" => return handle_message_pan_camera_right_message(&mut picker.rig),
         "SelectPartyMemberUnderCursorMessage" => {
-            if let Some((o, _, _)) = picker.over.clone()
-                && crate::screens::picker_toggle(world, &mut picker.chosen, status, o)
-            {
+            // The message comes as text with no pointer (the remote's or a script's), over no interface; the entry under
+            // the cursor is the one the update last picked (+0x9C).
+            let under = picker.over.as_ref().map(|o| o.0);
+            if crate::screens::handle_message_select_party_member_under_cursor_message(
+                world,
+                &mut picker.chosen,
+                &t.picker_phase,
+                status,
+                false,
+                under,
+            ) {
                 log.push(format!("party picker: {o} toggled, chosen {:?}", picker.chosen));
             }
         }

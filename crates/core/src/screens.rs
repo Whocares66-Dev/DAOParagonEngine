@@ -157,8 +157,16 @@ pub const PICKER_FREE: u32 = u32::MAX;
 /// `GameModePartyPicker::SelectEntry` (0x00766040) takes the first free slot of the four, when fewer than four are chosen
 /// (the count, +0xA2); `DeselectEntry` (0x007661B0) writes -1 in the entry's slot and leaves the others where they are
 /// ([`PICKER_FREE`]): the portraits do not close up.
+///
+/// The entry's own tests are `HandleMessage_SelectPartyMemberUnderCursorMessage`'s (0x00768AE0): nothing for the party
+/// leader's entry (its hero byte +0x10, `CMP byte ptr [ESI + 0x10], 0x0` at 0x00768B3A, which `BuildEntries` sets from
+/// [`crate::party::leader`]); a chosen one (+8 of 1, 0x00768B43) deselected, an available one (+8 of 2, 0x00768B48)
+/// selected, any other state (3, 5, 7) left.
 pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
-    if status != PP_GUI_STATUS_USE || !togglable(world, who) {
+    if status != PP_GUI_STATUS_USE
+        || who == crate::party::leader(world)
+        || !matches!(follower_state(world, who), ACTIVE | AVAILABLE)
+    {
         return false;
     }
     if chosen.contains(&who) {
@@ -166,6 +174,31 @@ pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who:
     } else {
         select_entry(world, chosen, who)
     }
+}
+
+/// `GameModePartyPicker::HandleMessage_SelectPartyMemberUnderCursorMessage` (0x00768AE0), a click on the picker's stage:
+/// nothing while the mode opens (+0xA0, 0x00768AE3) or closes (+0xA1, 0x00768AF0) (`phase`), nothing unless the party's
+/// `PartyPickerGUIStatus` (party +0x74, `status`) is [`PP_GUI_STATUS_USE`] (0x00768B0E), nothing while the pointer is over
+/// the interface (`over_gui`, the GUI system's slot 0x11C at 0x00768B26), nothing where no entry is under the cursor
+/// (`under`, `PickEntryUnderCursor` 0x007675B0 at 0x00768B2F, [`crate::panels::party::pick_entry_under_cursor`]); else
+/// the entry toggled ([`picker_toggle`]: `DeselectEntry` 0x007661B0 at 0x00768B66, `SelectEntry` 0x00766040 at
+/// 0x00768B50). True where it changed; the handler answers handled either way (`MOV AL, 0x1` at 0x00768B5D and 0x00768B73).
+///
+/// The mouse-over tint redrawn after (`RedrawMouseOverTint` 0x007658E0 at 0x00768B57 and 0x00768B6D, for any entry but the
+/// leader's) follows the entry's state on the host's stage
+/// ([`crate::mode_effects::PartyPickerPhase::mouse_over_is_unavailable`]).
+pub fn handle_message_select_party_member_under_cursor_message(
+    world: &mut World,
+    chosen: &mut Vec<u32>,
+    phase: &crate::mode_effects::PartyPickerPhase,
+    status: i32,
+    over_gui: bool,
+    under: Option<u32>,
+) -> bool {
+    if phase.opening || phase.closing || over_gui {
+        return false;
+    }
+    under.is_some_and(|who| picker_toggle(world, chosen, status, who))
 }
 
 /// `GameModePartyPicker::DeselectEntry` (0x007661B0): a chosen entry (its +8 of 1, 0x007661CE) made available (2), its slot of
@@ -2306,5 +2339,198 @@ mod tests {
             .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
         assert_eq!(picker_pool(&w), [hero]);
         assert_eq!(picker_start(&w), (vec![hero], vec![hero]));
+    }
+
+    use crate::mode_effects::PartyPickerPhase;
+
+    /// The picker running (neither +0xA0 nor +0xA1).
+    fn running() -> PartyPickerPhase {
+        PartyPickerPhase::default()
+    }
+
+    /// The click, with the pointer off the interface and the status USE.
+    fn click(w: &mut World, chosen: &mut Vec<u32>, under: Option<u32>) -> bool {
+        handle_message_select_party_member_under_cursor_message(w, chosen, &running(), PP_GUI_STATUS_USE, false, under)
+    }
+
+    /// 0x00768AE3: while the mode opens (+0xA0) the click changes nothing.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_nothing_while_opening() {
+        let (mut w, _, [_, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        let before = chosen.clone();
+        let phase = PartyPickerPhase::entered();
+        for who in [morrigan, leliana] {
+            assert!(!handle_message_select_party_member_under_cursor_message(
+                &mut w,
+                &mut chosen,
+                &phase,
+                PP_GUI_STATUS_USE,
+                false,
+                Some(who)
+            ));
+        }
+        assert_eq!(chosen, before);
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// 0x00768AF0: while the mode closes (+0xA1) the click changes nothing.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_nothing_while_closing() {
+        let (mut w, _, [_, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        let before = chosen.clone();
+        let phase = PartyPickerPhase {
+            closing: true,
+            ..PartyPickerPhase::default()
+        };
+        for who in [morrigan, leliana] {
+            assert!(!handle_message_select_party_member_under_cursor_message(
+                &mut w,
+                &mut chosen,
+                &phase,
+                PP_GUI_STATUS_USE,
+                false,
+                Some(who)
+            ));
+        }
+        assert_eq!(chosen, before);
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// 0x00768B0E: a status other than PP_GUI_STATUS_USE (read only, 1) changes nothing.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_nothing_unless_status_use() {
+        let (mut w, _, [_, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        let before = chosen.clone();
+        for status in [0, 1, 3] {
+            for who in [morrigan, leliana] {
+                assert!(!handle_message_select_party_member_under_cursor_message(
+                    &mut w,
+                    &mut chosen,
+                    &running(),
+                    status,
+                    false,
+                    Some(who)
+                ));
+            }
+        }
+        assert_eq!(chosen, before);
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// 0x00768B28: with the pointer over the interface (the GUI system's slot 0x11C) the click changes nothing.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_nothing_over_the_interface() {
+        let (mut w, _, [_, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        let before = chosen.clone();
+        for who in [morrigan, leliana] {
+            assert!(!handle_message_select_party_member_under_cursor_message(
+                &mut w,
+                &mut chosen,
+                &running(),
+                PP_GUI_STATUS_USE,
+                true,
+                Some(who)
+            ));
+        }
+        assert_eq!(chosen, before);
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// 0x00768B36: no entry under the cursor, nothing changes.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_nothing_with_no_entry() {
+        let (mut w, _, _) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        let before = chosen.clone();
+        assert!(!click(&mut w, &mut chosen, None));
+        assert_eq!(chosen, before);
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// 0x00768B3A: the leader's entry (the hero byte +0x10, set from the party's leader) is never toggled, whoever leads.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_the_leader_is_never_toggled() {
+        let (mut w, hero, [_, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(!click(&mut w, &mut chosen, Some(hero)));
+        // Morrigan, chosen and ACTIVE, made the leader: her click deselects nothing.
+        crate::party::set_leader(&mut w, morrigan);
+        assert!(!click(&mut w, &mut chosen, Some(morrigan)));
+        assert!(chosen.contains(&morrigan));
+        // Leliana, AVAILABLE, made the leader: her click selects nothing.
+        crate::party::set_leader(&mut w, leliana);
+        assert!(!click(&mut w, &mut chosen, Some(leliana)));
+        assert!(!chosen.contains(&leliana));
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// 0x00768B46 then DeselectEntry (0x007661B0): a chosen entry's slot is freed, the later slots stay, no portrait.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_a_chosen_entry_is_deselected() {
+        let (mut w, hero, [alistair, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(click(&mut w, &mut chosen, Some(leliana)));
+        assert_eq!(chosen, [hero, alistair, morrigan, leliana]);
+        w.interface.portraits_to_render.clear();
+        assert!(click(&mut w, &mut chosen, Some(morrigan)));
+        assert_eq!(chosen, [hero, alistair, PICKER_FREE, leliana]);
+        assert!(w.interface.portraits_to_render.is_empty());
+        // The click wrote the picker's choice only, not the follower.
+        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+    }
+
+    /// 0x00768B4B then SelectEntry (0x00766040): an available entry takes the first free slot and its portrait is rendered.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_an_available_entry_is_selected() {
+        let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(click(&mut w, &mut chosen, Some(morrigan)));
+        assert!(click(&mut w, &mut chosen, Some(leliana)));
+        assert_eq!(chosen, [hero, alistair, leliana]);
+        assert!(click(&mut w, &mut chosen, Some(sten)));
+        assert_eq!(chosen, [hero, alistair, leliana, sten]);
+        assert_eq!(w.interface.portraits_to_render, [leliana, sten]);
+        assert_eq!(follower_state(&w, leliana), AVAILABLE);
+    }
+
+    /// SelectEntry's camp test (0x00766071) through the click: in camp the entry is chosen with no portrait.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_selects_in_camp_with_no_portrait() {
+        let (mut w, hero, [alistair, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        camp(&mut w, hero);
+        assert!(click(&mut w, &mut chosen, Some(leliana)));
+        assert_eq!(chosen, [hero, alistair, morrigan, leliana]);
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// 0x00768B4B to 0x00768B6B: a locked (7) or unavailable (3, 5) entry is left as it is.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_other_states_are_left() {
+        let (mut w, _, [alistair, _, _, _, jowan]) = scene();
+        let five = follower(&mut w, "five", 5);
+        let (mut chosen, _) = picker_start(&w);
+        let before = chosen.clone();
+        for who in [alistair, jowan, five] {
+            assert!(!click(&mut w, &mut chosen, Some(who)));
+        }
+        assert_eq!(chosen, before);
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// SelectEntry's JGE at 0x00766050 through the click: with four chosen an available entry is not taken.
+    #[test]
+    fn handle_message_select_party_member_under_cursor_message_0x00768ae0_no_fifth_is_selected() {
+        let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(click(&mut w, &mut chosen, Some(leliana)));
+        w.interface.portraits_to_render.clear();
+        assert!(!click(&mut w, &mut chosen, Some(sten)));
+        assert_eq!(chosen, [hero, alistair, morrigan, leliana]);
+        assert!(w.interface.portraits_to_render.is_empty());
     }
 }
