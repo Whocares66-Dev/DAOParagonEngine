@@ -246,6 +246,58 @@ mod tests {
         assert!(pause.paused());
     }
 
+    /// `SetPaused(1)` (0x00810304 MOV [ECX+0x94],AL) sets the manager's byte with the clocks running, and `Update`
+    /// (0x0080E280) then steps nothing.
+    #[test]
+    fn set_paused_true_sets_the_byte_and_stops_the_step() {
+        let mut pause = AnimationPause::default();
+        assert!(!pause.paused());
+        pause.set_paused(true);
+        assert!(pause.paused());
+        assert_eq!(animation_step(0.0625, 1.0, pause.paused()), 0.0);
+        assert_eq!(animation_step(0.5, 2.0, pause.paused()), 0.0);
+    }
+
+    /// `SetPaused(0)` clears the byte even with the world clocks stopped (creation's enter, 0x0071966D): the clock steps
+    /// the capped real delta times the scale.
+    #[test]
+    fn set_paused_false_clears_the_byte_with_the_clocks_stopped() {
+        let mut pause = AnimationPause::default();
+        pause.clocks_stopped(true);
+        assert!(pause.paused());
+        pause.set_paused(false);
+        assert!(!pause.paused());
+        assert_eq!(animation_step(0.0625, 0.5, pause.paused()), 0.03125);
+        assert_eq!(animation_step(0.5, 0.5, pause.paused()), ANIMATION_STEP_MAX * 0.5);
+    }
+
+    /// The store is unconditional (no test before 0x00810304): each call leaves its own value, whatever the byte held,
+    /// and it does not touch the clocks' state, so `SetWorldClocksStopped` (0x005D5540) with an unchanged state leaves the
+    /// byte as `SetPaused` set it, while a change is still handed on.
+    #[test]
+    fn set_paused_overwrites_the_byte_and_leaves_the_clocks_state() {
+        let mut pause = AnimationPause::default();
+        pause.set_paused(true);
+        pause.set_paused(true);
+        assert!(pause.paused());
+        pause.set_paused(false);
+        pause.set_paused(false);
+        assert!(!pause.paused());
+        // Clocks running (default): SetPaused(1) does not make them stopped, so running again is no change.
+        pause.set_paused(true);
+        pause.clocks_stopped(false);
+        assert!(pause.paused());
+        // A real change of the clocks is still handed on.
+        pause.clocks_stopped(true);
+        assert!(pause.paused());
+        pause.set_paused(false);
+        pause.clocks_stopped(false);
+        assert!(!pause.paused());
+        pause.set_paused(true);
+        pause.clocks_stopped(true);
+        assert!(pause.paused());
+    }
+
     /// Only a creature that holds the scale (a deathblow's) changes it, and when the last lets go the world is at full
     /// speed at once (0x005D81C0, 0x005D8240).
     #[test]
