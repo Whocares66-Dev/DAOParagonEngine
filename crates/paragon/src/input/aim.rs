@@ -504,22 +504,25 @@ fn end_checks(
     let mode = world.0.interface.game_mode;
     let running = mode.is_explore_or_combat();
     let left = std::mem::replace(&mut targeting.was_running, running) && !running;
-    let Some(aim) = targeting.aim.as_ref() else { return };
-    let (caster, ability) = (aim.caster, aim.ability);
-    // `CheckTargeting` (0x00711E80) does nothing for an aim with no ability (a script's: `g_abilityTargeting_ability` 0), and
-    // else ends it when the controlled creature is not its caster or the caster's `CanUseAbility(ability, 0, 0)` is false.
-    let ends = left
-        || !(running || mode == paragon_core::GameMode::Gui)
-        || (running
-            && ability != 0
-            && (paragon_core::controlled(&world.0) != caster
-                || world.0.get(caster).is_none()
-                || crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                    paragon_core::usable(f, caster, ability).is_err()
-                })));
-    if ends {
-        debug!("aim of {} ended", aim.ability);
+    let Some(ability) = targeting.aim.as_ref().map(|aim| aim.ability) else {
+        return;
+    };
+    if left || !(running || mode == paragon_core::GameMode::Gui) {
+        debug!("aim of {ability} ended");
         targeting.end();
+        return;
+    }
+    if !running {
+        return;
+    }
+    let targeting = &mut *targeting;
+    let aim = &mut targeting.aim;
+    let ended = crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+        paragon_core::targeting_rules::check_targeting(f, aim, |aim: &Aim| (aim.caster, aim.ability))
+    });
+    if let Some(cursor) = ended {
+        debug!("aim of {ability} ended");
+        targeting.ended_cursor = Some(cursor);
     }
 }
 

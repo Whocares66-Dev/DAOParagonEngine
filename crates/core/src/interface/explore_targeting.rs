@@ -386,6 +386,34 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
     crate::input::cursor::STANDARD
 }
 
+/// `GameModeExplore::CheckTargeting` (0x00711E80), the explore mode's update's check of the aim (0x00712F90): the cursor
+/// [`end_targeting`] set where it ended the aim, none where it left it. `key` reads the aim's caster
+/// (`g_abilityTargeting_caster` 0x00C35FB0) and ability (`g_abilityTargeting_ability` 0x00C35FA0).
+///
+/// No aim up (the attribute 0x00C35F60 off, 0x00711E8F) and an aim with no ability (a script's request, 0x00711E98) are
+/// left alone. Any other aim ends where the controlled creature (`GetControlledCreatureId` 0x005D5CA0, -1 with no party
+/// or app, 0x00711EA7 and 0x00711EB3) is not its caster (0x00711EC3), where `GetCreatureById` finds no caster
+/// (0x00711EDF), or where the caster's `CanUseAbility(ability, 0, 0)` (0x00711EF9: no reason kept and no tag,
+/// [`crate::combat::ability::usable`]) refuses it (0x00711F05).
+///
+/// Left: the exe's second `EndTargeting` (0x00711F05) after a first (0x00711EC7) for a caster no longer controlled, which
+/// finds the aim already gone and sets the same cursor again; the stats attribute's read (+0x7C4, 0x00711EE7), how the exe
+/// reaches the creature's stats; the saved register (ESI), the compiler's.
+pub fn check_targeting<A>(
+    f: &mut crate::vm::functions::Functions<'_>,
+    aim: &mut Option<A>,
+    key: impl Fn(&A) -> (u32, i32),
+) -> Option<&'static str> {
+    let (caster, ability) = key(aim.as_ref()?);
+    if ability == 0 {
+        return None;
+    }
+    let keeps = crate::controlled(&*f.world) == caster
+        && f.world.get(caster).is_some()
+        && crate::combat::ability::usable(f, caster, ability).is_ok();
+    (!keeps).then(|| end_targeting(aim))
+}
+
 /// What the cancel ([`handle_message_cancel_ability_targeting_message`]) has the host do: the interface sound played and
 /// the cursor given to the GUI system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2326,5 +2354,118 @@ mod tests {
             order(&mut w, (target_type, 0, 0), caster, false, None),
             PerformAbility::Allowed { order: Order::Begin, target_type: t } if t == target_type
         ));
+    }
+
+    /// An aim kept as (caster, ability), as `check_targeting`'s key reads it.
+    type Kept = (u32, i32);
+
+    /// `CheckTargeting` on `aim` in `w`: the cursor an end set, and the aim left.
+    fn check(w: &mut World, aim: Option<Kept>) -> (Option<&'static str>, Option<Kept>) {
+        let mut aim = aim;
+        let mut f = crate::vm::functions::Functions::new(w);
+        let ended = check_targeting(&mut f, &mut aim, |a: &Kept| *a);
+        (ended, aim)
+    }
+
+    /// The aimed ability; with no table it is of type 0 and costs nothing, so only a cooldown refuses it.
+    const ABILITY: i32 = 10100;
+
+    /// A cooldown of `ability` under `tag` on `who`, running until 6 s.
+    fn cool(w: &mut World, who: u32, ability: i32, tag: &str) {
+        w.get_mut(who).unwrap().creature.cooldowns.insert(
+            (ability, tag.to_owned()),
+            crate::combat::Cooldown {
+                end: 6.0,
+                duration: 6.0,
+            },
+        );
+    }
+
+    /// 0x00711E8F: with no aim up nothing is done, no end and no cursor.
+    #[test]
+    fn check_targeting_0x00711e80_no_aim_does_nothing() {
+        let (mut w, _, _) = aimed_world();
+        assert_eq!(check(&mut w, None), (None, None));
+    }
+
+    /// 0x00711E98: an aim with no ability (a script's request) is left alone, though its caster is not controlled.
+    #[test]
+    fn check_targeting_0x00711e80_an_aim_with_no_ability_is_left_alone() {
+        let (mut w, area, _) = aimed_world();
+        let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        assert_eq!(check(&mut w, Some((other, 0))), (None, Some((other, 0))));
+        assert_eq!(
+            check(&mut w, Some((OBJECT_INVALID, 0))),
+            (None, Some((OBJECT_INVALID, 0)))
+        );
+    }
+
+    /// 0x00711EC3, 0x00711F00: the controlled creature's aim of an ability it can use is kept.
+    #[test]
+    fn check_targeting_0x00711e80_the_controlled_casters_usable_aim_is_kept() {
+        let (mut w, _, me) = aimed_world();
+        assert_eq!(check(&mut w, Some((me, ABILITY))), (None, Some((me, ABILITY))));
+    }
+
+    /// 0x00711EC3-0x00711EC7: an aim whose caster is not the controlled creature ends, the standard cursor set, though the
+    /// caster could use the ability.
+    #[test]
+    fn check_targeting_0x00711e80_a_caster_not_controlled_ends_the_aim() {
+        let (mut w, area, _) = aimed_world();
+        let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        assert_eq!(
+            check(&mut w, Some((other, ABILITY))),
+            (Some(crate::input::cursor::STANDARD), None)
+        );
+    }
+
+    /// 0x00711EA7, 0x00711EB3: with no controlled creature (-1) the aim of a real caster ends.
+    #[test]
+    fn check_targeting_0x00711e80_no_controlled_creature_ends_the_aim() {
+        let (mut w, _, me) = aimed_world();
+        w.party_state.selection.clear();
+        assert_eq!(
+            check(&mut w, Some((me, ABILITY))),
+            (Some(crate::input::cursor::STANDARD), None)
+        );
+    }
+
+    /// 0x00711EDF: a caster `GetCreatureById` does not find ends the aim.
+    #[test]
+    fn check_targeting_0x00711e80_a_caster_that_is_gone_ends_the_aim() {
+        let (mut w, _, _) = aimed_world();
+        let gone = w.ids().into_iter().max().unwrap() + 1;
+        assert_eq!(
+            check(&mut w, Some((gone, ABILITY))),
+            (Some(crate::input::cursor::STANDARD), None)
+        );
+    }
+
+    /// 0x00711F00-0x00711F05: the controlled caster's aim ends once `CanUseAbility` refuses it (here its cooldown), and is
+    /// kept again once the cooldown is over.
+    #[test]
+    fn check_targeting_0x00711e80_an_ability_the_caster_cannot_use_ends_the_aim() {
+        let (mut w, _, me) = aimed_world();
+        cool(&mut w, me, ABILITY, "");
+        assert_eq!(
+            check(&mut w, Some((me, ABILITY))),
+            (Some(crate::input::cursor::STANDARD), None)
+        );
+        w.now = 7.0;
+        assert_eq!(check(&mut w, Some((me, ABILITY))), (None, Some((me, ABILITY))));
+    }
+
+    /// 0x00711EF2: `CanUseAbility` is asked with no tag, so a cooldown of the ability under a tag does not end the aim.
+    #[test]
+    fn check_targeting_0x00711e80_asks_under_no_tag() {
+        let (mut w, _, me) = aimed_world();
+        cool(&mut w, me, ABILITY, "an_item");
+        assert_eq!(check(&mut w, Some((me, ABILITY))), (None, Some((me, ABILITY))));
+        cool(&mut w, me, ABILITY + 1, "");
+        assert_eq!(
+            check(&mut w, Some((me, ABILITY))),
+            (None, Some((me, ABILITY))),
+            "another ability's cooldown"
+        );
     }
 }
