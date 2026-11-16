@@ -2,7 +2,7 @@
 
 use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH, get_plot_summary};
 use super::plot_actions::PlotActions;
-use super::shapes::{CONE_WIDEST, foot_on_segment, in_cone_2d, in_shape};
+use super::shapes::{CONE_WIDEST, foot_on_segment, in_cone_2d, in_shape, touches_edge};
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE, STEALTH_RADIUS};
 use super::*;
 use crate::combat::perception::rebuild_creature_trees;
@@ -2222,6 +2222,76 @@ fn foot_on_segment_of_no_length_is_on_with_no_distance() {
         Vec3::new(1.0, 1.0, 1.0),
     );
     assert!(on && squared.is_nan());
+}
+
+/// 0x004EB240 (0x004EB2C1, 0x004EB2D4): either end strictly inside the circle is enough. The foot of the origin falls off
+/// this segment (behind its near end), so the end alone decides, in either order.
+#[test]
+fn segment_meets_circle_an_end_inside_meets() {
+    let (near, far) = (Vec3::new(0.5, 0.0, 0.0), Vec3::new(5.0, 5.0, 0.0));
+    assert!(touches_edge(near, far, Vec3::ZERO, 1.0));
+    assert!(touches_edge(far, near, Vec3::ZERO, 1.0));
+}
+
+/// 0x004EB240: an end exactly on the circle is not inside (`<` at 0x004EB2C1 and 0x004EB2D4), and with the foot off the
+/// segment nothing else meets; a radius just over takes it.
+#[test]
+fn segment_meets_circle_an_end_on_the_circle_alone_does_not_meet() {
+    let (on, far) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0));
+    assert!(!touches_edge(on, far, Vec3::ZERO, 1.0));
+    assert!(!touches_edge(far, on, Vec3::ZERO, 1.0));
+    assert!(touches_edge(on, far, Vec3::ZERO, 1.0001));
+}
+
+/// 0x004EB2FA to 0x004EB315: both ends outside, the foot on the segment at most the radius away meets: a tangent at exactly
+/// the radius does, a radius just short or a segment just farther does not.
+#[test]
+fn segment_meets_circle_the_foot_within_the_radius_meets() {
+    let (p, end) = (Vec3::new(-3.0, 1.0, 0.0), Vec3::new(3.0, 1.0, 0.0));
+    assert!(touches_edge(p, end, Vec3::ZERO, 1.0));
+    assert!(touches_edge(p, end, Vec3::ZERO, 1.5));
+    assert!(!touches_edge(p, end, Vec3::ZERO, 0.999));
+    assert!(!touches_edge(
+        Vec3::new(-3.0, 1.01, 0.0),
+        Vec3::new(3.0, 1.01, 0.0),
+        Vec3::ZERO,
+        1.0
+    ));
+}
+
+/// 0x004EB317: both ends outside and the foot off the segment is false, though the segment's line runs through the circle.
+#[test]
+fn segment_meets_circle_a_foot_off_the_segment_does_not_meet() {
+    let (p, end) = (Vec3::new(2.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0));
+    assert!(!touches_edge(p, end, Vec3::ZERO, 1.5));
+    assert!(!touches_edge(end, p, Vec3::ZERO, 1.5));
+    // The same line through the circle, now spanning it: the foot is on it.
+    assert!(touches_edge(Vec3::new(-5.0, 0.0, 0.0), end, Vec3::ZERO, 1.5));
+}
+
+/// 0x004EB26E to 0x004EB2AF: the ends' distances read x and y alone, so an end far above or below the centre, on the ground
+/// within the radius, is inside.
+#[test]
+fn segment_meets_circle_an_ends_height_is_not_read() {
+    let far = Vec3::new(5.0, 5.0, 0.0);
+    for z in [-100.0, 0.0, 100.0] {
+        assert!(touches_edge(Vec3::new(0.5, 0.0, z), far, Vec3::ZERO, 1.0), "{z}");
+        assert!(
+            !touches_edge(Vec3::new(1.5, 0.0, z), far, Vec3::new(0.0, 0.0, z), 1.0),
+            "{z}"
+        );
+    }
+}
+
+/// 0x004EB2C1, 0x004EB2D7, 0x004EB315: every compare is false on unordered. A NaN centre or radius meets nothing, and a
+/// segment through the circle with a NaN end (the other end outside) does not meet: its foot is off (0x004EAF10).
+#[test]
+fn segment_meets_circle_nan_meets_nothing() {
+    let (p, end) = (Vec3::new(-3.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0));
+    assert!(touches_edge(p, end, Vec3::ZERO, 1.0));
+    assert!(!touches_edge(p, end, Vec3::new(f32::NAN, 0.0, 0.0), 1.0));
+    assert!(!touches_edge(p, end, Vec3::ZERO, f32::NAN));
+    assert!(!touches_edge(Vec3::new(f32::NAN, 0.0, 0.0), end, Vec3::ZERO, 1.0));
 }
 
 /// 0x004EB3B0 through 0x004EB240 to 0x004EAF10: a cone's edges are at the apex's height, so an object's height adds nothing
