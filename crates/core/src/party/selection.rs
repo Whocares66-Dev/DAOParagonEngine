@@ -1207,6 +1207,38 @@ mod tests {
         assert_eq!(drag_select_corners(start, cursor), ([100, 20], [104, 50]));
         assert_eq!(drag_select_corners([10, 90], [60, 30]), ([10, 30], [60, 90]));
         assert_eq!(drag_select_corners([60, 30], [10, 90]), ([10, 30], [60, 90]));
+        // Through the caller: the frame that begins shows the box between the two points, and rebuilds no list
+        // (0x00712599 jumps past 0x007125B7), a member inside it or not.
+        let (mut w, hero, ..) = party_of_three();
+        let points = [(hero, [102, 30])];
+        let mut d = DragSelect::default();
+        assert_eq!(d.update_drag_select(&mut w, true, start, false, seen_at(&points)), None);
+        assert_eq!(
+            d.update_drag_select(&mut w, true, cursor, false, seen_at(&points)),
+            Some(([100, 20], [104, 50]))
+        );
+        assert!(d.dragging());
+        assert!(d.inside().is_empty());
+    }
+
+    /// The dragging flag set (0x0070BDB5) holds while the hold lasts, the cursor back at the start or not: only the
+    /// release clears it (0x00712613).
+    #[test]
+    fn begin_drag_select_0x0070bdb0_drag_holds_until_the_release() {
+        let (mut w, ..) = party_of_three();
+        let mut d = DragSelect::default();
+        d.update_drag_select(&mut w, true, [100, 50], false, |_| None);
+        assert!(!d.dragging());
+        d.update_drag_select(&mut w, true, [104, 50], false, |_| None);
+        assert!(d.dragging());
+        assert!(!begin_drag_select([100, 50], [100, 50]));
+        assert_eq!(
+            d.update_drag_select(&mut w, true, [100, 50], false, |_| None),
+            Some(([100, 50], [100, 50]))
+        );
+        assert!(d.dragging());
+        assert_eq!(d.update_drag_select(&mut w, false, [100, 50], false, |_| None), None);
+        assert!(!d.dragging());
     }
 
     /// The box the drag begins holds what `RebuildDragSelection` (0x007121E0) takes between the same two points.
