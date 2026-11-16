@@ -54,11 +54,31 @@ pub fn choose_lightmap<'a>(
             None => declared(""),
         };
     }
-    // An empty id is not given to the object (0x005733A6): the node keeps its instantiation's empty variant.
-    if instance_id.is_empty() {
-        declared("")
+    // An empty id is not given to the object (0x005733A6), and a node told it but binding nothing for it: either way the
+    // node keeps its instantiation's empty variant.
+    match apply_texture_variant(instance_id, mmhid) {
+        Some(infix) => declared(&infix),
+        None => declared(""),
+    }
+}
+
+/// `GraphicsStructures::ObjectNodeMesh::ApplyTextureVariant` (0x0055AB10): the infix a mesh node told its object's
+/// texture variant (`variant`, the object's wide string the node reads through its object, +0x154 then +0x160) binds
+/// its declared textures with ([`apply_declared_textures`]), its `name` (+0x130) the node's. An object with no variant
+/// binds them with the empty infix (the size test at 0x0055AB47, `JNZ` 0x0055AB55, `g_emptyString` at 0x0055AB57); else
+/// the variant + the node's name (`std::operator+` 0x0055AB90), and `None`, nothing bound, for a node with no name (the
+/// `JBE` at 0x0055AB7C): it keeps what it held.
+///
+/// Left as the compiler's: the `JBE` at 0x0055AB73, after the `JNZ` on the same test, which no size takes. Left to the
+/// caller: a node with no material instance (+0x150, the `JZ` at 0x0055AB3F) binds nothing, as a node whose material
+/// object declares no texture does.
+pub fn apply_texture_variant(variant: &str, name: &str) -> Option<String> {
+    if variant.is_empty() {
+        Some(String::new())
+    } else if name.is_empty() {
+        None
     } else {
-        declared(&format!("{instance_id}{mmhid}"))
+        Some(format!("{variant}{name}"))
     }
 }
 
@@ -229,6 +249,40 @@ mod tests {
             choose_lightmap([], "", "_a", &both),
             Some(Lightmap::Variant("two".into()))
         );
+    }
+
+    /// An object with no variant (size 0, JNZ 0x0055AB55 not taken) binds with the empty infix (0x0055AB57), the
+    /// node's name, empty or not, unread.
+    #[test]
+    fn apply_texture_variant_0x0055ab10_no_variant_binds_the_empty_infix() {
+        assert_eq!(apply_texture_variant("", "_a"), Some(String::new()));
+        assert_eq!(apply_texture_variant("", ""), Some(String::new()));
+    }
+
+    /// A variant binds with the variant then the node's name (`std::operator+` 0x0055AB90, +0x160 then +0x130).
+    #[test]
+    fn apply_texture_variant_0x0055ab10_a_variant_binds_variant_then_name() {
+        assert_eq!(apply_texture_variant("Inst_0", "_a"), Some("Inst_0_a".into()));
+    }
+
+    /// A variant and a node with no name bind nothing (JBE 0x0055AB7C): `ApplyDeclaredTextures` is not called.
+    #[test]
+    fn apply_texture_variant_0x0055ab10_a_node_with_no_name_binds_nothing() {
+        assert_eq!(apply_texture_variant("Inst_0", ""), None);
+    }
+
+    /// The two are joined as they are: no separator, case kept.
+    #[test]
+    fn apply_texture_variant_0x0055ab10_joins_as_given() {
+        assert_eq!(apply_texture_variant("AbC", "dEf"), Some("AbCdEf".into()));
+        assert_eq!(apply_texture_variant("a b", " c"), Some("a b c".into()));
+    }
+
+    /// A node with no name under a variant keeps what its instantiation bound (the empty variant, 0x0057D23E): the
+    /// substitute, not a file named from the id alone.
+    #[test]
+    fn apply_texture_variant_0x0055ab10_a_nameless_node_keeps_its_instantiations_lightmap() {
+        assert_eq!(choose_lightmap([], "Inst_0", "", &[lm()]), kept());
     }
 
     /// `SetVector4ArrayParameter` 0x004F4780: the instance's array is made as long as the object's, whose further vectors
