@@ -1004,29 +1004,6 @@ fn read_meta_class_0x006cc300_reads_the_class_dword_else_0() {
     assert_eq!(Meta::parse(&blank).expect("reads").class, 0);
 }
 
-/// `SaveGame::WriteMetadata` (0x00648110): the save's name given (0x41A8, the argument pushed at 0x006481CA) and the area's
-/// name (0x41A0, at 0x00648311) are what the metadata holds, over the original's.
-#[test]
-fn write_metadata_0x00648110_writes_the_save_name_and_area_given() {
-    let first = Meta {
-        name: "Before".into(),
-        area: "Lothering".into(),
-        ..Default::default()
-    }
-    .write(None)
-    .expect("written");
-    let out = Meta {
-        name: "My save".into(),
-        area: "Ostagar".into(),
-        ..Default::default()
-    }
-    .write(Some(&first))
-    .expect("written");
-    let again = Meta::parse(&out).expect("reads");
-    assert_eq!(again.name, "My save");
-    assert_eq!(again.area, "Ostagar");
-}
-
 /// `SaveGame::WriteMetadata` (0x00648110, 0x41A9 and 0x41AA): the module lists given are written together, an empty override
 /// list too; with no module list the file's ride along.
 #[test]

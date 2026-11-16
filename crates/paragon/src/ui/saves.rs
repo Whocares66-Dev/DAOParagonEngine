@@ -831,14 +831,14 @@ fn delete_own_slot(load: &str) {
 
 /// An own save's sidecar written, for the save named `name` (the file's stem as `capture::save_file` makes it): what the
 /// load list shows of it, as the engine's `.das.met` holds it (0x00648110: the character 16807, the save's name 16808, the
-/// area 16800; the time played, the level, the class, the race 16805, the gender 16804 and the background 16806 by
-/// [`paragon_core::panels::saves::write_metadata`]), the area's name being the one the screens show.
+/// area 16800, the time played, the level and the class; the race 16805 by `GetRacialType`, the gender 16804 by the
+/// appearance's, the background 16806 by property 37, 0x0071AFB0), the area's name being the one the screens show.
 pub fn write_meta(world: &World, name: &str, save_name: String) {
     let Some(script) = world.get_resource::<ScriptWorld>() else {
         return;
     };
-    // The sidecar keeps the name as typed (`hero_raw_name`), not the metadata's character text.
-    let hero = paragon_core::panels::saves::write_metadata(&script.0, |_| None);
+    let w = &script.0;
+    let h = w.hero();
     let area = world
         .get_resource::<crate::ui::gui::SharedTree>()
         .map(|t| t.0.lock().unwrap().area.clone())
@@ -847,13 +847,13 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
         name: save_name,
         hero: hero_raw_name(script),
         area,
-        seconds: hero.seconds_played,
+        seconds: w.play_time() as i32,
         saved_at: unix_of(std::time::SystemTime::now()),
-        class_id: hero.class,
-        level: hero.level,
-        race: hero.race,
-        gender: hero.gender,
-        background: hero.background,
+        class_id: paragon_core::property(w, h, 27, 1) as i32,
+        level: paragon_core::property(w, h, 15, 1) as i32,
+        race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
+        gender: w.get(h).and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
+        background: paragon_core::property(w, h, 37, 1) as i32,
     };
     if let Ok(json) = serde_json::to_vec(&meta) {
         let _ = std::fs::write(meta_path(&file_stem(name)), json);

@@ -360,19 +360,30 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
 
 use paragon_core::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
 
-/// What the load list shows of the running game (the engine's `.das.met`, 0x00648110): the hero's fields by
-/// [`paragon_core::panels::saves::write_metadata`] (the character, the time played, the level, the class and background
-/// by their bases, the race and gender; `ui/saves.rs` `write_meta` keeps the same for Paragon's own), the area's name.
+/// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name, the
+/// class by property 27, the level by 15, the race and gender of the hero, the background by 37; `ui/saves.rs`
+/// `write_meta` keeps the same for Paragon's own).
 ///
-/// The module list and the override list are the hero's own with the
+/// The hero's name is the text of its name LocString (+0xD4; `GetText`, called at 0x006481A4): the name a script or the player gave it,
+/// else its string id's text, empty where it has neither. The module list and the override list are the hero's own with the
 /// module being played added (`GetModuleListWithCurrent` called at 0x00648225, `GetModuleOverrideListWithCurrent` at 0x00648267; [`paragon_core::panels::saves`]).
-/// The story (0x407F) is the text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330), the string id
-/// Paragon holds as `interface.story_text`; the shim's metadata writer (`dl_save_meta_write`) takes no story, so the file's
-/// rides along.
+/// The story (0x407F) is the text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330); what sets that
+/// LocString has no reading yet (listed for a sweep), so Paragon gives no story and the file's rides along.
 fn meta_of(world: &World, save: &Save) -> Meta {
     let script = world.resource::<crate::scripting::ScriptWorld>();
-    let talks = world.get_resource::<crate::conversation::dialogue::Talks>();
-    let hero = paragon_core::panels::saves::write_metadata(&script.0, |id| talks.and_then(|t| t.string(id)));
+    let w = &script.0;
+    let h = w.hero();
+    let character = w
+        .get(h)
+        .map(|o| {
+            o.strings.get("name").cloned().unwrap_or_else(|| {
+                let id = o.state.get("name_strref").copied().filter(|id| *id > 0);
+                id.zip(world.get_resource::<crate::conversation::dialogue::Talks>())
+                    .and_then(|(id, talks)| talks.string(id as u32))
+                    .unwrap_or_default()
+            })
+        })
+        .unwrap_or_default();
     let (modules, module_overrides) = module_lists(world, save);
     #[cfg(feature = "gui")]
     let area = world
@@ -383,14 +394,14 @@ fn meta_of(world: &World, save: &Save) -> Meta {
     let area = String::new();
     Meta {
         area,
-        character: hero.character,
+        character,
         name: String::new(),
-        seconds_played: hero.seconds_played,
-        level: hero.level,
-        class: hero.class,
-        gender: hero.gender,
-        race: hero.race,
-        background: hero.background,
+        seconds_played: w.play_time() as i32,
+        level: paragon_core::property(w, h, 15, 1) as i32,
+        class: paragon_core::property(w, h, 27, 1) as i32,
+        gender: w.get(h).and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
+        race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
+        background: paragon_core::property(w, h, 37, 1) as i32,
         // Not written: the file's own rides along (dl_save_meta_write).
         story: String::new(),
         modules,
