@@ -81,6 +81,25 @@ pub struct LevelLights {
 }
 
 impl LevelLights {
+    /// A level lit by figure lamps alone, with no probe, sun or room list: what a test of the figures' light choice
+    /// stands its meshes in.
+    #[cfg(test)]
+    pub(crate) fn of_fills(fills: Vec<LevelLamp>, limits: LightLimits) -> Self {
+        Self {
+            lamps: Vec::new(),
+            probes: Vec::new(),
+            fills,
+            light_vis: HashMap::default(),
+            shadow_rooms: HashMap::default(),
+            sun_occluded_char: false,
+            sun_subsets: Vec::new(),
+            sun_char: None,
+            probe_cubes: Vec::new(),
+            black_cube: Handle::default(),
+            limits,
+        }
+    }
+
     /// A lamp of the level by its index.
     pub(crate) fn lamp(&self, i: usize) -> Option<&LevelLamp> {
         self.lamps.get(i)

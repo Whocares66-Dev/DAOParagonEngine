@@ -517,6 +517,124 @@ mod tests {
         assert_eq!(held, [0, 1, 2]);
     }
 
+    /// A level of one figure lamp beside the origin, its root, and the frame's choice as `Renderer::DrawVisible`
+    /// (0x0045BDB0) runs it: no device, no window.
+    fn level() -> App {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<LightLayout>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .insert_resource(LevelLights::of_fills(
+                vec![lamp(0, 10.0, 1.0)],
+                paragon_core::light_group::apply_quality(1),
+            ))
+            .add_systems(Update, light_figures);
+        app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
+        app
+    }
+
+    /// A figure's mesh at the origin, in the camera's visible list or out of it.
+    fn mesh(app: &mut App, seen: ViewVisibility) -> Entity {
+        app.world_mut()
+            .spawn((
+                Player,
+                Transform::default(),
+                GlobalTransform::default(),
+                PathMaterials {
+                    vanilla: Vanilla::Character(Handle::default()),
+                    instance: None,
+                },
+                Aabb::from_min_max(Vec3::splat(-0.5), Vec3::splat(0.5)),
+                seen,
+            ))
+            .id()
+    }
+
+    /// One frame of `seconds`.
+    fn frame(app: &mut App, seconds: f32) {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(seconds));
+        app.update();
+    }
+
+    /// The static lights a mesh's state holds, none where it has never chosen.
+    fn held(app: &App, mesh: Entity) -> Option<Vec<paragon_core::light_group::Slot>> {
+        app.world()
+            .get::<FigureLit>(mesh)
+            .map(|lit| lit.statics.slots().to_vec())
+    }
+
+    /// 0x0045BE60-0x0045BE71: each renderable of the visible list gets `ChooseLightsOf` (0x004654E0), every one of them.
+    #[test]
+    fn draw_visible_0x0045bdb0_chooses_lights_for_each_visible_renderable() {
+        let mut app = level();
+        let meshes = [
+            mesh(&mut app, ViewVisibility::VISIBLE),
+            mesh(&mut app, ViewVisibility::VISIBLE),
+        ];
+        frame(&mut app, 0.0);
+        for mesh in meshes {
+            let slots = held(&app, mesh).expect("chosen");
+            assert_eq!(slots.iter().map(|slot| slot.id).collect::<Vec<_>>(), [0]);
+        }
+    }
+
+    /// The loop's only source is the visible list: a renderable out of it gets no choice, beside one in it that does,
+    /// and a state it holds stays as it was however long it is hidden, its fades not run.
+    #[test]
+    fn draw_visible_0x0045bdb0_leaves_a_hidden_renderable_lights_as_they_were() {
+        use paragon_core::light_group::Fade;
+        let mut app = level();
+        let seen = mesh(&mut app, ViewVisibility::VISIBLE);
+        let never = mesh(&mut app, ViewVisibility::HIDDEN);
+        frame(&mut app, 0.0);
+        let before = held(&app, seen).expect("chosen");
+        assert_eq!(before[0].weight(), 1.0);
+        assert!(held(&app, never).is_none());
+        // The lamp goes out of reach while the mesh is hidden: nothing chooses for it, so it still holds the lamp in full.
+        app.world_mut().resource_mut::<LevelLights>().fills[0].at = Vec3::new(1000.0, 0.0, 0.0);
+        *app.world_mut().get_mut::<ViewVisibility>(seen).unwrap() = ViewVisibility::HIDDEN;
+        frame(&mut app, 0.1);
+        frame(&mut app, 0.1);
+        assert_eq!(held(&app, seen).unwrap(), before);
+        assert!(held(&app, never).is_none());
+        // Seen again, it chooses again: the lamp starts its fade out only now.
+        *app.world_mut().get_mut::<ViewVisibility>(seen).unwrap() = ViewVisibility::VISIBLE;
+        frame(&mut app, 0.1 / FADE_RATE);
+        let after = held(&app, seen).unwrap();
+        assert_eq!(after[0].fade, Fade::Out);
+        assert!(after[0].weight() > 0.0);
+    }
+
+    /// The choice follows the camera's set (0x0045BE3D) and comes before the draw (0x0045BE8E): a renderable that comes
+    /// into the visible list is chosen for in that very frame, at once in full (its state's first choice).
+    #[test]
+    fn draw_visible_0x0045bdb0_chooses_in_the_frame_a_renderable_becomes_visible() {
+        let mut app = level();
+        let mesh = mesh(&mut app, ViewVisibility::HIDDEN);
+        frame(&mut app, 0.1);
+        assert!(held(&app, mesh).is_none());
+        *app.world_mut().get_mut::<ViewVisibility>(mesh).unwrap() = ViewVisibility::VISIBLE;
+        frame(&mut app, 0.1);
+        let slots = held(&app, mesh).expect("chosen");
+        assert_eq!((slots[0].id, slots[0].weight()), (0, 1.0));
+    }
+
+    /// 0x0045BE57-0x0045BE5B: with an empty visible list the loop is passed over and nothing is chosen for.
+    #[test]
+    fn draw_visible_0x0045bdb0_an_empty_visible_list_chooses_nothing() {
+        let mut app = level();
+        let meshes = [
+            mesh(&mut app, ViewVisibility::HIDDEN),
+            mesh(&mut app, ViewVisibility::HIDDEN),
+        ];
+        frame(&mut app, 0.1);
+        for mesh in meshes {
+            assert!(held(&app, mesh).is_none());
+        }
+    }
+
     use crate::render::material::{DaoCharacterParams, PointLight};
 
     fn light(x: f32, reach: f32, colour: Vec3) -> PointLight {
