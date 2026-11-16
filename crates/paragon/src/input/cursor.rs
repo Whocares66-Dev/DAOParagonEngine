@@ -51,8 +51,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
-use paragon_core::GameMode;
-use paragon_core::input::cursor::{Early, Idle, early, read_cur};
+use paragon_core::input::cursor::{Early, Idle, ModeCursor, early, read_cur, update_cursor_shape};
 use paragon_core::input::cursor::{STANDARD, set_cursor};
 use std::collections::HashMap;
 
@@ -252,7 +251,8 @@ fn choose(
     // else watches: it is not a change of the world.
     let w = &mut world.bypass_change_detection().0;
     // What the mode gives `GUISystem::SetCursor` (None: nothing this frame).
-    let request: Option<Request> = if w.interface.game_mode.is_explore_or_combat() {
+    let shape = update_cursor_shape(w.interface.game_mode);
+    let request: Option<Request> = if shape == ModeCursor::Pick {
         // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
         let panning = (mouse.pressed(MouseButton::Middle)
             && camera.as_ref().is_some_and(|c| c.is_on() && c.is_tactical_view()))
@@ -292,10 +292,7 @@ fn choose(
                 }),
             },
         )
-    } else if matches!(
-        w.interface.game_mode,
-        GameMode::Dialog | GameMode::Cutscene | GameMode::Movie
-    ) {
+    } else if shape == ModeCursor::Idle {
         // 0x0068CD50: the idle cursor, set directly.
         // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups' gate.
         // Each mode entered seeded its own (`GameMode::Enter` 0x00694AE0).

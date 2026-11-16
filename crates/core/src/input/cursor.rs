@@ -130,6 +130,31 @@ pub fn early(panning: Option<bool>, over: bool, object: bool, aiming: bool) -> E
     Early::Pick
 }
 
+/// Which cursor a mode's `UpdateCursorShape` (its slot 0x70) asks for each frame.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum ModeCursor {
+    /// `GameModeExplore`'s (0x0070F600, `GameModeCombat` inheriting it): chosen by what is under the pointer ([`early`]).
+    Pick,
+    /// `GameModeDialog`'s (0x0068CD50, a conversation's, a cutscene's and a movie's): the idle cursor ([`Idle`]).
+    Idle,
+    /// The base `GameMode::UpdateCursorShape` (0x00694800): the empty name (0x00ADEF14) to `GUISystem::SetCursor`
+    /// (slot 0x110, 0x00523960), so the interface's own cursor ([`set_cursor`]), whatever is under the pointer and
+    /// whatever the frame's time.
+    Interface,
+}
+
+/// `GameMode::UpdateCursorShape` (0x00694800) and its overrides: the cursor `mode` asks for. The base's is every mode
+/// that does not override it: the loading, GUI, character creation, party picker, fixed, fly-camera, dead and start-menu
+/// modes.
+pub fn update_cursor_shape(mode: crate::GameMode) -> ModeCursor {
+    use crate::GameMode;
+    match mode {
+        GameMode::Explore | GameMode::Combat => ModeCursor::Pick,
+        GameMode::Dialog | GameMode::Cutscene | GameMode::Movie => ModeCursor::Idle,
+        _ => ModeCursor::Interface,
+    }
+}
+
 /// `GameMode::UpdateIdleCursor` (0x00694880), the cursor of a conversation, a cutscene and a movie (their slot 0x70 is
 /// `GameModeDialog`'s 0x0068CD50): "standard" on each frame the pointer is not where it was, "hidden_cursor" each frame
 /// once it has not moved for over 3 s, set directly, not through the interface's default. Each mode's own (+0x74..+0x7C of its
@@ -374,6 +399,55 @@ mod tests {
         assert_eq!(idle.update(1, (1, 0), 1.0), None);
         assert_eq!(idle.update(1, (1, 0), 2.0), None);
         assert_eq!(idle.update(1, (1, 0), 0.5), Some("hidden_cursor"));
+    }
+
+    /// `GameMode::UpdateCursorShape` (0x00694800) is the cursor of every mode that does not override it: the dead, GUI,
+    /// fly-camera, fixed, start-menu, loading, character creation and party picker modes ask for the empty name, so
+    /// `GUISystem::SetCursor` (0x00523960) shows the interface's own cursor.
+    #[test]
+    fn update_cursor_shape_0x00694800_asks_the_base_modes_for_the_interface_cursor() {
+        use crate::GameMode;
+        for mode in [
+            GameMode::Dead,
+            GameMode::Gui,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+            GameMode::Pregame,
+            GameMode::Loading,
+            GameMode::CharGen,
+            GameMode::PartyPicker,
+        ] {
+            assert_eq!(update_cursor_shape(mode), ModeCursor::Interface, "{mode:?}");
+        }
+        assert_eq!(set_cursor("", STANDARD), STANDARD);
+        assert_eq!(set_cursor("", "ibeam"), "ibeam");
+    }
+
+    /// The modes that override slot 0x70 do not take the base's empty name: explore and combat pick by what is under the
+    /// pointer (0x0070F600), a conversation, a cutscene and a movie have the idle cursor (0x0068CD50).
+    #[test]
+    fn update_cursor_shape_0x00694800_is_overridden_by_explore_combat_and_the_idle_modes() {
+        use crate::GameMode;
+        assert_eq!(update_cursor_shape(GameMode::Explore), ModeCursor::Pick);
+        assert_eq!(update_cursor_shape(GameMode::Combat), ModeCursor::Pick);
+        for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Movie] {
+            assert_eq!(update_cursor_shape(mode), ModeCursor::Idle, "{mode:?}");
+        }
+    }
+
+    /// `GameMode::UpdateCursorShape` (0x00694800) reads nothing but the mode: its answer takes no pointer, button or dt
+    /// (the float argument is popped unread, 0x00694873), so a base mode asks for the empty name on every frame alike,
+    /// and the name reaching the platform is only ever the interface's own cursor of that frame.
+    #[test]
+    fn update_cursor_shape_0x00694800_asks_the_same_every_frame() {
+        use crate::GameMode;
+        let first = update_cursor_shape(GameMode::Gui);
+        for _ in 0..3 {
+            assert_eq!(update_cursor_shape(GameMode::Gui), first);
+        }
+        for interface in [STANDARD, "hand", "hand2"] {
+            assert_eq!(set_cursor("", interface), interface);
+        }
     }
 
     /// A 2 x 2 8-bit cursor file: palette black and white, the top-left pixel masked, hotspot (1, 0).
