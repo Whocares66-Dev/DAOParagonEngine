@@ -812,6 +812,27 @@ mod tests {
         assert!(!instance_draws(false));
     }
 
+    /// MaterialObjectManager::GetDefaultMaterialName 0x004F6F30: the global it returns (0x00C30918) holds
+    /// "Default_Miss01.mao", the string 0x00AF2B98 the static init 0x00ACF000 copies in.
+    #[test]
+    fn get_default_material_name_0x004f6f30_is_default_miss01() {
+        assert_eq!(DEFAULT_MATERIAL_OBJECT, "Default_Miss01.mao");
+    }
+
+    /// MaterialObjectManager::GetDefaultMaterialName 0x004F6F30: one name for every caller. SetMaterialObject
+    /// 0x004F49B0 replaces any invalid object by it. When GetObject 0x004F78E0 asks again for it, `Load` 0x004F72D0
+    /// looks for the name as it is, since it already ends in ".mao" (with ".xml" first).
+    #[test]
+    fn get_default_material_name_0x004f6f30_is_one_name_for_every_caller() {
+        for name in ["a.mao", "b", "Default_Miss01.mao"] {
+            assert_eq!(set_material_object(name, false), DEFAULT_MATERIAL_OBJECT);
+        }
+        assert_eq!(
+            material_object_resource(DEFAULT_MATERIAL_OBJECT, |n| n == DEFAULT_MATERIAL_OBJECT).as_deref(),
+            Some(DEFAULT_MATERIAL_OBJECT)
+        );
+    }
+
     /// Fixture: the declarations of (name, resource) pairs, made as `AddTextureRequest` 0x00500DF0 makes them while
     /// rendering, with "missing" as the missing texture.
     fn declared(pairs: &[(&str, &str)]) -> Vec<TextureRequest> {
