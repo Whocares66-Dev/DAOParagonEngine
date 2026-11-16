@@ -39,10 +39,10 @@ const FULL_WEIGHT: f32 = 1.0;
 
 impl Lamp {
     /// An effect light as `LightState::Fill` (0x0046B260, 0x0046B451-0x0046B4E2) gives it to a mesh's dynamic registers:
-    /// `ObjectNodeLight::Color` (0x0053CD90: the colour, times the effect's tint where the light takes it) with its rgb
-    /// times flicker, intensity and weight (`register_colour`), its w as it is (0x0046B4DE).
+    /// `ObjectNodeLight::Color` (0x0053CD90, core's `LightSim::color`) with its rgb times flicker, intensity and weight
+    /// (`register_colour`), its w as it is (0x0046B4DE).
     pub(crate) fn of(light: &LightSim, marked: bool, at: Vec3, flicker: f32) -> Self {
-        let colour = Vec4::from_array(light.colour) * Vec4::from_array(light.tint);
+        let colour = Vec4::from_array(light.color());
         Lamp {
             marked,
             at,

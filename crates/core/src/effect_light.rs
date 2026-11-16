@@ -59,6 +59,13 @@ impl LightSim {
         true
     }
 
+    /// `GraphicsStructures::ObjectNodeLight::Color` (0x0053CD90): the colour (+0x1A0 to +0x1AC), each of its four
+    /// times the effect's tint (the owner's +0x2D4 to +0x2E0, 0x0053CDC3) where the light takes it (+0x196, 0x0053CD97);
+    /// a light that takes none has a tint of 1, which gives the colour as stored (0x0053CD99-0x0053CDBD).
+    pub fn color(&self) -> [f32; 4] {
+        std::array::from_fn(|i| self.colour[i] * self.tint[i])
+    }
+
     /// One `Update` of the controller (0x008156E0), made first if the variation is above 0 (0x0055FC08), then the
     /// factor the colour register is multiplied by (1.0 for a steady light).
     pub fn tick(&mut self, dt: f64, seed: &mut crate::random_wave::RandomWaveSeed) -> f32 {
@@ -405,7 +412,7 @@ mod tests {
             1
         }
         fn color(&self) -> crate::math::Vec3 {
-            let c = self.0.colour;
+            let c = self.0.color();
             crate::math::Vec3::new(c[0], c[1], c[2])
         }
         fn room(&self) -> Option<i32> {
@@ -434,6 +441,44 @@ mod tests {
         bound_light.apply_cut(&colour_cut([1.0, 1.0, 1.0]), &[(0, tag::LIGHT_COLOUR)]);
         let score = crate::light_choice::point_light_score(&Scored(&bound_light), at, 0.0);
         assert!((score - 0.1).abs() < 1e-6, "{score}");
+    }
+
+    /// `ObjectNodeLight::Color` (0x0053CD90): a light that takes no tint (+0x196 zero, 0x0053CD97) gives its colour as
+    /// stored, alpha included (0x0053CD99-0x0053CDBD).
+    #[test]
+    fn color_0x0053cd90_untinted_gives_the_colour_as_stored() {
+        let mut light = sim(0.0);
+        light.colour = [0.25, -2.0, 7.5, 0.5];
+        assert_eq!(light.color(), [0.25, -2.0, 7.5, 0.5]);
+    }
+
+    /// `ObjectNodeLight::Color` (0x0053CD90): a light that takes the tint (0x0053CDC3) multiplies each of its four by
+    /// the tint's, alpha too (0x0053CDCF, 0x0053CDE6, 0x0053CDF2, 0x0053CDFE).
+    #[test]
+    fn color_0x0053cd90_tinted_multiplies_every_channel_alpha_too() {
+        let mut light = sim(0.0);
+        light.colour = [1.0, 2.0, 4.0, 0.5];
+        light.tint = [0.5, 0.25, 2.0, 0.5];
+        assert_eq!(light.color(), [0.5, 0.5, 8.0, 0.25]);
+    }
+
+    /// `ObjectNodeLight::Color` (0x0053CD90): channel by channel, unclamped: above 1, zero and negative products stay.
+    #[test]
+    fn color_0x0053cd90_is_per_channel_and_unclamped() {
+        let mut light = sim(0.0);
+        light.colour = [3.0, 1.0, -1.0, 2.0];
+        light.tint = [2.0, 0.0, 3.0, 4.0];
+        assert_eq!(light.color(), [6.0, 0.0, -3.0, 8.0]);
+    }
+
+    /// `ObjectNodeLight::Color` (0x0053CD90) only reads: the light's colour and tint stay.
+    #[test]
+    fn color_0x0053cd90_leaves_colour_and_tint() {
+        let mut light = sim(0.0);
+        light.colour = [0.2, 0.4, 0.6, 0.8];
+        light.tint = [0.5, 0.5, 0.5, 0.5];
+        light.color();
+        assert_eq!((light.colour, light.tint), ([0.2, 0.4, 0.6, 0.8], [0.5; 4]));
     }
 
     /// `SetLightRadius` (0x007D0B80) walks the model's whole light list (0x007D0BA8-0x007D0BEF): every point light, each
