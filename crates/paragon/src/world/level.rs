@@ -148,6 +148,8 @@ impl LevelLights {
             radius,
             room,
             self.limits,
+            paragon_core::light_choice::RENDERABLE_MESH,
+            false,
         );
         ObjectLighting {
             lamps,
@@ -2954,6 +2956,7 @@ fn bevy_space(p: Vec3) -> Vec3 {
 /// the same bounds, to the same. Its dynamic group is
 /// vfx/lights.rs's, its ambient group [`best_ambient`]; the sun share it eases is not kept here, the Static1 material
 /// holding the whole sun.
+#[allow(clippy::too_many_arguments)]
 fn level_choice(
     lamps: &[LevelLamp],
     probes: &[LevelProbe],
@@ -2962,7 +2965,21 @@ fn level_choice(
     radius: f32,
     room: Option<i32>,
     limits: LightLimits,
+    kind: u32,
+    owner_prop: bool,
 ) -> (Vec<usize>, Option<usize>) {
+    // `ChooseLightsOf` (0x004654E0): a level's mesh or cloth carries no moving flag (a figure's meshes are
+    // figure_light.rs's), so it is the level's choice, a prop's where its model's Object has the flag.
+    let owner_flags = if owner_prop {
+        paragon_core::light_choice::OWNER_PROP
+    } else {
+        0
+    };
+    let Some(paragon_core::light_choice::LightsChoice::Level { prop }) =
+        paragon_core::light_choice::choose_lights_of(kind, 0, owner_flags)
+    else {
+        return (Vec::new(), None);
+    };
     // Reach = the lamp's radius + the chunk's MeshBoundsSphere radius (unscaled), the room test of the object's room (its
     // slot +0x6C). The visible-light table only filters CanBeOccluded lamps, which no vanilla layout lamp is.
     let statics = crate::render::figure_light::candidates(lamps, light_vis, centre, radius, room);
@@ -2989,7 +3006,7 @@ fn level_choice(
             colour: paragon_core::math::Vec3::ZERO,
         },
         true,
-        false,
+        prop,
         0.0,
     );
     let mut chosen: Vec<usize> = state.statics.slots().iter().map(|slot| slot.id).collect();
@@ -3585,6 +3602,8 @@ pub fn spawn_level(
                         radius,
                         room_id,
                         limits,
+                        paragon_core::light_choice::RENDERABLE_MESH,
+                        owner_prop,
                     );
                     let lighting = ObjectLighting {
                         lamps,
@@ -3682,6 +3701,8 @@ pub fn spawn_level(
                         (high - low).length() * 0.5,
                         room_id,
                         limits,
+                        paragon_core::light_choice::RENDERABLE_CLOTH,
+                        owner_prop,
                     );
                     let lighting = ObjectLighting {
                         lamps,
@@ -4047,6 +4068,8 @@ pub(crate) fn spawn_stage_set(
                         radius,
                         room_id,
                         limits,
+                        paragon_core::light_choice::RENDERABLE_MESH,
+                        false,
                     );
                     let lighting = ObjectLighting {
                         lamps,

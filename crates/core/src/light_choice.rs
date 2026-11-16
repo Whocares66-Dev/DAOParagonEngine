@@ -406,6 +406,56 @@ pub fn choose_for_level(
     given
 }
 
+/// A mesh node's kind, what a renderable's slot +0x1C answers for it (`CMP EAX, 0x1` at 0x004654F4 in `ChooseLightsOf`
+/// 0x004654E0; the same 1 `Object::SetTextureVariant` 0x005459E0 knows a mesh node by, 0x00545A48).
+pub const RENDERABLE_MESH: u32 = 1;
+/// The third kind of renderable that takes lights (`CMP EAX, 0x8` at 0x004654FE). Which node class answers 8 is not read.
+pub const RENDERABLE_KIND_8: u32 = 8;
+/// A cloth node's kind (`CMP EAX, 0xa` at 0x004654F9; `ObjectNodeCloth::GetKind` 0x00564940 answers it).
+pub const RENDERABLE_CLOTH: u32 = 10;
+/// The renderable's flag (its +0x24) that has it lit as a moving object (`TEST dword ptr [ESI + 0x24], 0x4000` at
+/// 0x00465507): the bit `AnimBase::SetMeshes28` (0x00A61500) knows a model's own meshes by.
+pub const LIT_AS_MOVING: u32 = 0x4000;
+/// The owner object's flag (its slot +0xA4) that makes a level renderable a prop (`TEST EAX, 0x10000` at 0x00465533):
+/// the flag a prop-class mesh gives its object.
+pub const OWNER_PROP: u32 = crate::scene_object::KEEPS_SPHERE;
+
+/// Which of the manager's two choices a renderable's lights are made by this frame ([`choose_lights_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightsChoice {
+    /// `ChooseForLevel` (0x00464310, [`choose_for_level`]) with the level's sun (direction +0xF0, colour +0x100) and
+    /// `prop` as both its last arguments (0x0046554C, 0x0046554D).
+    Level { prop: bool },
+    /// `ChooseForMoving` (0x00464560) with the figures' sun (direction +0xF0, colour +0x110) and no ambient asked for
+    /// (`PUSH 0x0` at 0x00465570).
+    Moving,
+}
+
+/// `LightManagerDefault::ChooseLightsOf` (0x004654E0): the choice that makes a visible renderable's lights, which
+/// `DrawVisible` (0x0045BDB0) asks for each renderable of the visible list (0x0045BE65).
+///
+/// - `kind` is the renderable's slot +0x1C: only a mesh (1), a cloth (10) or kind 8 takes lights; any other is left as it
+///   is (the `JNZ` at 0x00465501).
+/// - `flags` is the renderable's +0x24: with 0x4000 it is lit as a moving object (the `JNZ` at 0x0046550E).
+/// - Else it is lit as the level's, a prop where `owner_flags` (the flags of the object that has it, the owner's slot
+///   +0xA4 on the renderable's slot +0x38) hold 0x10000 (0x00465533).
+///
+/// Left: a renderable with no owner (the null test at 0x00465523), not a prop; every renderable Paragon lights as the
+/// level's is a mesh of a placed model, which is its owner. Left as the compiler's: the two bool arguments pushed as
+/// whole dwords whose upper bytes are stale stack (0x00465544, 0x00465548; `ChooseForLevel` reads the bytes), and the
+/// renderable handed on by the address of its argument slot (0x0046555C, 0x00465580).
+pub fn choose_lights_of(kind: u32, flags: u32, owner_flags: u32) -> Option<LightsChoice> {
+    if !matches!(kind, RENDERABLE_MESH | RENDERABLE_CLOTH | RENDERABLE_KIND_8) {
+        return None;
+    }
+    if flags & LIT_AS_MOVING != 0 {
+        return Some(LightsChoice::Moving);
+    }
+    Some(LightsChoice::Level {
+        prop: owner_flags & OWNER_PROP != 0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1363,5 +1413,113 @@ mod tests {
         layout.mark_layout_changed();
         call(&mut state, layout, lights, &[scored(0, 0.0), scored(1, 1.0)], &[], true);
         assert_eq!(held(&state.statics), [(1, Fade::Full)]);
+    }
+
+    /// 0x004654F4-0x004654F7: a mesh, kind 1, takes lights.
+    #[test]
+    fn choose_lights_of_0x004654e0_a_mesh_takes_lights() {
+        assert_eq!(RENDERABLE_MESH, 1);
+        assert_eq!(
+            choose_lights_of(RENDERABLE_MESH, 0, 0),
+            Some(LightsChoice::Level { prop: false })
+        );
+    }
+
+    /// 0x004654F9-0x004654FC: a cloth, kind 10, takes lights as a mesh does.
+    #[test]
+    fn choose_lights_of_0x004654e0_a_cloth_takes_lights() {
+        assert_eq!(RENDERABLE_CLOTH, 10);
+        assert_eq!(
+            choose_lights_of(RENDERABLE_CLOTH, 0, 0),
+            Some(LightsChoice::Level { prop: false })
+        );
+    }
+
+    /// 0x004654FE: kind 8 takes lights as a mesh does.
+    #[test]
+    fn choose_lights_of_0x004654e0_kind_8_takes_lights() {
+        assert_eq!(RENDERABLE_KIND_8, 8);
+        assert_eq!(
+            choose_lights_of(RENDERABLE_KIND_8, 0, 0),
+            Some(LightsChoice::Level { prop: false })
+        );
+    }
+
+    /// 0x00465501: any other kind gets no choice, whatever its flags or its owner's.
+    #[test]
+    fn choose_lights_of_0x004654e0_any_other_kind_gets_no_choice() {
+        for kind in [0, 2, 3, 4, 5, 6, 7, 9, 11, 0x10, u32::MAX] {
+            for flags in [0, LIT_AS_MOVING, u32::MAX] {
+                for owner in [0, OWNER_PROP, u32::MAX] {
+                    assert_eq!(choose_lights_of(kind, flags, owner), None, "kind {kind}");
+                }
+            }
+        }
+    }
+
+    /// 0x00465507-0x0046550E: flag 0x4000 of the renderable's +0x24 has it chosen for as a moving object, whatever its
+    /// owner's flags and its other bits; every bit but 0x4000 leaves it the level's.
+    #[test]
+    fn choose_lights_of_0x004654e0_flag_0x4000_is_lit_as_moving() {
+        assert_eq!(LIT_AS_MOVING, 0x4000);
+        for kind in [RENDERABLE_MESH, RENDERABLE_CLOTH, RENDERABLE_KIND_8] {
+            for owner in [0, OWNER_PROP, u32::MAX] {
+                assert_eq!(choose_lights_of(kind, 0x4000, owner), Some(LightsChoice::Moving));
+                assert_eq!(choose_lights_of(kind, u32::MAX, owner), Some(LightsChoice::Moving));
+            }
+            assert_eq!(
+                choose_lights_of(kind, !0x4000, 0),
+                Some(LightsChoice::Level { prop: false })
+            );
+        }
+    }
+
+    /// 0x00465533-0x0046553F: without flag 0x4000 it is the level's, a prop exactly where its owner's flags hold
+    /// 0x10000; every other owner bit leaves it no prop.
+    #[test]
+    fn choose_lights_of_0x004654e0_the_owners_flag_0x10000_makes_a_level_prop() {
+        assert_eq!(OWNER_PROP, 0x10000);
+        for kind in [RENDERABLE_MESH, RENDERABLE_CLOTH, RENDERABLE_KIND_8] {
+            assert_eq!(
+                choose_lights_of(kind, 0, 0x10000),
+                Some(LightsChoice::Level { prop: true })
+            );
+            assert_eq!(
+                choose_lights_of(kind, 0, u32::MAX),
+                Some(LightsChoice::Level { prop: true })
+            );
+            assert_eq!(
+                choose_lights_of(kind, 0, !0x10000),
+                Some(LightsChoice::Level { prop: false })
+            );
+        }
+    }
+
+    /// 0x0046554C-0x00465563: the prop answer is what `ChooseForLevel` is handed, so only a renderable whose owner has
+    /// 0x10000 gets its ambient group chosen.
+    #[test]
+    fn choose_lights_of_0x004654e0_hands_choose_for_level_its_prop() {
+        let ambient_of = |owner_flags| {
+            let Some(LightsChoice::Level { prop }) = choose_lights_of(RENDERABLE_MESH, 0, owner_flags) else {
+                panic!("a mesh without 0x4000 is the level's");
+            };
+            let mut state = LevelLight::new(apply_quality(1));
+            choose_for_level(
+                &mut state,
+                LayoutStamp::default(),
+                LightsStamp::default(),
+                LevelCandidates {
+                    ambient: &[scored(0, 1.0)],
+                    ..Default::default()
+                },
+                level_sun(None),
+                true,
+                prop,
+                0.1,
+            );
+            state.ambient.slots().len()
+        };
+        assert_eq!(ambient_of(0), 0);
+        assert_eq!(ambient_of(OWNER_PROP), 1);
     }
 }
