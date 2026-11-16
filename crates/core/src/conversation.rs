@@ -4142,6 +4142,80 @@ mod tests {
         assert_eq!(resolve_object_tag(&world, "HENCHMAN_1", owner, false), Some(follower));
     }
 
+    /// `OWNER` (0x007F2DBF, then `mov eax, [esp+0x50]` at 0x007F2DC8) answers the owner given, whatever it is: a placeable
+    /// owner, or the -1 of no owner, and never a creature tagged `OWNER`.
+    #[test]
+    fn resolve_object_tag_0x007f2d80_owner_answers_the_owner_given() {
+        let (mut world, _, _, decoys) = starts_with_world(&["OWNER"]);
+        let area = world.get(decoys[0]).unwrap().area;
+        let sign = world.add(ObjectType::Placeable, "sign", "s", area, Vec3::ZERO);
+        assert_eq!(resolve_object_tag(&world, "OWNER", sign, false), Some(sign));
+        assert_eq!(
+            resolve_object_tag(&world, "OWNER", crate::OBJECT_INVALID, false),
+            Some(crate::OBJECT_INVALID)
+        );
+    }
+
+    /// `PLAYER` (0x007F2DD8) answers the party's leader (party +0x1E8 at 0x007F2DEC), not a creature tagged `PLAYER` nearer
+    /// the owner.
+    #[test]
+    fn resolve_object_tag_0x007f2d80_player_answers_the_leader() {
+        let (world, owner, _, decoys) = starts_with_world(&[PLAYER_TAG]);
+        let leader = crate::leader(&world);
+        assert_ne!(leader, decoys[0]);
+        assert_eq!(resolve_object_tag(&world, PLAYER_TAG, owner, false), Some(leader));
+    }
+
+    /// `HENCH:<tag>` (0x007F2E70..0x007F2EB3) does not compare the member with the owner: the owner's own tag finds it.
+    #[test]
+    fn resolve_object_tag_0x007f2d80_the_tag_form_does_not_pass_over_the_owner() {
+        let (world, _, follower, _) = starts_with_world(&[]);
+        assert_eq!(
+            resolve_object_tag(&world, "HENCH:follower", follower, false),
+            Some(follower)
+        );
+    }
+
+    /// `HENCH:<tag>` with no member of that tag answers none (0x007F2EDA to `or eax, -1` at 0x007F2EF1), not an object of
+    /// the tag found by nearness.
+    #[test]
+    fn resolve_object_tag_0x007f2d80_the_tag_form_with_no_member_is_none() {
+        let (world, owner, _, _) = starts_with_world(&["stranger"]);
+        assert_eq!(resolve_object_tag(&world, "HENCH:stranger", owner, false), None);
+    }
+
+    /// The index form's number is compared unsigned with the party's size (`cmp eax, edi; jbe` at 0x007F2F56): a negative
+    /// number is past the end, none, not a place counted from the back.
+    #[test]
+    fn resolve_object_tag_0x007f2d80_a_negative_place_is_none() {
+        let (world, owner, _, _) = starts_with_world(&["HENCHMAN_-1"]);
+        assert_eq!(resolve_object_tag(&world, "HENCHMAN_-1", owner, false), None);
+    }
+
+    /// The last branch measures from the owner only where it is a creature, else from the leader (0x007F2F9C, 0x007F2FC2),
+    /// and with neither a creature it answers none (`jz 0x007F2EF1` at 0x007F2FC9), the tag's object notwithstanding.
+    #[test]
+    fn resolve_object_tag_0x007f2d80_with_no_creature_to_measure_from_is_none() {
+        let (mut world, _, _, decoys) = starts_with_world(&["guard"]);
+        let area = world.get(decoys[0]).unwrap().area;
+        let sign = world.add(ObjectType::Placeable, "sign", "s", area, Vec3::ZERO);
+        let leader = crate::leader(&world);
+        world.get_mut(leader).unwrap().area = area;
+        assert_eq!(resolve_object_tag(&world, "guard", sign, false), Some(decoys[0]));
+        world.get_mut(leader).unwrap().kind = ObjectType::Placeable;
+        assert_eq!(resolve_object_tag(&world, "guard", sign, false), None);
+    }
+
+    /// includeInactive is handed to FindNearestByTag (`push [esp+0x54]` at 0x007F2FDA): an inactive creature of the tag is
+    /// found with it, passed over without it.
+    #[test]
+    fn resolve_object_tag_0x007f2d80_passes_include_inactive_on() {
+        let (mut world, owner, _, decoys) = starts_with_world(&["guard"]);
+        world.get_mut(decoys[0]).unwrap().active = false;
+        assert_eq!(resolve_object_tag(&world, "guard", owner, false), None);
+        assert_eq!(resolve_object_tag(&world, "guard", owner, true), Some(decoys[0]));
+    }
+
     /// ApplyLineActiveSwitches (0x007F0620): only a creature is switched (0x007F06EE `test esi, esi; jz skip` after
     /// GetCreatureById), found through the resolver with inactive ones.
     #[test]
