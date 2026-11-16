@@ -1664,6 +1664,34 @@ mod tests {
             [again.eyes.config, again.head.config, again.body.config]
         );
     }
+
+    /// LookAt::GetPartConfig 0x007F6350: part i's settings are row i's (0x00C390E8 + i * 0x34), and LookAt::LookAt (0x006CA690)
+    /// hands 0, 1 and 2 to the eyes', head's and body's controllers (+0x10, +0x54, +0x98).
+    #[test]
+    fn get_part_config_0x007f6350_part_i_takes_row_i() {
+        let config = PartConfig::load_all(&LookAtTable).expect("three rows");
+        for which in [Which::Eyes, Which::Head, Which::Body] {
+            assert_eq!(config[which as usize].rows[0], 10 * which as i32 + 1);
+        }
+        let parts = Parts::new(config, [Some(6.0); 3]);
+        assert_eq!(parts.eyes.config, config[Which::Eyes as usize]);
+        assert_eq!(parts.head.config, config[Which::Head as usize]);
+        assert_eq!(parts.body.config, config[Which::Body as usize]);
+        assert_eq!(parts.head.config.rows, [11, 12, 13]);
+    }
+
+    /// LookAt::GetPartConfig 0x007F6350: EnsureConfigsLoaded (0x007F62F0) runs first, so what a controller is given is the
+    /// loaded settings, PartConfig::Load's (0x007F5C40) radians and cosines, not the table's degrees.
+    #[test]
+    fn get_part_config_0x007f6350_answers_the_loaded_settings() {
+        let parts = Parts::new(PartConfig::load_all(&LookAtTable).expect("three rows"), [Some(6.0); 3]);
+        let body = parts.body.config;
+        assert_eq!(body.max_speed, degrees_to_radians(102.0));
+        assert_eq!(body.min_yaw, degrees_to_radians(-45.0));
+        assert_eq!(body.allowed_yaw, degrees_to_radians(30.0));
+        let half = (f64::from(degrees_to_radians(10.0)) * 0.5) as f32;
+        assert_eq!(body.cos_slow, f64::from(half).cos() as f32);
+    }
     pub(super) const HEAD: usize = 1;
 
     /// The camera's heading and pitch minus the creature's facing, in degrees: nothing under free look or with no rig, nothing at
