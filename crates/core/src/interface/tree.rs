@@ -1804,6 +1804,59 @@ mod tests {
         assert_eq!(tree.selected_char, Some(9));
     }
 
+    /// `HandleMessage_DialogBoxClosedMessage` (0x0060FB50): the box's +0x1FA is cleared on every close (0x0060FB96), so the
+    /// one-box gate lets the next one be shown, and `OnGameModeChanged` no longer sees a box up.
+    #[test]
+    fn handle_message_dialog_box_closed_message_0x0060fb50_clears_the_box_up() {
+        let mut t = Tree {
+            popup: true,
+            ..Default::default()
+        };
+        t.handle_message_dialog_box_closed_message();
+        assert!(!t.popup);
+        let mut ui = crate::interface::Interface::default();
+        ui.popup_up = true;
+        t.report_screens(&mut ui);
+        assert!(!ui.popup_up);
+    }
+
+    /// 0x0060FB6A: PopupLayer (0x1E), which a pending box switched to the GUI mode for, is taken off the full-screen stack.
+    #[test]
+    fn handle_message_dialog_box_closed_message_0x0060fb50_takes_the_popup_layer_off_the_stack() {
+        let mut t = Tree {
+            popup: true,
+            popup_gui: true,
+            ..Default::default()
+        };
+        t.handle_message_dialog_box_closed_message();
+        assert!(!t.popup_gui);
+    }
+
+    /// 0x0060FB71-0x0060FB90: with the layer the stack's one id, the close leaves it empty and the GUI mode is finished:
+    /// nothing is left to hold the mode (no layer, no screen).
+    #[test]
+    fn handle_message_dialog_box_closed_message_0x0060fb50_with_the_stack_left_empty_ends_the_gui_mode() {
+        let mut t = Tree {
+            popup: true,
+            popup_gui: true,
+            ..Default::default()
+        };
+        t.handle_message_dialog_box_closed_message();
+        assert!(!t.popup_gui && !t.any_screen());
+    }
+
+    /// 0x0060FB78 (`JZ`): a box shown over a screen in the GUI mode pushed no layer; the screen stays up, and with it the mode.
+    #[test]
+    fn handle_message_dialog_box_closed_message_0x0060fb50_keeps_the_screens_under_the_box() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::Inventory);
+        t.popup = true;
+        t.handle_message_dialog_box_closed_message();
+        assert!(!t.popup);
+        assert!(t.any_screen());
+        assert_eq!(t.top(), Screen::Inventory);
+    }
+
     /// The start menu counts `GameModePregame.CreditEntryNames` (GetNumMembers) and reads each entry's title (the list at
     /// +0x9C, 0x0064D6ED); an index past the list reads nothing.
     #[test]
