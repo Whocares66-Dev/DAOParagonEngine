@@ -305,6 +305,30 @@ pub enum Kind {
     Turn,
 }
 
+/// The anim controller's mode (+0x54) a transition ends into ([`end_transition`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndsIn {
+    /// Mode 2: the walk and run loops (`OnEnterMotionMode` 0x00A6A830).
+    Motion,
+    /// Mode 1: the pause (`OnEnterIdleMode` 0x00A6B6C0).
+    Idle,
+}
+
+/// `MovementAnimController::EndTransition` (0x00A6BF70): the mode `SetMode` (0x00A6BC40) is given as a transition ends, by
+/// the mode it ends in (+0x54, `kind`): a start (4) goes on to the loops (mode 2, 0x00A6BF8C), a stop (8) or a turn (0x10) to
+/// the pause (mode 1, 0x00A6BF82). It ends a transition whose clip has run out (`OnAnimEvent` 0x00A6BFA0, 0x00A6C035) and
+/// one with no clip to play (`PlayTransition` 0x00A6A300 at 0x00A6A390, and `EnterStart`, `EnterStop` and
+/// `EnterTurnInPlace` with no node for the row).
+///
+/// In any other mode the function does nothing (the `JNZ` at 0x00A6BF80): that is no transition, which no [`Kind`] is, and
+/// the app calls this only for a transition. `SetMode`'s second argument is 0 on both paths; only mode 2's handler reads it.
+pub fn end_transition(kind: Kind) -> EndsIn {
+    match kind {
+        Kind::Start => EndsIn::Motion,
+        Kind::Stop | Kind::Turn => EndsIn::Idle,
+    }
+}
+
 /// A transition clip under way: its kind, its anim_base row (`MovementAnimController` +0x5C) and `node`, where the app's
 /// animation graph plays it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -962,6 +986,25 @@ mod tests {
     fn play_transition_0x00a6a300_constants() {
         assert_eq!(LEFT_ANIMATION_RATE, 2.5);
         assert_eq!(FULL_WEIGHT, 0.999_999);
+    }
+
+    /// `EndTransition` 0x00A6BF70: mode 4 (0x00A6BF76) pushes 2 to `SetMode` (0x00A6BF8E): a start goes on to the loops.
+    #[test]
+    fn end_transition_0x00a6bf70_a_start_ends_into_the_loops() {
+        assert_eq!(end_transition(Kind::Start), EndsIn::Motion);
+    }
+
+    /// Mode 8 (0x00A6BF7B) pushes 1 to `SetMode` (0x00A6BF84): a stop goes to the pause.
+    #[test]
+    fn end_transition_0x00a6bf70_a_stop_ends_into_the_pause() {
+        assert_eq!(end_transition(Kind::Stop), EndsIn::Idle);
+    }
+
+    /// Mode 0x10 (0x00A6BF7D, not jumping at 0x00A6BF80) takes the stop's path: a turn goes to the pause, not to the loops.
+    #[test]
+    fn end_transition_0x00a6bf70_a_turn_ends_into_the_pause() {
+        assert_eq!(end_transition(Kind::Turn), EndsIn::Idle);
+        assert_ne!(end_transition(Kind::Turn), end_transition(Kind::Start));
     }
 
     /// The tree's weights for `OnAnimEvent`'s event 25 test.

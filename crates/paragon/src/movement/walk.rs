@@ -17,8 +17,8 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::SafeSearch;
 use paragon_core::movement::transition::{
-    Held, Kind, TurnClip, enter_turn_in_place, fast_turn, restarts_start, start_row, start_translation_scale,
-    stop_translation_scale, turn_row, turns_left,
+    EndsIn, Held, Kind, TurnClip, end_transition, enter_turn_in_place, fast_turn, restarts_start, start_row,
+    start_translation_scale, stop_translation_scale, turn_row, turns_left,
 };
 use paragon_core::movement::walkgrid::WalkGrid;
 use paragon_core::movement::{
@@ -1015,9 +1015,10 @@ fn walk(
                 at.translation,
                 walker.facing()
             );
-            match held.kind {
+            // The mode the transition ends into (`EndTransition` 0x00A6BF70): a start's the loops, a stop's or a turn's the pause.
+            match end_transition(held.kind) {
                 // Its run takes up where a clip's MvmtSetOffset said (`StartLeafClips` 0x00A69AD0).
-                Kind::Start if walker.motion == Motion::Moving => {
+                EndsIn::Motion if walker.motion == Motion::Moving => {
                     if let (Some(p), Some(player), Some(transitions)) =
                         (performer, player.as_deref_mut(), transitions.as_deref_mut())
                         && let Some((cycle, rate)) = p.cycle(walker.running)
@@ -1031,7 +1032,7 @@ fn walk(
                     }
                 }
                 // A path that ended under the start stops now (mode 2 with state 3: mode 8).
-                Kind::Start => {
+                EndsIn::Motion => {
                     if walker.motion == Motion::Stopping {
                         let remaining = distance_to_end(&walker, at.translation);
                         let stop = clip_of(stop_row_of(&walker)).map(|s| (s, remaining));
@@ -1048,7 +1049,7 @@ fn walk(
                     }
                 }
                 // Back to the pause, unless something else has taken the creature's clip meanwhile.
-                Kind::Stop | Kind::Turn => {
+                EndsIn::Idle => {
                     if walker.motion == Motion::Stopping {
                         walker.end_stop(drawn, false);
                     }

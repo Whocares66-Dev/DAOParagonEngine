@@ -313,6 +313,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00543010,GraphicsStructures::Object::GetWorldBoundingBoxCorners,changed,True,,b6-1115-030359-33612,1.57,3.9
 0x00543BD0,GraphicsStructures::Object::AttachEffectObject,changed,True,False,b1-1113-101504-17176,6.2,14.6
 0x00543E70,GraphicsStructures::Object::CacheSoundMaterial,cannot,False,False,b3-1112-233836-10424,1.99,6.0
+0x00544270,Animation::AnyTrackHasKey,changed,False,,b7-1115-191659-7880,0.68,2.1
+0x00544410,Animation::BlendTreeFloat,changed,False,,b7-1115-191659-7880,0.47,1.6
 0x00544620,Animation::ApplyAdditiveRotation,changed,False,,b2-1115-171405-7880,1.13,3.2
 0x00544CB0,ECBase::ECDynArray<?>::At,changed,False,True,b4-1112-184847-48028,4.74,3.7
 0x00544F30,Animation::UpdateFloatController,changed,True,,b2-1115-171405-7880,2.94,5.7
@@ -3289,6 +3291,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007E9630,CProjectile::Update,changed,True,,b2-1115-055948-49640,4.52,9.9
 0x007E96B0,CPhysicsTriggerReport::OnTrigger,cannot,False,,b8-1115-011315-44076,3.9,6.5
 0x007E9950,CCVisualEffect::PlayPhaseAnimation,changed,False,True,b6-1113-103024-30288,1.26,4.9
+0x007E99D0,CCVisualEffect::FadeOutPhaseAnimation,changed,False,,b7-1115-191659-7880,0.86,2.0
 0x007E9C40,VfxObject::SetScale,changed,False,True,b1-1113-111653-18144,1.05,4.2
 0x007E9CA0,CCVisualEffect::GetRowPriority,changed,True,False,b6-1113-040132-28440,5.43,8.9
 0x007E9E00,VisualEffectCache::VisualEffectEntry::LoadRow,changed,True,False,b6-1113-040132-28440,6.35,12.8
@@ -3762,7 +3765,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A6B710,MovementAnimController::OnEnterStartMode,changed,False,,b10-1115-173553-7880,0.51,1.1
 0x00A6B7A0,MovementAnimController::UpdateMotionWeights,changed,True,False,b1-1113-030040-28440,3.91,14.1
 0x00A6B9B0,MovementAnimController::UpdateStrafeWeights,changed,True,,b6-1115-183359-7880,1.23,2.9
+0x00A6BD80,MovementAnimController::UpdateMotion,changed,False,,b7-1115-191659-7880,0.62,1.6
 0x00A6BE10,MovementAnimController::HardStop,changed,False,,b6-1115-183359-7880,0.83,2.5
+0x00A6BF70,MovementAnimController::EndTransition,changed,True,,b7-1115-191659-7880,1.96,2.7
 0x00A6BFA0,MovementAnimController::OnAnimEvent,changed,True,,b1-1115-172148-7880,8.67,16.6
 0x00A6DDC0,LeanController::Decay,changed,True,,b11-1115-164745-7880,2.79,6.5
 0x00A6DEE0,LeanController::Update,changed,True,,b8-1115-180228-7880,2.92,7.1
