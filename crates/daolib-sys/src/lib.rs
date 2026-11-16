@@ -3403,7 +3403,16 @@ impl<'a> Gff4Node<'a> {
         (unsafe { ffi::dl_g4s_child(&self.raw, label, &mut raw) } != 0).then(|| Self::wrap(raw))
     }
 
-    /// A list of structs.
+    /// A list of structs: every element `Gff4::BlockRef::GetStructListElement` (0x004DB2E0) gives for the indices under
+    /// the list's count (`GetListCount` 0x004DB2A0). Element i is at the list's offset + 4 (the count word, ADD at
+    /// 0x004DB327) + i times the element's size (IMUL at 0x004DB311; `File::GetTypeSize` 0x004DA630: a reference's
+    /// slot is 4 bytes, a generic reference's 8, a struct in place its template's size), a struct of the list's
+    /// template; a field with no list block (`Block::FindChild` 0x004D9DB0 finds none, JZ at 0x004DB2FE) gives none.
+    /// DAOLib's `Struct::Structs` (src/dao/core/Gff4.cpp) is that rule, over the file's bytes.
+    ///
+    /// Left: the exe never checks the index against the count (its callers loop under `GetListCount`); here only the
+    /// counted elements exist. `GetTypeSize`'s list-bit answer (0x004DA63C) is not reached: the word a list's
+    /// reference carries is its element's type.
     pub fn list(&self, label: u32) -> Vec<Self> {
         let n = unsafe { ffi::dl_g4s_list(&self.raw, label, std::ptr::null_mut(), 0) } as usize;
         let mut out = vec![self.raw; n];
@@ -8588,11 +8597,11 @@ mod gff4_has_field_tests {
     /// A GFF4 field's type: an unsigned 32-bit number (`Element::U32`).
     const U32: u32 = super::Element::U32 as u32;
 
-    type Field = (u32, u32, u32);
+    pub(super) type Field = (u32, u32, u32);
 
     /// A GFF4 file built as the game lays one out: the header, each template (label, size, fields as
     /// (id, type | flags << 16, offset)), then the data block.
-    fn file(templates: &[(&[u8; 4], u32, &[Field])], data: &[u8]) -> Vec<u8> {
+    pub(super) fn file(templates: &[(&[u8; 4], u32, &[Field])], data: &[u8]) -> Vec<u8> {
         let mut b = b"GFF V4.0PC  TESTV1.0".to_vec();
         b.extend_from_slice(&(templates.len() as u32).to_le_bytes());
         b.extend_from_slice(&0u32.to_le_bytes());
@@ -8690,6 +8699,123 @@ mod gff4_has_field_tests {
         let file = sample();
         let root = file.root().expect("the top struct");
         assert_eq!(root.int(101), Some(0));
+    }
+}
+
+#[cfg(test)]
+mod gff4_struct_list_element_tests {
+    //! `Gff4::BlockRef::GetStructListElement` (0x004DB2E0): element i of a struct list is at the list's offset + 4 + i
+    //! times the element's size (`GetTypeSize` 0x004DA630), a struct of the list's template.
+    use super::Gff4;
+    use super::gff4_has_field_tests::{Field, file};
+
+    /// A GFF4 field's flags: a list, a struct, and a reference whose slot is an offset into the data (DAOLib
+    /// dao/core/Gff4.h `kList`, `kStruct`, `kReference`).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const REFERENCE: u32 = 0x2000;
+    /// A GFF4 field's types: an unsigned 32-bit number and a generic field, each element naming its own type (DAOLib
+    /// dao/core/Gff4.h `Type::U32`, `Type::Generic`).
+    const U32: u32 = super::Element::U32 as u32;
+    const GENERIC: u32 = 0xFFFF;
+    /// What a list's slot holds when the struct has no list (DAOLib dao/core/Gff4.cpp `kNull`).
+    const NULL: u32 = 0xFFFF_FFFF;
+
+    /// The root's lists: of structs in place, of struct references, one with no data, and a generic list of references.
+    const IN_PLACE: u32 = 10;
+    const REFERENCES: u32 = 11;
+    const ABSENT: u32 = 12;
+    const GENERIC_REFERENCES: u32 = 13;
+    /// The element template's fields.
+    const A: u32 = 100;
+    const B: u32 = 101;
+    /// The element template's index.
+    const ELEM: u32 = 1;
+
+    /// The root (16 bytes) holds the four lists. The in-place list (at 16) holds three 8-byte ELEMs, (1, 10), (2, 20),
+    /// (3, 30). The two ELEMs (5, 50) at 76 and (6, 60) at 84 are what the reference list (at 44, slots 84 then 76) and
+    /// the generic list (at 56, each element a type word then the slot: 76 then 84) refer to.
+    fn sample() -> Gff4 {
+        let root: &[Field] = &[
+            (IN_PLACE, ELEM | ((LIST | STRUCT) << 16), 0),
+            (REFERENCES, ELEM | ((LIST | STRUCT | REFERENCE) << 16), 4),
+            (ABSENT, ELEM | ((LIST | STRUCT) << 16), 8),
+            (GENERIC_REFERENCES, GENERIC | ((LIST | REFERENCE) << 16), 12),
+        ];
+        let elem: &[Field] = &[(A, U32, 0), (B, U32, 4)];
+        let generic_elem = ELEM | (STRUCT << 16);
+        #[rustfmt::skip]
+        let words: &[u32] = &[
+            16, 44, NULL, 56,
+            3, 1, 10, 2, 20, 3, 30,
+            2, 84, 76,
+            2, generic_elem, 76, generic_elem, 84,
+            5, 50,
+            6, 60,
+        ];
+        let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        Gff4::parse(&file(&[(b"ROOT", 16, root), (b"ELEM", 8, elem)], &data)).expect("a GFF4 file")
+    }
+
+    fn pairs(file: &Gff4, label: u32) -> Vec<(Option<i64>, Option<i64>)> {
+        let root = file.root().expect("the top struct");
+        root.list(label).iter().map(|e| (e.int(A), e.int(B))).collect()
+    }
+
+    /// Element i of a list of structs in place is at the list + 4 + i * the template's size (IMUL at 0x004DB311,
+    /// `GetStructSize` 0x004D51F0, ADD 4 at 0x004DB327): the count is skipped and each element reads its own fields.
+    #[test]
+    fn get_struct_list_element_0x004db2e0_in_place_elements_are_a_template_size_apart() {
+        let f = sample();
+        assert_eq!(
+            pairs(&f, IN_PLACE),
+            [(Some(1), Some(10)), (Some(2), Some(20)), (Some(3), Some(30))]
+        );
+    }
+
+    /// A reference list's slots are 4 apart (`GetTypeSize` 0x004DA64E) and each element is the struct its slot gives,
+    /// in the slots' order, not the structs' order in the file.
+    #[test]
+    fn get_struct_list_element_0x004db2e0_a_reference_element_is_the_struct_its_slot_gives() {
+        let f = sample();
+        assert_eq!(pairs(&f, REFERENCES), [(Some(6), Some(60)), (Some(5), Some(50))]);
+    }
+
+    /// A generic reference list's elements are 8 apart, a type word then the slot (`GetTypeSize` 0x004DA65B: 4 + 4 for
+    /// type 0xFFFF).
+    #[test]
+    fn get_struct_list_element_0x004db2e0_generic_reference_elements_are_8_apart() {
+        let f = sample();
+        assert_eq!(
+            pairs(&f, GENERIC_REFERENCES),
+            [(Some(5), Some(50)), (Some(6), Some(60))]
+        );
+    }
+
+    /// Each element is a struct of the list's template (the list's type word kept at 0x004DB316): it reads that
+    /// template's fields and none of the root's.
+    #[test]
+    fn get_struct_list_element_0x004db2e0_an_element_is_of_the_lists_template() {
+        let f = sample();
+        let root = f.root().expect("the top struct");
+        for label in [IN_PLACE, REFERENCES] {
+            let elements = root.list(label);
+            assert!(!elements.is_empty());
+            for e in elements {
+                assert_eq!(e.label(), "ELEM");
+                assert!(e.int(A).is_some());
+                assert!(e.list(IN_PLACE).is_empty());
+            }
+        }
+    }
+
+    /// A list with no data block (`FindChild` 0x004D9DB0 finds none, JZ at 0x004DB2FE) gives an empty reference: no
+    /// element at all.
+    #[test]
+    fn get_struct_list_element_0x004db2e0_a_list_with_no_block_gives_nothing() {
+        let f = sample();
+        let root = f.root().expect("the top struct");
+        assert!(root.list(ABSENT).is_empty());
     }
 }
 
