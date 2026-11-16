@@ -286,6 +286,86 @@ mod missing_module_tests {
         assert_eq!(read[0].1, "Leliana's Song");
     }
 
+    /// 0x00647305: the options' language is lower-cased before the comparisons, so any case reads the same field.
+    #[test]
+    fn the_language_is_compared_in_lower_case() {
+        let names = names();
+        for language in ["RU-RU", "Ru-Ru", "ru-ru"] {
+            let read = load_add_in_names([("a", names.as_slice())], language);
+            assert_eq!(read[0].1, "ru-ru", "{language}");
+        }
+        assert_eq!(add_in_name_index("PSEUDO"), add_in_name_index("pseudo"));
+    }
+
+    /// 0x0064742C: a language none of the nine matches reads English's field 0x4025, the first name.
+    #[test]
+    fn an_unknown_language_reads_the_english_name() {
+        let names = names();
+        for language in ["en-us", "fr", "fr-ca", "zh-cn", ""] {
+            assert_eq!(add_in_name_index(language), 0, "{language}");
+            assert_eq!(load_add_in_names([("a", names.as_slice())], language)[0].1, "English");
+        }
+    }
+
+    /// 0x006474EE / 0x0064752C: the uid is field 0x4024 as the save holds it, in every language.
+    #[test]
+    fn the_uid_is_the_records_own_in_every_language() {
+        let names = names();
+        for language in ["fr-fr", "hu-hu", "en-us"] {
+            let read = load_add_in_names([("DAO_PRC_Lel", names.as_slice())], language);
+            assert_eq!(read[0].0, "DAO_PRC_Lel");
+        }
+    }
+
+    /// 0x006475CA to 0x006475E5: an empty name in the language takes the uid, not English's name.
+    #[test]
+    fn an_empty_name_takes_the_uid_not_english() {
+        let mut names = names();
+        names[add_in_name_index("it-it")] = String::new();
+        let read = load_add_in_names([("DAO_PRC_LEL", names.as_slice())], "it-it");
+        assert_eq!(read[0].1, "DAO_PRC_LEL");
+    }
+
+    /// 0x006475CD taken: a name that is there is kept, though English's differs.
+    #[test]
+    fn a_name_in_the_language_is_kept_over_english() {
+        let names = vec!["Leliana's Song".to_owned(), "La chanson de Leliana".to_owned()];
+        let read = load_add_in_names([("DAO_PRC_LEL", names.as_slice())], "fr-fr");
+        assert_eq!(read[0].1, "La chanson de Leliana");
+    }
+
+    /// 0x006474D3 and the loop from 0: one entry per element of the list, in its order, duplicates kept.
+    #[test]
+    fn every_record_is_kept_in_the_saves_order() {
+        let a = vec!["A".to_owned()];
+        let b = vec!["B".to_owned()];
+        let read = load_add_in_names([("b", b.as_slice()), ("a", a.as_slice()), ("b", a.as_slice())], "en-us");
+        assert_eq!(
+            read,
+            [
+                ("b".to_owned(), "B".to_owned()),
+                ("a".to_owned(), "A".to_owned()),
+                ("b".to_owned(), "A".to_owned()),
+            ]
+        );
+    }
+
+    /// A save made with no add-ins gives none.
+    #[test]
+    fn a_save_with_no_add_ins_gives_none() {
+        let none: [(&str, &[String]); 0] = [];
+        assert!(load_add_in_names(none, "de-de").is_empty());
+    }
+
+    /// 0x00647615 to 0x006476C6: the plain-strings list gives each string as both uid and name, whatever the language.
+    #[test]
+    fn a_plain_string_is_both_uid_and_name() {
+        for language in ["en-us", "pl-pl", "hu-hu"] {
+            let read = load_add_in_names([("DAO_PRC_GIB", &[][..])], language);
+            assert_eq!(read, [("DAO_PRC_GIB".to_owned(), "DAO_PRC_GIB".to_owned())]);
+        }
+    }
+
     /// 0x005DA28D to 0x005DA359: a saved game's missing module is named by the first add-in of the save whose uid is the
     /// module's, compared with case; one the save does not list, or a load that is not a save's, keeps the module's name.
     #[test]
