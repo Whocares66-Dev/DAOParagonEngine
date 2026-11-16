@@ -2659,6 +2659,105 @@ mod tests {
         );
     }
 
+    /// `IsLineAmbient` (0x007EF660) answers true for a line whose ConversationLineAmbient byte (0x2FAF) is set: `PlayLine`'s
+    /// probe (0x007F1F5B `test al, al; jnz keep`) keeps such a line as the opening even with no text, and leaves the pass
+    /// count (+0x90) as it was (the reset at 0x007F1F84 is the non-ambient keep's).
+    #[test]
+    fn is_line_ambient_0x007ef660_keeps_a_blank_ambient_line_as_the_opening() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let blank = L {
+            ambient: true,
+            ..npc(&[])
+        };
+        let mut passed = 3;
+        let probe = probe_start(
+            &mut world,
+            &mut scripts,
+            owner,
+            &[Some(blank)],
+            &[0],
+            &mut HashSet::new(),
+            &mut passed,
+            |t| t == 0,
+        );
+        assert_eq!(probe, StartProbe::Opening(0));
+        assert_eq!(passed, 3, "an ambient opening does not reset the pass count");
+    }
+
+    /// A line without ConversationLineAmbient is not ambient (`IsLineAmbient` 0x007EF660 zeroes its byte at 0x007EF66E before
+    /// the read): the same blank line is passed over, and with nothing under it the start is refused.
+    #[test]
+    fn is_line_ambient_0x007ef660_a_line_without_the_flag_is_not_ambient() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let blank = npc(&[]);
+        assert!(!blank.ambient());
+        let mut passed = 0;
+        let probe = probe_start(
+            &mut world,
+            &mut scripts,
+            owner,
+            &[Some(blank)],
+            &[0],
+            &mut HashSet::new(),
+            &mut passed,
+            |t| t == 0,
+        );
+        assert_eq!(probe, StartProbe::Refused);
+        assert_eq!(passed, 1, "the blank line was passed over");
+    }
+
+    /// `IsLineAmbient` (0x007EF660) reads the line at the index it is given (`GetLine` 0x0068D840 at 0x007EF673): in one
+    /// conversation a blank line without the flag is passed over and the blank ambient line under it is the opening.
+    #[test]
+    fn is_line_ambient_0x007ef660_answers_for_each_line_on_its_own() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let lines = vec![
+            Some(npc(&[1])),
+            Some(L {
+                ambient: true,
+                ..npc(&[])
+            }),
+        ];
+        let mut passed = 0;
+        let probe = probe_start(
+            &mut world,
+            &mut scripts,
+            owner,
+            &lines,
+            &[0],
+            &mut HashSet::new(),
+            &mut passed,
+            |t| t == 0,
+        );
+        assert_eq!(probe, StartProbe::Opening(1));
+        assert_eq!(passed, 1, "only the first line was passed over");
+    }
+
+    /// The line's ambient flag that a condition leaves for its script (0x007F04CA) is each line's own: a line without it
+    /// clears what an ambient line left.
+    #[test]
+    fn is_line_ambient_0x007ef660_a_conditions_ambient_global_is_its_own_lines() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let ambient = L {
+            ambient: true,
+            ..L::default()
+        };
+        assert!(script_holds(&mut world, &mut scripts, 0, &ambient));
+        assert!(world.conversation_globals.ambient);
+        assert!(script_holds(&mut world, &mut scripts, 0, &L::default()));
+        assert!(!world.conversation_globals.ambient);
+    }
+
     /// Conversation::Start's probe (0x007F2210, PlayLine 0x007F1EF0 with +0x3C = -1): a blank opening with worded replies refuses
     /// the conversation; a blank one with none is spoken (its action run, its own start switches not applied) and the probe goes
     /// on to the line below. Covers 0x007F1F2B (the probe's branch, no switches), 0x007F1F76/0x007F1F82 (passed over), 0x007F2177
