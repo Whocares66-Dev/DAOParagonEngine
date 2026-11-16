@@ -2158,11 +2158,17 @@ mod tests {
         assert!(!crate::conversation::passed_over(true, &l));
     }
 
-    /// `LineHasCut` (0x007EFC30) false: an NPC line with no text and no cut is passed over, and one with text is not.
+    /// `LineHasCut` (0x007EFC30) false (`JZ` at 0x007F1F82): an NPC line with no text and no cut is passed over. One with
+    /// text is not, and its cut is not asked for (`JNZ` at 0x007F1F76).
     #[test]
     fn line_has_cut_0x007efc30_a_textless_npc_line_without_a_cut_is_passed_over() {
         let l = L::default();
         assert!(crate::conversation::passed_over(true, &l));
         assert!(!crate::conversation::passed_over(false, &l));
+        let with_cut = L {
+            cutscene: true,
+            ..L::default()
+        };
+        assert!(!crate::conversation::passed_over(false, &with_cut));
     }
 }
