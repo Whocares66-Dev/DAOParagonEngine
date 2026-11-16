@@ -553,7 +553,7 @@ fn script_requests(
                     hush.write(crate::audio::Hush(creature_voice));
                     mixer.stop_sound(&voice.event);
                 }
-                let path = Some(voice.event).filter(|_| order.start);
+                let path = order.start.then_some(voice.event);
                 if let Some(path) = path {
                     info!("sound set: {creature} entry {entry}: event {path}");
                     let at = crate::audio::mixer::to_game(at.translation());
