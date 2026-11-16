@@ -208,7 +208,7 @@ impl Observers {
     }
 
     /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held (`HasTokenObserverWithID` 0x005191E0, 0x0051A4DC) keeps
-    /// its observer, label, delay and wait, takes the new path (0x0051A59D; the delay argument is not read on this side)
+    /// its observer, label, delay and wait, takes the new path (0x0051A59D; this branch never loads the delay argument)
     /// and is refreshed (0x0051A5A4), so its value is told again. An id not held gets a new observer of the path and
     /// delay (0x0051A538), put in the label map under "_cb" and the id (0x0051A550) and in the id map (0x0051A569), and
     /// refreshed (0x0051A56B). The label map's `operator[]` overwrites the entry: an observer `AddTokenObserver`
