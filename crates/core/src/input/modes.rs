@@ -755,6 +755,77 @@ mod tests {
         assert!(!modes.allows_text(""));
     }
 
+    /// The walk (0x0088F430) asks the three slots (+0xB0, +0xB4, +0xB8; 0x0088F450-0x0088F48E) and then the set (+0xBC;
+    /// 0x0088F4C0-0x0088F58B): a group allowing the text lets it through from any of the four places, alone.
+    #[test]
+    fn allows_text_reads_every_slot_and_the_set() {
+        for place in 0..4 {
+            let mut modes = InputModes::default();
+            let group = modes.create("AllowContext");
+            modes.allow_text(group, "SomeMessage");
+            match place {
+                0 => modes.activate(Slot::GameMode, group),
+                1 => modes.activate(Slot::Interface, group),
+                2 => modes.activate(Slot::Cursor, group),
+                _ => modes.push(group),
+            }
+            assert!(modes.allows_text("SomeMessage"), "place {place}");
+        }
+    }
+
+    /// A bar from any group on refuses the text (0x0088F483 in the slots, 0x0088F545 in the set), whether the group
+    /// allowing it sits before the barring one in the walk or after it.
+    #[test]
+    fn allows_text_is_refused_by_a_bar_before_or_after_the_allowing_group() {
+        let places = [Slot::GameMode, Slot::Interface, Slot::Cursor];
+        let mut cases: Vec<(Option<Slot>, Option<Slot>)> = Vec::new();
+        for a in places {
+            for b in places {
+                if a != b {
+                    cases.push((Some(a), Some(b)));
+                }
+            }
+            cases.push((Some(a), None));
+            cases.push((None, Some(a)));
+        }
+        for (allow_at, bar_at) in cases {
+            let mut modes = InputModes::default();
+            let allow = modes.create("AllowContext");
+            modes.allow_text(allow, "SomeMessage");
+            let bar = modes.create("BarContext");
+            modes.bar_text(bar, "SomeMessage");
+            for (group, at) in [(allow, allow_at), (bar, bar_at)] {
+                match at {
+                    Some(slot) => modes.activate(slot, group),
+                    None => modes.push(group),
+                }
+            }
+            assert!(!modes.allows_text("SomeMessage"), "allow {allow_at:?}, bar {bar_at:?}");
+        }
+    }
+
+    /// A group on that neither allows nor bars the text changes no answer: the allowed text still passes, the one no group
+    /// allows still does not.
+    #[test]
+    fn allows_text_is_unchanged_by_a_group_that_does_not_name_the_text() {
+        let mut modes = InputModes::default();
+        let allow = modes.create("AllowContext");
+        modes.allow_text(allow, "SomeMessage");
+        modes.activate(Slot::Interface, allow);
+        let other = modes.create("OtherContext");
+        modes.allow_text(other, "OtherMessage");
+        modes.bar_text(other, "BarredMessage");
+        assert!(modes.allows_text("SomeMessage"));
+        assert!(!modes.allows_text("NamedNowhere"));
+        modes.push(other);
+        assert!(modes.allows_text("SomeMessage"));
+        assert!(!modes.allows_text("NamedNowhere"));
+        modes.pop(other);
+        modes.activate(Slot::Cursor, other);
+        assert!(modes.allows_text("SomeMessage"));
+        assert!(!modes.allows_text("NamedNowhere"));
+    }
+
     /// The byte is for texts: `AllowsInput` (0x0088EC00) answers from the group's allowed-input map at +4 alone
     /// (0x0088EC18), so MapInputs, allowing every text and no input, alone lets no input through.
     #[test]
