@@ -3269,7 +3269,8 @@ pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -
 mod cutscene_tests {
     use crate::cutscene::{
         ActionKind, Clock, HENCHMAN_TARGET, action_speak_line_update, actor_dependencies, animate_face_starts,
-        apply_henchman_actions, bind_order, speak_line_starts, step_order, weapon_node_column,
+        apply_henchman_actions, bind_order, find_actor_by_id, make_active_camera, speak_line_starts, step_order,
+        weapon_node_column,
     };
     use crate::math::Vec3;
     use crate::shadow_maps::{CREATED_REACHES, ShadowReach};
