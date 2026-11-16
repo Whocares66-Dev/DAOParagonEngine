@@ -381,8 +381,7 @@ fn reveal(
     }
 }
 
-/// An animation row's `TransitionTo` (FUN_005CA6B0, anim_base column 0xFFC372E7), 1 (the pause) where it has none
-/// (FUN_00766AB0 plays 1 for a 0).
+/// An animation row's `TransitionTo` (FUN_005CA6B0, anim_base column 0xFFC372E7), 1 (the pause) where it has none.
 fn transition_to(install: &daolib_sys::Index, animation: i32) -> i32 {
     match install.table_number("anim_base.gda", animation, "TransitionTo") {
         Ok(n) if n as i32 != 0 => n as i32,
@@ -529,9 +528,8 @@ impl PickerPose {
     }
 }
 
-/// The clones' clips and the opening poses (FUN_00766AB0): a chosen or locked entry rests in the TransitionTo of its
-/// AddAnimation (673, so 674), any other in the RemoveAnimation's (675, so 676), the player's row (1) in the pause; the
-/// clips of the row's `pp_<name>.anb` and the creature's own pause. Played at once (blend -1.0).
+/// The clones' clips and the opening poses (`SetOpeningPoses` 0x00766AB0, core's `set_opening_poses`): the clips of the row's
+/// `pp_<name>.anb` and the creature's own pause, the row core picks played at once (blend -1.0).
 fn animate(
     install: Res<Install>,
     world: Res<ScriptWorld>,
@@ -623,16 +621,17 @@ fn animate(
             effect: None,
             crust_picked: None,
         };
-        let opening = if matches!(state, 1 | 7) {
-            row.add_animation
-        } else {
-            row.remove_animation
-        };
-        pose.play(transition_to(&install.0, opening), Blend::Instant);
+        // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`): `GetAnimTransitionTo` answers 0 for a row without one.
+        let opening = paragon_core::set_opening_poses(state, row.add_animation, row.remove_animation, |a| {
+            install
+                .0
+                .table_number("anim_base.gda", a, "TransitionTo")
+                .map_or(0, |n| n as i32)
+        });
+        pose.play(opening, Blend::Instant);
         info!(
-            "party picker: stage: {} state {state}: opens in row {} of {:?}, clips {:?}",
+            "party picker: stage: {} state {state}: opens in row {opening} of {:?}, clips {:?}",
             object.tag,
-            transition_to(&install.0, opening),
             row.blend_tree,
             rows.iter().map(|r| r.0).collect::<Vec<_>>()
         );

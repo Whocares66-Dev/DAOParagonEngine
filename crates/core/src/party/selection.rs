@@ -496,6 +496,29 @@ pub fn crust_step(
     step
 }
 
+/// `GameModePartyPicker::SetOpeningPoses` (0x00766AB0), for one entry: the anim_base row its clone opens in. A chosen (1) or
+/// locked (7) entry rests in the `TransitionTo` of its row's AddAnimation (+0x14, 0x00766B72), any other in that of its
+/// RemoveAnimation (+0x18, 0x00766B4B); a row with no `TransitionTo` (`GdaTables::GetAnimTransitionTo` 0x005CA6B0 answers 0)
+/// opens in the pause (0x00766BCC). `transition_to` is that lookup. The clone plays it at speed 1.0 and blend -1.0, at once
+/// (slot 0xB0, 0x00766BF5). The tint (`RefreshTint`) and a chosen or locked entry's effect, placed and ended at once
+/// ([`crust_step`]'s `opening`), are its other work.
+pub fn set_opening_poses(
+    state: i32,
+    add_animation: i32,
+    remove_animation: i32,
+    transition_to: impl Fn(i32) -> i32,
+) -> i32 {
+    let from = if matches!(state, super::ACTIVE | super::LOCKED_ACTIVE) {
+        add_animation
+    } else {
+        remove_animation
+    };
+    match transition_to(from) {
+        0 => crate::performing::PAUSE_ROW,
+        n => n,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1812,6 +1835,83 @@ mod tests {
         let opening = crust_step(true, true, true, true, false, false);
         assert!(opening.place && opening.start);
         assert!(crust_step(true, false, true, true, true, true).start);
+    }
+
+    /// A TransitionTo lookup of the tests: 10 goes to 11, 20 to 21, any other row has none (0).
+    fn transitions(row: i32) -> i32 {
+        match row {
+            10 => 11,
+            20 => 21,
+            _ => 0,
+        }
+    }
+
+    /// `GameModePartyPicker::SetOpeningPoses` (0x00766AB0): a chosen or locked entry opens in its AddAnimation's (+0x14)
+    /// TransitionTo (0x00766B72).
+    #[test]
+    fn set_opening_poses_a_chosen_or_locked_entry_rests_after_its_add_animation() {
+        for state in [crate::party::ACTIVE, crate::party::LOCKED_ACTIVE] {
+            assert_eq!(set_opening_poses(state, 10, 20, transitions), 11);
+        }
+    }
+
+    /// 0x00766B4B: any other state opens in its RemoveAnimation's (+0x18) TransitionTo, whatever its AddAnimation.
+    #[test]
+    fn set_opening_poses_any_other_entry_rests_after_its_remove_animation() {
+        for state in [
+            0,
+            crate::party::AVAILABLE,
+            crate::party::UNAVAILABLE,
+            crate::party::SUSPENDED,
+        ] {
+            assert_eq!(set_opening_poses(state, 10, 20, transitions), 21);
+        }
+    }
+
+    /// 0x00766BCC: a row with no TransitionTo (`GetAnimTransitionTo` 0x005CA6B0 answers 0) opens in the pause, picked or not.
+    #[test]
+    fn set_opening_poses_a_row_without_a_transition_opens_in_the_pause() {
+        assert_eq!(
+            set_opening_poses(crate::party::ACTIVE, 30, 20, transitions),
+            crate::performing::PAUSE_ROW
+        );
+        assert_eq!(
+            set_opening_poses(crate::party::AVAILABLE, 10, 0, transitions),
+            crate::performing::PAUSE_ROW
+        );
+    }
+
+    /// The row asked of the lookup is the entry's own column (+0x14 or +0x18), not its TransitionTo again: the TransitionTo
+    /// of the row played is not followed further (one call of 0x005CA6B0 per entry).
+    #[test]
+    fn set_opening_poses_follows_one_transition_only() {
+        let chain = |row: i32| match row {
+            10 => 11,
+            11 => 12,
+            _ => 0,
+        };
+        assert_eq!(set_opening_poses(crate::party::ACTIVE, 10, 0, chain), 11);
+    }
+
+    /// 0x00766BA3-0x00766BAC: a chosen or locked entry with an effect row places it and ends it at once on the opening
+    /// frame, `EndEffect(1)` starting it then, with no event 8; an entry in any other state gets none.
+    #[test]
+    fn set_opening_poses_places_and_starts_a_picked_entrys_effect() {
+        let step = crust_step(true, true, true, true, false, false);
+        assert!(step.place && step.start && !step.remove);
+        assert_eq!(crust_step(true, true, false, false, false, false), CrustStep::default());
+    }
+
+    /// 0x00766B39: every entry's tint is refreshed as its pose is set: an unavailable one tinted, a chosen one not.
+    #[test]
+    fn set_opening_poses_refreshes_every_entrys_tint() {
+        let mut unavailable = untinted();
+        assert_eq!(
+            refresh_tint(&mut unavailable, crate::party::UNAVAILABLE)[3],
+            PICKER_UNAVAILABLE_TINT
+        );
+        let mut chosen = untinted();
+        assert_eq!(refresh_tint(&mut chosen, crate::party::ACTIVE)[3], 0.0);
     }
 
     /// An effect placed by a pick on the frame of the event 8 is the one `EndEffect` (0x00765400) starts: the place's
