@@ -853,6 +853,32 @@ mod tests {
         assert_eq!(clone_of(&[], Some(&held), PLAIN_APPEARANCE).effects, vec![SHOWN_ROW]);
     }
 
+    /// `GameModePartyPicker::Update` 0x0076C720 writes the movie's two mouse-over texts from the entry under the cursor: the
+    /// creature's name (0x0076C9C4) and the description (0x0076CAC3), string 0x4F7B7's text, the level and the class.
+    #[test]
+    fn update_0x0076c720_an_entry_under_the_cursor_gives_its_name_and_description() {
+        let description = crate::mode_effects::PartyPickerPhase::mouse_over_description("Level", 9, "Rogue");
+        let view = PickerView {
+            over: Some((40, "Leliana".to_owned(), description)),
+            ..PickerView::default()
+        };
+        assert_eq!(view.get(&["MouseOverName"]).as_deref(), Some("Leliana"));
+        assert_eq!(view.get(&["MouseOverDescription"]).as_deref(), Some("Level 9 Rogue"));
+    }
+
+    /// The cursor off every entry: both texts are the empty string (0x00ADEF14 assigned at 0x0076C94B and 0x0076C96D), not
+    /// absent.
+    #[test]
+    fn update_0x0076c720_no_entry_under_the_cursor_empties_both_texts() {
+        let mut view = PickerView {
+            over: Some((40, "Leliana".to_owned(), "Level 9 Rogue".to_owned())),
+            ..PickerView::default()
+        };
+        view.over = None;
+        assert_eq!(view.get(&["MouseOverName"]).as_deref(), Some(""));
+        assert_eq!(view.get(&["MouseOverDescription"]).as_deref(), Some(""));
+    }
+
     /// The mode's look target goes in look-at slot 2 (`PUSH 0x2` at 0x0076646B, `SetLookAtTarget` at 0x00766478) and no
     /// other slot is given anything; with no target every slot is empty.
     #[test]

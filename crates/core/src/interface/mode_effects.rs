@@ -556,8 +556,22 @@ impl PartyPickerPhase {
         }
     }
 
+    /// Whether the update runs the open picker (`GameModePartyPicker::Update` 0x0076C720: neither +0xA0, 0x0076C771, nor +0xA1,
+    /// 0x0076C8AE): only then is the entry under the cursor picked and its name and description written, the entries
+    /// updated (`PartyPickerEntry::Update` 0x00765880: the clones' look-at and effects), the camera's blends run (slot +0x58)
+    /// and the stage's area updated (`CCArea::Update` 0x0068AF30: the clones' animation). While the mode opens or closes the
+    /// update only waits: the stage stands as the last run left it, the entry under the cursor (+0x9C) and its texts too.
+    pub fn runs(&self) -> bool {
+        !self.opening && !self.closing
+    }
+
     /// One frame: `cover_ready` is whether scene 0x22 is absent, or has bit 0 of its flags (+0xA0), or +0xC0 set. The wait
     /// ends then, or after [`PICKER_COVER_WAIT`] seconds.
+    ///
+    /// Left: the first two tests (0x0076C79B, 0x0076C7A4 and their twins 0x0076C8D4, 0x0076C8DD). Scene 0x22 is there in
+    /// both waits (the enter 0x0076CF40 and the exit 0x00765960 show it before either flag is set), and its +0xA0 is the `b`
+    /// its constructor is given, 4 for load_fade (paragon-gui's `scene_b`), bit 0 clear: the host hands the cover's byte
+    /// (+0xC0, `Tree::fade_complete`) alone.
     pub fn update(&mut self, dt: f32, cover_ready: bool) -> PickerStep {
         if self.opening || self.closing {
             self.waited += dt;
@@ -1675,6 +1689,45 @@ mod tests {
         assert_eq!(picker.update(0.25, true), PickerStep::Run);
         assert_eq!(picker.update(5.0, false), PickerStep::Run);
         assert_eq!(picker, before);
+    }
+
+    /// The run (the pick at 0x0076C927 to the area's update at 0x0076CC60) is reached with neither flag only: +0xA0 (0x0076C771)
+    /// and +0xA1 (0x0076C8AE) each branch away from it; +0x98 is not read.
+    #[test]
+    fn update_0x0076c720_runs_the_picker_with_neither_flag_only() {
+        assert!(PartyPickerPhase::default().runs());
+        assert!(!PartyPickerPhase::entered().runs());
+        let closing = PartyPickerPhase {
+            closing: true,
+            ..PartyPickerPhase::default()
+        };
+        assert!(!closing.runs());
+        let both = PartyPickerPhase {
+            opening: true,
+            closing: true,
+            ..PartyPickerPhase::default()
+        };
+        assert!(!both.runs());
+        let finished = PartyPickerPhase {
+            finished: true,
+            waited: 1.0,
+            ..PartyPickerPhase::default()
+        };
+        assert!(finished.runs());
+        // The run begins the update after the opening's wait ends, and ends as the closing begins.
+        let mut picker = PartyPickerPhase::entered();
+        assert_eq!(picker.update(0.5, true), PickerStep::Open);
+        assert!(picker.runs());
+        picker.closing = true;
+        assert!(!picker.runs());
+        assert_eq!(picker.update(0.5, false), PickerStep::Wait);
+        assert!(!picker.runs());
+    }
+
+    /// The event the opening sends the module is 0x68 (`MOV dword ptr [EAX + 0x20], 0x68` at 0x0076C807).
+    #[test]
+    fn update_0x0076c720_opening_sends_the_module_event_0x68() {
+        assert_eq!(crate::screens::PARTYPICKER_INIT, 0x68);
     }
 
     /// The mouse-over description (0x0076C9E1 to 0x0076CADB): the label, a space, the level, a space, the class's name.

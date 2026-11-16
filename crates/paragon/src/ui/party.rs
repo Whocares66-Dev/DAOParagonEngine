@@ -183,6 +183,8 @@ pub(crate) fn pointer(
 ) {
     let mut t = tree.0.lock().unwrap();
     t.picker_status = world.0.interface.party_picker;
+    // The update picks only while the picker is open (0x0076C720, core's `runs`): a closing one keeps the entry it had.
+    let runs = t.picker_phase.runs();
     let Some(picker) = t.picker.as_mut() else {
         remote.last_press = None;
         return;
@@ -257,7 +259,7 @@ pub(crate) fn pointer(
             pick_entry_under_cursor(&hits, &picker.entries).map(|i| picker.entries[i].creature)
         })
         .filter(|o| offered.contains(o));
-    picker.over = over.map(|o| {
+    let described = over.map(|o| {
         let name = picker.names.get(&o).map_or_else(String::new, |n| n.0.clone());
         // The description (GameModePartyPicker's update, 0x0076C9E2): string 0x4F7B7 ("Level"), a space, the creature's level
         // (`CCCreature::GetLevel` 0x00630460: the sixteenth attribute's total, +0x78, truncated: property 15), a space and the class's
@@ -274,6 +276,11 @@ pub(crate) fn pointer(
         let description = paragon_core::mode_effects::PartyPickerPhase::mouse_over_description(&label, level, &class);
         (o, name, description)
     });
+    if runs {
+        picker.over = described;
+    }
+    // The click's entry is the one the update last wrote (+0x9C).
+    let over = picker.over.as_ref().map(|o| o.0);
     // A click on the world, not on the movie: SelectPartyMemberUnderCursorMessage.
     let clicked = (mouse.just_pressed(MouseButton::Left) && !gui.0) || remote.last_press.take().is_some();
     gui.0 = true;

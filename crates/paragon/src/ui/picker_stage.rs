@@ -658,6 +658,11 @@ fn poses(
 ) {
     let (chosen, locked) = {
         let t = tree.0.lock().unwrap();
+        // A closing picker's update only waits (`GameModePartyPicker::Update` 0x0076C720, core's `runs`): the stage's area is
+        // not updated (`CCArea::Update` at 0x0076CC60), so the clones stand in the pose they had.
+        if !t.picker_phase.runs() {
+            return;
+        }
         let Some(picker) = t.picker.as_ref() else { return };
         (picker.chosen.clone(), picker.locked.clone())
     };
@@ -734,6 +739,7 @@ fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
 /// with hooks only, as `start_effects` has it).
 fn crust(
     mut commands: Commands,
+    tree: Res<SharedTree>,
     world: Res<ScriptWorld>,
     install: Res<Install>,
     definitions: Res<crate::world::level::MaterialDefinitions>,
@@ -747,6 +753,10 @@ fn crust(
     mut effects: Query<&mut crate::render::vfx::playing::VisualEffect>,
 ) {
     use crate::render::vfx::playing::{advance_phase, end, spawn_visual, start_held_effect};
+    // The entries are updated only while the picker is open (the loop at 0x0076CB70 is the update's run, core's `runs`).
+    if !tree.0.lock().unwrap().picker_phase.runs() {
+        return;
+    }
     let Ok(level_root) = roots.single() else { return };
     for (figure, mut pose) in &mut figures {
         let picked = matches!(pose.state, 1 | 7);
@@ -919,6 +929,10 @@ fn look(
     }
     let target = {
         let t = tree.0.lock().unwrap();
+        // The entries' update and the look target's move are the update's run (0x0076CB70, 0x0076CC08; core's `runs`).
+        if !t.picker_phase.runs() {
+            return;
+        }
         let Some(picker) = t.picker.as_ref() else { return };
         let [x, y, z, _] = picker.rig.place;
         Vec3::new(x, y, z) + OFFSET
@@ -965,6 +979,7 @@ fn camera(
         return;
     };
     let mut t = tree.0.lock().unwrap();
+    let runs = t.picker_phase.runs();
     let Some(picker) = t.picker.as_mut() else {
         return;
     };
@@ -978,8 +993,10 @@ fn camera(
         let aspect = window.single().ok().map(|w| w.width() / w.height().max(1.0));
         paragon_core::panels::party::set_stage_camera(rig, (p.core(), f.core()), aspect);
     }
-    // `CameraRig::Update`'s blends: a pan under way.
-    rig.update_blends(time.delta_secs());
+    // `CameraRig::Update`'s blends: a pan under way, run by the open picker's update alone (slot +0x58 at 0x0076CBF7).
+    if runs {
+        rig.update_blends(time.delta_secs());
+    }
     let eye = Vec3::new(rig.place[0], rig.place[1], rig.place[2]);
     let target = eye + rig.orientation.y_axis().glam();
     let eye = eye + OFFSET;
