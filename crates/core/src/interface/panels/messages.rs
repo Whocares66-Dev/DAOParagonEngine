@@ -1717,7 +1717,9 @@ mod tests {
     /// files in it is what the binding lookup (`FromBindingText` 0x007957D0) finds, by any form of the name.
     #[test]
     fn get_binding_text_registry_0x00613a30_is_one_registry() {
-        let filed = &GUI_MESSAGES[0];
+        // `GUI_MESSAGES` is a const (each use a fresh copy): the one entry is the one `find` gives.
+        let filed = find("InvokeCallbackMessage").unwrap();
+        assert_eq!(filed.name, GUI_MESSAGES[0].name);
         assert_eq!(filed.name, "InvokeCallbackMessage");
         assert!(filed.bindable);
         for form in [
