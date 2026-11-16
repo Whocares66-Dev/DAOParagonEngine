@@ -944,6 +944,18 @@ pub fn emit_key_releases(down: impl IntoIterator<Item = u16>) -> Vec<InputWord> 
 mod tests {
     use super::*;
 
+    /// `AddAction` (0x00894530): an action just added holds no key in either slot until one is set (`GetAction`
+    /// 0x00894630 adds an unknown name through it with no keys).
+    #[test]
+    fn add_action_0x00894530_starts_an_action_with_no_keys() {
+        let keys = ActionKeys::default();
+        for action in Action::ALL {
+            for slot in 0..2 {
+                assert_eq!(keys.get(action, slot), InputWord::NONE, "{} {slot}", action.name());
+            }
+        }
+    }
+
     /// Fixture: the keys and buttons held, by scancode and by the engine's button code.
     #[derive(Default)]
     struct Held {
