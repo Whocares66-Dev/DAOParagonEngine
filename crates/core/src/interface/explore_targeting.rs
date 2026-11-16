@@ -321,6 +321,13 @@ pub struct AimPlacement {
 /// its direction is not set (the `Vector3::Zero` at 0x00711106 is thrown away). A cone is centred at the caster, never out
 /// of reach, its direction the level one from `at` to the caster (`at` given the caster's height, 0x00711138), made unit by
 /// `Vector3::Normalized` (0x00451A30): (1, 0, 0) where the two are within a millimetre.
+///
+/// Left, as the game cannot reach them or they change nothing here: the ring removed for a cone out of reach (0x00711119;
+/// the flag is set only for a circle, 0x00711061); no controlled creature or area (0x0071104E, 0x0071130C; the callers,
+/// the mode's update 0x00712F90 and `EndTargeting` 0x007113F0, have both); the size, length and scale read again on a
+/// remake (0x007111C5), the cells `BeginTargeting` read; when the ring is remade or moved (0x007111A0) and its owner
+/// (0x00711322), which the app's effect does (`aim_ring`); `MarkAimedArea` not called with no ring already (0x007113B3),
+/// when the marks are already clear.
 pub fn update_aim(good: bool, shape: AimShape, at: Vec3, caster_at: Vec3, reach: Option<f32>) -> Option<AimPlacement> {
     match shape {
         _ if !good => None,
