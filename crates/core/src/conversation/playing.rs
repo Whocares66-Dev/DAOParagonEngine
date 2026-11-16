@@ -1783,6 +1783,36 @@ mod tests {
         assert!(!voice_female(&world));
     }
 
+    /// A spoken line's voice (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0, CALL 0x007DC329 with the line's strref and the
+    /// field-5563 bank): `<bank>/VO/<strref>` (0x007F2BEF) with `_f` only for a female leader where that event exists
+    /// (0x007F2C5E), else `_m`, which is not looked for.
+    #[test]
+    fn action_speak_line_0x007dc0d0_builds_its_voice_from_the_bank_and_the_strref() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let exists = |found: bool| {
+            let asked = &asked;
+            move |name: &str| {
+                asked.borrow_mut().push(name.to_owned());
+                found
+            }
+        };
+        assert_eq!(
+            build_voice_over_name("vo_bank", 123, true, exists(true)),
+            "vo_bank/VO/123_f"
+        );
+        assert_eq!(
+            build_voice_over_name("vo_bank", 123, true, exists(false)),
+            "vo_bank/VO/123_m"
+        );
+        assert_eq!(*asked.borrow(), ["vo_bank/VO/123_f", "vo_bank/VO/123_f"]);
+        asked.borrow_mut().clear();
+        assert_eq!(
+            build_voice_over_name("vo_bank", 123, false, exists(true)),
+            "vo_bank/VO/123_m"
+        );
+        assert!(asked.borrow().is_empty(), "a male leader's line asks for no event");
+    }
+
     /// 0x007F0C15 compares each record against the conversation's own +0x30, read from `this`: the player the start line
     /// set is kept bound, and the party's leader of now, where that is someone else, is released like any other.
     #[test]

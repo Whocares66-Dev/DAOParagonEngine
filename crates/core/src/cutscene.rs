@@ -149,6 +149,36 @@ pub fn live(start: f32, stop: f32, t: f32) -> bool {
     start - NEAR <= t && t <= stop + NEAR
 }
 
+/// The stop a spoken line's constructor gives it: the float 1e10 at 0x00B1FD44 (FLD at 0x007DC3DF), past any cut's end.
+pub const ACTION_SPEAK_LINE_STOP: f32 = 1e10;
+
+/// `EC::Cutscene::Actor::ActionSpeakLine::ActionSpeakLine` (0x007DC0D0): the stop an action of `kind_type` keeps once it is
+/// made. `Action::Action` (0x007DA530) reads the file's stop into +0x8; a spoken line's constructor then overwrites it with
+/// [`ACTION_SPEAK_LINE_STOP`] (FSTP [ESI+0x8] at 0x007DC3EC), whatever the file wrote, so the line is live to the cut's end and
+/// its file stop is never one of the step's times. Every other kind keeps the file's stop.
+///
+/// The rest of the constructor is the host's when the voice is asked for: the line's NoVOIngame (5565, 0x007DC2DD) skips
+/// what follows; the voice's event is `Conversation::BuildVoiceOverName` (0x007F2B70, CALL 0x007DC329) of the line's
+/// string reference in the bank of field 5563, which only a line with a Text field builds and only an event that resolves
+/// plays (`SoundEventInstance::Resolve` 0x005BA530, its instance freed where it does not, 0x007DC385), on the actor's emitter
+/// (`SoundEmitter::AttachInstance` 0x005B9520).
+pub fn action_speak_line(kind_type: u8, stop: f32) -> f32 {
+    if kind_type == ActionKind::SpeakLine as u8 {
+        ACTION_SPEAK_LINE_STOP
+    } else {
+        stop
+    }
+}
+
+/// Whether a spoken line asks for a voice at all (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0): not with its NoVOIngame
+/// byte set (field 5565, the JNZ at 0x007DC2E3 past the event), not without a Text field (`text` none, JZ at 0x007DC312:
+/// no event name built, so no instance at 0x007DC33D), and not without a bank, whose name `<bank>/VO/<strref>` no event
+/// of the game resolves (`Resolve` false at 0x007DC383). The event the host then looks for is
+/// [`crate::conversation::playing::build_voice_over_name`]'s.
+pub fn action_speak_line_voice(text: u32, bank: &str, no_vo_in_game: bool) -> bool {
+    !no_vo_in_game && text != u32::MAX && !bank.is_empty()
+}
+
 /// Whether `ActionSpeakLine::Update` (0x007CF840) starts its line's voice at one run, `local` seconds into the action and `dt`
 /// since the actor's last run: only when `local < 0.001` (the double at 0x00B23130), `local - dt <= 0` (against the float zero at
 /// 0x00ADE210) and the cut is not seeking (the player's +0x118, tested at 0x007CF877..0x007CF8B1). A line first run later, or run
@@ -1497,6 +1527,90 @@ pub fn letterbox(aspect: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture: a spoken line of the cut's first actor, as made, its file stop `file_stop`.
+    fn line_actor(start: f32, file_stop: f32) -> step::Actor {
+        step::Actor {
+            id: 1,
+            origin_position: Vec3::ZERO,
+            origin_orientation: Quat::IDENTITY,
+            pose: None,
+            previous_pose: None,
+            camera_target: None,
+            actions: vec![step::Action {
+                kind_type: ActionKind::SpeakLine as u8,
+                start,
+                stop: action_speak_line(ActionKind::SpeakLine as u8, file_stop),
+                text: 7,
+                ..Default::default()
+            }],
+        }
+    }
+
+    /// FSTP [ESI+0x8] at 0x007DC3EC: a spoken line's stop is the constructor's 1e10, whatever the file wrote; `Action::Action`
+    /// (0x007DA530) leaves the file's stop on every other kind.
+    #[test]
+    fn action_speak_line_0x007dc0d0_a_line_keeps_1e10_whatever_the_file_wrote() {
+        for file_stop in [0.0, 2.0, 30.0] {
+            assert_eq!(
+                action_speak_line(ActionKind::SpeakLine as u8, file_stop),
+                ACTION_SPEAK_LINE_STOP
+            );
+        }
+        for kind in [ActionKind::PlayAnimation, ActionKind::Sound, ActionKind::PlayMovie] {
+            assert_eq!(action_speak_line(kind as u8, 2.0), 2.0);
+        }
+    }
+
+    /// The jump past the voice (JNZ 0x007DC3DF at 0x007DC2E3) lands on the FLD of the stop: a line with NoVOIngame asks for no
+    /// voice yet still keeps the 1e10 stop, which takes no part of the voice.
+    #[test]
+    fn action_speak_line_0x007dc0d0_a_line_with_no_voice_in_game_still_keeps_1e10() {
+        assert!(!action_speak_line_voice(7, "vo_bank", true));
+        assert_eq!(
+            action_speak_line(ActionKind::SpeakLine as u8, 2.0),
+            ACTION_SPEAK_LINE_STOP
+        );
+    }
+
+    /// 0x007DC2E3: NoVOIngame (field 5565) set skips the event; clear, a line with a Text and a bank asks for its voice.
+    #[test]
+    fn action_speak_line_0x007dc0d0_no_voice_in_game_asks_for_no_voice() {
+        assert!(!action_speak_line_voice(7, "vo_bank", true));
+        assert!(action_speak_line_voice(7, "vo_bank", false));
+    }
+
+    /// JZ at 0x007DC312: a line with no Text field builds no event name, so no instance is made (0x007DC33D).
+    #[test]
+    fn action_speak_line_0x007dc0d0_a_line_with_no_text_asks_for_no_voice() {
+        assert!(!action_speak_line_voice(u32::MAX, "vo_bank", false));
+        assert!(!action_speak_line_voice(u32::MAX, "vo_bank", true));
+    }
+
+    /// The made stop with `ActionSpeakLine::Update`'s gate ([`player::starts`]): a line whose file stop lies before its start
+    /// would never be live, yet with the constructor's stop it begins at its first run in the window, and is still live well
+    /// past where the file had it stop.
+    #[test]
+    fn action_speak_line_0x007dc0d0_a_line_begins_whatever_its_file_stop() {
+        let actors = [line_actor(1.0, 0.5)];
+        let mut started = std::collections::HashSet::new();
+        assert_eq!(
+            player::starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            [player::Started::Line(0, 0)]
+        );
+        assert!(live(actors[0].actions[0].start, actors[0].actions[0].stop, 100.0));
+    }
+
+    /// `CutscenePlayer::CollectStepTimes` (0x007DA0F0) reads each action's +0x8: a line's file stop, overwritten by the
+    /// constructor, is never one of the step's times, while another kind's stop is.
+    #[test]
+    fn action_speak_line_0x007dc0d0_a_lines_file_stop_is_no_step_time() {
+        let made = |kind: ActionKind| (1.0, action_speak_line(kind as u8, 2.0));
+        let line = step_times([made(ActionKind::SpeakLine)], [], &[], 1.5, 3.0);
+        assert_eq!(line, [3.0]);
+        let movie = step_times([made(ActionKind::PlayMovie)], [], &[], 1.5, 3.0);
+        assert_eq!(movie, [2.0, 3.0]);
+    }
 
     /// Whether two vectors agree to within float rounding.
     fn near(a: Vec3, b: Vec3) -> bool {

@@ -764,12 +764,9 @@ impl Playing {
     /// Whether a speak-line action of this cut has a voice to ask for.
     fn has_voice_action(&self) -> bool {
         !self.no_voice
-            && self
-                .cut
-                .actors
-                .iter()
-                .flat_map(|a| &a.actions)
-                .any(|x| x.kind_type == SPEAK_LINE && x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game)
+            && self.cut.actors.iter().flat_map(|a| &a.actions).any(|x| {
+                x.kind_type == SPEAK_LINE && rules::action_speak_line_voice(x.text, &x.vo_bank, x.no_vo_in_game)
+            })
     }
 
     /// The line whose subtitle shows: the one spoken last, unless its voice is over (0x006920B0 clears the text then).
@@ -780,6 +777,15 @@ impl Playing {
     fn new(name: String, mut cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
         // `CutscenePlayer::AddActor` (0x007E0D20): an actor of id -1 is dropped at once.
         cut.actors.retain(|a| rules::actor_kept(a.id as i32));
+        // Each action as `CreateAction` (0x007DDAA0) makes it: a spoken line's stop is its constructor's (0x007DC0D0).
+        for x in cut
+            .actors
+            .iter_mut()
+            .flat_map(|a| &mut a.actions)
+            .chain(&mut cut.henchman_actions)
+        {
+            x.stop = rules::action_speak_line(x.kind_type, x.stop);
+        }
         // The load takes 30 for an FPS the file does not write and keeps a written 0 (0x007E1AEB, 0x007E1B1E; core's reader), which
         // the clock takes as 30 (core's FrameTime). AreaRequired is 1 unwritten (0x007E19F6); ACHT's speed 1 (0x007DA85A).
         let fps = if cut.fps == 0 {
@@ -940,7 +946,7 @@ impl Playing {
                     self.voice_ended = None;
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips the
                     // project load, the event and the face.
-                    if x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game {
+                    if rules::action_speak_line_voice(x.text, &x.vo_bank, x.no_vo_in_game) {
                         self.voice_requests
                             .push((x.vo_bank.clone(), x.text, self.actors[a].object, a));
                     }
