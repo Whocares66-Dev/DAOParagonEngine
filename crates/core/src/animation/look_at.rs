@@ -1787,15 +1787,23 @@ mod tests {
     /// A yaw of exactly 120 is kept with its pitch: `TEST AH,0x41` (0x0070B8F8) skips the zeroing on equal.
     #[test]
     fn update_look_at_offset_exactly_120_degrees_is_kept() {
-        for target in [120.0f32, -120.0] {
-            // Step x by ulps from the vector at the heading until `ToAngle` answers the heading exactly.
-            let base = Vec3::from_angle(target);
-            let found = (0..4000i32)
-                .flat_map(|i| [i, -i])
-                .map(|d| Vec3::new(f32::from_bits((base.x.to_bits() as i32 + d) as u32), base.y, -0.3))
-                .find(|v| v.to_angle() == target)
-                .expect("a vector at the exact heading");
-            let (yaw, pitch) = controlled_look_offset(Some(found), Vec3::new(0.0, 1.0, 0.0), false, false);
+        // Vectors near a heading, x stepped by ulps (`ToAngle` rounds its radians to a float, so not every degree value is
+        // reached: a pair whose headings differ by exactly the target is searched for instead).
+        let near = |heading: f32, z: f32| {
+            let base = Vec3::from_angle(heading);
+            (-3000..3000i32).map(move |d| Vec3::new(f32::from_bits(base.x.to_bits().wrapping_add_signed(d)), base.y, z))
+        };
+        for (target, view_heading, facing_heading) in [(120.0f32, 150.0, 30.0), (-120.0, 30.0, 150.0)] {
+            let facings: std::collections::HashMap<u32, Vec3> =
+                near(facing_heading, 0.0).map(|f| (f.to_angle().to_bits(), f)).collect();
+            let (view, facing) = near(view_heading, -0.3)
+                .find_map(|v| {
+                    let f = *facings.get(&(v.to_angle() - target).to_bits())?;
+                    (v.to_angle() - f.to_angle() == target).then_some((v, f))
+                })
+                .expect("a pair whose headings differ by exactly the target");
+            assert_eq!(view.to_angle() - facing.to_angle(), target);
+            let (yaw, pitch) = controlled_look_offset(Some(view), facing, false, false);
             assert_eq!(yaw, target);
             assert!(pitch < -1.0, "{pitch}");
         }
