@@ -38,6 +38,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00458B10,Renderer::FrameBufferEffects::Startup,changed,True,False,b5-1113-031724-28440,3.2,7.7
 0x00458E50,Renderer::RegisterSharedTarget,changed,False,True,b5-1113-034922-28440,0.88,5.8
 0x004591C0,Renderer::SetLowEndHardwareMode,changed,True,False,b4-1112-215814-10424,1.85,6.7
+0x004597B0,Renderer::SetClearColor,cannot,False,,b6-1116-021316-38920,1.19,2.4
 0x0045C8E0,Renderer::EclipseUmbraCommander::command,same,False,,b9-1115-155630-7880,0.41,1.0
 0x0045D2F0,Renderer::BindTargetToFilter,changed,True,False,b5-1113-034922-28440,2.24,6.8
 0x0045D7B0,Renderer::FBICopyBackbufferToTarget::Execute,changed,False,True,b3-1113-032431-28440,1.04,4.0
@@ -384,6 +385,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00550030,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::GetKind,changed,False,False,b3-1113-043641-28440,4.62,8.7
 0x005502D0,GraphicsStructures::Object::GetFrameDelta,changed,False,,b5-1115-185816-7880,0.29,0.9
 0x00550370,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::RegisterPhysics,changed,True,True,b6-1113-044301-28440,2.26,15.2
+0x00550860,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::FillQuadsStandardVertex,changed,True,,b9-1116-015402-38920,2.66,5.3
+0x00550D80,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::SpriteParticle>::FillQuadsTangentVertex,changed,True,,b9-1116-015402-38920,2.53,2.4
 0x00551450,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::PhysicsSpriteParticle>::FillQuadsStandardVertex,changed,True,False,b3-1113-043641-28440,6.3,12.2
 0x00551990,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::PhysicsSpriteParticle>::FillQuadsTangentVertex,changed,True,True,b3-1113-091602-17176,3.0,8.8
 0x005521E0,GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures::PhysicsSpriteParticle>::RemoveParticleSwapLast,changed,False,True,b6-1113-044301-28440,0.79,3.0
@@ -408,12 +411,15 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0055FCB0,GraphicsStructures::ObjectNodeLightProbeBlueprint::LoadIrradianceFile,cannot,False,False,b2-1113-145652-18144,1.95,3.6
 0x00560010,GraphicsStructures::ObjectNodeEmitterBlueprint::SampleSpawnVolume,changed,False,True,b2-1113-093006-17176,1.35,4.5
 0x00560370,GraphicsStructures::ObjectNodeEmitterBlueprint::ResolveTargetNode,changed,True,True,b3-1113-091602-17176,2.89,8.8
+0x00560620,GraphicsStructures::PrepareAgeMap,changed,True,,b9-1116-015402-38920,2.09,3.8
+0x005607C0,GraphicsStructures::EvaluateAgeMap,changed,False,,b9-1116-015402-38920,1.08,1.5
 0x005609E0,GraphicsStructures::ObjectNodeEmitterBlueprint::CreateStandardEmitter,changed,True,False,b3-1113-091602-17176,4.43,13.6
 0x00560E10,GraphicsStructures::ObjectNodeEmitterBlueprint::CreatePhysicsEmitter,changed,True,False,b3-1113-091602-17176,2.75,8.9
 0x00561A60,Stub::GetByte_0x2BC,changed,False,True,b1-1112-230340-10424,0.96,3.9
 0x00561E30,GraphicsStructures::ObjectNodeEmitterBlueprint::FinishLoading,cannot,False,False,b2-1113-093006-17176,2.7,6.3
 0x00562500,GraphicsStructures::ParticleVertexPool::Unlock,changed,False,True,b2-1113-095903-17176,1.01,5.9
 0x00562560,GraphicsStructures::ParticleVertexPool::Reset,changed,False,True,b2-1113-095903-17176,0.54,2.3
+0x00562570,GraphicsStructures::ParticleVertexPool::Allocate,changed,False,,b9-1116-015402-38920,0.77,1.2
 0x00562760,GraphicsStructures::SplatObjectVertexPool::SplatObjectVertexPool,changed,True,False,b4-1113-044010-28440,3.0,14.1
 0x00562B40,GraphicsStructures::SplatObjectVertexPool::AllocateSlot,changed,False,True,b4-1113-044010-28440,0.94,3.9
 0x00562C90,GraphicsStructures::SplatObjectVertexPool::SetSlotColor,changed,False,True,b4-1113-044010-28440,0.98,4.4
@@ -2376,8 +2382,14 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070D030,GameModeExplore::SelectTarget,changed,True,,b3-1115-155639-7880,1.62,3.1
 0x0070D340,GameModeExplore::UpdateInteractionMarkers,changed,True,,b1-1116-005311-38920,1.19,2.9
 0x0070D410,GameModeExplore::ClearAllGlow,changed,False,,b10-1115-222340-7880,1.25,4.6
+0x0070D550,GameModeExplore::ValidTarget,changed,True,,b7-1116-020214-38920,1.64,3.6
 0x0070D650,GameModeExplore::HandleMessage_ActivateLinearTargetModeMessage,changed,True,,b3-1115-155639-7880,1.07,2.1
 0x0070D680,GameModeExplore::HandleMessage_ActivateAnalogTargetModeMessage,changed,True,,b3-1115-155639-7880,1.2,2.4
+0x0070D6A0,GameModeExplore::HandleMessage_EnableObjectGlowMessage,changed,False,,b8-1116-015240-38920,0.27,0.8
+0x0070D6C0,GameModeExplore::HandleMessage_DisableObjectGlowMessage,changed,False,,b8-1116-015240-38920,0.14,0.5
+0x0070D6E0,GameModeExplore::UpdateHighlightedObject,changed,True,,b8-1116-015240-38920,3.63,8.4
+0x0070D760,GameModeExplore::AutoLevelUpParty,changed,False,,b7-1116-020214-38920,1.19,1.7
+0x0070D8D0,GameModeExplore::DeliverTargetEvent,changed,True,,b7-1116-020214-38920,1.53,2.7
 0x0070E820,GameModeExplore::Enter,changed,True,,b1-1115-101455-49640,6.74,15.1
 0x0070EAA0,GameModeExplore::PickUnderCursor,changed,True,,b9-1115-222246-7880,10.65,17.6
 0x0070EE10,GameModeExplore::HandleMessage_SelectNextCreatureTargetMessage,changed,True,,b3-1115-155639-7880,1.17,2.4
@@ -2406,6 +2418,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00711AC0,GameModeExplore::HandleMessage_CancelAbilityTargetingMessage,changed,True,,b8-1116-004303-38920,1.37,3.1
 0x007121E0,GameModeExplore::RebuildDragSelection,changed,True,,b4-1115-224207-7880,2.47,5.2
 0x00712700,GameModeExplore::UpdateSelectedTargetMarker,changed,True,,b1-1116-005311-38920,2.96,6.1
+0x00712830,GameModeExplore::PerformActionOnTarget,changed,False,,b7-1116-020214-38920,1.15,2.6
 0x00712DE0,GameModeExplore::HandleMessage_SelectHostileUnderCursorMessage,changed,False,,b2-1115-231017-7880,0.66,2.1
 0x00712F90,GameModeExplore::Update,changed,True,,b6-1115-183359-7880,4.87,9.5
 0x007132B0,GameModeExplore::HandleMessage_PerformPrimaryActionOnTargetUnderCursorMessage,changed,False,,b2-1115-231017-7880,0.43,1.3
@@ -2948,6 +2961,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007647B0,Floaty::QueueCreate,changed,False,,b1-1116-005311-38920,0.18,0.6
 0x007647D0,Floaty::QueueDestroy,changed,True,True,b5-1113-125952-18144,0.6,3.7
 0x007647E0,Floaty::Show,changed,False,,b1-1116-005311-38920,0.12,0.5
+0x00764800,Floaty::Hide,changed,False,,b8-1116-015240-38920,0.19,0.7
+0x00764820,Floaty::Update,changed,True,,b8-1116-015240-38920,3.88,8.6
 0x00764B20,ActionBarFloaty::Update,changed,True,False,b3-1112-180823-48028,1.96,9.6
 0x00764C60,DebugWorldSpaceTextFloaty::Init,changed,True,True,b5-1113-125952-18144,0.53,3.6
 0x00764E40,StatsFloaty::Update,changed,True,False,b5-1113-125952-18144,6.6,25.1
@@ -2974,7 +2989,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007672C0,GameModePartyPicker::SetStageCamera,changed,True,,b2-1115-150758-7880,2.95,5.6
 0x007675B0,GameModePartyPicker::PickEntryUnderCursor,changed,True,,b5-1116-002749-38920,2.91,5.7
 0x00767830,GameModePartyPicker::ReadEntryRows,changed,True,,b2-1115-150758-7880,3.23,6.9
-0x00768AE0,GameModePartyPicker::HandleMessage_SelectPartyMemberUnderCursorMessage,changed,True,,b4-1116-010440-38920,3.51,5.8
 0x00768B80,"ECBase::ECDynArray<SmartData::Attribute<unsigned int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::IndexOf",changed,False,True,b3-1112-215101-10424,0.83,2.3
 0x0076AAB0,GameModePartyPicker::IsFinished,changed,False,,b5-1115-090003-49640,0.33,1.3
 0x0076AE90,GameModePartyPicker::SortAndPlaceEntries,changed,True,,b2-1115-150758-7880,2.49,4.4
@@ -2987,8 +3001,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0076D560,GameModeFlyCam::Leave,changed,False,,b3-1116-013105-38920,0.52,1.7
 0x0076D620,GameModeFlyCam::UpdateMouseLook,changed,True,,b9-1116-005155-38920,2.21,5.3
 0x0076DDF0,GameModeFlyCam::Update,changed,True,,b9-1116-005155-38920,2.79,3.6
-0x0076E2D0,GameModeDead::Leave,changed,True,,b4-1116-010440-38920,4.78,7.8
-0x0076E400,GameModeDead::HandleMessage_DeathResurrectPartyMessage,changed,True,,b4-1116-010440-38920,1.6,2.7
 0x0076EA20,Vector3::ProjectOnto,changed,True,False,b1-1112-204903-10424,12.22,7.8
 0x0076EA90,CameraControllerExplore::SetPitchLockForView,changed,False,,b1-1115-092735-49640,0.48,2.2
 0x0076EAB0,CameraControllerExplore::GetViewBlend,changed,False,,b1-1115-092735-49640,0.51,2.6

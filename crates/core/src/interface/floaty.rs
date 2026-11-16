@@ -26,10 +26,10 @@
 //!   (`CAmbientDialogManager::PlayLine` 0x006FE4A0) ([`FloatyLayer::markers`], [`FloatyLayer::play_line`]).
 //!
 //! Read in the exe: the hover (+0x42D, `SetHighlighted`) is the cursor object and a creature's body bag with it
-//! (`UpdateHighlightedObject` 0x0070D6E0, explore +0xCC, [`crate::input::pick::update_highlighted_object`]), not the glow's mouse-over (+0x42F, `SetHoverObject` 0x0070C040); the object's "in the world" byte (+0x1AC) is its
-//! visible byte (`CCObject::SetVisible` 0x0069A950 at 0x0069A985; `UpdatePlotMarker` 0x006979A0 tests it), its going out
-//! the removal of its floaties (`~CCObject` 0x0069A1C3); a placeable's +0x638 is its BaseType, 1 for a door, which has no
-//! marker (0x0074CABA); a placeable's height (+0x6C8, `GetHeight` 0x00750F80) is written by `InitFields`, `OnModelReady`,
+//! (`UpdateHighlightedObject` 0x0070D6E0, explore +0xCC, [`crate::input::pick::update_highlighted_object`]), not the
+//! glow's mouse-over (+0x42F, `SetHoverObject` 0x0070C040); the object's "in the world" byte (+0x1AC) is its visible byte
+//! (`CCObject::SetVisible` 0x0069A950 at 0x0069A985; `UpdatePlotMarker` 0x006979A0 tests it), its going out the removal
+//! of its floaties (`~CCObject` 0x0069A1C3); a placeable's +0x638 is its BaseType, 1 for a door, which has no marker (0x0074CABA); a placeable's height (+0x6C8, `GetHeight` 0x00750F80) is written by `InitFields`, `OnModelReady`,
 //! `FinishLoad` and the copy (`crate::get_height` says how, and where the model's box is not at hand); the area's
 //! floaty point (layout +0x550) is the ChunkManager's origin (`World::layout_origin`, `crate::floaty_stats::is_object_near_camera_focus`); `IsInCombat` is
 //! `[[+0xC60]] == 1`, the combat word `GetCombatState` (0x0065DDD0) returns, the creature's `combat_state`; the arrow's

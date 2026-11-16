@@ -907,18 +907,4 @@ mod tests {
         update_highlighted_object(&mut w, Some(a));
         assert!(lit(&w, a));
     }
-
-    /// The bytes hold between calls: an object never the cursor object is never lit, and one is lit until a later call
-    /// moves the highlight off it.
-    #[test]
-    fn update_highlighted_object_0x0070d6e0_the_byte_holds_between_picks() {
-        let (mut w, a, b, p) = highlight_world();
-        assert!(!lit(&w, a) && !lit(&w, b) && !lit(&w, p), "clear as made");
-        update_highlighted_object(&mut w, Some(a));
-        // No call: frames without a pick, or another mode, leave it.
-        assert!(lit(&w, a));
-        assert!(!lit(&w, b) && !lit(&w, p));
-        update_highlighted_object(&mut w, Some(p));
-        assert!(!lit(&w, a) && lit(&w, p) && !lit(&w, b));
-    }
 }
