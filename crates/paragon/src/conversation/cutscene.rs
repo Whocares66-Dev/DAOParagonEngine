@@ -4008,7 +4008,11 @@ mod tests {
         let (at, turn) = set_stage_by_tag(&line, None, hero, Some(Vec3::ZERO)).expect("the second speaker");
         assert_eq!(at, Vec3::ZERO);
         // Facing straight from the second speaker to the hero (+Y): the identity, nothing of the first speaker's heading.
-        assert!(turn.angle_between(Quat::IDENTITY) < 1e-5, "{turn:?}");
+        // By component, not `angle_between`, whose arccosine near a dot of 1 is coarser than this bound.
+        assert!(
+            turn.abs_diff_eq(Quat::IDENTITY, 1e-5) || turn.abs_diff_eq(-Quat::IDENTITY, 1e-5),
+            "{turn:?}"
+        );
     }
 
     #[test]

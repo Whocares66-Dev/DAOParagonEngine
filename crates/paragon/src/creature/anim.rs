@@ -398,8 +398,10 @@ mod tests {
         value
     }
 
+    /// The same rotation within rounding, by component (`q` and `-q` alike). Not by `angle_between`: its arccosine of a
+    /// dot within an f32 step of 1 is already some 5e-4, so one step of rounding failed a 1e-4 bound (train 184643).
     fn near(a: Quat, b: Quat) -> bool {
-        a.angle_between(b) < 1e-4
+        a.abs_diff_eq(b, 1e-5) || a.abs_diff_eq(-b, 1e-5)
     }
 
     /// `Animation::ApplyAdditiveRotation` (0x00544620) puts an entry's key on the left of the pose
