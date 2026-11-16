@@ -48,3 +48,116 @@ pub(super) fn hold_cursor(
         };
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::input::bindings::{NO_CURSOR_POINT, held_cursor_point};
+
+    /// A world with the camera (`held` its +0x5E) and a primary window's cursor (no device: the window is a plain entity).
+    fn world(held: bool, options: CursorOptions) -> (World, Entity) {
+        let mut world = World::new();
+        let mut game = GameCamera::default();
+        game.cursor_held = held;
+        world.insert_resource(game);
+        let window = world.spawn((Window::default(), options, PrimaryWindow)).id();
+        (world, window)
+    }
+
+    fn hold(world: &mut World, hold: bool) {
+        world
+            .run_system_once(
+                move |mut game: ResMut<GameCamera>, mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>| {
+                    hold_cursor(&mut game, hold, &mut cursor);
+                },
+            )
+            .unwrap();
+    }
+
+    fn free() -> CursorOptions {
+        CursorOptions {
+            visible: true,
+            grab_mode: CursorGrabMode::None,
+            ..default()
+        }
+    }
+
+    /// `HoldCursor` 0x00414630 with +0x5E already set jumps to the end (0x00414636-0x0041463A): no clip, no
+    /// ShowCursor, nothing written.
+    #[test]
+    fn holding_a_held_cursor_does_nothing() {
+        let (mut world, window) = world(true, free());
+        hold(&mut world, true);
+        assert!(world.resource::<GameCamera>().cursor_held);
+        let options = world.get::<CursorOptions>(window).unwrap();
+        assert!(options.visible);
+        assert_eq!(options.grab_mode, CursorGrabMode::None);
+    }
+
+    /// 0x004146F4: the hold marks the cursor held (+0x5E = 1).
+    #[test]
+    fn holding_marks_the_cursor_held() {
+        let (mut world, _) = world(false, free());
+        hold(&mut world, true);
+        assert!(world.resource::<GameCamera>().cursor_held);
+    }
+
+    /// 0x004146A8-0x004146C3: `ClipCursor` to a 1 x 1 rect at the cursor's place, winit's Locked.
+    #[test]
+    fn the_held_cursor_is_clipped_to_its_pixel() {
+        let (mut world, window) = world(false, free());
+        hold(&mut world, true);
+        assert_eq!(
+            world.get::<CursorOptions>(window).unwrap().grab_mode,
+            CursorGrabMode::Locked
+        );
+    }
+
+    /// 0x004146EC-0x004146EE: `ShowCursor(FALSE)`.
+    #[test]
+    fn the_held_cursor_is_hidden() {
+        let (mut world, window) = world(false, free());
+        hold(&mut world, true);
+        assert!(!world.get::<CursorOptions>(window).unwrap().visible);
+    }
+
+    /// 0x004146C9-0x004146E7: `SetHeldCursorPoint` (0x0087DF00) given (-1, -1); the device's point reads that for as
+    /// long as the hold lasts, whatever the window's cursor (`OnWindowMessage`'s WM_MOUSEMOVE, `held_cursor_point`).
+    #[test]
+    fn the_held_cursors_point_reads_minus_one() {
+        let (mut world, _) = world(false, free());
+        assert_eq!(
+            held_cursor_point(world.resource::<GameCamera>().cursor_held, Some((640, 360))),
+            (640, 360)
+        );
+        hold(&mut world, true);
+        let held = world.resource::<GameCamera>().cursor_held;
+        assert_eq!(held_cursor_point(held, Some((640, 360))), NO_CURSOR_POINT);
+        assert_eq!(NO_CURSOR_POINT, (-1, -1));
+    }
+
+    /// The hold and its release (`ReleaseCursor` 0x00414700) with no platform clip (+0x5D clear): `ClipCursor(NULL)`, the
+    /// cursor shown, the hold gone, the point the client's again; a second hold after it holds again.
+    #[test]
+    fn a_released_hold_frees_the_cursor_and_can_be_held_again() {
+        let (mut world, window) = world(false, free());
+        hold(&mut world, true);
+        world
+            .run_system_once(
+                |mut game: ResMut<GameCamera>, mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>| {
+                    release_cursor(&mut game, &mut cursor);
+                },
+            )
+            .unwrap();
+        assert!(!world.resource::<GameCamera>().cursor_held);
+        let options = world.get::<CursorOptions>(window).unwrap();
+        assert!(options.visible);
+        assert_eq!(options.grab_mode, CursorGrabMode::None);
+        assert_eq!(held_cursor_point(false, Some((640, 360))), (640, 360));
+        hold(&mut world, true);
+        let options = world.get::<CursorOptions>(window).unwrap();
+        assert!(!options.visible);
+        assert_eq!(options.grab_mode, CursorGrabMode::Locked);
+    }
+}
