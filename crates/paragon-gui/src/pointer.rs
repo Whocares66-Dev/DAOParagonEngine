@@ -1177,8 +1177,10 @@ mod tests {
             state: STATE_SHOWN,
         };
         let movies = [SHOWN, modal, SHOWN];
-        let mut p = Pointer::default();
-        p.drag = vec![2, 0];
+        let mut p = Pointer {
+            drag: vec![2, 0],
+            ..Default::default()
+        };
         let calls = p.send_mouse_moves((7, 8), vec![0, 1], &movies, [false; 3]);
         assert_eq!(
             calls,
@@ -1191,9 +1193,11 @@ mod tests {
     #[test]
     fn send_mouse_moves_0x00515680_moves_then_syncs_a_shown_capture() {
         let movies = [SHOWN; 3];
-        let mut p = Pointer::default();
-        p.drag = vec![1];
-        p.capture = Some(2);
+        let mut p = Pointer {
+            drag: vec![1],
+            capture: Some(2),
+            ..Default::default()
+        };
         let down = [false, true, false];
         let calls = p.send_mouse_moves((7, 8), vec![0], &movies, down);
         assert_eq!(
@@ -1213,13 +1217,17 @@ mod tests {
     fn send_mouse_moves_0x00515680_drops_a_shown_capture_with_no_button_down() {
         let movies = [SHOWN; 3];
         for down in [[true, false, false], [false, true, false], [false, false, true]] {
-            let mut p = Pointer::default();
-            p.capture = Some(1);
+            let mut p = Pointer {
+                capture: Some(1),
+                ..Default::default()
+            };
             p.send_mouse_moves((7, 8), vec![], &movies, down);
             assert_eq!(p.capture, Some(1));
         }
-        let mut p = Pointer::default();
-        p.capture = Some(1);
+        let mut p = Pointer {
+            capture: Some(1),
+            ..Default::default()
+        };
         p.send_mouse_moves((7, 8), vec![], &movies, [false; 3]);
         assert_eq!(p.capture, None);
     }
@@ -1233,8 +1241,10 @@ mod tests {
             state: STATE_FINISHED,
         };
         let movies = [SHOWN, finished];
-        let mut p = Pointer::default();
-        p.capture = Some(1);
+        let mut p = Pointer {
+            capture: Some(1),
+            ..Default::default()
+        };
         let calls = p.send_mouse_moves((7, 8), vec![0], &movies, [false; 3]);
         assert_eq!(calls, vec![mv(0, (7, 8))]);
         assert_eq!(p.capture, Some(1));
@@ -1249,8 +1259,10 @@ mod tests {
             state: STATE_FINISHED,
         };
         let movies = [SHOWN, finished_modal];
-        let mut p = Pointer::default();
-        p.drag = vec![1];
+        let mut p = Pointer {
+            drag: vec![1],
+            ..Default::default()
+        };
         let calls = p.send_mouse_moves((7, 8), vec![0, 1], &movies, [false; 3]);
         assert_eq!(calls, vec![mv(1, OFF_SCREEN), mv(0, OFF_SCREEN), mv(1, OFF_SCREEN)]);
     }
