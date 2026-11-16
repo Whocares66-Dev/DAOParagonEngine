@@ -8703,6 +8703,97 @@ mod gff4_has_field_tests {
 }
 
 #[cfg(test)]
+mod gff4_flat_ref_template_view_tests {
+    //! `Gff4::FlatRef::GetTemplateView` (0x00A2AE90): a struct reference reads through its file's template at the index it
+    //! carries (`File::GetTemplateView` 0x004D9D50), or through the empty default template (0x00C1D050) where the file has
+    //! no template at that index.
+    use super::Gff4;
+    use super::gff4_has_field_tests::{Field, file};
+
+    /// A GFF4 field's type flag: the field holds a struct (DAOLib dao/core/Gff4.h `kStruct`).
+    const STRUCT: u32 = 0x4000;
+    /// A GFF4 field's type: an unsigned 32-bit number (`Element::U32`).
+    const U32: u32 = super::Element::U32 as u32;
+
+    /// The root's struct fields: of template 1, of template 2, of template 3 (the file's template count, the first index
+    /// it lacks) and of template 4.
+    const FIRST: u32 = 10;
+    const SECOND: u32 = 11;
+    const AT_COUNT: u32 = 12;
+    const PAST_COUNT: u32 = 13;
+    /// The two element templates' field ids.
+    const A: u32 = 100;
+    const B: u32 = 101;
+
+    /// Three templates: the root (20 bytes), FRST (4 bytes: A at 0) and SCND (8 bytes: B at 0, A at 4). The root holds a
+    /// FRST at 0, a SCND at 4, and structs of templates 3 and 4 at 12 and 16. The data words are 7, 8, 9, 0, 0, so FRST's
+    /// A is 7, SCND's B is 8 and SCND's A is 9.
+    fn sample() -> Gff4 {
+        let root: &[Field] = &[
+            (FIRST, 1 | (STRUCT << 16), 0),
+            (SECOND, 2 | (STRUCT << 16), 4),
+            (AT_COUNT, 3 | (STRUCT << 16), 12),
+            (PAST_COUNT, 4 | (STRUCT << 16), 16),
+        ];
+        let first: &[Field] = &[(A, U32, 0)];
+        let second: &[Field] = &[(B, U32, 0), (A, U32, 4)];
+        let data: Vec<u8> = [7u32, 8, 9, 0, 0].iter().flat_map(|w| w.to_le_bytes()).collect();
+        Gff4::parse(&file(
+            &[(b"ROOT", 20, root), (b"FRST", 4, first), (b"SCND", 8, second)],
+            &data,
+        ))
+        .expect("a GFF4 file")
+    }
+
+    /// The view is of the file's template at the reference's own index (templates + index * 0x20 at 0x004D9D6E): each
+    /// struct reads the fields its template lists, at that template's offsets, and none of another template's.
+    #[test]
+    fn get_template_view_0x00a2ae90_a_struct_reads_through_its_own_template() {
+        let f = sample();
+        let root = f.root().expect("the top struct");
+        assert_eq!(root.label(), "ROOT");
+        assert_eq!(root.int(A), None);
+        let first = root.child(FIRST).expect("the FRST struct");
+        assert_eq!(first.label(), "FRST");
+        assert_eq!(first.int(A), Some(7));
+        assert_eq!(first.int(B), None);
+        let second = root.child(SECOND).expect("the SCND struct");
+        assert_eq!(second.label(), "SCND");
+        assert_eq!(second.int(B), Some(8));
+        assert_eq!(second.int(A), Some(9));
+    }
+
+    /// An index at or past the file's template count (JNC at 0x004D9D6C: the count itself is already out) reads as the
+    /// empty default template (0x004D9D77), so nothing is found through it.
+    #[test]
+    fn get_template_view_0x00a2ae90_an_index_the_file_lacks_finds_nothing() {
+        let f = sample();
+        let root = f.root().expect("the top struct");
+        for label in [AT_COUNT, PAST_COUNT] {
+            if let Some(s) = root.child(label) {
+                for id in [A, B, FIRST, SECOND] {
+                    assert_eq!(s.int(id), None);
+                    assert!(s.child(id).is_none());
+                }
+            }
+        }
+    }
+
+    /// A file with no templates (JZ at 0x004D9D5C) has only the empty default template, so nothing is found in it: it has
+    /// no struct with a field.
+    #[test]
+    fn get_template_view_0x00a2ae90_a_file_with_no_templates_has_no_fields() {
+        let none = Gff4::parse(&file(&[], &[])).expect("a GFF4 file with no templates");
+        if let Some(root) = none.root() {
+            for id in [A, B, FIRST, SECOND] {
+                assert_eq!(root.int(id), None);
+                assert!(root.child(id).is_none());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod gff4_struct_list_element_tests {
     //! `Gff4::BlockRef::GetStructListElement` (0x004DB2E0): element i of a struct list is at the list's offset + 4 + i
     //! times the element's size (`GetTypeSize` 0x004DA630), a struct of the list's template.
