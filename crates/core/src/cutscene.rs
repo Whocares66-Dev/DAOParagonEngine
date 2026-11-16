@@ -3139,6 +3139,42 @@ mod tests {
         assert_eq!((keep.min, keep.max), (Vec2::new(13.0, 1.0), Vec2::new(15.0, 3.0)));
     }
 
+    /// `CutscenePlayer::GetStageBounds` (0x007D2CA0): with no stage file it answers false (0x007D2CE8) and writes nothing,
+    /// so the box `ShowLine` keeps walkers out of stands as it was.
+    #[test]
+    fn get_stage_bounds_without_a_stage_file_leaves_the_box() {
+        let mut keep = KeepOut::default();
+        keep.around(Vec3::new(2.0, 3.0, 0.0), Vec3::new(4.0, 1.0, 0.0));
+        let before = (keep.min, keep.max);
+        keep.from_stage(None);
+        assert_eq!((keep.min, keep.max), before);
+    }
+
+    /// `CutscenePlayer::GetStageBounds` (0x007D2CA0): with a stage file it answers `Stage::GetBounds` with the stage's position
+    /// (+0xA0) as the move and its orientation (+0xB0) as the turn (0x007D2CD3..0x007D2CE0), and that becomes the box.
+    #[test]
+    fn get_stage_bounds_sets_the_box_from_the_stage_turned_then_moved() {
+        let quarter = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
+        let bounds = stage_bounds(&[Vec3::new(2.0, 0.0, 0.0)], Vec3::new(10.0, 20.0, 0.0), quarter);
+        let mut keep = KeepOut::default();
+        keep.around(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0));
+        keep.from_stage(bounds);
+        // (2, 0) turned a quarter is (0, 2); moved to (10, 22); widened by one.
+        assert!((keep.min - Vec2::new(9.0, 21.0)).length() < 1e-4, "{:?}", keep.min);
+        assert!((keep.max - Vec2::new(11.0, 23.0)).length() < 1e-4, "{:?}", keep.max);
+    }
+
+    /// `CutscenePlayer::GetStageBounds` (0x007D2CA0): a stage file with no place or camera gets false from `Stage::GetBounds`,
+    /// which it passes on (0x007D2CE5), so the box stands as it was.
+    #[test]
+    fn get_stage_bounds_of_an_empty_stage_leaves_the_box() {
+        let mut keep = KeepOut::default();
+        keep.around(Vec3::new(2.0, 3.0, 0.0), Vec3::new(4.0, 1.0, 0.0));
+        let before = (keep.min, keep.max);
+        keep.from_stage(stage_bounds(&[], Vec3::new(10.0, 20.0, 0.0), Quat::IDENTITY));
+        assert_eq!((keep.min, keep.max), before);
+    }
+
     /// `Stage::GetBounds` (0x007D2170): no places and no cameras is no bounds (0x007D21AD).
     #[test]
     fn stage_bounds_none_without_points() {
