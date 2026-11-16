@@ -9075,7 +9075,8 @@ mod conversation_get_line_active_value_tag_tests {
     const SWCH: u32 = 2;
 
     /// A conversation of NPC lines, each with a ConversationLineActive list of (tag, value) switches. With `valued` false
-    /// the switch template has no value field, and the values given are not read.
+    /// the switch template has no value field: FindFieldById (0x004D5230 at 0x007EFFEA) finds none for 0x2F47, so the
+    /// values written in the entries' data are no field of theirs.
     fn with_values(lines: &[Vec<(&str, i32)>], valued: bool) -> Conversation {
         let root: &[Field] = &[(LINE_LIST, NTRY | ((LIST | STRUCT | REFERENCE) << 16), 0)];
         let line: &[Field] = &[(LINE_ACTIVE, SWCH | ((LIST | STRUCT) << 16), 0)];
