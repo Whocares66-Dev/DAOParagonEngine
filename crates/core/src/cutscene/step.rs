@@ -670,8 +670,9 @@ pub fn cross_twenty(ctx: &Ctx, a: usize, state: &mut ActorState) {
 /// An actor with a camera target (+0x80) is turned toward it first (0x007D8740..0x007D87F0): the unit vector to the
 /// target's place in the stage's frame gives its yaw and pitch, its roll kept from its own stage-local turn, and that is
 /// its turn (`SetStageLocalOrientation`, [`super::camera_target_turn`]), before the offset below turns it further (the
-/// offset's multiply is after the re-aim's store, 0x007D8811). An actor with no place yet (no action has put it
-/// anywhere) is left as it is.
+/// offset's multiply is after the re-aim's store, 0x007D8811). Both places and the turn are the models' ([`standing`]):
+/// an actor or a target no action has placed yet stands where it was bound or drawn. A target id no actor has
+/// (`FindActorById` null, 0x007D8769) leaves the turn.
 ///
 /// Then for the active camera actor of a line's cut (0x007D8816..0x007D8904): the conversation's offset (+0x80) becomes
 /// the offset the cut began with (the player's +0x180, copied from the conversation by `MakeLineCutscene`, 0x007F0B19)
@@ -686,13 +687,16 @@ pub fn cross_fifty(
     player: &mut PlayerState,
 ) {
     let (stage_at, stage_turn) = ctx.stage;
+    // The target found by its id (`FindActorById` 0x007D0470, kept at +0x84): where it stands as the step has it.
     let target = ctx.actors[a]
         .camera_target
         .and_then(|id| ctx.actors.iter().position(|x| x.id == id))
-        .and_then(|i| positions[i]);
-    if let (Some(target), Some(own)) = (target, state.position) {
+        .map(|i| standing_from(ctx, i, positions[i], None).0);
+    if let Some(target) = target {
+        // Both places through `GetStageLocalPosition` (CALLs 0x007D8774 and 0x007D8780), the roll from the actor's own
+        // stage-local turn (CALL 0x007D87D3): the model's, as [`standing`] reads them.
+        let (own, current) = standing(ctx, a, state);
         let local = |world: Vec3| super::get_stage_local_position(world, stage_at, stage_turn);
-        let current = state.orientation.unwrap_or(stage_turn);
         let turn = super::camera_target_turn(
             local(own),
             local(target),
@@ -706,9 +710,11 @@ pub fn cross_fifty(
     player.offset = Vec3::ZERO;
     if t <= OFFSET_FADE {
         let v = super::faded_offset(ctx.incoming, t);
-        if let Some(o) = state.orientation {
-            state.orientation = Some(o * super::euler(v.x, v.y, v.z));
-        }
+        // The stage-local turn (`GetStageLocalOrientation` CALL 0x007D88CE, the model's: [`standing`]) times the offset's
+        // (`Multiply` CALL 0x007D88D9, the local turn first), set back by `SetStageLocalOrientation` (CALL 0x007D88E4).
+        let (_, o) = standing(ctx, a, state);
+        let local_turn = super::get_stage_local_orientation(o, stage_turn) * super::euler(v.x, v.y, v.z);
+        state.orientation = Some(stage_turn * local_turn);
         player.offset += v;
     }
 }
@@ -760,13 +766,19 @@ pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, play
 /// last set, else a bound creature's place and turn when it was bound, else where its origin drew a figure (the stage's
 /// place and turn of its origin).
 fn standing(ctx: &Ctx, a: usize, state: &ActorState) -> (Vec3, Quat) {
+    standing_from(ctx, a, state.position, state.orientation)
+}
+
+/// [`standing`] of actor `a` from the place and turn the step last set for it (`position`, `orientation`), for an actor
+/// whose state is not at hand (a camera target, of which the step has the place alone).
+fn standing_from(ctx: &Ctx, a: usize, position: Option<Vec3>, orientation: Option<Quat>) -> (Vec3, Quat) {
     let (s, q) = ctx.stage;
     let actor = &ctx.actors[a];
     let bound = ctx.bound_at[a];
     let drawn = (s + q.rotate(actor.origin_position), q * actor.origin_orientation);
     (
-        state.position.or(bound.map(|b| b.0)).unwrap_or(drawn.0),
-        state.orientation.or(bound.map(|b| b.1)).unwrap_or(drawn.1),
+        position.or(bound.map(|b| b.0)).unwrap_or(drawn.0),
+        orientation.or(bound.map(|b| b.1)).unwrap_or(drawn.1),
     )
 }
 
@@ -4763,6 +4775,600 @@ mod tests {
             host,
         };
         f(&ctx);
+    }
+
+    /// What a crossing's context holds besides its actors: the stage, each actor's bound pose and look-at, a line's cut
+    /// with its incoming offset, and the seek.
+    struct Between<'a> {
+        stage: (Vec3, Quat),
+        bound: &'a [Option<(Vec3, Quat)>],
+        has_look_at: &'a [bool],
+        conversation: bool,
+        incoming: Vec3,
+        seeking: bool,
+    }
+
+    /// An unturned stage, its `n` actors unbound with no look-at, outside a conversation, not seeking.
+    fn between(n: usize) -> Between<'static> {
+        static NONE: [Option<(Vec3, Quat)>; 4] = [None; 4];
+        static BLIND: [bool; 4] = [false; 4];
+        Between {
+            stage: UNTURNED,
+            bound: &NONE[..n],
+            has_look_at: &BLIND[..n],
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+        }
+    }
+
+    /// `UpdateBetweenCategories` (0x007D8610) of actor 0 of `actors` from `from` to `to` at `t`, over `host`, in `scene`,
+    /// with every actor's place as the step has it in `positions`.
+    #[allow(clippy::too_many_arguments)]
+    fn cross_between(
+        actors: &[Actor],
+        host: &dyn Host,
+        scene: &Between,
+        from_to: (i32, i32),
+        t: f32,
+        positions: &[Option<Vec3>],
+        state: &mut ActorState,
+        player: &mut PlayerState,
+    ) {
+        let n = actors.len();
+        let ctx = Ctx {
+            actors,
+            stage: scene.stage,
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: scene.conversation,
+            incoming: scene.incoming,
+            seeking: scene.seeking,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: scene.has_look_at,
+            mapped: &vec![false; n],
+            transition_clip: &vec![None; n],
+            bound_at: scene.bound,
+            host,
+        };
+        update_between_categories(&ctx, 0, from_to, t, positions, state, player);
+    }
+
+    /// A host with no travel and no curves.
+    fn still() -> Travel {
+        Travel {
+            weight: 0.0,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+        }
+    }
+
+    /// An actor placed at the origin, unturned, with one direct extended entry that moves it by +x.
+    fn with_direct_entry() -> ActorState {
+        ActorState {
+            extended: vec![crate::cutscene::Extended {
+                position: Vec3::new(1.0, 0.0, 0.0),
+                orientation: Quat::IDENTITY,
+                weight: None,
+                future: false,
+            }],
+            ..placed(Vec3::ZERO, Quat::IDENTITY)
+        }
+    }
+
+    /// The conversation camera actor's player state, its offset at a value no crossing makes.
+    fn camera_player() -> PlayerState {
+        PlayerState {
+            camera_id: Some(7),
+            offset: Vec3::new(9.0, 9.0, 9.0),
+            ..PlayerState::default()
+        }
+    }
+
+    /// `CMP EDI,0x14` / `JG` at 0x007D861F and `CMP [EBP+0xC],0x14` / `JLE` at 0x007D862A: the gads are applied only
+    /// going from 20 or below to over 20.
+    #[test]
+    fn update_between_categories_0x007d8610_crosses_the_gads_from_20_or_below_to_over_20() {
+        let actors = [actor(7, vec![])];
+        let host = still();
+        for (from_to, moved) in [((20, 21), true), ((-1, 30), true), ((10, 20), false), ((21, 30), false)] {
+            let mut state = with_direct_entry();
+            let mut player = PlayerState::default();
+            cross_between(
+                &actors,
+                &host,
+                &between(1),
+                from_to,
+                1.0,
+                &[None],
+                &mut state,
+                &mut player,
+            );
+            let at = if moved { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::ZERO };
+            assert_eq!(state.position, Some(at), "{from_to:?}");
+        }
+    }
+
+    /// `CMP EDI,0x32` / `JGE` at 0x007D8724 and `CMP [EBP+0xC],0x32` / `JL` at 0x007D872D: the offset is made only going
+    /// from under 50 to 50 or over; from under 20 to over 50 both crossings are made.
+    #[test]
+    fn update_between_categories_0x007d8610_crosses_the_offset_from_under_50_to_50_or_over() {
+        let actors = [actor(7, vec![])];
+        let host = still();
+        let scene = Between {
+            conversation: true,
+            incoming: Vec3::new(30.0, 0.0, 0.0),
+            ..between(1)
+        };
+        for (from_to, offset) in [((49, 50), true), ((10, 60), true), ((50, 60), false), ((10, 49), false)] {
+            let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
+            let mut player = camera_player();
+            cross_between(&actors, &host, &scene, from_to, 0.0, &[None], &mut state, &mut player);
+            let expected = if offset {
+                Vec3::new(30.0, 0.0, 0.0)
+            } else {
+                Vec3::new(9.0, 9.0, 9.0)
+            };
+            assert_eq!(player.offset, expected, "{from_to:?}");
+        }
+        let mut state = with_direct_entry();
+        let mut player = camera_player();
+        cross_between(&actors, &host, &scene, (10, 60), 0.0, &[None], &mut state, &mut player);
+        assert_eq!(state.position, Some(Vec3::new(1.0, 0.0, 0.0)), "the gads' crossing too");
+        assert_eq!(player.offset, Vec3::new(30.0, 0.0, 0.0));
+    }
+
+    /// `ApplyExtendedGads` (CALL 0x007D8642) before `ApplyBlendGads` (CALL 0x007D8649): a direct entry turns the actor
+    /// first and the blend turns it from there, so the turn is the blend's times the entry's.
+    #[test]
+    fn update_between_categories_0x007d8610_applies_the_extended_gads_before_the_blends() {
+        let actors = [actor(7, vec![])];
+        let host = still();
+        let entry = Quat::from_rotation_x(0.5);
+        let blended = Quat::from_rotation_z(0.5);
+        let mut state = ActorState {
+            extended: vec![crate::cutscene::Extended {
+                position: Vec3::ZERO,
+                orientation: entry,
+                weight: None,
+                future: false,
+            }],
+            blend: vec![(1.0, Vec3::ZERO, blended)],
+            ..placed(Vec3::ZERO, Quat::IDENTITY)
+        };
+        let mut player = PlayerState::default();
+        cross_between(
+            &actors,
+            &host,
+            &between(1),
+            (20, 21),
+            1.0,
+            &[None],
+            &mut state,
+            &mut player,
+        );
+        let turn = state.orientation.expect("turned");
+        assert!(same_turn(turn, blended * entry), "{turn:?}");
+        assert!(!same_turn(turn, entry * blended), "{turn:?}");
+        assert!(state.blend.is_empty());
+    }
+
+    /// `ResetClipGads` (CALL 0x007D8650, each clip record's `ResetAppliedGad` 0x007CD360): after the crossing of 20 a clip
+    /// that stops covering the time takes nothing back when `RemoveAnimationsNotCovering` drops it; before it, the undo
+    /// takes its travel back.
+    #[test]
+    fn update_between_categories_0x007d8610_resets_every_clip_records_applied_travel() {
+        let actors = [actor(7, vec![gad_clip(0.0, 2.0, true, false, false)])];
+        let host = still();
+        let recorded = || ActorState {
+            recorded: vec![0],
+            applied: [(0, (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY))].into_iter().collect(),
+            ..placed(Vec3::new(5.0, 0.0, 0.0), Quat::IDENTITY)
+        };
+        let mut crossed = recorded();
+        let mut player = PlayerState::default();
+        cross_between(
+            &actors,
+            &host,
+            &between(1),
+            (20, 21),
+            1.0,
+            &[None],
+            &mut crossed,
+            &mut player,
+        );
+        assert!(crossed.applied.is_empty());
+        assert_eq!(crossed.recorded, [0], "the records stay");
+        with_ctx(&actors, &host, UNTURNED, None, |ctx| {
+            remove_animations_not_covering(ctx, 0, &mut crossed, 3.0)
+        });
+        assert_eq!(crossed.position, Some(Vec3::new(5.0, 0.0, 0.0)));
+        assert!(crossed.recorded.is_empty());
+        let mut uncrossed = recorded();
+        with_ctx(&actors, &host, UNTURNED, None, |ctx| {
+            remove_animations_not_covering(ctx, 0, &mut uncrossed, 3.0)
+        });
+        assert_eq!(uncrossed.position, Some(Vec3::new(4.0, 0.0, 0.0)));
+    }
+
+    /// 0x007D8664..0x007D86B1: an actor with a look-at, no pose and a previous pose, at a time under 1e-4, is reset to
+    /// neutral and its offset, skip and realign flags set, with no head tracking; a pose of its own, no previous pose or
+    /// the time 1e-4 leave it.
+    #[test]
+    fn update_between_categories_0x007d8610_resets_to_neutral_from_a_previous_pose_at_the_start() {
+        let actors = [actor(7, vec![])];
+        let host = still();
+        let scene = Between {
+            has_look_at: &[true],
+            ..between(1)
+        };
+        let posed = |pose, previous| {
+            let mut state = ActorState::default();
+            state.pose.pose = pose;
+            state.pose.previous = previous;
+            state
+        };
+        let mut state = posed(None, Some(3));
+        let mut player = PlayerState::default();
+        cross_between(&actors, &host, &scene, (20, 21), 0.0, &[None], &mut state, &mut player);
+        assert!(state.reset_to_neutral_due);
+        assert!(state.realign.offset && state.realign.skip_test && state.realign.start);
+        assert!(!state.realign_due, "no head tracking: no realign");
+        let at_epsilon = crate::cutscene::SEEK_NEAR as f32;
+        for (pose, previous, t) in [(Some(3), Some(3), 0.0), (None, None, 0.0), (None, Some(3), at_epsilon)] {
+            let mut state = posed(pose, previous);
+            cross_between(&actors, &host, &scene, (20, 21), t, &[None], &mut state, &mut player);
+            assert!(!state.reset_to_neutral_due, "{pose:?} {previous:?} {t}");
+            assert_eq!(state.realign, Realign::default(), "{pose:?} {previous:?} {t}");
+        }
+    }
+
+    /// 0x007D86C2..0x007D86F8: a head-tracking actor with a look-at sets the offset and realign flags at the start, and
+    /// the skip too only when the player seeks (state 5).
+    #[test]
+    fn update_between_categories_0x007d8610_head_tracking_sets_the_start_flags_and_the_seeks_skip() {
+        let actors = [actor(7, vec![action(ActionKind::Headtracking, 30, 1.0, 5.0)])];
+        let host = still();
+        for seeking in [false, true] {
+            let scene = Between {
+                has_look_at: &[true],
+                seeking,
+                ..between(1)
+            };
+            let mut state = ActorState::default();
+            let mut player = PlayerState::default();
+            cross_between(&actors, &host, &scene, (20, 21), 0.0, &[None], &mut state, &mut player);
+            assert!(state.realign.offset && state.realign.start, "seeking {seeking}");
+            assert_eq!(state.realign.skip_test, seeking);
+            assert!(state.realign_due);
+        }
+    }
+
+    /// `HasRealignContAt` (0x007D8707, the store at 0x007D8710): a live RealignCont head tracking sets the offset at any
+    /// time, the start flag not; without it a later time sets neither.
+    #[test]
+    fn update_between_categories_0x007d8610_a_live_realign_cont_sets_the_offset() {
+        let host = still();
+        let scene = Between {
+            has_look_at: &[true],
+            ..between(1)
+        };
+        for cont in [true, false] {
+            let mut tracking = action(ActionKind::Headtracking, 30, 1.0, 5.0);
+            tracking.realign_continue = cont;
+            let actors = [actor(7, vec![tracking])];
+            let mut state = ActorState::default();
+            let mut player = PlayerState::default();
+            cross_between(&actors, &host, &scene, (20, 21), 2.0, &[None], &mut state, &mut player);
+            assert_eq!(state.realign.offset, cont);
+            assert!(!state.realign.start);
+        }
+    }
+
+    /// The CALL to `RealignOrientation` at 0x007D871F is made for every head-tracking actor with a look-at, at any time;
+    /// an actor with no look-at (`GetLookAt` null, JZ 0x007D865E) gets none of the look-at part.
+    #[test]
+    fn update_between_categories_0x007d8610_realigns_any_head_tracking_actor_with_a_look_at() {
+        let actors = [actor(7, vec![action(ActionKind::Headtracking, 30, 1.0, 5.0)])];
+        let host = still();
+        let mut state = ActorState::default();
+        let mut player = PlayerState::default();
+        let looking = Between {
+            has_look_at: &[true],
+            ..between(1)
+        };
+        cross_between(
+            &actors,
+            &host,
+            &looking,
+            (20, 21),
+            9.0,
+            &[None],
+            &mut state,
+            &mut player,
+        );
+        assert!(state.realign_due);
+        let mut blind = ActorState::default();
+        blind.pose.previous = Some(3);
+        cross_between(
+            &actors,
+            &host,
+            &between(1),
+            (20, 21),
+            0.0,
+            &[None],
+            &mut blind,
+            &mut player,
+        );
+        assert!(!blind.realign_due && !blind.reset_to_neutral_due);
+        assert_eq!(blind.realign, Realign::default());
+    }
+
+    /// 0x007D876F..0x007D8811: an actor with a camera target is turned toward it in the stage's frame, the yaw and pitch
+    /// of the way from its stage-local place to the target's, the roll of its own stage-local turn.
+    #[test]
+    fn update_between_categories_0x007d8610_turns_an_actor_to_its_camera_target() {
+        let aiming = Actor {
+            camera_target: Some(8),
+            ..actor(7, vec![])
+        };
+        let actors = [aiming, actor(8, vec![])];
+        let host = still();
+        let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::from_rotation_z(0.7));
+        let scene = Between { stage, ..between(2) };
+        let own = Vec3::new(11.0, 2.0, 0.0);
+        let target = Vec3::new(13.0, 5.0, 4.0);
+        let rolled = stage.1 * crate::cutscene::euler(0.0, 0.0, 20.0);
+        let mut state = placed(own, rolled);
+        let mut player = PlayerState::default();
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (49, 50),
+            1.0,
+            &[Some(own), Some(target)],
+            &mut state,
+            &mut player,
+        );
+        let local = |p: Vec3| crate::cutscene::get_stage_local_position(p, stage.0, stage.1);
+        let expected = stage.1
+            * crate::cutscene::camera_target_turn(
+                local(own),
+                local(target),
+                crate::cutscene::get_stage_local_orientation(rolled, stage.1),
+            );
+        let turn = state.orientation.expect("turned");
+        assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
+        let local_turn = crate::cutscene::get_stage_local_orientation(turn, stage.1);
+        assert!((local_turn.roll() - 20.0).abs() < 1e-3, "{}", local_turn.roll());
+    }
+
+    /// `GetStageLocalPosition` (CALLs 0x007D8774, 0x007D8780) and `GetStageLocalOrientation` (CALL 0x007D87D3) read the
+    /// models: an actor no action has placed aims from where it was bound, at a target where its origin drew it.
+    #[test]
+    fn update_between_categories_0x007d8610_aims_an_unplaced_actor_at_an_unplaced_target() {
+        let aiming = Actor {
+            camera_target: Some(8),
+            ..actor(7, vec![])
+        };
+        let drawn = Actor {
+            origin_position: Vec3::new(1.0, 5.0, 0.0),
+            ..actor(8, vec![])
+        };
+        let actors = [aiming, drawn];
+        let host = still();
+        let bound = [Some((Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY)), None];
+        let scene = Between {
+            bound: &bound,
+            ..between(2)
+        };
+        let mut state = ActorState::default();
+        let mut player = PlayerState::default();
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (49, 50),
+            1.0,
+            &[None, None],
+            &mut state,
+            &mut player,
+        );
+        let turn = state.orientation.expect("an unplaced actor is aimed all the same");
+        let forward = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
+        assert!(forward.y > 0.9999, "toward +y: {forward:?}");
+        // The target where its origin drew it at -x of the bound actor instead.
+        let actors = [
+            actors[0].clone(),
+            Actor {
+                origin_position: Vec3::new(-3.0, 0.0, 0.0),
+                ..actor(8, vec![])
+            },
+        ];
+        let mut state = ActorState::default();
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (49, 50),
+            1.0,
+            &[None, None],
+            &mut state,
+            &mut player,
+        );
+        let forward = state.orientation.expect("aimed").rotate(Vec3::new(0.0, 1.0, 0.0));
+        assert!(forward.x < -0.9999, "toward -x: {forward:?}");
+    }
+
+    /// `FindActorById` null (JZ 0x007D8769) and no target (+0x80 -1, JZ 0x007D8740) leave the turn as it is.
+    #[test]
+    fn update_between_categories_0x007d8610_a_missing_camera_target_leaves_the_turn() {
+        let host = still();
+        let q = Quat::from_rotation_z(0.4);
+        for target in [Some(99), None] {
+            let actors = [
+                Actor {
+                    camera_target: target,
+                    ..actor(7, vec![])
+                },
+                actor(8, vec![]),
+            ];
+            let mut state = placed(Vec3::ZERO, q);
+            let mut player = PlayerState::default();
+            cross_between(
+                &actors,
+                &host,
+                &between(2),
+                (49, 50),
+                1.0,
+                &[Some(Vec3::ZERO), Some(Vec3::new(5.0, 0.0, 0.0))],
+                &mut state,
+                &mut player,
+            );
+            assert_eq!(state.orientation, Some(q), "{target:?}");
+        }
+    }
+
+    /// 0x007D8836..0x007D8904: the line cut's camera actor resets the conversation's offset, then, while t <= 3, turns
+    /// stage-locally by the incoming offset faded by 1 - t/3 (the local turn first) and adds that offset; at 3 the fade is
+    /// whole and the offset zero.
+    #[test]
+    fn update_between_categories_0x007d8610_fades_the_conversation_offset_onto_the_camera() {
+        let actors = [actor(7, vec![])];
+        let host = still();
+        let stage = (Vec3::ZERO, Quat::from_rotation_x(0.6));
+        let scene = Between {
+            stage,
+            conversation: true,
+            incoming: Vec3::new(30.0, 10.0, 0.0),
+            ..between(1)
+        };
+        let own = stage.1 * Quat::from_rotation_z(0.3);
+        let mut state = placed(Vec3::ZERO, own);
+        let mut player = camera_player();
+        let half = crate::cutscene::OFFSET_FADE / 2.0;
+        cross_between(&actors, &host, &scene, (49, 50), half, &[None], &mut state, &mut player);
+        assert!(near(player.offset, Vec3::new(15.0, 5.0, 0.0)), "{:?}", player.offset);
+        let expected = stage.1 * (Quat::from_rotation_z(0.3) * crate::cutscene::euler(15.0, 5.0, 0.0));
+        let turn = state.orientation.expect("turned");
+        assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
+        let mut state = placed(Vec3::ZERO, own);
+        let mut player = camera_player();
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (49, 50),
+            crate::cutscene::OFFSET_FADE,
+            &[None],
+            &mut state,
+            &mut player,
+        );
+        assert_eq!(player.offset, Vec3::ZERO);
+        assert!(same_turn(state.orientation.expect("kept"), own));
+        // An actor no action has turned yet is turned from where it was bound.
+        let bound = [Some((Vec3::ZERO, own))];
+        let unplaced = Between { bound: &bound, ..scene };
+        let mut state = ActorState::default();
+        let mut player = camera_player();
+        cross_between(
+            &actors,
+            &host,
+            &unplaced,
+            (49, 50),
+            half,
+            &[None],
+            &mut state,
+            &mut player,
+        );
+        let turn = state.orientation.expect("turned from the bound pose");
+        assert!(same_turn(turn, expected), "{turn:?}");
+    }
+
+    /// JP 0x007D8862 to 0x007D8914: past 3 s, or at a NaN time, the offset is left at zero and the turn untouched.
+    #[test]
+    fn update_between_categories_0x007d8610_past_the_fade_zeroes_the_offset_alone() {
+        let actors = [actor(7, vec![])];
+        let host = still();
+        let scene = Between {
+            conversation: true,
+            incoming: Vec3::new(30.0, 10.0, 0.0),
+            ..between(1)
+        };
+        let q = Quat::from_rotation_z(0.3);
+        for t in [crate::cutscene::OFFSET_FADE + 0.01, f32::NAN] {
+            let mut state = placed(Vec3::ZERO, q);
+            let mut player = camera_player();
+            cross_between(&actors, &host, &scene, (49, 50), t, &[None], &mut state, &mut player);
+            assert_eq!(player.offset, Vec3::ZERO, "{t}");
+            assert_eq!(state.orientation, Some(q), "{t}");
+        }
+    }
+
+    /// JNZ 0x007D8822 and JZ 0x007D8830: an actor that is not the active camera, or a cut with no conversation, leaves the
+    /// conversation's offset and the actor's turn.
+    #[test]
+    fn update_between_categories_0x007d8610_only_the_line_cuts_camera_touches_the_offset() {
+        let actors = [actor(7, vec![])];
+        let host = still();
+        let talking = Between {
+            conversation: true,
+            incoming: Vec3::new(30.0, 0.0, 0.0),
+            ..between(1)
+        };
+        let silent = Between {
+            conversation: false,
+            ..talking
+        };
+        let q = Quat::from_rotation_z(0.3);
+        let other_camera = PlayerState {
+            camera_id: Some(8),
+            ..camera_player()
+        };
+        for (scene, player) in [(&talking, other_camera), (&silent, camera_player())] {
+            let mut player = player;
+            let mut state = placed(Vec3::ZERO, q);
+            cross_between(&actors, &host, scene, (49, 50), 0.0, &[None], &mut state, &mut player);
+            assert_eq!(player.offset, Vec3::new(9.0, 9.0, 9.0));
+            assert_eq!(state.orientation, Some(q));
+        }
+    }
+
+    /// The re-aim is stored (0x007D8811) before the offset reads the turn (0x007D88CE): a camera with a target faces it
+    /// and is then turned by the offset on top.
+    #[test]
+    fn update_between_categories_0x007d8610_turns_by_the_offset_after_the_re_aim() {
+        let aiming = Actor {
+            camera_target: Some(8),
+            ..actor(7, vec![])
+        };
+        let actors = [aiming, actor(8, vec![])];
+        let host = still();
+        let scene = Between {
+            conversation: true,
+            incoming: Vec3::new(30.0, 0.0, 0.0),
+            ..between(2)
+        };
+        let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
+        let mut player = camera_player();
+        let target = Vec3::new(-4.0, 0.0, 0.0);
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (49, 50),
+            0.0,
+            &[Some(Vec3::ZERO), Some(target)],
+            &mut state,
+            &mut player,
+        );
+        let aimed = crate::cutscene::camera_target_turn(Vec3::ZERO, target, Quat::IDENTITY);
+        let expected = aimed * crate::cutscene::euler(30.0, 0.0, 0.0);
+        let turn = state.orientation.expect("turned");
+        assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
     }
 
     /// A direct step (`ApplyGadStep` 0x007D92E0, no BlendGad) at the cut's time 1 of a clip from 0 to 2 of the actor
