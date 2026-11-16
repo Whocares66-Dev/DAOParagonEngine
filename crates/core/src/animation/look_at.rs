@@ -164,8 +164,9 @@ pub struct Pose {
 }
 
 /// The least a weight or the time must have moved from what was written for the clips to be written again (the double at
-/// 0x00B10B98, tested at 0x007F58D8, 0x007F58FA, 0x007F591C and 0x007F593C).
-pub const WRITE_THRESHOLD: f32 = 0.0001;
+/// 0x00B10B98, tested at 0x007F58D8, 0x007F58FA, 0x007F591C and 0x007F593C). Each change is stored as a float and compared with
+/// the double as it is, so a change of the float nearest 0.0001, just under it, is still too small.
+pub const WRITE_THRESHOLD: f64 = 0.0001;
 
 /// One animation frame in seconds (`g_secondsPerAnimationFrame`): the clips' first frame is a placeholder, so a sweep's time runs
 /// from here to the clip's end (`NormalizedToClipTime`, 0x007F53C0).
@@ -283,9 +284,15 @@ impl Controller {
         let cfg = self.config;
         let q = limit_target(target, &cfg);
         let dot = self.current.dot(q).abs();
-        let t = (1.0 - (dot - cfg.cos_fast) / (cfg.cos_slow - cfg.cos_fast)).clamp(0.0, 1.0);
+        let t = 1.0 - (dot - cfg.cos_fast) / (cfg.cos_slow - cfg.cos_fast);
+        // Held to 0..1 by two compares (0x007F55D7, 0x007F55E4): not above 0, a NaN with it, is 0; then not below 1 is 1.
+        let t = if t > 0.0 { t.min(1.0) } else { 0.0 };
         let candidate = (self.max_speed - self.min_speed) * t + self.min_speed;
-        self.speed = self.speed.max(candidate);
+        // The speed only rises while a turn lasts: the one held is kept only where the candidate is below it (0x007F5611, the
+        // `jp` after `test ah, 5`), so a NaN candidate replaces it.
+        if candidate.partial_cmp(&self.speed) != Some(std::cmp::Ordering::Less) {
+            self.speed = candidate;
+        }
         let step = self.speed * dt;
         if f64::from(step) > std::f64::consts::FRAC_PI_2 || (f64::from(step) * 0.5).cos() as f32 <= dot {
             self.current = q;
@@ -320,7 +327,9 @@ impl Controller {
             weights: [1.0 - (up + down), up, down],
             time: normalized_to_clip_time(sweep_length, sweep),
         };
-        let moved = |a: f32, b: f32| (a - b).abs() >= WRITE_THRESHOLD;
+        // Kept only where every change is below the threshold (0x007F58D5 to 0x007F593C): a NaN change writes.
+        let moved =
+            |a: f32, b: f32| f64::from((a - b).abs()).partial_cmp(&WRITE_THRESHOLD) != Some(std::cmp::Ordering::Less);
         if force
             || moved(self.written.weights[0], now.weights[0])
             || moved(self.written.weights[1], now.weights[1])
@@ -4830,6 +4839,192 @@ mod look_at_tests {
         let mut snapped = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
         snapped.apply(target, 10.0);
         assert!((snapped.head.angles().0.to_degrees().abs() - 30.0).abs() < 0.5);
+    }
+
+    /// Fixture: a part's settings with a yaw range from `min_yaw` to `max_yaw` degrees, pitch -90..90, limits of 90, and 10
+    /// degrees a second at either speed.
+    fn yaw_range_config(min_yaw: f32, max_yaw: f32) -> PartConfig {
+        PartConfig::from_row(RawRow {
+            min_yaw,
+            max_yaw,
+            ..raw_row_of(10.0, 10.0, 10.0, 25.0)
+        })
+    }
+
+    /// Fixture: a row with the range and limits of 90 degrees every way, the given speeds (degrees a second) and slow and fast
+    /// angles (degrees).
+    fn raw_row_of(min_speed: f32, max_speed: f32, slow_angle: f32, fast_angle: f32) -> RawRow {
+        RawRow {
+            rows: [1, 2, 3],
+            min_yaw: -90.0,
+            max_yaw: 90.0,
+            min_pitch: -90.0,
+            max_pitch: 90.0,
+            min_speed,
+            max_speed,
+            slow_angle,
+            fast_angle,
+            max_allowed_yaw: 90.0,
+            max_allowed_pitch: 90.0,
+        }
+    }
+
+    /// PartLookAtController::Update 0x007F53E0: a part without its clips (+0x1C clear, 0x007F53F4) is put at the identity
+    /// (UnitW, 0x007F53F6) and nothing else is done: no turn, no pose written.
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_a_part_without_clips_stays_at_the_identity() {
+        let mut c = Controller::new(PartConfig::shipped()[HEAD], None);
+        for (dt, yaw) in [(0.1, 30.0_f32), (10.0, -20.0), (0.0, 5.0)] {
+            c.update(dt, turn_of((yaw.to_radians(), 0.0)));
+            assert_eq!(c.current(), Quat::IDENTITY);
+            assert_eq!(c.pose(), Pose::default());
+            assert!(!c.has_clips());
+        }
+    }
+
+    /// PartLookAtController::Update 0x007F53E0: a target whose |w| is a NaN is kept as it is (the JP at 0x007F5528), not cut to
+    /// the limit.
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_a_nan_target_is_not_limited() {
+        let head = PartConfig::shipped()[HEAD];
+        let target = Quat::from_xyzw(0.0, 0.0, 0.5, f32::NAN);
+        let got = limit_target(target, &head);
+        assert!(got.w.is_nan());
+        assert_eq!((got.x, got.y, got.z), (0.0, 0.0, 0.5));
+    }
+
+    /// PartLookAtController::Update 0x007F53E0: the speed's blend factor is held to 0..1, a NaN being 0 (0x007F55D7 to
+    /// 0x007F55F5). With the slow and fast angles equal, a target exactly at that angle makes 0 / 0: the part turns at its
+    /// least speed. One nearer (the quotient -inf) is 0 too; one farther (+inf) is 1, the most speed.
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_the_speed_blend_is_held_to_0_1_and_nan_is_0() {
+        let cfg = PartConfig::from_row(raw_row_of(10.0, 100.0, 20.0, 20.0));
+        assert_eq!(cfg.cos_slow, cfg.cos_fast);
+        let turned = |target: Quat| {
+            let mut c = Controller::new(cfg, Some(6.0));
+            c.update(0.1, target);
+            yaw_degrees(&c).abs()
+        };
+        // |w| of the target is cos_fast itself: the dot with the identity is that very float.
+        let at_angle = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), crate::math::angle::degrees_to_radians(20.0));
+        assert_eq!(at_angle.w, cfg.cos_fast);
+        let nan = turned(at_angle);
+        assert!((nan - 1.0).abs() < 0.01, "a NaN blend turns at the least speed: {nan}");
+        let near = turned(turn_of((5f32.to_radians(), 0.0)));
+        assert!((near - 1.0).abs() < 0.01, "{near}");
+        let far = turned(turn_of((60f32.to_radians(), 0.0)));
+        assert!((far - 10.0).abs() < 0.05, "{far}");
+    }
+
+    /// PartLookAtController::Update 0x007F53E0: the speed is kept where the new one is below it (0x007F5611). A turn begun
+    /// fast goes on at that speed though little is left, while a part that begins the same small turn goes at its slow speed.
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_the_speed_only_rises_while_a_turn_lasts() {
+        let cfg = PartConfig::from_row(raw_row_of(10.0, 100.0, 10.0, 25.0));
+        // Begun far off: 100 degrees a second, 10 degrees in 0.1 s.
+        let mut fast = Controller::new(cfg, Some(6.0));
+        fast.update(0.1, turn_of((60f32.to_radians(), 0.0)));
+        let from = yaw_degrees(&fast);
+        assert!((from - 10.0).abs() < 0.05, "{from}");
+        // Then 2 degrees more: still 100 a second, so the step passes it and the part snaps there.
+        fast.update(0.1, turn_of(((from + 2.0).to_radians(), 0.0)));
+        assert!(
+            (yaw_degrees(&fast) - (from + 2.0)).abs() < 0.01,
+            "{}",
+            yaw_degrees(&fast)
+        );
+        // The same 2 degrees from rest: 10 a second, 1 degree in 0.1 s.
+        let mut rest = Controller::new(cfg, Some(6.0));
+        rest.update(100.0, turn_of((from.to_radians(), 0.0)));
+        rest.update(0.1, turn_of(((from + 2.0).to_radians(), 0.0)));
+        assert!(
+            (yaw_degrees(&rest) - (from + 1.0)).abs() < 0.01,
+            "{}",
+            yaw_degrees(&rest)
+        );
+    }
+
+    /// PartLookAtController::Update 0x007F53E0: the part snaps to the target when cos(step / 2) <= |dot| (0x007F5667), though the
+    /// step is far under a right angle, and the speed goes back to -1 (0x007F5726): the next turn begins from its own speed.
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_a_step_reaching_the_target_snaps_and_forgets_the_speed() {
+        let cfg = PartConfig::from_row(raw_row_of(10.0, 100.0, 10.0, 25.0));
+        let mut c = Controller::new(cfg, Some(6.0));
+        // 20 degrees off: about 61 degrees a second, a step of about 25 degrees in 0.4 s, which reaches it.
+        c.update(0.4, turn_of((20f32.to_radians(), 0.0)));
+        assert!((yaw_degrees(&c) - 20.0).abs() < 1e-3, "{}", yaw_degrees(&c));
+        // A small turn next begins at the slow speed, 1 degree in 0.1 s; the speed kept would have snapped it there.
+        c.update(0.1, turn_of((23f32.to_radians(), 0.0)));
+        assert!((yaw_degrees(&c) - 21.0).abs() < 0.01, "{}", yaw_degrees(&c));
+    }
+
+    /// PartLookAtController::Update 0x007F53E0: a step short of the target turns by speed x dt about the cross of the two forward
+    /// axes (0x007F5674 to 0x007F5706): from neutral, a yaw target turns the yaw alone, a pitch target the pitch alone.
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_a_short_step_turns_toward_the_target() {
+        let cfg = PartConfig::from_row(raw_row_of(10.0, 10.0, 10.0, 25.0));
+        let mut c = Controller::new(cfg, Some(6.0));
+        c.update(0.1, turn_of((30f32.to_radians(), 0.0)));
+        let (yaw, pitch) = c.angles();
+        assert!(
+            (yaw.to_degrees() - 1.0).abs() < 0.01 && pitch.abs() < 1e-4,
+            "{yaw} {pitch}"
+        );
+        let mut c = Controller::new(cfg, Some(6.0));
+        c.update(0.1, turn_of((0.0, 30f32.to_radians())));
+        let (yaw, pitch) = c.angles();
+        assert!(
+            (pitch.to_degrees() - 1.0).abs() < 0.01 && yaw.abs() < 1e-4,
+            "{yaw} {pitch}"
+        );
+    }
+
+    /// PartLookAtController::Update 0x007F53E0: the yaw is held to its range, the least first and then the most (0x007F5755 to
+    /// 0x007F57A2), so a range upside down puts the part at its upper end, whatever the target.
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_the_upper_end_wins_an_upside_down_range() {
+        let mut inside = Controller::new(yaw_range_config(-20.0, 20.0), Some(6.0));
+        inside.update(100.0, turn_of((10f32.to_radians(), 0.0)));
+        assert!((yaw_degrees(&inside) - 10.0).abs() < 1e-3);
+        let mut past = Controller::new(yaw_range_config(-20.0, 20.0), Some(6.0));
+        past.update(100.0, turn_of((60f32.to_radians(), 0.0)));
+        assert!((yaw_degrees(&past) - 20.0).abs() < 1e-3, "{}", yaw_degrees(&past));
+        let mut upside = Controller::new(yaw_range_config(30.0, -30.0), Some(6.0));
+        upside.update(100.0, Quat::IDENTITY);
+        assert!((yaw_degrees(&upside) + 30.0).abs() < 1e-3, "{}", yaw_degrees(&upside));
+    }
+
+    /// PartLookAtController::Update 0x007F53E0: up is pitch / max_pitch above 0, down pitch / min_pitch at or below it, and the
+    /// centre 1 less the one set (0x007F5841 to 0x007F5879).
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_the_weights_are_the_pitch_over_its_end() {
+        let cfg = PartConfig::from_row(raw_row_of(10.0, 10.0, 10.0, 25.0));
+        let mut c = Controller::new(cfg, Some(6.0));
+        c.update(100.0, turn_of((0.0, 30f32.to_radians())));
+        let [centre, up, down] = c.pose().weights;
+        let (_, pitch) = c.angles();
+        assert!(
+            (up - pitch / cfg.max_pitch).abs() < 1e-5 && (up - 1.0 / 3.0).abs() < 1e-3,
+            "{up}"
+        );
+        assert_eq!((centre, down), (1.0 - up, 0.0));
+        let mut c = Controller::new(cfg, Some(6.0));
+        c.update(100.0, turn_of((0.0, -45f32.to_radians())));
+        let [centre, up, down] = c.pose().weights;
+        let (_, pitch) = c.angles();
+        assert!(
+            (down - pitch / cfg.min_pitch).abs() < 1e-5 && (down - 0.5).abs() < 1e-3,
+            "{down}"
+        );
+        assert_eq!((centre, up), (1.0 - down, 0.0));
+    }
+
+    /// PartLookAtController::Update 0x007F53E0: each change is stored as a float and compared with the double 0.0001 at
+    /// 0x00B10B98, not with the float nearest it, which lies just under it.
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_the_write_threshold_is_the_double() {
+        assert_eq!(WRITE_THRESHOLD, 0.0001_f64);
+        assert!(f64::from(0.0001_f32) < WRITE_THRESHOLD);
     }
 
     /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, 0x006B72DD: the look-at's +0x0B..+0x0D become 0, 0, 1 and +0x0E 1.
