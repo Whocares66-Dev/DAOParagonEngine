@@ -181,7 +181,8 @@ impl ClipSet {
         self.play_node(player, node, blend)
     }
 
-    /// A clip the movement controller plays (a cycle, a start or a stop): recorded as the movement tree, [`MOVEMENT_ANIMATION`].
+    /// A clip the movement controller plays as its tree's own (a cycle): recorded as the movement tree, [`MOVEMENT_ANIMATION`].
+    /// A transition clip (a start, a stop, a standing turn) is [`play_transition`](Self::play_transition)'s.
     pub fn play_movement<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
@@ -208,12 +209,91 @@ impl ClipSet {
         Some(active)
     }
 
+    /// `MovementAnimController::PlayTransition` (0x00A6A300) once the transition clip at `node` is found: the clip is played up
+    /// to weight 1 over `blend` (the tree's, +0x50; the animation base's slot 0x58 at 0x00A6A388) and the tree handed to it as
+    /// [`play_transition`](paragon_core::movement::transition::play_transition) rules, by the weight of the next animation
+    /// (+0x140), `next` its clip where the creature has one:
+    /// - the movement tree's row 0 is made the current animation once, or twice with the next animation wholly in (0x00A6A417
+    ///   and 0x00A6A744), which leaves row 0 the previous one too;
+    /// - the next animation is set to 0 over `blend` (`SetWeightById` 0x00A5C840 at 0x00A6A6CE);
+    /// - the animation that was current goes out over `blend` or at the rate
+    ///   [`LEFT_ANIMATION_RATE`](paragon_core::movement::transition::LEFT_ANIMATION_RATE).
+    ///
+    /// The tree's `Motion` weight to 0 and its `Transition` weight to 1 over the blend (0x00A6A795, 0x00A6A7B8, after
+    /// `ActivateTree` 0x00A69CC0) are the main clip changing hands here: the transition clip is the main one, and the move's
+    /// cycles are weighed by their shares of it.
+    ///
+    /// Left:
+    /// - the `FindBlendCurve` (0x00A5F350) branches at 0x00A6A44A, 0x00A6A571 and 0x00A6A689, with their `SetBlendCurveById`,
+    ///   `SetRootBlendCurveById` and slot 0x84 calls: no curve is found in the shipped game (`play_transition`), so the
+    ///   weights of `Motion`, `Run`, `Walk`, `WalkForward` and `WalkBackward` they choose a pair by are not read;
+    /// - `SetRootWeightById` (0x00A5F2A0 at 0x00A6A6E6): a clip here has one weight, its root's with it;
+    /// - the fade of the left animation's tree and the rise of the empty-named one (`PlayCurrentAnimation` 0x00A5FBD4,
+    ///   0x00A5FBF5): the clip set weighs clips, not trees.
+    pub fn play_transition<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        blend: Duration,
+        next: Option<AnimationNodeIndex>,
+    ) -> &'p mut ActiveAnimation {
+        use paragon_core::movement::transition::{LEFT_ANIMATION_RATE, LeftFade, play_transition};
+        let next_row = self.next_animation.unwrap_or(MOVEMENT_ANIMATION);
+        // The next animation's clip: the main one where the current animation is its own next (a loop), else the caller's;
+        // row 0 has none (`GetWeightById` 0x00A5F810 answers 0 for it).
+        let next = match next_row {
+            MOVEMENT_ANIMATION => None,
+            row if row == self.row => self.main,
+            _ => next,
+        };
+        let next_weight = next.map_or(0.0, |n| self.weight_of(player, n));
+        let handover = play_transition(self.row, next_row, next_weight);
+        for _ in 0..handover.records {
+            self.set_current_animation(MOVEMENT_ANIMATION);
+        }
+        // The next animation to 0 over the tree's blend (0x00A6A6CE); the main clip's fade is the play's below.
+        if let Some(next) = next.filter(|&n| Some(n) != self.main && n != node)
+            && let Some(active) = player.animation(next).filter(|a| !a.is_paused())
+        {
+            let weight = active.weight();
+            if !self.releasing.contains(&next) {
+                self.releasing.push(next);
+            }
+            self.fade_to_zero(next, weight, blend);
+        }
+        let left = match handover.left {
+            LeftFade::Tree => blend,
+            LeftFade::Animation => Duration::from_secs_f32(1.0 / LEFT_ANIMATION_RATE),
+        };
+        self.play_node_leaving(player, node, blend, left)
+    }
+
+    /// A clip's weight as the animation base answers it (`AnimBase::GetWeight` 0x00A5EFA0): its tween's, 0 for a clip not
+    /// played.
+    fn weight_of(&self, player: &AnimationPlayer, node: AnimationNodeIndex) -> f32 {
+        player
+            .animation(node)
+            .filter(|a| !a.is_paused())
+            .map_or(0.0, |a| self.tweens.get(&node).map_or(a.weight(), WeightTween::weight))
+    }
+
     /// The clip itself: the main one replaced, the one before faded out over `blend`.
     fn play_node<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
         node: AnimationNodeIndex,
         blend: Duration,
+    ) -> &'p mut ActiveAnimation {
+        self.play_node_leaving(player, node, blend, blend)
+    }
+
+    /// [`play_node`](Self::play_node) with the clip before the main one faded out over `left`.
+    fn play_node_leaving<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        blend: Duration,
+        left: Duration,
     ) -> &'p mut ActiveAnimation {
         // A looping clip asked for again is not restarted nor blended again (AnimBase's switch 0x00A5F9C0, returning at
         // 0x00A5FA21; the ids it compares are the same clip's here: DAOLib dev/ANIMATION.md). A one-shot always restarts.
@@ -234,7 +314,7 @@ impl ClipSet {
         {
             let weight = active.weight();
             self.releasing.push(old);
-            self.fade_to_zero(old, weight, blend); // the previous clip to 0 over the blend, 0x00A5F9C0
+            self.fade_to_zero(old, weight, left); // the previous clip to 0 over the blend, 0x00A5F9C0
         }
         self.releasing.retain(|&n| n != node);
         self.tweens
@@ -681,6 +761,113 @@ mod tests {
             (set.row(), set.previous_row(), set.main()),
             (PAUSE_ROW, MOVEMENT_ANIMATION, Some(pause))
         );
+    }
+
+    /// Fixture: the tree's blend of the transition tests, a whole second.
+    const TREE_BLEND: Duration = Duration::from_secs(1);
+
+    /// `PlayTransition` 0x00A6A300 plays its clip from its start up to weight 1 over the tree's blend (slot 0x58 at
+    /// 0x00A6A388, the blend +0x50) and hands it the tree (`Transition` to 1 at 0x00A6A7B8): the clip is the one shown.
+    #[test]
+    fn play_transition_0x00a6a300_plays_its_clip_to_weight_one_over_the_trees_blend() {
+        let (pause, clip) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.enter_idle(&mut player, pause, Duration::ZERO);
+        set.play_transition(&mut player, clip, TREE_BLEND, None);
+        assert_eq!(set.main(), Some(clip));
+        assert!(player.is_playing_animation(clip));
+        assert_eq!(set.tweens[&clip].weight(), WeightTween::START);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        assert!((set.tweens[&clip].weight() - 0.5).abs() < 1e-5);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        assert_eq!(set.tweens[&clip].weight(), 1.0);
+    }
+
+    /// 0x00A6A3AE: with the next animation (the pause, its own next after `EnterIdle`) at weight 1, over 0.999999, row 0 is
+    /// made current at 0x00A6A417 and again at 0x00A6A744: two plays, and row 0 the previous animation too. The pause is set
+    /// to 0 over the tree's blend (0x00A6A6CE, after the first call's 2.5): at half after half of it.
+    #[test]
+    fn play_transition_0x00a6a300_records_row_0_twice_over_a_pause_wholly_in() {
+        let (pause, clip) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.enter_idle(&mut player, pause, Duration::ZERO);
+        let plays = set.plays();
+        set.play_transition(&mut player, clip, TREE_BLEND, None);
+        assert_eq!(
+            (set.row(), set.previous_row()),
+            (MOVEMENT_ANIMATION, MOVEMENT_ANIMATION)
+        );
+        assert_eq!(set.plays(), plays + 2);
+        assert!(set.is_releasing(pause));
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        assert!((set.tweens[&pause].weight() - 0.5).abs() < 1e-5);
+    }
+
+    /// 0x00A6A3B9: with the pause still coming in (weight 0.5) row 0 is made current once (0x00A6A744), the pause the
+    /// previous animation; that call's `PlayCurrentAnimation` sets it to 0 at 2.5 a second (0x00A5FBA9, the float at
+    /// 0x00B03B08), after the tail's set: from 0.5 it is at 0.25 a tenth of a second on, not the 0.4 of the tree's blend.
+    #[test]
+    fn play_transition_0x00a6a300_fades_a_pause_not_wholly_in_at_the_left_animations_rate() {
+        let (pause, clip) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.enter_idle(&mut player, pause, TREE_BLEND);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        let plays = set.plays();
+        set.play_transition(&mut player, clip, TREE_BLEND, None);
+        assert_eq!((set.row(), set.previous_row()), (MOVEMENT_ANIMATION, PAUSE_ROW));
+        assert_eq!(set.plays(), plays + 1);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.1);
+        assert!(
+            (set.tweens[&pause].weight() - 0.25).abs() < 1e-4,
+            "{:?}",
+            set.tweens[&pause]
+        );
+    }
+
+    /// 0x00A6A6CE: the next animation is set to 0 over the tree's blend, whichever animation is current. A one-shot played
+    /// over the pause leaves the pause the next animation, going out over the one-shot's second: at 0.75 the tree's blend of
+    /// half a second takes it (2 a second: 0.65 after 0.05 s), and the one-shot left, at 0.25, goes at 2.5 a second (0.125).
+    #[test]
+    fn play_transition_0x00a6a300_sets_the_next_animation_to_0_over_the_trees_blend() {
+        let (pause, one_shot) = nodes();
+        let clip = AnimationNodeIndex::new(3);
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.enter_idle(&mut player, pause, Duration::ZERO);
+        set.play(&mut player, ROW_B, one_shot, TREE_BLEND);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        assert_eq!(set.next_animation(), Some(PAUSE_ROW));
+        set.play_transition(&mut player, clip, Duration::from_millis(500), Some(pause));
+        assert_eq!((set.row(), set.previous_row()), (MOVEMENT_ANIMATION, ROW_B));
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.05);
+        assert!(
+            (set.tweens[&pause].weight() - 0.65).abs() < 1e-4,
+            "{:?}",
+            set.tweens[&pause]
+        );
+        assert!(
+            (set.tweens[&one_shot].weight() - 0.125).abs() < 1e-4,
+            "{:?}",
+            set.tweens[&one_shot]
+        );
+    }
+
+    /// With row 0 current (a cycle of the movement tree) no animation is left (`SetWeightById` does nothing for row 0,
+    /// 0x00A5C84F) and the next animation, row 0 on a base that has only moved, has no weight (`GetWeightById` 0x00A5F810): one
+    /// `SetCurrentAnimation` (0x00A6A744), and the cycle goes out with `Motion` over the tree's blend (0x00A6A795).
+    #[test]
+    fn play_transition_0x00a6a300_over_a_movement_clip_fades_it_over_the_trees_blend() {
+        let (cycle, clip) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play_movement(&mut player, cycle, Duration::ZERO).repeat();
+        let plays = set.plays();
+        set.play_transition(&mut player, clip, TREE_BLEND, None);
+        assert_eq!(
+            (set.row(), set.previous_row()),
+            (MOVEMENT_ANIMATION, MOVEMENT_ANIMATION)
+        );
+        assert_eq!(set.plays(), plays + 1);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        assert!((set.tweens[&cycle].weight() - 0.5).abs() < 1e-5);
     }
 
     /// The animation table of the pause test: the pause row hands to [`ROW_C`], so the play's own `SetCurrentAnimation`

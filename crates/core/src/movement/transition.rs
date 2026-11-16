@@ -87,6 +87,62 @@ pub fn start_translation_scale(remaining: f32, travel: f32) -> f32 {
     }
 }
 
+/// The weight the next animation must be over for `PlayTransition` (0x00A6A300) to take it as wholly in (the double at
+/// 0x00B596E0, the float 0.999999 widened, compared at 0x00A6A3AE: a weight at it, under it or NaN is not).
+pub const FULL_WEIGHT: f32 = 0.999_999;
+
+/// The blend `PlayTransition` (0x00A6A300) hands `AnimBase::SetCurrentAnimation` (0x00A5FCC0) with the movement tree's row
+/// 0 (the float at 0x00B03B08, pushed at 0x00A6A406, 0x00A6A63D and 0x00A6A733): a rate in weight a second, which
+/// `AnimBase::PlayCurrentAnimation` (0x00A5F9C0) fades the animation left at (its `SetWeightById` at 0x00A5FBA9).
+pub const LEFT_ANIMATION_RATE: f32 = 2.5;
+
+/// The blend the animation a transition clip takes the tree from fades out over ([`play_transition`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftFade {
+    /// The movement tree's blend (`MovementAnimController` +0x50), the one the transition clip comes in over.
+    Tree,
+    /// [`LEFT_ANIMATION_RATE`], the blend of the `SetCurrentAnimation` that left it.
+    Animation,
+}
+
+/// What `PlayTransition` does to the animation base once its clip plays ([`play_transition`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handover {
+    /// How many times the movement tree's row 0 is made the current animation (`AnimBase::SetCurrentAnimation` 0x00A5FCC0).
+    pub records: u32,
+    /// The blend the animation that was current fades out over.
+    pub left: LeftFade,
+}
+
+/// `MovementAnimController::PlayTransition` (0x00A6A300) once its clip plays (0x00A6A39A on): how the tree is handed from
+/// the animation that was current (`current`, AnimBase +0x13C) to the transition clip, by the weight (`next_weight`,
+/// `AnimBase::GetWeightById` 0x00A5F810 at 0x00A6A3A9) of the next animation (`next`, +0x140, read at 0x00A6A3A0).
+///
+/// - With the next animation wholly in (over [`FULL_WEIGHT`]) row 0 is made current twice: at 0x00A6A417, whose
+///   `PlayCurrentAnimation` (0x00A5F9C0) sets the animation left to 0 at [`LEFT_ANIMATION_RATE`] (0x00A5FBA9), and in the
+///   tail at 0x00A6A744, which finds row 0 left and fades nothing (`SetWeightById` 0x00A5C840 does nothing for row 0,
+///   0x00A5C84F). Between them the tail sets the next animation to 0 over the tree's blend (0x00A6A6CE), so an animation left
+///   that is its own next one (a loop: the pause) goes out over the tree's blend.
+/// - Else row 0 is made current once, in the tail, after the next animation is set to 0 over the tree's blend: the animation
+///   left, the next one or not, goes out at [`LEFT_ANIMATION_RATE`].
+/// - With row 0 already current no animation is left (0x00A5C84F): the movement tree's own clips go out with its `Motion`
+///   weight, over the tree's blend (0x00A6A795).
+///
+/// Every path ends in the tail (0x00A6A6B9): the three `FindBlendCurve` (0x00A5F350) branches find no curve in the shipped
+/// game, whose `.tbi` pairs are keyed by clip file names no tree holds (DAOLib dev/ANIMATION.md, "The .tbi files").
+pub fn play_transition(current: i32, next: i32, next_weight: f32) -> Handover {
+    let full = next_weight > FULL_WEIGHT;
+    let left = if current == 0 || (full && next == current) {
+        LeftFade::Tree
+    } else {
+        LeftFade::Animation
+    };
+    Handover {
+        records: if full { 2 } else { 1 },
+        left,
+    }
+}
+
 /// The standing turn's least angle for a clip, degrees (`EnterTurnInPlace` 0x00A6AFF0, the literal 30.0).
 pub const TURN_CLIP_ANGLE: f32 = 30.0;
 
@@ -383,4 +439,67 @@ mod tests {
 
     /// Fixture: a distance left before the stop that is behind the creature, metres.
     const FIXTURE_BEHIND: f32 = -0.1;
+
+    /// Fixture: a looping animation's row (the pause's), its own next animation.
+    const FIXTURE_LOOP_ROW: i32 = 1;
+    /// Fixture: a one-shot animation's row.
+    const FIXTURE_ONE_SHOT_ROW: i32 = 103;
+
+    /// `PlayTransition` 0x00A6A300 with the next animation over 0.999999 (0x00A6A3AE, not jumping at 0x00A6A3B9): row 0 is
+    /// made current at 0x00A6A417 and again at 0x00A6A744. The animation left, its own next one, is set to 0 by the tail over
+    /// the tree's blend (0x00A6A6CE) after the first call's fade.
+    #[test]
+    fn play_transition_0x00a6a300_records_row_0_twice_with_the_next_animation_wholly_in() {
+        assert_eq!(
+            play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, 1.0),
+            Handover {
+                records: 2,
+                left: LeftFade::Tree
+            }
+        );
+    }
+
+    /// 0x00A6A3B9 (`TEST AH, 0x41; JNZ`): a weight at the double at 0x00B596E0, under it, or NaN is not wholly in. Row 0 is
+    /// made current once, in the tail (0x00A6A744), whose `PlayCurrentAnimation` sets the animation left to 0 at 2.5
+    /// (0x00A5FBA9) after the tail's own set.
+    #[test]
+    fn play_transition_0x00a6a300_records_row_0_once_with_the_next_animation_not_wholly_in() {
+        let once = Handover {
+            records: 1,
+            left: LeftFade::Animation,
+        };
+        assert_eq!(play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, FULL_WEIGHT), once);
+        assert_eq!(play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, 0.5), once);
+        assert_eq!(play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, f32::NAN), once);
+        assert_eq!(play_transition(FIXTURE_ONE_SHOT_ROW, 0, 0.0), once);
+    }
+
+    /// The first `SetCurrentAnimation` (0x00A6A417) sets the animation left to 0 at 2.5 (0x00A5FBA9); the tail's set over the
+    /// tree's blend (0x00A6A6CE) is of the next animation, so an animation left that is not the next one keeps the 2.5.
+    #[test]
+    fn play_transition_0x00a6a300_leaves_an_animation_that_is_not_the_next_one_at_its_own_rate() {
+        assert_eq!(
+            play_transition(FIXTURE_ONE_SHOT_ROW, FIXTURE_LOOP_ROW, 1.0),
+            Handover {
+                records: 2,
+                left: LeftFade::Animation
+            }
+        );
+    }
+
+    /// With row 0 current no animation is left (`SetWeightById` 0x00A5C840 does nothing for row 0, 0x00A5C84F): the movement
+    /// tree's clip goes out with its `Motion` weight, over the tree's blend (0x00A6A795), whatever the next animation weighs.
+    #[test]
+    fn play_transition_0x00a6a300_over_the_movement_tree_fades_over_the_trees_blend() {
+        assert_eq!(play_transition(0, FIXTURE_LOOP_ROW, 0.0).left, LeftFade::Tree);
+        assert_eq!(play_transition(0, FIXTURE_LOOP_ROW, 1.0).left, LeftFade::Tree);
+        assert_eq!(play_transition(0, 0, 0.0).records, 1);
+    }
+
+    /// The blend handed to `SetCurrentAnimation` is the float at 0x00B03B08, 2.5, and the weight tested the float 0.999999.
+    #[test]
+    fn play_transition_0x00a6a300_constants() {
+        assert_eq!(LEFT_ANIMATION_RATE, 2.5);
+        assert_eq!(FULL_WEIGHT, 0.999_999);
+    }
 }
