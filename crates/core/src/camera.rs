@@ -747,6 +747,21 @@ impl Trail {
     }
 }
 
+/// The three quarters of a turn `TurnBehind` adds to the creature's bearing (the double 270.0 at 0x00B10808, the `FADD`
+/// at 0x007EE8AE): the bearing counts from +y, the yaw from +x, and the camera stands on the far side from the creature's
+/// forward.
+const BEHIND_TURN_DEGREES: f32 = 270.0;
+
+/// `CameraControllerBase::TurnBehind` (0x007EE880): the rig's yaw that puts the camera behind a creature whose orientation
+/// (+0x130) is `forward`. Its bearing (`Vector3::ToAngle` 0x004EE570) plus [`BEHIND_TURN_DEGREES`] is rounded to a float
+/// (0x007EE8B4), wrapped into 0..360 (`Angle::Wrap` 0x004EDD70, the 0 and 360 pushed at 0x007EE891..0x007EE8A5), and
+/// turned to radians by the double at 0x00AF14C0 and rounded again (0x007EE8D2..0x007EE8D8) for `CameraRig::SetYaw`
+/// (0x006C2B90).
+pub fn turn_behind(forward: Vec3) -> f32 {
+    let degrees = crate::math::angle::wrap_degrees(forward.to_angle() + BEHIND_TURN_DEGREES, 0.0, 360.0);
+    degrees_to_radians(degrees)
+}
+
 /// The yaw of the trailing camera: the azimuth about `pivot` of the place the camera was last put at (`previous`), plus this
 /// frame's `turned` (`ToSpherical` of the old place about the new centre, the turn added, `FromSpherical`, `atan2`).
 pub fn trail_yaw(previous: Vec3, pivot: Vec3, turned: f32) -> f32 {
@@ -1328,8 +1343,7 @@ impl Camera {
     /// (`GameMode::UpdateCamera` 0x006942C0) Paragon runs no pull-in, and the exe's, with the pull just cleared and mode 0
     /// casting nothing, leaves the pull at 0 as well.
     pub fn target_entered(&mut self, facing: f32, tall: f32, members: &[(Vec3, bool)]) {
-        let forward = [-facing.sin(), facing.cos()];
-        self.yaw = (-forward[1]).atan2(-forward[0]);
+        self.yaw = turn_behind(Vec3::new(-facing.sin(), facing.cos(), 0.0));
         // `SetPitchFromZoom` (0x0076F550, the reset's 0x00770FFD): from the setting's normalised zoom, not the eased one.
         let s = self.get_normalized_zoom();
         // `((1 - s) x s_tacticalPitchDegrees + close x s)` times the double at 0x00AF14C0, to `CameraRig::SetPitch`.
@@ -8271,6 +8285,45 @@ mod tests {
             let forward = (-facing.sin(), facing.cos());
             assert!((cam.yaw.cos() + forward.0).abs() < 1e-5, "facing {facing}");
             assert!((cam.yaw.sin() + forward.1).abs() < 1e-5, "facing {facing}");
+        }
+    }
+
+    /// `TurnBehind` (0x007EE880): the bearing plus 270 is wrapped into 0..360 (`Angle::Wrap` 0x004EDD70 with 0 and 360), so
+    /// the yaw is never negative: facing +y (bearing 0) is 270 degrees, not -90; facing +x (bearing -90) is 180, not -180;
+    /// facing -y (bearing 180) is 450 brought back to 90.
+    #[test]
+    fn turn_behind_0x007ee880_wraps_the_yaw_into_a_turn() {
+        let close = |forward: Vec3, degrees: f32| {
+            let yaw = turn_behind(forward);
+            assert!((0.0..=std::f32::consts::TAU).contains(&yaw), "{forward:?} {yaw}");
+            assert!((yaw - degrees.to_radians()).abs() < 1e-4, "{forward:?} {yaw}");
+        };
+        close(Vec3::new(0.0, 1.0, 0.0), 270.0);
+        close(Vec3::new(1.0, 0.0, 0.0), 180.0);
+        close(Vec3::new(0.0, -1.0, 0.0), 90.0);
+        close(Vec3::new(-1.0, -1.0, 0.0), 45.0);
+    }
+
+    /// `TurnBehind` (0x007EE880): the wrapped degrees are turned to radians by the double at 0x00AF14C0 (`FMUL`
+    /// 0x007EE8D2), not by pi / 180, and rounded to a float.
+    #[test]
+    fn turn_behind_0x007ee880_turns_degrees_by_the_exes_double() {
+        let yaw = turn_behind(Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(yaw, (270.0 * crate::math::angle::RADIANS_PER_DEGREE) as f32);
+        assert_ne!(yaw, 270.0f32.to_radians());
+    }
+
+    /// `ResetBehind` (0x007EE9A0 -> `TurnBehind` 0x007EE880, `CameraRig::SetYaw` 0x006C2B90): the reset writes the turned
+    /// yaw over whatever the yaw was.
+    #[test]
+    fn reset_behind_0x007ee9a0_writes_turn_behinds_yaw() {
+        for was in [0.4f32, -2.0, 5.0] {
+            let mut cam = Camera {
+                yaw: was,
+                ..Camera::default()
+            };
+            cam.target_entered(0.0, 1.75, &[]);
+            assert_eq!(cam.yaw, turn_behind(Vec3::new(0.0, 1.0, 0.0)), "was {was}");
         }
     }
 
