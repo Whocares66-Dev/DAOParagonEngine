@@ -2796,6 +2796,129 @@ mod tests {
         assert!(!at_eye.sees(&w, a, b));
     }
 
+    /// A scene, chunked or not, holding for each `(top, groups)` a box of half-extent `HALF_EXTENT` under the origin's
+    /// column whose top face is at `top`, its shape in `groups`.
+    fn floors(chunked: bool, boxes: &[(f32, u32)]) -> Ground {
+        let g = scene_of(chunked, &[]);
+        for (i, &(top, groups)) in boxes.iter().enumerate() {
+            let prop = g
+                .add_placeable(
+                    OWNER + i as u32,
+                    &phy_of_actors(&[[0.0; 3]]),
+                    &[],
+                    [0.0, 0.0, top - HALF_EXTENT],
+                    [0.0, 0.0, 0.0, 1.0],
+                    true,
+                    true,
+                )
+                .expect("a prop");
+            g.0.collision.write().unwrap().set_prop_mask(prop, groups);
+        }
+        g
+    }
+
+    /// GroundHeight's z at the origin's column from `z`, none where it finds no ground.
+    fn ground_z(g: &Ground, z: f32) -> Option<f32> {
+        g.ground_height([0.0, 0.0, z]).map(|h| h.point[2])
+    }
+
+    fn near(a: Option<f32>, b: f32) -> bool {
+        a.is_some_and(|a| (a - b).abs() < 1e-3)
+    }
+
+    /// `CCArea::GroundHeight` (0x00685430), an area not chunked: ray 1 under Walkable 0x02000000 (0x00685592) from 3 m
+    /// up takes its closest hit, Nonwalkable or not (0x006855AF): a Walkable floor in no 0x24 group, which ray 2 could
+    /// not meet, is the ground, and so is one also Nonwalkable.
+    #[test]
+    fn ground_height_0x00685430_an_area_not_chunked_takes_ray_1s_walkable_hit() {
+        let walkable = floors(false, &[(0.0, WALKABLE)]);
+        assert!(near(ground_z(&walkable, 0.5), 0.0));
+        let also_nonwalkable = floors(false, &[(0.0, WALKABLE | NONWALKABLE)]);
+        assert!(near(ground_z(&also_nonwalkable, 0.5), 0.0));
+        // In a chunked area the same floor is in neither ray's mask (0x24): no ground.
+        assert_eq!(ground_z(&floors(true, &[(0.0, WALKABLE)]), 0.5), None);
+    }
+
+    /// 0x00685563-0x0068558B: in a chunked area ray 1 casts under 0x24 and its closest hit is the ground unless it is
+    /// Nonwalkable; a Nonwalkable one sends it to ray 2, which takes the walkable floor below.
+    #[test]
+    fn ground_height_0x00685430_a_chunked_area_takes_ray_1s_hit_unless_nonwalkable() {
+        let ground = floors(true, &[(0.0, PLACEABLES_GROUP)]);
+        assert!(near(ground_z(&ground, 0.5), 0.0));
+        let roofed = floors(true, &[(0.0, PLACEABLES_GROUP | NONWALKABLE), (-2.0, PLACEABLES_GROUP)]);
+        assert!(near(ground_z(&roofed, 0.5), -2.0));
+    }
+
+    /// 0x006855B5-0x006856B3: ray 2, from 100 m up under 0x24 in every area, takes of its hits the one whose z is nearest
+    /// the input z: from 0 the floor at -2 over the one at 5, from 3 the one at 5 over the one at -2.
+    #[test]
+    fn ground_height_0x00685430_ray_2_takes_the_hit_nearest_the_input_z() {
+        assert_eq!(RAY2_LIFT, 100.0);
+        // In no Walkable group: ray 1 of an area not chunked meets neither.
+        let two = floors(
+            false,
+            &[
+                (5.0, PLACEABLES_GROUP),
+                (-2.0, PLACEABLES_GROUP),
+                (-8.0, PLACEABLES_GROUP),
+            ],
+        );
+        assert!(near(ground_z(&two, 0.0), -2.0));
+        assert!(near(ground_z(&two, 3.0), 5.0));
+        assert!(near(ground_z(&two, -7.0), -8.0));
+    }
+
+    /// 0x0068564D: ray 2 passes over every Nonwalkable hit: the walkable floor far below is taken over a nearer
+    /// Nonwalkable one, and with Nonwalkable hits alone there is no ground.
+    #[test]
+    fn ground_height_0x00685430_ray_2_passes_over_nonwalkable_hits() {
+        let nonwalkable = PLACEABLES_GROUP | NONWALKABLE;
+        let below = floors(false, &[(0.0, nonwalkable), (-5.0, PLACEABLES_GROUP)]);
+        assert!(near(ground_z(&below, 0.0), -5.0));
+        assert_eq!(ground_z(&floors(false, &[(0.0, nonwalkable)]), 0.0), None);
+        assert_eq!(ground_z(&floors(true, &[(0.0, nonwalkable)]), 0.0), None);
+    }
+
+    /// 0x0068571D-0x0068576D: a ground hit answers its point's z and its normal (a box's top face: up), not the input z.
+    #[test]
+    fn ground_height_0x00685430_a_hit_gives_its_z_and_normal() {
+        let g = floors(false, &[(1.0, WALKABLE)]);
+        let hit = g.ground_height([0.0, 0.0, 2.0]).expect("the floor");
+        assert!((hit.point[2] - 1.0).abs() < 1e-3);
+        assert!((hit.normal[2] - 1.0).abs() < 1e-3, "{:?}", hit.normal);
+        assert!((g.height([0.0, 0.0, 2.0]) - 1.0).abs() < 1e-3);
+    }
+
+    /// 0x0068546A, 0x00685770: with no ground found the input z is answered and no hit (the found flag clear).
+    #[test]
+    fn ground_height_0x00685430_no_ground_keeps_the_input_z() {
+        for chunked in [false, true] {
+            let g = floors(chunked, &[]);
+            assert!(g.ground_height([0.0, 0.0, 4.0]).is_none());
+            assert_eq!(g.height([0.0, 0.0, 4.0]), 4.0);
+        }
+        // Beside the floor's column: nothing under the point.
+        let g = floors(false, &[(0.0, WALKABLE | PLACEABLES_GROUP)]);
+        assert_eq!(g.height([5.0, 0.0, 4.0]), 4.0);
+    }
+
+    /// Ray 1 starts `LIFT` (3 m, 0x00AF0C38) above the point: a walkable floor whose top is more than 3 m above is not met
+    /// by it, and ray 2 (100 m up) brings a creature below that ground back onto it; one within 3 m is ray 1's.
+    #[test]
+    fn ground_height_0x00685430_ray_1_starts_3_m_up() {
+        assert_eq!(LIFT, 3.0);
+        let floor = WALKABLE | PLACEABLES_GROUP;
+        // The box from 4 m to 5 m: above ray 1's start, met by ray 2 alone.
+        let above = floors(false, &[(5.0, floor)]);
+        assert!(near(ground_z(&above, 0.0), 5.0));
+        // With a Walkable floor in no 0x24 group under the point ray 1 meets it and ray 2 is not cast.
+        let under = floors(false, &[(5.0, floor), (-1.0, WALKABLE)]);
+        assert!(near(ground_z(&under, 0.0), -1.0));
+        // Within 3 m (the box from 1.5 m to 2.5 m): ray 1 meets its top.
+        let within = floors(false, &[(2.5, floor), (-1.0, WALKABLE)]);
+        assert!(near(ground_z(&within, 0.0), 2.5));
+    }
+
     /// Fixture: a box's centre height for the ground trace tests.
     const BOX_HIGH: f32 = 5.0;
     /// Fixture: a lower box's centre height.
