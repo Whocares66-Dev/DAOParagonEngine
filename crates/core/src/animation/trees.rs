@@ -125,6 +125,20 @@ pub fn model_animation_tree_is_additive(entry_clip: Option<Option<bool>>) -> Opt
     entry_clip.map(|additive| additive.unwrap_or(false))
 }
 
+/// `Animation::ModelAnimationTree::IsOverride` (0x00813F70): whether the clip a tree plays for a node overrides what
+/// plays. `entry_clip` is the entry of the node `FindNode` (slot 0x70, 0x00813720) found, as its clip's
+/// AnimationIsOverride (4012, the loaded `ModelAnimation`'s byte at +0x2C, read at 0x00813FCE), or `Some(None)` where the
+/// entry holds no clip (its pointer 0, the JZ at 0x00813FBE: false, written at 0x00813FEC); none where the tree has no
+/// such node (-1, the JZ at 0x00813F8A). `None` for no node: the exe then answers false and leaves its `out` byte as its
+/// caller set it; for a found node it answers true with `out` the flag.
+///
+/// Not ported, for shipped play reaches none of them (as for [`model_animation_tree_get_clip_length`]): a node index with
+/// no entry array (0x00813F91) or at or past its count (0x00813FAB), which read the array's default entry instead
+/// (0x00C31A1C, at 0x00813FDF: no clip, so false), and a null entry address (0x00813FB7).
+pub fn model_animation_tree_is_override(entry_clip: Option<Option<bool>>) -> Option<bool> {
+    entry_clip.map(|is_override| is_override.unwrap_or(false))
+}
+
 /// A name without the `.anb` that may end it.
 fn bare(name: &str) -> &str {
     match name.len().checked_sub(4) {
@@ -1219,6 +1233,30 @@ mod tests {
     #[test]
     fn model_animation_tree_is_additive_0x00813ee0_an_entry_without_a_clip_is_found_and_false() {
         assert_eq!(model_animation_tree_is_additive(Some(None)), Some(false));
+    }
+
+    /// 0x00813F8A: `FindNode` answers -1, and IsOverride returns false with its out byte unwritten: no answer.
+    #[test]
+    fn model_animation_tree_is_override_0x00813f70_no_node_answers_nothing() {
+        assert_eq!(model_animation_tree_is_override(None), None);
+    }
+
+    /// 0x00813FBC, 0x00813FCE: a found node's overriding clip answers true, the out its +0x2C byte.
+    #[test]
+    fn model_animation_tree_is_override_0x00813f70_an_override_clip_overrides() {
+        assert_eq!(model_animation_tree_is_override(Some(Some(true))), Some(true));
+    }
+
+    /// 0x00813FCE: a found node whose clip does not override is still found, its out false.
+    #[test]
+    fn model_animation_tree_is_override_0x00813f70_a_clip_not_override_is_found_and_false() {
+        assert_eq!(model_animation_tree_is_override(Some(Some(false))), Some(false));
+    }
+
+    /// 0x00813FBE, 0x00813FEC: an entry holding no clip is found, its out written 0.
+    #[test]
+    fn model_animation_tree_is_override_0x00813f70_an_entry_without_a_clip_is_found_and_false() {
+        assert_eq!(model_animation_tree_is_override(Some(None)), Some(false));
     }
 
     /// `Object::GetClipLength` (0x00547210) goes on to its next tree while a tree answers -1.0 (0x0054728D), and
