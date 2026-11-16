@@ -1434,7 +1434,8 @@ pub fn action_play_movie_stop(
 /// 0x005B9330: the host's) and its started byte (+0x48) cleared (0x007CD2E1: `action`, its actor and action, out of the cut's
 /// `started`), so the sound's next live run ([`player::starts`], `ActionSound::Update` 0x007D3100) starts it again from its
 /// beginning: a run of a frame's step after the seek, the seek's own step running none of it. An action with no instance (no event path: the constructor 0x007DA670 makes none) is left as it is, and its
-/// update starts nothing either, so its byte is not read.
+/// update leaves at its own test of the instance (`TEST ECX, ECX` at 0x007D3233, `JZ` at 0x007D3235) before the byte's
+/// compare at 0x007D324A.
 pub fn action_sound_stop(started: &mut std::collections::HashSet<(usize, usize)>, action: (usize, usize)) {
     started.remove(&action); // MOV byte ptr [ESI + 0x48], 0x0 at 0x007CD2E1
 }
