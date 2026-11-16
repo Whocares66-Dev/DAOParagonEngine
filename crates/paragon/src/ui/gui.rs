@@ -4093,33 +4093,29 @@ fn chargen_message(
                 }
             }
         }
-        // `ImportHero <hero> <save>` (HeroImportScene.as), as the import page is left with Import
-        // (HandleMessage_ImportHeroMessage 0x007386B0: the whole hero, the saves listed again, the call at 0x00738744).
-        // `CharGenCreature` is cleared first; a failed import leaves it so (0x0073874B). Else the party's hero is the
-        // creature (0x00738774: none fails the whole import), given to the paperdoll without the preset reload
-        // (`Refresh(hero, 0, 1)` at 0x00738785: the figure follows its looks, stage.rs), and published as `CharGenCreature`
-        // again (the world's hero each frame). The whole import's online telemetry ('GAME' 'PIMP', 0x0073880E) is the
-        // online service's.
+        // `ImportHero <hero> <save>` (HeroImportScene.as), as the import page is left with Import (0x007386B0, core's
+        // `handle_message_import_hero_message`): the whole hero, the saves listed again. Creation's screen always has its
+        // paperdoll, whose refresh keeps the preset (the figure follows the hero's looks, stage.rs); `CharGenCreature` is
+        // republished from the world's hero each frame (`chargen_creature` above). A failed import, or one leaving no
+        // hero, is unhandled.
         "GUICharGen.ImportHero" => {
+            use paragon_core::chargen::ImportHeroStep;
             let (hero, save) = hero_and_save(&tokens);
-            tree.chargen_creature = None;
             let tree = &mut *tree;
-            let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
-            let imported = import_hero_from_save(
-                saves,
-                members,
-                party_hero,
-                &mut world.0,
-                hero,
-                save,
-                true,
-                false,
-                install,
-                talks,
-            );
-            if imported {
-                info!("character creation: the hero imported from save {save} of hero {hero}");
+            let import = paragon_core::chargen::handle_message_import_hero_message(&mut world.0, true, |w| {
+                let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
+                import_hero_from_save(saves, members, party_hero, w, hero, save, true, false, install, talks)
+            });
+            for step in import.steps {
+                match step {
+                    ImportHeroStep::ClearCharGenCreature => tree.chargen_creature = None,
+                    ImportHeroStep::RefreshPaperdoll(_) => {}
+                    ImportHeroStep::SetCharGenCreature(imported) => {
+                        info!("character creation: the hero imported from save {save} of hero {hero} ({imported})");
+                    }
+                }
             }
+            return import.handled;
         }
         // `UpdateHeroAppearance <hero> <save> <refresh>` (HeroImportScene.as), as a hero or a save is picked (0x00738550,
         // core's `handle_message_update_hero_appearance_message`): the looks alone. The paperdoll's refresh keeps the preset
