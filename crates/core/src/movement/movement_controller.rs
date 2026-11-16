@@ -623,8 +623,9 @@ impl<N> MovementController<N> {
     /// tree holds them now: none with its weights zeroed ([`Self::weights`] none: `ZeroTreeWeights` 0x00A69CF0). `paramRun` is
     /// the tween's; `paramWalk` the rest of it (`UpdateMotionWeights` 0x00A6B7A0 sets it 1 - `paramRun` at the same rate, and
     /// Paragon's tweens begin at their targets). `paramWalkForward` and `paramWalkBackward` are 1 and 0 by the backward bit of
-    /// the flags the anim controller kept (+0x44, the last `UpdateMotionWeights`' own, 0x00A6B930..0x00A6B99C): Paragon carries
-    /// no tween for them, so the quarter second they take to cross after the bit flips is not.
+    /// the flags of the anim controller's last update (+0x40, which `UpdateMotionWeights` reads at 0x00A6B933 and `Update`
+    /// 0x00A6BF00 then keeps at +0x44): Paragon carries no tween for them, so the quarter second they take to cross after the
+    /// bit flips is not.
     pub fn loop_weights(&self) -> super::transition::LoopWeights {
         let Some(tweens) = self.weights else {
             return super::transition::LoopWeights::default();
@@ -648,6 +649,18 @@ impl<N> MovementController<N> {
         let moving_mode = self.motion == Motion::Moving && self.held.is_none();
         if super::transition::takes_set_transition(raising, moving_mode, self.loop_weights()) {
             self.stop_row = named;
+        }
+    }
+
+    /// `MovementAnimController::OnAnimEvent` (0x00A6BFA0) cases 0x17 and 0x18, a clip's event 23 (`MvmtLock`) or 24
+    /// (`MvmtUnlock`) reaching the anim controller: the start's lock (+0x6E) set (0x00A6C073) or cleared (0x00A6C0B0), only
+    /// where the clip raising the event is the transition clip held: the event's clip name (+0x18, 0x00A6C060 and 0x00A6C09D)
+    /// equal to the `AnimName` of the row held (`GetAnimName` 0x005CB720 of +0x5C, and found). `raised_by` answers whether
+    /// the raising clip is a row's own. The event's text (+0x1C) is not read, nor the mode: a held stop or turn raising one
+    /// sets the byte as a start does. With no clip held (+0x5C 0) none is its own.
+    pub fn on_mvmt_lock(&mut self, locked: bool, raised_by: impl FnOnce(i32) -> bool) {
+        if self.held.as_ref().is_some_and(|held| raised_by(held.row)) {
+            self.start_locked = locked;
         }
     }
 
@@ -3501,5 +3514,50 @@ mod on_anim_event {
         assert_eq!(c.stop_row, 75);
         c.on_set_transition(WALK_LOOP_ROWS[0], 74);
         assert_eq!(c.stop_row, 74);
+    }
+
+    /// A controller holding a transition clip of a row.
+    fn holding(kind: Kind, row: i32) -> MovementController {
+        MovementController {
+            held: Some(Held { kind, row, node: () }),
+            ..MovementController::default()
+        }
+    }
+
+    /// 0x00A6C03F..0x00A6C073 and 0x00A6C07C..0x00A6C0B0: event 23 raised by the clip held sets the lock (+0x6E), event 24
+    /// clears it; the test is asked of the row held (+0x5C).
+    #[test]
+    fn on_anim_event_0x00a6bfa0_the_held_clip_locks_and_unlocks_its_start() {
+        let mut c = holding(Kind::Start, 84);
+        c.on_mvmt_lock(true, |row| row == 84);
+        assert!(c.start_locked);
+        c.on_mvmt_lock(false, |row| row == 84);
+        assert!(!c.start_locked);
+    }
+
+    /// 0x00A6C05A, 0x00A6C06D, 0x00A6C097, 0x00A6C0AA: an event of a clip that is not the one held, or with none held,
+    /// leaves the lock as it was, set or clear.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_another_clip_leaves_the_lock() {
+        let mut c = holding(Kind::Start, 84);
+        c.on_mvmt_lock(true, |row| row == 85);
+        assert!(!c.start_locked);
+        c.start_locked = true;
+        c.on_mvmt_lock(false, |row| row == 85);
+        assert!(c.start_locked);
+        let mut c = MovementController::<()>::default();
+        c.on_mvmt_lock(true, |_| true);
+        assert!(!c.start_locked);
+    }
+
+    /// The lock cases test no mode (+0x54 is not read before 0x00A6C073): a held stop or turn raising event 23 sets the byte
+    /// as a start does.
+    #[test]
+    fn on_anim_event_0x00a6bfa0_the_lock_tests_no_mode() {
+        for kind in [Kind::Stop, Kind::Turn] {
+            let mut c = holding(kind, 74);
+            c.on_mvmt_lock(true, |row| row == 74);
+            assert!(c.start_locked, "{kind:?}");
+        }
     }
 }

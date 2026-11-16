@@ -104,15 +104,16 @@ pub struct SetOffset {
 }
 
 /// A start clip's event 23 (`MvmtLock`, locked) or 24 (`MvmtUnlock`), reached (`OnAnimEvent` 0x00A6BFA0, cases 0x17 and 0x18, which
-/// set the anim controller's byte +0x6E when the event's text is the name of the clip the controller plays): while the start
+/// set the anim controller's byte +0x6E when the clip raising the event is the one the controller holds): while the start
 /// is locked, a controller that no longer moves (state 3, which gives no move flags) does not drop it to a stop
 /// (`UpdateNoMotion` 0x00A6BCC0, mode 4).
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct MvmtLock {
     pub entity: Entity,
     pub locked: bool,
-    /// The row the event's text names (`OnAnimEvent` sets the byte only where it is the playing clip's `AnimName`, the row at +0x5C).
-    pub row: i32,
+    /// The clip file raising it: the event's clip name (+0x18), which `OnAnimEvent` compares with the `AnimName` of the row
+    /// held (+0x5C).
+    pub clip: Arc<str>,
 }
 
 /// The event ids of `MvmtLock` and `MvmtUnlock`: `OnAnimEvent` 0x00A6BFA0 tests them as the cases 0x17 and 0x18 of its switch.
@@ -135,15 +136,19 @@ pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent],
             });
         });
     }
-    // The start clips' lock: only a transition clip is played as the anim controller's own (its text is that clip's name).
+    let raising: Arc<str> = Arc::from(file);
+    // The start clips' lock, with the clip raising it: it locks only as the anim controller's own held clip.
     for e in events.iter().filter(|e| e.id == LOCK || e.id == UNLOCK) {
         let locked = e.id == LOCK;
-        let row = row_named(install, e.text.trim());
+        let clip_file = raising.clone();
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
-            commands.write_message(MvmtLock { entity, locked, row });
+            commands.write_message(MvmtLock {
+                entity,
+                locked,
+                clip: clip_file.clone(),
+            });
         });
     }
-    let raising: Arc<str> = Arc::from(file);
     for e in events.iter().filter(|e| e.id == SET_TRANSITION) {
         let row = row_named(install, e.text.trim());
         let clip_file = raising.clone();

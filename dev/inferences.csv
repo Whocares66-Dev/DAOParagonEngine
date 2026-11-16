@@ -102,7 +102,6 @@ unknown,crates/paragon/src/input/tables.rs,which argument lands in which byte (A
 0x006A9430,crates/paragon/src/movement/steer.rs,a standing creature's turn to the heading before it sets off is not the controller's.,seed
 0x0070BE60,crates/paragon/src/movement/steer.rs,stopped as the keys let go (`StopMoving`); what the exe's,seed
 0x00764186,crates/core/src/drive/steering.rs,"the test of `g_clientExoApp` +0x100 beside it (0x00764186, the stop only where it is 0) is not read: that",seed
-0x00B59A84,crates/paragon/src/movement/transition.rs,"the raising clip's row is not known here, so a clip",seed
 0x0073DEA1,crates/paragon/src/movement/walk.rs,a creature shape's flags byte is 0x10 and its id is the creature's) with the mover's left out.,seed
 0x00A6A9A0,crates/paragon/src/movement/walk.rs,"not turning, the controller reset. The walk is",seed
 0x00A63E80,crates/paragon/src/movement/walk.rs,Paragon's path points,seed

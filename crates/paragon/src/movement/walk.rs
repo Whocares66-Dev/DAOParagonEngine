@@ -830,18 +830,29 @@ fn set_transitions(
     }
 }
 
-/// A start clip's event 23 or 24 (`MvmtLock`, `MvmtUnlock`) sets whether the start is locked (`OnAnimEvent` 0x00A6BFA0).
+/// A start clip's event 23 or 24 (`MvmtLock`, `MvmtUnlock`) sets whether the start is locked (`OnAnimEvent` 0x00A6BFA0,
+/// core's `MovementController::on_mvmt_lock`): only as the clip held, the raising clip's file the one the creature's trees
+/// give the row held (the transition clips' own lookup, `ClipMotions::of`).
 fn set_locks(
     mut reached: MessageReader<MvmtLock>,
     mut walkers: EventWalkers,
+    trees: Query<&ClipTree>,
+    install: Option<Res<Install>>,
     world: Res<crate::scripting::ScriptWorld>,
 ) {
     for e in reached.read() {
-        if let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity)
-            && walker.held.is_some_and(|h| h.kind == Kind::Start && h.row == e.row)
-        {
-            walker.start_locked = e.locked;
-        }
+        let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) else {
+            continue;
+        };
+        let (Ok(tree), Some(install)) = (trees.get(e.entity), install.as_deref()) else {
+            continue;
+        };
+        walker.on_mvmt_lock(e.locked, |row| {
+            install
+                .0
+                .anim_clip(tree.appearance, tree.gender, row)
+                .is_some_and(|file| file.eq_ignore_ascii_case(&e.clip))
+        });
     }
 }
 
