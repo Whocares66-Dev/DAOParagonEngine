@@ -1967,6 +1967,35 @@ mod tests {
         assert_eq!(done.ran.iter().map(|r| r.1).collect::<Vec<_>>(), [attacker]);
     }
 
+    /// The screens' events to the module are `AIMaster::AddEventDeltaTime(0, 0, module, module, 10, event)`: the money
+    /// event of `CCParty::UpdateMemberGuiStats` (0x0062FD60, the call at 0x0062FF57) and the party picker's accept
+    /// (`GameModePartyPicker::ApplyPartyChanges` 0x00766C10, PARTYPICKER_CLOSED at 0x00767033). Queued events: raised
+    /// while the world stands they are not run by a delivery made then, and run once it goes on.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_queues_the_screens_events_to_the_module() {
+        use crate::game_modes::screens::{PARTYPICKER_CLOSED, picker_submit};
+        let mut world = World::default();
+        let module = world.module();
+        world.get_mut(module).unwrap().script = "rec".into();
+        let hero = world.hero();
+        world.set_held(true);
+        crate::game::party::selection::announce_money(&mut world, hero);
+        picker_submit(&mut world, &[], &[]);
+        assert!(
+            dispatch(&mut world, &mut table(), None).ran.is_empty(),
+            "held: both wait"
+        );
+        world.set_held(false);
+        let done = dispatch(&mut world, &mut table(), None);
+        assert_eq!(
+            done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
+            [
+                (module, crate::game::party::selection::PARTY_MONEY_CHANGED),
+                (module, PARTYPICKER_CLOSED)
+            ]
+        );
+    }
+
     /// `AIMaster::UpdateState` (0x0064AE30) pops the queue's front (`PopEvent`, the call at 0x0064AEC4) and hands it to
     /// `AIMaster::ProcessEvent` (0x0064A8C0, the call at 0x0064AED4), a destroy (kind 0xB, `CCObject::EventHandler`
     /// 0x00698A50) as any other: a script that signals an event to an object and then destroys it with no delay has both

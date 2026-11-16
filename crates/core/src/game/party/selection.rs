@@ -513,8 +513,10 @@ pub fn take_money_changed(world: &mut World, member: u32) -> bool {
 
 /// The money event of `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FEEC onward): `EVENT_TYPE_PARTY_MONEY_CHANGED` (99)
 /// queued to the module, created by it, with the member's purse as its integer 0 (the Money record's +0x90), as
-/// `AddEventDeltaTime(0, 0, module, module, 10, event)`. The pass makes it once however many members have a change byte set
-/// (the once flag at 0x0062FEBB); the caller keeps that flag.
+/// `AddEventDeltaTime(0, 0, module, module, 10, event)` (the call at 0x0062FF57): a queued event, which waits for
+/// `AIMaster::Update` (0x0064AF00), so money changed in a screen that pauses the game is told to the module's script once
+/// the game runs again. The pass makes it once however many members have a change byte set (the once flag at 0x0062FEBB);
+/// the caller keeps that flag.
 pub fn announce_money(world: &mut World, member: u32) {
     let module = world.module();
     let mut event = crate::scripting::events::EventData::new(PARTY_MONEY_CHANGED);
@@ -522,7 +524,7 @@ pub fn announce_money(world: &mut World, member: u32) {
     event.target = module;
     event.ints = vec![world.money(member)];
     let at = world.now;
-    world.queue(crate::scripting::events::Queued {
+    world.queue_delayed(crate::scripting::events::Queued {
         at,
         event,
         script: None,

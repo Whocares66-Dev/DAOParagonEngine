@@ -282,6 +282,10 @@ pub fn picker_clear(world: &World, chosen: &mut Vec<u32>, locked: &[u32], status
         .count()
 }
 
+/// An event to the module, its creator, queued with no delay: `AIMaster::AddEventDeltaTime(0, 0, module, module, 10, event)`
+/// (0x0064ACE0), as the party picker's accept makes its three (`GameModePartyPicker::ApplyPartyChanges` 0x00766C10, the
+/// calls at 0x00766EC7, 0x00766FDA and 0x00767033) and the death screen its one (0x0076E4A3). A queued event: only
+/// `AIMaster::Update` (0x0064AF00) delivers it, so it waits for a frame that runs the world.
 fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
     let module = world.module();
     let mut e = EventData::new(kind);
@@ -289,7 +293,7 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
     e.target = module;
     e.objects = object.into_iter().collect();
     let at = world.now;
-    world.queue(Queued {
+    world.queue_delayed(Queued {
         at,
         event: e,
         script: None,
