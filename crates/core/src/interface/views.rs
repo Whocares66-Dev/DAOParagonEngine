@@ -850,6 +850,27 @@ pub fn play_outro(name: &str, outro_played: Option<&mut bool>) -> Option<Invoke>
     })
 }
 
+/// The conversation's movie, as `FindMovie` is asked for it: the ASCII string at 0x00B0E090, pushed at 0x0068CC84.
+pub const CONVERSATION_MOVIE: &str = "conversation";
+/// The object of the line-finished call: the `Conversation` of the path `Conversation.OnNPCLineFinished` (0x00B0E070).
+pub const NPC_LINE_FINISHED_OBJECT: &str = "Conversation";
+/// The method of the line-finished call: the `OnNPCLineFinished` of the same path (0x00B0E070, pushed at 0x0068CCCA).
+pub const NPC_LINE_FINISHED_METHOD: &str = "OnNPCLineFinished";
+
+/// `GUI::InvokeConversationOnNPCLineFinished` 0x0068CC60: the conversation movie is told a line's voice has finished. `loaded`
+/// is the names of the manager's movies; with none named [`CONVERSATION_MOVIE`] (`FindMovie` 0x00511730 null, the JZ at
+/// 0x0068CCBF) nothing is done. Otherwise the answer is the call to make into it now, `Conversation.OnNPCLineFinished` with
+/// no arguments (the count 0 and null array at 0x0068CCC1). It keeps nothing: every call that finds the movie makes the call
+/// again, the movie's own `m_bDoCallback` being what lets only the first do its work.
+///
+/// Left: the result slot zeroed at 0x0068CCD1 is never read; `GuiMovie::Invoke` (0x00518850) is the view's slot 0x48,
+/// Scaleform's own, which the host's player stands in for.
+pub fn invoke_conversation_on_npc_line_finished(loaded: &[&str]) -> Option<Invoke> {
+    loaded
+        .contains(&CONVERSATION_MOVIE)
+        .then(|| Invoke::new(CONVERSATION_MOVIE, NPC_LINE_FINISHED_OBJECT, NPC_LINE_FINISHED_METHOD))
+}
+
 /// The interface's external drag (`StartDraggingMessage` 0x0060F3D0, `StopDraggingMessage` 0x0060F5E0): the GUI's dragging
 /// attribute (`GUI.Dragging`, +0x194, which turns the cursor to hand2), the front movie recorded when it began (+0x234), and
 /// the work the host does in the movies: the Tooltips movie told to follow the pointer (`Tooltips.StartDragging`, and joined
@@ -1326,6 +1347,47 @@ mod tests {
         assert!(played);
         assert_eq!(again, super::play_outro("load_light", Some(&mut false)));
         assert!(again.is_some());
+    }
+
+    /// InvokeConversationOnNPCLineFinished 0x0068CC60 with the conversation movie loaded: the one call is
+    /// `Conversation.OnNPCLineFinished` (0x00B0E070) into it, with no arguments (0x0068CCC1, 0x0068CCC3).
+    #[test]
+    fn invoke_conversation_on_npc_line_finished_0x0068cc60_tells_the_movie_found() {
+        let call = super::invoke_conversation_on_npc_line_finished(&["minimap", super::CONVERSATION_MOVIE])
+            .expect("the movie found is called");
+        assert_eq!(call.movie, super::CONVERSATION_MOVIE);
+        assert_eq!(call.object, super::NPC_LINE_FINISHED_OBJECT);
+        assert_eq!(call.method, super::NPC_LINE_FINISHED_METHOD);
+        assert_eq!(call.argument, None, "no arguments");
+        // The strings themselves, as the exe holds them.
+        assert_eq!(call.movie, "conversation");
+        assert_eq!(
+            format!("{}.{}", call.object, call.method),
+            "Conversation.OnNPCLineFinished"
+        );
+        // An engine call, not a posted stop or a callback with its string.
+        assert!(!call.is_stop_movie());
+    }
+
+    /// With no movie named "conversation" (FindMovie 0x00511730 null, the JZ at 0x0068CCBF) nothing is called; a name
+    /// that only resembles it is not it.
+    #[test]
+    fn invoke_conversation_on_npc_line_finished_0x0068cc60_does_nothing_without_the_movie() {
+        assert_eq!(super::invoke_conversation_on_npc_line_finished(&[]), None);
+        assert_eq!(
+            super::invoke_conversation_on_npc_line_finished(&["minimap", "Conversation", "conversation.gfx"]),
+            None
+        );
+    }
+
+    /// The function keeps no state: each call that finds the movie makes the same call again.
+    #[test]
+    fn invoke_conversation_on_npc_line_finished_0x0068cc60_calls_again_each_time() {
+        let loaded = [super::CONVERSATION_MOVIE];
+        let first = super::invoke_conversation_on_npc_line_finished(&loaded);
+        assert!(first.is_some());
+        assert_eq!(super::invoke_conversation_on_npc_line_finished(&loaded), first);
+        assert_eq!(super::invoke_conversation_on_npc_line_finished(&loaded), first);
     }
 
     /// A drag's fields read empty or zero until a movie fills them, as the constructor leaves them (0x0060DD80).

@@ -3245,7 +3245,7 @@ fn drive(
         }
         // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
         // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.
-        if movie.name == "conversation" {
+        if movie.name == paragon_core::views::CONVERSATION_MOVIE {
             let over = tree
                 .0
                 .lock()
@@ -3255,8 +3255,11 @@ fn drive(
                 .is_some_and(|c| c.voice_over);
             // Each frame the voice is finished, as the exe calls it (0x0068DDD0 -> 0x0068CC60); the movie's own `m_bDoCallback`
             // lets the first call do its work (Conversation.as's OnNPCLineFinished).
-            if over {
-                gui.invoke("Conversation", "OnNPCLineFinished", &[]);
+            if over
+                && let Some(call) =
+                    paragon_core::views::invoke_conversation_on_npc_line_finished(&[movie.name.as_str()])
+            {
+                gui.invoke(&call.object, &call.method, &[]);
             }
         }
         // The floaty layer's lists, given once a frame as the engine's update gives them (0x0063E5B0, floaty.rs), kept while
