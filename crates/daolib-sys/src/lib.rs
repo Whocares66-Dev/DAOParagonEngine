@@ -2959,6 +2959,10 @@ impl Materials {
 
     /// The render state a pass draws under, given its state file's name ("Clouds.sta"): the defaults' values with the
     /// file's over them (core's `sta::Effective`). `None` where the file is not in states.erf.
+    ///
+    /// The file is found as `MaterialStateManager::Load` (0x004FC720) finds it (core's `sta::FileNameFor`): the name
+    /// with ".xml" appended, or DefaultState.sta's file where that is over 0x20 characters or has a character outside
+    /// 0-9 a-z A-Z _ - ( ) . (`IsValidResourceName` 0x004F7AA0). A file that is missing or does not parse gives `None`.
     pub fn state(&self, name: &str) -> Option<RenderState> {
         let n = CString::new(name).ok()?;
         let mut state = RenderState {
@@ -8337,6 +8341,165 @@ mod load_material_tests {
         }
         assert_eq!(drawn_as(&materials, STATIC), held);
         assert!(!materials.has_definition("NoSuchMaterial.mat"));
+    }
+}
+
+#[cfg(test)]
+mod material_state_load_tests {
+    //! `MaterialStateManager::Load` (0x004FC720), as [`Materials::state`] reads a pass's state by its name (core's
+    //! `sta::FileNameFor`, then the shim's read of states.erf). Each test makes its own install folder: an empty
+    //! materials.erf and a states.erf of its own state files.
+    use super::Materials;
+    use std::path::{Path, PathBuf};
+
+    /// The most characters a state's file name may have, ".xml" counted (the CMP at 0x004FC79A).
+    const LONGEST_FILE_NAME: usize = 0x20;
+    /// The extension the loader appends to the asked name (0x00C31010).
+    const EXTENSION: &str = ".xml";
+    /// The state the loader reads in place of a name it refuses (0x00C3102C).
+    const DEFAULT_STATE: &str = "DefaultState.sta";
+    /// `sta::DeviceState::AlphaRef`, the device state these tests tell their files apart by.
+    const ALPHA_REF: usize = 9;
+    /// Fixture: the alpha reference the tests' default state sets.
+    const DEFAULT_REF: u32 = 7;
+
+    /// An archive of version 2.0 (DAOLib's Erf.cpp): "ERF V2.0" as UTF-16, the count, twelve bytes unread, then an
+    /// entry of 72 bytes a file (the name as 32 UTF-16 units, where its bytes start, how many) and the files' bytes.
+    fn erf(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut bytes: Vec<u8> = "ERF V2.0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        bytes.extend((files.len() as u32).to_le_bytes());
+        bytes.extend([0u8; 12]);
+        let mut at = (32 + 72 * files.len()) as u32;
+        for (name, text) in files {
+            let mut units: Vec<u16> = name.encode_utf16().collect();
+            assert!(units.len() <= 32, "{name} does not fit an entry");
+            units.resize(32, 0);
+            bytes.extend(units.into_iter().flat_map(u16::to_le_bytes));
+            bytes.extend(at.to_le_bytes());
+            bytes.extend((text.len() as u32).to_le_bytes());
+            at += text.len() as u32;
+        }
+        for (_, text) in files {
+            bytes.extend(text.as_bytes());
+        }
+        bytes
+    }
+
+    /// A state file that sets the alpha reference alone.
+    fn state_file(alpha_ref: u32) -> String {
+        format!(r#"<MaterialState Name="made"><DeviceState State="DS_ALPHAREF" Value="{alpha_ref}"/></MaterialState>"#)
+    }
+
+    /// An install folder of the test's own, holding the default state and the files given (name, text).
+    struct Install(PathBuf);
+
+    impl Install {
+        fn new(test: &str, files: &[(&str, String)]) -> Self {
+            let game = std::env::temp_dir().join(format!("paragon-state-load-{test}-{}", std::process::id()));
+            let data = game.join("packages").join("core").join("data");
+            std::fs::create_dir_all(&data).unwrap();
+            let default = (format!("{DEFAULT_STATE}{EXTENSION}"), state_file(DEFAULT_REF));
+            let mut held: Vec<(&str, &str)> = vec![(default.0.as_str(), default.1.as_str())];
+            held.extend(files.iter().map(|(name, text)| (*name, text.as_str())));
+            std::fs::write(data.join("materials.erf"), erf(&[])).unwrap();
+            std::fs::write(data.join("states.erf"), erf(&held)).unwrap();
+            Self(game)
+        }
+
+        fn materials(&self) -> Materials {
+            Materials::open(Path::new(&self.0)).expect("the test's materials.erf")
+        }
+    }
+
+    impl Drop for Install {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The alpha reference a name's state draws with, `None` where the name gives no state.
+    fn alpha_ref(materials: &Materials, name: &str) -> Option<u32> {
+        materials
+            .state(name)
+            .map(|state| state.device[ALPHA_REF].expect("every test file sets it"))
+    }
+
+    /// The resource read is the asked name with the extension appended (0x004FC77F-0x004FC795): "Mine.sta" is read
+    /// from "Mine.sta.xml", and a name given with the extension is looked up with it twice, which nothing holds.
+    #[test]
+    fn load_0x004fc720_reads_the_name_with_the_extension_appended() {
+        let install = Install::new("appended", &[("Mine.sta.xml", state_file(21))]);
+        let materials = install.materials();
+        assert_eq!(alpha_ref(&materials, "Mine.sta"), Some(21));
+        assert_eq!(alpha_ref(&materials, "Mine.sta.xml"), None);
+    }
+
+    /// A file name over 0x20 characters, the extension counted, is the default state's (JBE at 0x004FC79F); one of
+    /// exactly 0x20 is read as itself.
+    #[test]
+    fn load_0x004fc720_a_file_name_over_32_characters_is_the_default_state() {
+        let fits = "TwentyFourCharactersLong.sta";
+        let over = "TwentyFourCharactersLongX.sta";
+        assert_eq!(fits.len() + EXTENSION.len(), LONGEST_FILE_NAME);
+        assert_eq!(over.len() + EXTENSION.len(), LONGEST_FILE_NAME + 1);
+        let file = format!("{fits}{EXTENSION}");
+        let install = Install::new("length", &[(file.as_str(), state_file(21))]);
+        let materials = install.materials();
+        assert_eq!(alpha_ref(&materials, fits), Some(21));
+        assert_eq!(alpha_ref(&materials, over), Some(DEFAULT_REF));
+    }
+
+    /// A file name with a character outside 0-9 a-z A-Z _ - ( ) . is the default state's (IsValidResourceName at
+    /// 0x004FC7C1, JNZ at 0x004FC7CB), though a file of that very name is there; the characters it takes read as asked.
+    #[test]
+    fn load_0x004fc720_a_name_with_an_invalid_character_is_the_default_state() {
+        let install = Install::new(
+            "characters",
+            &[
+                ("My State.sta.xml", state_file(21)),
+                ("My!State.sta.xml", state_file(22)),
+                ("My_State-(2).sta.xml", state_file(23)),
+            ],
+        );
+        let materials = install.materials();
+        assert_eq!(alpha_ref(&materials, "My State.sta"), Some(DEFAULT_REF));
+        assert_eq!(alpha_ref(&materials, "My!State.sta"), Some(DEFAULT_REF));
+        assert_eq!(alpha_ref(&materials, "My_State-(2).sta"), Some(23));
+    }
+
+    /// A valid name whose file the resources do not hold gives no state (the null of 0x004FC801 kept by the JZ at
+    /// 0x004FC831): it is not answered with the default state.
+    #[test]
+    fn load_0x004fc720_a_missing_file_gives_no_state() {
+        let install = Install::new("missing", &[]);
+        let materials = install.materials();
+        assert_eq!(alpha_ref(&materials, "Absent.sta"), None);
+        assert_eq!(alpha_ref(&materials, "Absent.sta"), None, "asked again");
+        assert_eq!(alpha_ref(&materials, DEFAULT_STATE), Some(DEFAULT_REF));
+    }
+
+    /// A file that is there but does not parse gives no state, as a missing one (the parser's answer tested at
+    /// 0x004FC888 skips the build).
+    #[test]
+    fn load_0x004fc720_a_file_that_does_not_parse_gives_no_state() {
+        let install = Install::new("unparsed", &[("Broken.sta.xml", "no state is written here".to_owned())]);
+        let materials = install.materials();
+        assert_eq!(alpha_ref(&materials, "Broken.sta"), None);
+    }
+
+    /// A loaded state is held under the asked name (SetName at 0x004FC8F9, Register at 0x004FC911): a name that fell
+    /// back draws the default state's values each time it is asked, and neither it nor a missing name changes what a
+    /// name with its own file draws.
+    #[test]
+    fn load_0x004fc720_a_state_is_held_under_the_asked_name() {
+        let install = Install::new("held", &[("Mine.sta.xml", state_file(21))]);
+        let materials = install.materials();
+        for _ in 0..2 {
+            assert_eq!(alpha_ref(&materials, "Mine.sta"), Some(21));
+            assert_eq!(alpha_ref(&materials, "Not Mine.sta"), Some(DEFAULT_REF));
+            assert_eq!(alpha_ref(&materials, "Absent.sta"), None);
+            assert_eq!(alpha_ref(&materials, DEFAULT_STATE), Some(DEFAULT_REF));
+        }
     }
 }
 
