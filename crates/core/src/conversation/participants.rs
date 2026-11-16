@@ -15,8 +15,9 @@
 //!   (0x007F12E0) releases the marked, then erases them; `RemoveParticipant` (0x007F1370) releases one, then erases it.
 //! - The callers: a line without a cut (`ShowLine` 0x0068E250) removes the marked and releases all; a line's cut with
 //!   StageAtCurrentLocation (`MakeLineCutscene` 0x007F0960) releases every one but the line's speaker and the conversation's
-//!   player (+0x30); the conversation's end and its ambient switch release all. A line's cut that follows another releases
-//!   nothing.
+//!   player (+0x30); a line's cut, once its actors are bound, removes the marked (`CutscenePlayer::Update` state 1, 0x007E4196):
+//!   the previous cut's actors it did not bind again are released and erased; the conversation's end and its ambient switch
+//!   release all.
 //!
 //! The list is also who is frozen (#1): `CCCreature::Update` returns at once in dialogue mode for a creature
 //! `GameModeDialog::IsParticipant` (0x0068CC30) names, which is `Conversation::HasParticipant` (0x007F0930): a record in the
@@ -1073,6 +1074,105 @@ mod tests {
         assert_eq!(ids(&released), [2, 3, 1]);
         assert_eq!(list.ids(), [1, 4]);
         assert!(world.frozen.contains(&1) && world.frozen.contains(&4));
+    }
+
+    /// 0x007F12E7: RemoveMarkedParticipants first releases the marked (ReleaseAllParticipants(true) 0x007F0870), in list
+    /// order; a bound record not marked is not released.
+    #[test]
+    fn remove_marked_participants_releases_the_marked_in_list_order() {
+        let mut list = Participants::default();
+        for id in [5, 6, 7, 8] {
+            assert!(list.bind_participant(id));
+        }
+        list.mark(8);
+        list.mark(6);
+        let (released, erased) = list.remove_marked();
+        assert_eq!(ids(&released), [6, 8]);
+        assert_eq!(erased, [6, 8]);
+        assert!(list.is_bound(5) && list.is_bound(7));
+    }
+
+    /// 0x007F1341: only a record with +5 set is erased; the unmarked stay, bound or not, in their order.
+    #[test]
+    fn remove_marked_participants_keeps_the_unmarked_in_order() {
+        let mut list = Participants::default();
+        list.add_participant(1);
+        assert!(list.bind_participant(2));
+        list.add_participant(3);
+        assert!(list.bind_participant(4));
+        list.mark(2);
+        let (released, erased) = list.remove_marked();
+        assert_eq!(ids(&released), [2]);
+        assert_eq!(erased, [2]);
+        assert_eq!(list.ids(), [1, 3, 4]);
+        assert!(!list.is_bound(1) && !list.is_bound(3) && list.is_bound(4));
+    }
+
+    /// 0x007F134F: after an erase the same index is looked at again, so marked records next to each other, the first and
+    /// the last included, are all erased.
+    #[test]
+    fn remove_marked_participants_erases_consecutive_marked_records() {
+        let mut list = Participants::default();
+        for id in [1, 2, 3, 4, 5] {
+            list.add_participant(id);
+        }
+        for id in [1, 2, 4, 5] {
+            list.mark(id);
+        }
+        assert_eq!(list.remove_marked(), (Vec::new(), vec![1, 2, 4, 5]));
+        assert_eq!(list.ids(), [3]);
+    }
+
+    /// 0x007F134A: an erased record is no longer a participant (HasParticipant 0x007F0930), so no longer frozen, while one
+    /// left in the list stays frozen; a later bind binds the erased creature afresh (BindParticipant 0x007F1E90).
+    #[test]
+    fn remove_marked_participants_unfreezes_the_erased() {
+        let mut world = crate::World::default();
+        let mut list = Participants::default();
+        admit(&mut world, &mut list, 1);
+        admit(&mut world, &mut list, 2);
+        assert!(list.bind_participant(1));
+        list.mark(1);
+        let (_, erased) = list.remove_marked();
+        erase(&mut world, &erased);
+        assert!(!world.frozen.contains(&1));
+        assert!(world.frozen.contains(&2));
+        assert_eq!(list.ids(), [2]);
+        assert!(list.bind_participant(1));
+    }
+
+    /// `CutscenePlayer::Update` state 1 (0x007E4196): a line's cut, its actors bound, removes the marked. The last cut's
+    /// actors (marked by UnbindObject 0x007CF3D0) that this one binds again have their mark cleared and keep their binding
+    /// (BindParticipant 0x007F1E90 answers no new bind); the rest are released and erased, as are those MakeLineCutscene
+    /// released before the bind.
+    #[test]
+    fn a_line_cut_after_another_removes_the_actors_it_did_not_bind_again() {
+        let mut list = Participants::default();
+        // The last line's cut: actors 1, 2 and 3 bound, then marked at its teardown; 4 the speaker, unbound.
+        list.add_participant(4);
+        for id in [1, 2, 3] {
+            assert!(list.bind_participant(id));
+            list.mark(id);
+        }
+        // This line's cut binds 2 and 4.
+        assert!(!list.bind_participant(2));
+        assert!(list.bind_participant(4));
+        let (released, erased) = list.remove_marked();
+        assert_eq!(ids(&released), [1, 3]);
+        assert_eq!(erased, [1, 3]);
+        assert_eq!(list.ids(), [4, 2]);
+        assert!(list.is_bound(2) && list.is_bound(4));
+
+        // With StageAtCurrentLocation, MakeLineCutscene releases 1 (neither speaker 2 nor player 3) before the bind, which
+        // binds 2 alone: 1 is erased with nothing more to release.
+        let mut list = Participants::default();
+        for id in [1, 2, 3] {
+            assert!(list.bind_participant(id));
+        }
+        assert_eq!(ids(&list.release_others(2, 3)), [1]);
+        assert!(!list.bind_participant(2));
+        assert_eq!(list.remove_marked(), (Vec::new(), vec![1]));
+        assert_eq!(list.ids(), [2, 3]);
     }
 
     /// 0x007F0960: a StageAtCurrentLocation cut lets go of every participant but the speaker and the player.

@@ -1661,6 +1661,14 @@ fn bind(
         acted.entity = Some(entity);
         acted.figure = true;
     }
+    // A line's cut, its actors bound, removes its conversation's marked participants (`CutscenePlayer::Update` state 1, CALL
+    // `RemoveMarkedParticipants` 0x007F12E0 at 0x007E4196 where +0x23C is set): the previous cut's actors this one did not bind
+    // again, and those `MakeLineCutscene` released, are let go and leave the list, so are no longer frozen.
+    if let Some(participants) = participants {
+        let (released, erased) = participants.remove_marked();
+        release_effects(&mut world.0, scripts, &released);
+        erase(&mut world.0, &erased);
+    }
     suspend_area(world, playing);
     info!(
         "cutscene {}: {} actors bound to the area's creatures, {} figures",
@@ -1830,7 +1838,8 @@ fn release(
         }
     }
     // UnbindObject (0x007CF3D0): a line's cut only marks its creatures for removal from the conversation's participants,
-    // which release them when a line with no cut comes, or the conversation ends (dialogue.rs `finish`); a script's cut
+    // which release them when the next line's cut has bound its own (`bind`, 0x007E4196), a line with no cut comes, or the
+    // conversation ends (dialogue.rs `finish`); a script's cut
     // lets go (ReleaseLookAt 0x007F2800): its creatures' looks built again from what they have equipped
     // (RebuildAppearanceFromEquipment 0x006C1BF0, at 0x007F2881), and CREATURE_SPAWN_DEAD read again (0x007F2B12).
     if playing.line.is_some() {
