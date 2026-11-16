@@ -555,6 +555,29 @@ mod tests {
         }
     }
 
+    /// SpeedTreeInstance::SpeedTreeInstance 0x00531D00 (0x00531DEE..0x00531E0F): each instance's wind slot (+0x128) is
+    /// the counter mod 5 before it is incremented, so instances made in turn take 0, 1, 2, 3, 4, 0, ...; the tag's
+    /// offset bits do not touch it.
+    #[test]
+    fn speed_tree_instance_0x00531d00_takes_the_counter_mod_5_as_its_wind_slot() {
+        let slots: Vec<u32> = (0..12u32).map(|counter| (wind_tag(counter, 0) >> 16) & 7).collect();
+        assert_eq!(slots, [0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1]);
+        assert_eq!((wind_tag(7, 99) >> 16) & 7, 2);
+        assert_eq!((wind_tag(u32::MAX, 0) >> 16) & 7, u32::MAX % 5);
+    }
+
+    /// 0x00531E33..0x00531E41: the constructor reseeds with the second and draws once, so BuildTreeForests' rand() % 100
+    /// (0x005CBFB7) is the second value of that seed, not the first: srand(1) gives 41 then 18467, so 67, not 41.
+    #[test]
+    fn speed_tree_instance_0x00531d00_reseeds_so_the_forest_takes_the_seconds_second_draw() {
+        assert_eq!(wind_offset(1), 67);
+        assert_ne!(wind_offset(1), msvc_rand(1, 1) % 100);
+        for seconds in [0u32, 5, 1_234_567, 1_700_000_000] {
+            assert_eq!(wind_offset(seconds), msvc_rand(seconds, 2) % 100);
+            assert!(wind_offset(seconds) < 100);
+        }
+    }
+
     fn near(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-5
     }
