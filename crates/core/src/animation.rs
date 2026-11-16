@@ -665,6 +665,42 @@ mod tests {
         assert_eq!(pose_gate_step(7, true, true), (0, Some(false)));
         assert_eq!(pose_gate_step(0, true, false), (0, None));
     }
+
+    /// 0x00A38848, 0x00A3884E: the event's seconds times 1000.0, the fraction cut off.
+    #[test]
+    fn event_time_ms_is_the_seconds_in_whole_milliseconds_truncated() {
+        assert_eq!(event_time_ms([(7, 1.5)], 7), Some(1500));
+        assert_eq!(event_time_ms([(7, 0.2349)], 7), Some(234));
+        assert_eq!(event_time_ms([(7, 2.0009)], 7), Some(2000));
+    }
+
+    /// 0x00A387FE: the list is walked from index 0 and the first event of the id is answered.
+    #[test]
+    fn event_time_ms_answers_the_first_event_of_the_id() {
+        assert_eq!(event_time_ms([(3, 0.5), (3, 0.25)], 3), Some(500));
+        assert_eq!(event_time_ms([(3, 0.9), (4, 0.1), (3, 0.05)], 3), Some(900));
+    }
+
+    /// 0x00A38802: an event of another id is passed over, its time unread.
+    #[test]
+    fn event_time_ms_skips_events_of_other_ids() {
+        assert_eq!(event_time_ms([(1, 0.1), (2, 0.2), (9, 0.75)], 9), Some(750));
+        assert_eq!(event_time_ms([(9, 0.75), (1, 0.1)], 1), Some(100));
+    }
+
+    /// 0x00A3879A, 0x00A387A5, 0x00A38813: no list, an empty one, or no event of the id answers -1 (none).
+    #[test]
+    fn event_time_ms_is_none_without_an_event_of_the_id() {
+        assert_eq!(event_time_ms(Vec::<(u32, f64)>::new(), 5), None);
+        assert_eq!(event_time_ms([(4, 1.0), (6, 2.0)], 5), None);
+    }
+
+    /// 0x00A3881D: an event at time 0 answers 0, not the -1 of none.
+    #[test]
+    fn event_time_ms_at_time_zero_is_zero_not_none() {
+        assert_eq!(event_time_ms([(5, 0.0)], 5), Some(0));
+        assert_eq!(event_time_ms([(5, 0.0004)], 5), Some(0));
+    }
 }
 
 /// Contracts of a creature's animation play, through core's public API (the exe's address in each name): `CCObject::Play`
