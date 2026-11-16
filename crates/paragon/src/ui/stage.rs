@@ -202,8 +202,8 @@ fn keep_figure(
     let open = open(&tree);
     if open && !stage.was_open {
         // Creation opens: its paperdoll made anew (`GUICharGen::OnShow` 0x007354D0), then `Setup` (0x007BB890): the camera
-        // placed at once, the figure at its mark as the waypoint has it (the mark read from the file where the area's
-        // own objects are not read yet).
+        // placed at once, the figure at its mark as the waypoint has it (the shown area's waypoint `char_chargen`, or
+        // that waypoint's place and turn as the area's file has them, `MARK` and `MARK_TURN`, while no area is shown).
         let mark = shown
             .0
             .as_ref()
