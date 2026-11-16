@@ -1369,15 +1369,44 @@ mod tests {
         assert!(!call.is_stop_movie());
     }
 
-    /// With no movie named "conversation" (FindMovie 0x00511730 null, the JZ at 0x0068CCBF) nothing is called; a name
-    /// that only resembles it is not it.
+    /// With no movie named "conversation" (FindMovie 0x00511730 null, the JZ at 0x0068CCBF) nothing is called: with no
+    /// movies at all, and with only other movies.
     #[test]
     fn invoke_conversation_on_npc_line_finished_0x0068cc60_does_nothing_without_the_movie() {
         assert_eq!(super::invoke_conversation_on_npc_line_finished(&[]), None);
         assert_eq!(
-            super::invoke_conversation_on_npc_line_finished(&["minimap", "Conversation", "conversation.gfx"]),
+            super::invoke_conversation_on_npc_line_finished(&["minimap", "floatylayer"]),
             None
         );
+    }
+
+    /// The movie is found by its exact name (the string at 0x00B0E090, FindMovie's equality at 0x00511785): another
+    /// case, an extension or a longer or shorter name is not it, and it is found wherever it stands among the others.
+    #[test]
+    fn invoke_conversation_on_npc_line_finished_0x0068cc60_finds_the_movie_by_its_exact_name() {
+        assert_eq!(super::CONVERSATION_MOVIE, "conversation");
+        for near in [
+            "Conversation",
+            "CONVERSATION",
+            "conversation.gfx",
+            "conversations",
+            "conversatio",
+            "",
+        ] {
+            assert_eq!(
+                super::invoke_conversation_on_npc_line_finished(&[near]),
+                None,
+                "{near:?}"
+            );
+        }
+        for loaded in [
+            &["conversation", "minimap"][..],
+            &["minimap", "conversation"][..],
+            &["minimap", "conversation", "tooltips"][..],
+        ] {
+            let call = super::invoke_conversation_on_npc_line_finished(loaded).expect("found among the others");
+            assert_eq!(call.movie, "conversation");
+        }
     }
 
     /// The function keeps no state: each call that finds the movie makes the same call again.
