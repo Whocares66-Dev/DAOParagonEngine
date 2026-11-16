@@ -267,7 +267,23 @@ pub fn put_hero(world: &mut World, position: Vec3, facing: f32) {
 /// within 20 m (GetSafeLocation 0x0073E370 as 0x006C73C0 calls it: the spot if it is free, else square rings about it by half a
 /// cell, a line from the spot to the place asked), which `safe` finds from the world, the member and the spot, putting the
 /// point on the ground (0x0073E75B) or giving none, and which is asked only for a member that `IsActive` (0x006C762F); all facing
-/// the waypoint's way; their commands dropped (draw_made draws them in the new area). Not yet: the walk test to the leader.
+/// the waypoint's way; their commands dropped (draw_made draws them in the new area). The hero is a pool member like any
+/// other: controlled, it takes the point; with another creature controlled, its own slot behind that one (0x006C7588).
+///
+/// Every pool creature's movement controller is stopped hard and its path cleared first (0x006C74C9, 0x006C74D7), which
+/// the host does on its walker (`World::hard_stops`, `World::path_clears`).
+///
+/// Left:
+/// - 0x006C73E2, no player or no party: every caller runs inside a game, which has both.
+/// - 0x006C753E, the loading state's byte +0x68 (each creature kept at its own place and facing, no safe search):
+///   `UpdateGameLoad`'s path alone, and a game load's party is placed from the save tree, not through here.
+/// - 0x006C75BF, `SlotLocation`'s free-ground step and its walk test to the leader (0x00760708): this fn holds the world and
+///   the host's GetSafeLocation, no walk grid (`crate::party::follow::arrival_reach`'s `Left`). A slot counted negative
+///   (nobody controlled, or the controlled creature outside the party) takes the table's last here.
+/// - 0x006C76D0, the module's ArrivalPoint copied from the request: read only by `CCModule::WriteToSave`'s other branch
+///   ([`module_write_to_save_entry`]'s `Left`).
+/// - 0x006C76E0, `RefreshAreaCreatureLightSubsets` (0x005D6D10): the renderer's, made as the area is drawn.
+/// - 0x006C74C7, the movement controller's owner id: a back-pointer Paragon's walker has no need of.
 ///
 /// A non-party follower (`AddNonPartyFollower`, in the list at party+0x260 and not in the pool) is no part of the arrival: the
 /// loop walks the pool at party+0x244 alone (0x006C742A, 0x006C76AE).
@@ -300,7 +316,15 @@ pub fn place_party(
     // (0x006C762F, the CALL at 0x006C7636's fall-through). The app has put the hero on the point already (`put_hero`), so a
     // controlled hero is moved only where the search finds another spot.
     let members = plays.clone();
-    let rest: Vec<u32> = crate::party::pool(world)
+    let pool = crate::party::pool(world);
+    // Every creature of the pool, in the party or out of it, is stopped before it is placed: its movement controller hard
+    // (`MovementController::HardStop` 0x00A63AF0 at 0x006C74C9) and its path cleared (`MovementPath::Clear` 0x00A62F30 at
+    // 0x006C74D7); the host does both on the creature's walker.
+    for &m in &pool {
+        world.hard_stops.push(m);
+        world.path_clears.push(m);
+    }
+    let rest: Vec<u32> = pool
         .into_iter()
         .filter(|m| *m != hero && !members.contains(m))
         .collect();
@@ -313,7 +337,7 @@ pub fn place_party(
         // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last slot takes as a
         // slot past it does.
         let slot = crate::party::follow::slot_of(world, member, controlled).unwrap_or(crate::party::follow::SLOTS);
-        // The controlled creature is put at the arrival point itself (0x006C74B8).
+        // The controlled creature is put at the arrival point itself (0x006C75D9).
         let (x, y) = if member == controlled {
             (0.0, 0.0)
         } else {
@@ -898,18 +922,26 @@ mod tests {
         assert_eq!(world.get(ally).unwrap().position, at);
     }
 
-    /// 0x006C74C9 / 0x006C74D7: each placed member's movement is stopped and its path cleared: it arrives with no order
-    /// under way.
+    /// 0x006C74C9 / 0x006C74D7: every creature of the pool, in the party or outside it, has its movement controller stopped
+    /// hard (`HardStop` 0x00A63AF0) and its path cleared (`MovementPath::Clear` 0x00A62F30); a non-party follower, in no
+    /// pool, has neither.
     #[test]
-    fn place_party_0x006c74c9_stops_each_member() {
-        let (mut world, _, ally) = world_with_party();
-        let o = world.get_mut(ally).unwrap();
-        o.commands.push_back(crate::commands::CommandData::default());
-        o.current = Some(crate::commands::CommandData::default());
+    fn place_party_0x006c74c9_stops_every_pool_creature_and_clears_its_path() {
+        let (mut world, hero, ally) = world_with_party();
+        let area = world.get(hero).unwrap().area;
+        let away = world.add(ObjectType::Creature, "away", "away", area, Vec3::new(1.0, 1.0, 0.0));
+        crate::party::set_follower_state(&mut world, away, 3);
+        let follower = world.add(ObjectType::Creature, "f", "f", area, Vec3::new(3.0, 4.0, 0.0));
+        world.party_state.non_party.push(follower);
+        world.hard_stops.clear();
+        world.path_clears.clear();
         place_party(&mut world, arrival(), |_, _, spot| Some(spot));
-        let o = world.get(ally).unwrap();
-        assert!(o.commands.is_empty());
-        assert!(o.current.is_none());
+        for o in [hero, ally, away] {
+            assert!(world.hard_stops.contains(&o), "{o} is stopped hard");
+            assert!(world.path_clears.contains(&o), "{o}'s path is cleared");
+        }
+        assert!(!world.hard_stops.contains(&follower));
+        assert!(!world.path_clears.contains(&follower));
     }
 
     /// The light loading's kind (`GameModeLoading::UpdateLightLoading` 0x006C8420, the routine of kind 5).

@@ -1828,6 +1828,10 @@ pub struct World {
     /// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the host drops the walker's path
     /// and its search, as the exe's zeroed record is, the controller's state left to the path's end.
     pub path_clears: Vec<u32>,
+    /// The creatures whose movement controller was stopped hard since the host last looked (`MovementController::HardStop`
+    /// 0x00A63AF0, which `GameModeLoading::PlaceParty` 0x006C73C0 runs on each creature of the party pool at 0x006C74C9): the
+    /// host sets the creature's controller idle at once, with no stop clip.
+    pub hard_stops: Vec<u32>,
     /// The creatures whose movement path was set up since the host last looked (`CCCreature::SetupMovementPath` 0x006A2A40,
     /// which `CCCreature::SetLocation` 0x006B6BC0 calls at 0x006B6D22), with the model level it read (the model holder's
     /// slot 0x64, 0x006A2AB5; none for the holder's -1): the host gives it to the creature's movement controller
@@ -2054,6 +2058,7 @@ impl Default for World {
             commands_ended: Vec::new(),
             walk_drops: Vec::new(),
             path_clears: Vec::new(),
+            hard_stops: Vec::new(),
             movement_path_setups: Vec::new(),
             failed_uses: Vec::new(),
             held_ends: Vec::new(),

@@ -35,6 +35,25 @@ pub(super) fn clear_paths(
     }
 }
 
+/// The movement controllers the script world stopped hard (`World::hard_stops`: `MovementController::HardStop` 0x00A63AF0,
+/// which `GameModeLoading::PlaceParty` 0x006C73C0 runs on each creature of the party pool at 0x006C74C9): idle at once, no
+/// stop clip (`performer::hard_stop`). A creature with no walker here (not drawn) has no controller to stop.
+pub(super) fn hard_stops(
+    mut commands: Commands,
+    mut world: ResMut<ScriptWorld>,
+    mut creatures: Query<(Entity, &ScriptObject, &mut Performer, &mut crate::world::level::Walker)>,
+) {
+    if world.0.hard_stops.is_empty() {
+        return;
+    }
+    let asked = std::mem::take(&mut world.0.hard_stops);
+    for (entity, object, mut performer, mut walker) in &mut creatures {
+        if asked.contains(&object.0) {
+            super::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+        }
+    }
+}
+
 /// The movement paths the script world set up (`World::movement_path_setups`: `CCCreature::SetupMovementPath` 0x006A2A40, from
 /// `CCCreature::SetLocation` 0x006B6BC0): the walker takes the model level read then (0x006A2AB5). A creature with no walker
 /// here has no movement controller to set up (`Movement` null, 0x006A2A4E).
