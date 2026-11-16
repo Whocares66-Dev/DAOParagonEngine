@@ -1387,7 +1387,9 @@ mod tests {
             let q = Quat::from_yaw_pitch_roll(yaw, pitch, roll);
             assert!((q.y_axis() - q.rotate(Vec3::Y)).length() < 1e-6, "{yaw} {pitch} {roll}");
         }
-        let quarter = Quat::from_rotation_z(degrees_to_radians(90.0));
+        // In radians: `degrees_to_radians` scales by the exe's RADIANS_PER_DEGREE, not pi / 180, and 90 of its degrees
+        // miss a quarter turn by about 1.2e-6.
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
         assert!((quarter.y_axis() - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-6);
     }
 
