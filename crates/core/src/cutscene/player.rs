@@ -88,7 +88,18 @@ pub fn bind_object_id_to_actor_by_tag(
 /// 0x007E312D to 0x007E32F8) and binds nothing: no bind record, so `Actor::Bind` (0x007E36B0) calls no `BindObject` for it
 /// (the record's test at 0x007E39DD). True but for an id that is no object. Its two callers: LoadCutscene's pairs
 /// ([`bind_object_id_to_actor_by_tag`]) and `Actor::Bind` for the object its mapping tag resolved ([`bound_object`], the CALL
-/// at 0x007E3847).
+/// at 0x007E3847). The henchman actor a creature's bind may take is [`bind_object_to_actor_takes_henchman`].
+///
+/// Left, of the bind record (the 0x4C bytes at the actor's +0x4F4, pushed on the player's +0xEC at 0x007E32EF):
+/// - its put-back byte (+0x38, 0x007E328F), which the release works out itself ([`super::bind_put_back`]);
+/// - the object's place and facing (+0x120, +0x130: 0x007E323E..0x007E3282), which the host's bind keeps from the object as
+///   it binds it, and the actor's own place and turn (+0x100, +0x110: 0x007E3292..0x007E32DF), which nothing here reads;
+/// - a placeable's model's entry names (`AppendEntryNames` 0x0054B600 at 0x007E3218) and the actor's model made the
+///   placeable's (`SetModel` 0x007DE970 at 0x007E3229): the host draws the bound object's own entity;
+/// - the object's fade reset (`ResetFade` 0x006951D0 at 0x007E30E1) and its +0x23D cleared (0x007E310B), the renderer's;
+/// - the record's allocation failing (the `JZ` at 0x007E317D) and an actor id the player has not (the `JZ` at 0x007E30F6):
+///   no game state, both callers passing the id of an actor they hold (0x007E3330's from `FindActorByTag`, `Actor::Bind`'s
+///   own).
 pub fn bind_object_to_actor(world: &World, object: u32, actor: &mut Paired) -> bool {
     let Some(found) = world.object(object) else {
         return false;
@@ -106,6 +117,10 @@ pub fn bind_object_to_actor(world: &World, object: u32, actor: &mut Paired) -> b
 /// the branch at 0x007E3189; a placeable's at 0x007E31D6 never asks), only while the player has none yet (+0x22C zero,
 /// 0x007E31A8) and the cut names a henchman tag (+0x224, the tag's length, 0x007E319B), and only where the creature's tag
 /// (+0xB8) is that tag (+0x210) exactly (`std::operator==` 0x004C0DE0 at 0x007E31BE, a `wstring::compare`: with case).
+///
+/// Left: the exe asks at each call, so LoadCutscene's pairs ask before the player's state 1 binds the rest; the host asks
+/// for every object in its one bind pass, in the bind's order. The two differ only for a cut that binds two creatures of
+/// the henchman tag, one by a pair and one by a mapping tag, the pair's actor later in the bind's order.
 pub fn bind_object_to_actor_takes_henchman(
     henchman: Option<usize>,
     henchman_tag: &str,
@@ -842,43 +857,58 @@ mod tests {
         assert_eq!(bound_object(&world, "a", &[], &mut taken), Some(a));
     }
 
-    /// `BindObjectToActor` 0x007E30B0 (0x007E319B..0x007E31CF): a creature whose tag is the cut's henchman tag, exactly and
-    /// with case (`std::operator==` 0x004C0DE0), while the cut names one and has no henchman actor, takes it; a tag that
-    /// differs in case or at all does not, nor does any creature where the cut names no tag.
+    /// The cut's henchman tag in these tests, and a creature's tag that is it.
+    const DOG: &str = "gen00fl_dog";
+
+    /// 0x007E319B..0x007E31CF: a creature whose tag (+0xB8) is the cut's henchman tag (+0x210) exactly (`std::operator==`
+    /// 0x004C0DE0), while the cut names one (+0x224) and the player has no henchman actor (+0x22C), takes it.
     #[test]
     fn bind_object_to_actor_0x007e30b0_a_creature_of_the_henchman_tag_takes_the_henchman_actor() {
-        let creature = ObjectType::Creature;
         assert!(bind_object_to_actor_takes_henchman(
             None,
-            "gen00fl_dog",
-            creature,
-            "gen00fl_dog"
+            DOG,
+            ObjectType::Creature,
+            DOG
         ));
-        assert!(!bind_object_to_actor_takes_henchman(
-            None,
-            "gen00fl_dog",
-            creature,
-            "GEN00FL_DOG"
-        ));
-        assert!(!bind_object_to_actor_takes_henchman(
-            None,
-            "gen00fl_dog",
-            creature,
-            "gen00fl_dog2"
-        ));
-        assert!(!bind_object_to_actor_takes_henchman(None, "", creature, ""));
-        assert!(!bind_object_to_actor_takes_henchman(None, "", creature, "gen00fl_dog"));
     }
 
-    /// 0x007E31A8: with a henchman actor already held (+0x22C not zero) a later creature of the tag does not take it.
+    /// The `JZ` at 0x007E31C5: the compare is a `wstring::compare`, so a tag that differs in case alone, is longer, or is
+    /// only the tag's beginning does not take the henchman actor.
+    #[test]
+    fn bind_object_to_actor_0x007e30b0_a_tag_that_differs_even_in_case_does_not_take_the_henchman_actor() {
+        for tag in ["GEN00FL_DOG", "Gen00fl_dog", "gen00fl_dog2", "gen00fl", "", "other"] {
+            assert!(
+                !bind_object_to_actor_takes_henchman(None, DOG, ObjectType::Creature, tag),
+                "{tag}"
+            );
+        }
+    }
+
+    /// The `JZ` at 0x007E31A2: a cut that names no henchman tag (+0x224 zero) has no henchman actor, whatever the
+    /// creature's tag, the empty one included.
+    #[test]
+    fn bind_object_to_actor_0x007e30b0_a_cut_with_no_henchman_tag_has_no_henchman_actor() {
+        assert!(!bind_object_to_actor_takes_henchman(None, "", ObjectType::Creature, ""));
+        assert!(!bind_object_to_actor_takes_henchman(
+            None,
+            "",
+            ObjectType::Creature,
+            DOG
+        ));
+    }
+
+    /// The `JNZ` at 0x007E31AF: with a henchman actor already held (+0x22C not zero) a later creature of the tag does not
+    /// take it.
     #[test]
     fn bind_object_to_actor_0x007e30b0_the_first_henchman_actor_is_kept() {
-        assert!(!bind_object_to_actor_takes_henchman(
-            Some(0),
-            "gen00fl_dog",
-            ObjectType::Creature,
-            "gen00fl_dog"
-        ));
+        for held in [0, 3] {
+            assert!(!bind_object_to_actor_takes_henchman(
+                Some(held),
+                DOG,
+                ObjectType::Creature,
+                DOG
+            ));
+        }
     }
 
     /// 0x007E3189: the henchman test is on the creature branch alone; a placeable (slot 0x24's branch at 0x007E31D6), or an
@@ -886,33 +916,28 @@ mod tests {
     #[test]
     fn bind_object_to_actor_0x007e30b0_only_a_creature_takes_the_henchman_actor() {
         for kind in [ObjectType::Placeable, ObjectType::Waypoint] {
-            assert!(!bind_object_to_actor_takes_henchman(
-                None,
-                "gen00fl_dog",
-                kind,
-                "gen00fl_dog"
-            ));
+            assert!(!bind_object_to_actor_takes_henchman(None, DOG, kind, DOG));
         }
     }
 
-    /// `BindObjectToActor` 0x007E30B0 on the object `Actor::Bind` resolved (CALL at 0x007E3847): a creature is mapped
-    /// (0x007E3196), a placeable gives its model (0x007E31E4), and any other kind leaves the null model (0x007E312D to
-    /// 0x007E32F8) with nothing bound; an id that is no object changes nothing.
+    /// 0x007E3196: a creature (the object's slot 0x10) is the actor's mapped object (`SetMappedObject` 0x007CD140), in the
+    /// place of a creature mapped before, and the answer is true (0x007E32F4).
     #[test]
-    fn bind_object_to_actor_0x007e30b0_binds_a_creature_or_a_placeable_and_nulls_any_other() {
-        let (mut world, area, _, _) = resolve_world();
-        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        let waypoint = world.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+    fn bind_object_to_actor_0x007e30b0_a_creature_becomes_the_mapped_object() {
+        let (world, _, a, b) = pair_world();
         let mut actor = Paired::default();
-        assert!(bind_object_to_actor(&world, creature, &mut actor));
-        assert_eq!(
-            actor,
-            Paired {
-                creature: Some(creature),
-                ..Paired::default()
-            }
-        );
+        assert!(bind_object_to_actor(&world, a, &mut actor));
+        assert_eq!(actor, mapped_to(a));
+        assert!(bind_object_to_actor(&world, b, &mut actor));
+        assert_eq!(actor, mapped_to(b));
+        assert_eq!(actor.object(), Some(b));
+    }
+
+    /// 0x007E31E4: a placeable (slot 0x10 null, slot 0x24 not) is the actor's placeable (+0x1BC) and maps no creature; true.
+    #[test]
+    fn bind_object_to_actor_0x007e30b0_a_placeable_becomes_the_actors_placeable() {
+        let (mut world, area, _, _) = pair_world();
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let mut actor = Paired::default();
         assert!(bind_object_to_actor(&world, placeable, &mut actor));
         assert_eq!(
@@ -922,13 +947,38 @@ mod tests {
                 ..Paired::default()
             }
         );
+        assert_eq!(actor.object(), Some(placeable));
+    }
+
+    /// The `JZ` at 0x007E312D to 0x007E32F8: an object neither creature nor placeable, like no object at all (the `JZ` at
+    /// 0x007E30FE, the id -1 of `BindObjectIdToActor` 0x007E3330), makes the model the null one, maps nothing, leaves what
+    /// was mapped before and answers true (0x007E3305).
+    #[test]
+    fn bind_object_to_actor_0x007e30b0_any_other_object_nulls_the_model_and_keeps_what_was_mapped() {
+        let (mut world, area, a, _) = pair_world();
+        let waypoint = world.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+        let kept = Paired {
+            creature: Some(a),
+            null_model: true,
+            ..Paired::default()
+        };
         let mut actor = Paired::default();
         assert!(bind_object_to_actor(&world, waypoint, &mut actor));
+        assert_eq!(actor, nulled());
         assert_eq!(actor.object(), None);
-        assert!(actor.null_model);
-        let mut actor = Paired::default();
-        assert!(!bind_object_to_actor(&world, waypoint + 1000, &mut actor));
-        assert_eq!(actor, Paired::default());
+        let mut actor = mapped_to(a);
+        assert!(bind_object_to_actor(&world, waypoint, &mut actor));
+        assert_eq!(actor, kept);
+        // No object: through the pair of the id -1.
+        let mut paired = [mapped_to(a)];
+        assert!(bind_object_id_to_actor_by_tag(
+            &world,
+            &["x"],
+            "x",
+            crate::OBJECT_INVALID,
+            &mut paired
+        ));
+        assert_eq!(paired[0], kept);
     }
 
     /// `Actor::Bind` 0x007E36B0: an actor with no mapping tag (+0x58 zero, the JZ at 0x007E372D) resolves nothing, and nothing
