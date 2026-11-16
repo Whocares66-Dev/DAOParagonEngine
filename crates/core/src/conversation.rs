@@ -3441,6 +3441,97 @@ mod tests {
         }
     }
 
+    /// What taking the reply `reply` from an NPC line through `Advance` (0x007F1910) runs and sets, in order, the
+    /// conversation's owner 7: the reply's action (`RunLineAction` 0x007F0560, its script `GetLineActionScript` 0x007EFB10).
+    fn steps_taking(reply: L) -> Vec<Step> {
+        let mut world = World::default();
+        let mut log = Log::default();
+        let npc = L {
+            children: vec![1],
+            ..L::default()
+        };
+        let reply = L { player: true, ..reply };
+        let lines = [Some(npc), Some(reply)];
+        advance(
+            &mut world,
+            &mut log,
+            7,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(1),
+            false,
+        );
+        log.0
+    }
+
+    /// The script names run by `steps`, each with its OBJECT_SELF.
+    fn ran(steps: &[Step]) -> Vec<(String, u32)> {
+        steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Ran(name, owner, _) => Some((name.clone(), *owner)),
+                Step::Set(..) => None,
+            })
+            .collect()
+    }
+
+    /// `GetLineActionScript` (0x007EFB10) answers the action struct's 0x300F string as written: taking the line runs that
+    /// script with the conversation's owner as OBJECT_SELF.
+    #[test]
+    fn get_line_action_script_0x007efb10_names_the_script_the_action_runs() {
+        let steps = steps_taking(L {
+            action: scripted("den200_act"),
+            ..L::default()
+        });
+        assert_eq!(ran(&steps), [("den200_act".to_string(), 7)]);
+    }
+
+    /// A line without an action struct answers "" (`JZ` at 0x007EFB50 to 0x007EFB89, the string at 0x00ADEF14): taking it
+    /// runs no script.
+    #[test]
+    fn get_line_action_script_0x007efb10_a_line_without_an_action_runs_nothing() {
+        let l = L::default();
+        assert_eq!(l.action().script(), "");
+        assert!(steps_taking(l).is_empty());
+    }
+
+    /// An action struct without the script answers "" (the default stored at 0x007EFB60): no script runs, and the plot it
+    /// names is still set.
+    #[test]
+    fn get_line_action_script_0x007efb10_an_action_without_a_script_still_sets_its_plot() {
+        let steps = steps_taking(L {
+            action: C {
+                plot: "p".into(),
+                flag: 3,
+                test: 1,
+                ..C::default()
+            },
+            ..L::default()
+        });
+        assert_eq!(steps, [Step::Set("p".into(), 3, true, 7)]);
+    }
+
+    /// The script is the action struct's (`PUSH 0x2FB1` at 0x007EFB25), not the condition's (0x2FB0): taking a line runs
+    /// its action's script alone, and a line whose condition alone names one runs none.
+    #[test]
+    fn get_line_action_script_0x007efb10_reads_the_action_not_the_condition() {
+        let steps = steps_taking(L {
+            condition: scripted("cond"),
+            action: scripted("act"),
+            ..L::default()
+        });
+        assert_eq!(ran(&steps), [("act".to_string(), 7)]);
+        assert!(
+            steps_taking(L {
+                condition: scripted("cond"),
+                ..L::default()
+            })
+            .is_empty()
+        );
+    }
+
     /// Scripts that note the conversation parameter each script sees when it runs, and answer 1.
     #[derive(Default)]
     struct SeesParameter {
