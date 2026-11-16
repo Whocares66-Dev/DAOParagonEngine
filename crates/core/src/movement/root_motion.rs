@@ -64,6 +64,13 @@ fn scaled(rotation: Quat, scale: f32) -> Quat {
     )
 }
 
+/// The orientation `CCCreature::ApplyRootMotion` (0x006A3150) sets (`CCObject::SetOrientation`, the call at 0x006A34F9): the
+/// vector's z zeroed (`FLDZ` at 0x006A34CF) and `Vector3::Normalized` (0x00451A30, the call at 0x006A34E2) of it, so the creature
+/// turns about the vertical only, and one with no ground length faces (1, 0, 0).
+pub fn applied_orientation(orientation: Vec3) -> Vec3 {
+    Vec3::new(orientation.x, orientation.y, 0.0).normalized()
+}
+
 /// What one update of the root motion gives the creature.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
@@ -405,6 +412,35 @@ mod tests {
 
     fn near(a: Vec3, b: Vec3) -> bool {
         a.distance(b) < 1e-4
+    }
+
+    /// `ApplyRootMotion` (0x006A3150) gives the root motion `ftol(dt x 1000)` whole milliseconds (0x006A327A-0x006A3283): a frame
+    /// under a millisecond is 0, which updates nothing (no pose, the creature left alone); a longer one is truncated, and each
+    /// update moves the clip's time on.
+    #[test]
+    fn a_frame_is_its_whole_milliseconds_and_one_under_a_millisecond_updates_nothing() {
+        assert_eq!(crate::movement::controller_ms(0.0009), 0);
+        assert_eq!(crate::movement::controller_ms(0.0339), FRAME_MS);
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        assert_eq!(motion.update(crate::movement::controller_ms(0.0009)), None);
+        let first = motion.update(FRAME_MS).and_then(|p| p.place).expect("a place");
+        let second = motion.update(FRAME_MS).and_then(|p| p.place).expect("a place");
+        assert!(
+            second.distance(Vec3::ZERO) > first.distance(Vec3::ZERO),
+            "{first:?} {second:?}"
+        );
+    }
+
+    /// `ApplyRootMotion` (0x006A3150) sets the orientation with its z zeroed (0x006A34CF) and normalised (`Vector3::Normalized`
+    /// 0x00451A30 at 0x006A34E2): a tilted one is laid flat and made unit, and one straight up faces (1, 0, 0).
+    #[test]
+    fn the_orientation_set_is_flat_and_unit() {
+        assert!(near(
+            applied_orientation(Vec3::new(3.0, 4.0, 5.0)),
+            Vec3::new(0.6, 0.8, 0.0)
+        ));
+        assert!(near(applied_orientation(Vec3::new(0.0, 2.0, 0.0)), Vec3::Y));
+        assert_eq!(applied_orientation(Vec3::Z), Vec3::X);
     }
 
     /// `GetRootTranslation` (0x00A39260): the clip's translation turned by the frame, the yaw of the creature's orientation

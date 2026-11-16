@@ -507,7 +507,9 @@ impl crate::World {
     /// within 1e-6 of 0 (0x006A32AE-0x006A32DA; the host asks first, [`Self::sync_rate_runs`]): `model` is its model's place and
     /// rotation (slots 0x34 and 0x38 of the model object, 0x006A3191, 0x006A31A9), which Paragon takes to be the creature's own
     /// drawn place (the exe sets the model apart from the creature with the slots 0x10 and 0x1C at 0x006A35CC-0x006A35E1; one drawn
-    /// place stands for both here), `start` the creature's place (+0x120) at the start of the frame and `orientation` the
+    /// place stands for both here), `start` the place the root motion left it (the copy of +0x120 that `RootMotion::Update`
+    /// 0x00A65ED0 writes its place over at 0x006A3298, `[ESP+0x10]`, read at 0x006A33C7: the creature's own where the update wrote
+    /// none) and `orientation` the
     /// orientation the root motion left it (the vector passed to `RootMotion::Update` 0x00A65ED0 at 0x006A3298; its bearing is
     /// taken by `Vector3::ToAngle` at 0x006A33F7, in degrees, and made the goal's turn by `Quaternion::FromYawPitchRoll`).
     /// - A rate above 1e-6 (0x006A32F7-0x006A3324): `AdjustRootMotion` (0x007C1B70, [`SyncAlign::adjust_root_motion`], the call at
@@ -574,7 +576,8 @@ impl crate::World {
 
     /// The end of the sync part of `ApplyRootMotion` for a negative rate (0x006A34FE-0x006A35B0, 0x006A35E3-0x006A35EF): after the
     /// creature has been moved and turned, the model is stepped again (`StepToGoal`, the call at 0x006A35AB) from where it is toward
-    /// the creature's place at the start of the frame (`start`) with the ground's z `ground_z` (0x006A3524-0x006A352A) and the bearing
+    /// the place the root motion left (`start`, `[ESP+0x10]` read at 0x006A3532: the creature's place at the start of the frame
+    /// where `RootMotion::Update` 0x00A65ED0 wrote none) with the ground's z `ground_z` (0x006A3524-0x006A352A) and the bearing
     /// of `orientation`, the orientation the root motion left (`Vector3::ToAngle`, 0x006A3574), at a scale of -1.0; where it has arrived the rate is set to 0
     /// (`SyncAlign::SetRate(0)`, the call at 0x006A35EF), which ends the reverse. Nothing for a rate not negative.
     pub fn sync_reverse_step(
@@ -1682,6 +1685,187 @@ mod tests {
         let home = (Vec3::new(GOAL_RADIUS * STEP, 0.0, 0.0), Quat::IDENTITY);
         w.sync_reverse_step(owner, dt, home, Vec3::ZERO, 0.0, Vec3::Y);
         assert!(!w.sync_rate_runs(owner));
+    }
+
+    /// A pair whose owner reverses: attached at a positive rate, then `ReverseIfPositive` (0x007C1A30) to [`REVERSE_RATE`].
+    fn reversing_pair() -> (crate::World, u32) {
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        reverse_if_positive(&mut w, owner);
+        assert!(w.sync_align(owner).unwrap().is_rate_negative());
+        (w, owner)
+    }
+
+    /// `ApplyRootMotion` (0x006A3150) moves by the sync-align only for a creature that has a record (+0x750 tested at 0x006A32BA and
+    /// 0x006A32F3): one with none, or none bound, has no sync pose and its rate does not run.
+    #[test]
+    fn a_creature_with_no_record_has_no_sync_pose() {
+        let mut w = crate::World::default();
+        let loose = w.add(crate::ObjectType::Creature, "loose", "loose", 0, Vec3::ZERO);
+        let model = (Vec3::ZERO, Quat::IDENTITY);
+        assert!(!w.sync_rate_runs(loose));
+        assert_eq!(w.sync_root_pose(loose, SECOND, model, Vec3::ZERO, Vec3::Y), None);
+        let (mut w, owner, _) = pair(HOOK);
+        assert!(!w.sync_rate_runs(owner), "bound but never attached");
+        assert_eq!(w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, Vec3::Y), None);
+    }
+
+    /// `ApplyRootMotion` (0x006A3150): a rate within 1e-6 of 0, either side and the bound itself included (`FABS` and `TEST AH, 0x41`
+    /// at 0x006A32C7-0x006A32D8; the strict tests at 0x006A32FC and 0x0069F840), runs no sync move, so a frame whose root motion
+    /// gave nothing leaves the creature where it is and one that gave a pose takes the clip's.
+    #[test]
+    fn a_rate_within_the_epsilon_runs_no_sync_move() {
+        let model = (Vec3::new(AWAY, 0.0, 0.0), Quat::IDENTITY);
+        for rate in [0.0, EPS, -EPS] {
+            let (mut w, owner, _) = pair(HOOK);
+            on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+            w.sync_align_mut(owner).record_mut().rate = rate;
+            assert!(!w.sync_rate_runs(owner), "{rate}");
+            assert_eq!(
+                w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, Vec3::Y),
+                None,
+                "{rate}"
+            );
+        }
+    }
+
+    /// `ApplyRootMotion` (0x006A3150): with no rate running the creature is moved by the root motion's own pose (0x006A346E-0x006A3480),
+    /// not the sync-align's: a record let go (`SetRate(0)`) gives no sync pose.
+    #[test]
+    fn with_no_rate_running_the_root_motion_moves_the_creature() {
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        set_rate(&mut w, owner, 0.0);
+        let model = (Vec3::ZERO, Quat::IDENTITY);
+        assert_eq!(w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, Vec3::Y), None);
+    }
+
+    /// `ApplyRootMotion` (0x006A3150): the goal's z is the ground's (+0x1C0 after `RefreshGroundCache`, 0x006A3485-0x006A3499), whatever z
+    /// the pose gave; with the manual placement set the creature is placed there plainly (`SetPosition`, 0x006A34CA).
+    #[test]
+    fn the_goal_takes_the_grounds_z() {
+        let ground_z = 0.5;
+        let placed = crate::movement::plain_placement(Vec3::new(1.0, 2.0, 3.0), ground_z);
+        assert_eq!(placed, Vec3::new(1.0, 2.0, ground_z));
+    }
+
+    /// `ApplyRootMotion` (0x006A3150) tests +0x420 alone (0x006A3492): a living creature with its manual placement set is placed plainly
+    /// (`SetPosition`, 0x006A34CA); with it clear it goes through the controller (`MoveTo`, vtable +0x11C, 0x006A34BD).
+    #[test]
+    fn the_manual_placement_alone_places_a_creature_plainly() {
+        let (mut w, owner, _) = pair(HOOK);
+        assert!(
+            !crate::movement::plain_placed(&mut w, None, owner),
+            "clear: the controller"
+        );
+        w.get_mut(owner)
+            .unwrap()
+            .state
+            .insert(crate::movement::MANUAL_PLACEMENT, 1);
+        assert!(crate::movement::plain_placed(&mut w, None, owner), "set: plainly");
+        w.get_mut(owner)
+            .unwrap()
+            .state
+            .insert(crate::movement::MANUAL_PLACEMENT, 0);
+        assert!(
+            !crate::movement::plain_placed(&mut w, None, owner),
+            "a zero byte is clear"
+        );
+    }
+
+    /// `ApplyRootMotion` (0x006A3150): a positive rate's pose is `AdjustRootMotion`'s (0x006A3324) from the model, whatever the root motion
+    /// left (the place and orientation passed play no part), and its orientation is `FromAngle` of the yaw of the rotation it gave
+    /// (0x006A332E-0x006A3354).
+    #[test]
+    fn a_positive_rate_takes_its_pose_from_the_model_alone() {
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        let model = (Vec3::ZERO, Quat::IDENTITY);
+        let one = w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, Vec3::Y).unwrap();
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        let other = w
+            .sync_root_pose(owner, SECOND, model, Vec3::new(-AWAY, AWAY, 1.0), -Vec3::X)
+            .unwrap();
+        assert_eq!(one, other);
+        assert!(
+            near(one.orientation.z, 0.0) && near(one.orientation.length(), 1.0),
+            "{:?}",
+            one.orientation
+        );
+    }
+
+    /// `ApplyRootMotion` (0x006A3150): a running rate skips the early return (0x006A32DA), so the creature is moved even in a frame
+    /// whose root motion gave nothing: the place passed is then its own (+0x120), and the positive pose is still had.
+    #[test]
+    fn a_running_rate_moves_the_creature_without_a_root_motion_update() {
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        let own = Vec3::ZERO;
+        let step = w
+            .sync_root_pose(owner, SECOND, (own, Quat::IDENTITY), own, Vec3::Y)
+            .unwrap();
+        assert!(step.goal.x > own.x, "{:?}", step.goal);
+    }
+
+    /// `ApplyRootMotion` (0x006A3150): a negative rate steps the model (`StepToGoal` at -1.0, 0x006A342E) toward the place the root
+    /// motion's update left (`[ESP+0x10]`, 0x006A33C7), z and all, and the bearing of the orientation it left (`ToAngle`, 0x006A33F7);
+    /// the orientation set is `FromAngle` of the stepped yaw.
+    #[test]
+    fn a_reverse_steps_toward_the_pose_the_root_motion_left() {
+        let (mut w, owner) = reversing_pair();
+        let dt = STEP / REVERSE_RATE.abs();
+        let model = (Vec3::ZERO, Quat::IDENTITY);
+        let left = Vec3::new(AWAY, 0.0, 0.0);
+        let step = w.sync_root_pose(owner, dt, model, left, -Vec3::X).unwrap();
+        assert!(near(step.goal.x, walked(STEP, AWAY)), "{:?}", step.goal);
+        assert!(near(step.goal.y, 0.0) && near(step.goal.z, 0.0), "{:?}", step.goal);
+        let bearing = step.orientation.to_angle();
+        let goal_bearing = (-Vec3::X).to_angle();
+        assert!(
+            bearing.abs() > TOLERANCE && bearing.abs() < goal_bearing.abs(),
+            "{bearing}"
+        );
+        // The place's z counts: a place left above the model is stepped toward along z.
+        let above = Vec3::new(0.0, 0.0, AWAY);
+        let step = w.sync_root_pose(owner, dt, model, above, Vec3::Y).unwrap();
+        assert!(near(step.goal.z, walked(STEP, AWAY)), "{:?}", step.goal);
+    }
+
+    /// `ApplyRootMotion` (0x006A3150): the reverse's second step (0x006A35AB) aims at the place the root motion left with the ground's z
+    /// (0x006A351D-0x006A3544), not the place's own z: a model at that place on the ground has arrived, and the rate is set to 0
+    /// (`SetRate(0)`, 0x006A35EF).
+    #[test]
+    fn the_reverse_ends_where_the_root_motion_left_it_on_the_ground() {
+        let (mut w, owner) = reversing_pair();
+        let dt = STEP / REVERSE_RATE.abs();
+        let (left, ground_z) = (Vec3::new(AWAY, 0.0, AWAY), 0.0);
+        let on_ground = (Vec3::new(AWAY, 0.0, ground_z), Quat::IDENTITY);
+        w.sync_reverse_step(owner, dt, on_ground, left, ground_z, Vec3::Y);
+        assert!(!w.sync_rate_runs(owner));
+    }
+
+    /// `ApplyRootMotion` (0x006A3150): `SetRate(0)` is called only when the second step answers reached (0x006A35E3): a model short of the
+    /// place keeps its reverse running.
+    #[test]
+    fn a_reverse_short_of_its_goal_keeps_its_rate() {
+        let (mut w, owner) = reversing_pair();
+        let dt = STEP / REVERSE_RATE.abs();
+        let model = (Vec3::ZERO, Quat::IDENTITY);
+        w.sync_reverse_step(owner, dt, model, Vec3::new(AWAY, 0.0, 0.0), 0.0, Vec3::Y);
+        assert!(w.sync_align(owner).unwrap().is_rate_negative());
+    }
+
+    /// `ApplyRootMotion` (0x006A3150): the second step and its `SetRate(0)` run only for a rate below -1e-6 (0x006A3509-0x006A3517): a
+    /// positive rate whose model is at the place is not ended.
+    #[test]
+    fn a_positive_rate_is_not_ended_by_the_reverse_step() {
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
+        let model = (Vec3::ZERO, Quat::IDENTITY);
+        w.sync_reverse_step(owner, SECOND, model, Vec3::ZERO, 0.0, Vec3::Y);
+        assert!(w.sync_rate_runs(owner));
+        assert!(w.sync_align(owner).unwrap().is_rate_positive());
     }
 
     /// `CCCreature::SetActive` (0x006B5D90) lets go of the pair after the base call: `SetRate(0)` (0x006B5E0B) stops the

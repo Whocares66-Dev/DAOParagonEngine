@@ -178,10 +178,19 @@ impl RootMotion {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RootMotionSet;
 
+/// What `RootMotion::Update` (0x00A65ED0, the call at 0x006A3298) gave this frame to a creature whose sync-align has a rate,
+/// handed from [`apply`] to [`apply_sync`] by the creature's id: the place (its first out-parameter, `[ESP+0x10]`) and the
+/// orientation vector (its second, `[ESP+0x90]`), each none where the update wrote none. The reverse steps toward them
+/// (0x006A33C7-0x006A33F7, 0x006A3532-0x006A3574); a creature not here had no update that frame, so its own place and
+/// orientation (the copies of +0x120 and +0x130 the update would have written over) stand.
+#[derive(Resource, Default)]
+struct SyncRootMotionOut(std::collections::HashMap<u32, (Option<Vec3>, Option<paragon_core::math::Vec3>)>);
+
 pub struct RootMotionPlugin;
 
 impl Plugin for RootMotionPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<SyncRootMotionOut>();
         // `UpdateMovement`'s (slot 0x110 of the client pass), so before the world's pass (`run_scripts`) as the controller is.
         app.add_systems(
             Update,
@@ -208,6 +217,7 @@ fn apply(
     mut commands: Commands,
     time: Res<Time>,
     mut script: ResMut<crate::scripting::ScriptWorld>,
+    mut sync_out: ResMut<SyncRootMotionOut>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     install: Option<Res<crate::world::level::Install>>,
     mut moved: Query<
@@ -284,16 +294,19 @@ fn apply(
             commands.entity(entity).remove::<RootMotion>();
         }
         // A creature whose sync-align has a rate is moved by it, not by the clip (`ApplyRootMotion` 0x006A3150 takes the sync pose for
-        // the goal when the record's rate is not 0, 0x006A32AE-0x006A32DA; [`apply_sync`]): the clip's time and lerp above run on.
-        if object.is_some_and(|o| script.0.sync_rate_runs(o.0)) {
+        // the goal when the record's rate is not 0, 0x006A32AE-0x006A32DA; [`apply_sync`]): the clip's time and lerp above run on,
+        // and a reverse steps toward the pose they give.
+        if let Some(o) = object.filter(|o| script.0.sync_rate_runs(o.0)) {
+            sync_out.0.insert(o.0, (pose.place.map(|p| p.glam()), pose.orientation));
             continue;
         }
         // The creature takes the root motion's orientation vector (`ApplyRootMotion` 0x006A3150, `SetOrientation`); one it gives
         // none keeps its own, and a pose with no place leaves the creature where it is.
-        let orientation = pose
-            .orientation
-            .or_else(|| walker.as_deref().map(|w| w.orientation))
-            .unwrap_or_else(|| crate::vector::orientation_of(transform.rotation));
+        let orientation = paragon_core::movement::root_motion::applied_orientation(
+            pose.orientation
+                .or_else(|| walker.as_deref().map(|w| w.orientation))
+                .unwrap_or_else(|| crate::vector::orientation_of(transform.rotation)),
+        );
         let Some(place) = pose.place.map(|p| p.glam()) else {
             if let Some(mut walker) = walker {
                 walker.orientation = orientation;
@@ -377,6 +390,7 @@ fn apply(
 fn apply_sync(
     time: Res<Time>,
     mut script: ResMut<crate::scripting::ScriptWorld>,
+    mut sync_out: ResMut<SyncRootMotionOut>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     install: Option<Res<crate::world::level::Install>>,
     mut creatures: Query<
@@ -389,6 +403,8 @@ fn apply_sync(
         Without<crate::conversation::cutscene::Acting>,
     >,
 ) {
+    // This frame's updates only: taken whatever runs below.
+    let updated = std::mem::take(&mut sync_out.0);
     if script.0.world_held() {
         return;
     }
@@ -420,15 +436,20 @@ fn apply_sync(
         let start = transform.translation;
         // The creature's orientation vector (the object's +0x130): the walker's, which its controller turns; a creature with
         // none, its transform's.
-        let orientation = walker
+        let own_orientation = walker
             .as_deref()
             .map_or_else(|| crate::vector::orientation_of(transform.rotation), |w| w.orientation);
+        // What the root motion's update left in the copies of +0x120 and +0x130 (0x006A3206-0x006A3273, written by the call at
+        // 0x006A3298): its pose where it gave one, else the creature's own.
+        let (left_place, left_orientation) = updated.get(&object.0).copied().unwrap_or((None, None));
+        let left = left_place.unwrap_or(start);
+        let orientation = left_orientation.unwrap_or(own_orientation);
         let model = (start.core(), transform.rotation.core());
         let Some(step) =
             script
                 .bypass_change_detection()
                 .0
-                .sync_root_pose(object.0, dt, model, start.core(), orientation)
+                .sync_root_pose(object.0, dt, model, left.core(), orientation)
         else {
             continue;
         };
@@ -457,18 +478,19 @@ fn apply_sync(
             ),
             _ => goal,
         };
-        // The walker holds the orientation the step leaves as it is; Bevy's transform its bearing.
+        // The walker holds the orientation the step leaves, flattened (0x006A34CF-0x006A34F9); Bevy's transform its bearing.
+        let turned = paragon_core::movement::root_motion::applied_orientation(step.orientation);
         if let Some(walker) = walker.as_deref_mut() {
-            walker.orientation = step.orientation;
+            walker.orientation = turned;
         }
         positions.insert(object.0, placed.core());
         transform.translation = placed;
-        transform.rotation = crate::vector::yaw_rotation(step.orientation);
+        transform.rotation = crate::vector::yaw_rotation(turned);
         let ground_z = ground.as_deref().map_or(placed.z, |g| g.height(placed.to_array()));
         script
             .bypass_change_detection()
             .0
-            .sync_reverse_step(object.0, dt, model, start.core(), ground_z, orientation);
+            .sync_reverse_step(object.0, dt, model, left.core(), ground_z, orientation);
     }
 }
 
