@@ -1791,6 +1791,19 @@ pub fn party_bar(world: &World) -> PartyBar {
     bar
 }
 
+impl PartyBar {
+    /// The party's +0x100 as `RebuildBar` stores it (0x00635F2E): a four-entry array made all -1 (0x00635C27), each filled
+    /// slot's summon written over its -1 (0x00635DB1), so the slots past the members, and a member with no summon, read
+    /// `OBJECT_INVALID`.
+    pub fn summon_slots(&self) -> [u32; BAR_SLOTS] {
+        let mut slots = [OBJECT_INVALID; BAR_SLOTS];
+        for (slot, &summon) in slots.iter_mut().zip(&self.summons) {
+            *slot = summon;
+        }
+        slots
+    }
+}
+
 /// The step `SelectNextCharacterMessage`'s handler hands `CCParty::CycleSelection` (`MOV dword ptr [ESP + 0x4], 0x1` at 0x00636E20).
 pub const CYCLE_NEXT: i32 = 1;
 /// The step `SelectPreviousCharacterMessage`'s handler hands it (`MOV dword ptr [ESP + 0x4], 0xffffffff` at 0x00636E30).
@@ -12970,6 +12983,11 @@ mod party_tests {
         let bar = party_bar(&w);
         assert_eq!(bar.members, vec![hero, members[0], members[1]]);
         assert_eq!(bar.summons, vec![crate::OBJECT_INVALID, pet, crate::OBJECT_INVALID]);
+        // +0x100 as stored (0x00635C27, 0x00635F2E): four entries, the slot past the three members -1 too.
+        assert_eq!(
+            bar.summon_slots(),
+            [crate::OBJECT_INVALID, pet, crate::OBJECT_INVALID, crate::OBJECT_INVALID]
+        );
     }
 
     /// 0x00635E62, 0x00635EDF-0x00635EE6: SelectedCount adds a slot's selected summon to its selected member, so a slot

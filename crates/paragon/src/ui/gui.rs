@@ -4531,37 +4531,24 @@ fn screen_message(
                 paragon_core::chargen::set_portrait_background(&mut world.0, value);
             }
         }
-        // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps through the
-        // active party from the one selected, wrapping, and the controlled creature stays who it is (`SetSelectedChar`
-        // 0x0060C830). With the record up the module is told at once: event 95, CHAR_RECORD_OPENED, object 0 the new one.
-        //
-        // In camp (`IsInCamp` 0x0062F250, the controlled area's AREA_PARTY_CAMP) the walk is the party's pool (+0x244), else the
-        // active party's (+0x234).
-        //
-        // INFERRED (#169): the party's +0x100 list of ids is taken as empty; `CCParty::RebuildBar` writes it (call at 0x00635F2E)
-        // from the bar members' SummonedCreatureID (+0x614; 0x006BBCB0 sets it at 0x006BBED3 from a lone matching effect's
-        // object 1, else -1), and that effect is not modelled.
+        // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps from the
+        // one selected (`paragon_core::select_adjacent_character`), and the controlled creature stays who it is
+        // (`SetSelectedChar` 0x0060C830). With the record up the module is told at once (`char_record_opened`).
         "SelectNextCharacterMessage"
         | "SelectPreviousCharacterMessage"
         | "SelectNextCharacter"
         | "SelectPreviousCharacter" => {
-            let members = if tree.0.lock().unwrap().in_camp {
-                paragon_core::party_pool(&world.0)
-            } else {
-                paragon_core::members_in_order(&world.0)
-            };
-            let summons: &[u32] = &[];
-            let state = |c: u32| paragon_core::follower_state_of(&world.0, c);
+            let in_camp = tree.0.lock().unwrap().in_camp;
             // The call at 0x0060F3B2 (the next one's handler).
-            let next = paragon_core::adjacent_member(&members, who, name.starts_with("SelectNext"), summons, state); // 0x0060F3B2
+            let next = paragon_core::select_adjacent_character(&world.0, in_camp, who, name.starts_with("SelectNext")); // 0x0060F3B2
             if let Some(next) = next {
                 let record_up = {
                     let mut t = tree.0.lock().unwrap();
                     t.set_selected_char(Some(next));
                     t.up(Screen::CharacterRecord)
                 };
-                if record_up {
-                    run_chargen(world, install, cache, talks, next, 95, vec![]);
+                if let Some(event) = paragon_core::char_record_opened(&world.0, record_up, next) {
+                    run_event(world, install, cache, talks, event);
                 }
                 // The skills' and the spells' screen reads the new creature's list as soon as it is told of it.
                 abilities_chains(tree, world, install, cache, talks, next);
