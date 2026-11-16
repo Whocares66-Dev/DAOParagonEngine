@@ -303,7 +303,7 @@ impl Playing {
             }
         }
         // As the engine offers them ([`super::offered_replies`]): those with text, else the first empty one alone or the -1
-        // "continue" of a line with no reply, FastPath's first, six at most.
+        // "continue" of a line with no reply, FastPath's first, every one (`ShowResponses` 0x00690B70 caps nothing).
         self.replies = super::offered_replies(&available, self.ambient, |i| {
             super::line_at(lines, i).map_or((false, false), |r| (!(run.text_empty)(r.text()), r.fast_path()))
         });
