@@ -1889,6 +1889,79 @@ mod tests {
         assert!((forward - expected).length() < 1e-6, "{forward:?}");
     }
 
+    /// `LookAt::InitState` (0x006C9F80): both part sets have the eyes and head on and the body off (+0x08..+0x0A and +0x0B..+0x0D
+    /// = 1, 1, 0), and the primary set is the one in use (+0x0E = 0); the loaded shot's record starts from the same alternate set.
+    #[test]
+    fn init_state_0x006c9f80_has_the_eyes_and_head_on_and_the_body_off() {
+        let parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+        assert_eq!(parts.switches.primary, [true, true, false]);
+        assert_eq!(parts.switches.alternate, [true, true, false]);
+        assert!(!parts.switches.loaded);
+        assert_eq!(parts.switches.in_use(), [true, true, false]);
+        let shots = crate::LoadedShots::default();
+        assert_eq!(shots.look_parts, [true, true, false]);
+        assert!(!shots.look_loaded);
+    }
+
+    /// `LookAt::InitState` (0x006C9F80): the mode (+0xDC) starts off.
+    #[test]
+    fn init_state_0x006c9f80_starts_off() {
+        assert_eq!(Aim::default().mode, Mode::Off);
+    }
+
+    /// `LookAt::InitState` (0x006C9F80): there is no target (+0x130 = 0), so an automatic look-at aims at its neutral.
+    #[test]
+    fn init_state_0x006c9f80_starts_with_no_target() {
+        let aim = Aim::default();
+        assert!(!aim.is_aimed());
+        let mut automatic = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        automatic.set_neutral_offset(30.0, 10.0);
+        assert_eq!(
+            automatic.recompute_target_rotation(),
+            Quat::from_yaw_pitch_roll(30.0, 10.0, 0.0)
+        );
+    }
+
+    /// `LookAt::InitState` (0x006C9F80): the aim starts dirty (+0x144 = 1), so the first recompute rebuilds it.
+    #[test]
+    fn init_state_0x006c9f80_starts_dirty() {
+        let mut aim = Aim::default();
+        assert!(aim.is_dirty());
+        aim.recompute_target_rotation();
+        assert!(!aim.is_dirty());
+    }
+
+    /// `LookAt::InitState` (0x006C9F80): the look-at starts enabled (+0x16C = 1) and the eye offset not kept (+0x16D = 0), so a
+    /// placement takes the model's offset.
+    #[test]
+    fn init_state_0x006c9f80_starts_enabled_with_the_offset_not_kept() {
+        assert!(Aim::default().enabled);
+        let turn = Quat::from_yaw_pitch_roll(45.0, 0.0, 0.0);
+        let forward = Aim::default().place(Vec3::ZERO, Quat::IDENTITY, turn);
+        let expected = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
+        assert!((forward - expected).length() < 1e-6, "{forward:?}");
+    }
+
+    /// `LookAt::InitState` (0x006C9F80): the glance countdown (+0x148) starts at 0, so the first automatic update decides at once
+    /// (here even with no time passed) and draws the time to the next decision.
+    #[test]
+    fn init_state_0x006c9f80_decides_a_glance_on_the_first_update() {
+        let mut g = Glance::default();
+        assert_eq!(g.next, 0);
+        let globals = Globals::shipped();
+        g.decide(0.0, false, 7, &globals, &mut Randoms::default());
+        assert!((1500..4000).contains(&g.next), "{}", g.next);
+    }
+
+    /// `LookAt::InitState` (0x006C9F80): the candidate slots start empty (-1); the glance's (slot 3, +0x158) holds no object.
+    #[test]
+    fn init_state_0x006c9f80_starts_with_the_glance_slot_empty() {
+        assert_eq!(Glance::default().target, None);
+    }
+
     /// `CCCreature::GetLookAt` (0x0069E9D0) makes the look-at only while +0x768 is null (the JNZ at 0x0069E9FB) and returns
     /// the one held after (0x0069EA2C): what a caller set on it is still there for the next, not put back to the starting state.
     #[test]
