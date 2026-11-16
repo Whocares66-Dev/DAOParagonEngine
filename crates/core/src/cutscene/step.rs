@@ -1664,7 +1664,7 @@ mod tests {
         };
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         update_action(&ctx, 0, 0, 0.5, &mut state, &mut player);
-        assert_eq!(state.position, Some(Vec3::splat(0.5)));
+        assert_eq!(state.position, Some(Vec3::new(0.5, 0.5, 0.5)));
         assert_eq!(state.subset.held, Some(4));
     }
 
