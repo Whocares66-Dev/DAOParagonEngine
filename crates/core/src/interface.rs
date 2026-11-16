@@ -227,6 +227,10 @@ pub struct Interface {
     /// The creature `UpdateSelectedTargetMarker` (0x00712700) last marked as the party's common attack target, its static
     /// `s_markedTargetId` (0x00C06798); none for -1 ([`crate::party::selection::update_selected_target_marker`]).
     pub marked_target: Option<u32>,
+    /// The object the explore mode last highlighted (`GameModeExplore` +0x6F0, -1 for none), which
+    /// [`crate::input::pick::update_highlighted_object`] (0x0070D6E0) moves to the cursor object; an object since gone stays
+    /// named here until another is highlighted.
+    pub highlighted_object: Option<u32>,
     /// The mode the last switch left (the mode controller's +0x88), [`GameMode::Invalid`] before any.
     pub previous_game_mode: GameMode,
     /// The scene camera rig holds the explore controller's orbit and look-at records (kinds 2 and 3: `HasOrbit` 0x006C3260,
@@ -771,6 +775,7 @@ impl Default for Interface {
         Self {
             game_mode: GameMode::Explore,
             marked_target: None,
+            highlighted_object: None,
             previous_game_mode: GameMode::Invalid,
             rig_orbit: false,
             movies: Vec::new(),

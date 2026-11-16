@@ -24,8 +24,8 @@
 //!   arrows (`CCParty::Add` 0x00637560); the plot icons (`CCObject::UpdatePlotMarker` 0x006979A0); the barks
 //!   (`CAmbientDialogManager::PlayLine` 0x006FE4A0) ([`FloatyLayer::markers`], [`FloatyLayer::play_line`]).
 //!
-//! Read in the exe: the hover (+0x42D, `SetHighlighted`) is the cursor object (`UpdateHighlightedObject` 0x0070D6E0, explore
-//! +0xCC), not the glow's mouse-over (+0x42F, `SetHoverObject` 0x0070C040); the object's "in the world" byte (+0x1AC) is its
+//! Read in the exe: the hover (+0x42D, `SetHighlighted`) is the cursor object and a creature's body bag with it
+//! (`UpdateHighlightedObject` 0x0070D6E0, explore +0xCC, [`crate::input::pick::update_highlighted_object`]), not the glow's mouse-over (+0x42F, `SetHoverObject` 0x0070C040); the object's "in the world" byte (+0x1AC) is its
 //! visible byte (`CCObject::SetVisible` 0x0069A950 at 0x0069A985; `UpdatePlotMarker` 0x006979A0 tests it), its going out
 //! the removal of its floaties (`~CCObject` 0x0069A1C3); a placeable's +0x638 is its BaseType, 1 for a door, which has no
 //! marker (0x0074CABA); a placeable's height (+0x6C8, `GetHeight` 0x00750F80) is written by `InitFields`, `OnModelReady`,
@@ -985,7 +985,8 @@ impl FloatyLayer {
     }
 
     /// The markers, as the explore mode's update gives every object of the area its slot 106 each frame (0x0070D340, with
-    /// `HighlightObjects` held: `highlight_key`; `highlighted` is the cursor object, +0x42D), the party's arrows as members join and leave, and the plot icons.
+    /// `HighlightObjects` held: `highlight_key`; the object's highlighted byte, +0x42D, [`crate::world::Object::highlighted`]),
+    /// the party's arrows as members join and leave, and the plot icons.
     ///
     /// - A creature's stats floaty (0x006A52C0, [`crate::floaty_stats`]) while Tab is held, the pointer is over it or the whole selection attacks it (the
     ///   party's target, +0xA10, 0x00712700), and it is active, alive, interactive or in the party, able to glow
@@ -996,7 +997,7 @@ impl FloatyLayer {
     /// - A plot icon (0x006979A0) for an object in the world, with PlotAssist on, not in the party: `PlotDestination` for a
     ///   destination, else `PlotGiver` for a giver, else none ([`plot_icon`]); given again where it changes, and to all as the
     ///   area does and as the layer is shown ([`FloatyLayer::on_show`] 0x00725200).
-    pub fn markers(&mut self, f: &impl Frame, highlight_key: bool, highlighted: Option<u32>, options: &Choices) {
+    pub fn markers(&mut self, f: &impl Frame, highlight_key: bool, options: &Choices) {
         let w = f.world();
         // Gone, or out of the world: its floaties go (`~CCObject`).
         let owners: Vec<u32> = self.floaties.values().map(|x| x.owner).collect();
@@ -1026,7 +1027,7 @@ impl FloatyLayer {
             let in_world = in_world(f, o);
             let to_camera = o.position.distance(eye);
             let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
-            let lit = highlight_key || highlighted == Some(id);
+            let lit = highlight_key || o.highlighted;
             if explore {
                 let stats = match o.kind {
                     ObjectType::Creature => {
@@ -1035,7 +1036,7 @@ impl FloatyLayer {
                         crate::floaty_stats::creature_stats_floaty(crate::floaty_stats::StatsInputs {
                             // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
                             target: o.creature.cursor_targeted,
-                            hover: highlighted == Some(id), // +0x42D, 0x006A52D3
+                            hover: o.highlighted,        // +0x42D, 0x006A52D3
                             force: highlight_key, // the highlight key's `IsDown`, the call's argument (0x0070D340), 0x006A52DA
                             active: o.is_active(), // slot 0x6C and +0x421, 0x006A52EE
                             alive: !w.creature_dead(id), // slot 0x1D0, 0x006A530D
@@ -2704,7 +2705,7 @@ mod tests {
         assert_eq!(theirs.len(), 1, "fixture: the line's floaty");
         let others = owned(&layer, kept);
         h.w.destroy(gone);
-        layer.markers(&h, false, None, &options);
+        layer.markers(&h, false, &options);
         assert!(owned(&layer, gone).is_empty());
         assert!(layer.batch.destroy_ids.contains(&theirs[0]));
         assert!(layer.batch.hide_ids.contains(&theirs[0]));
@@ -3029,22 +3030,34 @@ mod tests {
         (h, c)
     }
 
+    /// The highlighted byte (+0x42D) set on `id` alone, as `UpdateHighlightedObject` (0x0070D6E0) leaves it with `id` the
+    /// cursor object; none set with none.
+    fn hover(h: &mut Host, id: Option<u32>) {
+        for o in h.w.ids() {
+            if let Some(o) = h.w.get_mut(o) {
+                o.highlighted = Some(o.id) == id;
+            }
+        }
+    }
+
     /// 0x006A52C0: with the tests passed the plate is made (`CreateStatsFloaty` 0x0069E4F0), and only where there is none
     /// (+0xC64), so the next update keeps the same one; when a test fails it is removed (`DestroyStatsFloaty` 0x0069E520).
     #[test]
     fn update_interaction_marker_0x006a52c0_makes_the_plate_once_and_destroys_it() {
-        let (h, c) = marker_host();
+        let (mut h, c) = marker_host();
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, false, Some(c), &Choices::default());
+        hover(&mut h, Some(c));
+        layer.markers(&h, false, &Choices::default());
         let first = layer.find(c, Kind::Stats).expect("hovered: a plate");
-        layer.markers(&h, false, Some(c), &Choices::default());
+        layer.markers(&h, false, &Choices::default());
         assert_eq!(layer.find(c, Kind::Stats), Some(first), "the same plate");
         assert_eq!(layer.stats.len(), 1);
         layer.batch = Batch::default();
-        layer.markers(&h, false, None, &Choices::default());
+        hover(&mut h, None);
+        layer.markers(&h, false, &Choices::default());
         assert_eq!(layer.find(c, Kind::Stats), None, "neither target, hover nor force");
         assert_eq!(layer.batch.destroy_ids, [first]);
-        layer.markers(&h, true, None, &Choices::default());
+        layer.markers(&h, true, &Choices::default());
         assert!(layer.find(c, Kind::Stats).is_some(), "force alone makes it");
     }
 
@@ -3061,10 +3074,11 @@ mod tests {
         for (i, fail) in fails.iter().enumerate() {
             let (mut h, c) = marker_host();
             let mut layer = FloatyLayer::default();
-            layer.markers(&h, false, Some(c), &Choices::default());
+            hover(&mut h, Some(c));
+            layer.markers(&h, false, &Choices::default());
             assert!(layer.find(c, Kind::Stats).is_some(), "case {i}: made");
             fail(&mut h, c);
-            layer.markers(&h, false, Some(c), &Choices::default());
+            layer.markers(&h, false, &Choices::default());
             assert_eq!(layer.find(c, Kind::Stats), None, "case {i}: destroyed");
         }
     }
@@ -3075,16 +3089,16 @@ mod tests {
     fn update_interaction_marker_0x006a52c0_the_action_bar_is_made_once_and_kept() {
         let (mut h, c) = marker_host();
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, false, None, &Choices::default());
+        layer.markers(&h, false, &Choices::default());
         assert_eq!(layer.find(c, Kind::ActionBar), None, "no progress, no bar");
         h.w.get_mut(c).unwrap().progress.value = 0.25;
-        layer.markers(&h, false, None, &Choices::default());
+        layer.markers(&h, false, &Choices::default());
         let bar = layer.find(c, Kind::ActionBar).expect("a bar with no plate");
         assert_eq!(layer.find(c, Kind::Stats), None);
-        layer.markers(&h, false, None, &Choices::default());
+        layer.markers(&h, false, &Choices::default());
         assert_eq!(layer.find(c, Kind::ActionBar), Some(bar), "made once");
         h.w.get_mut(c).unwrap().progress = SubActionProgress::default();
-        layer.markers(&h, false, None, &Choices::default());
+        layer.markers(&h, false, &Choices::default());
         assert_eq!(layer.find(c, Kind::ActionBar), Some(bar), "kept at 0");
     }
 
@@ -3104,7 +3118,7 @@ mod tests {
             let (mut h, c) = marker_host();
             h.w.get_mut(c).unwrap().progress = progress;
             let mut layer = FloatyLayer::default();
-            layer.markers(&h, false, None, &Choices::default());
+            layer.markers(&h, false, &Choices::default());
             assert!(layer.find(c, Kind::ActionBar).is_some(), "{name}");
         }
     }
@@ -3116,11 +3130,12 @@ mod tests {
         let (mut h, c) = marker_host();
         h.w.get_mut(c).unwrap().progress.value = 0.25;
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, true, None, &Choices::default());
+        layer.markers(&h, true, &Choices::default());
         assert!(layer.find(c, Kind::Stats).is_some(), "fixture: controlled, a plate");
         h.w.party_state.selection.clear();
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, true, Some(c), &Choices::default());
+        hover(&mut h, Some(c));
+        layer.markers(&h, true, &Choices::default());
         assert_eq!(layer.find(c, Kind::Stats), None);
         assert_eq!(layer.find(c, Kind::ActionBar), None);
     }
@@ -3135,7 +3150,7 @@ mod tests {
         crate::test_support::set_health(&mut h.w, other, 5.0);
         h.w.get_mut(other).unwrap().creature.seen_by_party = true;
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, true, None, &Choices::default());
+        layer.markers(&h, true, &Choices::default());
         assert!(layer.find(c, Kind::Stats).is_some(), "the area's creature");
         assert_eq!(layer.find(other, Kind::Stats), None, "another area's");
     }
@@ -3146,9 +3161,9 @@ mod tests {
     fn update_interaction_markers_0x0070d340_the_highlight_key_forces_the_creatures_plate() {
         let (h, c) = marker_host();
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, false, None, &Choices::default());
+        layer.markers(&h, false, &Choices::default());
         assert_eq!(layer.find(c, Kind::Stats), None, "released");
-        layer.markers(&h, true, None, &Choices::default());
+        layer.markers(&h, true, &Choices::default());
         assert!(layer.find(c, Kind::Stats).is_some(), "held");
     }
 
@@ -3166,7 +3181,7 @@ mod tests {
         h.w.switch_mode(GameMode::Explore, true);
         h.w.destroy(ids[1]);
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, true, None, &Choices::default());
+        layer.markers(&h, true, &Choices::default());
         assert!(layer.find(ids[0], Kind::Stats).is_some());
         assert_eq!(layer.find(ids[1], Kind::Stats), None);
         assert!(layer.find(ids[2], Kind::Stats).is_some(), "the walk goes on");
@@ -3252,9 +3267,9 @@ mod tests {
             ..Choices::default()
         };
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, false, None, &on);
+        layer.markers(&h, false, &on);
         assert_eq!(icons_of(&layer, c).len(), 1);
-        layer.markers(&h, false, None, &Choices::default());
+        layer.markers(&h, false, &Choices::default());
         assert!(icons_of(&layer, c).is_empty(), "through the markers");
     }
 
@@ -3917,11 +3932,11 @@ mod tests {
         }
         h.members = crate::party::members(&h.w);
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, false, None, &Choices::default());
+        layer.markers(&h, false, &Choices::default());
         assert!(layer.find(a, Kind::Offscreen).is_some());
         crate::party::set_follower_state(&mut h.w, a, crate::party::AVAILABLE);
         h.members = crate::party::members(&h.w);
-        layer.markers(&h, false, None, &Choices::default());
+        layer.markers(&h, false, &Choices::default());
         assert!(layer.find(a, Kind::Offscreen).is_none());
         assert!(layer.find(b, Kind::Offscreen).is_some());
     }
@@ -4016,7 +4031,8 @@ mod tests {
         h.w.get_mut(p).unwrap().position = Vec3::new(x, 0.0, 0.0);
         h.w.switch_mode(GameMode::Explore, true);
         let mut layer = FloatyLayer::default();
-        layer.markers(&h, false, Some(p), &Choices::default());
+        hover(&mut h, Some(p));
+        layer.markers(&h, false, &Choices::default());
         layer.find(p, Kind::Stats).is_some()
     }
 
@@ -4043,9 +4059,11 @@ mod tests {
         (h, p)
     }
 
-    /// One marker pass over the host, with the key and the hover given; whether the placeable then has its stats floaty.
-    fn marked(layer: &mut FloatyLayer, h: &Host, key: bool, hover: Option<u32>, p: u32) -> bool {
-        layer.markers(h, key, hover, &Choices::default());
+    /// One marker pass over the host, with the key and the hover (the highlighted byte, +0x42D) given; whether the placeable
+    /// then has its stats floaty.
+    fn marked(layer: &mut FloatyLayer, h: &mut Host, key: bool, hovered: Option<u32>, p: u32) -> bool {
+        hover(h, hovered);
+        layer.markers(h, key, &Choices::default());
         layer.find(p, Kind::Stats).is_some()
     }
 
@@ -4053,10 +4071,33 @@ mod tests {
     /// floaty.
     #[test]
     fn update_interaction_marker_0x0074ca80_needs_the_key_or_the_hover() {
-        let (h, p) = placeable_marker_host();
-        assert!(!marked(&mut FloatyLayer::default(), &h, false, None, p), "neither");
-        assert!(marked(&mut FloatyLayer::default(), &h, true, None, p), "the key");
-        assert!(marked(&mut FloatyLayer::default(), &h, false, Some(p), p), "the hover");
+        let (mut h, p) = placeable_marker_host();
+        assert!(!marked(&mut FloatyLayer::default(), &mut h, false, None, p), "neither");
+        assert!(marked(&mut FloatyLayer::default(), &mut h, true, None, p), "the key");
+        assert!(
+            marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
+            "the hover"
+        );
+    }
+
+    /// The hover the placeable's marker reads (+0x42D, 0x0074CA80-0x0074CA91) is what `UpdateHighlightedObject` (0x0070D6E0)
+    /// leaves: its floaty while it is the cursor object, none once the cursor is on nothing, and again none with the
+    /// cursor on another object.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_reads_the_byte_update_highlighted_object_sets() {
+        let (mut h, p) = placeable_marker_host();
+        let mut layer = FloatyLayer::default();
+        crate::input::pick::update_highlighted_object(&mut h.w, Some(p));
+        layer.markers(&h, false, &Choices::default());
+        assert!(layer.find(p, Kind::Stats).is_some(), "the cursor object");
+        crate::input::pick::update_highlighted_object(&mut h.w, None);
+        layer.markers(&h, false, &Choices::default());
+        assert_eq!(layer.find(p, Kind::Stats), None, "the cursor left it");
+        let hero = h.w.hero();
+        crate::input::pick::update_highlighted_object(&mut h.w, Some(p));
+        crate::input::pick::update_highlighted_object(&mut h.w, Some(hero));
+        layer.markers(&h, false, &Choices::default());
+        assert_eq!(layer.find(p, Kind::Stats), None, "another object");
     }
 
     /// 0x0074CA9B-0x0074CA9F: slot 0x19C (`CCPlaceable::CanGlow` 0x0074BCF0) answering false gives no floaty, hovered though.
@@ -4064,7 +4105,7 @@ mod tests {
     fn update_interaction_marker_0x0074ca80_a_placeable_that_cannot_glow_has_none() {
         let (mut h, p) = placeable_marker_host();
         h.unlit = vec![p];
-        assert!(!marked(&mut FloatyLayer::default(), &h, true, Some(p), p));
+        assert!(!marked(&mut FloatyLayer::default(), &mut h, true, Some(p), p));
     }
 
     /// 0x0074CAAB-0x0074CAAF: out of camera range (slot 0x1A0, 0x0074CA20: here a room level the placeable's room is no
@@ -4072,9 +4113,12 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x0074ca80_out_of_camera_range_has_none() {
         let (mut h, p) = placeable_marker_host();
-        assert!(marked(&mut FloatyLayer::default(), &h, false, Some(p), p), "fixture");
+        assert!(
+            marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
+            "fixture"
+        );
         h.room_level = true;
-        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p));
+        assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
     }
 
     /// 0x0074CAB1-0x0074CAB8: a placeable whose interactive byte (+0x42C) is 0 has no floaty.
@@ -4082,7 +4126,7 @@ mod tests {
     fn update_interaction_marker_0x0074ca80_a_placeable_not_interactive_has_none() {
         let (mut h, p) = placeable_marker_host();
         h.w.get_mut(p).unwrap().state.insert("interactive", 0);
-        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p));
+        assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
     }
 
     /// 0x0074CABA-0x0074CAC1: a door (BaseType +0x638 of 1) has no floaty; another BaseType has.
@@ -4093,10 +4137,13 @@ mod tests {
             .unwrap()
             .state
             .insert("base_type", crate::floaty_stats::DOOR_BASE_TYPE);
-        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p), "a door");
+        assert!(
+            !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
+            "a door"
+        );
         h.w.get_mut(p).unwrap().state.insert("base_type", 2);
         assert!(
-            marked(&mut FloatyLayer::default(), &h, false, Some(p), p),
+            marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "another BaseType"
         );
     }
@@ -4106,11 +4153,14 @@ mod tests {
     fn update_interaction_marker_0x0074ca80_an_inactive_or_deactivating_placeable_has_none() {
         let (mut h, p) = placeable_marker_host();
         h.w.get_mut(p).unwrap().active = false;
-        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p), "inactive");
+        assert!(
+            !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
+            "inactive"
+        );
         h.w.get_mut(p).unwrap().active = true;
         h.w.get_mut(p).unwrap().deactivating = true;
         assert!(
-            !marked(&mut FloatyLayer::default(), &h, false, Some(p), p),
+            !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "deactivating"
         );
     }
@@ -4120,18 +4170,18 @@ mod tests {
     fn update_interaction_marker_0x0074ca80_a_placeable_not_in_the_world_has_none() {
         let (mut h, p) = placeable_marker_host();
         crate::party::set_visible(&mut h.w, p, false, 0.0, 0.0);
-        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p));
+        assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
     }
 
     /// 0x0074CAE4-0x0074CAEB: with its floaty made (+0x6C4), the next pass keeps the same one and adds none.
     #[test]
     fn update_interaction_marker_0x0074ca80_keeps_the_floaty_it_has() {
-        let (h, p) = placeable_marker_host();
+        let (mut h, p) = placeable_marker_host();
         let mut layer = FloatyLayer::default();
-        assert!(marked(&mut layer, &h, false, Some(p), p));
+        assert!(marked(&mut layer, &mut h, false, Some(p), p));
         let first = layer.find(p, Kind::Stats);
         layer.batch = Batch::default();
-        assert!(marked(&mut layer, &h, false, Some(p), p));
+        assert!(marked(&mut layer, &mut h, false, Some(p), p));
         assert_eq!(layer.find(p, Kind::Stats), first);
         assert!(layer.batch.create_ids.is_empty(), "none added");
     }
@@ -4140,15 +4190,15 @@ mod tests {
     /// none, nothing is removed.
     #[test]
     fn update_interaction_marker_0x0074ca80_a_failed_test_removes_the_floaty() {
-        let (h, p) = placeable_marker_host();
+        let (mut h, p) = placeable_marker_host();
         let mut layer = FloatyLayer::default();
-        assert!(marked(&mut layer, &h, false, Some(p), p));
+        assert!(marked(&mut layer, &mut h, false, Some(p), p));
         let first = layer.find(p, Kind::Stats).unwrap();
         layer.batch = Batch::default();
-        assert!(!marked(&mut layer, &h, false, None, p));
+        assert!(!marked(&mut layer, &mut h, false, None, p));
         assert_eq!(layer.batch.destroy_ids, [first]);
         layer.batch = Batch::default();
-        assert!(!marked(&mut layer, &h, false, None, p));
+        assert!(!marked(&mut layer, &mut h, false, None, p));
         assert!(layer.batch.destroy_ids.is_empty(), "none to remove");
     }
 

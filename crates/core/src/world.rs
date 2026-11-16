@@ -798,6 +798,10 @@ pub struct Object {
     /// `CCObject` +0x23D: whether the client update keeps +0x23C from the room (the constructor's 1; a cut's suspension clears it
     /// for the party and the release sets it again, `CCArea::SuspendForCutscene` 0x0067C980, `ResumeAfterCutscene` 0x0067CAD0).
     pub shown_automatic: bool,
+    /// `CCObject` +0x42D, the highlighted byte (`CCObject::SetHighlighted` 0x00694E10, slot 0x1AC): set on the explore mode's
+    /// cursor object and a creature's body bag with it ([`crate::input::pick::update_highlighted_object`]), which the
+    /// interaction markers read (0x006A52D3, 0x0074CA80 to 0x0074CA91). Clear as made.
+    pub highlighted: bool,
     /// A creature's sub-action progress (`CCCreature` +0xB64, made on first use by `GetOrCreateSubActionProgress` 0x006AB440; a
     /// zeroed record is the same as none): the bar the action-bar floaty shows ([`crate::cast::SubActionProgress`]).
     pub progress: crate::cast::SubActionProgress,
@@ -2181,6 +2185,7 @@ impl World {
                 fade_scale: 1.0,
                 shown_in_room: false,
                 shown_automatic: true,
+                highlighted: false,
                 progress: Default::default(),
                 interaction_radius: 0.0,
                 abilities: Default::default(),

@@ -272,6 +272,16 @@ pub fn update_cursor(
     if *under != found {
         *under = found;
     }
+    // `UpdateHighlightedObject` (0x0070D6E0), called on the pick at 0x00713071 by the explore mode's update (combat's
+    // inherits it): the highlight moves to the cursor object. The bytes are read by the floaties' pass each frame, not on a
+    // change, so the world is not marked changed at every pick.
+    if world.0.interface.game_mode.is_explore_or_combat() {
+        let cursor = match found {
+            UnderCursor::Object(id) => Some(id),
+            _ => None,
+        };
+        paragon_core::input::pick::update_highlighted_object(&mut world.bypass_change_detection().0, cursor);
+    }
 }
 
 /// `GameModeExplore::CanMoveTo` (0x0070C840) for the pick's ground record: the record is ground (kind 1) and its walkable byte

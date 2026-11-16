@@ -69,14 +69,6 @@ pub(crate) fn deliver(batch: Batch, gui: &mut paragon_gui::player::Gui) {
 #[derive(Resource, Default, Deref, DerefMut)]
 pub(crate) struct Layer(FloatyLayer);
 
-/// The object `SetHighlighted` (+0x42D) has been given 1: the cursor object (`UpdateHighlightedObject` 0x0070D6E0).
-fn highlighted_object(under: crate::input::controls::UnderCursor) -> Option<u32> {
-    match under {
-        crate::input::controls::UnderCursor::Object(id) => Some(id),
-        _ => None,
-    }
-}
-
 /// The point the arrow's line starts from (0x006960C0): the explore controller's pivot (`GetFocus` + `GetPivotOffset`), or
 /// without a controller the point a metre ahead of the eye.
 fn indicator_from(pivot: Option<Vec3>, ahead: Vec3) -> Vec3 {
@@ -300,7 +292,6 @@ fn update(
     install: Res<Install>,
     talks: Res<Talks>,
     glow: Res<ObjectGlow>,
-    under: Res<crate::input::controls::UnderCursor>,
     game_camera: Res<crate::camera::GameCamera>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -392,12 +383,10 @@ fn update(
     // The layer's scene shown (`ShowScene(0x2F)` by `ShowHud` 0x00606CA0, or its open): its `OnShow` (0x00725200).
     layer.scene_shown(scene_up, &frame, options.plot_assist);
     layer.requests_taken(&frame, &options, requests);
-    // +0x42D: `UpdateHighlightedObject` (0x0070D6E0, from the explore update at 0x00713071) gives `SetHighlighted` (slot 0x1AC) 1 on
-    // the cursor object (+0xCC), 0 on the one before.
-    let highlighted = highlighted_object(*under); // called at 0x00713071
     // The explore update gives every object's marker its call, `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC, with
-    // the highlight key's `IsDown`.
-    layer.markers(&frame, glow.key, highlighted, &options); // 0x0070D340 at 0x007130EC
+    // the highlight key's `IsDown`; each reads its highlighted byte (+0x42D), which the pick set (controls.rs `update_cursor`,
+    // `UpdateHighlightedObject` 0x0070D6E0 at 0x00713071).
+    layer.markers(&frame, glow.key, &options); // 0x0070D340 at 0x007130EC
     // The barks' lines (`CAmbientDialogManager::PlayLine` 0x006FE4A0), and the ended barks' (`EndEntry` 0x006FF020).
     let playing: HashSet<u64> = barks.iter().map(|(entity, _, _)| entity.to_bits()).collect();
     layer.end_entries(|entry| playing.contains(&entry));
@@ -433,14 +422,6 @@ fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// `UpdateHighlightedObject` 0x0070D6E0: `SetHighlighted` goes to the cursor object (explore +0xCC) and to no other.
-    #[test]
-    fn the_highlighted_object_is_the_cursor_object() {
-        use crate::input::controls::UnderCursor;
-        assert_eq!(highlighted_object(UnderCursor::Object(u32::MAX)), Some(u32::MAX));
-        assert_eq!(highlighted_object(UnderCursor::Nothing), None);
-    }
 
     /// 0x006960C0 sums the controller's slots 0x30 and 0x34 (focus and pivot offset): the line starts at the pivot when there is a
     /// controller.

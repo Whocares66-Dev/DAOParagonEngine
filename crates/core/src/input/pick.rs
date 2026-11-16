@@ -233,6 +233,45 @@ pub fn update_cursor(
     }
 }
 
+/// `GameModeExplore::UpdateHighlightedObject` (0x0070D6E0), after each pick (0x00713071, right on `UpdateCursor`): where
+/// the object last highlighted (+0x6F0) and the cursor object (+0xCC), each as `GetObjectById` (0x005D5BE0) finds it, are
+/// not the same, the old one is given `SetHighlighted(0)` (slot 0x1AC) and +0x6F0 set to -1, then the new one
+/// `SetHighlighted(1)` and +0x6F0 its id. Neither found, nothing is done: +0x6F0 keeps the id of one since gone.
+pub fn update_highlighted_object(world: &mut crate::World, cursor: Option<u32>) {
+    let old = world.interface.highlighted_object.filter(|&id| world.get(id).is_some());
+    let new = cursor.filter(|&id| world.get(id).is_some());
+    if old == new {
+        return;
+    }
+    if let Some(old) = old {
+        set_highlighted(world, old, false);
+        world.interface.highlighted_object = None;
+    }
+    if let Some(new) = new {
+        set_highlighted(world, new, true);
+        world.interface.highlighted_object = Some(new);
+    }
+}
+
+/// Slot 0x1AC: `CCObject::SetHighlighted` (0x00694E10) writes the object's byte (+0x42D); a creature's
+/// (`CCCreature::SetHighlighted` 0x0069FFB0) also gives the same to its recorded body bag (+0x790) where `GetPlaceableById`
+/// (0x005D5B40) finds it and it is still a body bag (+0x600, 0x0069FFD4).
+fn set_highlighted(world: &mut crate::World, id: u32, on: bool) {
+    let Some(o) = world.get_mut(id) else { return };
+    o.highlighted = on;
+    if o.kind != crate::ObjectType::Creature {
+        return;
+    }
+    let Some(bag) = o.state.get("body_bag").map(|&b| b as u32) else {
+        return;
+    };
+    if let Some(b) = world.get_mut(bag).filter(|b| {
+        b.kind == crate::ObjectType::Placeable && b.state.get(crate::IS_BODY_BAG).copied().unwrap_or(0) != 0
+    }) {
+        b.highlighted = on;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -732,5 +771,154 @@ mod tests {
             classify(0x20 | NONWALKABLE, None, at),
             Met::Ground { walkable: false, at }
         );
+    }
+
+    /// A world with two creatures and a placeable, none highlighted.
+    fn highlight_world() -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "a", 0, crate::math::Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "b", 0, crate::math::Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, crate::math::Vec3::ZERO);
+        (w, a, b, p)
+    }
+
+    fn lit(w: &World, id: u32) -> bool {
+        w.get(id).is_some_and(|o| o.highlighted)
+    }
+
+    /// A creature `c` with a body bag recorded (+0x790), the bag's body-bag flag (+0x600) as given.
+    fn with_bag(w: &mut World, c: u32, flag: i32) -> u32 {
+        let bag = w.add(ObjectType::Placeable, "bag", "bag", 0, crate::math::Vec3::ZERO);
+        crate::set_is_body_bag(w, bag, flag);
+        w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        bag
+    }
+
+    /// 0x0070D70D-0x0070D70F: the same object last highlighted and under the cursor: nothing is called and +0x6F0 stays.
+    #[test]
+    fn update_highlighted_object_0x0070d6e0_the_same_object_changes_nothing() {
+        let (mut w, a, _, _) = highlight_world();
+        update_highlighted_object(&mut w, Some(a));
+        update_highlighted_object(&mut w, Some(a));
+        assert!(lit(&w, a));
+        assert_eq!(w.interface.highlighted_object, Some(a));
+        // A byte cleared by another hand is not set again: slot 0x1AC is not called for the same object.
+        w.get_mut(a).unwrap().highlighted = false;
+        update_highlighted_object(&mut w, Some(a));
+        assert!(!lit(&w, a));
+        assert_eq!(w.interface.highlighted_object, Some(a));
+    }
+
+    /// 0x0070D711-0x0070D747: from one object to another, the old one's byte (+0x42D) is cleared, the new one's set, and
+    /// +0x6F0 names the new.
+    #[test]
+    fn update_highlighted_object_0x0070d6e0_moves_the_highlight_to_the_cursor_object() {
+        let (mut w, a, b, _) = highlight_world();
+        update_highlighted_object(&mut w, Some(a));
+        assert!(lit(&w, a));
+        assert_eq!(w.interface.highlighted_object, Some(a));
+        update_highlighted_object(&mut w, Some(b));
+        assert!(!lit(&w, a));
+        assert!(lit(&w, b));
+        assert_eq!(w.interface.highlighted_object, Some(b));
+    }
+
+    /// 0x0070D723, 0x0070D72F: the cursor on nothing: the old object's byte is cleared and +0x6F0 is -1.
+    #[test]
+    fn update_highlighted_object_0x0070d6e0_nothing_under_the_cursor_clears_it() {
+        let (mut w, a, _, _) = highlight_world();
+        update_highlighted_object(&mut w, Some(a));
+        update_highlighted_object(&mut w, None);
+        assert!(!lit(&w, a));
+        assert_eq!(w.interface.highlighted_object, None);
+    }
+
+    /// 0x0070D713: +0x6F0 naming an object gone (`GetObjectById` null) has nothing cleared; the new object is set and named.
+    #[test]
+    fn update_highlighted_object_0x0070d6e0_a_gone_object_is_passed_over() {
+        let (mut w, a, b, _) = highlight_world();
+        update_highlighted_object(&mut w, Some(a));
+        w.destroy(a);
+        update_highlighted_object(&mut w, Some(b));
+        assert!(lit(&w, b));
+        assert_eq!(w.interface.highlighted_object, Some(b));
+    }
+
+    /// 0x0070D70D: +0x6F0 naming an object gone and nothing under the cursor are both null: nothing is done, and +0x6F0
+    /// keeps the gone object's id.
+    #[test]
+    fn update_highlighted_object_0x0070d6e0_a_gone_object_and_nothing_keeps_its_id() {
+        let (mut w, a, _, _) = highlight_world();
+        update_highlighted_object(&mut w, Some(a));
+        w.destroy(a);
+        update_highlighted_object(&mut w, None);
+        assert_eq!(w.interface.highlighted_object, Some(a));
+        // A cursor id that names no object is null too.
+        update_highlighted_object(&mut w, Some(a));
+        assert_eq!(w.interface.highlighted_object, Some(a));
+    }
+
+    /// `CCObject::SetHighlighted` (0x00694E10) for a placeable: its own byte alone, set and cleared.
+    #[test]
+    fn update_highlighted_object_0x0070d6e0_a_placeable_has_its_own_byte() {
+        let (mut w, a, b, p) = highlight_world();
+        update_highlighted_object(&mut w, Some(p));
+        assert!(lit(&w, p));
+        assert!(!lit(&w, a) && !lit(&w, b));
+        assert_eq!(w.interface.highlighted_object, Some(p));
+        update_highlighted_object(&mut w, Some(a));
+        assert!(!lit(&w, p));
+        assert!(lit(&w, a));
+    }
+
+    /// `CCCreature::SetHighlighted` (0x0069FFB0): the creature's recorded bag (+0x790) that is still a body bag (+0x600) is
+    /// given the same value, set with the creature and cleared with it; +0x6F0 names the creature, not the bag.
+    #[test]
+    fn set_highlighted_0x0069ffb0_a_creatures_body_bag_follows_it() {
+        let (mut w, a, b, _) = highlight_world();
+        let bag = with_bag(&mut w, a, 1);
+        update_highlighted_object(&mut w, Some(a));
+        assert!(lit(&w, a) && lit(&w, bag));
+        assert_eq!(w.interface.highlighted_object, Some(a));
+        update_highlighted_object(&mut w, Some(b));
+        assert!(!lit(&w, a) && !lit(&w, bag));
+    }
+
+    /// 0x0069FFD4-0x0069FFDB: a recorded bag no longer a body bag (+0x600 clear) is left as it is, set or clear; and
+    /// 0x0069FFD2: a recorded bag gone is passed over.
+    #[test]
+    fn set_highlighted_0x0069ffb0_a_bag_no_longer_a_body_bag_is_left() {
+        let (mut w, a, b, _) = highlight_world();
+        let bag = with_bag(&mut w, a, 0);
+        update_highlighted_object(&mut w, Some(a));
+        assert!(lit(&w, a));
+        assert!(!lit(&w, bag), "not set");
+        // Lit while a body bag, then no longer one: the creature's clear leaves it lit.
+        update_highlighted_object(&mut w, None);
+        crate::set_is_body_bag(&mut w, bag, 1);
+        update_highlighted_object(&mut w, Some(a));
+        assert!(lit(&w, bag));
+        crate::set_is_body_bag(&mut w, bag, 0);
+        update_highlighted_object(&mut w, Some(b));
+        assert!(!lit(&w, a));
+        assert!(lit(&w, bag), "not cleared");
+        // A bag gone: the creature alone.
+        w.destroy(bag);
+        update_highlighted_object(&mut w, Some(a));
+        assert!(lit(&w, a));
+    }
+
+    /// The bytes hold between calls: an object never the cursor object is never lit, and one is lit until a later call
+    /// moves the highlight off it.
+    #[test]
+    fn update_highlighted_object_0x0070d6e0_the_byte_holds_between_picks() {
+        let (mut w, a, b, p) = highlight_world();
+        assert!(!lit(&w, a) && !lit(&w, b) && !lit(&w, p), "clear as made");
+        update_highlighted_object(&mut w, Some(a));
+        // No call: frames without a pick, or another mode, leave it.
+        assert!(lit(&w, a));
+        assert!(!lit(&w, b) && !lit(&w, p));
+        update_highlighted_object(&mut w, Some(p));
+        assert!(!lit(&w, a) && lit(&w, p) && !lit(&w, b));
     }
 }
