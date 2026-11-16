@@ -547,7 +547,8 @@ pub fn remove_animations_not_covering(ctx: &Ctx, a: usize, state: &mut ActorStat
 ///
 /// A clip with ExtendGad that has reached its end (`tLocal > (stop - start) - 1e-5`, strict, 0x007DB77B) does not run its
 /// live step: once (the flag at +0x84) its last keys are stored on the actor's extended list (`AddExtendedGadAtEnd`
-/// 0x007D9450), the position rotated as above, with that weight if it has BlendGad and none (-1) if not. The engine's
+/// 0x007D9450), the position rotated as above and the orientation as stored, with that weight if it has BlendGad and
+/// none (-1) if not, and its ApplyFutureGads (+0x83). The engine's
 /// update runs only for `t <= stop + 1e-4`, so the entry is made if a step lands in (stop - 1e-5, stop + 1e-4]: every
 /// action's stop is a step time (0x007DD4C0), so this one does, exactly at the stop.
 pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState) {
@@ -562,9 +563,10 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
             // `AddExtendedGadAtEnd` (0x007D9450, called at 0x007DB77B's branch): the lists' last keys themselves.
             let (position, orientation) = ctx.host.travel_last_keys(a, n);
             let position = rotate_gad_delta(ctx, a, state, position.unwrap_or(Vec3::ZERO));
+            // The last four floats as they are stored (`ReadFloat` 0x004EBD30 at 0x007D950A..0x007D955A), not normalised.
             state.extended.push(Extended {
                 position,
-                orientation: turn_of(orientation),
+                orientation: orientation.unwrap_or(Quat::IDENTITY),
                 weight: x.blend_gad.then_some(weight),
                 future: x.apply_future_gads,
             });
@@ -3373,6 +3375,171 @@ mod tests {
             state.orientation
         );
         assert!(state.applied.is_empty());
+    }
+
+    /// A host whose curve 0 reads `weight`, whose travel at any time is `live` and whose lists' last keys are `last`.
+    struct Ending {
+        weight: f32,
+        live: (Vec3, Quat),
+        last: (Vec3, Quat),
+    }
+
+    impl Host for Ending {
+        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
+            self.weight
+        }
+        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
+            (Some(self.live.0), Some(self.live.1))
+        }
+        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
+            (Some(self.last.0), Some(self.last.1))
+        }
+        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
+            Vec::new()
+        }
+        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
+            None
+        }
+        fn has_stage_file(&self) -> bool {
+            false
+        }
+        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
+            None
+        }
+        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
+            None
+        }
+        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
+            false
+        }
+    }
+
+    /// A host of curve 0 at 40, live travel far from the last keys `position` and `orientation`.
+    fn ending(position: Vec3, orientation: Quat) -> Ending {
+        Ending {
+            weight: 40.0,
+            live: (Vec3::new(9.0, 9.0, 9.0), Quat::from_rotation_x(1.0)),
+            last: (position, orientation),
+        }
+    }
+
+    /// The update at the cut's time `t` of an ExtendGad clip from 0 to 2 with BlendGad and ApplyFutureGads as given,
+    /// over `host`, on a stage at the origin unturned (`AddExtendedGadAtEnd` 0x007D9450 once `t` is at its end).
+    fn end_step(host: &Ending, blend: bool, future: bool, t: f32, state: &mut ActorState) {
+        let actors = [actor(
+            7,
+            vec![Action {
+                apply_future_gads: future,
+                ..gad_clip(0.0, 2.0, true, blend, true)
+            }],
+        )];
+        with_ctx(&actors, host, (Vec3::ZERO, Quat::IDENTITY), None, |ctx| {
+            gad_update(ctx, 0, 0, t, state)
+        });
+    }
+
+    /// 0x007D9485..0x007D94C0: the entry's position is the position list's last key, whatever its time and the step's:
+    /// at the stop, and at a step just short of it (within [`EXTEND_NEAR_END`]), not the travel sampled there.
+    #[test]
+    fn add_extended_gad_at_end_0x007d9450_stores_the_last_key_not_the_travel_at_the_time() {
+        let host = ending(Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY);
+        for t in [2.0, 2.0 - EXTEND_NEAR_END / 2.0] {
+            let mut state = ActorState::default();
+            end_step(&host, false, false, t, &mut state);
+            assert_eq!(state.extended.len(), 1, "at {t}");
+            assert!(
+                near(state.extended[0].position, Vec3::new(1.0, 2.0, 3.0)),
+                "{:?}",
+                state.extended[0]
+            );
+        }
+    }
+
+    /// CALL 0x007D956D: the last key's position is turned by `RotateGadDelta` (0x007D3C80) before it is stored, here by
+    /// an earlier direct entry with ApplyFutureGads, a quarter about z.
+    #[test]
+    fn add_extended_gad_at_end_0x007d9450_turns_the_position_by_rotate_gad_delta() {
+        let host = ending(Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
+        let mut state = ActorState {
+            extended: vec![future_gad(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))],
+            ..Default::default()
+        };
+        end_step(&host, false, false, 2.0, &mut state);
+        assert_eq!(state.extended.len(), 2);
+        assert!(
+            near(state.extended[1].position, Vec3::new(0.0, 1.0, 0.0)),
+            "{:?}",
+            state.extended[1]
+        );
+    }
+
+    /// 0x007D9504..0x007D955A: the entry's orientation is the orientation list's last four floats as stored, neither
+    /// normalised nor turned.
+    #[test]
+    fn add_extended_gad_at_end_0x007d9450_keeps_the_last_orientation_as_stored() {
+        let stored = Quat::from_xyzw(0.0, 0.0, 0.6, 0.9);
+        let host = ending(Vec3::ZERO, stored);
+        let mut state = ActorState {
+            orientation: Some(Quat::from_rotation_z(1.0)),
+            ..Default::default()
+        };
+        end_step(&host, false, false, 2.0, &mut state);
+        assert_eq!(state.extended[0].orientation, stored);
+    }
+
+    /// 0x007D9572..0x007D9580: with BlendGad the entry's weight is the caller's (curve 0 over [`WEIGHT_SCALE`], clamped);
+    /// without it the weight is -1 (0x00AE2E00), here none: an entry added directly at the crossing.
+    #[test]
+    fn add_extended_gad_at_end_0x007d9450_weights_by_blend_gad() {
+        let host = ending(Vec3::ZERO, Quat::IDENTITY);
+        let mut blended = ActorState::default();
+        end_step(&host, true, false, 2.0, &mut blended);
+        assert_eq!(blended.extended[0].weight, Some(40.0 / WEIGHT_SCALE));
+        let mut direct = ActorState::default();
+        end_step(&host, false, false, 2.0, &mut direct);
+        assert_eq!(direct.extended[0].weight, None);
+    }
+
+    /// 0x007D9586: the entry carries the action's ApplyFutureGads (+0x83).
+    #[test]
+    fn add_extended_gad_at_end_0x007d9450_carries_apply_future_gads() {
+        let host = ending(Vec3::ZERO, Quat::IDENTITY);
+        for future in [false, true] {
+            let mut state = ActorState::default();
+            end_step(&host, false, future, 2.0, &mut state);
+            assert_eq!(state.extended[0].future, future);
+        }
+    }
+
+    /// CALL 0x007D95A7 (`AddExtendedGad` 0x007D81E0): the entry goes on the end of the extended list, after those there,
+    /// and the actor's place and turn are left (the entry is applied at the crossing of category 20). The caller makes it
+    /// once (+0x84): a later update at the end adds nothing more.
+    #[test]
+    fn add_extended_gad_at_end_0x007d9450_appends_once_and_leaves_the_pose() {
+        let host = ending(Vec3::new(1.0, 0.0, 0.0), Quat::from_rotation_z(0.3));
+        let earlier = Extended {
+            position: Vec3::new(0.0, 0.0, 5.0),
+            orientation: Quat::IDENTITY,
+            weight: Some(0.5),
+            future: false,
+        };
+        let place = Vec3::new(4.0, 0.0, 0.0);
+        let turn = Quat::from_rotation_x(0.2);
+        let mut state = ActorState {
+            position: Some(place),
+            orientation: Some(turn),
+            extended: vec![earlier],
+            ..Default::default()
+        };
+        end_step(&host, false, false, 2.0, &mut state);
+        assert_eq!(state.extended.len(), 2);
+        assert_eq!(state.extended[0].position, earlier.position);
+        assert!(near(state.extended[1].position, Vec3::new(1.0, 0.0, 0.0)));
+        assert_eq!(state.position, Some(place));
+        assert_eq!(state.orientation, Some(turn));
+        assert!(state.blend.is_empty() && state.applied.is_empty(), "no live step");
+        end_step(&host, false, false, 2.0, &mut state);
+        assert_eq!(state.extended.len(), 2, "made once");
     }
 
     /// 0x007D8187..0x007D818B: the record's weight (+0x0) is the one its caller passes, stored as it is; the caller's
