@@ -789,6 +789,11 @@ impl Playing {
     fn new(name: String, mut cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
         // `CutscenePlayer::AddActor` (0x007E0D20): an actor of id -1 is dropped at once.
         cut.actors.retain(|a| rules::actor_kept(a.id as i32));
+        // An actor's list holds only what `CreateAction` (0x007DDAA0) makes (core's `keep_created_actions`); the henchman list
+        // is taken so as it is added (core's `apply_henchman_actions`).
+        for actor in &mut cut.actors {
+            rules::keep_created_actions(&mut actor.actions, |x| x.kind_type);
+        }
         // Each action as `CreateAction` (0x007DDAA0) makes it: a spoken line's stop is its constructor's (0x007DC0D0).
         for x in cut
             .actors
@@ -5854,7 +5859,9 @@ mod tests {
             previous_pose: Some(2),
             transition_delay: POSE_START,
             pose_speed: 1.0,
+            // A kind `CreateAction` (0x007DDAA0) makes, so the list keeps it.
             actions: vec![CutsceneAction {
+                kind_type: ActionKind::CameraFov as u8,
                 start: ACTION_START,
                 stop: ACTION_STOP,
                 ..Default::default()

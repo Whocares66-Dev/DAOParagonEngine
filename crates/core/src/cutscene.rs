@@ -1340,6 +1340,15 @@ pub fn speak_line_pause(has_face_player: bool, sound_playing: bool, paused: bool
 /// word, -0x1194D800.
 pub const HENCHMAN_TARGET: i32 = -0x1194_d800;
 
+/// An actor's list as `Actor::CreateAction` (0x007DDAA0) and `Actor::AddAction` (0x007DEAC0) build it from the file: an action
+/// whose type byte (field 5300; `kind` reads it, 0 where the field is absent) the switch has no case for makes nothing (the
+/// bounds test at 0x007DDB00 and the table's default, both to 0x007DDFAB, [`ActionKind::from_number`] none), and `AddAction`
+/// pushes only a made action (0x007DEAD6). The others keep the file's order. A dropped action gives the step no time, no
+/// category crossing and no update.
+pub fn keep_created_actions<A>(actions: &mut Vec<A>, kind: impl Fn(&A) -> u8) {
+    actions.retain(|x| ActionKind::from_number(kind(x)).is_some());
+}
+
 /// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120), whole, over the actors' action lists (`actors[a]`, the player's +0x1CC
 /// vector) with the henchman actor's index and its id (`Actor+0x1C`, the value 0x007DF2C3 stores). `template` is the cut's own
 /// henchman list (CutsceneHenchmanActions, +0x230). `kind` reads an action's type byte (+0xC) and `target` its head-tracking
@@ -3253,6 +3262,79 @@ mod tests {
         assert!(!live(f32::NAN, 1.0, 0.5));
         assert!(!live(0.0, f32::NAN, 0.5));
         assert!(!live(0.0, 1.0, f32::NAN));
+    }
+
+    /// `Actor::CreateAction` 0x007DDAA0, the jump table at 0x007DDB06/0x007DDB0D: each of the 27 cases makes the action of its
+    /// own class, number for number.
+    #[test]
+    fn create_action_0x007ddaa0_makes_each_kind_of_its_number() {
+        let cases: [(u8, ActionKind); 27] = [
+            (4, ActionKind::PlayAnimation),
+            (11, ActionKind::MakeActiveCamera),
+            (13, ActionKind::CameraFov),
+            (17, ActionKind::MoveSpline),
+            (18, ActionKind::Rotate),
+            (19, ActionKind::FrameBufferEffect),
+            (20, ActionKind::Shake),
+            (23, ActionKind::SpeakLine),
+            (24, ActionKind::JumpToCamera),
+            (25, ActionKind::JumpToPlace),
+            (27, ActionKind::LinkToActor),
+            (28, ActionKind::Headtracking),
+            (31, ActionKind::Sound),
+            (32, ActionKind::ChangeVisibility),
+            (33, ActionKind::LightRadius),
+            (34, ActionKind::LightIntensity),
+            (35, ActionKind::LightColor),
+            (36, ActionKind::TogglePhysics),
+            (38, ActionKind::SnapToWalkmesh),
+            (39, ActionKind::OrientationFollowsCurve),
+            (41, ActionKind::DrawWeapon),
+            (42, ActionKind::PlayMovie),
+            (43, ActionKind::AutoAdjustHeight),
+            (44, ActionKind::AnimateFace),
+            (45, ActionKind::SetGore),
+            (46, ActionKind::SetFog),
+            (47, ActionKind::SkipMarker),
+        ];
+        for (n, kind) in cases {
+            assert_eq!(ActionKind::from_number(n), Some(kind), "{n}");
+        }
+    }
+
+    /// 0x007DDAFA..0x007DDB00 (`ADD EAX,-4`, `CMP EAX,0x2B`, `JA` to the null answer) and the table's default: below 4, above
+    /// 47 and every gap inside make no action; of all 256 bytes exactly the 27 cases make one.
+    #[test]
+    fn create_action_0x007ddaa0_makes_nothing_of_any_other_byte() {
+        for n in [0u8, 1, 2, 3, 48, 49, 100, 255] {
+            assert_eq!(ActionKind::from_number(n), None, "outside the table: {n}");
+        }
+        for n in [5u8, 6, 7, 8, 9, 10, 12, 14, 15, 16, 21, 22, 26, 29, 30, 37, 40] {
+            assert_eq!(ActionKind::from_number(n), None, "a gap: {n}");
+        }
+        let made = (0..=255u8).filter(|&n| ActionKind::from_number(n).is_some()).count();
+        assert_eq!(made, ActionKind::ALL.len());
+    }
+
+    /// 0x007DDADA: the type byte read with a default of 0, so an action with no type field makes nothing and leaves the list.
+    #[test]
+    fn create_action_0x007ddaa0_an_action_with_no_type_makes_nothing() {
+        assert_eq!(ActionKind::from_number(0), None);
+        let mut list: Vec<Option<u8>> = vec![None, Some(ActionKind::Sound as u8)];
+        keep_created_actions(&mut list, |x| x.unwrap_or(0));
+        assert_eq!(list, [Some(ActionKind::Sound as u8)]);
+    }
+
+    /// `Actor::AddAction` 0x007DEAC0 pushes only what `CreateAction` 0x007DDAA0 made (0x007DEAD6): an actor's list drops each
+    /// action of a type the switch has no case for, wherever it stands, and keeps the others in the file's order.
+    #[test]
+    fn create_action_0x007ddaa0_an_actors_list_keeps_only_made_actions_in_order() {
+        let mut list: Vec<(u8, char)> = vec![(4, 'a'), (5, 'x'), (25, 'b'), (0, 'y'), (47, 'c'), (48, 'z'), (13, 'd')];
+        keep_created_actions(&mut list, |x| x.0);
+        assert_eq!(list, [(4, 'a'), (25, 'b'), (47, 'c'), (13, 'd')]);
+        let mut none: Vec<u8> = vec![5, 12, 26];
+        keep_created_actions(&mut none, |x| *x);
+        assert!(none.is_empty());
     }
 
     /// The file's 27 action kinds are told apart by number, and a number outside them makes no action (`CreateAction`).
