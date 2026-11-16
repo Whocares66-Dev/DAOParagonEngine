@@ -415,6 +415,9 @@ mod tests {
             let c = self.0.color();
             crate::math::Vec3::new(c[0], c[1], c[2])
         }
+        fn intensity(&self) -> f32 {
+            self.0.intensity
+        }
         fn room(&self) -> Option<i32> {
             None
         }

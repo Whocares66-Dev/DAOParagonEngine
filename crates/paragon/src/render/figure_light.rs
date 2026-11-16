@@ -77,6 +77,9 @@ impl PointLightNode for LevelLamp {
     fn color(&self) -> paragon_core::math::Vec3 {
         self.colour.core()
     }
+    fn intensity(&self) -> f32 {
+        LAYOUT_LAMP_INTENSITY
+    }
     fn room(&self) -> Option<i32> {
         self.room
     }

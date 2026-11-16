@@ -451,6 +451,9 @@ mod tests {
             fn color(&self) -> Vec3 {
                 Vec3::new(1.0, 1.0, 1.0)
             }
+            fn intensity(&self) -> f32 {
+                1.0
+            }
             fn room(&self) -> Option<i32> {
                 None
             }

@@ -37,6 +37,9 @@ pub trait PointLightNode {
     fn version(&self) -> u8;
     /// `ObjectNodeLight::Color` (0x0053CD90): its rgb.
     fn color(&self) -> Vec3;
+    /// Its intensity (+0x1B4): 1 from the constructor (`ObjectNodePointLight` 0x0053CCA0, `FLD1` at 0x0053CCFB), which a
+    /// cutscene's SetLightIntensity (0x0053C880) writes.
+    fn intensity(&self) -> f32;
     /// The room its layout was placed by (+0x168), none for a light with no room (+0x188 null).
     fn room(&self) -> Option<i32>;
 }
@@ -61,24 +64,36 @@ pub fn room_passes<'a>(
     }
 }
 
-/// A light's score for a body of that centre and radius (`ObjectNodePointLight::Score`, 0x0053D280; 0 is none): none past
-/// the reach (the light's radius plus the body's); Version 0 gives |intensity| * (reach - d), a layout lamp's intensity
-/// being 1; Version 1 gives (reach - d) / reach * |intensity| * brightness (0x0053D390-0x0053D3CA; f is 1 / reach,
-/// `Math::ReciprocalNR` 0x004CB490), brightness the mean of the colour's |r|, |g| and |b| (RefreshBrightness 0x0053CE60,
-/// which `LightList::RefreshBrightness` 0x00462790 runs over the level's lists each frame from `BeginUpdate` 0x00462800;
-/// here it is read where the score is); another Version leaves the stored score alone, which is 0 for a node that has
-/// never scored.
+/// `ObjectNodePointLight::Score` (0x0053D280): a light's score for a body of that centre and radius (0 is none). The
+/// reach is the light's radius plus the body's, stored as a float (0x0053D2C4); the squared distance (`SUBPS` at
+/// 0x0053D2C8, the squares summed and stored as a float, 0x0053D2EC) past the squared reach (stored as a float,
+/// 0x0053D2FE; a NaN compares as within, `TEST AH, 0x5` / `JP` at 0x0053D30A) scores none (0x0053D30F). Within, d is the
+/// root of the squared distance (`Math::FastSqrtNoRefine` 0x0053CA20: a bare `RSQRTSS` times the square, 0 at 0 or less;
+/// the exact root here) and by the Version (+0x197):
+/// - 0: |intensity| * (reach - d), each stored as a float (0x0053D35F-0x0053D37F);
+/// - 1: (reach - d) * (1 / reach), stored as a float, times |intensity| * brightness (0x0053D390-0x0053D3CA; 1 / reach is
+///   `Math::ReciprocalNR` 0x004CB490, `RCPSS` with a Newton step, exact here), brightness being the mean of the colour's
+///   |r|, |g| and |b| stored as a float (RefreshBrightness 0x0053CE60, which `LightList::RefreshBrightness` 0x00462790
+///   runs over the level's lists each frame from `BeginUpdate` 0x00462800; here it is read where the score is);
+/// - another leaves the stored score (+0x184) alone (0x0053D38E), and a node of such a Version only ever stores the none
+///   of a body out of reach or failing the room test: 0.
+///
+/// The room test (0x0053D210) in front of the Version is [`candidates`]'s.
 pub fn point_light_score(light: &impl PointLightNode, at: Vec3, size: f32) -> f32 {
     let reach = light.reach() + size;
-    let d = light.position().distance(at);
-    if d > reach {
+    let squared = light.position().distance_squared(at);
+    if squared > reach * reach {
         return 0.0;
     }
+    let d = f64::from(squared).sqrt() as f32;
+    let intensity = light.intensity().abs();
     match light.version() {
-        0 => reach - d,
+        0 => intensity * (reach - d),
         1 => {
-            let colour = light.color();
-            (reach - d) / reach * ((colour.x.abs() + colour.y.abs() + colour.z.abs()) / BRIGHTNESS_CHANNELS)
+            let share = ((f64::from(reach) - f64::from(d)) * (1.0 / f64::from(reach))) as f32;
+            let colour = light.color().to_array().map(|c| f64::from(c.abs()));
+            let brightness = ((colour[0] + colour[1] + colour[2]) / f64::from(BRIGHTNESS_CHANNELS)) as f32;
+            (f64::from(intensity) * f64::from(brightness) * f64::from(share)) as f32
         }
         _ => 0.0,
     }
@@ -242,6 +257,9 @@ mod tests {
         }
         fn color(&self) -> Vec3 {
             Vec3::new(3.0, 3.0, 3.0)
+        }
+        fn intensity(&self) -> f32 {
+            1.0
         }
         fn room(&self) -> Option<i32> {
             self.room
@@ -428,6 +446,9 @@ mod tests {
         fn color(&self) -> Vec3 {
             self.colour
         }
+        fn intensity(&self) -> f32 {
+            1.0
+        }
         fn room(&self) -> Option<i32> {
             None
         }
@@ -528,6 +549,143 @@ mod tests {
             point_light_score(&positive, Vec3::ZERO, 0.0)
         );
         assert!((point_light_score(&negative, Vec3::ZERO, 0.0) - 0.5 * 3.0).abs() < 1e-6);
+    }
+
+    /// A point light of every field its score reads, on the x axis.
+    struct Point {
+        version: u8,
+        radius: f32,
+        at: Vec3,
+        colour: Vec3,
+        intensity: f32,
+        room: Option<i32>,
+    }
+
+    impl PointLightNode for Point {
+        fn position(&self) -> Vec3 {
+            self.at
+        }
+        fn reach(&self) -> f32 {
+            self.radius
+        }
+        fn version(&self) -> u8 {
+            self.version
+        }
+        fn color(&self) -> Vec3 {
+            self.colour
+        }
+        fn intensity(&self) -> f32 {
+            self.intensity
+        }
+        fn room(&self) -> Option<i32> {
+            self.room
+        }
+    }
+
+    /// A light of that Version and radius at x, white and of intensity 1, in no room.
+    fn point(version: u8, radius: f32, x: f32) -> Point {
+        Point {
+            version,
+            radius,
+            at: Vec3::new(x, 0.0, 0.0),
+            colour: Vec3::new(1.0, 1.0, 1.0),
+            intensity: 1.0,
+            room: None,
+        }
+    }
+
+    /// 0x0053D2C8-0x0053D311: past the reach (its square under the squared distance) nothing is scored, whatever the
+    /// Version; at the reach exactly the light scores, and its score there is 0.
+    #[test]
+    fn score_0x0053d280_nothing_past_the_reach() {
+        for version in [0, 1] {
+            assert_eq!(point_light_score(&point(version, 10.0, 10.5), Vec3::ZERO, 0.0), 0.0);
+            assert_eq!(point_light_score(&point(version, 10.0, -10.5), Vec3::ZERO, 0.0), 0.0);
+            assert_eq!(point_light_score(&point(version, 10.0, 10.0), Vec3::ZERO, 0.0), 0.0);
+        }
+        assert_eq!(point_light_score(&point(0, 10.0, 9.0), Vec3::ZERO, 0.0), 1.0);
+        // Off the axis: a squared distance of 25 against a squared reach of 25 is within.
+        let mut diagonal = point(0, 5.0, 0.0);
+        diagonal.at = Vec3::new(3.0, 4.0, 0.0);
+        assert_eq!(point_light_score(&diagonal, Vec3::ZERO, 0.0), 0.0);
+        diagonal.radius = 6.0;
+        assert_eq!(point_light_score(&diagonal, Vec3::ZERO, 0.0), 1.0);
+    }
+
+    /// 0x0053D35F-0x0053D37F: Version 0 scores |intensity| * (reach - d).
+    #[test]
+    fn score_0x0053d280_version_zero_is_the_intensity_times_what_is_left_of_the_reach() {
+        let mut light = point(0, 10.0, 4.0);
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 6.0);
+        light.intensity = 2.0;
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 12.0);
+        light.intensity = -2.0;
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 12.0);
+        light.intensity = 0.0;
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 0.0);
+    }
+
+    /// 0x0053D390-0x0053D3CA: Version 1 scores the share of the reach left, (reach - d) / reach, times |intensity| times
+    /// the brightness, the mean of |r|, |g| and |b|.
+    #[test]
+    fn score_0x0053d280_version_one_is_the_share_left_times_intensity_and_brightness() {
+        assert_eq!(point_light_score(&point(1, 10.0, 0.0), Vec3::ZERO, 0.0), 1.0);
+        assert_eq!(point_light_score(&point(1, 10.0, 5.0), Vec3::ZERO, 0.0), 0.5);
+        let mut light = point(1, 10.0, 5.0);
+        light.intensity = -2.0;
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 1.0);
+        light.colour = Vec3::new(3.0, 3.0, 3.0);
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 3.0);
+        // The share is rounded to a float before the product (0x0053D3AA): reach 3, d 1.
+        let mut third = point(1, 3.0, 1.0);
+        third.intensity = 3.0;
+        let share = (2.0_f64 * (1.0 / 3.0)) as f32;
+        assert_eq!(
+            point_light_score(&third, Vec3::ZERO, 0.0),
+            (3.0 * f64::from(share)) as f32
+        );
+    }
+
+    /// 0x0053D38C: a Version other than 0 or 1 is given no score, however near and bright.
+    #[test]
+    fn score_0x0053d280_another_version_scores_nothing() {
+        for version in [2, 3, 255] {
+            let mut light = point(version, 10.0, 0.0);
+            light.intensity = 5.0;
+            assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 0.0);
+        }
+    }
+
+    /// 0x0053D31E-0x0053D333: a light within reach that fails the room test (0x0053D210) scores nothing; one that passes
+    /// scores by its Version; one out of reach scores nothing in any room.
+    #[test]
+    fn score_0x0053d280_a_light_failing_the_room_test_scores_nothing() {
+        let mut near = point(0, 10.0, 1.0);
+        near.room = Some(5);
+        let mut far = point(0, 10.0, 11.0);
+        far.room = Some(5);
+        let lights = [near, far];
+        let scores = |room| {
+            candidates(&lights, room_lists, Vec3::ZERO, 0.0, room)
+                .iter()
+                .map(|c| c.score)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(scores(Some(9)), [0.0_f32, 0.0]);
+        assert_eq!(scores(Some(5)), [9.0_f32, 0.0]);
+        assert_eq!(scores(None), [9.0_f32, 0.0]);
+    }
+
+    /// 0x0053D2B6: the reach is the light's radius plus the body's, so a body's radius brings a light that falls short of
+    /// its centre within reach.
+    #[test]
+    fn score_0x0053d280_the_bodys_radius_adds_to_the_reach() {
+        let light = point(0, 2.0, 5.0);
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 0.0), 0.0);
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 4.0), 1.0);
+        let light = point(1, 2.0, 5.0);
+        // reach 10, d 5.
+        assert_eq!(point_light_score(&light, Vec3::ZERO, 8.0), 0.5);
     }
 
     /// `EaseSun` (0x0046A52C-0x0046A533): a share already at its target stays, eased or at once.
