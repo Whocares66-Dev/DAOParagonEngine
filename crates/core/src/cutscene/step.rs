@@ -3177,7 +3177,7 @@ mod tests {
             &host,
             (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY),
             0.0,
-            Vec3::splat(50.0),
+            Vec3::new(50.0, 50.0, 50.0),
         );
         assert_eq!(state.position, Some(Vec3::new(3.0, 2.0, 2.0)));
     }
