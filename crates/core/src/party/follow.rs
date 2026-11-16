@@ -4292,6 +4292,29 @@ mod tests {
         assert!(!pressed.release(), "disarmed by the input context: the Click");
     }
 
+    /// `PreMoveCharacterToLocationMessage` (0x0070AAF0): `MOV AL,0x1 / MOV [0x00c35e77],AL` stores 1 whatever the byte held,
+    /// so a press arms the move and a second press leaves it armed; the next release goes on to the move.
+    #[test]
+    fn pre_move_character_to_location_0x0070aaf0_a_press_arms_whatever_the_byte_held() {
+        let mut pressed = MovePressed::default();
+        pressed.press();
+        assert!(pressed.armed(), "a press from clear arms");
+        pressed.press();
+        assert!(pressed.armed(), "a press from armed stays armed");
+        assert!(pressed.release(), "the release after: on to the move");
+        assert!(!pressed.armed());
+    }
+
+    /// 0x0070AAF0 after `UpdateInputContext`'s clear (0x00710120): a press after the disarm arms again, and the release moves.
+    #[test]
+    fn pre_move_character_to_location_0x0070aaf0_a_press_after_a_disarm_arms() {
+        let mut pressed = MovePressed::default();
+        pressed.press();
+        pressed.disarm();
+        pressed.press();
+        assert!(pressed.release(), "re-armed: on to the move");
+    }
+
     /// 0x0070C9A0: the move goes to the picked ground only where it is walkable (`0070ca50 CMP byte ptr [ESI+0xd4],AL / JZ`).
     #[test]
     fn move_character_to_location_0x0070c9a0_unwalkable_ground_is_no_move() {
