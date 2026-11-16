@@ -325,6 +325,87 @@ mod tests {
         );
     }
 
+    /// A Version 1 light of a colour of its own, at x on the axis with reach 10.
+    struct Tinted {
+        x: f32,
+        colour: Vec3,
+    }
+
+    impl PointLightNode for Tinted {
+        fn position(&self) -> Vec3 {
+            Vec3::new(self.x, 0.0, 0.0)
+        }
+        fn reach(&self) -> f32 {
+            10.0
+        }
+        fn version(&self) -> u8 {
+            1
+        }
+        fn color(&self) -> Vec3 {
+            self.colour
+        }
+        fn room(&self) -> Option<i32> {
+            None
+        }
+    }
+
+    /// `LightList::RefreshBrightness` (0x00462790) refreshes every light's brightness each frame (0x0053CE60), so a
+    /// Version 1 light's score follows its colour as it is now, after a change too.
+    #[test]
+    fn refresh_brightness_0x00462790_a_score_follows_the_lights_current_colour() {
+        let mut light = Tinted {
+            x: 5.0,
+            colour: Vec3::new(3.0, 3.0, 3.0),
+        };
+        assert!((point_light_score(&light, Vec3::ZERO, 0.0) - 0.5 * 3.0).abs() < 1e-6);
+        light.colour = Vec3::new(1.0, 2.0, 0.0);
+        assert!((point_light_score(&light, Vec3::ZERO, 0.0) - 0.5 * 1.0).abs() < 1e-6);
+    }
+
+    /// 0x004627B0-0x004627F7: each light in the list has its own brightness; one that gives none (0x004627D6 skips a light
+    /// with no node) does not stop the ones after it being scored by theirs.
+    #[test]
+    fn refresh_brightness_0x00462790_every_light_in_the_list_is_scored_by_its_own_brightness() {
+        let lights = [
+            Tinted {
+                x: 5.0,
+                colour: Vec3::new(3.0, 3.0, 3.0),
+            },
+            Tinted {
+                x: 5.0,
+                colour: Vec3::ZERO,
+            },
+            Tinted {
+                x: 5.0,
+                colour: Vec3::new(6.0, 0.0, 0.0),
+            },
+        ];
+        let scored = candidates(&lights, no_lists, Vec3::ZERO, 0.0, None);
+        assert_eq!(scored.len(), 3);
+        assert!((scored[0].score - 1.5).abs() < 1e-6);
+        assert_eq!(scored[1].score, 0.0);
+        assert!((scored[2].score - 1.0).abs() < 1e-6);
+    }
+
+    /// `ObjectNodePointLight::RefreshBrightness` (0x0053CE60) sums |r|, |g| and |b|: a negative channel adds as much
+    /// brightness as a positive one.
+    #[test]
+    fn refresh_brightness_0x00462790_a_negative_channel_adds_its_magnitude() {
+        let negative = Tinted {
+            x: 5.0,
+            colour: Vec3::new(-3.0, 3.0, -3.0),
+        };
+        let positive = Tinted {
+            x: 5.0,
+            colour: Vec3::new(3.0, 3.0, 3.0),
+        };
+        assert_eq!(
+            point_light_score(&negative, Vec3::ZERO, 0.0),
+            point_light_score(&positive, Vec3::ZERO, 0.0)
+        );
+        assert!((point_light_score(&negative, Vec3::ZERO, 0.0) - 0.5 * 3.0).abs() < 1e-6);
+    }
+
     /// `EaseSun` (0x0046A520): the share goes to its target by the frame's time times 4 a second and no further, either
     /// way; at once on a changed layout, and for a state with no share yet.
     #[test]
