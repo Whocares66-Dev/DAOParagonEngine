@@ -3096,6 +3096,29 @@ mod tests {
         assert!(!crate::vm::events::queue_exit_of_removed(&mut w, hero, area));
     }
 
+    /// `CClientExoApp::GetControlledCreatureId` (0x005D5CA0): the player's controlled id (+0x5C, read at 0x005D5CAA),
+    /// the controlled creature and not the hero where another member is controlled.
+    #[test]
+    fn get_controlled_creature_id_0x005d5ca0_is_the_controlled_creature() {
+        let mut w = World::default();
+        let (hero, a, _, _) = hero_and_two(&mut w);
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(controlled(&w), a);
+        w.party_state.selection = vec![hero];
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// `CClientExoApp::GetControlledCreatureId` (0x005D5CA0): with none controlled, OBJECT_INVALID (`OR EAX, -1` at
+    /// 0x005D5CAE), never the hero in its place, though the hero is in the party.
+    #[test]
+    fn get_controlled_creature_id_0x005d5ca0_is_invalid_with_none_controlled() {
+        let mut w = World::default();
+        let (hero, _, _, _) = hero_and_two(&mut w);
+        w.party_state.selection.clear();
+        assert!(w.get(hero).is_some());
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+    }
+
     /// `CCPlayer::GetControlledCreature` (0x0069D2E0) answers the controlled creature, not the hero: with another member
     /// selected first, `CCArea::RemoveObject` (0x0068B050) queues EXIT for that member's leaving (the id compared at
     /// 0x0068B115) and none for the hero's.
