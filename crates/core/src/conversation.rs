@@ -2605,6 +2605,71 @@ mod tests {
         let ready = is_ready(&e, Some(2), false, Some(3));
         assert_eq!(bark_tick(&mut e, 1.0, ready, None), BarkTick::PlayLine);
     }
+
+    /// `ResetEntryTimers` (0x006FE8A0): every entry's timer, whatever it held (a running one, a spent negative one, one
+    /// already at 0), is stored 0.0 (FLDZ / FSTP [EAX + 0x10] at 0x006FE8CE, over the whole list to 0x006FE8F0).
+    #[test]
+    fn reset_entry_timers_0x006fe8a0_zeroes_every_entrys_timer() {
+        let mut m = AmbientManager::default();
+        let mut timers = [7.0, 2.0, -0.5, 0.0, 1234.5];
+        assert!(!m.update(false, &mut timers));
+        assert_eq!(timers, [0.0; 5]);
+    }
+
+    /// `ResetEntryTimers` (0x006FE8A0): its only store is the timer (0x006FE8D0); an entry's owner, speaker, conversation,
+    /// line, waiting and revert flags and start time come through as they were.
+    #[test]
+    fn reset_entry_timers_0x006fe8a0_touches_nothing_but_the_timer() {
+        let entry = |owner, timer, pending| BarkEntry {
+            owner,
+            speaker: owner + 10,
+            conversation: format!("bark{owner}"),
+            line_text: owner * 100,
+            timer,
+            pending,
+            revert_animation: !pending,
+            started: f64::from(owner),
+        };
+        let before = vec![entry(1, 7.0, false), entry(2, 2.0, true)];
+        let mut entries = before.clone();
+        let mut timers: Vec<f32> = entries.iter().map(|e| e.timer).collect();
+        let mut m = AmbientManager::default();
+        assert!(!m.update(false, &mut timers));
+        for (e, t) in entries.iter_mut().zip(timers) {
+            e.timer = t;
+        }
+        let expected: Vec<BarkEntry> = before.into_iter().map(|e| BarkEntry { timer: 0.0, ..e }).collect();
+        assert_eq!(entries, expected);
+    }
+
+    /// `ResetEntryTimers` (0x006FE8A0): with no entries (count +0x10 is 0, 0x006FE8A3) nothing is walked; the update that
+    /// calls it still stops the frame and raises its flag.
+    #[test]
+    fn reset_entry_timers_0x006fe8a0_with_no_entries_does_nothing() {
+        let mut m = AmbientManager::default();
+        let mut timers: [f32; 0] = [];
+        assert!(!m.update(false, &mut timers));
+        assert!(m.paused);
+    }
+
+    /// `Update` (0x006FF570) calls `ResetEntryTimers` (0x006FE8A0) only on the first stopped frame: later stopped frames
+    /// leave the timers, and a running frame between clears the flag so the next stop zeroes them again; a running frame
+    /// never zeroes them.
+    #[test]
+    fn update_0x006ff570_resets_entry_timers_once_per_stop() {
+        let mut m = AmbientManager::default();
+        let mut timers = [3.0, 4.0];
+        assert!(m.update(true, &mut timers));
+        assert_eq!(timers, [3.0, 4.0], "a running frame does not reset");
+        assert!(!m.update(false, &mut timers));
+        assert_eq!(timers, [0.0, 0.0]);
+        timers = [5.0, 6.0];
+        assert!(!m.update(false, &mut timers));
+        assert_eq!(timers, [5.0, 6.0], "only the first stopped frame resets");
+        assert!(m.update(true, &mut timers));
+        assert!(!m.update(false, &mut timers));
+        assert_eq!(timers, [0.0, 0.0], "a new stop resets again");
+    }
 }
 
 /// Contracts of the dialogue mode, through core's public API (the exe's address in each name).
