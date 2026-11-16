@@ -9,7 +9,8 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::input::bindings::{
-    Bindings, Devices, Event, Mapper, Pressed, held_cursor_point, modifier_change_events, swapped_mouse_code,
+    Bindings, Devices, Event, Mapper, Pressed, emit_key_releases, held_cursor_point, modifier_change_events,
+    swapped_mouse_code,
 };
 use paragon_core::input::tables::{NumberedInput, Trigger};
 use paragon_core::input::word::{InputWord, Modifiers, mouse};
@@ -298,9 +299,10 @@ pub fn read(
         let old = registered.modifiers;
         let held_keys = keys
             .get_pressed()
-            .filter(|k| !is_modifier(k) && !keys.just_pressed(**k));
-        let held = held_keys
-            .filter_map(|k| scancode(*k).map(InputWord::key))
+            .filter(|k| !keys.just_pressed(**k))
+            .filter_map(|k| scancode(*k));
+        let held = emit_key_releases(held_keys)
+            .into_iter()
             .chain(
                 buttons
                     .get_pressed()
