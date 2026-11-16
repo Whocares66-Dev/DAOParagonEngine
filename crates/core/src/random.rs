@@ -443,6 +443,78 @@ mod tests {
         assert_eq!(fresh.random_below(0), 0);
     }
 
+    /// `RandomUnitFloat` (0x0053DEF0) steps the shared state at 0x00C31994 once a call, `state * 0x343FD + 0x269EC3` wrapping
+    /// (0x0053DEF6 to 0x0053DF01), from 0 at launch, and each number is the new state's bits 16 to 30 (0x0053DF06,
+    /// 0x0053DF09) times the double at 0x00AF7EB0, rounded to a float (0x0053DF1A): call after call, the exe's sequence.
+    #[test]
+    fn random_unit_float_0x0053def0_steps_the_shared_state_and_scales_bits_16_to_30() {
+        let mut r = Randoms::default();
+        let mut state = 0u32;
+        for _ in 0..1000 {
+            state = state.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
+            let draw = (state >> LCG_SHIFT) & LCG_MASK;
+            assert_eq!(r.random_unit_float(), (f64::from(draw) * UNIT_SCALE) as f32);
+        }
+    }
+
+    /// `RandomUnitFloat` and `RandomBelow` (0x0053DF70) draw one stream (0x00C31994): from launch the first two draws are 38
+    /// and 7719 whichever function takes each, and the interleaved sequence is the single stream's.
+    #[test]
+    fn random_unit_float_0x0053def0_shares_its_stream_with_random_below() {
+        let mut r = Randoms::default();
+        assert_eq!(r.random_unit_float(), (38.0 * UNIT_SCALE) as f32);
+        assert_eq!(r.random_below(100_000), 7719);
+        let mut s = Randoms::default();
+        assert_eq!(s.random_below(100_000), 38);
+        assert_eq!(s.random_unit_float(), (7719.0 * UNIT_SCALE) as f32);
+
+        let mut mixed = Randoms::default();
+        let mut alone = Randoms::default();
+        for i in 0..200 {
+            let expected = alone.random_below(32_768);
+            if i % 2 == 0 {
+                assert_eq!(mixed.random_unit_float(), (f64::from(expected) * UNIT_SCALE) as f32);
+            } else {
+                assert_eq!(mixed.random_below(32_768), expected);
+            }
+        }
+    }
+
+    /// The shared stream is not `RandomFloat`'s (0x00C349AC) nor the look-at's (0x00C35780): drawing those leaves
+    /// `RandomUnitFloat`'s sequence where it was.
+    #[test]
+    fn random_unit_float_0x0053def0_is_not_moved_by_the_other_unit_streams() {
+        let mut busy = Randoms::default();
+        busy.unit();
+        busy.look_at_unit();
+        busy.next_word();
+        busy.crt_rand();
+        let mut quiet = Randoms::default();
+        for _ in 0..10 {
+            assert_eq!(busy.random_unit_float(), quiet.random_unit_float());
+        }
+    }
+
+    /// The number runs from 0 (a draw of 0) to 32767 times the double at 0x00AF7EB0 (a draw of 0x7FFF): that product is a
+    /// little under 1, but the float store (0x0053DF1A) rounds it to 1, so both 0 and 1 are reached and nothing past them.
+    #[test]
+    fn random_unit_float_0x0053def0_runs_from_zero_to_one_inclusive() {
+        let top = (32767.0 * UNIT_SCALE) as f32;
+        assert_eq!(top, 1.0);
+        let mut r = Randoms::default();
+        let (mut low, mut high) = (false, false);
+        for _ in 0..2_000_000 {
+            let v = r.random_unit_float();
+            assert!((0.0..=top).contains(&v), "{v}");
+            low |= v == 0.0;
+            high |= v == top;
+            if low && high {
+                break;
+            }
+        }
+        assert!(low && high, "both ends reached");
+    }
+
     /// `Random(n)` stays within 0 to n-1 and covers it, whatever the seed (a launch seeds from entropy).
     #[test]
     fn random_covers_its_range() {
