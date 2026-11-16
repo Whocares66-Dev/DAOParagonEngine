@@ -1525,6 +1525,63 @@ mod tests {
         assert_eq!(layer.find(4, Kind::Icon), Some(id));
     }
 
+    /// 0x00764C45-0x00764C4C: a new arrow's last place sent starts at (0, 0), so its first update sends nothing for a place
+    /// of (0, 0), and sends a place with either coordinate not 0.
+    #[test]
+    fn offscreen_indicator_floaty_init_0x00764c30_the_last_place_sent_starts_at_0_0() {
+        let scene = Pointing::new(Some((ARROW_PARTY, true, (0, 0))));
+        let mut layer = FloatyLayer::default();
+        party_arrow(&mut layer, &scene);
+        assert!(
+            layer.pass(0.1, &scene).offscreen_ids.is_empty(),
+            "(0, 0): nothing to send"
+        );
+        for at in [(1, 0), (0, 1)] {
+            let scene = Pointing::new(Some((ARROW_PARTY, true, at)));
+            let mut layer = FloatyLayer::default();
+            let id = party_arrow(&mut layer, &scene);
+            let b = layer.pass(0.1, &scene);
+            assert_eq!(b.offscreen_ids, [id], "{at:?}: sent");
+            assert_eq!((b.offscreen_xs[0], b.offscreen_ys[0]), at);
+        }
+    }
+
+    /// 0x00764C47-0x00764C54: made with announce set (AddFloaty's `Init(1, owner, id)`), an arrow queues its create once,
+    /// with its id and the arrow symbol, the kind less one.
+    #[test]
+    fn offscreen_indicator_floaty_init_0x00764c30_queues_its_create_with_the_arrow_symbol() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_PARTY, true, (1, 2))));
+        layer.set_offscreen_indicator_floaty(5, true);
+        let id = layer.find(5, Kind::Offscreen).unwrap();
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.create_ids, [id]);
+        assert_eq!(b.create_symbols, [Kind::Offscreen.symbol()]);
+        assert_eq!(Kind::Offscreen.symbol(), 4);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.create_ids.is_empty(), "queued once");
+    }
+
+    /// 0x00764C40 (`Floaty::Init` 0x00764580): the arrow has the owner it was given, is not shown until its own update shows
+    /// it, and never runs out (lifetime -1) without a damage signal.
+    #[test]
+    fn offscreen_indicator_floaty_init_0x00764c30_starts_as_a_base_floaty() {
+        let mut layer = FloatyLayer::default();
+        let scene = Pointing::new(Some((ARROW_PARTY, true, (1, 2))));
+        layer.set_offscreen_indicator_floaty(5, true);
+        let id = layer.find(5, Kind::Offscreen).unwrap();
+        assert_eq!(layer.floaties[&id].owner, 5);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.show_ids.is_empty(), "not shown the frame it is made");
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [id], "shown by its update");
+        for _ in 0..5 {
+            let b = layer.pass(1000.0, &scene);
+            assert!(b.destroy_ids.is_empty(), "never runs out");
+        }
+        assert_eq!(layer.find(5, Kind::Offscreen), Some(id));
+    }
+
     /// 0x0063E5B0: a floaty is not placed the frame it is made; then an owner's messages stack from N (the oldest) to 1 (the
     /// newest), sent with their place, scale and alpha; nothing again until something changes; an expired one goes (hidden,
     /// destroyed) and the others' offsets follow.
