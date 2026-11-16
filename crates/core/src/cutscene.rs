@@ -897,7 +897,9 @@ pub struct Placed {
 /// The crossing of category 20 (`UpdateBetweenCategories` 0x007D8610 -> `ApplyExtendedGads` 0x007D84A0 at 0x007D8642, then
 /// `ApplyBlendGads` 0x007D8240 at 0x007D8649). Each extended entry in the order they were made: a stored weight of 0 or more
 /// goes on the blend list (0x007D8557..0x007D85F4), a negative one is added directly, its position as stored (turned by the
-/// stage's `stage_turn`) and its orientation `ext x cur` (0x007D85B9). Then the blend list `blend` (weight, position,
+/// stage's `stage_turn`) and its orientation multiplied onto the stage-local turn, `ext x local` (0x007D85B9), so the world
+/// turn becomes `stage x ext x conj(stage) x cur`. A weight that is NaN goes on the blend list too (`FCOMP` at 0x007D8559,
+/// `TEST AH, 0x41`: only a strictly negative weight is direct). Then the blend list `blend` (weight, position,
 /// orientation) is resolved and cleared ([`apply_blend_gads`] 0x007D8240). The extended entries follow the live clips on the
 /// list, in the order they were made (`AddExtendedGad` 0x007D81E0 pushes at the end, from `AddExtendedGadAtEnd` 0x007D9450 as an
 /// action ends), which is by stop, ties by the action vector's order (`Advance` 0x007DA1E0 updates the actions in it). `placed` is none for an actor
@@ -914,8 +916,13 @@ pub fn cross_twenty(
             None => {
                 moved = true;
                 if let Some(p) = placed.as_mut() {
+                    // GetStageLocalPosition plus the stored position (`ADDPS` at 0x007D8591), set back by SetStagePlace
+                    // (CALL 0x007D859C): the world place gains the position turned by the stage.
                     p.position += stage_turn.rotate(e.position);
-                    p.orientation = e.orientation * p.orientation;
+                    // The entry times the stage-local turn (`Multiply` CALL 0x007D85B9, the entry first), set back by
+                    // SetStageLocalOrientation (CALL 0x007D85C4): the world turn becomes `stage x ext x conj(stage) x cur`.
+                    let local = get_stage_local_orientation(p.orientation, stage_turn);
+                    p.orientation = stage_turn * (e.orientation * local);
                 }
             }
             Some(w) => blend.push((w, e.position, e.orientation)),
@@ -2978,6 +2985,111 @@ mod tests {
         cross_twenty(&mut placed, Quat::IDENTITY, &[direct], &mut Vec::new());
         assert_eq!(placed.unwrap().position, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(get_extended_gad_orientation(&[direct]), Quat::IDENTITY);
+    }
+
+    /// Fixture: an extended entry of `position`, `orientation` and `weight` (none for a direct one).
+    fn extended(position: Vec3, orientation: Quat, weight: Option<f32>) -> Extended {
+        Extended {
+            position,
+            orientation,
+            weight,
+            future: false,
+        }
+    }
+
+    /// 0x007D8583..0x007D859C: a direct entry's stored position is added to the actor's stage-local place and set back by
+    /// SetStagePlace, so the world place gains it turned by the stage; the crossing answers that the actor moved.
+    #[test]
+    fn apply_extended_gads_0x007d84a0_a_direct_entry_moves_the_actor_in_the_stages_frame() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let mut placed = Some(standing_at());
+        let entry = extended(Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY, None);
+        assert!(cross_twenty(&mut placed, quarter, &[entry], &mut Vec::new()));
+        let p = placed.map(|p| p.position);
+        // (1, 0, 0) turned a quarter about z is (0, 1, 0): from (10, -2, 1) to (10, -1, 1).
+        assert!(p.is_some_and(|p| near(p, Vec3::new(10.0, -1.0, 1.0))), "{p:?}");
+    }
+
+    /// 0x007D85A1..0x007D85C4: a direct entry multiplies onto the stage-local turn, the entry first, set back through
+    /// SetStageLocalOrientation: the world turn becomes `stage x entry x conj(stage) x current`, not `entry x current`.
+    #[test]
+    fn apply_extended_gads_0x007d84a0_a_direct_entry_turns_the_actor_in_the_stages_frame() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let stage = Quat::from_rotation_x(quarter);
+        let turn = Quat::from_rotation_z(quarter);
+        let current = standing_at().orientation;
+        let mut placed = Some(standing_at());
+        let entry = extended(Vec3::ZERO, turn, None);
+        cross_twenty(&mut placed, stage, &[entry], &mut Vec::new());
+        let o = placed.map(|p| p.orientation);
+        let expected = stage * turn * stage.conjugate() * current;
+        assert!(o.is_some_and(|o| near_turn(o, expected)), "{o:?}");
+        assert!(
+            !near_turn(expected, turn * current),
+            "a turned stage changes the answer"
+        );
+        // Under the stage, a quarter about the stage's z is a quarter about the world's -y: +x goes to +z.
+        let world = stage * turn * stage.conjugate();
+        assert!(near(world.rotate(Vec3::X), Vec3::Z), "{:?}", world.rotate(Vec3::X));
+    }
+
+    /// FCOMP at 0x007D8559, TEST AH, 0x41 at 0x007D8560: an entry with a weight of 0 or more goes to AddBlendGad (0x007D85F4)
+    /// instead of moving the actor directly; a lone weight of 0 is then below the blend's minimum and moves nothing, and a
+    /// weight of 0 beside a live record takes no share of the move.
+    #[test]
+    fn apply_extended_gads_0x007d84a0_a_weight_of_zero_or_more_goes_on_the_blend_list() {
+        let entry = extended(Vec3::new(5.0, 0.0, 0.0), Quat::from_rotation_z(1.0), Some(0.0));
+        let mut placed = Some(standing_at());
+        let mut blend = Vec::new();
+        assert!(!cross_twenty(&mut placed, Quat::IDENTITY, &[entry], &mut blend));
+        let p = placed.unwrap();
+        assert_eq!(p.position, standing_at().position);
+        assert_eq!(p.orientation, standing_at().orientation);
+        assert!(blend.is_empty(), "the crossing clears the list");
+        let mut placed = Some(standing_at());
+        let mut blend = vec![(2.0, Vec3::new(0.0, 3.0, 0.0), Quat::IDENTITY)];
+        assert!(cross_twenty(&mut placed, Quat::IDENTITY, &[entry], &mut blend));
+        let p = placed.map(|p| p.position);
+        assert!(p.is_some_and(|p| near(p, Vec3::new(10.0, 1.0, 1.0))), "{p:?}");
+    }
+
+    /// 0x007D85C9: the direct entries are applied from the list's start to its end, each from where the one before left the
+    /// actor, so the second turn multiplies onto the first: `second x first x current` under an unturned stage.
+    #[test]
+    fn apply_extended_gads_0x007d84a0_direct_entries_apply_in_the_order_they_were_made() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let (about_z, about_x) = (Quat::from_rotation_z(quarter), Quat::from_rotation_x(quarter));
+        let first = extended(Vec3::new(1.0, 0.0, 0.0), about_z, None);
+        let second = extended(Vec3::new(0.0, 0.0, 2.0), about_x, None);
+        let mut placed = Some(Placed {
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+        });
+        cross_twenty(&mut placed, Quat::IDENTITY, &[first, second], &mut Vec::new());
+        let p = placed.unwrap();
+        assert!(near(p.position, Vec3::new(1.0, 0.0, 2.0)), "{:?}", p.position);
+        assert!(near_turn(p.orientation, about_x * about_z), "{:?}", p.orientation);
+        // +x: a quarter about z takes it to +y, then a quarter about x to +z (the other order would leave +y).
+        assert!(
+            near(p.orientation.rotate(Vec3::X), Vec3::Z),
+            "{:?}",
+            p.orientation.rotate(Vec3::X)
+        );
+    }
+
+    /// 0x007D84B7..0x007D84D5 and 0x007D854F: an empty extended list (and an empty blend list) leaves the actor as it stands.
+    #[test]
+    fn apply_extended_gads_0x007d84a0_an_empty_list_leaves_the_actor() {
+        let mut placed = Some(standing_at());
+        assert!(!cross_twenty(
+            &mut placed,
+            Quat::from_rotation_z(1.0),
+            &[],
+            &mut Vec::new()
+        ));
+        let p = placed.unwrap();
+        assert_eq!(p.position, standing_at().position);
+        assert_eq!(p.orientation, standing_at().orientation);
     }
 
     /// The conversation camera's incoming offset fades out over the cut's first three seconds.
