@@ -245,7 +245,7 @@ pub struct LookAt {
 }
 
 /// The look-at of a creature drawn with these bones (by name in lower case): the three parts' settings from the look_at table,
-/// each part with its clips where the creature's trees have the three (the table's rows: the eyes' 12, 13, 14, the head's 4, 5,
+/// each part with its clips where the creature's trees have its centre clip (the table's rows: the eyes' 12, 13, 14, the head's 4, 5,
 /// 6, the body's 7, 8, 9 of anim_base). A part without them stays at neutral and hands the target on, as the exe's controller
 /// does (`PartLookAtController::Update` 0x007F53E0); a creature with none of the three has no look-at.
 pub fn make(
@@ -258,13 +258,25 @@ pub fn make(
     let data = crate::scripting::install_data::InstallData::new(install, None);
     let config = PartConfig::load_all(&data)?;
     let globals = Globals::load(&data);
+    // A part has its clips where the creature has its centre clip (`StartClips` 0x007F5A20 asks `HasAnimationById` of the
+    // centre row alone, 0x007F5A9C), and the sweep is that clip's length (`GetNodeLengthById` of it, 0x007F5AC8). An up or
+    // down clip the creature lacks keys nothing.
     let clips = |rows: [i32; 3]| -> Option<Clips> {
         let mut length = 0.0;
         let mut set: [Keyed; 3] = Default::default();
         for (i, row) in rows.into_iter().enumerate() {
-            let file = install.anim_clip(appearance, gender, row)?;
-            let clip = crate::creature::anim::read_clip(install, &file).ok()?;
-            length = clip.length;
+            let clip = install
+                .anim_clip(appearance, gender, row)
+                .and_then(|file| crate::creature::anim::read_clip(install, &file).ok());
+            let Some(clip) = clip else {
+                if i == 0 {
+                    return None;
+                }
+                continue;
+            };
+            if i == 0 {
+                length = clip.length;
+            }
             set[i] = clip
                 .channels
                 .iter()

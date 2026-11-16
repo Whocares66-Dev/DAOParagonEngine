@@ -180,6 +180,16 @@ pub fn normalized_to_clip_time(sweep_length: f32, u: f32) -> f32 {
     (f64::from(sweep_length) * f64::from(u) + f64::from(FRAME_SECONDS)) as f32
 }
 
+/// The sweep's length `PartLookAtController::StartClips` (0x007F5A20) stores (+0x20) for a part whose centre clip, the row
+/// `center_row`, lasts `center_seconds`. It is the centre clip's length in whole milliseconds (`AnimBase::GetNodeLengthById`
+/// 0x00A5F7A0 at 0x007F5AC8, [`super::get_node_length_by_id`]), in seconds (the double 0.001 at 0x00AE7118), less the
+/// placeholder frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened). It is worked wide and stored as a float once
+/// (0x007F5AD7 to 0x007F5AEE).
+pub fn start_clips_sweep_length(center_row: i32, center_seconds: f32) -> f32 {
+    let ms = super::get_node_length_by_id(center_row, Some(center_seconds), true);
+    (f64::from(ms) * 0.001 - f64::from(FRAME_SECONDS)) as f32
+}
+
 /// One part's controller: the exe's `PartLookAtController` (0x44 bytes; `Update` 0x007F53E0). It holds where the part is turned to
 /// (a quaternion from the creature's facing), the speed it turns at (-1 for none begun), and the settings' speeds times the
 /// look-at's multiplier.
@@ -193,8 +203,8 @@ pub struct Controller {
     /// +8 and +0xC: the settings' speeds times the multiplier (`SetTurnSpeedMultiplier` 0x006C9F10).
     min_speed: f32,
     max_speed: f32,
-    /// +0x1C where +0x18 (the creature has all three clips of the part, `HasAnimation` 0xA5D920) is set: the clips' length in
-    /// seconds less the placeholder frame (`StartClips` 0x007F5A20). A part without clips stays at the identity.
+    /// +0x20 where +0x1C (the creature has the part's centre clip, `HasAnimationById` 0x00A5D920) is set: the centre clip's length
+    /// in seconds less the placeholder frame ([`start_clips_sweep_length`]). A part without clips stays at the identity.
     sweep_length: Option<f32>,
     /// What the clips were last given (+0x30 to +0x3C, all 0 as the constructor leaves them).
     written: Pose,
@@ -202,9 +212,10 @@ pub struct Controller {
 
 impl Controller {
     /// `PartLookAtController`'s constructor (0x007F5BC0: the settings' speeds, the turn speed -1, the identity quaternion, nothing
-    /// written) and, where it has an owner, `StartClips` (0x007F5A20): `clip_length`, the clips' length in seconds, is `Some`
-    /// where the creature has the part's three clips, and then one update with the identity and the write forced puts the clips
-    /// at the centre (the playing itself is the host's, from [`Self::pose`]).
+    /// written) and, where it has an owner, `StartClips` (0x007F5A20): `clip_length`, the centre clip's length in seconds, is
+    /// `Some` where the creature has the part's centre clip (`HasAnimationById` of the centre row alone, 0x007F5A9C), the sweep
+    /// then [`start_clips_sweep_length`], and one update with the identity and the write forced puts the clips at the centre
+    /// (the playing itself is the host's, from [`Self::pose`]).
     pub fn new(config: PartConfig, clip_length: Option<f32>) -> Self {
         let mut c = Self {
             config,
@@ -212,7 +223,7 @@ impl Controller {
             speed: -1.0,
             min_speed: config.min_speed,
             max_speed: config.max_speed,
-            sweep_length: clip_length.map(|l| l - FRAME_SECONDS),
+            sweep_length: clip_length.map(|l| start_clips_sweep_length(config.rows[0], l)),
             written: Pose::default(),
         };
         if clip_length.is_some() {
@@ -430,7 +441,8 @@ pub struct Parts {
 }
 
 impl Parts {
-    /// The three controllers for these settings (eyes, head, body) and the length in seconds of the clips of those that have their three.
+    /// The three controllers for these settings (eyes, head, body) and the length in seconds of the centre clip of those that
+    /// have one (`StartClips` 0x007F5A20).
     pub fn new(config: [PartConfig; 3], clip_lengths: [Option<f32>; 3]) -> Self {
         Self {
             eyes: Controller::new(config[0], clip_lengths[0]),
@@ -4839,6 +4851,99 @@ mod look_at_tests {
         let mut snapped = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
         snapped.apply(target, 10.0);
         assert!((snapped.head.angles().0.to_degrees().abs() - 30.0).abs() < 0.5);
+    }
+
+    /// PartLookAtController::StartClips 0x007F5A20: the part has clips where the creature has its centre clip (HasAnimationById of
+    /// the config's first row, 0x007F5A9C), and the length asked is that row's (GetNodeLengthById at 0x007F5AC8): a centre row
+    /// of 0 has no length (0x00A5F7AD), so its sweep is less than nothing.
+    #[test]
+    fn start_clips_0x007f5a20_the_centre_clip_decides() {
+        let cfg = PartConfig::shipped()[HEAD];
+        assert!(Controller::new(cfg, Some(6.0)).has_clips());
+        assert!(!Controller::new(cfg, None).has_clips());
+        assert_eq!(start_clips_sweep_length(0, 6.0), -FRAME_SECONDS);
+        assert_eq!(
+            start_clips_sweep_length(cfg.rows[0], 6.0),
+            (6000.0 * 0.001 - f64::from(FRAME_SECONDS)) as f32
+        );
+    }
+
+    /// PartLookAtController::StartClips 0x007F5A20: the sweep is the centre clip's whole milliseconds (truncated) times 0.001
+    /// (0x00AE7118), less the frame (0x00B231B8), stored as a float once (0x007F5AEE).
+    #[test]
+    fn start_clips_0x007f5a20_the_sweep_is_whole_milliseconds_less_a_frame() {
+        // 2.0009 s is 2000 ms: the part of a millisecond is dropped.
+        assert_eq!(
+            start_clips_sweep_length(4, 2.0009),
+            (2000.0 * 0.001 - f64::from(FRAME_SECONDS)) as f32
+        );
+        assert_eq!(start_clips_sweep_length(4, 2.0009), start_clips_sweep_length(4, 2.0));
+        for ms in [1000, 1234, 6000, 6667] {
+            let seconds = ms as f32 / 1000.0 + 0.0004;
+            assert_eq!(
+                start_clips_sweep_length(4, seconds),
+                (f64::from(ms) * 0.001 - f64::from(FRAME_SECONDS)) as f32,
+                "{ms}"
+            );
+        }
+        // The new part's clips run over that sweep.
+        let c = Controller::new(PartConfig::shipped()[HEAD], Some(2.0009));
+        assert_eq!(
+            c.clip_time(),
+            normalized_to_clip_time(start_clips_sweep_length(4, 2.0), 0.5)
+        );
+    }
+
+    /// PartLookAtController::StartClips 0x007F5A20: one Update of dt 0 toward the part's own quaternion, the write forced
+    /// (0x007F5B75): a pose held back by the threshold is written where the part is, and the part does not move.
+    #[test]
+    fn start_clips_0x007f5a20_writes_the_pose_where_the_part_stands() {
+        let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+        let held = c.pose();
+        // A thousandth of a degree: the time moves less than 0.0001 s, so the update writes nothing.
+        c.update(10.0, turn_of((0.001f32.to_radians(), 0.0)));
+        assert_eq!(c.pose(), held);
+        let (yaw, pitch) = c.angles();
+        c.start_clips();
+        assert_ne!(c.pose().time, held.time, "the forced write");
+        let (after_yaw, after_pitch) = c.angles();
+        assert!((after_yaw - yaw).abs() < 1e-6 && (after_pitch - pitch).abs() < 1e-6);
+    }
+
+    /// PartLookAtController::StartClips 0x007F5A20: a part without its centre clip is not updated (the JZ at 0x007F5AB9): nothing
+    /// is written and it stays at the identity.
+    #[test]
+    fn start_clips_0x007f5a20_a_part_without_clips_is_left() {
+        let mut c = Controller::new(PartConfig::shipped()[HEAD], None);
+        c.start_clips();
+        assert_eq!(c.pose(), Pose::default());
+        assert_eq!(c.current(), Quat::IDENTITY);
+    }
+
+    /// PartLookAtController::StartClips 0x007F5A20 from the constructor (0x007F5BC0): from the identity and an all-zero pose, a
+    /// new part with clips is written at the centre, weights 1, 0, 0 and the time mid-sweep. LookAt::StartPartClips (0x006C9EF0)
+    /// starts all three parts.
+    #[test]
+    fn start_clips_0x007f5a20_a_new_part_is_written_at_the_centre() {
+        let cfg = PartConfig::shipped();
+        let c = Controller::new(cfg[HEAD], Some(6.0));
+        assert_eq!(c.pose().weights, [1.0, 0.0, 0.0]);
+        assert_eq!(
+            c.clip_time(),
+            normalized_to_clip_time(start_clips_sweep_length(cfg[HEAD].rows[0], 6.0), 0.5)
+        );
+        // Each part turned a thousandth of a degree, too little to be written; StartPartClips writes all three.
+        let mut parts = Parts::new(cfg, [Some(6.0); 3]);
+        let small = turn_of((0.001f32.to_radians(), 0.0));
+        for part in [&mut parts.eyes, &mut parts.head, &mut parts.body] {
+            part.update(10.0, small);
+        }
+        let held = [parts.eyes.pose(), parts.head.pose(), parts.body.pose()];
+        assert!(held.iter().all(|p| *p == c.pose()));
+        parts.start_part_clips();
+        for part in [&parts.eyes, &parts.head, &parts.body] {
+            assert_ne!(part.pose().time, c.pose().time);
+        }
     }
 
     /// Fixture: a part's settings with a yaw range from `min_yaw` to `max_yaw` degrees, pitch -90..90, limits of 90, and 10
