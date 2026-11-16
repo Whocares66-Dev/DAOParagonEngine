@@ -5212,6 +5212,13 @@ impl Drawing<'_, '_, '_, '_> {
         // creature with a model plays its rows whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0 tests
         // only for the model's AnimBase), so one without a pause still has all its other rows (`anim::creature_graph`).
         let appearance = built.appearance.unwrap_or(1);
+        // Its movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0).
+        let moves = paragon_core::movement::load_appearance(
+            &crate::scripting::install_data::InstallData::new(install, None),
+            appearance,
+            built.gender,
+            &crate::creature::trees::has_resource(install),
+        );
         let clip_of = |id: i32| install.anim_clip(appearance, built.gender, id);
         let pause_file_name = clip_of(1);
         let pause = pause_file_name.clone().and_then(&mut make);
@@ -5351,11 +5358,11 @@ impl Drawing<'_, '_, '_, '_> {
             }
             _ => None,
         };
-        // The combat movement tree's strafe leaves (apr_base's CombatMoveTree, by node name), for the moves it makes facing its
-        // target in combat (movement/walk.rs; `paragon_core::strafe`).
+        // The combat movement tree's strafe leaves (apr_base's CombatMoveTree as `LoadAppearance` names it, a female's `_fem`
+        // tree where the install has it; by node name), for the moves it makes facing its target in combat
+        // (movement/walk.rs; `paragon_core::strafe`).
         let strafe_at: Option<[usize; 6]> = 'strafe: {
-            let Ok(daolib_sys::Cell::Text(tree)) = install.table_cell("apr_base.gda", appearance, "CombatMoveTree")
-            else {
+            let Some(tree) = moves.combat_move_tree_file() else {
                 break 'strafe None;
             };
             let mut at = [0usize; 6];
@@ -5434,18 +5441,19 @@ impl Drawing<'_, '_, '_, '_> {
                     .map(|(&id, (&node, &length))| (id, (node, length))),
             )
             .collect();
-        // Its speeds (apr_base, read as MovementAnimController::LoadAppearance 0x00A6B2B0 does): it walks at Game_WalkSpeed,
+        // Its speeds (apr_base, as MovementAnimController::LoadAppearance 0x00A6B2B0 read them): it walks at Game_WalkSpeed,
         // its cycle covering Anim_WalkSpeed.
+        // The speed with a move target is not `LoadAppearance`'s: `GetSpeed` (0x00A63120) reads Game_CbtStrFSpeed itself.
         let speed_of = |column: &str| {
             built
                 .appearance
                 .and_then(|a| install.table_number("apr_base.gda", a, column).ok())
                 .map(|v| v as f32)
         };
-        let walk_speed = speed_of("Game_WalkSpeed").unwrap_or(1.54);
-        let clip_speed = speed_of("Anim_WalkSpeed").unwrap_or(1.0);
-        let run_speed = speed_of("Game_RunSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
-        let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
+        let walk_speed = moves.walk_speed;
+        let clip_speed = moves.anim_walk_speed;
+        let run_speed = moves.run_speed;
+        let run_clip_speed = moves.anim_run_speed;
         let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
         performer.clips.set_trees(base.clone());
         // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that differ come
@@ -5492,8 +5500,8 @@ impl Drawing<'_, '_, '_, '_> {
             run_speed,
             run_clip_speed,
         });
-        let combat_speed = speed_of("Game_CbtSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
-        let combat_clip_speed = speed_of("Anim_CbtSpeed").filter(|v| *v > 0.0).unwrap_or(combat_speed);
+        let combat_speed = moves.combat_speed;
+        let combat_clip_speed = moves.anim_combat_speed;
         let fighting_walk = combat_run_at
             .map(|i| (nodes[i], combat_speed / combat_clip_speed.max(0.01)))
             .or(performer.walk);
@@ -5535,7 +5543,7 @@ impl Drawing<'_, '_, '_, '_> {
                     .map(|(at, speed)| StrafeClips {
                         nodes: at.map(|i| nodes[i]),
                         speed,
-                        clip_speed: speed_of("Anim_CbtStrFSpeed").filter(|v| *v > 0.0).unwrap_or(speed),
+                        clip_speed: moves.anim_strafe_speed,
                     }),
                 ..Walker::default()
             },
@@ -7986,13 +7994,22 @@ pub fn spawn_character(
         ))
     };
     state.run_lean = lean_node(66).zip(lean_node(65));
-    // The combat movement tree's strafe leaves (apr_base's CombatMoveTree, by node name) and its strafe speeds.
+    // The appearance's movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0): the
+    // template's, else PARAGON_APPEARANCE's, else 1, the humanoids'.
+    let appearance: i32 = built
+        .appearance
+        .or_else(|| std::env::var("PARAGON_APPEARANCE").ok().and_then(|s| s.parse().ok()))
+        .unwrap_or(1);
+    let moves = paragon_core::movement::load_appearance(
+        &crate::scripting::install_data::InstallData::new(&install.0, None),
+        appearance,
+        built.gender,
+        &crate::creature::trees::has_resource(&install.0),
+    );
+    // The combat movement tree's strafe leaves (the tree as `LoadAppearance` names it, by node name) and its strafe speeds.
     state.strafe = {
-        let appearance = built.appearance.unwrap_or(1);
-        let tree = match install.0.table_cell("apr_base.gda", appearance, "CombatMoveTree") {
-            Ok(daolib_sys::Cell::Text(t)) if !t.is_empty() => Some(t),
-            _ => None,
-        };
+        let tree = moves.combat_move_tree_file();
+        // The speed with a move target is `GetSpeed`'s own read (0x00A63120), not `LoadAppearance`'s.
         let number = |column: &str| {
             install
                 .0
@@ -8019,7 +8036,7 @@ pub fn spawn_character(
             ([Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)], Some(speed)) => Some(StrafeClips {
                 nodes: [a, b, c, d, e, f],
                 speed,
-                clip_speed: number("Anim_CbtStrFSpeed").unwrap_or(speed),
+                clip_speed: moves.anim_strafe_speed,
             }),
             _ => None,
         }
@@ -8030,29 +8047,11 @@ pub fn spawn_character(
             EyeBind(built.bind.clone()),
         ));
     }
-    // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the
-    // humanoids'.
-    let appearance: i32 = built
-        .appearance
-        .or_else(|| std::env::var("PARAGON_APPEARANCE").ok().and_then(|s| s.parse().ok()))
-        .unwrap_or(1);
-    let speed_of = |column: &str| {
-        install
-            .0
-            .table_number("apr_base.gda", appearance, column)
-            .ok()
-            .map(|v| v as f32)
-    };
-    state.walk_speed = speed_of("Game_WalkSpeed").unwrap_or(1.54);
-    state.clip_speed = speed_of("Anim_WalkSpeed")
-        .filter(|v| *v > 0.0)
-        .unwrap_or(state.walk_speed);
-    state.run_speed = speed_of("Game_RunSpeed")
-        .filter(|v| *v > 0.0)
-        .unwrap_or(state.walk_speed);
-    state.run_clip_speed = speed_of("Anim_RunSpeed")
-        .filter(|v| *v > 0.0)
-        .unwrap_or(state.run_speed);
+    // The appearance's speeds, as `LoadAppearance` read them.
+    state.walk_speed = moves.walk_speed;
+    state.clip_speed = moves.anim_walk_speed;
+    state.run_speed = moves.run_speed;
+    state.run_clip_speed = moves.anim_run_speed;
     // The commands the scripts (and the remote control) give the hero are carried out as any
     // creature's: its pause between them; its walk cycle is walk's, as for a click. Its stances,
     // exploring's and combat's (scripting/commands.rs's `stance` swaps them).
@@ -8095,10 +8094,8 @@ pub fn spawn_character(
             run_speed: state.run_speed,
             run_clip_speed: state.run_clip_speed,
         });
-        let combat_speed = speed_of("Game_CbtSpeed")
-            .filter(|v| *v > 0.0)
-            .unwrap_or(state.walk_speed);
-        let combat_clip_speed = speed_of("Anim_CbtSpeed").filter(|v| *v > 0.0).unwrap_or(combat_speed);
+        let combat_speed = moves.combat_speed;
+        let combat_clip_speed = moves.anim_combat_speed;
         let (fighting_speed, fighting_clip_speed) = if combat_run.is_some() {
             (combat_speed, combat_clip_speed)
         } else {

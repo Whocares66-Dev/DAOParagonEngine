@@ -205,6 +205,128 @@ pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
     f64::from(speed) > f64::from(run_speed) - RUN_SPEED_EPSILON
 }
 
+/// apr_base's `MovementTree` column, as `LoadAppearance` gives its hash to `CRules::GetString` (`PUSH` at 0x00A6B394).
+pub const MOVEMENT_TREE_COLUMN: u32 = 0xEB48_D02A;
+/// apr_base's `CombatMoveTree` column (`PUSH` at 0x00A6B3B0).
+pub const COMBAT_MOVE_TREE_COLUMN: u32 = 0x75F4_92EC;
+/// apr_base's `Anim_WalkSpeed` column, read into +0x20 (`PUSH` at 0x00A6B533).
+pub const ANIM_WALK_SPEED_COLUMN: u32 = 0xCD9C_C343;
+/// apr_base's `Anim_RunSpeed` column, read into +0x24 (`PUSH` at 0x00A6B554).
+pub const ANIM_RUN_SPEED_COLUMN: u32 = 0xBD6D_4446;
+/// apr_base's `Anim_CbtStrFSpeed` column, read into +0x28 (`PUSH` at 0x00A6B4F6).
+pub const ANIM_STRAFE_SPEED_COLUMN: u32 = 0x7FB8_C4E9;
+/// apr_base's `Anim_CbtSpeed` column, read into +0x2C (`PUSH` at 0x00A6B521).
+pub const ANIM_COMBAT_SPEED_COLUMN: u32 = 0x1072_7878;
+/// apr_base's `Game_WalkSpeed` column, read into +0x30 (`PUSH` at 0x00A6B56F; `GetSpeed` 0x00A63120 takes the same hash for
+/// a walk, 0x00A63158).
+pub const GAME_WALK_SPEED_COLUMN: u32 = 0x958F_23C8;
+/// apr_base's `Game_RunSpeed` column, read into +0x34 (`PUSH` at 0x00A6B584; `GetSpeed`'s for a run, 0x00A6315F).
+pub const GAME_RUN_SPEED_COLUMN: u32 = 0xA0DC_D78C;
+/// apr_base's `Game_CbtSpeed` column, read into +0x38 (`PUSH` at 0x00A6B5A5; `GetSpeed`'s in combat with no move target,
+/// 0x00A6314C).
+pub const GAME_COMBAT_SPEED_COLUMN: u32 = 0x0DC3_EBB2;
+
+/// What a female's tree is named past its stem where the install has it (the wide strings at 0x00B0F400, `_fem.anb`, and
+/// 0x00B59AD4, `_fem`).
+const FEMALE_TREE_SUFFIX: &str = "_fem";
+/// A blend tree's extension, the four characters `LoadAppearance` cuts off each name (`resize(length - 4)`, 0x00A6B3D7 and
+/// 0x00A6B3EC).
+const TREE_EXTENSION: &str = ".anb";
+/// The gender whose trees are the `_fem` ones (`CMP byte ptr [ESP + 0x60], 0x2` at 0x00A6B403).
+const FEMALE: i32 = 2;
+
+/// What `MovementAnimController::LoadAppearance` (0x00A6B2B0) keeps of an appearance's apr_base row: its two movement trees
+/// and its seven speeds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppearanceMovement {
+    /// The exploring movement tree (+0x140): the `MovementTree` cell less its extension, with `_fem` for a female whose
+    /// install has that tree. Empty where the row has none.
+    pub movement_tree: String,
+    /// The combat movement tree (+0x15C), the `CombatMoveTree` cell the same way: the one `SetCombat` (0x00A6BE40) swaps in
+    /// and the strafe leaves are of.
+    pub combat_move_tree: String,
+    /// The speed the walk cycle covers at its own rate (+0x20, `Anim_WalkSpeed`; `ComputePlayRate` 0x00A6AA70 out of combat,
+    /// 0x00A6AAA2).
+    pub anim_walk_speed: f32,
+    /// The speed the run cycle covers (+0x24, `Anim_RunSpeed`; 0x00A6AAA9).
+    pub anim_run_speed: f32,
+    /// The speed the strafe leaves cover (+0x28, `Anim_CbtStrFSpeed`; `ComputePlayRate` in combat with the strafe byte
+    /// +0x6F set, 0x00A6AA7F).
+    pub anim_strafe_speed: f32,
+    /// The speed the combat move covers (+0x2C, `Anim_CbtSpeed`; in combat with the strafe byte clear, 0x00A6AA84).
+    pub anim_combat_speed: f32,
+    /// The walk speed (+0x30, `Game_WalkSpeed`).
+    pub walk_speed: f32,
+    /// The run speed (+0x34, `Game_RunSpeed`; [`is_run_speed`]).
+    pub run_speed: f32,
+    /// The combat speed (+0x38, `Game_CbtSpeed`).
+    pub combat_speed: f32,
+}
+
+impl AppearanceMovement {
+    /// The combat movement tree's file (the name with the extension `LoadAppearance` cut off), none where the row has no
+    /// such tree.
+    pub fn combat_move_tree_file(&self) -> Option<String> {
+        (!self.combat_move_tree.is_empty()).then(|| format!("{}{TREE_EXTENSION}", self.combat_move_tree))
+    }
+}
+
+/// `MovementAnimController::LoadAppearance` (0x00A6B2B0): the movement trees and speeds of the apr_base row `appearance`
+/// (table 2) for a creature of `gender`, read by the columns' hashes as the exe gives them to `CRules`.
+/// - The trees: `MovementTree` into +0x140, then, only where that was found, `CombatMoveTree` into +0x15C (0x00A6B3A3 skips
+///   the second read). Each name that is not empty loses its last four characters, the extension (0x00A6B3D7, 0x00A6B3EC),
+///   whether or not both were found. Where both were found and the gender is 2, each takes `_fem` where the install has
+///   `<name>_fem.anb` (`ECResMan::ResMan::HasResource` 0x004C5E40, `has_resource`), one tree apart from the other.
+/// - The speeds: all seven start at 1 (`FLD1` at 0x00A6B4C6, copied to +0x20..+0x38 by the `MOVSD.REP` at 0x00A6B4FB) and
+///   each is then read from its column (`CRules::GetFloat` 0x00A2CC80); a cell the table lacks leaves the 1. Nothing is
+///   tested of the value read: a zero or a negative cell is kept.
+///
+/// Left to the caller, or not Paragon's:
+/// - The head's test (0x00A6B2DE): the row already loaded does nothing. This reads the same row to the same answer, so a
+///   caller that loads again loses nothing but the combat byte's clear (+0x6C, 0x00A6B502), which Paragon's figure starts
+///   with (its exploring stance).
+/// - The lean and incline controllers (+0x14, +0x18) deleted and, where the row is in the table (`CRules::FindRow`
+///   0x00A2CD40), made anew (`LeanController` 0x00A6DE80, `InclineController` 0x00A6DD60): the walker's lean is the
+///   controller's own field, reset where a figure is built again.
+/// - The movement tree's own weight sent to 0 at 4 a second (slot +0x88 of the model's animation at +0x10, with the current
+///   tree's name +0x178; `ActivateTree` 0x00A69CC0 is the same slot with weight 1): Paragon keeps no weight of the tree
+///   itself, only its leaves' ([`movement_controller::MovementController::weights`]).
+/// - A row loaded over another whose tree column is not found keeps the earlier row's name, cut by four characters again:
+///   here a column not found is an empty name, the first load's.
+pub fn load_appearance(
+    data: &dyn crate::Data,
+    appearance: i32,
+    gender: i32,
+    has_resource: &dyn Fn(&str) -> bool,
+) -> AppearanceMovement {
+    let table = crate::tables::TABLE_APPEARANCE;
+    let tree = |column: u32| data.m2da_string_hashed(table, column as i32, appearance);
+    let movement = tree(MOVEMENT_TREE_COLUMN);
+    let combat = movement.as_ref().and_then(|_| tree(COMBAT_MOVE_TREE_COLUMN));
+    let both = combat.is_some();
+    let named = |cell: Option<String>| {
+        let cell = cell.unwrap_or_default();
+        let kept = cell.chars().count().saturating_sub(TREE_EXTENSION.len());
+        let mut name: String = cell.chars().take(kept).collect();
+        if both && gender == FEMALE && has_resource(&format!("{name}{FEMALE_TREE_SUFFIX}{TREE_EXTENSION}")) {
+            name.push_str(FEMALE_TREE_SUFFIX);
+        }
+        name
+    };
+    let speed = |column: u32| data.m2da_float_hashed(table, column as i32, appearance).unwrap_or(1.0);
+    AppearanceMovement {
+        movement_tree: named(movement),
+        combat_move_tree: named(combat),
+        anim_walk_speed: speed(ANIM_WALK_SPEED_COLUMN),
+        anim_run_speed: speed(ANIM_RUN_SPEED_COLUMN),
+        anim_strafe_speed: speed(ANIM_STRAFE_SPEED_COLUMN),
+        anim_combat_speed: speed(ANIM_COMBAT_SPEED_COLUMN),
+        walk_speed: speed(GAME_WALK_SPEED_COLUMN),
+        run_speed: speed(GAME_RUN_SPEED_COLUMN),
+        combat_speed: speed(GAME_COMBAT_SPEED_COLUMN),
+    }
+}
+
 /// The walker's next waypoint once a search under way has grown its path (RequestPath 0x0073EA80 answering 2, 3 or 7 to the
 /// move update 0x007A9130, which then goes on at 0x007A935F with `MovementPath::NextWaypoint` 0x00A625E0 as it stands). The
 /// driver writes the path in place (the legs append, the passes rewrite from the follower's index on: `Smoother::follow`, W.44),
@@ -1234,6 +1356,228 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(Vec3, Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The appearance row the `load_appearance` tests read.
+    const ROW: i32 = 7;
+
+    /// An apr_base whose row [`ROW`] has the cells given, found by their columns' hashes as the exe asks; every string
+    /// lookup's hash is written down.
+    #[derive(Default)]
+    struct AppearanceRow {
+        strings: Vec<(u32, &'static str)>,
+        floats: Vec<(u32, f32)>,
+        asked: std::cell::RefCell<Vec<u32>>,
+    }
+
+    impl crate::Data for AppearanceRow {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+            (table == crate::tables::TABLE_APPEARANCE && row == ROW)
+                .then(|| self.floats.iter().find(|c| c.0 == column_hash as u32).map(|c| c.1))
+                .flatten()
+        }
+        fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+            self.asked.borrow_mut().push(column_hash as u32);
+            (table == crate::tables::TABLE_APPEARANCE && row == ROW)
+                .then(|| {
+                    self.strings
+                        .iter()
+                        .find(|c| c.0 == column_hash as u32)
+                        .map(|c| c.1.to_owned())
+                })
+                .flatten()
+        }
+    }
+
+    /// A row with both trees: `mh.anb` to move and `cmh.anb` to move in combat.
+    fn two_trees() -> AppearanceRow {
+        AppearanceRow {
+            strings: vec![(MOVEMENT_TREE_COLUMN, "mh.anb"), (COMBAT_MOVE_TREE_COLUMN, "cmh.anb")],
+            ..Default::default()
+        }
+    }
+
+    /// The hash the exe finds a column by: the CRC-32 of its name lowered, each character two bytes.
+    fn column_hash(name: &str) -> u32 {
+        let lowered: Vec<u16> = name.to_ascii_lowercase().encode_utf16().collect();
+        crate::world::pool::crc_32_wide(&lowered)
+    }
+
+    /// 0x00A6B4C6..0x00A6B4FB: the seven speeds are 1 before any is read, and `GetFloat` leaves a cell not found alone.
+    #[test]
+    fn load_appearance_0x00a6b2b0_a_speed_whose_cell_is_missing_is_1() {
+        let loaded = load_appearance(&AppearanceRow::default(), ROW, 1, &|_| false);
+        assert_eq!(
+            [
+                loaded.anim_walk_speed,
+                loaded.anim_run_speed,
+                loaded.anim_strafe_speed,
+                loaded.anim_combat_speed,
+                loaded.walk_speed,
+                loaded.run_speed,
+                loaded.combat_speed,
+            ],
+            [1.0; 7]
+        );
+        // Another row's cells are not this row's.
+        let other = AppearanceRow {
+            floats: vec![(GAME_WALK_SPEED_COLUMN, 3.0)],
+            ..Default::default()
+        };
+        assert_eq!(load_appearance(&other, ROW + 1, 1, &|_| false).walk_speed, 1.0);
+    }
+
+    /// 0x00A6B4F6..0x00A6B5AD: each field from its own column, +0x28 0x7FB8C4E9, +0x2C 0x10727878, +0x20 0xCD9CC343, +0x24
+    /// 0xBD6D4446, +0x30 0x958F23C8, +0x34 0xA0DCD78C, +0x38 0x0DC3EBB2; the hashes are those of apr_base's column names.
+    #[test]
+    fn load_appearance_0x00a6b2b0_reads_each_speed_from_its_own_column() {
+        let row = AppearanceRow {
+            floats: vec![
+                (0xCD9C_C343, 2.0),
+                (0xBD6D_4446, 3.0),
+                (0x7FB8_C4E9, 4.0),
+                (0x1072_7878, 5.0),
+                (0x958F_23C8, 6.0),
+                (0xA0DC_D78C, 7.0),
+                (0x0DC3_EBB2, 8.0),
+            ],
+            ..Default::default()
+        };
+        let loaded = load_appearance(&row, ROW, 1, &|_| false);
+        assert_eq!(loaded.anim_walk_speed, 2.0);
+        assert_eq!(loaded.anim_run_speed, 3.0);
+        assert_eq!(loaded.anim_strafe_speed, 4.0);
+        assert_eq!(loaded.anim_combat_speed, 5.0);
+        assert_eq!(loaded.walk_speed, 6.0);
+        assert_eq!(loaded.run_speed, 7.0);
+        assert_eq!(loaded.combat_speed, 8.0);
+        for (name, hash) in [
+            ("Anim_WalkSpeed", ANIM_WALK_SPEED_COLUMN),
+            ("Anim_RunSpeed", ANIM_RUN_SPEED_COLUMN),
+            ("Anim_CbtStrFSpeed", ANIM_STRAFE_SPEED_COLUMN),
+            ("Anim_CbtSpeed", ANIM_COMBAT_SPEED_COLUMN),
+            ("Game_WalkSpeed", GAME_WALK_SPEED_COLUMN),
+            ("Game_RunSpeed", GAME_RUN_SPEED_COLUMN),
+            ("Game_CbtSpeed", GAME_COMBAT_SPEED_COLUMN),
+            ("MovementTree", MOVEMENT_TREE_COLUMN),
+            ("CombatMoveTree", COMBAT_MOVE_TREE_COLUMN),
+        ] {
+            assert_eq!(column_hash(name), hash, "{name}");
+        }
+    }
+
+    /// Nothing follows a `GetFloat` but the next one (0x00A6B513..0x00A6B5B2): a zero or a negative cell stays.
+    #[test]
+    fn load_appearance_0x00a6b2b0_keeps_a_zero_or_negative_speed_as_read() {
+        let row = AppearanceRow {
+            floats: vec![
+                (GAME_RUN_SPEED_COLUMN, 0.0),
+                (ANIM_RUN_SPEED_COLUMN, -2.0),
+                (GAME_WALK_SPEED_COLUMN, 1.5),
+            ],
+            ..Default::default()
+        };
+        let loaded = load_appearance(&row, ROW, 1, &|_| false);
+        assert_eq!(loaded.run_speed, 0.0);
+        assert_eq!(loaded.anim_run_speed, -2.0);
+        assert_eq!(loaded.walk_speed, 1.5);
+        // The run speed it keeps is the one `IsRunSpeed` (0x00A69C70) reads at +0x34: any speed forward is a run.
+        assert!(is_run_speed(0.5, loaded.run_speed));
+    }
+
+    /// 0x00A6B3D7, 0x00A6B3EC: each name is cut to its length less four.
+    #[test]
+    fn load_appearance_0x00a6b2b0_names_the_trees_without_their_extension() {
+        let loaded = load_appearance(&two_trees(), ROW, 1, &|_| true);
+        assert_eq!(loaded.movement_tree, "mh");
+        assert_eq!(loaded.combat_move_tree, "cmh");
+    }
+
+    /// 0x00A6B3A3: `MovementTree` not found jumps past the read of `CombatMoveTree`.
+    #[test]
+    fn load_appearance_0x00a6b2b0_reads_no_combat_tree_without_a_movement_tree() {
+        let row = AppearanceRow {
+            strings: vec![(COMBAT_MOVE_TREE_COLUMN, "cmh.anb")],
+            ..Default::default()
+        };
+        let loaded = load_appearance(&row, ROW, 2, &|_| true);
+        assert_eq!(loaded.movement_tree, "");
+        assert_eq!(loaded.combat_move_tree, "");
+        assert_eq!(*row.asked.borrow(), [MOVEMENT_TREE_COLUMN]);
+    }
+
+    /// 0x00A6B42F and 0x00A6B47A: `HasResource` of each name with `_fem.anb`, and `_fem` appended to the one that has it.
+    #[test]
+    fn load_appearance_0x00a6b2b0_gives_a_female_each_fem_tree_the_install_has() {
+        let both = load_appearance(&two_trees(), ROW, 2, &|_| true);
+        assert_eq!(
+            (both.movement_tree.as_str(), both.combat_move_tree.as_str()),
+            ("mh_fem", "cmh_fem")
+        );
+        let only_combat = load_appearance(&two_trees(), ROW, 2, &|name| name == "cmh_fem.anb");
+        assert_eq!(
+            (
+                only_combat.movement_tree.as_str(),
+                only_combat.combat_move_tree.as_str()
+            ),
+            ("mh", "cmh_fem")
+        );
+        let only_movement = load_appearance(&two_trees(), ROW, 2, &|name| name == "mh_fem.anb");
+        assert_eq!(
+            (
+                only_movement.movement_tree.as_str(),
+                only_movement.combat_move_tree.as_str()
+            ),
+            ("mh_fem", "cmh")
+        );
+    }
+
+    /// 0x00A6B403: a gender that is not 2 jumps past both `HasResource` calls.
+    #[test]
+    fn load_appearance_0x00a6b2b0_gives_no_fem_tree_to_another_gender() {
+        for gender in [0, 1, 3] {
+            let asked = std::cell::Cell::new(false);
+            let loaded = load_appearance(&two_trees(), ROW, gender, &|_| {
+                asked.set(true);
+                true
+            });
+            assert_eq!(loaded.movement_tree, "mh", "gender {gender}");
+            assert_eq!(loaded.combat_move_tree, "cmh", "gender {gender}");
+            assert!(!asked.get(), "gender {gender}");
+        }
+    }
+
+    /// 0x00A6B3CB, 0x00A6B3FB: with `CombatMoveTree` not found the female block is skipped, after the cut at 0x00A6B3D7.
+    #[test]
+    fn load_appearance_0x00a6b2b0_gives_no_fem_tree_where_only_the_movement_tree_is_found() {
+        let row = AppearanceRow {
+            strings: vec![(MOVEMENT_TREE_COLUMN, "mh.anb")],
+            ..Default::default()
+        };
+        let loaded = load_appearance(&row, ROW, 2, &|_| true);
+        assert_eq!(loaded.movement_tree, "mh");
+        assert_eq!(loaded.combat_move_tree, "");
+    }
+
+    /// The tree the strafe leaves are looked up in is the name with its extension back; a row with no combat movement
+    /// tree has none (`SetCombat` 0x00A6BE40 does nothing for an empty name, 0x00A6BE5E).
+    #[test]
+    fn load_appearance_0x00a6b2b0_combat_move_tree_file_is_the_name_with_its_extension() {
+        let female = load_appearance(&two_trees(), ROW, 2, &|_| true);
+        assert_eq!(female.combat_move_tree_file().as_deref(), Some("cmh_fem.anb"));
+        let male = load_appearance(&two_trees(), ROW, 1, &|_| true);
+        assert_eq!(male.combat_move_tree_file().as_deref(), Some("cmh.anb"));
+        let none = load_appearance(&AppearanceRow::default(), ROW, 2, &|_| true);
+        assert_eq!(none.combat_move_tree_file(), None);
+    }
 
     /// A world with its hero controlled and a creature beside it in the hero's area.
     fn world_with_creature() -> (crate::world::World, u32) {
