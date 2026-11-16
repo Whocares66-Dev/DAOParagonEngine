@@ -132,26 +132,30 @@ impl WeaponTrail {
             .normalized_or_x_axis()
             .dot((old[1] - old[0]).normalized_or_x_axis())
             .abs();
+        // The exe's reciprocal of `back` (`RCPSS` with a Newton step, 0x005B13B5-0x005B13FB), taken exactly; at `back` 0
+        // it is infinite and the push NaN, as the exe's.
+        let inverse_back = f64::from(1.0 / back);
+        // The share starts at 1/moved, a float, and each entry nearer the tail adds it again, rounded to a float
+        // (0x005B12FD-0x005B132F, 0x005B16CD-0x005B16E4): summed, not each made as k/moved.
+        let step = 1.0 / moved as f32;
+        let mut t = step;
         for j in (1..moved).rev() {
-            let t = (moved - j) as f32 / moved as f32;
             let p = old[0].lerp(a, t);
             self.entries[j] = if self.curved {
                 // The model's turn slerped (0x004CBC10) gives the edge's way, z (0x004CB6D0), and the edge's foot is
-                // pushed along it by a bow: the distance of the lerped point from `half` over `back`, a quarter turn
-                // of cosine, times `back` and the edges' turn apart.
+                // pushed along it by a bow: the distance of the lerped point from `half` over `back`, times pi's float
+                // (0x00AF14C8) and a half, its cosine (0x005B1542), times `back` and the edges' turn apart.
                 let z = self.turn.slerp(turn, t).rotate(Vec3::Z);
-                // At `back` 0 the engine's reciprocal (rcpss) makes the push NaN; taken as none here.
-                let push = if back > 0.0 {
-                    let bend = (p - half).length() / back * std::f32::consts::FRAC_PI_2;
-                    (0.5 - 0.5 * parallel) * bend.cos() * back * 0.5
-                } else {
-                    0.0
-                };
+                let distance = f64::from((p - half).length());
+                let bend = (distance * inverse_back * f64::from(std::f32::consts::PI) * 0.5) as f32;
+                let cos = f64::from(f64::from(bend).cos() as f32);
+                let push = ((-f64::from(parallel) * 0.5 + 0.5) * (0.5 * (cos * f64::from(back)))) as f32;
                 let foot = z * push + p;
                 [foot, foot + z * self.length]
             } else {
                 [p, old[1].lerp(b, t)]
             };
+            t += step;
         }
         self.entries[0] = [a, b];
         self.turn = turn;
@@ -215,18 +219,170 @@ mod tests {
         assert_eq!(t.entries[1][0].x, 3.0);
     }
 
+    fn xs(t: &WeaponTrail) -> Vec<f32> {
+        t.entries().iter().map(|e| e[0].x).collect()
+    }
+
+    /// A reset makes every entry the edge, once: the next update moves the history again (0x005B1088-0x005B10EF).
     #[test]
-    fn a_fading_trail_closes_on_its_head_and_ends_at_one() {
+    fn a_reset_fills_every_entry_with_the_edge_once() {
+        let mut t = trail(4);
+        t.switch(true, false);
+        let (a, b) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 2.0, 4.0));
+        t.update(a, b, Quat::IDENTITY, 1.0);
+        assert!(
+            t.entries().iter().all(|e| *e == [a, b]),
+            "a reset moves nothing whatever dt is"
+        );
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
+        assert_eq!(t.entries()[0], [Vec3::ZERO, Vec3::Z]);
+        assert_eq!(t.entries()[1], [a, b]);
+    }
+
+    /// Fading, the head is the edge and each later entry is lerped by the fade towards the one before it, already
+    /// lerped this update (0x005B113E-0x005B12AB).
+    #[test]
+    fn a_fading_trail_lerps_each_entry_towards_the_one_before_as_updated() {
         let mut t = trail(3);
         t.switch(true, false);
         t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
-        t.entries[2] = [Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z];
+        t.update(Vec3::X * 4.0, Vec3::X * 4.0 + Vec3::Z, Quat::IDENTITY, 2.5 / RATE);
+        assert_eq!(xs(&t), vec![4.0, 2.0, 0.0]);
         t.switch(false, false);
-        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.5);
-        assert_eq!(t.entries[2][0].x, 1.0);
-        assert!(t.fading);
-        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.5);
-        assert!(!t.fading && !t.drawn_now());
+        t.update(Vec3::X * 4.0, Vec3::X * 4.0 + Vec3::Z, Quat::IDENTITY, 0.5);
+        // 4 * 0.5 + 2 * 0.5, then 3 * 0.5 + 0 * 0.5: the second takes the first as updated.
+        assert_eq!(xs(&t), vec![4.0, 3.0, 1.5]);
+        assert_eq!(t.entries()[2][1], Vec3::new(1.5, 0.0, 1.0));
+    }
+
+    /// The fade ends at 1 and not below it (0x005B12B3-0x005B12CF).
+    #[test]
+    fn a_fade_ends_at_one_and_not_below() {
+        let mut t = trail(3);
+        t.switch(true, false);
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
+        t.switch(false, false);
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.75);
+        assert!(t.drawn_now(), "0.75 fades on");
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.25);
+        assert!(!t.drawn_now(), "1 ends it");
+    }
+
+    /// The history moves by dt x 120 truncated, at most the entry count and at least none (0x005B10F4-0x005B1127).
+    #[test]
+    fn the_move_is_clamped_to_the_entries_and_to_none() {
+        let mut t = trail(4);
+        t.switch(true, false);
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
+        t.update(Vec3::X * 4.0, Vec3::X * 4.0 + Vec3::Z, Quat::IDENTITY, 1.0);
+        assert_eq!(
+            xs(&t),
+            vec![4.0, 3.0, 2.0, 1.0],
+            "120 entries' worth fills all 4 between the heads"
+        );
+        t.update(Vec3::X * 8.0, Vec3::X * 8.0 + Vec3::Z, Quat::IDENTITY, -1.0);
+        assert_eq!(xs(&t), vec![8.0, 3.0, 2.0, 1.0], "a negative dt moves none");
+    }
+
+    /// The share starts at 1/moved and each entry nearer the tail adds it again as a float: with 10 moved, the
+    /// seventh sum is the float above 0.7, not 7/10's (0x005B12FD-0x005B132F, 0x005B16CD-0x005B16E4).
+    #[test]
+    fn the_fills_share_is_summed_not_divided() {
+        let mut t = trail(10);
+        assert_eq!(t.entries().len(), 10);
+        t.switch(true, false);
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
+        t.update(Vec3::X, Vec3::X + Vec3::Z, Quat::IDENTITY, 1.0);
+        let step = 1.0_f32 / 10.0;
+        let mut share = step;
+        for j in (1..10).rev() {
+            assert_eq!(
+                t.entries()[j],
+                [Vec3::ZERO.lerp(Vec3::X, share), Vec3::Z.lerp(Vec3::X + Vec3::Z, share)]
+            );
+            share += step;
+        }
+        assert_ne!(t.entries()[3][0].x, 7.0_f32 / 10.0);
+    }
+
+    /// A curved trail's foot is the lerped point pushed along the turned z by (0.5 - 0.5 |parallel|) x
+    /// cos(|p - half| / back x pi/2) x back x 0.5, with half = (a - old head) / 2 and back = |old head - half|
+    /// (0x005B12FD-0x005B1683).
+    #[test]
+    fn a_curved_trails_foot_is_bowed_along_z() {
+        let mut t = trail(4);
+        t.switch(true, true);
+        t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, Quat::IDENTITY, 0.0);
+        // The new edge along x, the last along z: not parallel at all. half (1, 0, 0), back 1.
+        t.update(Vec3::X * 4.0, Vec3::X * 5.0, Quat::IDENTITY, 1.0);
+        for (j, share) in [(3, 0.25_f64), (2, 0.5), (1, 0.75)] {
+            let p = 2.0 + 2.0 * share;
+            let push = 0.5 * ((p - 1.0) * std::f64::consts::FRAC_PI_2).cos() * 0.5;
+            let [foot, tip] = t.entries()[j];
+            assert!(
+                (foot - Vec3::new(p as f32, 0.0, push as f32)).length() < 1e-5,
+                "{j}: {foot:?}"
+            );
+            assert!((tip - foot - Vec3::Z * t.length()).length() < 1e-6, "{j}: {tip:?}");
+        }
+        assert!(t.entries()[2][0].z < -0.24, "at the middle the cosine is -1");
+    }
+
+    /// An edge parallel to the last is not bowed: the factor 0.5 - 0.5 |dot| is 0.
+    #[test]
+    fn a_parallel_edge_is_not_bowed() {
+        let mut t = trail(4);
+        t.switch(true, true);
+        t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, Quat::IDENTITY, 0.0);
+        t.update(Vec3::X * 4.0, Vec3::X * 4.0 - Vec3::Z, Quat::IDENTITY, 1.0);
+        for j in 1..4 {
+            assert!(t.entries()[j][0].z.abs() < 1e-6, "{j}: {:?}", t.entries()[j]);
+        }
+    }
+
+    /// The filled edges stand along the last update's turn slerped to this one's (0x004CBC10) turning z (0x004CB6D0).
+    #[test]
+    fn a_curved_trails_edges_follow_the_slerped_turn() {
+        let turn = Quat::from_rotation_x(1.0);
+        let mut t = trail(4);
+        t.switch(true, true);
+        t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, Quat::IDENTITY, 0.0);
+        t.update(Vec3::X * 4.0, Vec3::X * 5.0, turn, 1.0);
+        for (j, share) in [(3, 0.25), (2, 0.5), (1, 0.75)] {
+            let [foot, tip] = t.entries()[j];
+            let z = Quat::IDENTITY.slerp(turn, share).rotate(Vec3::Z);
+            assert!((tip - foot - z * t.length()).length() < 1e-6, "{j}: {:?}", tip - foot);
+        }
+    }
+
+    /// The head is the edge after the fill and the turn is kept: the next update slerps from it (0x005B1729-0x005B1782).
+    #[test]
+    fn the_head_is_the_edge_and_the_turn_is_kept() {
+        let turn = Quat::from_rotation_x(1.0);
+        let mut t = trail(4);
+        t.switch(true, true);
+        t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, turn, 0.0);
+        t.update(Vec3::X * 4.0, Vec3::X * 5.0, turn, 1.0);
+        assert_eq!(t.entries()[0], [Vec3::X * 4.0, Vec3::X * 5.0]);
+        let z = turn.rotate(Vec3::Z);
+        for j in 1..4 {
+            let [foot, tip] = t.entries()[j];
+            assert!((tip - foot - z * t.length()).length() < 1e-6, "{j}: {:?}", tip - foot);
+        }
+    }
+
+    /// With back 0 (the new head three times the last) the reciprocal is infinite and the filled entries NaN
+    /// (0x005B13B5); the head is still the edge.
+    #[test]
+    fn a_curve_with_no_back_is_nan() {
+        let mut t = trail(4);
+        t.switch(true, true);
+        t.update(Vec3::X, Vec3::X + Vec3::Z, Quat::IDENTITY, 0.0);
+        t.update(Vec3::X * 3.0, Vec3::X * 4.0, Quat::IDENTITY, 1.0);
+        assert_eq!(t.entries()[0], [Vec3::X * 3.0, Vec3::X * 4.0]);
+        for j in 1..4 {
+            assert!(t.entries()[j][0].z.is_nan(), "{j}: {:?}", t.entries()[j]);
+        }
     }
 
     /// A curved trail's filled entries stand along the model's turn slerped between the last update's and this one's
