@@ -193,18 +193,18 @@ mod tests {
         assert!(rank(Some(DrawStage::Gui3d)) < rank(Some(DrawStage::Characters)));
     }
 
-    /// Bevy sorts bins by pipeline id, which here puts the figure first, the ring next and the world's last: the order
-    /// brings the world, then the ring, then the figure, looking the stage up by main entity (the bins hold a placeholder
-    /// render entity).
-    #[test]
-    fn the_unbatchable_bins_come_out_world_ring_figure() {
-        let mut world = World::new();
-        let [figure, ring, ground] = [(); 3].map(|_| MainEntity::from(world.spawn_empty().id()));
+    /// Bins the entities as unbatchable meshes, the nth on pipeline n + 1 (so Bevy's sort keeps the order given), orders
+    /// them by stage and gives each bin's main entity in the order the draw walks them.
+    fn drawn_order(
+        world: &mut World,
+        entities: &[MainEntity],
+        stage: impl Fn(MainEntity) -> Option<DrawStage>,
+    ) -> Vec<MainEntity> {
         let view = RetainedViewEntity::new(MainEntity::from(world.spawn_empty().id()), None, 0);
         let mut phases = ViewBinnedRenderPhases::<Opaque3d>::default();
         phases.prepare_for_new_frame(view, GpuPreprocessingMode::None);
         let phase = phases.get_mut(&view).unwrap();
-        for (pipeline, entity) in [(1, figure), (2, ring), (3, ground)] {
+        for (pipeline, &entity) in (1..).zip(entities) {
             phase.add(
                 Opaque3dBatchSetKey {
                     pipeline: bevy::render::render_resource::CachedRenderPipelineId::new(pipeline),
@@ -222,6 +222,41 @@ mod tests {
             );
         }
         phase.unbatchable_meshes.sort_unstable_keys();
+        order_by_stage(phase, stage);
+        phase
+            .unbatchable_meshes
+            .values()
+            .map(|bin| *bin.entities.keys().next().unwrap())
+            .collect()
+    }
+
+    /// `Submit` walks its groups first to last and renders each once; the only reordering is between groups. Bins of
+    /// one stage keep the order they came in (each group's own list is walked as it stands): the world's three, mixed
+    /// among a ring and two figures, come out first and in their own order, then the ring, then the figures in theirs.
+    #[test]
+    fn a_stage_keeps_the_order_of_its_own_bins() {
+        let mut world = World::new();
+        let [a, ring, b, figure_a, c, figure_b] = [(); 6].map(|_| MainEntity::from(world.spawn_empty().id()));
+        let stage = |e: MainEntity| {
+            if e == ring {
+                Some(DrawStage::Gui3d)
+            } else if e == figure_a || e == figure_b {
+                Some(DrawStage::Characters)
+            } else {
+                None
+            }
+        };
+        let order = drawn_order(&mut world, &[figure_a, a, ring, b, figure_b, c], stage);
+        assert_eq!(order, [a, b, c, ring, figure_a, figure_b]);
+    }
+
+    /// Bevy sorts bins by pipeline id, which here puts the figure first, the ring next and the world's last: the order
+    /// brings the world, then the ring, then the figure, looking the stage up by main entity (the bins hold a placeholder
+    /// render entity).
+    #[test]
+    fn the_unbatchable_bins_come_out_world_ring_figure() {
+        let mut world = World::new();
+        let [figure, ring, ground] = [(); 3].map(|_| MainEntity::from(world.spawn_empty().id()));
         let stage = |e: MainEntity| {
             if e == figure {
                 Some(DrawStage::Characters)
@@ -231,12 +266,7 @@ mod tests {
                 None
             }
         };
-        order_by_stage(phase, stage);
-        let order: Vec<MainEntity> = phase
-            .unbatchable_meshes
-            .values()
-            .map(|bin| *bin.entities.keys().next().unwrap())
-            .collect();
+        let order = drawn_order(&mut world, &[figure, ring, ground], stage);
         assert_eq!(order, [ground, ring, figure]);
     }
 
