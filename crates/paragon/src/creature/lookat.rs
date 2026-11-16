@@ -440,6 +440,24 @@ impl LookAt {
         self.write(bones);
     }
 
+    /// The writes to the look-at of the creature `me` that wait in the world, made on the look-at itself in the exe and so
+    /// whether or not the creature is updated (one out of the scene, off `ClientAIMaster`'s list, is written to as well).
+    /// A conversation deleted (`~Conversation` 0x007F0F50, core's `conversation_end_look_ats`): each participant's eye
+    /// offset cleared and let go (0x007F1071, 0x007F1083, `World::eye_offset_releases`), so no longer held as a line shown
+    /// holds it; its resume comes through `World::look_resumes`. Then the writes of slot 1 in the order of their calls
+    /// (`World::talk_look_ats`): a bark's line sets it on its speaker and listener (`PlayLine` 0x006FE7F6, 0x006FE808), its
+    /// entry's end clears it (`EndEntry` 0x006FF10D, 0x006FF12E), and a conversation deleted clears each participant's
+    /// (0x007F108A). `SetLookAtTarget` (0x0069EAA0) writes the slot and nothing else: no offset held, no resume.
+    fn take_writes(&mut self, world: &paragon_core::World, me: u32) {
+        if world.eye_offset_releases.contains(&me) {
+            self.aim.release_offset();
+            self.shown = false;
+        }
+        for &(_, target) in world.talk_look_ats.iter().filter(|(who, _)| *who == me) {
+            self.talk = target.and_then(|t| set_target_slot(me, t));
+        }
+    }
+
     /// The parts' clips' deltas put on the bones, each over what the animation left there: where a bone still holds what was
     /// written last, the delta that was is taken off first.
     fn write<F: bevy::ecs::query::QueryFilter>(&mut self, bones: &mut Query<&mut Transform, F>) {
@@ -607,7 +625,9 @@ pub(crate) fn look_at(
         let object = object.map(|o| o.0);
         // `UpdateLookAt` (0x0069EAF0) is the client update's (slot 0x160), which `ClientAIMaster::Update` (0x0064A2D0) runs only
         // for the objects on its list: a creature out of the scene keeps its look where it was.
-        if object.is_some_and(|o| !paragon_core::client_listed(&world.0, o)) {
+        // What was written to its look-at meanwhile was written to it all the same (`Self::take_writes`).
+        if let Some(o) = object.filter(|&o| !paragon_core::client_listed(&world.0, o)) {
+            look.take_writes(&world.0, o);
             continue;
         }
         // The current animation's row, followed every frame; ResumeLookAt reads it (0x006A0040).
@@ -690,20 +710,9 @@ pub(crate) fn look_at(
         if was_talking && !look.shown {
             look.aim.release_offset();
         }
-        // A conversation deleted (`~Conversation` 0x007F0F50, core's `conversation_end_look_ats`): each of its participants'
-        // eye offset cleared and let go (0x007F1071, 0x007F1083), so no longer the line's shown; its slot 1 cleared and its
-        // resume come through `World::talk_look_ats` and `World::look_resumes`.
-        if object.is_some_and(|o| world.0.eye_offset_releases.contains(&o)) {
-            look.aim.release_offset();
-            look.shown = false;
-        }
-        // The ambient manager's writes of slot 1, in the order of its calls (`World::talk_look_ats`): a bark's line sets it
-        // on its speaker and listener (`PlayLine` 0x006FE7F6, 0x006FE808) and its entry's end clears it (`EndEntry`
-        // 0x006FF10D, 0x006FF12E). `SetLookAtTarget` (0x0069EAA0) writes the slot and nothing else: no offset held, no resume.
+        // A conversation deleted and the ambient manager's writes of slot 1, after the line's own above.
         if let Some(me) = object {
-            for &(_, target) in world.0.talk_look_ats.iter().filter(|(who, _)| *who == me) {
-                look.talk = target.and_then(|t| set_target_slot(me, t));
-            }
+            look.take_writes(&world.0, me);
         }
         // SetLookAtEnabled (0x0069EA50): off returns it to neutral (ResetToNeutral 0x006CAB90), whatever mode it was in, and
         // the creature then does not update its look-at (UpdateLookAt 0x0069EAF0); on sets the byte and nothing else.
@@ -985,6 +994,36 @@ mod figure_tests {
             assert!(head != Quat::IDENTITY, "frame {frame}: the head is turned by the clip");
         }
         assert!(dangling(app.world_mut()).is_empty());
+    }
+
+    /// `~Conversation` (0x007F0F50) writes to each participant's look-at itself (0x007F1071, 0x007F1083, 0x007F108A), so a
+    /// creature that is not updated is written to as well: its line's hold of the eye offset ends and its slot 1 is cleared;
+    /// the writes of slot 1 land in the order of their calls, and another creature's are not taken.
+    #[test]
+    fn conversation_dtor_0x007f0f50_writes_reach_the_look_at_of_the_creature_named() {
+        let (me, speaker, other) = (5, 7, 9);
+        let mut world = paragon_core::World::default();
+        world.eye_offset_releases.push(me);
+        world.talk_look_ats.push((me, None));
+        let mut look = LookAt::for_test(&[]);
+        look.shown = true;
+        look.talk = Some(speaker);
+        let mut bystander = LookAt::for_test(&[]);
+        bystander.shown = true;
+        bystander.talk = Some(speaker);
+        look.take_writes(&world, me);
+        bystander.take_writes(&world, other);
+        assert!(!look.shown);
+        assert_eq!(look.talk, None);
+        assert!(bystander.shown);
+        assert_eq!(bystander.talk, Some(speaker));
+        // A bark's line after the end sets the slot again; a creature is never its own target (`SetTargetSlot` 0x006CA950).
+        world.talk_look_ats.push((me, Some(speaker)));
+        look.take_writes(&world, me);
+        assert_eq!(look.talk, Some(speaker));
+        world.talk_look_ats.push((me, Some(me)));
+        look.take_writes(&world, me);
+        assert_eq!(look.talk, None);
     }
 }
 

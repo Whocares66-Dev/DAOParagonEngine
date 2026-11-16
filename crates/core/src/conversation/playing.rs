@@ -1171,6 +1171,25 @@ mod tests {
         assert!(!world.conversation_ending, "the host clears +0x94 with the object gone");
     }
 
+    /// `~Conversation` (0x007F0F50) leaves dialogue mode last (`LeaveDialogueMode(false)`, CALL at 0x007F10A7, after the
+    /// loop's end at 0x007F10A3): a conversation that began the mode (+0x34) has it aborted, which resumes its owner's
+    /// effects, with every participant's look-at put back as well; one that never began it has only the look-ats.
+    #[test]
+    fn conversation_dtor_0x007f0f50_leaves_dialogue_mode_after_the_look_ats() {
+        for begun in [true, false] {
+            let (mut world, owner, a, _) = three_creatures();
+            let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+            playing.begun = begun;
+            playing.participants.add_participant(owner);
+            playing.participants.add_participant(a);
+            close_logged(&mut world, owner, &mut playing, "");
+            assert_eq!(world.look_resumes, [owner, a], "begun {begun}");
+            let resumed = world.effects_requests == [(owner, crate::world::HolderEffects::Resume)];
+            assert_eq!(resumed, begun, "the owner's effects resumed only by a mode begun");
+            assert_eq!(world.effects_requests.is_empty(), !begun);
+        }
+    }
+
     /// A conversation stopped without its end (`Playing::finish`: an area transition or a load) is deleted all the same, so
     /// its destructor's loop (0x007F1000) puts back each participant's look-at too.
     #[test]
