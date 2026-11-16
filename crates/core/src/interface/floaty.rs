@@ -976,7 +976,11 @@ impl FloatyLayer {
                 self.remove_owner(owner);
             }
         }
-        let explore = w.interface.game_mode.is_explore_or_combat();
+        // `UpdateInteractionMarkers` (0x0070D340) walks the objects only for a controlled creature in an area
+        // (`GetControlledCreature` 0x0070D343, `CCObject::Area` 0x0070D352): with none, no object has its marker's call. The
+        // frame's area may stand on the hero's where none is controlled; the markers do not.
+        let controlled_area = w.get(crate::party::controlled(w)).map(|c| c.area);
+        let explore = w.interface.game_mode.is_explore_or_combat() && controlled_area.is_some();
         // The party's common attack target (`UpdateSelectedTargetMarker` 0x00712700): the selection without the members the 0x80
         // effects flag bars, a dead member's counting as none.
         let target = crate::common_attack_target(w, f.data());
@@ -2970,6 +2974,69 @@ mod tests {
             layer.markers(&h, false, None, &Choices::default());
             assert!(layer.find(c, Kind::ActionBar).is_some(), "{name}");
         }
+    }
+
+    /// 0x0070D343-0x0070D34A: with no controlled creature (`GetControlledCreature` null) no object's marker is called: the
+    /// key held gives no plate, and a creature's progress no action bar.
+    #[test]
+    fn update_interaction_markers_0x0070d340_no_controlled_creature_no_markers() {
+        let (mut h, c) = marker_host();
+        h.w.get_mut(c).unwrap().progress.value = 0.25;
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, true, None, &Choices::default());
+        assert!(layer.find(c, Kind::Stats).is_some(), "fixture: controlled, a plate");
+        h.w.party_state.selection.clear();
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, true, Some(c), &Choices::default());
+        assert_eq!(layer.find(c, Kind::Stats), None);
+        assert_eq!(layer.find(c, Kind::ActionBar), None);
+    }
+
+    /// 0x0070D360, 0x0070D3B5: the walk is over the controlled creature's area's list (+0x690): a creature of another area,
+    /// passing every other test, has no marker call.
+    #[test]
+    fn update_interaction_markers_0x0070d340_walks_only_the_controlled_creatures_area() {
+        let (mut h, c) = marker_host();
+        let other = h.w.add(ObjectType::Creature, "far", "", 2, Vec3::ZERO);
+        crate::party::set_visible(&mut h.w, other, true, 0.0, 0.0);
+        crate::test_support::set_health(&mut h.w, other, 5.0);
+        h.w.get_mut(other).unwrap().creature.seen_by_party = true;
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, true, None, &Choices::default());
+        assert!(layer.find(c, Kind::Stats).is_some(), "the area's creature");
+        assert_eq!(layer.find(other, Kind::Stats), None, "another area's");
+    }
+
+    /// 0x0070D36B-0x0070D395 into slot 0x1A8 (0x0070D3E8-0x0070D3F2): the highlight key's `IsDown` is the marker's force
+    /// argument: held, an unhovered, untargeted creature has its plate; released, it has none.
+    #[test]
+    fn update_interaction_markers_0x0070d340_the_highlight_key_forces_the_creatures_plate() {
+        let (h, c) = marker_host();
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, false, None, &Choices::default());
+        assert_eq!(layer.find(c, Kind::Stats), None, "released");
+        layer.markers(&h, true, None, &Choices::default());
+        assert!(layer.find(c, Kind::Stats).is_some(), "held");
+    }
+
+    /// 0x0070D3DD-0x0070D3E4: an id that names no object is passed over and the walk goes on to the next.
+    #[test]
+    fn update_interaction_markers_0x0070d340_a_gone_object_is_passed_over() {
+        let (mut h, ids) = host(3);
+        let hero = h.w.hero();
+        h.w.get_mut(hero).unwrap().area = 1;
+        h.w.layout_origin = Some(Vec3::ZERO);
+        for &id in &ids {
+            crate::test_support::set_health(&mut h.w, id, 5.0);
+            h.w.get_mut(id).unwrap().creature.seen_by_party = true;
+        }
+        h.w.switch_mode(GameMode::Explore, true);
+        h.w.destroy(ids[1]);
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, true, None, &Choices::default());
+        assert!(layer.find(ids[0], Kind::Stats).is_some());
+        assert_eq!(layer.find(ids[1], Kind::Stats), None);
+        assert!(layer.find(ids[2], Kind::Stats).is_some(), "the walk goes on");
     }
 
     /// A host with one shown creature of area 1, tagged "npc", made a plot giver (+0x25A) and, by its tag in the journal's
