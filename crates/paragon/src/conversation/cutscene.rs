@@ -1704,6 +1704,17 @@ fn release(
             set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], active);
         }
     }
+    // `Actor::Reset` (0x007D8920) runs each action's Reset, a movie's (0x007CE920) its Stop (0x007CE880), started or not: the
+    // OnMovie ducking stopped once for each movie action; the player is closed with its cut (video.rs `play`).
+    for _ in playing
+        .cut
+        .actors
+        .iter()
+        .flat_map(|a| &a.actions)
+        .filter(|x| x.kind_type == PLAY_MOVIE)
+    {
+        rules::action_play_movie_stop(&mut world.0.interface.sounds, false);
+    }
     // `CutscenePlayer::Teardown` (0x007E10A0) calls `Actor::Reset` (0x007D8920) on every actor first; its look-at part is the look-at's own
     // system's (`ActorReset`), told whether the cut's conversation lists the actor (`FindConversationParticipant` 0x007CD250).
     for acted in &playing.actors {
@@ -2813,8 +2824,10 @@ fn update(
         sounds.write(CutsceneSound::StopAll);
         info!("cutscene {} skipped to {:.2} s", playing.name, playing.clock.t);
     }
-    // A movie that ran its length is stopped (ActionPlayMovie::Update 0x007CE85E).
-    if std::mem::take(&mut playing.movie_stopped) {
+    // A movie that ran its length is stopped (ActionPlayMovie::Update 0x007CE85E): its Stop (0x007CE880) stops the player
+    // and the OnMovie ducking.
+    if std::mem::take(&mut playing.movie_stopped) && rules::action_play_movie_stop(&mut world.0.interface.sounds, false)
+    {
         movies.skip_cut();
     }
     // Its movies (APBM) go to the player, its spoken lines (ASLN) to the voices.

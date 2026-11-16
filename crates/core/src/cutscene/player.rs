@@ -1099,6 +1099,23 @@ mod tests {
         assert!(started.is_empty());
     }
 
+    /// `ActionPlayMovie::Stop` (0x007CE880) clears the started byte (+0x44, 0x007CE909): after the stop at the length, a run
+    /// in the start window again (the clock back at the action's start) starts the movie again (Update's test at 0x007CE77C).
+    #[test]
+    fn action_play_movie_stop_0x007ce880_clears_the_started_byte_so_the_movie_can_start_again() {
+        let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
+        let mut started = HashSet::new();
+        starts(&actors, &[1.0], 0.9, 1.0, false, &mut started);
+        assert_eq!(
+            starts(&actors, &[3.0], 2.0, 3.0, false, &mut started),
+            [Started::MovieStopped(0, 0)]
+        );
+        assert_eq!(
+            starts(&actors, &[1.0], 0.9, 1.0, false, &mut started),
+            [Started::Movie(0, 0)]
+        );
+    }
+
     /// `ActionAnimateFace::Update` (0x007CE9A0): the face is asked for at each run in its first-run window until the host
     /// marks it begun.
     #[test]

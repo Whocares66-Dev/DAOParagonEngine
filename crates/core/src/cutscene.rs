@@ -1234,6 +1234,23 @@ pub fn movie_reset_acts(seeking: bool) -> bool {
     !seeking
 }
 
+/// `EC::Cutscene::Actor::ActionPlayMovie::Stop` (0x007CE880): outside the seeking state (the player's state 5, the JZ at
+/// 0x007CE8B6) the graphics' movie player is stopped (its slot +0x18, CALL at 0x007CE8CF: the host's player), the movie's
+/// ducking event is stopped (`ForScript_StopSound("audio_categories/ducking/OnMovie")`, CALL 0x005BA100 at 0x007CE8F3) and
+/// the action's started byte (+0x44) cleared (0x007CE909: [`player::starts`] takes the action out of its `started` at the
+/// length's stop; the teardown drops the set with the cut). It acts whether or not the action's movie started: run from
+/// `Update` at the movie's length (slot +0xC at 0x007CE867) and from `Reset` (0x007CE920) at the cut's teardown, on every
+/// movie action. Answers whether it acted, so the host stops its player.
+pub fn action_play_movie_stop(sounds: &mut Vec<crate::SoundRequest>, seeking: bool) -> bool {
+    if seeking {
+        return false;
+    }
+    sounds.push(crate::SoundRequest::Stop {
+        event: crate::audio::ON_MOVIE.into(),
+    }); // CALL 0x005BA100 at 0x007CE8F3
+    true
+}
+
 /// `EC::Cutscene::Actor::ActionChangeVisibility::Reset` (0x007D44D0), run by the action's destructor (0x007DBAE0): the
 /// visibility its actor is set back to (`Actor::SetVisible` 0x007D4220). With a creature mapped (`GetMappedCreature`
 /// 0x007CDD10: the actor's object id through `GetCreatureById` 0x005D58C0, which answers none for an object that is no
@@ -3607,5 +3624,47 @@ mod euler_tests {
     fn the_players_flag_gates_the_dispatch() {
         assert!(!dispatch_mapped_sounds(true, false));
         assert!(!dispatch_mapped_sounds(false, false));
+    }
+
+    fn stop_on_movie() -> crate::SoundRequest {
+        crate::SoundRequest::Stop {
+            event: crate::audio::ON_MOVIE.into(),
+        }
+    }
+
+    /// `ActionPlayMovie::Stop` (0x007CE880) outside the seeking state: `ForScript_StopSound("audio_categories/ducking/OnMovie")`
+    /// (CALL 0x005BA100 at 0x007CE8F3).
+    #[test]
+    fn action_play_movie_stop_0x007ce880_stops_the_on_movie_ducking() {
+        let mut sounds = Vec::new();
+        action_play_movie_stop(&mut sounds, false);
+        assert_eq!(sounds, [stop_on_movie()]);
+    }
+
+    /// `ActionPlayMovie::Stop` (0x007CE880) while the player seeks (state 5, the JZ at 0x007CE8B6): nothing at all, the
+    /// player's stop not asked.
+    #[test]
+    fn action_play_movie_stop_0x007ce880_does_nothing_while_seeking() {
+        let mut sounds = Vec::new();
+        assert!(!action_play_movie_stop(&mut sounds, true));
+        assert!(sounds.is_empty());
+    }
+
+    /// `ActionPlayMovie::Stop` (0x007CE880) outside the seeking state stops the graphics' movie player (slot +0x18, CALL at
+    /// 0x007CE8CF): the rule answers true for the host to stop its player.
+    #[test]
+    fn action_play_movie_stop_0x007ce880_asks_the_players_stop_outside_seeking() {
+        assert!(action_play_movie_stop(&mut Vec::new(), false));
+    }
+
+    /// `ActionPlayMovie::Stop` (0x007CE880) never reads the started byte (+0x44): the teardown's `Reset` (0x007CE920) on each
+    /// movie action, started or not, stops the ducking once for each; earlier requests are kept.
+    #[test]
+    fn action_play_movie_stop_0x007ce880_acts_for_each_call_started_or_not() {
+        let earlier = crate::SoundRequest::Stop { event: "a".into() };
+        let mut sounds = vec![earlier.clone()];
+        assert!(action_play_movie_stop(&mut sounds, false));
+        assert!(action_play_movie_stop(&mut sounds, false));
+        assert_eq!(sounds, [earlier, stop_on_movie(), stop_on_movie()]);
     }
 }
