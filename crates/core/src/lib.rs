@@ -343,6 +343,7 @@ pub use party::selection::{
     forget_stored_item, hero_template, is_object_in_member_room, load_from_savegame, member_rooms, order_stage_entries,
     party_picker_entries, raise_entry_events, rebuild_drag_selection, refresh_tint, select_adjacent_character,
     select_all_controllable, selection_filtered, set_opening_poses, set_selection_list, set_tint, take_money_changed,
+    update_selected_target_marker,
 };
 pub use party::{
     BAND_PERIOD, CYCLE_NEXT, CYCLE_PREVIOUS, GIFT_ITEM, ON_SELECT, PartyBar, PartyWritten, SELECTION_CLICK,

@@ -140,6 +140,27 @@ pub fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u3
     }
 }
 
+/// `GameModeExplore::UpdateSelectedTargetMarker` (0x00712700), each explore (and combat) update: where the
+/// [`common_attack_target`] is not the one marked before (the static `s_markedTargetId` 0x00C06798, `marked_target`,
+/// 0x007127D8), the new one, where it names a creature (`GetCreatureById` 0x005D58C0), has its cursor-targeted byte set
+/// (`SetCursorTargeted(1)` 0x006AAE00, +0xA10, 0x007127FE), then the old one, where it names a creature, has it cleared
+/// (0x0071280B), and the new is kept (0x00712810). The byte holds while no explore update runs.
+pub fn update_selected_target_marker(world: &mut World, data: Option<&dyn Data>) {
+    let target = common_attack_target(world, data);
+    let marked = world.interface.marked_target;
+    if marked == target {
+        return;
+    }
+    for (id, on) in [(target, true), (marked, false)] {
+        if let Some(c) = id.and_then(|id| world.get_mut(id))
+            && c.kind == crate::world::ObjectType::Creature
+        {
+            c.creature.cursor_targeted = on;
+        }
+    }
+    world.interface.marked_target = target;
+}
+
 /// The rooms the active members stand in, each once and none of -1 (`CCParty::GatherMemberRooms` 0x00635FD0; with its
 /// flag the exe first refreshes each member's room, the host's to do before asking). The room of an object is the
 /// host's ([`Data::object_rooms`]); the member's own is the first it answers.
@@ -732,6 +753,151 @@ mod tests {
         super::super::set_follower_state(&mut w, a, super::super::ACTIVE);
         super::super::set_follower_state(&mut w, b, super::super::ACTIVE);
         (w, hero, a, b)
+    }
+
+    /// A party of three with the hero and `a` selected, and two foes `x` and `y` in their area: (world, hero, a, b, x, y).
+    fn marker_party() -> (World, u32, u32, u32, u32, u32) {
+        let (mut w, hero, a, b) = party_of_three();
+        let here = w.get(hero).unwrap().area;
+        let x = w.add(ObjectType::Creature, "x", "", here, Vec3::ZERO);
+        let y = w.add(ObjectType::Creature, "y", "", here, Vec3::ZERO);
+        assert!(set_selection_list(&mut w, &[hero, a], true));
+        (w, hero, a, b, x, y)
+    }
+
+    fn attack(w: &mut World, member: u32, target: u32) {
+        w.get_mut(member).unwrap().creature.attack_target = Some(target);
+    }
+
+    fn marked(w: &World, c: u32) -> bool {
+        w.get(c).unwrap().creature.cursor_targeted
+    }
+
+    /// 0x007127FE, 0x00712810: every selected member attacking one creature sets its +0xA10 and keeps it as the marked id.
+    #[test]
+    fn update_selected_target_marker_0x00712700_marks_the_common_target() {
+        let (mut w, hero, a, _, x, y) = marker_party();
+        attack(&mut w, hero, x);
+        attack(&mut w, a, x);
+        update_selected_target_marker(&mut w, None);
+        assert!(marked(&w, x));
+        assert!(!marked(&w, y));
+        assert_eq!(w.interface.marked_target, Some(x));
+    }
+
+    /// 0x007127FE then 0x0071280B: a new common target is marked and the old one cleared.
+    #[test]
+    fn update_selected_target_marker_0x00712700_moves_the_mark_to_a_new_target() {
+        let (mut w, hero, a, _, x, y) = marker_party();
+        attack(&mut w, hero, x);
+        attack(&mut w, a, x);
+        update_selected_target_marker(&mut w, None);
+        attack(&mut w, hero, y);
+        attack(&mut w, a, y);
+        update_selected_target_marker(&mut w, None);
+        assert!(marked(&w, y));
+        assert!(!marked(&w, x));
+        assert_eq!(w.interface.marked_target, Some(y));
+    }
+
+    /// 0x007127BA (the targets differ), 0x00712775 (no one selected): the common target is -1, the old mark is cleared and
+    /// none is set.
+    #[test]
+    fn update_selected_target_marker_0x00712700_differing_targets_or_no_selection_clear_the_mark() {
+        let (mut w, hero, a, _, x, y) = marker_party();
+        attack(&mut w, hero, x);
+        attack(&mut w, a, x);
+        update_selected_target_marker(&mut w, None);
+        attack(&mut w, a, y);
+        update_selected_target_marker(&mut w, None);
+        assert!(!marked(&w, x) && !marked(&w, y), "they differ");
+        assert_eq!(w.interface.marked_target, None);
+
+        attack(&mut w, a, x);
+        update_selected_target_marker(&mut w, None);
+        assert!(marked(&w, x), "fixture: marked again");
+        w.party_state.selection.clear();
+        update_selected_target_marker(&mut w, None);
+        assert!(!marked(&w, x), "no one selected");
+        assert_eq!(w.interface.marked_target, None);
+    }
+
+    /// `AttackTarget` (0x0070B980): a dead member's target is -1, which breaks the agreement.
+    #[test]
+    fn update_selected_target_marker_0x00712700_a_dead_members_target_is_none() {
+        let (mut w, hero, a, _, x, _) = marker_party();
+        attack(&mut w, hero, x);
+        attack(&mut w, a, x);
+        crate::test_support::set_health(&mut w, a, 0.0);
+        update_selected_target_marker(&mut w, None);
+        assert!(!marked(&w, x));
+        assert_eq!(w.interface.marked_target, None);
+    }
+
+    /// `GetSelectionFiltered(MARKER_FILTER)` (0x00712750): a member whose effects carry the flag is left out, so the rest's
+    /// target is marked though it attacks another.
+    #[test]
+    fn update_selected_target_marker_0x00712700_a_filtered_member_is_left_out() {
+        let (mut w, hero, a, _, x, y) = marker_party();
+        attack(&mut w, hero, x);
+        attack(&mut w, a, y);
+        update_selected_target_marker(&mut w, None);
+        assert!(!marked(&w, x), "fixture: they differ");
+        w.get_mut(a).unwrap().effects.push(crate::EffectData {
+            flags: MARKER_FILTER,
+            ..crate::EffectData::default()
+        });
+        update_selected_target_marker(&mut w, None);
+        assert!(marked(&w, x));
+        assert!(!marked(&w, y));
+    }
+
+    /// 0x007127DA: the target already marked writes nothing, so a byte cleared elsewhere stays clear.
+    #[test]
+    fn update_selected_target_marker_0x00712700_the_same_target_writes_nothing() {
+        let (mut w, hero, a, _, x, _) = marker_party();
+        attack(&mut w, hero, x);
+        attack(&mut w, a, x);
+        update_selected_target_marker(&mut w, None);
+        w.get_mut(x).unwrap().creature.cursor_targeted = false;
+        update_selected_target_marker(&mut w, None);
+        assert!(!marked(&w, x));
+        assert_eq!(w.interface.marked_target, Some(x));
+    }
+
+    /// 0x007127F8 (`GetCreatureById` null): a placeable target sets no byte but is kept as the marked id, the creature
+    /// before cleared; back to that creature, it is marked again.
+    #[test]
+    fn update_selected_target_marker_0x00712700_a_placeable_target_is_kept_but_not_marked() {
+        let (mut w, hero, a, _, x, _) = marker_party();
+        let here = w.get(hero).unwrap().area;
+        let chest = w.add(ObjectType::Placeable, "chest", "", here, Vec3::ZERO);
+        attack(&mut w, hero, x);
+        attack(&mut w, a, x);
+        update_selected_target_marker(&mut w, None);
+        attack(&mut w, hero, chest);
+        attack(&mut w, a, chest);
+        update_selected_target_marker(&mut w, None);
+        assert!(!marked(&w, x));
+        assert!(!marked(&w, chest));
+        assert_eq!(w.interface.marked_target, Some(chest));
+        attack(&mut w, hero, x);
+        attack(&mut w, a, x);
+        update_selected_target_marker(&mut w, None);
+        assert!(marked(&w, x));
+    }
+
+    /// The byte is written only by the update (0x007127FE, 0x0071280B): between updates it holds, though the targets change.
+    #[test]
+    fn update_selected_target_marker_0x00712700_the_mark_holds_between_updates() {
+        let (mut w, hero, a, _, x, y) = marker_party();
+        attack(&mut w, hero, x);
+        attack(&mut w, a, x);
+        update_selected_target_marker(&mut w, None);
+        attack(&mut w, hero, y);
+        attack(&mut w, a, y);
+        assert!(marked(&w, x));
+        assert!(!marked(&w, y));
     }
 
     /// A box select replaces the whole selection in the order given, and a list naming something that is no creature

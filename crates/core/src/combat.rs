@@ -215,6 +215,11 @@ pub struct CreatureData {
     /// (`UpdatePerception` 0x006B89B0, 0x006B8C2F), and at the creature's making (`InitMembers` 0x006B4070, 0x006B4163). The
     /// selection ring of a creature not in the party waits for it (`UpdateSelectionRing` 0x006AAC50).
     pub seen_by_party: bool,
+    /// The byte at creature +0xA10, the cursor-targeted flag (`CCCreature::SetCursorTargeted` 0x006AAE00): set on the party's
+    /// common attack target and cleared on the one before by `UpdateSelectedTargetMarker` (0x00712700,
+    /// [`crate::party::selection::update_selected_target_marker`]); it holds between the explore updates. Its stats floaty
+    /// (0x006A52CA) and its selection ring (0x006AAD8A) read it.
+    pub cursor_targeted: bool,
     /// Those perceived whose hostility a change of group or of group hostility may have changed,
     /// to be announced again at the next perception update (the exe's pending list, +0xC28:
     /// DAOLib dev/script_commands/reaction.md).

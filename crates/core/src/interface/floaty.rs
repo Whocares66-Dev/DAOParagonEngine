@@ -981,9 +981,6 @@ impl FloatyLayer {
         // frame's area may stand on the hero's where none is controlled; the markers do not.
         let controlled_area = w.get(crate::party::controlled(w)).map(|c| c.area);
         let explore = w.interface.game_mode.is_explore_or_combat() && controlled_area.is_some();
-        // The party's common attack target (`UpdateSelectedTargetMarker` 0x00712700): the selection without the members the 0x80
-        // effects flag bars, a dead member's counting as none.
-        let target = crate::common_attack_target(w, f.data());
         let eye = f.eye();
         let plot_assist = options.plot_assist;
         if self.plot_area != f.area() {
@@ -1005,7 +1002,8 @@ impl FloatyLayer {
                         // `CCCreature::UpdateInteractionMarker` (0x006A52C0): its tests, which core holds.
                         let party = f.members().contains(&id);
                         crate::floaty_stats::creature_stats_floaty(crate::floaty_stats::StatsInputs {
-                            target: target == Some(id),     // +0xA10, 0x006A52CA
+                            // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
+                            target: o.creature.cursor_targeted,
                             hover: highlighted == Some(id), // +0x42D, 0x006A52D3
                             force: highlight_key, // the highlight key's `IsDown`, the call's argument (0x0070D340), 0x006A52DA
                             active: o.is_active(), // slot 0x6C and +0x421, 0x006A52EE

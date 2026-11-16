@@ -92,10 +92,6 @@ pub(crate) fn selection_rings(
         );
     let members = paragon_core::party_members(w);
     let controlled = paragon_core::controlled(w);
-    let target = paragon_core::common_attack_target(
-        w,
-        Some(&crate::scripting::install_data::InstallData::new(&install.0, None)),
-    );
     let controlled_has_ability = w
         .get(controlled)
         .is_some_and(|c| c.abilities.contains(&selection_ring::ABILITY));
@@ -124,8 +120,8 @@ pub(crate) fn selection_rings(
             hostile: paragon_core::is_hostile(w, object.0),
             in_combat: o.state.get("combat_state").copied().unwrap_or(0) == 1,
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
-            // (0x00712700): the party's common attack target, the id it keeps in its static 0x00C06798 (0x007127D3, 0x00712810).
-            targeted: target == Some(object.0),
+            // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on the one before.
+            targeted: o.creature.cursor_targeted,
             controlled_has_ability,
         };
         // The callers of `UpdateSelectionRing` (EFFECTS.md): the creature's update (`AIUpdate` 0x006BD4D0, 0x006BD6C7: one

@@ -268,7 +268,9 @@ impl Plugin for FloatyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Layer>()
             .insert_resource(crate::ui::FloatyLayerPlayed)
-            .add_systems(Update, update.in_set(FloatyUpdate));
+            // The markers read what the explore update set (`UpdateSelectedTargetMarker` 0x00712700 at 0x007130B5, before
+            // `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC).
+            .add_systems(Update, update.in_set(FloatyUpdate).after(crate::frame::ModeUpdateSet));
     }
 }
 
