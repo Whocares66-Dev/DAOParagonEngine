@@ -3468,6 +3468,44 @@ mod tests {
         assert_eq!(move_henchman_actors_to_end(&tags), [2, 1, 0]);
     }
 
+    /// `MoveCrustActorsToEnd` (0x007D80A0): each actor with a crust parent (+0x508 not -1, 0x007D80EA) is pushed to the end
+    /// (0x007D8113) and removed from its slot (0x007D811B), so they all come after the rest, in the order they had.
+    #[test]
+    fn move_crust_actors_to_end_0x007d80a0_puts_crust_actors_after_the_rest() {
+        assert_eq!(move_crust_actors_to_end(&[true, false, true, false]), [1, 3, 0, 2]);
+        assert_eq!(
+            move_crust_actors_to_end(&[false, false]),
+            [0, 1],
+            "no crust actor, nothing moves"
+        );
+        assert_eq!(
+            move_crust_actors_to_end(&[true, true]),
+            [0, 1],
+            "all crust, their order kept"
+        );
+        assert_eq!(move_crust_actors_to_end(&[]), [] as [usize; 0]);
+    }
+
+    /// 0x007D8123: after a removal the index steps back, so the actor moved up into the slot is checked too; crust actors side
+    /// by side all go, and the others keep their order.
+    #[test]
+    fn move_crust_actors_to_end_0x007d80a0_keeps_the_others_in_order() {
+        assert_eq!(
+            move_crust_actors_to_end(&[false, true, true, false, false]),
+            [0, 3, 4, 1, 2]
+        );
+    }
+
+    /// CutscenePlayer::Update (0x007E3D30) runs `MoveCrustActorsToEnd` (0x007E3DDF) over the list `MoveHenchmanActorsToEnd`
+    /// (0x007E3DD8) left: a crust henchman goes after the henchmen without one, and the henchmen keep their number order.
+    #[test]
+    fn move_crust_actors_to_end_0x007d80a0_runs_over_the_henchman_order() {
+        let tags: Vec<String> = ["HENCHMAN 1", "a", "HENCHMAN 3", "HENCHMAN 2", "b"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(bind_order(&tags, &[true, false, false, false, true]), [1, 3, 2, 4, 0]);
+    }
+
     /// `HasHeadtrackingAction` (0x007D09C0): any action of kind 28 (0x007D0A10), first, last or among others, is a head tracking.
     #[test]
     fn has_headtracking_action_finds_one_anywhere_in_the_list() {
