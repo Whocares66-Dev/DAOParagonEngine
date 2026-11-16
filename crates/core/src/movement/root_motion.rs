@@ -1017,6 +1017,27 @@ mod tests {
         assert!(same_turn(motion.frame, motion.base), "{:?}", motion.frame);
     }
 
+    /// `RootMotion::SetYawScale` (0x00A65D10) stores only the scale (+0x38) and the frame (+0x20): the base (+0x10) stays the
+    /// yaw of the orientation `Start` (0x00A65BD0) gave it, in the base's branch and in the clip's alike.
+    #[test]
+    fn set_yaw_scale_0x00a65d10_leaves_the_base() {
+        let started = Quat::from_yaw_pitch_roll((-Vec3::X).to_angle(), 0.0, 0.0);
+        for scale in [1.0, 2.0, f32::NAN] {
+            let motion = RootMotion::start(quarter_turn(), Vec3::ZERO, -Vec3::X, 1.0, scale, 1.0);
+            assert_eq!(motion.base, started, "scale {scale}");
+        }
+    }
+
+    /// `RootMotion::SetYawScale` (0x00A65D10, the `JNZ` at 0x00A65D40 not taken): a scale past the epsilon of 1, however near,
+    /// takes the clip's branch: the frame is no longer the base where the clip turns.
+    #[test]
+    fn set_yaw_scale_0x00a65d10_turns_the_frame_past_the_epsilon_of_one() {
+        let motion = RootMotion::start(quarter_turn(), Vec3::ZERO, -Vec3::X, 1.0, 1.01, 1.0);
+        assert_ne!(motion.frame, motion.base);
+        let added = Quat::from_yaw_pitch_roll(90.0 * (1.01 - 1.0), 0.0, 0.0);
+        assert!(same_turn(motion.frame, added * motion.base), "{:?}", motion.frame);
+    }
+
     /// `RootMotion::AddRotation` (0x00A65E60, `Multiply` 0x004CB640 at 0x00A65E76 of (turn, base)): the base becomes the turn
     /// times the base; a clip with no turn, begun facing -x, turned a quarter left, has its base face -y.
     #[test]
