@@ -1247,4 +1247,82 @@ mod tests {
             .expect("the placeable's box");
         assert_eq!((prop_hit.prop, prop_hit.sound), (Some(prop), 4));
     }
+
+    /// A sphere of radius 1 per centre, each a tree of its own (static shapes of the trees' mask).
+    fn spheres(scene: &mut Collision, centres: &[[f32; 3]]) {
+        let trees: Vec<TreeActor> = centres
+            .iter()
+            .map(|&at| tree(vec![object(0, [0.0; 3], [1.0, 0.0, 0.0], [0.0; 3])], at, 0.0, 1.0))
+            .collect();
+        assert_eq!(scene.add_trees(&trees), centres.len());
+    }
+
+    /// `PhysicsScene::RaycastAllRay` 0x0082E830 puts the caller's mask into the first word of the scene's groups mask
+    /// (0x0082E8F4, the other words 0) under the AND filter (`PushFilter` 0x0082E904): a shape is reported when its
+    /// bits share a bit with the mask, and not when they share none, though it lies across the ray.
+    #[test]
+    fn raycast_all_ray_reports_only_the_shapes_whose_bits_share_one_with_the_mask() {
+        let mut scene = Collision::new();
+        spheres(&mut scene, &[[10.0, 0.0, 0.0]]);
+        let prop = placeable(
+            &mut scene,
+            &[box_part(PLACEABLES, [0.0; 3], [1.0; 3])],
+            [20.0, 0.0, 0.0],
+            UNTURNED,
+        );
+        let cast = |mask| scene.cast_all_front([0.0; 3], [40.0, 0.0, 0.0], mask, 8);
+
+        let trees = cast(STATIC_GEOMETRY);
+        assert_eq!(trees.len(), 1, "only the tree has 0x20: {trees:?}");
+        assert_eq!((trees[0].prop, trees[0].bits0), (None, TREE_MASK));
+        let props = cast(PLACEABLES);
+        assert_eq!(props.len(), 1, "only the placeable has 0x4: {props:?}");
+        assert_eq!(props[0].prop, Some(prop));
+        assert_eq!(cast(STATIC_GEOMETRY | PLACEABLES).len(), 2);
+        assert!(
+            cast(CREATURES).is_empty(),
+            "a mask neither shares a bit with meets nothing"
+        );
+    }
+
+    /// `PhysicsScene::RaycastAllRay` 0x0082E830 asks for shapesType 3 (static and dynamic, 0x0082E931) in every group
+    /// (-1, 0x0082E92F): one ray reports the level's static box and a placeable's shape both.
+    #[test]
+    fn raycast_all_ray_reports_the_levels_shapes_and_the_placeables_both() {
+        let mut scene = level(None);
+        let prop = placeable(
+            &mut scene,
+            &[box_part(PLACEABLES, [0.0; 3], [1.0; 3])],
+            [10.0, 0.0, 0.0],
+            UNTURNED,
+        );
+        let hits = scene.cast_all_front([-20.0, 0.0, 0.0], [40.0, 0.0, 0.0], STATIC_GEOMETRY | PLACEABLES, 8);
+        let mut owners: Vec<Option<u32>> = hits.iter().map(|h| h.prop).collect();
+        owners.sort();
+        assert_eq!(owners, vec![None, Some(prop)], "{hits:?}");
+    }
+
+    /// `PhysicsScene::RaycastAllRay` 0x0082E830 casts from the origin along the direction with maxDist FLT_MAX (the
+    /// float at 0x00AF0D18, 0x0082E913): a shape tens of kilometres out is still reported, and one behind the origin
+    /// is not.
+    #[test]
+    fn raycast_all_ray_reaches_far_ahead_and_not_behind() {
+        let mut scene = Collision::new();
+        spheres(&mut scene, &[[-10.0, 0.0, 0.0], [50_000.0, 0.0, 0.0]]);
+        let hits = scene.cast_all_front([0.0; 3], [100_000.0, 0.0, 0.0], TREE_MASK, 8);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!((hits[0].point[0] - 49_999.0).abs() < 1.0, "the far sphere: {hits:?}");
+    }
+
+    /// `PhysicsScene::RaycastAllRay` 0x0082E830 is raycastAllShapes (scene slot 0x1B8, 0x0082E93D): every shape the
+    /// ray meets under the mask is reported, not only the nearest.
+    #[test]
+    fn raycast_all_ray_reports_every_shape_the_ray_meets() {
+        let mut scene = Collision::new();
+        spheres(&mut scene, &[[10.0, 0.0, 0.0], [20.0, 0.0, 0.0], [30.0, 0.0, 0.0]]);
+        let hits = scene.cast_all_front([0.0; 3], [40.0, 0.0, 0.0], TREE_MASK, 8);
+        let mut met: Vec<f32> = hits.iter().map(|h| h.point[0].round()).collect();
+        met.sort_by(f32::total_cmp);
+        assert_eq!(met, vec![9.0, 19.0, 29.0], "{hits:?}");
+    }
 }
