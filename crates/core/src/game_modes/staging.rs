@@ -379,16 +379,6 @@ pub fn turn_step(angle: f32, dt: f32) -> f32 {
     angle.clamp(-most, most)
 }
 
-/// The degrees the owner of a conversation still has to turn when its line's cut binds it, after the creature updates (`dt`
-/// seconds each) that ran between `BeginConversation` (0x006913E0: `SetDesiredFacing` 0x00A638B0, state 4) and the bind, which
-/// `HardStop`s its controller (`BindLookAt` 0x007F2460 -> `MovementController::HardStop` 0x00A63AF0 -> `SetState(0)`) and
-/// so ends the turn where it stands. `GameModeController::Update` (0x00641F90) switches the mode, updates the world's creatures
-/// and only then the mode, whose update binds the cut's actors (`CutscenePlayer::Update` 0x007E3D30, state 1), so at least
-/// one creature update comes first. A line with no cut binds no one: the turn goes on to its end.
-pub fn turn_left_at_bind(angle: f32, updates: &[f32]) -> f32 {
-    updates.iter().fold(angle, |left, &dt| left - turn_step(left, dt))
-}
-
 /// The area's stage entry a line's cut stands on: of those with the line's name, the nearest to the party leader in xy, the z
 /// term zeroed (`CCArea::FindNearestNamedEntry` 0x0067CDD0, `fldz; fmul` at 0x0067CEB6). The leader is the party's +0x1E8
 /// (`SetStageByTag` 0x007D2AA0), not the hero. The distance is the rounded one [`distance_2d`] measures (the squares summed
@@ -1175,23 +1165,6 @@ mod tests {
         // Entry 1 is 5 m away on the flat (50 m up, which does not count); entry 2 is 6.
         assert_eq!(nearest_entry_xy(&entries, Vec3::ZERO), Some(1));
         assert_eq!(nearest_entry_xy(&[], Vec3::ZERO), None);
-    }
-
-    /// 0x00A63B20 and 0x007F2460: in the running game (Redcliffe, Ladder/Slot_11) Alistair's 43 degree turn was left at 3.4 degrees
-    /// done when his line's cut bound him (one creature update of 6.3 ms: 3.40), and Murdock's 19.7 degrees was done (an update
-    /// of 41 ms or more); a bind ends the turn, a line with no cut lets it finish.
-    #[test]
-    fn the_owners_turn_is_cut_short_by_a_binding_cut() {
-        let done = |angle: f32, updates: &[f32]| angle - turn_left_at_bind(angle, updates);
-        assert!((done(43.0, &[0.0063]) - 3.4).abs() < 0.05);
-        assert!(turn_left_at_bind(19.66, &[0.045]).abs() < 1e-4);
-        // Sign kept, never past the angle.
-        assert!((turn_step(-43.0, 0.0063) + 3.4).abs() < 0.05);
-        assert_eq!(turn_step(-1.0, 1.0), -1.0);
-        // No update between the entry and the bind, no turn.
-        assert_eq!(turn_left_at_bind(43.0, &[]), 43.0);
-        // Many short updates finish it (a line with no cut binds no one).
-        assert!(turn_left_at_bind(43.0, &[0.016; 20]).abs() < 1e-4);
     }
 
     /// The rig's pose in the running game for a no-cut line (Murdock speaking, the hero 1.45 m off, Redcliffe, 16:9): Murdock's
