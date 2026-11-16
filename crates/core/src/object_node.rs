@@ -108,7 +108,7 @@ pub const TINT_CHANNEL_CAP: f32 = 0.98;
 ///
 /// Left: 0x0055A993-0x0055A9C7, the parameter's name built once into a static `wstring` (with its `atexit`); the
 /// cookie and the exception frame; the answer in AL (1 with a material instance 0x0055AA1E, 0 without 0x0055AA33),
-/// which `ApplyTintColor` does not read (0x0054530A to 0x0054530C).
+/// which `ApplyTintColor` discards: its `CALL EAX` at 0x0054530A is followed by `ADD ESI, 1` at 0x0054530C.
 pub fn set_tint_color(tint: &mut [f32; 4]) {
     for channel in &mut tint[..3] {
         if *channel >= 1.0 {
