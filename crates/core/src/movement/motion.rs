@@ -113,6 +113,34 @@ pub fn update_motion_weights(
     weights
 }
 
+/// `MovementAnimController::ComputeRunLean` (0x00A6A9A0): the lean of the run's turn, asked of the lean controller
+/// ([`Lean::update`], `LeanController::Update` 0x00A6DEE0, which decays it, `Decay` 0x00A6DDC0, where it answers 0 with a
+/// lean left: 0x00A6AA2A..0x00A6AA45) only out of combat (+0x6C), with both run lean clips in the current tree
+/// (`HasAnimationById` of rows 0x42 and 0x41; `lean_clips`), at the run speed (`IsRunSpeed` 0x00A69C70 of the speed the
+/// animation is given) and with neither strafe bit (0x10, 0x20). Else 0, the controller left as it was: its heading and lean
+/// are not touched.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_run_lean(
+    lean: &mut Lean,
+    lean_clips: bool,
+    combat: bool,
+    flags: &crate::movement::MoveFlags,
+    speed: f32,
+    run_speed: f32,
+    dt: f32,
+    heading: Vec2,
+) -> f32 {
+    if combat
+        || !lean_clips
+        || !crate::movement::is_run_speed(speed, run_speed)
+        || flags.strafe_left
+        || flags.strafe_right
+    {
+        return 0.0;
+    }
+    lean.update(dt, heading)
+}
+
 /// The motion class (`ComputeMotionClass`, 0x00A6A7E0), what the controller's moving is called: backward 3; forward
 /// running (the blend above 0.5, 0x00AE7104) 1, else walking 2; neither, 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -433,6 +461,131 @@ mod tests {
             let ahead = update_motion_weights(&flags(true, false, false, false), combat, 1.0, 1.5, 4.0, || 0.0);
             assert_eq!((ahead.walk_forward_group, ahead.walk_backward_group), (1.0, 0.0));
         }
+    }
+
+    /// The frame's time in seconds for the run lean tests (20 ms) and the run speed.
+    const LEAN_DT: f32 = 0.02;
+    const LEAN_RUN: f32 = 4.0;
+
+    /// The heading turned by `angle` radians counter-clockwise (a left turn) from +y.
+    fn heading_at(angle: f32) -> Vec2 {
+        Vec2::new(-angle.sin(), angle.cos())
+    }
+
+    /// `ComputeRunLean` (0x00A6A9A0) for a forward run with `turn` flags, out of combat with both clips at the run speed
+    /// unless said.
+    fn run_lean(lean: &mut Lean, flags: &MoveFlags, combat: bool, clips: bool, speed: f32, heading: Vec2) -> f32 {
+        compute_run_lean(lean, clips, combat, flags, speed, LEAN_RUN, LEAN_DT, heading)
+    }
+
+    /// A lean controller that has seen +y and then a left turn of 0.01 radian: a lean under way.
+    fn leaning() -> Lean {
+        let mut lean = Lean::default();
+        let f = flags(true, false, true, false);
+        run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.0));
+        assert!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.01)) < 0.0);
+        lean
+    }
+
+    /// 0x00A6A9B4: in combat 0, the controller untouched.
+    #[test]
+    fn compute_run_lean_in_combat_is_zero_and_leaves_the_controller() {
+        let mut lean = leaning();
+        let before = lean;
+        let f = flags(true, false, true, false);
+        assert_eq!(run_lean(&mut lean, &f, true, true, LEAN_RUN, heading_at(0.03)), 0.0);
+        assert_eq!(lean, before);
+    }
+
+    /// 0x00A6A9CA, 0x00A6A9E3: without both lean clips 0, the controller untouched.
+    #[test]
+    fn compute_run_lean_without_the_lean_clips_is_zero_and_leaves_the_controller() {
+        let mut lean = leaning();
+        let before = lean;
+        let f = flags(true, false, true, false);
+        assert_eq!(run_lean(&mut lean, &f, false, false, LEAN_RUN, heading_at(0.03)), 0.0);
+        assert_eq!(lean, before);
+    }
+
+    /// 0x00A6A9F6: below the run speed (and a NaN speed) 0, the controller untouched.
+    #[test]
+    fn compute_run_lean_below_the_run_speed_is_zero_and_leaves_the_controller() {
+        let f = flags(true, false, true, false);
+        for speed in [2.0, f32::NAN] {
+            let mut lean = leaning();
+            let before = lean;
+            assert_eq!(run_lean(&mut lean, &f, false, true, speed, heading_at(0.03)), 0.0);
+            assert_eq!(lean, before);
+        }
+    }
+
+    /// 0x00A6AA04, 0x00A6AA0C: either strafe bit 0, the controller untouched.
+    #[test]
+    fn compute_run_lean_with_a_strafe_bit_is_zero_and_leaves_the_controller() {
+        for (left, right) in [(true, false), (false, true)] {
+            let mut f = flags(true, false, true, false);
+            f.strafe_left = left;
+            f.strafe_right = right;
+            let mut lean = leaning();
+            let before = lean;
+            assert_eq!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.03)), 0.0);
+            assert_eq!(lean, before);
+        }
+    }
+
+    /// 0x00A6AA21: past the gates, the controller's Update: a left turn leans negative, a right one positive, the first
+    /// step the frame's seconds.
+    #[test]
+    fn compute_run_lean_answers_the_update_signed_by_the_turn() {
+        let f = flags(true, false, true, false);
+        for (turn, sign) in [(0.01f32, -1.0f32), (-0.01, 1.0)] {
+            let mut lean = Lean::default();
+            run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.0));
+            let got = run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(turn));
+            assert!((got - sign * LEAN_DT).abs() < 1e-6, "{got}");
+        }
+    }
+
+    /// 0x00A6AA2A..0x00A6AA4E: Update's 0 with a lean left is the decay's answer, toward 0.
+    #[test]
+    fn compute_run_lean_decays_a_lean_on_a_frame_with_no_turn() {
+        let f = flags(true, false, true, false);
+        let mut lean = Lean::default();
+        let mut heading = 0.0;
+        run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(heading));
+        // Four left turns of 0.01 radian: steps 0.02, 0.03, 0.04 (the cap, 0.002 a ms), 0.04: lean -0.13, step 0.04.
+        let mut last = 0.0;
+        for _ in 0..4 {
+            heading += 0.01;
+            last = run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(heading));
+        }
+        assert!((last + 0.13).abs() < 1e-5, "{last}");
+        // Held: the decay's step 0.04 x 1.5 toward 0.
+        let decayed = run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(heading));
+        assert!((decayed + 0.07).abs() < 1e-5, "{decayed}");
+    }
+
+    /// 0x00A6AA3F: Update's 0 with no lean is 0, no decay: a first heading only records it.
+    #[test]
+    fn compute_run_lean_first_heading_is_zero_and_recorded() {
+        let f = flags(true, false, true, false);
+        let mut lean = Lean::default();
+        assert_eq!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.0)), 0.0);
+        assert_eq!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.0)), 0.0);
+        // Recorded: a turn from it leans.
+        assert!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.01)) < 0.0);
+    }
+
+    /// A frame the gates fail keeps the old heading: the next asked frame's turn is from it.
+    #[test]
+    fn compute_run_lean_unasked_frames_keep_the_old_heading() {
+        let f = flags(true, false, true, false);
+        let mut lean = Lean::default();
+        run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.0));
+        // Turned while walking: not asked.
+        assert_eq!(run_lean(&mut lean, &f, false, true, 2.0, heading_at(0.01)), 0.0);
+        // Back at the run, the heading held since: a turn from +y.
+        assert!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.01)) < 0.0);
     }
 
     /// `ComputeMotionClass` (0x00A6A7E0) as the exe runs it: the move flags, then `ComputeRunBlend` of the anim speed

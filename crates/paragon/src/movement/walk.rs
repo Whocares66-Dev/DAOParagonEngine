@@ -22,8 +22,8 @@ use paragon_core::movement::transition::{
 };
 use paragon_core::movement::walkgrid::WalkGrid;
 use paragon_core::movement::{
-    FollowPathInput, Motion, MoveShare, aim_along_path, compute_move_flags, controller_ms, follow_path, is_run_speed,
-    move_rate, ms_seconds, step_length, step_position,
+    FollowPathInput, Motion, MoveShare, aim_along_path, compute_move_flags, controller_ms, follow_path, move_rate,
+    ms_seconds, step_length, step_position,
 };
 use std::sync::{Arc, RwLock};
 
@@ -1530,12 +1530,13 @@ fn walk(
             // `UpdateMotionWeights` (0x00A6B7A0, `paragon_core::movement::motion::update_motion_weights`): `paramRun` the run blend of
             // the speed and the flags (0 while backward); for a forward move out of combat `walkf` and `runf` 1 - |lean| and the
             // lean's sides, each set by name beside `paramRun` (Paragon's shares weigh the lean's by the run's weight).
-            // `ComputeRunLean` (0x00A6A9A0) answers with the lean controller only with both lean clips at the run speed (`IsRunSpeed` 0x00A69C70
-            // of the animation's speed, the slope's cut included), else 0; the lean is also reset on entering idle and stop
-            // (EnterIdle 0x00A6ABF0, 0x00A6AD50).
-            let lean_asked = walker.run_lean.is_some() && is_run_speed(anim_speed, walker.run_speed);
+            // `ComputeRunLean` (0x00A6A9A0, core's `compute_run_lean`) answers with the lean controller only out of combat, with
+            // both lean clips, at the run speed (`IsRunSpeed` 0x00A69C70 of the animation's speed, the slope's cut included) and
+            // with no strafe bit, else 0; the lean is also reset on entering idle and stop (EnterIdle 0x00A6ABF0, 0x00A6AD50).
+            let lean_clips = walker.run_lean.is_some();
             let (walk_speed, run_speed) = (walker.walk_speed, walker.run_speed);
             let heading = walker.orientation.xy();
+            let lean = &mut walker.lean;
             let set = paragon_core::movement::motion::update_motion_weights(
                 &flags,
                 combat,
@@ -1543,11 +1544,9 @@ fn walk(
                 walk_speed,
                 run_speed,
                 || {
-                    if lean_asked {
-                        walker.lean.update(dt, heading)
-                    } else {
-                        0.0
-                    }
+                    paragon_core::movement::motion::compute_run_lean(
+                        lean, lean_clips, combat, &flags, anim_speed, run_speed, dt, heading,
+                    )
                 },
             );
             if set.reset_lean {
