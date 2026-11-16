@@ -833,6 +833,88 @@ mod tests {
         assert_eq!(list.release(1).map(|r| r.ambient), Some(-1));
     }
 
+    /// ReleaseAllParticipants(false) (0x007F0870) hands every record to ReleaseParticipant (0x007F0911) in list order: the
+    /// bound ones released in that order, an unbound one left as it was.
+    #[test]
+    fn release_all_participants_releases_every_bound_record_in_list_order() {
+        let mut list = Participants::default();
+        assert!(list.bind_participant(3));
+        list.add_participant(1);
+        assert!(list.bind_participant(2));
+        list.set_ambient(2, 4);
+        let released = list.release_all(false);
+        assert_eq!(ids(&released), [3, 2]);
+        assert_eq!(released[1].ambient, 4);
+        assert!(!list.is_bound(3) && !list.is_bound(2));
+        // 1 was not released: it is still unmarked.
+        assert_eq!(list.remove_marked(), (Vec::new(), vec![3, 2]));
+        assert_eq!(list.ids(), [1]);
+    }
+
+    /// ReleaseAllParticipants(true) skips a record whose +5 is 0 (JZ at 0x007F08DD): only the marked bound ones are released,
+    /// the unmarked one stays bound.
+    #[test]
+    fn release_all_participants_only_marked_skips_the_unmarked() {
+        let mut list = Participants::default();
+        for id in [1, 2, 3] {
+            assert!(list.bind_participant(id));
+        }
+        list.mark(3);
+        list.mark(1);
+        assert_eq!(ids(&list.release_all(true)), [1, 3]);
+        assert!(list.is_bound(2));
+        assert!(!list.is_bound(1) && !list.is_bound(3));
+    }
+
+    /// No record is erased by ReleaseAllParticipants: the released stay listed (so still frozen), unbound and marked.
+    #[test]
+    fn release_all_participants_erases_no_record() {
+        let mut world = crate::World::default();
+        let a = world.add(crate::ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+        let b = world.add(crate::ObjectType::Creature, "b", "b", 0, Vec3::ZERO);
+        let mut list = Participants::default();
+        admit(&mut world, &mut list, a);
+        admit(&mut world, &mut list, b);
+        assert!(list.bind_participant(a));
+        assert!(list.bind_participant(b));
+        release_effects(&mut world, &mut Told::default(), &list.release_all(false));
+        assert_eq!(list.ids(), [a, b]);
+        assert!(
+            world.frozen.contains(&a) && world.frozen.contains(&b),
+            "listed, so still frozen"
+        );
+        assert_eq!(list.remove_marked().1, [a, b], "both marked");
+    }
+
+    /// Every record the first call released is unbound, so ReleaseParticipant skips it: a second call releases nothing.
+    #[test]
+    fn release_all_participants_twice_releases_nothing_more() {
+        let mut list = Participants::default();
+        for id in [1, 2] {
+            assert!(list.bind_participant(id));
+        }
+        assert_eq!(ids(&list.release_all(false)), [1, 2]);
+        assert!(list.release_all(false).is_empty());
+        assert!(list.release_all(true).is_empty());
+    }
+
+    /// Each record is released whole before the next (ReleaseParticipant inside the loop): its ambient restored, then its
+    /// ReleaseLookAt, in list order.
+    #[test]
+    fn release_all_participants_releases_each_in_turn() {
+        let mut world = crate::World::default();
+        let a = world.add(crate::ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+        let b = world.add(crate::ObjectType::Creature, "b", "b", 0, Vec3::ZERO);
+        let mut list = Participants::default();
+        assert!(list.bind_participant(b));
+        assert!(list.bind_participant(a));
+        list.set_ambient(a, 2);
+        list.set_ambient(b, 3);
+        let mut sees = Sees::default();
+        release_effects(&mut world, &mut sees, &list.release_all(false));
+        assert_eq!(sees.0, [(Some(1), Some(3)), (Some(1), Some(2))]);
+    }
+
     fn ids(released: &[Released]) -> Vec<u32> {
         released.iter().map(|r| r.id).collect()
     }
