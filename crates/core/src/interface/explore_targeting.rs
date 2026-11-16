@@ -188,7 +188,7 @@ pub fn order_off_caster(
         }
     } else if !auto_target {
         Order::Begin
-    } else if w.get(caster).is_none() {
+    } else if !w.get(caster).is_some_and(|o| o.kind == crate::ObjectType::Creature) {
         Order::Nothing
     } else {
         let target = (!w.creature_dead(caster))
@@ -213,6 +213,68 @@ pub enum Order {
 /// `ForceSelfTarget` is held and the self bit is among them, or it is a mode the caster has on.
 pub fn on_caster(target_type: i32, force_self: bool, mode_on: bool) -> bool {
     target_type == TARGET_SELF || (force_self && target_type & TARGET_SELF != 0) || mode_on
+}
+
+/// abi_base's `UseType` of a mode, switched on and off (compared at 0x00711CCC).
+pub const USE_TYPE_MODE: i32 = 2;
+
+/// What the player's order to use an ability ([`handle_message_perform_ability_message`]) comes to.
+pub enum PerformAbility {
+    /// The ability's `TargetType` is 0 (0x00711B86): nothing at all.
+    NoTargetType,
+    /// `CanUseAbility` refused it (0x00711C3F): nothing done, the refusal for the host to tell.
+    Refused(crate::combat::ability::Refusal),
+    /// It is allowed: what is done, and the `TargetType` the aim keeps where it begins.
+    Allowed { order: Order, target_type: i32 },
+}
+
+/// `GameModeExplore::HandleMessage_PerformAbilityMessage` (0x00711B50): the player's order to use `ability` by `caster`, from
+/// `item` (`OBJECT_INVALID` for none). abi_base's `TargetType` 0 does nothing (0x00711B86). A caster that is a creature
+/// (`GetCreatureById` 0x00711BC4) must be let by `CanUseAbility` with the item's tag (`item + 0xB8`, empty without an
+/// item, 0x00711C13; [`crate::combat::ability::can_use_ability`] with `conjuring`, the ability the caster's use is
+/// conjuring). Then it is used on the caster ([`on_caster`]): `TargetType` the self bit alone (0x00711C4A), input 0x2F
+/// `ForceSelfTarget` held (`force_self`, `Input::IsDown` 0x00711C90) with the self bit (0x00711C99), or `UseType`
+/// [`USE_TYPE_MODE`] with `IsModeOn` 1 ([`crate::combat::modal::order_sees_mode_on`], 0x00711CCC, 0x00711CD3); else
+/// [`order_off_caster`] with `AutoTarget` (0x00711D22) and `selected` (`g_selectedTarget` 0x00C06794).
+///
+/// The shape the order sets after (0x00711E0D: `AOE_Idx` above 0 a circle, else `AOE_Type`) is read for the aim's
+/// ability (`g_abilityTargeting_ability` 0x00C35FA0), so it is the begun aim's own, which the host's aim keeps.
+pub fn handle_message_perform_ability_message(
+    f: &mut crate::vm::functions::Functions<'_>,
+    ability: i32,
+    caster: u32,
+    item: u32,
+    conjuring: Option<i32>,
+    force_self: bool,
+    selected: Option<u32>,
+) -> PerformAbility {
+    let data = f.data;
+    let row = |column: &str| {
+        data.and_then(|d| d.m2da_int(crate::tables::TABLE_ABILITIES, column, ability, ""))
+            .unwrap_or(0)
+    };
+    let target_type = row("TargetType");
+    if target_type == 0 {
+        return PerformAbility::NoTargetType;
+    }
+    let is_creature = f
+        .world
+        .get(caster)
+        .is_some_and(|o| o.kind == crate::ObjectType::Creature);
+    if is_creature {
+        let tag = f.world.get(item).map(|o| o.tag.clone()).unwrap_or_default();
+        if let Err(refusal) = crate::combat::ability::can_use_ability(f, caster, ability, &tag, conjuring) {
+            return PerformAbility::Refused(refusal);
+        }
+    }
+    let w = &*f.world;
+    let mode_on = row("UseType") == USE_TYPE_MODE && crate::combat::modal::order_sees_mode_on(w, data, caster, ability);
+    let order = if on_caster(target_type, force_self, mode_on) {
+        Order::Use(caster)
+    } else {
+        order_off_caster(w, caster, selected, row("AutoTarget") != 0, target_type)
+    };
+    PerformAbility::Allowed { order, target_type }
 }
 
 /// The ability's shape (`g_abilityTargetShape` 0x00C35F74).
@@ -1992,5 +2054,277 @@ mod tests {
         let (w, caster, a, _) = click_world();
         assert_eq!(clicked(&w, TARGET_PLACEABLE, caster, None, None, None), None);
         assert_eq!(clicked(&w, TARGET_HOSTILE, caster, None, Some(a), None), None);
+    }
+
+    /// The ability the order tests use.
+    const ABILITY: i32 = 200;
+
+    /// abi_base's row of [`ABILITY`] for the order: its TargetType, UseType and AutoTarget, and AbilityType 1 (a talent).
+    struct OrderRow {
+        target_type: i32,
+        use_type: i32,
+        auto_target: i32,
+    }
+
+    impl crate::world::game::Data for OrderRow {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != crate::tables::TABLE_ABILITIES || row != ABILITY {
+                return None;
+            }
+            match column {
+                "TargetType" => Some(self.target_type),
+                "UseType" => Some(self.use_type),
+                "AutoTarget" => Some(self.auto_target),
+                "AbilityType" => Some(1),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// An area with a creature caster, a creature beside it and a placeable.
+    fn order_world() -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let friend = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(1.0, 0.0, 0.0));
+        let placeable = w.add(ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
+        (w, caster, friend, placeable)
+    }
+
+    /// The order by `caster` with the row's three columns.
+    fn order(
+        w: &mut World,
+        row: (i32, i32, i32),
+        caster: u32,
+        force_self: bool,
+        selected: Option<u32>,
+    ) -> PerformAbility {
+        let data = OrderRow {
+            target_type: row.0,
+            use_type: row.1,
+            auto_target: row.2,
+        };
+        let mut f = crate::vm::functions::Functions::new(w);
+        f.data = Some(&data);
+        handle_message_perform_ability_message(&mut f, ABILITY, caster, OBJECT_INVALID, None, force_self, selected)
+    }
+
+    fn used_on(p: &PerformAbility) -> Option<u32> {
+        match p {
+            PerformAbility::Allowed {
+                order: Order::Use(t), ..
+            } => Some(*t),
+            _ => None,
+        }
+    }
+
+    fn begun(p: &PerformAbility) -> bool {
+        matches!(
+            p,
+            PerformAbility::Allowed {
+                order: Order::Begin,
+                ..
+            }
+        )
+    }
+
+    /// A cooldown on [`ABILITY`] for `who`, so `CanUseAbility` refuses it.
+    fn cool_down(w: &mut World, who: u32) {
+        w.now = 1.0;
+        w.get_mut(who).unwrap().creature.cooldowns.insert(
+            (ABILITY, String::new()),
+            crate::combat::Cooldown {
+                end: 5.0,
+                duration: 4.0,
+            },
+        );
+    }
+
+    /// 0x00711B86: TargetType 0 does nothing, CanUseAbility not asked (a cooled-down ability is not refused).
+    #[test]
+    fn perform_ability_message_0x00711b50_target_type_zero_does_nothing() {
+        let (mut w, caster, _, placeable) = order_world();
+        cool_down(&mut w, caster);
+        assert!(matches!(
+            order(&mut w, (0, 0, 1), caster, true, Some(placeable)),
+            PerformAbility::NoTargetType
+        ));
+    }
+
+    /// 0x00711C3F: a creature caster that CanUseAbility refuses does nothing, whatever the target.
+    #[test]
+    fn perform_ability_message_0x00711b50_a_refused_creature_does_nothing() {
+        let (mut w, caster, _, placeable) = order_world();
+        assert_eq!(
+            used_on(&order(&mut w, (TARGET_SELF, 0, 0), caster, false, None)),
+            Some(caster)
+        );
+        cool_down(&mut w, caster);
+        assert!(matches!(
+            order(&mut w, (TARGET_SELF, 0, 0), caster, false, None),
+            PerformAbility::Refused(_)
+        ));
+        assert!(matches!(
+            order(&mut w, (TARGET_PLACEABLE, 0, 1), caster, false, Some(placeable)),
+            PerformAbility::Refused(_)
+        ));
+    }
+
+    /// 0x00711BC4, 0x00711C1E: a caster that is no creature is not asked CanUseAbility, so its cooldown does not refuse it.
+    #[test]
+    fn perform_ability_message_0x00711b50_a_caster_not_a_creature_is_not_asked_can_use_ability() {
+        let (mut w, _, _, placeable) = order_world();
+        cool_down(&mut w, placeable);
+        assert_eq!(
+            used_on(&order(&mut w, (TARGET_SELF, 0, 0), placeable, false, None)),
+            Some(placeable)
+        );
+    }
+
+    /// 0x00711C4A: TargetType the self bit alone is used on the caster, though a valid target is selected and AutoTarget set.
+    #[test]
+    fn perform_ability_message_0x00711b50_self_alone_is_used_on_the_caster() {
+        let (mut w, caster, friend, placeable) = order_world();
+        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        assert_eq!(
+            used_on(&order(&mut w, (TARGET_SELF, 0, 1), caster, false, Some(placeable))),
+            Some(caster)
+        );
+        // The self bit among others, without ForceSelfTarget, is not the caster's.
+        assert_eq!(
+            used_on(&order(
+                &mut w,
+                (TARGET_SELF | TARGET_PLACEABLE, 0, 0),
+                caster,
+                false,
+                Some(placeable)
+            )),
+            Some(placeable)
+        );
+    }
+
+    /// 0x00711C90-0x00711C9E: ForceSelfTarget held takes an ability with the self bit among others to the caster; held
+    /// without the self bit, the order goes on to the selected target.
+    #[test]
+    fn perform_ability_message_0x00711b50_force_self_target_needs_the_self_bit() {
+        let (mut w, caster, _, placeable) = order_world();
+        assert_eq!(
+            used_on(&order(
+                &mut w,
+                (TARGET_SELF | TARGET_PLACEABLE, 0, 0),
+                caster,
+                true,
+                Some(placeable)
+            )),
+            Some(caster)
+        );
+        assert_eq!(
+            used_on(&order(&mut w, (TARGET_PLACEABLE, 0, 0), caster, true, Some(placeable))),
+            Some(placeable)
+        );
+    }
+
+    /// 0x00711CCC, 0x00711CD3: a mode (UseType 2) the caster has on (IsModeOn 1) is used on the caster; off, or on with
+    /// another UseType, the aim begins.
+    #[test]
+    fn perform_ability_message_0x00711b50_a_mode_on_is_used_on_the_caster() {
+        let (mut w, caster, _, _) = order_world();
+        w.interface.quickbars.insert(caster, Default::default());
+        w.get_mut(caster).unwrap().abilities.add_ability(ABILITY);
+        w.get_mut(caster)
+            .unwrap()
+            .set_ability_gui_attribute(true, true, ABILITY, 0);
+        assert!(begun(&order(
+            &mut w,
+            (TARGET_HOSTILE, USE_TYPE_MODE, 0),
+            caster,
+            false,
+            None
+        )));
+        w.get_mut(caster)
+            .unwrap()
+            .set_ability_gui_attribute(true, true, ABILITY, 1);
+        assert_eq!(
+            used_on(&order(&mut w, (TARGET_HOSTILE, USE_TYPE_MODE, 0), caster, false, None)),
+            Some(caster)
+        );
+        assert!(begun(&order(&mut w, (TARGET_HOSTILE, 0, 0), caster, false, None)));
+    }
+
+    /// 0x00711D3A-0x00711D60: a selected target is used on when ValidTarget takes it and begins the aim when not, AutoTarget
+    /// not asked though the caster has a valid attack target.
+    #[test]
+    fn perform_ability_message_0x00711b50_a_selected_target_is_used_or_begins_the_aim() {
+        let (mut w, caster, friend, placeable) = order_world();
+        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        assert_eq!(
+            used_on(&order(
+                &mut w,
+                (TARGET_PLACEABLE | TARGET_FRIENDLY, 0, 1),
+                caster,
+                false,
+                Some(placeable)
+            )),
+            Some(placeable)
+        );
+        assert!(begun(&order(
+            &mut w,
+            (TARGET_FRIENDLY, 0, 1),
+            caster,
+            false,
+            Some(placeable)
+        )));
+    }
+
+    /// 0x00711D97: no selected target and AutoTarget 0 begins the aim, though the caster has a valid attack target.
+    #[test]
+    fn perform_ability_message_0x00711b50_no_auto_target_begins_the_aim() {
+        let (mut w, caster, friend, _) = order_world();
+        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        assert!(begun(&order(&mut w, (TARGET_FRIENDLY, 0, 0), caster, false, None)));
+    }
+
+    /// 0x00711DB5-0x00711DD7: with AutoTarget and no selection, the caster's attack target is used on when ValidTarget takes
+    /// it; one not taken, or none, begins the aim.
+    #[test]
+    fn perform_ability_message_0x00711b50_auto_target_uses_a_valid_attack_target() {
+        let (mut w, caster, friend, _) = order_world();
+        assert!(begun(&order(&mut w, (TARGET_FRIENDLY, 0, 1), caster, false, None)));
+        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        assert_eq!(
+            used_on(&order(&mut w, (TARGET_FRIENDLY, 0, 1), caster, false, None)),
+            Some(friend)
+        );
+        assert!(begun(&order(&mut w, (TARGET_HOSTILE, 0, 1), caster, false, None)));
+    }
+
+    /// 0x00711DAA: with AutoTarget and no selection, a caster that is no creature has neither the use nor the aim.
+    #[test]
+    fn perform_ability_message_0x00711b50_auto_target_by_a_caster_not_a_creature_does_nothing() {
+        let (mut w, _, _, placeable) = order_world();
+        assert!(matches!(
+            order(&mut w, (TARGET_FRIENDLY, 0, 1), placeable, false, None),
+            PerformAbility::Allowed {
+                order: Order::Nothing,
+                ..
+            }
+        ));
+    }
+
+    /// 0x00711E03-0x00711E08: the aim begun is handed the ability's TargetType.
+    #[test]
+    fn perform_ability_message_0x00711b50_an_aim_begun_keeps_the_target_type() {
+        let (mut w, caster, _, _) = order_world();
+        let target_type = TARGET_HOSTILE | TARGET_PLACEABLE;
+        assert!(matches!(
+            order(&mut w, (target_type, 0, 0), caster, false, None),
+            PerformAbility::Allowed { order: Order::Begin, target_type: t } if t == target_type
+        ));
     }
 }

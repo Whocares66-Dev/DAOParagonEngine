@@ -71,7 +71,7 @@ use crate::scripting::ScriptWorld;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::OBJECT_INVALID;
-use paragon_core::targeting_rules::{CursorPick, Order, on_caster, order_off_caster};
+use paragon_core::targeting_rules::{CursorPick, Order, PerformAbility, handle_message_perform_ability_message};
 
 /// abi_* (Abilities), ranges.gda and vfx_persistent: their worksheets (m2da_base).
 const ABILITIES: i32 = 1;
@@ -81,9 +81,6 @@ const RANGES: i32 = 134;
 /// TargetType's ground bit (0x0070F030 tests it at 0x0070F051); the rule reading it is core's.
 #[cfg(test)]
 const TARGET_GROUND: i32 = 0x20;
-
-/// `UseType` 2: a mode, switched on and off.
-const USE_MODE: i32 = 2;
 
 use paragon_core::targeting_rules::AimShape;
 
@@ -201,8 +198,8 @@ fn number(install: &daolib_sys::Index, worksheet: i32, row: i32, column: &str) -
         .map(|n| n as f32)
 }
 
-/// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): used at once on whatever the row allows,
-/// or the aim begun. `item` is the slot's item (`OBJECT_INVALID` for none); `conjuring` the ability the caster's use is
+/// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): core's
+/// `handle_message_perform_ability_message` chooses, and this uses the ability, begins the aim, or tells the refusal. `item` is the slot's item (`OBJECT_INVALID` for none); `conjuring` the ability the caster's use is
 /// conjuring (scripting/abilities.rs `conjuring_of`), for CanUseAbility; `force_self` whether input 0x2F `ForceSelfTarget` is
 /// held now (`Input::IsDown`, 0x00711B50); `selected` the target the cycling messages selected (`g_selectedTarget`,
 /// target_cycle.rs `SelectedTarget`).
@@ -219,18 +216,12 @@ pub fn perform_ability(
     force_self: bool,
     selected: Option<u32>,
 ) {
-    let row = |column: &str| number(install, ABILITIES, ability, column).map_or(0, |n| n as i32);
-    let target_type = row("TargetType");
-    if target_type == 0 {
-        return;
-    }
-    if world.0.get(caster).is_some() {
-        // The order's item's tag (`item + 0xB8`), none without one (0x00711B50).
-        let tag = world.0.get(item).map(|o| o.tag.clone()).unwrap_or_default();
-        let refused = crate::scripting::with_functions(world, install, cache, talks, |f| {
-            paragon_core::can_use_ability(f, caster, ability, &tag, conjuring).err()
-        });
-        if let Some(refusal) = refused {
+    let performed = crate::scripting::with_functions(world, install, cache, talks, |f| {
+        handle_message_perform_ability_message(f, ability, caster, item, conjuring, force_self, selected)
+    });
+    let (choice, target_type) = match performed {
+        PerformAbility::NoTargetType => return,
+        PerformAbility::Refused(refusal) => {
             let why = refusal
                 .reason
                 .and_then(|r| talks.and_then(|t| t.string(r as u32)))
@@ -238,16 +229,7 @@ pub fn perform_ability(
             info!("ability {ability}: {why}");
             return;
         }
-    }
-    let w = &world.0;
-    // `CCCreatureStats::IsModeOn` (0x0071A1A0) of the caster's stats, taken as on where it is 1 (0x00711CD3).
-    let data = crate::scripting::install_data::InstallData::new(install, talks);
-    let mode_on = paragon_core::order_sees_mode_on(w, Some(&data as &dyn paragon_core::Data), caster, ability);
-    let on_caster = on_caster(target_type, force_self, row("UseType") == USE_MODE && mode_on);
-    let choice = if on_caster {
-        Order::Use(caster)
-    } else {
-        order_off_caster(w, caster, selected, row("AutoTarget") != 0, target_type)
+        PerformAbility::Allowed { order, target_type } => (order, target_type),
     };
     match choice {
         Order::Use(target) => use_ability(
