@@ -1303,15 +1303,16 @@ mod tests {
     }
 
     /// `PhysicsScene::RaycastAllRay` 0x0082E830 casts from the origin along the direction with maxDist FLT_MAX (the
-    /// float at 0x00AF0D18, 0x0082E913): a shape tens of kilometres out is still reported, and one behind the origin
-    /// is not.
+    /// float at 0x00AF0D18, 0x0082E913): a shape kilometres out, past any level, is still reported on a ray as long as
+    /// the cursor's, and one behind the origin is not. (Kept within 8 km: the cast steps past each hit by a millimetre,
+    /// which a float still resolves there.)
     #[test]
     fn raycast_all_ray_reaches_far_ahead_and_not_behind() {
         let mut scene = Collision::new();
-        spheres(&mut scene, &[[-10.0, 0.0, 0.0], [50_000.0, 0.0, 0.0]]);
+        spheres(&mut scene, &[[-10.0, 0.0, 0.0], [5_000.0, 0.0, 0.0]]);
         let hits = scene.cast_all_front([0.0; 3], [100_000.0, 0.0, 0.0], TREE_MASK, 8);
         assert_eq!(hits.len(), 1, "{hits:?}");
-        assert!((hits[0].point[0] - 49_999.0).abs() < 1.0, "the far sphere: {hits:?}");
+        assert!((hits[0].point[0] - 4_999.0).abs() < 0.1, "the far sphere: {hits:?}");
     }
 
     /// `PhysicsScene::RaycastAllRay` 0x0082E830 is raycastAllShapes (scene slot 0x1B8, 0x0082E93D): every shape the
