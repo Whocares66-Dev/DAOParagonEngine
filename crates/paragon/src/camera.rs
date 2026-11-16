@@ -122,6 +122,9 @@ pub enum CameraTarget {
     /// A creature is followed that no creature was before (an area entered, a game made or loaded), or the game's camera
     /// came back on: the view is reset behind it (0x00770FF0).
     Entered,
+    /// A load's routine ended and its area's load steps follow (`GameModeLoading::BeginFade` 0x006C60F0): the view is reset
+    /// behind the controlled creature with its zoom synced and its eases ended (`Camera::begin_fade`).
+    Faded,
     /// Control switched to another creature (`FocusCameraOnObject` 0x00637220), the camera's creature having been at
     /// `from`: the camera moves to it rather than being reset behind it (#34).
     Switched { from: Vec3 },

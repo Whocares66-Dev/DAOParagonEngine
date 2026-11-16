@@ -2938,13 +2938,20 @@ impl World {
     /// (`GameModeLoadingState::Begin` 0x006C50B0) is [`Self::begin_loading`]'s, the screens the host's.
     ///
     /// Answers whether the case ran `GameModeLoading::BeginFade` (0x006C60F0, the CALL at 0x006C64C4, [`crate::LoadKind::begins_fade`]),
-    /// whose camera work the host does: the explore controller (`CClientExoApp`+0x114, its +0x60) given the controlled creature
-    /// (`CameraControllerBase::SetTarget` 0x007EE840 with `GetControlledCreatureId` 0x005D5CA0; nothing where it has that one
-    /// already), its reset byte +0x25 set and its slot +0x14 called (the reset `GameModeController::RequestCameraReset`
-    /// 0x006949C0 also asks), then its slot +0x1C and `CameraRig::Update` (0x006C4C60) each given one step of 65505 s (the
-    /// float at 0x00B07ECC), so the camera lands behind the creature at once. The fade's rest is not here: the creature's room
-    /// (`CCObject::UpdateRoom` 0x00695D70) is the host's every frame (movement/ground.rs), and the area's focus object
-    /// (`CCArea::SetFocusObject` 0x0067F5C0) and the call through `CClientExoApp`+0x158's slot +0x130 have no port yet.
+    /// whose camera work is [`crate::camera::Camera::begin_fade`], which the host calls: the explore controller
+    /// (`CClientExoApp`+0x114, its +0x60) given the controlled creature (`CameraControllerBase::SetTarget` 0x007EE840 with
+    /// `GetControlledCreatureId` 0x005D5CA0; nothing where it has that one already), its reset byte +0x25 set and its slot
+    /// +0x14 called (`SyncZoomToScene` 0x0076FD70), then its slot +0x1C (`CameraControllerExplore::Update` 0x007714B0) and
+    /// `CameraRig::Update` (0x006C4C60) each given one step of 65505 s (the float at 0x00B07ECC), so the camera lands
+    /// behind the creature at once. The fade's rest is not here: the creature's room
+    /// (`CCObject::UpdateRoom` 0x00695D70) is the host's every frame (movement/ground.rs), and so is the area's focus object
+    /// (`CCArea::SetFocusObject` 0x0067F5C0 with the creature's room +0x41C, the CALL at 0x006C616D): the host takes the
+    /// controlled creature's room as the scene's focus each frame (light.rs). The tail jump at 0x006C6188 through the GUI
+    /// system's (`CClientExoApp`+0x158, `DragonAgeGUISystem`, vtable 0x00B03504) slot +0x130 lands on `Stub::NoOp`
+    /// (0x005BDCF0): it does nothing.
+    ///
+    /// Left: `SetFocusObject`'s `SelectFrameBufferEffects` (0x0067E350), which eases to the room's own frame-effect list
+    /// (`CRoom` +0x260) where it has entries: no room's own list is read yet (0x0067F5C0 has no port).
     pub fn set_load_kind(&mut self, kind: i32) -> bool {
         use crate::interface::mode_effects::LoadKind;
         self.interface.loading_kind = kind;

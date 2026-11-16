@@ -325,6 +325,12 @@ pub(crate) fn place(
                 game.target_entered(at.rotation.to_euler(EulerRot::ZYX).0, tall, &members);
                 resets.write(CameraReset);
             }
+            // `GameModeLoading::BeginFade` (0x006C60F0): the reset with the zoom synced and the eases ended,
+            // `Camera::begin_fade`.
+            CameraTarget::Faded => {
+                game.begin_fade(at.rotation.to_euler(EulerRot::ZYX).0, tall, &members, live.core());
+                resets.write(CameraReset);
+            }
         }
     }
     // The controller's update runs only in explore and combat (`GameModeExplore::UpdateCamera` 0x0070B6C0, which combat

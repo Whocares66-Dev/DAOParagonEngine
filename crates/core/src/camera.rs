@@ -133,6 +133,9 @@ const NEAREST_START: f32 = 65505.0;
 /// The step `ResetBehind` (0x00770FF0) gives the party's height ease (`EaseTacticalHeight` 0x00770030), seconds: the float
 /// 65505 at 0x00B07ECC, loaded at 0x00771030; it closes any gap at once.
 const RESET_HEIGHT_STEP: f32 = 65505.0;
+/// The step `GameModeLoading::BeginFade` (0x006C60F0) gives the explore controller's update and the rig's: the float 65505
+/// at 0x00B07ECC, loaded at 0x006C611D and 0x006C6130; it ends every ease at once.
+pub const FADE_STEP: f32 = 65505.0;
 /// The time the party's height ease closes the gap over (0x00C0E03C).
 pub const PARTY_EASE: f32 = 0.33;
 /// `EaseTacticalHeight`'s least gap (the `1e-06` at 0x00B1D930, compared at 0x007701BC): a party height nearer its goal
@@ -1412,6 +1415,33 @@ impl Camera {
         if self.tactical_view {
             self.step_party_height(members, RESET_HEIGHT_STEP);
         }
+    }
+
+    /// `GameModeLoading::BeginFade` (0x006C60F0), its camera work on the explore controller (`CClientExoApp`+0x114's +0x60)
+    /// once it has the controlled creature (`SetTarget` 0x007EE840 at 0x006C610B), which is at `live`, facing `facing`
+    /// (radians about z) and `tall` high; `members` is the active party as [`Camera::target_entered`] takes it:
+    /// - the reset byte +0x25 set (0x006C6117) and the controller's slot +0x14, `SyncZoomToScene` (0x0076FD70, the CALL at
+    ///   0x006C611B): the scene's zoom put on the setting and the last target's place the creature's
+    ///   ([`Camera::snap_zoom`]);
+    /// - the controller's slot +0x1C, `CameraControllerExplore::Update` (0x007714B0, the CALL at 0x006C612E), given
+    ///   [`FADE_STEP`]: its base update (0x007EEB70) takes the reset byte and resets the view behind the creature
+    ///   (0x007EEB7C, slot +0x24, [`Camera::target_entered`]), and its `UpdateFocus` (0x00771250) steps the focus's ease
+    ///   and its height ramp (`StepFocusEase` 0x0076FB60) by the whole step, which ends both: the focus is on the
+    ///   creature and the pivot at the camera's height;
+    /// - `CameraRig::Update` (0x006C4C60, the CALL at 0x006C613D) with the same step, whose zoom ease finds the zoom on
+    ///   the setting already.
+    ///
+    /// Left to the first explore frame, which runs them with its own step: the update's view switch and its pitch
+    /// (`UpdateViewSwitch` 0x0076FBF0 at 0x007714E9, so the close pitch eases there over its 0.1 s), the collision mode
+    /// (0x0077151E) and `ReleaseBlockedTactical` (0x00771525); the roof fade's reset is the host's
+    /// ([`RoofFade::update`]). Left too: the input the base update reads (`ReadInput` 0x007EDC60 at 0x007EEBBA), which under
+    /// the load screen is none, and a script's pending zoom, which this step does not move (the compare with 65505 at
+    /// 0x007EEC38 skips it).
+    pub fn begin_fade(&mut self, facing: f32, tall: f32, members: &[(Vec3, bool)], live: Vec3) {
+        self.snap_zoom();
+        self.target_entered(facing, tall, members);
+        self.step_ease(live, FADE_STEP);
+        self.step_height_ramp(FADE_STEP);
     }
 
     /// `CameraRig::ClearPullIn` (0x006C2350): the pull (+0x34) and its release speed (+0x38) to 0. `SetCollisionMode` (0x006C2890) with
@@ -8635,6 +8665,108 @@ mod tests {
         };
         cam.target_entered(0.0, 1.75, &[]);
         assert_eq!((cam.zoom, cam.setting), (0.3, -0.6));
+    }
+
+    /// `BeginFade` (0x006C60F0): the controller's slot +0x14 (`SyncZoomToScene` 0x0076FD70, the CALL at 0x006C611B) puts
+    /// the scene's zoom on the setting, its speed none, and the setting stays.
+    #[test]
+    fn begin_fade_0x006c60f0_syncs_the_zoom_to_the_setting() {
+        let mut cam = Camera {
+            zoom: 0.3,
+            setting: 0.8,
+            zoom_speed: 1.5,
+            ..Camera::default()
+        };
+        cam.begin_fade(0.0, 1.75, &[], Vec3::ZERO);
+        assert_eq!((cam.zoom, cam.setting, cam.zoom_speed), (0.8, 0.8, 0.0));
+    }
+
+    /// `BeginFade` (0x006C6117, then the update's 0x007EEB7C): the reset byte set, the update resets the view behind the
+    /// creature: the yaw `TurnBehind`'s, the pan and the pull-in cleared, the pivot's height the creature's.
+    #[test]
+    fn begin_fade_0x006c60f0_resets_the_view_behind_the_creature() {
+        for facing in [0.0f32, 1.0, -2.0] {
+            let mut cam = Camera {
+                yaw: 0.4,
+                pan: Vec2::new(3.0, -2.0),
+                pan_rise: 1.5,
+                pull: 2.0,
+                release: 7.0,
+                ..Camera::default()
+            };
+            cam.begin_fade(facing, 1.6, &[], Vec3::ZERO);
+            assert_eq!(
+                cam.yaw,
+                turn_behind(Vec3::new(-facing.sin(), facing.cos(), 0.0)),
+                "facing {facing}"
+            );
+            assert_eq!((cam.pan, cam.pan_rise), (Vec2::ZERO, 0.0));
+            assert_eq!((cam.pull, cam.release), (0.0, 0.0));
+            assert_eq!(cam.height, 1.6);
+        }
+    }
+
+    /// `BeginFade` (0x006C612E): the update's `UpdateFocus` steps the focus's ease and its height ramp by [`FADE_STEP`]
+    /// (the float at 0x00B07ECC), which ends both: the next frame's focus is the creature's place and the pivot's height
+    /// the camera's, with no ease from where a switch of control began.
+    #[test]
+    fn begin_fade_0x006c60f0_ends_the_focus_ease_and_its_height_ramp() {
+        let live = Vec3::new(10.0, 20.0, 1.0);
+        let mut cam = Camera {
+            easing: Some((Vec3::new(4.0, 5.0, 0.0), 0.1, 0.5)),
+            eased_at: Some(Vec3::new(4.5, 6.0, 0.0)),
+            height_ramp: Some((1.0, 0.1, 0.5)),
+            ramped: 1.1,
+            ..Camera::default()
+        };
+        cam.begin_fade(0.0, 1.75, &[], live);
+        assert_eq!(cam.easing, None);
+        assert_eq!(cam.height_ramp, None);
+        assert_eq!(cam.eased_at, Some(live), "the ease's place is where it ended");
+        assert_eq!(cam.ramped, 1.75);
+        assert_eq!(cam.get_pivot_offset(), 1.75);
+        assert_eq!(cam.update_focus(live, 1.0 / 60.0), live);
+    }
+
+    /// `BeginFade` with no ease running: the step starts none and the reset stands as `ResetBehind` (0x00770FF0) left it.
+    #[test]
+    fn begin_fade_0x006c60f0_starts_no_ease() {
+        let mut cam = Camera::default();
+        cam.begin_fade(0.0, 1.75, &[], Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!((cam.easing, cam.height_ramp, cam.eased_at), (None, None, None));
+    }
+
+    /// `BeginFade`'s update (0x007EEB7C -> `ResetBehind` 0x00770FF0, 0x00771027..0x00771041): in the tactical view the
+    /// party's height is on the party's at once; in the close view it stays.
+    #[test]
+    fn begin_fade_0x006c60f0_snaps_the_party_height_in_the_tactical_view_alone() {
+        let party = [(Vec3::new(0.0, 0.0, 10.0), true)];
+        let mut tactical = Camera {
+            tactical_view: true,
+            party_z: Some(3.0),
+            ..Camera::default()
+        };
+        tactical.begin_fade(0.0, 1.75, &party, Vec3::ZERO);
+        assert_eq!(tactical.party_z, party_height(&party));
+        let mut close = Camera {
+            party_z: Some(3.0),
+            ..Camera::default()
+        };
+        close.begin_fade(0.0, 1.75, &party, Vec3::ZERO);
+        assert_eq!(close.party_z, Some(3.0));
+    }
+
+    /// `BeginFade`'s base update (0x007EEB70) does not step a script's pending zoom with the fade's step (the compare with
+    /// 65505 at 0x007EEC38): the request and the setting stay for the frames after.
+    #[test]
+    fn begin_fade_0x006c60f0_leaves_a_pending_zoom() {
+        let mut cam = Camera {
+            setting: 0.2,
+            zoom_pending: Some(-1.0),
+            ..Camera::default()
+        };
+        cam.begin_fade(0.0, 1.75, &[], Vec3::ZERO);
+        assert_eq!((cam.setting, cam.zoom_pending), (0.2, Some(-1.0)));
     }
 
     /// `ResetBehind` (PUSH 0x1 at 0x00771015 -> `UpdateRoofFade` 0x0076F5A0): with the reset the fade lands on the test's
