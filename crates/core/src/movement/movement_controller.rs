@@ -380,7 +380,8 @@ impl<N> MovementController<N> {
     /// (0x00A6383F). Unlike [`Self::stop_movement`] it asks for no stop clip: a stop asked before it (state 3, `stop_pending`)
     /// is gone, and the anim controller, finding the state 0, settles to its idle (`UpdateNoMotion` 0x00A6BCC0,
     /// [`Self::update_no_motion`]): a stop or turn clip under way is let go for the pause, a start not locked drops to a
-    /// stop, which the next frame lets go likewise. It places no stamp (no `PlaceObstacle` call; `SetState` does no stamp work). Its callers
+    /// stop, which the next frame lets go likewise. It places no stamp (no `PlaceObstacle` call; `SetState` does no stamp
+    /// work). Its callers
     /// read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the move commands' end handlers (0x00746D7D,
     /// 0x00746DED: a move that did not end in success; `World::walk_drops` says which). The turn's end (0x00746E10) is no
     /// caller: it sets the state 0 itself ([`Self::turn_end`]) and leaves the path; a carrier letting a cleared turn go
@@ -669,6 +670,11 @@ impl<N> MovementController<N> {
     /// controller is in those modes exactly while it holds their clip, [`Self::stop_over`]); else the loops (2) while the
     /// controller moves, or stops with its stop not yet entered ([`Self::stop_pending`]: the loops' `UpdateNoMotion` enters
     /// it), and the pause (1) while it stands or turns standing.
+    ///
+    /// Paragon keeps no mode of its own, so two of the exe's frames are not told apart from the state: the loops (2) on the
+    /// frame the state went to 0 under them (a walk dropped with no clip held) read as the pause, and the pause a stop with
+    /// no clip fell to at once (`EndTransition` 0x00A6BF70), in state 3 until the controller's tail ends the stop, reads as
+    /// the loops.
     pub fn anim_mode(&self) -> super::transition::AnimMode {
         use super::transition::AnimMode;
         match (&self.held, self.motion) {

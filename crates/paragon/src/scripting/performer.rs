@@ -817,7 +817,8 @@ pub(crate) fn hard_stop(
 }
 
 /// `MovementController::SetState(0)` alone (0x00A63800): the controller idle with its target and speed zeroed, and the animation
-/// controller told, which plays its own stop; no clip is cut (`Walker::drop_walk`).
+/// controller told, which settles to its idle on its next update (`UpdateNoMotion` 0x00A6BCC0: a stop or turn clip held is
+/// let go for the pause, a start not locked drops to a stop; `Walker::drop_walk`).
 pub(crate) fn state_zero(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
     performer.carrying.moving = false;
     walker.drop_walk();
