@@ -343,13 +343,13 @@ pub(crate) fn place(
         .iter()
         .next()
         .map_or(Vec2::new(1920.0, 1080.0), |w| Vec2::new(w.width(), w.height()));
-    let party = paragon_core::members_in_order(&world.0);
-    let selected = paragon_core::selection(&world.0);
+    // The party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80).
+    let collected = paragon_core::camera::collect_active_party_members(&world.0);
+    let party: Vec<u32> = collected.iter().map(|&(m, _)| m).collect();
     let controlled = paragon_core::controlled(&world.0);
-    // The party in order, each with whether it is selected (party +0x234, +0x184).
-    let members: Vec<(paragon_core::math::Vec3, bool)> = party
+    let members: Vec<(paragon_core::math::Vec3, bool)> = collected
         .iter()
-        .filter_map(|&m| Some((world.0.get(m)?.position, selected.contains(&m))))
+        .filter_map(|&(m, selected)| Some((world.0.get(m)?.position, selected)))
         .collect();
     // The hostile targets are only the tactical view's (`TacticalStep` returns before them otherwise).
     let hostile_targets = if game.setting > -1.0 {

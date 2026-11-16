@@ -1515,6 +1515,26 @@ pub struct Watched {
     pub hostile_targets: Vec<Vec3>,
 }
 
+/// `CameraControllerExplore::CollectActivePartyMembers` (0x00770E80): the active party (+0x234) in its order, each id that
+/// names a creature (`GetCreatureById` 0x005D58C0, 0x00770F1C) with whether the selection (+0x184) holds it
+/// (`VectorContains` 0x008663A0, 0x00770F62); none with no party (`GetParty` 0x005D57C0, 0x00770EC6). The list
+/// [`Watched::members`] and [`Watched::hostile_targets`] are made of.
+pub fn collect_active_party_members(world: &crate::world::World) -> Vec<(u32, bool)> {
+    if crate::party::get_party(world).is_none() {
+        return Vec::new();
+    }
+    let selection = &world.party_state.selection;
+    crate::party::members_in_order(world)
+        .into_iter()
+        .filter(|&m| {
+            world
+                .get(m)
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        })
+        .map(|m| (m, selection.contains(&m)))
+        .collect()
+}
+
 /// `Rect::ContainsPointWithMargin` (0x0070A9B0): the point `p` is in the rect at `origin` (left +0, top +4) of `size`
 /// (width +8, height +0xC) less `margin` from each end of its axis: on each, from origin + margin inclusive, up to short of
 /// origin + size - margin. The exe's are ints, its sums exact: the callers give whole pixels, which keep the floats' sums as
@@ -4243,6 +4263,80 @@ mod tests {
         game.focus = Some(Vec3::ZERO);
         tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
         assert_eq!(game.pan, Vec2::new(0.0, -40.0));
+    }
+
+    /// A world whose active party is the hero and two followers `a` and `b`, made ACTIVE in that order.
+    fn hero_and_two_followers() -> (crate::world::World, u32, u32, u32) {
+        use crate::world::{ObjectType, World};
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        crate::party::set_follower_state(&mut w, a, crate::party::ACTIVE);
+        crate::party::set_follower_state(&mut w, b, crate::party::ACTIVE);
+        (w, hero, a, b)
+    }
+
+    /// `CollectActivePartyMembers` 0x00770E80: one entry for each active party member (+0x234), in the party's order,
+    /// which a leader set by `SetPartyLeader` heads.
+    #[test]
+    fn collect_active_party_members_0x00770e80_in_the_partys_order() {
+        let (mut w, hero, a, b) = hero_and_two_followers();
+        let ids = |w: &crate::world::World| -> Vec<u32> {
+            collect_active_party_members(w).into_iter().map(|(m, _)| m).collect()
+        };
+        assert_eq!(ids(&w), vec![hero, a, b]);
+        crate::party::set_leader(&mut w, b);
+        assert_eq!(ids(&w), vec![b, hero, a]);
+    }
+
+    /// `CollectActivePartyMembers` 0x00770E80 (0x00770F1C): an active id that names no creature (`GetCreatureById`
+    /// null) is skipped, the others kept in their order.
+    #[test]
+    fn collect_active_party_members_0x00770e80_skips_what_is_not_a_creature() {
+        use crate::world::ObjectType;
+        let (mut w, hero, a, b) = hero_and_two_followers();
+        let p = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        w.get_mut(p)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::ACTIVE);
+        w.party_state.joined.insert(1, p);
+        assert!(crate::party::members_in_order(&w).contains(&p));
+        let ids: Vec<u32> = collect_active_party_members(&w).into_iter().map(|(m, _)| m).collect();
+        assert_eq!(ids, vec![hero, a, b]);
+    }
+
+    /// `CollectActivePartyMembers` 0x00770E80 (0x00770F54..0x00770F62): each entry says whether the selection (+0x184)
+    /// holds it, whatever its place in the selection.
+    #[test]
+    fn collect_active_party_members_0x00770e80_marks_the_selected() {
+        let (mut w, hero, a, b) = hero_and_two_followers();
+        w.party_state.selection = vec![b, hero];
+        assert_eq!(
+            collect_active_party_members(&w),
+            vec![(hero, true), (a, false), (b, true)]
+        );
+        w.party_state.selection = vec![];
+        assert!(collect_active_party_members(&w).iter().all(|&(_, s)| !s));
+    }
+
+    /// `CollectActivePartyMembers` 0x00770E80: no party (`GetParty` null, 0x00770EC6) or an empty active party
+    /// (0x00770EE5) gives an empty list.
+    #[test]
+    fn collect_active_party_members_0x00770e80_empty_without_a_party() {
+        let (mut w, _, _, _) = hero_and_two_followers();
+        let party = w.party();
+        w.destroy(party);
+        assert!(collect_active_party_members(&w).is_empty());
+        let mut w = crate::world::World::default();
+        let hero = w.hero();
+        w.get_mut(hero)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::UNAVAILABLE);
+        assert!(crate::party::get_party(&w).is_some());
+        assert!(collect_active_party_members(&w).is_empty());
     }
 
     /// A tactical step with no pan asked, the creature alone at the origin and in sight, the last focus at (1, 0) and the
