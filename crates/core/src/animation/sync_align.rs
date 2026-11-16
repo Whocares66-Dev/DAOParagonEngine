@@ -374,6 +374,20 @@ pub fn stop_partner_rate(world: &mut crate::World, owner: u32) {
     }
 }
 
+/// `SyncAlign::AreBothRatesStopped` (0x007C1AA0) of a creature's sync-align: the partner is the creature its link (+4) names
+/// (`GetCreatureById` 0x005D58C0 at 0x007C1AD7, none for an object that is no creature), whose record counts only while it is bound
+/// back to this owner ([`SyncAlign::are_both_rates_stopped`]). A creature with no sync-align made has no record and no link: stopped.
+pub fn are_both_rates_stopped(world: &crate::World, owner: u32) -> bool {
+    let Some(s) = world.sync_aligns.get(&owner) else {
+        return true;
+    };
+    let partner = s
+        .partner
+        .filter(|&link| world.is_creature(link))
+        .and_then(|link| world.sync_aligns.get(&link));
+    s.are_both_rates_stopped(partner)
+}
+
 /// `SyncAlign::ReverseIfPositive` (0x007C1A30) of a creature's sync-align: the deathblow's and the animation command's ends
 /// (0x00747432, 0x00746EC7).
 pub fn reverse_if_positive(world: &mut crate::World, owner: u32) {
@@ -927,6 +941,106 @@ mod tests {
         w.sync_align(creature)
             .and_then(|s| s.record())
             .is_none_or(|r| r.a.is_none() && r.b.is_none())
+    }
+
+    /// Two creatures, the owner's link (+4) naming the partner and the partner's record bound back to the owner; both rates 0.
+    fn rates_pair() -> (crate::World, u32, u32) {
+        let mut w = crate::World::default();
+        let owner = w.add(crate::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
+        let partner = w.add(crate::ObjectType::Creature, "partner", "partner", 0, HOOK);
+        w.sync_align_mut(owner).record_mut().creature = Some(partner);
+        w.sync_align_mut(owner).partner = Some(partner);
+        w.sync_align_mut(partner).record_mut().creature = Some(owner);
+        (w, owner, partner)
+    }
+
+    fn set_rates(w: &mut crate::World, owner: u32, own: f32, partner: u32, theirs: f32) {
+        w.sync_align_mut(owner).record_mut().rate = own;
+        w.sync_align_mut(partner).record_mut().rate = theirs;
+    }
+
+    /// `AreBothRatesStopped` (0x007C1AA0): no record of its own (0x007C1AAF) and no link is stopped; so is a creature with no
+    /// sync-align made.
+    #[test]
+    fn are_both_rates_stopped_with_no_record_and_no_partner_is_true() {
+        let mut w = crate::World::default();
+        let owner = w.add(crate::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
+        assert!(are_both_rates_stopped(&w, owner));
+        w.sync_align_mut(owner);
+        assert!(are_both_rates_stopped(&w, owner));
+    }
+
+    /// `AreBothRatesStopped`: its own rate above 1e-6 (0x007C1ABC-0x007C1AC4) is running, whatever the partner.
+    #[test]
+    fn are_both_rates_stopped_is_false_while_its_own_rate_runs() {
+        let (mut w, owner, partner) = rates_pair();
+        for theirs in [0.0, REVERSE_RATE, RATE] {
+            set_rates(&mut w, owner, RATE, partner, theirs);
+            assert!(!are_both_rates_stopped(&w, owner), "{theirs}");
+        }
+        w.sync_align_mut(owner).partner = None;
+        assert!(!are_both_rates_stopped(&w, owner));
+    }
+
+    /// `AreBothRatesStopped`: its own rate of exactly 1e-6 (0x00B21F4C), 0 or a reverse counts as stopped.
+    #[test]
+    fn are_both_rates_stopped_counts_its_own_rate_at_or_below_the_epsilon_stopped() {
+        let (mut w, owner, partner) = rates_pair();
+        for own in [EPS, 0.0, REVERSE_RATE] {
+            set_rates(&mut w, owner, own, partner, 0.0);
+            assert!(are_both_rates_stopped(&w, owner), "{own}");
+        }
+    }
+
+    /// `AreBothRatesStopped`: the creature its link names (0x007C1AD7), bound back to this owner (0x007C1AEA-0x007C1AEF), with a
+    /// rate above 1e-6 (0x007C1AF7-0x007C1B02) is running.
+    #[test]
+    fn are_both_rates_stopped_is_false_while_a_partner_bound_back_runs() {
+        let (mut w, owner, partner) = rates_pair();
+        set_rates(&mut w, owner, 0.0, partner, RATE);
+        assert!(!are_both_rates_stopped(&w, owner));
+    }
+
+    /// `AreBothRatesStopped`: a partner bound to someone else, or with no record (0x007C1AE8), does not count.
+    #[test]
+    fn are_both_rates_stopped_ignores_a_partner_not_bound_back() {
+        const SOMEONE_ELSE: u32 = 999;
+        let (mut w, owner, partner) = rates_pair();
+        set_rates(&mut w, owner, 0.0, partner, RATE);
+        w.sync_align_mut(partner).record_mut().creature = Some(SOMEONE_ELSE);
+        assert!(are_both_rates_stopped(&w, owner));
+
+        let (mut w, owner, partner) = rates_pair();
+        w.sync_aligns.remove(&partner);
+        assert!(are_both_rates_stopped(&w, owner));
+        assert!(w.sync_align(partner).is_none(), "no sync-align made for the partner");
+    }
+
+    /// `AreBothRatesStopped`: a link naming no creature (`GetCreatureById` 0x005D58C0 null, 0x007C1ADE), or none, has no partner:
+    /// the answer is its own rate's.
+    #[test]
+    fn are_both_rates_stopped_with_a_link_to_no_creature_rests_on_its_own_rate() {
+        let (mut w, owner, _) = rates_pair();
+        let thing = w.add(crate::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        let r = w.sync_align_mut(thing).record_mut();
+        r.creature = Some(owner);
+        r.rate = RATE;
+        w.sync_align_mut(owner).partner = Some(thing);
+        assert!(are_both_rates_stopped(&w, owner));
+        w.sync_align_mut(owner).partner = None;
+        assert!(are_both_rates_stopped(&w, owner));
+        w.sync_align_mut(owner).record_mut().rate = RATE;
+        assert!(!are_both_rates_stopped(&w, owner));
+    }
+
+    /// `AreBothRatesStopped`: a partner bound back whose rate is 1e-6, 0 or a reverse counts as stopped.
+    #[test]
+    fn are_both_rates_stopped_counts_a_partner_at_or_below_the_epsilon_stopped() {
+        let (mut w, owner, partner) = rates_pair();
+        for theirs in [EPS, 0.0, REVERSE_RATE] {
+            set_rates(&mut w, owner, 0.0, partner, theirs);
+            assert!(are_both_rates_stopped(&w, owner), "{theirs}");
+        }
     }
 
     /// `RefreshWithPartner` (0x007C1A60): with no link (+4 is -1, the JZ at 0x007C1A69) only the owner's record is refreshed,
