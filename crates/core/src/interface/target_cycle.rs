@@ -758,4 +758,56 @@ mod tests {
         assert!(door.accepts(TargetRule::Usable) && !door.accepts(TargetRule::Creature));
         assert!(!creature(4, 0).accepts(TargetRule::Usable));
     }
+
+    /// 0x0070BFB5: an object whose type byte is not 6 is never a creature target, whatever else it passes.
+    #[test]
+    fn creature_rule_rejects_a_non_creature() {
+        let mut c = creature(1, 0);
+        c.is_creature = false;
+        assert!(!c.accepts(TargetRule::Creature));
+    }
+
+    /// 0x0070BFBB: the flag at +0x23C clear rejects the creature.
+    #[test]
+    fn creature_rule_rejects_flag_23c_clear() {
+        let mut c = creature(1, 0);
+        c.flag_23c = false;
+        assert!(!c.accepts(TargetRule::Creature));
+    }
+
+    /// 0x0070BFCD: slot 0x6C answering false rejects the creature.
+    #[test]
+    fn creature_rule_rejects_an_unselectable_creature() {
+        let mut c = creature(1, 0);
+        c.selectable = false;
+        assert!(!c.accepts(TargetRule::Creature));
+    }
+
+    /// 0x0070BFE5: rejected only when the radius is less than the distance; exactly at the radius is accepted.
+    #[test]
+    fn creature_rule_accepts_up_to_the_target_radius() {
+        let mut c = creature(1, 0);
+        c.distance_to_camera = TARGET_RADIUS;
+        assert!(c.accepts(TargetRule::Creature));
+        c.distance_to_camera = TARGET_RADIUS + 0.01;
+        assert!(!c.accepts(TargetRule::Creature));
+    }
+
+    /// 0x0070BFF7: a creature off screen is rejected.
+    #[test]
+    fn creature_rule_rejects_off_screen() {
+        let mut c = creature(1, 0);
+        c.on_screen = false;
+        assert!(!c.accepts(TargetRule::Creature));
+    }
+
+    /// 0x0070C003: all five checks passing accepts, whether or not the creature has a primary action (the creature rule
+    /// does not ask).
+    #[test]
+    fn creature_rule_accepts_when_every_check_passes() {
+        let mut c = creature(1, 0);
+        assert!(c.accepts(TargetRule::Creature));
+        c.has_primary_action = false;
+        assert!(c.accepts(TargetRule::Creature));
+    }
 }
