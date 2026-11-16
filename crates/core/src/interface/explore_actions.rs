@@ -81,7 +81,7 @@ fn lootable_bag(world: &World, host: &dyn ActionHost, creature: u32) -> Option<u
     crate::items::loot::lootable_body_bag(world, host.data(), creature)
 }
 
-/// The creature's body bag at all (`+0x790` not -1), for the secondary kind.
+/// The creature's body bag at all, where it is still in the world, for a use of the corpse.
 fn body_bag(world: &World, creature: u32) -> Option<u32> {
     Some(crate::combat::body_bag::body_bag(world, creature)).filter(|&b| b != OBJECT_INVALID)
 }
@@ -104,7 +104,8 @@ pub fn get_primary_action_kind(world: &World, host: &dyn ActionHost, object: u32
 
 /// `GetSecondaryActionKind` (0x0070CC50, ID 16226): the kind Shift's click carries out.
 ///
-/// A creature: a member of the party -1; a corpse 8 where it has a body bag (lootable or not), else 0; then as the primary.
+/// A creature: the controlled one 0; a member of the party -1; no stealth test; a corpse 8 where its body bag link (+0x790)
+/// is not -1 (lootable or not, there still or not), else 0; then as the primary.
 /// A placeable: active and with an Action1 not 0 gives 8, or 4 (an attack) when that action is 4, Destroy.
 pub fn get_secondary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
     kind(world, host, object, Which::Secondary)
@@ -271,10 +272,12 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
     }
     if world.creature_dead(creature) {
         let bag = match which {
-            Which::Primary => lootable_bag(world, host, creature),
-            Which::Secondary => body_bag(world, creature),
+            Which::Primary => lootable_bag(world, host, creature).is_some(),
+            // `0070ccf5 MOV EAX,[ESI+0x790] / SUB EAX,-0x1 / NEG / SBB / AND EAX,0x8`: the link as it stands, not -1, whether or
+            // not that bag is still there.
+            Which::Secondary => crate::combat::body_bag::get_creature_body_bag(world, creature) != OBJECT_INVALID,
         };
-        return if bag.is_some() { KIND_USE } else { KIND_NONE };
+        return if bag { KIND_USE } else { KIND_NONE };
     }
     // `0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 / TEST AL,AL / JZ 0x0070cbc3`: the cached IsHostile byte.
     if is_hostile(world, creature) {
@@ -1416,6 +1419,152 @@ mod explore_mode_tests {
         let shut = offering(&mut w, area, 1, 1);
         w.get_mut(shut).unwrap().state.insert("interactive", 0);
         assert_eq!(get_primary_action_kind(&w, &host, shut), KIND_NONE);
+    }
+
+    /// GameModeExplore::GetSecondaryActionKind 0x0070CC50 (0x0070CC58, 0x0070CC68): an id with no object, or an object whose
+    /// type byte is none of 6, 7 and 10 (an area), gives 0.
+    #[test]
+    fn get_secondary_action_kind_0x0070cc50_no_object_or_another_type_is_none() {
+        use crate::{KIND_NONE, OBJECT_INVALID, get_secondary_action_kind};
+        let (w, area) = controlled_world();
+        let host = Cursors::default();
+        assert_eq!(get_secondary_action_kind(&w, &host, OBJECT_INVALID), KIND_NONE);
+        assert_eq!(get_secondary_action_kind(&w, &host, 0x0BAD_0001), KIND_NONE);
+        assert_eq!(get_secondary_action_kind(&w, &host, area), KIND_NONE);
+    }
+
+    /// 0x0070CC8E: the controlled creature itself gives 0, even with a conversation.
+    #[test]
+    fn get_secondary_action_kind_0x0070cc50_the_controlled_creature_is_none() {
+        use crate::{KIND_NONE, get_secondary_action_kind};
+        let (w, _) = controlled_world();
+        let hero = w.hero();
+        let host = Cursors { talkers: vec![hero] };
+        assert_eq!(get_secondary_action_kind(&w, &host, hero), KIND_NONE);
+    }
+
+    /// 0x0070CCB8..0x0070CCBE: a member of the party gives -1, out of combat as in it, a talker, hostile or dead: unlike the
+    /// primary, the controlled creature's combat word is not read.
+    #[test]
+    fn get_secondary_action_kind_0x0070cc50_a_member_is_always_invalid() {
+        use crate::{KIND_INVALID, get_secondary_action_kind};
+        let (mut w, area) = controlled_world();
+        let member = bystander(&mut w, area);
+        restore_follower_state(&mut w, member, 1);
+        let host = Cursors { talkers: vec![member] };
+        assert_eq!(get_secondary_action_kind(&w, &host, member), KIND_INVALID);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        assert_eq!(get_secondary_action_kind(&w, &host, member), KIND_INVALID);
+        let fighter = foe(&mut w, area);
+        restore_follower_state(&mut w, fighter, 1);
+        w.set_dead_for_test(fighter, true);
+        w.get_mut(fighter).unwrap().state.insert("body_bag", member as i32);
+        assert_eq!(get_secondary_action_kind(&w, &host, fighter), KIND_INVALID);
+    }
+
+    /// 0x0070CCC3..0x0070CD08: no stealth flag (+0x7F0) is read: a stealthed hostile gives 4, a stealthed speaker 3 and a
+    /// stealthed corpse with a bag 8, where the primary gives 0 for each.
+    #[test]
+    fn get_secondary_action_kind_0x0070cc50_stealth_is_not_tested() {
+        use crate::{KIND_ATTACK, KIND_NONE, KIND_TALK, KIND_USE, get_primary_action_kind, get_secondary_action_kind};
+        let (mut w, area) = controlled_world();
+        let enemy = foe(&mut w, area);
+        let speaker = bystander(&mut w, area);
+        let corpse = looted_corpse(&mut w, area);
+        let host = Cursors { talkers: vec![speaker] };
+        for (c, kind) in [(enemy, KIND_ATTACK), (speaker, KIND_TALK), (corpse, KIND_USE)] {
+            w.get_mut(c).unwrap().state.insert("stealth", 1);
+            assert_eq!(get_secondary_action_kind(&w, &host, c), kind, "{c}");
+            assert_eq!(get_primary_action_kind(&w, &host, c), KIND_NONE, "{c}");
+        }
+    }
+
+    /// 0x0070CCF5..0x0070CD07: a dead creature gives 8 where its body-bag link (+0x790) is not -1, though the bag holds nothing
+    /// or is no longer in the world, and 0 with no link, hostile and a talker though it is.
+    #[test]
+    fn get_secondary_action_kind_0x0070cc50_a_corpse_is_a_use_while_its_bag_link_is_set() {
+        use crate::{KIND_NONE, KIND_USE, get_primary_action_kind, get_secondary_action_kind};
+        let (mut w, area) = controlled_world();
+        let corpse = looted_corpse(&mut w, area);
+        let host = Cursors { talkers: vec![corpse] };
+        assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_USE);
+        // Nothing to take: the primary has nothing to do, the secondary still uses the bag.
+        w.set_money(corpse, 0);
+        assert_eq!(get_primary_action_kind(&w, &host, corpse), KIND_NONE);
+        assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_USE);
+        // A link to a bag that is gone (no object of that id): still 8.
+        w.get_mut(corpse).unwrap().state.insert("body_bag", 0x0BAD_0002);
+        assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_USE);
+        // No link (-1, or none recorded): 0, not an attack or a talk.
+        w.get_mut(corpse).unwrap().state.insert("body_bag", -1);
+        assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_NONE);
+        w.get_mut(corpse).unwrap().state.remove("body_bag");
+        assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_NONE);
+    }
+
+    /// 0x0070CD08..0x0070CD1E: a living creature whose cached hostile byte is set gives 4, before the conversation test, in
+    /// any mode.
+    #[test]
+    fn get_secondary_action_kind_0x0070cc50_a_hostile_is_an_attack_before_a_talk() {
+        use crate::{GameMode, KIND_ATTACK, get_secondary_action_kind};
+        let (mut w, area) = controlled_world();
+        let enemy = foe(&mut w, area);
+        let host = Cursors { talkers: vec![enemy] };
+        assert_eq!(get_secondary_action_kind(&w, &host, enemy), KIND_ATTACK);
+        w.interface.game_mode = GameMode::Combat;
+        assert_eq!(get_secondary_action_kind(&w, &host, enemy), KIND_ATTACK);
+    }
+
+    /// 0x0070CD1F..0x0070CD34: a living creature that is not hostile gives 3 where it has a conversation and the mode is not
+    /// combat (1); in combat, or with no conversation, 0.
+    #[test]
+    fn get_secondary_action_kind_0x0070cc50_a_speaker_is_a_talk_unless_in_combat() {
+        use crate::{GameMode, KIND_NONE, KIND_TALK, get_secondary_action_kind};
+        let (mut w, area) = controlled_world();
+        let speaker = bystander(&mut w, area);
+        let host = Cursors { talkers: vec![speaker] };
+        for mode in [GameMode::Explore, GameMode::Gui, GameMode::Dialog] {
+            w.interface.game_mode = mode;
+            assert_eq!(get_secondary_action_kind(&w, &host, speaker), KIND_TALK, "{mode:?}");
+        }
+        w.interface.game_mode = GameMode::Combat;
+        assert_eq!(get_secondary_action_kind(&w, &host, speaker), KIND_NONE);
+        w.interface.game_mode = GameMode::Explore;
+        assert_eq!(get_secondary_action_kind(&w, &Cursors::default(), speaker), KIND_NONE);
+    }
+
+    /// The jump table's case 7: an item gives 7.
+    #[test]
+    fn get_secondary_action_kind_0x0070cc50_an_item_is_kind_7() {
+        use crate::{KIND_ITEM, get_secondary_action_kind};
+        let (mut w, area) = controlled_world();
+        let item = w.add(crate::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        assert_eq!(get_secondary_action_kind(&w, &Cursors::default(), item), KIND_ITEM);
+    }
+
+    /// 0x0070CD4A..0x0070CD7B: an interactive placeable is read by Action1 alone: 0 gives 0 (whatever Action0), 4 (Destroy)
+    /// gives 4, any other 8; a placeable whose interactive byte is clear gives 0.
+    #[test]
+    fn get_secondary_action_kind_0x0070cc50_a_placeable_is_read_by_action1() {
+        use crate::{KIND_ATTACK, KIND_NONE, KIND_USE, get_secondary_action_kind};
+        let (mut w, area) = controlled_world();
+        let host = Cursors::default();
+        for (a0, a1, kind) in [
+            (1, 0, KIND_NONE),
+            (0, 0, KIND_NONE),
+            (0, 4, KIND_ATTACK),
+            (1, 4, KIND_ATTACK),
+            (0, 1, KIND_USE),
+            (0, 3, KIND_USE),
+            (4, 5, KIND_USE),
+        ] {
+            let p = offering(&mut w, area, a0, a1);
+            assert_eq!(get_secondary_action_kind(&w, &host, p), kind, "{a0} {a1}");
+        }
+        let shut = offering(&mut w, area, 1, 4);
+        w.get_mut(shut).unwrap().state.insert("interactive", 0);
+        assert_eq!(get_secondary_action_kind(&w, &host, shut), KIND_NONE);
     }
 
     /// The placeable's first action label, none where `RefreshActionLabels` never wrote it.
