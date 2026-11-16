@@ -118,6 +118,46 @@ impl SeenLayout {
     }
 }
 
+/// The light manager's lights stamp (`LightManagerDefault` +0xD0): `MarkChanged` (0x00461F40) raises it where lights are
+/// added to the scene or taken from it (`AddLights` 0x00464E30, `RemoveLights` 0x00465190), and a level object's state whose
+/// last-seen stamp differs chooses its static lamps, probe and ambient light afresh (`ChooseForLevel` 0x00464411).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LightsStamp(u32);
+
+impl Default for LightsStamp {
+    /// The constructor's 1 (`MOV dword ptr [ESI + 0xd0], EBX` at 0x00464D1A, EBX 1).
+    fn default() -> Self {
+        Self(LAYOUT_STAMP_START)
+    }
+}
+
+impl LightsStamp {
+    /// `MarkChanged` (0x00461F40): the stamp plus one (0x00461F4B), but a stamp of -1 becomes 1 (`CMP EAX, -0x1` / `JNC`
+    /// at 0x00461F46, 0x00461F55). Unlike `MarkLayoutChanged` the test is before the add, so -1 itself is taken once.
+    pub fn mark_changed(&mut self) {
+        self.0 = match self.0.checked_add(1) {
+            Some(next) => next,
+            None => LAYOUT_STAMP_START,
+        };
+    }
+}
+
+/// A light state's last-seen lights stamp (`LightState` +0x210), 0 when the state is made (0x0046C470).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SeenLights(u32);
+
+impl SeenLights {
+    /// Whether the manager's lights changed since the state last chose (`CMP ECX, [ESI + 0xd0]` at 0x00464417).
+    pub fn changed(self, stamp: LightsStamp) -> bool {
+        self.0 != stamp.0
+    }
+
+    /// The state takes the manager's stamp (0x00464534).
+    pub fn see(&mut self, stamp: LightsStamp) {
+        self.0 = stamp.0;
+    }
+}
+
 /// A held light: what it is, its fade and the time that fade has run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
@@ -632,6 +672,27 @@ mod tests {
         ];
         let order: Vec<usize> = light_before_order(&list).iter().map(|c| c.id).collect();
         assert_eq!(order, [3, 4, 2, 1, 0]);
+    }
+
+    /// `MarkChanged` (0x00461F40) tests before it adds (0x00461F46): -2 goes to -1, and -1 to 1. The manager starts at 1
+    /// (0x00464D1A) and a state at 0 (0x0046C470), so a new state has not seen the first stamp; once seen, a raise is
+    /// not seen.
+    #[test]
+    fn mark_changed_0x00461f40_reaches_minus_one_then_one() {
+        let mut stamp = LightsStamp(u32::MAX - 1);
+        stamp.mark_changed();
+        assert_eq!(stamp, LightsStamp(u32::MAX));
+        stamp.mark_changed();
+        assert_eq!(stamp, LightsStamp(LAYOUT_STAMP_START));
+        let mut seen = SeenLights::default();
+        let start = LightsStamp::default();
+        assert_eq!(start, LightsStamp(1));
+        assert!(seen.changed(start));
+        seen.see(start);
+        assert!(!seen.changed(start));
+        let mut raised = start;
+        raised.mark_changed();
+        assert!(seen.changed(raised));
     }
 
     /// The stamp never takes -1 (0x00461F69): past it, it is 1 again.

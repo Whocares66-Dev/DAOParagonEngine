@@ -13,7 +13,9 @@
 //! - **The sun's share** (`LightState::EaseSun`, 0x0046A520): the share moves toward its target by at most the frame's
 //!   time times the fade rate 4.0, at once the first time and where the layout changed.
 
-use crate::light_group::{Candidate, FADE_RATE, LightGroup};
+use crate::light_group::{
+    Candidate, FADE_RATE, LayoutStamp, LightGroup, LightLimits, LightsStamp, SeenLayout, SeenLights,
+};
 use crate::math::Vec3;
 
 /// The figures' static lights a mesh takes (the state's +0x1F4, set by `LightState::Reset` 0x0046A4E0 at 0x0046A4F9).
@@ -187,6 +189,31 @@ pub fn nearest_probe<'a>(
         .map(|(_, i)| i)
 }
 
+/// The candidates `LightList::ChooseFor` (0x00463E40) takes of the probes (each its place and its room) for a body at `at`
+/// in `room`: every probe, with its score ([`light_probe_score`]; 0 for one failing the room test, 0x0053D411). The probes
+/// are of one kind, so their `Version` (+0x197) orders none before another: 0 here.
+pub fn probe_candidates<'a>(
+    probes: impl IntoIterator<Item = (Vec3, Option<i32>)>,
+    list_of: impl Fn(i32) -> Option<&'a [i32]>,
+    at: Vec3,
+    room: Option<i32>,
+) -> Vec<Candidate> {
+    probes
+        .into_iter()
+        .enumerate()
+        .map(|(id, (place, probe_room))| Candidate {
+            id,
+            version: 0,
+            score: if room_passes(&list_of, probe_room, room) {
+                light_probe_score(place, at)
+            } else {
+                0.0
+            },
+            marked: false,
+        })
+        .collect()
+}
+
 /// A held light's colour register in `LightState::Fill` (0x0046B260, 0x0046B47A-0x0046B4DB and 0x0046B5FF-0x0046B660):
 /// the light's flicker (+0x1BC) times its intensity (+0x1B4), that times its slot's fade weight (`LightSlot::Weight`
 /// 0x0046A470), and each of its rgb (`ObjectNodeLight::Color` 0x0053CD90) times that one factor.
@@ -228,8 +255,8 @@ pub struct SunOf {
 /// [`SUBSET_LETS_SUN_IN`]; then the sun handed on: the direction as given, the colour's rgb times the eased share.
 ///
 /// Left: the colour's w, handed on unscaled (0x004624D9): the figures' sun colour is held as rgb alone and the sun
-/// register's w is written as 1 by the caller. And the call from `ChooseForLevel` (0x00464310): a level object has no
-/// light state to ease here, it is lit once by a material holding the whole sun.
+/// register's w is written as 1 by the caller. A level object's call is [`choose_for_level`]'s (`ChooseForLevel`
+/// 0x00464310).
 pub fn set_sun_of(
     was: Option<f32>,
     at_once: bool,
@@ -256,6 +283,122 @@ pub fn light_subset_of(held: Option<i32>, under: impl FnOnce() -> Option<usize>)
         Some(index) => usize::try_from(index).ok(),
         None => under(),
     }
+}
+
+/// A level object's light state (`LightState`, the one its renderable's slot +0x68 gives `ChooseForLevel` 0x00464310): its
+/// four groups, its share of the sun and the manager's stamps it last saw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LevelLight {
+    /// The dynamic (effect) lights, chosen from the level's dynamic list (+0xC) into the state's +0x0.
+    pub dynamic: LightGroup,
+    /// The static lamps, from the level's static list (+0x24) into +0x10.
+    pub statics: LightGroup,
+    /// The probe, from the probes' list (+0x3C) into +0x20.
+    pub probes: LightGroup,
+    /// The ambient light, from the ambient list (+0x54) into +0x30: chosen only for a prop.
+    pub ambient: LightGroup,
+    /// The share of the sun (+0x200), none until the first choice.
+    sun: Option<f32>,
+    /// The lights stamp last seen (+0x210).
+    seen_lights: SeenLights,
+    /// The layout stamp last seen (+0x214).
+    seen_layout: SeenLayout,
+}
+
+impl LevelLight {
+    /// A new state (`LightState` 0x0046C440): every group empty, held to its list's limit, no stamp seen.
+    pub fn new(limits: LightLimits) -> Self {
+        Self {
+            dynamic: LightGroup::new(limits.dynamic),
+            statics: LightGroup::new(limits.statics),
+            probes: LightGroup::new(limits.probes),
+            ambient: LightGroup::new(limits.ambient),
+            sun: None,
+            seen_lights: SeenLights::default(),
+            seen_layout: SeenLayout::default(),
+        }
+    }
+}
+
+/// The candidates of each of the level's lists for the body this frame, scored as `LightList::ChooseFor` (0x00463E40)
+/// scores them: the dynamic list (+0xC, its owner-flag test in front of the score is the caller's), the static lamps
+/// (+0x24, its light-subset filter of CanBeOccluded lamps the caller's), the probes (+0x3C) and the ambient lights (+0x54).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LevelCandidates<'a> {
+    pub dynamic: &'a [Candidate],
+    pub statics: &'a [Candidate],
+    pub probes: &'a [Candidate],
+    pub ambient: &'a [Candidate],
+}
+
+/// The sun `ChooseForLevel` hands `SetSunOf` (0x00462470): the manager's level sun (direction +0xF0, colour +0x100, from
+/// `ChooseLightsOf` 0x004654E0), whether it can be occluded (+0x120), and the light subset under the object
+/// (`LightSubsetOf` 0x004622C0, none while the manager's switch is off).
+#[derive(Clone, Copy, Debug)]
+pub struct LevelSun<'a> {
+    pub occludable: bool,
+    pub subset: Option<&'a [u32]>,
+    pub direction: Vec3,
+    pub colour: Vec3,
+}
+
+/// `LightManagerDefault::ChooseForLevel` (0x00464310): a level object's lights for this frame, and the sun it is given.
+///
+/// - At once where the state has not seen the manager's layout stamp (+0x214 against +0xD4, `SETNZ` at 0x0046435B).
+/// - The sun: `SetSunOf` (0x00462470, [`set_sun_of`]) with the subset only for a `prop` (0x004643AC, the subset else none).
+/// - The dynamic group is chosen every call (CALL 0x00463E40 at 0x0046445F).
+/// - The lights are to be chosen afresh where at once or the manager's lights stamp is not the one the state saw (+0x210
+///   against +0xD0, 0x0046440A-0x00464424). Then, or where the object is not `still` (its renderable's slot +0x78 answering
+///   false, 0x00464464), the static lamps and the probe are chosen (0x004644B9, 0x004644E6); else their fades only are
+///   advanced (`AdvanceLightGroupFades` 0x00461F20, 0x0046447A and 0x00464487).
+/// - A `prop` (its owner flagged 0x10000, which `ChooseLightsOf` hands as both its last arguments) has its ambient group
+///   chosen where the lights are to be chosen afresh (0x00464520), else its fades advanced (0x0046452F); any other object's
+///   ambient group is left alone (0x004644EF).
+/// - The state then takes the manager's lights and layout stamps (0x00464534-0x00464546).
+///
+/// Left: the once-a-frame skip of a state whose +0x218 is the manager's frame count (+0xD8, 0x0046433C): the caller
+/// chooses once a frame. The second room of an owner flagged 0x100000 (0x0046437E) is [`point_light_score`]'s left.
+#[allow(clippy::too_many_arguments)]
+pub fn choose_for_level(
+    state: &mut LevelLight,
+    layout: LayoutStamp,
+    lights: LightsStamp,
+    candidates: LevelCandidates<'_>,
+    sun: LevelSun<'_>,
+    still: bool,
+    prop: bool,
+    step: f32,
+) -> SunOf {
+    let at_once = state.seen_layout.at_once(layout);
+    let subset = sun.subset.filter(|_| prop);
+    let given = set_sun_of(
+        state.sun,
+        at_once,
+        sun.occludable,
+        subset,
+        sun.direction,
+        sun.colour,
+        step,
+    );
+    state.sun = Some(given.share);
+    let afresh = at_once || state.seen_lights.changed(lights);
+    state.dynamic.choose_for(candidates.dynamic, at_once, step);
+    if still && !afresh {
+        state.statics.advance_fades(at_once, step);
+        state.probes.advance_fades(at_once, step);
+    } else {
+        state.statics.choose_for(candidates.statics, at_once, step);
+        state.probes.choose_for(candidates.probes, at_once, step);
+    }
+    if prop {
+        if afresh {
+            state.ambient.choose_for(candidates.ambient, at_once, step);
+        } else {
+            state.ambient.advance_fades(at_once, step);
+        }
+    }
+    state.seen_lights.see(lights);
+    given
 }
 
 #[cfg(test)]
@@ -898,5 +1041,296 @@ mod tests {
             0.1,
         );
         assert_eq!(out.direction, direction);
+    }
+
+    use crate::light_group::{Fade, apply_quality};
+
+    fn scored(id: usize, score: f32) -> Candidate {
+        Candidate {
+            id,
+            version: 0,
+            score,
+            marked: false,
+        }
+    }
+
+    fn held(group: &LightGroup) -> Vec<(usize, Fade)> {
+        group.slots().iter().map(|s| (s.id, s.fade)).collect()
+    }
+
+    /// An occludable level sun of colour (2, 4, 6) over that subset.
+    fn level_sun(subset: Option<&[u32]>) -> LevelSun<'_> {
+        LevelSun {
+            occludable: true,
+            subset,
+            direction: Vec3::new(0.0, 0.0, -1.0),
+            colour: Vec3::new(2.0, 4.0, 6.0),
+        }
+    }
+
+    const LETS_IN: &[u32] = &[SUBSET_LETS_SUN_IN];
+    const SHADES: &[u32] = &[];
+
+    /// One call with only the static and probe lists given.
+    fn call(
+        state: &mut LevelLight,
+        layout: LayoutStamp,
+        lights: LightsStamp,
+        statics: &[Candidate],
+        probes: &[Candidate],
+        still: bool,
+    ) -> SunOf {
+        choose_for_level(
+            state,
+            layout,
+            lights,
+            LevelCandidates {
+                statics,
+                probes,
+                ..Default::default()
+            },
+            level_sun(None),
+            still,
+            false,
+            0.1,
+        )
+    }
+
+    /// 0x0046435B: a new state's +0x214 (0, 0x0046C476) is not the manager's first stamp (1), so its first choice is at
+    /// once: a lamp is held at full weight though a frame has run, and the sun share is its target straight away.
+    #[test]
+    fn choose_for_level_0x00464310_a_new_states_first_choice_is_at_once() {
+        let mut state = LevelLight::new(apply_quality(1));
+        let given = choose_for_level(
+            &mut state,
+            LayoutStamp::default(),
+            LightsStamp::default(),
+            LevelCandidates {
+                statics: &[scored(0, 1.0)],
+                ..Default::default()
+            },
+            level_sun(Some(SHADES)),
+            true,
+            true,
+            0.1,
+        );
+        assert_eq!(held(&state.statics), [(0, Fade::Full)]);
+        assert_eq!(state.statics.slots()[0].weight(), 1.0);
+        assert_eq!(given.share, SHADED_SUN);
+    }
+
+    /// 0x00464546: the state takes the manager's layout stamp, so the next call under it eases the sun (not at once); a
+    /// raised stamp makes the next at once again.
+    #[test]
+    fn choose_for_level_0x00464310_a_seen_layout_stamp_eases_and_a_raised_one_is_at_once() {
+        let mut state = LevelLight::new(apply_quality(1));
+        let mut layout = LayoutStamp::default();
+        let lights = LightsStamp::default();
+        let sun_call = |state: &mut LevelLight, layout, subset| {
+            choose_for_level(
+                state,
+                layout,
+                lights,
+                LevelCandidates::default(),
+                level_sun(subset),
+                true,
+                true,
+                0.1,
+            )
+            .share
+        };
+        assert_eq!(sun_call(&mut state, layout, Some(LETS_IN)), 1.0);
+        let eased = sun_call(&mut state, layout, Some(SHADES));
+        assert!((eased - (1.0 - 0.1 * FADE_RATE)).abs() < 1e-6, "{eased}");
+        layout.mark_layout_changed();
+        assert_eq!(sun_call(&mut state, layout, Some(SHADES)), SHADED_SUN);
+    }
+
+    /// 0x0046445F: the dynamic group is chosen on every call, even for a still object that has seen both stamps.
+    #[test]
+    fn choose_for_level_0x00464310_the_dynamic_group_is_chosen_every_call() {
+        let mut state = LevelLight::new(apply_quality(1));
+        let (layout, lights) = (LayoutStamp::default(), LightsStamp::default());
+        let dynamic_call = |state: &mut LevelLight, dynamic: &[Candidate]| {
+            choose_for_level(
+                state,
+                layout,
+                lights,
+                LevelCandidates {
+                    dynamic,
+                    ..Default::default()
+                },
+                level_sun(None),
+                true,
+                false,
+                0.1,
+            );
+        };
+        dynamic_call(&mut state, &[scored(0, 1.0)]);
+        assert_eq!(held(&state.dynamic), [(0, Fade::Full)]);
+        dynamic_call(&mut state, &[scored(0, 0.0), scored(1, 1.0)]);
+        assert_eq!(held(&state.dynamic), [(1, Fade::Full), (0, Fade::Out)]);
+    }
+
+    /// 0x00464464-0x0046448C: a still object that has seen both stamps only advances its static and probe fades: a lamp
+    /// come into reach is not taken and one gone out of reach is kept in full.
+    #[test]
+    fn choose_for_level_0x00464310_a_still_object_with_both_stamps_seen_keeps_its_lamps_and_probe() {
+        let mut state = LevelLight::new(apply_quality(1));
+        let (layout, lights) = (LayoutStamp::default(), LightsStamp::default());
+        call(&mut state, layout, lights, &[scored(0, 1.0)], &[scored(0, 1.0)], true);
+        call(
+            &mut state,
+            layout,
+            lights,
+            &[scored(0, 0.0), scored(1, 1.0)],
+            &[scored(0, 0.0), scored(1, 1.0)],
+            true,
+        );
+        assert_eq!(held(&state.statics), [(0, Fade::Full)]);
+        assert_eq!(held(&state.probes), [(0, Fade::Full)]);
+    }
+
+    /// 0x00464411-0x00464424: a raised lights stamp (`MarkChanged` 0x00461F40) makes a still object choose afresh, with
+    /// fades (the layout stamp seen): the newcomer is taken, the lamp gone out of reach fades out.
+    #[test]
+    fn choose_for_level_0x00464310_a_raised_lights_stamp_chooses_afresh_with_fades() {
+        let mut state = LevelLight::new(apply_quality(1));
+        let (layout, mut lights) = (LayoutStamp::default(), LightsStamp::default());
+        call(&mut state, layout, lights, &[scored(0, 1.0)], &[scored(0, 1.0)], true);
+        lights.mark_changed();
+        call(
+            &mut state,
+            layout,
+            lights,
+            &[scored(0, 0.0), scored(1, 1.0)],
+            &[scored(0, 0.0), scored(1, 1.0)],
+            true,
+        );
+        assert_eq!(held(&state.statics), [(1, Fade::Full), (0, Fade::Out)]);
+        // The probe group of one has no free slot while the old probe fades out (ChooseFor 0x00464110).
+        assert_eq!(held(&state.probes), [(0, Fade::Out)]);
+    }
+
+    /// 0x00464534: having chosen afresh under a raised lights stamp, the state has seen it: the next call under it is
+    /// not afresh, and a still object takes no newcomer.
+    #[test]
+    fn choose_for_level_0x00464310_the_lights_stamp_is_seen_after_a_choice() {
+        let mut state = LevelLight::new(apply_quality(1));
+        let (layout, mut lights) = (LayoutStamp::default(), LightsStamp::default());
+        call(&mut state, layout, lights, &[scored(0, 1.0)], &[], true);
+        lights.mark_changed();
+        call(&mut state, layout, lights, &[scored(0, 1.0)], &[], true);
+        call(&mut state, layout, lights, &[scored(0, 1.0), scored(1, 2.0)], &[], true);
+        assert_eq!(held(&state.statics), [(0, Fade::Full)]);
+    }
+
+    /// 0x00464469: an object that is not still (slot +0x78 false) chooses its lamps and probe on every call.
+    #[test]
+    fn choose_for_level_0x00464310_an_object_not_still_chooses_every_call() {
+        let mut state = LevelLight::new(apply_quality(1));
+        let (layout, lights) = (LayoutStamp::default(), LightsStamp::default());
+        call(&mut state, layout, lights, &[scored(0, 1.0)], &[scored(0, 1.0)], false);
+        call(
+            &mut state,
+            layout,
+            lights,
+            &[scored(0, 0.0), scored(1, 1.0)],
+            &[scored(0, 0.0), scored(1, 1.0)],
+            false,
+        );
+        assert_eq!(held(&state.statics), [(1, Fade::Full), (0, Fade::Out)]);
+        assert_eq!(held(&state.probes), [(0, Fade::Out)]);
+    }
+
+    /// The static group holds the static list's limit (`ApplyQuality` 0x00462210: three above detail 0, one at it), the
+    /// probe group one, each the best scored.
+    #[test]
+    fn choose_for_level_0x00464310_groups_hold_their_lists_limits() {
+        let five: Vec<Candidate> = (0..5).map(|i| scored(i, i as f32 + 1.0)).collect();
+        for detail in [0, 1] {
+            let limits = apply_quality(detail);
+            let mut state = LevelLight::new(limits);
+            call(
+                &mut state,
+                LayoutStamp::default(),
+                LightsStamp::default(),
+                &five,
+                &five,
+                true,
+            );
+            let statics: Vec<usize> = held(&state.statics).iter().map(|h| h.0).collect();
+            let expected: Vec<usize> = (0..5).rev().take(limits.statics).collect();
+            assert_eq!(statics, expected, "detail {detail}");
+            assert_eq!(held(&state.probes), [(4, Fade::Full)]);
+        }
+    }
+
+    /// 0x004644EF-0x0046452F: only a prop's ambient group is touched: chosen afresh, else its fades advanced (a new
+    /// ambient candidate is not taken); a non-prop's ambient group stays empty.
+    #[test]
+    fn choose_for_level_0x00464310_only_a_prop_chooses_its_ambient() {
+        let (layout, lights) = (LayoutStamp::default(), LightsStamp::default());
+        let ambient_call = |state: &mut LevelLight, ambient: &[Candidate], prop| {
+            choose_for_level(
+                state,
+                layout,
+                lights,
+                LevelCandidates {
+                    ambient,
+                    ..Default::default()
+                },
+                level_sun(None),
+                true,
+                prop,
+                0.1,
+            );
+        };
+        let mut plain = LevelLight::new(apply_quality(1));
+        ambient_call(&mut plain, &[scored(0, 1.0)], false);
+        assert!(plain.ambient.slots().is_empty());
+        let mut prop = LevelLight::new(apply_quality(1));
+        ambient_call(&mut prop, &[scored(0, 1.0)], true);
+        assert_eq!(held(&prop.ambient), [(0, Fade::Full)]);
+        ambient_call(&mut prop, &[scored(0, 1.0), scored(1, 5.0)], true);
+        assert_eq!(held(&prop.ambient), [(0, Fade::Full)]);
+    }
+
+    /// 0x004643AC-0x004643DB: SetSunOf gets the subset only for a prop: in an occludable sun over a shading subset a
+    /// non-prop's share is 1 and a prop's [`SHADED_SUN`], the colour handed on times the share.
+    #[test]
+    fn choose_for_level_0x00464310_only_a_prop_is_shaded_by_its_subset() {
+        let sun_of = |prop| {
+            let mut state = LevelLight::new(apply_quality(1));
+            choose_for_level(
+                &mut state,
+                LayoutStamp::default(),
+                LightsStamp::default(),
+                LevelCandidates::default(),
+                level_sun(Some(SHADES)),
+                true,
+                prop,
+                0.1,
+            )
+        };
+        let plain = sun_of(false);
+        assert_eq!(plain.share, 1.0);
+        assert_eq!(plain.colour, Vec3::new(2.0, 4.0, 6.0));
+        let prop = sun_of(true);
+        assert_eq!(prop.share, SHADED_SUN);
+        assert_eq!(prop.colour, Vec3::new(2.0, 4.0, 6.0) * SHADED_SUN);
+        assert_eq!(prop.direction, Vec3::new(0.0, 0.0, -1.0));
+    }
+
+    /// The at-once choice (ChooseFor's force, from 0x0046435B) clears a group: after a raised layout stamp a lamp gone
+    /// out of reach is dropped with no fade out.
+    #[test]
+    fn choose_for_level_0x00464310_an_at_once_choice_drops_a_lamp_without_a_fade() {
+        let mut state = LevelLight::new(apply_quality(1));
+        let (mut layout, lights) = (LayoutStamp::default(), LightsStamp::default());
+        call(&mut state, layout, lights, &[scored(0, 1.0)], &[], true);
+        layout.mark_layout_changed();
+        call(&mut state, layout, lights, &[scored(0, 0.0), scored(1, 1.0)], &[], true);
+        assert_eq!(held(&state.statics), [(1, Fade::Full)]);
     }
 }

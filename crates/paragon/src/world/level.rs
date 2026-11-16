@@ -140,10 +140,19 @@ impl LevelLights {
     /// figure's is cast.
     fn for_object(&self, centre: Vec3, radius: f32, ambient: Vec3) -> ObjectLighting {
         let room = crate::movement::ground::current().and_then(|g| g.room_at(centre.to_array()));
+        let (lamps, probe) = level_choice(
+            &self.lamps,
+            &self.probes,
+            &self.light_vis,
+            centre,
+            radius,
+            room,
+            self.limits,
+        );
         ObjectLighting {
-            lamps: lamps_for(&self.lamps, &self.light_vis, centre, radius, room, self.limits.statics),
+            lamps,
             ambient,
-            probe: crate::render::figure_light::nearest_probe(&self.probes, &self.light_vis, centre, room),
+            probe,
             owner_prop: false,
         }
     }
@@ -2934,25 +2943,57 @@ fn bevy_space(p: Vec3) -> Vec3 {
     crate::coords::to_bevy(p)
 }
 
-/// The lamps the engine gives an object whose bounds are a sphere: those that reach it, best scored
-/// first, `capacity` at most: the level's static list's limit (+0x24, `ApplyQuality` 0x00462210), three above graphics
-/// detail 0 and one at it (the captured Static1 draws bind three, b1 to b3; [9] to [12] are the two dynamic lights, an
-/// effect's, switched by b0).
-fn lamps_for(
+/// The lamps and the probe the engine gives an object whose bounds are a sphere: what its new light state holds after
+/// its first `ChooseForLevel` (0x00464310, core's `choose_for_level`), at once as a new state has seen no layout stamp.
+/// The lamps are those that reach it, `limits.statics` at most: the level's static list's limit (+0x24, `ApplyQuality`
+/// 0x00462210), three above graphics detail 0 and one at it (the captured Static1 draws bind three, b1 to b3; [9] to [12]
+/// are the two dynamic lights, an effect's, switched by b0); the probe the best scored of those in its room.
+///
+/// Chosen once, as the object is drawn: a level object stands still, so a later frame chooses afresh only where the
+/// manager's lights or layout stamp changes, from the same layout lamps and probes, to the same. Its dynamic group is
+/// vfx/lights.rs's, its ambient group [`best_ambient`]; the sun share it eases is not kept here, the Static1 material
+/// holding the whole sun.
+fn level_choice(
     lamps: &[LevelLamp],
+    probes: &[LevelProbe],
     light_vis: &HashMap<i32, Vec<i32>>,
     centre: Vec3,
     radius: f32,
     room: Option<i32>,
-    capacity: usize,
-) -> Vec<usize> {
-    // ChooseForLevel's static lamps (0x00464310), chosen as a figure's are (figure_light.rs `choose`): reach = the lamp's
-    // radius + the chunk's MeshBoundsSphere radius (unscaled), the room test of the object's room (its slot +0x6C), the best
-    // the list's limit allows kept, picked once at load. The visible-light table only filters CanBeOccluded lamps, which no
-    // vanilla layout lamp is.
-    let mut chosen = crate::render::figure_light::choose(lamps, light_vis, centre, radius, room, capacity);
+    limits: LightLimits,
+) -> (Vec<usize>, Option<usize>) {
+    // Reach = the lamp's radius + the chunk's MeshBoundsSphere radius (unscaled), the room test of the object's room (its
+    // slot +0x6C). The visible-light table only filters CanBeOccluded lamps, which no vanilla layout lamp is.
+    let statics = crate::render::figure_light::candidates(lamps, light_vis, centre, radius, room);
+    let probes = paragon_core::light_choice::probe_candidates(
+        probes.iter().map(|p| (p.at.core(), p.room)),
+        |r| light_vis.get(&r).map(Vec::as_slice),
+        centre.core(),
+        room,
+    );
+    let mut state = paragon_core::light_choice::LevelLight::new(limits);
+    paragon_core::light_choice::choose_for_level(
+        &mut state,
+        Default::default(),
+        Default::default(),
+        paragon_core::light_choice::LevelCandidates {
+            statics: &statics,
+            probes: &probes,
+            ..Default::default()
+        },
+        paragon_core::light_choice::LevelSun {
+            occludable: false,
+            subset: None,
+            direction: paragon_core::math::Vec3::ZERO,
+            colour: paragon_core::math::Vec3::ZERO,
+        },
+        true,
+        false,
+        0.0,
+    );
+    let mut chosen: Vec<usize> = state.statics.slots().iter().map(|slot| slot.id).collect();
     chosen.sort_unstable();
-    chosen
+    (chosen, state.probes.slots().first().map(|slot| slot.id))
 }
 
 /// A room's layout: its lamps, ambient light and probes, in the level's space; and its figures'
@@ -3535,8 +3576,17 @@ pub fn spawn_level(
                     // The lamps and the probe in the chunk's room: a room's mesh is of the room whose .rml placed it
                     // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room, 0x005D2A24:
                     // `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
+                    let (lamps, probe) = level_choice(
+                        &loader.lamps,
+                        &loader.probes,
+                        &light_vis,
+                        centre,
+                        radius,
+                        room_id,
+                        limits,
+                    );
                     let lighting = ObjectLighting {
-                        lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id, limits.statics),
+                        lamps,
                         // A room model's mesh is a level draw: ChooseForLevel (0x00464310, DAOLib dev/EFFECTS.md "What a draw
                         // takes") fills the ambient group only for an owner flagged 0x10000, which a mesh node of the prop
                         // class gives its Object (0x0055A050: `Loader::owner_prop`), so g_vLightParams[4] is 0 for a model
@@ -3547,7 +3597,7 @@ pub fn spawn_level(
                         // ambient list scored by `ObjectNodeAmbientLight::Score` (0x0053D040: no room, distance or size
                         // test), capacity 1 (`ApplyQuality`, 0x00462210): [`best_ambient`].
                         ambient: if owner_prop { prop_ambient } else { Vec3::ZERO },
-                        probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
+                        probe,
                         owner_prop,
                     };
                     // The first record of the mesh's exact name (0x00548860 compares with 0x004C0DE0, case-sensitive,
@@ -3623,17 +3673,19 @@ pub fn spawn_level(
                         (l.min(Vec3::from_array(*p)), h.max(Vec3::from_array(*p)))
                     });
                     let centre = matrix.transform_point3((low + high) * 0.5);
+                    let (lamps, probe) = level_choice(
+                        &loader.lamps,
+                        &loader.probes,
+                        &light_vis,
+                        centre,
+                        (high - low).length() * 0.5,
+                        room_id,
+                        limits,
+                    );
                     let lighting = ObjectLighting {
-                        lamps: lamps_for(
-                            &loader.lamps,
-                            &light_vis,
-                            centre,
-                            (high - low).length() * 0.5,
-                            room_id,
-                            limits.statics,
-                        ),
+                        lamps,
                         ambient: if owner_prop { prop_ambient } else { Vec3::ZERO },
-                        probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
+                        probe,
                         owner_prop,
                     };
                     if loader.spawn_cloth(&mut entity, &cloth, &lighting) {
@@ -3986,11 +4038,20 @@ pub(crate) fn spawn_stage_set(
                     let handle = loader.unskinned(&handle);
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
+                    let (lamps, probe) = level_choice(
+                        &loader.lamps,
+                        &loader.probes,
+                        &light_vis,
+                        centre,
+                        radius,
+                        room_id,
+                        limits,
+                    );
                     let lighting = ObjectLighting {
-                        lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id, limits.statics),
+                        lamps,
                         // As the area's room meshes: no ambient (see there).
                         ambient: Vec3::ZERO,
-                        probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
+                        probe,
                         owner_prop: false,
                     };
                     let part = lightmaps
@@ -5169,9 +5230,9 @@ impl Drawing<'_, '_, '_, '_> {
     /// Object is flagged 0x10000 (`ObjectLighting::owner_prop`) or the mesh itself 0x4000. Its only reader is the light
     /// manager's choice for a drawn mesh, each frame (`LightSubsetOf` 0x004622C0, from `ChooseForLevel` 0x00464310 for
     /// such an Object and from `ChooseForMoving` 0x00464560): the share of the sun (`SetSunOf` 0x00462470) and the
-    /// subset given to the static lights' choice. A placeable here is lit once, as it is drawn (`lighting_at`), by a
-    /// material that holds the whole sun for every object drawn with it: it has no light state for the index to be
-    /// read from, so none is kept. It comes with `ChooseForLevel`'s port for a drawn object.
+    /// subset given to the static lights' choice. A placeable here is lit once, as it is drawn (`lighting_at`, through
+    /// [`level_choice`]), by a material that holds the whole sun for every object drawn with it: the state's eased share
+    /// of the sun is not kept, so the index that would shade it is not either.
     fn draw_placeable_as(&mut self, placed: &crate::world::area::Placed, model: &str) -> (Entity, usize) {
         let model = model.to_owned();
         let entity = self.place(format!("placeable {}", placed.template), placed);
