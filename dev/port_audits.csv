@@ -186,7 +186,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x004D6760,WorldDatabase::AddObject,changed,True,,b6-1115-061346-49640,1.33,3.3
 0x004D9F90,Gff4::BlockRef::HasField,changed,True,True,b5-1112-180953-48028,2.26,16.9
 0x004DAAA0,Gff4::File::GetRootRef,changed,True,True,b12-1116-070750-47444,1.13,3.6
-0x004DB240,Gff4::BlockRef::IsFieldUnset,cannot,False,False,b8-1116-070924-47444,1.19,3.6
+0x004DB240,Gff4::BlockRef::IsFieldUnset,same,False,,by-hand-1114,0.0,0.0
 0x004DB2A0,Gff4::BlockRef::GetListCount,changed,False,True,b3-1116-063444-47444,0.62,2.0
 0x004DB2E0,Gff4::BlockRef::GetStructListElement,changed,True,False,b11-1116-064052-47444,1.98,5.8
 0x004E7050,RandomGenerator::Next,changed,False,True,b5-1112-220644-10424,1.14,4.1
@@ -1634,7 +1634,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0067B6F0,KDCreatureList::SplitAtMiddle,changed,False,,b5-1114-210952-44076,0.31,1.4
 0x0067B860,CCArea::IsCurrentAreaRoomLevel,changed,False,,b8-1115-020315-44076,1.1,2.1
 0x0067B890,RoomMask::SetOwn,changed,False,,b5-1115-140056-7880,0.24,0.9
-0x0067BAD0,Gff4::BlockRef::SetListElementDword,cannot,False,False,b8-1116-070924-47444,0.72,1.7
+0x0067BAD0,Gff4::BlockRef::SetListElementDword,same,False,,by-hand-1114,0.0,0.0
 0x0067BFB0,CCArea::RunEventScript,changed,False,,b11-1115-235806-38920,0.75,1.2
 0x0067C070,CCArea::SEffectsHolder_CreateVisual,changed,False,,b5-1115-033016-33612,0.56,1.3
 0x0067C3F0,CCArea::LineOfSight,changed,False,,b11-1115-135655-7880,0.48,1.3

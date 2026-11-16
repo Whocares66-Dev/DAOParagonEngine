@@ -9148,8 +9148,9 @@ mod gff4_get_list_element_dword_tests {
         }
     }
 
-    /// An element past the list (its 4 bytes beyond the block, ReadUint32Checked 0x00479A97) is no value: the list has
-    /// as many elements as its count, and the bytes after it are not read as more.
+    /// An element past the list: `ReadUint32Checked` (0x00479A90) answers 0 when the element's 4 bytes end beyond the
+    /// block's size (`CMP EDX, [ECX + 0xC]; JA` at 0x00479A97, EAX cleared at 0x00479AA9). Paragon's list holds its count's
+    /// elements alone, so an index past it gives none.
     #[test]
     fn get_list_element_dword_0x0067d330_nothing_past_the_list_is_read() {
         let file = with_list(U32, Some(&[5, 6]));
