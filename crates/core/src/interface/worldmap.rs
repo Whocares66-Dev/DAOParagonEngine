@@ -4242,6 +4242,95 @@ mod tests {
         assert_eq!(wm.pins[&add].map, base);
     }
 
+    /// A world of one map `wm_t` of pins of the tags `tags`, in that order: the world, the map and its pins' ids.
+    fn tagged_map(tags: &[&str]) -> (World, u32, Vec<u32>) {
+        let mut w = World::default();
+        w.add_world_maps(vec![fixture_map(
+            "wm_t",
+            tags.iter().map(|t| fixture_pin(t, &format!("{t}_area"))).collect(),
+        )]);
+        let map = w.interface.world_map.map_tagged("wm_t").unwrap();
+        let pins = w.interface.world_map.maps[&map].pins.clone();
+        (w, map, pins)
+    }
+
+    /// `MapObject::FindPinByTag` 0x007C6110 returns the map's pin whose tag (+0x130) is the one given (0x007C6171, kept at
+    /// 0x007C6197).
+    #[test]
+    fn find_pin_by_tag_0x007c6110_finds_the_pin_of_the_tag() {
+        let (w, map, pins) = tagged_map(&["p_a", "p_b", "p_c"]);
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.pin_tagged(map, "p_a"), Some(pins[0]));
+        assert_eq!(wm.pin_tagged(map, "p_b"), Some(pins[1]));
+        assert_eq!(wm.pin_tagged(map, "p_c"), Some(pins[2]));
+    }
+
+    /// 0x007C6110 does not stop at a match: each later pin of the tag replaces the one kept (0x007C6197), so of several it
+    /// is the last.
+    #[test]
+    fn find_pin_by_tag_0x007c6110_finds_the_last_pin_of_the_tag() {
+        let (w, map, pins) = tagged_map(&["p_a", "p_b", "p_a", "p_c", "p_a", "p_d"]);
+        assert_eq!(w.interface.world_map.pin_tagged(map, "p_a"), Some(pins[4]));
+    }
+
+    /// 0x007C6110 compares the tags by `std::operator==` (0x004C0DE0 at 0x007C6171): exactly, so another case or a space
+    /// finds no pin.
+    #[test]
+    fn find_pin_by_tag_0x007c6110_compares_the_tag_exactly() {
+        let (w, map, pins) = tagged_map(&["p_a"]);
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.pin_tagged(map, "P_A"), None);
+        assert_eq!(wm.pin_tagged(map, "p_a "), None);
+        assert_eq!(wm.pin_tagged(map, "p_"), None);
+        assert_eq!(wm.pin_tagged(map, "p_a"), Some(pins[0]));
+    }
+
+    /// 0x007C6110 returns null with no pin of the tag (EBP zeroed at 0x007C611A), and on a map of no pins (`JBE` at
+    /// 0x007C613A).
+    #[test]
+    fn find_pin_by_tag_0x007c6110_finds_none_and_returns_null() {
+        let (w, map, _) = tagged_map(&["p_a", "p_b"]);
+        assert_eq!(w.interface.world_map.pin_tagged(map, "p_x"), None);
+        let (w, map, _) = tagged_map(&[]);
+        assert_eq!(w.interface.world_map.pin_tagged(map, "p_a"), None);
+    }
+
+    /// 0x007C6110 searches only the map's own pins (its list at +0xD0): a pin of the tag on another map is not found.
+    #[test]
+    fn find_pin_by_tag_0x007c6110_searches_only_the_maps_pins() {
+        let mut w = World::default();
+        w.add_world_maps(vec![
+            fixture_map("wm_one", vec![fixture_pin("p_one", "one_area")]),
+            fixture_map("wm_two", vec![fixture_pin("p_two", "two_area")]),
+        ]);
+        let wm = &w.interface.world_map;
+        let (one, two) = (wm.map_tagged("wm_one").unwrap(), wm.map_tagged("wm_two").unwrap());
+        assert_eq!(wm.pin_tagged(one, "p_two"), None);
+        assert_eq!(wm.pin_tagged(two, "p_one"), None);
+        assert_eq!(wm.pin_tagged(two, "p_two"), Some(wm.maps[&two].pins[0]));
+    }
+
+    /// `MapObject::LoadFromSave` 0x007C7DD0 finds each saved pin by 0x007C6110: of two pins of the saved tag, the saved
+    /// status goes to the last, and the first keeps its own.
+    #[test]
+    fn find_pin_by_tag_0x007c6110_the_save_restores_the_last_pin_of_the_tag() {
+        let (mut w, _, pins) = tagged_map(&["p_a", "p_a"]);
+        let before = w.interface.world_map.pins[&pins[0]].status;
+        let saved = 7;
+        assert_ne!(before, saved);
+        w.restore_world_map(
+            "wm_t",
+            "",
+            WM_GUI_STATUS_USE,
+            &[("wm_t".into(), "p_a".into(), saved)],
+            None,
+            &SavedPinDetails::default(),
+        );
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.pins[&pins[1]].status, saved);
+        assert_eq!(wm.pins[&pins[0]].status, before);
+    }
+
     /// `WorldMap::LoadMapResources` 0x00701990: the FadeMap (+0x88, Set at 0x00701B88) is the map whose resource name is
     /// "fade_map.map" by the wide-string == (0x00701B58), exactly: another case, or the tag, is not it.
     #[test]
