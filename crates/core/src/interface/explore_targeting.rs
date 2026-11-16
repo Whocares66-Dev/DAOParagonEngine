@@ -277,6 +277,26 @@ pub fn handle_message_perform_ability_message(
     PerformAbility::Allowed { order, target_type }
 }
 
+/// `GameModeGUI::HandleMessage_PerformAbilityMessage` (0x00718110): the GUI mode sends the order on to the base mode
+/// (`Messages::Send` at 0x00718160, the explore handler [`handle_message_perform_ability_message`]); `in_targeting_mode` is
+/// what the base mode then answers to `IsInTargetingMode` (slot 0x64, 0x0071817F). Where it aims, the screens' character
+/// (`GUI.SelectedChar`, the GUI system's +0x15C read at 0x0071819E; `selected_char`, the controlled creature where the tree
+/// holds none, as `OnSelectionChanged` sets it) is selected as a click selects it (`CCParty::Select(id, 0)`, 0x007181AD), and
+/// the answer is whether a `HideFullScreenGUIMessage` goes to the controller (0x007181DD): back to the world to pick the
+/// target. The message is handled either way (`MOV AL,0x1` at 0x007181F6).
+pub fn handle_message_perform_ability_message_gui(
+    f: &mut crate::vm::functions::Functions<'_>,
+    in_targeting_mode: bool,
+    selected_char: Option<u32>,
+) -> bool {
+    if !in_targeting_mode {
+        return false;
+    }
+    let selected = selected_char.unwrap_or_else(|| crate::controlled(f.world));
+    crate::party::select(f, selected, false);
+    true
+}
+
 /// The ability's shape (`g_abilityTargetShape` 0x00C35F74).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AimShape {
@@ -2467,5 +2487,100 @@ mod tests {
             (None, Some((me, ABILITY))),
             "another ability's cooldown"
         );
+    }
+
+    /// Two creatures selected, the first controlled, and the event queue emptied.
+    fn gui_world() -> (World, u32, u32) {
+        let (mut w, caster, friend, _) = order_world();
+        assert!(crate::set_selection_list(&mut w, &[caster, friend], true));
+        w.truncate_queue(0);
+        (w, caster, friend)
+    }
+
+    /// The ON_SELECT events waiting (with no script runner `RunEventScript` leaves them queued).
+    fn on_selects(w: &World) -> Vec<(u32, u32)> {
+        w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == crate::ON_SELECT)
+            .map(|(_, q)| (q.event.creator, q.event.target))
+            .collect()
+    }
+
+    fn gui_order(w: &mut World, in_targeting_mode: bool, selected_char: Option<u32>) -> bool {
+        handle_message_perform_ability_message_gui(
+            &mut crate::vm::functions::Functions::new(w),
+            in_targeting_mode,
+            selected_char,
+        )
+    }
+
+    /// 0x00718184: where the base mode does not aim after the order, nothing is selected and no hide is sent.
+    #[test]
+    fn perform_ability_message_gui_0x00718110_no_aim_selects_nothing_and_hides_nothing() {
+        let (mut w, caster, friend) = gui_world();
+        assert!(!gui_order(&mut w, false, Some(friend)));
+        assert_eq!(crate::selection(&w), [caster, friend]);
+        assert!(!gui_order(&mut w, false, None));
+        assert_eq!(crate::selection(&w), [caster, friend]);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// 0x007181DD: where the base mode aims, a `HideFullScreenGUIMessage` goes to the controller.
+    #[test]
+    fn perform_ability_message_gui_0x00718110_an_aim_hides_the_screens() {
+        let (mut w, _, friend) = gui_world();
+        assert!(gui_order(&mut w, true, Some(friend)));
+        let (mut w, _, _) = gui_world();
+        assert!(gui_order(&mut w, true, None));
+    }
+
+    /// 0x0071819E-0x007181AD: the screens' character (`GUI.SelectedChar`) is selected as a click selects it
+    /// (`Select(id, 0)`): the sole selection, controlled, sent ON_SELECT with it the creator and the target.
+    #[test]
+    fn perform_ability_message_gui_0x00718110_selects_the_screens_character() {
+        let (mut w, _, friend) = gui_world();
+        gui_order(&mut w, true, Some(friend));
+        assert_eq!(crate::selection(&w), [friend]);
+        assert_eq!(crate::controlled(&w), friend);
+        assert_eq!(on_selects(&w), [(friend, friend)]);
+    }
+
+    /// With no follower picked the attribute is the controlled creature (`OnSelectionChanged`, 0x00637432): Select of it
+    /// narrows a selection of several to it alone, with ON_SELECT.
+    #[test]
+    fn perform_ability_message_gui_0x00718110_none_selects_the_controlled_creature_alone() {
+        let (mut w, caster, _) = gui_world();
+        gui_order(&mut w, true, None);
+        assert_eq!(crate::selection(&w), [caster]);
+        assert_eq!(crate::controlled(&w), caster);
+        assert_eq!(on_selects(&w), [(caster, caster)]);
+    }
+
+    /// 0x00639F09 under 0x007181AD: the character already the sole selection is not selected again (no ON_SELECT), and the
+    /// screens are still hidden.
+    #[test]
+    fn perform_ability_message_gui_0x00718110_the_selection_already_made_still_hides() {
+        let (mut w, caster, _) = gui_world();
+        assert!(crate::set_selection_list(&mut w, &[caster], true));
+        w.truncate_queue(0);
+        assert!(gui_order(&mut w, true, Some(caster)));
+        assert_eq!(crate::selection(&w), [caster]);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// 0x00718160 then 0x0071817F: the order goes to the base mode first and its aim is asked after, so an aim the order
+    /// itself begins hides the screens; an order used at once begins none and hides nothing.
+    #[test]
+    fn perform_ability_message_gui_0x00718110_an_aim_the_order_begins_counts() {
+        let (mut w, caster, friend) = gui_world();
+        let performed = order(&mut w, (TARGET_HOSTILE | TARGET_PLACEABLE, 0, 0), caster, false, None);
+        assert!(begun(&performed));
+        assert!(gui_order(&mut w, begun(&performed), Some(friend)));
+        assert_eq!(crate::selection(&w), [friend]);
+        let (mut w, caster, friend) = gui_world();
+        let performed = order(&mut w, (TARGET_SELF, 0, 0), caster, false, None);
+        assert_eq!(used_on(&performed), Some(caster));
+        assert!(!gui_order(&mut w, begun(&performed), Some(friend)));
+        assert_eq!(crate::selection(&w), [caster, friend]);
     }
 }

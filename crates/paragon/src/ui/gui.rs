@@ -5502,14 +5502,19 @@ fn actions(
                 inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
                 selected.0,
             );
-            // `GameModeGUI::PerformAbility` (0x00718110): in the GUI mode the order goes to the base mode, and where that then
-            // aims (`IsInTargetingMode`, slot 0x64 of the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0), the screen's selected character is selected
-            // and the screens are hidden, back to the world to pick the target.
-            if world.0.interface.game_mode == paragon_core::GameMode::Gui && targeting.is_in_targeting_mode() {
-                if let Some(selected) = tree.0.lock().unwrap().selected_char {
-                    paragon_core::select(&mut paragon_core::Functions::new(&mut world.0), selected, false);
+            // In the GUI mode the order has gone to the base mode (above); core's `handle_message_perform_ability_message_gui`
+            // (0x00718110) asks that mode's `IsInTargetingMode` (slot 0x64 of the explore mode's vtable 0x00B16374,
+            // 0x00B163D8 → 0x0070B4E0) and, where it aims, selects the screens' character and has the screens hidden.
+            if world.0.interface.game_mode == paragon_core::GameMode::Gui {
+                let selected_char = tree.0.lock().unwrap().selected_char;
+                let hide = paragon_core::targeting_rules::handle_message_perform_ability_message_gui(
+                    &mut paragon_core::Functions::new(&mut world.0),
+                    targeting.is_in_targeting_mode(),
+                    selected_char,
+                );
+                if hide {
+                    messages.0.lock().unwrap().push("GUI.HideFullScreenGUI".into());
                 }
-                messages.0.lock().unwrap().push("GUI.HideFullScreenGUI".into());
             }
         } else if let Some(args) = message.strip_prefix("GameModeController.PerformUseObject ") {
             // `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` as sent (the loot panel's Close
