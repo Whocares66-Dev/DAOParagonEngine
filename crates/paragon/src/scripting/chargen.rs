@@ -132,8 +132,9 @@ pub fn end_character(
 /// end left for the game; the area loaded is the one the drained events ask for, `MODULE_CHARGEN_DONE`'s
 /// Campaign_ChargenDone, world/transition.rs `begin_loading(7)`), the `CharGenCreature` token (the tree's) and the
 /// paperdoll's pictures of the hero (`UpdateCharacterPortrait` 0x007B2AF0, which the creation screen's host has the
-/// portraits' studio write, ui/portrait.rs). Not ported, so nothing a host does: the online telemetry (the online
-/// service's), the story so far (`RecordStorySoFarLevelUp` 0x00646740) and the hero's stats file (0x007B8ED0). An event whose script fails
+/// portraits' studio write, ui/portrait.rs) and the hero's stats file after them (`WriteHeroStatsXml` 0x007B8ED0,
+/// ui/portrait.rs's `write_hero_stats_xml`). Not ported, so nothing a host does: the online telemetry (the online
+/// service's) and the story so far (`RecordStorySoFarLevelUp` 0x00646740). An event whose script fails
 /// is the error answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
 pub fn char_gen_end(
     world: &mut ScriptWorld,

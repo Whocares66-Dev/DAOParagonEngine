@@ -155,7 +155,10 @@ impl Plugin for PortraitPlugin {
             .insert_resource(compiling.clone())
             .insert_resource(super::PortraitsPlayed)
             .init_resource::<crate::save::savewrite::HeroFolder>()
-            .add_systems(Update, (read_rig, ask, make, update_character_portrait).chain())
+            .add_systems(
+                Update,
+                (read_rig, ask, make, update_character_portrait, write_hero_stats_xml).chain(),
+            )
             .add_systems(Update, script_messages);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
@@ -219,6 +222,38 @@ fn update_character_portrait(
             Ok(()) => info!("character portrait: {}", request.path.display()),
             Err(e) => warn!("character portrait: {}: {e}", request.path.display()),
         }
+    }
+}
+
+/// `GUI::WriteHeroStatsXml` (0x007B8ED0, [`paragon_core::hero_stats::write_hero_stats_xml`]) where creation's end has asked
+/// for it (`CharGenState::hero_stats_due`, 0x007FCD0D, right after the pictures at 0x007FCD02): the hero's stats saved as
+/// `<folder>.xml` in the hero's folder of Paragon's own characters folder. It runs after [`update_character_portrait`],
+/// which names and makes that folder, so the stats are read when the pictures are written. The file is opened as the
+/// exe opens it, with no folder made for it (`fopen_s` at 0x004B53E0): where that fails nothing is written.
+fn write_hero_stats_xml(
+    mut chargen: ResMut<crate::ui::gui::CharGenState>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    install: Option<Res<Install>>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    folder: Res<crate::save::savewrite::HeroFolder>,
+) {
+    if !chargen.hero_stats_due {
+        return;
+    }
+    chargen.hero_stats_due = false;
+    // The tables name the stats' elements: a run without the install has no creation screen to end.
+    let Some(install) = install else { return };
+    let players = daolib_sys::save::own_characters_dir();
+    let data = crate::scripting::install_data::InstallData::new(&install.0, talks.as_deref());
+    let mut functions = paragon_core::Functions::new(&mut world.0);
+    functions.data = Some(&data);
+    let folder = folder.0.as_deref().unwrap_or_default();
+    let Some(stats) = paragon_core::hero_stats::write_hero_stats_xml(&functions, &players, folder) else {
+        return;
+    };
+    match std::fs::write(&stats.path, stats.file_bytes()) {
+        Ok(()) => info!("hero stats: {}", stats.path.display()),
+        Err(e) => warn!("hero stats: {}: {e}", stats.path.display()),
     }
 }
 

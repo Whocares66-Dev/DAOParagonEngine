@@ -413,7 +413,7 @@ pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
 }
 
 /// A creature's active weapon set (`SwitchWeaponSet`'s, combat.rs), 0 until switched.
-fn active_set(world: &World, creature: u32) -> i32 {
+pub(crate) fn active_set(world: &World, creature: u32) -> i32 {
     world
         .get(creature)
         .and_then(|o| o.state.get(crate::world::WEAPON_SET))

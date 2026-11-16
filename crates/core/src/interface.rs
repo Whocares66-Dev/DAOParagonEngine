@@ -15,6 +15,7 @@ pub mod floaty;
 pub(crate) mod functions;
 mod game_mode;
 pub mod gui;
+pub mod hero_stats;
 pub(crate) mod levelup;
 pub mod load_slot;
 pub mod mode_effects;
