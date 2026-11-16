@@ -1594,6 +1594,76 @@ mod tests {
         });
         assert_eq!(c.allowed_yaw, rad(ALLOWED_YAW));
     }
+
+    /// Fixture: a look-at table whose rows 0, 1 and 2 each have their own values: clip rows 10r + 1 to 10r + 3 and a max speed of
+    /// 100 + r degrees a second.
+    struct LookAtTable;
+
+    impl Data for LookAtTable {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != TABLE_LOOK_AT || !(0..3).contains(&row) {
+                return None;
+            }
+            let k = match column {
+                "LookCenterAnimation" => 1,
+                "LookupAnimation" => 2,
+                "LookDownAnimation" => 3,
+                _ => return None,
+            };
+            Some(10 * row + k)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            if table != TABLE_LOOK_AT || !(0..3).contains(&row) {
+                return None;
+            }
+            Some(match column {
+                "MinAnimationYaw" | "MinAnimationPitch" => -45.0,
+                "MaxAnimationYaw" | "MaxAnimationPitch" => 45.0,
+                "MinSpeed" => 20.0,
+                "MaxSpeed" => 100.0 + row as f32,
+                "SlowAngle" => 10.0,
+                "FastAngle" => 25.0,
+                "MaxAllowedYaw" => 30.0,
+                "MaxAllowedPitch" => 15.0,
+                _ => return None,
+            })
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// LookAt::EnsureConfigsLoaded 0x007F62F0: the loop at 0x007F6320 loads row 0, 1 and 2 of table 229 into the eyes', head's
+    /// and body's settings, the order GetPartConfig (0x007F6350) indexes them by.
+    #[test]
+    fn ensure_configs_loaded_0x007f62f0_each_part_takes_its_own_row() {
+        let [eyes, head, body] = PartConfig::load_all(&LookAtTable).expect("three rows");
+        assert_eq!(eyes.rows, [1, 2, 3]);
+        assert_eq!(head.rows, [11, 12, 13]);
+        assert_eq!(body.rows, [21, 22, 23]);
+        assert_eq!(eyes.max_speed, degrees_to_radians(100.0));
+        assert_eq!(head.max_speed, degrees_to_radians(101.0));
+        assert_eq!(body.max_speed, degrees_to_radians(102.0));
+        for (which, part) in [(Which::Eyes, eyes), (Which::Head, head), (Which::Body, body)] {
+            assert_eq!(PartConfig::load_part_config(&LookAtTable, which), Some(part));
+        }
+    }
+
+    /// LookAt::EnsureConfigsLoaded 0x007F62F0: the settings are loaded once (the byte at 0x00C39098) and every look-at after takes
+    /// the same: reading the unchanged table again gives what the first read gave.
+    #[test]
+    fn ensure_configs_loaded_0x007f62f0_every_look_at_takes_the_same_settings() {
+        let first = PartConfig::load_all(&LookAtTable).expect("three rows");
+        for _ in 0..3 {
+            assert_eq!(PartConfig::load_all(&LookAtTable), Some(first));
+        }
+        let parts = Parts::new(first, [Some(6.0); 3]);
+        let again = Parts::new(PartConfig::load_all(&LookAtTable).expect("three rows"), [Some(6.0); 3]);
+        assert_eq!(
+            [parts.eyes.config, parts.head.config, parts.body.config],
+            [again.eyes.config, again.head.config, again.body.config]
+        );
+    }
     pub(super) const HEAD: usize = 1;
 
     /// The camera's heading and pitch minus the creature's facing, in degrees: nothing under free look or with no rig, nothing at
