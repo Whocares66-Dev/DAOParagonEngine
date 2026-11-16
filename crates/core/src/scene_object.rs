@@ -1431,6 +1431,37 @@ mod tests {
         assert_eq!(t.set_tint_alpha(0.25), [1.0, 0.0, 0.0, 0.25]);
     }
 
+    /// `ApplyTintColor` (0x005452C0): the four floats each mesh node is handed through slot +0x24 (0x0054530A) are
+    /// the ones the object keeps (+0x2C4, 0x0054531A). Every node gets the one value returned.
+    #[test]
+    fn apply_tint_color_0x005452c0_every_node_is_handed_the_tint_held() {
+        let mut t = tint([0.1, 0.2, 0.3], 0.5);
+        let handed = t.set_tint_color([0.6, 0.7, 0.8]);
+        assert_eq!(handed, [t.rgb[0], t.rgb[1], t.rgb[2], t.alpha]);
+        let handed = t.set_tint_alpha(0.25);
+        assert_eq!(handed, [t.rgb[0], t.rgb[1], t.rgb[2], t.alpha]);
+        assert_eq!(handed, [0.6, 0.7, 0.8, 0.25]);
+    }
+
+    /// The object keeps the tint exactly as given (`VectorUA4f` copy 0x00933D70). The 0.98 clamp is only the node's
+    /// (0x0055A970), so a channel of 1 or more stays as it is in the object's own tint.
+    #[test]
+    fn apply_tint_color_0x005452c0_keeps_the_tint_unchanged() {
+        let mut t = tint([0.0; 3], 1.0);
+        assert_eq!(t.set_tint_color([1.0, 1.5, 0.0]), [1.0, 1.5, 0.0, 1.0]);
+        assert_eq!(t.set_tint_alpha(2.0), [1.0, 1.5, 0.0, 2.0]);
+        assert_eq!(t, tint([1.0, 1.5, 0.0], 2.0));
+    }
+
+    /// With no mesh node to hand it to (0x005452E1 jumps straight to 0x00545313), the object still keeps the tint.
+    #[test]
+    fn apply_tint_color_0x005452c0_an_object_without_nodes_still_keeps_it() {
+        let mut t = tint([0.1, 0.2, 0.3], 0.5);
+        let _ = t.set_tint_color([0.4, 0.4, 0.4]);
+        let _ = t.set_tint_alpha(0.75);
+        assert_eq!(t, tint([0.4, 0.4, 0.4], 0.75));
+    }
+
     /// `AnimBase::SetTintColor` (0x00A5D730): the colour held again is not handed on (the `JZ` at 0x00A5D74E to the
     /// return); nothing of the tint changes.
     #[test]
