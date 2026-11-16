@@ -1447,4 +1447,120 @@ mod tests {
         let countdown = app.world().resource::<Voices>().0[&entity].reverb.0;
         assert!((0.3..0.5).contains(&countdown), "{countdown}");
     }
+
+    /// Runs one update of `update_sound_emitters` a frame on.
+    fn step(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(16));
+        app.update();
+    }
+
+    /// Where a voice is heard from.
+    fn heard_at(app: &App, v: VoiceId) -> Vec3 {
+        let (at, _) = app.world().resource::<Mixer>().place_and_preset(v).expect("alive");
+        at.expect("3-D")
+    }
+
+    /// `SoundEmitter::FlushTransformToInstances` (0x005B7710): each instance the emitter holds is put at the emitter's place
+    /// (`Set3DPosition` 0x005B67D0, CALL 0x005B7761). A 3-D voice is moved; a voice heard as it is has no place to take
+    /// (`Set3DPosition` returns on an instance with no 3-D event, 0x005B67D4), and an instance that has ended is not there to
+    /// move (the null skip, 0x005B7753).
+    #[test]
+    fn flush_transform_to_instances_0x005b7710_moves_a_3d_sound_and_no_other() {
+        use crate::audio::soundbank::Wave;
+        let mut mixer = test_mixer();
+        let held = test_voice(&mut mixer, Vec3::ZERO);
+        let flat = mixer.play(VoiceSpec::new(
+            "flat",
+            Wave {
+                bank: "none".into(),
+                index: 0,
+            },
+            1.0,
+        ));
+        let to = Vec3::new(1.0, 2.0, 3.0);
+        mixer.set_at(held, to);
+        mixer.set_at(flat, to);
+        let ended: VoiceId = 9999;
+        mixer.set_at(ended, to);
+        assert_eq!(mixer.place_and_preset(held).expect("alive").0, Some(to));
+        assert_eq!(mixer.place_and_preset(flat).expect("alive").0, None);
+        assert!(mixer.place_and_preset(ended).is_none());
+    }
+
+    /// 0x005B7730..0x005B7781: every instance an emitter holds is moved with it, none left out: the body's emitter holds the
+    /// two feet's and the two foley slots' (attached at `InitMembers` 0x006B4070) and the sounds played on it, the weapon's
+    /// the sounds played on it. The creature moves and the next update moves them all to its new places.
+    #[test]
+    fn flush_transform_to_instances_0x005b7710_every_sound_an_emitter_holds_follows_it() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let (mut app, entity) = emitter_app(install, false);
+        let mut mixer = app.world_mut().resource_mut::<Mixer>();
+        let [left, right, foley_a, foley_b, body, weapon] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
+        let mut voices = app.world_mut().resource_mut::<Voices>();
+        let state = voices.0.entry(entity).or_default();
+        state.feet[0].push(left);
+        state.feet[1].push(right);
+        state.foley[0].push(foley_a);
+        state.foley[1].push(foley_b);
+        state.body.push(body);
+        state.weapon.push(weapon);
+        step(&mut app);
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(GlobalTransform::from_translation(crate::coords::to_bevy(Vec3::new(
+                30.0, 40.0, 0.0,
+            ))));
+        step(&mut app);
+        let (at_body, at_weapon) = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+        assert!(
+            (at_body.x - 30.0).abs() < 1e-4 && (at_body.y - 40.0).abs() < 1e-4,
+            "{at_body:?}"
+        );
+        for v in [left, right, foley_a, foley_b, body] {
+            assert_eq!(heard_at(&app, v), at_body, "{v}");
+        }
+        assert_eq!(heard_at(&app, weapon), at_weapon);
+    }
+
+    /// 0x005B7755 and 0x005B7784: an emitter that has not moved since its last flush leaves its instances where the last one
+    /// put them; they are at its place all the same.
+    #[test]
+    fn flush_transform_to_instances_0x005b7710_an_unmoved_emitter_leaves_its_sounds_at_its_place() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let (mut app, entity) = emitter_app(install, false);
+        let mut mixer = app.world_mut().resource_mut::<Mixer>();
+        let body = test_voice(&mut mixer, Vec3::ZERO);
+        app.world_mut()
+            .resource_mut::<Voices>()
+            .0
+            .entry(entity)
+            .or_default()
+            .body
+            .push(body);
+        step(&mut app);
+        let first = heard_at(&app, body);
+        step(&mut app);
+        assert_eq!(heard_at(&app, body), first);
+        let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+        assert_eq!(heard_at(&app, body), places.0);
+    }
+
+    /// 0x005B772C: an emitter holding no instance moves none and is placed all the same.
+    #[test]
+    fn flush_transform_to_instances_0x005b7710_an_emitter_holding_nothing_is_still_placed() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let (mut app, entity) = emitter_app(install, false);
+        step(&mut app);
+        let state = &app.world().resource::<Voices>().0[&entity];
+        assert!(state.places.is_some());
+        assert!(state.body.is_empty() && state.weapon.is_empty());
+    }
 }
