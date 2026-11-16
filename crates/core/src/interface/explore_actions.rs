@@ -1567,6 +1567,154 @@ mod explore_mode_tests {
         assert_eq!(get_secondary_action_kind(&w, &host, shut), KIND_NONE);
     }
 
+    /// A command of `kind` on `target` (its object 0).
+    fn on(kind: i32, target: u32) -> crate::CommandData {
+        crate::CommandData {
+            kind,
+            objects: vec![target],
+            ..crate::CommandData::default()
+        }
+    }
+
+    /// GameModeExplore::GetHostileTargetOfCreature 0x0070F2F0 (0x0070F306..0x0070F314): a dead creature has none, though its
+    /// queue and the command under way attack a hostile one.
+    #[test]
+    fn get_hostile_target_of_creature_0x0070f2f0_a_dead_creature_has_none() {
+        use crate::{ATTACK, hostile_target_of_creature};
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let enemy = foe(&mut w, area);
+        w.get_mut(hero).unwrap().commands.push_back(on(ATTACK, enemy));
+        w.get_mut(hero).unwrap().current = Some(on(ATTACK, enemy));
+        assert_eq!(hostile_target_of_creature(&w, hero), Some(enemy));
+        w.set_dead_for_test(hero, true);
+        assert_eq!(hostile_target_of_creature(&w, hero), None);
+    }
+
+    /// 0x0070F338..0x0070F397: the queue is searched from its back (`ECStack::Top`, then `GetPrev`): of two matching commands
+    /// the one at the back is the answer.
+    #[test]
+    fn get_hostile_target_of_creature_0x0070f2f0_the_queue_is_searched_from_the_back() {
+        use crate::{ATTACK, USE_ABILITY, hostile_target_of_creature};
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let first = foe(&mut w, area);
+        let second = foe(&mut w, area);
+        w.get_mut(hero).unwrap().commands.push_back(on(ATTACK, first));
+        w.get_mut(hero).unwrap().commands.push_back(on(USE_ABILITY, second));
+        assert_eq!(hostile_target_of_creature(&w, hero), Some(second));
+        // One that does not match at the back is passed over to the next toward the front.
+        w.get_mut(hero)
+            .unwrap()
+            .commands
+            .push_back(on(crate::MOVE_TO_OBJECT, second));
+        assert_eq!(hostile_target_of_creature(&w, hero), Some(second));
+        w.get_mut(hero).unwrap().commands.push_front(on(ATTACK, second));
+        w.get_mut(hero).unwrap().commands.remove(2);
+        assert_eq!(hostile_target_of_creature(&w, hero), Some(first));
+    }
+
+    /// 0x0070F34A..0x0070F382: only ATTACK (1) and USE_ABILITY (25) count, and only on a creature whose hostile byte is set: a
+    /// move to a hostile one, an attack on a friend, on a placeable flagged hostile, on an id with no object, and a command
+    /// with no object are all passed over.
+    #[test]
+    fn get_hostile_target_of_creature_0x0070f2f0_only_an_attack_or_ability_on_a_hostile_creature_counts() {
+        use crate::{ATTACK, USE_ABILITY, hostile_target_of_creature};
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let enemy = foe(&mut w, area);
+        let friend = bystander(&mut w, area);
+        let chest = offering(&mut w, area, 1, 0);
+        w.get_mut(chest)
+            .unwrap()
+            .state
+            .insert(crate::combat::perception::IS_HOSTILE, 1);
+        for command in [
+            on(crate::MOVE_TO_OBJECT, enemy),
+            on(crate::START_CONVERSATION, enemy),
+            on(ATTACK, friend),
+            on(USE_ABILITY, friend),
+            on(ATTACK, chest),
+            on(ATTACK, 0x0BAD_0001),
+            crate::CommandData {
+                kind: ATTACK,
+                ..crate::CommandData::default()
+            },
+        ] {
+            w.get_mut(hero).unwrap().commands.push_back(command.clone());
+            assert_eq!(hostile_target_of_creature(&w, hero), None, "{command:?}");
+        }
+        for kind in [ATTACK, USE_ABILITY] {
+            w.get_mut(hero).unwrap().commands.push_back(on(kind, enemy));
+            assert_eq!(hostile_target_of_creature(&w, hero), Some(enemy), "{kind}");
+            w.get_mut(hero).unwrap().commands.pop_back();
+        }
+    }
+
+    /// 0x0070F375, 0x0070F3D8: the cached hostile byte is read as stored, not the groups' hostility now, and the target's life
+    /// is not asked: a dead hostile target is still the answer.
+    #[test]
+    fn get_hostile_target_of_creature_0x0070f2f0_reads_the_cached_byte_and_not_the_targets_life() {
+        use crate::{ATTACK, hostile_target_of_creature};
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let enemy = foe(&mut w, area);
+        let group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        w.get_mut(hero).unwrap().commands.push_back(on(ATTACK, enemy));
+        w.set_hostile(group, group + 1, false);
+        assert_eq!(
+            hostile_target_of_creature(&w, hero),
+            Some(enemy),
+            "the byte still says hostile"
+        );
+        w.set_dead_for_test(enemy, true);
+        assert_eq!(
+            hostile_target_of_creature(&w, hero),
+            Some(enemy),
+            "dead, still the target"
+        );
+        w.get_mut(enemy)
+            .unwrap()
+            .state
+            .insert(crate::combat::perception::IS_HOSTILE, 0);
+        assert_eq!(hostile_target_of_creature(&w, hero), None);
+    }
+
+    /// 0x0070F3A2..0x0070F3E7: with no queued command matching, the command under way is tested the same way; a queued match
+    /// wins over it.
+    #[test]
+    fn get_hostile_target_of_creature_0x0070f2f0_the_command_under_way_comes_after_the_queue() {
+        use crate::{ATTACK, USE_ABILITY, hostile_target_of_creature};
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        let queued = foe(&mut w, area);
+        let current = foe(&mut w, area);
+        let friend = bystander(&mut w, area);
+        w.get_mut(hero).unwrap().current = Some(on(USE_ABILITY, current));
+        assert_eq!(hostile_target_of_creature(&w, hero), Some(current));
+        w.get_mut(hero).unwrap().commands.push_back(on(ATTACK, friend));
+        assert_eq!(hostile_target_of_creature(&w, hero), Some(current));
+        w.get_mut(hero).unwrap().commands.push_front(on(ATTACK, queued));
+        assert_eq!(hostile_target_of_creature(&w, hero), Some(queued));
+        // The command under way passes the same test: on a friend it is not the answer.
+        w.get_mut(hero).unwrap().commands.clear();
+        w.get_mut(hero).unwrap().current = Some(on(ATTACK, friend));
+        assert_eq!(hostile_target_of_creature(&w, hero), None);
+    }
+
+    /// 0x0070F303, 0x0070F3EB: with no command at all, or none matching, the answer is none.
+    #[test]
+    fn get_hostile_target_of_creature_0x0070f2f0_nothing_matching_is_none() {
+        use crate::{ATTACK, hostile_target_of_creature};
+        let (mut w, area) = controlled_world();
+        let hero = w.hero();
+        assert_eq!(hostile_target_of_creature(&w, hero), None);
+        let friend = bystander(&mut w, area);
+        w.get_mut(hero).unwrap().commands.push_back(on(ATTACK, friend));
+        w.get_mut(hero).unwrap().current = Some(on(ATTACK, friend));
+        assert_eq!(hostile_target_of_creature(&w, hero), None);
+    }
+
     /// The placeable's first action label, none where `RefreshActionLabels` never wrote it.
     fn label(w: &crate::World, p: u32) -> Option<String> {
         w.get(p).unwrap().strings.get("action_label").cloned()
