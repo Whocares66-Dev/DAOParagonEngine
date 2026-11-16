@@ -12687,6 +12687,96 @@ mod tests {
             assert!(placeable_by_id(&w, id).is_none(), "{kind:?} is no placeable");
         }
     }
+
+    /// `CClientExoApp::GetItemById` (0x005D5870) as its callers read it: the object `World::get` finds, kept only when its
+    /// type byte is the item's (0x005D589F against 0x00B593FD); the slot +0x14 cast (0x005D58AC) answers the object.
+    fn item_by_id(w: &World, id: u32) -> Option<&Object> {
+        w.get(id).filter(|o| o.kind == ObjectType::Item)
+    }
+
+    /// An item as the template path makes it (`CreateFromTemplate`, items/inventory.rs): of type item, with its values.
+    fn add_item(w: &mut World, tag: &str, owner: u32) -> u32 {
+        let id = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate::default());
+        data.owner = owner;
+        w.get_mut(id).unwrap().item = Some(data);
+        id
+    }
+
+    /// 0x005D5870: an id naming an item gives that item itself (both `JNZ`s, 0x005D5893 and 0x005D58A5, not taken). The
+    /// type byte it compares, 7 (0x00B593FD), is `OBJECT_TYPE_ITEM`'s bit 1 << (7 - 1).
+    #[test]
+    fn get_item_by_id_0x005d5870_gives_the_item_the_id_names() {
+        assert_eq!(ObjectType::Item.bit(), 1 << (7 - 1));
+        let mut w = World::default();
+        let i = add_item(&mut w, "gen_im_potion", OBJECT_INVALID);
+        let found = item_by_id(&w, i).expect("an item the world holds");
+        assert_eq!(
+            (found.id, found.kind, found.tag.as_str()),
+            (i, ObjectType::Item, "gen_im_potion")
+        );
+        assert!(found.item.is_some(), "the item carries its values");
+    }
+
+    /// 0x005D5870: an id the world does not hold gives null (`GetGameObject` fails, `JNZ` at 0x005D5893, EAX cleared at
+    /// 0x005D58B2); OBJECT_INVALID and 0 too.
+    #[test]
+    fn get_item_by_id_0x005d5870_gives_nothing_for_an_id_not_held() {
+        let mut w = World::default();
+        let i = add_item(&mut w, "sword", OBJECT_INVALID);
+        for id in [0x0012_3456, OBJECT_INVALID, 0, i + 1000] {
+            assert!(item_by_id(&w, id).is_none(), "id {id:#x}");
+            assert!(w.get(id).and_then(|o| o.item.as_ref()).is_none(), "id {id:#x}");
+        }
+    }
+
+    /// 0x005D5870: any object whose type byte is not the item's gives null (the `JNZ` at 0x005D58A5): the module, an area
+    /// and the party, which `GetGameObjectById` (0x005D5840) does find, as much as any `CCObject` of another kind.
+    #[test]
+    fn get_item_by_id_0x005d5870_gives_nothing_for_another_kind() {
+        let mut w = World::default();
+        for kind in [
+            ObjectType::Module,
+            ObjectType::Area,
+            ObjectType::Party,
+            ObjectType::Store,
+            ObjectType::Creature,
+            ObjectType::Placeable,
+            ObjectType::Trigger,
+            ObjectType::Waypoint,
+            ObjectType::Sound,
+            ObjectType::Projectile,
+            ObjectType::AreaOfEffect,
+            ObjectType::Map,
+            ObjectType::MapPatch,
+        ] {
+            let id = w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO);
+            assert!(w.get(id).is_some(), "{kind:?} is a game object");
+            assert!(item_by_id(&w, id).is_none(), "{kind:?} is no item");
+            assert!(
+                w.get(id).and_then(|o| o.item.as_ref()).is_none(),
+                "{kind:?} carries no item values"
+            );
+        }
+    }
+
+    /// A caller: UseAbility's given object 1 is fetched with `GetItemById` alone (0x0074413A): any item that exists,
+    /// whoever holds it, is the one used; a creature's id gives none, with no fall back to the caster's backpack.
+    #[test]
+    fn get_item_by_id_0x005d5870_feeds_the_item_an_ability_is_used_from() {
+        let mut w = World::default();
+        let caster = w.add(ObjectType::Creature, "caster", "caster", OBJECT_INVALID, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
+        let held_elsewhere = add_item(&mut w, "gen_im_potion", other);
+        assert_eq!(
+            crate::combat::ability::item_for_use(&w, caster, 1, "gen_im_potion", held_elsewhere),
+            Some(held_elsewhere)
+        );
+        assert_eq!(
+            crate::combat::ability::item_for_use(&w, caster, 1, "gen_im_potion", other),
+            None
+        );
+    }
 }
 
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.
