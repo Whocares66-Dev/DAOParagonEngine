@@ -5021,14 +5021,17 @@ mod tests {
     #[test]
     fn pull_to_party_0x0076fdd0_the_falling_speed_stops_at_zero_and_moves_nothing() {
         let pan = Vec2::new(0.0, 1.0);
+        // The last focus is 2 m from the creature, farther than the pan with its height is long, so the step's
+        // `KeepInView` (0x00770BB0) after the pull does not cut the pan and zero its height (0x00770E4D..0x00770E52).
+        let focus = Vec3::new(0.0, 2.0, 0.0);
         // The speed held (7) is under one frame's fall (30² / 30 = 30), so the fall would take it below 0.
-        let game = pull_step(pan, 0.5, pan.extend(0.0), SPEED_HELD, vec![(Vec3::ZERO, true)]);
+        let game = pull_step(pan, 0.5, focus, SPEED_HELD, vec![(Vec3::ZERO, true)]);
         assert_eq!(game.pull_party, 0.0);
         assert_eq!(game.pan, pan);
         assert_eq!(game.pan_rise, 0.5);
         // A speed the fall does not use up is left with the rest.
         let fast = 40.0;
-        let rest = pull_step(pan, 0.5, pan.extend(0.0), fast, vec![(Vec3::ZERO, true)]);
+        let rest = pull_step(pan, 0.5, focus, fast, vec![(Vec3::ZERO, true)]);
         assert_eq!(rest.pull_party, fast - PARTY_PULL * PARTY_PULL * FRAME);
         assert!(rest.pull_party > 0.0);
     }
