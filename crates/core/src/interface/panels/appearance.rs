@@ -458,6 +458,85 @@ pub fn set_tattoo_color(value: f32, colors: &[String]) -> &str {
     colors.get(at as usize).map_or("", String::as_str)
 }
 
+/// One thing the editor's reset and a preset's load put in the recipe that the preset file may not say: a tint by its slot,
+/// a component of a node's material vector parameter (`index / 4` the vector), or a node's texture. The host applies it to
+/// its parsed preset.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    Tint(u32, String),
+    Value(&'static str, &'static str, i32, f32),
+    Texture(&'static str, &'static str, String),
+}
+
+/// The head's material node the editor's material values go to.
+pub const FACE_NODE: &str = "FaceM1";
+/// FaceM1's facial hair colour, a vector parameter.
+pub const FACIAL_HAIR_COLOUR: &str = "g_vFacialHairColour";
+/// FaceM1's facial hair weights: components 0 to 3 the eyebrows, 4 to 7 the stubble.
+pub const FACIAL_HAIR_WEIGHTS: &str = "g_vFacialHairWeights";
+/// The facial hair colour the reset gives (`ResetMorphEditor` 0x00808040: the floats at 0x00B26070, 0x00B26074 and
+/// 0x00AF88AC, then 1, made a vector at 0x00808445).
+pub const RESET_FACIAL_HAIR_COLOUR: [f32; 4] = [0.08, 0.04, 0.05, 1.0];
+/// The vectors of [`TATTOO_PARAMETERS`] the reset sets to (1, 1, 1, 1): 1 to 4 (0x00808243, 0x008082C4, 0x00808346,
+/// 0x008083C7).
+pub const RESET_TATTOO_VECTORS: std::ops::RangeInclusive<usize> = 1..=4;
+/// The component of [`FACIAL_HAIR_WEIGHTS`] the reset sets to 0 (`PUSH 0x4` at 0x008084B0): the stubble's first.
+pub const RESET_FACIAL_HAIR_COMPONENT: i32 = 4;
+
+/// `GUI::GUIPaperdoll::ResetMorphEditor` (0x00808040): what the editor's reset leaves in a new recipe (`HeadPreset`, made at
+/// 0x008080A7 in place of the old, 6 parts and 12 tints), as edits made only where the preset file loaded after it (`file`,
+/// what it alone composes; none for no preset) has no value, the file's own taking over:
+/// - the tattoo colour, `SetTattooColor(0)` (0x0080812D, core's [`set_tattoo_color`] over `tattoo_colors`) into each of
+///   [`TATTOO_TINT_SLOTS`];
+/// - FaceM1's [`TATTOO_PARAMETERS`] vectors [`RESET_TATTOO_VECTORS`] (1, 1, 1, 1) and [`FACIAL_HAIR_COLOUR`]'s vector 0
+///   [`RESET_FACIAL_HAIR_COLOUR`] (`SetMorphMaterialVector` 0x00802AB0);
+/// - [`FACIAL_HAIR_WEIGHTS`]' component [`RESET_FACIAL_HAIR_COMPONENT`] 0 (`SetMorphMaterialFloat` 0x008029A0 at
+///   0x008084C9).
+///
+/// The three base targets set to 0 with add (`SetMorphTargetWeight` 0x00807D10 at 0x0080815C, 0x00808198, 0x008081D4) are
+/// pushed at 0 and erased again, the weight within 0.001 of 0 (0x00807EB3 to 0x00807EEC): the recipe holds none of them.
+/// The sliders' store (+0x1F8, 200 bytes cleared, the intensities +0x21C, +0x2B4, +0x2BC and +0x288 made 1, the eyebrows
+/// +0x28C and their colour +0x294 made -1) is read back from the recipe after the load (`ReadSlidersFromRecipe` 0x00805F20,
+/// core's [`sliders`]); the building byte (+0xD8) set around the colour keeps it from queueing a head, which the host makes
+/// once the load is done.
+pub fn reset_morph_editor(file: Option<&PresetHead>, tattoo_colors: &[String]) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    let colour = set_tattoo_color(0.0, tattoo_colors);
+    for slot in TATTOO_TINT_SLOTS {
+        let has = file
+            .and_then(|m| m.tints.get(slot as usize))
+            .is_some_and(|t| !t.is_empty());
+        if !has {
+            edits.push(Edit::Tint(slot, colour.to_owned()));
+        }
+    }
+    let vectors = |parameter: &str| {
+        file.and_then(|m| m.face_vectors.iter().find(|(n, _)| n.eq_ignore_ascii_case(parameter)))
+            .map_or(0, |(_, v)| v.len())
+    };
+    for k in RESET_TATTOO_VECTORS {
+        if vectors(TATTOO_PARAMETERS) <= k {
+            for c in 0..4 {
+                edits.push(Edit::Value(FACE_NODE, TATTOO_PARAMETERS, (4 * k + c) as i32, 1.0));
+            }
+        }
+    }
+    if vectors(FACIAL_HAIR_COLOUR) == 0 {
+        for (c, v) in RESET_FACIAL_HAIR_COLOUR.into_iter().enumerate() {
+            edits.push(Edit::Value(FACE_NODE, FACIAL_HAIR_COLOUR, c as i32, v));
+        }
+    }
+    if vectors(FACIAL_HAIR_WEIGHTS) <= (RESET_FACIAL_HAIR_COMPONENT / 4) as usize {
+        edits.push(Edit::Value(
+            FACE_NODE,
+            FACIAL_HAIR_WEIGHTS,
+            RESET_FACIAL_HAIR_COMPONENT,
+            0.0,
+        ));
+    }
+    edits
+}
+
 /// A morph slider's two scales for a race and gender (0x007FDD00): the weight of its negative half's end and of its
 /// positive half's, 1 and 1 where the exe has none. The elf man's (4) falls through to the elf woman's for an id it does not
 /// list, as the exe's switch does.
@@ -1047,6 +1126,192 @@ mod tests {
                 component: 10 + i as i32,
             })
             .collect()
+    }
+
+    fn colours() -> Vec<String> {
+        vec!["c0".to_owned(), "c1".to_owned()]
+    }
+
+    /// Every edit the reset makes on an empty recipe, in its order (0x00808040).
+    fn reset_all(colour: &str) -> Vec<Edit> {
+        let mut want: Vec<Edit> = TATTOO_TINT_SLOTS
+            .iter()
+            .map(|s| Edit::Tint(*s, colour.to_owned()))
+            .collect();
+        for k in 1..=4 {
+            for c in 0..4 {
+                want.push(Edit::Value(FACE_NODE, TATTOO_PARAMETERS, 4 * k + c, 1.0));
+            }
+        }
+        for (c, v) in [0.08, 0.04, 0.05, 1.0].into_iter().enumerate() {
+            want.push(Edit::Value(FACE_NODE, FACIAL_HAIR_COLOUR, c as i32, v));
+        }
+        want.push(Edit::Value(FACE_NODE, FACIAL_HAIR_WEIGHTS, 4, 0.0));
+        want
+    }
+
+    /// With no preset file the reset's every write stands: tints 6 to 9 the first tattoo colour, the tattoo vectors 1 to 4
+    /// (1, 1, 1, 1), the facial hair colour (0.08, 0.04, 0.05, 1) and the stubble's component 4 at 0; nothing else (the
+    /// three base targets added at 0 are erased, 0x00807EEC, so no target is written).
+    #[test]
+    fn reset_morph_editor_with_no_file_gives_every_write() {
+        assert_eq!(reset_morph_editor(None, &colours()), reset_all("c0"));
+    }
+
+    /// SetTattooColor(0) at 0x0080812D takes the list's first entry into each of slots 6 to 9; an empty list gives "".
+    #[test]
+    fn reset_morph_editor_tattoo_colour_is_the_first_entry() {
+        let edits = reset_morph_editor(None, &colours());
+        for slot in [6, 7, 8, 9] {
+            assert!(edits.contains(&Edit::Tint(slot, "c0".into())));
+        }
+        let none = reset_morph_editor(None, &[]);
+        for slot in [6, 7, 8, 9] {
+            assert!(none.contains(&Edit::Tint(slot, String::new())));
+        }
+    }
+
+    /// A tint slot of 6 to 9 the file fills is the file's; one it leaves empty takes the reset's colour.
+    #[test]
+    fn reset_morph_editor_leaves_the_files_tattoo_tints() {
+        let tints: Vec<String> = (0..12)
+            .map(|i| {
+                if i == 7 {
+                    "own".into()
+                } else if i == 8 {
+                    String::new()
+                } else {
+                    format!("t{i}")
+                }
+            })
+            .collect();
+        let file = PresetHead {
+            tints: &tints,
+            ..Default::default()
+        };
+        let edits = reset_morph_editor(Some(&file), &colours());
+        let tinted: Vec<u32> = edits
+            .iter()
+            .filter_map(|e| match e {
+                Edit::Tint(s, c) => {
+                    assert_eq!(c, "c0");
+                    Some(*s)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tinted, vec![8]);
+    }
+
+    /// 0x00802AB0 four times: mml_vTattooParameters vectors 1 to 4 to (1, 1, 1, 1); vector 0 untouched. A file with three
+    /// vectors keeps 1 and 2 and takes 3 and 4.
+    #[test]
+    fn reset_morph_editor_tattoo_vectors_one_to_four() {
+        let edits = reset_morph_editor(None, &[]);
+        let comps: Vec<i32> = edits
+            .iter()
+            .filter_map(|e| match e {
+                Edit::Value(n, p, c, v) if *n == FACE_NODE && *p == TATTOO_PARAMETERS => {
+                    assert_eq!(*v, 1.0);
+                    Some(*c)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(comps, (4..20).collect::<Vec<_>>());
+        let vectors = vec![(TATTOO_PARAMETERS.to_owned(), vec![[0.5; 4]; 3])];
+        let file = PresetHead {
+            face_vectors: &vectors,
+            ..Default::default()
+        };
+        let comps: Vec<i32> = reset_morph_editor(Some(&file), &[])
+            .iter()
+            .filter_map(|e| match e {
+                Edit::Value(_, p, c, _) if *p == TATTOO_PARAMETERS => Some(*c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(comps, (12..20).collect::<Vec<_>>());
+    }
+
+    /// The facial hair colour (0x00808445: 0x00B26070, 0x00B26074, 0x00AF88AC, 1) is the reset's only where the file has none.
+    #[test]
+    fn reset_morph_editor_facial_hair_colour() {
+        let edits = reset_morph_editor(None, &[]);
+        for (c, v) in RESET_FACIAL_HAIR_COLOUR.into_iter().enumerate() {
+            assert!(edits.contains(&Edit::Value(FACE_NODE, FACIAL_HAIR_COLOUR, c as i32, v)));
+        }
+        assert_eq!(RESET_FACIAL_HAIR_COLOUR, [0.08, 0.04, 0.05, 1.0]);
+        let vectors = vec![("G_VFACIALHAIRCOLOUR".to_owned(), vec![[0.2, 0.2, 0.2, 1.0]])];
+        let file = PresetHead {
+            face_vectors: &vectors,
+            ..Default::default()
+        };
+        assert!(
+            !reset_morph_editor(Some(&file), &[])
+                .iter()
+                .any(|e| matches!(e, Edit::Value(_, p, _, _) if *p == FACIAL_HAIR_COLOUR))
+        );
+    }
+
+    /// SetMorphMaterialFloat at 0x008084C9: g_vFacialHairWeights' component 4 alone to 0, where the file has no vector 1; a
+    /// file with only vector 0 still takes it.
+    #[test]
+    fn reset_morph_editor_stubble_component_four() {
+        let only = |file: Option<&PresetHead>| -> Vec<Edit> {
+            reset_morph_editor(file, &[])
+                .into_iter()
+                .filter(|e| matches!(e, Edit::Value(_, p, _, _) if *p == FACIAL_HAIR_WEIGHTS))
+                .collect()
+        };
+        let want = vec![Edit::Value(
+            FACE_NODE,
+            FACIAL_HAIR_WEIGHTS,
+            RESET_FACIAL_HAIR_COMPONENT,
+            0.0,
+        )];
+        assert_eq!(RESET_FACIAL_HAIR_COMPONENT, 4);
+        assert_eq!(only(None), want);
+        let one = vec![(FACIAL_HAIR_WEIGHTS.to_owned(), vec![[1.0, 0.0, 0.0, 0.0]])];
+        let file = PresetHead {
+            face_vectors: &one,
+            ..Default::default()
+        };
+        assert_eq!(only(Some(&file)), want);
+        let two = vec![(FACIAL_HAIR_WEIGHTS.to_owned(), vec![[1.0, 0.0, 0.0, 0.0], [1.0; 4]])];
+        let file = PresetHead {
+            face_vectors: &two,
+            ..Default::default()
+        };
+        assert!(only(Some(&file)).is_empty());
+    }
+
+    /// A file that says every value the reset writes keeps them all: the reset adds nothing.
+    #[test]
+    fn reset_morph_editor_gives_way_to_a_full_file() {
+        let tints: Vec<String> = (0..12).map(|i| format!("t{i}")).collect();
+        let vectors = vec![
+            (TATTOO_PARAMETERS.to_owned(), vec![[0.0; 4]; 5]),
+            (FACIAL_HAIR_COLOUR.to_owned(), vec![[0.0; 4]]),
+            (FACIAL_HAIR_WEIGHTS.to_owned(), vec![[0.0; 4]; 2]),
+        ];
+        let file = PresetHead {
+            tints: &tints,
+            face_vectors: &vectors,
+            ..Default::default()
+        };
+        assert!(reset_morph_editor(Some(&file), &colours()).is_empty());
+    }
+
+    /// The reset writes no morph target and no texture: the base targets it sets at 0 with add (0x0080815C, 0x00808198,
+    /// 0x008081D4) are erased again within 0.001 of 0, so only tints and material values are left.
+    #[test]
+    fn reset_morph_editor_writes_no_target_or_texture() {
+        assert!(
+            reset_morph_editor(None, &colours())
+                .iter()
+                .all(|e| matches!(e, Edit::Tint(..) | Edit::Value(..)))
+        );
     }
 
     /// 0x00803CC2: a Tattoo value below the threshold writes nothing.

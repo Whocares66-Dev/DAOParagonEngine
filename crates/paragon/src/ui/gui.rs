@@ -3652,7 +3652,7 @@ pub(crate) struct CharGenState {
     preset_at: f32,
     preset: Vec<u8>,
     /// What the editor's reset and the preset's load add to it (appearance::loaded_edits), made as the preset is loaded.
-    loaded: Vec<crate::ui::appearance::Edit>,
+    loaded: Vec<paragon_core::panels::appearance::Edit>,
     /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
     head_made: Option<(f32, Vec<(u8, f32)>)>,
     /// Creation's end has asked for the hero's pictures (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at 0x007FCD02)
@@ -3689,7 +3689,7 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     let mut loaded = daolib_sys::HeadPreset::parse(&state.preset).ok();
     if let Some(p) = loaded.as_mut() {
         for edit in &state.loaded {
-            edit.apply(p);
+            crate::ui::appearance::apply_edit(edit, p);
         }
     }
     let preset = loaded.as_ref().and_then(|p| p.compose(install).ok());

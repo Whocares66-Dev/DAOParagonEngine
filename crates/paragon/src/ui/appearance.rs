@@ -86,34 +86,19 @@ pub fn head_bearded(head: &HeadOf) -> bool {
     bearded(head.sliders, head.moved)
 }
 
-/// One thing the editor's reset and a preset's load put in the recipe that the preset file may not say (applied to a
-/// parsed preset).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Edit {
-    Tint(u32, String),
-    Value(&'static str, &'static str, i32, f32),
-    Texture(&'static str, &'static str, String),
-}
-
-impl Edit {
-    pub fn apply(&self, p: &mut HeadPreset) {
-        match self {
-            Self::Tint(slot, name) => p.set_tint(*slot, name),
-            Self::Value(node, parameter, index, value) => p.set_value(node, parameter, *index, *value),
-            Self::Texture(node, parameter, name) => p.set_texture(node, parameter, name),
-        }
+/// An edit of core's (the editor's reset and a preset's load, [`loaded_edits`]) made on a parsed preset.
+pub fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
+    match edit {
+        Edit::Tint(slot, name) => p.set_tint(*slot, name),
+        Edit::Value(node, parameter, index, value) => p.set_value(node, parameter, *index, *value),
+        Edit::Texture(node, parameter, name) => p.set_texture(node, parameter, name),
     }
 }
 
-/// What the editor's reset (0x00808040) and the preset's load (`LoadHeadPresetFile`, 0x00809F50) leave in the recipe beyond
-/// the file: the reset writes first and the file takes over where it has a value, so each is added only where the file has
-/// none (read from what the file alone composes), then the load's race rule is applied last.
-/// - FaceM1's `mml_vTattooParameters` vectors 1 to 4 are (1, 1, 1, 1) (0x00802AB0) and `g_vFacialHairColour`'s vector 0
-///   (0.08, 0.04, 0.05, 1) (0x00802AB0, constants 0x00B26070, 0x00B26074, 0x00AF88AC);
-/// - the tattoo colour is the list's first (`SetTattooColor(0)`, 0x00804F60: tint slots 6 to 9; the shipped list's first is
-///   `T1_TAT_BLK`);
-/// - a Dalish elf and a dwarf commoner wear the first tattoo (`SetTattoo(1.0)`, 0x008039B0, with the intensity the reset
-///   gave, 1: the old entry's component set to 0, the mask in, its component 1).
+/// What the editor's reset (core's [`reset_morph_editor`], 0x00808040) and the preset's load (`LoadHeadPresetFile`,
+/// 0x00809F50) leave in the recipe beyond the file: the reset's edits, read against what the file alone composes, then the
+/// load's race rule applied last: a Dalish elf and a dwarf commoner wear the first tattoo (`SetTattoo(1.0)`, 0x008039B0,
+/// with the intensity the reset gave, 1: the old entry's component set to 0, the mask in, its component 1).
 pub fn loaded_edits(
     install: &Index,
     preset: &[u8],
@@ -123,37 +108,9 @@ pub fn loaded_edits(
     config: &MorphConfig,
 ) -> Vec<Edit> {
     let rg = race_gender(race, gender);
-    let mut edits = Vec::new();
     let made = HeadPreset::parse(preset).and_then(|p| p.compose(install)).ok();
-    let face = made
-        .as_ref()
-        .and_then(|m| m.parameters.iter().find(|(n, _)| n.eq_ignore_ascii_case("FaceM1")));
-    let vectors = |parameter: &str| {
-        face.and_then(|(_, p)| p.vectors.iter().find(|(n, _)| n.eq_ignore_ascii_case(parameter)))
-            .map_or(0, |(_, v)| v.len())
-    };
-    for k in 1..=4usize {
-        if vectors(TATTOO_PARAMETERS) <= k {
-            for c in 0..4 {
-                edits.push(Edit::Value("FaceM1", TATTOO_PARAMETERS, (4 * k + c) as i32, 1.0));
-            }
-        }
-    }
-    if vectors("g_vFacialHairColour") == 0 {
-        for (c, v) in [0.08, 0.04, 0.05, 1.0].into_iter().enumerate() {
-            edits.push(Edit::Value("FaceM1", "g_vFacialHairColour", c as i32, v));
-        }
-    }
-    let colour = config.list("tattoo_colors", rg).first().cloned().unwrap_or_default();
-    for slot in TATTOO_TINT_SLOTS {
-        let has = made
-            .as_ref()
-            .and_then(|m| m.tints.get(slot as usize))
-            .is_some_and(|t| !t.is_empty());
-        if !has {
-            edits.push(Edit::Tint(slot, colour.clone()));
-        }
-    }
+    let file = made.as_ref().map(preset_head);
+    let mut edits = reset_morph_editor(file.as_ref(), config.list("tattoo_colors", rg));
     let tattoos = tattoo_list(race, background, config.list("tattoos", rg));
     if default_tattoo(race, background) && tattoos.len() > 1 {
         edits.push(Edit::Value("FaceM1", TATTOO_PARAMETERS, tattoos[0].component, 0.0));
@@ -199,7 +156,7 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
     let config = head.config;
     let mut p = HeadPreset::parse(head.preset).map_err(|e| e.to_string())?;
     for edit in head.loaded {
-        edit.apply(&mut p);
+        apply_edit(edit, &mut p);
     }
     let tattoos = tattoo_list(head.race, head.background, config.list("tattoos", rg));
     let moved = |id: u8| head.moved.iter().find(|(i, _)| *i == id).map(|(_, v)| *v);
