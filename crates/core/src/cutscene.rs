@@ -1341,8 +1341,9 @@ pub const HENCHMAN_TARGET: i32 = -0x1194_d800;
 /// 1. the henchman's animation actions (type 4, [`ActionKind::PlayAnimation`], the compare at 0x007DF193) are removed from the last
 ///    down to index 1: the first action is never examined (the loop ends at 0x007DF1AC, and is skipped at 0x007DF155 with fewer
 ///    than two), whatever its type;
-/// 2. each template action is added to the henchman's list (`Actor::AddAction`, after the loop at 0x007DF1BC), so it comes after the
-///    actions kept;
+/// 2. each template action is added to the henchman's list (`Actor::AddAction` 0x007DEAC0, at 0x007DF205), so it comes after the
+///    actions kept; one of a type `CreateAction` (0x007DDAA0) makes nothing of ([`ActionKind::from_number`] none) is not added
+///    (`AddAction` pushes only a made action, 0x007DEAD6);
 /// 3. then every actor's actions, the henchman's own now included, from the last down: a head-tracking action (type 28, the compare
 ///    at 0x007DF2A8) whose target is [`HENCHMAN_TARGET`] (0x007DF2B1) is removed from the henchman's own list (0x007DF2BB, taken
 ///    through `VectorRemoveValue`) and on any other actor aimed at the henchman's id.
@@ -1362,7 +1363,12 @@ pub fn apply_henchman_actions<A: Clone>(
             own.remove(i);
         }
     }
-    own.extend_from_slice(template);
+    own.extend(
+        template
+            .iter()
+            .filter(|x| ActionKind::from_number(kind(*x)).is_some())
+            .cloned(),
+    );
     for (a, list) in actors.iter_mut().enumerate() {
         for i in (0..list.len()).rev() {
             if kind(&list[i]) != ActionKind::Headtracking as u8 || *target(&mut list[i]) != HENCHMAN_TARGET {
@@ -6407,6 +6413,101 @@ mod cutscene_tests {
             HENCHMAN_TARGET as u32, COMPARED_LITERAL,
             "the literal compared at 0x007DF2B1"
         );
+    }
+
+    /// Fixture: a type byte `CreateAction` 0x007DDAA0's switch has no case for.
+    const UNMADE_KIND: u8 = 5;
+
+    /// 0x007DF155, 0x007DF1AA: the strip stops before index 0, so an animation first in the list stays whatever follows, and a
+    /// list of one action is not walked at all.
+    #[test]
+    fn apply_henchman_actions_0x007df120_never_examines_the_henchmans_first_action() {
+        let mut actors = vec![vec![
+            act(ActionKind::PlayAnimation, 'a'),
+            act(ActionKind::PlayAnimation, 'b'),
+            act(ActionKind::PlayAnimation, 'c'),
+        ]];
+        apply(&mut actors, HENCHMAN, &[]);
+        assert_eq!(actors[HENCHMAN], [act(ActionKind::PlayAnimation, 'a')]);
+        let mut alone = vec![vec![act(ActionKind::PlayAnimation, 'a')]];
+        apply(&mut alone, HENCHMAN, &[]);
+        assert_eq!(alone[HENCHMAN], [act(ActionKind::PlayAnimation, 'a')]);
+    }
+
+    /// The strip reads only the henchman's list (+0x22C): another actor's animations, its first or later, all stay; with the
+    /// henchman second in the list, the first actor's are kept too.
+    #[test]
+    fn apply_henchman_actions_0x007df120_strips_animations_only_from_the_henchman() {
+        let other = vec![act(ActionKind::PlayAnimation, 'a'), act(ActionKind::PlayAnimation, 'b')];
+        let mut actors = vec![
+            other.clone(),
+            vec![act(ActionKind::SpeakLine, 'c'), act(ActionKind::PlayAnimation, 'd')],
+        ];
+        apply(&mut actors, BYSTANDER, &[]);
+        assert_eq!(actors[HENCHMAN], other);
+        assert_eq!(actors[BYSTANDER], [act(ActionKind::SpeakLine, 'c')]);
+    }
+
+    /// `Actor::AddAction` 0x007DEAC0 pushes only what `CreateAction` 0x007DDAA0 made (0x007DEAD6): a template action of a type its
+    /// switch has no case for is not added, and the ones around it still are, in order.
+    #[test]
+    fn apply_henchman_actions_0x007df120_adds_no_template_action_create_action_makes_nothing_of() {
+        assert_eq!(ActionKind::from_number(UNMADE_KIND), None);
+        let unmade = Act {
+            kind: UNMADE_KIND,
+            target: 0,
+            tag: 'x',
+        };
+        let mut actors = vec![vec![act(ActionKind::SpeakLine, 'a')]];
+        apply(
+            &mut actors,
+            HENCHMAN,
+            &[act(ActionKind::Rotate, 'b'), unmade, act(ActionKind::Sound, 'c')],
+        );
+        assert_eq!(
+            actors[HENCHMAN],
+            [
+                act(ActionKind::SpeakLine, 'a'),
+                act(ActionKind::Rotate, 'b'),
+                act(ActionKind::Sound, 'c')
+            ]
+        );
+    }
+
+    /// 0x007DF2D8: the henchman's walk runs down to index 0, so a head-tracking action aimed at 0xEE6B2800 goes wherever it sits,
+    /// first, among its own or among the template's; the others keep their order.
+    #[test]
+    fn apply_henchman_actions_0x007df120_removes_every_henchman_aimed_look_from_the_henchman() {
+        let mut actors = vec![vec![
+            look(HENCHMAN_TARGET, 'a'),
+            act(ActionKind::SpeakLine, 'b'),
+            look(HENCHMAN_TARGET, 'c'),
+        ]];
+        apply(
+            &mut actors,
+            HENCHMAN,
+            &[look(HENCHMAN_TARGET, 'd'), act(ActionKind::Sound, 'e')],
+        );
+        assert_eq!(
+            actors[HENCHMAN],
+            [act(ActionKind::SpeakLine, 'b'), act(ActionKind::Sound, 'e')]
+        );
+    }
+
+    /// 0x007DF2A4 and 0x007DF2AA must both match: a head-tracking action aimed elsewhere, and an action of another type holding
+    /// 0xEE6B2800 where the target sits, are left as they are, on the henchman and on the others.
+    #[test]
+    fn apply_henchman_actions_0x007df120_needs_both_the_head_tracking_type_and_the_henchman_target() {
+        let other_kind = Act {
+            kind: ActionKind::Sound as u8,
+            target: HENCHMAN_TARGET,
+            tag: 'b',
+        };
+        let list = vec![look(OTHER_TARGET, 'a'), other_kind];
+        let mut actors = vec![list.clone(), list.clone()];
+        apply(&mut actors, HENCHMAN, &[]);
+        assert_eq!(actors[HENCHMAN], list);
+        assert_eq!(actors[BYSTANDER], list);
     }
 
     /// 0x007DF12E: no henchman actor, nothing is done.
