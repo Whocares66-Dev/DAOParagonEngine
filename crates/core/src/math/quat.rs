@@ -361,21 +361,30 @@ impl Quat {
     }
 }
 
-/// `Quaternion::Multiply` (0x004CB640): the turn `r` first, then `self`. Each component's four products stay on the x87
-/// stack, exact, and are summed there in the exe's order, rounded to a float once at its store (0x004CB668, 0x004CB686,
-/// 0x004CB6A5, 0x004CB6C4): x as ((x r.w + r.x w) + y r.z) - z r.y, y as ((r.y w - r.z x) + y r.w) + z r.x, z as
-/// ((r.z w + r.y x) - y r.x) + z r.w, w as ((w r.w - x r.x) - r.y y) - z r.z.
+/// `Quaternion::Multiply` (0x004CB640): the turn `r` first, then `self`, the Hamilton product, neither operand nor the
+/// result normalised. Each component's four products are summed in the disassembly's order (the decompile reorders
+/// them): x as ((x r.w + r.x w) + y r.z) - z r.y, y as ((r.y w - r.z x) + y r.w) + z r.x, z as ((r.z w + r.y x) - y r.x)
+/// + z r.w, w as ((w r.w - x r.x) - r.y y) - z r.z (stores at 0x004CB668, 0x004CB686, 0x004CB6A5, 0x004CB6C4).
+///
+/// Every product and sum is a float's: the sums are on the x87 stack, and the game's thread runs the x87 at single
+/// precision, the device being created without D3DCREATE_FPU_PRESERVE (`D3DDriver::ChooseBehaviorFlags` 0x00865610 gives
+/// 0x40 or 0x20 with or without 0x10, 0x00865A36 adds 4, none is 2; see `display_gamma`), so each `FMUL`, `FADDP` and
+/// `FSUBP` rounds to 24 bits and the store rounds nothing more.
+///
+/// Left: the exe stores x (0x004CB668) before it reads the operands for y, z and w, so an output sharing memory with
+/// an operand would change them. No caller passes one (each output is the caller's own stack slot, or its out pointer
+/// with both operands its locals: `FromYawPitchRoll` 0x004EE2F9, `GetStageLocalOrientation` 0x007CF71D), and `Mul`
+/// takes its operands by value.
 impl Mul for Quat {
     type Output = Self;
 
     fn mul(self, r: Self) -> Self {
-        let [x, y, z, w] = self.to_array().map(f64::from);
-        let [rx, ry, rz, rw] = r.to_array().map(f64::from);
+        let Self { x, y, z, w } = self;
         Self::from_xyzw(
-            (((x * rw + rx * w) + y * rz) - z * ry) as f32,
-            (((ry * w - rz * x) + y * rw) + z * rx) as f32,
-            (((rz * w + ry * x) - y * rx) + z * rw) as f32,
-            (((w * rw - x * rx) - ry * y) - z * rz) as f32,
+            ((x * r.w + r.x * w) + y * r.z) - z * r.y,
+            ((r.y * w - r.z * x) + y * r.w) + z * r.x,
+            ((r.z * w + r.y * x) - y * r.x) + z * r.w,
+            ((w * r.w - x * r.x) - r.y * y) - z * r.z,
         )
     }
 }
@@ -488,15 +497,15 @@ mod tests {
     }
 
     /// `Quaternion::Multiply` 0x004CB640 as the exe writes it: (out, a, b) with out = a * b, each component's four products
-    /// summed on the x87 stack in the disassembly's order and stored as a float once.
+    /// summed in the disassembly's order, every product and sum a float's (the x87 at single precision).
     fn exe_multiply(a: Quat, b: Quat) -> Quat {
-        let [x, y, z, w] = a.to_array().map(f64::from);
-        let [rx, ry, rz, rw] = b.to_array().map(f64::from);
+        let [x, y, z, w] = a.to_array();
+        let [rx, ry, rz, rw] = b.to_array();
         Quat::from_xyzw(
-            (((x * rw + rx * w) + y * rz) - z * ry) as f32,
-            (((ry * w - rz * x) + y * rw) + z * rx) as f32,
-            (((rz * w + ry * x) - y * rx) + z * rw) as f32,
-            (((w * rw - x * rx) - ry * y) - z * rz) as f32,
+            ((x * rw + rx * w) + y * rz) - z * ry,
+            ((ry * w - rz * x) + y * rw) + z * rx,
+            ((rz * w + ry * x) - y * rx) + z * rw,
+            ((w * rw - x * rx) - ry * y) - z * rz,
         )
     }
 
@@ -809,26 +818,41 @@ mod tests {
         assert_eq!(a * b, Quat::from_xyzw(24.0, 48.0, 48.0, -6.0));
     }
 
-    /// 0x004CB640: each component's four products summed on the x87 stack in the exe's order and stored as a float once
-    /// (0x004CB668, 0x004CB686, 0x004CB6A5, 0x004CB6C4), to the bit.
+    /// 0x004CB640: each component's four products summed in the disassembly's order (stores at 0x004CB668, 0x004CB686,
+    /// 0x004CB6A5, 0x004CB6C4), every product and sum a float's, to the bit.
     #[test]
-    fn multiply_sums_in_the_exes_order_and_rounds_once() {
-        let (a, b) = (
-            Quat::from_xyzw(0.1, -0.7, 0.3, 0.64),
-            Quat::from_xyzw(-0.45, 0.2, 0.81, 0.3),
-        );
-        let [x, y, z, w] = a.to_array().map(f64::from);
-        let [rx, ry, rz, rw] = b.to_array().map(f64::from);
-        let q = a * b;
-        assert_eq!(
-            q.to_array().map(f32::to_bits),
-            [
-                ((((x * rw + rx * w) + y * rz) - z * ry) as f32).to_bits(),
-                ((((ry * w - rz * x) + y * rw) + z * rx) as f32).to_bits(),
-                ((((rz * w + ry * x) - y * rx) + z * rw) as f32).to_bits(),
-                ((((w * rw - x * rx) - ry * y) - z * rz) as f32).to_bits(),
-            ]
-        );
+    fn multiply_sums_floats_in_the_exes_order() {
+        for (a, b) in [
+            (
+                Quat::from_xyzw(0.1, -0.7, 0.3, 0.64),
+                Quat::from_xyzw(-0.45, 0.2, 0.81, 0.3),
+            ),
+            (
+                Quat::from_xyzw(0.377, 0.513, -0.291, 0.715),
+                Quat::from_xyzw(0.623, -0.119, 0.457, 0.624),
+            ),
+        ] {
+            let [x, y, z, w] = a.to_array();
+            let [rx, ry, rz, rw] = b.to_array();
+            assert_eq!(
+                (a * b).to_array().map(f32::to_bits),
+                [
+                    (((x * rw + rx * w) + y * rz) - z * ry).to_bits(),
+                    (((ry * w - rz * x) + y * rw) + z * rx).to_bits(),
+                    (((rz * w + ry * x) - y * rx) + z * rw).to_bits(),
+                    (((w * rw - x * rx) - ry * y) - z * rz).to_bits(),
+                ]
+            );
+        }
+    }
+
+    /// 0x004CB640 with `Conjugate` (0x004CBCB0), as `GetStageLocalOrientation` pairs them (0x007CF71D): a unit quaternion
+    /// times its conjugate is no turn, to float tolerance.
+    #[test]
+    fn multiply_by_the_conjugate_is_no_turn() {
+        let q = Quat::from_yaw_pitch_roll(40.0, -25.0, 10.0);
+        assert!(close(q * q.conjugate(), Quat::IDENTITY));
+        assert!(close(q.conjugate() * q, Quat::IDENTITY));
     }
 
     /// 0x004CB640 normalises nothing: the product's length is the product of the lengths.
