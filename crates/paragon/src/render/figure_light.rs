@@ -331,6 +331,9 @@ fn light_figures(
             Some(lit) => {
                 let lit = lit.into_inner();
                 let at_once = lit.seen.at_once(stamp); // 0x004645C8
+                // The list's limit as it is now (+0x6C's +0x4, which `ApplyQuality` 0x00462210 sets again where the
+                // graphics detail changes).
+                lit.statics.set_limits(lights.limits.statics);
                 lit.statics.choose_for(&candidates, at_once, step); // the static group's CALL 0x00463E40 at 0x004646A8
                 &*lit
             }

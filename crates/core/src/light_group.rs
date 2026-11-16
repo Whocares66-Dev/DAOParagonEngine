@@ -168,12 +168,20 @@ pub struct LightGroup {
 }
 
 impl LightGroup {
-    /// An empty group of that capacity (`LightState::Reset` 0x0046A4E0 gives it).
+    /// An empty group held to that capacity: its list's limit (`LightList` +0x4, [`apply_quality`]).
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity,
             slots: Vec::new(),
         }
+    }
+
+    /// `LightList::SetLimits` (0x00461F10, its store at 0x00461F18), as `ApplyQuality` (0x00462210) calls it again for a
+    /// scene's lists where the graphics detail changes (`ApplySceneLightQuality` 0x005272F0): the limit the next
+    /// [`Self::choose_for`] holds the group to (it reads the list's +0x4 each call, 0x00464035 and 0x00464110). The held
+    /// slots are left: one past a lowered limit is no longer chosen and fades out there.
+    pub fn set_limits(&mut self, capacity: usize) {
+        self.capacity = capacity;
     }
 
     pub fn slots(&self) -> &[Slot] {
@@ -465,6 +473,32 @@ mod tests {
 
     /// 0x0053D040 reads none of its four arguments (the body's place, size and rooms): the level's best ambient light is
     /// every flagged body's, whatever its room.
+    /// 0x00462210 called again on a live manager (`ApplySceneLightQuality` 0x005272F0): `SetLimits` (0x00461F10) stores the
+    /// new limit only (0x00461F18), the held lights are left. The next `ChooseFor` (0x00463E40) reads it (0x00464035): a
+    /// light past a lowered limit is not chosen and turns to fade out (0x00464106), its slot dropped once the fade ends;
+    /// a raised limit lets the others in again (0x00464110).
+    #[test]
+    fn apply_quality_0x00462210_applied_again_holds_the_next_choice_to_the_new_limit() {
+        let three = [lamp(0, 0, 3.0), lamp(1, 0, 2.0), lamp(2, 0, 1.0)];
+        let mut statics = LightGroup::new(apply_quality(3).statics);
+        statics.choose_for(&three, true, 0.0);
+        assert_eq!(ids(&statics), [0, 1, 2]);
+
+        statics.set_limits(apply_quality(0).statics);
+        assert_eq!(ids(&statics), [0, 1, 2], "setting the limit drops no held light");
+        statics.choose_for(&three, false, 0.0);
+        let fade_of = |group: &LightGroup, id: usize| group.slots().iter().find(|s| s.id == id).map(|s| s.fade);
+        assert_eq!(fade_of(&statics, 0), Some(Fade::Full));
+        assert_eq!(fade_of(&statics, 1), Some(Fade::Out));
+        assert_eq!(fade_of(&statics, 2), Some(Fade::Out));
+        statics.choose_for(&three, false, FADE_SECONDS * 2.0);
+        assert_eq!(ids(&statics), [0]);
+
+        statics.set_limits(apply_quality(3).statics);
+        statics.choose_for(&three, false, 0.0);
+        assert_eq!(ids(&statics), [0, 1, 2]);
+    }
+
     #[test]
     fn the_brightest_ambient_light_is_the_levels_whatever_its_room() {
         let dim = [0.1, 0.1, 0.1];
