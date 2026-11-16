@@ -20,8 +20,9 @@ use crate::world::World;
 
 /// The farthest the probe goes toward the next waypoint (the float 0x00C0F69C, 0x007A3869).
 pub const PROBE_REACH: f32 = 0.25;
-/// A walker this wide or narrower tests its stretch's centre line alone (the double 0x00AF7608, 0x0073F415).
-const NARROW: f32 = 0.2;
+/// A walker this wide or narrower tests its stretch's centre line alone (the double 0x00AF7608, `FCOMP double` at
+/// 0x0073F415): the float radius is compared with the double 0.2, which the float nearest 0.2 is above.
+const NARROW: f64 = 0.2;
 /// The near creatures asked for: within the walker's personal space and this (the double 0x00ADE218, 0x0073F2D7).
 const NEAR_PAD: f32 = 1.0;
 /// The re-path roll: at most this out of 100 for one creature in the way (0x00C0F6A0), this less for each more
@@ -223,8 +224,14 @@ pub struct Near {
     pub radius: f32,
 }
 
-/// Which of `near` are in the way of a walker at `at` of stamp radius `r` toward `probe` (0x0073F230's test, in the
-/// list's order).
+/// Which of `near` are in the way of a walker at `at` of stamp radius `r` toward `probe`: `CCArea::CreaturesInTheWay`
+/// (0x0073F230)'s test over the list 0x0073F0E0 gave it ([`near`]), in the list's order, those not in the way taken out
+/// in place (0x0073F582).
+///
+/// Not ported, as the game cannot reach them: the `ECDynArray` default entry for an index past the end (0x0073F35B; the
+/// loop's bound is the vector's own size, read again each pass at 0x0073F59F, the index lowered after each removal at
+/// 0x0073F587) and the skip of a null entry (0x0073F368; 0x0073F0E0 pushes only creatures it has, its test at
+/// 0x0073F1E3). The side offset's z is the radius times the double 0.0 at 0x00ADE210 (0x0073F2C8), written as 0.0.
 pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
     let dir = (probe - at).normalized();
     let side = Vec3::new(r * dir.y, -dir.x * r, 0.0);
@@ -237,10 +244,10 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
             let m = b.at - at;
             let ahead = ((wide(m.y) * wide(dir.y) + wide(m.x) * wide(dir.x)) + wide(m.z) * wide(dir.z)) as f32;
             // Ahead (a NaN goes the behind way: the JP at 0x0073F3D0): the stretch's centre line, then, for a walker
-            // wider than 0.2 m, its sides.
+            // wider than 0.2 m (a NaN radius is narrow: the JNZ at 0x0073F425), its sides.
             if ahead >= 0.0
                 && (segment_meets_sphere(b.at, b.radius, at, end) > 0
-                    || r > NARROW
+                    || wide(r) > NARROW
                         && (segment_meets_sphere(b.at, b.radius, at + side, end + side) > 0
                             || segment_meets_sphere(b.at, b.radius, at - side, end - side) > 0))
             {
@@ -576,15 +583,45 @@ mod tests {
         assert_eq!(list, vec![5]);
     }
 
+    /// 0x0073F230: a walker wider than 0.2 m tests a line to each side of its stretch too (0x0073F481, 0x0073F4DC), so a
+    /// creature only a side line meets is in its way, on either side.
     #[test]
-    fn a_wide_walker_minds_its_sides_a_narrow_one_does_not() {
+    fn creatures_in_the_way_0x0073f230_a_wide_walker_minds_both_sides() {
         let at = Vec3::ZERO;
         let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
         // 0.3 m off the line, its disc 0.15: the centre line misses it; the side lines, 0.21 off, meet it.
+        let right = disc(5, Vec3::new(0.3, 0.3, 0.0), 0.15);
+        let left = disc(6, Vec3::new(-0.3, 0.3, 0.0), 0.15);
+        assert_eq!(in_the_way(at, 0.21, p, &[right, left]), vec![5, 6]);
+    }
+
+    /// 0x0073F230: the radius is compared with the double 0.2 (`FCOMP double` 0x00AF7608 at 0x0073F415, the `JNZ` at
+    /// 0x0073F425 taking less and equal). The float nearest 0.2 is above it, so that walker minds its sides; the float
+    /// next below tests its centre line alone.
+    #[test]
+    fn creatures_in_the_way_0x0073f230_a_narrow_walker_tests_its_centre_line_alone() {
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
         let off = disc(5, Vec3::new(0.3, 0.3, 0.0), 0.15);
-        assert_eq!(in_the_way(at, 0.21, p, &[off]), vec![5]);
-        // 0.2 m exactly is narrow (the JNZ at 0x0073F425 takes equal).
-        assert!(in_the_way(at, NARROW, p, &[off]).is_empty());
+        let nearest = NARROW as f32;
+        assert_eq!(in_the_way(at, nearest, p, &[off]), vec![5]);
+        let below = f32::from_bits(nearest.to_bits() - 1);
+        assert!(in_the_way(at, below, p, &[off]).is_empty());
+    }
+
+    /// 0x0073F230: a creature no line meets is kept while the probe is on its disc in x and y (0x0073F556-0x0073F579), z
+    /// not counted; the test is of the probe, not of the stretch's end a radius past it.
+    #[test]
+    fn creatures_in_the_way_0x0073f230_the_probe_on_a_disc_keeps_it_whatever_its_height() {
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
+        // 5 m overhead, so no line meets its sphere; over the probe, the walker 0.25 m off its 0.2 m disc.
+        assert_eq!(
+            in_the_way(at, 0.21, p, &[disc(5, Vec3::new(0.0, 0.25, 5.0), 0.2)]),
+            vec![5]
+        );
+        // Over the stretch's end, 0.21 m past the probe: neither the walker nor the probe is on its disc.
+        assert!(in_the_way(at, 0.21, p, &[disc(5, Vec3::new(0.0, 0.46, 5.0), 0.2)]).is_empty());
     }
 
     /// `CCArea::CreaturesInTheWay` (0x0073F230): the list keeps 0x0073F0E0's order, those not in the way taken out in place
@@ -634,7 +671,8 @@ mod tests {
     }
 
     /// 0x0073F230: the ahead dot is summed y, x, z with each product whole (the x87 stack, 0x0073F398-0x0073F3BD) and
-    /// rounded once: where rounding each product to a float first would make it negative, it is ahead.
+    /// rounded once: where each product rounded to a float first would sum to 0 (ahead) but the whole sum is under 0, the
+    /// creature is behind, and a side line meeting its disc does not keep it.
     #[test]
     fn creatures_in_the_way_0x0073f230_the_dot_is_rounded_once() {
         let at = Vec3::ZERO;
@@ -642,7 +680,7 @@ mod tests {
         let dir = (p - at).normalized();
         let wide = |v: f32| f64::from(v);
         // A creature almost square beside the walker, 0.3 m off to its right, nudged a float at a time about that place
-        // until the per-product float dot is negative while the whole one is not.
+        // until the per-product float dot is not negative while the whole one is.
         let side = Vec3::new(dir.y, -dir.x, 0.0) * 0.3;
         let nudge = |v: f32, k: i32| f32::from_bits(v.to_bits().wrapping_add_signed(k));
         let m = (-200..=200)
@@ -651,11 +689,11 @@ mod tests {
             .find(|m| {
                 let narrow = m.y * dir.y + m.x * dir.x;
                 let whole = (wide(m.y) * wide(dir.y) + wide(m.x) * wide(dir.x)) as f32;
-                narrow < 0.0 && whole >= 0.0
+                narrow >= 0.0 && whole < 0.0
             })
             .expect("a dot that rounding each product would flip");
-        // Ahead: the side line meets its disc, though neither the walker nor the probe is on it.
-        assert_eq!(in_the_way(at, 0.21, p, &[disc(5, m, 0.15)]), vec![5]);
+        // Behind: neither the walker nor the probe is on its disc, and the side line that meets it is not tried.
+        assert!(in_the_way(at, 0.21, p, &[disc(5, m, 0.15)]).is_empty());
     }
 
     /// 0x0073F230: the overlap's flat distance is y² + x² summed whole and rounded once to a float (0x0073F545), against
