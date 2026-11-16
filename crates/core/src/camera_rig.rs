@@ -1477,4 +1477,133 @@ mod tests {
         assert!(rig.fov.is_nan());
         assert!(rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
     }
+
+    /// A rig holding one position blend (kind 0, key 0), filled by hand: start, target, progress, duration, ease. The rig's
+    /// place is the start.
+    fn position_rig(start: [f32; 4], target: [f32; 4], progress: f32, duration: f32, ease: u32) -> Rig {
+        Rig {
+            place: start,
+            blended: start,
+            behaviours: vec![Behaviour {
+                kind: POSITION_BLEND,
+                key: POSITION_KEY,
+                data: Data::Position {
+                    target,
+                    start,
+                    progress,
+                    duration,
+                    ease,
+                },
+            }],
+            ..Rig::default()
+        }
+    }
+
+    /// The position blend's progress (+0x80), none when the record is gone.
+    fn position_progress(rig: &Rig) -> Option<f32> {
+        match rig.find_behaviour(POSITION_BLEND, POSITION_KEY).map(|b| b.data) {
+            Some(Data::Position { progress, .. }) => Some(progress),
+            None => None,
+            other => panic!("not a position blend: {other:?}"),
+        }
+    }
+
+    const START: [f32; 4] = [1.0, 2.0, 3.0, 0.0];
+    const TARGET: [f32; 4] = [5.0, -2.0, 7.0, 0.0];
+
+    /// 0x006C2590..0x006C25AA: for an ease kind of 3 or less the step adds dt / duration to the progress (one 0.01 s step);
+    /// for 4 or more the progress stays and the place is the lerp by it.
+    #[test]
+    fn update_position_blend_0x006c2580_advances_the_progress_only_below_ease_4() {
+        for ease in [0, 1, 2, 3] {
+            let mut rig = position_rig(START, TARGET, 0.25, 2.0, ease);
+            rig.update_blends(0.01);
+            assert_eq!(position_progress(&rig), Some(0.25 + 0.01 / 2.0), "ease {ease}");
+        }
+        for ease in [4, 5, 9] {
+            let mut rig = position_rig(START, TARGET, 0.25, 2.0, ease);
+            rig.update_blends(0.01);
+            assert_eq!(position_progress(&rig), Some(0.25), "ease {ease}");
+            assert_eq!(rig.blended[..3], [2.0, 1.0, 4.0], "ease {ease}");
+        }
+    }
+
+    /// 0x006C25B0..0x006C25C5: a progress of 1 or more, 1 itself included, puts the blended place on the target and the record
+    /// goes; just below 1 it stays.
+    #[test]
+    fn update_position_blend_0x006c2580_ends_on_the_target_at_progress_1_or_more() {
+        // 0.5 + 0.01 / 0.02 is exactly 1.
+        let mut rig = position_rig(START, TARGET, 0.5, 0.02, 0);
+        rig.update_blends(0.01);
+        assert_eq!((rig.blended, rig.place), (TARGET, TARGET));
+        assert_eq!(position_progress(&rig), None);
+        assert!(!rig.is_position_blending());
+
+        for progress in [1.0, 3.0] {
+            let mut rig = position_rig(START, TARGET, progress, 2.0, 4);
+            rig.update_blends(0.01);
+            assert_eq!(rig.blended, TARGET, "{progress}");
+            assert_eq!(position_progress(&rig), None, "{progress}");
+        }
+
+        let mut rig = position_rig(START, TARGET, 0.999, 2.0, 4);
+        rig.update_blends(0.01);
+        assert_eq!(position_progress(&rig), Some(0.999));
+        assert_ne!(rig.blended, TARGET);
+    }
+
+    /// 0x006C2649..0x006C2669: below 1 the blended place is `Vector3::Lerp` (0x005B0DB0) of the record's start and target, each
+    /// lane (1 - t) a + t b in floats, and the blend goes on.
+    #[test]
+    fn update_position_blend_0x006c2580_below_1_lerps_start_to_target() {
+        let mut rig = position_rig(START, TARGET, 0.5, 2.0, 4);
+        rig.update_blends(0.01);
+        assert_eq!(rig.blended[..3], [3.0, 0.0, 5.0]);
+        assert_eq!(rig.place, rig.blended);
+        assert!(rig.is_position_blending());
+        // The form is (1 - t) a + t b, not a + (b - a) t.
+        let (a, b, t) = (-19.5_f32, -19.75_f32, 0.3_f32);
+        let mut rig = position_rig([a, 0.0, 0.0, 0.0], [b, 0.0, 0.0, 0.0], t, 2.0, 4);
+        rig.update_blends(0.01);
+        assert_eq!(rig.blended[0], (1.0 - t) * a + t * b);
+        // The start is the record's, not the rig's place as it moves.
+        let mut rig = position_rig(START, TARGET, 0.5, 2.0, 4);
+        rig.place = [100.0, 100.0, 100.0, 0.0];
+        rig.update_blends(0.01);
+        assert_eq!(rig.blended[..3], [3.0, 0.0, 5.0]);
+    }
+
+    /// 0x006C25DA..0x006C2642: the advanced progress is eased by the record's kind: 1 the sine table (0x004EDF40), 2 the mean
+    /// of the table and p, 3 twice (table(p / 2 + 0.5) - 0.5), any other p itself.
+    #[test]
+    fn update_position_blend_0x006c2580_eases_the_progress_by_its_kind() {
+        let p: f32 = 0.25 + 0.01 / 2.0;
+        let half = sine_ease_lookup(p * 0.5 + 0.5);
+        for (ease, e) in [
+            (0, p),
+            (1, sine_ease_lookup(p)),
+            (2, p * 0.5 + sine_ease_lookup(p) * 0.5),
+            (3, (half - 0.5) + (half - 0.5)),
+        ] {
+            let mut rig = position_rig([0.0; 4], [1.0, 0.0, 0.0, 0.0], 0.25, 2.0, ease);
+            rig.update_blends(0.01);
+            assert_eq!(rig.blended[0], (1.0 - e) * 0.0 + e * 1.0, "ease {ease}");
+            assert!(rig.is_position_blending());
+        }
+    }
+
+    /// 0x006C25BD: a NaN progress (a NaN duration) is not 1 or more, so the blend goes on and its record stays; there is no
+    /// check of the duration, and a duration of 0 makes the progress infinite (dt / 0), which ends it on the target.
+    #[test]
+    fn update_position_blend_0x006c2580_nan_goes_on_and_duration_0_ends() {
+        let mut rig = position_rig(START, TARGET, 0.0, f32::NAN, 0);
+        rig.update_blends(0.1);
+        assert!(position_progress(&rig).unwrap().is_nan());
+        assert!(rig.is_position_blending());
+
+        let mut rig = position_rig(START, TARGET, 0.0, 0.0, 0);
+        rig.update_blends(0.01);
+        assert_eq!(rig.blended, TARGET);
+        assert!(!rig.is_position_blending());
+    }
 }
