@@ -1626,6 +1626,59 @@ mod observer_tests {
         assert_eq!(observers.list[0].path, "A.B");
     }
 
+    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id registered is held (find is not the map's end, 0x00519216), so
+    /// `AddTokenObserverWithID` 0x0051A4A0 updates that observer (its new path, its delay kept, told again) and adds none.
+    #[test]
+    fn has_token_observer_with_id_0x005191e0_holds_an_id_added() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 2.0);
+        observers.list[0].last = Some("x".into());
+        observers.add(5, "C.D".into(), 0.0);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].id, 5);
+        assert_eq!(observers.list[0].path, "C.D");
+        assert_eq!(observers.list[0].delay, 2.0);
+        assert_eq!(observers.list[0].last, None);
+    }
+
+    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id never registered is not held (find is the map's end), so
+    /// `AddTokenObserverWithID` 0x0051A4A0 registers a new observer under it, with its path and delay, under "_cb" and the id.
+    #[test]
+    fn has_token_observer_with_id_0x005191e0_holds_no_id_when_empty() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 2.0);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].id, 5);
+        assert_eq!(observers.list[0].path, "A.B");
+        assert_eq!(observers.list[0].delay, 2.0);
+        assert_eq!(observers.list[0].label, Some(tokens::batch_label(5)));
+    }
+
+    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id whose observer was removed (`RemoveTokenObserverByID` 0x0051ABC0,
+    /// from `ProcessRemoveTokenObserverBatch` 0x0051AC10) is no longer held, so adding it again makes a new observer with the
+    /// new delay.
+    #[test]
+    fn has_token_observer_with_id_0x005191e0_holds_no_id_removed() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 2.0);
+        observers.process_remove_token_observer_batch(&[Value::Number(5.0)]);
+        observers.add(5, "C.D".into(), 3.0);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].path, "C.D");
+        assert_eq!(observers.list[0].delay, 3.0);
+    }
+
+    /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: the map's key is the id matched exactly (find 0x007F4F60), so another id
+    /// held does not make this one held: both observers stay, each with its own path.
+    #[test]
+    fn has_token_observer_with_id_0x005191e0_holds_no_other_id() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        observers.add(6, "C.D".into(), 0.0);
+        let held: Vec<(i64, &str)> = observers.list.iter().map(|o| (o.id, o.path.as_str())).collect();
+        assert_eq!(held, [(5, "A.B"), (6, "C.D")]);
+    }
+
     fn observer(delay: f32, last: Option<&str>) -> Observer {
         Observer {
             label: None,
