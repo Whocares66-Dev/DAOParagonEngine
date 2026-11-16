@@ -91,6 +91,37 @@ mod tests {
         }
     }
 
+    /// 0x00452F90: where |d.z| - 1 is 0.001 or more (0x0045300C), up stays world (0, 0, 1), and the x axis is
+    /// `Normalized(d x Z)`: for d = (1, 0, -2), d x Z = (0, -1, 0).
+    #[test]
+    fn set_up_light_camera_0x00452f90_keeps_z_up_past_the_test() {
+        let d = Vec3::new(1.0, 0.0, -2.0);
+        let camera = set_up_light_camera(d, Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0));
+        assert_eq!(camera.axes[1], Vec3::new(0.0, 0.0, 1.0));
+        assert_eq!(camera.axes[0], Vec3::new(0.0, -1.0, 0.0));
+        assert_eq!(camera.axes[2], d);
+        assert_eq!(camera.half, 5.0);
+        assert_eq!(camera.position, Vec3::new(-LEAST_DISTANCE, 0.0, 2.0 * LEAST_DISTANCE));
+    }
+
+    /// 0x00452F90: a z that is NaN fails the test (the compare is unordered and the jump at 0x0045300C is taken): up
+    /// stays world (0, 0, 1).
+    #[test]
+    fn set_up_light_camera_0x00452f90_keeps_z_up_for_a_nan_z() {
+        let camera = set_up_light_camera(Vec3::new(0.0, 0.0, f32::NAN), Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(camera.axes[1], Vec3::new(0.0, 0.0, 1.0));
+    }
+
+    /// 0x00452F90: the frustum's half extent is the centre's distance to the corner itself, unclamped, over all three
+    /// axes (0x0045308C to 0x004530A4), while the stand-back is clamped to 80.
+    #[test]
+    fn set_up_light_camera_0x00452f90_half_is_the_unclamped_distance() {
+        let d = Vec3::new(0.0, 0.0, -1.0);
+        let camera = set_up_light_camera(d, Vec3::new(1.0, 1.0, 1.0), Vec3::new(3.0, 4.0, 7.0));
+        assert_eq!(camera.half, 7.0);
+        assert_eq!(camera.far, 2.0 * LEAST_DISTANCE);
+    }
+
     /// 0x00452F90: the camera stands back from the slice's centre by max(the centre's distance to the corner, 80) (0x004530C6)
     /// along the light, and looks 2D deep.
     #[test]
