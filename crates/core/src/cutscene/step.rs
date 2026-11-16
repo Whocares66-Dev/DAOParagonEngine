@@ -175,8 +175,9 @@ pub struct ActorState {
     /// The gore level its latest SetGore (45) gave it (field 5750), none until the action has updated.
     pub gore: Option<f32>,
     /// The cloth switch its latest TogglePhysics (36) gave its model, none until the action has updated: whether the
-    /// cloth nodes of the model `Actor::GetEntity` (0x007CF410) gives simulate. Nothing sets it back (the action has no
-    /// reset of its own), so the model keeps it after the cut.
+    /// cloth nodes of its model simulate (`Actor::SetClothPhysics` 0x007CF800: the one `Actor::GetEntity` 0x007CF410
+    /// gives, else its plain model at +0x154). Nothing sets it back (`SetClothPhysics` has no caller but the action's
+    /// update), so the model keeps it after the cut.
     pub cloth_physics: Option<bool>,
     /// The pose clip's length as the actor holds it (+0x4D0): 0 until `UpdateFollowerAniHack` (0x007D6140) sets it from
     /// the clip, at the actor's first crossing of category 20 (`UpdateBetweenCategories` 0x007D8610, 0x007D863B).
@@ -716,9 +717,13 @@ fn standing(ctx: &Ctx, a: usize, state: &ActorState) -> (Vec3, Quat) {
 
 /// `EC::Cutscene::Actor::ActionTogglePhysics::Update` (0x007CFC90): every live update, the action's switch (the byte at
 /// +0x28) handed to `Actor::SetClothPhysics` (0x007CF800), which turns the simulation of every cloth node in the tree of
-/// the model `Actor::GetEntity` (0x007CF410) gives on or off (`Object::SetClothSimulationInTree` 0x005429E0, through
-/// `ObjectNodeCloth::EnableSimulation` 0x00563570 and `DisableSimulation` 0x00563590). The host puts the switch on the
-/// model's cloth.
+/// the actor's model on or off (`Object::SetClothSimulationInTree` 0x005429E0, through
+/// `ObjectNodeCloth::EnableSimulation` 0x00563570 and `DisableSimulation` 0x00563590). The model is the one
+/// `Actor::GetEntity` (0x007CF410) gives, a mapped actor's creature's or the figure made from its creature template
+/// (+0x1E0), through its slot 0x30 (0x007CF814); else the plain model made from its model's name (+0x154, made by
+/// `Actor::Bind` at 0x007E38B5 and 0x007E38F7; the model handle `GetModelHandle` 0x007D0640 answers), through that
+/// object's slot 0x134 with the same switch (0x007CF82E). The host puts the switch on the cloth of whichever the actor
+/// draws.
 pub fn action_toggle_physics_update(x: &Action, state: &mut ActorState) {
     state.cloth_physics = Some(x.cloth_physics);
 }

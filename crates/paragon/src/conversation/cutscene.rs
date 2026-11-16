@@ -2284,9 +2284,11 @@ fn drive_gore(
 }
 
 /// TogglePhysics (36; `ActionTogglePhysics::Update` 0x007CFC90, core's `action_toggle_physics_update`): the switch the cut's
-/// latest live update gave the actor put on its model's cloth, `Actor::SetClothPhysics` (0x007CF800) on the model
-/// `Actor::GetEntity` (0x007CF410) gives: a mapped actor's bound creature's, else its own figure's
-/// ([`crate::render::cloth::set_cloth_simulation_in_tree`]). Nothing switches it back at the cut's end.
+/// latest live update gave the actor put on its model's cloth, `Actor::SetClothPhysics` (0x007CF800): on the model
+/// `Actor::GetEntity` (0x007CF410) gives (a mapped actor's bound creature's, or the figure of its creature template), else
+/// on the plain model its model's name made (the actor's +0x154, at 0x007CF816). Both are what the actor draws here, its
+/// creature or its figure ([`crate::render::cloth::set_cloth_simulation_in_tree`]); an actor that draws nothing has neither
+/// in the exe (the JZ at 0x007CF81D). Nothing switches it back at the cut's end.
 fn drive_cloth_physics(
     cutscenes: Res<Cutscenes>,
     children: Query<&Children>,
@@ -6377,8 +6379,9 @@ mod tests {
         assert!(app.world().get::<bevy::mesh::MeshTag>(mesh).is_none(), "no level yet");
     }
 
-    /// `ActionTogglePhysics::Update` (0x007CFC90) switches the cloth of the model `Actor::GetEntity` (0x007CF410) gives, its
-    /// own actor's alone, through `SetClothPhysics` (0x007CF800); nothing switches it back when the cut is let go.
+    /// `ActionTogglePhysics::Update` (0x007CFC90) switches the cloth of its own actor's model alone (the one
+    /// `Actor::GetEntity` 0x007CF410 gives, else the actor's +0x154), through `SetClothPhysics` (0x007CF800); nothing
+    /// switches it back when the cut is let go.
     #[test]
     fn action_toggle_physics_update_0x007cfc90_switches_its_own_actors_model_and_keeps_after_the_cut() {
         let cloth = || daolib_sys::Cloth {
@@ -6430,6 +6433,10 @@ mod tests {
                     actions: vec![toggle()],
                     ..Default::default()
                 },
+                CutsceneActor {
+                    actions: vec![toggle()],
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
@@ -6437,6 +6444,8 @@ mod tests {
         playing.actors[0].entity = Some(switched);
         playing.actors[0].cloth_physics = Some(false);
         playing.actors[1].entity = Some(other);
+        // An actor with no model (neither arm of `SetClothPhysics`, the JZ at 0x007CF81D): its switch falls on nothing.
+        playing.actors[2].cloth_physics = Some(false);
         app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
         app.update();
         let simulating = |app: &App, e: Entity| {
