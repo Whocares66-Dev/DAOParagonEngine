@@ -372,8 +372,12 @@ impl Playing {
         }
         fade.skip();
         let cut_skipped = match seek {
-            Some(seek) if seek() => return SkipDialog::Sought,
-            Some(_) => true,
+            Some(seek) => {
+                if seek() {
+                    return SkipDialog::Sought;
+                }
+                true
+            }
             None => false,
         };
         self.timer.offer();
