@@ -26,14 +26,6 @@ use std::collections::HashMap;
 /// the frame's milliseconds times 0.001 times 8, up or down).
 pub const ACCELERATION: f32 = 8.0;
 
-/// A mover's speed after a frame of `dt` seconds (`UpdateSpeed` 0x00A635D0): toward the speed it wants by at most
-/// [`ACCELERATION`] x `dt`, never past it. The set-off of a run with no start clip (a fight, or a row with no node) is this
-/// alone: 0 to a human's run speed in about 0.44 s; a start clip's, which the rule below skips, is its root motion's.
-pub fn eased_speed(speed: f32, pace: f32, dt: f32) -> f32 {
-    let change = ACCELERATION * dt;
-    speed + (pace - speed).clamp(-change, change)
-}
-
 /// How near the run speed the walk speed may be for `ComputePlayRate` (0x00A6AA70) to take the two as one, the run's rate
 /// alone: the float 1e-6 at 0x00B59AB8, compared with |run - walk| at 0x00A6AAF6.
 pub const PLAY_RATE_SPAN_EPSILON: f32 = 1e-6;
@@ -953,19 +945,6 @@ pub fn slope_factor(normal: Vec3, heading: Vec3) -> f32 {
     if cut > 0.0 { cut } else { 0.0 }
 }
 
-/// Whether two physics actors may collide (`Physics::PhysicsActorPairFiltering::onActorPairs`, 0x00821A40, the game's
-/// `NxUserActorPairFiltering`): `group_a` and `group_b` are the actors' group ids (vtable +0x58). A pair collides when one is
-/// in the table {4, 1, 6} (0x00B270E8: 4 the creatures' controllers, COLLISION.md; 1 and 6 the effects' physics particles' groups, COLLISION.md section 7, EFFECTS.md) and
-/// neither is in group 3; every other pair gets the filtered byte set. Controller against controller is not this test
-/// but the interaction count's ([`obstacles`], `Controller::move` of nxcharacter.dll), so Paragon's creature-versus-creature
-/// bump does not call it: in PhysX 5 (the engine Paragon's controller scene runs on, `PxControllerManager`) the rule would be
-/// the simulation filter shader's `PxFilterFlag::eSUPPRESS` on a pair, and Paragon's scene simulates nothing (no dynamic
-/// actors), so there is no pair to filter.
-pub fn actors_collide(group_a: i16, group_b: i16) -> bool {
-    const TABLE: [i16; 3] = [4, 1, 6];
-    TABLE.iter().any(|&g| group_a == g || group_b == g) && group_a != 3 && group_b != 3
-}
-
 /// What the move update's search block (`if (bVar9)`, 0x007A9240) does on an update that searches: `chosen` is flag 3 (the
 /// goal chosen this update), `repath` state 2. With either the block runs whether or not a search is under way (flag 4): a
 /// new search from call 1 (`MovementPath::Free` 0x00A625B0, `Reset` 0x00A62890), the walker stopped
@@ -1838,51 +1817,6 @@ mod tests {
         assert!(factor > 0.0);
     }
 
-    /// 0x00821A40: group 4 (table entry 0, 0x00B270E8) on either side, neither in 3, collides.
-    #[test]
-    fn a_pair_with_a_controller_group_collides() {
-        assert!(actors_collide(4, 4));
-        assert!(actors_collide(4, 5));
-        assert!(actors_collide(0, 4));
-    }
-
-    /// 0x00821A40: groups 1 and 6 (table entries 1 and 2) collide from either side of the pair.
-    #[test]
-    fn a_pair_with_a_particle_group_collides_from_either_side() {
-        assert!(actors_collide(1, 5));
-        assert!(actors_collide(5, 1));
-        assert!(actors_collide(6, 0));
-        assert!(actors_collide(0, 6));
-        assert!(actors_collide(1, 6));
-    }
-
-    /// 0x00821A40: the loop runs out (0x00821A9B) when neither group is in {4, 1, 6}: the pair is filtered.
-    #[test]
-    fn a_pair_with_no_group_in_the_table_is_filtered() {
-        assert!(!actors_collide(5, 5));
-        assert!(!actors_collide(0, 2));
-        assert!(!actors_collide(0, 0));
-        assert!(!actors_collide(7, 2));
-    }
-
-    /// 0x00821A40: group 3 on either side filters the pair, whatever the other is (0x00821A82, 0x00821A88).
-    #[test]
-    fn group_three_on_either_side_filters_the_pair() {
-        assert!(!actors_collide(4, 3));
-        assert!(!actors_collide(3, 4));
-        assert!(!actors_collide(3, 1));
-        assert!(!actors_collide(6, 3));
-        assert!(!actors_collide(3, 3));
-    }
-
-    /// 0x00821A40: the groups compare as 16-bit words (MOVZX AX, CMP SI/DX): 0xFFFF is no table entry.
-    #[test]
-    fn groups_compare_as_sixteen_bit_words() {
-        assert!(!actors_collide(-1, -1));
-        assert!(actors_collide(-1, 4));
-        assert!(!actors_collide(-1, 3));
-    }
-
     /// A drive steps along its desired direction by the speed times the frame, with no waypoint to reach or stop at (a one-metre
     /// path's step was cut at the metre and ended at a cell not walkable).
     #[test]
@@ -2037,28 +1971,6 @@ mod tests {
         assert_eq!(aim, Vec3::new(0.0, 1.0, 0.0));
         assert_ne!(aim, crate::ai::strafe::direction_to_target(here.extend(0.0), target));
         assert_eq!(controller.turn_target(Some(aim)), Some(Vec3::new(0.0, 1.0, 0.0)));
-    }
-
-    /// The speed eases at 8 m/s a second (`UpdateSpeed`): from rest to a 3.5 m/s run in 0.44 s, covering 0.77 m, not 3.5 m/s
-    /// at once; and it never passes the speed wanted, up or down.
-    #[test]
-    fn the_set_off_eases_at_eight_metres_a_second_squared() {
-        let dt = 1.0 / 100.0;
-        let (mut speed, mut covered) = (0.0_f32, 0.0_f32);
-        for frame in 1..=20 {
-            speed = eased_speed(speed, 3.5, dt);
-            covered += speed * dt;
-            if frame == 10 {
-                assert!((speed - 0.8).abs() < 1e-5, "{speed}");
-            }
-        }
-        assert!((speed - 1.6).abs() < 1e-5 && covered < 0.2, "{speed} {covered}");
-        for _ in 0..100 {
-            speed = eased_speed(speed, 3.5, dt);
-        }
-        assert_eq!(speed, 3.5);
-        assert_eq!(eased_speed(0.2, 0.0, 1.0), 0.0);
-        assert!((eased_speed(3.5, 0.0, dt) - 3.42).abs() < 1e-5);
     }
 
     /// 0x00A63F84: a path with no points answers done and writes neither the position nor the direction.
