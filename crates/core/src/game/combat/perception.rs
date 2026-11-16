@@ -1380,8 +1380,8 @@ mod tests {
             }
         }
         let (mut w, _, b, a) = setup(0, Vec3::new(5.0, 0.0, 0.0));
-        w.get_mut(a).unwrap().state.insert("ai_level", 4);
-        w.get_mut(b).unwrap().state.insert("ai_level", 3);
+        crate::game::party::store_ai_level(&mut w, a, 4);
+        crate::game::party::store_ai_level(&mut w, b, 3);
         w.get_mut(a).unwrap().script = "a_handler".into();
         fn frame<'a>(w: &'a mut World, scripts: Option<&'a mut (dyn crate::scripting::events::Scripts + 'a)>) {
             let mut f = crate::scripting::functions::Functions::new(w);

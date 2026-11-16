@@ -2292,6 +2292,15 @@ impl World {
         {
             crate::world::objects::placeables::init_fields(&mut p.state);
         }
+        // `AIMaster::SetAILevel(this, 0)` as each is made (`CCPlaceable::InitFields` at 0x0074EF7A, `CCTrigger::CCTrigger` at
+        // 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085): on list 0 from now, behind those listed
+        // before it (`LevelList::AddUnique` 0x0064B2B0).
+        if matches!(
+            kind,
+            ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
+        ) {
+            self.slice.move_level(id, -1, 0);
+        }
         // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel), and is in its area's scene at once
         // (a controller made with it joins the scene's list then, not at the next frame's rebuild).
         if kind == ObjectType::Creature {
@@ -2482,6 +2491,7 @@ impl World {
         o.id = new;
         self.objects.insert(new, o);
         self.ids.reserve(new);
+        self.slice.rekey(old, new);
         for slot in [&mut self.hero, &mut self.module, &mut self.party] {
             if *slot == old {
                 *slot = new;
@@ -4460,7 +4470,15 @@ impl World {
         // drops (0x00600270) is `tagged`'s filter over the objects there are, its `RemoveFromArea` (0x00697060, where its
         // possessor has an area, `CCItem::GetArea` 0x00753030) takes it off lists the object's removal below ends, and its
         // animation's release (0x00752B80) is the host's.
-        if self.objects.get(&id).is_some_and(|o| o.kind == ObjectType::Item) {
+        // So do a placeable's, a trigger's and an area of effect's (`AIMaster::ClearAILevel` called by `CCPlaceable`'s
+        // 0x00751160, `CCTrigger`'s 0x0079ADD0 and `CCAreaOfEffectObject`'s 0x007E5770): off list 0, or the list a script
+        // moved it to.
+        if self.objects.get(&id).is_some_and(|o| {
+            matches!(
+                o.kind,
+                ObjectType::Item | ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
+            )
+        }) {
             crate::game::party::clear_ai_level(self, id);
         }
         // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0, called

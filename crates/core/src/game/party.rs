@@ -803,9 +803,8 @@ pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
 /// `ClearAILevel` ([`clear_ai_level`]) store through it after moving the lists; the instance read (`CCObject::ReadFields`,
 /// CALL at 0x0069B18B) calls it alone.
 ///
-/// Left: after that lone call the exe's object is in no list for the level it now holds (nor off the one it was in), until
-/// `AIMaster::SetAILevel` or `ClearAILevel` next moves it. Here the frame's head lists every object at its stored level
-/// (`ai_slice.rs` `sync_lists`, `World_Update`'s, not this function's), so the object is listed from the next frame.
+/// After that lone call the object is in no list for the level it now holds (nor off the one it was in), until
+/// `AIMaster::SetAILevel` or `ClearAILevel` next moves it: nothing in the frame lists an object (`ai_slice::begin_frame`).
 pub(crate) fn ccobject_set_ai_level(world: &mut World, o: u32, level: i32) {
     if let Some(c) = world.get_mut(o) {
         c.state.insert("ai_level", level); // MOV [ECX + 0x2B0], EAX at 0x00699FC4

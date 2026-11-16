@@ -477,6 +477,15 @@ impl SliceState {
     /// An object's level changed (`AIMaster::SetAILevel` 0x0064B400): erased from the list of `from` (`LevelList::Remove`
     /// 0x0064B210: `VectorRemoveValue`, the rest keeping their order, the cursor +0x10 not moved) and appended to that of `to`
     /// (`LevelList::AddUnique` 0x0064B2B0: `push_back` where it is not already listed). A level outside 0..=4 is in no list.
+    /// An object given another id (`World::rekey`): its place in its list is the new id's.
+    pub(crate) fn rekey(&mut self, old: u32, new: u32) {
+        for id in self.lists.iter_mut().flatten() {
+            if *id == old {
+                *id = new;
+            }
+        }
+    }
+
     pub(crate) fn move_level(&mut self, id: u32, from: i32, to: i32) {
         if let Some(list) = usize::try_from(from).ok().and_then(|l| self.lists.get_mut(l)) {
             list.retain(|o| *o != id);
@@ -489,48 +498,10 @@ impl SliceState {
     }
 }
 
-/// The level an object is listed at: a creature's stored level (+0x2B0, `crate::game::party::ai_level`); a placeable, a trigger and
-/// an area of effect join level 0 as they are made (`AIMaster::SetAILevel(this, 0)` in `CCPlaceable::InitFields` at
-/// 0x0074EF7A, `CCTrigger::CCTrigger` at 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085) and keep
-/// it unless a script sets another; an item is made in no list (it starts at -1) and joins one only where a script sets its
-/// level (`ForScript_SetAILevel` 0x0064B480, `SetAILevel`'s only other caller), then is updated as the others
-/// (`CCItem::Update` 0x00752B40); any other object is in no list.
-fn listed_level(world: &crate::world::World, id: u32) -> Option<usize> {
-    use crate::world::ObjectType;
-    let o = world.get(id)?;
-    if !matches!(
-        o.kind,
-        ObjectType::Creature
-            | ObjectType::Placeable
-            | ObjectType::Trigger
-            | ObjectType::AreaOfEffect
-            | ObjectType::Item
-    ) {
-        return None;
-    }
-    let level = crate::game::party::held_ai_level(world, id);
-    usize::try_from(level).ok().filter(|l| *l < LEVELS)
-}
-
-/// Brings the level lists up to the objects' stored levels for what did not go through `AIMaster::SetAILevel`
-/// (0x0064B400, [`SliceState::move_level`]): an object made or let go since the last frame, a level a test wrote. One that
-/// left a level is erased from its list, one that joined is appended (several in one frame in id order).
-fn sync_lists(world: &crate::world::World, state: &mut SliceState) {
-    let mut at: [Vec<u32>; 5] = Default::default();
-    for id in world.ids() {
-        if let Some(level) = listed_level(world, id) {
-            at[level].push(id);
-        }
-    }
-    for (level, now) in at.iter().enumerate() {
-        let set: std::collections::HashSet<u32> = now.iter().copied().collect();
-        state.lists[level].retain(|id| set.contains(id));
-        let kept: std::collections::HashSet<u32> = state.lists[level].iter().copied().collect();
-        state.lists[level].extend(now.iter().copied().filter(|id| !kept.contains(id)));
-    }
-}
-
-/// The head of one frame of `World_Update` (0x0064B010): the level lists brought up to date and the pass opened; `frame_ms`
+/// The head of one frame of `World_Update` (0x0064B010): the pass opened over the level lists as they stand, which only
+/// `AIMaster::SetAILevel` (0x0064B400) and `ClearAILevel` (0x0064B240) change ([`SliceState::move_level`]): a placeable, a
+/// trigger and an area of effect join level 0 as they are made (`World::add`), a creature where its `UpdateAILevel` puts
+/// it, an item only where a script sets its level, and each leaves its list in its destructor (`World::destroy`); `frame_ms`
 /// is the frame's milliseconds on the world clock, `loading` the game mode 9, where every creature updates once. The host
 /// then takes the creatures one at a time ([`next_creature`]) and runs each one's update whole before the next. False for a
 /// frame the world does not update (held, paused, or a mode without the world pass): no creature is taken and the clock
@@ -554,7 +525,6 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
         world.slice = state;
         return false;
     }
-    sync_lists(world, &mut state);
     state.clock_ms += f64::from(frame_ms);
     let now = state.clock_ms;
     state.last_ms.retain(|id, _| world.get(*id).is_some());
@@ -1017,9 +987,8 @@ mod tests {
                     area,
                     Vec3::ZERO,
                 );
-                let o = w.get_mut(id).unwrap();
-                o.active = true;
-                o.state.insert("ai_level", level);
+                w.get_mut(id).unwrap().active = true;
+                crate::game::party::store_ai_level(w, id, level);
                 id
             })
             .collect()
@@ -1116,11 +1085,64 @@ mod tests {
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.slice.list(1), a.as_slice());
         // One leaves the level and a new one joins: the list keeps the order of the rest and appends the newcomer.
-        w.get_mut(a[0]).unwrap().state.insert("ai_level", 2);
+        crate::game::party::store_ai_level(&mut w, a[0], 2);
         let b = creatures(&mut w, 1, 1);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.slice.list(1), &[a[1], b[0]]);
         assert_eq!(w.slice.list(2), &[a[0]]);
+    }
+
+    /// A level list changes only in `AIMaster::SetAILevel` (0x0064B400, `LevelList::AddUnique` 0x0064B2B0 a `push_back`) and
+    /// `ClearAILevel` (0x0064B240), in the order of the calls: a placeable joins level 0 as it is made (`SetAILevel(this, 0)`
+    /// in `CCPlaceable::InitFields`, the call at 0x0074EF7A), so it is listed before any frame, and a creature of a lower id
+    /// set to that level after it takes its turn behind it.
+    #[test]
+    fn set_ai_level_0x0064b400_lists_an_object_at_the_call_in_call_order() {
+        let mut w = crate::world::World::default();
+        fake_clock(&mut w);
+        let c = unlevelled(&mut w, 1)[0];
+        let area = w.get(w.hero()).unwrap().area;
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        assert!(c < p, "fixture: the creature has the lower id");
+        assert_eq!(w.slice.list(0), &[p], "listed as it is made, before any frame");
+        crate::game::party::store_ai_level(&mut w, c, 0);
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
+        assert_eq!(w.slice.list(0), &[p, c], "the frame keeps the calls' order");
+    }
+
+    /// `CCObject::SetAILevel` (0x00699FC0) stores the level and touches no list, and nothing in `World_Update` (0x0064B010)
+    /// lists an object: after the instance read's lone call (0x0069B18B) the object is in no list for the level it holds,
+    /// this frame and the next, until `AIMaster::SetAILevel` (0x0064B400) moves it.
+    #[test]
+    fn world_update_0x0064b010_lists_no_object_the_store_alone_gave_a_level() {
+        let mut w = crate::world::World::default();
+        fake_clock(&mut w);
+        let c = unlevelled(&mut w, 1)[0];
+        let read = crate::world::area::InstanceReactions {
+            ai_level: Some(3),
+            ..Default::default()
+        };
+        w.read_instance_reactions(c, &read);
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
+        assert!(w.slice.list(3).is_empty(), "a frame lists nothing");
+        crate::game::party::store_ai_level(&mut w, c, 3);
+        assert_eq!(w.slice.list(3), &[c]);
+    }
+
+    /// Each class's destructor takes the object off its level's list (`AIMaster::ClearAILevel` 0x0064B240, called by
+    /// `CCPlaceable`'s 0x00751160, `CCTrigger`'s 0x0079ADD0, `CCAreaOfEffectObject`'s 0x007E5770, `CCCreature`'s 0x006BAFE0
+    /// and `CCItem`'s 0x00755F60): a destroyed placeable is off list 0 at once, with no frame between.
+    #[test]
+    fn clear_ai_level_0x0064b240_takes_a_destroyed_object_off_its_list_at_once() {
+        let mut w = crate::world::World::default();
+        let area = w.get(w.hero()).unwrap().area;
+        let kept = w.add(crate::world::ObjectType::Placeable, "k", "", area, Vec3::ZERO);
+        for kind in [crate::world::ObjectType::Placeable, crate::world::ObjectType::Trigger] {
+            let gone = w.add(kind, "g", "", area, Vec3::ZERO);
+            assert_eq!(w.slice.list(0), &[kept, gone], "{kind:?}: listed as it is made");
+            w.destroy(gone);
+            assert_eq!(w.slice.list(0), &[kept], "{kind:?}");
+        }
     }
 
     /// Creatures holding no level (+0x2B0 -1) and in no list, so their lists are what `set_ai_level` makes of them: placed,
@@ -1191,7 +1213,7 @@ mod tests {
         let ids = unlevelled(&mut w, 3);
         let (a, b, c) = (ids[0], ids[1], ids[2]);
         w.slice.lists[1] = vec![a, b, a, c, a];
-        w.get_mut(a).unwrap().state.insert("ai_level", 1);
+        crate::game::party::store_ai_level(&mut w, a, 1);
         crate::game::party::set_ai_level(&mut w, a, 2);
         assert_eq!(w.slice.list(1), &[b, c]);
         assert_eq!(w.slice.list(2), &[a]);
@@ -1205,7 +1227,7 @@ mod tests {
         let ids = unlevelled(&mut w, 3);
         crate::game::party::set_ai_level(&mut w, ids[0], 1);
         crate::game::party::set_ai_level(&mut w, ids[1], 1);
-        w.get_mut(ids[2]).unwrap().state.insert("ai_level", 1);
+        crate::game::party::store_ai_level(&mut w, ids[2], 1);
         crate::game::party::set_ai_level(&mut w, ids[2], 2);
         assert_eq!(w.slice.list(1), &[ids[0], ids[1]]);
         assert_eq!(w.slice.list(2), &[ids[2]]);
@@ -1265,7 +1287,7 @@ mod tests {
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));
-        w.get_mut(away).unwrap().state.insert("ai_level", -1);
+        crate::game::party::clear_ai_level(&mut w, away);
         w.get_mut(asleep).unwrap().active = false;
         for _ in 0..3 {
             let mut ran = Vec::new();
@@ -1276,7 +1298,7 @@ mod tests {
             });
             assert!(ran.is_empty() && w.update_skipped(away) && w.update_ms(asleep, 16.0) == 0.0);
         }
-        w.get_mut(away).unwrap().state.insert("ai_level", 1);
+        crate::game::party::store_ai_level(&mut w, away, 1);
         w.get_mut(asleep).unwrap().active = true;
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.update_ms(away, 16.0), 64.0);

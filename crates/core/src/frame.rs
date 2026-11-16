@@ -456,9 +456,8 @@ mod tests {
     fn creature(w: &mut World, tag: &str, level: i32) -> u32 {
         let area = w.get(w.hero()).unwrap().area;
         let id = w.add(ObjectType::Creature, tag, "", area, Vec3::ZERO);
-        let o = w.get_mut(id).unwrap();
-        o.active = true;
-        o.state.insert("ai_level", level);
+        w.get_mut(id).unwrap().active = true;
+        crate::game::party::store_ai_level(w, id, level);
         id
     }
 
@@ -1196,7 +1195,7 @@ mod tests {
         w.get_mut(hero).unwrap().active = true;
         /// Fixture: the controlled creature's AI level (`CSERVERAIMASTER_AI_LEVEL_VERY_HIGH`).
         const CONTROLLED_LEVEL: i32 = 4;
-        w.get_mut(hero).unwrap().state.insert("ai_level", CONTROLLED_LEVEL);
+        crate::game::party::store_ai_level(&mut w, hero, CONTROLLED_LEVEL);
         assert!(turn_of(&w, hero).is_some_and(|t| t.controlled && t.party_update()));
         // Inactive: the update returns at its head, and nothing of it runs.
         w.get_mut(c).unwrap().active = false;
