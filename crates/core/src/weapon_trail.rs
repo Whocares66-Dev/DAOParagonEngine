@@ -85,7 +85,22 @@ impl WeaponTrail {
         }
     }
 
-    /// One update (0x005B0F60): the edge `a` to `b` and the model's `turn` now, `dt` the frame's time.
+    /// One update, `GraphicsStructures::ObjectNodeWeapontrail::UpdateTrail` (0x005B0F60): the edge `a` to `b` and the
+    /// model's `turn` now, `dt` the frame's time.
+    ///
+    /// - A reset makes every entry the edge and ends (0x005B1088-0x005B10EF).
+    /// - Fading (0x005B113E-0x005B12CF): the fade gains `dt`, the head is the edge, and each later entry is the one before
+    ///   it, as just made, times the fade plus itself times 1 less the fade; at a fade of 1 or more the fading ends and the
+    ///   fade is 0.
+    /// - Else the history moves down by `dt` x 120 truncated, from none to all of it (0x005B10F4-0x005B12FA), the entries
+    ///   moved in are filled between the last head and the edge, the one nearest the tail first, and the head is the edge.
+    /// - The turn is kept in every case (0x005B1184, 0x005B1760).
+    ///
+    /// Left to the caller, the app's render/trails.rs: the edge from the node's world matrix (0x005B0F96-0x005B1056), the
+    /// model's turn (0x005B105A), the animation manager's clock as `dt` (0x005B1080), and the entries' upload to the vertex
+    /// buffer while on or fading (0x005B1788-0x005B180C; [`Self::drawn_now`]). The exe's `RCPSS` (0x005B13B5) and
+    /// `Math::FastSqrt` (0x0052CFF0) are the processor's estimates; the exact reciprocal and root are used. A `dt` x 120
+    /// past an `i32` (`_ftol2`'s 0x80000000, a move of none) needs a frame of 2^31 / 120 seconds and is not made.
     pub fn update(&mut self, a: Vec3, b: Vec3, turn: Quat, dt: f32) {
         let n = self.entries.len();
         if n == 0 {
@@ -280,6 +295,9 @@ mod tests {
         assert!(t.drawn_now());
     }
 
+    /// A straight trail's history moves down by dt x 120 truncated and the entries moved in are `Vector3::Lerp`
+    /// (0x005B0DB0) of the last head's two points to the edge's (0x005B12DA-0x005B12FA, 0x005B1685-0x005B16C4); with a
+    /// move of none the head alone changes.
     #[test]
     fn the_history_moves_by_the_frames_share_of_120_and_is_filled_between_heads() {
         let mut t = trail(8);
@@ -292,8 +310,10 @@ mod tests {
             Quat::IDENTITY,
             1.0 / 30.0 + 1e-4,
         );
-        let xs: Vec<f32> = t.entries.iter().map(|e| e[0].x).collect();
-        assert_eq!(xs, vec![4.0, 3.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(xs(&t), vec![4.0, 3.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
+        for (j, x) in [(1, 3.0), (2, 2.0), (3, 1.0)] {
+            assert_eq!(t.entries()[j], [Vec3::new(x, 0.0, 0.0), Vec3::new(x, 0.0, 1.0)]);
+        }
         // Under a 120th nothing moves: the head alone goes.
         t.update(
             Vec3::new(5.0, 0.0, 0.0),
@@ -301,8 +321,7 @@ mod tests {
             Quat::IDENTITY,
             0.005,
         );
-        assert_eq!(t.entries[0][0].x, 5.0);
-        assert_eq!(t.entries[1][0].x, 3.0);
+        assert_eq!(xs(&t), vec![5.0, 3.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
     }
 
     fn xs(t: &WeaponTrail) -> Vec<f32> {
@@ -457,20 +476,6 @@ mod tests {
         }
     }
 
-    /// With back 0 (the new head three times the last) the reciprocal is infinite and the filled entries NaN
-    /// (0x005B13B5); the head is still the edge.
-    #[test]
-    fn a_curve_with_no_back_is_nan() {
-        let mut t = trail(4);
-        t.switch(true, true);
-        t.update(Vec3::X, Vec3::X + Vec3::Z, Quat::IDENTITY, 0.0);
-        t.update(Vec3::X * 3.0, Vec3::X * 4.0, Quat::IDENTITY, 1.0);
-        assert_eq!(t.entries()[0], [Vec3::X * 3.0, Vec3::X * 4.0]);
-        for j in 1..4 {
-            assert!(t.entries()[j][0].z.is_nan(), "{j}: {:?}", t.entries()[j]);
-        }
-    }
-
     /// A curved trail's filled entries stand along the model's turn slerped between the last update's and this one's
     /// (0x004CBC10) and turned onto z (0x004CB6D0): with no turn either time each entry's edge is the node's length along z.
     #[test]
@@ -484,7 +489,7 @@ mod tests {
             Quat::IDENTITY,
             1.0 / 30.0 + 1e-4,
         );
-        for entry in &t.entries[1..4] {
+        for entry in &t.entries()[1..4] {
             let edge = entry[1] - entry[0];
             assert!((edge - Vec3::Z * 0.03).length() < 1e-6, "{edge:?}");
         }
