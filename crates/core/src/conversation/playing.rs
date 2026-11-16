@@ -1374,9 +1374,9 @@ mod tests {
     }
 
     /// `HandleMessage_SelectResponseMessage` 0x0068D050: a reply in range with the cut flag (+0x1B4) clear is refused when it
-    /// is the vector's -1 (0x0068D0EC) or its text is empty (0x0068D125); the line's "(Continue.)" lets either be taken.
+    /// is the vector's -1 (0x0068D0EC) or its text is empty (0x0068D125); a worded one beside them is taken.
     #[test]
-    fn select_response_0x0068d050_refuses_an_empty_reply_unless_the_line_shows_continue() {
+    fn select_response_0x0068d050_refuses_an_empty_reply_with_the_cut_flag_clear() {
         let offered = [None, Some(false), Some(true)];
         let mut playing = offering(vec![3, 4, 5]);
         assert_eq!(
@@ -1395,22 +1395,44 @@ mod tests {
             "worded"
         );
         assert_eq!(playing.queued, Some(2));
-        assert!(playing.handle_select_response_message(true, &offered, 0).is_some());
-        assert_eq!(playing.queued, Some(0));
-        assert!(playing.handle_select_response_message(true, &offered, 1).is_some());
-        assert_eq!(playing.queued, Some(1));
     }
 
-    /// `HandleMessage_SelectResponseMessage` 0x0068D050: a worded reply in range is queued by `QueueReply` (0x0068D159) over
-    /// one already queued; an index past the offered replies passes the text test (JBE at 0x0068D0DA) but `QueueReply`
-    /// refuses it, leaving the slot as it was.
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050: with the cut flag (+0x1B4) set the text test is skipped (JNZ at
+    /// 0x0068D0E2), so the vector's -1 and a reply with no text are handed to `QueueReply` and taken.
+    #[test]
+    fn select_response_0x0068d050_takes_an_empty_reply_with_the_cut_flag_set() {
+        let offered = [None, Some(false), Some(true)];
+        let mut playing = offering(vec![3, 4, 5]);
+        assert!(playing.handle_select_response_message(true, &offered, 0).is_some());
+        assert_eq!(playing.queued, Some(0), "the -1 slot");
+        assert!(playing.handle_select_response_message(true, &offered, 1).is_some());
+        assert_eq!(playing.queued, Some(1), "no text");
+    }
+
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050: a worded reply in range is queued by `QueueReply` (0x0068D159),
+    /// its index written to the slot the next update takes (+0x254) over one already queued.
     #[test]
     fn select_response_0x0068d050_queues_through_queue_reply() {
         let worded = [Some(true), Some(true), Some(true)];
         let mut playing = offering(vec![3, 4, 5]);
-        playing.queued = Some(0);
+        assert!(playing.handle_select_response_message(false, &worded, 1).is_some());
+        assert_eq!(playing.queued, Some(1));
         assert!(playing.handle_select_response_message(false, &worded, 2).is_some());
         assert_eq!(playing.queued, Some(2), "replaces the reply queued");
+        assert!(playing.handle_select_response_message(false, &worded, 0).is_some());
+        assert_eq!(playing.queued, Some(0), "a lower index too");
+    }
+
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050: an index at or past the offered replies skips the text test (JBE at
+    /// 0x0068D0DA) and reaches `QueueReply` (0x0068D159), which refuses it: the slot stays as it was and the movie is told
+    /// nothing, the cut flag set or clear.
+    #[test]
+    fn select_response_0x0068d050_refuses_an_index_past_the_offered_replies() {
+        let worded = [Some(true), Some(true), Some(true)];
+        let mut playing = offering(vec![3, 4, 5]);
+        assert_eq!(playing.handle_select_response_message(false, &worded, 3), None);
+        assert_eq!(playing.queued, None);
+        playing.queued = Some(2);
         assert_eq!(
             playing.handle_select_response_message(false, &worded, 3),
             None,
