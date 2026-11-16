@@ -986,8 +986,46 @@ mod tests {
         assert!(apply_pass_parameters(true, &none, instance, object).is_empty());
     }
 
-    /// MaterialObjectManager::Load 0x004F72D0 reads "X.mao.xml" before "X.mao" (0x004F7470, 0x004F7485): the name is made a .mao one when
-    /// it is shorter than 4 characters (0x004F735C) or does not end in ".mao" (0x004F738F, case-insensitive).
+    /// MaterialObjectManager::Load 0x004F72D0: a name of fewer than 4 characters is always given ".mao" (JBE at
+    /// 0x004F735C): "ab" is "ab.mao", and "mao" (3 characters, not ".mao") is "mao.mao". The empty name is ".mao".
+    #[test]
+    fn load_0x004f72d0_gives_a_short_name_mao() {
+        let any = |_: &str| true;
+        assert_eq!(
+            material_object_resource("ab", |n| n == "ab.mao").as_deref(),
+            Some("ab.mao")
+        );
+        assert_eq!(material_object_resource("mao", any).as_deref(), Some("mao.mao.xml"));
+        assert_eq!(material_object_resource("", |n| n == ".mao").as_deref(), Some(".mao"));
+    }
+
+    /// MaterialObjectManager::Load 0x004F72D0: a name ending in ".mao" in any case (EqualsNoCase at 0x004F7388) is kept
+    /// as written, its case too. Any other is given ".mao" (0x004F7391), one that ends in "mao" without the dot included.
+    /// A name of exactly ".mao" (4 characters) is kept.
+    #[test]
+    fn load_0x004f72d0_keeps_a_mao_name_in_any_case_and_extends_any_other() {
+        let only = |wanted: &'static str| move |n: &str| n == wanted;
+        assert_eq!(
+            material_object_resource("FVI_WALL.MAO", only("FVI_WALL.MAO")).as_deref(),
+            Some("FVI_WALL.MAO")
+        );
+        assert_eq!(
+            material_object_resource("a.Mao", only("a.Mao")).as_deref(),
+            Some("a.Mao")
+        );
+        assert_eq!(
+            material_object_resource("wallmao", only("wallmao.mao")).as_deref(),
+            Some("wallmao.mao")
+        );
+        assert_eq!(
+            material_object_resource("a.mat", only("a.mat.mao")).as_deref(),
+            Some("a.mat.mao")
+        );
+        assert_eq!(material_object_resource(".mao", only(".mao")).as_deref(), Some(".mao"));
+    }
+
+    /// MaterialObjectManager::Load 0x004F72D0 reads "X.mao.xml" before "X.mao" (0x004F7470, 0x004F7485): where both
+    /// exist the .xml one is read, and the plain one only where the .xml one is not found.
     #[test]
     fn load_0x004f72d0_looks_for_the_xml_copy_before_the_plain_one() {
         let both = |n: &str| matches!(n, "fvi_wall.mao.xml" | "fvi_wall.mao");
@@ -999,19 +1037,15 @@ mod tests {
             material_object_resource("fvi_wall.mao", both).as_deref(),
             Some("fvi_wall.mao.xml")
         );
-        let upper = |n: &str| n == "FVI_WALL.MAO";
-        assert_eq!(
-            material_object_resource("FVI_WALL.MAO", upper).as_deref(),
-            Some("FVI_WALL.MAO")
-        );
         let plain = |n: &str| n == "fvi_wall.mao";
         assert_eq!(
             material_object_resource("fvi_wall", plain).as_deref(),
             Some("fvi_wall.mao")
         );
+        let xml = |n: &str| n == "fvi_wall.mao.xml";
         assert_eq!(
-            material_object_resource("ab", |n| n == "ab.mao").as_deref(),
-            Some("ab.mao")
+            material_object_resource("fvi_wall", xml).as_deref(),
+            Some("fvi_wall.mao.xml")
         );
     }
 
