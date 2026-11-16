@@ -69,7 +69,8 @@ impl Plugin for DaoMaterialPlugin {
 
 /// The value of each parameter a material object's pass reads, by lower-case name, as `MaterialObject::ApplyParamDefaults`
 /// (0x005028C0) leaves them: the object's own where it has one of the pass parameter's kind (the engine keeps one table
-/// per kind and asks `Has*Parameter` of that one, 0x004FF3F0 and its kin), else what the definition's parameter holds
+/// per kind and asks `Has*Parameter` of that one, the name as written: core's `has_float_parameter` 0x004FF3F0 and
+/// its kin), else what the definition's parameter holds
 /// unset (`Pass parameter::unset`: a Float its Default or 0, a Vector4f its one group or zeros, an array its groups cut
 /// to Size or zeros, a matrix its Default or the identity, a texture its default's name). A parameter of the object the
 /// pass does not have is kept as written. Internal parameters, which the engine fills, are left out. The instance's own
@@ -86,9 +87,13 @@ pub fn parameter_values(
     }
     for p in pass.iter().filter(|p| !p.internal) {
         let name = p.name.to_ascii_lowercase();
-        let own = object
-            .iter()
-            .any(|o| o.name.eq_ignore_ascii_case(&p.name) && o.kind.eq_ignore_ascii_case(&p.kind));
+        let own = paragon_core::material_instance::has_float_parameter(
+            object
+                .iter()
+                .filter(|o| o.kind.eq_ignore_ascii_case(&p.kind))
+                .map(|o| o.name.as_str()),
+            &p.name,
+        );
         if !own && !p.unset.is_empty() {
             values.insert(name, p.unset.clone());
         }
@@ -1962,6 +1967,15 @@ mod parameter_tests {
         let values = parameter_values(&pass, &given, &[]);
         assert_eq!(values["mml_fa"], "2");
         assert_eq!(values["mml_vb"], "0 0 0 0");
+    }
+
+    /// ApplyParamDefaults asks HasFloatParameter (0x004FF3F0) by the definition's name as written: an object's
+    /// parameter differing from it only in case is another name, so the definition's unset value holds.
+    #[test]
+    fn an_objects_value_in_another_case_is_not_the_definitions_parameter() {
+        let pass = [pass("mml_fA", "Float", "0.5")];
+        let values = parameter_values(&pass, &[object("mml_fa", "Float", "2")], &[]);
+        assert_eq!(values["mml_fa"], "0.5");
     }
 
     /// A parameter the object leaves out holds the definition's unset value; one the pass has not is kept as written;

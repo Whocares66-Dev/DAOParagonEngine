@@ -68,6 +68,17 @@ pub fn apply_pass_parameters<R, V>(
         .collect()
 }
 
+/// `Graphics::MaterialObject::HasFloatParameter` (0x004FF3F0): whether a material object's table of one kind of
+/// parameter, given as the names in it, holds `name`. The name is made its id (`MaterialParameterNames::GetOrAddId`
+/// 0x00506D40, whose `hash_map` find 0x00A28B50 hashes and compares the characters as written, so "mml_fA" and
+/// "mml_fa" are two names) and the id is looked up in the object's float table (+0xD0, `MapTryFind` 0x004F2F00), its
+/// found byte returned (0x004FF420). Its kin are the same lookup in the other tables: `HasTextureParameter` 0x004FF330
+/// (+0x78), `HasVector4ArrayParameter` 0x004FF3B0 (+0x90), `HasVector4Parameter` 0x004FF370 (+0xB0) and
+/// `HasMatrixParameter` 0x004FF430 (+0xF8).
+pub fn has_float_parameter<'a>(table: impl IntoIterator<Item = &'a str>, name: &str) -> bool {
+    table.into_iter().any(|own| own == name)
+}
+
 /// The kinds of parameter a morph node's material object can hold, each a map of its own in the object and in an
 /// instance (`Morph::NodeInfo::ApplyMaterialParams` 0x005696E0 walks the object's at +0x78, +0x90, +0xB0 and +0xD0 in
 /// this order): a name is one parameter per kind, and a value of one kind neither sets nor removes another kind's.
@@ -1518,5 +1529,25 @@ mod character_shader_tests {
         }
         assert_eq!(character_variant("ch1multnt_vl.psh"), None);
         assert_eq!(character_variant("eye0.psh"), None);
+    }
+
+    /// HasFloatParameter (0x004FF3F0): a name the float table holds, written as stored, is found (the found byte
+    /// MapTryFind 0x004F2F00 sets, returned at 0x004FF420).
+    #[test]
+    fn a_name_the_table_holds_is_found() {
+        let table = ["mml_fA", "mml_fB"];
+        assert!(has_float_parameter(table, "mml_fA"));
+        assert!(has_float_parameter(table, "mml_fB"));
+    }
+
+    /// A name the table lacks is not found, and neither is one differing from a held name only in case: the id
+    /// (GetOrAddId 0x00506D40, find 0x00A28B50) hashes and compares the characters as written.
+    #[test]
+    fn a_name_absent_or_in_another_case_is_not_found() {
+        let table = ["mml_fA"];
+        assert!(!has_float_parameter(table, "mml_fC"));
+        assert!(!has_float_parameter(table, "mml_fa"));
+        assert!(!has_float_parameter(table, "MML_FA"));
+        assert!(!has_float_parameter([], "mml_fA"));
     }
 }
