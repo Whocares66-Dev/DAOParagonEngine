@@ -409,7 +409,8 @@ pub fn choose_for_level(
 /// A mesh node's kind, what a renderable's slot +0x1C answers for it (`CMP EAX, 0x1` at 0x004654F4 in `ChooseLightsOf`
 /// 0x004654E0; the same 1 `Object::SetTextureVariant` 0x005459E0 knows a mesh node by, 0x00545A48).
 pub const RENDERABLE_MESH: u32 = 1;
-/// The third kind of renderable that takes lights (`CMP EAX, 0x8` at 0x004654FE). Which node class answers 8 is not read.
+/// The third kind that takes lights: a renderable whose slot +0x1C answers 8 is lit as a mesh is (`CMP EAX, 0x8` at
+/// 0x004654FE, falling into the same flag test at 0x00465507).
 pub const RENDERABLE_KIND_8: u32 = 8;
 /// A cloth node's kind (`CMP EAX, 0xa` at 0x004654F9; `ObjectNodeCloth::GetKind` 0x00564940 answers it).
 pub const RENDERABLE_CLOTH: u32 = 10;

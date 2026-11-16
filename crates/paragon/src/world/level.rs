@@ -144,12 +144,14 @@ impl LevelLights {
             &self.lamps,
             &self.probes,
             &self.light_vis,
-            centre,
-            radius,
-            room,
+            LevelBody {
+                centre,
+                radius,
+                room,
+                kind: paragon_core::light_choice::RENDERABLE_MESH,
+                owner_prop: false,
+            },
             self.limits,
-            paragon_core::light_choice::RENDERABLE_MESH,
-            false,
         );
         ObjectLighting {
             lamps,
@@ -2945,6 +2947,17 @@ fn bevy_space(p: Vec3) -> Vec3 {
     crate::coords::to_bevy(p)
 }
 
+/// A level renderable as [`level_choice`] lights it: its bounding sphere and room, its kind (the renderable's slot
+/// +0x1C, core's `RENDERABLE_MESH` or `RENDERABLE_CLOTH`) and whether its model's Object has the prop flag
+/// (`ObjectLighting::owner_prop`), the last two what `ChooseLightsOf` (0x004654E0) reads.
+struct LevelBody {
+    centre: Vec3,
+    radius: f32,
+    room: Option<i32>,
+    kind: u32,
+    owner_prop: bool,
+}
+
 /// The lamps and the probe the engine gives an object whose bounds are a sphere: what its new light state holds after
 /// its first `ChooseForLevel` (0x00464310, core's `choose_for_level`), at once as a new state has seen no layout stamp.
 /// The lamps are those that reach it, `limits.statics` at most: the level's static list's limit (+0x24, `ApplyQuality`
@@ -2956,18 +2969,20 @@ fn bevy_space(p: Vec3) -> Vec3 {
 /// the same bounds, to the same. Its dynamic group is
 /// vfx/lights.rs's, its ambient group [`best_ambient`]; the sun share it eases is not kept here, the Static1 material
 /// holding the whole sun.
-#[allow(clippy::too_many_arguments)]
 fn level_choice(
     lamps: &[LevelLamp],
     probes: &[LevelProbe],
     light_vis: &HashMap<i32, Vec<i32>>,
-    centre: Vec3,
-    radius: f32,
-    room: Option<i32>,
+    body: LevelBody,
     limits: LightLimits,
-    kind: u32,
-    owner_prop: bool,
 ) -> (Vec<usize>, Option<usize>) {
+    let LevelBody {
+        centre,
+        radius,
+        room,
+        kind,
+        owner_prop,
+    } = body;
     // `ChooseLightsOf` (0x004654E0): a level's mesh or cloth carries no moving flag (a figure's meshes are
     // figure_light.rs's), so it is the level's choice, a prop's where its model's Object has the flag.
     let owner_flags = if owner_prop {
@@ -3598,12 +3613,14 @@ pub fn spawn_level(
                         &loader.lamps,
                         &loader.probes,
                         &light_vis,
-                        centre,
-                        radius,
-                        room_id,
+                        LevelBody {
+                            centre,
+                            radius,
+                            room: room_id,
+                            kind: paragon_core::light_choice::RENDERABLE_MESH,
+                            owner_prop,
+                        },
                         limits,
-                        paragon_core::light_choice::RENDERABLE_MESH,
-                        owner_prop,
                     );
                     let lighting = ObjectLighting {
                         lamps,
@@ -3697,12 +3714,14 @@ pub fn spawn_level(
                         &loader.lamps,
                         &loader.probes,
                         &light_vis,
-                        centre,
-                        (high - low).length() * 0.5,
-                        room_id,
+                        LevelBody {
+                            centre,
+                            radius: (high - low).length() * 0.5,
+                            room: room_id,
+                            kind: paragon_core::light_choice::RENDERABLE_CLOTH,
+                            owner_prop,
+                        },
                         limits,
-                        paragon_core::light_choice::RENDERABLE_CLOTH,
-                        owner_prop,
                     );
                     let lighting = ObjectLighting {
                         lamps,
@@ -4064,12 +4083,14 @@ pub(crate) fn spawn_stage_set(
                         &loader.lamps,
                         &loader.probes,
                         &light_vis,
-                        centre,
-                        radius,
-                        room_id,
+                        LevelBody {
+                            centre,
+                            radius,
+                            room: room_id,
+                            kind: paragon_core::light_choice::RENDERABLE_MESH,
+                            owner_prop: false,
+                        },
                         limits,
-                        paragon_core::light_choice::RENDERABLE_MESH,
-                        false,
                     );
                     let lighting = ObjectLighting {
                         lamps,
