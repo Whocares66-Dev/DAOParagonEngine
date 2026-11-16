@@ -85,8 +85,8 @@ pub fn set_cursor<'a>(name: &'a str, interface: &'a str) -> &'a str {
 /// - with the pointer over no movie and no movie holding a button (`MouseOverInterface` 0x00511420): "standard";
 /// - else the cursor its capture movie (the one that took a press, +0xA0) last asked for through `SetCursor` (0x0051C420),
 ///   or, where there is none, that of the topmost movie under the pointer (the back of the manager's hit list, +0x80);
-///   with neither, the last one stays;
-/// - while the interface is dragging (`GUI.Dragging`, the attribute at +0x194) whatever is asked is "hand2".
+///   with neither, nothing is set and the last one stays (even while dragging);
+/// - each name set goes through [`set_default_cursor_name`], which makes it "hand2" while the interface drags.
 ///
 /// So a movie's own rollover cursor (the quickbar's "Hand", a text field's "ibeam") reaches the screen only where a mode asks
 /// for the empty name: over the interface in explore and combat ([`early`]), and always in the modes of the base `GameMode`.
@@ -98,11 +98,25 @@ pub fn interface_default(
     kept: String,
 ) -> String {
     let asked = if under || capture.is_some() {
-        capture.or(topmost).unwrap_or(kept)
+        match capture.or(topmost) {
+            Some(asked) => asked,
+            None => return kept,
+        }
     } else {
         STANDARD.to_owned()
     };
-    if dragging { "hand2".to_owned() } else { asked }
+    set_default_cursor_name(asked, dragging)
+}
+
+/// The cursor a drag in the interface shows: the closed hand (the literal 0x00B02CB4 that 0x0060BBC0 pushes).
+pub const DRAG_CURSOR: &str = "hand2";
+
+/// `GUI::DragonAgeGUISystem::SetDefaultCursorName` (0x0060BBC0), the GUI system's slot 0x114: the name the interface's
+/// default cursor (`GUISystem` +0x104, stored whole by `GUISystem::SetDefaultCursorName` 0x005239B0) becomes. While the
+/// interface is dragging (`GUI.Dragging`, the attribute at +0x194, read by 0x00838210) it is [`DRAG_CURSOR`], whatever is
+/// given; else the name given.
+pub fn set_default_cursor_name(name: String, dragging: bool) -> String {
+    if dragging { DRAG_CURSOR.to_owned() } else { name }
 }
 
 /// What the explore mode answers before it looks at an object (0x0070F600's first two branches).
@@ -368,15 +382,46 @@ mod tests {
         assert_eq!(interface_default(true, None, None, false, s("ibeam")), "ibeam");
     }
 
-    /// While the interface drags something, every default it is given is the closed hand (`DragonAgeGUISystem`
-    /// 0x0060BBC0).
+    /// `DragonAgeGUISystem::SetDefaultCursorName` 0x0060BBC0: while `GUI.Dragging` (+0x194) is set, the name stored is
+    /// "hand2" whatever is given: a movie's own cursor, "standard" and the empty name alike.
     #[test]
-    fn a_drag_in_the_interface_shows_the_closed_hand() {
+    fn set_default_cursor_name_0x0060bbc0_stores_the_closed_hand_while_dragging() {
+        for name in ["Hand", STANDARD, "", "ibeam"] {
+            assert_eq!(set_default_cursor_name(s(name), true), DRAG_CURSOR);
+        }
+        assert_eq!(DRAG_CURSOR, "hand2");
+    }
+
+    /// `DragonAgeGUISystem::SetDefaultCursorName` 0x0060BBC0: with no drag the name given goes to
+    /// `GUISystem::SetDefaultCursorName` 0x005239B0 as it is, the empty name included.
+    #[test]
+    fn set_default_cursor_name_0x0060bbc0_passes_the_name_whole_without_a_drag() {
+        for name in ["Hand", STANDARD, "", " Hand2 ", "hand2"] {
+            assert_eq!(set_default_cursor_name(s(name), false), name);
+        }
+    }
+
+    /// `ScaleformManager::Update` 0x00516760 calls slot 0x114 (0x0060BBC0) for "standard", the capture's and the topmost
+    /// movie's cursor; each comes out the closed hand while dragging.
+    #[test]
+    fn set_default_cursor_name_0x0060bbc0_turns_every_set_default_to_the_closed_hand() {
+        assert_eq!(interface_default(false, None, None, true, s("Hand")), DRAG_CURSOR);
         assert_eq!(
-            interface_default(true, None, Some(s("Hand")), true, s("standard")),
-            "hand2"
+            interface_default(true, None, Some(s("Hand")), true, s(STANDARD)),
+            DRAG_CURSOR
         );
-        assert_eq!(interface_default(false, None, None, true, s("standard")), "hand2");
+        assert_eq!(
+            interface_default(true, Some(s("panning_h")), None, true, s(STANDARD)),
+            DRAG_CURSOR
+        );
+    }
+
+    /// `ScaleformManager::Update` 0x00516760: over the interface with no capture movie and no movie under the pointer,
+    /// slot 0x114 (0x0060BBC0) is not called, so the last cursor stays even while dragging.
+    #[test]
+    fn set_default_cursor_name_0x0060bbc0_is_not_reached_with_no_movie_to_ask() {
+        assert_eq!(interface_default(true, None, None, true, s("ibeam")), "ibeam");
+        assert_eq!(interface_default(true, None, None, true, s(STANDARD)), STANDARD);
     }
 
     /// What outranks the interface's cursor in the explore mode: the middle button's pan, then an ability being aimed; and
