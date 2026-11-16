@@ -435,6 +435,9 @@ impl Machine {
     /// the base pointer and the locals all above it (0x00A2FBC5). Each count is held to 0 through [`SAVED_CELLS_MAX`]
     /// (0x00A2FBCD, 0x00A2FBEB) and the globals to those the base pointer has below it (0x00A2FBE5); the locals are
     /// not held to the stack (the exe copies from before its cells), so more than it has fails the script here.
+    /// Each cell is copied as any cell is (`CopyCellValue` 0x00A2D610 to `CopyValue` 0x00A2D4E0): a string is its own
+    /// copy, an array another reference to the same elements (`ScriptArray::ScriptArray_copy` 0x00A2D260), so the state
+    /// and the script it was cut from hold one array.
     fn save_stack(&self, sp: i32, bp: i32) -> Result<(Vec<Value>, Vec<Value>), String> {
         let size = i32::try_from(self.stack.len()).map_err(|_| "STORE_STATE's stack")?;
         let base = i32::try_from(self.bp).map_err(|_| "STORE_STATE's base pointer")?;
@@ -1690,6 +1693,48 @@ mod tests {
             machine.stack(),
             [Value::array(0x40, vec![]), Value::array(0x40, vec![])]
         );
+    }
+
+    /// A saved state holds the arrays of the script it was cut from, not copies of them: `SaveStack` (0x00A2FB90)
+    /// copies each cell with `CopyCellValue` (0x00A2D610), which for an array takes another reference to the same
+    /// elements (0x00A2D260). An element the script stores after the state was taken is read by the state when it runs.
+    #[test]
+    fn a_saved_state_holds_the_same_array_as_the_script_it_was_cut_from() {
+        let script = Arc::new(Script::assemble(
+            "delayed",
+            vec![
+                Op::RsAdd(Kind::Array(0x40)), // int[] a
+                Op::StoreState {
+                    resume: 0x10,
+                    bp: 0,
+                    sp: 4,
+                },
+                Op::Jmp(27),
+                // The state, when it runs: prints a[0].
+                Op::Const(Value::Int(0)),
+                Op::CpAlToPSp { offset: -8, size: 4 },
+                Op::Action {
+                    command: PRINT_FLOAT,
+                    args: 1,
+                },
+                Op::Retn,
+                // The script: the state is taken, then a[0] = 7.
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 0,
+                },
+                Op::Const(Value::Int(7)),
+                Op::Const(Value::Int(0)),
+                Op::CpSpToAl { offset: -12, size: 4 },
+                Op::MovSp(-8),
+                Op::Retn,
+            ],
+        ));
+        let mut host = Recorder::default();
+        Machine::default().run(&script, &mut host).unwrap();
+        let saved = host.saved.pop().unwrap();
+        Machine::default().resume(saved, &mut host).unwrap();
+        assert_eq!(host.printed, ["7"]);
     }
 
     #[test]
