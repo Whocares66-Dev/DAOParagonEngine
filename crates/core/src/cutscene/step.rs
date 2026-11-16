@@ -541,7 +541,9 @@ pub fn remove_animations_not_covering(ctx: &Ctx, a: usize, state: &mut ActorStat
 /// The step adds the sampled key whole to the actor's stage-local place (`GetStageLocalPosition` + key, `SetStagePlace`,
 /// 0x007D92E0): the keys are the clip's travel from its start, read at the time since its start (no StartOffset, no
 /// speed), so over a track, which sets the place afresh each step, the sum is the track plus the key; with no track
-/// under it the place climbs by the key at every update, as in the engine.
+/// under it the place climbs by the key at every update, as in the engine. Place and turn both start from where the
+/// actor stands ([`standing`]: the model's, as `GetStageLocalPosition` CALL 0x007D939E and `GetStageLocalOrientation`
+/// CALL 0x007D93D1 read them), so an actor no track has placed yet travels from its bound or drawn pose.
 ///
 /// A clip with ExtendGad that has reached its end (`tLocal > (stop - start) - 1e-5`, strict, 0x007DB77B) does not run its
 /// live step: once (the flag at +0x84) its last keys are stored on the actor's extended list (`AddExtendedGadAtEnd`
@@ -576,14 +578,17 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
         state.blend.push((weight, delta, orientation));
         return;
     }
-    let moved = ctx.stage.1.rotate(delta);
-    if let Some(p) = state.position {
-        state.position = Some(p + moved);
-        set_model_place(ctx, a, state); // ApplyGadStep's SetStagePlace CALL 0x007D93BD
-    }
-    if let Some(o) = state.orientation {
-        state.orientation = Some(o * orientation);
-    }
+    let (s, q) = ctx.stage;
+    let moved = q.rotate(delta);
+    let (place, turn) = standing(ctx, a, state);
+    // GetStageLocalPosition (CALL 0x007D939E) plus the delta (`ADDPS` at 0x007D93B5), set back by SetStagePlace.
+    let local_place = super::get_stage_local_position(place, s, q);
+    state.position = Some(super::set_stage_place(local_place + delta, s, q));
+    set_model_place(ctx, a, state); // ApplyGadStep's SetStagePlace CALL 0x007D93BD
+    // GetStageLocalOrientation (CALL 0x007D93D1) times the key (`Multiply` CALL 0x007D93DC, the local turn first), set
+    // back by SetStageLocalOrientation (CALL 0x007D93E8, storeBase 0).
+    let local_turn = super::get_stage_local_orientation(turn, q) * orientation;
+    state.orientation = Some(q * local_turn);
     // The step's travel kept as the action's applied record (+0x90, +0xA0), which an undo takes back.
     state.applied.insert(n, (moved, orientation));
 }
@@ -3103,9 +3108,24 @@ mod tests {
     /// clip from 0 to 2, over `host`, on a stage at the origin turned by `stage`, on `state`.
     fn blend_step(host: &Travel, stage: Quat, state: &mut ActorState) {
         let actors = [actor(7, vec![gad_clip(0.0, 2.0, true, true, false)])];
+        with_ctx(&actors, host, (Vec3::ZERO, stage), None, |ctx| {
+            gad_update(ctx, 0, 0, 1.0, state)
+        });
+    }
+
+    /// `f` over a context of the one actor in `actors`, over `host`, on the stage `stage`, the actor bound standing at
+    /// `bound` (none for an unbound one).
+    fn with_ctx(
+        actors: &[Actor],
+        host: &dyn Host,
+        stage: (Vec3, Quat),
+        bound: Option<(Vec3, Quat)>,
+        f: impl FnOnce(&Ctx),
+    ) {
+        let bound_at = [bound];
         let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, stage),
+            actors,
+            stage,
             henchman: None,
             auto_lift: 0.0,
             conversation: false,
@@ -3117,10 +3137,242 @@ mod tests {
             has_look_at: &[false],
             mapped: &[false],
             pose_clip: &[None],
-            bound_at: &[None],
+            bound_at: &bound_at,
             host,
         };
-        gad_update(&ctx, 0, 0, 1.0, state);
+        f(&ctx);
+    }
+
+    /// A direct step (`ApplyGadStep` 0x007D92E0, no BlendGad) at the cut's time 1 of a clip from 0 to 2 of the actor
+    /// `who`, over `host`, on the stage `stage`, the actor bound standing at `bound`.
+    fn direct_step(
+        who: &Actor,
+        host: &Travel,
+        stage: (Vec3, Quat),
+        bound: Option<(Vec3, Quat)>,
+        state: &mut ActorState,
+    ) {
+        let actors = [Actor {
+            actions: vec![gad_clip(0.0, 2.0, true, false, false)],
+            ..who.clone()
+        }];
+        with_ctx(&actors, host, stage, bound, |ctx| gad_update(ctx, 0, 0, 1.0, state));
+    }
+
+    /// A host of curve 0 at 100 and travel `position` and `orientation`.
+    fn travel(position: Vec3, orientation: Quat) -> Travel {
+        Travel {
+            weight: 100.0,
+            position,
+            orientation,
+        }
+    }
+
+    /// 0x007D9384: the sampled position is turned by `RotateGadDelta` (0x007D3C80) before either branch, so the blend
+    /// record and the direct move both carry the turned delta (here by an extended GAD applied directly, a quarter about z).
+    #[test]
+    fn apply_gad_step_0x007d92e0_turns_the_delta_before_either_branch() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let host = travel(Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
+        let mut blended = ActorState {
+            extended: vec![future_gad(quarter)],
+            ..Default::default()
+        };
+        blend_step(&host, Quat::IDENTITY, &mut blended);
+        assert!(
+            near(blended.blend[0].1, Vec3::new(0.0, 1.0, 0.0)),
+            "{:?}",
+            blended.blend
+        );
+        let mut direct = ActorState {
+            position: Some(Vec3::ZERO),
+            orientation: Some(Quat::IDENTITY),
+            extended: vec![future_gad(quarter)],
+            ..Default::default()
+        };
+        direct_step(
+            &actor(7, Vec::new()),
+            &host,
+            (Vec3::ZERO, Quat::IDENTITY),
+            None,
+            &mut direct,
+        );
+        assert!(
+            direct.position.is_some_and(|p| near(p, Vec3::new(0.0, 1.0, 0.0))),
+            "{:?}",
+            direct.position
+        );
+    }
+
+    /// 0x007D9389..0x007D9390, CALL 0x007D943C: with BlendGad (+0x81) the step only goes on the blend list, with the
+    /// caller's weight; the actor's place and turn are left and no applied record is written.
+    #[test]
+    fn apply_gad_step_0x007d92e0_with_blend_gad_only_adds_to_the_blend_list() {
+        let host = Travel {
+            weight: 40.0,
+            position: Vec3::new(1.0, 2.0, 3.0),
+            orientation: Quat::from_rotation_z(0.5),
+        };
+        let place = Vec3::new(5.0, 6.0, 7.0);
+        let turn = Quat::from_rotation_x(0.2);
+        let mut state = ActorState {
+            position: Some(place),
+            orientation: Some(turn),
+            ..Default::default()
+        };
+        blend_step(&host, Quat::IDENTITY, &mut state);
+        assert_eq!(state.position, Some(place));
+        assert_eq!(state.orientation, Some(turn));
+        assert!(state.applied.is_empty(), "no applied record");
+        assert_eq!(state.blend.len(), 1);
+        assert_eq!(state.blend[0].0, 40.0 / WEIGHT_SCALE);
+    }
+
+    /// 0x007D939E..0x007D93BD: without BlendGad the stage-local place gains the delta and is set back through
+    /// `SetStagePlace`, so in the world the place moves by the delta turned by the stage.
+    #[test]
+    fn apply_gad_step_0x007d92e0_moves_the_place_by_the_delta_in_the_stages_frame() {
+        let stage = (
+            Vec3::new(10.0, 0.0, 0.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        );
+        let host = travel(Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
+        let mut state = ActorState {
+            position: Some(Vec3::new(10.0, 0.0, 0.0)),
+            orientation: Some(Quat::IDENTITY),
+            ..Default::default()
+        };
+        direct_step(&actor(7, Vec::new()), &host, stage, None, &mut state);
+        // (1, 0, 0) along the stage's x, which is the world's y.
+        assert!(
+            state.position.is_some_and(|p| near(p, Vec3::new(10.0, 1.0, 0.0))),
+            "{:?}",
+            state.position
+        );
+    }
+
+    /// 0x007D93D1..0x007D93E8: without BlendGad the stage-local turn is multiplied by the key, the local turn first, and
+    /// set back, so the world turn is the current one times the key on the right, on a turned stage too.
+    #[test]
+    fn apply_gad_step_0x007d92e0_turns_the_actor_by_the_key_on_the_right() {
+        let stage = (Vec3::ZERO, Quat::from_rotation_z(1.0));
+        let key = Quat::from_rotation_z(0.3);
+        let current = Quat::from_rotation_x(0.7);
+        let host = travel(Vec3::ZERO, key);
+        let mut state = ActorState {
+            position: Some(Vec3::ZERO),
+            orientation: Some(current),
+            ..Default::default()
+        };
+        direct_step(&actor(7, Vec::new()), &host, stage, None, &mut state);
+        let turn = state.orientation.unwrap_or(Quat::IDENTITY);
+        assert!(same_turn(turn, current * key), "{turn:?}");
+        assert!(!same_turn(turn, key * current), "the key is on the right");
+    }
+
+    /// 0x007D939E, 0x007D93D1: the step reads the place and turn off the model, so an actor no track has placed travels
+    /// from where it stands: a figure from where its origin drew it on the stage, a bound creature from where it was
+    /// bound.
+    #[test]
+    fn apply_gad_step_0x007d92e0_an_unplaced_actor_travels_from_where_it_stands() {
+        let key = Quat::from_rotation_z(0.3);
+        let host = travel(Vec3::new(1.0, 0.0, 0.0), key);
+        let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::IDENTITY);
+        let figure = Actor {
+            origin_position: Vec3::new(2.0, 0.0, 0.0),
+            ..actor(7, Vec::new())
+        };
+        let mut state = ActorState::default();
+        direct_step(&figure, &host, stage, None, &mut state);
+        assert!(
+            state.position.is_some_and(|p| near(p, Vec3::new(13.0, 0.0, 0.0))),
+            "{:?}",
+            state.position
+        );
+        assert!(
+            state.orientation.is_some_and(|o| same_turn(o, key)),
+            "{:?}",
+            state.orientation
+        );
+
+        let bound_turn = Quat::from_rotation_x(0.4);
+        let mut state = ActorState::default();
+        direct_step(
+            &figure,
+            &host,
+            stage,
+            Some((Vec3::new(5.0, 5.0, 0.0), bound_turn)),
+            &mut state,
+        );
+        assert!(
+            state.position.is_some_and(|p| near(p, Vec3::new(6.0, 5.0, 0.0))),
+            "{:?}",
+            state.position
+        );
+        assert!(
+            state.orientation.is_some_and(|o| same_turn(o, bound_turn * key)),
+            "{:?}",
+            state.orientation
+        );
+    }
+
+    /// `PUSH 0x0` at 0x007D93AB and 0x007D93C5 (storeBase 0): nothing resets the pose first, so each direct step adds on
+    /// what the actor has, and over no track the place climbs by the key at every update.
+    #[test]
+    fn apply_gad_step_0x007d92e0_steps_accumulate_over_no_track() {
+        let host = travel(Vec3::new(1.0, 0.0, 0.0), Quat::from_rotation_z(0.25));
+        let mut state = ActorState {
+            position: Some(Vec3::ZERO),
+            orientation: Some(Quat::IDENTITY),
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            direct_step(
+                &actor(7, Vec::new()),
+                &host,
+                (Vec3::ZERO, Quat::IDENTITY),
+                None,
+                &mut state,
+            );
+        }
+        assert!(
+            state.position.is_some_and(|p| near(p, Vec3::new(3.0, 0.0, 0.0))),
+            "{:?}",
+            state.position
+        );
+        let turn = state.orientation.unwrap_or(Quat::IDENTITY);
+        assert!(same_turn(turn, Quat::from_rotation_z(0.75)), "{turn:?}");
+    }
+
+    /// 0x007D93F6..0x007D941B: a direct step keeps its delta and key as the action's applied record, which
+    /// `UndoAppliedGad` (0x007D10B0) takes back when `RemoveAnimationsNotCovering` drops the clip at its stop.
+    #[test]
+    fn apply_gad_step_0x007d92e0_keeps_the_step_as_the_applied_record_an_undo_takes_back() {
+        let key = Quat::from_rotation_z(0.3);
+        let host = travel(Vec3::new(1.0, 2.0, 0.0), key);
+        let start = Vec3::new(4.0, 0.0, 0.0);
+        let mut state = ActorState {
+            position: Some(start),
+            orientation: Some(Quat::IDENTITY),
+            recorded: vec![0],
+            ..Default::default()
+        };
+        let actors = [actor(7, vec![gad_clip(0.0, 2.0, true, false, false)])];
+        with_ctx(&actors, &host, (Vec3::ZERO, Quat::IDENTITY), None, |ctx| {
+            gad_update(ctx, 0, 0, 1.0, &mut state);
+            let (moved, turn) = state.applied[&0];
+            assert!(near(moved, Vec3::new(1.0, 2.0, 0.0)), "{moved:?}");
+            assert!(same_turn(turn, key), "{turn:?}");
+            // At its stop the clip no longer covers the time: the step is taken back.
+            remove_animations_not_covering(ctx, 0, &mut state, 2.0);
+        });
+        assert!(state.position.is_some_and(|p| near(p, start)), "{:?}", state.position);
+        assert!(
+            state.orientation.is_some_and(|o| same_turn(o, Quat::IDENTITY)),
+            "{:?}",
+            state.orientation
+        );
+        assert!(state.applied.is_empty());
     }
 
     /// 0x007D8187..0x007D818B: the record's weight (+0x0) is the one its caller passes, stored as it is; the caller's
