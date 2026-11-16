@@ -1,5 +1,5 @@
 //! The floaty layer's host (#356): the game's `floatylayer.gfx` given what the engine gives it. The layer, its floaties, the
-//! frame's lists and who makes the floaties are paragon-core's (`interface/floaty.rs`, with the reading); here are the camera's
+//! frame's lists and who makes the floaties are paragon-core's (`gui/floaty.rs`, with the reading); here are the camera's
 //! view, what the layer asks of the frame ([`Frame`]), the system that runs the frame's pass, and the lists' delivery to the movie.
 
 use crate::conversation::dialogue::Talks;

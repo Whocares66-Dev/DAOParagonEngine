@@ -1662,7 +1662,7 @@ pub struct World {
     /// before any script ran: a save leaves out the one still at its declared value (an original's keeps none of the
     /// declared ones that are untouched).
     pub declared_vars: HashMap<u32, Locals>,
-    /// What the interface, the options and the game's meta functions keep (interface.rs): the
+    /// What the interface, the options and the game's meta functions keep (gui.rs): the
     /// game mode, the world map, map pins, level-up flags, achievements, ...
     pub interface: crate::gui::Interface,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
@@ -4016,7 +4016,7 @@ impl World {
     /// Left of the update, with the reason: the drain of the client master's own delayed events (0x0064A31C-0x0064A413,
     /// `IsFrontEventDue` 0x006499D0, `PopFrontEvent` 0x00649A20) has nothing to take in play, since only the client
     /// implementer's WaitFor and WaitUntil queue to it (`AddEventDeltaTime` 0x0064A230) and Paragon's host fails both
-    /// (vm/machine.rs, `wait_for`).
+    /// (scripting/machine.rs, `wait_for`).
     pub fn projectile_update_secs(&self, frame_secs: f32) -> Option<f32> {
         (!self.client_update_held() && frame_secs > 0.0).then_some(frame_secs)
     }

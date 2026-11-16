@@ -1,5 +1,5 @@
 //! The full-screen scenes' hooks (#366): what the engine does as each comes up and goes. The table of the scenes (id, name,
-//! movie, class, book bit, panel) is paragon-core's (`interface/scenes.rs`).
+//! movie, class, book bit, panel) is paragon-core's (`gui/scenes.rs`).
 //!
 //! What was taken from where:
 //! - The table is the scene list the engine builds in `DragonAgeGUISystem`'s constructor (0x00613B40; DAOLib dev/GUI.md, the

@@ -862,7 +862,7 @@ impl Functions<'_> {
                 // SetDead: the exe registers no handler for 729 (the coverage example's handler
                 // column is empty; no shipped script calls it), so ExecuteCommand (0x0064DD60)
                 // answers -642 before popping anything and the calling script aborts, as for 649
-                // and 650 (interface.rs). IsDead is health at or below 0, there is no flag to set.
+                // and 650 (gui.rs). IsDead is health at or below 0, there is no flag to set.
                 return Err(format!(
                     "script function {command} has no implementation in the game (-642): the script aborts"
                 ));

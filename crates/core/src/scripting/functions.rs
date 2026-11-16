@@ -423,7 +423,7 @@ impl Host for Functions<'_> {
     /// `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60): the command's handler run with the call's argument count
     /// (CALL EDX at 0x0064DD81), its answer the script's. The exe keeps the handlers as a table of pointers (this+0xC);
     /// here the command picks its module's `match` arm. A number whose slot is empty (649, 650, 729) answers -642 before
-    /// anything is popped (`JZ` at 0x0064DD76): those arms' `Err`, in interface/functions.rs and combat/functions.rs.
+    /// anything is popped (`JZ` at 0x0064DD76): those arms' `Err`, in gui/functions.rs and combat/functions.rs.
     /// Left: the table's bound (`CMP EDX,0x35F / JGE` at 0x0064DD64, the same -642). No shipped script calls a number
     /// past 862, the last the exe registers (IsPackageLoaded) and past script.ldf's last, which the compiler emits
     /// alone; such a number has no arity here and fails the script unpopped all the same.
@@ -5448,7 +5448,7 @@ mod tests {
         world.ability_target_written(mage, ally);
         world.ability_target_ended(mage);
         assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
-        // The party's attack order's write is interface/explore_actions.rs's test.
+        // The party's attack order's write is gui/explore_actions.rs's test.
     }
 
     /// sf-creatures (#18): a tag both areas use finds the one in the hero's area first, the

@@ -36,7 +36,7 @@
 //! (`Lists::items`), so a Use Item action is offered where one qualifies (0x007AFFC4).
 //!
 //! Not done (each an issue): the save-preset dialog's custom names. The tutorial highlight is the interface tree's
-//! `GUI.GuiHighlights` (core's interface/tree.rs).
+//! `GUI.GuiHighlights` (core's gui/tree.rs).
 
 use paragon_core::game::combat::tactics::{TACTIC_USE_ITEM, TacticsData};
 use paragon_core::gui::panels::tactics::{

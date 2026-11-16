@@ -28,7 +28,7 @@
 //! The player's orders to the selection (DAOLib dev/PARTY.md, "Orders to the selected"): a move
 //! (`group_move`, 0x006389F0) sends the controlled creature to the point and each other selected
 //! creature to its walking slot about it, each start put off 300 ms more than the last's; an attack
-//! (0x00712830's case 4) is interface/explore_actions.rs's `perform_action_on_target`.
+//! (0x00712830's case 4) is gui/explore_actions.rs's `perform_action_on_target`.
 //!
 //! Departures, each the host's to give later: the walk's free-cell cleanup is the host's walk
 //! grid (`Ground`, the spot stepped back toward the leader to walkable ground with a straight

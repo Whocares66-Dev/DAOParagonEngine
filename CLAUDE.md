@@ -31,7 +31,10 @@ crates/paragon/     the game, one folder per subsystem under src/ (#350), each f
                     world's side, and remote.rs stay at the root
 crates/convert/     paragon-convert: the textures' conversions and the faces' bakes (opt-level 3 in the dev profile, issue #93)
 crates/core/       paragon-core: the game's logic with no dependencies, built and tested alone in seconds after an edit (#392; measured 2026-11-14 at 255k lines, under load: the test build 4-6 s, its 6,403 tests 4-7 s; a folder moved across a day of master rebuilds for about 3 minutes): the script virtual
-                    machine (dev/plan.md, workstream 2), the world, combat, effects, items, AI, movement's rules
+                    machine (dev/plan.md, workstream 2), the world, combat, effects, items, AI, movement's rules; one folder a
+                    subsystem under src/, named as the ledger names them (#350: scripting, world, game, ai, animation, audio,
+                    camera, conversation, input, gui, game_modes, rendering, physics, video, app; frame, math, random,
+                    msvc_sort at the root), every item named by its path: lib.rs re-exports nothing
 crates/data/       paragon-data: what DAOLib reads, for the core (depends on core and daolib-sys); the script examples (disasm,
                     calls, census, coverage, event: `cargo run -p paragon-data --example disasm`) and tests/ldf.rs
 crates/paragon-gui/ the game's interface: its .gfx movies made plain SWF (external images cut from the install's atlases),

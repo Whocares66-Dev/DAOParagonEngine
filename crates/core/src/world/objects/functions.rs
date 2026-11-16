@@ -560,10 +560,10 @@ impl Functions<'_> {
                 let made = self.create_object(kind, &template, l, &script, active, no_perm_death); // CALL 0x00687830 at 0x00669705
                 m.push(Value::Object(made));
             }
-            // GetObjectsInArea (command 0x2C3 of 0x00672CC0; its branch at 0x00672D1E): the area's objects, the tag optional (vm/functions.rs).
+            // GetObjectsInArea (command 0x2C3 of 0x00672CC0; its branch at 0x00672D1E): the area's objects, the tag optional (scripting/functions.rs).
             GET_OBJECTS_IN_AREA => {
                 let area = m.pop_object()?;
-                let tag = m.pop_string()?; // 0x00672D3A, only for more than 1 argument (vm/functions.rs gives the empty default)
+                let tag = m.pop_string()?; // 0x00672D3A, only for more than 1 argument (scripting/functions.rs gives the empty default)
                 // `GetAreaById` (0x005D5960, called at 0x00672D7B): an id that is no area (the module, any other object,
                 // none at all) answers null and the empty vector is pushed (`JZ` at 0x00672D82, then 0x00672DC0).
                 let is_area = self.world.get(area).is_some_and(|o| o.kind == ObjectType::Area);
@@ -1498,7 +1498,7 @@ impl World {
     ///   ([`crate::vm::functions::Functions::has_controller`]), an inactive creature having none.
     /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
     ///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
-    ///   objects' activity when they are read (interface/panels/map.rs).
+    ///   objects' activity when they are read (gui/panels/map.rs).
     /// - `ObjectTimer::Update` on a change (0x00698E17): the timer of an inactive object is held at the frame's clock
     ///   ([`crate::ai::ai_slice::begin_frame`]), which reads the same after the reactivation.
     /// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,

@@ -238,7 +238,7 @@ pub fn cycle(
 /// The explore mode's action messages on a target, and the pad's target modes: `PerformSecondaryActionOnTargetUnderCursorMessage` (0x00713300, Shift and
 /// the act button's release) on the object under the cursor, and `PerformDefaultActionOnTargetMessage` (0x00713350) and
 /// `PerformSecondaryActionOnTargetMessage` (0x00713390) on the target the cycling messages selected ([`SelectedTarget`]): the
-/// object's primary or secondary kind, carried out as a click does (core `interface/explore_actions.rs`). An object gone does
+/// object's primary or secondary kind, carried out as a click does (core `gui/explore_actions.rs`). An object gone does
 /// nothing.
 pub fn perform_actions(
     mut messages: MessageReader<KeyMessage>,

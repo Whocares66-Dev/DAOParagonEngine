@@ -1,6 +1,6 @@
 [package]
 name = "paragon-core"
-description = "The game's script virtual machine: its compiled scripts (.ncs) run as the engine runs them"
+description = "The game's logic with no dependencies: every rule that needs no Bevy type, device or file"
 edition.workspace = true
 license.workspace = true
 version.workspace = true

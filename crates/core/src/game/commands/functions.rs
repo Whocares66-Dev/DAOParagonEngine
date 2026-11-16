@@ -281,7 +281,7 @@ impl Functions<'_> {
                 // commands.md): a constructor's static (Deathblow's, Fly's) holds only when the
                 // script passes TRUE, and UT_ExitDestroy's walk-out is static by it.
                 c.is_static = m.pop_int()? != 0;
-                // The behaviour is popped for more than 4 arguments, else -1 (0x0066E165): the call's default, vm/functions.rs.
+                // The behaviour is popped for more than 4 arguments, else -1 (0x0066E165): the call's default, scripting/functions.rs.
                 let behaviour = m.pop_int()?; // CALL StackPopInteger at 0x0066E172
                 let added = self.world.object(object).is_some()
                     && c.kind != 0

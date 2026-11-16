@@ -7,7 +7,7 @@
 //! - **The action** fires on the act button's release (`MoveCharacterToLocationMessage` 0x0070C9A0, armed by the press's
 //!   `PreMoveCharacterToLocationMessage` 0x0070AAF0, whose whole work is the byte `s_movePressed`, and
 //!   `PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830): the
-//!   kind the object offers is carried out by the selected members (core `interface/explore_actions.rs`, from 0x0070CAD0 and
+//!   kind the object offers is carried out by the selected members (core `gui/explore_actions.rs`, from 0x0070CAD0 and
 //!   0x00712830: a hostile creature is attacked by every selected member, one with a conversation talked to outside combat,
 //!   a member of the party swapped to outside a fight, an interactive placeable or a corpse's bag used by the first
 //!   selected); with Shift the secondary action's (0x0070CC50: a placeable's Action1; target_cycle.rs `perform_actions`);
@@ -942,7 +942,7 @@ impl paragon_core::gui::explore_actions::ActionHost for ClickHost<'_> {
 }
 
 /// The act button's release on an object (`PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830), the core's
-/// rules (core `interface/explore_actions.rs`): the kind the object offers, carried out by the selected members, the orders'
+/// rules (core `gui/explore_actions.rs`): the kind the object offers, carried out by the selected members, the orders'
 /// events run at once on the scripts ([`order_functions`]).
 fn act_on(
     world: &mut ScriptWorld,
