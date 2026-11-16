@@ -136,9 +136,11 @@ mod tests {
     #[test]
     fn gui_skills_on_show_0x0072fbb0_skills_whatever_the_creature() {
         for members in [vec![], vec![member(true)], vec![member(false)]] {
-            let mut tree = Tree::default();
-            tree.members = members.clone();
-            tree.selected = 0;
+            let mut tree = Tree {
+                members: members.clone(),
+                selected: 0,
+                ..Tree::default()
+            };
             tree.show_screen(Screen::Skills);
             assert_eq!(kind(&tree), Some(SKILL), "{} members", members.len());
             assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SKILL.to_string()));
@@ -150,9 +152,11 @@ mod tests {
     #[test]
     fn gui_skills_on_show_0x0072fbb0_differs_from_the_spells_scene() {
         for mana in [true, false] {
-            let mut tree = Tree::default();
-            tree.members = vec![member(mana)];
-            tree.last_controlled = 7;
+            let mut tree = Tree {
+                members: vec![member(mana)],
+                last_controlled: 7,
+                ..Tree::default()
+            };
             tree.show_screen(Screen::Skills);
             let skills = kind(&tree);
             tree.show_screen(Screen::SpellsTalents);
@@ -162,22 +166,23 @@ mod tests {
     }
 
     fn party(controlled_has_mana: bool, other_has_mana: bool) -> Tree {
-        let mut tree = Tree::default();
-        tree.members = vec![
-            Member {
-                id: 7,
-                class_has_mana: controlled_has_mana,
-                ..Member::default()
-            },
-            Member {
-                id: 8,
-                class_has_mana: other_has_mana,
-                ..Member::default()
-            },
-        ];
-        tree.last_controlled = 7;
-        tree.selected = 0;
-        tree
+        Tree {
+            members: vec![
+                Member {
+                    id: 7,
+                    class_has_mana: controlled_has_mana,
+                    ..Member::default()
+                },
+                Member {
+                    id: 8,
+                    class_has_mana: other_has_mana,
+                    ..Member::default()
+                },
+            ],
+            last_controlled: 7,
+            selected: 0,
+            ..Tree::default()
+        }
     }
 
     /// `GUISpellsTalents::OnShow` (0x0072FF10): the controlled creature's class uses mana (`ClassHasMana` 0x0071A060 true,
