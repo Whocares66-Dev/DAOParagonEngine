@@ -1273,6 +1273,84 @@ mod tests {
         update_action(&ctx, 0, 0, t, state, &mut PlayerState::default());
     }
 
+    /// A head tracking from `start` to 9 of an actor with a look-at, updated at the cut's time `t` with frames of a tenth
+    /// of a second.
+    fn headtracking_update(start: f32, t: f32, state: &mut ActorState) {
+        headtracking_update_with(false, start, t, state);
+    }
+
+    /// [`headtracking_update`] for a head tracking whose RealignStart (+0x30) is `realign_start`.
+    fn headtracking_update_with(realign_start: bool, start: f32, t: f32, state: &mut ActorState) {
+        let mut tracking = action(ActionKind::Headtracking, 10, start, 9.0);
+        tracking.realign_start = realign_start;
+        let actors = [actor(7, vec![tracking])];
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 10.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[true],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host: &Curves,
+        };
+        update_action(&ctx, 0, 0, t, state, &mut PlayerState::default());
+    }
+
+    /// The constructor leaves the applied time (+0x34) at 0 (FLDZ at 0x007DA922, FSTP at 0x007DA926), so the first update
+    /// counts the look's steps from the action's start: 0.35 s into the action with steps of 0.1 it takes three, and none
+    /// of the cut's time before the start is counted.
+    #[test]
+    fn action_headtracking_0x007da820_applied_time_starts_at_zero() {
+        let mut state = ActorState::default();
+        headtracking_update(2.0, 2.35, &mut state);
+        assert!((state.head_applied[&0] - 0.3).abs() < 1e-5, "{:?}", state.head_applied);
+        assert!(state.realign.applied);
+    }
+
+    /// With the applied time 0 from the constructor (0x007DA926), an update at the action's very start has no whole step
+    /// to take: the applied time stays 0 and the applied flag is not set.
+    #[test]
+    fn action_headtracking_0x007da820_no_step_is_due_at_the_start() {
+        let mut state = ActorState::default();
+        headtracking_update(2.0, 2.0, &mut state);
+        assert_eq!(state.head_applied[&0], 0.0);
+        assert!(!state.realign.applied);
+    }
+
+    /// RealignStart (+0x30) as the constructor stored it (SETNZ at 0x007DA8FB, the store at 0x007DA901) is what the first
+    /// update reads: set, the first update realigns the look-at at once; clear, it does not.
+    #[test]
+    fn action_headtracking_0x007da820_realign_start_as_stored_decides_the_first_update() {
+        let mut set = ActorState::default();
+        headtracking_update_with(true, 2.0, 2.0, &mut set);
+        assert!(set.realign_due);
+        let mut clear = ActorState::default();
+        headtracking_update_with(false, 2.0, 2.0, &mut clear);
+        assert!(!clear.realign_due);
+    }
+
+    /// The applied time is zeroed by the constructor alone (0x007DA926), not by each update: a second update 0.55 s in
+    /// goes on from the first's 0.3 to 0.5, and one with no further step due leaves it and takes none.
+    #[test]
+    fn action_headtracking_0x007da820_applied_time_carries_between_updates() {
+        let mut state = ActorState::default();
+        headtracking_update(2.0, 2.35, &mut state);
+        headtracking_update(2.0, 2.55, &mut state);
+        assert!((state.head_applied[&0] - 0.5).abs() < 1e-5, "{:?}", state.head_applied);
+        state.realign.step();
+        headtracking_update(2.0, 2.56, &mut state);
+        assert!((state.head_applied[&0] - 0.5).abs() < 1e-5, "{:?}", state.head_applied);
+        assert!(!state.realign.applied);
+    }
+
     /// 0x007D3520 pushes curve number 0 (`PUSH 0x0` at 0x007D3529) to `EvalCurve`: the radius is the action's first
     /// curve, not its second or third ([`Curves`] reads 100 c plus the time).
     #[test]

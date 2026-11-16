@@ -3356,10 +3356,15 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007D44D0,EC::Cutscene::Actor::ActionChangeVisibility::Reset,changed,True,,b12-1115-005329-44076,2.04,4.7
 0x007D4500,EC::Cutscene::Actor::ActionFrameBufferEffect::Update,changed,True,,b12-1115-171944-7880,6.35,10.9
 0x007D6080,EC::Cutscene::Actor::RemoveAnimationsNotCovering,changed,False,,b7-1115-204142-7880,0.54,1.6
+0x007D8180,EC::Cutscene::Actor::AddBlendGad,changed,False,,b2-1115-213010-7880,0.71,2.3
 0x007D8920,EC::Cutscene::Actor::Reset,changed,True,,b8-1115-191729-7880,5.28,9.8
 0x007D91A0,EC::Cutscene::Actor::ActionSound::~ActionSound,changed,True,,b4-1115-203631-7880,2.21,4.3
+0x007D92E0,EC::Cutscene::Actor::ActionPlayAnimation::ApplyGadStep,changed,True,,b2-1115-213010-7880,2.66,5.2
+0x007D9450,EC::Cutscene::Actor::ActionPlayAnimation::AddExtendedGadAtEnd,changed,True,,b2-1115-213010-7880,1.55,3.8
 0x007D98D0,EC::Cutscene::Actor::ActionAnimateFace::~ActionAnimateFace,changed,True,,b4-1115-203631-7880,5.24,10.6
+0x007DA4F0,EC::Cutscene::Actor::SnapToWalkmesh,changed,True,,b2-1115-213010-7880,0.85,2.0
 0x007DA670,EC::Cutscene::Actor::ActionSound::ActionSound,changed,False,,b4-1115-203631-7880,0.69,1.5
+0x007DA820,EC::Cutscene::Actor::ActionHeadtracking::ActionHeadtracking,changed,False,,b2-1115-213010-7880,2.39,4.7
 0x007DA990,EC::Cutscene::Actor::ActionShake::ActionShake,changed,True,,b1-1115-182323-7880,2.48,5.1
 0x007DB400,EC::Cutscene::Actor::ActionPlayAnimation::Update,cannot,False,,b4-1115-203631-7880,2.57,4.5
 0x007DBAE0,EC::Cutscene::Actor::ActionChangeVisibility::~ActionChangeVisibility,same,False,,b4-1115-203631-7880,0.27,0.6
