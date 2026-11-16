@@ -3403,6 +3403,93 @@ mod tests {
         );
     }
 
+    /// BuildUpdateContext 0x0053EBC0: the context's inheritance byte (+0x40) is cleared with InheritVelocityInsteadOfPos
+    /// (+0x331 bit 0x08, 0x0053EBF9-0x0053EC00) even with an inheritance: neither a sprite nor a mesh particle is carried.
+    #[test]
+    fn inherit_velocity_instead_of_pos_carries_no_particle() {
+        let carried = |mesh: &str, instead: bool| {
+            let emitter = Emitter {
+                life: 10.0,
+                mesh_particle_model: mesh.to_string(),
+                particle_inheritance: 1,
+                inherit_velocity_instead_of_pos: instead,
+                ..Emitter::default()
+            };
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
+            let a = Default::default();
+            let frame = from_rotation_translation(
+                Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                Vec3::new(5.0, 0.0, 0.0),
+            );
+            step_emitter(
+                &mut sim,
+                &emitter,
+                0.5,
+                a,
+                a,
+                a.pose(),
+                frame,
+                Quat::IDENTITY,
+                None,
+                false,
+                None,
+                1.0,
+                &mut Lcg::default(),
+                &Eye::default(),
+            );
+            sim.particles[0].velocity
+        };
+        for mesh in ["", "mesh"] {
+            assert!(carried(mesh, false).distance(Vec3::Y) < 1e-5, "{mesh:?} carried");
+            assert_eq!(carried(mesh, true), Vec3::X, "{mesh:?} with the flag");
+        }
+    }
+
+    /// BuildUpdateContext 0x0053EBC0 copies the node's place now (+0x470) and before (+0x480) and its orientation now
+    /// (+0x4A0) and before (+0x4B0) into the context (0x0053EC06-0x0053EC6A): a carried sprite goes to
+    /// R_now R_prev^-1 (p - prev) + now, its velocity turned the same, both frames counting.
+    #[test]
+    fn a_carried_sprite_goes_from_the_previous_frame_to_this_one() {
+        let emitter = Emitter {
+            life: 10.0,
+            particle_inheritance: 1,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles = vec![mesh_particle(Vec3::new(1.0, 1.0, 0.0), Vec3::X, 0.0)];
+        let a = Default::default();
+        let previous = from_rotation_translation(
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        let frame = from_rotation_translation(Quat::from_rotation_z(std::f32::consts::PI), Vec3::new(0.0, 2.0, 0.0));
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.5,
+            a,
+            a,
+            previous,
+            frame,
+            Quat::IDENTITY,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
+        let p = sim.particles[0];
+        // Carried to (-1, 2, 0) with velocity +Y, then half a second along it.
+        assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{:?}", p.velocity);
+        assert!(
+            p.position.distance(Vec3::new(-1.0, 2.5, 0.0)) < 1e-5,
+            "{:?}",
+            p.position
+        );
+    }
+
     /// UpdateSpinAndMovementSpread 0x005ACCE0 calls ApplyMovementSpread only with a spread in x or y (0x005ACCF4-0x005ACD06):
     /// with both 0 a mesh particle draws nothing, however often the delay asks; with one, its draws are made.
     #[test]
