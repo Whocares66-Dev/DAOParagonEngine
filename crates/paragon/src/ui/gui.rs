@@ -1113,8 +1113,8 @@ fn refresh_tree(
     // A container opened anew: the movie's own write of GUIInventory.ShowContainer 0 at its last close (Container.as:88)
     // is the engine's to replace, as OpenInventory sets it again; kept, it hid every later container (the equipment page,
     // no Take All).
-    let shown_before = tree.container.as_ref().map(|c| (c.id, c.has_plot_items));
-    if open.is_some() && shown_before.map(|(id, _)| id) != open {
+    let shown_before = tree.container.take();
+    if open.is_some() && shown_before.as_ref().map(|c| c.id) != open {
         tree.written.remove("GUIInventory.ShowContainer");
     }
     tree.container = shown.map(|(c, can_add)| {
@@ -1125,10 +1125,8 @@ fn refresh_tree(
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
             .collect();
         // ContainerHasPlotItems is the inventory's show's (0x00731280), kept while the same container stays up.
-        let has_plot_items = match shown_before {
-            Some((id, has)) if id == c => has,
-            _ => paragon_core::panels::item_list::gui_inventory_on_show(&held, &w.recipes, false),
-        };
+        let has_plot_items =
+            paragon_core::panels::item_list::gui_inventory_on_show(shown_before.as_ref(), c, &held, &w.recipes, false);
         // GUIInventory's ContainerView is a FilteredGroupedItemView too (+0x21C): no tab's filter, the container's own
         // location's sort 0 (0x007FB570).
         let items = paragon_core::panels::item_list::refresh(

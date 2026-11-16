@@ -4,7 +4,7 @@
 
 use super::item_order::sorted;
 use crate::crafting::BASE_ITEM_RECIPE;
-use crate::views::ItemView;
+use crate::views::{ContainerView, ItemView};
 use crate::world::World;
 
 /// The item lists' filters, keyed as the view's map is (the constructor 0x007FAEB0): the `SetItemListFilter` value of a tab.
@@ -125,12 +125,29 @@ pub fn refresh(
 }
 
 /// `GUI::GUIInventory::OnShow` (0x00731280): the `ContainerHasPlotItems` byte (+0x23C) as the inventory's show in its
-/// container mode sets it. It is first 0 (0x00731423); then, the container's view (+0x21C) made over its items, the view
-/// filtered by key 6 ([`ItemFilter::Plot`], 0x007314F3) and by key 0 ([`ItemFilter::All`], 0x00731511), and the byte set
-/// to 1 (0x00731544) where the two entry counts (`GetEntryCount` 0x007F89C0) are equal: every entry a plot item, an empty
-/// container too. The view is made once a show (its attribute null, 0x00731445; the close 0x007315E0 empties it), so the
-/// byte holds while the panel is up. `items` are the container's, as [`refresh`] takes them.
-pub fn gui_inventory_on_show(items: &[ItemView], known_recipes: &[i32], grouping_off: bool) -> bool {
+/// container mode (`ShowContainer`, +0x22C) sets it. It is first 0 (0x00731423); then, the container's view (+0x21C) made
+/// over its items, the view filtered by key 6 ([`ItemFilter::Plot`], 0x007314F3) and by key 0 ([`ItemFilter::All`],
+/// 0x00731511), and the byte set to 1 (0x00731544) where the two entry counts (`GetEntryCount` 0x007F89C0) are equal: every
+/// entry a plot item, an empty container too. The view is made once a show (its attribute null, 0x00731445; the close
+/// 0x007315E0 empties it), so the byte is the show's and holds while the panel is up, whatever is taken from it after:
+/// `shown` is the panel as it stands (none before its show), `container` the one it is to show, and a panel already up
+/// over that container keeps its byte. `items` are the container's, as [`refresh`] takes them.
+///
+/// Left of the show: the paperdoll made anew at 270 by 459 (0x007312D5), the party's backpack and plot views
+/// (0x00731330, 0x007313A2), the token observers' refreshes (0x005C7CE0), the scene's own show and the paperdoll's
+/// refresh and movie (0x00731560-0x007315C6), all of which the app's stage, paperdoll and list systems derive each
+/// frame; the container found by its token (0x0073144B), kept here as the interface's open container; and the opening
+/// sound (0x007314EE), asked where OpenInventory opens the panel.
+pub fn gui_inventory_on_show(
+    shown: Option<&ContainerView>,
+    container: u32,
+    items: &[ItemView],
+    known_recipes: &[i32],
+    grouping_off: bool,
+) -> bool {
+    if let Some(up) = shown.filter(|up| up.id == container) {
+        return up.has_plot_items;
+    }
     let count = |filter| refresh(items.to_vec(), filter, known_recipes, 0, grouping_off).len();
     count(ItemFilter::Plot) == count(ItemFilter::All)
 }
@@ -767,20 +784,36 @@ mod tests {
     /// the container is a plot item, and ContainerHasPlotItems is 1.
     #[test]
     fn gui_inventory_on_show_0x00731280_every_plot_item_sets_the_byte() {
-        assert!(gui_inventory_on_show(&[plot(1, 0), plot(2, 0)], &[], false));
+        assert!(gui_inventory_on_show(None, 1, &[plot(1, 0), plot(2, 0)], &[], false));
     }
 
     /// One item that is no plot item makes the counts differ, and the byte stays the 0 written first (0x00731423).
     #[test]
     fn gui_inventory_on_show_0x00731280_an_item_not_plot_leaves_the_byte_0() {
-        assert!(!gui_inventory_on_show(&[plot(1, 0), item(2, 0)], &[], false));
-        assert!(!gui_inventory_on_show(&[item(1, 0)], &[], false));
+        assert!(!gui_inventory_on_show(None, 1, &[plot(1, 0), item(2, 0)], &[], false));
+        assert!(!gui_inventory_on_show(None, 1, &[item(1, 0)], &[], false));
     }
 
     /// An empty container: both counts are 0, equal (`CMP EBX, EAX` at 0x00731531), so the byte is 1.
     #[test]
     fn gui_inventory_on_show_0x00731280_an_empty_container_sets_the_byte() {
-        assert!(gui_inventory_on_show(&[], &[], false));
+        assert!(gui_inventory_on_show(None, 1, &[], &[], false));
+    }
+
+    /// The byte is worked out only while the view is not made yet (0x00731445), and the close empties the view: a panel
+    /// up over the same container keeps the byte its show set, whatever its items are now; a panel over another
+    /// container, like no panel, has it worked out from the items.
+    #[test]
+    fn gui_inventory_on_show_0x00731280_a_panel_up_keeps_its_shows_byte() {
+        let up = |has_plot_items| ContainerView {
+            id: 4,
+            has_plot_items,
+            ..Default::default()
+        };
+        assert!(gui_inventory_on_show(Some(&up(true)), 4, &[item(1, 0)], &[], false));
+        assert!(!gui_inventory_on_show(Some(&up(false)), 4, &[plot(1, 0)], &[], false));
+        assert!(!gui_inventory_on_show(Some(&up(true)), 5, &[item(1, 0)], &[], false));
+        assert!(gui_inventory_on_show(Some(&up(false)), 5, &[plot(1, 0)], &[], false));
     }
 
     /// The counts are the view's entries (`GetEntryCount` 0x007F89C0): plot items folded into one entry still count as all
@@ -788,8 +821,8 @@ mod tests {
     #[test]
     fn gui_inventory_on_show_0x00731280_counts_entries_after_grouping() {
         let stack = [plot(1, 7), plot(2, 7), plot(3, 7)];
-        assert!(gui_inventory_on_show(&stack, &[], false));
-        assert!(gui_inventory_on_show(&stack, &[], true));
+        assert!(gui_inventory_on_show(None, 1, &stack, &[], false));
+        assert!(gui_inventory_on_show(None, 1, &stack, &[], true));
     }
 
     /// The views leave a known recipe out under every filter (0x007FB570), so a known recipe beside plot items does not
@@ -802,7 +835,7 @@ mod tests {
             ..item(2, 0)
         };
         let items = [plot(1, 0), recipe];
-        assert!(gui_inventory_on_show(&items, &[5], false));
-        assert!(!gui_inventory_on_show(&items, &[6], false));
+        assert!(gui_inventory_on_show(None, 1, &items, &[5], false));
+        assert!(!gui_inventory_on_show(None, 1, &items, &[6], false));
     }
 }
