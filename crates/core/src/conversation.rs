@@ -3733,6 +3733,102 @@ mod tests {
         );
     }
 
+    /// Scripts whose every run answers `answer`, recording each run's owner and the globals it saw.
+    struct Answers {
+        answer: Result<Option<i32>, String>,
+        runs: Vec<(String, u32, ConversationGlobals)>,
+    }
+    impl Answers {
+        fn new(answer: Result<Option<i32>, String>) -> Self {
+            Answers {
+                answer,
+                runs: Vec::new(),
+            }
+        }
+    }
+    impl Scripts for Answers {
+        fn run(&mut self, world: &mut World, name: &str, owner: u32) -> Result<Option<i32>, String> {
+            self.runs.push((name.to_string(), owner, world.conversation_globals));
+            self.answer.clone()
+        }
+        fn plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    /// +0x210 is set to the condition's parameter before the script (0x007F0486), so the script sees it; with no script it
+    /// is set too; and it is left so after, not restored.
+    #[test]
+    fn run_line_condition_script_0x007f0420_sets_the_parameter_first_and_leaves_it() {
+        let mut world = World::default();
+        let mut scripts = Answers::new(Ok(Some(1)));
+        assert!(script_holds(&mut world, &mut scripts, 0, &with_parameter("s", 7)));
+        assert_eq!(scripts.runs[0].2.parameter, 7, "the script sees it");
+        assert_eq!(world.conversation_globals.parameter, 7, "left so");
+        assert!(script_holds(&mut world, &mut scripts, 0, &with_parameter("", 9)));
+        assert_eq!(world.conversation_globals.parameter, 9, "set with no script");
+        assert_eq!(scripts.runs.len(), 1);
+    }
+
+    /// +0x214 is the line's own ConversationLineAmbient (SETNZ at 0x007F04C7, stored at 0x007F04CA), set whether or not the
+    /// line has a script, and seen by the script.
+    #[test]
+    fn run_line_condition_script_0x007f0420_sets_the_lines_ambient_flag() {
+        let mut world = World::default();
+        let mut scripts = Answers::new(Ok(Some(1)));
+        let ambient = |script: &str, ambient: bool| L {
+            condition: scripted(script),
+            ambient,
+            ..L::default()
+        };
+        script_holds(&mut world, &mut scripts, 0, &ambient("s", true));
+        assert!(scripts.runs[0].2.ambient, "the script sees it");
+        script_holds(&mut world, &mut scripts, 0, &ambient("", false));
+        assert!(!world.conversation_globals.ambient, "set with no script");
+        script_holds(&mut world, &mut scripts, 0, &ambient("", true));
+        assert!(world.conversation_globals.ambient, "set with no script");
+    }
+
+    /// An empty script name holds at once (`MOV AL,1` at 0x007F04E7), no script run.
+    #[test]
+    fn run_line_condition_script_0x007f0420_no_script_holds() {
+        let mut world = World::default();
+        let mut scripts = Answers::new(Ok(Some(0)));
+        assert!(script_holds(&mut world, &mut scripts, 0, &with_parameter("", 0)));
+        assert!(scripts.runs.is_empty());
+    }
+
+    /// The script runs for the owner (+0x28 pushed at 0x007F04F2); one that cannot be run (RunScript's answer not 1,
+    /// 0x007F0502) fails.
+    #[test]
+    fn run_line_condition_script_0x007f0420_runs_for_the_owner_and_an_unrunnable_one_fails() {
+        let mut world = World::default();
+        let mut ran = Answers::new(Ok(Some(1)));
+        assert!(script_holds(&mut world, &mut ran, 42, &with_parameter("s", 0)));
+        assert_eq!(ran.runs[0].1, 42);
+        let mut missing = Answers::new(Err("no such script".into()));
+        assert!(!script_holds(&mut world, &mut missing, 42, &with_parameter("s", 0)));
+    }
+
+    /// A script that ran holds only on an int return (GetReturnInteger 0x00A2D1B0, type 3 at 0x007F051D) other than 0
+    /// (SETNZ at 0x007F0528): a negative or large int holds, 0 and no int fail.
+    #[test]
+    fn run_line_condition_script_0x007f0420_holds_only_on_a_non_zero_int() {
+        let mut world = World::default();
+        let holds =
+            |world: &mut World, answer| script_holds(world, &mut Answers::new(Ok(answer)), 0, &with_parameter("s", 0));
+        assert!(holds(&mut world, Some(1)));
+        assert!(holds(&mut world, Some(-1)));
+        assert!(holds(&mut world, Some(0x0001_0000)));
+        assert!(!holds(&mut world, Some(0)));
+        assert!(!holds(&mut world, None));
+    }
+
     /// A line without a condition struct answers 0 (`JZ` at 0x007EF920 to `XOR EAX,EAX` at 0x007EF959): what an earlier
     /// line's condition left is overwritten with 0.
     #[test]
