@@ -1991,6 +1991,62 @@ mod tests {
         assert_eq!(tree.get("GUIStore.PartyBackpackView.0.Item.ID").as_deref(), Some("11"));
     }
 
+    /// A store whose list is what `Refresh` (0x007FB570) makes of `items`.
+    fn store(items: Vec<ItemView>) -> Tree {
+        Tree {
+            store: Some(StoreView {
+                items: refresh(items, ItemFilter::All, &[], 2, false),
+                ..StoreView::default()
+            }),
+            ..Tree::default()
+        }
+    }
+
+    /// `FilteredGroupedItemView::GetEntry` (0x007F85C0): an index below the count gives the entry at that index of the
+    /// list as built and sorted (base +0x64 + index * 0x88, 0x007F85E9): every index reads its own entry's item and size.
+    #[test]
+    fn get_entry_0x007f85c0_an_index_below_the_count_gives_that_entry() {
+        let tree = store(vec![stacked(11, 0), stacked(12, 3), stacked(13, 3), stacked(14, 0)]);
+        let built = &tree.store.as_ref().unwrap().items;
+        assert_eq!(built.len(), 3);
+        for (n, entry) in built.iter().enumerate() {
+            assert_eq!(
+                tree.get(&format!("GUIStore.StoreView.{n}.Item.ID")),
+                Some(entry.id.to_string())
+            );
+            assert_eq!(
+                tree.get(&format!("GUIStore.StoreView.{n}.GroupSize")),
+                Some(entry.group_size.to_string())
+            );
+        }
+        let sizes: Vec<_> = (0..3)
+            .map(|n| tree.get(&format!("GUIStore.StoreView.{n}.GroupSize")).unwrap())
+            .collect();
+        assert!(sizes.contains(&"2".to_string()));
+    }
+
+    /// `GetEntry` (0x007F85C0) compares the index unsigned to the count (JNC at 0x007F85E7), and `FindMember`
+    /// (0x00729AC0) answers the null attribute for an index at or past `GetEntryCount` before asking: no entry there.
+    #[test]
+    fn get_entry_0x007f85c0_an_index_at_or_past_the_count_gives_none() {
+        let tree = store(vec![stacked(11, 0), stacked(12, 0)]);
+        assert!(tree.get("GUIStore.StoreView.1.Item.ID").is_some());
+        assert_eq!(tree.get("GUIStore.StoreView.2.Item.ID"), None);
+        assert_eq!(tree.get("GUIStore.StoreView.2.GroupSize"), None);
+        assert_eq!(tree.get("GUIStore.StoreView.7.Item.ID"), None);
+        assert_eq!(tree.get("GUIStore.StoreView.-1.Item.ID"), None);
+    }
+
+    /// `GetEntry` (0x007F85C0): a list with no entries (no buffer, JZ at 0x007F85C9) gives no entry for any index.
+    #[test]
+    fn get_entry_0x007f85c0_an_empty_list_gives_none() {
+        let tree = store(Vec::new());
+        assert_eq!(tree.count("GUIStore.StoreView"), 0);
+        assert_eq!(tree.get("GUIStore.StoreView.0.Item.ID"), None);
+        assert_eq!(tree.get("GUIStore.StoreView.0.GroupSize"), None);
+        assert_eq!(Tree::default().get("GUIStore.StoreView.0.Item.ID"), None);
+    }
+
     /// `Entry::Entry` (0x007F8800) builds its `GroupSize` member (+0x68, 0x00403510) from the count `Refresh` passes:
     /// one for an item alone, one more for each item folded into its group.
     #[test]
