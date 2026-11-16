@@ -1242,6 +1242,38 @@ pub fn commit_head_morph(
     true
 }
 
+/// A step of [`handle_message_char_gen_start_appearance_scene_message`], in the order the screen takes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppearanceSceneStep {
+    /// `CAppearance::ResetHead` (0x0074BA60 at 0x00739E44) on the paper creature's appearance.
+    ResetHead,
+    /// `GUIPaperdoll::ClearPlayerCharMorph` (0x007FEED0 at 0x00739E4F): the save's head for the hero forgotten.
+    ClearPlayerCharMorph,
+    /// The head begun over: the paperdoll's first head preset loaded (`LoadHeadPreset(0.0, false, false)` 0x0080AC50 at
+    /// 0x00739E7A), and the paper creature's portrait record given the portraits table's Default row's camera (0x00739E99,
+    /// 0x00739FDB to 0x0073A042).
+    BeginOver,
+    /// The sliders made again from the editor as it then is (`BuildSliderEntries` 0x0080ADA0 at 0x0073A0B1, then the
+    /// `AddAppearanceSlider` 0x00739B10 calls); with no [`AppearanceSceneStep::BeginOver`] before, the values the page left
+    /// them at.
+    MakeSliders,
+}
+
+/// `GUI::GUICharGen::HandleMessage_CharGenStartAppearanceSceneMessage` (0x00739D20): the appearance page's start, from the
+/// message's two words (`forward`, +4, and `seeded`, +8). The head is reset and the save's head for the hero forgotten
+/// first, whichever page it is. Going forward (`forward` 1, `CMP [EBX+4],EBP` with EBP 1 at 0x00739E5B) with `seeded` 0
+/// (0x00739E64) the head is begun over; otherwise the editor and the portrait record stay as the page left them. The
+/// sliders are made again either way.
+pub fn handle_message_char_gen_start_appearance_scene_message(forward: i32, seeded: i32) -> Vec<AppearanceSceneStep> {
+    use AppearanceSceneStep::*;
+    let mut steps = vec![ResetHead, ClearPlayerCharMorph];
+    if forward == 1 && seeded == 0 {
+        steps.push(BeginOver);
+    }
+    steps.push(MakeSliders);
+    steps
+}
+
 /// `GUI::HasSavedPlayerMorph` (0x007FEF20): whether the save holds a head for the hero. `saved` is the save's morph field
 /// for the hero (SavegamePlayerMorph 16950, `PUSH 0x4236` at 0x007FEF44, in the record `GetPlayerCharCharStruct`
 /// 0x00643420 gives); none where the save has no such record (0x007FEF3C) or the record no such field (0x007FEF5C), which
@@ -1486,6 +1518,41 @@ pub fn create_hero_from_chargen(
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// 0x00739E5B / 0x00739E64: going forward (+4 is 1) with +8 at 0 begins the head over: the first preset loaded
+    /// (0x00739E7A) and the Default row's camera copied (0x00739E99 on).
+    #[test]
+    fn char_gen_start_appearance_scene_going_forward_unseeded_begins_over() {
+        let steps = handle_message_char_gen_start_appearance_scene_message(1, 0);
+        assert!(steps.contains(&AppearanceSceneStep::BeginOver));
+    }
+
+    /// 0x00739E5E / 0x00739E68 / 0x00739E9D: any other +4 than 1, or any +8 but 0, loads no preset and copies no camera:
+    /// the editor and the record stay as the page left them, and the sliders are still made again.
+    #[test]
+    fn char_gen_start_appearance_scene_otherwise_keeps_the_editor() {
+        use AppearanceSceneStep::*;
+        for (forward, seeded) in [(0, 0), (2, 0), (-1, 0), (1, 1), (1, -1), (0, 1)] {
+            assert_eq!(
+                handle_message_char_gen_start_appearance_scene_message(forward, seeded),
+                [ResetHead, ClearPlayerCharMorph, MakeSliders],
+                "{forward} {seeded}"
+            );
+        }
+    }
+
+    /// 0x00739E44 / 0x00739E4F before 0x00739E54: whichever page it begins, the head is reset and the save's head forgotten,
+    /// before the words are read; the head is begun over after them (0x00739E7A), the sliders made last (0x0073A0B1).
+    #[test]
+    fn char_gen_start_appearance_scene_resets_the_head_first_whichever_it_is() {
+        use AppearanceSceneStep::*;
+        assert_eq!(
+            handle_message_char_gen_start_appearance_scene_message(1, 0),
+            [ResetHead, ClearPlayerCharMorph, BeginOver, MakeSliders]
+        );
+        let back = handle_message_char_gen_start_appearance_scene_message(0, 0);
+        assert_eq!(&back[..2], [ResetHead, ClearPlayerCharMorph]);
+    }
 
     /// 0x00736680: creation's start refreshes the paperdoll's creature first, then raises CHARGEN_START (0x2C) for the
     /// message's creature with its mode; without a paperdoll only the event.

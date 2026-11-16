@@ -3959,20 +3959,48 @@ fn chargen_message(
         // (`CAppearance::ResetHead` 0x0074BA60, called at 0x00739E44, and the head saved before is forgotten,
         // `ClearPlayerCharMorph` 0x007FEED0 at 0x00739E4F) before the message's words are read (0x00739E54). Going forward
         // (the first word 1) with the second 0 the paperdoll loads its first head preset (`LoadHeadPreset(0)`, 0x00739E7A), so
-        // the sliders go back to its values; otherwise the preset stays. The sliders are made again either way (0x0073A0C6 on),
-        // from the head as it then is.
+        // the sliders go back to its values, and the portrait sliders to the Default row's camera; otherwise the preset, the
+        // moved values and the portrait record stay (core's `handle_message_char_gen_start_appearance_scene_message`). The
+        // sliders are made again either way (0x0073A0C6 on), from the editor as it then is.
         "GUICharGen.CharGenStartAppearanceScene" => {
-            crate::creature::character::reset_head();
-            crate::creature::character::clear_player_char_morph();
-            // `ResetHead`'s `SetMorphName("")` (0x0074BAC5) on the paperdoll's hero's appearance (+0x58, +0x7B0).
-            let hero = world.0.hero();
-            if let Some(h) = world.0.get_mut(hero) {
-                h.creature.morph_name = paragon_core::animation::character::set_morph_name("").to_owned();
+            use paragon_core::chargen::AppearanceSceneStep;
+            let word = |at: usize| tokens.get(at).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+            let mut begun_over = false;
+            for step in paragon_core::chargen::handle_message_char_gen_start_appearance_scene_message(word(0), word(1))
+            {
+                match step {
+                    AppearanceSceneStep::ResetHead => {
+                        crate::creature::character::reset_head();
+                        // `ResetHead`'s `SetMorphName("")` (0x0074BAC5) on the paperdoll's hero's appearance (+0x58, +0x7B0).
+                        let hero = world.0.hero();
+                        if let Some(h) = world.0.get_mut(hero) {
+                            h.creature.morph_name = paragon_core::animation::character::set_morph_name("").to_owned();
+                        }
+                    }
+                    AppearanceSceneStep::ClearPlayerCharMorph => crate::creature::character::clear_player_char_morph(),
+                    // The portrait record's Default row camera is `paper_default`'s, which the sliders read as they are made.
+                    AppearanceSceneStep::BeginOver => {
+                        state.preset_at = 0.0;
+                        begun_over = true;
+                    }
+                    AppearanceSceneStep::MakeSliders => {
+                        // Not begun over, the editor and the portrait record stay as the page left them: the values the
+                        // movie moved the sliders to are kept, read back as the sliders are made again, and the head is
+                        // made from them again.
+                        let kept: Vec<(String, String)> = if begun_over {
+                            Vec::new()
+                        } else {
+                            tree.written
+                                .iter()
+                                .filter(|(path, _)| path.starts_with("GUICharGen.AppearanceSliders."))
+                                .map(|(p, v)| (p.clone(), v.clone()))
+                                .collect()
+                        };
+                        appearance_sliders(state, &mut tree, install, talks);
+                        tree.written.extend(kept);
+                    }
+                }
             }
-            if tokens.first() == Some(&"1") && tokens.get(1).is_none_or(|seeded| *seeded == "0") {
-                state.preset_at = 0.0;
-            }
-            appearance_sliders(state, &mut tree, install, talks);
         }
         // `CharGenResetCreature` (HandleMessage_CharGenResetCreatureMessage 0x00738410), which the movie sends as its first
         // scene, the choice between a new hero and an imported one, starts (CharGen.as StartScene_CharacterGeneration):

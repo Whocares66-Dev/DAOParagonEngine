@@ -2593,6 +2593,18 @@ mod tests {
         }
     }
 
+    /// `CharGenStartAppearanceScene` 0x00739D20 sets groups 5 and 6 (Mouth and Jaw / Cheeks) enabled as the page starts
+    /// (slot +0x54 with 1 at 0x00739DAB and 0x00739DDF), before any beard is read; every other group is enabled too.
+    #[test]
+    fn char_gen_start_appearance_scene_enables_groups_five_and_six() {
+        let groups = group_enabled(false);
+        assert_eq!(BEARD_GROUPS, [5, 6]);
+        for g in BEARD_GROUPS {
+            assert_eq!(groups[g], "1");
+        }
+        assert!(groups.iter().all(|e| e == "1"));
+    }
+
     fn beard_slider(value: f32) -> Slider {
         Slider {
             id: BEARD_SLIDER,
