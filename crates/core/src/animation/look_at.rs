@@ -2480,14 +2480,17 @@ mod look_at_tests {
         assert_eq!(current_area(&world), Some(area));
     }
 
-    /// LookAt::Disable 0x006C9E60: a look-at that is on goes to returning (mode 2) with its aim dirty; one that is off stays off.
+    /// LookAt::Disable 0x006C9E60: an automatic look-at (mode 1) goes to returning (mode 2, 0x006C9E69) with its aim dirty
+    /// (+0x144, 0x006C9E73), so the aim it rebuilds is neutral, not the target's.
     #[test]
-    fn look_at_disable_0x006c9e60_sends_an_active_look_at_back_to_neutral() {
+    fn look_at_disable_0x006c9e60_sends_an_automatic_look_at_back_to_neutral() {
         let mut aim = Aim {
             mode: Mode::Automatic,
             ..Aim::default()
         };
-        aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
+        aim.set_target_position(Some(Vec3::new(5.0, 5.0, 0.0)));
+        assert_ne!(aim.recompute_target_rotation(), Quat::IDENTITY, "aimed at the target");
+        assert!(!aim.is_dirty());
         aim.disable();
         assert_eq!(aim.mode, Mode::Returning);
         assert!(aim.is_dirty());
@@ -2496,9 +2499,36 @@ mod look_at_tests {
             Quat::IDENTITY,
             "a returning aim is neutral"
         );
+    }
+
+    /// LookAt::Disable 0x006C9E60: the test at 0x006C9E60 is only against 0, so a look-at already returning (mode 2) stays
+    /// returning and has its aim marked dirty again.
+    #[test]
+    fn look_at_disable_0x006c9e60_marks_a_returning_look_at_dirty_again() {
+        let mut aim = Aim {
+            mode: Mode::Returning,
+            ..Aim::default()
+        };
+        aim.recompute_target_rotation();
+        assert!(!aim.is_dirty());
+        aim.disable();
+        assert_eq!(aim.mode, Mode::Returning);
+        assert!(aim.is_dirty());
+    }
+
+    /// LookAt::Disable 0x006C9E60: a look-at that is off (mode 0) is left untouched: the JZ at 0x006C9E67 skips both writes,
+    /// so it stays off and its aim is not marked dirty.
+    #[test]
+    fn look_at_disable_0x006c9e60_leaves_an_off_look_at_untouched() {
         let mut off = Aim::default();
+        off.set_target_position(Some(Vec3::new(5.0, 5.0, 0.0)));
+        off.recompute_target_rotation();
+        assert!(!off.is_dirty());
+        let before = off;
         off.disable();
+        assert_eq!(off, before);
         assert_eq!(off.mode, Mode::Off);
+        assert!(!off.is_dirty());
     }
 
     /// Fixture: a turn the parts do not make in a short frame.
