@@ -832,6 +832,35 @@ mod tests {
         s.encode_utf16().collect()
     }
 
+    /// `GameModeFlyCam::Leave` (0x0076D560): the camera's slot 0x18 (0x0076D5F6) is given near 0.25 (0x00AFF3E8) and far
+    /// 4000 (0x00ADEEAC) on leaving the fly camera for any mode; not the area camera's own near.
+    #[test]
+    fn game_mode_fly_cam_leave_0x0076d560_sets_near_and_far() {
+        for next in [
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Gui,
+            GameMode::Dialog,
+            GameMode::Loading,
+        ] {
+            assert_eq!(
+                fly_cam_clip_change(Some(GameMode::FlyCam), next),
+                Some((0.25, 4000.0)),
+                "{next:?}"
+            );
+        }
+        assert_ne!(fly_cam_clip(false).0, crate::camera::AREA_NEAR);
+    }
+
+    /// Only the fly camera's Leave (and its Enter) sets the planes: a stay in it or a switch between other modes sets none.
+    #[test]
+    fn game_mode_fly_cam_leave_0x0076d560_only_leaving_the_fly_cam_sets_planes() {
+        assert_eq!(fly_cam_clip_change(Some(GameMode::FlyCam), GameMode::FlyCam), None);
+        assert_eq!(fly_cam_clip_change(Some(GameMode::Explore), GameMode::Gui), None);
+        assert_eq!(fly_cam_clip_change(Some(GameMode::Dialog), GameMode::Explore), None);
+        assert_eq!(fly_cam_clip_change(None, GameMode::Explore), None);
+    }
+
     /// 0x0071F8D0, 0x0071F8D7, 0x0071F8DF: each CR followed by an LF counts one.
     #[test]
     fn count_newlines_counts_each_cr_lf_pair() {

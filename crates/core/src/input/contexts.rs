@@ -685,6 +685,30 @@ mod tests {
         assert_eq!(mode_group(GameMode::Gui, true), Some(Group::GameModeGUI));
     }
 
+    /// `GameModeFlyCam::Leave` (0x0076D560): `InputModes::Deactivate` (0x0076D5AF) of the group named "GameModeFlyCam"
+    /// (0x00B133D8) from slot 0 (0x0076D59A), the game mode's: the fly camera's group leaves that slot empty.
+    #[test]
+    fn game_mode_fly_cam_leave_0x0076d560_deactivates_the_fly_cam_group() {
+        assert_eq!(mode_group(GameMode::FlyCam, false), Some(Group::GameModeFlyCam));
+        assert_eq!(Group::GameModeFlyCam.name(), "GameModeFlyCam");
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeFlyCam);
+        modes.deactivate(Slot::GameMode, mode_group(GameMode::FlyCam, false).unwrap());
+        assert_eq!(modes.slot(Slot::GameMode), None);
+    }
+
+    /// `Deactivate` (0x00890DB0) empties the slot only when it holds the named group: the fly camera's leave keeps a
+    /// different group in the game mode's slot, and does not touch the interface's slot.
+    #[test]
+    fn game_mode_fly_cam_leave_0x0076d560_keeps_another_group_in_the_slot() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.activate(Slot::Interface, Group::GameModeFlyCam);
+        modes.deactivate(Slot::GameMode, Group::GameModeFlyCam);
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeExplore.into()));
+        assert_eq!(modes.slot(Slot::Interface), Some(Group::GameModeFlyCam.into()));
+    }
+
     /// `GameModeExplore::Enter` (0x0070E92D-0x0070E943): from any mode but explore (0) and combat (1) the look target and
     /// the pre-move byte are cleared.
     #[test]
