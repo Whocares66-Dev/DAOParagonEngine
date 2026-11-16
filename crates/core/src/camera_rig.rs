@@ -1904,4 +1904,119 @@ mod tests {
         assert!(rig.is_position_blending());
         assert_eq!(rig.place, [0.0; 4]);
     }
+
+    /// The field of view's scalar record (kind 5, key 3) as (from, to, progress, duration, ease), none when it is gone.
+    fn fov_record(rig: &Rig) -> Option<(f32, f32, f32, f32, u32)> {
+        match rig.find_behaviour(SCALAR_BLEND, FOV_KEY).map(|b| b.data) {
+            Some(Data::Scalar {
+                from,
+                to,
+                progress,
+                duration,
+                ease,
+            }) => Some((from, to, progress, duration, ease)),
+            None => None,
+            other => panic!("not a scalar blend: {other:?}"),
+        }
+    }
+
+    /// 0x006C4B30..0x006C4B3E: with 0 seconds the field of view (+0xA0) is set at once and the scalar blend removed.
+    #[test]
+    fn set_fov_0x006c4b20_no_seconds_sets_at_once_and_drops_the_blend() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(20.0, 4.0, 1);
+        assert!(fov_record(&rig).is_some());
+        rig.set_fov(45.0, 0.0, 2);
+        assert_eq!(rig.fov, 45.0);
+        assert_eq!(fov_record(&rig), None);
+    }
+
+    /// 0x006C4B23..0x006C4B2E: -0 compares equal to 0 (C3 alone, odd parity, no jump), so it is at once too.
+    #[test]
+    fn set_fov_0x006c4b20_negative_zero_seconds_is_at_once() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(20.0, 4.0, 1);
+        rig.set_fov(35.0, -0.0, 0);
+        assert_eq!(rig.fov, 35.0);
+        assert_eq!(fov_record(&rig), None);
+    }
+
+    /// 0x006C4B3E: `RemoveBehaviour(5, 3)` takes only the field of view's blend; other records stay as they were.
+    #[test]
+    fn set_fov_0x006c4b20_no_seconds_keeps_the_other_behaviours() {
+        let mut rig = Rig::default();
+        rig.set_position([1.0, 2.0, 3.0, 0.0], 2.0, 0);
+        rig.start_look_at(7, [0.0; 4], None);
+        rig.set_fov(20.0, 4.0, 1);
+        let before: Vec<Behaviour> = rig.behaviours().to_vec();
+        rig.set_fov(50.0, 0.0, 0);
+        let after: Vec<Behaviour> = before
+            .into_iter()
+            .filter(|b| !(b.kind == SCALAR_BLEND && b.key == FOV_KEY))
+            .collect();
+        assert_eq!(rig.behaviours(), after.as_slice());
+        assert!(rig.is_position_blending());
+        assert!(rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
+    }
+
+    /// 0x006C4B4C..0x006C4C51: with seconds the field of view is left as it is and a scalar record holds the present field of
+    /// view as its start (+0x88), `fov` as its end (+0x8c), progress 0 (+0x80), the seconds (+0x84) and the ease (+0x90).
+    #[test]
+    fn set_fov_0x006c4b20_seconds_start_a_blend_from_the_present_field_of_view() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(30.0, 2.5, 3);
+        assert_eq!(rig.fov, 60.0);
+        assert_eq!(fov_record(&rig), Some((60.0, 30.0, 0.0, 2.5, 3)));
+        assert_eq!(rig.behaviours().len(), 1);
+    }
+
+    /// 0x006C4B2E: a NaN of seconds compares unordered (C3 and C2, even parity), so the jump to the blend is taken.
+    #[test]
+    fn set_fov_0x006c4b20_nan_seconds_blends() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(30.0, f32::NAN, 0);
+        assert_eq!(rig.fov, 60.0);
+        let (from, to, progress, duration, ease) = fov_record(&rig).unwrap();
+        assert_eq!((from, to, progress, ease), (60.0, 30.0, 0.0, 0));
+        assert!(duration.is_nan());
+    }
+
+    /// 0x006C4B4C: `AddBehaviour` drops the blend under way (kind 5's mask meets itself), so a second call leaves one record,
+    /// starting from where the first had come to, its progress back at 0.
+    #[test]
+    fn set_fov_0x006c4b20_a_second_blend_replaces_the_first_from_where_it_stands() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(30.0, 2.0, 0);
+        for _ in 0..50 {
+            rig.update_blends(0.01);
+        }
+        let midway = rig.fov;
+        assert!(midway < 60.0 && midway > 30.0, "{midway}");
+        rig.set_fov(80.0, 1.0, 2);
+        let records = rig
+            .behaviours()
+            .iter()
+            .filter(|b| b.kind == SCALAR_BLEND && b.key == FOV_KEY)
+            .count();
+        assert_eq!(records, 1);
+        assert_eq!(fov_record(&rig), Some((midway, 80.0, 0.0, 1.0, 2)));
+    }
+
+    /// The blend `SetFOV` starts, run by `UpdateScalarBlend` (0x006C2220) past its seconds, ends on `fov` with its record gone.
+    #[test]
+    fn set_fov_0x006c4b20_the_blend_ends_on_the_target() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(25.0, 0.5, 2);
+        for _ in 0..10 {
+            rig.update_blends(0.1);
+        }
+        assert_eq!(rig.fov, 25.0);
+        assert_eq!(fov_record(&rig), None);
+    }
 }
