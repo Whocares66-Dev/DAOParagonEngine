@@ -22,7 +22,8 @@ pub const STATIC_LIGHTS: usize = 3;
 pub const SHADED_SUN: f32 = 0.1;
 /// A room's light list that passes every room: its one entry (`CMP dword ptr [...], -1` in 0x0053D210).
 const EVERY_ROOM: i32 = -1;
-/// The least distance a probe's score divides by (`ObjectNodeLightProbe::Score` 0x0053D3E0).
+/// The distance a probe's score divides by in place of 0 (the float at 0x00AF7D38, loaded at 0x0053D496 in
+/// `ObjectNodeLightProbe::Score` 0x0053D3E0).
 const PROBE_LEAST_DISTANCE: f32 = 1e-5;
 /// The channels a Version 1 light's brightness is the mean of (`RefreshBrightness` 0x0053CE60: |r|, |g| and |b|).
 const BRIGHTNESS_CHANNELS: f32 = 3.0;
@@ -142,6 +143,18 @@ pub fn choose<'a, L: PointLightNode>(
     group.slots().iter().map(|slot| slot.id).collect()
 }
 
+/// `ObjectNodeLightProbe::Score` (0x0053D3E0): a probe's score for a body at `at`, one over its distance. The distance is
+/// the root (`Math::FastSqrt` 0x0052CFF0, `RSQRTSS` with a Newton step; the exact root here) of the squared distance
+/// (`SUBPS` at 0x0053D44D, the squares summed and stored as a float, 0x0053D472), stored as a float; a distance of
+/// exactly 0 is taken as [`PROBE_LEAST_DISTANCE`] (`TEST AH, 0x44` / `JP` at 0x0053D491, 0x0053D496), any other as it is.
+/// The reciprocal is `RCPSS` with a Newton step (0x0053D4A6-0x0053D4C1), exact here. The room test (0x0053D210) in front
+/// of it is [`nearest_probe`]'s.
+pub fn light_probe_score(place: Vec3, at: Vec3) -> f32 {
+    let d = place.distance(at);
+    let d = if d == 0.0 { PROBE_LEAST_DISTANCE } else { d };
+    1.0 / d
+}
+
 /// Of the probes (each its place and its room), the one of the best score (`ObjectNodeLightProbe::Score`, 0x0053D3E0: one
 /// over the distance, none failing the room test) for a body at `at` in `room`, as ChooseForMoving and ChooseForLevel
 /// (0x00464310) choose their probe group (+0x20) from the probes (+0x3C). Of equal scores the first stays.
@@ -155,7 +168,7 @@ pub fn nearest_probe<'a>(
         .into_iter()
         .enumerate()
         .filter(|(_, (_, probe_room))| room_passes(&list_of, *probe_room, room))
-        .map(|(i, (place, _))| (1.0 / place.distance(at).max(PROBE_LEAST_DISTANCE), i))
+        .map(|(i, (place, _))| (light_probe_score(place, at), i))
         .fold(None, |best: Option<(f32, usize)>, (s, i)| match best {
             Some((b, _)) if b >= s => best,
             _ => Some((s, i)),
@@ -388,6 +401,33 @@ mod tests {
         assert_eq!(nearest_probe(probes, no_lists, Vec3::ZERO, Some(9)), Some(1));
         assert_eq!(nearest_probe(probes, no_lists, Vec3::ZERO, None), Some(0));
         assert_eq!(nearest_probe([], no_lists, Vec3::ZERO, None), None);
+    }
+
+    /// `ObjectNodeLightProbe::Score` (0x0053D445-0x0053D4CB): one over the distance, whatever the direction.
+    #[test]
+    fn light_probe_score_0x0053d3e0_is_one_over_the_distance() {
+        assert_eq!(light_probe_score(Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO), 1.0);
+        assert_eq!(light_probe_score(Vec3::new(0.0, 2.0, 0.0), Vec3::ZERO), 0.5);
+        assert_eq!(light_probe_score(Vec3::new(0.0, 0.0, -4.0), Vec3::ZERO), 0.25);
+        assert_eq!(light_probe_score(Vec3::new(3.0, 4.0, 0.0), Vec3::ZERO), 0.2);
+        assert_eq!(
+            light_probe_score(Vec3::new(4.0, 5.0, 6.0), Vec3::new(1.0, 1.0, 6.0)),
+            0.2
+        );
+    }
+
+    /// `ObjectNodeLightProbe::Score` (0x0053D489-0x0053D49C): only a distance of exactly 0 is divided by in its place
+    /// (1e-5, 0x00AF7D38); a nearer distance than that is divided by as it is, so a probe a hair away outscores one on
+    /// the body and is chosen over it.
+    #[test]
+    fn light_probe_score_0x0053d3e0_only_a_distance_of_zero_takes_the_least() {
+        assert_eq!(light_probe_score(Vec3::ZERO, Vec3::ZERO), 1.0 / PROBE_LEAST_DISTANCE);
+        let hair = Vec3::new(1e-6, 0.0, 0.0);
+        let score = light_probe_score(hair, Vec3::ZERO);
+        assert_eq!(score, 1.0 / hair.distance(Vec3::ZERO));
+        assert!(score > 1.0 / PROBE_LEAST_DISTANCE, "{score}");
+        let probes = [(Vec3::ZERO, None), (hair, None)];
+        assert_eq!(nearest_probe(probes, no_lists, Vec3::ZERO, None), Some(1));
     }
 
     /// A subset a cut set on the model (`SetModelPlace` 0x007CF450) is the one it is shaded by, -1 none; with none set
