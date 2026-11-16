@@ -187,6 +187,10 @@ pub struct SunOf {
 /// 1, or toward [`SHADED_SUN`] where the sun can be occluded (the manager's +0x120, EnvAreaSunlightCanBeOccludedChar)
 /// and the state has a light subset (`LightSubsetOf` 0x004622C0) that is empty or does not start with
 /// [`SUBSET_LETS_SUN_IN`]; then the sun handed on: the direction as given, the colour's rgb times the eased share.
+///
+/// Left: the colour's w, handed on unscaled (0x004624D9): the figures' sun colour is held as rgb alone and the sun
+/// register's w is written as 1 by the caller. And the call from `ChooseForLevel` (0x00464310): a level object has no
+/// light state to ease here, it is lit once by a material holding the whole sun.
 pub fn set_sun_of(
     was: Option<f32>,
     at_once: bool,
@@ -619,7 +623,7 @@ mod tests {
     fn set_sun_of_eases_the_held_share_toward_its_target() {
         let d = Vec3::new(0.0, 0.0, -1.0);
         let c = Vec3::new(1.0, 1.0, 1.0);
-        let shaded = Some(&[][..]);
+        let shaded: Option<&[u32]> = Some(&[]);
         assert_eq!(
             set_sun_of(Some(1.0), false, true, shaded, d, c, 0.1).share,
             1.0 - 0.1 * FADE_RATE
