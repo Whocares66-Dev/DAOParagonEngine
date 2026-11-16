@@ -6796,7 +6796,12 @@ pub fn spawn_area(
         send_module_events(&mut world.0, from_save, &install.0, cache, None); // CALL 0x00605430 at 0x006C7B83
         // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
         if !paragon_core::load_from_savegame(&mut world.0) {
-            warn!("game load: the party's hero is not made (FailLoad 0x23)");
+            // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
+            let failure = world.0.fail_load(paragon_core::mode_effects::FAIL_CHARACTER);
+            warn!(
+                "game load: the party's hero is not made ({})",
+                failure.reason.unwrap_or_default()
+            );
         }
     }
     if let Some(kept_area) = kept_area.and_then(|id| kept.0.get(&id)) {

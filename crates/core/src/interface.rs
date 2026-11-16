@@ -500,6 +500,11 @@ pub struct Interface {
     /// ([`crate::World::mode_request_waits`]): the load is under way from [`crate::World::begin_loading`] until the host's forced
     /// base request ends it.
     pub loading: crate::interface::mode_effects::LoadingFlags,
+    /// The loading state's error code (the dword at +0 of the state `GameModeLoading` +0x130 points to): 0 for none, the
+    /// failure's code once `GameModeLoading::FailLoad` (0x006C5A60) has stored it (0x006C5B3D,
+    /// [`crate::World::fail_load`]); `GameModeLoadingState::Begin` (0x006C50B0) clears it with the state's other fields
+    /// ([`crate::World::begin_loading`]).
+    pub loading_error: i32,
     /// ShowStartMenu's flag on the music object (`[soundmgr+0x120]`+0x94, written at 0x0066A61D): "end-of-game credits",
     /// set to bShowCredits. The credits' start (0x005BBA20) then plays `music/_EndOfGameCredits`, and their end
     /// (0x005BBB00) puts `music/_menu` back and clears it (DAOLib dev/script_commands/game_modes.md). The host's music
@@ -508,6 +513,9 @@ pub struct Interface {
     /// The GUI scene ShowStartMenu's `GameModePregameData` (+4) has the pregame mode push: 62 (the credits) with
     /// bShowCredits, else -1 for none (0x005DD310). The host's pregame mode takes it.
     pub pregame_scene: i32,
+    /// The message box the pregame data (+8) has the pregame mode show as it is entered (`GameModePregame::Enter`
+    /// 0x0064CB50, `ShowPopup` at 0x0064CCC4): a failed load's ([`crate::World::fail_load`]), none otherwise.
+    pub pregame_popup: Option<Popup>,
     /// The save the app last loaded by slot (`CClientExoApp` +0x234 the character, +0x250 the slot, +0x254 the kind), none
     /// loaded as zero and an empty character ([`load_slot`]).
     pub loaded_slot: load_slot::LoadedSlot,
@@ -689,8 +697,11 @@ impl Interface {
     /// screen closes at `World::leave_gui_mode`, so none is finished here; a screen (`GameModeGUI::IsInterruptible`
     /// 0x00718740, while open) and the start menu are interruptible; character creation is while its finished byte is clear
     /// (`GameModeCharGen::IsInterruptible` 0x00719260, [`mode_effects::CharGenMode::is_interruptible`]) and finished once it is set
-    /// (`IsFinished` 0x00719250, [`Self::finish_chargen`]). The loading mode's slots are the
-    /// host's (`World::mode_request_waits`), so a request waits under it until the host takes it. The party picker is finished
+    /// (`IsFinished` 0x00719250, [`Self::finish_chargen`]). The loading mode is finished once
+    /// its state's active byte is clear (`IsFinished` 0x006C51E0, [`mode_effects::LoadingFlags::is_finished`]): the host's
+    /// forced base request ends a load and makes the take itself (`World::switch_mode`), a failed load's cleared byte
+    /// (`World::fail_load`) leaves its pregame request to this gate; its interruptible slot is the host's
+    /// (`World::mode_request_waits`). The party picker is finished
     /// when its +0x98 is set ([`Self::picker_finished`], `IsFinished` 0x0076AAB0).
     pub fn takes_request_now(&self) -> bool {
         self.take_gate(!self.mode_requests.is_empty())
@@ -716,6 +727,7 @@ impl Interface {
             GameMode::Movie => !self.movie.active,
             GameMode::PartyPicker => self.picker_finished, // `IsFinished` 0x0076AAB0: MOV AL, [ECX + 0x98]
             GameMode::CharGen => self.chargen.finished,    // `IsFinished` 0x00719250: MOV AL, [ECX + 0x86]
+            GameMode::Loading => self.loading.is_finished(), // `IsFinished` 0x006C51E0: the state's active byte clear
             _ => false,
         };
         self.game_mode.take_request(finished, interruptible, stack_waiting)
@@ -844,8 +856,10 @@ impl Default for Interface {
             loading_world_map_asked: false,
             loading_lod: false,
             loading: Default::default(),
+            loading_error: 0,
             end_credits_music: false,
             pregame_scene: -1,
+            pregame_popup: None,
             loaded_slot: Default::default(),
             hud: Default::default(),
             hud_closed: false,

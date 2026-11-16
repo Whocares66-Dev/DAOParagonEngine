@@ -5183,7 +5183,12 @@ fn front_end(
             crate::world::level::send_module_events(&mut world.0, false, &install.0, &mut cache, Some(&talks)); // CALL 0x00605430 at 0x006C7B83
             // Step 0xB of the load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER.
             if !paragon_core::load_from_savegame(&mut world.0) {
-                warn!("game load: the party's hero is not made (FailLoad 0x23)");
+                // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
+                let failure = world.0.fail_load(paragon_core::mode_effects::FAIL_CHARACTER);
+                warn!(
+                    "game load: the party's hero is not made ({})",
+                    failure.reason.unwrap_or_default()
+                );
             }
         }
         match request {

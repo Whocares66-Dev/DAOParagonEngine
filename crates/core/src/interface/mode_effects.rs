@@ -57,6 +57,14 @@ impl LoadKind {
         )
     }
 
+    /// Whether `SetLoadKind` (0x006C63F0) ends the load for the kind: 0 (no kind, what `FailLoad` 0x006C5A60 sets) and 1 (the
+    /// arrival point read) take the case at 0x006C64E5, which clears the state's active byte (`MOV byte ptr [EAX + 0x4], 0`
+    /// at 0x006C64EB), so `IsFinished` (0x006C51E0) answers true. Every other kind's case leaves the byte or begins the
+    /// state; a kind above 8 takes no case (the `JA` at 0x006C6405).
+    pub fn ends_load(kind: i32) -> bool {
+        matches!(kind, 0 | 1)
+    }
+
     /// Whether `SetLoadKind` (0x006C63F0) runs `GameModeLoading::BeginFade` (0x006C60F0) for the kind: 6 alone (the CALL at
     /// 0x006C64C4). Its case calls neither `UseWorldMapAsScreen` nor `SetScreen`, so the load's screen stays as the kind
     /// before it chose it.
@@ -231,6 +239,27 @@ pub struct LoadFailure {
     pub reason: Option<&'static str>,
     /// The talk-table string of the message box, 0 for none (the pregame mode then gets none).
     pub string: u32,
+}
+
+impl LoadFailure {
+    /// The message box `FailLoad` builds for the pregame mode's data (0x006C5B51 to 0x006C5BA4): its text the failure's
+    /// string, no input field (`PopupData` +0x138 cleared at 0x006C5B8D), its one button labelled [`FAIL_POPUP_BUTTON`]
+    /// (the string at +0x28) and sending [`FAIL_POPUP_EVENT`] (the callback at +0xC8). None where no string applies (the
+    /// `JZ` at 0x006C5B4F): the data's box is then null. Like the unreadable save's box it has no popups.gda row and no owner.
+    pub fn popup(&self) -> Option<super::Popup> {
+        (self.string != 0).then(|| super::Popup {
+            message: self.string as i32,
+            kind: 0,
+            owner: crate::vm::value::OBJECT_INVALID,
+            input: false,
+            default_input: 0,
+            notice: Some(super::Notice {
+                label: FAIL_POPUP_BUTTON as i32,
+                callback: FAIL_POPUP_EVENT.to_owned(),
+            }),
+            argument: None,
+        })
+    }
 }
 
 /// The failure codes the exe raises.

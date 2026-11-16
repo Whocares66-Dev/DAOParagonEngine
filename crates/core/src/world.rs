@@ -2920,6 +2920,7 @@ impl World {
                 active: true,
                 ..Default::default()
             };
+            self.interface.loading_error = 0; // the state's +0, among the fields `Begin` clears
         }
         // The host's load is made at once, whatever the mode, and what waited on a cut goes with it; the engine's request for
         // 9 would wait for a cut's end on the stack like any other (`Self::switch_mode`), which no host load here does.
@@ -2948,6 +2949,10 @@ impl World {
         use crate::interface::mode_effects::LoadKind;
         self.interface.loading_kind = kind;
         let Some(load_kind) = LoadKind::from_i32(kind) else {
+            // The kinds 0 and 1 end the load: the state's active byte cleared (0x006C64EB), so `IsFinished` answers true.
+            if LoadKind::ends_load(kind) {
+                self.interface.loading.active = false;
+            }
             return false;
         };
         if load_kind.begins_fade() {
@@ -2955,6 +2960,31 @@ impl World {
         }
         self.interface.loading_world_map_asked = LoadKind::uses_world_map_as_screen(kind);
         false
+    }
+
+    /// `GameModeLoading::FailLoad` (0x006C5A60): a load failed with `code` (the game load's, the area list swap's and the
+    /// area transition's routines call it). The box's string is chosen from the kind the mode runs (its slot +0x34,
+    /// `GetLoadKind`, read at 0x006C5AA1 before the kind is cleared) and the code
+    /// ([`crate::interface::mode_effects::fail_load`]); the code is stored as the state's error (0x006C5B3D); the kind is set
+    /// to 0 through slot +0x38 (`SetLoadKind` at 0x006C5B49), which ends the load, so the controller's next update takes
+    /// what waits ([`crate::Interface::takes_request_now`]); and GM_PREGAME (8) is filed unforced (`SetGameMode(8, 0, data)`
+    /// at 0x006C5BD5) with a `GameModePregameData` of scene -1 (0x006C5BC0) and the box, or none where no string applies
+    /// (0x006C5BC3), which the pregame mode shows as it is entered ([`crate::Interface::pregame_popup`]). Nothing switches in
+    /// the call. Answers the failure, whose reason the exe only assigns to a local string it then destroys (0x006C5B22,
+    /// 0x006C5BE2): the host may log it.
+    ///
+    /// The host's: `CClientExoApp::UnloadModule` (0x005D6A50 at 0x006C5B2D) and `DeleteSaveGame` (0x005D4810 at
+    /// 0x006C5B38) are made by its start-over when it sees the pregame mode entered from the game (the world made again,
+    /// its loaded save let go). That start-over makes a new world, and the start menu's host shows no script-side box, so
+    /// the failure's box is asked for here and not yet seen there.
+    pub fn fail_load(&mut self, code: i32) -> crate::interface::mode_effects::LoadFailure {
+        let failure = crate::interface::mode_effects::fail_load(self.interface.loading_kind, code);
+        self.interface.loading_error = code; // MOV dword ptr [EBP], EBX at 0x006C5B3D
+        self.set_load_kind(0); // slot +0x38 with 0, the CALL at 0x006C5B49
+        self.interface.pregame_scene = -1; // the data's +4, 0x006C5BC0
+        self.interface.pregame_popup = failure.popup(); // the data's +8, 0x006C5BC3
+        self.interface.set_game_mode(GameMode::Pregame, false); // CALL 0x005D5E90 at 0x006C5BD5
+        failure
     }
 
     /// A load's routine has ended and the area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0) follow: the routine
@@ -3438,6 +3468,13 @@ impl World {
         // mode's unless its kind is 3 (0x00641EA0).
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface.loading_kind != 3) {
             self.interface.mode_requests.clear();
+        }
+        // `GameModePregame::Enter` (0x0064CB50) shows the box its data holds (+0x88 not null, `ShowPopup` 0x00606BD0 at
+        // 0x0064CCC4): a failed load's (`Self::fail_load`).
+        if mode == GameMode::Pregame
+            && let Some(popup) = self.interface.pregame_popup.take()
+        {
+            self.interface.popups.push(popup);
         }
         // The party picker's constructor clears its finished byte (+0x98).
         if mode == GameMode::PartyPicker {
@@ -5430,6 +5467,221 @@ mod id_pool_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interface::mode_effects::{
+        FAIL_BAD_SAVE, FAIL_CHARACTER, FAIL_LOAD_AREA, FAIL_NO_IFO, FAIL_POPUP_BUTTON, FAIL_POPUP_EVENT, FAIL_VERSION,
+    };
+
+    /// A world in the loading mode, its load of `kind` under way.
+    fn loading(kind: i32) -> World {
+        let mut w = World::default();
+        w.begin_loading(kind);
+        assert_eq!(w.interface.game_mode, GameMode::Loading);
+        assert!(w.interface.loading.active);
+        w
+    }
+
+    /// `GameModeLoading::FailLoad` (0x006C5A60), the jump table at 0x006C5AB5 on the kind read through slot +0x34: the
+    /// kinds 2 and 8 give the string 0x609F6, the kinds 4, 5 and 7 give 0x609F8, the kinds 3 and 6 give none. The codes
+    /// 0x11 and 0x12 keep the kind's string.
+    #[test]
+    fn fail_load_0x006c5a60_takes_the_string_of_the_load_kind() {
+        for (kind, string) in [
+            (2, 0x609F6),
+            (8, 0x609F6),
+            (4, 0x609F8),
+            (5, 0x609F8),
+            (7, 0x609F8),
+            (3, 0),
+            (6, 0),
+        ] {
+            for code in [FAIL_NO_IFO, FAIL_LOAD_AREA] {
+                let mut w = loading(kind);
+                assert_eq!(w.fail_load(code).string, string, "kind {kind} code {code:#x}");
+            }
+        }
+        // A kind outside 2 to 8 (the `JA` at 0x006C5AAC): none.
+        let mut w = World::default();
+        assert_eq!(w.interface.loading_kind, 0);
+        assert_eq!(w.fail_load(FAIL_LOAD_AREA).string, 0);
+    }
+
+    /// `FailLoad` (0x006C5A60), the switch at 0x006C5AEC: the code 0x21 gives the string 0x5B697 (0x006C5B01), the codes
+    /// 0x22 and 0x23 give 0x609F7 (0x006C5B19), whatever the kind gave; a code with no case keeps the kind's.
+    #[test]
+    fn fail_load_0x006c5a60_code_overrides_the_kinds_string() {
+        for kind in [2, 3, 7] {
+            let mut w = loading(kind);
+            assert_eq!(w.fail_load(FAIL_BAD_SAVE).string, crate::LOAD_FAILED_TEXT as u32);
+            assert_eq!(crate::LOAD_FAILED_TEXT, 0x5B697);
+            for code in [FAIL_VERSION, FAIL_CHARACTER] {
+                let mut w = loading(kind);
+                assert_eq!(w.fail_load(code).string, 0x609F7, "kind {kind} code {code:#x}");
+            }
+        }
+        let mut w = loading(7);
+        assert_eq!(
+            w.fail_load(0x13).string,
+            0x609F8,
+            "0x13 has no case: the kind's string stands"
+        );
+        let mut w = loading(2);
+        assert_eq!(
+            w.fail_load(0x24).string,
+            0x609F6,
+            "past the table (the `JA` at 0x006C5AE3)"
+        );
+    }
+
+    /// `FailLoad` (0x006C5A60): the code is stored as the loading state's error (`MOV [EBP], EBX` at 0x006C5B3D), a code
+    /// with no case too.
+    #[test]
+    fn fail_load_0x006c5a60_stores_the_code_as_the_states_error() {
+        for code in [FAIL_NO_IFO, FAIL_BAD_SAVE, FAIL_CHARACTER, 0x13, 99] {
+            let mut w = loading(2);
+            assert_eq!(w.interface.loading_error, 0);
+            w.fail_load(code);
+            assert_eq!(w.interface.loading_error, code);
+        }
+    }
+
+    /// `FailLoad` (0x006C5A60) sets the kind 0 through slot +0x38 (0x006C5B49): `SetLoadKind` (0x006C63F0) stores it
+    /// (0x006C63F8) and its case for 0 clears the state's active byte (0x006C64EB), so `IsFinished` (0x006C51E0) answers
+    /// true.
+    #[test]
+    fn fail_load_0x006c5a60_clears_the_kind_and_finishes_the_load() {
+        let mut w = loading(7);
+        assert!(!w.interface.loading.is_finished());
+        w.fail_load(FAIL_LOAD_AREA);
+        assert_eq!(w.interface.loading_kind, 0);
+        assert!(w.interface.loading.is_finished());
+    }
+
+    /// `FailLoad` (0x006C5A60): `SetGameMode(8, 0, data)` (0x006C5BD5) files GM_PREGAME on the controller's stack, unforced;
+    /// nothing switches inside the call.
+    #[test]
+    fn fail_load_0x006c5a60_files_pregame_unforced_and_switches_nothing() {
+        let mut w = loading(2);
+        w.fail_load(FAIL_BAD_SAVE);
+        assert_eq!(w.interface.game_mode, GameMode::Loading, "filed, not switched");
+        assert_eq!(w.interface.mode_requests.len(), 1);
+        assert_eq!(w.interface.mode_requests[0].mode, GameMode::Pregame);
+        assert!(!w.interface.mode_requests[0].force);
+        assert!(w.interface.popups.is_empty(), "the box is the pregame mode's to show");
+    }
+
+    /// `FailLoad` (0x006C5A60): the pregame data's scene is -1 (`MOV [EAX + 4], EDI` at 0x006C5BC0, EDI -1), so the
+    /// pregame mode pushes none.
+    #[test]
+    fn fail_load_0x006c5a60_gives_the_pregame_data_no_scene() {
+        let mut w = loading(2);
+        w.interface.pregame_scene = 62;
+        w.fail_load(FAIL_VERSION);
+        assert_eq!(w.interface.pregame_scene, -1);
+    }
+
+    /// `FailLoad` (0x006C5A60), 0x006C5B51 to 0x006C5BA4: with a string the data carries a box whose text is the string,
+    /// with no input field (+0x138 cleared at 0x006C5B8D), one button labelled 0x4F76B (0x006C5B85) that sends
+    /// "GUI.DialogBoxClosed" (0x006C5B99). With no string (the `JZ` at 0x006C5B4F) the data's box is null.
+    #[test]
+    fn fail_load_0x006c5a60_builds_the_box_only_for_a_string() {
+        let mut w = loading(2);
+        w.fail_load(FAIL_CHARACTER);
+        let popup = w.interface.pregame_popup.as_ref().expect("a string: a box");
+        assert_eq!(popup.message, 0x609F7);
+        assert!(!popup.input);
+        assert_eq!(popup.argument, None);
+        let button = popup.notice.as_ref().expect("its one button");
+        assert_eq!((button.label, FAIL_POPUP_BUTTON), (0x4F76B, 0x4F76B));
+        assert_eq!(
+            (button.callback.as_str(), FAIL_POPUP_EVENT),
+            ("GUI.DialogBoxClosed", "GUI.DialogBoxClosed")
+        );
+
+        // A save's kind (3) with a code that names no string: no box.
+        let mut w = loading(3);
+        w.fail_load(FAIL_LOAD_AREA);
+        assert_eq!(w.interface.pregame_popup, None);
+    }
+
+    /// The controller's update after a `FailLoad` (0x006C5A60): the loading mode is finished (`IsFinished` 0x006C51E0), so
+    /// `TakeRequest` (0x00640C60) takes the pregame request, and `GameModePregame::Enter` (0x0064CB50) shows the data's box
+    /// (`ShowPopup` at 0x0064CCC4), once; a failure with no string shows none.
+    #[test]
+    fn fail_load_0x006c5a60_pregame_is_taken_at_the_next_update_and_shows_the_box() {
+        let mut w = loading(2);
+        w.fail_load(FAIL_BAD_SAVE);
+        w.tick(w.now);
+        assert_eq!(w.interface.game_mode, GameMode::Pregame);
+        assert_eq!(w.interface.previous_game_mode, GameMode::Loading);
+        let [popup] = w.interface.popups.as_slice() else {
+            panic!("one box shown");
+        };
+        assert_eq!(popup.message, crate::LOAD_FAILED_TEXT);
+        assert_eq!(w.interface.pregame_popup, None, "handed to the GUI system");
+        w.tick(w.now);
+        assert_eq!(w.interface.popups.len(), 1, "shown once");
+
+        let mut w = loading(3);
+        w.fail_load(FAIL_NO_IFO);
+        w.tick(w.now);
+        assert_eq!(w.interface.game_mode, GameMode::Pregame);
+        assert!(w.interface.popups.is_empty());
+    }
+
+    /// `FailLoad` (0x006C5A60) reads the kind (0x006C5AA1) before it clears it (0x006C5B49): the box has the kind's string
+    /// although the kind is 0 when the call returns.
+    #[test]
+    fn fail_load_0x006c5a60_reads_the_kind_before_clearing_it() {
+        let mut w = loading(4);
+        let failure = w.fail_load(FAIL_LOAD_AREA);
+        assert_eq!(w.interface.loading_kind, 0);
+        assert_eq!(failure.string, 0x609F8);
+        assert_eq!(w.interface.pregame_popup.as_ref().map(|p| p.message), Some(0x609F8));
+    }
+
+    /// `GameModeLoadingState::Begin` (0x006C50B0) after a `FailLoad` (0x006C5A60): the state's active byte is clear, so the
+    /// begin clears its fields, the error code (+0) `FailLoad` stored among them.
+    #[test]
+    fn fail_load_0x006c5a60_error_is_cleared_by_the_next_loads_begin() {
+        let mut w = loading(2);
+        w.fail_load(FAIL_CHARACTER);
+        assert_eq!(w.interface.loading_error, FAIL_CHARACTER);
+        w.begin_loading(2);
+        assert_eq!(w.interface.loading_error, 0);
+        assert!(w.interface.loading.active);
+        assert_eq!(w.interface.loading_kind, 2);
+    }
+
+    /// `SetLoadKind` (0x006C63F0) as `FailLoad` (0x006C5A60) relies on it: only the kinds 0 and 1 take the case at
+    /// 0x006C64E5 that clears the active byte; a kind above 8 takes none (the `JA` at 0x006C6405) and 6 only begins the
+    /// fade (0x006C64C4), each leaving a load under way.
+    #[test]
+    fn set_load_kind_0x006c63f0_only_the_kinds_0_and_1_end_the_load() {
+        for (kind, ends) in [(0, true), (1, true), (6, false), (9, false), (100, false)] {
+            let mut w = loading(2);
+            w.set_load_kind(kind);
+            assert_eq!(w.interface.loading_kind, kind);
+            assert_eq!(w.interface.loading.is_finished(), ends, "kind {kind}");
+        }
+    }
+
+    /// `GameModeController::TakeRequest` (0x00640C60) under a load that has not failed: `IsFinished` (0x006C51E0) answers
+    /// false, so a request filed during the load waits through the controller's updates; `FailLoad` (0x006C5A60) is what
+    /// lets its own request, and one filed before it, be taken, first in first out.
+    #[test]
+    fn fail_load_0x006c5a60_requests_wait_until_the_load_fails() {
+        let mut w = loading(2);
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.tick(w.now);
+        assert_eq!(
+            w.interface.game_mode,
+            GameMode::Loading,
+            "the load under way takes none"
+        );
+        w.fail_load(FAIL_NO_IFO);
+        w.tick(w.now);
+        assert_eq!(w.interface.game_mode, GameMode::Movie, "the older request first");
+    }
 
     /// `ScriptBackend::ForScript_SetLocalInt` (0x00703DB0) with the flag set: the value is stored at +0xC (0x00703DCE) and
     /// the changed byte (+0x10) is set (0x00703DD3), so `WriteToSave` writes the variable. An existing value is overwritten.
