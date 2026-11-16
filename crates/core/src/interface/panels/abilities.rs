@@ -104,6 +104,28 @@ mod tests {
         assert_eq!(tree.get("GUI.AbilityScene"), Some(SKILL.to_string()));
     }
 
+    /// The show gives the scene the file `abilities` (0xB1A0B0, pushed at 0x0072FBD6 and set at 0x0072FBFA) before the
+    /// common show: the Skills scene plays the movie the spells' scene plays, and no `skills` movie.
+    #[test]
+    fn gui_skills_on_show_0x0072fbb0_gives_the_scene_the_abilities_file() {
+        use crate::interface::scenes::{def, of_movie};
+        assert_eq!(def(Screen::Skills).movie, "abilities");
+        assert_eq!(def(Screen::Skills).movie, def(Screen::SpellsTalents).movie);
+        assert_eq!(of_movie("skills"), Screen::None);
+    }
+
+    /// The show ends in the common `GUIScene::OnShow` (0x00A55820 at 0x0072FC32): the Skills screen is the one up, an
+    /// abilities screen, and the list it reads is there from the show on; no other screen reads `GUI.AbilityScene`.
+    #[test]
+    fn gui_skills_on_show_0x0072fbb0_shows_the_scene() {
+        let mut tree = Tree::default();
+        assert_eq!(get(&tree, "GUI.AbilityScene"), None);
+        tree.show_screen(Screen::Skills);
+        assert_eq!(tree.screen, Screen::Skills);
+        assert!(tree.abilities_up());
+        assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SKILL.to_string()));
+    }
+
     /// Skills' show writes its 3 with no test of the creature the party has selected, unlike SpellsTalents' (0x0072FF10,
     /// `ClassHasMana`): a mage, a warrior or no creature at all all read the skills.
     #[test]
