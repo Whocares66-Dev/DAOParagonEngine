@@ -2810,6 +2810,50 @@ mod tests {
         assert_eq!(seek_substeps(0.0, 0.01), [0.0]);
     }
 
+    /// 0x007D8FC7..0x007D8FDF, 0x007D9008: of the accepted hits the highest gives the height (`best < h` keeps the larger).
+    #[test]
+    fn trace_ground_height_0x007d8eb0_takes_the_highest_accepted_hit() {
+        assert_eq!(
+            trace_ground_height(&[(1.0, false), (3.0, false), (2.0, false)]),
+            Some(3.0)
+        );
+        assert_eq!(
+            trace_ground_height(&[(-4.0, false)]),
+            Some(-4.0),
+            "a single hit below zero"
+        );
+    }
+
+    /// 0x007D8F9F..0x007D8FA7: a hit with the ignore flag (bit 24 of its flags) is skipped, even the highest.
+    #[test]
+    fn trace_ground_height_0x007d8eb0_skips_an_ignored_hit_even_the_highest() {
+        assert_eq!(trace_ground_height(&[(9.0, true), (2.0, false)]), Some(2.0));
+        assert_eq!(
+            trace_ground_height(&[(2.0, false), (9.0, true), (1.0, false)]),
+            Some(2.0)
+        );
+    }
+
+    /// 0x007D8FFA..0x007D8FFF: with no hit, or only ignored ones, the found byte stays 0: no height.
+    #[test]
+    fn trace_ground_height_0x007d8eb0_gives_none_without_an_accepted_hit() {
+        assert_eq!(trace_ground_height(&[]), None);
+        assert_eq!(trace_ground_height(&[(5.0, true), (6.0, true)]), None);
+    }
+
+    /// The loop over the hits (0x007D8F86..0x007D8FF8): wherever the highest accepted hit comes, it wins, and hits of
+    /// equal height give that height.
+    #[test]
+    fn trace_ground_height_0x007d8eb0_does_not_depend_on_the_hits_order() {
+        let hits = [(1.0, false), (4.0, false), (7.0, true), (2.5, false)];
+        for k in 0..hits.len() {
+            let mut turned = hits;
+            turned.rotate_left(k);
+            assert_eq!(trace_ground_height(&turned), Some(4.0), "{turned:?}");
+        }
+        assert_eq!(trace_ground_height(&[(2.0, false), (2.0, false)]), Some(2.0));
+    }
+
     fn slope_vertex(time: f32, value: f32, transition: u8) -> Vertex {
         Vertex {
             time,

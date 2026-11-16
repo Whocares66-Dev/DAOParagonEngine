@@ -2733,6 +2733,41 @@ mod tests {
         g
     }
 
+    /// Fixture: a box's centre height for the ground trace tests.
+    const BOX_HIGH: f32 = 5.0;
+    /// Fixture: a lower box's centre height.
+    const BOX_LOW: f32 = 1.0;
+
+    /// `Actor::TraceGroundHeight` (0x007D8EB0, `GetPhysicsScene` null, JNZ at 0x007D8EF1): a scene with nothing in it gives no
+    /// height.
+    #[test]
+    fn trace_ground_height_0x007d8eb0_an_empty_scene_gives_none() {
+        assert_eq!(scene(&[]).trace_ground_height([0.0, 0.0, 0.0], 2.0), None);
+        assert_eq!(Ground::empty().trace_ground_height([0.0, 0.0, 0.0], 100.0), None);
+    }
+
+    /// 0x007D8F2D..0x007D8F54: the ray starts `range` above the point, at its x and y, and goes straight down under mask
+    /// 0x24: a box above the start is not met, one below it is, at its top; the highest of two is the height; a box off to
+    /// the side is not met.
+    #[test]
+    fn trace_ground_height_0x007d8eb0_casts_down_from_range_above_the_point() {
+        let g = boxes_at(&[(OWNER, [0.0, 0.0, BOX_HIGH])]);
+        let top = BOX_HIGH + HALF_EXTENT;
+        assert_eq!(
+            g.trace_ground_height([0.0, 0.0, 0.0], 2.0),
+            None,
+            "the box is above the start"
+        );
+        let met = g
+            .trace_ground_height([0.0, 0.0, 0.0], 10.0)
+            .expect("the box below the start");
+        assert!((met - top).abs() < 1e-3, "{met}");
+        assert_eq!(g.trace_ground_height([3.0, 0.0, 0.0], 10.0), None, "beside the box");
+        let two = boxes_at(&[(OWNER, [0.0, 0.0, BOX_HIGH]), (OWNER + 1, [0.0, 0.0, BOX_LOW])]);
+        let highest = two.trace_ground_height([0.0, 0.0, 0.0], 10.0).expect("both below");
+        assert!((highest - top).abs() < 1e-3, "{highest}");
+    }
+
     /// Fixture: the sound query's mask (`SoundOcclusionCache::Query` pushes 0x1024 at 0x00A2C847).
     const SOUND_QUERY_MASK: u32 = 0x1024;
 
