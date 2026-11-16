@@ -194,8 +194,8 @@ impl ActionKeys {
     /// `TakeKey` (0x00893BA0): no key takes nothing (its test of the word, answering the empty name). Else every action in
     /// table order, slot 0 then 1, that holds the key has it set to none (`GroupedInputs::SetKey`, so its changed bit is
     /// set), and the last of them is answered: the action whose name `SetKey`'s report gives (the name copied at
-    /// 0x00893CF2). Left: the observers' notify (vtable +0x24 on the mappings, 0x00893CB2): the interface reads the keys as
-    /// they are.
+    /// 0x00893CF2). Left: the observers' notify (vtable +0x24 on the mappings' +0x58, 0x00893D26): the interface reads the
+    /// keys as they are.
     fn take_key(&mut self, key: InputWord) -> Option<Action> {
         if key.is_none() {
             return None;
@@ -1967,6 +1967,105 @@ mod tests {
             written,
             "nothing the file lacks, nothing changed"
         );
+    }
+
+    /// `TakeKey` 0x00893BA0: no key (the word 0, the test at 0x00893BF4) takes nothing: setting a slot to none leaves
+    /// every other action's key, and marks only that slot changed; the report names no action.
+    #[test]
+    fn take_key_0x00893ba0_no_key_takes_nothing() {
+        let mut keys = ActionKeys::default();
+        let j = InputWord::key(J);
+        assert!(keys.set_key(Action::SwapWeaponSets, 0, j).is_some());
+        let cleared = keys.save_to_config("");
+        assert_eq!(
+            keys.set_key(Action::ToggleJournal, 0, InputWord::NONE),
+            Some(Report::Remapped)
+        );
+        assert_eq!(keys.get(Action::SwapWeaponSets, 0), j);
+        let written = keys.save_to_config(&cleared);
+        assert_eq!(ini_value(&written, INI_SECTION, "ToggleJournal_0"), Some(UNASSIGNED));
+        assert_eq!(
+            written,
+            write_ini_value(&cleared, INI_SECTION, "ToggleJournal_0", UNASSIGNED),
+            "nothing else written"
+        );
+    }
+
+    /// `TakeKey` 0x00893BA0: the key is set to none in whichever action's slot held it (0x00893CB2), the second slot as
+    /// well as the first, and the action that lost it is answered (0x00893CF2).
+    #[test]
+    fn take_key_0x00893ba0_takes_the_key_from_the_slot_that_held_it() {
+        let j = InputWord::key(J);
+        for slot in 0..2 {
+            let mut keys = ActionKeys::default();
+            assert!(keys.set_key(Action::SwapWeaponSets, slot, j).is_some());
+            assert_eq!(
+                keys.set_key(Action::ToggleJournal, 0, j),
+                Some(Report::Cleared(Action::SwapWeaponSets)),
+                "slot {slot}"
+            );
+            assert_eq!(keys.get(Action::SwapWeaponSets, slot), InputWord::NONE, "slot {slot}");
+            assert_eq!(keys.get(Action::ToggleJournal, 0), j);
+        }
+    }
+
+    /// `TakeKey` 0x00893BA0: only a slot holding the very word is taken (the whole word compared at 0x00893C7B): the same
+    /// key with other modifiers, and another key, stay.
+    #[test]
+    fn take_key_0x00893ba0_leaves_other_words() {
+        let mut keys = ActionKeys::default();
+        let j = InputWord::key(J);
+        let shift_j = j.with(Modifiers::SHIFT);
+        let f1 = InputWord::key(F1);
+        assert!(keys.set_key(Action::SwapWeaponSets, 0, shift_j).is_some());
+        assert!(keys.set_key(Action::SwapWeaponSets, 1, f1).is_some());
+        assert_eq!(keys.set_key(Action::ToggleJournal, 0, j), Some(Report::Remapped));
+        assert_eq!(keys.get(Action::SwapWeaponSets, 0), shift_j);
+        assert_eq!(keys.get(Action::SwapWeaponSets, 1), f1);
+    }
+
+    /// `TakeKey` 0x00893BA0: a slot the key is taken from is marked changed (`GroupedInputs::SetKey` 0x00893A40, +0x138
+    /// `|= 1 << slot`), so `SaveToConfig` 0x00895980 writes it unassigned; the slot it was not taken from is not written.
+    #[test]
+    fn take_key_0x00893ba0_marks_the_taken_slot_changed() {
+        let mut keys = ActionKeys::default();
+        let j = InputWord::key(J);
+        let f1 = InputWord::key(F1);
+        assert!(keys.set_key(Action::SwapWeaponSets, 0, f1).is_some());
+        assert!(keys.set_key(Action::SwapWeaponSets, 1, j).is_some());
+        let cleared = keys.save_to_config("");
+        assert!(keys.set_key(Action::ToggleJournal, 0, j).is_some());
+        let written = keys.save_to_config(&cleared);
+        assert_eq!(ini_value(&written, INI_SECTION, "SwapWeaponSets_1"), Some(UNASSIGNED));
+        assert_eq!(
+            ini_value(&written, INI_SECTION, "SwapWeaponSets_0"),
+            ini_value(&cleared, INI_SECTION, "SwapWeaponSets_0"),
+            "not taken, not written again"
+        );
+        assert_eq!(
+            ini_value(&written, INI_SECTION, "ToggleJournal_0"),
+            Some("Keyboard::Button_J")
+        );
+    }
+
+    /// `TakeKey` 0x00893BA0: the answer is the action that held the key (`GetName`, 0x00893CF2), or the empty name when
+    /// none did; `LoadFromConfig` 0x00895580 takes the file's key from its holder the same way.
+    #[test]
+    fn take_key_0x00893ba0_answers_the_action_that_held_it() {
+        let mut keys = ActionKeys::default();
+        let j = InputWord::key(J);
+        assert_eq!(
+            keys.set_key(Action::SwapWeaponSets, 0, j),
+            Some(Report::Remapped),
+            "no holder"
+        );
+        assert_eq!(
+            keys.set_key(Action::ToggleJournal, 1, j),
+            Some(Report::Cleared(Action::SwapWeaponSets))
+        );
+        keys.load_from_config("[Key Bindings]\nSwapWeaponSets_1=Keyboard::Button_J\n");
+        assert_eq!(keys.get(Action::ToggleJournal, 1), InputWord::NONE);
+        assert_eq!(keys.get(Action::SwapWeaponSets, 1), j);
     }
 
     /// `ResetKeys` 0x006EA9F0 then `LoadFromConfig` 0x00895580: a keymap row's key goes over the default's, the debug
