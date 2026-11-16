@@ -1305,6 +1305,18 @@ impl Camera {
     /// yaw, `SetTarget` 0x007EE840 having told a new creature from a switch of control): the yaw behind its `facing` (radians about z), the pitch
     /// lerp(45, the close pitch, the setting's normalised zoom), no pan; the zoom kept. `tall` is the creature's height,
     /// `members` the active party with each one's selection (`CollectActivePartyMembers` 0x00770E80, [`collect_active_party_members`]).
+    ///
+    /// This is `CameraControllerExplore::ResetBehind` (0x00770FF0): after the yaw, the pitch and the pan it clears the
+    /// pull-in (`SetCollisionMode(0, true)`, 0x00771010), and in the tactical view (+0x90 is 1) it gives the party's
+    /// height (+0xE8) one step of [`RESET_HEIGHT_STEP`] with the active party, which puts it on the party's; out of the
+    /// tactical view, or with no member, the height stays as it was. Its `UpdateRoofFade(true)` (0x00771019) is the
+    /// host's, which has the camera's place for the test ([`RoofFade::update`] with its `reset`).
+    ///
+    /// Left: the mode 0 that `SetCollisionMode` stores in the rig's +0x30 (0x006C2899), [`Camera::collision_mode`]. The
+    /// pull-in reads the mode only after the explore update has written its own ([`Camera::update_collision_mode`], the
+    /// CALL at 0x0077151E, in [`Camera::zoom_frame`]); in the modes where the rig updates without the controller
+    /// (`GameMode::UpdateCamera` 0x006942C0) Paragon runs no pull-in, and the exe's, with the pull just cleared and mode 0
+    /// casting nothing, leaves the pull at 0 as well.
     pub fn target_entered(&mut self, facing: f32, tall: f32, members: &[(Vec3, bool)]) {
         let forward = [-facing.sin(), facing.cos()];
         self.yaw = (-forward[1]).atan2(-forward[0]);
@@ -1322,8 +1334,6 @@ impl Camera {
         // `BeginFocusEase` 0x007707D0 clears them, for a far target).
         self.clear_pull_in();
         self.placed = None;
-        // `SetCollisionMode(0, true)` (0x00771010): its clear is the call above; the mode it writes is not kept here, as
-        // the pull-in runs only after the explore update has written its own (`UpdateCollisionMode`, 0x0077151E).
         // The explore reset passes a step of 65505 s to the party's height with the active party (0x00771027..0x00771041):
         // it snaps to the party's, and only in the tactical view: the view flag (+0x90) not 1 skips the call (JNZ
         // 0x00771025), the height (+0xE8) staying as it was, as it does with no members.
@@ -7949,7 +7959,9 @@ mod tests {
     #[test]
     fn reset_behind_0x00770ff0_snaps_the_party_height_in_the_tactical_view() {
         let party = [(Vec3::new(0.0, 0.0, 10.0), true), (Vec3::new(2.0, 0.0, 4.0), false)];
-        let goal = party_height(&party).unwrap();
+        // The members' mean, 7, is over the highest's 10 less the margin ([`PARTY_MARGIN`], about 3.54).
+        let goal = 7.0;
+        assert_eq!(party_height(&party), Some(goal));
         let mut cam = Camera {
             tactical_view: true,
             party_z: Some(3.0),
