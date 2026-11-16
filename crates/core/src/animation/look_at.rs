@@ -3161,6 +3161,51 @@ mod look_at_tests {
         p.turn.conjugate() * ((p.hooks[0].2 * model_eye_rotation()) * parts.head.current().conjugate())
     }
 
+    /// LookAt::GetModelEyePlacementThiscall 0x006CAAD0: the look-at it is called on (ECX, pushed at 0x006CAAE9) is the config the
+    /// offset reads: with its body on and with clips, hook 5 gives no turn; with the body off, the turned offset.
+    #[test]
+    fn look_at_get_model_eye_placement_thiscall_0x006caad0_the_look_at_is_the_config() {
+        let p = eye_pose(5);
+        let body = Which::Body as usize;
+        let mut on = Parts::new(PartConfig::shipped(), [None, None, Some(CLIP_SECONDS)]);
+        on.switches.primary[body] = true;
+        let mut off = on;
+        off.switches.primary[body] = false;
+        let up =
+            |parts: &Parts| object_eye_placement(Some(&p), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), Some(parts), None).up;
+        assert_eq!(up(&on), Some(Quat::IDENTITY));
+        assert_eq!(up(&off), Some(eye_offset(&p, &off)));
+        assert_ne!(up(&off), Some(Quat::IDENTITY));
+    }
+
+    /// LookAt::GetModelEyePlacementThiscall 0x006CAAD0: its answer is GetModelEyePlacement's for the same arguments (0x006CAAEA), as
+    /// GetObjectEyePlacement (0x006CABF0) takes it where the model gives one.
+    #[test]
+    fn look_at_get_model_eye_placement_thiscall_0x006caad0_answers_what_the_model_gives() {
+        let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+        let facing = Vec3::new(0.0, 1.0, 0.0);
+        let place = Vec3::new(9.0, 9.0, 9.0);
+        for (p, aim) in [
+            (eye_pose(5), None),
+            (eye_pose(6), None),
+            (eye_pose(1), Some(AimInfo { hook: 1, point: None })),
+            (
+                eye_pose(5),
+                Some(AimInfo {
+                    hook: 5,
+                    point: Some(Vec3::new(4.0, 5.0, 6.0)),
+                }),
+            ),
+        ] {
+            let model = model_eye_placement(Some(&p), Some(&parts), aim.as_ref()).unwrap();
+            assert_eq!(
+                object_eye_placement(Some(&p), place, facing, Some(&parts), aim.as_ref()),
+                model
+            );
+        }
+        assert_eq!(model_eye_placement(Some(&eye_pose(2)), Some(&parts), None), None);
+    }
+
     /// LookAt::GetModelEyePlacement 0x006CA450: an aim point is the whole answer, place only, with or without a model (0x006CA463).
     #[test]
     fn look_at_get_model_eye_placement_0x006ca450_an_aim_point_is_the_place_alone() {
