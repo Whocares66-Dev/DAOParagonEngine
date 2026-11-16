@@ -355,6 +355,75 @@ mod tests {
         }
     }
 
+    /// `AreaObjectsIterator::IsCandidate` (0x007C4C90): an object is offered exactly when the iterator's own rule (its
+    /// +0x8 slot, called at 0x007C4C98) accepts it, its answer unchanged. A creature without an action, an object with
+    /// an action, and a creature with one: each rule offers its own set and no other.
+    #[test]
+    fn is_candidate_0x007c4c90_offers_exactly_what_the_iterators_rule_accepts() {
+        let bare_creature = Candidate {
+            has_primary_action: false,
+            ..creature(1, 100)
+        };
+        let usable = Candidate {
+            is_creature: false,
+            ..creature(2, 200)
+        };
+        let acting_creature = creature(3, 300);
+        let cs = [bare_creature, usable, acting_creature];
+        let offered = |rule: TargetRule| {
+            let mut seen: Vec<u32> = Vec::new();
+            let mut at = None;
+            for _ in 0..cs.len() {
+                at = step_sorted_target(&cs, rule, at, 1);
+                if let Some(id) = at {
+                    if !seen.contains(&id) {
+                        seen.push(id);
+                    }
+                }
+            }
+            seen
+        };
+        assert_eq!(offered(TargetRule::Creature), vec![1, 3]);
+        assert_eq!(offered(TargetRule::Hostile), vec![2, 3]);
+        assert_eq!(offered(TargetRule::Usable), vec![2]);
+        for rule in [TargetRule::Creature, TargetRule::Hostile, TargetRule::Usable] {
+            for c in &cs {
+                assert_eq!(offered(rule).contains(&c.id), c.accepts(rule), "{rule:?} {}", c.id);
+            }
+        }
+    }
+
+    /// The rule's shared tail is part of its answer: an object failing it is not offered by any rule.
+    #[test]
+    fn is_candidate_0x007c4c90_rejects_what_fails_the_rules_shared_tail() {
+        let far = Candidate {
+            distance_to_camera: TARGET_RADIUS + 1.0,
+            ..creature(1, 100)
+        };
+        let hidden = Candidate {
+            flag_23c: false,
+            ..creature(2, 200)
+        };
+        let inactive = Candidate {
+            selectable: false,
+            ..creature(3, 300)
+        };
+        let off_screen = Candidate {
+            on_screen: false,
+            ..creature(4, 400)
+        };
+        let edge = Candidate {
+            distance_to_camera: TARGET_RADIUS,
+            ..creature(5, 500)
+        };
+        let cs = [far, hidden, inactive, off_screen, edge];
+        for rule in [TargetRule::Creature, TargetRule::Hostile] {
+            assert_eq!(step_sorted_target(&cs, rule, None, 1), Some(5));
+            assert_eq!(step_sorted_target(&cs, rule, Some(5), -1), Some(5));
+        }
+        assert_eq!(step_sorted_target(&cs, TargetRule::Usable, None, 1), None);
+    }
+
     /// Tab goes left to right across the screen and stops at the ends (0x007C52C0 clamps, it does not wrap).
     #[test]
     fn the_step_walks_screen_order_and_stops_at_the_ends() {
