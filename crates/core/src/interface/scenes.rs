@@ -267,6 +267,17 @@ mod tests {
         }
     }
 
+    /// `GUICharacterRecord::Close` (0x0073BF30) ends in `GUIScene::Close` (the JMP to 0x00A55910 at 0x0073BF53): the record, a
+    /// book scene, is closed at once through `CloseScreen`, gives no world drawing back and turns the book's back off.
+    #[test]
+    fn gui_character_record_close_0x0073bf30_ends_in_the_scenes_close_of_a_book_scene() {
+        assert!(def(Screen::CharacterRecord).book);
+        let close = gui_scene_close(SCENE_B_BOOK);
+        assert_eq!(close.leave, SceneLeave::CloseScreen);
+        assert!(!close.world_on);
+        assert!(close.book_back_off);
+    }
+
     /// A scene whose b has bit 4 (the test at 0x00A55934) is not closed: its movie plays its Outro (GUI system slot
     /// 0x144, 0x00A5594F). Loading (5), the saving screen (6) and the fade screen (4) go so.
     #[test]
