@@ -8607,6 +8607,59 @@ mod conversation_end_plot_guid_tests {
         let c = Conversation::parse(&file(&[(b"ROOT", 4, root)], &data)).expect("a conversation");
         assert_eq!(c.end.script, "");
     }
+
+    /// The end plot flag in an action struct (`PUSH 0x300d` at 0x007EF1CD, ConversationFile::EndPlotFlag 0x007EF190).
+    const END_PLOT_FLAG: u32 = 0x300D;
+
+    /// A conversation whose root holds a ConversationEnd struct with the plot flag set to `flag`.
+    fn with_end_flag(flag: i32) -> Conversation {
+        let root: &[Field] = &[(CONVERSATION_END, 1 | (STRUCT << 16), 0)];
+        let end: &[Field] = &[(END_PLOT_FLAG, S32, 0)];
+        Conversation::parse(&file(&[(b"ROOT", 4, root), (b"END ", 4, end)], &flag.to_le_bytes()))
+            .expect("a conversation")
+    }
+
+    /// EndPlotFlag 0x007EF1CD-0x007EF1F8: the end struct's 0x300D field, read as a dword, is the end action's flag.
+    #[test]
+    fn end_plot_flag_0x007ef190_the_end_structs_flag_is_the_end_flag() {
+        assert_eq!(with_end_flag(7).end.flag, 7);
+    }
+
+    /// EndPlotFlag 0x007EF1CB: with no ConversationEnd struct at the root the flag is 0 (0x007EF201).
+    #[test]
+    fn end_plot_flag_0x007ef190_no_end_struct_gives_flag_zero() {
+        let none: &[Field] = &[];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, none)], &[0; 4])).expect("a conversation");
+        assert_eq!(c.end.flag, 0);
+    }
+
+    /// EndPlotFlag 0x007EF1DB: an end struct without the flag field reads the default, 0; the struct is still read (its
+    /// script is there).
+    #[test]
+    fn end_plot_flag_0x007ef190_an_end_struct_without_the_field_gives_flag_zero() {
+        let root: &[Field] = &[(CONVERSATION_END, 1 | (STRUCT << 16), 0)];
+        let end: &[Field] = &[(SCRIPT, STRING, 0)];
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(text("den200_end"));
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root), (b"END ", 4, end)], &data)).expect("a conversation");
+        assert_eq!(c.end.script, "den200_end");
+        assert_eq!(c.end.flag, 0);
+    }
+
+    /// EndPlotFlag 0x007EF1D2 looks the flag up in the struct GetStructField gave (0x007EF1C1): a flag field on the root
+    /// itself, with no ConversationEnd struct, is not the end flag.
+    #[test]
+    fn end_plot_flag_0x007ef190_a_flag_on_the_root_is_not_the_end_flag() {
+        let root: &[Field] = &[(END_PLOT_FLAG, S32, 0)];
+        let c = Conversation::parse(&file(&[(b"ROOT", 4, root)], &9i32.to_le_bytes())).expect("a conversation");
+        assert_eq!(c.end.flag, 0);
+    }
+
+    /// EndPlotFlag 0x007EF1F8-0x007EF200: ReadDword's whole 32-bit value is returned, so a flag past 16 bits is kept.
+    #[test]
+    fn end_plot_flag_0x007ef190_the_whole_dword_is_kept() {
+        assert_eq!(with_end_flag(0x0001_0005).end.flag, 0x0001_0005);
+    }
 }
 
 #[cfg(test)]
