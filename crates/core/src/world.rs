@@ -12208,6 +12208,73 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(w.objects.len(), count);
     }
+
+    /// `CClientExoApp::GetPlaceableById` (0x005D5B40) as its callers read it: the object `World::get` finds, kept only when
+    /// its type byte is the placeable's (0x005D5B6F against 0x00B59400).
+    fn placeable_by_id(w: &World, id: u32) -> Option<&Object> {
+        w.get(id).filter(|o| o.kind == ObjectType::Placeable)
+    }
+
+    /// 0x005D5B40: an id naming a placeable gives that placeable itself (slot +0x24 at 0x005D5B7C, the `CCPlaceable` cast,
+    /// answers the object). The type byte it compares, 10 (0x00B59400), is `OBJECT_TYPE_PLACEABLE`'s bit 1 << (10 - 1),
+    /// as the module's 3 and an area's 4 are 4 and 8.
+    #[test]
+    fn get_placeable_by_id_0x005d5b40_gives_the_placeable_the_id_names() {
+        assert_eq!(ObjectType::Placeable.bit(), 1 << (10 - 1));
+        assert_eq!(ObjectType::Module.bit(), 1 << (3 - 1));
+        assert_eq!(ObjectType::Area.bit(), 1 << (4 - 1));
+        let mut w = World::default();
+        let p = w.add(
+            ObjectType::Placeable,
+            "chest",
+            "chest",
+            OBJECT_INVALID,
+            Vec3::new(1.0, 2.0, 3.0),
+        );
+        let found = placeable_by_id(&w, p).expect("a placeable the world holds");
+        assert_eq!(
+            (found.id, found.kind, found.tag.as_str()),
+            (p, ObjectType::Placeable, "chest")
+        );
+        assert_eq!(found.position, Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    /// 0x005D5B40: an id the world does not hold gives null (`GetGameObject` fails, `JNZ` at 0x005D5B63, EAX cleared at
+    /// 0x005D5B82); OBJECT_INVALID and 0 too.
+    #[test]
+    fn get_placeable_by_id_0x005d5b40_gives_nothing_for_an_id_not_held() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "chest", "chest", OBJECT_INVALID, Vec3::ZERO);
+        for id in [0x0012_3456, OBJECT_INVALID, 0, p + 1000] {
+            assert!(placeable_by_id(&w, id).is_none(), "id {id:#x}");
+        }
+    }
+
+    /// 0x005D5B40: any object whose type byte is not the placeable's gives null (the `JNZ` at 0x005D5B75): the module, an
+    /// area and the party, which `GetGameObjectById` (0x005D5840) does find, as much as any `CCObject` of another kind.
+    #[test]
+    fn get_placeable_by_id_0x005d5b40_gives_nothing_for_another_kind() {
+        let mut w = World::default();
+        for kind in [
+            ObjectType::Module,
+            ObjectType::Area,
+            ObjectType::Party,
+            ObjectType::Store,
+            ObjectType::Creature,
+            ObjectType::Item,
+            ObjectType::Trigger,
+            ObjectType::Waypoint,
+            ObjectType::Sound,
+            ObjectType::Projectile,
+            ObjectType::AreaOfEffect,
+            ObjectType::Map,
+            ObjectType::MapPatch,
+        ] {
+            let id = w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO);
+            assert!(w.get(id).is_some(), "{kind:?} is a game object");
+            assert!(placeable_by_id(&w, id).is_none(), "{kind:?} is no placeable");
+        }
+    }
 }
 
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.
