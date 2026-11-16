@@ -1958,14 +1958,23 @@ mod parameter_tests {
         }
     }
 
-    /// ApplyParamDefaults (0x005028C0): the object's value wins where it has one of the pass parameter's kind; a value of
-    /// another kind is another table, so the definition's holds.
+    /// ApplyParamDefaults (0x005028C0): a parameter the object has in the table of its kind (HasFloatParameter 0x004FF3F0,
+    /// HasVector4Parameter 0x004FF370) is set to nothing (0x0050299E, 0x005029FA): the object's value is kept.
     #[test]
-    fn an_objects_value_beats_the_definitions_by_kind() {
+    fn apply_param_defaults_0x005028c0_an_objects_own_value_of_the_kind_is_kept() {
         let pass = [pass("mml_fA", "Float", "0.5"), pass("mml_vB", "Vector4f", "0 0 0 0")];
-        let given = [object("mml_fA", "Float", "2"), object("mml_vB", "Float", "7")];
+        let given = [object("mml_fA", "Float", "2"), object("mml_vB", "Vector4f", "1 2 3 4")];
         let values = parameter_values(&pass, &given, &[]);
         assert_eq!(values["mml_fa"], "2");
+        assert_eq!(values["mml_vb"], "1 2 3 4");
+    }
+
+    /// ApplyParamDefaults (0x005028C0) asks only the table of the parameter's own kind: an object's value of another kind
+    /// under the same name is another table's, so the definition's unset value is set (0x005015D0 for a Vector4f).
+    #[test]
+    fn apply_param_defaults_0x005028c0_a_value_of_another_kind_does_not_count() {
+        let pass = [pass("mml_vB", "Vector4f", "0 0 0 0")];
+        let values = parameter_values(&pass, &[object("mml_vB", "Float", "7")], &[]);
         assert_eq!(values["mml_vb"], "0 0 0 0");
     }
 
