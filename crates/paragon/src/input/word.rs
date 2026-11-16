@@ -158,4 +158,68 @@ mod tests {
         assert_eq!(scancode(KeyCode::PageDown), Some(0xD1));
         assert_eq!(mouse_code(MouseButton::Middle), Some(0x0E));
     }
+
+    fn down(keys: &[KeyCode]) -> ButtonInput<KeyCode> {
+        let mut input = ButtonInput::<KeyCode>::default();
+        for &k in keys {
+            input.press(k);
+        }
+        input
+    }
+
+    #[test]
+    fn no_modifier_down_is_none() {
+        assert_eq!(held(&down(&[])), Modifiers::NONE);
+    }
+
+    #[test]
+    fn either_shift_is_shift() {
+        assert_eq!(held(&down(&[KeyCode::ShiftLeft])), Modifiers::SHIFT);
+        assert_eq!(held(&down(&[KeyCode::ShiftRight])), Modifiers::SHIFT);
+        assert_eq!(scancode(KeyCode::ShiftLeft), Some(0x2A));
+        assert_eq!(scancode(KeyCode::ShiftRight), Some(0x36));
+    }
+
+    #[test]
+    fn either_ctrl_is_ctrl() {
+        assert_eq!(held(&down(&[KeyCode::ControlLeft])), Modifiers::CTRL);
+        assert_eq!(held(&down(&[KeyCode::ControlRight])), Modifiers::CTRL);
+        assert_eq!(scancode(KeyCode::ControlLeft), Some(0x1D));
+        assert_eq!(scancode(KeyCode::ControlRight), Some(0x9D));
+    }
+
+    #[test]
+    fn either_alt_is_alt() {
+        assert_eq!(held(&down(&[KeyCode::AltLeft])), Modifiers::ALT);
+        assert_eq!(held(&down(&[KeyCode::AltRight])), Modifiers::ALT);
+        assert_eq!(scancode(KeyCode::AltLeft), Some(0x38));
+        assert_eq!(scancode(KeyCode::AltRight), Some(0xB8));
+    }
+
+    #[test]
+    fn modifiers_combine_and_a_pair_counts_once() {
+        let all = held(&down(&[KeyCode::ShiftRight, KeyCode::ControlLeft, KeyCode::AltRight]));
+        assert_eq!(all, Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT);
+        assert_eq!(
+            held(&down(&[KeyCode::ShiftLeft, KeyCode::ShiftRight])),
+            Modifiers::SHIFT
+        );
+        assert_eq!(
+            held(&down(&[KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft])),
+            Modifiers::CTRL | Modifiers::ALT
+        );
+        // In the word they sit at Shift 0x100000, Ctrl 0x200000, Alt 0x400000.
+        assert_eq!(InputWord::NONE.with(all).0, 0x0070_0000);
+        assert_eq!(InputWord::NONE.with(Modifiers::SHIFT).0, 0x0010_0000);
+        assert_eq!(InputWord::NONE.with(Modifiers::CTRL).0, 0x0020_0000);
+        assert_eq!(InputWord::NONE.with(Modifiers::ALT).0, 0x0040_0000);
+    }
+
+    #[test]
+    fn other_keys_are_no_modifier() {
+        let keys = down(&[KeyCode::KeyA, KeyCode::Space, KeyCode::SuperLeft, KeyCode::CapsLock]);
+        assert_eq!(held(&keys), Modifiers::NONE);
+        let keys = down(&[KeyCode::KeyA, KeyCode::AltLeft]);
+        assert_eq!(held(&keys), Modifiers::ALT);
+    }
 }
