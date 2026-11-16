@@ -644,6 +644,23 @@ pub fn gui_death_close(interface: &mut Interface) {
     interface.death_hint = None;
 }
 
+/// `GameModeDead::Leave` (0x0076E2D0), as the mode is left: the death scene closed (the GUI system's slot +0x104 at
+/// 0x0076E309, `CloseDeathScreen` 0x00610A90, `CloseScene(0x13)`: the scene is up while the mode lasts, so its Close runs,
+/// [`gui_death_close`], and the movie's hint text goes with it), then every full-screen screen popped (slot +0x40 at
+/// 0x0076E31C, `PopAllFullScreens` 0x0060F240, [`crate::interface::tree::Tree::pop_all_full_screens`]): a load screen
+/// the death screen pushed over itself goes too. The scene is the mode's ([`crate::interface::tree::Tree::screen_open`]'s
+/// `deathscreen`), down once the mode is another.
+///
+/// Left: the input group `GameModeDead` taken from the game mode's slot (`InputModes::Deactivate` 0x00890DB0 at 0x0076E347),
+/// which the host's switch does for every mode's leave ([`crate::input::contexts::mode_group`]); and `GameMode::Leave`
+/// (0x006945A0 at 0x0076E364), the time-in-mode tally (`s_timeInModes` 0x00C35140) and the `GameMode` token's clear, which
+/// nothing in play reads.
+pub fn game_mode_dead_leave(interface: &mut Interface, tree: &mut crate::interface::tree::Tree) {
+    gui_death_close(interface);
+    tree.death_hint.clear();
+    tree.pop_all_full_screens();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2339,6 +2356,112 @@ mod tests {
             .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
         assert_eq!(picker_pool(&w), [hero]);
         assert_eq!(picker_start(&w), (vec![hero], vec![hero]));
+    }
+
+    use crate::interface::tree::{Screen, Tree};
+
+    /// `GameModeDead::Leave` 0x0076E2D0: `CloseDeathScreen` (slot +0x104, 0x0076E309) runs the scene's Close, which empties
+    /// the kept hint (`GUIDeath::Close` 0x0072E250).
+    #[test]
+    fn game_mode_dead_leave_0x0076e2d0_empties_the_kept_hint() {
+        let mut ui = Interface {
+            death_hint: Some(20503),
+            game_mode: GameMode::Dead,
+            ..Interface::default()
+        };
+        let mut t = Tree::default();
+        game_mode_dead_leave(&mut ui, &mut t);
+        assert_eq!(ui.death_hint, None);
+    }
+
+    /// 0x0076E309: the hint text the movie reads (`GUIDeath.DeathHint`) goes with the scene's close.
+    #[test]
+    fn game_mode_dead_leave_0x0076e2d0_empties_the_movies_hint_text() {
+        let mut ui = Interface {
+            death_hint: Some(7),
+            ..Interface::default()
+        };
+        let mut t = Tree {
+            death_hint: "Use potions.".into(),
+            ..Tree::default()
+        };
+        game_mode_dead_leave(&mut ui, &mut t);
+        assert!(t.death_hint.is_empty());
+    }
+
+    /// Slot +0x40 at 0x0076E31C (`PopAllFullScreens` 0x0060F240): the load screen the death screen pushed is closed as the
+    /// top (its FinishScene told through `closing`); one under it is taken off and told at once.
+    #[test]
+    fn game_mode_dead_leave_0x0076e2d0_pops_every_full_screen() {
+        let mut ui = Interface::default();
+        let mut t = Tree {
+            pushed: vec![Screen::SaveLoad],
+            ..Tree::default()
+        };
+        game_mode_dead_leave(&mut ui, &mut t);
+        assert!(t.closing, "the top told its FinishScene");
+        assert_eq!(t.top(), Screen::SaveLoad, "the top stays until its pop");
+        assert!(t.pushed.is_empty());
+        assert!(t.finishing.is_empty());
+
+        let mut t = Tree {
+            pushed: vec![Screen::SaveLoad, Screen::Options],
+            ..Tree::default()
+        };
+        game_mode_dead_leave(&mut ui, &mut t);
+        assert!(t.closing);
+        assert_eq!(t.top(), Screen::Options);
+        assert!(t.pushed.is_empty());
+        assert_eq!(t.finishing, [Screen::SaveLoad]);
+    }
+
+    /// `PopAllFullScreens` 0x0060F240 with an empty stack: nothing closed, nothing told.
+    #[test]
+    fn game_mode_dead_leave_0x0076e2d0_with_no_screen_pops_nothing() {
+        let mut ui = Interface::default();
+        let mut t = Tree::default();
+        game_mode_dead_leave(&mut ui, &mut t);
+        assert!(!t.closing);
+        assert!(t.finishing.is_empty());
+        assert_eq!(t.top(), Screen::None);
+    }
+
+    /// 0x0076E2D0 writes neither `Party.CapturedOnDeath` (its only setter 0x0062EBA0 is ShowDeathScreen's) nor the game
+    /// mode: the switch that called the leave sets it.
+    #[test]
+    fn game_mode_dead_leave_0x0076e2d0_keeps_captured_and_the_mode() {
+        for captured in [false, true] {
+            let mut ui = Interface {
+                captured_on_death: captured,
+                game_mode: GameMode::Loading,
+                death_hint: Some(3),
+                ..Interface::default()
+            };
+            let mut t = Tree::default();
+            game_mode_dead_leave(&mut ui, &mut t);
+            assert_eq!(ui.captured_on_death, captured);
+            assert_eq!(ui.game_mode, GameMode::Loading);
+        }
+    }
+
+    /// `InputModes::Deactivate` (0x00890DB0 at 0x0076E347) of "GameModeDead" (0x00B134E4) from slot 0: the dead mode's
+    /// group leaves the game mode's slot, and another group there stays.
+    #[test]
+    fn game_mode_dead_leave_0x0076e2d0_deactivates_only_the_dead_group() {
+        use crate::input::contexts::mode_group;
+        use crate::input::modes::{InputModes, Slot};
+        use crate::input::tables::Group;
+        let group = mode_group(GameMode::Dead, false).unwrap();
+        assert_eq!(group, Group::GameModeDead);
+        assert_eq!(group.name(), "GameModeDead");
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, group);
+        modes.deactivate(Slot::GameMode, group);
+        assert_eq!(modes.slot(Slot::GameMode), None);
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.deactivate(Slot::GameMode, group);
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeExplore.into()));
     }
 
     use crate::mode_effects::PartyPickerPhase;

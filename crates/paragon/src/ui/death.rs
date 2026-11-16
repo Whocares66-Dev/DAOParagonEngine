@@ -61,10 +61,10 @@ pub(crate) fn tell(
             t.saves.files.len()
         );
     }
-    // The scene's close empties its hint (GUIDeath::Close 0x0072E250): the kept hint and the text the movie reads.
+    // The mode's leave (paragon-core's `game_mode_dead_leave`, 0x0076E2D0): the scene closed, its hint emptied, the
+    // full-screen screens popped.
     if *was && !dead {
-        paragon_core::screens::gui_death_close(&mut world.0.interface);
-        tree.0.lock().unwrap().death_hint.clear();
+        paragon_core::screens::game_mode_dead_leave(&mut world.0.interface, &mut tree.0.lock().unwrap());
     }
     tree.0.lock().unwrap().captured = world.0.interface.captured_on_death;
     *was = dead;
