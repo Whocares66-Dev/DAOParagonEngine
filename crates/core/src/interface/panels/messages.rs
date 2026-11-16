@@ -1656,4 +1656,47 @@ mod tests {
         let sent = from_values(&[Value::String("GUI.ShowInventoryGUI".into()), Value::Bool(true)]).unwrap();
         assert_eq!(sent, "GUI.ShowInventoryGUI 1");
     }
+
+    /// `Messages::GetBindingTextRegistry` 0x00613A30 returns the one static registry (0x00C337FC, 0x00613A8D): what the GUI
+    /// files in it is what the binding lookup (`FromBindingText` 0x007957D0) finds, by any form of the name.
+    #[test]
+    fn get_binding_text_registry_0x00613a30_is_one_registry() {
+        let filed = &GUI_MESSAGES[0];
+        assert_eq!(filed.name, "InvokeCallbackMessage");
+        assert!(filed.bindable);
+        for form in [
+            "GUI.InvokeCallbackMessage a b c",
+            "InvokeCallback x",
+            "GUI.InvokeCallback",
+        ] {
+            assert!(std::ptr::eq(find(name_of(form)).unwrap(), filed), "{form}");
+            assert!(bindable(form), "{form}");
+        }
+    }
+
+    /// 0x00613A30 builds the registry empty (0x00613A7B), apart from the text registry: of the GUI's classes only the one
+    /// `RegisterBindingText` files, InvokeCallbackMessage, is in it; every other is in the text registry only.
+    #[test]
+    fn get_binding_text_registry_0x00613a30_holds_only_what_was_filed() {
+        let bound: Vec<&str> = GUI_MESSAGES
+            .iter()
+            .chain(&SYSTEM_MESSAGES)
+            .filter(|m| m.bindable)
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(bound, ["InvokeCallbackMessage"]);
+        for m in GUI_MESSAGES.iter().chain(&SYSTEM_MESSAGES).filter(|m| !m.bindable) {
+            assert!(find(m.name).is_some(), "{}", m.name);
+            assert!(!bindable(&format!("GUI.{} 1", m.name)), "{}", m.name);
+        }
+    }
+
+    /// 0x00613A30 builds the registry once (the guard at 0x00613A56): asking again leaves what was filed.
+    #[test]
+    fn get_binding_text_registry_0x00613a30_is_built_once() {
+        for _ in 0..3 {
+            assert!(bindable("GUI.InvokeCallbackMessage a b c"));
+            assert!(!bindable("GUI.GoToItem 3"));
+        }
+    }
 }
