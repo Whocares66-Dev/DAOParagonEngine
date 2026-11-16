@@ -3175,6 +3175,56 @@ mod tests {
         assert_eq!((keep.min, keep.max), before);
     }
 
+    /// `Actor::CollectDependencies` (0x007D7180): an actor with a camera target depends on the actor of that id
+    /// (0x007D7188..0x007D71AF); one with none (-1) adds nothing for it.
+    #[test]
+    fn collect_dependencies_takes_the_camera_target() {
+        let ids = [5, 6];
+        let deps = actor_dependencies(&ids, &[Some(6), None], &[vec![], vec![]]);
+        assert_eq!(deps, vec![vec![1], vec![]]);
+    }
+
+    /// `Actor::CollectDependencies` (0x007D7180): after the camera target, each action is asked in order (0x007D71B4..
+    /// 0x007D7206), a LinkToActor adding its target (0x007D7210), so the links follow the camera target in action order.
+    #[test]
+    fn collect_dependencies_puts_the_camera_target_before_the_links_in_action_order() {
+        let ids = [1, 2, 3, 4];
+        let deps = actor_dependencies(
+            &ids,
+            &[Some(4), None, None, None],
+            &[vec![3, 2], vec![], vec![], vec![]],
+        );
+        assert_eq!(deps[0], vec![3, 2, 1]);
+    }
+
+    /// `Actor::CollectDependencies` (0x007D7180): an id no actor has adds nothing, as a camera target (0x007D71A6) or as a
+    /// link's target (0x007D7228).
+    #[test]
+    fn collect_dependencies_drops_an_id_no_actor_has() {
+        let ids = [1, 2];
+        let deps = actor_dependencies(&ids, &[Some(9), None], &[vec![8, 2], vec![]]);
+        assert_eq!(deps[0], vec![1]);
+    }
+
+    /// `Actor::CollectDependencies` (0x007D7180): a shared id is the first actor of it (`FindActorById` 0x007D0470), and each
+    /// reference is pushed, none merged (`push_back` at 0x007D71AF and 0x007D7232), so an actor can be listed twice.
+    #[test]
+    fn collect_dependencies_takes_the_first_of_an_id_and_keeps_repeats() {
+        let ids = [1, 2, 2];
+        let deps = actor_dependencies(&ids, &[Some(2), None, None], &[vec![2], vec![], vec![]]);
+        assert_eq!(deps[0], vec![1, 1]);
+    }
+
+    /// `CutscenePlayer::SortActors` (0x007E2D70) over `CollectDependencies` (0x007D7180): an actor comes after the one its
+    /// camera aims at and the one it is linked to.
+    #[test]
+    fn collect_dependencies_puts_a_camera_target_and_a_link_target_first_in_the_sort() {
+        let ids = [1, 2, 3];
+        let deps = actor_dependencies(&ids, &[Some(2), None, None], &[vec![3], vec![], vec![]]);
+        let order = sort_actors(&deps, &[false, false, false]);
+        assert_eq!(order, vec![1, 2, 0]);
+    }
+
     /// `GetExtendedGadOrientation` (0x007D3A90): with no extended entries the answer is the identity (`UnitW`, 0x007D3A99),
     /// the loop never entered (0x007D3AC4).
     #[test]
