@@ -1064,6 +1064,7 @@ mod tests {
     #[test]
     fn valid_target_0x0070d550_a_hostile_stranger_needs_the_hostile_bit() {
         let (mut w, hero, other) = with_controlled();
+        w.set_hostile(0, 1, false);
         assert!(!crate::hostile_to(&w, hero, other));
         set_hostile_byte(&mut w, other, true);
         assert!(valid_target(&w, other, TARGET_HOSTILE));
