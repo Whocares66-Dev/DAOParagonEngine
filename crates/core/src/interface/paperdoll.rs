@@ -462,20 +462,44 @@ mod tests {
     }
 
     /// `SetOrientation` (0x007B22A0) copies the four floats it is given (0x007B22A4 to 0x007B22C4) and does nothing else to
-    /// them: a turn that is not of unit length is kept as it is, not normalized, and the next button's turn is multiplied
-    /// onto that.
+    /// them: a turn that is not of unit length is kept as it is, not normalized. The turn stored (+0x120) is what the
+    /// model is handed (0x007B22EE), so the figure reads it as it stands.
     #[test]
     fn set_orientation_0x007b22a0_stores_the_turn_as_given() {
         let mut stage = doll();
         let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
         stage.set_orientation(given);
         assert_eq!(stage.orientation, given, "not normalized");
+    }
+
+    /// The rotate handlers (0x007B2310, 0x007B23A0) multiply their turn onto the orientation stored at +0x120 and hand the
+    /// product back to `SetOrientation`: the next turn builds on the turn as given, not on a normalized copy.
+    #[test]
+    fn set_orientation_0x007b22a0_the_next_turn_builds_on_the_turn_stored() {
+        let mut stage = doll();
+        let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
+        stage.set_orientation(given);
         assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
         assert_eq!(
             stage.orientation,
             given * Quat::from_yaw_pitch_roll(1000.0 * TURN_SPEED * SECONDS_PER_MS, 0.0, 0.0),
             "the button's turn is multiplied onto the turn stored"
         );
+    }
+
+    /// `SetOrientation` writes only +0x120..+0x12C; with no creature (the jump at 0x007B22CE) it stops there. The
+    /// paperdoll's place, preset, camera and twitch are left as they were.
+    #[test]
+    fn set_orientation_0x007b22a0_changes_nothing_but_the_turn() {
+        let mut stage = doll();
+        let (position, preset, recamera, twitch_in) = (stage.position, stage.preset, stage.recamera, stage.twitch_in);
+        let given = Quat::from_xyzw(0.0, 0.0, 0.5, 0.5);
+        stage.set_orientation(given);
+        assert_eq!(stage.orientation, given);
+        assert_eq!(stage.position, position);
+        assert_eq!(stage.preset, preset);
+        assert_eq!(stage.recamera, recamera);
+        assert_eq!(stage.twitch_in, twitch_in);
     }
 
     /// 0x007B2430 turns the figure by the negation of the drag's first number, whatever the preset.
