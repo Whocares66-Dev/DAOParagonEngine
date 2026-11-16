@@ -2616,6 +2616,54 @@ mod tests {
         assert!(near(shown(0, 0x20, -0.2), -1.0));
         assert!(near(shown(4, 0x20, -0.2), 2.0 * 0.2 / 1.4 - 1.0));
     }
+
+    /// `SliderWeightFromValue` (0x007FEBB0), signed, a value below 0: lo times the value (0x007FEBDC). The human man's 6 has
+    /// lo 0.5.
+    #[test]
+    fn slider_weight_from_value_signed_negative_half() {
+        assert!(near(weight(0, 6, -0.5), -0.25));
+        assert!(near(weight(0, 6, -1.0), -0.5));
+    }
+
+    /// `SliderWeightFromValue` (0x007FEBB0), signed, a value of 0 or above: hi times the value (0x007FEBF0; 0 itself takes hi,
+    /// the compare at 0x007FEBD7). The human man's 6 has hi 0.3.
+    #[test]
+    fn slider_weight_from_value_signed_positive_half() {
+        assert!(near(weight(0, 6, 0.5), 0.15));
+        assert!(near(weight(0, 6, 1.0), 0.3));
+        assert_eq!(weight(0, 6, 0.0), 0.0);
+    }
+
+    /// `SliderWeightFromValue` (0x007FEBB0), signed and inverted (0xD; the human woman's scales 1.0 and 0.7): the scale of
+    /// the value's half less it times the value (0x007FEC0A), so 0 gives hi and 1 gives 0.
+    #[test]
+    fn slider_weight_from_value_signed_inverted() {
+        assert!(near(weight(1, 0xD, 0.0), 0.7));
+        assert!(near(weight(1, 0xD, 1.0), 0.0));
+        assert!(near(weight(1, 0xD, 0.5), 0.35));
+        assert!(near(weight(1, 0xD, -0.5), 1.5));
+    }
+
+    /// `SliderWeightFromValue` (0x007FEBB0), unsigned (Ear Size, 0x20; the human man's scales 0.2 and 1.0):
+    /// (value + 1) * 0.5 * (lo + hi) - lo (0x007FEC3E to 0x007FEC57).
+    #[test]
+    fn slider_weight_from_value_unsigned() {
+        assert!(near(weight(0, 0x20, -1.0), -0.2));
+        assert!(near(weight(0, 0x20, 1.0), 1.0));
+        assert!(near(weight(0, 0x20, 0.0), 0.4));
+        assert!(near(weight(0, 0x20, 0.5), 0.7));
+    }
+
+    /// `SliderWeightFromValue` (0x007FEBB0) takes the hero's race and gender's scales (`GetMorphSliderScales` 0x007FDD00 at
+    /// 0x007FEBBF): the human man's 6 (lo 0.5) against the dwarf woman's (lo 0.6), the human man's 0x20 (0.2, 1.0) against
+    /// the elf man's (0.4, 1.0).
+    #[test]
+    fn slider_weight_from_value_takes_the_race_and_genders_scales() {
+        assert!(near(weight(0, 6, -1.0), -0.5));
+        assert!(near(weight(3, 6, -1.0), -0.6));
+        assert!(near(weight(0, 0x20, 0.0), 0.4));
+        assert!(near(weight(4, 0x20, 0.0), 0.3));
+    }
     /// `GetNoseShapeCount` (0x007FE610): 6, 4, 6, 6, 5, 6 shapes for the race and gender indexes 0 to 5 (the jump table at
     /// 0x007FE61A), none for an index past 5 (0x007FE633).
     #[test]
