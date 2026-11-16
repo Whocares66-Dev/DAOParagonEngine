@@ -1233,6 +1233,67 @@ mod tests {
         assert_eq!(got, [1, 2, 3, 4]);
     }
 
+    /// CMP EAX, -0x1 at 0x004D6626 then PUSH 0 at 0x004D6667: no id asked takes the first pool's next, the others untouched.
+    #[test]
+    fn world_database_add_object_with_id_0x004d6610_no_id_asked_takes_the_first_pools_next() {
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(None, |_| false), Some(1));
+        assert_eq!(ids.take(Some(crate::vm::value::OBJECT_INVALID), |_| false), Some(2));
+        assert_eq!(ids.cursors(), [2, 0x3FFF_FFFF, 0x7FFF_FFFF]);
+    }
+
+    /// XOR EBX, EBX at 0x004D6640, TakeId at 0x004D6659: an id in the first pool's range is granted from the first pool.
+    #[test]
+    fn world_database_add_object_with_id_0x004d6610_an_id_in_the_first_range_is_the_first_pools() {
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(Some(42), |_| false), Some(42));
+        assert_eq!(ids.cursors(), [42, 0x3FFF_FFFF, 0x7FFF_FFFF]);
+    }
+
+    /// MOV EBX, 2 at 0x004D6650, the default 1 at 0x004D6634: an id in the third pool's range is the third's, any other the
+    /// second's, so each one's cursor moves and the rest stay.
+    #[test]
+    fn world_database_add_object_with_id_0x004d6610_other_ids_go_to_the_third_else_the_second_pool() {
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(Some(0x9000_0000), |_| false), Some(0x9000_0000));
+        assert_eq!(ids.cursors(), [0, 0x3FFF_FFFF, 0x9000_0000]);
+        assert_eq!(ids.take(Some(0x5000_0000), |_| false), Some(0x5000_0000));
+        assert_eq!(ids.cursors(), [0, 0x5000_0000, 0x9000_0000]);
+        assert_eq!(
+            ids.take(Some(0), |_| false),
+            Some(0),
+            "0 is in no range: the second pool's"
+        );
+        assert_eq!(
+            ids.cursors(),
+            [0, 0x5000_0000, 0x9000_0000],
+            "below the cursor, it stays"
+        );
+    }
+
+    /// JNZ at 0x004D6660 not taken, PUSH EBX at 0x004D6662: a held id gives the next free id of the same pool, never the
+    /// first pool's.
+    #[test]
+    fn world_database_add_object_with_id_0x004d6610_a_held_id_gives_its_own_pools_next() {
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(Some(0x8000_0010), |_| false), Some(0x8000_0010));
+        assert_eq!(ids.take(Some(0x8000_0010), |i| i == 0x8000_0010), Some(0x8000_0011));
+        assert_eq!(ids.take(Some(10), |_| false), Some(10));
+        assert_eq!(ids.take(Some(10), |i| i == 10), Some(11));
+        assert_eq!(ids.cursors(), [11, 0x3FFF_FFFF, 0x8000_0011]);
+    }
+
+    /// TakeId (0x004D5E60) reached at 0x004D6659: a granted id beyond the cursor moves it up, so the next unasked id follows
+    /// it and is never the same id.
+    #[test]
+    fn world_database_add_object_with_id_0x004d6610_a_granted_id_moves_the_cursor_past_it() {
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(Some(300), |_| false), Some(300));
+        assert_eq!(ids.take(None, |_| false), Some(301));
+        assert_eq!(ids.take(Some(5), |_| false), Some(5));
+        assert_eq!(ids.take(None, |_| false), Some(302), "an id below the cursor leaves it");
+    }
+
     /// Applies a save's (pool number, cursor) entries to a fresh world's pools in order, as `WorldDatabase::ReadFromSave`
     /// (0x004D5D00) walks its list, and answers the cursors.
     fn read_from_save(entries: &[(u32, u32)]) -> [u32; 3] {

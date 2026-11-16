@@ -5536,6 +5536,18 @@ mod id_pool_tests {
         assert_eq!(w.get(unasked).map(|o| o.tag.as_str()), Some("b"));
         assert!(w.get(OBJECT_INVALID).is_none());
     }
+
+    /// TakeId refused at 0x004D6660, then TakeNextId (0x004D6669) and the map insert (0x004D668F) under EDI: an asked id the
+    /// world already holds leaves its object alone, and the new one is stored under its pool's next id, which is returned.
+    #[test]
+    fn world_database_add_object_with_id_0x004d6610_a_held_id_stores_the_new_object_under_the_next() {
+        let mut w = World::default();
+        let first = w.add_as(Some(700), ObjectType::Waypoint, "a", "a", 0, Vec3::ZERO);
+        let second = w.add_as(Some(700), ObjectType::Waypoint, "b", "b", 0, Vec3::ZERO);
+        assert_eq!((first, second), (700, 701));
+        assert_eq!(w.get(700).map(|o| o.tag.as_str()), Some("a"));
+        assert_eq!(w.get(701).map(|o| (o.id, o.tag.as_str())), Some((701, "b")));
+    }
 }
 
 #[cfg(test)]
