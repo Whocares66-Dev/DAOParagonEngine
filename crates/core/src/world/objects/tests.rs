@@ -5538,6 +5538,26 @@ fn set_visible_0x0069a950_lists_a_made_object_at_its_first_show() {
     assert!(order.contains(&later));
 }
 
+/// `CCObject`'s constructor (0x00699670) leaves every object unshown and unregistered (the visible byte +0x1AC cleared at
+/// 0x00699841, the registered byte +0x431 at 0x006999CE), whoever makes it: an object an area's load makes is on
+/// `ClientAIMaster`'s list from its first `SetVisible(1)` (0x0069A950, `AddObject` 0x00649BE0 at 0x0069A9A6), behind what
+/// was shown before it, not from its making.
+#[test]
+#[ignore = "closed by the masters' reshape: an object is made unshown and unlisted"]
+fn ccobject_0x00699670_makes_every_object_unshown_and_unlisted() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let made = w.add(ObjectType::Placeable, "made", "made", area, Vec3::ZERO);
+    assert!(!w.get(made).unwrap().scene.shown(), "made: not shown");
+    assert!(!w.visible_order().contains(&made), "made: not listed");
+    let later = w.add(ObjectType::Placeable, "later", "later", area, Vec3::ZERO);
+    crate::game::party::set_visible(&mut w, later, true, 0.0, 0.0);
+    crate::game::party::set_visible(&mut w, made, true, 0.0, 0.0);
+    let order = w.visible_order();
+    let at = |o: u32| order.iter().position(|&v| v == o);
+    assert!(at(later).is_some() && at(later) < at(made), "listed in the order shown");
+}
+
 /// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the others pass.
 #[test]
 fn an_event_type_switched_off_stays_off_for_that_object_alone() {

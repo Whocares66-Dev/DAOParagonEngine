@@ -195,8 +195,10 @@ impl World {
 
 /// Part of `TutorialControl::SendEvent`: `TutorialControl::SendEvent(kind, 0)` (0x00693290) where the caller has no script machine to run `genev_tutorial` in at
 /// once (`CCParty::SetSelection`, 0x00636B73-0x00636B8C): past the same gates ([`TutorialControl::send_event`]) and with a
-/// controlled creature to be its object, the event (the mode its int 0) is queued on that creature for `genev_tutorial` at
-/// the world's time, so the script runs at the next drain, not before the call returns: the training step only waits for it.
+/// controlled creature to be its object, the event (the mode its int 0) is left on the queue for that creature, due now,
+/// with `genev_tutorial` for its script. The exe runs the script inside the call (`CCObject::DeliverEventScript` 0x006985F0
+/// with L"genev_tutorial", the last call of 0x00693290), paused or not; here it runs at the host's next delivery, a
+/// delivery at once and not a queued event (`World::queue`).
 pub fn queue_training_event(world: &mut World, kind: i32) {
     let Some(mode) = world
         .interface

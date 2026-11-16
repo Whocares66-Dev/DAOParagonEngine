@@ -3341,6 +3341,27 @@ mod tests {
         assert!(w.slice.list(3).is_empty(), "the store appends to no list");
     }
 
+    /// The stored level (+0x2B0) has three writers: `CCObject`'s constructor (-1, 0x00699B0A), its copy (0x00751A3F) and
+    /// `CCObject::SetAILevel` (0x00699FC4), the body of slot +0x150, which `AIMaster::SetAILevel` (0x0064B467),
+    /// `ClearAILevel` (0x0064B27B) and `CCObject::ReadFields` (0x0069AAD0, the call at 0x0069B18B) call. The read stores the
+    /// instance's AILevel alone and sets the lock (+0x2B4, 0x0069B18D); what follows in the load, `CCCreature::RestoreState`
+    /// (0x006A8AC0) and the creature's placing, runs `UpdateAILevel`, whose `ForScript_SetAILevel` (0x0064B480) returns at the
+    /// lock, as a script's SetAILevel with a level does: the object holds its level on no list while the lock stands.
+    #[test]
+    fn read_fields_0x0069aad0_leaves_a_locked_level_on_no_list() {
+        let mut w = World::default();
+        let c = unlevelled(&mut w, 1)[0];
+        let read = crate::world::area::InstanceReactions {
+            ai_level: Some(3),
+            ..Default::default()
+        };
+        w.read_instance_reactions(c, &read);
+        update_ai_level(&mut w, c);
+        set_ai_level(&mut w, c, 2);
+        assert_eq!(held_ai_level(&w, c), 3);
+        assert!((0..5).all(|level| !w.slice.list(level).contains(&c)));
+    }
+
     /// `JNZ` at 0x0064B48B: with the lock set, no level asked changes the one held or its list.
     #[test]
     fn for_script_set_ai_level_0x0064b480_the_lock_holds_every_level() {

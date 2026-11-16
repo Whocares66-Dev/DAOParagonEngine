@@ -799,8 +799,10 @@ impl World {
 
     /// Step 2 of the area-load machine (0x006C8EF0 calls 0x007008D0 at 0x006C8FE1): on every area load while `WorldMap` +0x100 is set,
     /// with the world map the loading screen (the caller says so), `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) goes to the module with
-    /// no arguments, at once. So it is raised on an encounter's area load too, and on the destination's. The host calls it before the
-    /// area's AREALOAD_SPECIAL (step 3), the event queued due now.
+    /// no arguments, at once: `WorldMap::RaisePostTransitionEvent` 0x007008D0 hands it to the module's handler itself (the CALL at
+    /// 0x00700973), with no queue. So it is raised on an encounter's area load too, and on the destination's. The host calls it
+    /// before the area's AREALOAD_SPECIAL (step 3); with no script runner in the load's steps it is left on the queue due now, a
+    /// delivery at once and not a queued event (`World::queue`), which the loading mode's frame delivers.
     pub fn world_map_area_load(&mut self) {
         if !self.interface.world_map.travelling {
             return;

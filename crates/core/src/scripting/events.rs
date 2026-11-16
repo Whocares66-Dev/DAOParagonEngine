@@ -1967,6 +1967,31 @@ mod tests {
         assert_eq!(done.ran.iter().map(|r| r.1).collect::<Vec<_>>(), [attacker]);
     }
 
+    /// A delivery at once does not ask whether the clocks are stopped (`AIMaster::DeliverNow` 0x0064AD80; the tutorial
+    /// control's `SendEvent` 0x00693290, which runs `genev_tutorial` through `CCObject::DeliverEventScript` 0x006985F0;
+    /// `QueueCommand`'s PLAYER_COMMAND_ADDED, `RunEventScript` 0x00698960 at 0x0073CDD1): made with the game paused it is
+    /// handled before the pause ends. A host path with no script runner leaves such an event on the queue due now
+    /// (`World::queue`), so the paused frame is to deliver it, and only it: an event queued through `AddEventDeltaTime`
+    /// beside it waits for the game to run.
+    #[test]
+    #[ignore = "needs World::is_front_event_due (world.rs, after its split) to hold the queued entries and not the deliveries at once in a frame that does not run the world"]
+    fn deliver_now_0x0064ad80_is_made_in_a_paused_frame() {
+        let mut world = World::default();
+        let hero = world.hero();
+        assert!(world.set_paused(true));
+        world.queue(delayed(hero, 0.0));
+        world.queue_delayed(delayed(hero, 0.0));
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(
+            world.queue_len(),
+            1,
+            "the delivery at once is made, the queued event waits"
+        );
+        assert!(world.set_paused(false));
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 0);
+    }
+
     /// The screens' events to the module are `AIMaster::AddEventDeltaTime(0, 0, module, module, 10, event)`: the money
     /// event of `CCParty::UpdateMemberGuiStats` (0x0062FD60, the call at 0x0062FF57) and the party picker's accept
     /// (`GameModePartyPicker::ApplyPartyChanges` 0x00766C10, PARTYPICKER_CLOSED at 0x00767033). Queued events: raised
