@@ -1941,7 +1941,8 @@ mod tests {
         assert_eq!(release_at(Vec3::new(6.0, -1.0, -5.0), true), Vec3::new(6.0, -1.0, 3.0));
     }
 
-    /// A host whose `GetSafeLocation` answers `found` (none: no spot, its answer not 1), recording the radius it was asked
+    /// A host whose ground is at z = 1 everywhere and whose `GetSafeLocation` answers `found` (none: no spot, its answer not
+    /// 1; a spot it finds is on that ground, its snap argument being 1 at 0x007F28D9), recording the radius it was asked
     /// with.
     struct Safe {
         found: Option<Vec3>,
@@ -1958,7 +1959,7 @@ mod tests {
             None
         }
         fn ground_height(&self, _: Vec3) -> Option<f32> {
-            Some(-50.0)
+            Some(1.0)
         }
         fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
             Some(false)
@@ -1989,7 +1990,8 @@ mod tests {
     }
 
     /// `ReleaseLookAt` (0x007F2800): a party-pool member is put where `GetSafeLocation` finds a spot within 20.0 (0x00AE72FC,
-    /// 0x007F28E5), not snapped to the ground under it.
+    /// 0x007F28E5), at the spot's x and y and not its own, through `SetPosition` (0x007F2948), whose snap for a creature
+    /// gives the ground's z there.
     #[test]
     fn release_look_at_0x007f2800_puts_a_pool_member_at_the_safe_spot() {
         let (at, radius) = release_pooled(Some(Vec3::new(7.0, 8.0, 1.0)));
