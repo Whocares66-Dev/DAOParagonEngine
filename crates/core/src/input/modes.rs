@@ -755,6 +755,55 @@ mod tests {
         assert!(!modes.allows_text("SomeMessage"));
     }
 
+    /// `InputModeGroup::AllowsInput` (0x0088EC00) answers whether the input is in the group's allowed map (+4, filled by
+    /// `Allow` 0x0088F750): the console's one allowed input goes through with it on alone, another does not.
+    #[test]
+    fn allows_input_is_the_groups_allowed_inputs() {
+        let mut modes = InputModes::default();
+        modes.push(Group::Console);
+        assert!(modes.allows_input(NumberedInput::CursorPosition));
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+    }
+
+    /// Only the allowed map is read: a group that bars inputs, by name (+0x18) or every one it does not allow (+1),
+    /// allows none, so on alone it lets nothing through.
+    #[test]
+    fn allows_input_of_a_group_that_only_bars_is_no() {
+        let mut modes = InputModes::default();
+        modes.push(Group::EffectDisableMovement);
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+        assert!(!modes.allows_input(NumberedInput::CursorPosition));
+        modes.pop(Group::EffectDisableMovement);
+        modes.push(Group::DisableAll);
+        assert!(!modes.allows_input(NumberedInput::CursorPosition));
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+    }
+
+    /// `BarsInput` (0x0088EC40) asks `AllowsInput` (0x0088EC52) when byte +1 is set: the console's allowed input is not
+    /// barred and goes through beside the explore mode, while every other is barred, even one the explore mode allows.
+    #[test]
+    fn allows_input_exempts_an_allowed_input_from_the_groups_bar_on_the_rest() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        assert!(modes.allows_input(NumberedInput::MoveCameraLeft));
+        modes.push(Group::Console);
+        assert!(modes.allows_input(NumberedInput::CursorPosition));
+        assert!(!modes.allows_input(NumberedInput::MoveCameraLeft));
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+    }
+
+    /// The walk (`InputModes::AllowsInput` 0x0088EDE0) takes a group's allow as its yes only when no group on bars the
+    /// input: the explore mode's walk is barred by `Effect_DisableMovement`, its camera keys are not.
+    #[test]
+    fn allows_input_of_one_group_goes_through_unless_another_bars_it() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        assert!(modes.allows_input(NumberedInput::MoveCharacterForward));
+        modes.push(Group::EffectDisableMovement);
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+        assert!(modes.allows_input(NumberedInput::MoveCameraLeft));
+    }
+
     /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
     /// allows nor bars is barred, even one another group on allows (`BarsText` 0x0088F220; the walk 0x0088F430).
     #[test]
