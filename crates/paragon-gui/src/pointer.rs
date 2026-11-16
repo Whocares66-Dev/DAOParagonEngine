@@ -962,6 +962,15 @@ mod tests {
         assert_eq!(mouse_up(0, held_mask(held, double)), vec![0]);
     }
 
+    /// `SyncButtons` 0x00518BD0 releases a button held by its double-click bit alone (its masks 0x11, 0x44, 0x22 hold
+    /// both bits), and 0x00518A50 then sends that button's double-click up before the plain one (0x00518A98).
+    #[test]
+    fn mouse_up_0x00518a50_from_sync_buttons_releases_a_double_click_hold() {
+        let mask = held_mask([false; 3], [false, true, false]);
+        assert_eq!(sync_buttons(mask, [false; 3]), vec![ButtonCall::Up(1)]);
+        assert_eq!(mouse_up(1, mask), vec![1 + DOUBLE_CLICK, 1]);
+    }
+
     /// `RemoveUnshownMovies` 0x00515320: a movie destroyed after it took a press is no longer the capture, nor in the hit
     /// list, so the next press goes to the movie in front alone and the pointer over the world is not over the interface
     /// (`MouseOverInterface` 0x00511420 counts the capture). Without it the capture held a movie no longer there.

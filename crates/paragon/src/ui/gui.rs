@@ -5725,13 +5725,15 @@ fn actions(
     }
 }
 
-/// A button released on a movie: the up reaches Ruffle's hit areas (left) and the movie's listeners, a double click's up as
-/// button + 4 and then the plain one.
+/// A button released on a movie (`GuiMovie::MouseUp` 0x00518A50): the ups [`pointer::mouse_up`] gives, in its order, a
+/// double click's up as button + 4 and then the plain one. Each goes to the movie's listeners; the plain left one is also
+/// Ruffle's own release at the point, for its hit areas, so it comes after the double click's up as the exe's second
+/// event does (0x00518B87 after 0x00518B01).
 fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool; 3], id: u8, x: f64, y: f64) {
-    if id == 0 {
-        gui.mouse_button(x, y, 0, false);
-    }
     for up in pointer::mouse_up(id, pointer::held_mask(*held, *double)) {
+        if up == 0 {
+            gui.mouse_button(x, y, 0, false);
+        }
         gui.mouse_event("onMouseUp", up);
     }
     // `MouseUp` 0x00518A50 forgets every button's mask.
