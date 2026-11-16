@@ -984,6 +984,79 @@ mod tests {
         );
     }
 
+    /// `ICameraInternal::GetProjectionMatrix` (0x00465AA0) through the scene camera: the matrix its projection gives now.
+    fn get_projection_matrix(app: &App, camera: Entity) -> Mat4 {
+        let projection = app
+            .world()
+            .get::<Projection>(camera)
+            .expect("the scene camera has a projection");
+        bevy::camera::CameraProjection::get_clip_from_view(&**projection)
+    }
+
+    /// Fixture: the depth `m` gives the point `d` metres ahead down -z.
+    fn depth_at(m: Mat4, d: f32) -> f32 {
+        let clip = m * Vec4::new(0.0, 0.0, -d, 1.0);
+        clip.z / clip.w
+    }
+
+    /// 0x00465AAC to 0x00465ABC: a projection marked dirty by `SetNearFar` (0x00465670) is rebuilt through the camera's
+    /// slot +0xA0 before it is read, so the matrix read after new planes is that of the new planes: the near plane set is
+    /// the one at the near depth (Bevy's reversed depth: 1), and the one before it no longer is.
+    #[test]
+    fn get_projection_matrix_rebuilds_a_dirty_projection_from_the_planes_set() {
+        let (mut app, camera) = clip_app();
+        set_near_far(&mut app, 0.5, 300.0);
+        app.update();
+        let first = get_projection_matrix(&app, camera);
+        assert!((depth_at(first, 0.5) - 1.0).abs() < 1e-6);
+        set_near_far(&mut app, 2.0, 300.0);
+        app.update();
+        let second = get_projection_matrix(&app, camera);
+        assert!((depth_at(second, 2.0) - 1.0).abs() < 1e-6);
+        assert!((depth_at(second, 0.5) - 1.0).abs() > 1e-3);
+        assert_ne!(first, second);
+    }
+
+    /// 0x00465ABC and the JZ at 0x00465AB0: the dirty flag is cleared by the rebuild, so later reads with no set between
+    /// do not rebuild: a projection changed since stays as it is, not rebuilt from the planes stored, and every read gives the same
+    /// matrix.
+    #[test]
+    fn get_projection_matrix_does_not_rebuild_a_clean_projection() {
+        let (mut app, camera) = clip_app();
+        set_near_far(&mut app, 0.5, 300.0);
+        app.update();
+        if let Some(mut projection) = app.world_mut().get_mut::<Projection>(camera)
+            && let Projection::Perspective(p) = projection.as_mut()
+        {
+            p.near = 3.0;
+        }
+        app.update();
+        let read = get_projection_matrix(&app, camera);
+        assert!((depth_at(read, 3.0) - 1.0).abs() < 1e-6);
+        app.update();
+        assert_eq!(get_projection_matrix(&app, camera), read);
+        assert_eq!(planes(&app, camera).0, 3.0);
+    }
+
+    /// 0x00465AC3 to 0x00465ADE (four MOVAPS of 16 bytes, +0x40 to +0x7F): the matrix the camera holds is given back whole,
+    /// each of its 16 elements in its own place, none scaled and none transposed.
+    #[test]
+    fn get_projection_matrix_gives_back_every_element_of_the_held_matrix() {
+        let mut camera = Camera::default();
+        let held = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
+        camera.computed.clip_from_view = held;
+        let read = camera.clip_from_view();
+        for row in 0..4 {
+            for column in 0..4 {
+                assert_eq!(built(read, row, column), built(held, row, column), "{row}, {column}");
+            }
+        }
+        // m32 is -1 and m23 is not: the matrix is not read transposed.
+        assert_eq!(built(read, 3, 2), -1.0);
+        assert_ne!(built(read, 2, 3), -1.0);
+        assert_eq!(camera.clip_from_view(), read);
+    }
+
     /// `CastCursorRay` 0x0070B590: the ray's origin is the pixel's near point (the slot +0x44's first output, pushed as the
     /// origin at 0x0070B66E) and its direction the far point less the near one made unit (SUBPS at 0x0070B64C,
     /// `Vector3::Normalized` 0x00451A30): the far point's distance is not kept.
