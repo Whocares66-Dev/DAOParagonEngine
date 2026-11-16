@@ -298,6 +298,13 @@ mod tests {
         assert_eq!(RING_CONE, 30018);
     }
 
+    /// 0x0070AB2E: a shape that is neither circle nor cone is marked "AOE Selection", in reach or not.
+    #[test]
+    fn a_shape_not_circle_or_cone_is_marked_aoe_selection_whatever_its_reach() {
+        assert_eq!(aim_ring_effect(AimShape::Creature, false), 30017);
+        assert_eq!(aim_ring_effect(AimShape::Creature, true), 30017);
+    }
+
     /// 0x0070F600: the names are the exe's strings (`target_circle`, `target_cone_invalid`, ...). Over walkable ground an
     /// ability with the ground bit has its shape's own cursor, `_pressed` with the select button held; over ground that is
     /// not walkable, or over nothing, the shape's `_invalid`.
