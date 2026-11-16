@@ -269,7 +269,8 @@ impl ClothNode {
         }
     }
 
-    /// Whether its simulation is on (+0x447).
+    /// Whether its simulation is on (+0x447), for the tests of what switches it.
+    #[cfg(test)]
     pub fn simulating(&self) -> bool {
         self.simulating
     }
