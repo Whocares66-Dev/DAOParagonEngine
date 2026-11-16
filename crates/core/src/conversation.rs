@@ -1917,61 +1917,6 @@ mod tests {
         assert!(passed_over(true, &ambient) && !passed_over(false, &ambient));
     }
 
-    /// Arm (0x006FF190): refused for a participant of the running dialogue (0x006FF225) or by another entry of the speaker made
-    /// at our time or later (0x006FF31D), an older one ended (0x006FF32A); an entry is the speaker's by its owner or its
-    /// participants (0x006FF305); our own entry is passed over; true but not armed beyond 35 m (0x006FF3CD).
-    #[test]
-    fn a_line_request_is_refused_stopped_or_silent() {
-        let bark = |owner, participants: &'static [u32], started| ActiveBark {
-            owner,
-            participants,
-            started,
-        };
-        assert_eq!(arm_ambient_dialog(true, 1, 9, 0.0, &[], true).0, Request::Refused);
-        assert_eq!(
-            arm_ambient_dialog(false, 1, 9, 1.0, &[bark(1, &[], 1.0)], true).0,
-            Request::Refused
-        );
-        assert_eq!(
-            arm_ambient_dialog(false, 1, 9, 1.0, &[bark(5, &[1], 0.5), bark(1, &[], 2.0)], true),
-            (Request::Refused, vec![0]),
-            "the older one stays ended"
-        );
-        assert_eq!(
-            arm_ambient_dialog(false, 1, 9, 1.0, &[bark(2, &[], 5.0), bark(1, &[], 0.0)], true),
-            (Request::Plays, vec![1])
-        );
-        assert_eq!(
-            arm_ambient_dialog(false, 1, 1, 0.0, &[bark(1, &[], 5.0)], true).0,
-            Request::Plays,
-            "our own entry"
-        );
-        assert_eq!(
-            arm_ambient_dialog(false, 1, 9, 0.0, &[], false),
-            (Request::Silent, vec![])
-        );
-    }
-
-    /// A bark shows only within 35 m of the hero in the hero's area (Arm 0x006FF190, jump at 0x006FF3CD).
-    #[test]
-    fn the_range_of_a_bark_is_35_m_in_the_same_area() {
-        let mut world = World::default();
-        let module = world.module();
-        let hero = world.hero();
-        let a = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
-        let b = world.add(ObjectType::Area, "b", "b", module, Vec3::ZERO);
-        let mut at =
-            |tag: &str, area: u32, x: f32| world.add(ObjectType::Creature, tag, tag, area, Vec3::new(x, 0.0, 0.0));
-        let (near, far, other) = (at("near", a, 35.0), at("far", a, 35.5), at("other", b, 1.0));
-        if let Some(h) = world.get_mut(hero) {
-            h.area = a;
-            h.position = Vec3::ZERO;
-        }
-        assert!(near_hero(&world, near));
-        assert!(!near_hero(&world, far));
-        assert!(!near_hero(&world, other));
-    }
-
     /// OWNER and no tag are the conversation's owner; a tag is its active object, the owner when there is none.
     #[test]
     fn a_speaker_is_the_owner_the_leader_or_the_tags_active_object() {
@@ -2873,7 +2818,7 @@ mod tests {
     fn arm_0x006ff190_refuses_a_participant_of_the_running_dialogue() {
         let (mut w, area) = arm_world();
         let speaker = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(1.0, 0.0, 0.0));
-        w.switch_mode(crate::interface::GameMode::Dialog, true);
+        w.interface.game_mode = crate::interface::GameMode::Dialog;
         w.frozen.insert(speaker);
         let in_dialogue = speaker_in_dialogue(&w, speaker);
         assert!(in_dialogue);
@@ -2899,9 +2844,10 @@ mod tests {
         w.interface.game_mode = crate::interface::GameMode::Dialog;
         assert!(!speaker_in_dialogue(&w, stranger));
         assert!(speaker_in_dialogue(&w, listed));
+        let older = [arm_bark(stranger, &[], 0.0)];
         assert_eq!(
-            arm_ambient_dialog(false, stranger, 9, 0.0, &[], true),
-            (Request::Plays, vec![])
+            arm_ambient_dialog(speaker_in_dialogue(&w, stranger), stranger, 9, 1.0, &older, true),
+            (Request::Plays, vec![0])
         );
     }
 
@@ -2986,6 +2932,20 @@ mod tests {
         assert_eq!(
             arm_ambient_dialog(false, at_range, 9, 0.0, &[], near),
             (Request::Plays, vec![])
+        );
+    }
+
+    /// `Arm` (0x006FF190): with no entries (+0x10 zero, 0x006FF232) and no dialogue the walk is skipped: the answer is the
+    /// range test's alone, true either way, nothing ended.
+    #[test]
+    fn arm_0x006ff190_with_no_entries_rests_on_the_range_alone() {
+        assert_eq!(
+            arm_ambient_dialog(false, 1, 9, 0.0, &[], true),
+            (Request::Plays, vec![])
+        );
+        assert_eq!(
+            arm_ambient_dialog(false, 1, 9, 0.0, &[], false),
+            (Request::Silent, vec![])
         );
     }
 
@@ -3389,25 +3349,6 @@ mod conversation_tests {
         assert!(steps.contains(&EntryStep::Face(Vec3::new(1.0, 0.0, 0.0))));
         let steps = entry_steps(false, Some(Vec3::ZERO), Some(Vec3::new(0.0, 2.0, 0.0)));
         assert!(steps.contains(&EntryStep::Face(Vec3::new(0.0, 1.0, 0.0))));
-    }
-
-    /// `CAmbientDialogManager::Arm` 0x006FF190 (0x006FF36F): a speaker that is not a creature (a placeable) is answered true unarmed,
-    /// however near the hero.
-    #[test]
-    fn arm_0x006ff190_a_placeable_speaker_is_never_near() {
-        use crate::{ObjectType, World, conversation::near_hero};
-        let mut world = World::default();
-        let module = world.module();
-        let hero = world.hero();
-        let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
-        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 0.0, 0.0));
-        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 0.0, 0.0));
-        if let Some(h) = world.get_mut(hero) {
-            h.area = area;
-            h.position = Vec3::ZERO;
-        }
-        assert!(near_hero(&world, creature));
-        assert!(!near_hero(&world, placeable));
     }
 
     /// `GameModeExplore::Leave` 0x00711480 (0x007114D1): leaving explore for the loading mode turns the tutorials off unless the load's
