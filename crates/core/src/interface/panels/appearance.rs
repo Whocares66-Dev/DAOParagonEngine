@@ -3135,7 +3135,7 @@ mod tests {
     }
 
     /// A recipe's targets read by name without case, 0 for one it lacks (`GetMorphTargetWeight` 0x007FF610).
-    fn holding(models: &[(&'static str, f32)]) -> impl Fn(&str) -> f32 + '_ {
+    fn holding<'a>(models: &'a [(&'static str, f32)]) -> impl Fn(&str) -> f32 + 'a {
         move |name: &str| {
             models
                 .iter()

@@ -177,7 +177,7 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
     let entry = |kind: &str, at: f32| entry_of(config.list(kind, rg), at);
     // The sliders' own targets out (0x0080AB30), then weighed from the values (core's apply_slider_values, 0x00808510),
     // each through SetSliderTargetWeight (0x00807F10), which keeps the mesh's base target at minus the sum of the targets.
-    for (name, w) in apply_slider_values(rg, &stored) {
+    for (name, w) in apply_slider_values(rg, stored) {
         slider_target(&mut p, name, w);
     }
     // The list sliders the movie moved, by their setters (DAOLib dev/CHARGEN.md, "Choices and colours").
@@ -298,7 +298,7 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map_or(0.0, |(_, w)| *w)
     };
-    let (taken_out, edits) = build_morph_recipe(&beard, held, male, head.race, &lists(config, rg), &stored);
+    let (taken_out, edits) = build_morph_recipe(&beard, held, male, head.race, &lists(config, rg), stored);
     for name in taken_out {
         slider_target(&mut p, name, 0.0);
     }
