@@ -1447,6 +1447,48 @@ mod tests {
         assert!(layer.floaties.contains_key(&id));
     }
 
+    /// 0x00764A9B-0x00764AA5: made with announce set (AddFloaty's `Init(1, owner, id)`), a message queues its create once,
+    /// with its id and the message symbol, the kind less one.
+    #[test]
+    fn message_floaty_init_0x00764a80_queues_its_create_with_the_message_symbol() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let id = layer.add_message_floaty(4, "Hm.", 0, WHITE, 1.0, None).unwrap();
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.create_ids, [id]);
+        assert_eq!(b.create_symbols, [Kind::Message.symbol()]);
+        assert_eq!(Kind::Message.symbol(), 1);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.create_ids.is_empty(), "queued once");
+    }
+
+    /// 0x00764A90 (`Floaty::Init` 0x00764580): the message has the owner it was given and is not shown until its own update
+    /// shows it.
+    #[test]
+    fn message_floaty_init_0x00764a80_starts_as_a_base_floaty() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let id = layer.add_message_floaty(4, "Hm.", 0, WHITE, 10.0, None).unwrap();
+        assert_eq!(layer.floaties[&id].owner, 4);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.show_ids.is_empty(), "not shown the frame it is made");
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [id], "shown by its update");
+    }
+
+    /// 0x00764A95 and `SetMessage` 0x00765195: Init's 4 s never stands, as AddMessageFloaty sets the message straight after
+    /// (0x0063FB5E): a message of 0.5 s lives 0.5 s and 2 s, so runs out well before 4 s.
+    #[test]
+    fn message_floaty_init_0x00764a80_set_message_replaces_the_lifetime() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let id = layer.add_message_floaty(4, "Hm.", 0, WHITE, 0.5, None).unwrap();
+        layer.pass(0.1, &scene);
+        let b = layer.pass(3.0, &scene);
+        assert_eq!(b.destroy_ids, [id], "ran out at 2.5 s");
+        assert!(!layer.floaties.contains_key(&id));
+    }
+
     /// 0x0063E5B0: a floaty is not placed the frame it is made; then an owner's messages stack from N (the oldest) to 1 (the
     /// newest), sent with their place, scale and alpha; nothing again until something changes; an expired one goes (hidden,
     /// destroyed) and the others' offsets follow.
