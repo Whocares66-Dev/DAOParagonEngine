@@ -346,9 +346,10 @@ fn begin_targeting_from(
 /// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the aim of a script's `RequestTarget`, judged by the script's own
 /// target-type mask (`GetAimTargetType`, +0x54, with no ability). The size is the script's radius and the length 0; a size
 /// that is not 0 makes it a circle, else the creature's shape. A radius or length of 0 is taken as 10 as an ability's is
-/// (`UpdateAim`). The caster is the controlled creature; no reach: with no ability the reach is not computed and a script's
-/// request is never out of reach (0x0071105B, 0x007110E9).
-fn begin_script_targeting(targeting: &mut AbilityTargeting, request: paragon_core::ScriptTarget, caster: u32) {
+/// (`UpdateAim`). No caster: `ResetAbilityTargeting` (0x0070BBA0) leaves +0x50 at -1 and nothing here sets it (the mark and
+/// its reach are measured from the controlled creature, `UpdateAim`); no reach: with no ability the reach is not computed and
+/// a script's request is never out of reach (0x0071105B, 0x007110E9).
+fn begin_script_targeting(targeting: &mut AbilityTargeting, request: paragon_core::ScriptTarget) {
     let (shape, mut size, mut length, mut scale) = if request.size != 0.0 {
         (AimShape::Circle, request.size, 0.0, request.size / 10.0)
     } else {
@@ -362,7 +363,7 @@ fn begin_script_targeting(targeting: &mut AbilityTargeting, request: paragon_cor
         ability: 0,
         item: OBJECT_INVALID,
         target_type: request.target_type,
-        caster,
+        caster: OBJECT_INVALID,
         shape,
         size,
         length,
@@ -377,8 +378,7 @@ fn begin_script_targeting(targeting: &mut AbilityTargeting, request: paragon_cor
 /// A script's `RequestTarget` (core `Interface::request_target`) begun as the aim, in the frame it was asked.
 fn take_script_request(mut world: ResMut<ScriptWorld>, mut targeting: ResMut<AbilityTargeting>) {
     if let Some(request) = world.0.interface.target_request.take() {
-        let caster = paragon_core::controlled(&world.0);
-        begin_script_targeting(&mut targeting, request, caster);
+        begin_script_targeting(&mut targeting, request);
     }
 }
 
@@ -911,7 +911,7 @@ mod tests {
             text: String::new(),
             size: SIZE,
         };
-        begin_script_targeting(targeting, request, CASTER);
+        begin_script_targeting(targeting, request);
     }
 
     /// `ResetAbilityTargeting` 0x0070AB60 (from `EndTargeting` 0x007113F0): slot +0x54 called with 0 (0x0070AB75) sets the
@@ -936,7 +936,7 @@ mod tests {
     }
 
     /// 0x0070AB60 clears the ability (+0x40), its type (+0x44) and target type (+0x4C), and sets the caster (+0x50) to -1:
-    /// an aim begun after it (a script's, 0x0070BB70) has no ability or item of the earlier one, only its own caster and type.
+    /// an aim begun after it (a script's, 0x0070BB70) has no ability or caster of the earlier one, only its own type.
     #[test]
     fn reset_ability_targeting_0x0070ab60_leaves_no_abilitys_aim() {
         let mut interface = paragon_core::Interface::default();
@@ -951,21 +951,101 @@ mod tests {
             TARGET_TYPE,
         );
         targeting.end();
-        let other_caster = CASTER + 1;
-        let request = paragon_core::ScriptTarget {
-            target_type: TARGET_GROUND,
-            event: 1,
-            caller: OBJECT_INVALID,
-            receiver: OBJECT_INVALID,
-            text: String::new(),
-            size: 0.0,
-        };
-        begin_script_targeting(&mut targeting, request, other_caster);
+        begin_script_targeting(&mut targeting, request_of(0.0));
         let aim = targeting.aim.as_ref().unwrap();
         assert_eq!(aim.ability, 0);
-        assert_eq!(aim.item, OBJECT_INVALID);
-        assert_eq!(aim.caster, other_caster);
+        assert_eq!(aim.caster, OBJECT_INVALID);
         assert_eq!(aim.target_type, TARGET_GROUND);
+    }
+
+    /// Fixture: a script's request object ids.
+    const CALLER: u32 = 21;
+    const RECEIVER: u32 = 22;
+    /// Fixture: the request's event number.
+    const EVENT: i32 = 1001;
+
+    /// A script's RequestTarget of radius `size`, with its own ids, event and string.
+    fn request_of(size: f32) -> paragon_core::ScriptTarget {
+        paragon_core::ScriptTarget {
+            target_type: TARGET_GROUND,
+            event: EVENT,
+            caller: CALLER,
+            receiver: RECEIVER,
+            text: "tag".to_string(),
+            size,
+        }
+    }
+
+    /// `BeginScriptTargeting` 0x0070BB70 calls `ResetAbilityTargeting` first (0x0070BBA0): an ability's aim up before is gone,
+    /// its ability with it, and the script's aim is a new one (a new mark).
+    #[test]
+    fn begin_script_targeting_0x0070bb70_replaces_an_abilitys_aim_wholly() {
+        let mut interface = paragon_core::Interface::default();
+        let mut targeting = AbilityTargeting::default();
+        begin_targeting_from(
+            &mut interface,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        let before = targeting.aim.as_ref().unwrap().generation;
+        begin_script_targeting(&mut targeting, request_of(SIZE));
+        let aim = targeting.aim.as_ref().unwrap();
+        assert_eq!(aim.ability, 0);
+        assert_eq!(aim.target_type, TARGET_GROUND);
+        assert!(aim.script.is_some());
+        assert_ne!(aim.generation, before);
+    }
+
+    /// 0x0070BB70 keeps the request whole: the mask (+0x54), the event (+0x5C), the caller (+0x60), the receiver (+0x64) and the
+    /// string (+0x68); the mask is the aim's target type, which picks are judged by.
+    #[test]
+    fn begin_script_targeting_0x0070bb70_keeps_the_request_whole() {
+        let mut targeting = AbilityTargeting::default();
+        begin_script_targeting(&mut targeting, request_of(SIZE));
+        let aim = targeting.aim.as_ref().unwrap();
+        assert_eq!(aim.script.as_ref(), Some(&request_of(SIZE)));
+        assert_eq!(aim.target_type, TARGET_GROUND);
+    }
+
+    /// 0x0070BB70 writes neither the ability (+0x40) nor the caster (+0x50): the ability 0 and the caster -1 as
+    /// `ResetAbilityTargeting` left them, whoever made the request.
+    #[test]
+    fn begin_script_targeting_0x0070bb70_has_no_ability_or_caster() {
+        let mut targeting = AbilityTargeting::default();
+        begin_script_targeting(&mut targeting, request_of(SIZE));
+        let aim = targeting.aim.as_ref().unwrap();
+        assert_eq!(aim.ability, 0);
+        assert_eq!(aim.caster, OBJECT_INVALID);
+        assert_ne!(aim.caster, CALLER);
+    }
+
+    /// 0x0070BB70: the size is the request's radius (0x00C35F78, 0x0070BBEF) and the length 0 (0x00C35F7C, 0x0070BBF7).
+    #[test]
+    fn begin_script_targeting_0x0070bb70_sizes_the_aim_by_the_radius() {
+        let radius = 6.0;
+        let mut targeting = AbilityTargeting::default();
+        begin_script_targeting(&mut targeting, request_of(radius));
+        let aim = targeting.aim.as_ref().unwrap();
+        assert_eq!(aim.size, radius);
+        assert_eq!(aim.length, 0.0);
+    }
+
+    /// 0x0070BB70: a circle (0x00C35F74 = 1, 0x0070BC06) where the radius does not compare equal to 0, a NaN among them
+    /// (the JNP at 0x0070BC04 skips the store only on equal); a radius of 0 keeps the creature's shape the reset set.
+    #[test]
+    fn begin_script_targeting_0x0070bb70_is_a_circle_unless_the_radius_is_0() {
+        let shape_of = |size: f32| {
+            let mut targeting = AbilityTargeting::default();
+            begin_script_targeting(&mut targeting, request_of(size));
+            targeting.aim.unwrap().shape
+        };
+        assert_eq!(shape_of(6.0), AimShape::Circle);
+        assert_eq!(shape_of(f32::NAN), AimShape::Circle);
+        assert_eq!(shape_of(0.0), AimShape::Creature);
     }
 
     /// 0x0070AB60 zeroes the script's slots (+0x54, +0x5C) and empties its string (+0x68, 0x0070ABD2): a script's request
