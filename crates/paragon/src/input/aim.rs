@@ -344,17 +344,19 @@ fn begin_targeting_from(
 }
 
 /// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the aim of a script's `RequestTarget`, judged by the script's own
-/// target-type mask (`GetAimTargetType`, +0x54, with no ability). The size is the script's radius and the length 0; a size
-/// that is not 0 makes it a circle, else the creature's shape. A radius or length of 0 is taken as 10 as an ability's is
-/// (`UpdateAim`). No caster: `ResetAbilityTargeting` (0x0070BBA0) leaves +0x50 at -1 and nothing here sets it (the mark and
-/// its reach are measured from the controlled creature, `UpdateAim`); no reach: with no ability the reach is not computed and
-/// a script's request is never out of reach (0x0071105B, 0x007110E9).
+/// target-type mask (`GetAimTargetType`, +0x54, with no ability). Its shape, size and length are core's
+/// (`ScriptTarget::begin_script_targeting`): the script's radius, the length 0, a circle unless the radius is 0. A radius
+/// or length of 0 is taken as 10 as an ability's is (`UpdateAim`). The aim replaces any that was up (`ResetAbilityTargeting`
+/// at 0x0070BBA0, then the targeting attribute set, slot +0x54 with 1 at 0x0070BBB4). No caster: the reset leaves +0x50 at
+/// -1 and nothing here sets it (the mark and its reach are measured from the controlled creature, `UpdateAim`); no reach:
+/// with no ability the reach is not computed and a script's request is never out of reach (0x0071105B, 0x007110E9).
+/// Left: the cursor chosen again at once in the explore or combat mode (slot +0x70 at 0x0070BC37, behind the mode's test
+/// at 0x0070BC21, which the one caller REQUESTTARGET 0x00664840 has already made): cursor.rs chooses it every frame from
+/// the aim. The item (+0x48), which neither the reset nor this writes, so the exe's keeps an earlier ability's: only
+/// `UseAbility` reads it, and a script's pick goes to `DeliverTargetEvent` instead; here it is none.
 fn begin_script_targeting(targeting: &mut AbilityTargeting, request: paragon_core::ScriptTarget) {
-    let (shape, mut size, mut length, mut scale) = if request.size != 0.0 {
-        (AimShape::Circle, request.size, 0.0, request.size / 10.0)
-    } else {
-        (AimShape::Creature, 0.0, 0.0, 0.0)
-    };
+    let (shape, mut size, mut length) = request.begin_script_targeting();
+    let mut scale = size / 10.0;
     if scale == 0.0 {
         (size, length, scale) = (10.0, 10.0, 1.0);
     }

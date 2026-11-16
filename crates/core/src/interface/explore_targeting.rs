@@ -57,6 +57,22 @@ impl ScriptTarget {
         e
     }
 
+    /// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the shape, size and length of the aim the request begins. The
+    /// size is the radius (0x00C35F78, 0x0070BBEF) and the length 0 (0x00C35F7C, 0x0070BBF7); the shape is a circle
+    /// (0x00C35F74 = 1, 0x0070BC06) unless the radius compares equal to 0 (the `JNP` at 0x0070BC04 skips the store on equal
+    /// alone, so a NaN is a circle too), where it stays the creature's that `ResetAbilityTargeting` (0x0070AB60, called
+    /// first at 0x0070BBA0) set. The request itself is what the aim keeps of the rest: the mask (+0x54), the event
+    /// (+0x5C), the caller (+0x60), the receiver (+0x64) and the string (+0x68); the reset leaves the aim no ability
+    /// (+0x40) and no caster (+0x50, -1), and nothing here writes either.
+    pub fn begin_script_targeting(&self) -> (AimShape, f32, f32) {
+        let shape = if self.size != 0.0 {
+            AimShape::Circle
+        } else {
+            AimShape::Creature
+        };
+        (shape, self.size, 0.0)
+    }
+
     /// The event's own script (+0x2C), where the request gave a string.
     pub fn own_script(&self) -> Option<&str> {
         Some(self.text.as_str()).filter(|s| !s.is_empty())
@@ -411,6 +427,46 @@ mod tests {
                     format!("{invalid}_pressed")
                 );
             }
+        }
+    }
+
+    /// A script's request of `radius`, as `request_target` records it.
+    fn request_of(radius: f32) -> ScriptTarget {
+        let mut interface = super::super::Interface::default();
+        assert!(interface.request_target(1, crate::combat::ability::TARGET_GROUND, radius, 1001, 2, String::new()));
+        interface.target_request.unwrap()
+    }
+
+    /// `BeginScriptTargeting` 0x0070BB70: the aim's size is the request's radius (0x00C35F78, FST at 0x0070BBEF) and its
+    /// length 0 (0x00C35F7C, FST at 0x0070BBF7), whatever the radius.
+    #[test]
+    fn begin_script_targeting_0x0070bb70_sizes_by_the_radius_with_no_length() {
+        for radius in [6.0, 0.5, 0.0] {
+            let (_, size, length) = request_of(radius).begin_script_targeting();
+            assert_eq!(size, radius);
+            assert_eq!(length, 0.0);
+        }
+    }
+
+    /// 0x0070BB70: the shape is set to a circle (0x00C35F74 = 1 at 0x0070BC06) where the radius does not compare equal to
+    /// 0: the `JNP` at 0x0070BC04 skips the store on equal alone, so a negative radius and a NaN are circles too.
+    #[test]
+    fn begin_script_targeting_0x0070bb70_is_a_circle_for_a_radius_not_equal_to_0() {
+        for radius in [6.0, -1.0, f32::NAN] {
+            assert_eq!(
+                request_of(radius).begin_script_targeting().0,
+                AimShape::Circle,
+                "{radius}"
+            );
+        }
+    }
+
+    /// 0x0070BB70: a radius equal to 0 (-0 too) leaves the shape unwritten, the creature's (0) that `ResetAbilityTargeting`
+    /// set at 0x0070AB9A.
+    #[test]
+    fn begin_script_targeting_0x0070bb70_keeps_the_creatures_shape_for_a_radius_of_0() {
+        for radius in [0.0, -0.0] {
+            assert_eq!(request_of(radius).begin_script_targeting().0, AimShape::Creature);
         }
     }
 
