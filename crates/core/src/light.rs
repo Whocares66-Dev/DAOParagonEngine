@@ -47,10 +47,12 @@ pub fn normalize_w(v: Vec4) -> Vec4 {
 }
 
 /// `Math::Vector4f::SubHomogeneous` (0x004D4750): both made w = 1 (`NormalizeW`) and subtracted, the result's w the
-/// larger of the two.
+/// larger of the two. The `FCOM` at 0x004D47AA sets b's w against a's and the `JP` at 0x004D47B3 keeps b's unless it is
+/// below a's (0x004D47B7 loads a's), so on a tie (+0 and -0) or a NaN on either side the w is b's.
 pub fn sub_homogeneous(a: Vec4, b: Vec4) -> Vec4 {
     let (a, b) = (normalize_w(a), normalize_w(b));
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3].max(b[3])]
+    let w = if b[3] < a[3] { a[3] } else { b[3] };
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], w]
 }
 
 /// `Vector4::NormalizedXYZ` (0x00462060): made w = 1, then, if its four-lane dot is above 1e-6 (0x00AE7BD4), x, y and z
@@ -298,6 +300,63 @@ mod tests {
             differs |= x * k != x / w;
         }
         assert!(differs, "some lane must tell the product from the quotient");
+    }
+
+    /// `SubHomogeneous` (0x004D4750): both are put over their w (`NormalizeW` at 0x004D4795 and 0x004D479E) before the
+    /// subtraction, so the xyz is a.xyz/a.w - b.xyz/b.w.
+    #[test]
+    fn sub_homogeneous_0x004d4750_puts_both_over_their_w_before_subtracting() {
+        let out = sub_homogeneous([2.0, 4.0, 6.0, 2.0], [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(out[..3], [0.0, 1.0, 2.0]);
+        let out = sub_homogeneous([3.0, 3.0, 3.0, 1.0], [4.0, -2.0, 8.0, 4.0]);
+        assert_eq!(out[..3], [2.0, 3.5, 1.0]);
+    }
+
+    /// `SubHomogeneous` (0x004D4750): a w of 0 is not divided by (`NormalizeW` takes it as 1), so a direction is
+    /// subtracted as it is.
+    #[test]
+    fn sub_homogeneous_0x004d4750_subtracts_a_zero_w_input_unscaled() {
+        assert_eq!(
+            sub_homogeneous([1.0, 2.0, 3.0, 0.0], [2.0, 2.0, 2.0, 2.0]),
+            [0.0, 1.0, 2.0, 1.0]
+        );
+        assert_eq!(
+            sub_homogeneous([2.0, 2.0, 2.0, 2.0], [1.0, 2.0, 3.0, 0.0]),
+            [0.0, -1.0, -2.0, 1.0]
+        );
+    }
+
+    /// `SubHomogeneous` (0x004D4750): the w is the larger of the two after `NormalizeW` (the `FCOM` at 0x004D47AA,
+    /// stored over the subtracted lane at 0x004D47D0), not their difference.
+    #[test]
+    fn sub_homogeneous_0x004d4750_keeps_the_larger_w() {
+        assert_eq!(
+            sub_homogeneous([5.0, 5.0, 5.0, 1.0], [1.0, 2.0, 3.0, 1.0]),
+            [4.0, 3.0, 2.0, 1.0]
+        );
+        assert_eq!(sub_homogeneous([5.0, 5.0, 5.0, 1.0], [1.0, 2.0, 3.0, 0.0])[3], 1.0);
+        assert_eq!(sub_homogeneous([5.0, 5.0, 5.0, 0.0], [1.0, 2.0, 3.0, 1.0])[3], 1.0);
+        assert_eq!(
+            sub_homogeneous([5.0, 5.0, 5.0, 0.0], [1.0, 2.0, 3.0, 0.0]),
+            [4.0, 3.0, 2.0, 0.0]
+        );
+    }
+
+    /// `SubHomogeneous` (0x004D4750): b's w is kept unless it is below a's (the `JP` at 0x004D47B3 skips the reload of
+    /// a's at 0x004D47B7), so on a tie of +0 and -0 the sign is b's, and a NaN on either side gives b's w.
+    #[test]
+    fn sub_homogeneous_0x004d4750_takes_bs_w_on_a_tie_or_a_nan() {
+        let w = sub_homogeneous([1.0, 1.0, 1.0, 0.0], [0.0, 0.0, 0.0, -0.0])[3];
+        assert!(w == 0.0 && w.is_sign_negative());
+        let w = sub_homogeneous([1.0, 1.0, 1.0, -0.0], [0.0, 0.0, 0.0, 0.0])[3];
+        assert!(w == 0.0 && w.is_sign_positive());
+        // An infinite w comes out of `NormalizeW` as NaN (inf times its reciprocal 0).
+        assert_eq!(
+            sub_homogeneous([1.0, 1.0, 1.0, f32::INFINITY], [0.0, 0.0, 0.0, 1.0])[3],
+            1.0
+        );
+        assert!(sub_homogeneous([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, f32::INFINITY])[3].is_nan());
+        assert!(sub_homogeneous([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, f32::NAN])[3].is_nan());
     }
 
     /// `Vector4f::NormalizedW` (0x00452EF0) → `NormalizeW` (0x004D4650): every lane times 1/w, w coming back 1.
