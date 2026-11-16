@@ -22,30 +22,43 @@ use super::GameCamera;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
-/// The window's cursor hidden and clipped where it is while the orbit lasts, and given back after (PlatformWin32 slots
-/// 13 and 14, 0x00414630 and 0x00414700; winit's Locked is the same 1 x 1 clip at the cursor's place).
-/// `Eclipse::PlatformWin32::ReleaseCursor` (slot 14, 0x00414700): the hold let go, the cursor shown and free again; nothing
-/// when it is not held (+0x5E, 0x00414703).
-pub(crate) fn release_cursor(game: &mut GameCamera, cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>) {
-    hold_cursor(game, false, cursor);
+/// `Eclipse::PlatformWin32::ReleaseCursor` (slot 14, 0x00414700): the hold let go, the cursor shown and given the clip
+/// the platform's rule returns ([`paragon_core::camera::Platform::release_cursor`]: the window's client area while the
+/// platform's own clip is set, else none); nothing when it is not held (+0x5E, 0x00414703).
+pub(crate) fn release_cursor(
+    game: &mut GameCamera,
+    platform: &paragon_core::camera::Platform,
+    cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    let Some(clip) = platform.release_cursor(&mut game.cursor_held) else {
+        return;
+    };
+    for mut options in cursor.iter_mut() {
+        options.visible = true;
+        options.grab_mode = crate::grab_mode(clip);
+    }
 }
 
+/// The window's cursor hidden and clipped where it is while the orbit lasts (`hold`), and given back after: `HoldCursor`
+/// (PlatformWin32 slot 13, 0x00414630; winit's Locked is the same 1 x 1 clip at the cursor's place), nothing when it is
+/// already held (+0x5E, 0x00414636), and [`release_cursor`] (slot 14, 0x00414700).
 pub(super) fn hold_cursor(
     game: &mut GameCamera,
     hold: bool,
+    platform: &paragon_core::camera::Platform,
     cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
-    if game.cursor_held == hold {
+    if !hold {
+        release_cursor(game, platform, cursor);
         return;
     }
-    game.cursor_held = hold;
+    if game.cursor_held {
+        return;
+    }
+    game.cursor_held = true;
     for mut options in cursor.iter_mut() {
-        options.visible = !hold;
-        options.grab_mode = if hold {
-            CursorGrabMode::Locked
-        } else {
-            CursorGrabMode::None
-        };
+        options.visible = false;
+        options.grab_mode = CursorGrabMode::Locked;
     }
 }
 
@@ -65,11 +78,33 @@ mod tests {
         (world, window)
     }
 
-    fn hold(world: &mut World, hold: bool) {
+    /// The platform's clip state: `clipped` its +0x5D.
+    fn platform(clipped: bool) -> paragon_core::camera::Platform {
+        paragon_core::camera::Platform {
+            full_screen: clipped,
+            clipped,
+        }
+    }
+
+    fn hold_with(world: &mut World, hold: bool, platform: paragon_core::camera::Platform) {
         world
             .run_system_once(
                 move |mut game: ResMut<GameCamera>, mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>| {
-                    hold_cursor(&mut game, hold, &mut cursor);
+                    hold_cursor(&mut game, hold, &platform, &mut cursor);
+                },
+            )
+            .unwrap();
+    }
+
+    fn hold(world: &mut World, hold: bool) {
+        hold_with(world, hold, platform(false));
+    }
+
+    fn release(world: &mut World, platform: paragon_core::camera::Platform) {
+        world
+            .run_system_once(
+                move |mut game: ResMut<GameCamera>, mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>| {
+                    release_cursor(&mut game, &platform, &mut cursor);
                 },
             )
             .unwrap();
@@ -143,19 +178,53 @@ mod tests {
     fn a_released_hold_frees_the_cursor_and_can_be_held_again() {
         let (mut world, window) = world(false, free());
         hold(&mut world, true);
-        world
-            .run_system_once(
-                |mut game: ResMut<GameCamera>, mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>| {
-                    release_cursor(&mut game, &mut cursor);
-                },
-            )
-            .unwrap();
+        release(&mut world, platform(false));
         assert!(!world.resource::<GameCamera>().cursor_held);
         let options = world.get::<CursorOptions>(window).unwrap();
         assert!(options.visible);
         assert_eq!(options.grab_mode, CursorGrabMode::None);
         assert_eq!(held_cursor_point(false, Some((640, 360))), (640, 360));
         hold(&mut world, true);
+        let options = world.get::<CursorOptions>(window).unwrap();
+        assert!(!options.visible);
+        assert_eq!(options.grab_mode, CursorGrabMode::Locked);
+    }
+
+    /// `ReleaseCursor` 0x00414700 with the platform's clip set (+0x5D): `ClipCursor(+0x34)`, the window's client area,
+    /// winit's Confined, and the cursor shown.
+    #[test]
+    fn a_release_with_the_platforms_clip_confines_the_shown_cursor() {
+        let (mut world, window) = world(false, free());
+        hold_with(&mut world, true, platform(true));
+        release(&mut world, platform(true));
+        assert!(!world.resource::<GameCamera>().cursor_held);
+        let options = world.get::<CursorOptions>(window).unwrap();
+        assert!(options.visible);
+        assert_eq!(options.grab_mode, CursorGrabMode::Confined);
+    }
+
+    /// The orbit's end through the hold's own call (`hold` false) is the same release: the clip given back.
+    #[test]
+    fn letting_the_hold_go_is_the_release() {
+        let (mut world, window) = world(false, free());
+        hold_with(&mut world, true, platform(true));
+        hold_with(&mut world, false, platform(true));
+        let options = world.get::<CursorOptions>(window).unwrap();
+        assert!(options.visible);
+        assert_eq!(options.grab_mode, CursorGrabMode::Confined);
+    }
+
+    /// `ReleaseCursor` with +0x5E clear does nothing (0x00414703): a cursor the orbit never held keeps its grab and
+    /// visibility.
+    #[test]
+    fn releasing_a_cursor_not_held_leaves_the_window_alone() {
+        let hidden = CursorOptions {
+            visible: false,
+            grab_mode: CursorGrabMode::Locked,
+            ..default()
+        };
+        let (mut world, window) = world(false, hidden);
+        release(&mut world, platform(true));
         let options = world.get::<CursorOptions>(window).unwrap();
         assert!(!options.visible);
         assert_eq!(options.grab_mode, CursorGrabMode::Locked);

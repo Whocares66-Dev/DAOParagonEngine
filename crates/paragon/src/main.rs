@@ -681,7 +681,7 @@ fn on_window_message(
         let mut held = camera.as_ref().is_some_and(|c| c.cursor_held);
         let mode = platform.0.on_window_message(message, &mut held).map(grab_mode);
         if let Some(game) = camera.as_mut().filter(|c| c.cursor_held && !held) {
-            camera::release_cursor(game, &mut cursor);
+            camera::release_cursor(game, &platform.0, &mut cursor);
         }
         let Some(mode) = mode else {
             continue;

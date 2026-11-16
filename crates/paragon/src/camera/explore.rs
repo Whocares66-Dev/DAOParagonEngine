@@ -37,9 +37,10 @@ pub(super) fn controls(
     inputs: Res<crate::input::Inputs>,
     mut zooms: MessageReader<crate::input::KeyMessage>,
     orbit: Res<crate::input::controls::Orbit>,
-    (buttons, mouse_options): (
+    (buttons, mouse_options, platform): (
         Res<crate::input::controls::MouseButtons>,
         Res<crate::input::controls::MouseOptions>,
+        Res<crate::Platform>,
     ),
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
     (windows, pointer, ground): (
@@ -80,7 +81,7 @@ pub(super) fn controls(
     // (ReadInput calls PlatformWin32's slot 13 in the act button's branch alone, 0x007EDFFB).
     let look = mode_allows && mouse.pressed(buttons.act);
     let held = orbit.latched && look && game.on;
-    hold_cursor(&mut game, held, &mut cursor);
+    hold_cursor(&mut game, held, &platform.0, &mut cursor);
     if !game.on {
         return;
     }
