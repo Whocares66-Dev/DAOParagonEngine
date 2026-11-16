@@ -183,31 +183,18 @@ pub fn strafe(angle: f32, cross_z: f32) -> Strafe {
 }
 
 /// The six leaves of the combat movement tree, in the order `walkf`, `walkfl`, `walkfr`, `walkb`, `walkbl`, `walkbr`
-/// (`UpdateStrafeWeights` 0x00A6B9B0): forward (flag 2 clear) `walkf = s`, `walkfl = 1 - s` unless the side is right (flag
-/// 0x20 set, 0x10 clear), `walkfr = 1 - s` then; backward `walkb = s`, `walkbl = 1 - s` on the left side, `walkbr = 1 - s`
-/// on the right, none with no side.
+/// (`UpdateStrafeWeights` 0x00A6B9B0): the half the backward flag (2) picks takes `s` on its straight leaf, `1 - s` on its
+/// left leaf with flag 0x10 set, else `1 - s` on its right leaf with flag 0x20 set, and 0 on each side with neither
+/// (0x00A6BB6A..0x00A6BB71 forward and 0x00A6BA4C..0x00A6BA61 backward store 0 into both sides; an angle of exactly 1
+/// degree or a NaN one reads no side with `s` under 1). The other half's three leaves are 0.
 pub fn weights(st: Strafe) -> [f32; 6] {
     let side = 1.0 - st.s;
-    if !st.backward {
-        let right = st.right && !st.left;
-        [
-            st.s,
-            if right { 0.0 } else { side },
-            if right { side } else { 0.0 },
-            0.0,
-            0.0,
-            0.0,
-        ]
+    let left = if st.left { side } else { 0.0 };
+    let right = if st.right && !st.left { side } else { 0.0 };
+    if st.backward {
+        [0.0, 0.0, 0.0, st.s, left, right]
     } else {
-        let right = st.right && !st.left;
-        [
-            0.0,
-            0.0,
-            0.0,
-            st.s,
-            if st.left { side } else { 0.0 },
-            if right { side } else { 0.0 },
-        ]
+        [st.s, left, right, 0.0, 0.0, 0.0]
     }
 }
 
@@ -262,12 +249,56 @@ mod tests {
         assert!((strafe(88.0, 1.0).s - 2.0 / 90.0).abs() < 1e-6);
     }
 
+    fn st(backward: bool, s: f32, left: bool, right: bool) -> Strafe {
+        Strafe {
+            forward: !backward,
+            backward,
+            s,
+            left,
+            right,
+        }
+    }
+
+    /// 0x00A6BB6A..0x00A6BB71: forward with neither side flag stores 0 into both side leaves, whatever `s` is.
     #[test]
-    fn an_unsided_forward_slant_takes_the_left_leaf_as_the_exe_does() {
-        // Straight on (angle under 1 degree: s 1, no side): nothing left to give the side leaf.
-        assert_eq!(weights(strafe(0.0, 0.0)), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    fn an_unsided_forward_move_gives_neither_side_leaf_weight() {
+        assert_eq!(weights(st(false, 0.25, false, false)), [0.25, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        // Exactly 1 degree is forward with s under 1 and no side read.
+        let one = strafe(1.0, -1.0);
+        assert!(!one.left && !one.right && one.s < 1.0);
+        assert_eq!(weights(one), [one.s, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        // A NaN angle is the dead zone, s 0 and no side: every leaf 0.
+        assert_eq!(weights(strafe(f32::NAN, 1.0)), [0.0; 6]);
         // The thresholds: 89 is not forward, 91 not yet backward.
         assert!(!strafe(89.0, 1.0).forward && !strafe(91.0, 1.0).backward && strafe(91.1, 1.0).backward);
+    }
+
+    /// 0x00A6BA9D..0x00A6BACD: forward on the left, `walkfl` takes 1 - s and `walkfr` none.
+    #[test]
+    fn a_forward_move_to_the_left_shares_walkf_and_walkfl() {
+        assert_eq!(weights(st(false, 0.25, true, false)), [0.25, 0.75, 0.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// 0x00A6BB77..0x00A6BB9C: forward on the right alone, `walkfr` takes 1 - s and `walkfl` none.
+    #[test]
+    fn a_forward_move_to_the_right_shares_walkf_and_walkfr() {
+        assert_eq!(weights(st(false, 0.25, false, true)), [0.25, 0.0, 0.75, 0.0, 0.0, 0.0]);
+    }
+
+    /// 0x00A6B9F8..0x00A6BA7D: backward, `walkb` takes s and the side the flags give 1 - s; no side, neither; the forward
+    /// leaves none.
+    #[test]
+    fn a_backward_move_weighs_only_the_backward_leaves() {
+        assert_eq!(weights(st(true, 0.25, true, false)), [0.0, 0.0, 0.0, 0.25, 0.75, 0.0]);
+        assert_eq!(weights(st(true, 0.25, false, true)), [0.0, 0.0, 0.0, 0.25, 0.0, 0.75]);
+        assert_eq!(weights(st(true, 0.25, false, false)), [0.0, 0.0, 0.0, 0.25, 0.0, 0.0]);
+    }
+
+    /// 0x00A6BA0F, 0x00A6BA96: flag 0x10 is tested before 0x20, so with both the left leaf takes the side.
+    #[test]
+    fn with_both_side_flags_the_left_leaf_wins() {
+        assert_eq!(weights(st(false, 0.25, true, true)), [0.25, 0.75, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(weights(st(true, 0.25, true, true)), [0.0, 0.0, 0.0, 0.25, 0.75, 0.0]);
     }
 
     /// `IsWithinCombatApproachRange` (0x006A8380): in combat, a melee fighter within 1.5 m beyond both radii of its attack
