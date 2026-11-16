@@ -330,7 +330,7 @@ fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Mo
     let first_run = *movies
         .first_run
         .get_or_insert_with(|| crate::ui::options::load().first_run());
-    if asked && !first_run {
+    if asked && paragon_core::MovieMode::handle_message_skip_movie_message(first_run) {
         movies.skip = true;
     }
 }

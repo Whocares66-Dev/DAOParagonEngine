@@ -287,6 +287,13 @@ impl MovieMode {
         self.active = false;
     }
 
+    /// `GameModeMovie::HandleMessage_SkipMovieMessage` (0x006DC130): whether a skip finishes the movie playing (`Finish`
+    /// 0x006DC040, which stops it: the next queued one starts, or with none the mode ends). Refused while `[Movies] FirstRun`
+    /// is set (`ClientOptions`+0x540, the JNZ at 0x006DC146; `Options::first_run`). The message is handled either way.
+    pub fn handle_message_skip_movie_message(first_run: bool) -> bool {
+        !first_run
+    }
+
     /// A movie queued behind the one playing.
     pub fn queue_movie(&mut self, name: String) {
         self.queue.push_back(name);
@@ -460,6 +467,65 @@ mod tests {
         assert!(m.active, "+0x84 not cleared");
         assert!(m.return_to_start_menu, "+0x98 not touched");
         assert_eq!(m.queue, ["b"]);
+    }
+
+    /// `HandleMessage_SkipMovieMessage` (0x006DC130) with `[Movies] FirstRun` clear (+0x540 zero) calls `Finish`
+    /// (0x006DC14A): the movie playing stops and, with the queue empty, the mode ends.
+    #[test]
+    fn skip_movie_message_0x006dc130_finishes_with_first_run_clear() {
+        use super::{MovieMode, MovieStep};
+        assert!(MovieMode::handle_message_skip_movie_message(false));
+        // The skip stops the player; the queue being empty, the mode's next update finishes it.
+        let mut m = MovieMode {
+            active: true,
+            current: Some("a".into()),
+            ..Default::default()
+        };
+        assert_eq!(m.update(true, false), MovieStep::Finish { to_start_menu: false });
+        assert!(!m.active);
+    }
+
+    /// With movies queued behind it, a skip's `Finish` stops only the one playing: the next one starts.
+    #[test]
+    fn skip_movie_message_0x006dc130_with_a_queue_starts_the_next() {
+        use super::{MovieMode, MovieStep};
+        assert!(MovieMode::handle_message_skip_movie_message(false));
+        let mut m = MovieMode {
+            active: true,
+            current: Some("a".into()),
+            ..Default::default()
+        };
+        m.queue_movie("b".into());
+        assert_eq!(m.update(true, false), MovieStep::Start("b".into()));
+        assert!(m.active);
+    }
+
+    /// With `[Movies] FirstRun` set (the JNZ at 0x006DC146 taken) the skip calls nothing: the movie plays on.
+    #[test]
+    fn skip_movie_message_0x006dc130_is_refused_while_first_run_is_set() {
+        use super::{MovieMode, MovieStep};
+        assert!(!MovieMode::handle_message_skip_movie_message(true));
+        let mut m = MovieMode {
+            active: true,
+            current: Some("a".into()),
+            ..Default::default()
+        };
+        assert_eq!(m.update(true, true), MovieStep::None);
+        assert!(m.active);
+    }
+
+    /// FirstRun is set unless the file says 0 (`CClientOptions::CClientOptions` writes 1 to +0x540 before the ini is read,
+    /// 0x005EC1A1): with no key the skip is refused, with `FirstRun=0` it finishes.
+    #[test]
+    fn skip_movie_message_0x006dc130_reads_first_run_as_set_without_the_key() {
+        use super::MovieMode;
+        use crate::interface::panels::options::Options;
+        let none = Options::from_texts(Some("[Movies]\n"), None);
+        assert!(!MovieMode::handle_message_skip_movie_message(none.first_run()));
+        let one = Options::from_texts(Some("[Movies]\nFirstRun=1\n"), None);
+        assert!(!MovieMode::handle_message_skip_movie_message(one.first_run()));
+        let zero = Options::from_texts(Some("[Movies]\nFirstRun=0\n"), None);
+        assert!(MovieMode::handle_message_skip_movie_message(zero.first_run()));
     }
 
     #[test]
