@@ -520,6 +520,24 @@ mod tests {
         assert_eq!(light.flicker.map(|f| f.0), flicker);
     }
 
+    /// `SetLightIntensity` (0x007D0C80) walks the model's whole light list (0x007D0CA8-0x007D0CEF): every point light,
+    /// each item and each copy of it, takes the same intensity.
+    #[test]
+    fn set_light_intensity_0x007d0c80_writes_every_light_of_the_model() {
+        let mut lights = vec![sim(0.0), sim(0.0), sim(0.0)];
+        lights[1].item = 2;
+        lights[2].item = 2;
+        lights[2].copy = 1;
+        let cut = Light {
+            intensity: Some(2.5),
+            ..Light::default()
+        };
+        for l in &mut lights {
+            l.apply_cut(&cut, &[]);
+        }
+        assert!(lights.iter().all(|l| l.intensity == 2.5));
+    }
+
     /// `SetRadius` (0x0053D0E0): a radius channel bound on another item does not hold this light's radius.
     #[test]
     fn set_radius_0x0053d0e0_ignores_a_channel_bound_on_another_item() {
