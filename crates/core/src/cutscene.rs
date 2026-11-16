@@ -5781,7 +5781,10 @@ pub struct PitchPlaces {
 /// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434).
 /// As on the x87: `heightB - 1.75 + groundDeltaB` is rounded to a float only once it is whole (0x007DE3B9), and the lift is taken
 /// from it into a double (0x007DE3C5); the horizontal's squared sum is rounded to a float before `_CIsqrt` (0x007DE3D7), and the
-/// double vertical over it rounded to a float before `_CIatan` (0x007DE3F0).
+/// double vertical over it rounded to a float before `_CIatan` (0x007DE3F0), which works it wide and whose answer is rounded
+/// to a float (0x007DE3FD). The places come in as world positions: the caller puts each stage place by the stage's pose
+/// with [`set_stage_place`], this function's `RotateVector` and `ADDPS` (0x007DE2E3..0x007DE329). Its fourth lane (+0xAC,
+/// 0x007DE2E8) is summed and never read, and the z's `FLDZ` square (0x007DE3D1) adds nothing: neither is written here.
 pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -> (Vec3, Quat) {
     let wide = f64::from;
     let Vec3 { x: px, y: py, z: pz } = position;
@@ -5799,7 +5802,7 @@ pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -
     let horizontal = ((wide(hx) * wide(hx) + wide(hy) * wide(hy)) as f32).sqrt();
     let rise = (wide(p.height_b) - wide(LOOK_AT_HEIGHT) + wide(p.ground_delta_b)) as f32;
     let vertical = wide(rise) - wide(lift);
-    let angle = ((vertical / wide(horizontal)) as f32).atan();
+    let angle = wide((vertical / wide(horizontal)) as f32).atan() as f32;
     let right = orientation.x_axis();
     let turned = Quat::from_axis_angle(right, angle) * orientation;
     (Vec3::new(px, py, pz + lift), turned)
@@ -6603,6 +6606,33 @@ mod cutscene_tests {
         let (position, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 0.0), orientation, &pitch_places());
         assert!(quat_near(turn, orientation), "{turn:?}");
         assert_eq!(position, Vec3::new(0.0, 0.0, 0.0));
+    }
+
+    /// 0x007DE3AB..0x007DE3FD: `heightB - 1.75 + groundDeltaB` is worked wide and rounded to a float once (0x007DE3B9), not
+    /// after each step; the vertical over the float horizontal is rounded to a float (0x007DE3F0) and its arctangent, worked
+    /// wide, to a float (0x007DE3FD). A height of 0.1 and a ground delta of 1.65: as floats 0.1 - 1.75 rounds to -1.65 and
+    /// the sum is 0, no pitch; worked wide it is -3 * 2^-27, and the camera pitches down by that over the 10 m.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_rounds_bs_rise_once_and_the_quotient_before_the_arctangent() {
+        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::math::Quat;
+        let (height_b, ground_delta_b) = (0.1f32, 1.65f32);
+        assert_eq!(
+            (height_b - LOOK_AT_HEIGHT) + ground_delta_b,
+            0.0,
+            "a float at each step loses it"
+        );
+        let places = PitchPlaces {
+            ground_delta_b,
+            height_b,
+            ..pitch_places()
+        };
+        let (_, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 0.0), Quat::IDENTITY, &places);
+        let rise = -3.0 * 2.0f32.powi(-27);
+        let angle = f64::from((f64::from(rise) / 10.0) as f32).atan() as f32;
+        let expected = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), angle);
+        assert!(turn.x < 0.0, "{turn:?}");
+        assert_eq!((turn.x, turn.w), (expected.x, expected.w), "{turn:?}");
     }
 
     /// Fixture: an action of the henchman tests, its type byte, its head-tracking target and a tag to tell it from the others.

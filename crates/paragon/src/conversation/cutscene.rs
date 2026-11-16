@@ -1488,9 +1488,14 @@ impl StageView<'_> {
 
     /// `Actor::GetStagePlacePosition` (0x007D3600) of a tag in the world: the stage's place put by the stage's turn and place
     /// (`RotateVector` of the stage's orientation, plus its position: 0x007DC8B4..); a place the stage lacks is at its origin
-    /// (the out vector is zeroed first).
-    fn get_stage_place_position(&self, tag: &str) -> Vec3 {
-        self.stage.0 + self.stage.1 * self.stage_local_place(tag)
+    /// (the out vector is zeroed first). The sum is core's [`rules::set_stage_place`], as `ApplyLookAtPitch` makes it
+    /// (0x007DE2E3..0x007DE329).
+    fn get_stage_place_position(&self, tag: &str) -> paragon_core::math::Vec3 {
+        rules::set_stage_place(
+            self.stage_local_place(tag).core(),
+            self.stage.0.core(),
+            self.stage.1.core(),
+        )
     }
 
     /// The stage file's place of a tag, in the stage's frame; the origin where the stage lacks it.
@@ -1539,8 +1544,8 @@ impl StageView<'_> {
                         ground_delta_a: self.get_ground_delta(a),
                         ground_delta_b: self.get_ground_delta(b),
                         height_b,
-                        place_a: self.get_stage_place_position(a).core(),
-                        place_b: self.get_stage_place_position(b).core(),
+                        place_a: self.get_stage_place_position(a),
+                        place_b: self.get_stage_place_position(b),
                     },
                 );
                 (position.glam(), turn.glam())
@@ -5264,6 +5269,50 @@ mod tests {
                 "{jumps:?}: {got:?}"
             );
         }
+    }
+
+    /// `ApplyLookAtPitch` 0x007DE220 (0x007DE2E3..0x007DE329): each place is taken in the world, the stage's position plus
+    /// the stage-local place turned by the stage's orientation. Place A (0, 4, 0) of a stage at z 3 is at z 3, so a camera
+    /// at z 4.5 is 1.5 over it, and an actor of twice 1.75 lifts it by 1.5 to 6; over the local z of 0 it would come to 9.
+    /// The pose is the one core's rule gives for the two places put by `set_stage_place`.
+    #[test]
+    fn apply_look_at_pitch_0x007de220_takes_each_place_in_the_world_by_the_stages_pose() {
+        let stage = turned_stage();
+        let mut camera = stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY);
+        camera.looking_at_type = 2;
+        camera.looking_from = "a".into();
+        camera.looking_at = "b".into();
+        let heights = [DEFAULT_HEIGHT, 3.5, DEFAULT_HEIGHT];
+        let pose =
+            place_stage_camera_pose(stage, camera, &[("a", 0.0), ("b", 0.0)], &heights).expect("the stage's camera");
+        assert!((pose.position.z - 6.0).abs() < 1e-4, "{:?}", pose.position);
+        let (placed, turn) = stage_placed(stage, [0.0, -4.0, 1.5], Quat::IDENTITY);
+        let world = |p: [f32; 3]| rules::set_stage_place(Vec3::from_array(p).core(), stage.0.core(), stage.1.core());
+        let places = rules::PitchPlaces {
+            height_a: 3.5,
+            ground_delta_a: 0.0,
+            ground_delta_b: 0.0,
+            height_b: DEFAULT_HEIGHT,
+            place_a: world(PLACE_A),
+            place_b: world(PLACE_B),
+        };
+        let (_, in_world) = rules::apply_look_at_pitch(placed.core(), turn.core(), &places);
+        let got = pose.orientation.glam();
+        assert!(
+            got.abs_diff_eq(in_world.glam(), 1e-4) || got.abs_diff_eq(-in_world.glam(), 1e-4),
+            "{got:?}"
+        );
+        // With the places left in the stage's frame the turn is another.
+        let local = rules::PitchPlaces {
+            place_a: Vec3::from_array(PLACE_A).core(),
+            place_b: Vec3::from_array(PLACE_B).core(),
+            ..places
+        };
+        let (_, in_stage) = rules::apply_look_at_pitch(placed.core(), turn.core(), &local);
+        assert!(
+            !got.abs_diff_eq(in_stage.glam(), 1e-3) && !got.abs_diff_eq(-in_stage.glam(), 1e-3),
+            "{got:?}"
+        );
     }
 
     /// 0x007DEC2C..0x007DEC47: LookingAtType 1 and 3 lift the stage-placed pose by `ApplyLookAtHeight` (0x007DE060), the
