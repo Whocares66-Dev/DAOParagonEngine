@@ -410,6 +410,27 @@ mod tests {
         assert!((score(&first) - 0.5 * 3.0).abs() < 1e-6);
     }
 
+    /// `ObjectNodePointLight::RefreshBrightness` (0x0053CE60): the brightness is (|r| + |g| + |b|) / 3, the mean of the
+    /// three channels, not their sum or their largest; a Version 1 light at the body scores it whole.
+    #[test]
+    fn refresh_brightness_0x0053ce60_is_the_mean_of_the_three_channels() {
+        let at_body = Tinted {
+            x: 0.0,
+            colour: Vec3::new(0.5, 1.0, 1.5),
+        };
+        assert_eq!(point_light_score(&at_body, Vec3::ZERO, 0.0), 1.0);
+        let one_channel = Tinted {
+            x: 0.0,
+            colour: Vec3::new(0.0, 3.0, 0.0),
+        };
+        assert_eq!(point_light_score(&one_channel, Vec3::ZERO, 0.0), 1.0);
+        let half_reach = Tinted {
+            x: 5.0,
+            colour: Vec3::new(0.5, 1.0, 1.5),
+        };
+        assert_eq!(point_light_score(&half_reach, Vec3::ZERO, 0.0), 0.5);
+    }
+
     /// `ObjectNodePointLight::RefreshBrightness` (0x0053CE60) sums |r|, |g| and |b|: a negative channel adds as much
     /// brightness as a positive one.
     #[test]
