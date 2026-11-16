@@ -2055,7 +2055,7 @@ mod tests {
             let id = world.add(ObjectType::Creature, &format!("c{i}"), "", area, Vec3::ZERO);
             let o = world.get_mut(id).unwrap();
             o.active = true;
-            o.state.insert("ai_level".into(), 1);
+            o.state.insert("ai_level", 1);
             id
         });
         for _ in 0..2 {
@@ -2121,7 +2121,7 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         o.active = true;
-        o.state.insert("ai_level".into(), 1);
+        o.state.insert("ai_level", 1);
         for _ in 0..2 {
             crate::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
         }

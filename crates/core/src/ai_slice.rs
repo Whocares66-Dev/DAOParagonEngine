@@ -386,8 +386,9 @@ impl SliceState {
 
     /// `ObjectTimer::Update` (0x006FA1D0) out of the creature's own update, as `Conversation::ReleaseLookAt` (0x007F2800)
     /// calls it at 0x007F2B0B on the creature's timer (+0x2B8): the timer is set to the world clock now (its first branch sets
-    /// it the same way), so the creature's next update counts from here and is not handed the time it was held. What it
-    /// writes to +8 is not read before that update writes it again (0x006BE58D), so this frame's grant is left as it is.
+    /// it the same way), so the creature's next update counts from here and is not handed the time it was held. That next
+    /// update calls `ObjectTimer::Update` itself (0x006BE58D), which writes +8 again, and only then loads +8 (0x006BE59A):
+    /// the value written here is overwritten first, so this frame's grant is left as it is.
     ///
     /// Answers what it writes to +8, the whole milliseconds since the timer was last set (`SubtractTimes` 0x00A35ED0 at
     /// 0x006FA240), which the creature's update out of the pass reads (0x006BE59A, [`crate::world_update::update_out_of_turn`]);
