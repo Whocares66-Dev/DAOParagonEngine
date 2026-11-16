@@ -1639,10 +1639,10 @@ mod tests {
     }
 
     /// FloatRamp::Begin 0x0045E0C0 runs a ramp only for a duration above 0 (0x0045E0E5): else the value is this one's at
-    /// once and a running ramp stops.
+    /// once and a running ramp stops. An unordered duration does not run either (the parity jump at 0x0045E0E5).
     #[test]
     fn a_blend_of_no_duration_sets_the_value_at_once() {
-        for duration in [0.0, -1.0] {
+        for duration in [0.0, -1.0, f32::NAN] {
             let mut this = holding(3.0);
             this.blend_from(&holding(1.0), duration);
             assert!(this.floats[0].ramp.is_none());
@@ -1653,6 +1653,31 @@ mod tests {
             assert!(this.floats[0].ramp.is_none());
             assert_eq!(this.get("Value"), 3.0);
         }
+    }
+
+    /// FloatRamp::Begin 0x0045E0C0 zeroes the ramp's time (+0x14, 0x0045E0DB): a blend over a ramp partway along starts
+    /// the new one at its beginning, from the other's value.
+    #[test]
+    fn a_blend_over_a_running_ramp_starts_it_over() {
+        let mut this = holding(3.0);
+        this.blend_from(&holding(1.0), 2.0);
+        this.floats[0].ramp.as_mut().expect("ramp").elapsed = 1.5;
+        this.blend_from(&holding(-1.0), 4.0);
+        let ramp = this.floats[0].ramp.expect("ramp");
+        assert_eq!((ramp.from, ramp.duration, ramp.elapsed), (-1.0, 4.0, 0.0));
+        assert_eq!(this.get("Value"), -1.0);
+    }
+
+    /// FloatRamp::Begin 0x0045E0C0's current value (+0xC): the start for a ramp that runs (0x0045E0ED), the end for one
+    /// that does not (0x0045E0FA).
+    #[test]
+    fn a_begun_ramp_reads_its_start_or_else_its_end() {
+        let mut running = holding(3.0);
+        running.blend_from(&holding(1.0), 0.5);
+        assert_eq!(running.get("Value"), 1.0);
+        let mut stopped = holding(3.0);
+        stopped.blend_from(&holding(1.0), 0.0);
+        assert_eq!(stopped.get("Value"), 3.0);
     }
 
     /// A blend leaves this float's own value (+0x2C): the ramp ends at it.
