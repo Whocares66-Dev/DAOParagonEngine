@@ -1147,6 +1147,21 @@ mod tests {
         assert!(list.bind_participant(1));
     }
 
+    /// 0x007F12E7 then 0x007F1341: a marked record already unbound (ReleaseParticipant 0x007F0790 left it unbound and
+    /// marked) is not released a second time, and is erased all the same.
+    #[test]
+    fn remove_marked_participants_erases_the_already_released_without_releasing_again() {
+        let mut list = Participants::default();
+        for id in [1, 2] {
+            assert!(list.bind_participant(id));
+        }
+        assert_eq!(ids(&list.release_all(false)), [1, 2]);
+        list.add_participant(2);
+        assert_eq!(list.remove_marked(), (Vec::new(), vec![1]));
+        assert_eq!(list.ids(), [2]);
+        assert!(!list.is_bound(2));
+    }
+
     /// `CutscenePlayer::Update` state 1 (0x007E4196): a line's cut, its actors bound, removes the marked. The last cut's
     /// actors (marked by UnbindObject 0x007CF3D0) that this one binds again have their mark cleared and keep their binding
     /// (BindParticipant 0x007F1E90 answers no new bind); the rest are released and erased, as are those MakeLineCutscene
