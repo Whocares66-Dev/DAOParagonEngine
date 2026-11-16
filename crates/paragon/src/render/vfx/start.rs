@@ -770,11 +770,19 @@ pub(crate) fn start_effects(
         // space (0x0079D410: under the area's scene, the location's position and orientation; no hook).
         let anchor = at_location.then(|| {
             let (at, facing) = place.unwrap_or_default();
+            // The maker hands the effect its place while it is unstarted, which keeps it (CALL 0x0079E8F8); the
+            // placement's end hands the area's effect, started by then, its kept place back, which moves it there
+            // (CALL 0x0079DA9C).
+            let (mut kept, mut drawn_at) = <(paragon_core::math::Vec3, paragon_core::math::Vec3)>::default();
+            paragon_core::visual_effect::set_position(false, &mut kept, &mut drawn_at, at); // CALL 0x0079E8F8
+            let handed_back = kept;
+            paragon_core::visual_effect::set_position(true, &mut kept, &mut drawn_at, handed_back); // CALL 0x0079DA9C
             commands
                 .spawn((
                     Name::new(format!("vfx {row} at a location")),
                     LocationAnchor,
-                    Transform::from_translation(at.glam()).with_rotation(Quat::from_rotation_z(facing.to_radians())),
+                    Transform::from_translation(drawn_at.glam())
+                        .with_rotation(Quat::from_rotation_z(facing.to_radians())),
                     Visibility::default(),
                     ChildOf(level_root),
                 ))

@@ -4,7 +4,7 @@
 
 use crate::animation::clip_set::Sampling;
 use crate::emitter::tag;
-use crate::math::Quat;
+use crate::math::{Quat, Vec3};
 
 /// The cast's phase, in the machine's order (the animation table at 0x00B23D94: vfxcast, vfximpact, vfxduration,
 /// vfxcessation).
@@ -39,6 +39,26 @@ pub fn advance_phase(has: [bool; DONE], phase: usize, held: bool) -> (usize, boo
     let from = if held { CAST } else { phase + 1 };
     let next = next_phase(has, from, false);
     (next, in_duration && next == CESSATION && has[DURATION])
+}
+
+/// `CCVisualEffect::SetPosition` (0x007E9A10): an unstarted effect (its phase, +0x444, 0: the test at 0x007E9A1C) keeps
+/// the position (`kept`, +0x120) and its object stays where it is; a started one's object is moved there
+/// (`CCObject::SetPosition`, CALL 0x007E9A2C, and its animation with it, `AnimBase::SetPosition` at 0x007E9A43) and what
+/// it kept is left as it was. `object` is the place the effect's object is drawn at.
+///
+/// The maker hands an effect its place while it is unstarted (`VfxManager::CreateEffect`, CALL 0x0079E8F8), and the
+/// placement's end hands an area's effect its own kept place back once it is started (`VfxManager::FinishPlacement`,
+/// CALL 0x0079DA9C).
+///
+/// Left: the kept position is copied as one 16-byte block (`MOVAPS` at 0x007E9A53, the stack aligned for it at
+/// 0x007E9A13), the float past the vector with it, which nothing reads back (0x0079DA95 hands the same slot in again as a
+/// position). The false pushed to `CCObject::SetPosition` (0x007E9A29) is that function's own argument.
+pub fn set_position(started: bool, kept: &mut Vec3, object: &mut Vec3, position: Vec3) {
+    if started {
+        *object = position;
+    } else {
+        *kept = position;
+    }
 }
 
 /// The duration's animation row, vfxduration, whose length `GetStopMode` asks first (the push at 0x007E9AD1).
@@ -476,6 +496,72 @@ impl EffectRemoval {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A place an effect kept before the call, the place its object is at before it, and the position handed in.
+    const KEPT: Vec3 = Vec3::new(1.0, 2.0, 3.0);
+    const OBJECT: Vec3 = Vec3::new(-4.0, -5.0, -6.0);
+    const POSITION: Vec3 = Vec3::new(7.0, 8.0, 9.0);
+
+    /// `CCVisualEffect::SetPosition` 0x007E9A10: an effect in phase 0 (0x007E9A1C) keeps the position at +0x120
+    /// (0x007E9A53-0x007E9A56), over what it kept before.
+    #[test]
+    fn set_position_0x007e9a10_an_unstarted_effect_keeps_the_position() {
+        let (mut kept, mut object) = (KEPT, OBJECT);
+        set_position(false, &mut kept, &mut object, POSITION);
+        assert_eq!(kept, POSITION);
+    }
+
+    /// `CCVisualEffect::SetPosition` 0x007E9A10: the phase-0 branch (JZ 0x007E9A24 to 0x007E9A50) calls neither
+    /// `CCObject::SetPosition` nor `AnimBase::SetPosition`: the object stays where it is.
+    #[test]
+    fn set_position_0x007e9a10_an_unstarted_effects_object_is_not_moved() {
+        let (mut kept, mut object) = (KEPT, OBJECT);
+        set_position(false, &mut kept, &mut object, POSITION);
+        assert_eq!(object, OBJECT);
+    }
+
+    /// `CCVisualEffect::SetPosition` 0x007E9A10: an effect in any phase but 0 has its object moved to the position
+    /// (`CCObject::SetPosition`, CALL 0x007E9A2C; its animation with it, CALL 0x007E9A43).
+    #[test]
+    fn set_position_0x007e9a10_a_started_effects_object_is_moved_to_the_position() {
+        let (mut kept, mut object) = (KEPT, OBJECT);
+        set_position(true, &mut kept, &mut object, POSITION);
+        assert_eq!(object, POSITION);
+    }
+
+    /// `CCVisualEffect::SetPosition` 0x007E9A10: the started branch (0x007E9A26-0x007E9A4D) never writes +0x120: what the
+    /// effect kept is as it was.
+    #[test]
+    fn set_position_0x007e9a10_a_started_effect_leaves_its_kept_position() {
+        let (mut kept, mut object) = (KEPT, OBJECT);
+        set_position(true, &mut kept, &mut object, POSITION);
+        assert_eq!(kept, KEPT);
+    }
+
+    /// `VfxManager::CreateEffect` hands the place to the effect it has just made, unstarted (CALL 0x0079E8F8), and
+    /// `VfxManager::FinishPlacement` hands an area's effect its own kept place (+0x120, the LEA at 0x0079DA95) once it is
+    /// started (CALL 0x0079DA9C): the object is not moved by the first and ends at the place first handed in.
+    #[test]
+    fn set_position_0x007e9a10_the_place_kept_at_making_is_the_objects_once_started() {
+        let (mut kept, mut object) = (KEPT, OBJECT);
+        set_position(false, &mut kept, &mut object, POSITION);
+        assert_eq!(object, OBJECT, "kept only, while unstarted");
+        let handed_back = kept;
+        set_position(true, &mut kept, &mut object, handed_back);
+        assert_eq!((kept, object), (POSITION, POSITION));
+    }
+
+    /// `VfxManager::FinishPlacement` does not advance an effect placed held (+0x448 1: 0x0079DA72-0x0079DA79), so its
+    /// phase is still 0 when its kept place is handed back (CALL 0x0079DA9C): the place is copied onto itself and the
+    /// object is not moved.
+    #[test]
+    fn set_position_0x007e9a10_the_kept_place_handed_back_unstarted_moves_nothing() {
+        let (mut kept, mut object) = (KEPT, OBJECT);
+        set_position(false, &mut kept, &mut object, POSITION);
+        let handed_back = kept;
+        set_position(false, &mut kept, &mut object, handed_back);
+        assert_eq!((kept, object), (POSITION, OBJECT));
+    }
 
     /// `GetStopMode` 0x007E9AD0: an impact of 1 ms or more and no duration, or a duration of 0, is impact-only (stop mode 1;
     /// 0x007E9ADF not taken, 0x007E9AF4 taken).
