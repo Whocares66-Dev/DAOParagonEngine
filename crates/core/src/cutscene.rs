@@ -1912,6 +1912,69 @@ mod tests {
         }
     }
 
+    /// IsPointInBounds 0x0068CCF0 returns 1 at 0x0068CD3A when the point is strictly inside on both axes.
+    #[test]
+    fn is_point_in_bounds_holds_a_point_strictly_inside() {
+        let keep = ten_box();
+        assert!(keep.is_point_in_bounds(Vec2::new(5.0, 5.0)));
+        assert!(keep.is_point_in_bounds(Vec2::new(0.001, 9.999)));
+    }
+
+    /// IsPointInBounds 0x0068CCF0 (0x0068CD03, 0x0068CD14): x at or past either x edge is outside, whatever y is.
+    #[test]
+    fn is_point_in_bounds_rejects_x_outside_whatever_y() {
+        let keep = ten_box();
+        for x in [-1.0, 0.0, 10.0, 11.0] {
+            assert!(!keep.is_point_in_bounds(Vec2::new(x, 5.0)), "x {x}");
+        }
+    }
+
+    /// IsPointInBounds 0x0068CCF0 (0x0068CD26, 0x0068CD38): y at or past either y edge is outside, whatever x is.
+    #[test]
+    fn is_point_in_bounds_rejects_y_outside_whatever_x() {
+        let keep = ten_box();
+        for y in [-1.0, 0.0, 10.0, 11.0] {
+            assert!(!keep.is_point_in_bounds(Vec2::new(5.0, y)), "y {y}");
+        }
+    }
+
+    /// IsPointInBounds 0x0068CCF0: `TEST AH,0x41` takes C3 (equal) as a miss, so every edge and corner is outside.
+    #[test]
+    fn is_point_in_bounds_counts_every_edge_as_outside() {
+        let keep = ten_box();
+        for p in [
+            Vec2::new(0.0, 5.0),
+            Vec2::new(10.0, 5.0),
+            Vec2::new(5.0, 0.0),
+            Vec2::new(5.0, 10.0),
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 10.0),
+        ] {
+            assert!(!keep.is_point_in_bounds(p), "{p}");
+        }
+    }
+
+    /// IsPointInBounds 0x0068CCF0: an unordered FCOMPP sets C0|C3, so a NaN coordinate jumps to the 0 at 0x0068CD42.
+    #[test]
+    fn is_point_in_bounds_rejects_nan() {
+        let keep = ten_box();
+        assert!(!keep.is_point_in_bounds(Vec2::new(f32::NAN, 5.0)));
+        assert!(!keep.is_point_in_bounds(Vec2::new(5.0, f32::NAN)));
+    }
+
+    /// IsPointInBounds 0x0068CCF0: a box empty or inverted on an axis holds no point.
+    #[test]
+    fn is_point_in_bounds_holds_nothing_in_an_empty_or_inverted_box() {
+        let empty = KeepOut::default();
+        assert!(!empty.is_point_in_bounds(Vec2::ZERO));
+        let inverted = KeepOut {
+            min: Vec2::new(10.0, 0.0),
+            max: Vec2::new(0.0, 10.0),
+            kept: Default::default(),
+        };
+        assert!(!inverted.is_point_in_bounds(Vec2::new(5.0, 5.0)));
+    }
+
     /// KeepWalkerOutOfConversation 0x007A3B90 returns at 0x007A3BB0 outside game mode 4: a walker that would be held in the
     /// dialogue mode is neither held nor kept.
     #[test]
