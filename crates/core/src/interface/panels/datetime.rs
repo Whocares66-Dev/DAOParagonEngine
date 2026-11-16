@@ -427,6 +427,39 @@ mod tests {
         assert_eq!(dates.format_elapsed_time(-65), "0:00:00");
     }
 
+    fn elapsed() -> Dates {
+        Dates {
+            elapsed: "[hh]:[mm]:[ss]".into(),
+            ..Default::default()
+        }
+    }
+
+    /// `ReadMetaTimePlayed` (0x006CC040) hands the `.das.met`'s seconds played (16801) whole to `FormatElapsedTime`
+    /// (0x006CC079): hours unpadded and past a day, minutes and seconds two digits.
+    #[test]
+    fn read_meta_time_played_0x006cc040_formats_the_seconds_whole() {
+        let d = elapsed();
+        assert_eq!(d.format_elapsed_time(3725), "1:02:05");
+        assert_eq!(d.format_elapsed_time(59), "0:00:59");
+        assert_eq!(d.format_elapsed_time(60), "0:01:00");
+        assert_eq!(d.format_elapsed_time(360_000), "100:00:00");
+    }
+
+    /// The dword goes to `FormatElapsedTime`'s signed `int`: one with its top bit set is negative and shows 0:00:00.
+    #[test]
+    fn read_meta_time_played_0x006cc040_takes_the_dword_as_signed() {
+        let d = elapsed();
+        assert_eq!(d.format_elapsed_time(i64::from(0xFFFF_FFFFu32 as i32)), "0:00:00");
+        assert_eq!(d.format_elapsed_time(i64::from(0x8000_0000u32 as i32)), "0:00:00");
+        assert_eq!(d.format_elapsed_time(i64::from(i32::MAX)), "596523:14:07");
+    }
+
+    /// A `.das.met` without the field leaves the reader's default, 0 (0x006CC051), which shows 0:00:00.
+    #[test]
+    fn read_meta_time_played_0x006cc040_shows_zero_for_a_missing_field() {
+        assert_eq!(elapsed().format_elapsed_time(0), "0:00:00");
+    }
+
     /// FormatFloat is GetNumberFormatW's: half away from zero on the decimal text, thousands grouped.
     #[test]
     fn format_float_rounds_half_up_and_groups() {
