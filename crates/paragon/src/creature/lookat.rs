@@ -101,8 +101,6 @@ pub(crate) fn controlled_look(
     under: Option<Res<crate::input::controls::UnderCursor>>,
     selected: Option<Res<crate::input::target_cycle::SelectedTarget>>,
     pointer: (
-        Option<Res<ButtonInput<MouseButton>>>,
-        Option<Res<crate::input::controls::MouseButtons>>,
         Option<Res<crate::ui::hud::PointerOverGui>>,
         Option<Res<crate::input::aim::AbilityTargeting>>,
     ),
@@ -142,14 +140,13 @@ pub(crate) fn controlled_look(
             _ => None,
         };
         // Whether the cursor's choice (0x0070F600) reaches the hover this frame, read as `input::cursor::choose` reads it.
-        let (mouse, buttons, over, targeting) = &pointer;
-        let panning = mouse
+        let (over, targeting) = &pointer;
+        let panning = inputs
             .as_deref()
-            .is_some_and(|m| crate::input::cursor::panning(m, Some(camera)).is_some());
-        let selecting = mouse
+            .is_some_and(|i| crate::input::cursor::panning(i, Some(camera)).is_some());
+        let selecting = inputs
             .as_deref()
-            .zip(buttons.as_deref())
-            .is_some_and(|(m, b)| m.pressed(b.select));
+            .is_some_and(|i| i.is_down(paragon_core::input::tables::NumberedInput::PreSelection));
         let over_interface = over.as_deref().is_some_and(|o| o.over);
         let aiming = targeting.as_deref().is_some_and(|t| t.is_in_targeting_mode());
         let object = match under.as_deref() {

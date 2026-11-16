@@ -466,6 +466,48 @@ mod tests {
         }
     }
 
+    /// 0x0070F651, 0x0070F7CA and the 0x4A reads: the buttons are numbered inputs asked through the groups' gate
+    /// (`Input::IsDown` 0x00892340). The pan's is let through by the explore mode itself; the select's by the cursor's
+    /// groups but by none of the aim's, so an aim never shows "standard_pressed"; the aim's "_pressed" over a valid
+    /// target alone.
+    #[test]
+    fn update_cursor_shape_0x0070f600_reads_its_buttons_through_the_groups() {
+        use crate::input::modes::{InputModes, Slot};
+        use crate::input::tables::{Group, NumberedInput};
+        let allowed = |cursor: Group, input: NumberedInput| {
+            let mut modes = InputModes::default();
+            modes.activate(Slot::GameMode, Group::GameModeExplore);
+            modes.activate(Slot::Cursor, cursor);
+            modes.allows_input(input)
+        };
+        for cursor in [
+            Group::CursorOverNull,
+            Group::CursorOverStaticGeometry,
+            Group::CursorOverHostileNPC,
+        ] {
+            assert!(allowed(cursor, NumberedInput::CameraPanMode), "{cursor:?}");
+            assert!(allowed(cursor, NumberedInput::PreSelection), "{cursor:?}");
+            assert!(!allowed(cursor, NumberedInput::PrePerformAbility), "{cursor:?}");
+        }
+        for cursor in [
+            Group::TargetingModeOverValidTarget,
+            Group::TargetingModeOverInvalidTarget,
+            Group::TargetingModeOverGUI,
+        ] {
+            assert!(allowed(cursor, NumberedInput::CameraPanMode), "{cursor:?}");
+            assert!(!allowed(cursor, NumberedInput::PreSelection), "{cursor:?}");
+        }
+        assert!(allowed(
+            Group::TargetingModeOverValidTarget,
+            NumberedInput::PrePerformAbility
+        ));
+        assert!(!allowed(
+            Group::TargetingModeOverInvalidTarget,
+            NumberedInput::PrePerformAbility
+        ));
+        assert!(!allowed(Group::TargetingModeOverGUI, NumberedInput::PrePerformAbility));
+    }
+
     /// 0x0070FE30-0x0070FE39: a cursor object `GetObjectById` does not find sets no cursor and leaves the hover.
     #[test]
     fn update_cursor_shape_0x0070f600_a_missing_object_sets_nothing() {

@@ -20,7 +20,8 @@
 //!   2. The pointer over the interface with no cursor object: "" (the interface's default cursor, [`interface_default`]:
 //!      what the movie under the pointer asked for through its `SetCursor` fscommand), or "standard_targeting" while an
 //!      ability is aimed. A portrait's party member is a cursor object, so it takes branch 4, not the movie's.
-//!   3. The select button held (input 0x4B `Pre_Selection`, bound to button 0xC at 0x006E6344): "standard_pressed".
+//!   3. The select button held (input 0x4B `Pre_Selection`, bound to button 0xC at 0x006E6344): "standard_pressed",
+//!      before the aim is asked (the aim's groups do not let the input through, input/tables.rs).
 //!   4. An object: 0x0070CDA0's name for it (below).
 //!   5. The ground: "invalid_move" where none was met or it cannot be walked to; else "standard", or
 //!      "standard_pressed" while the pre-move byte (0x00C35E77, the act button's press) is armed.
@@ -256,15 +257,21 @@ fn choose(
     let shape = update_cursor_shape(w.interface.game_mode);
     let request: Option<Request> = if shape == ModeCursor::Pick {
         // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
-        let panning = panning(&mouse, camera.as_deref());
+        // The function's three buttons are numbered inputs, read through the groups' gate (`Input::IsDown` 0x00892340).
+        use paragon_core::input::tables::NumberedInput;
+        let panning = panning(&inputs, camera.as_deref());
         let object = matches!(*under, UnderCursor::Object(_));
+        // 0x0070F7CA: the select button's test comes before the aim's.
+        let selecting = inputs.is_down(NumberedInput::PreSelection);
         match early(panning, over.over, object, targeting.is_in_targeting_mode()) {
             Early::Name(name) => Some(Request::Name(name.to_owned())),
             Early::Interface => Some(Request::Interface),
             Early::Pick => {
-                if let Some(aim) = targeting.aim.as_ref() {
+                if let Some(aim) = targeting.aim.as_ref().filter(|_| !selecting) {
                     let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-                    let name = crate::input::aim::cursor_name(w, aim, &under, portrait, mouse.pressed(buttons.select));
+                    // 0x4A `Pre_PerformAbility`, which the groups let through over a valid target alone.
+                    let pressed = inputs.is_down(NumberedInput::PrePerformAbility);
+                    let name = crate::input::aim::cursor_name(w, aim, &under, portrait, pressed);
                     Some(Request::Name(name))
                 } else {
                     let object = match *under {
@@ -272,11 +279,10 @@ fn choose(
                         _ => None,
                     };
                     let walkable = matches!(*under, UnderCursor::Ground { walkable: true, .. });
-                    match explore_pick(mouse.pressed(buttons.select), object, walkable, orbit.armed()) {
+                    match explore_pick(selecting, object, walkable, orbit.armed()) {
                         Picked::Name(name) => Some(Request::Name(name.to_owned())),
                         Picked::Object(id) => {
-                            let secondary =
-                                inputs.is_down(paragon_core::input::tables::NumberedInput::ShowSecondaryInteraction);
+                            let secondary = inputs.is_down(NumberedInput::ShowSecondaryInteraction);
                             let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
                             // The creature's conversation byte (+0x860) the click's kind asks for.
                             let talkers = if dialog { vec![id] } else { Vec::new() };
@@ -337,11 +343,11 @@ fn choose(
     }
 }
 
-/// 0x0070F600's pan test: the middle button held (input 0x10 `CameraPanMode`) with the tactical camera (slot 0x44), and
-/// whether its grab is under way (slot 0x48); none when the pan's branch is not taken.
-pub(crate) fn panning(mouse: &ButtonInput<MouseButton>, camera: Option<&crate::camera::GameCamera>) -> Option<bool> {
-    (mouse.pressed(MouseButton::Middle) && camera.is_some_and(|c| c.is_on() && c.is_tactical_view()))
-        .then(|| camera.is_some_and(|c| c.grabbing()))
+/// 0x0070F600's pan test: input 0x10 `CameraPanMode` down (the pan's button, through the groups' gate, 0x0070F651) with the
+/// tactical camera (slot 0x44), and whether its grab is under way (slot 0x48); none when the pan's branch is not taken.
+pub(crate) fn panning(inputs: &crate::input::Inputs, camera: Option<&crate::camera::GameCamera>) -> Option<bool> {
+    let down = inputs.is_down(paragon_core::input::tables::NumberedInput::CameraPanMode);
+    (down && camera.is_some_and(|c| c.is_on() && c.is_tactical_view())).then(|| camera.is_some_and(|c| c.grabbing()))
 }
 
 #[cfg(test)]

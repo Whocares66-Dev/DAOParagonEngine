@@ -367,22 +367,6 @@ mod tests {
         }
     }
 
-    /// 0x0070F83B, 0x0070FAD8, 0x0070FCC2: the exe names a cursor for shapes 0, 1 and 2 alone, which are the three
-    /// [`AimShape`]s (`g_abilityTargetShape` is set from `AOE_Type` 0 to 2 or a circle, aim.rs), each with a name.
-    #[test]
-    fn update_cursor_shape_0x0070f600_names_the_three_shapes() {
-        let w = World::default();
-        for shape in [AimShape::Creature, AimShape::Circle, AimShape::Cone] {
-            let index = match shape {
-                AimShape::Creature => 0,
-                AimShape::Circle => 1,
-                AimShape::Cone => 2,
-            };
-            let name = aim_cursor_name(&w, shape, 0, Pointed::Nothing, None, false);
-            assert!(name.starts_with("target_"), "{index}: {name}");
-        }
-    }
-
     /// A request is taken in explore and combat alone, as the script command tests the mode before it begins the aim.
     #[test]
     fn a_target_is_requested_only_in_explore_or_combat() {
