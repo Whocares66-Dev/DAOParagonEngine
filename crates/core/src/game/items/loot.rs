@@ -918,7 +918,8 @@ mod tests {
         s.world.get_mut(corpse).unwrap().effects = vec![
             innate(1, crate::game::combat::INTERACTIVE_EFFECT_TYPE),
             innate(2, crate::game::combat::INTERACTIVE_EFFECT_TYPE + 1),
-        ];
+        ]
+        .into();
         s.with(|f| f.emptied(bag));
         let listed = &s.world.get(corpse).unwrap().effects;
         let left: Vec<i32> = listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect();

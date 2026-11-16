@@ -5635,7 +5635,7 @@ mod tests {
             priority: 981,
             ..crate::game::effects::EffectData::default()
         };
-        w.get_mut(c).unwrap().effects = vec![held(1, 1), held(2, 2)];
+        w.get_mut(c).unwrap().effects = vec![held(1, 1), held(2, 2)].into();
         let rows = SyncRows;
         let mut f = Functions::new(&mut w);
         f.data = Some(&rows);

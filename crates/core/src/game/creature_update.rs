@@ -127,8 +127,9 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
         CAN_CHANGE_EQUIPMENT,
         i32::from(flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0),
     );
-    let summoned = crate::game::effects::holder::is_summoned_creature(&o.effects, id);
-    let summoned_id = crate::game::effects::holder::summoned_creature_id(&o.effects, id);
+    // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no validity asked.
+    let summoned = crate::game::effects::holder::is_summoned_creature(o.effects.with_invalid(), id);
+    let summoned_id = crate::game::effects::holder::summoned_creature_id(o.effects.with_invalid(), id);
     o.state.insert(IS_SUMMONED_CREATURE, i32::from(summoned));
     o.state
         .insert(SUMMONED_CREATURE_ID, summoned_id.map_or(-1, |id| id as i32));
@@ -1272,7 +1273,8 @@ mod tests {
         w.get_mut(id).unwrap().effects = vec![EffectData {
             flags,
             ..EffectData::default()
-        }];
+        }]
+        .into();
     }
 
     /// The two effect groups after `RefreshInputEffectGroups` on the creature: (input, movement).

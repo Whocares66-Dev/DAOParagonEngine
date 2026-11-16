@@ -53,7 +53,7 @@ pub(crate) fn remote_materials(
     // The holder's choice (core's `select_top_effect_visual`, 0x0079F7A0) for the effect of this key, its flag `applying`;
     // an effect its holder no longer lists is not applied.
     let choose = |(holder, id): (u32, i32), applying: bool| {
-        let effect = world.0.get(holder).and_then(|o| o.effects.iter().find(|e| e.id == id));
+        let effect = world.0.get(holder).and_then(|o| o.effects.valid_of(id));
         if applying && effect.is_none() {
             return None;
         }

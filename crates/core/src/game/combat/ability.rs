@@ -1667,7 +1667,7 @@ mod tests {
         // EFFECT_FLAG_DISABLE_INPUT alone disables every type (CanUseAbility's 0x80).
         let mut input = world.get(caster).unwrap().effects[0].clone();
         input.flags = crate::game::effects::FLAG_DISABLE_INPUT;
-        world.get_mut(caster).unwrap().effects = vec![input];
+        world.get_mut(caster).unwrap().effects = vec![input].into();
         assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
         world.get_mut(caster).unwrap().effects.clear();
         assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_NO_MANA)));

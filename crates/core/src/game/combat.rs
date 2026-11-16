@@ -533,12 +533,8 @@ pub(crate) const INTERACTIVE_EFFECT_TYPE: i32 = 2;
 pub(crate) fn remove_innate_type_2_effects(f: &mut Functions<'_>, o: u32) {
     let innate: Vec<i32> = f.world.get(o).map_or(Vec::new(), |x| {
         x.effects
-            .iter()
-            .filter(|e| {
-                e.kind == INTERACTIVE_EFFECT_TYPE
-                    && e.duration_type == crate::game::effects::DURATION_INNATE
-                    && !e.invalid
-            })
+            .valid()
+            .filter(|e| e.kind == INTERACTIVE_EFFECT_TYPE && e.duration_type == crate::game::effects::DURATION_INNATE)
             .map(|e| e.id)
             .collect()
     });
@@ -795,8 +791,8 @@ impl Functions<'_> {
             .get(o)
             .map(|x| {
                 x.effects
-                    .iter()
-                    .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH && !e.invalid)
+                    .valid()
+                    .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
                     .map(|e| e.id)
                     .collect()
             })

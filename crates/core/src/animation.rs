@@ -932,7 +932,8 @@ mod animation_tests {
             kind: 7,
             creator: killer,
             ..EffectData::default()
-        }];
+        }]
+        .into();
         (victim, killer)
     }
 
@@ -1000,7 +1001,7 @@ mod animation_tests {
         assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
         // 0x006BF931: no invalid-word filter, so an invalid death effect's creator still gives the row.
         w.get_mut(killer).unwrap().state.insert("weapon_record", 1);
-        for e in &mut w.get_mut(victim).unwrap().effects {
+        for e in w.get_mut(victim).unwrap().effects.iter_mut() {
             e.invalid = true;
         }
         assert_eq!(
@@ -1164,7 +1165,8 @@ mod animation_tests {
             kind: 8,
             creator: killer,
             ..EffectData::default()
-        }];
+        }]
+        .into();
         assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
     }
 

@@ -21,10 +21,7 @@ use daolib_sys::save::{
     SavedEvent, SavedItem, SavedMusic, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedSound,
     SavedStore, SavedSubaction, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
 };
-use paragon_core::{
-    game::effects::EffectData,
-    world::{Locals, Object, ObjectType, World},
-};
+use paragon_core::world::{Locals, Object, ObjectType, World};
 use std::path::{Path, PathBuf};
 
 /// The folder Paragon keeps its saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
@@ -73,10 +70,11 @@ fn script_variable_table_write_to_save(l: &Locals) -> Vec<Var> {
         .collect()
 }
 
-pub(super) fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
-    // The holder's writer 0x00A64E20 (`SEffectsHolder::WriteToSave` 0x0079F200) lists the effects as vanilla does.
-    paragon_core::game::effects::holder::saved_effects(effects)
-        .into_iter()
+pub(super) fn effects_of(effects: &paragon_core::game::effects::EffectList, now: f64) -> Vec<SavedEffect> {
+    // The holder's writer 0x00A64E20 (`SEffectsHolder::WriteToSave` 0x0079F200) writes each effect whose invalid word is not
+    // 1 (0x00A64F33), in order: the valid ones.
+    effects
+        .valid()
         .map(|e| SavedEffect {
             id: e.id,
             kind: e.kind,
@@ -3209,7 +3207,12 @@ mod tests {
             ints: vec![77],
             ..Default::default()
         };
-        world.get_mut(id).unwrap().effects.push(visual.clone());
+        world
+            .get_mut(id)
+            .unwrap()
+            .effects
+            .with_invalid_mut()
+            .push(visual.clone());
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let saved = first.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0].items[0].clone();
@@ -3246,8 +3249,14 @@ mod tests {
             &saved,
         );
         let item = again.get(saved.items[0].id).expect("the item under its id");
-        assert_eq!(item.effects.len(), 1);
-        assert_eq!((item.effects[0].id, item.effects[0].ints.clone()), (900, vec![77]));
+        assert_eq!(item.effects.with_invalid().len(), 1);
+        assert_eq!(
+            (
+                item.effects.with_invalid()[0].id,
+                item.effects.with_invalid()[0].ints.clone()
+            ),
+            (900, vec![77])
+        );
         assert!(again.applied_visuals.is_empty());
 
         // Worn in the boots' slot: the on-equip replays it.

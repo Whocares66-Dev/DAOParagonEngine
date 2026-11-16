@@ -826,7 +826,7 @@ pub struct Object {
     /// reads that object's own, none outside a delivery. Set by [`crate::vm::events::run_event`].
     pub current_event: Option<crate::scripting::events::EventData>,
     /// The effects on it (their ids the game's, effects.rs).
-    pub effects: Vec<EffectData>,
+    pub effects: crate::game::effects::EffectList,
     /// Its properties (properties.gda's rows) by (property, value type: total, base, current,
     /// modifier), as `SetCreatureProperty` sets them; 0 where never set, a total or a current
     /// never set derived from the others (combat.rs's `property`).
@@ -2267,7 +2267,7 @@ impl World {
                 progress: Default::default(),
                 interaction_radius: 0.0,
                 abilities: Default::default(),
-                effects: Vec::new(),
+                effects: Default::default(),
                 disabled_events: Default::default(),
                 current_event: None,
                 properties: HashMap::new(),
@@ -4470,8 +4470,8 @@ impl World {
         // nothing in this world once their holder is gone.
         let areas: Vec<u32> = self.objects.get(&id).map_or_else(Vec::new, |o| {
             o.effects
-                .iter()
-                .filter(|e| e.kind == crate::game::effects::TYPE_AOE && !e.invalid)
+                .valid()
+                .filter(|e| e.kind == crate::game::effects::TYPE_AOE)
                 .filter_map(|e| e.objects.first().copied())
                 .collect()
         });

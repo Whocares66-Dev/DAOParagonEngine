@@ -402,6 +402,7 @@ impl Functions<'_> {
                 let ability = if ability == -1 { 0 } else { ability };
                 let found: Vec<EffectData> = self.world.get(object).map_or_else(Vec::new, |o| {
                     o.effects
+                        .list
                         .iter()
                         .filter(|e| {
                             !e.invalid
@@ -424,7 +425,7 @@ impl Functions<'_> {
                 let kind = m.pop_int()?;
                 let ability = m.pop_int()?;
                 let any = self.world.get(object).is_some_and(|o| {
-                    o.effects.iter().any(|e| {
+                    o.effects.list.iter().any(|e| {
                         !e.invalid
                             && (kind == 0 || e.kind == kind)
                             && (matches!(ability, -1 | 0) || e.ability == ability)
@@ -4698,14 +4699,14 @@ mod tests {
             const BY_C: i32 = 1;
             /// Fixture: the id of the effect with no creator.
             const BY_NONE: i32 = 2;
-            w.get_mut(c).unwrap().effects = vec![effect(BY_C, c), effect(BY_NONE, OBJECT_INVALID)];
+            w.get_mut(c).unwrap().effects = vec![effect(BY_C, c), effect(BY_NONE, OBJECT_INVALID)].into();
             call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(0), I(0), O(c)]);
             assert_eq!(
                 ids(&w, c),
                 [BY_NONE],
                 "only the effect whose creator is the one given goes"
             );
-            w.get_mut(c).unwrap().effects = vec![effect(BY_C, c), effect(BY_NONE, OBJECT_INVALID)];
+            w.get_mut(c).unwrap().effects = vec![effect(BY_C, c), effect(BY_NONE, OBJECT_INVALID)].into();
             call(
                 &mut w,
                 c,
@@ -4732,7 +4733,7 @@ mod tests {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let both = || vec![with(1, 1013, 0, OBJECT_INVALID, 3), with(2, 1014, 0, OBJECT_INVALID, 3)];
-            w.get_mut(c).unwrap().effects = both();
+            w.get_mut(c).unwrap().effects = both().into();
             call(
                 &mut w,
                 c,
@@ -4740,7 +4741,7 @@ mod tests {
                 &[O(c), I(1014), I(0), O(NO_CREATOR)],
             );
             assert_eq!(ids(&w, c), [1]);
-            w.get_mut(c).unwrap().effects = both();
+            w.get_mut(c).unwrap().effects = both().into();
             call(
                 &mut w,
                 c,
@@ -4761,7 +4762,7 @@ mod tests {
                     with(2, 1013, -2, OBJECT_INVALID, 3),
                 ]
             };
-            w.get_mut(c).unwrap().effects = both();
+            w.get_mut(c).unwrap().effects = both().into();
             call(
                 &mut w,
                 c,
@@ -4770,7 +4771,7 @@ mod tests {
             );
             assert_eq!(ids(&w, c), [2]);
             for any in [0, -2] {
-                w.get_mut(c).unwrap().effects = both();
+                w.get_mut(c).unwrap().effects = both().into();
                 call(
                     &mut w,
                     c,
@@ -4787,7 +4788,7 @@ mod tests {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let d = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = vec![with(1, 1013, 0, c, 3), with(2, 1013, 0, d, 3)];
+            w.get_mut(c).unwrap().effects = vec![with(1, 1013, 0, c, 3), with(2, 1013, 0, d, 3)].into();
             call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(0), I(0), O(d)]);
             assert_eq!(ids(&w, c), [1]);
         }
@@ -4803,7 +4804,8 @@ mod tests {
                 with(2, 1014, 5, d, 3),
                 with(3, 1013, 6, d, 3),
                 with(4, 1013, 5, c, 3),
-            ];
+            ]
+            .into();
             call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(1013), I(5), O(d)]);
             assert_eq!(ids(&w, c), [2, 3, 4]);
         }
@@ -4820,7 +4822,8 @@ mod tests {
                 with(3, 1013, 0, c, DURATION_EQUIPPED),
                 with(4, 1013, 0, c, DURATION_INNATE),
                 with(5, 1013, 0, c, DURATION_DEATH),
-            ];
+            ]
+            .into();
             call(
                 &mut w,
                 c,
@@ -4840,7 +4843,7 @@ mod tests {
                 invalid: true,
                 ..with(1, 1013, 0, c, 3)
             };
-            w.get_mut(c).unwrap().effects = vec![ended, with(2, 1013, 0, c, 3)];
+            w.get_mut(c).unwrap().effects = vec![ended, with(2, 1013, 0, c, 3)].into();
             call(
                 &mut w,
                 c,
@@ -4861,8 +4864,8 @@ mod tests {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let d = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = vec![with(1, 1013, 0, c, 3)];
-            w.get_mut(d).unwrap().effects = vec![with(2, 1013, 0, c, 3)];
+            w.get_mut(c).unwrap().effects = vec![with(1, 1013, 0, c, 3)].into();
+            w.get_mut(d).unwrap().effects = vec![with(2, 1013, 0, c, 3)].into();
             call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(1013), I(0), O(c)]);
             assert_eq!((ids(&w, c), ids(&w, d)), (vec![], vec![2]));
         }
@@ -4872,7 +4875,7 @@ mod tests {
         fn removeeffectsbyparameters_0x00673940_no_target_removes_nothing() {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = vec![with(1, 1013, 0, c, 3)];
+            w.get_mut(c).unwrap().effects = vec![with(1, 1013, 0, c, 3)].into();
             for target in [9999, OBJECT_INVALID] {
                 assert!(
                     call(
@@ -4928,10 +4931,12 @@ mod tests {
         fn remove_all_effects_0x00673ab0_pops_object_then_ignore_injuries_then_death() {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = vec![with(1, INJURY, DURATION_PERMANENT), with(2, 7, DURATION_PERMANENT)];
+            w.get_mut(c).unwrap().effects =
+                vec![with(1, INJURY, DURATION_PERMANENT), with(2, 7, DURATION_PERMANENT)].into();
             assert!(call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(1), I(0)]).is_empty());
             assert_eq!(ids(&w, c), [1], "the second argument is bIgnoreInjuries");
-            w.get_mut(c).unwrap().effects = vec![with(1, INJURY, DURATION_PERMANENT), with(2, 7, DURATION_PERMANENT)];
+            w.get_mut(c).unwrap().effects =
+                vec![with(1, INJURY, DURATION_PERMANENT), with(2, 7, DURATION_PERMANENT)].into();
             assert!(call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(0), I(1)]).is_empty());
             assert!(ids(&w, c).is_empty(), "the third argument is bDeath");
         }
@@ -4946,7 +4951,8 @@ mod tests {
                 with(1, 0, DURATION_TEMPORARY),
                 with(2, INJURY, DURATION_PERMANENT),
                 with(3, -1, DURATION_PERMANENT),
-            ];
+            ]
+            .into();
             call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(0), I(0)]);
             assert!(ids(&w, c).is_empty());
         }
@@ -4963,7 +4969,8 @@ mod tests {
                     with(3, 7, DURATION_INNATE),
                     with(4, 7, DURATION_DEATH),
                     with(5, 7, DURATION_PERMANENT),
-                ];
+                ]
+                .into();
                 call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(ignore_injuries), I(death)]);
                 assert_eq!(ids(&w, c), [2, 3, 4], "flags ({ignore_injuries}, {death})");
             }
@@ -4980,7 +4987,8 @@ mod tests {
                     with(1, INJURY, DURATION_PERMANENT),
                     with(2, 7, DURATION_PERMANENT),
                     with(3, 500_001, DURATION_TEMPORARY),
-                ];
+                ]
+                .into();
                 call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(flag), I(0)]);
                 assert_eq!(ids(&w, c), [1, 3], "flag {flag}");
             }
@@ -4997,7 +5005,8 @@ mod tests {
                 with(2, 500_001, DURATION_PERMANENT),
                 with(3, 500_099, DURATION_PERMANENT),
                 with(4, 500_100, DURATION_PERMANENT),
-            ];
+            ]
+            .into();
             call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(1), I(0)]);
             assert_eq!(ids(&w, c), [2, 3]);
         }
@@ -5007,7 +5016,7 @@ mod tests {
         fn remove_all_effects_0x00673ab0_no_target_removes_nothing() {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = vec![with(1, 7, DURATION_PERMANENT)];
+            w.get_mut(c).unwrap().effects = vec![with(1, 7, DURATION_PERMANENT)].into();
             for target in [9999, OBJECT_INVALID] {
                 assert!(call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(target), I(0), I(0)]).is_empty());
             }
@@ -5020,8 +5029,8 @@ mod tests {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let d = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = vec![with(1, 7, DURATION_PERMANENT)];
-            w.get_mut(d).unwrap().effects = vec![with(2, 7, DURATION_PERMANENT)];
+            w.get_mut(c).unwrap().effects = vec![with(1, 7, DURATION_PERMANENT)].into();
+            w.get_mut(d).unwrap().effects = vec![with(2, 7, DURATION_PERMANENT)].into();
             call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(d), I(0), I(0)]);
             assert_eq!((ids(&w, c), ids(&w, d)), (vec![1], vec![]));
         }
@@ -5036,7 +5045,7 @@ mod tests {
                 invalid: true,
                 ..with(1, 7, DURATION_PERMANENT)
             };
-            w.get_mut(c).unwrap().effects = vec![ended, with(2, 7, DURATION_PERMANENT)];
+            w.get_mut(c).unwrap().effects = vec![ended, with(2, 7, DURATION_PERMANENT)].into();
             call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(0), I(0)]);
             assert!(ids(&w, c).is_empty());
             assert_eq!(
@@ -5114,7 +5123,7 @@ mod tests {
         fn holder(effects: Vec<EffectData>) -> (World, u32) {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = effects;
+            w.get_mut(c).unwrap().effects = effects.into();
             (w, c)
         }
 
@@ -5272,7 +5281,7 @@ mod tests {
             let (mut w, c) = holder(vec![with(1, 1013, 0, OBJECT_INVALID, 3)]);
             let area = w.get(c).unwrap().area;
             let d = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(d).unwrap().effects = vec![with(2, 1013, 0, OBJECT_INVALID, 3)];
+            w.get_mut(d).unwrap().effects = vec![with(2, 1013, 0, OBJECT_INVALID, 3)].into();
             assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1]);
             assert_eq!(get(&mut w, d, 0, 0, OBJECT_INVALID, 0, -1), [2]);
         }
@@ -5302,7 +5311,7 @@ mod tests {
         }
 
         fn put(w: &mut World, o: u32, effects: Vec<EffectData>) {
-            w.get_mut(o).unwrap().effects = effects;
+            w.get_mut(o).unwrap().effects = effects.into();
         }
 
         /// GetEffectsByCreator(creator, ability, type): the ids given back, in order.
@@ -5541,7 +5550,7 @@ mod tests {
         fn remove_effect_0x00674590_pops_the_object_then_the_effect() {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = vec![held(1, DURATION_TEMPORARY), held(2, DURATION_TEMPORARY)];
+            w.get_mut(c).unwrap().effects = vec![held(1, DURATION_TEMPORARY), held(2, DURATION_TEMPORARY)].into();
             let h = handle(&mut w, held(1, DURATION_TEMPORARY));
             assert!(call(&mut w, c, REMOVE_EFFECT, &[O(c), h]).is_empty());
             assert_eq!(ids(&w, c), [2]);
@@ -5552,7 +5561,7 @@ mod tests {
         fn remove_effect_0x00674590_a_null_effect_removes_nothing() {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = vec![held(0, DURATION_TEMPORARY), held(1, DURATION_TEMPORARY)];
+            w.get_mut(c).unwrap().effects = vec![held(0, DURATION_TEMPORARY), held(1, DURATION_TEMPORARY)].into();
             assert!(call(&mut w, c, REMOVE_EFFECT, &[O(c), null_effect()]).is_empty());
             assert_eq!(ids(&w, c), [0, 1]);
         }
@@ -5564,7 +5573,7 @@ mod tests {
             for duration_type in [DURATION_DEATH, DURATION_INNATE] {
                 let (mut w, area) = world();
                 let c = creature(&mut w, area, 0, Vec3::ZERO);
-                w.get_mut(c).unwrap().effects = vec![held(1, DURATION_TEMPORARY)];
+                w.get_mut(c).unwrap().effects = vec![held(1, DURATION_TEMPORARY)].into();
                 let h = handle(&mut w, held(1, duration_type));
                 call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
                 assert_eq!(ids(&w, c), [1], "duration type {duration_type}");
@@ -5584,7 +5593,8 @@ mod tests {
                     ..held(1, DURATION_PERMANENT)
                 },
                 held(2, DURATION_TEMPORARY),
-            ];
+            ]
+            .into();
             let h = handle(&mut w, held(1, DURATION_TEMPORARY));
             call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
             assert_eq!(ids(&w, c), [2]);
@@ -5597,7 +5607,7 @@ mod tests {
             for duration_type in [DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH] {
                 let (mut w, area) = world();
                 let c = creature(&mut w, area, 0, Vec3::ZERO);
-                w.get_mut(c).unwrap().effects = vec![held(1, duration_type)];
+                w.get_mut(c).unwrap().effects = vec![held(1, duration_type)].into();
                 let h = handle(&mut w, held(1, DURATION_TEMPORARY));
                 call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
                 assert_eq!(ids(&w, c), [1], "duration type {duration_type}");
@@ -5613,7 +5623,7 @@ mod tests {
                 invalid: true,
                 ..held(1, DURATION_TEMPORARY)
             };
-            w.get_mut(c).unwrap().effects = vec![ended, held(2, DURATION_TEMPORARY)];
+            w.get_mut(c).unwrap().effects = vec![ended, held(2, DURATION_TEMPORARY)].into();
             for id in [1, 2] {
                 let h = handle(&mut w, held(id, DURATION_TEMPORARY));
                 call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
@@ -5632,8 +5642,8 @@ mod tests {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let d = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().effects = vec![held(1, DURATION_TEMPORARY)];
-            w.get_mut(d).unwrap().effects = vec![held(1, DURATION_TEMPORARY)];
+            w.get_mut(c).unwrap().effects = vec![held(1, DURATION_TEMPORARY)].into();
+            w.get_mut(d).unwrap().effects = vec![held(1, DURATION_TEMPORARY)].into();
             let h = handle(&mut w, held(1, DURATION_TEMPORARY));
             call(&mut w, c, REMOVE_EFFECT, &[O(d), h]);
             assert_eq!((ids(&w, c), ids(&w, d)), (vec![1], vec![]));
@@ -5662,7 +5672,7 @@ mod tests {
         }
 
         fn put(w: &mut World, o: u32, effects: Vec<EffectData>) {
-            w.get_mut(o).unwrap().effects = effects;
+            w.get_mut(o).unwrap().effects = effects.into();
         }
 
         /// The object's valid effects, what a script sees: an ended one stays listed, invalid, until the holder's update.

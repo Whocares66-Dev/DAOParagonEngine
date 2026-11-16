@@ -724,7 +724,9 @@ impl Functions<'_> {
                     .get(item)
                     .filter(|o| o.item.is_some())
                     .map(|o| {
+                        // The handler walks the record itself and asks the type alone (0x00673BE0): no validity.
                         o.effects
+                            .with_invalid()
                             .iter()
                             .filter(|e| e.kind == crate::game::effects::TYPE_VISUAL_EFFECT)
                             .map(|e| Value::Int(e.id))

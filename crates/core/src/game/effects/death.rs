@@ -104,6 +104,7 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
     // The death effect remembers that DEATH was raised (its flag 3, 0x007AB42A), so a 32 begun again over it raises none.
     if let Some(e) = functions.world.get_mut(creature).and_then(|o| {
         o.effects
+            .list
             .iter_mut()
             .find(|e| e.duration_type == DURATION_DEATH && !e.invalid)
     }) {
@@ -171,6 +172,7 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
     world
         .get(creature)?
         .effects
+        .list
         .iter()
         .find(|e| e.kind == TYPE_DEATH && !e.invalid)
         .map(|e| {
@@ -191,6 +193,7 @@ pub fn death_placement(
     let e = world
         .get(creature)?
         .effects
+        .list
         .iter()
         .find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
     crate::game::sync::placement(world, data, creature, e)
@@ -211,6 +214,7 @@ pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
     let own = world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
     let killer = own
         .effects
+        .list
         .iter()
         // CollectEffects is called with skip = 1 (0x006BF91A, the collection at 0x006BF931): no invalid-word matcher, only TypeIs(7), so an invalid
         // death effect is the first one too.
@@ -268,7 +272,7 @@ pub fn death_step(
     if step.1 == DeathPlay::Held
         && let Some(e) = world
             .get_mut(creature)
-            .and_then(|o| o.effects.iter_mut().find(|e| e.kind == TYPE_DEATH && !e.invalid))
+            .and_then(|o| o.effects.list.iter_mut().find(|e| e.kind == TYPE_DEATH && !e.invalid))
     {
         put(&mut e.marks, 0, 0, 0);
     }
@@ -317,7 +321,7 @@ fn death_step_of(
 ) -> Option<(i32, DeathPlay)> {
     let world = &*f.world;
     let o = world.get(creature)?;
-    let e = o.effects.iter().find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
+    let e = o.effects.list.iter().find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
     let (animation, sync) = death_shown(world, creature)?;
     let held = e.marks.first().copied().unwrap_or(0) != 0;
     let loops = |r: i32| f.animation_loops(creature, r);
@@ -361,7 +365,10 @@ pub const TYPE_SIMULATE_DEATH: i32 = 1045;
 /// `HasSimulateDeath` (0x0079FD80) of an object: a held SimulateDeath effect (type 0x415) not removed. A creature playing dead
 /// has its stamp lifted by `SEffectsHolder_OnDeath` (0x006B3620: `LiftObstacle`, `RefreshTriggerMembership`).
 pub fn has_simulate_death(o: &crate::world::Object) -> bool {
-    o.effects.iter().any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid)
+    o.effects
+        .list
+        .iter()
+        .any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid)
 }
 
 /// The mark the spawn's SimulateDeath carries: `CDataArrays::SetFlag(4, 1)` (0x00A5B890), the DWORD at
@@ -381,6 +388,7 @@ pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
     let Some(o) = world.get(holder) else { return };
     let ids: Vec<i32> = o
         .effects
+        .list
         .iter()
         .filter(|e| e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid)
         .map(|e| e.id)
@@ -436,7 +444,7 @@ impl Functions<'_> {
             2 => {
                 // `HasSimulateDeath(1)` (CALL 0x0079FD80 at 0x006BF7A6): a SimulateDeath with the spawn's flag.
                 let has = self.world.get(o).is_some_and(|c| {
-                    c.effects.iter().any(|e| {
+                    c.effects.list.iter().any(|e| {
                         e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.marks.get(SPAWNED_DEAD_MARK) == Some(&1)
                     })
                 });

@@ -91,7 +91,11 @@ pub struct EffectIcon {
 /// (visual), 6 or 10; and `EffectsHolder::CollectEffects` (0x00A64D80) adds a duration type of 5 (innate) or 6 (death) and
 /// an invalid effect. An icon's hostility is the effects table's `BConsiderHostile` at the effect's type
 /// (`CGameEffect::ConsidersHostile` 0x00A653B0, table 0x88).
-pub fn effect_icons(effects: &[EffectData], now: f64, hostile_type: impl Fn(i32) -> bool) -> Vec<EffectIcon> {
+pub fn effect_icons<'a>(
+    effects: impl IntoIterator<Item = &'a EffectData>,
+    now: f64,
+    hostile_type: impl Fn(i32) -> bool,
+) -> Vec<EffectIcon> {
     let mut icons: Vec<EffectIcon> = Vec::new();
     for e in effects {
         let shown = e.ability != 0

@@ -218,7 +218,7 @@ impl Functions<'_> {
         }
         let ids: Vec<i32> = self.world.get(wearer).map_or(Vec::new(), |o| {
             o.effects
-                .iter()
+                .valid()
                 .filter(|e| e.creator == outer && e.duration_type == DURATION_EQUIPPED)
                 .map(|e| e.id)
                 .collect()

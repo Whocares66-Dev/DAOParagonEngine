@@ -269,7 +269,7 @@ fn keep_figure(
         .get(world.0.hero())
         .map(|h| {
             h.effects
-                .iter()
+                .valid()
                 .filter_map(paragon_core::game::effects::visual_of)
                 .collect()
         })

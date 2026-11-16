@@ -288,10 +288,9 @@ impl Functions<'_> {
     fn shapechange_ability(&self, creature: u32) -> i32 {
         self.world.get(creature).map_or(0, |o| {
             o.effects
-                .iter()
+                .valid()
                 .filter(|e| {
-                    !e.invalid
-                        && e.ability != 0
+                    e.ability != 0
                         && !matches!(
                             e.duration_type,
                             DURATION_INSTANT

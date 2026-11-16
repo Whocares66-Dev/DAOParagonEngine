@@ -225,7 +225,8 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
         innate(1, INTERACTIVE_EFFECT_TYPE, false),
         innate(2, INTERACTIVE_EFFECT_TYPE, true),
         innate(3, INTERACTIVE_EFFECT_TYPE + 1, false),
-    ];
+    ]
+    .into();
     remove_innate_type_2_effects(&mut Functions::new(&mut w), c);
     // The ended one is listed invalid until the holder's update, beside the one that was invalid before.
     let valid: Vec<i32> = w
@@ -259,7 +260,8 @@ fn remove_death_effects_takes_only_the_death_duration() {
         lasting(3, DURATION_INNATE),
         lasting(4, DURATION_DEATH),
         lasting(5, 3),
-    ];
+    ]
+    .into();
     Functions::new(&mut w).remove_death_effects(c);
     let left: Vec<i32> = w
         .get(c)
@@ -8908,7 +8910,8 @@ fn on_health_changed_0x006bc4b0_removes_the_innate_type_2_effects_at_a_revive() 
         effect(1, 2, DURATION_INNATE),
         effect(2, 2, DURATION_TEMPORARY),
         effect(3, 4, DURATION_INNATE),
-    ];
+    ]
+    .into();
     write_health(&mut w, c, 20.0, false);
     let ids: Vec<i32> = w
         .get(c)
@@ -10511,7 +10514,8 @@ fn for_script_spawn_body_bag_0x006a91e0_makes_the_bag_interactive_through_set_ob
         kind: INTERACTIVE_EFFECT_TYPE,
         duration_type: crate::game::effects::DURATION_INNATE,
         ..Default::default()
-    }];
+    }]
+    .into();
     call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     assert_eq!(
         interactive_markers(&w, bag),

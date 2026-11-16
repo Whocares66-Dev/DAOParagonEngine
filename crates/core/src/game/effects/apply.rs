@@ -53,7 +53,7 @@ pub(crate) fn remove_visual_effect(world: &mut World, holder: u32, id: i32) {
     // The holder's effect of the id whose visual is made: an ended twin of the id still listed has none.
     let Some(e) = world
         .get_mut(holder)
-        .and_then(|o| o.effects.iter_mut().find(|e| e.id == id && visual_started(e)))
+        .and_then(|o| o.effects.list.iter_mut().find(|e| e.id == id && visual_started(e)))
     else {
         return;
     };
@@ -80,7 +80,7 @@ pub fn select_top_effect_visual(
     effect: Option<&EffectData>,
     applying: bool,
 ) -> Option<i32> {
-    let effects = &world.get(holder)?.effects;
+    let effects = &world.get(holder)?.effects.list;
     let row = |e: &EffectData| e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0);
     let rowless = |e: &EffectData| row(e) == 0;
     let mut filter = EffectFilter::default()
@@ -130,6 +130,7 @@ pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
     let filter = EffectFilter::default().require(Test::Invalid(false));
     let ids: Vec<i32> = o
         .effects
+        .list
         .iter()
         .filter(|e| filter.matches_all(e))
         .map(|e| e.id)
@@ -268,6 +269,7 @@ pub(crate) fn valid_type_2_effects(world: &World, holder: u32) -> Vec<i32> {
         .require(Test::Invalid(false));
     world.get(holder).map_or_else(Vec::new, |o| {
         o.effects
+            .list
             .iter()
             .filter(|e| filter.matches_all(e))
             .map(|e| e.id)
@@ -303,7 +305,7 @@ pub(super) fn age_type_2_visual(world: &mut World, holder: u32, id: i32) {
     let valid = |e: &EffectData| e.id == id && e.kind == TYPE_2 && !e.invalid;
     let Some(mut e) = world
         .get(holder)
-        .and_then(|o| o.effects.iter().find(|e| valid(e)))
+        .and_then(|o| o.effects.list.iter().find(|e| valid(e)))
         .cloned()
     else {
         return;
@@ -315,7 +317,7 @@ pub(super) fn age_type_2_visual(world: &mut World, holder: u32, id: i32) {
     make_type_2_visual(world, holder, &mut e);
     if let Some(listed) = world
         .get_mut(holder)
-        .and_then(|o| o.effects.iter_mut().find(|x| valid(x)))
+        .and_then(|o| o.effects.list.iter_mut().find(|x| valid(x)))
     {
         *listed = e;
     }
@@ -336,7 +338,11 @@ pub fn has_top_death_effect(o: &crate::world::Object, require_flag3: bool) -> bo
 /// [`has_top_death_effect`] or a simulated death held: the apply of a SimulateDeath calls the holder's death hook only without
 /// them (0x007A0E30: `!HasTopDeathEffect(holder, false) && !HasSimulateDeath(0)`).
 fn holds_death_state(o: &crate::world::Object) -> bool {
-    has_top_death_effect(o, false) || o.effects.iter().any(|x| x.kind == TYPE_SIMULATE_DEATH && !x.invalid)
+    has_top_death_effect(o, false)
+        || o.effects
+            .list
+            .iter()
+            .any(|x| x.kind == TYPE_SIMULATE_DEATH && !x.invalid)
 }
 
 /// Whether the effects manager has handlers for a type (`InitHandlerTables` 0x007A1820: apply and remove entries for 1, 2 and
@@ -420,7 +426,7 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
 /// them. An area of effect made already is only attached ([`Functions::apply_area_of_effect`]).
 pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, at: usize, events: bool) {
     let Some(mut e) = super::manager::place_of(f.world, holder, id, at)
-        .and_then(|p| f.world.get(holder).map(|o| o.effects[p].clone()))
+        .and_then(|p| f.world.get(holder).map(|o| o.effects.list[p].clone()))
     else {
         return;
     };
@@ -431,7 +437,7 @@ pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, a
     if let Some(p) = super::manager::place_of(f.world, holder, id, at)
         && let Some(o) = f.world.get_mut(holder)
     {
-        o.effects[p] = e;
+        o.effects.list[p] = e;
     }
 }
 
@@ -572,6 +578,7 @@ impl Functions<'_> {
         let Some(o) = self.world.get(object) else { return };
         let held = o
             .effects
+            .list
             .iter()
             .any(|e| e.kind == TYPE_2 && e.duration_type == DURATION_INNATE && !e.invalid);
         if !shows || held {
@@ -616,6 +623,7 @@ impl Functions<'_> {
         let death_held = e.duration_type == DURATION_DEATH
             && self.world.get(target).is_some_and(|o| {
                 o.effects
+                    .list
                     .iter()
                     .any(|x| x.duration_type == DURATION_DEATH && !x.invalid)
             });
@@ -628,7 +636,7 @@ impl Functions<'_> {
         let id = e.id;
         let Some(o) = self.world.get_mut(target) else { return };
         e.top_skipped = e.invalid; // `EffectList::AddEffect` (0x00A64900): no top for an invalid effect (0x00A6492B)
-        o.effects.push(e);
+        o.effects.list.push(e);
         crate::game::creature_update::mark_effects_dirty(self.world, target); // the holder's slot 0x34 (0x0069EB30)
         // What follows the add for an effect the apply kept: the host's visual and pose (the upkeep sum is the apply's own).
         if kept {
@@ -866,6 +874,7 @@ impl Functions<'_> {
         let Some(o) = self.world.get_mut(holder) else { return };
         o.creature.ability_upkeep_cost = o
             .effects
+            .list
             .iter()
             .filter(|e| e.kind == TYPE_UPKEEP && e.id != id)
             .map(|e| e.floats.first().copied().unwrap_or(0.0))
@@ -884,6 +893,7 @@ impl Functions<'_> {
         let float0 = |e: &EffectData| e.floats.first().copied().unwrap_or(0.0);
         let sum = applied.map_or(0.0, float0)
             + o.effects
+                .list
                 .iter()
                 .filter(|e| e.kind == TYPE_UPKEEP && applied.is_none_or(|r| r.id != e.id))
                 .map(float0)
@@ -905,7 +915,7 @@ impl Functions<'_> {
     /// CALL at 0x0079F67C), then the holder's slot 0x34 (0x0079F694).
     pub(crate) fn drop_ended_effect(&mut self, holder: u32, id: i32) {
         let Some(o) = self.world.get_mut(holder) else { return };
-        let Some(at) = o.effects.iter().position(|x| x.id == id && x.invalid) else {
+        let Some(at) = o.effects.list.iter().position(|x| x.id == id && x.invalid) else {
             return;
         };
         super::animation::remove_effect(o, at);
@@ -928,7 +938,7 @@ impl Functions<'_> {
         let Some(at) = self
             .world
             .get(holder)
-            .and_then(|o| o.effects.iter().position(|e| e.id == id && !e.invalid))
+            .and_then(|o| o.effects.list.iter().position(|e| e.id == id && !e.invalid))
         else {
             return Walked::Keep;
         };
@@ -937,8 +947,8 @@ impl Functions<'_> {
         let Some(o) = self.world.get_mut(holder) else {
             return Walked::Keep;
         };
-        o.effects[at].invalid = true;
-        let mut e = o.effects[at].clone();
+        o.effects.list[at].invalid = true;
+        let mut e = o.effects.list[at].clone();
         let place_of = super::manager::place_of;
         // RemoveEffect (0x007A08E0, at 0x007A0950-0x007A096C): a type with a handler in the manager's table (1, 2, 4 to 11) is
         // removed by that handler alone and raises nothing (the stubs of 1 and 6 answer 1; 2, 4, 5 and 8 stop the visual,
@@ -955,7 +965,7 @@ impl Functions<'_> {
             if let Some(p) = place_of(self.world, holder, id, at)
                 && let Some(o) = self.world.get_mut(holder)
             {
-                o.effects[p].marks.clone_from(&e.marks);
+                o.effects.list[p].marks.clone_from(&e.marks);
             }
         }
         self.world.remove_native_numbers(holder, &e);
@@ -987,7 +997,7 @@ impl Functions<'_> {
             if let Some(p) = place_of(self.world, holder, id, at)
                 && let Some(o) = self.world.get_mut(holder)
             {
-                o.effects[p].objects.clone_from(&e.objects);
+                o.effects.list[p].objects.clone_from(&e.objects);
             }
         }
         // 0x007A0AC1: the holder's immediate byte (+5) set, the answer is 1 and the caller's walk drops the effect.
@@ -1086,7 +1096,7 @@ impl Functions<'_> {
         if equipped {
             self.hold_effect(item, e);
         } else if let Some(o) = self.world.get_mut(item) {
-            o.effects.push(e);
+            o.effects.list.push(e);
         }
     }
 
@@ -1191,6 +1201,7 @@ impl Functions<'_> {
     pub(super) fn effects_on(&self, object: u32, kind: i32, ability: i32, creator: u32) -> Vec<EffectData> {
         self.world.get(object).map_or(Vec::new(), |o| {
             o.effects
+                .list
                 .iter()
                 .filter(|e| kind == 0 || e.kind == kind)
                 .filter(|e| ability <= 0 || e.ability == ability)

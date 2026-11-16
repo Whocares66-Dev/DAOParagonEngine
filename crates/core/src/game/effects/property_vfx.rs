@@ -578,7 +578,8 @@ mod tests {
             effect(900, DURATION_EQUIPPED),
             effect(901, DURATION_EQUIPPED),
             effect(902, 0),
-        ];
+        ]
+        .into();
         w.get_mut(item).unwrap().item.as_mut().unwrap().props.property_effects = vec![900, 901];
         (hero, item)
     }
@@ -625,7 +626,7 @@ mod tests {
         f.apply_property_vfx(item, item, 0, 10, 3);
         f.apply_passive_property_vfx(item, item, 1, 12);
         let (on_hit, passive) = (f.property_vfx_id(item, 0), f.property_vfx_id(item, 1));
-        for e in &mut f.world.get_mut(item).unwrap().effects {
+        for e in f.world.get_mut(item).unwrap().effects.iter_mut() {
             e.engine.ints = vec![0, 0, 5000];
             e.visual_stopped = false;
         }

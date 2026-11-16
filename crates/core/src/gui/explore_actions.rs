@@ -2062,7 +2062,8 @@ mod explore_mode_tests {
             creator: hero,
             flags: FLAG_DISABLE_COMBAT,
             ..EffectData::default()
-        }];
+        }]
+        .into();
         assert_eq!(
             get_object_cursor_name(&mut w, &host, enemy, false, false),
             CURSOR_STANDARD
@@ -2265,7 +2266,8 @@ mod explore_mode_tests {
             creator: hero,
             flags: FLAG_DISABLE_COMBAT,
             ..EffectData::default()
-        }];
+        }]
+        .into();
         assert_eq!(creature_cursor_name(&w, None, target, KIND_ATTACK), CURSOR_STANDARD);
         w.get_mut(hero).unwrap().effects.clear();
         w.party_state.selection.clear();

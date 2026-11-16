@@ -223,7 +223,7 @@ pub fn execute_effect_takes_sync_flags(world: &mut World, holder: u32, kind: i32
     let Some(o) = world.get_mut(holder).filter(|o| o.kind == ObjectType::Creature) else {
         return;
     };
-    let Some(e) = o.effects.iter_mut().find(|e| e.kind == kind && !e.invalid) else {
+    let Some(e) = o.effects.list.iter_mut().find(|e| e.kind == kind && !e.invalid) else {
         return;
     };
     if e.marks.get(SYNC_FLAG_TREE_ADDED) == Some(&1) {
@@ -251,12 +251,12 @@ pub fn execute_effect_takes_sync_flags(world: &mut World, holder: u32, kind: i32
 /// (`EffectsHolder::GetTopEffectAnimation` 0x0079F240 and `GetTopEffectAnimationPriority` 0x0079F270 read its +0x34 and
 /// `GetAnimationPriority`; the holder's slot 17 gives the list.)
 pub fn top_animation_effect(o: &crate::world::Object) -> Option<&EffectData> {
-    top_animation_index(o).map(|at| &o.effects[at])
+    top_animation_index(o).map(|at| &o.effects.list[at])
 }
 
 fn top_animation_index(o: &crate::world::Object) -> Option<usize> {
     let mut top: Option<(usize, i32)> = None;
-    for (at, e) in o.effects.iter().enumerate() {
+    for (at, e) in o.effects.list.iter().enumerate() {
         let p = animation_priority(e);
         if p > 0 && !e.top_skipped && top.is_none_or(|(_, q)| p >= q) {
             top = Some((at, p));
@@ -270,9 +270,9 @@ fn top_animation_index(o: &crate::world::Object) -> Option<usize> {
 /// again.
 pub(crate) fn remove_effect(o: &mut crate::world::Object, index: usize) -> EffectData {
     let was_top = top_animation_index(o) == Some(index);
-    let removed = o.effects.remove(index);
+    let removed = o.effects.list.remove(index);
     if was_top {
-        o.effects.iter_mut().for_each(|e| e.top_skipped = false);
+        o.effects.list.iter_mut().for_each(|e| e.top_skipped = false);
     }
     removed
 }
@@ -430,7 +430,7 @@ impl Functions<'_> {
         if !instant && !lengthened {
             return true;
         }
-        if instant && super::holder::has_effect_of_type(&o.effects, e.kind) {
+        if instant && super::holder::has_effect_of_type(&o.effects.list, e.kind) {
             return false;
         }
         let gender = o.state.get("gender").copied().unwrap_or(1);
@@ -476,6 +476,7 @@ fn top_shown(world: &World, object: u32) -> Option<&EffectData> {
     world
         .get(object)?
         .effects
+        .list
         .iter()
         .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
         .filter_map(|e| {
@@ -834,7 +835,7 @@ mod tests {
     fn replay(effects: Vec<EffectData>, tree: Option<bool>, play_pause: bool) -> Option<i32> {
         let mut world = World::default();
         let c = world.add(crate::world::ObjectType::Creature, "c", "", 0, Vec3::ZERO);
-        world.get_mut(c).unwrap().effects = effects;
+        world.get_mut(c).unwrap().effects = effects.into();
         let rows = ChainRows { tree };
         let mut f = Functions::new(&mut world);
         f.data = Some(&rows);
@@ -957,7 +958,7 @@ mod tests {
     fn listing(effects: Vec<EffectData>) -> (World, u32) {
         let mut world = World::default();
         let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
-        world.get_mut(holder).unwrap().effects = effects;
+        world.get_mut(holder).unwrap().effects = effects.into();
         (world, holder)
     }
 

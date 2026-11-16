@@ -526,7 +526,7 @@ pub(in crate::scripting) fn effect_poses(
                         world
                             .0
                             .get(object.0)
-                            .and_then(|o| o.effects.iter().find(|e| e.kind == kind && !e.invalid))
+                            .and_then(|o| o.effects.valid().find(|e| e.kind == kind))
                             .and_then(|e| {
                                 paragon_core::game::sync::play_effect_one_shot_placed(&world.0, &data, object.0, e)
                             })

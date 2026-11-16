@@ -304,7 +304,7 @@ fn clones(
         let held: Option<Vec<i64>> = sources.iter().any(|o| o.0 == id).then(|| {
             object
                 .effects
-                .iter()
+                .valid()
                 .filter_map(paragon_core::game::effects::visual_of)
                 .collect()
         });

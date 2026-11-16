@@ -1012,7 +1012,7 @@ impl Functions<'_> {
         let holder = self.world.ids().into_iter().find(|&id| {
             self.world.get(id).is_some_and(|h| {
                 h.effects
-                    .iter()
+                    .valid()
                     .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.objects.first() == Some(&aoe))
             })
         });

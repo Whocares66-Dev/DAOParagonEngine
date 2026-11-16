@@ -666,7 +666,7 @@ impl Functions<'_> {
             o.resref.clone(),
             o.script.clone(),
             o.strings.clone(),
-            o.effects.clone(),
+            o.effects.valid().cloned().collect::<Vec<_>>(),
         );
         data.owner = OBJECT_INVALID;
         data.made = false;
@@ -683,7 +683,7 @@ impl Functions<'_> {
         c.item = Some(data);
         c.script = script;
         c.strings = strings;
-        c.effects = effects.into_iter().filter(|e| !e.invalid).collect();
+        c.effects = effects.into();
         // `SetItemMaterialType` (0x00758C68): the copy's rune slots sized for it; its cost is the source's after.
         self.fit_runes(id);
         Some(id)
@@ -2189,7 +2189,8 @@ mod removal_tests {
         w.get_mut(chest).unwrap().effects = vec![
             innate(1, crate::game::combat::INTERACTIVE_EFFECT_TYPE),
             innate(2, crate::game::combat::INTERACTIVE_EFFECT_TYPE + 1),
-        ];
+        ]
+        .into();
         let ids = |w: &World| {
             let listed = &w.get(chest).unwrap().effects;
             listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect::<Vec<i32>>()
@@ -3258,7 +3259,8 @@ mod tests {
                 invalid,
                 ..Default::default()
             })
-            .into();
+            .into_iter()
+            .collect();
         let c = copied_from(&mut w, source);
         let ids: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
         assert_eq!(ids, [1, 3]);

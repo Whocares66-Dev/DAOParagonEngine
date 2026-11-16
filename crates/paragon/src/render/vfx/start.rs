@@ -635,15 +635,12 @@ pub(crate) fn start_effects(
             }
             // An effect applied at a location is drawn at its place, turned by its orientation's yaw (`ApplyEffectAtLocation`
             // 0x0065C9AF: vector 0 the place, vector 1 the orientation).
-            let place = located
-                .then(|| o.effects.iter().find(|e| e.id == id))
-                .flatten()
-                .and_then(|e| {
-                    e.vectors
-                        .first()
-                        // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
-                        .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
-                });
+            let place = located.then(|| o.effects.valid_of(id)).flatten().and_then(|e| {
+                e.vectors
+                    .first()
+                    // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
+                    .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
+            });
             starts.push((object, Some(id), row, place));
         };
     for &(object, id, row) in &applied {
@@ -704,7 +701,7 @@ pub(crate) fn start_effects(
         .into_iter()
         .map(|(object, id, row, place)| {
             let look = id
-                .and_then(|id| world.0.get(object).and_then(|o| o.effects.iter().find(|e| e.id == id)))
+                .and_then(|id| world.0.get(object).and_then(|o| o.effects.valid_of(id)))
                 .map_or_else(VisualLook::default, VisualLook::of);
             (object, id, row, place, look)
         })
@@ -865,7 +862,7 @@ pub(crate) fn start_effects(
         } else if let Some(e) = world
             .0
             .get_mut(object)
-            .and_then(|o| o.effects.iter_mut().find(|e| Some(e.id) == id))
+            .and_then(|o| id.and_then(|id| o.effects.valid_of_mut(id)))
             .filter(|e| !e.is_held_or_non_visual_effect() && !e.visual_fitted)
         {
             e.visual_fitted = true;
@@ -1369,7 +1366,7 @@ mod tests {
         let mut stopped = shown.clone();
         stopped.id = STOPPED_ID;
         stopped.visual_stopped = true;
-        world.get_mut(c).unwrap().effects = vec![shown, stopped];
+        world.get_mut(c).unwrap().effects = vec![shown, stopped].into();
         assert_eq!(
             paragon_core::game::effects::held_pictures(&world, c),
             [(1, i64::from(ROW))]

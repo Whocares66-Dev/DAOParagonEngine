@@ -280,7 +280,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().effects = effects;
+        w.get_mut(c).unwrap().effects = effects.into();
         let rows = SyncRows;
         let mut f = Functions::new(&mut w);
         f.data = Some(&rows);

@@ -1716,7 +1716,7 @@ pub fn has_poison_effect(world: &crate::world::World, creature: u32) -> bool {
 fn holds_effect_of_type(world: &crate::world::World, creature: u32, kind: i32) -> bool {
     world
         .get(creature)
-        .is_some_and(|o| crate::game::effects::holder::has_effect_of_type(&o.effects, kind))
+        .is_some_and(|o| o.effects.valid().any(|e| e.kind == kind))
 }
 
 /// `CCCreature::CanBleed` (0x006A3A30): apr_base's `BCanBleed` of the appearance (hash 0x423AD260, 1 where the cell is not read);
@@ -5367,7 +5367,8 @@ mod tests {
                 kind: crate::game::combat::INTERACTIVE_EFFECT_TYPE,
                 duration_type: crate::game::effects::DURATION_INNATE,
                 ..Default::default()
-            }];
+            }]
+            .into();
             call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(c), I(on)]);
             assert!(w.get(c).unwrap().effects.iter().all(|e| e.invalid), "{on}");
         }
@@ -5834,7 +5835,7 @@ mod tests {
     /// A creature holding `effects`.
     fn creature_with_effects(w: &mut World, effects: Vec<crate::game::effects::EffectData>) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        w.get_mut(c).unwrap().effects = effects;
+        w.get_mut(c).unwrap().effects = effects.into();
         c
     }
 

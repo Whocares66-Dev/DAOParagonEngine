@@ -122,7 +122,7 @@ impl Functions<'_> {
         let ids: Vec<i32> = self
             .world
             .get(holder)
-            .map_or_else(Vec::new, |o| o.effects.iter().map(|e| e.id).collect());
+            .map_or_else(Vec::new, |o| o.effects.list.iter().map(|e| e.id).collect());
         let mut dropped = false;
         // The ids this walk took off the list: an id can be listed twice (an effect ended and waiting for the holder's
         // update, and a copy of it applied since: a copy keeps the id), and the exe's copy of the list holds each entry
@@ -134,6 +134,7 @@ impl Functions<'_> {
             let place = |world: &World| {
                 world.get(holder).and_then(|o| {
                     o.effects
+                        .list
                         .iter()
                         .enumerate()
                         .filter(|(_, e)| e.id == id)
@@ -147,7 +148,7 @@ impl Functions<'_> {
             if !self
                 .world
                 .get(holder)
-                .is_some_and(|o| filter.matches_all(&o.effects[at]))
+                .is_some_and(|o| filter.matches_all(&o.effects.list[at]))
             {
                 continue;
             }
@@ -162,8 +163,8 @@ impl Functions<'_> {
             {
                 // An effect dropped with a picture still made has it stopped; a started instant one its age drops has none
                 // held (its picture is the host's to play once).
-                let aged_instant = callback == Callback::Age && !o.effects[p].invalid;
-                let pictured = super::apply::had_picture(&o.effects[p]) && !aged_instant;
+                let aged_instant = callback == Callback::Age && !o.effects.list[p].invalid;
+                let pictured = super::apply::had_picture(&o.effects.list[p]) && !aged_instant;
                 super::animation::remove_effect(o, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
                 if pictured {
                     super::apply::stop_picture(self.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
@@ -180,7 +181,7 @@ impl Functions<'_> {
         let Some(invalid) = self
             .world
             .get(holder)
-            .and_then(|o| o.effects.get(at))
+            .and_then(|o| o.effects.list.get(at))
             .filter(|e| e.id == id)
             .map(|e| e.invalid)
         else {
@@ -222,8 +223,8 @@ impl Functions<'_> {
     /// effect's innate visuals started again), and the upkeep sum without it; the effect is not marked invalid and not
     /// taken from the list.
     fn run_remove_handlers(&mut self, holder: u32, id: i32, at: usize, events: bool) {
-        let Some(e) =
-            place_of(self.world, holder, id, at).and_then(|p| self.world.get(holder).map(|o| o.effects[p].clone()))
+        let Some(e) = place_of(self.world, holder, id, at)
+            .and_then(|p| self.world.get(holder).map(|o| o.effects.list[p].clone()))
         else {
             return;
         };
@@ -236,7 +237,7 @@ impl Functions<'_> {
             if let Some(p) = place_of(self.world, holder, id, at)
                 && let Some(o) = self.world.get_mut(holder)
             {
-                o.effects[p].marks.clone_from(&e.marks);
+                o.effects.list[p].marks.clone_from(&e.marks);
             }
         }
         self.world.remove_native_numbers(holder, &e);
@@ -261,7 +262,7 @@ impl Functions<'_> {
             if let Some(p) = place_of(self.world, holder, id, at)
                 && let Some(o) = self.world.get_mut(holder)
             {
-                o.effects[p].objects.clone_from(&e.objects);
+                o.effects.list[p].objects.clone_from(&e.objects);
             }
         }
     }
@@ -306,10 +307,10 @@ impl Functions<'_> {
 /// holder's update, and a copy of it applied since.
 pub(super) fn place_of(world: &World, holder: u32, id: i32, at: usize) -> Option<usize> {
     let o = world.get(holder)?;
-    if o.effects.get(at).is_some_and(|e| e.id == id) {
+    if o.effects.list.get(at).is_some_and(|e| e.id == id) {
         return Some(at);
     }
-    o.effects.iter().position(|e| e.id == id)
+    o.effects.list.iter().position(|e| e.id == id)
 }
 
 /// The product of float 1 of the engine arguments of a holder's valid effects of a type, times `initial`, the effect whose id
@@ -323,6 +324,7 @@ pub(crate) fn effect_float_product(world: &World, holder: u32, kind: i32, initia
     }
     world.get(holder).map_or(initial, |o| {
         o.effects
+            .list
             .iter()
             .filter(|e| filter.matches_all(e))
             .fold(initial, |product, e| product * engine_float_1(e))
@@ -711,7 +713,7 @@ mod tests {
     fn remove_all_effects_and_drop_drops_ended_effects_without_their_handler() {
         use super::super::DURATION_EQUIPPED;
         let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_EQUIPPED]);
-        for e in &mut w.get_mut(c).unwrap().effects {
+        for e in w.get_mut(c).unwrap().effects.iter_mut() {
             e.invalid = true;
         }
         Functions::new(&mut w).remove_all_effects_and_drop_quiet(c);
@@ -818,7 +820,7 @@ mod tests {
             visual_stopped: true,
             ..Default::default()
         };
-        w.get_mut(c).unwrap().effects = vec![death, crust];
+        w.get_mut(c).unwrap().effects = vec![death, crust].into();
         let stopped = |e: &EffectData| e.kind == TYPE_DEATH || e.visual_stopped;
         let filter = EffectFilter::default().require(Test::When(&stopped));
         Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, false);
@@ -892,7 +894,7 @@ mod tests {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
-        o.effects = effects;
+        o.effects = effects.into();
         o.fade_scale = 0.1;
         (w, c)
     }
@@ -1109,7 +1111,7 @@ mod tests {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let removed = effect(1, TYPE_MOVEMENT_RATE, false, 0.5);
-        w.get_mut(p).unwrap().effects = vec![removed.clone(), effect(2, TYPE_MOVEMENT_RATE, false, 0.25)];
+        w.get_mut(p).unwrap().effects = vec![removed.clone(), effect(2, TYPE_MOVEMENT_RATE, false, 0.25)].into();
         let before = format!("{:?}", w.get(p).unwrap());
         w.remove_native_numbers(p, &removed);
         assert_eq!(format!("{:?}", w.get(p).unwrap()), before);
@@ -1121,7 +1123,8 @@ mod tests {
     fn effect_float_product_passes_over_an_invalid_effect() {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().effects = vec![effect(1, TYPE_ALPHA, false, 0.5), effect(2, TYPE_ALPHA, true, 0.25)];
+        w.get_mut(c).unwrap().effects =
+            vec![effect(1, TYPE_ALPHA, false, 0.5), effect(2, TYPE_ALPHA, true, 0.25)].into();
         assert_eq!(effect_float_product(&w, c, TYPE_ALPHA, 1.0, -1), 0.5);
     }
 }

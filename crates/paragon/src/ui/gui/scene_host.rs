@@ -233,8 +233,9 @@ pub(super) fn screen_pause(
             // With none asked for, the controlled creature unless it is a summon (0x0060C906: `GetSummonEffectObject`).
             let controlled = paragon_core::game::party::controlled(&world.0);
             let redirect = world.0.get(controlled).and_then(|o| {
+                // The summon link is collected by its type alone (`GetSummonEffectObject` 0x006BCE50): no validity asked.
                 paragon_core::game::effects::holder::summon_redirect(
-                    &o.effects,
+                    o.effects.with_invalid(),
                     controlled,
                     paragon_core::game::party::in_pool(&world.0, controlled),
                     world.0.interface.game_mode == GameMode::Gui,

@@ -94,7 +94,11 @@ pub fn effects_flags(world: &World, data: Option<&dyn crate::world::game::Data>,
             } else {
                 0
             };
-            o.effects.iter().filter(|e| !e.invalid).fold(base, |f, e| f | e.flags)
+            o.effects
+                .list
+                .iter()
+                .filter(|e| !e.invalid)
+                .fold(base, |f, e| f | e.flags)
         })
 }
 
@@ -165,6 +169,98 @@ pub struct KeptArrays {
     pub engine_quaternions: Vec<[f32; 4]>,
     pub bools: Vec<i32>,
     pub quaternions: Vec<[f32; 4]>,
+}
+
+/// One holder's effects in the order added: the exe's `EffectList` (0x14 bytes, 0x00A64880; an object's at +0x158, an
+/// area's behind its holder at +0xCC). An effect stays listed after it is refused or ended, invalid (+0x48), until its
+/// holder's update drops it (`AgeEffect` 0x007A0B10), so a reader chooses what it walks: [`Self::valid`], as the exe's
+/// walks with the matcher `InvalidWordIs` 0 (0x006953E0) and its collections with includeInvalid 0
+/// (`CollectMatchingEffects` 0x00A64950) do, or [`Self::with_invalid`], every effect listed, for the few of the exe's
+/// readers that ask no validity. The list itself is the effects code's alone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EffectList {
+    pub(in crate::game::effects) list: Vec<EffectData>,
+}
+
+impl EffectList {
+    /// The holder's valid effects, in list order: what the scripts' queries, the flags and every rule that asks whether
+    /// an effect is on the holder see.
+    pub fn valid(&self) -> impl Iterator<Item = &EffectData> {
+        self.list.iter().filter(|e| !e.invalid)
+    }
+
+    /// [`Self::valid`], to change them in place.
+    pub fn valid_mut(&mut self) -> impl Iterator<Item = &mut EffectData> {
+        self.list.iter_mut().filter(|e| !e.invalid)
+    }
+
+    /// The holder's valid effect of an id (`EffectMatcher::IdIs` 0x006517B0 with `InvalidWordIs` 0): an ended twin of the
+    /// id still listed is passed over.
+    pub fn valid_of(&self, id: i32) -> Option<&EffectData> {
+        self.valid().find(|e| e.id == id)
+    }
+
+    /// [`Self::valid_of`], to change it in place.
+    pub fn valid_of_mut(&mut self, id: i32) -> Option<&mut EffectData> {
+        self.valid_mut().find(|e| e.id == id)
+    }
+
+    /// Every effect listed, the invalid ones too (refused, or ended and waiting for the holder's update): for a reader
+    /// that asks no validity in the exe, and for looking at the list itself.
+    pub fn with_invalid(&self) -> &[EffectData] {
+        &self.list
+    }
+
+    /// The list itself, to be written: a load's fill (`EffectList::ReadFromSave` 0x00A64B10), a tool's.
+    pub fn with_invalid_mut(&mut self) -> &mut Vec<EffectData> {
+        &mut self.list
+    }
+}
+
+impl From<Vec<EffectData>> for EffectList {
+    fn from(list: Vec<EffectData>) -> Self {
+        Self { list }
+    }
+}
+
+impl FromIterator<EffectData> for EffectList {
+    fn from_iter<I: IntoIterator<Item = EffectData>>(effects: I) -> Self {
+        Self {
+            list: effects.into_iter().collect(),
+        }
+    }
+}
+
+/// A test sets up and looks at the list itself.
+#[cfg(test)]
+impl std::ops::Deref for EffectList {
+    type Target = Vec<EffectData>;
+    fn deref(&self) -> &Vec<EffectData> {
+        &self.list
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for EffectList {
+    fn deref_mut(&mut self) -> &mut Vec<EffectData> {
+        &mut self.list
+    }
+}
+
+#[cfg(test)]
+impl<'a> IntoIterator for &'a EffectList {
+    type Item = &'a EffectData;
+    type IntoIter = std::slice::Iter<'a, EffectData>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.iter()
+    }
+}
+
+#[cfg(test)]
+impl PartialEq<Vec<EffectData>> for EffectList {
+    fn eq(&self, other: &Vec<EffectData>) -> bool {
+        &self.list == other
+    }
 }
 
 /// An effect's contents.
@@ -518,7 +614,7 @@ pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
 /// (`StartHeldVisualCallback` 0x0079F3B0); nothing else changes and nothing is removed.
 pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
     let Some(o) = world.get_mut(holder) else { return };
-    for e in o.effects.iter_mut().filter(|e| e.id == id) {
+    for e in o.effects.list.iter_mut().filter(|e| e.id == id) {
         if e.engine.ints.get(2).copied().unwrap_or(0) != 0 && e.held() {
             e.engine.ints[HELD] = 0;
         }
@@ -607,7 +703,7 @@ pub(crate) fn age_effect(functions: &mut Functions<'_>, holder: u32, id: i32, at
     // What the age reads of the listed effect: its invalid word, type, duration type and end time.
     let read = |world: &World| {
         let p = manager::place_of(world, holder, id, at)?;
-        let e = &world.get(holder)?.effects[p];
+        let e = &world.get(holder)?.effects.list[p];
         Some((e.invalid, e.kind, e.duration_type, e.ends))
     };
     let Some((invalid, kind, _, ends)) = read(functions.world) else {
@@ -678,7 +774,7 @@ pub fn hold_inactive_effects(world: &mut World, seconds: f32) {
             .get_mut(id)
             .filter(|o| o.kind == ObjectType::Creature && !o.active)
         {
-            for ends in o.effects.iter_mut().filter_map(|e| e.ends.as_mut()) {
+            for ends in o.effects.list.iter_mut().filter_map(|e| e.ends.as_mut()) {
                 *ends += f64::from(seconds);
             }
         }
@@ -702,6 +798,7 @@ pub fn held_pictures(world: &crate::world::World, object: u32) -> Vec<(i32, i64)
         .get(object)
         .map(|o| {
             o.effects
+                .list
                 .iter()
                 .filter_map(|e| visual_of(e).map(|row| (e.id, row)))
                 .collect()

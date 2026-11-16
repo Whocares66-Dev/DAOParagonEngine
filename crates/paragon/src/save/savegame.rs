@@ -4602,7 +4602,7 @@ mod tests {
         let mut e = effect_of(&saved_effect(), 100.0);
         e.marks.resize(FLAG + 1, 0);
         e.marks[FLAG] = 1;
-        let written = super::super::capture::effects_of(&[e], 100.0);
+        let written = super::super::capture::effects_of(&vec![e].into(), 100.0);
         assert_eq!(written[0].engine.bools, [1, 0, 0, 1]);
     }
 
@@ -4630,7 +4630,14 @@ mod tests {
     #[test]
     fn effect_list_read_from_save_lists_every_saved_effect_in_order() {
         let (world, area) = read_effect_list(&[3, 1, 2], &[1, 1, 1]);
-        let ids: Vec<i32> = world.get(area).unwrap().effects.iter().map(|e| e.id).collect();
+        let ids: Vec<i32> = world
+            .get(area)
+            .unwrap()
+            .effects
+            .with_invalid()
+            .iter()
+            .map(|e| e.id)
+            .collect();
         assert_eq!(ids, [3, 1, 2]);
     }
 
@@ -4639,7 +4646,7 @@ mod tests {
     #[test]
     fn effect_list_read_from_save_fills_each_effect_from_its_saved_struct() {
         let (world, area) = read_effect_list(&[41], &[981]);
-        let e = &world.get(area).unwrap().effects[0];
+        let e = &world.get(area).unwrap().effects.with_invalid()[0];
         assert_eq!(
             (e.id, e.kind, e.duration_type),
             (41, 1014, paragon_core::game::effects::DURATION_TEMPORARY)
@@ -4656,7 +4663,7 @@ mod tests {
     fn effect_list_read_from_save_lists_the_effects_valid_and_unapplied() {
         let (world, area) = read_effect_list(&[41], &[981]);
         let o = world.get(area).unwrap();
-        let e = &o.effects[0];
+        let e = &o.effects.with_invalid()[0];
         assert!(!e.invalid && !e.top_skipped);
         assert_eq!(e.marks, [1], "its engine flags are the save's, none set by an apply");
         assert_eq!(
@@ -4688,6 +4695,6 @@ mod tests {
     #[test]
     fn effect_list_read_from_save_an_empty_list_gives_no_effects() {
         let (world, area) = read_effect_list(&[], &[]);
-        assert!(world.get(area).unwrap().effects.is_empty());
+        assert!(world.get(area).unwrap().effects.with_invalid().is_empty());
     }
 }

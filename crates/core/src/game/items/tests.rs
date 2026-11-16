@@ -13573,7 +13573,7 @@ fn store_party_inventory_0x00638d10_leaves_the_chests_marker_as_its_slot_0x94_an
         let (mut w, data, hero, chest) = store_party_fixture();
         give(&mut w, &data, hero, "sword");
         if stale {
-            w.get_mut(chest).unwrap().effects = vec![stale_marker()];
+            w.get_mut(chest).unwrap().effects = vec![stale_marker()].into();
         }
         call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
         let shows = chest_shows(&w, &data, chest);
@@ -13593,7 +13593,7 @@ fn store_follower_inventory_leaves_the_chests_marker_as_its_slot_0x94_answers() 
         let follower = creature(&mut w);
         give(&mut w, &data, follower, "sword");
         if stale {
-            w.get_mut(chest).unwrap().effects = vec![stale_marker()];
+            w.get_mut(chest).unwrap().effects = vec![stale_marker()].into();
         }
         call(&mut w, &data, hero, STORE_FOLLOWER_INVENTORY, &[O(follower), O(chest)]);
         let shows = chest_shows(&w, &data, chest);
@@ -13612,7 +13612,7 @@ fn create_item_on_object_leaves_a_placeables_marker_as_its_slot_0x94_answers() {
     for stale in [false, true] {
         let (mut w, data, _, chest) = store_party_fixture();
         if stale {
-            w.get_mut(chest).unwrap().effects = vec![stale_marker()];
+            w.get_mut(chest).unwrap().effects = vec![stale_marker()].into();
         }
         give(&mut w, &data, chest, "sword");
         let shows = chest_shows(&w, &data, chest);

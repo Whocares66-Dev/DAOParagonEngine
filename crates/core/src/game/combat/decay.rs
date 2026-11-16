@@ -1468,7 +1468,7 @@ mod corpse_tests {
     fn corpse(w: &mut World, area: u32, effects: Vec<EffectData>) -> u32 {
         let c = creature(w, area, 0, Vec3::ZERO);
         set_health(w, c, 0.0);
-        w.get_mut(c).unwrap().effects = effects;
+        w.get_mut(c).unwrap().effects = effects.into();
         c
     }
 
