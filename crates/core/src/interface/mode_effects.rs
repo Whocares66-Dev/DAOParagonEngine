@@ -1700,6 +1700,50 @@ mod tests {
         assert!(counted(&mut count, false, 0.01));
     }
 
+    /// `GameModeGUI::SetScreen` 0x007183C0: in the GUI mode (3, `CMP EAX,0x3` at 0x007183E4) the screen asked for is
+    /// shown (`ShowOnlyFullScreen` 0x00611740), whichever it is.
+    #[test]
+    fn set_screen_0x007183c0_the_gui_mode_shows_the_screen() {
+        for screen in [0, 8, 0x10, 0x1E] {
+            assert_eq!(gui_screen_to_show(GameMode::Gui, screen), Some(screen));
+        }
+    }
+
+    /// `GameModeGUI::SetScreen` 0x007183C0: in any other mode, no mode at all (-1) included, nothing is shown (`JNZ` at
+    /// 0x007183E7); the screen is only stored.
+    #[test]
+    fn set_screen_0x007183c0_another_mode_shows_nothing() {
+        use GameMode::*;
+        for mode in [
+            Invalid,
+            Explore,
+            Combat,
+            Dead,
+            Dialog,
+            Cutscene,
+            FlyCam,
+            Fixed,
+            Pregame,
+            Loading,
+            Movie,
+            CharGen,
+            PartyPicker,
+        ] {
+            assert_eq!(gui_screen_to_show(mode, 8), None, "{mode:?}");
+        }
+    }
+
+    /// `ShowPendingDialogBox` 0x0060BA80 asks for the GUI mode and then sets PopupLayer (0x1E) as its screen while the mode
+    /// is still the one it came from: stored, not shown by SetScreen; the mode's enter shows it.
+    #[test]
+    fn set_screen_0x007183c0_the_popup_switch_stores_without_showing() {
+        let shown =
+            crate::interface::panels::popup::show_pending_dialog_box(&mut vec![1], &mut false, GameMode::Explore)
+                .expect("shown");
+        assert!(shown.switch_to_gui);
+        assert_eq!(gui_screen_to_show(GameMode::Explore, 0x1E), None);
+    }
+
     /// `HandleMessage_SaveKeyFrameMessage` 0x006CB370: FLDZ / FSTP [ECX+0x16C], whatever the count held; the timer
     /// (0x006CB330) then adds the frame's seconds to 0.
     #[test]
