@@ -1774,6 +1774,9 @@ pub struct World {
     /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
     /// are the host's (its ambient manager), which ends each one a request takes, in order, and takes the list.
     pub bark_clears: Vec<crate::conversation::BarkClear>,
+    /// The buckets of the ambient manager's map of entries ([`crate::conversation::BarkBuckets`]), which set the order
+    /// `CAmbientDialogManager::Clear` (0x006FF8E0) ends the entries in: grown by the host as it makes each bark, never shrunk.
+    pub bark_buckets: crate::conversation::BarkBuckets,
     /// The objects destroyed whose visual effects the host removes (`VfxManager::RemoveEffectsOfObject` 0x0079EC20), each with
     /// the call's `stopGracefully`: true has each effect stopped, its cessation played (`~CCObject` 0x0069A140 at 0x0069A440);
     /// false has it destroyed at once, no cessation (`DestroyEffect` 0x0079DF10), which is a creature's (`~CCCreature`
@@ -2026,6 +2029,7 @@ impl Default for World {
             combat_changes: Vec::new(),
             release_shown: Vec::new(),
             bark_clears: Vec::new(),
+            bark_buckets: crate::conversation::BarkBuckets::default(),
             vfx_removals: Vec::new(),
 
             registrations: 0,

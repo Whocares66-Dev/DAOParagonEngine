@@ -548,15 +548,73 @@ impl BarkClear {
     }
 
     /// `CAmbientDialogManager::Clear` (0x006FF8E0) over the live entries: the indexes into `live` of those it ends
-    /// ([`BarkClear::takes`]), in the order it ends them. It walks the manager's map (+8, keyed by the entry's owner) from its
-    /// first node (0x006FF8FF) to its end (0x006FF985), so in its keys' ascending order, each node's successor read before its
-    /// entry is ended (0x006FF974, then `EndEntry` 0x006FF9BE).
-    pub fn ended(&self, live: &[ActiveBark]) -> Vec<usize> {
+    /// ([`BarkClear::takes`]), in the order it ends them. It walks the list of the manager's map (+8, a `stdext::hash_map` keyed
+    /// by the entry's owner) from its first node (0x006FF8FF) to its end (0x006FF985), each node's successor read before its
+    /// entry is ended (0x006FF974, then `EndEntry` 0x006FF9BE): the list holds the map's buckets in ascending order, each
+    /// bucket's keys ascending ([`BarkBuckets`]).
+    ///
+    /// Left, each a path shipped play does not take:
+    /// - `_invalid_parameter_noinfo` (0x006FF91C, 0x006FF926, 0x006FF941, 0x006FF94B, 0x006FF965, 0x006FF96F, 0x006FF980): the
+    ///   checked iterator's assertions, of a container that is `this + 8` (0x006FF8F8) and a node the loop leaves before the end.
+    /// - the reads of `this + 0x30` and `this + 0x2C` (0x006FF930, 0x006FF955), taken with the loop's flag clear, which ends
+    ///   the loop first (0x006FF9C3).
+    /// - a node without an entry (0x006FF9A5): `StartAmbient` (0x006FF9E0) inserts each node with the entry it has just made.
+    /// - `HasParticipant` (0x007F0930) false for a conversation being deleted (+0x94): `EndEntry` (0x006FF020) takes the entry
+    ///   off the map before it deletes its conversation, and the clears an end action asks for wait in `World::bark_clears`.
+    pub fn ended(&self, live: &[ActiveBark], buckets: &BarkBuckets) -> Vec<usize> {
         let mut ended: Vec<usize> = (0..live.len())
             .filter(|&i| self.takes(live[i].owner, live[i].participants))
             .collect();
-        ended.sort_by_key(|&i| live[i].owner);
+        ended.sort_by_key(|&i| (buckets.bucket(live[i].owner), live[i].owner));
         ended
+    }
+}
+
+/// How many entries a bucket of the ambient manager's map holds before the map takes another bucket: the map's size shifted
+/// right by 2 against its bucket count (0x004D5FDD `shr eax, 2`).
+const BARK_BUCKET_SIZE: usize = 4;
+
+/// The buckets of the ambient manager's map of entries (`CAmbientDialogManager` +4, a `stdext::hash_map` keyed by the entry's
+/// owner, the key its own hash: the insert masks the key itself): its mask (+0x20 of the map) and its count of buckets in use
+/// (+0x24), both 1 as the map is made (`_Hash` 0x00749F20 at 0x00749F7B). The map's list, which `Clear` (0x006FF8E0) walks,
+/// holds the buckets in ascending order and each bucket's keys ascending (the insert, 0x004D5FD0, walks back from its bucket's
+/// end past the greater keys), so the entries' order is by ([`BarkBuckets::bucket`], owner). The manager is made once (`Get`
+/// 0x006FEFA0) and nothing takes a bucket back: the erase leaves both, and a load ends the entries one by one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BarkBuckets {
+    mask: u32,
+    count: u32,
+}
+
+impl Default for BarkBuckets {
+    fn default() -> Self {
+        Self { mask: 1, count: 1 }
+    }
+}
+
+impl BarkBuckets {
+    /// The map's insert (0x004D5FD0, from `StartAmbient` 0x006FF9E0) with `live` entries held before it: with a bucket count
+    /// at or under a quarter of them (0x004D5FE8) it takes one more bucket, the mask doubled and one added once it is under
+    /// the count (0x004D604F; where the bucket array must grow, 0x004D601B sets the same mask from the array's length, 9 at
+    /// first and then the mask and 2), and the entries of the bucket split move to the new one by the new mask.
+    pub fn insert(&mut self, live: usize) {
+        if self.count as usize <= live / BARK_BUCKET_SIZE {
+            if self.mask < self.count {
+                self.mask = self.mask * 2 + 1;
+            }
+            self.count += 1;
+        }
+    }
+
+    /// The bucket of the entry keyed by `owner` (the insert, 0x004D5FD0): the key under the mask, less the mask's upper half
+    /// and one where that bucket is not in use yet.
+    pub fn bucket(&self, owner: u32) -> u32 {
+        let bucket = owner & self.mask;
+        if bucket >= self.count {
+            bucket - (self.mask >> 1) - 1
+        } else {
+            bucket
+        }
     }
 }
 
@@ -3695,6 +3753,11 @@ mod conversation_tests {
         }
     }
 
+    /// The ambient manager's map as it is made (`_Hash` 0x00749F20): one bucket.
+    fn made() -> crate::conversation::BarkBuckets {
+        crate::conversation::BarkBuckets::default()
+    }
+
     /// `CAmbientDialogManager::Clear(id, all, flag)` (0x006FF8E0) with `all` (0x006FF992 `jnz` to the `EndEntry` call) ends
     /// every entry, whoever owns it and whoever takes part.
     #[test]
@@ -3702,7 +3765,7 @@ mod conversation_tests {
         use crate::conversation::BarkClear;
         let all = BarkClear::script(crate::OBJECT_INVALID);
         let live = [live_entry(3, &[3]), live_entry(5, &[]), live_entry(9, &[9, 4])];
-        assert_eq!(all.ended(&live), [0, 1, 2]);
+        assert_eq!(all.ended(&live, &made()), [0, 1, 2]);
     }
 
     /// `Clear` (0x006FF8E0) without `all` ends the entry keyed by the id (0x006FF99D `cmp eax, ebx`), even when its
@@ -3711,7 +3774,7 @@ mod conversation_tests {
     fn ambient_dialog_clear_0x006ff8e0_ends_the_entry_keyed_by_the_id() {
         use crate::conversation::BarkClear;
         let live = [live_entry(7, &[]), live_entry(3, &[3])];
-        assert_eq!(BarkClear::of(7, false).ended(&live), [0]);
+        assert_eq!(BarkClear::of(7, false).ended(&live, &made()), [0]);
     }
 
     /// `Clear` (0x006FF8E0) without `all` ends an entry keyed by another owner when its conversation has the id as a
@@ -3720,7 +3783,7 @@ mod conversation_tests {
     fn ambient_dialog_clear_0x006ff8e0_ends_entries_the_id_takes_part_in() {
         use crate::conversation::BarkClear;
         let live = [live_entry(3, &[3, 7]), live_entry(4, &[4, 8])];
-        assert_eq!(BarkClear::of(7, false).ended(&live), [0]);
+        assert_eq!(BarkClear::of(7, false).ended(&live, &made()), [0]);
     }
 
     /// `Clear` (0x006FF8E0) without `all` leaves an entry neither keyed by the id nor having it as a participant (0x006FF9B4
@@ -3729,7 +3792,7 @@ mod conversation_tests {
     fn ambient_dialog_clear_0x006ff8e0_leaves_other_entries() {
         use crate::conversation::BarkClear;
         let live = [live_entry(3, &[3, 8]), live_entry(4, &[])];
-        assert!(BarkClear::of(7, false).ended(&live).is_empty());
+        assert!(BarkClear::of(7, false).ended(&live, &made()).is_empty());
     }
 
     /// `Clear(id, all, flag)` (0x006FF8E0) hands its flag (pushed at 0x006FF9BA) to each `EndEntry` (0x006FF9BE) unchanged:
@@ -3743,10 +3806,11 @@ mod conversation_tests {
         assert!(BarkClear::script(7).cancel_fade);
     }
 
-    /// `Clear` (0x006FF8E0) walks the manager's map from its first node (0x006FF8FF) to its end (0x006FF985), so it ends the
-    /// entries it takes in their keys' ascending order, whatever order they are held in, each once.
+    /// `Clear` (0x006FF8E0) walks the list of the manager's map from its first node (0x006FF8FF) to its end (0x006FF985). The
+    /// map as made has one bucket (`_Hash` 0x00749F20 at 0x00749F7B), and an insert over fewer than four entries takes no other
+    /// (0x004D5FE8), so it ends the entries it takes in their keys' ascending order, whatever order they are held in, each once.
     #[test]
-    fn ambient_dialog_clear_0x006ff8e0_ends_in_ascending_key_order() {
+    fn ambient_dialog_clear_0x006ff8e0_ends_in_ascending_key_order_in_the_first_bucket() {
         use crate::conversation::BarkClear;
         let live = [
             live_entry(9, &[9, 7]),
@@ -3754,16 +3818,66 @@ mod conversation_tests {
             live_entry(7, &[]),
             live_entry(4, &[4, 7]),
         ];
-        assert_eq!(BarkClear::of(7, false).ended(&live), [3, 2, 0]);
-        assert_eq!(BarkClear::script(crate::OBJECT_INVALID).ended(&live), [1, 3, 2, 0]);
+        let mut buckets = made();
+        for held in 0..4 {
+            buckets.insert(held);
+        }
+        assert_eq!(buckets, made(), "four entries put in: still the one bucket");
+        assert_eq!(BarkClear::of(7, false).ended(&live, &buckets), [3, 2, 0]);
+        assert_eq!(
+            BarkClear::script(crate::OBJECT_INVALID).ended(&live, &buckets),
+            [1, 3, 2, 0]
+        );
+    }
+
+    /// `Clear` (0x006FF8E0) walks the map's list, which holds its buckets in order and each bucket's keys ascending (the insert,
+    /// 0x004D5FD0). The insert over four entries takes a second bucket (bucket count 1 at or under 4 >> 2, 0x004D5FDD), the mask
+    /// still 1: the even keys are ended before the odd ones. The inserts over five to seven take none; the one over eight takes
+    /// a third and the mask becomes 3 (0x004D604F): keys ending in binary 00, then 01 and 11 together (bucket 3 is not in use,
+    /// so 3 less the mask's half and one), then 10. The buckets are kept when the entries are gone.
+    #[test]
+    fn ambient_dialog_clear_0x006ff8e0_ends_by_bucket_then_key_once_the_map_has_grown() {
+        use crate::conversation::BarkClear;
+        let all = BarkClear::script(crate::OBJECT_INVALID);
+        let live = [
+            live_entry(9, &[]),
+            live_entry(2, &[]),
+            live_entry(7, &[]),
+            live_entry(4, &[]),
+            live_entry(6, &[]),
+        ];
+        let mut buckets = made();
+        for held in 0..5 {
+            buckets.insert(held);
+        }
+        assert_ne!(buckets, made());
+        assert_eq!(all.ended(&live, &buckets), [1, 3, 4, 2, 0], "2, 4, 6, then 7, 9");
+        assert_eq!(BarkClear::of(7, false).ended(&live[..3], &buckets), [2]);
+        let two = buckets;
+        for held in 5..8 {
+            buckets.insert(held);
+        }
+        assert_eq!(buckets, two, "no bucket taken under eight entries");
+        buckets.insert(8);
+        let live = [
+            live_entry(6, &[]),
+            live_entry(7, &[]),
+            live_entry(8, &[]),
+            live_entry(5, &[]),
+            live_entry(4, &[]),
+        ];
+        assert_eq!(all.ended(&live, &buckets), [4, 2, 3, 1, 0], "4, 8, then 5, 7, then 6");
+        let three = buckets;
+        buckets.insert(0);
+        assert_eq!(buckets, three, "an insert into the emptied map gives no bucket back");
     }
 
     /// `Clear` (0x006FF8E0) with no entries (+0x10 zero, 0x006FF8EE `jz 0x006ff9d1`) ends nothing.
     #[test]
     fn ambient_dialog_clear_0x006ff8e0_with_no_entries_ends_nothing() {
         use crate::conversation::BarkClear;
-        assert!(BarkClear::script(crate::OBJECT_INVALID).ended(&[]).is_empty());
-        assert!(BarkClear::of(7, true).ended(&[]).is_empty());
+        assert!(BarkClear::script(crate::OBJECT_INVALID).ended(&[], &made()).is_empty());
+        assert!(BarkClear::of(7, true).ended(&[], &made()).is_empty());
     }
 
     /// An object's destructor (`CCObject::~CCObject` 0x0069A140) and a party creature taken out of its area

@@ -1335,7 +1335,7 @@ fn clear_barks(
     clear: rules::BarkClear,
 ) {
     let (live, active) = live_barks(barks, ended);
-    for i in clear.ended(&active) {
+    for i in clear.ended(&active, &run.world.0.bark_buckets) {
         let (entity, bark) = live[i];
         ended.insert(entity);
         run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
@@ -1393,7 +1393,8 @@ impl ClearBarks for BarkClearer<'_, '_, '_, '_, '_, '_, '_> {
         // `Clear(speaker, 0, 0)`: the face eases to rest (0x006FF0B0 with the flag 0).
         let clear = rules::BarkClear::of(speaker, false);
         let (live, active) = live_barks(self.barks, self.ended);
-        for i in clear.ended(&active) {
+        let order = clear.ended(&active, &world.bark_buckets);
+        for i in order {
             let (entity, bark) = live[i];
             self.ended.insert(entity);
             rules::run_action(world, scripts, bark.entry.owner, &CheckRef(&bark.end), true);
@@ -1476,6 +1477,9 @@ fn begin_bark(
         ended,
         rules::BarkClear::of(b.owner, false),
     );
+    // The entry's insert into the manager's map (`StartAmbient` 0x006FF9E0 -> 0x004D5FD0), over the entries the clear left.
+    let held = barks.iter().filter(|(e, _)| !ended.contains(e)).count();
+    run.world.0.bark_buckets.insert(held);
     if b.act {
         // An opening ambient line, which the mode's refusal plays (AcceptData 0x0068FDA0 -> PlayStartLine 0x007F2370 ->
         // PlayLine): its switches at its start (0x007F1FC1).
