@@ -7,6 +7,7 @@ use crate::math::Vec3;
 use crate::math::angle::RADIANS_PER_DEGREE;
 use crate::random::Randoms;
 use crate::world::placement::SafeProbe;
+use crate::world::placement::SafeSearch;
 
 /// What NearestFree adds to the distance before it counts a row's points (the double at 0x00B1B7D8, 0x0073E90A), so a
 /// distance a hair under a whole number of steps still counts it.
@@ -55,7 +56,32 @@ pub trait Scene {
     /// footprint at `at`, clear where its closest hit is nothing or the mover's own controller, and no creature of the
     /// probe's stands there.
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool;
+
+    /// `World::OverlapSphereNearest` (0x006493E0) as GetSafeLocation asks it (0x0073E433 to 0x0073E481): whether a sphere of
+    /// `radius` about `centre` touches no shape of the scene under `mask`. A scene with no physics world touches nothing.
+    fn sphere_clear(&self, centre: Vec3, radius: f32, mask: u32) -> bool;
 }
+
+/// What a caller asks `CCArea::GetSafeLocation` (0x0073E370) for, besides the point and the probe: its rings' least and
+/// greatest radius (its 9th and 4th arguments), the mover's stamp radius its end test halves, whether a candidate must be
+/// reachable by a ray from the point (its 5th), and whether the point is first put on the ground (its 7th).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SafeLocationAsk {
+    pub min_radius: f32,
+    pub max_radius: f32,
+    pub stamp_radius: f32,
+    pub reachable: bool,
+    pub snap: bool,
+}
+
+/// The mask of the sphere GetSafeLocation tests at a blocked point under the reachable flag (pushed at 0x0073E447).
+pub const SAFE_SPHERE_MASK: u32 = 0x0201_1124;
+/// The sphere's greatest radius: the probe's half, but no more than the float at 0x00ADEEA8 (compared through the double
+/// at 0x00B1B7D0).
+pub const SAFE_SPHERE_RADIUS: f32 = 0.15;
+/// How far above the ground the sphere's centre is lifted besides its radius: the float 0.5 at 0x00AE70F8 (0x0073E451)
+/// and the float 1e-6 at 0x00AE09B0 (0x0073E465).
+const SAFE_SPHERE_LIFT: f32 = 0.5 + 1e-6;
 
 /// The lift RequestPath passes WalkLine (0x00685920) for its segments: the float at 0x00B1B7B4, pushed at 0x0073EED4 and
 /// handed on to each `CCArea::WalkSegment` (0x00685790).
@@ -330,6 +356,73 @@ impl WalkGrid {
             r += step;
         }
         None
+    }
+
+    /// `CCArea::GetSafeLocation` (0x0073E370) whole, over the host's physics `scene`, and what it wrote ([`SafeSearch`]).
+    /// In its order:
+    /// 1. With `snap`, the point is put on the ground (`GroundHeight` 0x0073D520 from its own z); without, it keeps its z.
+    /// 2. With a least radius of 0, a point that is safe (IsLocationSafe 0x0073DE70: free, and the ray across the
+    ///    footprint, [`Scene::location_ray_clear`]) is the answer as it stands (0x0073E3E5).
+    /// 3. Under the reachable flag, a sphere of the probe's half (at most [`SAFE_SPHERE_RADIUS`]) lifted above the point
+    ///    that touches a shape ends the search there (0x0073E496, answer 0 with the point written).
+    /// 4. A grid of no cell size ends it likewise (0x0073E4C1 to 0x0073E4D1).
+    /// 5. The rings ([`Self::get_safe_location_with`]), a candidate's ray at the grid's height there (0x0073E5CC) and, under
+    ///    the reachable flag, the segment from the point as given to the candidate clear (0x0073E575); the first found is
+    ///    put on the ground from the grid's height (0x0073E675, 0x0073E75B). None found: answer 0, nothing written.
+    pub fn get_safe_location_in(
+        &self,
+        scene: &dyn Scene,
+        at: Vec3,
+        ask: SafeLocationAsk,
+        probe: &SafeProbe,
+    ) -> SafeSearch {
+        let centre = at.xy();
+        let z = if ask.snap { scene.ground_height(at) } else { at.z };
+        let point = centre.extend(z);
+        let ray = |p: Vec2| {
+            let height = if p == centre { z } else { self.grid_height_at(p) };
+            scene.location_ray_clear(probe, p.extend(height))
+        };
+        if ask.min_radius == 0.0 && self.is_free(centre, ask.stamp_radius) && ray(centre) {
+            return SafeSearch::Found(point);
+        }
+        if ask.reachable {
+            let radius = probe.half.min(SAFE_SPHERE_RADIUS);
+            if !scene.sphere_clear(centre.extend(z + radius + SAFE_SPHERE_LIFT), radius, SAFE_SPHERE_MASK) {
+                return SafeSearch::Stopped(point);
+            }
+        }
+        if self.cell * 0.5 <= 0.0 {
+            return SafeSearch::Stopped(point);
+        }
+        let reach = |p: Vec2| scene.segment_clear_except_creatures(at, p.extend(self.grid_height_at(p)));
+        let reach: Option<&dyn Fn(Vec2) -> bool> = ask.reachable.then_some(&reach);
+        match self.get_safe_location_with(centre, ask.min_radius, ask.max_radius, ask.stamp_radius, reach, &ray) {
+            Some(found) => {
+                SafeSearch::Found(found.extend(scene.ground_height(found.extend(self.grid_height_at(found)))))
+            }
+            None => SafeSearch::Nothing,
+        }
+    }
+
+    /// `CCArea::NearestFree` (0x0073E7F0) as the snap of a moving creature and the approach's goal call it (0x006B18A9,
+    /// 0x007A32E2), over the host's `scene`: [`Self::nearest_free_with`] with IsLocationSafe's ray, the point's own at its
+    /// given z and any other candidate's at the grid's height (0x0073E9C5); the spot found put on the ground from that
+    /// height. None where nothing within `reach` is safe.
+    pub fn nearest_free_in(
+        &self,
+        scene: &dyn Scene,
+        at: Vec3,
+        toward: Vec2,
+        reach: f32,
+        mover: Mover,
+        probe: &SafeProbe,
+    ) -> Option<Vec3> {
+        let centre = at.xy();
+        let seed = |p: Vec2| if p == centre { at.z } else { self.grid_height_at(p) };
+        let ray = |p: Vec2| scene.location_ray_clear(probe, p.extend(seed(p)));
+        let found = self.nearest_free_with(centre, toward, reach, mover, &ray)?;
+        Some(found.extend(scene.ground_height(found.extend(seed(found)))))
     }
 }
 
@@ -853,6 +946,9 @@ pub(crate) mod tests {
             self.cast.borrow_mut().push((at, probe.half));
             self.clear
         }
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
+            true
+        }
     }
 
     /// Fixture: a probe's radius, the path's +4.
@@ -1232,6 +1328,9 @@ pub(crate) mod tests {
             true
         }
         fn location_ray_clear(&self, _: &crate::world::placement::SafeProbe, _: Vec3) -> bool {
+            true
+        }
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
             true
         }
     }

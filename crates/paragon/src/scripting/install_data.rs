@@ -286,18 +286,15 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     ) -> Option<paragon_core::world::placement::SafeSearch> {
         // `PartyFollow::SlotLocation`'s call (0x007607CD): reachable 1, snap 0; IsFree's radius the default mover's, as
         // `safe_spot` takes it.
-        crate::movement::walk::current().map(|grid| {
-            crate::movement::walk::safe_location::get_safe_location_from(
-                &grid,
-                at.to_array(),
-                min_radius,
-                max_radius,
-                paragon_core::ai::pathfinding::Mover::default().stamp_radius(),
-                true,
-                false,
-                probe,
-            )
-        })
+        let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
+            min_radius,
+            max_radius,
+            stamp_radius: paragon_core::ai::pathfinding::Mover::default().stamp_radius(),
+            reachable: true,
+            snap: false,
+        };
+        crate::movement::walk::current()
+            .map(|grid| crate::movement::walk::safe_location::get_safe_location(&grid, at.to_array(), ask, probe))
     }
 
     fn safe_location(
@@ -320,16 +317,15 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::world::placement::SafeSearch> {
         // Reachable 1: the callers through here are a safe SetPosition, a jump and GETSAFELOCATION.
-        crate::movement::walk::current().map(|grid| {
-            crate::movement::walk::safe_location::get_safe_location(
-                &grid,
-                at.to_array(),
-                max_radius,
-                probe.half,
-                true,
-                probe,
-            )
-        })
+        let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius,
+            stamp_radius: probe.half,
+            reachable: true,
+            snap: true,
+        };
+        crate::movement::walk::current()
+            .map(|grid| crate::movement::walk::safe_location::get_safe_location(&grid, at.to_array(), ask, probe))
     }
 
     fn snap_location(

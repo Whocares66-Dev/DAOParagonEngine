@@ -71,7 +71,9 @@ pub fn read(arl: &[u8]) -> daolib_sys::Result<WalkGrid> {
 }
 
 /// The physics scene the grid's searches ask ([`Scene`]): the level's collision where it has one. With none, a point's
-/// height is the one asked at and every line is clear, as the engine's are with no physics world; the ray across a
+/// height is the one asked at, the walk line is clear and no sphere touches anything, as the engine's are with no static
+/// physics; the segment ray is cast through the placeables' shapes alone (`crate::movement::ground::sight`: every area has
+/// its one physics scene, `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 casting through it), and the ray across a
 /// candidate's footprint still meets the creatures' controllers.
 pub struct SceneOf<'a>(pub Option<&'a Ground>);
 
@@ -81,8 +83,15 @@ impl Scene for SceneOf<'_> {
     }
 
     fn segment_clear_except_creatures(&self, from: Vec3, to: Vec3) -> bool {
-        self.0
-            .is_none_or(|g| g.segment_clear_except_creatures(from.to_array(), to.to_array()))
+        let clear = |g: &Ground| g.segment_clear_except_creatures(from.to_array(), to.to_array());
+        match self.0 {
+            Some(ground) => clear(ground),
+            None => crate::movement::ground::sight().is_none_or(|g| clear(&g)),
+        }
+    }
+
+    fn sphere_clear(&self, centre: Vec3, radius: f32, mask: u32) -> bool {
+        self.0.is_none_or(|g| g.sphere_clear(centre.to_array(), radius, mask))
     }
 
     fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
