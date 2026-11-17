@@ -5,7 +5,7 @@ use crate::game::effects::life::Notify;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
-use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
+use crate::scripting::value::{Engine, Value};
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 
@@ -24,9 +24,6 @@ pub(crate) fn resource_name(name: &str) -> bool {
 /// The first event type RegisterEventListener ignores (`CMP EAX, 0x69; JGE` at 0x00658E05, a signed compare): the
 /// engine's own types end below it, so the scripts' own events (1000 up) cannot be listened to.
 pub(crate) const LISTENABLE_TYPES_END: i32 = 0x69;
-
-/// The team id that is no team (`CCArea::AddObjectToTeam` 0x00687980 returns at 0x006879AE for -1).
-const NO_TEAM: i32 = -1;
 
 /// The class SetLocation's mode as the script's command and the LOCATION event pass it (0x0065B446, 0x006A26AF).
 pub(crate) const SET_LOCATION_MODE_MOVE: i32 = 0;
@@ -188,17 +185,10 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
             remove_from_area(f, object);
             crate::game::effects::set_equipped_items_effects_active(f, object, false);
         }
-        // 0x0068B050 (the id compared at 0x0068B115): the controlled creature taken out of the area it leaves queues EXIT.
-        if in_area {
-            crate::scripting::events::queue_exit_of_removed(f.world, object, current);
-            // `CCObject::RemoveFromArea` (0x00697060) leaves it in no area: +0x254 set to -1 (0x00697079) and it is taken off
-            // the area's lists (`CCArea::RemoveFromObjectLists`, CALL 0x0068B07B). So `AddObject` below puts it back at the
-            // end of the list (`AddToObjectLists` 0x00682450), even into the same area (mode 1), and with no area given it
-            // stays in none.
-            if let Some(o) = f.world.get_mut(object) {
-                o.area = OBJECT_INVALID;
-            }
-        }
+        // `CCObject::RemoveFromArea` (0x00697060): out of its area, the controlled creature's EXIT queued to it. So
+        // `AddObject` below puts it back at the end of the list, even into the same area (mode 1), and with no area given
+        // it stays in none.
+        f.world.remove_object(object);
     }
     // With no area given nothing more of `CCObject::SetLocation` is done (0x00696FC3 `JZ` to the return).
     if to_area {
@@ -217,8 +207,12 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
         // Then for an object taken out its area and `CCArea::AddObject` (0x0068BF90, CALL at 0x00697001; its flag
         // `mode != 1`, the controlled creature's ENTER; the area made current for it either way).
         if removed {
-            crate::world::area_objects::add_to_object_lists(f.world, object, area);
-            crate::scripting::events::area_add_object(f.world, object, area, mode != SET_LOCATION_MODE_READD);
+            let entry = if mode == SET_LOCATION_MODE_READD {
+                crate::world::area_objects::Entry::ReAdd
+            } else {
+                crate::world::area_objects::Entry::Arrival
+            };
+            f.world.add_object(object, area, entry);
             // An object active (slot 0x6C) and visible (+0x1AC) is put in the area's scene at once (slot 0x104 with the
             // area's scene, +0x62C, CALL at 0x0069702F): a creature joins the scene's creatures now, not at the frame's
             // rebuild.
@@ -230,17 +224,8 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
                 f.world.scene_creatures.join(area, object);
             }
         }
-        // `CCArea::AddObjectToTeam(area, this, +0x3C4)` (CALL 0x00687A1A in 0x00687980, from 0x0069703B), whether or not
-        // the object was taken out: a team other than -1 puts its id at the back of the team's list again, so GetTeam
-        // lists it after those that joined before.
-        let team_seq = f
-            .world
-            .get(object)
-            .is_some_and(|o| o.state.get("team").is_some_and(|t| *t != NO_TEAM))
-            .then(|| f.world.next_team_seq());
-        if let (Some(seq), Some(o)) = (team_seq, f.world.get_mut(object)) {
-            o.state.insert("team_seq", seq);
-        }
+        // `CCArea::AddObjectToTeam` (CALL at 0x0069703B), whether or not the object was taken out.
+        f.world.add_to_team(object);
         // UpdateAILevel (slot 0x154, 0x00697042).
         f.world.place(object);
         // The object's effects applied again with the events off, the holder's slot 0x14 with 0 (`ApplyAllEffects`;

@@ -618,7 +618,7 @@ mod tests {
         assert_eq!(controlled(&w), OBJECT_INVALID);
         w.party_state.selection.put(&[0x7fff_0000]);
         assert!(w.get(controlled(&w)).is_none());
-        assert!(!crate::scripting::events::queue_exit_of_removed(&mut w, hero, area));
+        assert!(!w.area_hears_exit(hero, area));
     }
 
     /// `CClientExoApp::GetControlledCreatureId` (0x005D5CA0): the player's controlled id (+0x5C, read at 0x005D5CAA),
@@ -699,8 +699,8 @@ mod tests {
         let (hero, a, _, area) = hero_and_two(&mut w);
         assert!(crate::game::party::selection::set_selection_list(&mut w, &[a], true));
         assert_eq!(controlled(&w), a);
-        assert!(!crate::scripting::events::queue_exit_of_removed(&mut w, hero, area));
-        assert!(crate::scripting::events::queue_exit_of_removed(&mut w, a, area));
+        assert!(!w.area_hears_exit(hero, area));
+        assert!(w.area_hears_exit(a, area));
     }
 
     /// The ON_SELECT events given (`RunEventScript` delivers each at once).

@@ -294,13 +294,12 @@ impl Functions<'_> {
         if !in_area {
             return Ok(());
         }
-        let seq = self.world.next_team_seq();
         if let Some(x) = self.world.get_mut(o) {
-            x.state.insert("team_seq", seq);
             let before = x.state.get("team").copied().unwrap_or(-1);
             x.state.entry("team_original").or_insert(before);
             x.state.insert("team", team);
         }
+        self.world.add_to_team(o);
         Ok(())
     }
 

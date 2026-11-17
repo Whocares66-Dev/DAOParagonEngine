@@ -242,16 +242,13 @@ impl Functions<'_> {
         // id names an object that is not an area) the team is left as it is: the copy of the original into the current
         // team is made inside the area's branch.
         let in_area = self.world.area(id).is_some();
-        let team_seq = in_area.then(|| self.world.next_team_seq());
-        if let Some(o) = self.world.get_mut(id).filter(|_| in_area) {
-            if let Some(&original) = o.state.get("team_original") {
-                o.state.insert("team", original);
-            }
-            if let Some(seq) = team_seq
-                && o.state.contains_key("team")
-            {
-                o.state.insert("team_seq", seq);
-            }
+        if let Some(o) = self.world.get_mut(id).filter(|_| in_area)
+            && let Some(&original) = o.state.get("team_original")
+        {
+            o.state.insert("team", original);
+        }
+        if in_area {
+            self.world.add_to_team(id);
         }
         // 0x006ABA30: slot 0xB0, `Play(1, 1.0, -1.0, 1)`, after the reset whatever it did: the idle row at once, which the
         // host plays (`World::idle_plays`).

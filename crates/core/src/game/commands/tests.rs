@@ -1942,7 +1942,7 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
 #[test]
 fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
     use crate::game::effects::TYPE_VISUAL_EFFECT;
-    use crate::scripting::events::{ENTER, EXIT};
+    use crate::world::area_objects::{ENTER, EXIT};
     /// Fixture: the equipment slot the item is worn in.
     const SLOT: i32 = 3;
     /// Fixture: the creature's and the item's effect ids.
@@ -2027,8 +2027,8 @@ fn set_location_0x00696f90_takes_the_object_out_of_another_area_and_adds_it() {
         Vec3::new(1.0, 1.0, 0.0),
         SET_LOCATION_MODE_MOVE,
     );
-    assert!(w.has_queued(crate::scripting::events::EXIT));
-    assert!(w.has_queued(crate::scripting::events::ENTER));
+    assert!(w.has_queued(crate::world::area_objects::EXIT));
+    assert!(w.has_queued(crate::world::area_objects::ENTER));
     assert_eq!(w.get(c).unwrap().area, there);
 }
 
@@ -2047,8 +2047,8 @@ fn set_location_0x00696f90_keeps_an_object_in_its_own_area_with_mode_0() {
         Vec3::new(1.0, 1.0, 0.0),
         SET_LOCATION_MODE_MOVE,
     );
-    assert!(!w.has_queued(crate::scripting::events::EXIT));
-    assert!(!w.has_queued(crate::scripting::events::ENTER));
+    assert!(!w.has_queued(crate::world::area_objects::EXIT));
+    assert!(!w.has_queued(crate::world::area_objects::ENTER));
     let o = w.get(c).unwrap();
     assert_eq!((o.area, o.area_joined), (here, joined));
     assert!(o.area_joined < w.get(later).unwrap().area_joined);
@@ -2068,8 +2068,8 @@ fn set_location_0x00696f90_mode_1_takes_the_object_out_of_its_own_area_with_no_e
         Vec3::new(1.0, 1.0, 0.0),
         SET_LOCATION_MODE_READD,
     );
-    assert!(w.has_queued(crate::scripting::events::EXIT));
-    assert!(!w.has_queued(crate::scripting::events::ENTER));
+    assert!(w.has_queued(crate::world::area_objects::EXIT));
+    assert!(!w.has_queued(crate::world::area_objects::ENTER));
     assert_eq!(w.get(c).unwrap().area, here);
 }
 
@@ -2106,7 +2106,7 @@ fn set_location_0x00696f90_with_no_area_leaves_the_object_in_none() {
         Vec3::new(9.0, 9.0, 0.0),
         SET_LOCATION_MODE_MOVE,
     );
-    assert!(w.has_queued(crate::scripting::events::EXIT));
+    assert!(w.has_queued(crate::world::area_objects::EXIT));
     let o = w.get(c).unwrap();
     assert_eq!((o.area, o.position), (OBJECT_INVALID, before));
 }
@@ -2125,7 +2125,7 @@ fn remove_from_area_0x00697060_leaves_an_object_in_no_area_as_it_is() {
         Vec3::ZERO,
         SET_LOCATION_MODE_MOVE,
     );
-    assert!(!w.has_queued(crate::scripting::events::EXIT));
+    assert!(!w.has_queued(crate::world::area_objects::EXIT));
     assert_eq!(w.get(c).unwrap().area, OBJECT_INVALID);
 }
 
@@ -2215,11 +2215,11 @@ fn remove_from_area_0x00697060_queues_exit_for_the_controlled_creature_alone() {
     };
     remove(&mut w, d);
     assert!(
-        !w.has_queued(crate::scripting::events::EXIT),
+        !w.has_queued(crate::world::area_objects::EXIT),
         "not the controlled creature"
     );
     remove(&mut w, c);
-    assert!(w.has_queued(crate::scripting::events::EXIT));
+    assert!(w.has_queued(crate::world::area_objects::EXIT));
 }
 
 /// A creature in `creature`'s area with a PlayAnimation under way: a command that gives way to a hard clear alone
@@ -2305,7 +2305,7 @@ fn remove_from_area_0x006b6e60_leaves_every_region_with_exit() {
     assert!(w.get(c).unwrap().creature.regions.is_empty());
     let exits: Vec<_> = crate::test_support::events(&mut w)
         .into_iter()
-        .filter(|e| e.1 == crate::scripting::events::EXIT)
+        .filter(|e| e.1 == crate::world::area_objects::EXIT)
         .map(|e| (e.0, e.2))
         .collect();
     assert_eq!(exits, [(region, region)]);
@@ -2412,7 +2412,7 @@ fn remove_from_area_0x006b6e60_clears_the_commands_before_leaving_the_area() {
     let o = w.get(c).unwrap();
     assert!(o.current.is_none(), "cleared while it was in the area");
     assert_eq!(o.area, OBJECT_INVALID);
-    assert!(w.has_queued(crate::scripting::events::EXIT));
+    assert!(w.has_queued(crate::world::area_objects::EXIT));
 }
 
 /// `CCCreature::RemoveFromArea` (0x006B6E60): its last step resets the creature's root motion (`ResetRootMotion` 0x006A2150, CALL

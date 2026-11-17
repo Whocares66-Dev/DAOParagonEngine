@@ -1,7 +1,31 @@
-//! `CCArea`'s object lists: an object added to its area, its first entry and its team's order.
+//! An object in an area: the one place where an object enters an area, leaves it, and joins its area's team, so that every
+//! change of [`Object::area`](crate::world::state::object::Object::area) passes here and in the exe's order.
+//!
+//! An object's area is its own (`CCObject` +0x254); the area keeps the object's id in its lists, which follow the object
+//! through the calls it makes. In order:
+//! - **Enters** ([`World::add_object`], `CCArea::AddObject` 0x0068BF90, reached from `CCObject::SetLocation` 0x00696F90 once
+//!   the object has left where it was): it joins the area's lists ([`add_to_object_lists`], 0x00682450); if it is the
+//!   controlled creature, the area hears ENTER (8) from it, queued with no delay, unless the entry is a re-add or the area has
+//!   ENTER switched off, and the area becomes the current one.
+//! - **Leaves** ([`World::remove_object`], `CCObject::RemoveFromArea` 0x00697060 -> `CCArea::RemoveObject` 0x0068B050): it is
+//!   in no area after; if it is the controlled creature and alive, the area hears EXIT (9) from it unless switched off, and
+//!   stops being the current one; its AI level is asked again.
+//! - **Joins its team** ([`World::add_to_team`], `CCArea::AddObjectToTeam` 0x00687980): at every SetLocation into an area,
+//!   moved or not, the object goes to the back of its team's list, which GetTeam answers in that order.
+//! - **Is spawned** ([`World::add_to_area`]): a creature's, placeable's or trigger's first entry into any area queues SPAWN
+//!   (3) to itself, once in its life; one restored from a save is marked spawned ([`World::mark_spawned`]) and gets none.
+//!
+//! What each list holds is derived from the objects' own fields where it is read: the area's objects by x
+//! ([`crate::world::creature::nearest::area_by_x`]) from their positions and the order they joined ([`Object::area_joined`](crate::world::state::object::Object::area_joined)),
+//! a team from each object's team and the number its last join took (`team_seq`). So an object moved within its area needs
+//! no call here (`CCObject::OnPositionChanged` 0x00697AE0's `CCArea::ResortObjectByX` 0x0067F660 is the x order read again).
+//!
+//! The host is told of a placed object's entry and leaving through the same two calls: a placeable's walk-grid patch is
+//! stamped as it enters and taken back as it leaves.
 
 use crate::scripting::events::EventData;
 use crate::scripting::events::Queued;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -9,7 +33,129 @@ use crate::world::state::object::ObjectType;
 /// which no SPAWN is sent ([`World::add_to_area`]; a creature's +0xC54, a placeable's +0x6D0, a trigger's +0x500).
 pub const SPAWNED: &str = "spawned";
 
+/// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C0A4).
+pub const ENTER: i32 = 8;
+/// script.ldf's `EVENT_TYPE_EXIT`: the type `CCArea::RemoveObject` writes at +0x20 of its event (0x0068B14C).
+pub const EXIT: i32 = 9;
+
+/// The team id that is no team: `CCArea::AddObjectToTeam` (0x00687980) returns at once for it (0x006879AE), so team -1 has
+/// no members.
+pub const NO_TEAM: i32 = -1;
+
+/// Whether an object's entry into an area tells the area's script: `CCArea::AddObject`'s flag (0x0068C061), which
+/// `CCObject::SetLocation` passes as `mode != 1` (the script's command and the LOCATION event pass mode 0, 0x0065B446 and
+/// 0x006A26AF; mode 1 takes the object out and puts it back in the same area).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// An arrival: the controlled creature's ENTER is queued to the area.
+    Arrival,
+    /// The object put back into the area it was taken out of: no ENTER, the area still made current.
+    ReAdd,
+}
+
 impl World {
+    /// `CCArea::AddObject` (0x0068BF90): `object` joins `area`'s lists, and where it is the controlled creature (its id against
+    /// `GetControlledCreature`'s, 0x0068C05A) the area hears ENTER from it, due now (`AIMaster::AddEventDeltaTime(0, 0, ..)`,
+    /// 0x0068C0C5), for an [`Entry::Arrival`] into an area with ENTER on (`IsEventTypeEnabled` 0x006800F0 at 0x0068C067), and
+    /// the area is made current either way (`CCArea::SetCurrent(true)` 0x006880E0 at 0x0068C0CE: its objects asked their AI
+    /// level). Any other object tells the area's script nothing. Whether ENTER was queued.
+    ///
+    /// The exe takes an object it finds already in the area's id list out first (0x0068BFD8); the one caller that adds an
+    /// object again, `CCObject::SetLocation`, has always taken it out by then, so no such case reaches here. The room the
+    /// object is given at its place (`RoomAt` and `CCObject::SetRoom`, 0x0068C0E0) is the host's, which finds each object's
+    /// room from its position.
+    pub fn add_object(&mut self, object: u32, area: u32, entry: Entry) -> bool {
+        if !self.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
+            return false;
+        }
+        add_to_object_lists(self, object, area);
+        let controlled = crate::game::party::selection::controlled(self);
+        if object != controlled || !self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
+            return false;
+        }
+        let queued = entry == Entry::Arrival && !crate::scripting::events::gated(self, area, ENTER);
+        if queued {
+            self.queue_area_event(area, ENTER, object);
+        }
+        crate::ai::ai_level::set_current(self, area);
+        queued
+    }
+
+    /// `CCObject::RemoveFromArea` (0x00697060): an object in an area is in none after (its area id -1 at 0x00697079), out of
+    /// its team and the area's lists (`RemoveObjectFromTeam`, `CCArea::RemoveObject` 0x0068B050: [`Self::area_hears_exit`]),
+    /// and its AI level asked again (slot 0x154, 0x006970B0). An object in no area is left as it is. Whether EXIT was queued.
+    pub fn remove_object(&mut self, object: u32) -> bool {
+        let Some(area) = self.area(object) else {
+            return false;
+        };
+        if let Some(o) = self.get_mut(object) {
+            o.area = OBJECT_INVALID;
+        }
+        let queued = self.area_hears_exit(object, area);
+        crate::ai::ai_level::request_ai_level_update(self, object);
+        queued
+    }
+
+    /// An area of effect's leaving (`CCAreaOfEffectObject::RemoveFromArea` 0x007E5670): [`Self::remove_object`] where its
+    /// area is one (0x0068B050 at 0x007E569B), and its area id -1 either way (0x007E5742, 0x007E5751, 0x007E575F), unlike
+    /// `CCObject::RemoveFromArea`, which leaves an id naming no area as it is.
+    pub(crate) fn remove_area_of_effect_object(&mut self, aoe: u32) {
+        self.remove_object(aoe);
+        if let Some(o) = self.get_mut(aoe) {
+            o.area = OBJECT_INVALID;
+        }
+    }
+
+    /// The script's part of `CCArea::RemoveObject` (0x0068B050) as `object` leaves `area`: the controlled creature (its id
+    /// against `GetControlledCreature`'s, 0x0068B115), alive (a creature that `IsDead`, slot 0x1D0 at 0x0068B0DC, sends
+    /// none), makes the area hear EXIT from it, due now (0x0068B187), unless the area has EXIT switched off
+    /// (`IsEventTypeEnabled(9)` at 0x0068B11B), and the area stops being current either way (`SetCurrent(false)` 0x006880E0
+    /// at 0x0068B190). Any other object tells the area nothing. Whether EXIT was queued.
+    pub(crate) fn area_hears_exit(&mut self, object: u32, area: u32) -> bool {
+        if object != crate::game::party::selection::controlled(self)
+            || self.creature_dead(object)
+            || !self.get(area).is_some_and(|a| a.kind == ObjectType::Area)
+        {
+            return false;
+        }
+        let queued = !crate::scripting::events::gated(self, area, EXIT);
+        if queued {
+            self.queue_area_event(area, EXIT, object);
+        }
+        crate::ai::ai_level::set_current(self, area);
+        queued
+    }
+
+    /// ENTER or EXIT queued to `area` from `creature`, due now, as `CCArea::AddObject` and `RemoveObject` make them: the type
+    /// and the creator written, the event queued with no delay (`AIMaster::AddEventDeltaTime(0, 0, creature, area, ..)`), so
+    /// the area's script hears it at the next drain, never inside the call that moved the creature.
+    fn queue_area_event(&mut self, area: u32, kind: i32, creature: u32) {
+        let mut event = EventData::new(kind);
+        (event.creator, event.target) = (creature, area);
+        let at = self.now;
+        self.queue_delayed(Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+
+    /// `CCArea::AddObjectToTeam` (0x00687980, called from `CCObject::SetLocation` at 0x0069703B whether or not the object
+    /// moved, and by SetTeamId and a pooled creature's reset): an object of a team other than [`NO_TEAM`] goes to the back of
+    /// its team's list (`push_back` at 0x00687A2A), so GetTeam lists it after those that joined before.
+    pub(crate) fn add_to_team(&mut self, object: u32) {
+        let in_a_team = self
+            .get(object)
+            .and_then(|o| o.state.get("team"))
+            .is_some_and(|&team| team != NO_TEAM);
+        if in_a_team {
+            let seq = self.next_team_seq();
+            if let Some(o) = self.get_mut(object) {
+                o.state.insert("team_seq", seq);
+            }
+        }
+    }
+
     /// An object added to its area (the class's add-to-area, vtable +0xF8: a creature's 0x006B6BC0, a placeable's
     /// 0x00750B10, a trigger's 0x0079B6B0; DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry"): EVENT_TYPE_SPAWN (3)
     /// queued, its creator and target the object itself and no ints, when its first-entry flag ([`SPAWNED`]: +0xC54,
@@ -48,7 +194,7 @@ impl World {
 
     /// The number the next join of a team takes: a team's list is in the order of its joins (`CCArea::AddObjectToTeam`
     /// 0x00687980 pushes at the back), which `GetTeam` answers; an object that never changed team keeps its place by id.
-    pub fn next_team_seq(&self) -> i32 {
+    fn next_team_seq(&self) -> i32 {
         self.ids()
             .into_iter()
             .filter_map(|id| self.get(id).and_then(|o| o.state.get("team_seq")).copied())
@@ -57,11 +203,11 @@ impl World {
     }
 }
 
-/// `CCArea::AddToObjectLists` (0x00682450) for an object put in `area`: where it is another area than it was in, it joins the
-/// new one's list at the end (`CCArea::AddToMobileObjectList` 0x00682420, called at 0x00682483: a push at the end (0x0068243f, the call of the vector's push_back) where the id is absent, the
-/// find at 0x0068242e giving -1, tested at 0x00682436),
-/// so [`Object::area_joined`] is the next join's number; into the area it is in, nothing changes. Its caller `CCArea::AddObject`
-/// (0x0068BF90, CALL at 0x0068C00E) is where a creature is put in an area.
+/// `CCArea::AddToObjectLists` (0x00682450) for an object put in `area`: where it is another area than it was in, it joins
+/// the new one's lists at the end (`CCArea::AddToMobileObjectList` 0x00682420, a push at the back where the id is absent),
+/// so [`Object::area_joined`](crate::world::state::object::Object::area_joined) is the next join's number; into the area it is in, nothing changes. [`World::add_object`] is
+/// its caller for every arrival; the area's own load and a party's placement call it alone, as the exe's
+/// `CCArea::AddObject` without a controlled creature among them does.
 pub fn add_to_object_lists(world: &mut World, object: u32, area: u32) {
     let next = world.area_joins + 1;
     let Some(o) = world.objects.get_mut(&object) else {

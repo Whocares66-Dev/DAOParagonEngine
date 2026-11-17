@@ -341,11 +341,6 @@ pub(crate) fn end_finished_commands(world: &mut World) {
     }
 }
 
-/// script.ldf's `EVENT_TYPE_EXIT`: the type `CCArea::RemoveObject` writes at +0x20 of its event (0x0068B14C).
-pub(crate) const EXIT: i32 = 9;
-/// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C0A4).
-pub(crate) const ENTER: i32 = 8;
-
 /// The party leaves its area for another: `CCArea::RemoveObject` (0x0068B050) queues `EVENT_TYPE_EXIT` (9) to the area left,
 /// the creature its creator, for the controlled creature and it alone (its id against `[[app+0xD0]+0x5C]`'s, 0x0069D2E0 at
 /// 0x0068B0F7..0x0068B115: the field `GetControlledCreatureId` 0x005D5CA0 reads, `party::controlled`; not the hero,
@@ -399,86 +394,14 @@ fn party_leaves_area(world: &mut World) -> bool {
     cleared
 }
 
-/// `controlled_exits_area`'s EXIT queued, due now: false where nobody is controlled (0x0069D2E0 null) or the controlled
-/// creature is in no area (0x00697060 tests `CCObject::Area` first).
+/// `controlled_exits_area`'s EXIT: the area the controlled creature is in hears it ([`World::area_hears_exit`]); false where
+/// nobody is controlled (0x0069D2E0 null) or the controlled creature is in no area (0x00697060 tests `CCObject::Area` first).
 fn queue_controlled_exit(world: &mut World) -> bool {
     let controlled = crate::game::party::selection::controlled(world);
     let Some(area) = world.get(controlled).map(|c| c.area) else {
         return false;
     };
-    queue_exit_of(world, controlled, area)
-}
-
-/// Part of `CCArea::RemoveObject` (0x0068B050): its EXIT for any removal of an object from `area`, not the transitions' alone: the script's
-/// `SetLocation` takes a creature out of the area it is in (`CCObject::SetLocation` 0x00696F90 -> `RemoveFromArea` 0x00697060), so
-/// the controlled creature's leaving by it queues the same EXIT (the id compared at 0x0068B115). Whether one was queued.
-pub(crate) fn queue_exit_of_removed(world: &mut World, object: u32, area: u32) -> bool {
-    object == crate::game::party::selection::controlled(world) && queue_exit_of(world, object, area)
-}
-
-/// The other half of `CCArea::AddObject` (0x0068BF90), reached from `CCObject::SetLocation` (0x00696F90 at 0x00697001) as the
-/// object is added to `area`, after its lists (`add_to_object_lists`). It goes on only for a creature (slot 0x10, 0x0068C01C)
-/// that is the controlled one (its id against `[[app+0xD0]+0x5C]`'s, 0x0068C05A, as the exit's, `party::controlled`).
-/// With `enter` (the flag argument 1, 0x0068C061: SetLocation's `param_3 != 1`, so false for a re-add,
-/// `SET_LOCATION_MODE_READD`, and true for the script's command and the LOCATION event, which pass 0 at 0x0065B448 and
-/// 0x006A26AF) and ENTER enabled in the area (`IsEventTypeEnabled` 0x006800F0 with 8, called at 0x0068C067, tested at
-/// 0x0068C06F), `EVENT_TYPE_ENTER` is queued to the area from the creature, due now (`AIMaster::AddEventDeltaTime(0, 0, ..)`,
-/// the call at 0x0068C0C5). Then, ENTER queued or not, the area is made current (`CCArea::SetCurrent(true)`, CALL 0x006880E0
-/// at 0x0068C0CE): its objects asked their AI level ([`crate::ai::ai_level::set_current`]). Whether ENTER was queued.
-pub(crate) fn area_add_object(world: &mut World, object: u32, area: u32, enter: bool) -> bool {
-    if object != crate::game::party::selection::controlled(world)
-        || !world
-            .get(object)
-            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        || !world
-            .get(area)
-            .is_some_and(|a| a.kind == crate::world::state::object::ObjectType::Area)
-    {
-        return false;
-    }
-    let queued = enter && !gated(world, area, ENTER);
-    if queued {
-        let mut event = EventData::new(ENTER);
-        (event.creator, event.target) = (object, area);
-        let at = world.now;
-        world.queue_delayed(Queued {
-            at,
-            event,
-            script: None,
-        }); // CALL 0x0064ACE0 at 0x0068C0C5
-    }
-    crate::ai::ai_level::set_current(world, area); // CALL 0x006880E0 at 0x0068C0CE
-    queued
-}
-
-/// The EXIT queued to `area`, from `controlled`, due now. False where `area` is no area, or the creature is dead.
-fn queue_exit_of(world: &mut World, controlled: u32, area: u32) -> bool {
-    // A dead controlled creature leaving the area sends no EXIT (0x0068B0DC: the jump over it when slot 0x1D0,
-    // `CCCreature::IsDead` 0x006A3660, answers nonzero).
-    // The area's EXIT switched off sends none: the area handler (0x0067F180) asks no gate, so `RemoveObject` asks it here,
-    // `IsEventTypeEnabled(9)` at 0x0068B11B, before the event is made.
-    if world.creature_dead(controlled)
-        || !world
-            .get(area)
-            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area)
-    {
-        return false;
-    }
-    let queued = !world.get(area).is_some_and(|o| o.disabled_events.contains(&EXIT));
-    if queued {
-        let mut event = EventData::new(EXIT);
-        (event.creator, event.target) = (controlled, area);
-        let exit = Queued {
-            at: world.now,
-            event,
-            script: None,
-        };
-        world.queue_delayed(exit); // CALL 0x0064ACE0 at 0x0068B187
-    }
-    // Then the area is no longer the current one: `CCArea::SetCurrent(false)` (CALL 0x006880E0 after 0x0068B123), on the same
-    // branch as the EXIT, the controlled creature alive, whether EXIT was queued or not; its objects are asked their AI level.
-    crate::ai::ai_level::set_current(world, area); // CALL 0x006880E0 at 0x0068B190
-    queued
+    world.area_hears_exit(controlled, area)
 }
 
 /// An event run at once on `target`'s script, outside the queue (`CCObject::RunEventScript` 0x00698960, as
@@ -684,6 +607,7 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::scripting::machine::{Op, Script};
+    use crate::world::area_objects::{ENTER, EXIT};
     use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
 
@@ -892,28 +816,13 @@ mod tests {
         crate::ai::ai_level::update_ai_level(&mut world, other);
         let fresh = crate::ai::ai_level::ai_level(&world, other);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
-        assert!(queue_exit_of_removed(&mut world, hero, area));
+        assert!(world.area_hears_exit(hero, area));
         assert_eq!(crate::ai::ai_level::ai_level(&world, other), fresh);
         // EXIT switched off on the area: none is queued, but the area is still made not current (both ways reach 0x006880E0).
         world.get_mut(area).unwrap().disabled_events.insert(EXIT);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
-        assert!(!queue_exit_of_removed(&mut world, hero, area));
+        assert!(!world.area_hears_exit(hero, area));
         assert_eq!(crate::ai::ai_level::ai_level(&world, other), fresh);
-    }
-
-    /// `CCArea::RemoveObject` (0x0068B050): the controlled creature's removal queues EXIT (9, written at 0x0068B14C) due now,
-    /// the creature its creator (0x0068B16D) and the area its target (AddEventDeltaTime(0, 0, object, area, ..) at 0x0068B187).
-    #[test]
-    fn remove_object_0x0068b050_queues_exit_from_the_controlled_creature_due_now() {
-        let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
-        let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
-        assert!(queue_exit_of_removed(&mut world, hero, area));
-        let queued = world.take_due_for_test();
-        let exit = queued.iter().find(|(_, e)| e.kind == EXIT).expect("EXIT queued");
-        assert_eq!((exit.0, exit.1.creator, exit.1.target), (area, hero, area));
-        assert_eq!(queued.iter().filter(|(_, e)| e.kind == EXIT).count(), 1);
     }
 
     /// RemoveObject: another object's removal, a creature not controlled or a placeable, queues no EXIT and leaves the area
@@ -929,8 +838,8 @@ mod tests {
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
-        assert!(!queue_exit_of_removed(&mut world, other, area));
-        assert!(!queue_exit_of_removed(&mut world, placeable, area));
+        assert!(!world.area_hears_exit(other, area));
+        assert!(!world.area_hears_exit(placeable, area));
         assert!(!world.has_queued(EXIT));
         assert_eq!(
             crate::ai::ai_level::ai_level(&world, other),
@@ -952,7 +861,7 @@ mod tests {
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
         world.set_dead_for_test(hero, true);
-        assert!(!queue_exit_of_removed(&mut world, hero, area));
+        assert!(!world.area_hears_exit(hero, area));
         assert!(!world.has_queued(EXIT));
         assert_eq!(
             crate::ai::ai_level::ai_level(&world, other),
@@ -1002,50 +911,6 @@ mod tests {
         assert!(controlled_exits_area(&mut world, &mut table(), None).ran.is_empty());
     }
 
-    /// `CCArea::RemoveObject` (0x0068B050, the id compared at 0x0068B115): the script's `SetLocation` of the controlled creature
-    /// into another area takes it out of the one it is in, which queues EXIT there; another creature's move queues none.
-    #[test]
-    fn the_controlled_creature_moved_by_script_exits_the_area_it_leaves() {
-        let mut world = World::default();
-        let (a, b) = (
-            world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
-            world.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
-        );
-        let hero = world.hero();
-        world.get_mut(hero).unwrap().area = a;
-        let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
-        assert!(!world.has_queued(EXIT));
-        crate::scripting::commands::Functions::new(&mut world).set_location(hero, a, Vec3::new(1.0, 1.0, 1.0), None);
-        assert!(!world.has_queued(EXIT), "not leaving");
-        crate::scripting::commands::Functions::new(&mut world).set_location(hero, b, Vec3::ZERO, None);
-        assert!(world.has_queued(EXIT));
-    }
-
-    /// `CCArea::AddObject` (0x0068BF90, 0x0068C05A to 0x0068C06F): the script's `SetLocation` of the controlled creature into
-    /// an area queues ENTER to it from the creature, unless the area has ENTER disabled; another creature's add queues none.
-    #[test]
-    fn area_add_object_0x0068bf90_queues_enter_for_the_controlled_creature_alone() {
-        let mut world = World::default();
-        let (a, b) = (
-            world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
-            world.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
-        );
-        let hero = world.hero();
-        world.get_mut(hero).unwrap().area = a;
-        let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
-        assert!(!world.has_queued(ENTER));
-        world.get_mut(b).unwrap().disabled_events.insert(ENTER);
-        crate::scripting::commands::Functions::new(&mut world).set_location(hero, b, Vec3::ZERO, None);
-        assert!(!world.has_queued(ENTER), "ENTER disabled in the area");
-        world.get_mut(a).unwrap().disabled_events.remove(&ENTER);
-        crate::scripting::commands::Functions::new(&mut world).set_location(hero, a, Vec3::ZERO, None);
-        let queued = world.take_due_for_test();
-        let enter = queued.iter().find(|(_, e)| e.kind == ENTER).expect("ENTER queued");
-        assert_eq!((enter.0, enter.1.creator, enter.1.target), (a, hero, a));
-    }
-
     /// Fixture of the AddObject tests: an area holding the controlled creature (the hero) and another creature whose AI level
     /// is stale, so that `SetCurrent(true)` (0x006880E0), which asks each of the area's objects its level, is seen. Answers
     /// the area, the hero, the other creature and the level the update gives it.
@@ -1070,7 +935,7 @@ mod tests {
     fn area_add_object_0x0068bf90_queues_enter_then_makes_the_area_current() {
         let mut world = World::default();
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
-        assert!(area_add_object(&mut world, hero, area, true));
+        assert!(world.add_object(hero, area, crate::world::area_objects::Entry::Arrival));
         let queued = world.take_due_for_test();
         let enter = queued.iter().find(|(_, e)| e.kind == ENTER).expect("ENTER queued");
         assert_eq!((enter.0, enter.1.creator, enter.1.target), (area, hero, area));
@@ -1087,7 +952,7 @@ mod tests {
         let mut world = World::default();
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
         world.set_event_enabled(area, ENTER, false);
-        assert!(!area_add_object(&mut world, hero, area, true));
+        assert!(!world.add_object(hero, area, crate::world::area_objects::Entry::Arrival));
         assert!(!world.has_queued(ENTER));
         assert_eq!(
             crate::ai::ai_level::ai_level(&world, other),
@@ -1102,7 +967,7 @@ mod tests {
     fn area_add_object_0x0068bf90_without_the_flag_makes_the_area_current_and_queues_no_enter() {
         let mut world = World::default();
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
-        assert!(!area_add_object(&mut world, hero, area, false));
+        assert!(!world.add_object(hero, area, crate::world::area_objects::Entry::ReAdd));
         assert!(!world.has_queued(ENTER));
         assert_eq!(
             crate::ai::ai_level::ai_level(&world, other),
@@ -1118,8 +983,8 @@ mod tests {
         let mut world = World::default();
         let (area, _, other, fresh) = area_with_a_stale_level(&mut world);
         let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        assert!(!area_add_object(&mut world, other, area, true));
-        assert!(!area_add_object(&mut world, placeable, area, true));
+        assert!(!world.add_object(other, area, crate::world::area_objects::Entry::Arrival));
+        assert!(!world.add_object(placeable, area, crate::world::area_objects::Entry::Arrival));
         assert!(!world.has_queued(ENTER));
         assert_ne!(
             crate::ai::ai_level::ai_level(&world, other),
@@ -1177,7 +1042,7 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        assert!(area_add_object(&mut world, hero, area, true));
+        assert!(world.add_object(hero, area, crate::world::area_objects::Entry::Arrival));
         let queued = world.take_due_for_test();
         assert_eq!(
             queued
@@ -1186,36 +1051,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(area, ENTER, hero, area)]
         );
-    }
-
-    /// IsEventTypeEnabled: ENTER in the area's disabled set counts 1 and answers not enabled; AddObject queues no ENTER
-    /// (the jump at 0x0068C06F).
-    #[test]
-    fn is_event_type_enabled_0x006800f0_enter_disabled_queues_no_enter() {
-        let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
-        let hero = world.hero();
-        world.set_event_enabled(area, ENTER, false);
-        assert!(!area_add_object(&mut world, hero, area, true));
-        assert!(!world.has_queued(ENTER));
-    }
-
-    /// IsEventTypeEnabled(9) from RemoveObject (0x0068B11B): EXIT in the area's disabled set queues no EXIT for the
-    /// controlled creature's leaving; enabled again, it queues one from the creature.
-    #[test]
-    fn is_event_type_enabled_0x006800f0_exit_disabled_queues_no_exit() {
-        let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
-        let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
-        world.set_event_enabled(area, EXIT, false);
-        queue_exit_of_removed(&mut world, hero, area);
-        assert!(!world.has_queued(EXIT));
-        world.set_event_enabled(area, EXIT, true);
-        assert!(queue_exit_of_removed(&mut world, hero, area));
-        let queued = world.take_due_for_test();
-        let exit = queued.iter().find(|(_, e)| e.kind == EXIT).expect("EXIT queued");
-        assert_eq!((exit.0, exit.1.creator, exit.1.target), (area, hero, area));
     }
 
     /// IsEventTypeEnabled looks up the one type asked (equal_range on it, 0x00680103): EXIT disabled leaves ENTER enabled,
@@ -1227,12 +1062,12 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         world.set_event_enabled(area, EXIT, false);
-        assert!(area_add_object(&mut world, hero, area, true));
+        assert!(world.add_object(hero, area, crate::world::area_objects::Entry::Arrival));
         assert!(world.has_queued(ENTER));
         world.take_due_for_test();
         world.set_event_enabled(area, EXIT, true);
         world.set_event_enabled(area, ENTER, false);
-        assert!(queue_exit_of_removed(&mut world, hero, area));
+        assert!(world.area_hears_exit(hero, area));
         assert!(world.has_queued(EXIT));
     }
 
@@ -1972,29 +1807,6 @@ mod tests {
                 (module, crate::game::party::member_gui_stats::PARTY_MONEY_CHANGED),
                 (module, PARTYPICKER_CLOSED)
             ]
-        );
-    }
-
-    /// The area load's steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0): PRELOADEXIT and POSTLOADEXIT are
-    /// `AddEventDeltaTime(0, 0, ...)` (the CALLs at 0x006C9110 and 0x006C9320), queued events. AREALOAD_SPECIAL the exe
-    /// hands to the area's handler at once (`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0, the CALL of
-    /// `CCArea::EventHandler` at 0x0067F275); here it is a queued event ahead of the two, behind what the load queued
-    /// before it (`raise_area_load_special_event` says why), so the three reach the area's script in the exe's order
-    /// once the world runs, and none while it is held.
-    #[test]
-    fn an_area_load_gives_the_special_then_its_two_exit_events() {
-        use crate::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, area_load_steps};
-        let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
-        world.get_mut(area).unwrap().script = "rec".into();
-        world.set_held(true);
-        area_load_steps(&mut world, area, false);
-        let kinds = |done: &Dispatched| done.ran.iter().map(|r| r.2).collect::<Vec<_>>();
-        assert!(kinds(&dispatch(&mut world, &mut table(), None)).is_empty());
-        world.set_held(false);
-        assert_eq!(
-            kinds(&dispatch(&mut world, &mut table(), None)),
-            [AREALOAD_SPECIAL, AREALOAD_PRELOADEXIT, AREALOAD_POSTLOADEXIT]
         );
     }
 
@@ -2806,9 +2618,17 @@ mod events_tests {
     fn set_event_enabled_0x00601610_zero_switches_the_modules_type_off() {
         let (mut w, _) = world();
         let module = w.module();
-        assert!(!super::gated(&w, module, super::ENTER), "the set starts empty");
-        run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
-        assert!(super::gated(&w, module, super::ENTER));
+        assert!(
+            !super::gated(&w, module, crate::world::area_objects::ENTER),
+            "the set starts empty"
+        );
+        run(
+            &mut w,
+            &mut Table::default(),
+            module,
+            enable(module, 0, crate::world::area_objects::ENTER),
+        );
+        assert!(super::gated(&w, module, crate::world::area_objects::ENTER));
     }
 
     /// 0x00601623 `JNZ`: any bEnable not 0, not only TRUE, erases the type (0x006010C0), switching it on again.
@@ -2817,10 +2637,23 @@ mod events_tests {
         let (mut w, _) = world();
         let module = w.module();
         for on in [1, 2, -1] {
-            run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
-            assert!(super::gated(&w, module, super::ENTER));
-            run(&mut w, &mut Table::default(), module, enable(module, on, super::ENTER));
-            assert!(!super::gated(&w, module, super::ENTER), "bEnable {on}");
+            run(
+                &mut w,
+                &mut Table::default(),
+                module,
+                enable(module, 0, crate::world::area_objects::ENTER),
+            );
+            assert!(super::gated(&w, module, crate::world::area_objects::ENTER));
+            run(
+                &mut w,
+                &mut Table::default(),
+                module,
+                enable(module, on, crate::world::area_objects::ENTER),
+            );
+            assert!(
+                !super::gated(&w, module, crate::world::area_objects::ENTER),
+                "bEnable {on}"
+            );
         }
     }
 
@@ -2829,13 +2662,26 @@ mod events_tests {
     fn set_event_enabled_0x00601610_changes_only_the_given_type() {
         let (mut w, _) = world();
         let module = w.module();
-        let other = super::ENTER + 1;
+        let other = crate::world::area_objects::ENTER + 1;
         run(&mut w, &mut Table::default(), module, enable(module, 0, other));
-        run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
-        run(&mut w, &mut Table::default(), module, enable(module, 1, super::ENTER));
-        assert!(!super::gated(&w, module, super::ENTER));
+        run(
+            &mut w,
+            &mut Table::default(),
+            module,
+            enable(module, 0, crate::world::area_objects::ENTER),
+        );
+        run(
+            &mut w,
+            &mut Table::default(),
+            module,
+            enable(module, 1, crate::world::area_objects::ENTER),
+        );
+        assert!(!super::gated(&w, module, crate::world::area_objects::ENTER));
         assert!(super::gated(&w, module, other), "still off");
-        assert!(!super::gated(&w, module, super::ENTER - 1), "never touched");
+        assert!(
+            !super::gated(&w, module, crate::world::area_objects::ENTER - 1),
+            "never touched"
+        );
     }
 
     /// A set: enabling a type never disabled does nothing, disabling twice is one entry, and one enable clears it.
@@ -2843,14 +2689,34 @@ mod events_tests {
     fn set_event_enabled_0x00601610_keeps_a_set() {
         let (mut w, _) = world();
         let module = w.module();
-        run(&mut w, &mut Table::default(), module, enable(module, 1, super::ENTER));
-        assert!(!super::gated(&w, module, super::ENTER));
+        run(
+            &mut w,
+            &mut Table::default(),
+            module,
+            enable(module, 1, crate::world::area_objects::ENTER),
+        );
+        assert!(!super::gated(&w, module, crate::world::area_objects::ENTER));
         assert!(w.get(module).unwrap().disabled_events.is_empty());
-        run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
-        run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
+        run(
+            &mut w,
+            &mut Table::default(),
+            module,
+            enable(module, 0, crate::world::area_objects::ENTER),
+        );
+        run(
+            &mut w,
+            &mut Table::default(),
+            module,
+            enable(module, 0, crate::world::area_objects::ENTER),
+        );
         assert_eq!(w.get(module).unwrap().disabled_events.len(), 1);
-        run(&mut w, &mut Table::default(), module, enable(module, 1, super::ENTER));
-        assert!(!super::gated(&w, module, super::ENTER));
+        run(
+            &mut w,
+            &mut Table::default(),
+            module,
+            enable(module, 1, crate::world::area_objects::ENTER),
+        );
+        assert!(!super::gated(&w, module, crate::world::area_objects::ENTER));
     }
 
     /// No range check on the type: a negative one and a script's own (1000 up) are switched off and on alike.

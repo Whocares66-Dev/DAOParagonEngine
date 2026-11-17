@@ -796,7 +796,7 @@ impl Functions<'_> {
 /// `ExitListedCreatures(1)` (0x007E5689) and the area of effect taken off the area's lists (`CCArea::RemoveObject`
 /// 0x0068B050 at 0x007E569B, which queues EXIT only for the controlled creature, and the area's list of areas of effect,
 /// +0x1C0, at 0x007E56B6); with none (`JZ` at 0x007E567E) no EXIT is raised. Either way its area id (+0x254) is set to
-/// -1 (0x007E5742, 0x007E5751, 0x007E575F): it is in no area after, so an add to the same area joins it again (slot 62,
+/// -1 (0x007E5742, 0x007E5751, 0x007E575F; [`World::remove_area_of_effect_object`]): it is in no area after, so an add to the same area joins it again (slot 62,
 /// 0x007E60D0, finds it among the area's objects no longer: [`Functions::join_area`]), and one whose owner is not put back
 /// stays in none.
 ///
@@ -806,9 +806,7 @@ fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
     if f.world.area(aoe).is_some() {
         f.exit_listed_inside(aoe);
     }
-    if let Some(o) = f.world.get_mut(aoe) {
-        o.area = OBJECT_INVALID;
-    }
+    f.world.remove_area_of_effect_object(aoe);
 }
 
 /// The area of effect's part of [`Functions::remove_area_of_effect`] on the world alone: the removal of EFFECT_TYPE_AOE's
@@ -1079,7 +1077,7 @@ impl Functions<'_> {
     /// (its id is among the area's objects, 0x007E6100). Else it leaves its old area (`CCObject::SetLocation`'s slot
     /// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place (`SetPosition` 0x00695540 at 0x00696FD4,
     /// in no area then, so its scan does nothing) and the area, joining its lists as the latest (`CCArea::AddObject`
-    /// 0x0068BF90 at 0x00697001, [`crate::world::area_objects::add_to_object_lists`]); its rectangle's corners are laid again, and
+    /// 0x0068BF90 at 0x00697001, [`World::add_object`]); its rectangle's corners are laid again, and
     /// the join's scan runs (ENTER to those inside). The cells one at a location counts on the area's walk grid
     /// (0x007E6286-0x007E63B5) are [`sync_walk_grid`]'s, which the host runs on the grid it holds.
     fn join_area(&mut self, aoe: u32, area: u32, at: Vec3) {
@@ -1090,7 +1088,8 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(aoe) {
             o.position = at;
         }
-        crate::world::area_objects::add_to_object_lists(self.world, aoe, area);
+        self.world
+            .add_object(aoe, area, crate::world::area_objects::Entry::Arrival);
         if let Some(o) = self.world.get_mut(aoe) {
             let facing = o.facing();
             if let Some(a) = o.aoe.as_mut() {
