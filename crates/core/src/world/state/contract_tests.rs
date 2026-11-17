@@ -4,11 +4,18 @@
 
 use crate::gui::GameMode;
 use crate::math::Vec3;
+use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{
+    DESTROY_OBJECT, GET_LOCAL_FLOAT, GET_LOCAL_INT, IS_OBJECT_VALID, SET_DESTROYABLE, SET_LOCAL_INT, SET_OBJECT_ACTIVE,
+};
 use crate::scripting::events::{EventData, Queued, Scripts, dispatch_budgeted};
-use crate::scripting::machine::Script;
+use crate::scripting::machine::{Machine, Op, Script};
+use crate::scripting::value::Value;
+use crate::test_support::{call, creature, world};
 use crate::world::World;
 use crate::world::state::ai_master::{ReadEvent, ReadScriptEvent};
 use crate::world::state::object::ObjectType;
+use crate::world::state::script_variables::SavedVar;
 use std::sync::Arc;
 
 /// The kinds of the events due now, taken off the queue in the order the drain would deliver them.
@@ -277,4 +284,416 @@ fn a_queued_abilitys_modal_check_is_made_in_a_paused_frame() {
     w.queued_abilities.push((hero, 1));
     dispatch_budgeted(&mut w, &mut NoScripts, None);
     assert!(w.queued_abilities.is_empty(), "the check owed is made in the pause");
+}
+
+/// More than this many events queued and the drain has no budget (`UpdateState::s_unboundedQueueLength`, compared at
+/// 0x0064AE4A: at this many the budget still holds).
+const UNBUDGETED_ABOVE: usize = 500;
+/// Fixture: a second of real time in microseconds, past any budget the drain can have below [`UNBUDGETED_ABOVE`] events.
+const PAST_ANY_BUDGET_US: i64 = 1_000_000;
+
+/// A world whose frame the host runs, `count` events queued for now, and a real clock that has moved a second on at every
+/// reading: a budgeted drain is out of time at its first test.
+fn out_of_time(count: usize) -> World {
+    let mut w = World::default();
+    let hero = w.hero();
+    due(&mut w);
+    crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
+    for _ in 0..count {
+        assert!(w.add_event_delta_time(hero, 0, 0, event(100, hero), None));
+    }
+    let now = std::sync::atomic::AtomicI64::new(0);
+    w.slice
+        .set_clock(move || now.fetch_add(PAST_ANY_BUDGET_US, std::sync::atomic::Ordering::Relaxed));
+    w
+}
+
+/// Property 5 (`AIMaster::UpdateState` 0x0064AE30: the first event is delivered with no reading of the clock, each later
+/// one only while the real time spent is within the budget): with more due than the budget allows the first is
+/// delivered and the rest wait, one more a frame; in the loading mode (`AIMaster::UpdateObjects` 0x0064B010 passes
+/// "not mode 9" as the budget's flag) and with more than 500 queued (0x0064AE4A) all due are delivered.
+#[test]
+fn a_drain_out_of_time_delivers_one_event_a_frame_unless_loading_or_over_500_queued() {
+    let mut w = out_of_time(3);
+    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    assert_eq!(w.queue_len(), 2, "the first, whatever the clock");
+    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    assert_eq!(w.queue_len(), 1, "the next frame's first");
+
+    let mut w = out_of_time(3);
+    w.interface.game_mode = GameMode::Loading;
+    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    assert_eq!(w.queue_len(), 0, "the loading mode has no budget");
+
+    let mut w = out_of_time(UNBUDGETED_ABOVE);
+    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    assert_eq!(w.queue_len(), UNBUDGETED_ABOVE - 1, "500 queued are still budgeted");
+
+    let mut w = out_of_time(UNBUDGETED_ABOVE + 1);
+    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    assert_eq!(w.queue_len(), 0, "more than 500 queued: all due");
+}
+
+/// Whether a script's IsObjectValid answers true for `o`.
+fn is_valid(w: &mut World, o: u32) -> bool {
+    let hero = w.hero();
+    call(w, hero, IS_OBJECT_VALID, &[Value::Object(o)]) == [Value::Int(1)]
+}
+
+/// A script's DestroyObject(o, ms).
+fn destroy_object(w: &mut World, o: u32, ms: i32) {
+    let hero = w.hero();
+    call(w, hero, DESTROY_OBJECT, &[Value::Object(o), Value::Int(ms)]);
+}
+
+/// A script's SetDestroyable(o, yes).
+fn set_destroyable(w: &mut World, o: u32, yes: bool) {
+    let hero = w.hero();
+    call(w, hero, SET_DESTROYABLE, &[Value::Object(o), Value::Int(yes.into())]);
+}
+
+/// Fixture: a destroy's delay in milliseconds, and the same in seconds of the world's time.
+const DESTROY_DELAY_MS: i32 = 1000;
+const DESTROY_DELAY_S: f64 = 1.0;
+
+/// Property 7 (`CCObject::ForScript_DestroyObject` 0x00696A60 marks the object requested and queues event 0xB to it;
+/// `CCObject::EventHandler` 0x00698A50 destroys it at delivery): the object exists and answers IsObjectValid until its
+/// event is delivered, and a second DestroyObject meanwhile does nothing, so the first delay stands.
+#[test]
+fn destroy_object_leaves_the_object_until_its_event_and_a_second_ask_does_nothing() {
+    let (mut w, area) = world();
+    due(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    destroy_object(&mut w, p, DESTROY_DELAY_MS);
+    assert!(is_valid(&mut w, p), "not inside the call");
+    destroy_object(&mut w, p, 0);
+    due(&mut w);
+    assert!(is_valid(&mut w, p), "the second ask, with no delay, queued nothing");
+    w.now += DESTROY_DELAY_S;
+    due(&mut w);
+    assert!(!is_valid(&mut w, p), "destroyed when its event came");
+    assert!(w.get(p).is_none());
+}
+
+/// Property 7 (`CCObject::EventHandler` 0x00698A50 reads the destroyable byte when event 0xB arrives; 0x00696A60 leaves
+/// the requested byte set): the object is destroyed only if it is destroyable at delivery, whatever it was when asked,
+/// and after a refused destroy no later DestroyObject does anything.
+#[test]
+fn a_destroy_is_decided_by_destroyable_at_delivery_and_a_refused_one_is_final() {
+    let (mut w, area) = world();
+    due(&mut w);
+    let [kept, gone, refused] =
+        ["kept", "gone", "refused"].map(|tag| w.add(ObjectType::Placeable, tag, "p", area, Vec3::ZERO));
+    // Destroyable when asked, not when the event comes: kept.
+    destroy_object(&mut w, kept, DESTROY_DELAY_MS);
+    set_destroyable(&mut w, kept, false);
+    // Not destroyable when asked, destroyable when the event comes: destroyed.
+    set_destroyable(&mut w, gone, false);
+    destroy_object(&mut w, gone, DESTROY_DELAY_MS);
+    set_destroyable(&mut w, gone, true);
+    w.now += DESTROY_DELAY_S;
+    due(&mut w);
+    assert!(is_valid(&mut w, kept));
+    assert!(!is_valid(&mut w, gone));
+
+    // Refused once, then made destroyable and asked again: nothing is queued, the object stays.
+    set_destroyable(&mut w, refused, false);
+    destroy_object(&mut w, refused, 0);
+    due(&mut w);
+    assert!(is_valid(&mut w, refused), "refused at delivery");
+    set_destroyable(&mut w, refused, true);
+    destroy_object(&mut w, refused, 0);
+    assert_eq!(
+        w.queue_len(),
+        0,
+        "the request stands from the refused destroy: no event"
+    );
+    due(&mut w);
+    assert!(is_valid(&mut w, refused));
+}
+
+/// Property 7, the hero's exemption (`CCCreature::EventHandler` 0x006A25C0 returns at event 0xB for the creature of
+/// character type 1 before the base handler is reached): the hero is never destroyed.
+#[test]
+fn destroy_object_never_destroys_the_hero() {
+    let (mut w, _) = world();
+    due(&mut w);
+    let hero = w.hero();
+    destroy_object(&mut w, hero, 0);
+    due(&mut w);
+    assert!(is_valid(&mut w, hero));
+}
+
+/// A waypoint made with the id `asked`, or with none asked.
+fn waypoint(w: &mut World, asked: Option<u32>) -> u32 {
+    let module = w.module();
+    w.add_as(asked, ObjectType::Waypoint, "w", "w", module, Vec3::ZERO)
+}
+
+/// Fixture: how far past the last id given a saved id lies.
+const SAVED_ID_AHEAD: u32 = 100;
+
+/// Property 8 (`WorldDatabase::AddObjectWithId` 0x004D6610, `TakeNextId` 0x004D5DC0, `TakeId` 0x004D5E60, the counters
+/// saved and read by 0x004D5AD0 and 0x004D5D00): an object made with no id asked gets one more than the last given; a
+/// saved id is kept, above the counter (which moves up to it) or below it and free (the counter stays); a saved id
+/// already held gives the next instead; and after a save and load the ids go on from the saved counters.
+#[test]
+fn ids_go_up_by_one_a_saved_id_is_kept_and_a_load_goes_on_from_the_saved_counters() {
+    let mut w = World::default();
+    let first = waypoint(&mut w, None);
+    assert_eq!(waypoint(&mut w, None), first + 1);
+
+    let saved = first + SAVED_ID_AHEAD;
+    assert_eq!(waypoint(&mut w, Some(saved)), saved, "kept");
+    assert_eq!(waypoint(&mut w, None), saved + 1, "later ids are above it");
+
+    assert!(w.destroy(first).is_some());
+    assert_eq!(waypoint(&mut w, Some(first)), first, "below the counter and free: kept");
+    assert_eq!(waypoint(&mut w, None), saved + 2, "and the counter stayed");
+    assert_eq!(waypoint(&mut w, Some(saved)), saved + 3, "held already: the next id");
+
+    let mut loaded = World::default();
+    for (pool, counter) in w.world_database_write_to_save() {
+        loaded.load_id_pool(pool, counter);
+    }
+    assert_eq!(waypoint(&mut loaded, None), saved + 4);
+}
+
+/// Property 8, the lookup (`CClientExoApp::GetObjectById` 0x005D5BE0 casts what the table finds through its slot +0x18):
+/// a lookup for "an object" answers a creature and never an area, the module or the party, which the table holds.
+#[test]
+fn a_lookup_for_an_object_never_answers_an_area_the_module_or_the_party() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    assert!(w.object(c).is_some());
+    for id in [area, w.module(), w.party()] {
+        assert!(w.get(id).is_some(), "{id:#x}: in the table");
+        assert!(w.object(id).is_none(), "{id:#x}");
+    }
+}
+
+/// Gives the world's time slice a clock the test moves (microseconds).
+fn slice_clock(w: &mut World) -> Arc<std::sync::atomic::AtomicI64> {
+    let clock = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let read = clock.clone();
+    w.slice
+        .set_clock(move || read.load(std::sync::atomic::Ordering::Relaxed));
+    clock
+}
+
+/// A creature in the hero's area on the update list of `level`.
+fn listed(w: &mut World, level: i32) -> u32 {
+    let area = w.get(w.hero()).unwrap().area;
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    crate::ai::ai_level::store_ai_level(w, c, level);
+    c
+}
+
+/// One frame of `ms` milliseconds of world time: the level pass, each object's update costing `cost_us` of real time;
+/// the objects updated but the hero, in order, each with the milliseconds its update was told.
+fn level_pass(
+    w: &mut World,
+    clock: &std::sync::atomic::AtomicI64,
+    ms: f32,
+    loading: bool,
+    cost_us: i64,
+) -> Vec<(u32, f32)> {
+    let mut ran = Vec::new();
+    crate::ai::ai_slice::run_pass(w, ms, loading, &mut |w, id| {
+        if id != w.hero() {
+            ran.push((id, w.update_ms(id, ms)));
+            clock.fetch_add(cost_us, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    ran
+}
+
+/// Fixture: an update's cost in microseconds past the budget of the lowest level (`AIMaster::UpdateObjects` 0x0064B010
+/// reads the budgets from the table ending at 0x00B06B0C): after one such update the level's time is spent.
+const OVER_LEVEL_0_US: i64 = crate::ai::ai_slice::LEVEL_BUDGET_US[0] + 1;
+
+/// Property 9 (`AIMaster::UpdateObjects` 0x0064B010 walks the level lists from 4 down and calls slot +0x15C only where
+/// the active byte +0x2C5 is set): an object on an update list takes its turn in its level's, the higher level first,
+/// and only while active.
+#[test]
+fn an_object_is_updated_in_its_levels_turn_and_only_while_active() {
+    let mut w = World::default();
+    let clock = slice_clock(&mut w);
+    let low = listed(&mut w, 0);
+    let high = listed(&mut w, 3);
+    let inactive = listed(&mut w, 3);
+    w.get_mut(inactive).unwrap().active = false;
+    let ran: Vec<u32> = level_pass(&mut w, &clock, 16.0, false, 0)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ran, [high, low]);
+}
+
+/// Property 9 (`ObjectTimer::Update` 0x006FA1D0: the first call only sets the timer, each later one stores the world
+/// time since the last; the pass hands down no time): an object served every other frame is told both frames' time at
+/// its turn, not the frame's own. Two objects on a level whose budget one update spends are served round robin, one a
+/// frame (the level's first always, 0x0064B0C0); in the loading mode both are served.
+#[test]
+fn an_object_is_told_the_world_time_since_its_own_last_update() {
+    let mut w = World::default();
+    let clock = slice_clock(&mut w);
+    let a = listed(&mut w, 0);
+    let b = listed(&mut w, 0);
+    let mut told = Vec::new();
+    for ms in [10.0, 20.0, 30.0, 40.0] {
+        let ran = level_pass(&mut w, &clock, ms, false, OVER_LEVEL_0_US);
+        assert_eq!(ran.len(), 1, "one update spends the level's budget");
+        told.extend(ran);
+    }
+    // The list's cursor steps before it reads (`LevelList::NextObject` 0x0064AC10): the second listed goes first.
+    assert_eq!(told, [(b, 0.0), (a, 0.0), (b, 50.0), (a, 70.0)]);
+
+    let ran: Vec<u32> = level_pass(&mut w, &clock, 16.0, true, OVER_LEVEL_0_US)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ran.len(), 2, "the loading mode serves all");
+    assert!(ran.contains(&a) && ran.contains(&b));
+}
+
+/// Property 9 (`CCObject::SetActive` 0x00698CD0 steps the object's timer at each change of the active byte): the time
+/// an object spent inactive is not handed to it; its first update after it is made active again is told the time since
+/// then.
+#[test]
+fn time_spent_inactive_is_not_handed_to_an_object() {
+    let mut w = World::default();
+    let clock = slice_clock(&mut w);
+    let hero = w.hero();
+    let c = listed(&mut w, 2);
+    let active = |w: &mut World, on: bool| {
+        let args = [Value::Object(c), Value::Int(on.into()), Value::Int(0), Value::Int(0)];
+        call(w, hero, SET_OBJECT_ACTIVE, &args);
+        assert_eq!(w.get(c).unwrap().active, on);
+    };
+    let told = |w: &mut World, ms: f32| {
+        level_pass(w, &clock, ms, false, 0)
+            .into_iter()
+            .find(|(id, _)| *id == c)
+            .map(|(_, dt)| dt)
+    };
+    assert_eq!(told(&mut w, 16.0), Some(0.0), "the first update sets its timer");
+    assert_eq!(told(&mut w, 16.0), Some(16.0));
+    active(&mut w, false);
+    assert_eq!(told(&mut w, 16.0), None, "inactive: no update");
+    assert_eq!(told(&mut w, 16.0), None);
+    active(&mut w, true);
+    assert_eq!(
+        told(&mut w, 16.0),
+        Some(16.0),
+        "the one frame since it was made active, not three"
+    );
+}
+
+/// Property 9, the client half (`ClientAIMaster::Update` 0x0064A2D0 calls slot +0x160 for every object of its list with
+/// its own timer's step, the call at 0x0064A463, under no budget; with the clocks stopped it runs only the paused walk):
+/// an object on the shown list gets its client update every frame the world runs, with the frame's step, whether or
+/// not the level pass reached it; an object off the list gets none.
+#[test]
+fn a_shown_object_gets_its_client_update_every_frame_outside_the_levels() {
+    /// Fixture: the client master's step this frame, in seconds.
+    const STEP: f32 = 0.016;
+    let mut w = World::default();
+    let clock = slice_clock(&mut w);
+    let a = listed(&mut w, 0);
+    let b = listed(&mut w, 0);
+    let ran = level_pass(&mut w, &clock, 16.0, false, OVER_LEVEL_0_US);
+    assert_eq!(ran.len(), 1, "the level pass reached one of the two");
+    assert_eq!(w.client_secs(a, STEP), Some(STEP));
+    assert_eq!(w.client_secs(b, STEP), Some(STEP));
+
+    crate::world::objects::scene::set_visibility_immediate(&mut w, b, false);
+    assert_eq!(w.client_secs(b, STEP), None, "off the shown list");
+    w.set_paused(true);
+    assert_eq!(w.client_secs(a, STEP), None, "the clocks stopped");
+}
+
+/// A host whose objects' variables are declared by their templates before any script runs, as the game's are.
+struct Declared;
+
+impl crate::world::game::Data for Declared {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn locals_declared_first(&self) -> bool {
+        true
+    }
+}
+
+/// A script command run by the module against [`Declared`]'s data; what it leaves on the stack.
+fn call_declared(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = w.module();
+    let mut functions = Functions::new(w);
+    functions.data = Some(&Declared);
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// Property 10 (the SetLocal handlers ask `ScriptVariableTable::FindOrCreateVariable` 0x00703BF0 with create 0, as
+/// SetLocalInt 0x00656120 does at 0x0065624B, so a name the table does not hold under that type gets nothing;
+/// `ScriptVariableTable::WriteToSave` 0x00705A70 writes only the records whose changed byte is set): a set on a name
+/// the template does not declare for that type stores nothing and the get answers the type's default; a save holds only
+/// the variables a script has set. The save's value has the five kinds alone (`SavedVar`: int, float, string, object,
+/// resource, the five `GetSaveLabelForType` 0x007024A0 answers for).
+#[test]
+fn a_set_on_an_undeclared_variable_stores_nothing_and_a_save_holds_only_what_scripts_set() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    let name = |n: &str| Value::String(n.into());
+    let object = Value::Object(c);
+    let locals = &mut w.get_mut(c).unwrap().locals;
+    locals.ints.declare("COUNT".to_owned(), 1);
+    locals.ints.declare("UNTOUCHED".to_owned(), 2);
+    locals.floats.declare("RATE".to_owned(), 1.5);
+
+    // A name no type declares, and a name declared as a float alone set as an int: nothing is stored.
+    call_declared(&mut w, SET_LOCAL_INT, &[object.clone(), name("NEW"), Value::Int(7)]);
+    call_declared(&mut w, SET_LOCAL_INT, &[object.clone(), name("RATE"), Value::Int(7)]);
+    assert_eq!(
+        call_declared(&mut w, GET_LOCAL_INT, &[object.clone(), name("NEW")]),
+        [Value::Int(0)]
+    );
+    assert_eq!(
+        call_declared(&mut w, GET_LOCAL_INT, &[object.clone(), name("RATE")]),
+        [Value::Int(0)]
+    );
+    assert_eq!(
+        call_declared(&mut w, GET_LOCAL_FLOAT, &[object.clone(), name("RATE")]),
+        [Value::Float(1.5)],
+        "the float the template declared stands"
+    );
+    assert!(
+        w.get(c).unwrap().locals.write_to_save().is_empty(),
+        "nothing set, nothing saved"
+    );
+
+    // A declared name set: stored, read back, and the one variable the save holds.
+    call_declared(&mut w, SET_LOCAL_INT, &[object.clone(), name("COUNT"), Value::Int(5)]);
+    assert_eq!(
+        call_declared(&mut w, GET_LOCAL_INT, &[object, name("COUNT")]),
+        [Value::Int(5)]
+    );
+    assert_eq!(
+        w.get(c).unwrap().locals.write_to_save(),
+        [("COUNT".to_owned(), SavedVar::Int(5))]
+    );
 }

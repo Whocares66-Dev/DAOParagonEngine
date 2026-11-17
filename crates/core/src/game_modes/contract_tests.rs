@@ -480,3 +480,282 @@ fn a_frame_switches_then_runs_the_client_pass_the_worlds_update_and_the_modes_up
     w.game_mode_controller_update(&mut host, 0.016);
     assert!(host.calls.is_empty());
 }
+
+/// Property 5 for a conversation (`GameModeDialog::Enter` 0x0068FE40 keeps the app's paused flag in the mode and calls
+/// `SetPaused(0)`; `GameModeDialog::Leave` 0x006910D0 calls `SetPaused(1)` where the kept flag is set): a conversation
+/// entered while the game is paused runs unpaused, and the pause comes back when it is left.
+#[test]
+#[ignore = "closed by the reshape: the dialogue mode's enter and leave own the pause in core; today the host steps screens::DialogPause each frame and the switch in core leaves the pause as it was"]
+fn a_conversation_entered_while_paused_runs_unpaused_and_the_pause_comes_back() {
+    let mut w = World::default();
+    assert!(w.set_paused(true));
+    crate::world::state::tests_support::ask_conversation(&mut w);
+    w.enter_conversation();
+    assert_eq!(w.interface.game_mode, GameMode::Dialog);
+    assert!(!w.paused(), "the conversation runs unpaused");
+    w.mark_dialogue_finished();
+    w.update_game_mode(&mut Seen::default());
+    assert_eq!(w.interface.game_mode, GameMode::Explore);
+    assert!(w.paused(), "the pause comes back with the leave");
+}
+
+/// Property 5 for character creation (`GameModeCharGen::Enter` 0x00719540 keeps the paused flag and calls `SetPaused(1)`;
+/// `GameModeCharGen::Leave` 0x00719690 calls `SetPaused(0)` where the game is paused and was not when the mode was
+/// entered): the game is paused while character creation lasts, and on leaving it is unpaused only if it was not paused
+/// before.
+#[test]
+#[ignore = "closed by the reshape: character creation's enter and leave own the pause in core; today the host calls CharGenMode::enter and leave from its own system and pauses its own clock, and the switch in core leaves the pause as it was"]
+fn character_creation_pauses_the_game_and_unpauses_on_leaving_only_if_it_was_not_paused() {
+    for paused_before in [false, true] {
+        let mut w = World::default();
+        assert!(w.set_paused(paused_before));
+        w.interface.set_game_mode(GameMode::CharGen, false);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::CharGen);
+        assert!(w.paused(), "paused while it lasts, paused before: {paused_before}");
+        assert!(w.interface.finish_chargen(true));
+        w.tick(2.0);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert_eq!(w.paused(), paused_before, "after the leave");
+    }
+}
+
+/// Fixture: the loading kind of an area transition (`GameModeLoadingData`'s kind 7) and of a saved game's load (2).
+const AREA_TRANSITION: i32 = crate::gui::mode_effects::LoadKind::AreaTransition as i32;
+const GAME_LOAD: i32 = crate::gui::mode_effects::LoadKind::GameLoad as i32;
+
+/// Property 6 for the modes entered with data (their constructors set the disables-saving byte +0x68: the dialogue
+/// mode's 0x00690E70 at 0x006910AD, the cutscene mode's 0x00692840 at 0x00692910, the loading mode's 0x006C57C0 at
+/// 0x006C5874; `GameMode::Enter` 0x00694AE0 clears the saving flag by it): saving is not allowed after a conversation,
+/// a cutscene or a load is entered.
+#[test]
+fn entering_a_conversation_a_cutscene_or_a_load_turns_saving_off() {
+    let mut w = World::default();
+    w.interface.saving_flag = true;
+    crate::world::state::tests_support::ask_conversation(&mut w);
+    w.enter_conversation();
+    assert_eq!(w.interface.game_mode, GameMode::Dialog);
+    assert!(!w.interface.saving_flag, "a conversation");
+
+    let mut w = World::default();
+    w.interface.saving_flag = true;
+    w.load_cutscene("cut".to_owned(), Vec::new());
+    w.tick(1.0);
+    assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+    assert!(!w.interface.saving_flag, "a cutscene");
+
+    let mut w = World::default();
+    w.interface.saving_flag = true;
+    w.begin_loading(AREA_TRANSITION);
+    assert_eq!(w.interface.game_mode, GameMode::Loading);
+    assert!(!w.interface.saving_flag, "a load");
+}
+
+/// A move order, as a click's handler or the mode's update gives the controlled creature one.
+fn move_order() -> crate::game::commands::CommandData {
+    crate::game::commands::CommandData {
+        kind: crate::game::commands::MOVE_TO_LOCATION,
+        ..Default::default()
+    }
+}
+
+/// A host whose mode update gives the creature an order, and whose object pass notes how many orders it found on it.
+struct Orders {
+    creature: u32,
+    met: Vec<usize>,
+}
+
+impl FrameHost for Orders {
+    fn update_objects(&mut self, w: &mut World) {
+        self.met.push(w.get(self.creature).map_or(0, |c| c.commands.len()));
+    }
+    fn mode_update(&mut self, w: &mut World, _: f32) {
+        w.add_command(self.creature, move_order());
+    }
+}
+
+/// Property 7 (`GameModeController::Update` 0x00641F90: `ClientAIMaster::Update` and `AIMaster::UpdateObjects`, then the
+/// mode's slot 8; `EclipseGame::Update` 0x00412EB0 dispatches input before `CClientExoApp::FrameUpdate` 0x005D7560 calls
+/// it): an order an input handler gave before the controller's update is met by that frame's object pass, and an order
+/// the mode's update gives is first met by the next frame's.
+#[test]
+fn an_order_given_by_the_modes_update_is_first_met_by_the_next_frames_object_pass() {
+    /// Fixture: a frame's seconds.
+    const FRAME: f32 = 0.016;
+    let mut w = World::default();
+    let hero = w.hero();
+    let mut host = Orders {
+        creature: hero,
+        met: Vec::new(),
+    };
+    w.add_command(hero, move_order());
+    w.game_mode_controller_update(&mut host, FRAME);
+    assert_eq!(host.met, [1], "the handler's order, in the frame it was given");
+    w.game_mode_controller_update(&mut host, FRAME);
+    assert_eq!(host.met, [1, 2], "the mode's order of the first frame, in the second");
+}
+
+/// The script of an arrival's area: at each event it prints the event's type, the game mode, and whether `watched` is
+/// an object yet.
+struct AreaScript(Arc<Script>);
+
+/// Fixture: the name of the area's script.
+const AREA_SCRIPT: &str = "area";
+/// Fixture: the template of the area's pool.
+const POOL_TEMPLATE: &str = "wolf.utc";
+
+impl AreaScript {
+    fn watching(watched: u32) -> Self {
+        use crate::scripting::commands::names::{
+            GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_GAME_MODE, INT_TO_STRING, IS_OBJECT_VALID, PRINT_STRING,
+        };
+        use crate::scripting::machine::Op;
+        use crate::scripting::value::Value;
+        let int = |i| Op::Const(Value::Int(i));
+        let action = |command, args| Op::Action { command, args };
+        let ops = vec![
+            int(0),
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_TYPE, 1),
+            action(INT_TO_STRING, 1),
+            action(PRINT_STRING, 2),
+            int(0),
+            action(GET_GAME_MODE, 0),
+            action(INT_TO_STRING, 1),
+            action(PRINT_STRING, 2),
+            int(0),
+            Op::Const(Value::Object(watched)),
+            action(IS_OBJECT_VALID, 1),
+            action(INT_TO_STRING, 1),
+            action(PRINT_STRING, 2),
+            Op::Retn,
+        ];
+        AreaScript(Arc::new(Script::assemble(AREA_SCRIPT, ops)))
+    }
+}
+
+impl Scripts for AreaScript {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        (name == AREA_SCRIPT).then(|| self.0.clone())
+    }
+}
+
+/// Game data with the pool's creature template and nothing else.
+struct PoolTemplate;
+
+impl crate::world::game::Data for PoolTemplate {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+        (resref == POOL_TEMPLATE).then(Default::default)
+    }
+}
+
+/// A load of `kind` come to its area's steps: the loading mode entered, the hero controlled in the area, the area's
+/// script named, what the load queued so far taken off.
+fn arrival(kind: i32) -> (World, u32) {
+    let (mut w, area) = crate::test_support::world();
+    let hero = w.hero();
+    assert!(crate::game::party::selection::set_selection_list(&mut w, &[hero], true));
+    w.get_mut(area).unwrap().script = AREA_SCRIPT.into();
+    w.begin_loading(kind);
+    w.begin_area_load_steps();
+    due_events(&mut w);
+    (w, area)
+}
+
+/// Property 8 (`GameModeLoading::AreaLoadSteps` 0x006C8EF0: step 4 queues and drains the area-load event, 0x26 or
+/// 0x2A after a saved game's load; step 5 runs one world update and `CCArea::CreatePoolCreatures`; step 8 queues and
+/// drains the post-load event, 0x27 or 0x2B): the area's script sees the area-load event with the pool's creature not
+/// yet made, then the post-load event with it made, both under the loading mode.
+#[test]
+fn an_arrivals_area_sees_its_load_event_then_the_pools_creatures_then_its_post_load_event() {
+    use crate::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, SAVED_LOAD_STEP, area_load_steps};
+    use crate::world::state::object::ObjectType;
+    for (kind, saved) in [(AREA_TRANSITION, false), (GAME_LOAD, true)] {
+        let (mut w, area) = arrival(kind);
+        assert!(w.create_pool(area, POOL_TEMPLATE, 1));
+        // The pool's creature takes the id after the last given (`WorldDatabase::TakeNextId` 0x004D5DC0).
+        let last = w.add(ObjectType::Waypoint, "last", "", area, crate::math::Vec3::ZERO);
+        let pooled = last + 1;
+        area_load_steps(&mut w, area, saved);
+        let done = dispatch_budgeted(&mut w, &mut AreaScript::watching(pooled), Some(&PoolTemplate));
+        assert_eq!(w.pool(area, POOL_TEMPLATE), Some(&[pooled][..]), "the pool's creature");
+
+        let step = SAVED_LOAD_STEP * i32::from(saved);
+        let loading = (GameMode::Loading as i32).to_string();
+        let load = (AREALOAD_PRELOADEXIT + step).to_string();
+        let post = (AREALOAD_POSTLOADEXIT + step).to_string();
+        // The script prints numbers alone; the log's other lines are the engine's own (a template that names no items).
+        let printed: Vec<String> = done
+            .log
+            .iter()
+            .filter(|line| line.parse::<i32>().is_ok())
+            .cloned()
+            .collect();
+        let exits: Vec<&[String]> = printed
+            .chunks(3)
+            .filter(|line| line[0] == load || line[0] == post)
+            .collect();
+        assert_eq!(
+            exits,
+            [
+                &[load.clone(), loading.clone(), "0".to_owned()][..],
+                &[post.clone(), loading.clone(), "1".to_owned()][..]
+            ],
+            "saved: {saved}, all the script printed: {:?}",
+            done.log
+        );
+    }
+}
+
+/// Property 8's end (`GameModeLoading::AreaLoadSteps` 0x006C8EF0: step 1 files Explore forced, `SetGameMode(0, 1, 0)`
+/// at 0x006C8F91; step 8 sets the load kind 1 at 0x006C9357, which finishes the mode; `TakeRequest` 0x00640C60 then takes
+/// the queue's oldest, else the base request): only after the post-load event is a mode other than Loading entered, by
+/// the controller's next update: what was queued meanwhile first, else Explore.
+#[test]
+#[ignore = "closed by the reshape: the area's load steps are the loading mode's own in core (step 1 files Explore forced, step 8 finishes the mode); today the host leaves the loading mode by its own call once the steps' events have run"]
+fn after_the_post_load_event_the_next_update_enters_what_was_queued_else_explore() {
+    for queued in [None, Some(GameMode::Movie)] {
+        let (mut w, area) = arrival(AREA_TRANSITION);
+        crate::world::area::area_load_steps(&mut w, area, false);
+        if let Some(mode) = queued {
+            w.interface.set_game_mode(mode, false);
+        }
+        w.tick(1.0);
+        assert_eq!(
+            w.interface.game_mode,
+            GameMode::Loading,
+            "not before the post-load event"
+        );
+        dispatch_budgeted(&mut w, &mut NoScripts, None);
+        w.tick(2.0);
+        assert_eq!(w.interface.game_mode, queued.unwrap_or(GameMode::Explore));
+    }
+}
+
+/// Property 9, the auto-level half (`GameModeExplore::Enter` 0x0070E820 calls `AutoLevelUpParty` 0x0070D760 unless the
+/// mode's number is 1, the test at 0x0070E95E; the combat mode's enter runs the same function): a party member that
+/// can level up and is set to auto-level is sent its level-up when Explore is entered, not when Combat is.
+#[test]
+fn entering_explore_auto_levels_the_party_and_entering_combat_does_not() {
+    let mut w = World::default();
+    let hero = w.hero();
+    w.interface.can_level_up.insert(hero);
+    w.interface.auto_level_up.insert(hero, 1);
+    w.interface.set_game_mode(GameMode::Combat, false);
+    w.tick(1.0);
+    assert_eq!(w.interface.game_mode, GameMode::Combat);
+    assert!(w.interface.auto_level_requests.is_empty());
+    w.interface.set_game_mode(GameMode::Explore, false);
+    w.tick(2.0);
+    assert_eq!(w.interface.game_mode, GameMode::Explore);
+    assert_eq!(w.interface.auto_level_requests, [hero]);
+}
