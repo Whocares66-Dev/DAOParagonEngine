@@ -156,11 +156,11 @@ pub fn capture_of_kind(
         },
         plot_actions_enabled: world.plot_actions.enabled,
         plot_actions_set: Some(world.plot_actions.set),
-        plot_destinations: world.interface.plot_destinations.clone(),
-        journal_marked: world.journal.marked.clone(),
+        plot_destinations: world.journal.destinations.clone(),
+        journal_marked: world.journal.active_quest.clone(),
         // The journal's story text (+0x1A4), written as 0x407F by `Journal::WriteToSave` (0x006ED770: `LEA EAX,[ESI+0x1a4] / PUSH
         // 0x407f / CALL 0x00630810` at 0x006EE249-0x006EE257), the current one, before the marked resref (0x407E, 0x006EE2B6).
-        journal_story_text: (world.interface.story_text != u32::MAX).then_some(world.interface.story_text),
+        journal_story_text: (world.journal.story_text != u32::MAX).then_some(world.journal.story_text),
         journal_conversations: world.journal.conversations.clone(),
         // The barks are the dialogue's (`capture_any` fills them).
         ambient_dialogs: Vec::new(),
@@ -214,9 +214,10 @@ pub fn capture_of_kind(
             })
             .collect(),
         new_items: written.new_items,
-        // Every plot the manager holds, in its list's order, zero words included (`PlotManager::WriteToSave` 0x0075CE00).
+        // Every plot the manager holds, touched or not, save-only ones included (`PlotManager::WriteToSave` 0x0075CE00).
         plots: world
-            .plots_stored()
+            .plots
+            .write_to_save()
             .into_iter()
             .map(|(guid, words)| SavedPlot { guid, words })
             .collect(),
@@ -1834,9 +1835,9 @@ mod tests {
             offer_id: "offer".into(),
             ..Default::default()
         };
-        world.journal.active = vec![entry("a")];
+        world.journal.in_progress = vec![entry("a")];
         world.journal.completed = vec![entry("c")];
-        world.journal.bare = vec![entry("b")];
+        world.journal.orphans = vec![entry("b")];
         let c = captured(&world).campaign;
         assert_eq!(c.journal_active[0].updated, Some(true));
         assert_eq!(c.journal_active[0].offer_id.as_deref(), Some("offer"));
@@ -1851,7 +1852,7 @@ mod tests {
     fn the_marked_quest_is_saved_by_resref_or_empty() {
         let (mut world, _) = party_world(&[]);
         assert_eq!(captured(&world).campaign.journal_marked, "");
-        world.journal.marked = "q1".into();
+        world.journal.active_quest = "q1".into();
         assert_eq!(captured(&world).campaign.journal_marked, "q1");
     }
 
@@ -1859,7 +1860,7 @@ mod tests {
     #[test]
     fn the_story_text_saved_is_the_current_one() {
         let (mut world, _) = party_world(&[]);
-        world.interface.story_text = 4242;
+        world.journal.story_text = 4242;
         assert_eq!(captured(&world).campaign.journal_story_text, Some(4242));
     }
 
@@ -1922,7 +1923,7 @@ mod tests {
             ("alpha".to_owned(), vec!["g2".to_owned(), "g1".to_owned()]),
             ("beta".to_owned(), vec!["g3".to_owned()]),
         ];
-        world.interface.plot_destinations = destinations.clone();
+        world.journal.destinations = destinations.clone();
         assert_eq!(captured(&world).campaign.plot_destinations, destinations);
     }
 

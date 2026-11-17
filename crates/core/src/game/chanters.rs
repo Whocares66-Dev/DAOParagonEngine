@@ -60,18 +60,19 @@ impl ChanterBoard {
         accepted_flag: i32,
         accepted: bool,
     ) {
-        let Some(guid) = f.for_script_get_plot_guid(plot_ref) else {
+        let Some(guid) = f.world.plots.guid_by_resref(plot_ref).map(str::to_owned) else {
             return;
         };
         if !f.plot_flag(&guid, visible_flag, OBJECT_INVALID, false) {
             return;
         }
-        let journal = f
-            .plot(&guid)
+        let plot = f.plot(&guid);
+        let journal = plot
+            .as_ref()
             .and_then(|p| p.flag(visible_flag).map(|flag| flag.journal))
             .unwrap_or(u32::MAX);
         self.entries.push(ChanterEntry {
-            plot_name: f.text_of(f.plot_name(&guid)),
+            plot_name: f.text_of(plot.map_or(u32::MAX, |p| p.name)),
             journal_text: f.text_of(journal),
             plot_res_ref: plot_ref.to_owned(),
             accepted,
@@ -130,13 +131,10 @@ impl Functions<'_> {
             ) else {
                 continue;
             };
-            // `Journal::IsInPlotList` (0x006EBB70, its compare at 0x006EBBD3): `std::operator==` (0x004C0DE0), exact.
-            let named = |list: &[crate::world::plots::journal::JournalEntry]| list.iter().any(|e| e.resref == plot_ref);
-            // `Journal::IsInCompletedPlots` (0x006EBBF0, its compare at 0x006EBC4C): `std::operator==`, exact.
-            if self.world.journal.completed.iter().any(|e| e.resref == plot_ref) {
+            if self.world.journal.is_in_completed_plots(&plot_ref) {
                 continue;
             }
-            let accepted = named(&self.world.journal.active);
+            let accepted = self.world.journal.is_in_plot_list(&plot_ref);
             board.add_entry(self, &plot_ref, visible, accepted_flag, accepted);
         }
         board
@@ -159,7 +157,7 @@ impl Functions<'_> {
         };
         entry.accepted = true;
         let (plot, flag) = (entry.plot_res_ref.clone(), entry.accepted_flag);
-        if let Some(guid) = self.for_script_get_plot_guid(&plot) {
+        if let Some(guid) = self.world.plots.guid_by_resref(&plot).map(str::to_owned) {
             let owner = crate::game::party::selection::controlled(self.world);
             self.set_plot_flag(&guid, flag, true, owner, true);
         }
@@ -187,7 +185,7 @@ mod tests {
     use crate::world::World;
     use crate::world::game::Data;
     use crate::world::plots::journal::JournalEntry;
-    use crate::world::plots::{PlotData, PlotFlagData};
+    use crate::world::plots::plot::{PlotData, PlotFlagData};
     use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -241,8 +239,9 @@ mod tests {
     /// Bears' flag 3 and far_afield's flag 6 set, and a companion, not the hero, the controlled creature.
     fn board_world() -> (World, u32) {
         let mut w = World::default();
-        w.set_plot_words("lot100pt_bears", [1 << 3, 0, 0, 0]);
-        w.set_plot_words("wrd100pt_far_afield", [1 << 6, 0, 0, 0]);
+        chanter_plots().enter(&mut w);
+        w.plots.load(&[("LOT100PT_BEARS".to_owned(), [1 << 3, 0, 0, 0])]);
+        w.plots.load(&[("WRD100PT_FAR_AFIELD".to_owned(), [1 << 6, 0, 0, 0])]);
         let companion = w.add(
             ObjectType::Creature,
             "companion",
@@ -274,7 +273,7 @@ mod tests {
     /// flags set).
     fn accepted_with(active: &[&str]) -> Vec<(String, bool)> {
         let (mut w, _) = board_world();
-        w.journal.active = active
+        w.journal.in_progress = active
             .iter()
             .map(|&resref| JournalEntry {
                 resref: resref.into(),
@@ -332,7 +331,7 @@ mod tests {
         };
         let (mut w, _) = board_world();
         w.journal.completed = entries(completed);
-        w.journal.active = entries(active);
+        w.journal.in_progress = entries(active);
         let mut f = functions(&mut w);
         f.build_chanter_board(3)
             .entries
@@ -435,7 +434,9 @@ mod tests {
         assert!(f.accept_chanters_quest(0));
         f.clear_chanter_board();
         // south_threat made visible meanwhile.
-        f.world.set_plot_words("wrd100pt_south_threat", [1 << 6, 0, 0, 0]);
+        f.world
+            .plots
+            .load(&[("WRD100PT_SOUTH_THREAT".to_owned(), [1 << 6, 0, 0, 0])]);
         f.show_chanters(3);
         let board = f.world.chanter_board.as_ref().unwrap();
         let entries: Vec<_> = board
@@ -592,7 +593,9 @@ mod tests {
         let mut f = functions(&mut w);
         f.show_chanters(3);
         // south_threat's visible flag 6 set after the board was built.
-        f.world.set_plot_words("wrd100pt_south_threat", [1 << 6, 0, 0, 0]);
+        f.world
+            .plots
+            .load(&[("WRD100PT_SOUTH_THREAT".to_owned(), [1 << 6, 0, 0, 0])]);
         assert!(f.accept_chanters_quest(1));
         let board = f.world.chanter_board.as_ref().unwrap();
         let entries: Vec<_> = board
@@ -662,7 +665,7 @@ mod tests {
     #[test]
     fn accepting_an_accepted_entry_is_not_refused() {
         let (mut w, _) = board_world();
-        w.journal.active.push(JournalEntry {
+        w.journal.in_progress.push(JournalEntry {
             resref: "wrd100pt_far_afield".into(),
             ..Default::default()
         });
@@ -731,17 +734,19 @@ mod tests {
         fn string(&self, id: i32) -> Option<String> {
             Some(format!("text {id}"))
         }
-        /// A plot by its resref in any case, as a resource lookup finds it; `ForScript_GetPlotGUID` is the exact one.
-        fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-            let row = ROWS.iter().find(|r| r.0.eq_ignore_ascii_case(plot))?;
+    }
+
+    /// A plot for each row, its GUID the resref in capitals (unlike the resref, so what is keyed by which shows), its name
+    /// 500, its script [`PLOT_SCRIPT`], and the row's visible flag (its text 600 + the flag) and accepted flag: SetPlotFlag
+    /// sets only a flag its plot lists (0x0075F7E0).
+    fn chanter_plots() -> crate::test_support::Plots {
+        ROWS.iter().fold(crate::test_support::Plots::default(), |plots, row| {
             let (visible, accepted) = (row.2, row.3);
-            Some(Arc::new(PlotData {
-                // A GUID unlike the resref, so what is keyed by which shows.
+            plots.plot(PlotData {
                 guid: row.0.to_ascii_uppercase(),
                 resref: row.0.into(),
                 name: 500,
                 script: PLOT_SCRIPT.into(),
-                // The visible and the accepted flags: SetPlotFlag sets only a flag its plot defines (0x0075F7E0).
                 flags: vec![
                     PlotFlagData {
                         id: visible,
@@ -754,8 +759,8 @@ mod tests {
                     },
                 ],
                 ..Default::default()
-            }))
-        }
+            })
+        })
     }
 
     fn functions(world: &mut World) -> Functions<'_> {
@@ -767,17 +772,18 @@ mod tests {
     #[test]
     fn the_board_lists_the_visible_quests_not_done_and_accepting_sets_the_flag() {
         let mut w = World::default();
+        chanter_plots().enter(&mut w);
         w.journal.completed.push(JournalEntry {
             resref: "lot100pt_done".into(),
             ..Default::default()
         });
-        w.journal.active.push(JournalEntry {
+        w.journal.in_progress.push(JournalEntry {
             resref: "wrd100pt_far_afield".into(),
             ..Default::default()
         });
         // Bears' flag 3 and far_afield's flag 6 are set; south_threat's 6 is not.
-        w.set_plot_words("lot100pt_bears", [1 << 3, 0, 0, 0]);
-        w.set_plot_words("wrd100pt_far_afield", [1 << 6, 0, 0, 0]);
+        w.plots.load(&[("LOT100PT_BEARS".to_owned(), [1 << 3, 0, 0, 0])]);
+        w.plots.load(&[("WRD100PT_FAR_AFIELD".to_owned(), [1 << 6, 0, 0, 0])]);
         let mut f = functions(&mut w);
         f.show_chanters(3);
         let board = f.world.chanter_board.clone().unwrap();
@@ -880,9 +886,6 @@ mod tests {
         fn string(&self, id: i32) -> Option<String> {
             Tables.string(id)
         }
-        fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-            Tables.plot(plot)
-        }
     }
 
     /// Board 1 shown over `sheet` (bears' flag 3 and far_afield's flag 6 set), the journal's lists as given; the board kept.
@@ -897,7 +900,7 @@ mod tests {
         };
         let (mut w, _) = board_world();
         w.journal.completed = list(completed);
-        w.journal.active = list(active);
+        w.journal.in_progress = list(active);
         let mut f = Functions::new(&mut w);
         f.data = Some(sheet);
         f.show_chanters(BOARD);

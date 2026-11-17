@@ -117,9 +117,9 @@ impl Scene {
 /// than the lists, so here it ends there.)
 pub fn plot_group(journal: &crate::world::plots::journal::Journal, quest: &str) -> String {
     let mut key = quest;
-    for _ in 0..=journal.active.len() + journal.completed.len() {
+    for _ in 0..=journal.in_progress.len() + journal.completed.len() {
         let Some(entry) = journal
-            .active
+            .in_progress
             .iter()
             .chain(&journal.completed)
             .find(|e| e.resref == key)
@@ -166,7 +166,7 @@ mod tests {
         completed: Vec<crate::world::plots::journal::JournalEntry>,
     ) -> crate::world::plots::journal::Journal {
         crate::world::plots::journal::Journal {
-            active,
+            in_progress: active,
             completed,
             ..Default::default()
         }
@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn a_bare_entry_is_not_searched() {
         let mut j = journal(vec![entry("child", "part", "")], vec![]);
-        j.bare = vec![entry("part", "", "bare_group"), entry("loose", "", "loose_group")];
+        j.orphans = vec![entry("part", "", "bare_group"), entry("loose", "", "loose_group")];
         assert_eq!(plot_group(&j, "loose"), "");
         assert_eq!(plot_group(&j, "child"), "");
     }
@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn a_parent_chain_that_loops_ends() {
         let journal = crate::world::plots::journal::Journal {
-            active: vec![entry("a", "b", ""), entry("b", "a", "")],
+            in_progress: vec![entry("a", "b", ""), entry("b", "a", "")],
             ..Default::default()
         };
         assert_eq!(plot_group(&journal, "a"), "");
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn show_fills_the_groups_and_close_keeps_the_selection() {
         let journal = crate::world::plots::journal::Journal {
-            active: vec![entry("q", "", "g")],
+            in_progress: vec![entry("q", "", "g")],
             completed: vec![entry("done", "", "h")],
             ..Default::default()
         };
@@ -441,7 +441,7 @@ mod tests {
     #[test]
     fn a_show_after_close_finds_no_notice_group() {
         let journal = crate::world::plots::journal::Journal {
-            active: vec![entry("q", "", "g")],
+            in_progress: vec![entry("q", "", "g")],
             ..Default::default()
         };
         let mut s = Scene::default();
@@ -629,7 +629,7 @@ mod tests {
     /// entries c in group 4 and lx in group 6.
     fn show_data() -> (crate::world::plots::journal::Journal, Vec<CodexGroupView>) {
         let journal = crate::world::plots::journal::Journal {
-            active: vec![entry("q", "", "g1"), entry("lq", "", "g2")],
+            in_progress: vec![entry("q", "", "g1"), entry("lq", "", "g2")],
             completed: vec![entry("lc", "", "g3")],
             ..Default::default()
         };

@@ -214,9 +214,9 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     with_world_functions(&mut world, install, &mut ScriptCache::default(), None, |f| {
         paragon_core::world::properties::load_property_rows(f)
     });
-    // The plot manager's load (CCParty::EnsurePlotManager 0x0062EBC0 -> PlotManager::Load 0x0075E300): the codex and the plot
-    // groups.
-    plots::fill_journal(&mut world, install);
+    // The module's journal and the party's plot manager (`CCModule::CCModule` 0x00604410, `CCParty::EnsurePlotManager`
+    // 0x0062EBC0 -> `PlotManager::LoadPlotResources` 0x0075DB80): every plot entered, the codex and the quest headings.
+    plots::enter_plots(&mut world, install);
     world
 }
 

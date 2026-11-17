@@ -411,8 +411,13 @@ fn snapshot_plots(world: &mut World, names: &[String]) -> Result<Value, BrpError
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let mut plots = serde_json::Map::new();
     for name in names {
-        let plot =
-            crate::scripting::plots::plot(&install, name).ok_or_else(|| bad(format!("snapshot: no plot {name}")))?;
+        let plot = world
+            .resource::<ScriptWorld>()
+            .0
+            .plots
+            .plot(name)
+            .cloned()
+            .ok_or_else(|| bad(format!("snapshot: no plot {name}")))?;
         let flags: Vec<(String, i32)> = plot
             .flags
             .iter()

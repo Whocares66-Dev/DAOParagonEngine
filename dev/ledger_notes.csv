@@ -10349,7 +10349,7 @@ gog,decision,note
 0x0075cb30,left,"ScriptBackend::ForScript_GetPlotGUID: Paragon also answers a GUID, plt_ name or .plo name and a differently cased resref; the shipped callers pass a plot's resref, which both answer the same."
 0x0075d700,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0075d7f0,replaced,"PlotManager::BuildSaveTemplate: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
-0x0075da30,not-needed,"PlotManager::InitMapWithDefault: the plot map's default entry (six zero words), called by the constructor (0x0075DAC0) alone; a plot with no stored words reads as zero in World::plot_words."
+0x0075da30,not-needed,"PlotManager::InitMapWithDefault: the plot map's default entry (six zero words), called by the constructor (0x0075DAC0) alone; every plot of the table holds its own words (PlotManager in world/plots/manager.rs), so no default entry is read."
 0x0075dac0,not-needed,PlotManager::PlotManager: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0075db30,not-needed,"PlotManager::Clear: empties the plot list and counters; its only caller is the destructor (0x0075EA20), Rust's Drop."
 0x0075e9f0,not-needed,PlotManager::~PlotManager: destructor; Rust's Drop.

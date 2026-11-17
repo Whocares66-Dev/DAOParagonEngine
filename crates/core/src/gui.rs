@@ -277,11 +277,6 @@ pub struct Interface {
     /// The options' `CompletedTraining` (ClientOptions +0x1C8): bit n - 1 set once session n has been begun and left. Kept in
     /// the options, not the save; the host may load and keep it.
     pub completed_training: u32,
-    /// The plot `SetStoryPlot` named the story's, empty for none.
-    pub story_plot: String,
-    /// The story text (`Journal::SetStoryText` 0x006EAF40, the journal text of the last flag set of the story plot): a talk-table
-    /// string id, `u32::MAX` for none. A save's record shows it.
-    pub story_text: u32,
     /// The highest level a creature reaches (`GetMaxLevel`). The exe reads it off the module
     /// (+0xC4); the campaign's 25 until the host gives the module's own.
     pub max_level: i32,
@@ -307,11 +302,6 @@ pub struct Interface {
     pub auto_level_requests: Vec<u32>,
     /// A script's request for a target (`RequestTarget`), for the host to begin the aim from: [`explore_targeting::ScriptTarget`].
     pub target_request: Option<explore_targeting::ScriptTarget>,
-    /// The journal's plot destinations (`Journal+0x118`, exe 0x006F58E0): the tag of each object the map points to and the
-    /// GUIDs (as the plots' files give them, `Plots::GetPlotGuid` 0x0075C390) of the plots naming it, in the order they were
-    /// added. A plot flag's setting adds a tag of its
-    /// PlotAssistList (13019) or, for one that advances the plot, removes it (0x0075F7E0, 0x006F6130).
-    pub plot_destinations: Vec<(String, Vec<String>)>,
     /// What the party has explored of each area, by its tag in lower case: the bits of the 6 m cells over the area's map
     /// rectangle (the exe's grid at `CCArea+0x4F8`, saved as SavegameAreaMap 16016; paragon's fog.rs says how it is laid).
     pub explored: HashMap<String, Vec<u8>>,
@@ -680,8 +670,6 @@ impl Default for Interface {
             saving_flag: true,
             mode_entries: 0,
             completed_training: 0,
-            story_plot: String::new(),
-            story_text: u32::MAX,
             max_level: 25,
             party_picker: 0,
             gui_shown: HashSet::new(),
@@ -692,7 +680,6 @@ impl Default for Interface {
             auto_level_up: HashMap::new(),
             auto_level_requests: Vec::new(),
             target_request: None,
-            plot_destinations: Vec::new(),
             explored: HashMap::new(),
             minimap_links: Vec::new(),
             quickbars: HashMap::new(),

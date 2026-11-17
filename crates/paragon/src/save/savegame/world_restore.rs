@@ -75,8 +75,7 @@ pub fn world_from_save(
     if let Some(m) = world.get_mut(module) {
         set_vars(&mut m.locals, &save.campaign.vars);
     }
-    // The plots, and the conversation lines seen once.
-    restore_plots(&mut world, &save.party);
+    // The conversation lines seen once.
     world.lines_spoken.extend(save.party.seen_lines.iter().copied());
     // The journal, and the plot actions' states and counts.
     let entry = |q: &daolib_sys::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
@@ -106,64 +105,51 @@ pub fn world_from_save(
     // add-in's not read) is kept, as an add-in's items are.
     let texted = |t: u32| t != u32::MAX && talks.string(t).is_some_and(|s| !s.is_empty());
     let filed = |q: &&daolib_sys::save::SavedQuest| {
-        crate::scripting::plots::plot(install, &q.resref).is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
-    };
-    // The plot manager's groups, made with the world (`world_of_campaign`, scripting/plots.rs `fill_journal`): the groups its
-    // load adds, in the order it adds them, each with its name.
-    let plot_manager_groups = std::mem::take(&mut world.journal.groups);
-    world.journal = paragon_core::world::plots::journal::Journal {
-        // The plot manager's codex, made with the world.
-        codex: std::mem::take(&mut world.journal.codex),
-        ..Default::default()
-    };
-    // The GROU list (0x408D) first: each group added with no name (`AddPlotGroup` 0x006F1DF0) and given its Priority,
-    // open-in-current and open-in-completed values, `g_plotGroupLastId` raised as it goes (`Journal::ReadFromSave` 0x006F73B0 on; the
-    // new journal above starts it unset, as the load's reset at 0x006F7326 does; `CCModule::ReadFromSave` calls it at 0x005FFAD4).
-    for g in &save.campaign.journal_groups {
         world
-            .journal
-            .read_plot_group_from_save(&g.resref, g.priority, g.open_in_current, g.open_in_completed); // 0x005FFAD4
-    }
-    // The three lists replayed through the journal's own rules, then the marked quest (`Journal::ReadFromSave` 0x006F7290: the
-    // active list through UpdateEntry, the completed one through UpdateEntry and CompletePlot, the third through AddEntry, and
-    // SetActivePlot of the saved resref last, CALL 0x006F81F5; the lists' own fills at 0x006F77BA).
+            .plots
+            .plot(&q.resref)
+            .is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
+    };
+    // The journal as the save keeps it, replayed through the journal's own rules (`Journal::ReadFromSave` 0x006F7290, which
+    // `CCModule::ReadFromSave` calls at 0x005FFAD4), then the plot manager's load (`CCParty::Load` at 0x006C817E, a later step
+    // of `GameModeLoading::UpdateGameLoad` 0x006C76F0): the saved flags, and the codex unlocked from them.
+    let journal = paragon_core::world::plots::saves::SavedJournal {
+        groups: save
+            .campaign
+            .journal_groups
+            .iter()
+            .map(|g| paragon_core::world::plots::saves::SavedPlotGroup {
+                resref: g.resref.clone(),
+                priority: g.priority,
+                open_in_current: g.open_in_current,
+                open_in_completed: g.open_in_completed,
+            })
+            .collect(),
+        in_progress: save.campaign.journal_active.iter().filter(filed).map(fresh).collect(),
+        completed: save
+            .campaign
+            .journal_completed
+            .iter()
+            .filter(filed)
+            .map(entry)
+            .collect(),
+        orphans: save.campaign.journal_bare.iter().map(entry).collect(),
+        destinations: save.campaign.plot_destinations.clone(),
+        conversations: save.campaign.journal_conversations.clone(),
+        story_text: save.campaign.journal_story_text.unwrap_or(u32::MAX),
+        active_quest: save.campaign.journal_marked.clone(),
+    };
+    let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
     {
         let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
         let mut f = Functions::new(&mut world);
         f.data = Some(&data);
-        paragon_core::world::plots::read_from_save(
-            &mut f,
-            save.campaign.journal_active.iter().filter(filed).map(fresh).collect(),
-            save.campaign
-                .journal_completed
-                .iter()
-                .filter(filed)
-                .map(entry)
-                .collect(),
-            save.campaign.journal_bare.iter().map(entry).collect(),
-            save.campaign.journal_story_text.unwrap_or(u32::MAX),
-            &save.campaign.journal_marked,
-        );
+        f.read_journal_from_save(journal);
+        f.load_plots_from_save(&saved_plots, &save.party.unread_codex);
     }
-    // Then the plot manager's load (`CCParty::Load` at 0x006C817E, a later step of `GameModeLoading::UpdateGameLoad` 0x006C76F0
-    // than `CCModule::Load` at 0x006C7B83, whose journal read is all of the above; `PlotManager::LoadPlotResources` 0x0075DB80):
-    // its groups added again in its order, a saved one named and its saved values kept, the others new after the saved ones.
-    for g in &plot_manager_groups {
-        world.journal.add_plot_group(&g.resref, g.name);
-    }
-    // The plot manager's unread codex list (PLMR 0x4089): the codex plots' stored flags replayed, the entries it names Updated.
-    crate::scripting::plots::load_codex(&mut world, install, &save.party.unread_codex);
     // The world map's struct (`WorldMap::ReadFromSave` 0x00701250, called by `CCModule::ReadFromSave` 0x005FF8B0 at
     // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.
     world.read_world_map_from_save(&paragon_data::world_maps::saved_world_map(&save.campaign));
-    // The destinations (field 0x4081, one `AddPlotDestination` per tag and GUID, 0x006F7F2D) as saved: a save holds the map as
-    // `AddPlotDestination` built it (sorted by tag, each tag's GUIDs in the order pushed), so replaying it gives the same list.
-    world.interface.plot_destinations = save.campaign.plot_destinations.clone();
-    // The conversation records (0x4084) replayed from the oldest, the empty ones skipped (0x006F803D; the records restored at
-    // 0x006F8045 on), within `Journal::ReadFromSave`, which `CCModule::ReadFromSave` calls at 0x005FFAD4.
-    world
-        .journal
-        .read_conversations_from_save(&save.campaign.journal_conversations); // 0x005FFAD4
     restore_decay(&mut world, save);
     // A Paragon save from before the bar (no set saved) kept that build's default, false, not a script's choice: it
     // takes ArmyControl's constructor default instead (enabled, 0x006FD5C2).
@@ -299,13 +285,6 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     }
 }
 
-/// The plot manager's stored flags (16400, `PlotManager::Load` 0x0075E300), by each plot's GUID.
-fn restore_plots(world: &mut World, party: &daolib_sys::save::SavedParty) {
-    for plot in &party.plots {
-        world.restore_plot(&plot.guid, plot.words);
-    }
-}
-
 /// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`: the
 /// backpack, the plot items, the purse and the recipes.
 fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save::SavedParty) {
@@ -357,9 +336,11 @@ pub fn import_hero(
         true
     };
     let mut cache = crate::scripting::ScriptCache::default();
+    let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
     let load_party = |w: &mut World| {
-        restore_plots(w, &save.party);
-        crate::scripting::plots::load_codex(w, install, &save.party.unread_codex);
+        crate::scripting::install_data::with_install_data(w, install, |f| {
+            f.load_plots_from_save(&saved_plots, &save.party.unread_codex)
+        });
         let party = w.party();
         crate::scripting::with_world_functions(w, install, &mut cache, Some(talks), |f| {
             restore_inventory(f, party, &save.party);

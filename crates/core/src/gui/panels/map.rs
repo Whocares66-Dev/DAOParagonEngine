@@ -206,20 +206,20 @@ pub fn plot_pin_area(world: &crate::world::World) -> Option<u32> {
 ///
 /// Not here: the mark the exe sets on every object of a tag before those two tests (slot 0x184 with 1, 0x006F243E,
 /// `CCObject::SetPlotDestination` 0x0069F1E0, the byte +0x259), since an object is a destination here by its tag being in the
-/// map (`Functions::plot_destinations`, world/plots.rs); and the old list's emptying (0x006F213B) and the list's change
+/// map (the journal's destinations, world/plots/journal.rs); and the old list's emptying (0x006F213B) and the list's change
 /// notice (0x006F254F), since the pins are a new list at each call.
 pub fn rebuild_plot_destinations(
     w: &World,
     plot_assist: bool,
-    root: &dyn Fn(&str) -> (u32, String),
     text: &dyn Fn(u32) -> String,
 ) -> Vec<(u32, String, bool)> {
     let Some(area) = plot_pin_area(w).filter(|_| plot_assist) else {
         return Vec::new();
     };
     let mut pins = Vec::new();
-    for (tag, guids) in &w.interface.plot_destinations {
-        let (tooltip, active) = destination_tip(guids, &w.journal.marked, root, text);
+    for (tag, guids) in &w.journal.destinations {
+        let root = |guid: &str| w.plots.root_plot(guid);
+        let (tooltip, active) = destination_tip(guids, &w.journal.active_quest, &root, text);
         for id in w.tagged(tag) {
             if w.get(id).is_some_and(|o| o.area == area && o.is_active()) {
                 pins.push((id, tooltip.clone(), active));
@@ -1013,8 +1013,7 @@ mod tests {
     use super::{MAP_ICON_PAUSED_SPEED, MAP_ICON_SNAP_DISTANCE, update_map_icon_position};
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::World;
-    use crate::world::plots::{PlotData, root_plot_of};
-    use std::sync::Arc;
+    use crate::world::plots::plot::PlotData;
 
     /// 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as it was.
     #[test]
@@ -1128,29 +1127,31 @@ mod tests {
         assert_ne!(plot_pin_area(&world), Some(OBJECT_INVALID));
     }
 
-    fn plot(resref: &str, name: u32, entry_type: i32, parent: &str) -> Arc<PlotData> {
-        Arc::new(PlotData {
+    fn plot(resref: &str, name: u32, entry_type: i32, parent: &str) -> PlotData {
+        PlotData {
             guid: resref.to_owned(),
             resref: resref.to_owned(),
             name,
             entry_type,
             parent: parent.to_owned(),
             ..PlotData::default()
-        })
-    }
-
-    fn finder(n: &str) -> Option<Arc<PlotData>> {
-        match n {
-            "group" => Some(plot("group", 1, 14, "")),
-            "quest" => Some(plot("quest", 2, 1, "group")),
-            "sub" => Some(plot("sub", 3, 12, "quest")),
-            "other" => Some(plot("other", 4, 1, "")),
-            _ => None,
         }
     }
 
+    /// A heading "group", the quest "quest" under it, the board quest "sub" under the quest, and the quest "other".
+    fn map_plots() -> [PlotData; 4] {
+        [
+            plot("group", 1, 14, ""),
+            plot("quest", 2, 1, "group"),
+            plot("sub", 3, 12, "quest"),
+            plot("other", 4, 1, ""),
+        ]
+    }
+
     fn root(guid: &str) -> (u32, String) {
-        root_plot_of(&finder, guid)
+        let mut w = World::default();
+        crate::test_support::enter_plots(&mut w, map_plots());
+        w.plots.root_plot(guid)
     }
 
     fn text(n: u32) -> String {
@@ -1217,7 +1218,8 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = area;
-        w.journal.marked = "quest".to_owned();
+        w.journal.active_quest = "quest".to_owned();
+        crate::test_support::enter_plots(&mut w, map_plots());
         (w, area)
     }
 
@@ -1314,7 +1316,7 @@ mod tests {
     }
 
     fn rebuild(w: &World, plot_assist: bool) -> Vec<(u32, String, bool)> {
-        rebuild_plot_destinations(w, plot_assist, &root, &text)
+        rebuild_plot_destinations(w, plot_assist, &text)
     }
 
     /// 0x006F2153: with the PlotAssist option off there are no destination pins.
@@ -1322,7 +1324,7 @@ mod tests {
     fn rebuild_plot_destinations_is_empty_with_plot_assist_off() {
         let (mut w, area) = plot_world();
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"]))];
+        w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
         assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), true)]);
         assert!(rebuild(&w, false).is_empty());
     }
@@ -1332,7 +1334,7 @@ mod tests {
     fn rebuild_plot_destinations_is_empty_without_a_player() {
         let (mut w, area) = plot_world();
         w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"]))];
+        w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
         let hero = w.hero();
         w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
         assert!(rebuild(&w, true).is_empty());
@@ -1345,7 +1347,7 @@ mod tests {
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let here = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
         w.add(ObjectType::Placeable, "door", "door", elsewhere, Vec3::ZERO);
-        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"]))];
+        w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
         assert_eq!(rebuild(&w, true), [(here, "t2".to_owned(), true)]);
     }
 
@@ -1354,7 +1356,7 @@ mod tests {
     fn rebuild_plot_destinations_skips_an_inactive_object() {
         let (mut w, area) = plot_world();
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"]))];
+        w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
         w.get_mut(door).unwrap().active = false;
         assert!(rebuild(&w, true).is_empty());
     }
@@ -1367,7 +1369,7 @@ mod tests {
         let a = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "door", "door", area, Vec3::ZERO);
         let c = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-        w.interface.plot_destinations = vec![
+        w.journal.destinations = vec![
             ("chest".into(), guids(&["other"])),
             ("door".into(), guids(&["other", "sub"])),
         ];
@@ -1389,7 +1391,7 @@ mod tests {
         let (mut w, area) = plot_world();
         let way = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"])), ("wp".into(), guids(&["other"]))];
+        w.journal.destinations = vec![("door".into(), guids(&["quest"])), ("wp".into(), guids(&["other"]))];
         assert_eq!(
             rebuild(&w, true),
             [(door, "t2".to_owned(), true), (way, "t4".to_owned(), false)]
@@ -1405,7 +1407,7 @@ mod tests {
         let off = w.add(ObjectType::Creature, "mark", "mark", area, Vec3::ZERO);
         let last = w.add(ObjectType::Waypoint, "mark", "mark", area, Vec3::ZERO);
         w.get_mut(off).unwrap().active = false;
-        w.interface.plot_destinations = vec![("mark".into(), guids(&["quest"]))];
+        w.journal.destinations = vec![("mark".into(), guids(&["quest"]))];
         assert_eq!(
             rebuild(&w, true),
             [(last, "t2".to_owned(), true), (first, "t2".to_owned(), true)]
@@ -1419,15 +1421,15 @@ mod tests {
         let (mut w, area) = plot_world();
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-        w.interface.plot_destinations = vec![("chest".into(), guids(&["quest"])), ("door".into(), guids(&["quest"]))];
+        w.journal.destinations = vec![("chest".into(), guids(&["quest"])), ("door".into(), guids(&["quest"]))];
         assert_eq!(
             rebuild(&w, true),
             [(chest, "t2".to_owned(), true), (door, "t2".to_owned(), true)]
         );
         w.get_mut(chest).unwrap().active = false;
-        w.journal.marked = "other".to_owned();
+        w.journal.active_quest = "other".to_owned();
         assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), false)]);
-        w.interface.plot_destinations.clear();
+        w.journal.destinations.clear();
         assert!(rebuild(&w, true).is_empty());
     }
     use super::{

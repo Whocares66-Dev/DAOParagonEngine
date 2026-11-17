@@ -829,8 +829,8 @@ pub fn hostile(f: &impl Frame, id: u32) -> bool {
 pub fn plot_icon_of(f: &impl Frame, o: &Object, id: u32, plot_assist: bool) -> &'static str {
     let destination = f
         .world()
-        .interface
-        .plot_destinations
+        .journal
+        .destinations
         .iter()
         .any(|(tag, _)| tag.eq_ignore_ascii_case(&o.tag));
     let giver = o.state.get("plot_giver").copied().unwrap_or(0) != 0;
@@ -3461,7 +3461,7 @@ mod tests {
         let o = h.w.get_mut(c).unwrap();
         o.tag = "npc".into();
         o.state.insert("plot_giver", 1);
-        h.w.interface.plot_destinations.push(("npc".into(), Vec::new()));
+        h.w.journal.destinations.push(("npc".into(), Vec::new()));
         (h, c)
     }
 
@@ -3508,7 +3508,7 @@ mod tests {
     #[test]
     fn update_plot_marker_0x006979a0_a_giver_gets_plot_giver_and_neither_none() {
         let (mut h, c) = plot_host();
-        h.w.interface.plot_destinations.clear();
+        h.w.journal.destinations.clear();
         assert_eq!(icon_now(&h, c, true), "PlotGiver");
         h.w.get_mut(c).unwrap().state.insert("plot_giver", 0);
         assert_eq!(icon_now(&h, c, true), "");
@@ -3520,7 +3520,7 @@ mod tests {
     #[test]
     fn update_plot_marker_0x006979a0_the_empty_icon_takes_the_old_one_away() {
         let (mut h, c) = plot_host();
-        h.w.interface.plot_destinations.clear();
+        h.w.journal.destinations.clear();
         let mut layer = FloatyLayer::default();
         layer.on_show(&h.w, Some(1), |o, id| plot_icon_of(&h, o, id, true));
         assert_eq!(icons_of(&layer, c).len(), 1);

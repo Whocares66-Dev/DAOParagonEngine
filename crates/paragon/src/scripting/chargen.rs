@@ -351,7 +351,7 @@ mod chargen_tests {
             .collect();
         // PLT_GEN00PT_BACKGROUNDS, by its GUID.
         let flags = (0..300)
-            .filter(|f| w.plot_flag("C9736A91F42440758E570D9ECD796597", *f))
+            .filter(|f| w.plots.stored_flag("C9736A91F42440758E570D9ECD796597", *f))
             .collect();
         Hero {
             attributes: [1, 2, 3, 4, 5, 6].map(|p| base(world, p)),

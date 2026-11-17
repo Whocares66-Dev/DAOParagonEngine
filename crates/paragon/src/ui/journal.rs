@@ -71,7 +71,7 @@ pub fn journal_view(
 /// What the screen reads of the journal, as the world has it now.
 fn view_of(w: &paragon_core::world::World, talks: &Talks) -> paragon_core::gui::tree::JournalView {
     let j = &w.journal;
-    let plots_view: Vec<QuestView> = j.active.iter().map(|e| quest(talks, e)).collect();
+    let plots_view: Vec<QuestView> = j.in_progress.iter().map(|e| quest(talks, e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
     // The journal's group of a resref (`FindGroup` 0x006F13B0, ignoring case), and its Name (+0x80, the string id
     // `AddPlotGroup` 0x006F1DF0 last gave it) as the talk table has it, empty for none.
@@ -139,7 +139,7 @@ fn view_of(w: &paragon_core::world::World, talks: &Talks) -> paragon_core::gui::
         completed,
         groups,
         codex,
-        active: j.marked.clone(),
+        active: j.active_quest.clone(),
         conversations: j.conversations.clone(),
     }
 }

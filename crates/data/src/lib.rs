@@ -13,6 +13,7 @@
 //! - [`placeable_types`]: a placeable's type: its state controller, its transition animations, its walk-grid patches.
 //! - [`animation_clips`]: a clip read once and shared.
 //! - [`world_maps`]: the world maps' files, and the world map's part of a save.
+//! - [`plot_files`]: the install's `.plo` files as core's plot records, for the plot manager.
 //!
 //! `examples/` are the tools that read the install's scripts (the disassembler, the census, the command names, the
 //! coverage, an event's run); `tests/` check core against the real install and are skipped where there is none.
@@ -21,6 +22,7 @@ pub mod animation_clips;
 pub mod cursor_file;
 pub mod install_data;
 pub mod placeable_types;
+pub mod plot_files;
 pub mod talk_tables;
 pub mod templates;
 pub mod visual_clips;

@@ -513,12 +513,9 @@ fn pins(
             }
         }
     }
-    for (id, tooltip, active) in paragon_core::gui::panels::map::rebuild_plot_destinations(
-        w,
-        plot_assist,
-        &|guid| paragon_core::world::plots::root_plot_of(&|n| crate::scripting::plots::plot(install, n), guid),
-        &|name| talks.string(name).unwrap_or_default(),
-    ) {
+    for (id, tooltip, active) in paragon_core::gui::panels::map::rebuild_plot_destinations(w, plot_assist, &|name| {
+        talks.string(name).unwrap_or_default()
+    }) {
         if let Some((id, object)) = object(id, names) {
             destinations.push((
                 id,

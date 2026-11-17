@@ -1,7 +1,7 @@
 //! The data the game's rules ask of their host (core's `paragon_core::world::game::Data`), as the running game answers
 //! it. The install's files are paragon-data's reading (`paragon_data::install_data::InstallData`: the data tables, the talk
 //! tables, the templates); [`InstallData`] here wraps that reader and adds what only the app holds: the level being
-//! played (sight, the ground's height, the walk grid's free spots and safe locations), the plots (plots.rs), the
+//! played (sight, the ground's height, the walk grid's free spots and safe locations), the
 //! player's DragonAge.ini (ui/options.rs) and a projectile model's box, composed with Bevy's matrices.
 //!
 //! In the file's order: `InstallData`; the calls that give a rule the data with no script running (a save's restore, a
@@ -13,7 +13,6 @@ use bevy::prelude::*;
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::world::World;
 use paragon_core::world::game::Data;
-use std::sync::Arc;
 
 /// Core's data for the running game: the install's files (`files`, paragon-data's reader) and, in the trait's own
 /// methods below, the level being played.
@@ -234,11 +233,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.placeable_items(resref)
     }
 
-    // -- The running game's own: the plots, the player's settings, the level being played, a projectile model's box.
-
-    fn plot(&self, plot: &str) -> Option<Arc<paragon_core::world::plots::PlotData>> {
-        super::plots::plot(self.install, plot)
-    }
+    // -- The running game's own: the player's settings, the level being played, a projectile model's box.
 
     fn ini_value(&self, section: &str, key: &str) -> Option<String> {
         crate::ui::options::game_ini_value(section, key)
