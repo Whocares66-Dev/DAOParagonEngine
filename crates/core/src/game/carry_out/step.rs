@@ -3,8 +3,8 @@
 //! and which runs the sub-action under way or, with none, begins the next command (`StartNextCommand`, each command's
 //! `Commands::*Start`). The sub-actions run here are the walks and their move update (`CSSubActionHandler::MoveUpdate`
 //! 0x007A9130), the turns (`TurnToward` 0x007A51F0), the talk (12), the use (21), the jump (32, 33), the flight (47), the walk
-//! through places (52), the wait (36) and the animation's steps (37); an attack's and an interaction's animation are the
-//! host's carriers ([`Outcome`]), as are the clips each plays.
+//! through places (52), the wait (36) and the animation's steps (37, [`play_animation`]); an attack's and an interaction's
+//! animation are the host's carriers ([`Outcome`]), as are the clips each plays.
 //!
 //! What the command asks of the creature's body (its clips, its root motion, its drawn place) and of the level (the use
 //! spot's and the jump's searches, the rays) it asks of its [`CommandHost`]; the app answers with Bevy's players and the
@@ -29,6 +29,7 @@ use crate::game::carry_out::step::move_to_location::set_off;
 use crate::game::carry_out::step::move_to_location::walk;
 use crate::game::carry_out::step::move_to_points::begin_points;
 use crate::game::carry_out::step::play_animation::begin_animation;
+use crate::game::carry_out::step::play_animation::step_animation;
 use crate::game::carry_out::step::sheathing::sheathing_start;
 use crate::game::carry_out::step::sheathing::sheathing_waited;
 use crate::game::carry_out::step::switch_weapon_sets::switch_weapon_sets_start;
@@ -54,6 +55,7 @@ use crate::game::commands::SWITCH_WEAPON_SETS;
 use crate::game::commands::TURN;
 use crate::game::commands::USE_ABILITY;
 use crate::game::commands::USE_OBJECT;
+use crate::game::commands::animation::Blend;
 use crate::game::sync::Placement;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -118,6 +120,9 @@ pub trait CommandHost<N> {
     fn fly_clip(&self, row: i32) -> Option<FlyClip>;
     /// `CCCreature::AnimationStepLength` (0x006957A0) of the row, seconds.
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
+    /// The seconds of the clip of the creature's own node for the row (the entry `ModelAnimationTree::GetClipLength`
+    /// 0x00813E60 reads over its trees, a Replacement's clip not counted); none where its trees have no such node.
+    fn clip_seconds(&self, row: i32) -> Option<f32>;
     /// What is left of the stop clip's travel (`MovementController::StopClipTravelLeft` 0x00A636B0).
     fn stop_left(&self, world: &World, object: u32) -> f32;
     /// The placeable's use spot (`CCPlaceable::GetUseSpot` 0x0074F240) for a user at `user` of that personal space and eye
@@ -150,12 +155,14 @@ pub trait CommandHost<N> {
     /// `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing, 2 sheathes, any other draws): weapons not as asked
     /// are drawn or sheathed over the legs' clip, as asked only the combat trees follow.
     fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32, now: f32);
-    /// A cleared PlayAnimation's clip let run out (`Commands::PlayAnimationEnd` 0x00746E80 stops none).
-    fn let_clip_run_out(&mut self);
+    /// A clip left as a command's end leaves it (`Commands::PlayAnimationEnd` 0x00746E80 stops none): a loop goes on, a
+    /// one-shot runs to its end and hands on to what follows `row` in the animation table (`CCObject::
+    /// OnAnimEventAnimationDone` 0x00696C50); `row` none: the row the creature shows.
+    fn let_clip_run_out(&mut self, row: Option<i32>);
     /// The row's clip played, looping, at the commands' blend, where the creature has one.
     fn play_looping(&mut self, row: i32);
-    /// The PlayAnimation's next step (sub-action 37, 0x007A4390). Whether the command ended.
-    fn step_animation(&mut self, world: &mut World, object: u32, now: f32) -> bool;
+    /// The row's clip played at `blend`, looping or once (`CCCreature::Play` 0x006AA7E0), where the creature has one.
+    fn play_row(&mut self, row: i32, blend: Blend, looping: bool);
     /// The draw or sheathe (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0) on `command`'s data: a Sheathing
     /// command's, its wait ([`sheathing_start`]) out, or a weapon switch's draw ([`switch_weapon_sets_start`]).
     fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32);
@@ -256,7 +263,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
             // her AI's Wait played Cast Direct end 290 and never Cast Direct 246).
             // A cleared PlayAnimation stops no clip (`Commands::PlayAnimationEnd` 0x00746E80): its clip runs out.
             if current == Some(None) && animating {
-                host.let_clip_run_out();
+                host.let_clip_run_out(None);
             } else if current == Some(None) {
                 host.play_pause();
             }
@@ -319,7 +326,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
         let c = host.parts().0;
         c.until = None;
         if c.animation.is_some() {
-            if !host.step_animation(cx.f.world, object, now) {
+            if !step_animation(cx, host) {
                 return Outcome::Done;
             }
         } else if let Some(command) = sheathing_waited(cx.f.world, object) {

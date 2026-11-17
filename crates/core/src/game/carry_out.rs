@@ -1881,10 +1881,31 @@ pub(crate) mod tests {
     }
 
     /// A PlayAnimation command with the tree `name` (string 0) and the tree `kind` (the exe's int 1).
+    /// The animation row [`tree_play`] plays, and the seconds of a body's clip for it ([`tree_player`]).
+    const TREE_PLAY_ROW: i32 = 5;
+    const TREE_PLAY_SECONDS: f32 = 1.0;
+    /// The animation table naming [`TREE_PLAY_ROW`], so that its play is a valid one (`GdaTables::HasAnimName` 0x005CAAF0).
+    const TREE_PLAY_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        strings: &[(
+            crate::game::commands::animation::TABLE_ANIMATIONS,
+            "AnimName",
+            TREE_PLAY_ROW,
+            "clip",
+        )],
+        ..crate::test_support::Tables::NONE
+    };
+
+    /// A body with a clip for [`TREE_PLAY_ROW`].
+    fn tree_player() -> Bare {
+        let mut body = Bare::default();
+        body.clips.insert(TREE_PLAY_ROW, TREE_PLAY_SECONDS);
+        body
+    }
+
     fn tree_play(name: &str, kind: i32) -> CommandData {
         CommandData {
             kind: PLAY_ANIMATION,
-            ints: crate::game::commands::animation::command_ints(5, kind),
+            ints: crate::game::commands::animation::command_ints(TREE_PLAY_ROW, kind),
             strings: vec![name.into()],
             ..CommandData::default()
         }
@@ -2657,8 +2678,8 @@ pub(crate) mod tests {
     #[test]
     fn remove_temporary_trees_0x007a2110_is_done_and_the_clip_begins_in_the_same_step() {
         let (mut w, c) = tree_playing(crate::animation::trees::APPLY_FIRST);
-        let mut host = Bare::default();
-        step(&mut w, &mut host, c, 0.0);
+        let mut host = tree_player();
+        step_with_tables(&mut w, &mut host, c, 0.0, Some(&TREE_PLAY_ROWS));
         assert_eq!(w.get(c).unwrap().creature.tree_orders.len(), 1);
         assert!(host.carrying.animation.is_some(), "the clip begins");
         assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(PLAY_ANIMATION));
@@ -2670,8 +2691,8 @@ pub(crate) mod tests {
     #[test]
     fn remove_temporary_trees_0x007a2110_at_the_back_waits_for_the_clip() {
         let (mut w, c) = tree_playing(crate::animation::trees::REMOVE);
-        let mut host = Bare::default();
-        step(&mut w, &mut host, c, 0.0);
+        let mut host = tree_player();
+        step_with_tables(&mut w, &mut host, c, 0.0, Some(&TREE_PLAY_ROWS));
         assert!(host.carrying.animation.is_some(), "the clip plays first");
         assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
     }
@@ -2725,6 +2746,12 @@ pub(crate) mod tests {
         pub(crate) landing: Option<Vec3>,
         /// What the last jump's safe spot was asked: the centre, the reach, whether reachable, and the creatures' discs.
         pub(crate) jump_asked: std::cell::RefCell<Option<(Vec3, f32, bool, Vec<u32>)>>,
+        /// The rows it has clips for, and their seconds: its own nodes' lengths and its rows' step lengths.
+        pub(crate) clips: std::collections::HashMap<i32, f32>,
+        /// The rows it was asked to play, each with its blend and whether looping.
+        pub(crate) played: Vec<(i32, crate::game::commands::animation::Blend, bool)>,
+        /// The rows whose clips it was asked to let run out.
+        pub(crate) ran_out: Vec<Option<i32>>,
     }
 
     impl CommandHost<()> for Bare {
@@ -2749,8 +2776,11 @@ pub(crate) mod tests {
         fn fly_clip(&self, _: i32) -> Option<FlyClip> {
             None
         }
-        fn step_seconds(&self, _: &World, _: u32, _: i32) -> f32 {
-            0.0
+        fn step_seconds(&self, _: &World, _: u32, row: i32) -> f32 {
+            self.clips.get(&row).copied().unwrap_or(0.0)
+        }
+        fn clip_seconds(&self, row: i32) -> Option<f32> {
+            self.clips.get(&row).copied()
         }
         fn stop_left(&self, _: &World, _: u32) -> f32 {
             0.0
@@ -2792,10 +2822,12 @@ pub(crate) mod tests {
         fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32, _: f32) {
             self.weapon_modes.push(mode);
         }
-        fn let_clip_run_out(&mut self) {}
+        fn let_clip_run_out(&mut self, row: Option<i32>) {
+            self.ran_out.push(row);
+        }
         fn play_looping(&mut self, _: i32) {}
-        fn step_animation(&mut self, _: &mut World, _: u32, _: f32) -> bool {
-            true
+        fn play_row(&mut self, row: i32, blend: crate::game::commands::animation::Blend, looping: bool) {
+            self.played.push((row, blend, looping));
         }
         fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) {
             self.sheathed.push((command.ints.clone(), now));
@@ -2829,7 +2861,19 @@ pub(crate) mod tests {
 
     /// The object's command step at `now` (seconds), its body `host`.
     fn step(w: &mut World, host: &mut Bare, c: u32, now: f32) -> Outcome {
+        step_with_tables(w, host, c, now, None)
+    }
+
+    /// [`step`] with the game's tables as `data` gives them.
+    fn step_with_tables(
+        w: &mut World,
+        host: &mut Bare,
+        c: u32,
+        now: f32,
+        data: Option<&dyn crate::world::game::Data>,
+    ) -> Outcome {
         let mut f = Functions::new(w);
+        f.data = data;
         let mut cx = StepCx {
             f: &mut f,
             ctx: crate::ai::move_update::PathContext {

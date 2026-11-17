@@ -1382,8 +1382,20 @@ fn a_talk_to_a_target_that_died_in_its_step_of_waiting_fails_with_minus_one() {
 /// clear ends it with -2.
 #[test]
 fn a_scripts_animation_gives_way_to_a_hard_clear_only() {
+    /// A row the animation table names, and the seconds of the creature's clip for it.
+    const ROW: i32 = 640;
+    const CLIP_SECONDS: f32 = 5.0;
     let (mut s, c) = alone();
-    let play = s.cmd(c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
+    let table = crate::test_support::TableRows::default().text(
+        crate::game::commands::animation::TABLE_ANIMATIONS,
+        "AnimName",
+        ROW,
+        "wave",
+    );
+    let table: &'static crate::test_support::TableRows = Box::leak(Box::new(table));
+    s.data = Some(table);
+    s.bodies.get_mut(&c).unwrap().clips.insert(ROW, CLIP_SECONDS);
+    let play = s.cmd(c, COMMAND_PLAY_ANIMATION, &[I(ROW), I(1), I(0), I(1)]).remove(0);
     s.give(c, &play);
     s.frame(FRAME_MS);
     assert_eq!(s.current(c), PLAY_ANIMATION);

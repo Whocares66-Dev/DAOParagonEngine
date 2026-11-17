@@ -5,9 +5,7 @@
 use super::attack::{Attacking, Body};
 use super::install_data::InstallData;
 use super::interact;
-use super::performer::{
-    BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_animation, stepping::step_animation, weapons::sheathing,
-};
+use super::performer::{BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_animation, weapons::sheathing};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_world_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
@@ -672,6 +670,10 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         super::performer::stepping::step_seconds(self.install, self.talks, world, object, &*self.performer, row)
     }
 
+    fn clip_seconds(&self, row: i32) -> Option<f32> {
+        super::performer::stepping::own_clip_seconds(self.install, &*self.performer, row)
+    }
+
     fn stop_left(&self, world: &paragon_core::world::World, object: u32) -> f32 {
         super::approach::stop_left(
             self.install,
@@ -753,8 +755,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         super::performer::weapons::set_weapon_state(world, self.performer, self.player, object, mode, now);
     }
 
-    fn let_clip_run_out(&mut self) {
-        let row = self.transitions.row(); // 0x006956B8
+    fn let_clip_run_out(&mut self, row: Option<i32>) {
+        let row = row.unwrap_or_else(|| self.transitions.row()); // 0x006956B8
         super::performer::stepping::let_clip_run_out(
             &*self.performer,
             &mut *self.transitions,
@@ -770,15 +772,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         }
     }
 
-    fn step_animation(&mut self, world: &mut paragon_core::world::World, object: u32, now: f32) -> bool {
-        let mut body = Body {
-            performer: &mut *self.performer,
-            player: &mut *self.player,
-            transitions: &mut *self.transitions,
-            at: &self.at,
-            walker: &mut *self.walker,
-        };
-        step_animation(world, self.install, object, &mut body, now, self.trace, self.log)
+    fn play_row(&mut self, row: i32, blend: paragon_core::game::commands::animation::Blend, looping: bool) {
+        super::performer::stepping::play_row(self.performer, self.transitions, self.player, row, blend, looping);
     }
 
     fn sheathing(&mut self, world: &mut paragon_core::world::World, object: u32, command: &CommandData, now: f32) {
