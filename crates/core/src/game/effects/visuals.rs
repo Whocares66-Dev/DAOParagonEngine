@@ -599,3 +599,680 @@ pub fn make_loaded(holder: &mut Object) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER;
+    use crate::game::effects::{
+        DURATION_DEATH, DURATION_PERMANENT, DURATION_TEMPORARY, EngineArguments, TYPE_DAMAGE, TYPE_DEATH,
+    };
+    use crate::rendering::visual_effect::{CESSATION, DURATION, IMPACT};
+    use crate::test_support::{creature, world};
+
+    /// The row the effects of these tests name.
+    const ROW: i32 = 77;
+
+    /// A scripted effect type, which names its visual in its engine arguments.
+    const SCRIPTED: i32 = TYPE_DAMAGE;
+
+    /// How the holder is when a visual is made for one of its effects.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Holder {
+        Near,
+        /// Drawn at the last level of detail at which an instant effect's visual is made.
+        AtTheLastLevel,
+        /// Drawn at a level of detail past it.
+        Far,
+        /// A valid death effect owns its animation.
+        Dead,
+        /// The death effect that owns its animation has been ended, and is still listed.
+        DeathEnded,
+    }
+
+    fn holder(how: Holder) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        match how {
+            Holder::Near => {}
+            Holder::AtTheLastLevel => {
+                w.model_levels.insert(c, INSTANT_VISUAL_LAST_LEVEL);
+            }
+            Holder::Far => {
+                w.model_levels.insert(c, INSTANT_VISUAL_LAST_LEVEL + 1);
+            }
+            Holder::Dead | Holder::DeathEnded => {
+                let death = EffectData {
+                    id: 99,
+                    kind: TYPE_DEATH,
+                    duration_type: DURATION_DEATH,
+                    priority: crate::game::effects::animation::DEATH_PRIORITY,
+                    invalid: how == Holder::DeathEnded,
+                    ..EffectData::default()
+                };
+                w.get_mut(c).unwrap().effects = vec![death].into();
+            }
+        }
+        (w, c)
+    }
+
+    /// An effect that names its row as a visual effect and a marker do, in the script integer 0.
+    fn names_its_row(effect_type: i32, duration_type: i32) -> EffectData {
+        EffectData {
+            id: 1,
+            kind: effect_type,
+            duration_type,
+            duration: 10.0,
+            ints: vec![ROW],
+            ..EffectData::default()
+        }
+    }
+
+    /// An effect that names a row in its engine arguments, as every other type does.
+    fn names_in_engine_arguments(row: i32, duration_type: i32) -> EffectData {
+        EffectData {
+            id: 1,
+            kind: SCRIPTED,
+            duration_type,
+            duration: 10.0,
+            engine: EngineArguments {
+                ints: vec![0, 0, row],
+                ..Default::default()
+            },
+            ..EffectData::default()
+        }
+    }
+
+    fn held(mut e: EffectData) -> EffectData {
+        put(&mut e.engine.ints, HELD, 0, 1);
+        e
+    }
+
+    /// What the host was told, for the tables: kept, played once, or nothing.
+    #[derive(Debug, PartialEq)]
+    enum Told {
+        Nothing,
+        Keep,
+        PlayOnce,
+    }
+
+    fn told(w: &World) -> Told {
+        match (w.visuals.shown().len(), w.visuals.played_once().len()) {
+            (0, 0) => Told::Nothing,
+            (1, 0) => Told::Keep,
+            (0, 1) => Told::PlayOnce,
+            other => panic!("the host was told of {other:?} visuals"),
+        }
+    }
+
+    /// Each case: a visual effect or a marker has its visual made on a holder; then the answer, whether the effect has
+    /// a visual, and what the host was told (`ApplyVisualEffect` 0x007A00A0: the handle test at 0x007A00B0, the death
+    /// test at 0x007A00CF for type 4 alone, `ShouldStartEffectVisual` at 0x007A00DA). A visual made names its row in
+    /// the engine arguments and its holder in the script object 0, and the effect is to be started again.
+    #[test]
+    fn what_making_the_visual_of_a_visual_effect_answers() {
+        let visual = |duration_type| names_its_row(TYPE_VISUAL_EFFECT, duration_type);
+        let already = || EffectData {
+            visual: Visual::Playing,
+            ..visual(DURATION_PERMANENT)
+        };
+        let stopped = || {
+            let mut e = visual(DURATION_PERMANENT);
+            e.engine.ints = vec![0, 0, ROW];
+            e.objects = vec![OBJECT_INVALID];
+            e
+        };
+        let cases = [
+            (
+                "a lasting visual effect's visual is made, for the host to keep",
+                Holder::Near,
+                visual(DURATION_PERMANENT),
+                VisualApplied::Made,
+                Told::Keep,
+            ),
+            (
+                "an instant one's is made, for the host to play once",
+                Holder::Near,
+                visual(DURATION_INSTANT),
+                VisualApplied::Made,
+                Told::PlayOnce,
+            ),
+            (
+                "a held one's is made unbegun, and the host is told nothing",
+                Holder::Near,
+                held(visual(DURATION_TEMPORARY)),
+                VisualApplied::Made,
+                Told::Nothing,
+            ),
+            (
+                "an effect that has its visual is left as it is",
+                Holder::Near,
+                already(),
+                VisualApplied::Kept,
+                Told::Nothing,
+            ),
+            (
+                "an innate one makes none while its holder is dead",
+                Holder::Dead,
+                visual(DURATION_INNATE),
+                VisualApplied::LeftUnderDeath,
+                Told::Nothing,
+            ),
+            (
+                "a lasting one that is not innate is made on a dead holder",
+                Holder::Dead,
+                visual(DURATION_PERMANENT),
+                VisualApplied::Made,
+                Told::Keep,
+            ),
+            (
+                "an innate marker is made on a dead holder: the death test is the visual effect's",
+                Holder::Dead,
+                names_its_row(TYPE_INTERACTIVE_MARKER, DURATION_INNATE),
+                VisualApplied::Made,
+                Told::Keep,
+            ),
+            (
+                "an instant one is refused on a holder drawn far off",
+                Holder::Far,
+                visual(DURATION_INSTANT),
+                VisualApplied::Refused,
+                Told::Nothing,
+            ),
+            (
+                "an instant one is made on a holder drawn at the last level that shows one",
+                Holder::AtTheLastLevel,
+                visual(DURATION_INSTANT),
+                VisualApplied::Made,
+                Told::PlayOnce,
+            ),
+            (
+                "an innate one is made once the death that owned its holder's animation has ended",
+                Holder::DeathEnded,
+                visual(DURATION_INNATE),
+                VisualApplied::Made,
+                Told::Keep,
+            ),
+            (
+                "one whose visual was stopped is made again",
+                Holder::Near,
+                stopped(),
+                VisualApplied::Made,
+                Told::Keep,
+            ),
+            (
+                "a lasting one is made however far off the holder is drawn",
+                Holder::Far,
+                visual(DURATION_PERMANENT),
+                VisualApplied::Made,
+                Told::Keep,
+            ),
+        ];
+        for (name, how, mut e, answer, host) in cases {
+            let (mut w, c) = holder(how);
+            let before = e.clone();
+            e.started = true;
+            assert_eq!(make(&mut w, c, &mut e), answer, "{name}");
+            assert_eq!(told(&w), host, "{name}");
+            if answer == VisualApplied::Made {
+                assert_eq!(e.visual, Visual::Asked, "{name}");
+                assert_eq!(
+                    e.engine.ints[VISUAL_ROW], ROW,
+                    "{name}: the row named in the engine arguments"
+                );
+                assert_eq!(e.objects, [c], "{name}: the holder named");
+                assert!(!e.started, "{name}: to be started again with its visual");
+            } else {
+                assert_eq!(e.visual, before.visual, "{name}");
+                assert_eq!((&e.engine, &e.objects), (&before.engine, &before.objects), "{name}");
+                assert!(e.started, "{name}: its start is left");
+            }
+        }
+    }
+
+    /// Each case: an effect of a type that names its visual in its engine arguments has it made on a holder; then the
+    /// row answered, whether it has a visual, the row its engine arguments name after, and what the host was told
+    /// (`StartEffectVisual` 0x0079FC10: the row tested at 0x0079FC4B, the invalid mark at 0x0079FC55,
+    /// `ShouldStartEffectVisual` at 0x0079FC5D; an effect refused there names no row from then on, 0x0079FCD5).
+    #[test]
+    fn what_becomes_of_the_visual_an_effect_names_in_its_engine_arguments() {
+        let named = names_in_engine_arguments;
+        let invalid = || EffectData {
+            invalid: true,
+            ..named(ROW, DURATION_PERMANENT)
+        };
+        let playing = || EffectData {
+            visual: Visual::Playing,
+            ..named(ROW, DURATION_PERMANENT)
+        };
+        let cases = [
+            (
+                "a lasting effect's visual is made of the row, for the host to keep",
+                Holder::Near,
+                named(ROW, DURATION_PERMANENT),
+                Some(ROW),
+                Visual::Asked,
+                Told::Keep,
+            ),
+            (
+                "an effect that names no row has none",
+                Holder::Near,
+                named(0, DURATION_PERMANENT),
+                None,
+                Visual::None,
+                Told::Nothing,
+            ),
+            (
+                "a lasting effect's visual is made however far off the holder is drawn",
+                Holder::Far,
+                named(ROW, DURATION_TEMPORARY),
+                Some(ROW),
+                Visual::Asked,
+                Told::Keep,
+            ),
+            (
+                "a row of 1 is a row",
+                Holder::Near,
+                named(1, DURATION_PERMANENT),
+                Some(1),
+                Visual::Asked,
+                Told::Keep,
+            ),
+            (
+                "an effect with no engine arguments names none, and is given the row 0",
+                Holder::Near,
+                EffectData {
+                    id: 1,
+                    kind: SCRIPTED,
+                    ..EffectData::default()
+                },
+                None,
+                Visual::None,
+                Told::Nothing,
+            ),
+            (
+                "an instant effect's visual is made on a holder drawn at the last level that shows one",
+                Holder::AtTheLastLevel,
+                named(ROW, DURATION_INSTANT),
+                Some(ROW),
+                Visual::Asked,
+                Told::Nothing,
+            ),
+            (
+                "a row below 0 is none, and is cleared",
+                Holder::Near,
+                named(-3, DURATION_PERMANENT),
+                None,
+                Visual::None,
+                Told::Nothing,
+            ),
+            (
+                "an invalid effect's row is cleared: it never shows",
+                Holder::Near,
+                invalid(),
+                None,
+                Visual::None,
+                Told::Nothing,
+            ),
+            (
+                "an instant effect's row is cleared on a holder drawn far off",
+                Holder::Far,
+                named(ROW, DURATION_INSTANT),
+                None,
+                Visual::None,
+                Told::Nothing,
+            ),
+            (
+                "an instant effect's visual is made near, and the host is told of none",
+                Holder::Near,
+                named(ROW, DURATION_INSTANT),
+                Some(ROW),
+                Visual::Asked,
+                Told::Nothing,
+            ),
+            (
+                "a held visual is made unbegun, and the host is told nothing",
+                Holder::Near,
+                held(named(ROW, DURATION_TEMPORARY)),
+                Some(ROW),
+                Visual::Asked,
+                Told::Nothing,
+            ),
+            (
+                "a visual that plays is kept, and the host told again in case it lost the picture",
+                Holder::Near,
+                playing(),
+                Some(ROW),
+                Visual::Playing,
+                Told::Keep,
+            ),
+            (
+                "a dead holder's effect shows its visual: the death test is the visual effect's",
+                Holder::Dead,
+                named(ROW, DURATION_INNATE),
+                Some(ROW),
+                Visual::Asked,
+                Told::Keep,
+            ),
+        ];
+        for (name, how, mut e, row, visual, host) in cases {
+            let (mut w, c) = holder(how);
+            assert_eq!(start_effect_visual(&mut w, c, &mut e), row, "{name}");
+            assert_eq!(e.visual, visual, "{name}");
+            assert_eq!(
+                e.engine.ints[VISUAL_ROW],
+                row.unwrap_or(0),
+                "{name}: the row named after"
+            );
+            assert_eq!(told(&w), host, "{name}");
+        }
+    }
+
+    /// A holder with one listed effect, and the effect's id.
+    fn holding(e: EffectData) -> (World, u32, i32) {
+        let (mut w, c) = holder(Holder::Near);
+        let id = e.id;
+        w.get_mut(c).unwrap().effects = vec![e].into();
+        (w, c, id)
+    }
+
+    fn listed(w: &World, holder: u32) -> &EffectData {
+        &w.get(holder).unwrap().effects.with_invalid()[0]
+    }
+
+    /// Each case: the visual of a listed effect is stopped; then what the host was told to stop, and the effect, which
+    /// stays listed and valid, has no visual (`RemoveVisualEffect` 0x007A0150: only for a visual that is made,
+    /// 0x007A0162; at once where the holder's immediate byte is set, 0x007A0169).
+    #[test]
+    fn what_stopping_an_effects_visual_tells_the_host() {
+        let with = |visual| EffectData {
+            visual,
+            ..names_in_engine_arguments(ROW, DURATION_PERMANENT)
+        };
+        let ended = || EffectData {
+            invalid: true,
+            ..with(Visual::Playing)
+        };
+        // (the case, the effect, whether its holder is being emptied, what the host is told to stop)
+        let cases = [
+            (
+                "a visual that plays is stopped, to fade out",
+                with(Visual::Playing),
+                false,
+                Some(false),
+            ),
+            (
+                "one the host has not yet made is stopped too",
+                with(Visual::Asked),
+                false,
+                Some(false),
+            ),
+            (
+                "an effect with no visual has nothing stopped",
+                with(Visual::None),
+                false,
+                None,
+            ),
+            (
+                "on a holder being emptied the visual goes at once",
+                with(Visual::Playing),
+                true,
+                Some(true),
+            ),
+            (
+                "an ended effect's visual is stopped as a valid one's is",
+                ended(),
+                false,
+                Some(false),
+            ),
+        ];
+        for (name, e, emptied, stopped) in cases {
+            let was_invalid = e.invalid;
+            let (mut w, c, id) = holding(e);
+            if emptied {
+                w.effect_events.keeping.push(c);
+            }
+            stop(&mut w, c, id);
+            let expected: Vec<(u32, i32, bool)> = stopped.map(|immediate| (c, id, immediate)).into_iter().collect();
+            assert_eq!(w.visuals.stops(), expected, "{name}");
+            assert_eq!(listed(&w, c).visual, Visual::None, "{name}");
+            let effects = w.get(c).unwrap().effects.with_invalid();
+            assert_eq!(
+                (effects.len(), effects[0].invalid),
+                (1, was_invalid),
+                "{name}: the effect stays as it is"
+            );
+            stop(&mut w, c, id);
+            assert_eq!(
+                w.visuals.stops(),
+                expected,
+                "{name}: a visual stopped is not stopped again"
+            );
+        }
+    }
+
+    /// Each case: an effect of a type that names a row in its engine arguments is handed to a creature; then the row it
+    /// shows. Only the types whose apply reaches `StartEffectVisual` 0x0079FC10 show it: the scripted types (from
+    /// `RaiseApplyEffect`, 0x007A0078) and the paralysis (0x007A05D7); a camera shake's, a movement rate's and a fade's
+    /// applies make no visual, whatever row the effect names (a slowed creature's SLOW_VFX shows nothing).
+    #[test]
+    fn which_types_show_the_visual_they_name_in_their_engine_arguments() {
+        use crate::game::effects::animation::TYPE_PARALYZE;
+        use crate::game::effects::life::TYPE_CAMERA_SHAKE;
+        use crate::game::effects::totals::{TYPE_ALPHA, TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF};
+        let cases = [
+            ("a scripted type shows it", SCRIPTED, Some(ROW)),
+            ("a paralysis shows it", TYPE_PARALYZE, Some(ROW)),
+            ("a camera shake shows none", TYPE_CAMERA_SHAKE, None),
+            ("a movement rate shows none", TYPE_MOVEMENT_RATE, None),
+            ("a fade shows none", TYPE_ALPHA, None),
+            ("a movement rate's debuff shows none", TYPE_MOVEMENT_RATE_DEBUFF, None),
+        ];
+        for (name, effect_type, row) in cases {
+            let (mut w, c) = holder(Holder::Near);
+            let e = EffectData {
+                kind: effect_type,
+                ..names_in_engine_arguments(ROW, DURATION_TEMPORARY)
+            };
+            Functions::new(&mut w).hold_effect(c, e);
+            assert_eq!(listed(&w, c).shown_row(), row, "{name}");
+            let shown: Vec<(u32, i32, i32)> = row.map(|row| (c, 1, row)).into_iter().collect();
+            assert_eq!(w.visuals.shown(), shown, "{name}");
+        }
+    }
+
+    /// The lengths of a picture's clips: an impact of 1 s, a duration clip of 4 s, a fade of 2 s.
+    fn clips() -> Clips {
+        let mut clips = [0.0; DONE];
+        clips[IMPACT] = 1.0;
+        clips[DURATION] = 4.0;
+        clips[CESSATION] = 2.0;
+        clips
+    }
+
+    /// Each case: the host says it has made the picture of a listed temporary effect of 10 s; then the effect's visual
+    /// and its duration (`FitDurationToVisual` 0x0079FA70, made for a visual effect that is not held: a temporary one
+    /// ends the fade's length early).
+    #[test]
+    fn what_the_hosts_word_that_a_picture_is_made_changes() {
+        let visual = |state| EffectData {
+            visual: state,
+            ..names_its_row(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY)
+        };
+        let held_for_the_fit = || {
+            let mut e = visual(Visual::Asked);
+            put(&mut e.marks, HELD, 0, 1);
+            e
+        };
+        let scripted = || EffectData {
+            visual: Visual::Asked,
+            ..names_in_engine_arguments(ROW, DURATION_TEMPORARY)
+        };
+        let ended = || EffectData {
+            invalid: true,
+            ..visual(Visual::Asked)
+        };
+        // (the case, the effect, its visual after, its duration in seconds after)
+        let cases = [
+            (
+                "a visual effect's visual plays, and it ends the fade's length early",
+                visual(Visual::Asked),
+                Visual::Playing,
+                8.0,
+            ),
+            (
+                "a second word fits nothing again",
+                visual(Visual::Playing),
+                Visual::Playing,
+                10.0,
+            ),
+            (
+                "a visual stopped meanwhile stays stopped",
+                visual(Visual::None),
+                Visual::None,
+                10.0,
+            ),
+            (
+                "a conjure's visual effect, marked held, plays and keeps its duration",
+                held_for_the_fit(),
+                Visual::Playing,
+                10.0,
+            ),
+            (
+                "an effect of another type plays and keeps its duration",
+                scripted(),
+                Visual::Playing,
+                10.0,
+            ),
+            ("an ended effect is left as it is", ended(), Visual::Asked, 10.0),
+        ];
+        for (name, e, visual_after, duration_after) in cases {
+            let (mut w, c, id) = holding(e);
+            picture_made(&mut w, c, id, clips());
+            assert_eq!(listed(&w, c).visual, visual_after, "{name}");
+            assert_eq!(listed(&w, c).duration, duration_after, "{name}");
+            assert_eq!(listed(&w, c).duration_type, DURATION_TEMPORARY, "{name}");
+        }
+    }
+
+    /// Each case: a load has filled an object's list with one effect, as a save holds it: valid, with no visual, the
+    /// row a made visual had still named in its engine arguments. Then whether the effect shows a visual once the
+    /// load's visuals are made (the visual's share of the placement's `ApplyAllEffects` 0x007A17D0), and so whether
+    /// the host draws it when the object's graphics are placed. The effect is otherwise left as the save has it.
+    #[test]
+    fn which_loaded_effects_show_a_visual() {
+        let saved_visual = |duration_type| {
+            let mut e = names_its_row(TYPE_VISUAL_EFFECT, duration_type);
+            e.engine.ints = vec![0, 0, ROW];
+            e
+        };
+        // (the case, the holder, the effect, the row it shows)
+        let cases = [
+            (
+                "a visual effect shows its row",
+                Holder::Near,
+                saved_visual(DURATION_PERMANENT),
+                Some(ROW),
+            ),
+            (
+                "a scripted effect that names a row shows it",
+                Holder::Near,
+                names_in_engine_arguments(ROW, DURATION_TEMPORARY),
+                Some(ROW),
+            ),
+            (
+                "a scripted effect that names none shows nothing",
+                Holder::Near,
+                names_in_engine_arguments(0, DURATION_TEMPORARY),
+                None,
+            ),
+            (
+                "an innate visual effect of a dead holder shows nothing",
+                Holder::Dead,
+                saved_visual(DURATION_INNATE),
+                None,
+            ),
+            (
+                "an instant effect's visual was played before the save",
+                Holder::Near,
+                saved_visual(DURATION_INSTANT),
+                None,
+            ),
+            (
+                "a marker's is left to its holder's first update",
+                Holder::Near,
+                EffectData {
+                    kind: TYPE_INTERACTIVE_MARKER,
+                    ..saved_visual(DURATION_INNATE)
+                },
+                None,
+            ),
+            (
+                "a visual effect that was never applied (stored on an item not worn) shows nothing until it is",
+                Holder::Near,
+                names_its_row(TYPE_VISUAL_EFFECT, DURATION_PERMANENT),
+                None,
+            ),
+        ];
+        for (name, how, e, row) in cases {
+            let (mut w, c) = holder(how);
+            let id = e.id;
+            let saved = e.clone();
+            let o = w.get_mut(c).unwrap();
+            o.effects.with_invalid_mut().push(e);
+            make_loaded(o);
+            let pictures: Vec<(i32, i64)> = row.map(|row| (id, i64::from(row))).into_iter().collect();
+            assert_eq!(held_pictures(&w, c), pictures, "{name}");
+            let loaded = EffectData {
+                visual: Visual::None,
+                ..w.get(c).unwrap().effects.with_invalid().last().unwrap().clone()
+            };
+            assert_eq!(loaded, saved, "{name}: nothing of the effect but its visual is written");
+            assert!(w.visuals.is_empty(), "{name}: the host is told nothing by a load");
+        }
+    }
+
+    /// A loaded visual effect's duration is the save's: the host's word that its picture is made fits nothing, the
+    /// save having kept the fitted duration (the exe fits it again, its started byte not being saved: left as it was,
+    /// to be checked against the running game).
+    #[test]
+    fn a_loaded_effects_duration_is_not_fitted_again() {
+        let (mut w, c) = holder(Holder::Near);
+        let mut e = names_its_row(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY);
+        e.engine.ints = vec![0, 0, ROW];
+        let o = w.get_mut(c).unwrap();
+        o.effects.with_invalid_mut().push(e);
+        make_loaded(o);
+        picture_made(&mut w, c, 1, clips());
+        assert_eq!(listed(&w, c).duration, 10.0);
+    }
+
+    /// The pictures a holder's graphics make when they are placed are those of its valid, lasting effects whose
+    /// visual is made and begun: not an ended effect's, not an instant one's (played once from its apply), not a held
+    /// one's, not a stopped one's.
+    #[test]
+    fn the_pictures_a_holders_graphics_make_when_placed() {
+        let with = |id, visual| EffectData {
+            id,
+            visual,
+            ..names_in_engine_arguments(ROW, DURATION_PERMANENT)
+        };
+        let (mut w, c) = holder(Holder::Near);
+        w.get_mut(c).unwrap().effects = vec![
+            with(1, Visual::Playing),
+            with(2, Visual::Asked),
+            with(3, Visual::None),
+            EffectData {
+                invalid: true,
+                ..with(4, Visual::Playing)
+            },
+            EffectData {
+                duration_type: DURATION_INSTANT,
+                ..with(5, Visual::Asked)
+            },
+            held(with(6, Visual::Asked)),
+        ]
+        .into();
+        assert_eq!(held_pictures(&w, c), [(1, i64::from(ROW)), (2, i64::from(ROW))]);
+    }
+}
