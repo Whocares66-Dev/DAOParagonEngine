@@ -193,21 +193,14 @@ pub(crate) fn gate(
             .frame_dt(dt, held, listed, was_listed, is_flagged, party.contains(&object.0), lod);
         gate.listed = listed;
         pass.push((object.0, gate.dt));
-        // The update that runs (slot 0x160 past the throttle) makes the shown-in-room flag again from the creature's room
-        // (0x006BD591-0x006BD5D0); turned on, it stores the throttle's wake-up value (`CCCreature::SetShownInRoom` 0x006A0EA0).
+        // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
         if gate.dt.is_some() && !held {
             let room = ground.as_deref().and_then(|g| g.room_of(&world.0, object.0));
             let darkness = rooms.as_deref().map_or(Some(0.0), |r| r.darkness_of_room(room));
-            if paragon_core::world::creature::room_visibility::refresh_shown_in_room(&mut world.0, object.0, darkness) {
+            let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
+            if paragon_core::game::creature_update::client_update(&mut world.0, data, object.0, darkness) {
                 gate.wake();
             }
-            // Its melee rings' centres made again from where it stands (`UpdateMeleeRingCentre` over every ring, 0x006BD5D2).
-            paragon_core::game::combat::melee_ring::update_melee_ring_centre(&mut world.0, object.0); // CALL 0x006BD5F4
-            // The pool member's state (`RefreshPoolMemberState`, CALL 0x006BD6DC), then the hand items' stealth refresh, later in the
-            // same update (the CALL at 0x006BD6E3).
-            let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
-            paragon_core::game::creature_update::refresh_pool_member_state_in_update(&mut world.0, data, object.0); // CALL 0x006BD6DC
-            paragon_core::game::creature_update::refresh_hand_item_stealth(&mut world.0, object.0); // CALL 0x006BD6E3
         }
     }
     world.0.slice.set_flagged(flags);

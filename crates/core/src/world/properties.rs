@@ -509,13 +509,6 @@ fn regeneration(o: &Object, property: i32, row: &Row) -> (i32, i32) {
     (own(REGEN, row.regen), own(REGEN_COMBAT, row.regen_combat))
 }
 
-/// A creature saved dead (a death effect on it, and no stats kept, as a creature never active has none): its health
-/// current is 0 whatever the property's minimum, which is what its death effect's apply did (issue #20).
-pub fn restore_dead(world: &mut World, o: u32) {
-    let Some(x) = world.get_mut(o) else { return };
-    x.properties.insert((crate::game::combat::HEALTH, CURRENT), 0.0);
-}
-
 /// A property of a value type, as `GetCreatureProperty` answers it: TOTAL base + modifier (not
 /// a simple one's) + the engine's share, within Min and Max; BASE and MODIFIER as kept; CURRENT a
 /// depletable's, -1 for any other kind.
@@ -1370,6 +1363,14 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
     // for the two notifications after them.
     let old_health = get(&rows, o, crate::game::combat::HEALTH, CURRENT);
     let old_mana = get(&rows, o, crate::game::combat::MANA_STAMINA, CURRENT);
+    // `CCCreatureStats::RegenerateAll` (0x00795BA0) steps the creature's own properties in index order, as many as
+    // properties.gda has rows (`s_defaultProperties`): ids below 1000, by id; a heroic property never regenerates.
+    let mut depletables: Vec<(i32, Row)> = rows
+        .iter()
+        .filter(|(p, r)| r.kind == Kind::Depletable && **p < HEROIC_FIRST)
+        .map(|(p, r)| (*p, *r))
+        .collect();
+    depletables.sort_unstable_by_key(|(p, _)| *p);
     while o.creature.regenerate_ms > every {
         o.creature.regenerate_ms -= every;
         // Each step asks the health (property 7) first: a creature at 0 or below counts its time and gains nothing. Only a
@@ -1378,7 +1379,7 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
         if get(&rows, o, crate::game::combat::HEALTH, CURRENT).partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
             continue;
         }
-        for (p, r) in rows.iter().filter(|(_, r)| r.kind == Kind::Depletable) {
+        for (p, r) in &depletables {
             let (regen, regen_combat) = regeneration(o, *p, r);
             let by = if in_combat { regen_combat } else { regen };
             // A depletable's step (`CreaturePropertyDepletable::Regenerate` 0x0079CAD0) skips while its "don't regenerate"

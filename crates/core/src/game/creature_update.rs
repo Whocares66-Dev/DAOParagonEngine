@@ -571,6 +571,43 @@ pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
     }
 }
 
+/// Property 15, the level: element 15 of the interface's attributes, which `GetLevel` (0x00630460) and the party's tracking
+/// read.
+pub const LEVEL: i32 = 15;
+
+/// The rest of a creature's per-frame update once its throttle lets it run and it has moved (`CCCreature::AIUpdate`
+/// 0x006BD4D0, from 0x006BD591), in the exe's order: its shown-in-room flag made again from its room's darkness
+/// (0x006BD591-0x006BD5D0; the host gives `darkness`, none for a creature in no room); its melee rings' centres made again
+/// from where it stands (`UpdateMeleeRingCentre` over every ring, 0x006BD5F4); and, for a combatant (+0xBD4 = 0), the
+/// interface's copy of its level ([`refresh_shown_level`], `RefreshCreatureAttributes` at 0x006BD6D5), its pool member's
+/// state (0x006BD6DC) and its hand items' stealth (0x006BD6E3). The combatant block's other parts are the interface's (its
+/// IsDead and CombatTarget attributes, the quickbar, the selection ring) or run in their own pass (the cooldowns' tick).
+/// Whether its shown-in-room flag turned on, which wakes its throttle (`SetShownInRoom` 0x006A0EA0).
+pub fn client_update(
+    world: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    id: u32,
+    darkness: Option<f32>,
+) -> bool {
+    let woke = crate::world::creature::room_visibility::refresh_shown_in_room(world, id, darkness);
+    crate::game::combat::melee_ring::update_melee_ring_centre(world, id);
+    if client_update_combatant_block(world, id) {
+        refresh_shown_level(world, id);
+        refresh_pool_member_state(world, data, id);
+        crate::game::effects::refresh_hand_item_stealth(&mut crate::scripting::commands::Functions::new(world), id);
+    }
+    woke
+}
+
+/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) for the one element a rule reads: the level's Total (element
+/// 15, its +0x78) made property 15's total. The interface's other copies are read from the properties themselves.
+pub fn refresh_shown_level(world: &mut World, id: u32) {
+    let level = crate::world::properties::property(world, id, LEVEL, crate::world::properties::TOTAL);
+    if let Some(o) = world.get_mut(id) {
+        o.creature.shown_level = level;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

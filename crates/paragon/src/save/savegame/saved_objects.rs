@@ -434,12 +434,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         // The level-up flag (+0xB84) from the points the stats brought, as the restore's UpdateCanLevelUp does (0x006BE980).
         paragon_core::world::properties::update_can_level_up(f.world, id);
     }
-    if c.effects
-        .iter()
-        .any(|e| e.duration_type == paragon_core::game::effects::DURATION_DEATH)
-    {
-        paragon_core::world::properties::restore_dead(f.world, id);
-    }
+    // A death on top and health above 0: dead through the death, as the load's `SetCurrentHealth(0, 1)` makes it.
+    paragon_core::world::creature::life::die_if_saved_dead(f, id); // 0x006BEBA9
     for item in &c.equipment {
         // `SlotItemLocation::PositionToLocation` (0x00797420): the Position's x and y truncated to the slot and the weapon set.
         let (slot, set) = paragon_core::game::items::saved::position_to_location(
