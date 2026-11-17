@@ -25,14 +25,13 @@
 use super::ambient::AmbientDialogs;
 use super::dialogue_mode::{self, Screen};
 use super::file::{ConversationFile, FileLine, line_at};
-use super::line_rules::{self, Said, first_available, is_line_available, passed_over, run_action, spoken, switch};
+use super::line_rules::{self, Spoken, first_available, is_line_available, passed_over, run_action, spoken, switch};
 use super::participants::{Participants, erase, release_effects};
 use super::{Files, Scripts, tags};
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 /// What every step of a walk runs with: the world, the scripts and plots, and the install's conversations and talk tables.
@@ -86,10 +85,8 @@ pub struct Conversation {
     current: Option<u32>,
     /// The start line (+0x3C): the first line that will show, found by [`Self::start`].
     start: Option<u32>,
-    /// The once-a-conversation lines used (+0x60), by index.
-    used: HashSet<u32>,
-    /// Lines passed over in a row (+0x90): a line is unavailable once it reaches [`line_rules::PASS_LIMIT`].
-    passed: u32,
+    /// What the walk has said: the once-a-conversation lines used (+0x60) and the lines passed over in a row (+0x90).
+    spoken: Spoken,
     kind: Kind,
     /// Dialogue mode's `BeginConversation` has run for it (+0x34, `BeginOnce` 0x007EED30): at its first shown line.
     begun: bool,
@@ -113,8 +110,7 @@ impl Conversation {
             player: OBJECT_INVALID,
             current: None,
             start: None,
-            used: HashSet::new(),
-            passed: 0,
+            spoken: Spoken::default(),
             kind: Kind::Dialogue,
             begun: false,
             participants: Participants::default(),
@@ -219,8 +215,7 @@ impl Conversation {
             self.owner,
             &file.lines,
             &file.starts,
-            &mut self.used,
-            &mut self.passed,
+            &mut self.spoken,
             |t| talk.files.text_empty(t) || t == u32::MAX,
         );
         self.start = match probe {
@@ -356,14 +351,14 @@ impl Conversation {
         barks.clear(talk, super::ambient::BarkClear::of(speaker, false));
         let passed = passed_over(talk.text_empty(l.text), l);
         if passed {
-            self.passed += 1;
+            self.spoken.passed += 1;
         } else {
             if !self.begun {
                 self.begun = true;
                 dialogue_mode::begin_conversation(screen, talk, self);
             }
             dialogue_mode::show_line(screen, talk, self, speaker, line);
-            self.passed = 0;
+            self.spoken.passed = 0;
         }
         if !self.tail(talk, line, l) {
             return (Played::Ends, passed);
@@ -377,7 +372,7 @@ impl Conversation {
     /// The tail every played line ends with (0x007F215A): marked seen (once a game, then once a conversation), made the
     /// current line (+0x38), its action run with DialogIsAmbient the conversation's kind; false where the action cannot run.
     fn tail(&mut self, talk: &mut Talk<'_>, line: u32, l: &FileLine) -> bool {
-        spoken(talk.world, &mut self.used, line, l);
+        spoken(talk.world, &mut self.spoken.used, line, l);
         self.current = Some(line);
         run_action(talk.world, talk.scripts, self.owner, &l.action, self.kind == Kind::Bark)
     }
@@ -409,14 +404,14 @@ impl Conversation {
             return Played::Ends;
         };
         if talk.text_empty(l.text) {
-            self.passed += 1;
+            self.spoken.passed += 1;
         } else {
             let speaker = tags::speaker_of(talk.world, self.owner, &l.speaker);
             let listener = self.listener_of(talk.world, line);
             if !barks.request_line(talk, self.owner, speaker, listener, line, l, &file.voice_bank) {
                 return Played::Ends;
             }
-            self.passed = 0;
+            self.spoken.passed = 0;
         }
         if self.tail(talk, line, l) {
             Played::GoesOn
@@ -442,7 +437,7 @@ impl Conversation {
             let Some(r) = file.line(i).filter(|r| r.player) else {
                 continue;
             };
-            if is_line_available(talk.world, talk.scripts, self.owner, &self.used, self.passed, i, r) {
+            if is_line_available(talk.world, talk.scripts, self.owner, &self.spoken, i, r) {
                 available.push(i);
             }
         }
@@ -452,7 +447,7 @@ impl Conversation {
             if let Some(screen) = screen {
                 screen.passed_on();
             }
-            self.passed += 1;
+            self.spoken.passed += 1;
             return ReplyOffer::PassedOn(available.first().copied());
         }
         if self.begun
@@ -464,7 +459,7 @@ impl Conversation {
             });
             screen.offer(offered);
         }
-        self.passed = 0;
+        self.spoken.passed = 0;
         ReplyOffer::Shown
     }
 
@@ -478,11 +473,13 @@ impl Conversation {
             talk.scripts,
             self.owner,
             &file.lines,
-            &mut self.used,
-            self.passed,
+            &mut self.spoken,
             cur,
-            reply,
-            self.kind == Kind::Bark,
+            match (reply, self.kind) {
+                (Some(reply), _) => Answer::Reply(reply),
+                (None, Kind::Dialogue) => Answer::Continue,
+                (None, Kind::Bark) => Answer::ByItself,
+            },
         )
     }
 
@@ -542,64 +539,55 @@ pub enum ReplyOffer {
     PassedOn(Option<u32>),
 }
 
-/// `Conversation::Advance` (0x007F1910) from the NPC line `cur`, by the reply taken or none: the NPC line it plays next, or
-/// none where it answers false:
+/// What `Advance` (0x007F1910) goes on with: the reply taken, or -1, which a dialogue and a bark read two ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// A reply taken in a dialogue.
+    Reply(u32),
+    /// A dialogue's continue with no reply behind it: the current line's own NPC children are searched, no reply acted.
+    Continue,
+    /// A bark's walk: the first available reply child taken by itself, acted with DialogIsAmbient 1.
+    ByItself,
+}
+
+/// `Conversation::Advance` (0x007F1910) from the NPC line `cur`: the NPC line it plays next, or none where it answers false:
 /// 1. `cur`'s switches of phase 1 (0x007F1939);
-/// 2. no reply in a dialogue: `cur`'s own NPC children are searched (0x007F197E), no reply acted; no reply in a bark: its first
+/// 2. [`Answer::Continue`]: `cur`'s own NPC children are searched (0x007F197E), no reply acted; [`Answer::ByItself`]: its first
 ///    available reply child taken (`FirstAvailableReply` 0x007F11F0), none answering false, and Advance starts again
 ///    (0x007F1974) with `cur` unchanged, so its switches of phase 1 apply twice;
-/// 3. a reply: marked seen (0x007F1700, 0x007F1640), then its action; one that cannot be run answers false at once
-///    (0x007F199D), the marks staying;
+/// 3. a reply: marked seen (0x007F1700, 0x007F1640), then its action, DialogIsAmbient whether the walk is a bark's; one that
+///    cannot be run answers false at once (0x007F199D), the marks staying;
 /// 4. the first available NPC child of the reply (`FirstAvailable` at 0x007F19B9), which the caller plays.
 ///
 /// The reply's own switches are never applied.
-#[allow(clippy::too_many_arguments)]
 pub fn advance(
     world: &mut World,
     scripts: &mut dyn Scripts,
     owner: u32,
     lines: &[Option<FileLine>],
-    once: &mut HashSet<u32>,
-    passed: u32,
+    said: &mut Spoken,
     cur: u32,
-    reply: Option<u32>,
-    ambient: bool,
+    answer: Answer,
 ) -> Option<u32> {
     let left = line_at(lines, cur)?;
     switch(world, owner, left, false);
-    let reply = match reply {
-        Some(reply) => reply,
-        None if !ambient => {
-            return first_available(
-                world,
-                scripts,
-                owner,
-                lines,
-                &left.children,
-                false,
-                Said { once, passed },
-            );
+    let reply = match answer {
+        Answer::Reply(reply) => reply,
+        Answer::Continue => {
+            return first_available(world, scripts, owner, lines, &left.children, false, said);
         }
-        None => {
-            let reply = first_available(
-                world,
-                scripts,
-                owner,
-                lines,
-                &left.children,
-                true,
-                Said { once, passed },
-            )?;
+        Answer::ByItself => {
+            let reply = first_available(world, scripts, owner, lines, &left.children, true, said)?;
             switch(world, owner, left, false);
             reply
         }
     };
     let r = line_at(lines, reply)?;
-    spoken(world, once, reply, r);
-    if !run_action(world, scripts, owner, &r.action, ambient) {
+    spoken(world, &mut said.used, reply, r);
+    if !run_action(world, scripts, owner, &r.action, answer == Answer::ByItself) {
         return None;
     }
-    first_available(world, scripts, owner, lines, &r.children, false, Said { once, passed })
+    first_available(world, scripts, owner, lines, &r.children, false, said)
 }
 
 /// What `Conversation::Start`'s probe (0x007F2210 with +0x40 = -1) found.
@@ -618,27 +606,17 @@ pub enum StartProbe {
 /// action). A line passed over is spoken as `PlayLine`'s tail has it: +0x90 counted, marked seen, its action run (+0x35
 /// clear), a failed one answering false; then `OfferReplies` (0x007F1A40): worded replies refuse the start, else the first
 /// empty reply, or none, goes to `Advance` (0x007F1910), whose NPC line the probe goes on with. `empty` tells whether a
-/// string's text is empty. `passed` is +0x90, 0 once a start line is found that is not ambient.
-#[allow(clippy::too_many_arguments)]
+/// string's text is empty. `said.passed` is +0x90, 0 once a start line is found that is not ambient.
 pub fn probe_start(
     world: &mut World,
     scripts: &mut dyn Scripts,
     owner: u32,
     lines: &[Option<FileLine>],
     starts: &[u32],
-    once: &mut HashSet<u32>,
-    passed: &mut u32,
+    said: &mut Spoken,
     empty: impl Fn(u32) -> bool,
 ) -> StartProbe {
-    let Some(mut at) = first_available(
-        world,
-        scripts,
-        owner,
-        lines,
-        starts,
-        false,
-        Said { once, passed: *passed },
-    ) else {
+    let Some(mut at) = first_available(world, scripts, owner, lines, starts, false, said) else {
         return StartProbe::Refused;
     };
     loop {
@@ -647,12 +625,12 @@ pub fn probe_start(
         };
         if l.ambient || !passed_over(empty(l.text), l) {
             if !l.ambient {
-                *passed = 0;
+                said.passed = 0;
             }
             return StartProbe::Opening(at);
         }
-        *passed += 1;
-        spoken(world, once, at, l);
+        said.passed += 1;
+        spoken(world, &mut said.used, at, l);
         if !run_action(world, scripts, owner, &l.action, false) {
             return StartProbe::Refused;
         }
@@ -661,8 +639,7 @@ pub fn probe_start(
             .iter()
             .copied()
             .filter(|&i| {
-                line_at(lines, i)
-                    .is_some_and(|r| r.player && is_line_available(world, scripts, owner, once, *passed, i, r))
+                line_at(lines, i).is_some_and(|r| r.player && is_line_available(world, scripts, owner, said, i, r))
             })
             .collect();
         if available
@@ -671,17 +648,8 @@ pub fn probe_start(
         {
             return StartProbe::Refused;
         }
-        match advance(
-            world,
-            scripts,
-            owner,
-            lines,
-            once,
-            *passed,
-            at,
-            available.first().copied(),
-            false,
-        ) {
+        let answer = available.first().map_or(Answer::Continue, |&r| Answer::Reply(r));
+        match advance(world, scripts, owner, lines, said, at, answer) {
             Some(next) => at = next,
             None => return StartProbe::Refused,
         }

@@ -784,6 +784,14 @@ fn snap_to_ground_0x006a5de0_puts_a_creature_far_above_the_ground_on_it() {
     assert_eq!(release_at(Vec3::new(4.0, 3.0, -500.0), true), Vec3::new(4.0, 3.0, 2.0));
 }
 
+/// What the walk has said, as a test gives it: the once-a-conversation lines and the count of lines passed over.
+fn said(once: &HashSet<u32>, passed: u32) -> Spoken {
+    Spoken {
+        used: once.clone(),
+        passed,
+    }
+}
+
 /// The fixtures' condition or action, and line: the file's own.
 type C = Check;
 type L = FileLine;
@@ -841,7 +849,7 @@ fn a_failed_script_condition_still_asks_the_plot_condition() {
         },
         ..L::default()
     };
-    let ok = is_line_available(&mut world, &mut scripts, 0, &HashSet::new(), 0, 0, &l);
+    let ok = is_line_available(&mut world, &mut scripts, 0, &said(&HashSet::new(), 0), 0, &l);
     assert!(!ok);
     assert_eq!(scripts.ran, ["no"]);
     // The plot was asked too: the same line with its flag set and a passing script is offered.
@@ -857,8 +865,7 @@ fn a_failed_script_condition_still_asks_the_plot_condition() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        0,
+        &said(&HashSet::new(), 0),
         0,
         &l
     ));
@@ -867,8 +874,7 @@ fn a_failed_script_condition_still_asks_the_plot_condition() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        PASS_LIMIT,
+        &said(&HashSet::new(), PASS_LIMIT),
         0,
         &l
     ));
@@ -1090,7 +1096,7 @@ fn visibility_hides_a_line_once_spoken() {
 /// Whether `IsLineAvailable` (0x007F0D30) offers line `i` of a conversation whose used list is `once`, the line holding
 /// no condition.
 fn offered(world: &mut World, once: &HashSet<u32>, i: u32, l: &L) -> bool {
-    is_line_available(world, &mut Recorder::default(), 0, once, 0, i, l)
+    is_line_available(world, &mut Recorder::default(), 0, &said(once, 0), i, l)
 }
 
 /// `WasLineUsedThisConversation` (0x007F05B0) answers false for a Visibility 1 line its conversation's list (+0x60) does
@@ -1299,8 +1305,7 @@ fn is_line_available_0x007f0d30_a_plain_line_is_available() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        0,
+        &said(&HashSet::new(), 0),
         0,
         &L::default()
     ));
@@ -1318,8 +1323,7 @@ fn is_line_available_0x007f0d30_a_failed_condition_script_refuses() {
             &mut world,
             &mut scripts,
             0,
-            &HashSet::new(),
-            0,
+            &said(&HashSet::new(), 0),
             0,
             &conditioned(script, None),
         );
@@ -1338,8 +1342,7 @@ fn is_line_available_0x007f0d30_a_plot_condition_that_fails_refuses() {
             &mut world,
             &mut scripts,
             0,
-            &HashSet::new(),
-            0,
+            &said(&HashSet::new(), 0),
             0,
             &conditioned("", Some(test)),
         );
@@ -1363,8 +1366,7 @@ fn is_line_available_0x007f0d30_a_seen_or_used_line_is_refused() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        0,
+        &said(&HashSet::new(), 0),
         0,
         &seen
     ));
@@ -1376,8 +1378,7 @@ fn is_line_available_0x007f0d30_a_seen_or_used_line_is_refused() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::from([4]),
-        0,
+        &said(&HashSet::from([4]), 0),
         4,
         &used
     ));
@@ -1385,8 +1386,7 @@ fn is_line_available_0x007f0d30_a_seen_or_used_line_is_refused() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::from([4]),
-        0,
+        &said(&HashSet::from([4]), 0),
         5,
         &used
     ));
@@ -1404,7 +1404,14 @@ fn is_line_available_0x007f0d30_refuses_from_the_pass_limit_on() {
         (PASS_LIMIT, false),
         (PASS_LIMIT + 1, false),
     ] {
-        let ok = is_line_available(&mut world, &mut scripts, 0, &HashSet::new(), passed, 0, &L::default());
+        let ok = is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &said(&HashSet::new(), passed),
+            0,
+            &L::default(),
+        );
         assert_eq!(ok, available, "passed {passed}");
     }
 }
@@ -1419,8 +1426,7 @@ fn is_line_available_0x007f0d30_asks_every_check_without_short_circuit() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        0,
+        &said(&HashSet::new(), 0),
         0,
         &conditioned("no", Some(0))
     ));
@@ -1432,8 +1438,7 @@ fn is_line_available_0x007f0d30_asks_every_check_without_short_circuit() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        PASS_LIMIT,
+        &said(&HashSet::new(), PASS_LIMIT),
         0,
         &l
     ));
@@ -1450,8 +1455,7 @@ fn is_line_available_0x007f0d30_asks_every_check_without_short_circuit() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        0,
+        &said(&HashSet::new(), 0),
         0,
         &seen
     ));
@@ -1466,8 +1470,7 @@ fn is_line_available_0x007f0d30_asks_every_check_without_short_circuit() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::from([0]),
-        0,
+        &said(&HashSet::from([0]), 0),
         0,
         &used
     ));
@@ -1485,8 +1488,7 @@ fn is_line_available_0x007f0d30_runs_the_script_before_asking_the_plot() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        0,
+        &said(&HashSet::new(), 0),
         0,
         &l
     ));
@@ -1564,15 +1566,7 @@ fn first_available_passes_over_an_index_get_line_answers_none_for() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc(&[1, 2])), None, Some(npc(&[]))];
     let once = HashSet::new();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[1, 2],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[1, 2], false, &said(&once, 0));
     assert_eq!(found, Some(2));
 }
 
@@ -1592,26 +1586,10 @@ fn first_available_0x007f1100_answers_the_first_available_in_list_order() {
     let lines = vec![Some(npc_if("no")), Some(npc_if("yes")), Some(npc_if("yes"))];
     let once = HashSet::new();
     let mut scripts = Recorder::default();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1, 2],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], false, &said(&once, 0));
     assert_eq!(found, Some(1));
     let mut scripts = Recorder::default();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[2, 1],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[2, 1], false, &said(&once, 0));
     assert_eq!(found, Some(2));
 }
 
@@ -1627,25 +1605,9 @@ fn first_available_0x007f1100_passes_over_a_reply() {
     };
     let lines = vec![Some(held), Some(npc(&[]))];
     let once = HashSet::new();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], false, &said(&once, 0));
     assert_eq!(found, Some(1));
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0], false, &said(&once, 0));
     assert_eq!(found, None);
 }
 
@@ -1661,15 +1623,7 @@ fn first_available_0x007f1100_runs_no_condition_of_a_reply_or_no_line() {
     };
     let lines = vec![Some(held), None, Some(L::default())];
     let once = HashSet::new();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1, 2],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], false, &said(&once, 0));
     assert_eq!(found, Some(2));
     assert!(scripts.log.is_empty(), "{:?}", scripts.log);
 }
@@ -1682,15 +1636,7 @@ fn first_available_0x007f1100_evaluates_nothing_after_the_one_found() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc_if("no")), Some(npc_if("yes")), Some(npc_if("no"))];
     let once = HashSet::new();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1, 2],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], false, &said(&once, 0));
     assert_eq!(found, Some(1));
     assert_eq!(scripts.ran, ["no", "yes"]);
 }
@@ -1702,27 +1648,11 @@ fn first_available_0x007f1100_answers_none_when_nothing_is_available() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc_if("no")), Some(npc_if("missing"))];
     let once = HashSet::new();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], false, &said(&once, 0));
     assert_eq!(found, None);
     assert_eq!(scripts.ran, ["no", "missing"]);
     let mut scripts = Recorder::default();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[], false, &said(&once, 0));
     assert_eq!(found, None);
     assert!(scripts.ran.is_empty());
 }
@@ -1739,15 +1669,7 @@ fn first_available_0x007f1100_asks_availability_by_the_candidates_index() {
     };
     let lines = vec![Some(once_line.clone()), Some(once_line)];
     let once = HashSet::from([0]);
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1],
-        false,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], false, &said(&once, 0));
     assert_eq!(found, Some(1));
 }
 
@@ -1767,26 +1689,10 @@ fn first_available_reply_0x007f11f0_answers_the_first_available_in_list_order() 
     let lines = vec![Some(reply_if("no")), Some(reply_if("yes")), Some(reply_if("yes"))];
     let once = HashSet::new();
     let mut scripts = Recorder::default();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1, 2],
-        true,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], true, &said(&once, 0));
     assert_eq!(found, Some(1));
     let mut scripts = Recorder::default();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[2, 1],
-        true,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[2, 1], true, &said(&once, 0));
     assert_eq!(found, Some(2));
 }
 
@@ -1798,25 +1704,9 @@ fn first_available_reply_0x007f11f0_passes_over_an_npc_line() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc_if("yes")), Some(reply(&[]))];
     let once = HashSet::new();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1],
-        true,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], true, &said(&once, 0));
     assert_eq!(found, Some(1));
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0],
-        true,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0], true, &said(&once, 0));
     assert_eq!(found, None);
 }
 
@@ -1832,15 +1722,7 @@ fn first_available_reply_0x007f11f0_runs_no_condition_of_an_npc_line_or_no_line(
     };
     let lines = vec![Some(conditioned("yes", Some(0))), None, Some(plain_reply)];
     let once = HashSet::new();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1, 2],
-        true,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], true, &said(&once, 0));
     assert_eq!(found, Some(2));
     assert!(scripts.log.is_empty(), "{:?}", scripts.log);
 }
@@ -1853,15 +1735,7 @@ fn first_available_reply_0x007f11f0_evaluates_nothing_after_the_one_found() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(reply_if("no")), Some(reply_if("yes")), Some(reply_if("no"))];
     let once = HashSet::new();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1, 2],
-        true,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], true, &said(&once, 0));
     assert_eq!(found, Some(1));
     assert_eq!(scripts.ran, ["no", "yes"]);
 }
@@ -1873,27 +1747,11 @@ fn first_available_reply_0x007f11f0_answers_none_when_nothing_is_available() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(reply_if("no")), Some(reply_if("missing"))];
     let once = HashSet::new();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[0, 1],
-        true,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], true, &said(&once, 0));
     assert_eq!(found, None);
     assert_eq!(scripts.ran, ["no", "missing"]);
     let mut scripts = Recorder::default();
-    let found = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[],
-        true,
-        Said { once: &once, passed: 0 },
-    );
+    let found = first_available(&mut world, &mut scripts, 0, &lines, &[], true, &said(&once, 0));
     assert_eq!(found, None);
     assert!(scripts.ran.is_empty());
 }
@@ -1911,7 +1769,13 @@ fn first_available_reply_0x007f11f0_advance_ambient_takes_a_reply_not_an_npc_chi
         Some(npc(&[])),
     ];
     let mut once = HashSet::new();
-    let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, None, true);
+    let next = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::ByItself)
+    };
     assert_eq!(next, Some(3));
     assert!(scripts.ran.is_empty(), "{:?}", scripts.ran);
 }
@@ -1920,16 +1784,13 @@ fn first_available_reply_0x007f11f0_advance_ambient_takes_a_reply_not_an_npc_chi
 fn start_probe(scripts: &mut dyn Scripts, lines: &[Option<L>], starts: &[u32]) -> StartProbe {
     let mut world = World::default();
     let mut passed = 0;
-    probe_start(
-        &mut world,
-        scripts,
-        0,
-        lines,
-        starts,
-        &mut HashSet::new(),
-        &mut passed,
-        |t| t == 0,
-    )
+    {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: std::mem::take(&mut passed),
+        };
+        probe_start(&mut world, scripts, 0, lines, starts, &mut said, |t| t == 0)
+    }
 }
 
 /// A worded NPC line whose condition runs `script`.
@@ -2005,10 +1866,10 @@ fn mark_line_used_this_conversation_0x007f1640_marks_a_visibility_1_line() {
         text: 9,
         ..L::default()
     };
-    assert!(is_line_available(&mut world, &mut scripts, 0, &once, 0, 4, &l));
+    assert!(is_line_available(&mut world, &mut scripts, 0, &said(&once, 0), 4, &l));
     spoken(&mut world, &mut once, 4, &l);
     assert!(once.contains(&4));
-    assert!(!is_line_available(&mut world, &mut scripts, 0, &once, 0, 4, &l));
+    assert!(!is_line_available(&mut world, &mut scripts, 0, &said(&once, 0), 4, &l));
 }
 
 /// Any Visibility but 1 (`CMP EAX, 1; JNZ` at 0x007F1688) is not marked used in the conversation: 0 (also a missing
@@ -2057,8 +1918,8 @@ fn mark_line_used_this_conversation_0x007f1640_marks_by_index_not_text() {
         ..L::default()
     };
     spoken(&mut world, &mut once, 4, &l);
-    assert!(!is_line_available(&mut world, &mut scripts, 0, &once, 0, 4, &l));
-    assert!(is_line_available(&mut world, &mut scripts, 0, &once, 0, 5, &l));
+    assert!(!is_line_available(&mut world, &mut scripts, 0, &said(&once, 0), 4, &l));
+    assert!(is_line_available(&mut world, &mut scripts, 0, &said(&once, 0), 5, &l));
 }
 
 /// `Advance` (0x007F1910) marks the reply taken (0x007F1640) before its action, and the mark stays when the action
@@ -2074,18 +1935,18 @@ fn mark_line_used_this_conversation_0x007f1640_advance_marks_a_reply_whose_actio
     };
     let lines = vec![Some(npc(&[1])), Some(failing), Some(npc(&[]))];
     let mut once = HashSet::new();
-    let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
+    let next = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1));
+        once = said.used;
+        next
+    };
     assert_eq!(next, None);
     assert!(once.contains(&1));
-    let offered = first_available(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &[1],
-        true,
-        Said { once: &once, passed: 0 },
-    );
+    let offered = first_available(&mut world, &mut scripts, 0, &lines, &[1], true, &said(&once, 0));
     assert_eq!(offered, None);
 }
 
@@ -2101,10 +1962,10 @@ fn mark_line_seen_in_game_0x007f1700_marks_a_visibility_2_lines_text() {
         text: 40,
         ..L::default()
     };
-    assert!(is_line_available(&mut world, &mut scripts, 0, &once, 0, 3, &l));
+    assert!(is_line_available(&mut world, &mut scripts, 0, &said(&once, 0), 3, &l));
     spoken(&mut world, &mut once, 3, &l);
     assert_eq!(world.lines_spoken, [40]);
-    assert!(!is_line_available(&mut world, &mut scripts, 0, &once, 0, 3, &l));
+    assert!(!is_line_available(&mut world, &mut scripts, 0, &said(&once, 0), 3, &l));
 }
 
 /// Any Visibility but 2 (`CMP EAX, 2; JNZ` at 0x007F1769) adds nothing to the game's list: 0 (also a missing field's
@@ -2137,13 +1998,27 @@ fn mark_line_seen_in_game_0x007f1700_marks_by_text_not_index() {
         ..L::default()
     };
     spoken(&mut world, &mut once, 3, &line(40));
-    assert!(!is_line_available(&mut world, &mut scripts, 0, &once, 0, 8, &line(40)));
+    assert!(!is_line_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &said(&once, 0),
+        8,
+        &line(40)
+    ));
     let fresh = HashSet::new();
     assert!(
-        !is_line_available(&mut world, &mut scripts, 0, &fresh, 0, 3, &line(40)),
+        !is_line_available(&mut world, &mut scripts, 0, &said(&fresh, 0), 3, &line(40)),
         "another conversation"
     );
-    assert!(is_line_available(&mut world, &mut scripts, 0, &once, 0, 3, &line(41)));
+    assert!(is_line_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &said(&once, 0),
+        3,
+        &line(41)
+    ));
 }
 
 /// The game's mark leaves the conversation's own record (+0x60, `MarkLineUsedThisConversation` 0x007F1640) as it was.
@@ -2174,7 +2049,13 @@ fn mark_line_seen_in_game_0x007f1700_advance_marks_a_reply_whose_action_fails() 
     };
     let lines = vec![Some(npc(&[1])), Some(failing), Some(npc(&[]))];
     let mut once = HashSet::new();
-    let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
+    let next = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1))
+    };
     assert_eq!(next, None);
     assert_eq!(world.lines_spoken, [40]);
 }
@@ -2187,7 +2068,15 @@ fn advance_ends_on_a_reply_get_line_answers_none_for() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc(&[1])), None, Some(npc(&[]))];
     let mut once = HashSet::new();
-    let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
+    let next = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1));
+        once = said.used;
+        next
+    };
     assert_eq!(next, None);
     assert!(scripts.ran.is_empty());
     assert!(once.is_empty());
@@ -2206,7 +2095,15 @@ fn a_reply_leads_to_the_first_available_npc_line_below_it() {
     // 0 the NPC line, 1 the reply, 2 blocked, 3 the line to play.
     let lines = vec![Some(npc(&[1])), Some(r), Some(blocked), Some(npc(&[]))];
     let mut once = HashSet::new();
-    let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
+    let next = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1));
+        once = said.used;
+        next
+    };
     assert_eq!(next, Some(3));
     assert_eq!(scripts.ran, ["yes", "no"]);
 
@@ -2214,7 +2111,13 @@ fn a_reply_leads_to_the_first_available_npc_line_below_it() {
     bad.action = scripted("missing");
     let lines = vec![Some(npc(&[1])), Some(bad), None, Some(npc(&[]))];
     assert_eq!(
-        advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false),
+        {
+            let mut said = Spoken {
+                used: std::mem::take(&mut once),
+                passed: 0,
+            };
+            advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1))
+        },
         None
     );
 }
@@ -2228,7 +2131,13 @@ fn an_ambient_line_takes_its_first_reply_itself() {
     hidden.condition = scripted("no");
     let lines = vec![Some(npc(&[1, 2])), Some(hidden), Some(reply(&[3])), Some(npc(&[]))];
     let mut once = HashSet::new();
-    let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, None, true);
+    let next = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::ByItself)
+    };
     assert_eq!(next, Some(3));
 }
 
@@ -2282,17 +2191,13 @@ fn advance_0x007f1910_applies_the_current_lines_phase_1_switches_first() {
         ..reply(&[2])
     };
     let lines = vec![Some(cur), Some(r), Some(npc(&[]))];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        owner,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(1),
-        false,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, owner, &lines, &mut said, 0, Answer::Reply(1))
+    };
     assert_eq!(next, Some(2));
     assert_eq!(scripts.ran, [("look".to_string(), vec![], vec![true, true])]);
     assert_eq!(actives(&world, &[a, b]), [true, true]);
@@ -2309,17 +2214,13 @@ fn advance_0x007f1910_applies_none_of_the_replys_switches() {
         ..reply(&[2])
     };
     let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        owner,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(1),
-        false,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, owner, &lines, &mut said, 0, Answer::Reply(1))
+    };
     assert_eq!(next, Some(2));
     assert_eq!(actives(&world, &[a, b]), [false, true]);
 }
@@ -2338,7 +2239,15 @@ fn advance_0x007f1910_no_reply_not_ambient_answers_the_current_lines_npc_child()
     };
     let lines = vec![Some(npc(&[1, 3])), Some(r), Some(npc(&[])), Some(npc(&[]))];
     let mut once = HashSet::new();
-    let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, None, false);
+    let next = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Continue);
+        once = said.used;
+        next
+    };
     assert_eq!(next, Some(3));
     assert!(scripts.ran.is_empty(), "{:?}", scripts.ran);
     assert!(once.is_empty());
@@ -2363,17 +2272,13 @@ fn advance_0x007f1910_ambient_applies_the_current_lines_switches_twice() {
         ..reply(&[2])
     };
     let lines = vec![Some(cur), Some(r), Some(npc(&[]))];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        owner,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        None,
-        true,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, owner, &lines, &mut said, 0, Answer::ByItself)
+    };
     assert_eq!(next, Some(2));
     assert_eq!(
         scripts.ran,
@@ -2397,7 +2302,15 @@ fn advance_0x007f1910_ambient_with_no_available_reply_answers_false() {
     };
     let lines = vec![Some(npc(&[1, 2])), Some(r), Some(npc(&[])), Some(npc(&[]))];
     let mut once = HashSet::new();
-    let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, None, true);
+    let next = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::ByItself);
+        once = said.used;
+        next
+    };
     assert_eq!(next, None);
     assert_eq!(scripts.ran, ["no"]);
     assert!(once.is_empty());
@@ -2419,7 +2332,15 @@ fn advance_0x007f1910_ambient_marks_and_runs_the_reply_it_takes() {
     };
     let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
     let mut once = HashSet::new();
-    let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, None, true);
+    let next = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::ByItself);
+        once = said.used;
+        next
+    };
     assert_eq!(next, Some(2));
     assert_eq!(once, HashSet::from([1]));
     assert_eq!(scripts.ran, ["yes"]);
@@ -2430,17 +2351,13 @@ fn advance_0x007f1910_ambient_marks_and_runs_the_reply_it_takes() {
         ..reply(&[])
     };
     let lines = vec![Some(npc(&[1])), Some(r)];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        None,
-        true,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::ByItself)
+    };
     assert_eq!(next, None, "no NPC child");
     assert!(
         world.conversation_globals.ambient,
@@ -2463,7 +2380,15 @@ fn advance_0x007f1910_marks_the_reply_before_its_action() {
         };
         let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
         let mut once = HashSet::new();
-        let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
+        let next = {
+            let mut said = Spoken {
+                used: std::mem::take(&mut once),
+                passed: 0,
+            };
+            let next = advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1));
+            once = said.used;
+            next
+        };
         assert_eq!(next, Some(2), "visibility {visibility}");
         if visibility == 2 {
             assert_eq!(scripts.ran, [("look".to_string(), vec![40], vec![])]);
@@ -2487,17 +2412,13 @@ fn advance_0x007f1910_a_failed_action_searches_no_child() {
         ..reply(&[2])
     };
     let lines = vec![Some(npc(&[1])), Some(r), Some(npc_if("yes"))];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(1),
-        false,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1))
+    };
     assert_eq!(next, None);
     assert_eq!(scripts.ran, ["missing"]);
 }
@@ -2513,17 +2434,13 @@ fn advance_0x007f1910_no_available_npc_child_answers_false() {
         ..reply(&[2])
     };
     let lines = vec![Some(npc(&[1])), Some(r), Some(npc_if("no"))];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(1),
-        false,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1))
+    };
     assert_eq!(next, None);
     assert_eq!(scripts.ran, ["yes", "no"]);
 }
@@ -3250,17 +3167,13 @@ fn a_flag_of_minus_one_is_asked_and_a_reply_switches_nothing() {
     let mut r = reply(&[2]);
     r.switches = vec![("guard".into(), 3), ("guard".into(), 4)];
     let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        owner,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(1),
-        false,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, owner, &lines, &mut said, 0, Answer::Reply(1))
+    };
     assert_eq!(next, Some(2));
     assert!(world.get(guard).unwrap().active);
 }
@@ -3291,17 +3204,13 @@ fn line_child_count_0x007ef5b0_every_child_is_searched() {
         Some(npc(&[])),
         Some(reply(&[1, 2, 3])),
     ];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(4),
-        false,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(4))
+    };
     assert_eq!(next, Some(3));
 }
 
@@ -3312,30 +3221,22 @@ fn line_child_count_0x007ef5b0_no_children_is_no_next_line() {
     let mut world = World::default();
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc(&[1])), Some(reply(&[]))];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(1),
-        false,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1))
+    };
     assert_eq!(next, None);
     let lines = vec![Some(npc(&[]))];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        None,
-        false,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Continue)
+    };
     assert_eq!(next, None);
 }
 
@@ -3346,17 +3247,13 @@ fn line_children_0x007ef610_the_first_listed_child_that_holds_is_taken() {
     let mut world = World::default();
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc(&[3])), Some(npc(&[])), Some(npc(&[])), Some(reply(&[2, 1]))];
-    let next = advance(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(3),
-        false,
-    );
+    let next = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(3))
+    };
     assert_eq!(next, Some(2));
 }
 
@@ -3368,17 +3265,13 @@ fn line_children_0x007ef610_children_are_indices_shared_between_lines() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc(&[1, 2])), Some(reply(&[3])), Some(reply(&[3])), Some(npc(&[]))];
     for r in [1, 2] {
-        let next = advance(
-            &mut world,
-            &mut scripts,
-            0,
-            &lines,
-            &mut HashSet::new(),
-            0,
-            0,
-            Some(r),
-            false,
-        );
+        let next = {
+            let mut said = Spoken {
+                used: HashSet::new(),
+                passed: 0,
+            };
+            advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(r))
+        };
         assert_eq!(next, Some(3), "reply {r}");
     }
 }
@@ -3519,16 +3412,13 @@ fn accept_data_0x0068fda0_refuses_a_conversation_with_no_start_line() {
     };
     let lines = vec![Some(shut)];
     for starts in [&[][..], &[0][..]] {
-        let probe = probe_start(
-            &mut world,
-            &mut scripts,
-            owner,
-            &lines,
-            starts,
-            &mut HashSet::new(),
-            &mut 0,
-            empty,
-        );
+        let probe = {
+            let mut said = Spoken {
+                used: HashSet::new(),
+                passed: 0,
+            };
+            probe_start(&mut world, &mut scripts, owner, &lines, starts, &mut said, empty)
+        };
         assert_eq!(probe, StartProbe::Refused);
     }
 }
@@ -3553,16 +3443,13 @@ fn accept_data_0x0068fda0_hands_an_ambient_opening_on_as_found() {
         ..npc(&[])
     };
     let lines = vec![Some(shut), Some(ambient)];
-    let probe = probe_start(
-        &mut world,
-        &mut scripts,
-        owner,
-        &lines,
-        &[0, 1],
-        &mut HashSet::new(),
-        &mut 0,
-        empty,
-    );
+    let probe = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        probe_start(&mut world, &mut scripts, owner, &lines, &[0, 1], &mut said, empty)
+    };
     assert_eq!(probe, StartProbe::Opening(1));
     assert!(
         lines[1].as_ref().unwrap().ambient,
@@ -3584,16 +3471,17 @@ fn is_line_ambient_0x007ef660_keeps_a_blank_ambient_line_as_the_opening() {
         ..npc(&[])
     };
     let mut passed = 3;
-    let probe = probe_start(
-        &mut world,
-        &mut scripts,
-        owner,
-        &[Some(blank)],
-        &[0],
-        &mut HashSet::new(),
-        &mut passed,
-        |t| t == 0,
-    );
+    let probe = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: std::mem::take(&mut passed),
+        };
+        let probe = probe_start(&mut world, &mut scripts, owner, &[Some(blank)], &[0], &mut said, |t| {
+            t == 0
+        });
+        passed = said.passed;
+        probe
+    };
     assert_eq!(probe, StartProbe::Opening(0));
     assert_eq!(passed, 3, "an ambient opening does not reset the pass count");
 }
@@ -3609,16 +3497,17 @@ fn is_line_ambient_0x007ef660_a_line_without_the_flag_is_not_ambient() {
     let blank = npc(&[]);
     assert!(!blank.ambient);
     let mut passed = 0;
-    let probe = probe_start(
-        &mut world,
-        &mut scripts,
-        owner,
-        &[Some(blank)],
-        &[0],
-        &mut HashSet::new(),
-        &mut passed,
-        |t| t == 0,
-    );
+    let probe = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: std::mem::take(&mut passed),
+        };
+        let probe = probe_start(&mut world, &mut scripts, owner, &[Some(blank)], &[0], &mut said, |t| {
+            t == 0
+        });
+        passed = said.passed;
+        probe
+    };
     assert_eq!(probe, StartProbe::Refused);
     assert_eq!(passed, 1, "the blank line was passed over");
 }
@@ -3639,16 +3528,15 @@ fn is_line_ambient_0x007ef660_answers_for_each_line_on_its_own() {
         }),
     ];
     let mut passed = 0;
-    let probe = probe_start(
-        &mut world,
-        &mut scripts,
-        owner,
-        &lines,
-        &[0],
-        &mut HashSet::new(),
-        &mut passed,
-        |t| t == 0,
-    );
+    let probe = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: std::mem::take(&mut passed),
+        };
+        let probe = probe_start(&mut world, &mut scripts, owner, &lines, &[0], &mut said, |t| t == 0);
+        passed = said.passed;
+        probe
+    };
     assert_eq!(probe, StartProbe::Opening(1));
     assert_eq!(passed, 1, "only the first line was passed over");
 }
@@ -3707,8 +3595,7 @@ fn line_cond_plot_guid_0x007ef6b0_a_line_without_a_condition_holds() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        0,
+        &said(&HashSet::new(), 0),
         0,
         &l
     ));
@@ -3754,8 +3641,7 @@ fn line_cond_plot_flag_0x007ef740_asks_the_stored_flag_of_the_plot() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        0,
+        &said(&HashSet::new(), 0),
         0,
         &l
     ));
@@ -3765,8 +3651,7 @@ fn line_cond_plot_flag_0x007ef740_asks_the_stored_flag_of_the_plot() {
         &mut world,
         &mut scripts,
         0,
-        &HashSet::new(),
-        0,
+        &said(&HashSet::new(), 0),
         0,
         &l
     ));
@@ -3861,7 +3746,7 @@ fn line_cond_plot_test_0x007ef7d0_a_missing_test_holds_only_on_a_set_flag() {
             let l = plot_line("p", 3, missing);
             assert_eq!(plot_holds(&mut world, &mut scripts, 7, &l), answer);
             assert_eq!(
-                is_line_available(&mut world, &mut scripts, 7, &HashSet::new(), 0, 0, &l),
+                is_line_available(&mut world, &mut scripts, 7, &said(&HashSet::new(), 0), 0, &l),
                 answer
             );
         }
@@ -3942,17 +3827,13 @@ fn flags_set_taking(reply: L) -> Vec<(String, i32, bool)> {
     };
     let reply = L { player: true, ..reply };
     let lines = [Some(npc), Some(reply)];
-    advance(
-        &mut world,
-        &mut scripts,
-        0,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(1),
-        false,
-    );
+    {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut scripts, 0, &lines, &mut said, 0, Answer::Reply(1))
+    };
     scripts.set
 }
 
@@ -4178,17 +4059,13 @@ fn steps_taking(reply: L) -> Vec<Step> {
     };
     let reply = L { player: true, ..reply };
     let lines = [Some(npc), Some(reply)];
-    advance(
-        &mut world,
-        &mut log,
-        7,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(1),
-        false,
-    );
+    {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut log, 7, &lines, &mut said, 0, Answer::Reply(1))
+    };
     log.0
 }
 
@@ -4281,17 +4158,13 @@ fn run_line_action_0x007f0560_runs_the_given_lines_own_action() {
             ..L::default()
         }),
     ];
-    advance(
-        &mut world,
-        &mut log,
-        7,
-        &lines,
-        &mut HashSet::new(),
-        0,
-        0,
-        Some(1),
-        false,
-    );
+    {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(&mut world, &mut log, 7, &lines, &mut said, 0, Answer::Reply(1))
+    };
     assert_eq!(ran(&log.0), [("taken".to_string(), 7)]);
 }
 
@@ -4366,17 +4239,13 @@ fn run_line_action_0x007f0560_answers_whether_the_action_could_be_run() {
             }),
             Some(L::default()),
         ];
-        let next = advance(
-            &mut world,
-            &mut log,
-            7,
-            &lines,
-            &mut HashSet::new(),
-            0,
-            0,
-            Some(1),
-            false,
-        );
+        let next = {
+            let mut said = Spoken {
+                used: HashSet::new(),
+                passed: 0,
+            };
+            advance(&mut world, &mut log, 7, &lines, &mut said, 0, Answer::Reply(1))
+        };
         (next, log.0)
     };
     let plotted = |script: &str| C {
@@ -4418,16 +4287,13 @@ fn run_line_action_0x007f0560_a_failed_passed_over_action_refuses_the_start() {
                 ..L::default()
             }),
         ];
-        let found = probe_start(
-            &mut world,
-            &mut log,
-            7,
-            &lines,
-            &[0],
-            &mut HashSet::new(),
-            &mut 0,
-            |t| t == 0,
-        );
+        let found = {
+            let mut said = Spoken {
+                used: HashSet::new(),
+                passed: 0,
+            };
+            probe_start(&mut world, &mut log, 7, &lines, &[0], &mut said, |t| t == 0)
+        };
         (found, ran(&log.0))
     };
     assert_eq!(probe("s"), (StartProbe::Opening(2), vec![("s".to_string(), 7)]));
@@ -4454,9 +4320,16 @@ fn play_line_0x007f1ef0_probe_takes_the_opening_without_playing_it() {
             ..L::default()
         })];
         let (mut once, mut passed) = (HashSet::new(), 5);
-        let found = probe_start(&mut world, &mut log, owner, &lines, &[0], &mut once, &mut passed, |t| {
-            t == 0
-        });
+        let found = {
+            let mut said = Spoken {
+                used: std::mem::take(&mut once),
+                passed: std::mem::take(&mut passed),
+            };
+            let probe = probe_start(&mut world, &mut log, owner, &lines, &[0], &mut said, |t| t == 0);
+            once = said.used;
+            passed = said.passed;
+            probe
+        };
         assert_eq!(found, StartProbe::Opening(0), "ambient {ambient}");
         assert_eq!(passed, after, "ambient {ambient}");
         assert!(once.is_empty() && log.0.is_empty(), "ambient {ambient}");
@@ -4476,9 +4349,16 @@ fn play_line_0x007f1ef0_probe_counts_marks_and_acts_a_line_passed_over() {
         ..L::default()
     })];
     let (mut once, mut passed) = (HashSet::new(), 0);
-    let found = probe_start(&mut world, &mut log, 7, &lines, &[0], &mut once, &mut passed, |t| {
-        t == 0
-    });
+    let found = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: std::mem::take(&mut passed),
+        };
+        let probe = probe_start(&mut world, &mut log, 7, &lines, &[0], &mut said, |t| t == 0);
+        once = said.used;
+        passed = said.passed;
+        probe
+    };
     assert_eq!(found, StartProbe::Refused);
     assert_eq!(passed, 1);
     assert!(once.contains(&0), "marked before its action");
@@ -4693,7 +4573,13 @@ fn steps_taking_in(world: &mut World, reply: L) -> Vec<Step> {
     };
     let reply = L { player: true, ..reply };
     let lines = [Some(npc), Some(reply)];
-    advance(world, &mut log, 7, &lines, &mut HashSet::new(), 0, 0, Some(1), false);
+    {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        advance(world, &mut log, 7, &lines, &mut said, 0, Answer::Reply(1))
+    };
     log.0
 }
 
@@ -4821,16 +4707,13 @@ fn a_blank_opening_with_worded_replies_is_refused() {
     let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
     let empty = |t: u32| t == 0;
     let worded = vec![Some(npc(&[1])), Some(reply(&[]))];
-    let refused = probe_start(
-        &mut world,
-        &mut scripts,
-        owner,
-        &worded,
-        &[0],
-        &mut HashSet::new(),
-        &mut 0,
-        empty,
-    );
+    let refused = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: 0,
+        };
+        probe_start(&mut world, &mut scripts, owner, &worded, &[0], &mut said, empty)
+    };
     assert_eq!(refused, StartProbe::Refused);
     let mut blank = npc(&[1]);
     blank.action = scripted("yes");
@@ -4838,16 +4721,15 @@ fn a_blank_opening_with_worded_replies_is_refused() {
     let shown = L { text: 5, ..npc(&[]) };
     let lines = vec![Some(blank), Some(shown)];
     let mut passed = 0;
-    let found = probe_start(
-        &mut world,
-        &mut scripts,
-        owner,
-        &lines,
-        &[0],
-        &mut HashSet::new(),
-        &mut passed,
-        empty,
-    );
+    let found = {
+        let mut said = Spoken {
+            used: HashSet::new(),
+            passed: std::mem::take(&mut passed),
+        };
+        let probe = probe_start(&mut world, &mut scripts, owner, &lines, &[0], &mut said, empty);
+        passed = said.passed;
+        probe
+    };
     assert_eq!(found, StartProbe::Opening(1));
     assert_eq!(scripts.ran, ["yes"], "the blank line's action ran");
     assert!(world.get(guard).unwrap().active, "its start switches did not");
@@ -5361,16 +5243,23 @@ fn start_0x007f2210_the_opening_found_is_not_played() {
         ..npc(&[])
     };
     let mut once = HashSet::new();
-    let probe = probe_start(
-        &mut world,
-        &mut scripts,
-        owner,
-        &[Some(opening)],
-        &[0],
-        &mut once,
-        &mut 0,
-        |t| t == 0,
-    );
+    let probe = {
+        let mut said = Spoken {
+            used: std::mem::take(&mut once),
+            passed: 0,
+        };
+        let probe = probe_start(
+            &mut world,
+            &mut scripts,
+            owner,
+            &[Some(opening)],
+            &[0],
+            &mut said,
+            |t| t == 0,
+        );
+        once = said.used;
+        probe
+    };
     assert_eq!(probe, StartProbe::Opening(0));
     assert!(scripts.ran.is_empty(), "{:?}", scripts.ran);
     assert_eq!(actives(&world, &[a, b]), [false, true]);
