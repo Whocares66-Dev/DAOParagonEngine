@@ -486,23 +486,6 @@ mod tests {
         }
     }
 
-    /// `EffectMatcher::CreatorIs` (0x006517D0): `CMP EDX, [ESP + 0x8]` / `SETZ AL` on +0x40 (0x006517D4..0x006517DD) accepts
-    /// exactly an effect whose creator is the one asked and refuses any other, its neighbours and OBJECT_INVALID included.
-    #[test]
-    fn creator_is_accepts_only_the_creator_asked() {
-        let creator_is = |creator: u32| move |e: &EffectData| e.creator == creator;
-        let made = creator_is(7);
-        let filter = EffectFilter::default().require(Test::When(&made));
-        let by = |creator: u32| EffectData {
-            creator,
-            ..effect(1, TYPE_ALPHA, false, 1.0)
-        };
-        assert!(filter.matches_all(&by(7)));
-        for other in [6, 8, 0, crate::scripting::value::OBJECT_INVALID] {
-            assert!(!filter.matches_all(&by(other)), "creator {other:x}");
-        }
-    }
-
     /// Excluded (expected byte 1), the matcher lets through every type but the one asked.
     #[test]
     fn type_is_excluded_rejects_only_the_type_asked() {
@@ -576,67 +559,6 @@ mod tests {
     /// The ids of the holder's effects still listed, and whether each is still valid.
     fn listed(w: &World, c: u32) -> Vec<(i32, bool)> {
         w.get(c).unwrap().effects.iter().map(|e| (e.id, !e.invalid)).collect()
-    }
-
-    /// With includeProtected 0, `DurationTypeIs(4)` is pushed excluded (0x007A0CF7..0x007A0D0C): an equipped effect is
-    /// not ended. It stays listed and valid, and its remove handler (`RemoveAlpha` 0x0079FA30) does not run, so the fade
-    /// scale stays as it was.
-    #[test]
-    fn remove_matching_effects_spares_an_equipped_effect() {
-        let (mut w, c) = holder_with(&[super::super::DURATION_EQUIPPED]);
-        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
-        assert_eq!(listed(&w, c), [(1, true)]);
-        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
-    }
-
-    /// `DurationTypeIs(5)` excluded (0x007A0CD6..0x007A0CEB): an innate effect stays listed and valid.
-    #[test]
-    fn remove_matching_effects_spares_an_innate_effect() {
-        let (mut w, c) = holder_with(&[super::super::DURATION_INNATE]);
-        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
-        assert_eq!(listed(&w, c), [(1, true)]);
-        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
-    }
-
-    /// `DurationTypeIs(6)` excluded (0x007A0CB5..0x007A0CCA): a death effect stays listed and valid.
-    #[test]
-    fn remove_matching_effects_spares_a_death_effect() {
-        let (mut w, c) = holder_with(&[super::super::DURATION_DEATH]);
-        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
-        assert_eq!(listed(&w, c), [(1, true)]);
-        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
-    }
-
-    /// With includeProtected 0, every matching effect of another duration type goes through `EndMatchingEffects`
-    /// (CALL 0x007A0AF0 at 0x007A0D15): instant, temporary and permanent effects are ended, listed invalid until the holder's
-    /// update (`EndEffect` 0x007A0A90 answers 3). Their remove handler runs, so the alpha is the product without them, 1.0.
-    /// The protected effects beside them stay valid.
-    #[test]
-    fn remove_matching_effects_ends_every_unprotected_effect() {
-        use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT};
-        let (mut w, c) = holder_with(&[
-            DURATION_INSTANT,
-            DURATION_TEMPORARY,
-            DURATION_PERMANENT,
-            DURATION_EQUIPPED,
-            DURATION_INNATE,
-            DURATION_DEATH,
-        ]);
-        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
-        assert_eq!(
-            listed(&w, c),
-            [(1, false), (2, false), (3, false), (4, true), (5, true), (6, true)]
-        );
-        assert_eq!(w.get(c).unwrap().fade_scale, 0.5 * 0.5 * 0.5);
-    }
-
-    /// The unprotected effect ends alone: the alpha handler recomputes without it, from 1.0 (`RemoveAlpha` 0x0079FA30).
-    #[test]
-    fn remove_matching_effects_runs_the_remove_handler_of_an_ended_effect() {
-        let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
-        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
-        assert_eq!(listed(&w, c), [(1, false)]);
-        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
     }
 
     /// With includeProtected 1, the JNZ at 0x007A0CAC skips the pushes: equipped, innate and death effects end like any
@@ -729,21 +651,6 @@ mod tests {
         Functions::new(&mut w).remove_all_effects_keep(c);
         assert_eq!(listed(&w, c), [(1, true)]);
         assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
-    }
-
-    /// No effect is dropped or marked invalid, whatever its duration type: the equipped, innate and death ones stay too.
-    #[test]
-    fn remove_all_effects_keep_leaves_every_effect_listed_and_valid() {
-        use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT};
-        let (mut w, c) = holder_with(&[
-            DURATION_TEMPORARY,
-            DURATION_PERMANENT,
-            DURATION_EQUIPPED,
-            DURATION_INNATE,
-            DURATION_DEATH,
-        ]);
-        Functions::new(&mut w).remove_all_effects_keep(c);
-        assert_eq!(listed(&w, c), [(1, true), (2, true), (3, true), (4, true), (5, true)]);
     }
 
     /// `RemoveAllEffects` (0x007A1710): `RemoveEffectKeep` answers 3 for every effect, so the walk drops none, but its own
@@ -899,19 +806,6 @@ mod tests {
         (w, c)
     }
 
-    /// `ApplyAlpha` (0x007A06F0): the fade scale starts from the applied effect's engine float 1 (GetFloat(1) at 0x007A0709),
-    /// is multiplied by float 1 of each other valid alpha effect the holder lists (`GetEffectFloatProduct(holder, 10, …)`,
-    /// CALL 0x0079F910 at 0x007A0727), and is stored through slot 0x5C (CALL EDX at 0x007A073F).
-    #[test]
-    fn apply_alpha_multiplies_its_own_float_by_the_other_alpha_effects() {
-        let (mut w, c) = holding(vec![
-            effect(1, TYPE_ALPHA, false, 0.5),
-            effect(2, TYPE_ALPHA, false, 0.75),
-        ]);
-        w.apply_native_numbers(c, &effect(3, TYPE_ALPHA, false, 0.8));
-        assert_eq!(w.get(c).unwrap().fade_scale, 0.8 * 0.5 * 0.75);
-    }
-
     /// The applied effect's id (+0x20, pushed at 0x007A0719) is left out of the product, so a listed copy of it adds no second
     /// factor; an invalid alpha effect and an effect of another type add none either.
     #[test]
@@ -940,23 +834,6 @@ mod tests {
         }
     }
 
-    /// The handler answers 0 (XOR EAX, EAX at 0x007A0742) for any factor, so the apply does not mark the effect invalid; it
-    /// writes the fade scale alone, not the movement rate.
-    #[test]
-    fn apply_alpha_answers_0() {
-        for alpha in [0.0, 0.5, 2.0] {
-            let (mut w, c) = holding(vec![]);
-            assert_eq!(
-                w.apply_native_numbers(c, &effect(1, TYPE_ALPHA, false, alpha)),
-                0,
-                "alpha {alpha}"
-            );
-            let o = w.get(c).unwrap();
-            assert_eq!(o.fade_scale, alpha);
-            assert_eq!(o.creature.speed_multiplier, None);
-        }
-    }
-
     /// Slot 0x5C is `SEffectsHolder::SetFadeScale` (0x00699F60, +0x94 of any object), so a placeable's fade scale is stored too.
     #[test]
     fn apply_alpha_on_a_placeable_stores_its_fade_scale() {
@@ -964,35 +841,6 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         w.apply_native_numbers(p, &effect(1, TYPE_ALPHA, false, 0.5));
         assert_eq!(w.get(p).unwrap().fade_scale, 0.5);
-    }
-
-    /// `RemoveAlpha` (0x0079FA30): `GetEffectFloatProduct(holder, 10, 1.0, effect +0x20)` (0x0079FA3B..0x0079FA4D) stored
-    /// through slot 0x5C (CALL 0x0079FA65). The fade scale is the product of the other alpha effects' float 1, from 1.0,
-    /// and the removed one, still listed, is left out by its id.
-    #[test]
-    fn remove_alpha_stores_the_product_of_the_other_alpha_effects() {
-        let removed = effect(2, TYPE_ALPHA, false, 0.25);
-        let (mut w, c) = holding(vec![
-            effect(1, TYPE_ALPHA, false, 0.5),
-            removed.clone(),
-            effect(3, TYPE_ALPHA, false, 0.75),
-        ]);
-        w.remove_native_numbers(c, &removed);
-        assert_eq!(w.get(c).unwrap().fade_scale, 0.5 * 0.75);
-    }
-
-    /// The product starts from 1.0 (FLD1 at 0x0079FA3E): with no other valid alpha effect left, the fade scale goes back to
-    /// 1.0. An invalid alpha effect and an effect of another type add no factor.
-    #[test]
-    fn remove_alpha_of_the_last_valid_alpha_effect_stores_1() {
-        let removed = effect(1, TYPE_ALPHA, false, 0.5);
-        let (mut w, c) = holding(vec![
-            removed.clone(),
-            effect(2, TYPE_ALPHA, true, 0.25),
-            effect(3, TYPE_MOVEMENT_RATE, false, 0.75),
-        ]);
-        w.remove_native_numbers(c, &removed);
-        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
     }
 
     /// Only slot 0x5C is called (0x0079FA65): the listed effects are left as they were, the removed one still valid, and
@@ -1006,26 +854,6 @@ mod tests {
         assert_eq!(o.effects.len(), 2);
         assert!(o.effects.iter().all(|e| !e.invalid));
         assert_eq!(o.creature.speed_multiplier, None);
-    }
-
-    /// `ApplyMovementRate` (0x007A0610): the rate starts from the applied effect's float 1 (GetFloat(1) at 0x007A062A). It is
-    /// then multiplied by float 1 of each type 9 effect (0x007A0648) and then each type 11 effect (0x007A0662) the holder
-    /// lists, and stored through slot 0x58. Other types add no factor.
-    #[test]
-    fn apply_movement_rate_multiplies_its_own_float_by_both_types_products() {
-        let (mut w, c) = holding(vec![
-            effect(1, TYPE_MOVEMENT_RATE, false, 0.5),
-            effect(2, TYPE_MOVEMENT_RATE_DEBUFF, false, 0.75),
-            effect(3, TYPE_ALPHA, false, 0.25),
-        ]);
-        for kind in [TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF] {
-            w.apply_native_numbers(c, &effect(4, kind, false, 0.8));
-            assert_eq!(
-                w.get(c).unwrap().creature.speed_multiplier,
-                Some(0.8 * 0.5 * 0.75),
-                "type {kind}"
-            );
-        }
     }
 
     /// The applied effect's id (+0x20, pushed at 0x007A063E and 0x007A0658) is left out of both products, so a listed copy of
@@ -1053,57 +881,6 @@ mod tests {
         assert_eq!(format!("{:?}", w.get(p).unwrap()), before);
     }
 
-    /// The handler answers 0 (XOR EAX, EAX at 0x007A067E), for either type and any rate, so the apply does not mark the
-    /// effect invalid.
-    #[test]
-    fn apply_movement_rate_answers_0() {
-        let (mut w, c) = holding(vec![]);
-        for kind in [TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF] {
-            for rate in [0.0, 0.5, 2.0] {
-                assert_eq!(
-                    w.apply_native_numbers(c, &effect(1, kind, false, rate)),
-                    0,
-                    "type {kind} rate {rate}"
-                );
-            }
-        }
-    }
-
-    /// `RemoveMovementRate` (0x007A0690): the product from 1.0 over type 9 (0x007A06B1) and then type 11 (0x007A06C8), the
-    /// removed effect left out by its id (0x007A06A0), stored through slot 0x58. The rate is the other effects' factors
-    /// alone, of either type, whichever of the two types the removed effect has.
-    #[test]
-    fn remove_movement_rate_stores_the_product_of_the_others_from_1() {
-        for kind in [TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF] {
-            let removed = effect(1, kind, false, 0.25);
-            let (mut w, c) = holding(vec![
-                removed.clone(),
-                effect(2, TYPE_MOVEMENT_RATE, false, 0.5),
-                effect(3, TYPE_MOVEMENT_RATE_DEBUFF, false, 0.75),
-            ]);
-            w.remove_native_numbers(c, &removed);
-            assert_eq!(
-                w.get(c).unwrap().creature.speed_multiplier,
-                Some(0.5 * 0.75),
-                "type {kind}"
-            );
-        }
-    }
-
-    /// With no other valid movement-rate effect left, the rate is the product's start, 1.0 (FLD1 at 0x007A06A3): an invalid
-    /// movement-rate effect and an alpha effect add no factor.
-    #[test]
-    fn remove_movement_rate_of_the_last_valid_one_stores_1() {
-        let removed = effect(1, TYPE_MOVEMENT_RATE, false, 0.25);
-        let (mut w, c) = holding(vec![
-            removed.clone(),
-            effect(2, TYPE_MOVEMENT_RATE_DEBUFF, true, 0.5),
-            effect(3, TYPE_ALPHA, false, 0.75),
-        ]);
-        w.remove_native_numbers(c, &removed);
-        assert_eq!(w.get(c).unwrap().creature.speed_multiplier, Some(1.0));
-    }
-
     /// Slot 0x58 (CALL EDX at 0x007A06E0) is the creature's `SetMovementSpeedMultiplier` (0x006A3700). A placeable has the base's empty slot
     /// (0x00455850), so the removal leaves its object as it was.
     #[test]
@@ -1115,16 +892,5 @@ mod tests {
         let before = format!("{:?}", w.get(p).unwrap());
         w.remove_native_numbers(p, &removed);
         assert_eq!(format!("{:?}", w.get(p).unwrap()), before);
-    }
-
-    /// `GetEffectFloatProduct` (0x0079F910) filters with InvalidWordIs(0): an invalid effect of the type adds no factor, a
-    /// valid one does.
-    #[test]
-    fn effect_float_product_passes_over_an_invalid_effect() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().effects =
-            vec![effect(1, TYPE_ALPHA, false, 0.5), effect(2, TYPE_ALPHA, true, 0.25)].into();
-        assert_eq!(effect_float_product(&w, c, TYPE_ALPHA, 1.0, -1), 0.5);
     }
 }

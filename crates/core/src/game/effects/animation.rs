@@ -938,31 +938,6 @@ mod tests {
         assert_eq!(top_animation_effect(o).map(|e| e.id), Some(REFUSED));
     }
 
-    /// `General::SafePointer::Get` (0x004621C0) read at creature +0x158 returns the effect the list keeps as its top: the
-    /// highest animation priority above 0, the latest of equals.
-    #[test]
-    fn safe_pointer_get_0x004621c0_returns_the_lists_top_effect() {
-        /// Fixture: the stun's kind (priority 1) and the feign death's (priority 997).
-        const LOW: i32 = 1027;
-        const HIGH: i32 = 1041;
-        /// Fixture: the animation of every effect.
-        const ANIMATION: i32 = 250;
-        let mut world = World::default();
-        let holder = world.add(
-            crate::world::state::object::ObjectType::Creature,
-            "h",
-            "",
-            0,
-            Vec3::ZERO,
-        );
-        let o = world.get_mut(holder).unwrap();
-        o.effects.push(effect(1, LOW, ANIMATION));
-        o.effects.push(effect(2, HIGH, ANIMATION));
-        o.effects.push(effect(3, HIGH, ANIMATION));
-        o.effects.push(effect(4, LOW, ANIMATION));
-        assert_eq!(top_animation_effect(o).map(|e| e.id), Some(3));
-    }
-
     /// A creature listing `effects`, in order, for `FindTopAnimationEffect` (0x00A64640) to scan.
     fn listing(effects: Vec<EffectData>) -> (World, u32) {
         let mut world = World::default();
@@ -981,32 +956,6 @@ mod tests {
     fn top_id(effects: Vec<EffectData>) -> Option<i32> {
         let (world, holder) = listing(effects);
         top_animation_effect(world.get(holder).unwrap()).map(|e| e.id)
-    }
-
-    /// `FindTopAnimationEffect` (0x00A64640, `CMP ECX, EAX; JLE` at 0x00A646BA): the highest priority is the top wherever it
-    /// stands, an earlier effect taking it from a later one only at a strictly greater priority.
-    #[test]
-    fn find_top_animation_effect_0x00a64640_answers_the_highest_priority() {
-        assert_eq!(top_id(vec![shown(1, LOOPS, 9), shown(2, LOOPS, 3)]), Some(1));
-        assert_eq!(top_id(vec![shown(1, LOOPS, 3), shown(2, LOOPS, 9)]), Some(2));
-        assert_eq!(
-            top_id(vec![shown(1, LOOPS, 3), shown(2, LOOPS, 9), shown(3, LOOPS, 5)]),
-            Some(2)
-        );
-    }
-
-    /// 0x00A64661 to 0x00A646CD: the scan runs from the back and keeps the first of equals it meets, so the latest listed of
-    /// equal priority is the top.
-    #[test]
-    fn find_top_animation_effect_0x00a64640_takes_the_latest_of_equals() {
-        assert_eq!(
-            top_id(vec![shown(1, LOOPS, 5), shown(2, LOOPS, 5), shown(3, LOOPS, 2)]),
-            Some(2)
-        );
-        assert_eq!(
-            top_id(vec![shown(1, LOOPS, 5), shown(2, LOOPS, 5), shown(3, LOOPS, 5)]),
-            Some(3)
-        );
     }
 
     /// `TEST EAX, EAX; JLE` at 0x00A6469E: a priority of 0 or below is never the top, so a list of only those has none
@@ -1048,29 +997,6 @@ mod tests {
             ..shown(2, LOOPS, 9)
         };
         assert_eq!(top_id(vec![shown(1, LOOPS, 5), invalid]), Some(2));
-    }
-
-    /// `General::SafePointer::Get` (0x004621C0) returns the null it holds untested: a list with no top gives none.
-    #[test]
-    fn safe_pointer_get_0x004621c0_gives_none_where_the_list_has_no_top() {
-        /// Fixture: a kind with no row, so priority 0.
-        const NO_ROW: i32 = 5000;
-        /// Fixture: the animation.
-        const ANIMATION: i32 = 250;
-        let mut world = World::default();
-        let holder = world.add(
-            crate::world::state::object::ObjectType::Creature,
-            "h",
-            "",
-            0,
-            Vec3::ZERO,
-        );
-        let o = world.get_mut(holder).unwrap();
-        assert!(top_animation_effect(o).is_none());
-        o.effects.push(effect(1, NO_ROW, ANIMATION));
-        assert_eq!(animation_priority(&o.effects[0]), 0);
-        assert!(top_animation_effect(o).is_none());
-        assert!(!shows_an_effect(&world, holder));
     }
 
     /// `Stub::GetDword_0x34` (0x00A53690) gives the effect's animation as it is: `QueueExecuteEffect` (0x00695F20) puts it at
@@ -1168,32 +1094,6 @@ mod tests {
         assert!(world.get(c).unwrap().commands.iter().any(|q| q.kind == EXECUTE_EFFECT));
     }
 
-    /// `General::SafePointer::Get` (0x004621C0) only reads: the effects and their order are as they were after it.
-    #[test]
-    fn safe_pointer_get_0x004621c0_changes_nothing() {
-        /// Fixture: the stun's kind and the feign death's.
-        const LOW: i32 = 1027;
-        const HIGH: i32 = 1041;
-        /// Fixture: the animation.
-        const ANIMATION: i32 = 250;
-        let mut world = World::default();
-        let holder = world.add(
-            crate::world::state::object::ObjectType::Creature,
-            "h",
-            "",
-            0,
-            Vec3::ZERO,
-        );
-        let o = world.get_mut(holder).unwrap();
-        o.effects.push(effect(1, HIGH, ANIMATION));
-        o.effects.push(effect(2, LOW, ANIMATION));
-        let before = o.effects.clone();
-        assert_eq!(top_animation_effect(o).map(|e| e.id), Some(1));
-        assert_eq!(top_animation_effect(o).map(|e| e.id), Some(1));
-        assert!(shows_an_effect(&world, holder));
-        assert_eq!(world.get(holder).unwrap().effects, before);
-    }
-
     /// What `ReplayEffectAnimation` (0x006964D0) plays on `c` with [`ROWS`], the caller of `GetTopEffectAnimation` (0x0079F240).
     fn replay_with_rows(world: &mut World, c: u32, play_pause: bool) -> Option<i32> {
         let mut f = Functions::new(world);
@@ -1216,28 +1116,6 @@ mod tests {
             Some(LOOP_ROW)
         );
         assert_eq!(replay_with_rows(&mut world, c, false), Some(LOOP_ROW));
-    }
-
-    /// The animation `GetTopEffectAnimation` (0x0079F240) answers is the list top's (0x004621C0): the effect of the highest
-    /// animation priority, whatever its place, and of equals the latest listed.
-    #[test]
-    fn get_top_effect_animation_0x0079f240_reads_the_lists_top() {
-        /// Fixture: effects.gda's stun (Priority 1) and feign death (Priority 997) in [`ROWS`].
-        const LOW: i32 = 1027;
-        const HIGH: i32 = 1041;
-        /// Fixture: two animations.
-        const FIRST: i32 = 250;
-        const SECOND: i32 = 251;
-        let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
-        let o = world.get_mut(c).unwrap();
-        o.effects.push(effect(1, HIGH, FIRST));
-        o.effects.push(effect(2, LOW, SECOND));
-        assert_eq!(top_animation_effect(o).map(|e| e.animation), Some(FIRST));
-        o.effects.clear();
-        o.effects.push(effect(1, LOW, FIRST));
-        o.effects.push(effect(2, LOW, SECOND));
-        assert_eq!(top_animation_effect(o).map(|e| e.animation), Some(SECOND));
     }
 
     /// With no top effect (`SafePointer::Get` null, `JZ` at 0x0079F257) `GetTopEffectAnimation` (0x0079F240) answers 0: an effect

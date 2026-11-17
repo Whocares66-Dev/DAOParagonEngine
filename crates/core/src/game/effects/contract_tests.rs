@@ -22,10 +22,12 @@ use crate::game::commands::EXECUTE_EFFECT;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
-    APPLY_EFFECT_VISUAL_EFFECT, EFFECT, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_EFFECTS, GET_EFFECTS_FLAGS, GET_HAS_EFFECTS,
-    REMOVE_ALL_EFFECTS, REMOVE_EFFECT, REMOVE_EFFECTS_BY_PARAMETERS, SET_EFFECT_ENGINE_FLOAT,
-    SET_EFFECT_ENGINE_INTEGER, SET_EFFECT_FLAGS, SET_EFFECT_FLOAT, SET_EFFECT_INTEGER,
+    APPLY_EFFECT_VISUAL_EFFECT, EFFECT, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_CURRENT_EVENT, GET_EFFECT_ID, GET_EFFECTS,
+    GET_EFFECTS_FLAGS, GET_EVENT_CREATOR, GET_HAS_EFFECTS, PRINT_OBJECT, REMOVE_ALL_EFFECTS, REMOVE_EFFECT,
+    REMOVE_EFFECTS_BY_PARAMETERS, SET_EFFECT_ENGINE_FLOAT, SET_EFFECT_ENGINE_INTEGER, SET_EFFECT_FLAGS,
+    SET_EFFECT_FLOAT, SET_EFFECT_INTEGER,
 };
+use crate::scripting::events::Scripts;
 use crate::scripting::machine::{Machine, Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::test_support::{ANY, Clips, Fixture, TableRows, Tables, creature, world};
@@ -68,6 +70,18 @@ fn holder(script: &str) -> (World, u32) {
 /// One script command run by `caller` with the holders' scripts and `data` at hand: what it left on the stack, and what
 /// the scripts it ran printed.
 fn cmd(w: &mut World, data: Option<&dyn Data>, caller: u32, command: u16, args: &[Value]) -> (Vec<Value>, Vec<String>) {
+    cmd_with(w, data, caller, command, args, &mut table())
+}
+
+/// [`cmd`] with the holders' scripts a test gives.
+fn cmd_with(
+    w: &mut World,
+    data: Option<&dyn Data>,
+    caller: u32,
+    command: u16,
+    args: &[Value],
+    scripts: &mut dyn Scripts,
+) -> (Vec<Value>, Vec<String>) {
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
     ops.push(Op::Action {
         command,
@@ -77,9 +91,8 @@ fn cmd(w: &mut World, data: Option<&dyn Data>, caller: u32, command: u16, args: 
     let script = Arc::new(Script::assemble("contract", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    let mut scripts = table();
     let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
+    f.scripts = Some(scripts);
     f.data = data;
     machine.run(&script, &mut f).unwrap();
     (machine.stack().to_vec(), std::mem::take(&mut f.log))
@@ -223,8 +236,8 @@ fn animation_queued(w: &World, o: u32) -> bool {
 }
 
 /// The creature's health written to `value` by a writer that tells it (`CCCreatureStats::SetCurrent` 0x0071B320 into
-/// `CCCreature::OnHealthChanged` 0x006BC4B0, which calls the holder's slots 20 and 21).
-fn write_health(w: &mut World, c: u32, value: f32) {
+/// `CCCreature::OnHealthChanged` 0x006BC4B0, which calls the holder's slots 20 and 21): what the scripts printed.
+fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
     use crate::game::combat::HEALTH;
     use crate::world::properties::CURRENT;
     let old = w
@@ -235,7 +248,11 @@ fn write_health(w: &mut World, c: u32, value: f32) {
         .copied()
         .unwrap_or(0.0);
     w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), value);
-    Functions::new(w).notify_property_changed(c, HEALTH, old, true);
+    let mut scripts = table();
+    let mut f = Functions::new(w);
+    f.scripts = Some(&mut scripts);
+    f.notify_property_changed(c, HEALTH, old, true);
+    std::mem::take(&mut f.log)
 }
 
 /// The type of the effect that owns the holder's animation: the list's top (`EffectList` +0x10).
@@ -809,4 +826,453 @@ fn p10_a_holder_suspended_and_resumed_runs_no_script() {
     assert!(requested(&mut w, Some(&SHOWN)).is_empty(), "no APPLY_EFFECT");
     assert_eq!(w.applied_visuals.len(), 1, "resumed: its visual is made again");
     assert_eq!(listed(&w, c), [(SCRIPTED, false)]);
+}
+
+/// Property 1, whose script: the event runs on the script of the object the holder is (the holder's slot 10,
+/// `CCObject::RunEventScript` adjustor 0x0069A130 into 0x00698960), not on the script of the effect's creator. The creator's
+/// script here would mark the effect invalid; the holder's lets it stand and prints.
+#[test]
+fn p1_the_event_runs_on_the_holders_script_not_the_creators() {
+    let (mut w, area) = world();
+    let creator = creature(&mut w, area, 0, Vec3::ZERO);
+    w.get_mut(creator).unwrap().script = "rejecter".into();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    w.get_mut(c).unwrap().script = "keeper".into();
+    let e = made(&mut w, None, creator, TYPE_DAMAGE);
+    let e = set(&mut w, creator, SET_EFFECT_INTEGER, e, 0, Value::Int(42));
+    let log = apply(&mut w, None, creator, c, e, DURATION_PERMANENT, 0.0);
+    assert_eq!(
+        listed(&w, c),
+        [(TYPE_DAMAGE, false)],
+        "the creator's script did not run"
+    );
+    let id = w.get(c).unwrap().effects[0].id.to_string();
+    assert_eq!(log, [APPLY_EFFECT, "1013", "42", id.as_str(), "0"]);
+    assert_eq!(remove_kind(&mut w, c, TYPE_DAMAGE)[0], REMOVE_EFFECT_EVENT);
+}
+
+/// Every script name answers one script: the holder's event script of a test that asks what its event carries.
+struct Always(Arc<Script>);
+
+impl Scripts for Always {
+    fn load(&mut self, _name: &str) -> Option<Arc<Script>> {
+        Some(self.0.clone())
+    }
+}
+
+/// Property 1, the event's creator: APPLY_EFFECT and REMOVE_EFFECT are made by the plain `CScriptEvent` constructor
+/// (0x0069BAC0 from `RaiseApplyEffect` 0x0079FE90 and `RaiseRemoveEffect` 0x007A0840), so GetEventCreator answers
+/// OBJECT_INVALID in both, whoever made the effect.
+#[test]
+fn p1_the_apply_and_remove_events_carry_no_creator() {
+    // PrintObject(GetEventCreator(GetCurrentEvent()), 0)
+    let prints_creator = Script::assemble(
+        "holder",
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_CREATOR,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_OBJECT,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    );
+    let mut scripts = Always(Arc::new(prints_creator));
+    let (mut w, area) = world();
+    let creator = creature(&mut w, area, 0, Vec3::ZERO);
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    w.get_mut(c).unwrap().script = "holder".into();
+    let e = made(&mut w, None, creator, TYPE_DAMAGE);
+    let args = [
+        Value::Int(DURATION_PERMANENT),
+        e,
+        Value::Object(c),
+        Value::Float(0.0),
+        Value::Object(creator),
+        Value::Int(0),
+    ];
+    let (_, applied) = cmd_with(
+        &mut w,
+        None,
+        creator,
+        ENGINE_APPLY_EFFECT_ON_OBJECT,
+        &args,
+        &mut scripts,
+    );
+    assert_eq!(applied, [format!("{OBJECT_INVALID:x}")], "APPLY_EFFECT");
+    let args = [
+        Value::Object(c),
+        Value::Int(TYPE_DAMAGE),
+        Value::Int(0),
+        Value::Object(OBJECT_INVALID),
+    ];
+    let (_, removed) = cmd_with(&mut w, None, creator, REMOVE_EFFECTS_BY_PARAMETERS, &args, &mut scripts);
+    assert_eq!(removed, [format!("{OBJECT_INVALID:x}")], "REMOVE_EFFECT");
+}
+
+/// Property 2, the death: a death effect whose APPLY_EFFECT script marks it invalid is refused as any other
+/// (`ApplyDeathEffectHandler` 0x007A12E0 answers 1 at the test at 0x007A137B, before its walk and before slot 7): the innate
+/// visuals stay shown, no death animation is queued, and the holder has no valid death effect.
+#[test]
+fn p2_a_death_its_script_marks_invalid_stops_no_innate_visual_and_queues_no_animation() {
+    let (mut w, c) = holder("rejecter");
+    apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
+    assert_eq!(held_pictures(&w, c).len(), 1);
+    let log = apply_kind(&mut w, None, c, TYPE_DEATH, DURATION_DEATH, 0.0);
+    assert_eq!(log[..2], [APPLY_EFFECT, "7"]);
+    assert_eq!(listed(&w, c)[1], (TYPE_DEATH, true));
+    assert_eq!(deaths(&w, c), 0);
+    assert_eq!(held_pictures(&w, c).len(), 1, "the innate visual is not stopped");
+    assert!(!animation_queued(&w, c));
+}
+
+/// Property 4, the temporary effect with an animation: a temporary effect whose animation has a priority above 0 and a
+/// clip that plays once lasts the script's duration and the clip's length (`ApplyEffect` 0x007A0E30 adds
+/// `GetNodeLengthById` to the duration at 0x007A1244 when `IsAnimationLooping` answers no).
+#[test]
+fn p4_a_temporary_effect_with_an_animation_lasts_its_duration_and_the_clip() {
+    const KNOCKDOWN: i32 = 1014;
+    let data = Fixture::default()
+        .tables(
+            TableRows::default()
+                .int(136, "Priority", KNOCKDOWN, 981)
+                .int(136, "Animation", KNOCKDOWN, 148),
+        )
+        .clips(Clips::default().length(ANY, 148, 1.5));
+    let (mut w, c) = holder("keeper");
+    w.now = 10.0;
+    apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_TEMPORARY, 0.5);
+    // 0.5 s of the script and 1.5 s of the clip.
+    w.now = 11.9;
+    assert!(update(&mut w, Some(&data), c).is_empty());
+    assert_eq!(listed(&w, c), [(KNOCKDOWN, false)]);
+    w.now = 12.0;
+    assert_eq!(update(&mut w, Some(&data), c)[0], REMOVE_EFFECT_EVENT);
+}
+
+/// Property 5, RemoveEffect by the effect's handle (`ScriptCommand::REMOVEEFFECT` 0x00674590): it runs REMOVE_EFFECT as
+/// the removal by filter does, and once: an effect ended already, still listed, is no valid match of a second removal
+/// (`EndEffect` 0x007A0A90 acts on a valid effect alone), so no second event runs.
+#[test]
+fn p5_remove_effect_by_handle_runs_remove_effect_and_an_ended_effect_is_not_ended_again() {
+    let (mut w, c) = holder("keeper");
+    apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
+    let id = w.get(c).unwrap().effects[0].id.to_string();
+    let handle = get_effects(&mut w, c).remove(0);
+    assert_eq!(
+        remove_handle(&mut w, c, handle.clone()),
+        [REMOVE_EFFECT_EVENT, "1013", "42", id.as_str(), "0"]
+    );
+    assert_eq!(listed(&w, c), [(TYPE_DAMAGE, true)]);
+    assert!(remove_handle(&mut w, c, handle).is_empty(), "by handle again: no event");
+    assert!(remove_kind(&mut w, c, TYPE_DAMAGE).is_empty(), "by filter: no event");
+    assert_eq!(listed(&w, c), [(TYPE_DAMAGE, true)]);
+}
+
+/// Property 5, the visual: an effect ended by a removal has the visual it made stopped at that removal, not at the
+/// holder's update (`RemoveEffect` 0x007A08E0: for a scripted type `RaiseRemoveEffect` 0x007A0840 calls `RemoveVisualEffect`
+/// 0x007A0150 at 0x007A08C0; for type 4 that function is the remove handler).
+#[test]
+fn p5_an_ended_effects_visual_is_stopped_at_the_removal() {
+    let (mut w, c) = holder("keeper");
+    let e = made(&mut w, Some(&SHOWN), c, SCRIPTED);
+    let e = set(&mut w, c, SET_EFFECT_ENGINE_INTEGER, e, 2, Value::Int(VISUAL));
+    apply(&mut w, Some(&SHOWN), c, c, e, DURATION_PERMANENT, 0.0);
+    assert_eq!(held_pictures(&w, c).len(), 1);
+    remove_kind(&mut w, c, SCRIPTED);
+    assert!(held_pictures(&w, c).is_empty(), "a scripted type's visual");
+
+    let (mut w, c) = holder("");
+    apply_visual(&mut w, c, VISUAL, DURATION_PERMANENT);
+    assert_eq!(held_pictures(&w, c).len(), 1);
+    remove_kind(&mut w, c, 0);
+    assert!(held_pictures(&w, c).is_empty(), "a visual effect's");
+}
+
+/// Property 6, the death's events and creator: the death effect the creature's health reaching 0 adds has the creature
+/// as its creator (`SEffectsHolder::ApplyDeathEffect` 0x007A1A40) and raises APPLY_EFFECT; the health rising ends it with
+/// REMOVE_EFFECT on the holder's script, the effect invalid in it (`RemoveDeathEffectHandler` 0x007A1410 calls
+/// `RaiseRemoveEffect` at 0x007A1442; `EndEffect` 0x007A0A90 set the invalid word first).
+#[test]
+fn p6_the_creatures_death_effect_is_its_own_and_its_removal_runs_remove_effect() {
+    let (mut w, c) = holder("keeper");
+    write_health(&mut w, c, 20.0);
+    let log = write_health(&mut w, c, 0.0);
+    assert_eq!(log[..2], [APPLY_EFFECT, "7"]);
+    let death = w.get(c).unwrap().effects.iter().find(|e| e.kind == TYPE_DEATH).unwrap();
+    assert_eq!(death.creator, c);
+    let id = death.id.to_string();
+    let log = write_health(&mut w, c, 20.0);
+    // The event's type, the effect's type, its integer 0, its id; GetHasEffects passes over it, the holder's only effect.
+    assert_eq!(log.len(), 5, "{log:?}");
+    assert_eq!(log[..2], [REMOVE_EFFECT_EVENT, "7"]);
+    assert_eq!(log[3..], [id.as_str(), "0"]);
+}
+
+/// Property 8, the top after an end: an effect a removal ends outside its holder's update still owns the holder's
+/// animation while it is listed (the list's top is found again only when the list drops an effect, `EffectList::RemoveEffect`
+/// 0x00A64840), though its flags are passed over at once (0x00A646E0); the update that drops it gives the animation to the next.
+#[test]
+fn p8_an_ended_effect_owns_the_animation_until_the_holders_update_drops_it() {
+    const LOW: i32 = 1502;
+    const LOW_FLAGS: i32 = 0x40;
+    const ROWS: Tables = Tables {
+        ints: &[
+            (136, "Priority", SCRIPTED, 5),
+            (136, "Animation", SCRIPTED, 300),
+            (136, "Flags", SCRIPTED, SHOWN_FLAGS),
+            (136, "Priority", LOW, 3),
+            (136, "Animation", LOW, 302),
+            (136, "Flags", LOW, LOW_FLAGS),
+        ],
+        ..Tables::NONE
+    };
+    let (mut w, c) = holder("");
+    apply_kind(&mut w, Some(&ROWS), c, LOW, DURATION_PERMANENT, 0.0);
+    apply_kind(&mut w, Some(&ROWS), c, SCRIPTED, DURATION_PERMANENT, 0.0);
+    assert_eq!(top(&w, c), Some(SCRIPTED));
+    remove_kind(&mut w, c, SCRIPTED);
+    assert_eq!(flags(&mut w, Some(&ROWS), c), LOW_FLAGS, "its flags are gone at once");
+    assert_eq!(top(&w, c), Some(SCRIPTED), "still the top while it is listed");
+    update(&mut w, Some(&ROWS), c);
+    assert_eq!(top(&w, c), Some(LOW));
+}
+
+/// Property 9, the id counter: a save keeps the id the next effect takes and a load puts it back, so effects made after a
+/// load number on from the saved ones (the counter 0x00C1CF10, the save's SavegameEffectStartingID 16626); a save with
+/// none numbers from 1. Core's seam is [`super::effect_counter`] and [`super::restore_effect_counter`].
+#[test]
+fn p9_the_effect_id_counter_goes_on_from_the_saved_one() {
+    const SAVED: i32 = 40;
+    let id_of = |w: &mut World, e: Value| match cmd(w, None, OBJECT_INVALID, GET_EFFECT_ID, &[e]).0[..] {
+        [Value::Int(id)] => id,
+        ref other => panic!("{other:?}"),
+    };
+    let (mut w, c) = holder("");
+    let next = super::effect_counter(&w);
+    let e = made(&mut w, None, c, TYPE_DAMAGE);
+    assert_eq!(id_of(&mut w, e), next);
+    assert_eq!(super::effect_counter(&w), next + 1);
+    let (mut loaded, c) = holder("");
+    super::restore_effect_counter(&mut loaded, SAVED);
+    let e = made(&mut loaded, None, c, TYPE_DAMAGE);
+    assert_eq!(id_of(&mut loaded, e), SAVED);
+    super::restore_effect_counter(&mut loaded, 0);
+    let e = made(&mut loaded, None, c, TYPE_DAMAGE);
+    assert_eq!(id_of(&mut loaded, e), 1);
+}
+
+/// Property 10, what a resume leaves alone: applying a holder's effects again (`ApplyAllEffects` 0x007A17D0) is not their
+/// add: a temporary effect's time is not started again, and under a standing death the innate visuals stay stopped
+/// (`ApplyVisualEffect` 0x007A00A0 answers 0 for an innate one under a death).
+#[test]
+fn p10_a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_death() {
+    let (mut w, c) = holder("keeper");
+    w.now = 10.0;
+    apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
+    w.now = 12.0;
+    super::request_resume_effects(&mut w, c);
+    assert!(requested(&mut w, None).is_empty());
+    w.now = 14.9;
+    assert!(update(&mut w, None, c).is_empty());
+    w.now = 15.0;
+    assert_eq!(
+        update(&mut w, None, c)[0],
+        REMOVE_EFFECT_EVENT,
+        "five seconds from its add"
+    );
+
+    let (mut w, c) = holder("");
+    write_health(&mut w, c, 20.0);
+    apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
+    write_health(&mut w, c, 0.0);
+    w.applied_visuals.clear();
+    super::request_resume_effects(&mut w, c);
+    requested(&mut w, None);
+    assert!(
+        w.applied_visuals.iter().all(|v| v.2 != VISUAL),
+        "{:?}",
+        w.applied_visuals
+    );
+    assert!(held_pictures(&w, c).is_empty());
+}
+
+/// Property 11: a type whose effects.gda row sets CameraFollow puts its holder on the explore camera's follow list at
+/// the apply (`ApplyEffect` 0x007A0E30: `SetObjectFollowed(id, true)` at 0x007A0ED7), and the effect's removal takes the
+/// holder off at once (`RemoveEffect` 0x007A08E0 at 0x007A0928); a type without the column leaves the list alone. The follow
+/// comes before the handler dispatch, so a type with an engine handler (the alpha, 10) is followed too.
+#[test]
+fn p11_a_camera_follow_types_holder_is_followed_from_the_apply_to_the_removal() {
+    const FOLLOWED: Tables = Tables {
+        ints: &[(136, "CameraFollow", SCRIPTED, 1), (136, "CameraFollow", TYPE_ALPHA, 1)],
+        ..Tables::NONE
+    };
+    let (mut w, c) = holder("");
+    apply_kind(&mut w, Some(&FOLLOWED), c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
+    assert!(w.interface.camera_followed.is_empty(), "a type without the column");
+    apply_kind(&mut w, Some(&FOLLOWED), c, SCRIPTED, DURATION_PERMANENT, 0.0);
+    assert_eq!(w.interface.camera_followed, [c]);
+    remove_kind(&mut w, c, SCRIPTED);
+    assert!(w.interface.camera_followed.is_empty(), "off at the removal");
+    apply_kind(&mut w, Some(&FOLLOWED), c, TYPE_ALPHA, DURATION_PERMANENT, 0.0);
+    assert_eq!(w.interface.camera_followed, [c], "a type with an engine handler");
+}
+
+/// The clips of a holder with a model, whose tree says of the effect's clip whether it loops (`AnimBase::IsAnimationLooping`
+/// 0x00A5E940 asks the tree for a row with a name, 0x00A5E966): the rest is the fixture's.
+struct Tree {
+    rows: Fixture,
+    loops: bool,
+}
+
+impl Data for Tree {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+        self.rows.m2da_int(table, column, row, file)
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+        self.rows.m2da_float(table, column, row, file)
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<String> {
+        (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
+    }
+    fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
+        self.rows.animation_length(appearance, gender, row)
+    }
+    fn clip_loops(&self, _appearance: i32, _gender: i32, _row: i32) -> crate::animation::ClipNodeLoops {
+        Some(Some(self.loops))
+    }
+}
+
+/// Property 4, the looping clip: the clip's length is added to a temporary effect's duration only when the clip plays
+/// once; a looping clip adds nothing (`ApplyEffect` 0x007A0E30, the test of `IsAnimationLooping` before the add at
+/// 0x007A1244).
+#[test]
+fn p4_a_looping_clip_adds_nothing_to_a_temporary_effects_duration() {
+    const KNOCKDOWN: i32 = 1014;
+    let ends_at = |loops: bool| {
+        let data = Tree {
+            rows: Fixture::default()
+                .tables(
+                    TableRows::default()
+                        .int(136, "Priority", KNOCKDOWN, 981)
+                        .int(136, "Animation", KNOCKDOWN, 148),
+                )
+                .clips(Clips::default().length(ANY, 148, 1.5)),
+            loops,
+        };
+        let (mut w, c) = holder("keeper");
+        w.now = 10.0;
+        apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_TEMPORARY, 0.5);
+        // The updates at which the two lengths are reached: the duration alone, then the duration and the clip.
+        [10.5, 12.0].into_iter().find(|&at| {
+            w.now = at;
+            !update(&mut w, Some(&data), c).is_empty()
+        })
+    };
+    assert_eq!(ends_at(true), Some(10.5), "a looping clip: the script's duration alone");
+    assert_eq!(
+        ends_at(false),
+        Some(12.0),
+        "a clip that plays once: the duration and the clip"
+    );
+}
+
+/// Property 8, the sync refusal's other half: a sync effect refused for its partner's distance ends the partner's effects
+/// of its ability and creator (`ApplyEffect` 0x007A0E30 at 0x007A1096, the object of the effect's sync partner): the
+/// spider's OVERWHELMING, applied too far from its prey, takes the prey's OVERWHELMED off and is itself listed invalid.
+#[test]
+fn p8_a_sync_effect_refused_for_distance_ends_its_partners_effects_of_the_ability() {
+    const OVERWHELMED: i32 = 1042;
+    const OVERWHELMING: i32 = 1043;
+    const ABILITY: i32 = 90133;
+    let data = Fixture::default().tables(
+        TableRows::default()
+            .int(136, "Priority", OVERWHELMED, 10)
+            .int(136, "Priority", OVERWHELMING, 10)
+            .int(136, "Animation", OVERWHELMED, 2055)
+            .int(136, "Animation", OVERWHELMING, 2019)
+            .float(101, "Percentage", ABILITY, 0.1)
+            .float(101, "Distance", ABILITY, 2.1),
+    );
+    // ApplyEffectOnObject(duration type, SetEffectObject(Effect(kind), 1, prey), target, 10.0, the spider, the ability).
+    let sync = |w: &mut World, spider: u32, target: u32, kind: i32, prey: u32, duration_type: i32| {
+        let e = made(w, Some(&data), spider, kind);
+        let e = set(
+            w,
+            spider,
+            crate::scripting::commands::names::SET_EFFECT_OBJECT,
+            e,
+            1,
+            Value::Object(prey),
+        );
+        let args = [
+            Value::Int(duration_type),
+            e,
+            Value::Object(target),
+            Value::Float(10.0),
+            Value::Object(spider),
+            Value::Int(ABILITY),
+        ];
+        cmd(w, Some(&data), spider, ENGINE_APPLY_EFFECT_ON_OBJECT, &args);
+    };
+    let (mut w, area) = world();
+    let spider = creature(&mut w, area, 0, Vec3::ZERO);
+    let prey = creature(&mut w, area, 0, Vec3::new(0.0, 2.0, 0.0));
+    sync(&mut w, spider, prey, OVERWHELMED, prey, DURATION_PERMANENT);
+    assert_eq!(listed(&w, prey), [(OVERWHELMED, false)], "within Distance and a metre");
+    // 3.2 m against 2.1 + 1.0.
+    w.get_mut(prey).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
+    sync(&mut w, spider, spider, OVERWHELMING, prey, DURATION_TEMPORARY);
+    assert_eq!(listed(&w, spider), [(OVERWHELMING, true)], "refused");
+    assert_eq!(
+        listed(&w, prey),
+        [(OVERWHELMED, true)],
+        "the partner's effect of the ability is ended"
+    );
+}
+
+/// Property 12: an effect of type 2 (the interactive marker) has its visual hidden at each of its holder's updates while
+/// the LootShimmer option is off or the game is in a conversation, and made again at an update with the option on and the
+/// game in neither a conversation nor a cutscene; the effect stays listed and valid throughout (`AgeEffect` 0x007A0B10:
+/// the tests at 0x007A0BD4 to 0x007A0BDD, `RemoveVisualEffect` at 0x007A0BF1, `ApplyVisualEffect` at 0x007A0BE6). The step
+/// is type 2's alone: an innate visual a death stopped is not made again by it.
+#[test]
+fn p12_a_type_2_effects_visual_follows_the_loot_shimmer_option_and_the_game_mode_at_each_update() {
+    use crate::gui::GameMode;
+    const TYPE_MARKER: i32 = 2;
+    let marker = |w: &World, c: u32| held_pictures(w, c).len();
+    let (mut w, c) = holder("");
+    w.interface.loot_shimmer = true;
+    w.enter_mode(GameMode::Explore);
+    apply_kind(&mut w, None, c, TYPE_MARKER, DURATION_PERMANENT, 0.0);
+    assert_eq!(marker(&w, c), 1, "made at the apply with the option on");
+    w.interface.loot_shimmer = false;
+    update(&mut w, None, c);
+    assert_eq!(marker(&w, c), 0, "the option off");
+    assert_eq!(listed(&w, c), [(TYPE_MARKER, false)]);
+    w.interface.loot_shimmer = true;
+    update(&mut w, None, c);
+    assert_eq!(marker(&w, c), 1, "the option on again");
+    w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+    update(&mut w, None, c);
+    assert_eq!(marker(&w, c), 0, "a conversation");
+    assert_eq!(listed(&w, c), [(TYPE_MARKER, false)]);
+
+    // An innate visual a death stopped stays stopped through an update that would show a marker.
+    let (mut w, c) = holder("");
+    w.interface.loot_shimmer = true;
+    w.enter_mode(GameMode::Explore);
+    write_health(&mut w, c, 20.0);
+    apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
+    write_health(&mut w, c, 0.0);
+    update(&mut w, None, c);
+    assert!(held_pictures(&w, c).is_empty());
 }

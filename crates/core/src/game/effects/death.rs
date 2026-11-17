@@ -790,16 +790,6 @@ mod tests {
             .collect()
     }
 
-    /// `ApplyDeathEffect` (0x007A1A40): a new effect of type 7 (`CGameEffect(7)`, 0x007A1A83), the holder its own creator
-    /// (its slot 0x20 id to `SetCreator`, 0x007A1A9D-0x007A1AA2).
-    #[test]
-    fn apply_death_effect_adds_a_death_whose_creator_is_the_holder() {
-        let (mut w, c) = spawned(0);
-        let deaths = applied_deaths(&mut w, c);
-        assert_eq!(deaths.len(), 1);
-        assert_eq!(deaths[0].creator, c);
-    }
-
     /// `ApplyDeathEffect` (0x007A1A40): duration type 6 (+0x28 at 0x007A1AAD) and int 0 = 1 alone (`SetInteger(0, 1)` at
     /// 0x007A1AB4): its int 1 missing reads 0, an unsync death, so the handler marks its engine int 3 (0x007A135D).
     #[test]
@@ -820,18 +810,6 @@ mod tests {
         assert_eq!(e.priority, crate::game::effects::animation::DEATH_PRIORITY);
         let dying: Vec<_> = w.dying.iter().map(|d| (d.creature, d.killer)).collect();
         assert_eq!(dying, [(c, c)]);
-    }
-
-    /// `ApplyDeathEffect` (0x007A1A40) a second time: `AddEffect`'s duration-type-6 test (0x007A1983-0x007A19A3) refuses it,
-    /// listed invalid and not applied, so the holder is dying once.
-    #[test]
-    fn apply_death_effect_again_is_listed_invalid_and_dies_once() {
-        let (mut w, c) = spawned(0);
-        applied_deaths(&mut w, c);
-        let deaths = applied_deaths(&mut w, c);
-        let invalid: Vec<bool> = deaths.iter().map(|e| e.invalid).collect();
-        assert_eq!(invalid, [false, true]);
-        assert_eq!(w.dying.iter().filter(|d| d.creature == c).count(), 1);
     }
 
     /// Animation rows for the death's later ticks: Dead (3) looping in state 1; 20 looping in state 0; 21 looping in state 1;

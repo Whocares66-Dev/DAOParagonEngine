@@ -12,9 +12,9 @@ use crate::scripting::commands::names::{
     EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE,
     ENGINE_APPLY_EFFECT_ON_OBJECT, ENGINE_APPLY_EFFECT_ON_PARTY, FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE,
     GET_CURRENT_EFFECT, GET_CURRENT_EVENT, GET_EFFECT_CREATOR, GET_EFFECT_ID, GET_EFFECT_INTEGER, GET_EFFECT_TYPE,
-    GET_EFFECTS, GET_EVENT_CREATOR, GET_EVENT_TYPE, GET_GRAPHICS_DETAIL_LEVEL, GET_HAS_EFFECTS, IS_EFFECT_VALID,
-    PRINT_INTEGER, PRINT_OBJECT, REMOVE_EFFECT, REMOVE_EFFECT_MODIFY_PROPERTY, SET_EFFECT_ENGINE_VECTOR,
-    SET_EFFECT_FLAGS, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT, SET_IS_CURRENT_EFFECT_VALID,
+    GET_EFFECTS, GET_EVENT_TYPE, GET_GRAPHICS_DETAIL_LEVEL, GET_HAS_EFFECTS, IS_EFFECT_VALID, PRINT_INTEGER,
+    REMOVE_EFFECT, REMOVE_EFFECT_MODIFY_PROPERTY, SET_EFFECT_ENGINE_VECTOR, SET_EFFECT_FLAGS, SET_EFFECT_INTEGER,
+    SET_EFFECT_OBJECT, SET_IS_CURRENT_EFFECT_VALID,
 };
 use std::sync::Arc;
 
@@ -741,31 +741,6 @@ fn listed_ids(w: &World, o: u32) -> Vec<i32> {
     w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
 }
 
-/// `EffectsManager::AgeEffect` (0x007A0B10): an effect listed invalid (+0x48 == 1, 0x007A0B28) is answered 1 and taken off the
-/// list silently: no REMOVE_EFFECT reaches the holder's script.
-#[test]
-fn age_effect_0x007a0b10_drops_an_invalid_effect_without_its_remove_effect() {
-    let mut w = World::default();
-    let c = creature(&mut w, "keeper");
-    let mut gone = held(TYPE_DAMAGE, DURATION_PERMANENT, 0, c, 1);
-    gone.invalid = true;
-    w.get_mut(c).unwrap().effects = vec![gone, held(TYPE_DAMAGE, DURATION_PERMANENT, 0, c, 2)].into();
-    let log = expire(&mut w);
-    assert_eq!(listed_ids(&w, c), [2]);
-    assert!(log.is_empty(), "no event: {log:?}");
-}
-
-/// `AgeEffect` (0x007A0B10): an INSTANT effect (+0x28 == 1) is started by its first age (+0x50 set, 0x007A0B71) and so
-/// answered 1 (0x007A0C02..0x007A0C0B): gone after its holder's first age.
-#[test]
-fn age_effect_0x007a0b10_drops_an_instant_effect_at_its_first_age() {
-    let mut w = World::default();
-    let c = creature(&mut w, "");
-    w.get_mut(c).unwrap().effects = vec![held(TYPE_DAMAGE, DURATION_INSTANT, 0, c, 1)].into();
-    expire(&mut w);
-    assert!(listed_ids(&w, c).is_empty());
-}
-
 /// `AgeEffect` (0x007A0B10) answers 3 (0x007A0C0D) for a valid effect that is not a started instant: a permanent, an innate
 /// and a temporary one whose time is not up all stay listed, valid.
 #[test]
@@ -783,116 +758,6 @@ fn age_effect_0x007a0b10_keeps_a_valid_effect_that_is_not_instant() {
     expire(&mut w);
     assert_eq!(listed_ids(&w, c), [1, 2, 3]);
     assert!(w.get(c).unwrap().effects.iter().all(|e| !e.invalid));
-}
-
-/// `AgeEffect` (0x007A0B10): a temporary effect whose elapsed time has reached its duration (+0x2C - +0x30 <= 0, `JG` at
-/// 0x007A0BA6) is ended by `EndEffect` (CALL 0x007A0A90 at 0x007A0BAC), its REMOVE_EFFECT raised on the holder; one whose time
-/// is not up stays.
-#[test]
-fn age_effect_0x007a0b10_ends_a_temporary_effect_once_its_time_is_up() {
-    let mut w = World::default();
-    let c = creature(&mut w, "keeper");
-    let mut due = held(TYPE_DAMAGE, DURATION_TEMPORARY, 0, c, 1);
-    due.ends = Some(w.now);
-    let mut running = held(TYPE_DAMAGE, DURATION_TEMPORARY, 0, c, 2);
-    running.ends = Some(w.now + 1.0);
-    w.get_mut(c).unwrap().effects = vec![due, running].into();
-    let log = expire(&mut w);
-    assert_eq!(listed_ids(&w, c), [2]);
-    assert_eq!(log.first().map(String::as_str), Some(EVENT_REMOVE.to_string().as_str()));
-    assert_eq!(log.get(1).map(String::as_str), Some(TYPE_DAMAGE.to_string().as_str()));
-}
-
-/// A type 2 effect (the loot shimmer) with its visual made: its own int 0 and engine int 2 the row.
-fn shimmer(c: u32, id: i32) -> EffectData {
-    let mut e = held(super::apply::TYPE_2, DURATION_INNATE, 0, c, id);
-    e.ints = vec![super::apply::TYPE_2_ROW];
-    e.engine.ints = vec![0, 0, super::apply::TYPE_2_ROW];
-    e
-}
-
-/// `AgeEffect` (0x007A0B10): a type 2 effect (+0x24 == 2, 0x007A0BB1) has its visual stopped (`RemoveVisualEffect`, CALL
-/// 0x007A0150 at 0x007A0BF1) at each age with the LootShimmer option off (0x007A0BD4), or in game mode 5, a cutscene, or 4, a
-/// conversation (0x007A0BD8, 0x007A0BDD); it stays listed and valid, and the host is handed the stop.
-#[test]
-fn age_effect_0x007a0b10_stops_a_type_2_visual_with_the_option_off_or_in_a_conversation() {
-    // Mode 5 is not aged here: the world's pass that ages a holder does not run in a cutscene (`World::update_held`,
-    // `GameModeController::Update` 0x00641F90), whose enter stopped the visual already (0x007F2FF0).
-    for (shimmer_on, mode) in [
-        (false, crate::gui::GameMode::Explore),
-        (true, crate::gui::GameMode::Dialog),
-    ] {
-        let mut w = World::default();
-        let c = creature(&mut w, "");
-        w.interface.loot_shimmer = shimmer_on;
-        w.game_mode_controller.set_mode_for_test(mode);
-        w.get_mut(c).unwrap().effects = vec![shimmer(c, 1)].into();
-        expire(&mut w);
-        let e = &w.get(c).unwrap().effects[0];
-        assert!(e.visual_stopped && !e.invalid, "option {shimmer_on}, {mode:?}");
-        assert_eq!(w.pictures.stops, [(c, 1, false)], "option {shimmer_on}, {mode:?}");
-        assert!(w.applied_visuals.is_empty());
-    }
-}
-
-/// `AgeEffect` (0x007A0B10): with the LootShimmer option on and the mode neither a cutscene nor a conversation, a type 2
-/// effect whose visual is not made has it made (`ApplyVisualEffect`, CALL 0x007A00A0 at 0x007A0BE6: its int 0 into engine int 2,
-/// the visual handed to the host); one made already is left as it is (the answer 3, 0x007A00B4), so the next age hands
-/// nothing more. A visual of another type stopped stays stopped: the step is type 2's alone.
-#[test]
-fn age_effect_0x007a0b10_makes_a_stopped_type_2_visual_again_and_only_type_2() {
-    use super::apply::TYPE_2_ROW;
-    let mut w = World::default();
-    let c = creature(&mut w, "");
-    w.interface.loot_shimmer = true;
-    w.enter_mode(crate::gui::GameMode::Explore);
-    let mut stopped = shimmer(c, 1);
-    stopped.visual_stopped = true;
-    let mut other = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 2);
-    other.ints = vec![77];
-    other.engine.ints = vec![0, 0, 77];
-    other.visual_stopped = true;
-    w.get_mut(c).unwrap().effects = vec![stopped, other].into();
-    expire(&mut w);
-    let effects = &w.get(c).unwrap().effects;
-    assert!(!effects[0].visual_stopped);
-    assert_eq!(effects[0].engine.ints.get(2), Some(&TYPE_2_ROW));
-    assert!(effects[1].visual_stopped, "a type 4 is not touched");
-    assert_eq!(std::mem::take(&mut w.applied_visuals), [(c, 1, TYPE_2_ROW)]);
-    expire(&mut w);
-    assert!(w.applied_visuals.is_empty(), "made already: nothing more");
-    assert!(w.pictures.stops.is_empty());
-}
-
-/// `AgeEffect` (0x007A0B10) asks for a type 2 effect's visual at every age while its handle is -1 (`ApplyVisualEffect`, CALL at
-/// 0x007A0BE6, `CMP [ESI+0x74],-1` at 0x007A00B0), so a holder whose graphics are placed or that is made active after the
-/// visual was asked for still gets it: the made visual is one of the pictures its holder holds, by its row. With the
-/// LootShimmer option off none is made (0x007A0BD4), though the effect's int 0 holds the row, and a stopped one holds none.
-#[test]
-fn age_effect_0x007a0b10_keeps_a_made_type_2_visual_among_its_holders_pictures() {
-    use super::apply::{TYPE_2, TYPE_2_ROW};
-    let mut w = World::default();
-    let c = creature(&mut w, "");
-    w.enter_mode(crate::gui::GameMode::Explore);
-    // Applied with the option off: the row in its int 0, no visual made.
-    let mut unmade = held(TYPE_2, DURATION_INNATE, 0, c, 1);
-    unmade.ints = vec![TYPE_2_ROW];
-    w.get_mut(c).unwrap().effects = vec![unmade].into();
-    w.interface.loot_shimmer = false;
-    expire(&mut w);
-    assert!(
-        crate::game::effects::held_pictures(&w, c).is_empty(),
-        "the option off: none made"
-    );
-    w.interface.loot_shimmer = true;
-    expire(&mut w);
-    assert_eq!(crate::game::effects::held_pictures(&w, c), [(1, i64::from(TYPE_2_ROW))]);
-    w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Dialog);
-    expire(&mut w);
-    assert!(
-        crate::game::effects::held_pictures(&w, c).is_empty(),
-        "stopped in a conversation"
-    );
 }
 
 /// Holds a type 2 effect of the duration given, its int 0 the script's 77, on `c` with the LootShimmer option as given, and
@@ -969,15 +834,6 @@ fn collect_matching_effects_keeps_the_list_order() {
     assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [30, 10, 20]);
 }
 
-/// includeInvalid 0 (both callers' value): an effect whose invalid word (+0x48) is set is left out (0x00A649A8).
-#[test]
-fn collect_matching_effects_leaves_out_invalid_effects() {
-    let mut gone = held(1013, 3, 0, 5, 2);
-    gone.invalid = true;
-    let (mut w, c) = holding(vec![held(1013, 3, 0, 5, 1), gone, held(1013, 3, 0, 5, 3)]);
-    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 3]);
-}
-
 /// Type 0 is any; any other type (+0x24) exactly (0x00A649B9).
 #[test]
 fn collect_matching_effects_type_zero_is_any_else_exact() {
@@ -1042,17 +898,6 @@ fn collect_matching_effects_needs_every_filter_to_pass() {
     ]);
     assert_eq!(collected(&mut w, c, 1013, 7, 6, DURATION_PERMANENT, -1), [1]);
     assert!(collected(&mut w, c, 1013, 7, 6, DURATION_PERMANENT, 2).is_empty());
-}
-
-/// `EffectsHolder::CollectMatchingEffects` (0x00A64D10) asks with includeInvalid 0 (`PUSH 0x0` at 0x00A64D39): an invalid effect
-/// is never given back, even one that every filter asked for exactly matches.
-#[test]
-fn holder_collect_never_gives_back_an_invalid_effect() {
-    let mut gone = held(1013, DURATION_PERMANENT, 7, 6, 1);
-    gone.invalid = true;
-    let (mut w, c) = holding(vec![gone, held(1013, DURATION_PERMANENT, 7, 6, 2)]);
-    assert_eq!(collected(&mut w, c, 1013, 7, 6, DURATION_PERMANENT, -1), [2]);
-    assert!(collected(&mut w, c, 1013, 7, 6, DURATION_PERMANENT, 1).is_empty());
 }
 
 /// 0x00A64D10 hands its five filters to 0x00A64950 each in its own place (0x00A64D1B-0x00A64D3B): an effect matching one
@@ -1790,55 +1635,6 @@ fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use
     );
 }
 
-/// The knockdown's rows with the clip node's own flag given: `loops` as the tree answers it, none for no model.
-struct NodeFlag(Option<bool>);
-
-impl crate::world::game::Data for NodeFlag {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        crate::world::game::Data::m2da_int(&knockdown_rows(), table, column, row, "")
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        // The row has a name, so with a model the tree decides (0x00A5E966).
-        (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
-    }
-    fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
-        crate::world::game::Data::animation_length(&knockdown_rows(), appearance, gender, row)
-    }
-    fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
-        self.0.map(Some)
-    }
-}
-
-#[test]
-fn a_clip_that_plays_once_lengthens_a_temporary_effect_and_a_looping_one_does_not() {
-    // AnimBase::IsAnimationLooping 0x00A5E940 answers by the clip node's own flag (flag 1: plays once), and with no model the
-    // Animations table's Type bit 0 decides (the knockdown's Type is 4096, no loop). The apply lengthens a TEMPORARY effect by its clip unless the clip loops (0x007A1244).
-    let ends_after = |loops: Option<bool>| {
-        let mut world = World::default();
-        let keeper = creature(&mut world, "keeper");
-        apply_with_data(
-            &mut world,
-            keeper,
-            keeper,
-            1014,
-            DURATION_TEMPORARY,
-            0.5,
-            Some(&NodeFlag(loops)),
-        );
-        world.get(keeper).unwrap().effects[0].ends.map(|t| t - world.now)
-    };
-    let length = 1.367;
-    // A one-shot: 0.5 s and the clip.
-    assert!(ends_after(Some(false)).is_some_and(|t| (t - (0.5 + length)).abs() < 1e-5));
-    // A looping clip: the script's duration alone, whatever the table says.
-    assert!(ends_after(Some(true)).is_some_and(|t| (t - 0.5).abs() < 1e-5));
-    // No model: the table's bit 0 (clear for the knockdown) says it plays once.
-    assert!(ends_after(None).is_some_and(|t| t > 0.5 + 1e-3));
-}
-
 /// effects.gda's EFFECT_TYPE_CONECASTING (1030: Priority 2, Animation 258 `ua_dcast_loop`, anim_base Type 4097: a loop;
 /// read in the GOG install through Eluvian's GetM2DAInt, 2026-10-30).
 fn cone_rows() -> crate::test_support::Fixture {
@@ -2199,49 +1995,6 @@ fn an_empty_effect_variable_is_null() {
     );
 }
 
-#[test]
-fn removed_and_expired_through_the_holders_script() {
-    let mut world = World::default();
-    let keeper = creature(&mut world, "keeper");
-    apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
-    // RemoveEffect(keeper, the effect): REMOVE_EFFECT runs while it is still on, then it goes;
-    // marked invalid as its removal begins, GetHasEffects passes over it (effect_access.md).
-    let handle = Value::Engine(Engine {
-        kind: EFFECT,
-        id: world.keep(EngineData::Effect(EffectData {
-            id: 1,
-            ..EffectData::default()
-        })),
-    });
-    let log = run_with(
-        &mut world,
-        keeper,
-        vec![
-            Op::Const(handle),
-            Op::Const(Value::Object(keeper)),
-            Op::Action {
-                command: REMOVE_EFFECT,
-                args: 2,
-            },
-            Op::Retn,
-        ],
-    );
-    assert_eq!(log, ["34", "1013", "42", "1", "0"]);
-    assert!(effect_on(&world, keeper).is_empty());
-    // The keeper's update drops the ended effect from its list, silently.
-    assert!(expire(&mut world).is_empty());
-    assert!(world.get(keeper).unwrap().effects.is_empty());
-    // Temporary, 5 s: kept until its time is up, then REMOVE_EFFECT and gone.
-    world.now = 10.0;
-    apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
-    assert_eq!(world.get(keeper).unwrap().effects[0].ends, Some(15.0));
-    world.now = 14.9;
-    assert!(expire(&mut world).is_empty());
-    world.now = 15.0;
-    assert_eq!(expire(&mut world), ["34", "1013", "42", "2", "0"]);
-    assert!(world.get(keeper).unwrap().effects.is_empty());
-}
-
 /// RemoveEffect (0x00674590) leaves an effect whose handle's duration type is innate (5) or death (6).
 #[test]
 fn remove_effect_skips_innate_and_death_handles() {
@@ -2273,49 +2026,6 @@ fn remove_effect_skips_innate_and_death_handles() {
         assert!(log.is_empty());
         assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
     }
-}
-
-/// RemoveEffect's holder walk (0x007A0C90 with flag 0) never takes an equipped item's effect (duration type 4),
-/// whatever the handle says: the death's Effects_RemoveAllEffects, which removes each of GetEffects' copies, leaves
-/// a dead hero its items' properties (#305); the permanent effect beside it goes.
-#[test]
-fn remove_effect_leaves_an_equipped_items_effect() {
-    let mut world = World::default();
-    let keeper = creature(&mut world, "keeper");
-    apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
-    let permanent = world.get(keeper).unwrap().effects[0].id;
-    let equipped = permanent + 100;
-    world.get_mut(keeper).unwrap().effects.push(EffectData {
-        id: equipped,
-        kind: TYPE_DAMAGE,
-        duration_type: DURATION_EQUIPPED,
-        ..EffectData::default()
-    });
-    for (id, duration_type) in [(equipped, DURATION_EQUIPPED), (permanent, 3)] {
-        let handle = Value::Engine(Engine {
-            kind: EFFECT,
-            id: world.keep(EngineData::Effect(EffectData {
-                id,
-                duration_type,
-                ..EffectData::default()
-            })),
-        });
-        run_with(
-            &mut world,
-            keeper,
-            vec![
-                Op::Const(handle),
-                Op::Const(Value::Object(keeper)),
-                Op::Action {
-                    command: REMOVE_EFFECT,
-                    args: 2,
-                },
-                Op::Retn,
-            ],
-        );
-    }
-    let left: Vec<i32> = effect_on(&world, keeper).iter().map(|e| e.id).collect();
-    assert_eq!(left, [equipped]);
 }
 
 #[test]
@@ -3479,54 +3189,6 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
     assert!(world.next_due().is_none());
 }
 
-/// Scripts by name, from a table.
-struct ScriptTable(std::collections::HashMap<String, Arc<Script>>);
-
-impl crate::scripting::events::Scripts for ScriptTable {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
-
-/// APPLY_EFFECT and REMOVE_EFFECT are made by the CScriptEvent constructor (0x0069BAC0): creator OBJECT_INVALID,
-/// whoever the effect's creator is (0x0079FE90, 0x007A0840).
-#[test]
-fn the_apply_and_remove_events_carry_no_creator() {
-    let mut world = World::default();
-    let killer = creature(&mut world, "");
-    let c = creature(&mut world, "ev");
-    // PrintObject(GetEventCreator(GetCurrentEvent()), 0)
-    let ev = Script::assemble(
-        "ev",
-        vec![
-            Op::Const(Value::Int(0)),
-            Op::Action {
-                command: GET_CURRENT_EVENT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EVENT_CREATOR,
-                args: 1,
-            },
-            Op::Action {
-                command: PRINT_OBJECT,
-                args: 2,
-            },
-            Op::Retn,
-        ],
-    );
-    let mut scripts = ScriptTable([("ev".to_owned(), Arc::new(ev))].into_iter().collect());
-    let mut f = Functions::new(&mut world);
-    f.scripts = Some(&mut scripts);
-    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, killer);
-    e.id = 9;
-    for kind in [EVENT_APPLY, EVENT_REMOVE] {
-        f.log.clear();
-        f.raise_effect_event(kind, c, &e);
-        assert_eq!(f.log, [format!("{OBJECT_INVALID:x}")], "event {kind}");
-    }
-}
-
 /// A scripted effect (type 1013, permanent) by `holder` with `row` in its engine int 2 (`EFFECT_INTEGER_VFX`), held through
 /// the add (0x007A1920 -> 0x007A0E30 -> `RaiseApplyEffect` 0x0079FE90) with the holder's events byte on; the scripts' log.
 fn hold_scripted(world: &mut World, holder: u32, row: i32) -> Vec<String> {
@@ -3538,30 +3200,6 @@ fn hold_scripted(world: &mut World, holder: u32, row: i32) -> Vec<String> {
     e.engine.ints = vec![0, 0, row];
     f.hold_effect(holder, e);
     std::mem::take(&mut f.log)
-}
-
-/// `RaiseApplyEffect` (0x0079FE90) with the events byte on: APPLY_EFFECT (0x21, at 0x007A005A) runs on the holder's own script
-/// (slot 0x28, 0x007A006E), the effect its current effect.
-#[test]
-fn raise_apply_effect_0x0079fe90_runs_apply_effect_on_the_holders_script() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    let log = hold_scripted(&mut world, c, 0);
-    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()));
-    assert_eq!(log.get(1), Some(&TYPE_DAMAGE.to_string()), "the effect is the event's");
-}
-
-/// Then `StartEffectVisual` (0x0079FC10, CALL at 0x007A0078): a valid effect's engine int 2 above 0 is made on the holder.
-#[test]
-fn raise_apply_effect_0x0079fe90_starts_the_visual_after_the_event() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    let log = hold_scripted(&mut world, c, 10);
-    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()));
-    let e = world.get(c).unwrap().effects[0].clone();
-    assert!(!e.invalid);
-    assert_eq!(e.engine.ints.get(2), Some(&10));
-    assert_eq!(world.applied_visuals, [(c, e.id, 10)]);
 }
 
 /// The visual start comes after the event whatever the script made of the effect: one its APPLY_EFFECT marked invalid has its
@@ -3612,46 +3250,6 @@ fn raise_remove(world: &mut World, holder: u32, id: i32, events: bool) -> Vec<St
     f.scripts = Some(&mut scripts);
     f.raise_remove_effect(holder, &e, events);
     std::mem::take(&mut f.log)
-}
-
-/// `RaiseRemoveEffect` (0x007A0840) with the events byte (+4) on: REMOVE_EFFECT (0x22, at 0x007A08A6) runs on the holder's own
-/// script (slot 0x28, 0x007A08BA), the effect its effect 0 (`SetEffect(0, effect)` 0x007A08AD).
-#[test]
-fn raise_remove_effect_0x007a0840_runs_remove_effect_on_the_holders_script() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
-    let log = raise_remove(&mut world, c, FIRST_ID, true);
-    assert_eq!(log.len(), 5, "one event: {log:?}");
-    assert_eq!(log[0], EVENT_REMOVE.to_string());
-    assert_eq!(log[1], SCRIPTED_TYPE.to_string(), "the effect is the event's");
-    assert_eq!(log[3], FIRST_ID.to_string());
-}
-
-/// With the events byte clear (JZ at 0x007A0878) no REMOVE_EFFECT is raised: the holder's script does not run.
-#[test]
-fn raise_remove_effect_0x007a0840_with_the_events_off_raises_nothing() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
-    let log = raise_remove(&mut world, c, FIRST_ID, false);
-    assert!(log.is_empty(), "no event: {log:?}");
-}
-
-/// Events or not, `RemoveVisualEffect` (0x007A0150, CALL at 0x007A08C0) follows: the visual made is stopped and handed to the host,
-/// and the effect stays listed and valid.
-#[test]
-fn raise_remove_effect_0x007a0840_stops_the_visual_with_the_events_on_or_off() {
-    for events in [true, false] {
-        let mut world = World::default();
-        let c = creature(&mut world, "keeper");
-        hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
-        raise_remove(&mut world, c, FIRST_ID, events);
-        assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)], "events {events}");
-        let effects = &world.get(c).unwrap().effects;
-        assert_eq!(effects.len(), 1);
-        assert!(effects[0].visual_stopped && !effects[0].invalid);
-    }
 }
 
 /// An effect with no visual made (+0x74 -1, JZ at 0x007A0162) has nothing stopped; its event is still raised.
@@ -3715,69 +3313,6 @@ fn raise_remove_effect_0x007a0840_an_ended_effects_visual_is_stopped_once() {
     assert_eq!(f.log.first(), Some(&EVENT_REMOVE.to_string()));
     assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
     assert!(effect_on(&world, c).is_empty());
-}
-
-/// `CCObject::RunEventScript`adjustor{112}'` (0x0069A130, the holder's slot 0x28): an effect event raised through an object's
-/// effects holder runs on the object that owns the holder (ADD ECX, -0x70, then `RunEventScript` 0x00698960), on that object's
-/// own script and not on the effect creator's. The event goes on unchanged, its effect 0 the effect.
-#[test]
-fn run_event_script_adjustor_0x0069a130_runs_the_event_on_the_holders_own_script() {
-    let mut world = World::default();
-    let creator = creature(&mut world, "theirs");
-    let holder = creature(&mut world, "mine");
-    // PrintInteger(GetEffectID(GetCurrentEffect()), 0)
-    let mine = Script::assemble(
-        "mine",
-        vec![
-            Op::Const(Value::Int(0)),
-            Op::Action {
-                command: GET_CURRENT_EFFECT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EFFECT_ID,
-                args: 1,
-            },
-            Op::Action {
-                command: PRINT_INTEGER,
-                args: 2,
-            },
-            Op::Retn,
-        ],
-    );
-    // PrintInteger(-1, 0)
-    let theirs = Script::assemble(
-        "theirs",
-        vec![
-            Op::Const(Value::Int(0)),
-            Op::Const(Value::Int(-1)),
-            Op::Action {
-                command: PRINT_INTEGER,
-                args: 2,
-            },
-            Op::Retn,
-        ],
-    );
-    let mut scripts = ScriptTable(
-        [
-            ("mine".to_owned(), Arc::new(mine)),
-            ("theirs".to_owned(), Arc::new(theirs)),
-        ]
-        .into_iter()
-        .collect(),
-    );
-    let mut f = Functions::new(&mut world);
-    f.scripts = Some(&mut scripts);
-    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, creator);
-    e.id = 9;
-    for kind in [EVENT_APPLY, EVENT_REMOVE] {
-        f.log.clear();
-        assert!(
-            f.raise_effect_event(kind, holder, &e),
-            "the script left the effect valid"
-        );
-        assert_eq!(f.log, ["9"], "event {kind}");
-    }
 }
 
 /// The death effect's apply stops the effects that are innate AND visual AND valid (0x00A64770 over the matchers of
@@ -3936,50 +3471,6 @@ fn the_death_handler_marks_an_unsync_death_in_engine_int_3() {
     }
 }
 
-/// `ApplyDeathEffectHandler` (0x007A12E0): its APPLY_EFFECT (event 33) is raised on the holder's script (`RaiseApplyEffect`
-/// 0x0079FE90 at 0x007A1371), the script reading the death effect as current.
-#[test]
-fn the_death_handler_raises_apply_effect_on_the_holder() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    let log = apply_death(&mut world, c, vec![3, 1]);
-    assert_eq!(log[..3], ["33", "7", "3"]);
-}
-
-/// `ApplyDeathEffectHandler` (0x007A12E0): a death its script leaves invalid (+0x48, JNZ at 0x007A137B) answers 1 at once:
-/// no innate visual is stopped and the holder's slot 0x1C is not reached, so no death command is queued.
-#[test]
-fn a_death_its_script_leaves_invalid_stops_nothing_and_queues_no_death() {
-    let mut world = World::default();
-    let c = creature(&mut world, "rejecter");
-    world.get_mut(c).unwrap().effects = vec![made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 101)].into();
-    apply_death(&mut world, c, vec![3, 1]);
-    let o = world.get(c).unwrap();
-    assert!(listed_death(&world, c).invalid);
-    assert!(!o.effects[0].visual_stopped);
-    assert!(!o.commands.iter().any(|x| x.kind == EXECUTE_EFFECT));
-    assert!(world.dying.is_empty());
-}
-
-/// `ApplyDeathEffectHandler` (0x007A12E0): a death left valid stops the holder's innate visuals (DurationTypeIs 5, TypeIs 4,
-/// InvalidWordIs 0 at 0x007A137D-0x007A13D2; callback `RemoveEffectKeep` 0x007A0C50): each stays listed and valid.
-#[test]
-fn a_valid_death_stops_the_innate_visuals_and_keeps_them_listed() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    world.get_mut(c).unwrap().effects = vec![
-        made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 101),
-        made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 102),
-    ]
-    .into();
-    apply_death(&mut world, c, vec![3, 1]);
-    let crust: Vec<_> = world.get(c).unwrap().effects[..2]
-        .iter()
-        .map(|e| (e.id, e.invalid, e.visual_stopped))
-        .collect();
-    assert_eq!(crust, [(101, false, true), (102, false, true)]);
-}
-
 /// `ApplyDeathEffectHandler` (0x007A12E0): the three matchers are ANDed (0x00A64770): a type 4 of another duration type, an
 /// innate effect of another type and an innate visual already invalid are left as they were.
 #[test]
@@ -4126,46 +3617,6 @@ fn the_deaths_removal_restarts_the_valid_innate_visual_effects() {
     let state: Vec<_> = others.map(|e| (e.id, e.visual_stopped)).collect();
     assert_eq!(state, [(1, false), (2, true), (3, true), (5, true)]);
     assert_eq!(o.effects[0].engine.ints.get(2), Some(&77));
-    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
-}
-
-/// The death effect's removal raises its REMOVE_EFFECT on the holder's script (CALL 0x007A0840 at 0x007A1442), the effect
-/// reading invalid in it (`GetHasEffects` on itself 0, the death its only effect: EndEffect set +0x48 first, 0x007A0AA7). It
-/// comes before the crust is applied again (the walk at 0x007A14CE): both are done by the removal's return.
-#[test]
-fn the_deaths_removal_raises_its_remove_effect_then_restarts_the_crust() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 4);
-    world.get_mut(c).unwrap().effects = vec![death].into();
-    let mut scripts = table();
-    let mut f = Functions::new(&mut world);
-    f.scripts = Some(&mut scripts);
-    f.remove_effect(c, 4);
-    let log = f.log;
-    assert_eq!(log.len(), 5, "one event: {log:?}");
-    assert_eq!(
-        (log[0].as_str(), log[1].as_str(), log[3].as_str(), log[4].as_str()),
-        (
-            EVENT_REMOVE.to_string().as_str(),
-            TYPE_DEATH.to_string().as_str(),
-            "4",
-            "0"
-        )
-    );
-    assert!(effect_on(&world, c).is_empty());
-    // With the crust held, the same removal makes its visual again after the event.
-    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
-    crust.ints = vec![77];
-    crust.visual_stopped = true;
-    world.get_mut(c).unwrap().effects = vec![crust, held(TYPE_DEATH, DURATION_DEATH, 0, c, 6)].into();
-    let mut f = Functions::new(&mut world);
-    f.scripts = Some(&mut scripts);
-    f.remove_effect(c, 6);
-    assert_eq!(
-        f.log.first().map(String::as_str),
-        Some(EVENT_REMOVE.to_string().as_str())
-    );
     assert_eq!(world.applied_visuals, [(c, 1, 77)]);
 }
 
@@ -4403,18 +3854,6 @@ fn flagged_creature(world: &mut World, effects: Vec<EffectData>) -> u32 {
     c
 }
 
-/// `EffectsHolder::GetEffectsFlags` (0x00A64740): with no effects, a creature answers its base, the appearance's
-/// DefaultEffectFlags (vslot 0xC at 0x00A64749, 0x006A9000).
-#[test]
-fn get_effects_flags_0x00a64740_no_effects_is_the_appearance_base() {
-    let mut world = World::default();
-    let c = flagged_creature(&mut world, vec![]);
-    assert_eq!(
-        effects_flags(&world, Some(&default_flags(FLAG_DISABLE_INPUT)), c),
-        FLAG_DISABLE_INPUT
-    );
-}
-
 /// 0x006A901B: the record's +0xA0 is returned whole, unmasked: bits outside the known flags, the sign bit too, reach
 /// the caller, ORed with the effects'.
 #[test]
@@ -4473,38 +3912,6 @@ fn get_effects_flags_0x00a64740_ors_several_effects() {
     );
 }
 
-/// 0x00A64725: an effect whose invalid word (+0x48) is set adds nothing, though still listed; the base stays.
-#[test]
-fn get_effects_flags_0x00a64740_skips_an_invalid_effect() {
-    let mut world = World::default();
-    let c = flagged_creature(
-        &mut world,
-        vec![
-            flagged(1, FLAG_DISABLE_COMBAT, true),
-            flagged(2, FLAG_DISABLE_SKILLS, false),
-        ],
-    );
-    assert_eq!(effects_flags(&world, None, c), FLAG_DISABLE_SKILLS);
-    assert_eq!(
-        effects_flags(&world, Some(&default_flags(FLAG_DISABLE_INPUT)), c),
-        FLAG_DISABLE_SKILLS | FLAG_DISABLE_INPUT
-    );
-}
-
-/// `EffectList::GetEffectFlags` (0x00A646E0, 0 at 0x00A646E3): no effects, or only invalid ones, add nothing.
-#[test]
-fn get_effect_flags_0x00a646e0_empty_or_all_invalid_is_0() {
-    let mut world = World::default();
-    let c = flagged_creature(&mut world, vec![]);
-    assert_eq!(effects_flags(&world, None, c), 0);
-    world.get_mut(c).unwrap().effects = vec![
-        flagged(1, FLAG_DISABLE_COMBAT, true),
-        flagged(2, FLAG_DISABLE_SKILLS, true),
-    ]
-    .into();
-    assert_eq!(effects_flags(&world, None, c), 0);
-}
-
 /// A holder that is no creature has a base of 0, whatever its appearance row holds: its valid effects' flags alone.
 #[test]
 fn get_effects_flags_0x00a64740_a_placeable_has_no_base() {
@@ -4522,34 +3929,6 @@ fn get_effects_flags_0x00a64740_a_placeable_has_no_base() {
         effects_flags(&world, Some(&default_flags(FLAG_DISABLE_INPUT)), p),
         FLAG_DISABLE_TALENTS
     );
-}
-
-/// An object that is not there answers 0.
-#[test]
-fn get_effects_flags_0x00a64740_no_object_is_0() {
-    let world = World::default();
-    assert_eq!(
-        effects_flags(&world, Some(&default_flags(FLAG_DISABLE_INPUT)), OBJECT_INVALID),
-        0
-    );
-}
-
-/// The effect counter a save keeps is the id the next effect takes; a load puts it back, so new effects number on from the
-/// restored ones (SavegameEffectStartingID 16626).
-#[test]
-fn the_effect_counter_is_kept_across_a_save() {
-    let mut world = World::default();
-    assert_eq!(effect_counter(&world), 1);
-    let first = Functions::new(&mut world).new_effect(1014, 77).id;
-    let second = Functions::new(&mut world).new_effect(1014, 77).id;
-    assert_eq!((first, second), (1, 2));
-    assert_eq!(effect_counter(&world), 3);
-    let mut loaded = World::default();
-    restore_effect_counter(&mut loaded, 3);
-    assert_eq!(Functions::new(&mut loaded).new_effect(1014, 77).id, 3);
-    // A save with no counter (0) numbers from 1.
-    restore_effect_counter(&mut loaded, 0);
-    assert_eq!(Functions::new(&mut loaded).new_effect(1014, 77).id, 1);
 }
 
 /// The revive branch of the health handler (0x006BC586): the hard clear of the commands (the static ExecuteEffect stays),
@@ -4681,24 +4060,6 @@ fn sweep_collision_drops_the_projectiles_own_target_from_the_creatures_it_passes
     }
 }
 
-/// A sync effect refused for its partner's distance ends the partner's effects of its ability and creator, not the creator's
-/// (`EffectsManager::ApplyEffect` 0x007A0E30 at 0x007A1096, the object of `SyncPartner`): the spider's OVERWHELMING too far
-/// from its prey takes the prey's OVERWHELMED off.
-#[test]
-fn a_sync_effect_refused_for_distance_ends_its_partners_effect_of_the_ability() {
-    let mut world = World::default();
-    let spider = creature(&mut world, "keeper");
-    let hero = creature(&mut world, "keeper");
-    world.get_mut(hero).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
-    apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
-    assert!(world.get(hero).unwrap().effects.iter().any(|e| e.kind == 1042));
-    world.get_mut(hero).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
-    apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
-    assert!(effect_on(&world, hero).is_empty());
-    // The refused OVERWHELMING does not hold: listed invalid until the spider's next age.
-    assert!(world.get(spider).unwrap().effects.iter().all(|e| e.invalid));
-}
-
 /// `Functions::remove_effect` (`EndEffect` 0x007A0A90) on the holder's effect `id`, the handler scripts on: what they printed.
 fn remove_logged(world: &mut World, holder: u32, id: i32) -> Vec<String> {
     let mut scripts = table();
@@ -4827,25 +4188,6 @@ fn init_handler_tables_0x007a1820_the_deaths_handlers_raise_both_events() {
     assert_eq!(log.first(), Some(&EVENT_REMOVE.to_string()), "{log:?}");
 }
 
-/// Types 9 and 11 share `ApplyMovementRate` (0x007A0610, stored at 0x007A18E7 and 0x007A18F7) and `RemoveMovementRate`
-/// (0x007A0690, at 0x007A18F2 and 0x007A18FD): the rate is the product of the engine floats 1 over both types, and the removal
-/// of either recomputes it without that one.
-#[test]
-fn init_handler_tables_0x007a1820_movement_rate_types_share_one_product() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    let rate = |id: i32, kind: i32, f: f32| {
-        let mut e = held(kind, DURATION_PERMANENT, 0, c, id);
-        e.engine.floats = vec![0.0, f];
-        e
-    };
-    Functions::new(&mut world).hold_effect(c, rate(1, 9, 0.5));
-    Functions::new(&mut world).hold_effect(c, rate(2, 11, 0.25));
-    assert_eq!(world.get(c).unwrap().creature.speed_multiplier, Some(0.125));
-    Functions::new(&mut world).remove_effect(c, 1);
-    assert_eq!(world.get(c).unwrap().creature.speed_multiplier, Some(0.25));
-}
-
 /// `EffectsManager::AddEffect` (0x007A1920): a death-duration effect (6, 0x007A1978) given to a holder that lists a valid one
 /// (`CollectMatchingEffects` 0x00A64950 at 0x007A19A3 found one) is not applied: no APPLY_EFFECT, marked invalid (0x007A19F0),
 /// and listed all the same (0x007A19FA).
@@ -4884,27 +4226,6 @@ fn add_effect_0x007a1920_another_duration_is_applied_beside_a_death_effect() {
     let log = hold_logged(&mut world, c, held(1015, DURATION_PERMANENT, 0, c, 2), None);
     assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()));
     assert!(!world.get(c).unwrap().effects[1].invalid);
-}
-
-/// Every effect given is listed (`EffectList::AddEffect` 0x00A64900 at 0x007A19FA), but one invalid as it is listed is not made
-/// the top animation effect (0x00A6492B); a valid one of the same priority is.
-#[test]
-fn add_effect_0x007a1920_an_effect_listed_invalid_is_not_made_the_top() {
-    let shown = |c: u32, id: i32, invalid: bool| EffectData {
-        priority: 50,
-        animation: 1,
-        invalid,
-        ..held(1014, DURATION_PERMANENT, 0, c, id)
-    };
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    hold_logged(&mut world, c, shown(c, 1, true), None);
-    let o = world.get(c).unwrap();
-    assert_eq!(o.effects.len(), 1);
-    assert!(super::animation::top_animation_effect(o).is_none());
-    hold_logged(&mut world, c, shown(c, 2, false), None);
-    let o = world.get(c).unwrap();
-    assert_eq!(super::animation::top_animation_effect(o).map(|e| e.id), Some(2));
 }
 
 /// After the listing the holder's slot 0x34 runs (0x007A1A06, `CCCreature::MarkEffectsDirty` 0x0069EB30), for an effect the
@@ -4998,29 +4319,6 @@ fn apply_effect_0x007a0e30_an_invalid_effect_is_applied_in_no_part() {
     assert!(log.is_empty(), "{log:?}");
     assert!(world.get(c).unwrap().effects[0].invalid);
     assert!(!execute_effect_queued(&world, c));
-}
-
-/// A row with CameraFollow (`CRules::GetBool` at 0x007A0EAA) puts the holder's id on the explore camera's follow list
-/// (`SetObjectFollowed(id, true)` at 0x007A0ED7) and sets the effect's flag 3 (0x007A0EE3), before the handler dispatch, so a
-/// type with a handler (alpha, 10) does it too. The removal of the effect with flag 3 takes every entry of the holder off
-/// (0x007A0928).
-#[test]
-fn apply_effect_0x007a0e30_camera_follow_puts_the_holder_on_the_follow_list() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    hold_logged(
-        &mut world,
-        c,
-        held(1014, DURATION_PERMANENT, 0, c, 1),
-        Some(&FOLLOW_ROWS),
-    );
-    assert_eq!(world.interface.camera_followed, [c]);
-    assert_eq!(world.get(c).unwrap().effects[0].marks.get(3), Some(&1));
-    hold_logged(&mut world, c, held(10, DURATION_PERMANENT, 0, c, 2), Some(&FOLLOW_ROWS));
-    assert_eq!(world.interface.camera_followed, [c, c]);
-    assert_eq!(world.get(c).unwrap().effects[1].marks.get(3), Some(&1));
-    Functions::new(&mut world).remove_effect(c, 1);
-    assert!(world.interface.camera_followed.is_empty());
 }
 
 /// `CameraControllerBase::SetObjectFollowed` (0x007EED00) with follow set: `push_back` (CALL 0x00698C30 at 0x007EED0F), the
@@ -5133,42 +4431,6 @@ fn apply_effect_0x007a0e30_a_handled_type_is_applied_by_its_handler_alone() {
     assert!(!world.get(c).unwrap().effects[0].invalid);
 }
 
-/// Within the ability's Distance and a metre (3.0 m against 2.1 + 1.0, the compare at 0x007A1089), and not outranked, a sync
-/// effect is not refused: its APPLY_EFFECT is raised (0x007A110F) and it holds.
-#[test]
-fn apply_effect_0x007a0e30_a_sync_effect_within_distance_and_a_metre_is_applied() {
-    let mut world = World::default();
-    let spider = creature(&mut world, "keeper");
-    let hero = creature(&mut world, "keeper");
-    world.get_mut(hero).unwrap().position = Vec3::new(0.0, 3.0, 0.0);
-    let log = apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
-    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()), "{log:?}");
-    assert!(
-        world
-            .get(hero)
-            .unwrap()
-            .effects
-            .iter()
-            .any(|e| e.kind == 1042 && !e.invalid)
-    );
-}
-
-/// `RaiseApplyEffect` (0x007A110F) is called for a valid effect of a type without a handler whatever the events byte, and
-/// runs the script only while it is on (0x0079FEB2): applied again with the events off, no APPLY_EFFECT; with them on, one.
-#[test]
-fn apply_effect_0x007a0e30_raises_apply_effect_only_while_the_events_are_on() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    let log = hold_logged(&mut world, c, held(1014, DURATION_PERMANENT, 0, c, 1), None);
-    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()));
-    assert!(apply_all_logged(&mut world, c, false).is_empty());
-    assert_eq!(
-        apply_all_logged(&mut world, c, true).first(),
-        Some(&EVENT_APPLY.to_string())
-    );
-    assert!(!world.get(c).unwrap().effects[0].invalid);
-}
-
 /// The upkeep sum after the raise (0x007A1114..0x007A11C9): the effect's own float 0 plus every listed upkeep effect's under
 /// another id, handed to the holder's slot 0x80. The script's refusal is not tested again first, so a refused effect counts;
 /// with the events off it is summed too, and an effect listed under its own id is not counted twice (0x007A119C).
@@ -5219,25 +4481,6 @@ fn apply_effect_0x007a0e30_a_sync_refused_upkeep_effect_leaves_the_upkeep_cost()
     let o = world.get(c).unwrap();
     assert!(o.effects.iter().find(|e| e.id == 2).unwrap().invalid);
     assert_eq!(o.creature.ability_upkeep_cost, 7.0);
-}
-
-/// A valid effect of a type without a handler goes to the holder's slot 0x1C (0x007A129E), which queues its ExecuteEffect;
-/// one its script left invalid answers 3 at 0x007A1264 and is not queued.
-#[test]
-fn apply_effect_0x007a0e30_queues_a_valid_effect_and_not_one_its_script_refused() {
-    let shown = |c: u32| EffectData {
-        priority: 50,
-        animation: 148,
-        ..held(1014, DURATION_PERMANENT, 0, c, 1)
-    };
-    let mut world = World::default();
-    let keeper = creature(&mut world, "keeper");
-    hold_logged(&mut world, keeper, shown(keeper), None);
-    assert!(execute_effect_queued(&world, keeper));
-    let rejecter = creature(&mut world, "rejecter");
-    hold_logged(&mut world, rejecter, shown(rejecter), None);
-    assert!(world.get(rejecter).unwrap().effects[0].invalid);
-    assert!(!execute_effect_queued(&world, rejecter));
 }
 
 /// A listed sync effect that is its holder's top effect, applied again (`ApplyAllEffects`), is compared with itself: the top's
@@ -5423,29 +4666,6 @@ fn a_selected_hero_stays_selected_until_the_death_event_is_raised() {
     assert_eq!(world.physics_released, [hero]);
 }
 
-/// A movement rate effect sets its holder's speed multiplier to the product of the valid movement rate (9) and debuff (11)
-/// effects' multipliers, and taking one off recomputes it without that one (`ApplyMovementRate` 0x007A0610,
-/// `RemoveMovementRate` 0x007A0690, `GetEffectFloatProduct` 0x0079F910): a haste and a slow cancel, and none left is 1.0.
-#[test]
-fn movement_rate_effects_multiply_into_the_speed_multiplier() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    let rate = |kind: i32, id: i32, factor: f32| {
-        let mut e = held(kind, DURATION_PERMANENT, 0, c, id);
-        e.engine.floats = vec![0.0, factor];
-        e
-    };
-    let speed = |w: &World| w.get(c).unwrap().creature.speed_multiplier;
-    Functions::new(&mut world).hold_effect(c, rate(9, 1, 1.5));
-    assert_eq!(speed(&world), Some(1.5));
-    Functions::new(&mut world).hold_effect(c, rate(11, 2, 0.5));
-    assert_eq!(speed(&world), Some(0.75));
-    Functions::new(&mut world).remove_effect(c, 1);
-    assert_eq!(speed(&world), Some(0.5));
-    Functions::new(&mut world).remove_effect(c, 2);
-    assert_eq!(speed(&world), Some(1.0));
-}
-
 /// Given a movement rate effect with factor f on a creature, the speed its controller wants is the table speed plus the
 /// catch-up, times f; with several, times their product; with one removed, times the product without it
 /// (`MovementController::GetSpeed` 0x00A63120 multiplies its +0xD4 in at 0x00A6319D; `CCCreature::SetMovementSpeedMultiplier`
@@ -5517,26 +4737,6 @@ fn a_placeables_movement_rate_slot_ignores_the_rate() {
     }
 }
 
-/// Alpha effects scale the holder's fade the same way (`ApplyAlpha` 0x007A06F0, `RemoveAlpha` 0x0079FA30), and an invalid one
-/// no longer counts.
-#[test]
-fn alpha_effects_multiply_into_the_fade_scale() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    let alpha = |id: i32, factor: f32| {
-        let mut e = held(10, DURATION_PERMANENT, 0, c, id);
-        e.engine.floats = vec![0.0, factor];
-        e
-    };
-    Functions::new(&mut world).hold_effect(c, alpha(1, 0.5));
-    Functions::new(&mut world).hold_effect(c, alpha(2, 0.5));
-    assert_eq!(world.get(c).unwrap().fade_scale, 0.25);
-    Functions::new(&mut world).remove_effect(c, 2);
-    assert_eq!(world.get(c).unwrap().fade_scale, 0.5);
-    Functions::new(&mut world).remove_effect(c, 1);
-    assert_eq!(world.get(c).unwrap().fade_scale, 1.0);
-}
-
 /// `EffectsManager::ApplyCameraShake` (0x0079F308..0x0079F318): a temporary camera shake is handed to its holder's slot
 /// 0x48 (`CCObject::ApplyCameraShake` 0x00695FE0) with the effect itself: the host's queue gets the holder and the
 /// effect, its length and floats as applied.
@@ -5569,35 +4769,6 @@ fn apply_camera_shake_0x0079f300_a_temporary_shake_stays_valid_and_listed() {
     assert_eq!(effects.len(), 1);
     assert_eq!(effects[0].id, 2);
     assert!(!effects[0].invalid);
-}
-
-/// `ApplyCameraShake` (JNZ 0x0079F30C) answers 1 for a shake of any duration type but temporary, so the apply marks it
-/// invalid (`EffectsManager::AddEffect` 0x007A1920) and lists it all the same.
-#[test]
-fn apply_camera_shake_0x0079f300_a_shake_not_temporary_is_listed_invalid() {
-    for duration_type in [DURATION_PERMANENT, DURATION_INSTANT] {
-        let mut world = World::default();
-        let c = creature(&mut world, "");
-        Functions::new(&mut world).hold_effect(c, held(super::manager::TYPE_CAMERA_SHAKE, duration_type, 0, c, 1));
-        let effects = &world.get(c).unwrap().effects;
-        assert_eq!(effects.len(), 1, "duration type {duration_type}");
-        assert!(effects[0].invalid, "duration type {duration_type}");
-    }
-}
-
-/// `ApplyCameraShake` (JNZ 0x0079F30C to 0x0079F31F): a shake that is not temporary never reaches the holder's slot 0x48,
-/// so no shake starts.
-#[test]
-fn apply_camera_shake_0x0079f300_a_shake_not_temporary_starts_no_shake() {
-    for duration_type in [DURATION_PERMANENT, DURATION_INSTANT] {
-        let mut world = World::default();
-        let c = creature(&mut world, "");
-        let mut shake = held(super::manager::TYPE_CAMERA_SHAKE, duration_type, 0, c, 1);
-        shake.duration = 1.0;
-        shake.floats = vec![1.0, 1.0, 1.0, 1.0];
-        Functions::new(&mut world).hold_effect(c, shake);
-        assert!(world.camera_shakes.is_empty(), "duration type {duration_type}");
-    }
 }
 
 /// The manager's walk takes the effects that pass every matcher, and the empty filter all of them (`MatchesAll` 0x00A64770);
@@ -5921,30 +5092,6 @@ fn a_removed_effect_with_its_flag_3_takes_its_holder_off_the_camera_follow() {
     assert!(world.interface.camera_followed.is_empty());
 }
 
-/// `SEffectsHolder::ApplyAllEffects` (0x007A17D0) with 0 (every caller: 0x0069AA02, 0x006978FE, 0x006BE0AF) applies a scripted
-/// effect again without its APPLY_EFFECT (`RaiseApplyEffect` 0x0079FEB2 tests the events byte); with 1 the event is raised.
-#[test]
-fn applying_all_effects_again_raises_no_apply_effect_with_the_events_off() {
-    let mut world = World::default();
-    let keeper = creature(&mut world, "keeper");
-    assert!(
-        !apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0).is_empty(),
-        "the first apply raises it"
-    );
-    let mut scripts = table();
-    let mut f = Functions::new(&mut world);
-    f.scripts = Some(&mut scripts);
-    super::apply::apply_all_effects(&mut f, keeper, false);
-    assert!(f.log.is_empty(), "{:?}", f.log);
-    super::apply::apply_all_effects(&mut f, keeper, true);
-    assert!(!f.log.is_empty(), "the events on raise it again");
-    assert_eq!(
-        f.world.get(keeper).unwrap().effects.len(),
-        1,
-        "the list is the same one"
-    );
-}
-
 /// `SEffectsHolder::ApplyAllEffects` (0x007A17D0) hands the holder to `EffectsManager::ApplyAllEffects` (PUSH ESI at 0x007A17E3,
 /// CALL 0x007A1650 at 0x007A17E6): every effect it lists is applied again, each one's visual started (0x0079FC10), with the
 /// events byte its argument 0 (0x007A17E0) so no APPLY_EFFECT is raised.
@@ -6090,21 +5237,6 @@ fn a_visual_stopped_by_remove_all_effects_starts_again_at_the_next_apply_all_and
     assert!(!world.get(c).unwrap().effects[0].visual_stopped);
     world.applied_visuals.clear();
     super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
-    assert!(world.applied_visuals.is_empty());
-}
-
-/// 0x007A00BC: an innate visual effect (duration type 5, type 4) is not made while the holder's top effect is a death.
-#[test]
-fn an_innate_visual_is_not_made_again_under_a_death() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
-    crust.visual_stopped = true;
-    crust.ints = vec![77];
-    let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 2);
-    world.get_mut(c).unwrap().effects = vec![crust, death].into();
-    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
-    assert!(world.get(c).unwrap().effects[0].visual_stopped);
     assert!(world.applied_visuals.is_empty());
 }
 
@@ -6277,22 +5409,6 @@ fn set_active_stops_the_visuals_of_a_deactivated_holder_and_resumes_them() {
     assert_eq!(world.applied_visuals, started);
 }
 
-/// `EffectsManager::IsVisualUnstarted` (0x0079F330): an effect with no visual (+0x74 -1, 0x0079F33B) is not held back, so an
-/// INSTANT one is dropped at its holder's first age; a permanent one beside it stays.
-#[test]
-fn is_visual_unstarted_0x0079f330_an_instant_effect_without_a_visual_is_dropped_at_its_first_age() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    world.get_mut(c).unwrap().effects = vec![
-        held(1014, DURATION_INSTANT, 0, c, 1),
-        held(1014, DURATION_PERMANENT, 0, c, 2),
-    ]
-    .into();
-    expire(&mut world);
-    let ids: Vec<i32> = world.get(c).unwrap().effects.iter().map(|e| e.id).collect();
-    assert_eq!(ids, [2]);
-}
-
 /// `EffectsManager::IsVisualUnstarted` (0x0079F330): a visual made (its row in engine int 2) whose handle the manager no
 /// longer finds (Find answers 0, 0x0079F34C) answers false: the INSTANT effect is not held back and goes at that age.
 #[test]
@@ -6360,28 +5476,6 @@ fn add_elapsed_0x0079f2a0_an_effect_ends_when_the_elapsed_time_reaches_the_durat
     world.now = 9.0;
     expire(&mut world);
     assert!(world.get(past).unwrap().effects.is_empty());
-}
-
-/// `ApplyEffect` is not the effect's add: a timed effect's end is not set again (the age counts its time), and the death
-/// handler's dying (sub-action 51's DEATH) is not queued again, while its crust is stopped again (0x007A12E0's walk).
-#[test]
-fn applying_again_keeps_the_end_time_and_queues_no_second_dying() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    let mut timed = held(1014, DURATION_TEMPORARY, 0, c, 1);
-    timed.ends = Some(5.0);
-    let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 2);
-    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 3);
-    crust.ints = vec![77];
-    // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0), so the death's walk has one to stop (0x007A0162).
-    crust.engine.ints = vec![0, 0, 77];
-    world.get_mut(c).unwrap().effects = vec![timed, death, crust].into();
-    world.now = 3.0;
-    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
-    let o = world.get(c).unwrap();
-    assert_eq!(o.effects[0].ends, Some(5.0));
-    assert!(o.effects[2].visual_stopped);
-    assert!(world.dying.is_empty());
 }
 
 /// A timed effect (duration type 2) with an animation is lengthened by its clip at each apply (0x007A0E30, +0x2C added to at 0x007A1203): its
@@ -6647,45 +5741,6 @@ fn set_equipped_items_effects_active_with_nothing_equipped_does_nothing() {
     assert!(!stopped(&world, c));
 }
 
-/// The host's form asks the same of each item, in slot order: `Remove` (slot 0x18) on a hide, `Apply` (slot 0x14) on a show, and
-/// done it does what the direct call does.
-#[test]
-fn request_equipped_items_effects_active_asks_each_items_holder_in_slot_order() {
-    let mut world = World::default();
-    let (c, a, b) = wearing_two(&mut world);
-    super::request_equipped_items_effects_active(&mut world, c, false);
-    assert_eq!(
-        world.effects_requests,
-        [(a, HolderEffects::Remove), (b, HolderEffects::Remove)]
-    );
-    drain(&mut world);
-    assert!(stopped(&world, a) && stopped(&world, b));
-    super::request_equipped_items_effects_active(&mut world, c, true);
-    assert_eq!(
-        world.effects_requests,
-        [(a, HolderEffects::Apply), (b, HolderEffects::Apply)]
-    );
-    drain(&mut world);
-    assert!(!stopped(&world, a) && !stopped(&world, b));
-}
-
-/// The requests are done in the order asked: a hide and a show asked together leave the effects shown.
-#[test]
-fn effect_requests_are_done_in_the_order_asked() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    hold_visual(&mut world, c, 1);
-    super::set_effects_active(&mut world, c, false);
-    super::set_effects_active(&mut world, c, true);
-    assert_eq!(
-        world.effects_requests,
-        [(c, HolderEffects::Remove), (c, HolderEffects::Apply)]
-    );
-    drain(&mut world);
-    assert!(!stopped(&world, c));
-    assert!(world.effects_requests.is_empty());
-}
-
 /// Looping animation rows for `ReplayEffectAnimation`: the Animations table's `Type` bit 0 (worksheet 0, `AnimTypeHasFlag`
 /// 0x005CA610).
 const LOOPS: crate::test_support::Tables = crate::test_support::Tables {
@@ -6730,29 +5785,6 @@ fn execute_effects(world: &World, object: u32) -> usize {
         .chain(o.commands.iter())
         .filter(|x| x.kind == EXECUTE_EFFECT)
         .count()
-}
-
-/// `CCObject::ResumeEffects` (0x006978F0): slot 0x14 with 0 (PUSH 0x0 at 0x006978FC, `ApplyAllEffects` 0x007A17D0, CALL at
-/// 0x006978FE) applies the effects again with the events off. A scripted effect raises no APPLY_EFFECT, and a visual stopped
-/// by the deactivation (`StopAllEffectVisuals` 0x007A0750) is made again.
-#[test]
-fn resume_effects_0x006978f0_applies_the_effects_again_with_the_events_off() {
-    let mut world = World::default();
-    let keeper = creature(&mut world, "keeper");
-    assert!(!apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0).is_empty());
-    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, keeper, SECOND_ID);
-    vfx.ints = vec![VISUAL_ROW];
-    Functions::new(&mut world).hold_effect(keeper, vfx);
-    super::apply::stop_all_effect_visuals(&mut world, keeper);
-    world.applied_visuals.clear();
-    super::request_resume_effects(&mut world, keeper);
-    let mut scripts = table();
-    let mut f = Functions::new(&mut world);
-    f.scripts = Some(&mut scripts);
-    super::apply_requested_effects(&mut f);
-    assert!(f.log.is_empty(), "no APPLY_EFFECT: {:?}", f.log);
-    assert_eq!(f.world.applied_visuals, [(keeper, SECOND_ID, VISUAL_ROW)]);
-    assert_eq!(f.world.get(keeper).unwrap().effects.len(), 2);
 }
 
 /// `CCObject::ResumeEffects` (0x006978F0) calls `ReplayEffectAnimation` with playPause 0 (PUSH 0x0 at 0x00697900): with no top
@@ -7181,21 +6213,6 @@ fn get_visual_params_tint_is_vector_3_with_w_one_when_int_4_is_set() {
     assert_eq!(with(1).visual_tint(), Some([r, g, b, 1.0]));
     assert_eq!(with(0).visual_tint(), None);
     assert_eq!(EffectData::default().visual_tint(), None);
-}
-
-/// `EffectsManager::RemoveEffect` (0x007A08E0) with the type-4 handler `RemoveVisualEffect` (0x007A0150): the picture of an effect
-/// taken off is stopped, and the host is handed that stop at the removal, not left to find it gone.
-#[test]
-fn remove_effect_0x007a08e0_hands_the_host_the_pictures_stop() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
-    vfx.ints = vec![VISUAL_ROW];
-    Functions::new(&mut world).hold_effect(c, vfx);
-    assert_eq!(world.applied_visuals, [(c, 1, VISUAL_ROW)]);
-    assert!(world.pictures.stops.is_empty());
-    Functions::new(&mut world).remove_effect(c, 1);
-    assert_eq!(world.pictures.stops, [(c, 1, false)]);
 }
 
 /// `RemoveVisualEffect` (0x007A0150): a visual made (+0x74 not -1) has its picture removed (slot 0x44, 0x007A0176) and its handle put
@@ -8069,24 +7086,6 @@ fn select_top_effect_visual_0x0079f7a0_no_candidate_chooses_nothing() {
     assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), true), None);
 }
 
-/// 0x0079F85F..0x0079F8EF: the choice reads the list and changes nothing on it.
-#[test]
-fn select_top_effect_visual_0x0079f7a0_leaves_the_list_as_it_was() {
-    let mut world = World::default();
-    let data = priorities(&[(5, 500), (6, 600)]);
-    let mut invalid = top_candidate(3, 6);
-    invalid.invalid = true;
-    let c = listing(
-        &mut world,
-        vec![top_candidate(FIRST_ID, 5), top_candidate(SECOND_ID, 6), invalid],
-    );
-    let before = world.get(c).unwrap().effects.clone();
-    let given = listed_effect(&world, c, SECOND_ID);
-    select_top_effect_visual(&data, &world, c, Some(&given), false);
-    select_top_effect_visual(&data, &world, c, Some(&given), true);
-    assert_eq!(world.get(c).unwrap().effects, before);
-}
-
 /// `RemoveVisualEffect` (0x007A0150) puts the handle to -1 (0x007A017E), then chooses with the flag clear (0x007A0185): the
 /// effect whose visual was taken off is passed over and the next highest with its visual is chosen; a later choice not
 /// passing over it is blocked by it, still listed with no visual.
@@ -8466,71 +7465,6 @@ fn s_effects_holder_create_visual_0x00697830_makes_the_object_the_owner() {
     assert_eq!(e.owner, Some(c));
     assert!(e.is_of(c));
     assert!(!e.is_of(area));
-}
-
-/// `EffectsManager::EndEffect` (0x007A0A90) answers 3 on a holder whose immediate byte (+5) is clear (the test at 0x007A0AC1),
-/// so the walk of `RemoveMatchingEffects` (0x007A0C90) takes nothing off the list: an effect a script removes outside its
-/// holder's update is invalid from then on and stays listed until that holder's next update drops it (`AgeEffect` 0x007A0B10,
-/// the answer 1 for +0x48 == 1). Meanwhile the scripts' queries pass over it (`CollectMatchingEffects` 0x00A64950 with
-/// includeInvalid 0, `EffectList::GetEffectFlags` 0x00A646E0), and the list's top animation effect, which only the list's
-/// own removal finds again (`EffectList::RemoveEffect` 0x00A64840), is still the ended one.
-#[test]
-fn end_effect_0x007a0a90_an_effect_a_script_removes_owns_the_animation_until_the_holders_next_update() {
-    use crate::scripting::commands::names::GET_EFFECTS_FLAGS;
-    const LOW: i32 = 1;
-    const TOP: i32 = 2;
-    let mut world = World::default();
-    let keeper = creature(&mut world, "keeper");
-    let animated = |id: i32, priority: i32, flags: i32| EffectData {
-        animation: 148,
-        priority,
-        flags,
-        ..held(TYPE_DAMAGE, DURATION_PERMANENT, 0, keeper, id)
-    };
-    world.get_mut(keeper).unwrap().effects = vec![
-        animated(LOW, 5, FLAG_DISABLE_SKILLS),
-        animated(TOP, 9, FLAG_DISABLE_COMBAT),
-    ]
-    .into();
-    let owner = |w: &World| animation::top_animation_effect(w.get(keeper).unwrap()).map(|e| e.id);
-    let seen = |w: &mut World| collected(w, keeper, 0, 0, OBJECT_INVALID, 0, -1);
-    let flags = |w: &mut World| call(w, keeper, GET_EFFECTS_FLAGS, &[O(keeper)]);
-    assert_eq!(owner(&world), Some(TOP));
-    assert_eq!(seen(&mut world), [LOW, TOP]);
-    // RemoveEffect(keeper, the top effect), from a script: its REMOVE_EFFECT runs.
-    let handle = Value::Engine(Engine {
-        kind: EFFECT,
-        id: world.keep(EngineData::Effect(EffectData {
-            id: TOP,
-            ..EffectData::default()
-        })),
-    });
-    let log = run_with(
-        &mut world,
-        keeper,
-        vec![
-            Op::Const(handle),
-            Op::Const(Value::Object(keeper)),
-            Op::Action {
-                command: REMOVE_EFFECT,
-                args: 2,
-            },
-            Op::Retn,
-        ],
-    );
-    assert_eq!(log[0], EVENT_REMOVE.to_string());
-    // Between the removal and the holder's update: no script sees it, and it still owns the animation.
-    assert_eq!(seen(&mut world), [LOW]);
-    assert_eq!(flags(&mut world), [I(FLAG_DISABLE_SKILLS)]);
-    assert_eq!(
-        owner(&world),
-        Some(TOP),
-        "the top is found again only when the list drops the effect"
-    );
-    // The holder's update drops it, silently, and the top is found again.
-    assert!(expire(&mut world).is_empty(), "no second REMOVE_EFFECT");
-    assert_eq!(listed_ids(&world, keeper), [LOW]);
-    assert_eq!(owner(&world), Some(LOW));
 }
 
 /// `EffectsManager::Update` (0x007A1500) walks the holder's list with no matcher and `AgeEffect` (0x007A0B10) does all of one

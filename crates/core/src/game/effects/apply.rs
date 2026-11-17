@@ -1225,7 +1225,7 @@ pub(crate) fn remove_effect_by_id(f: &mut Functions<'_>, holder: u32, id: i32) {
 
 #[cfg(test)]
 mod tests {
-    use crate::game::effects::{DURATION_DEATH, DURATION_PERMANENT, TYPE_DEATH};
+    use crate::game::effects::DURATION_PERMANENT;
     use crate::math::Vec3;
     use crate::scripting::commands::Functions;
     use crate::test_support::{creature, world};
@@ -1271,24 +1271,6 @@ mod tests {
         (e.priority, e.animation, e.flags)
     }
 
-    /// `ReadEffectRow` (0x00A650C0): the row's Priority (hash 0x76E5BBCB, CALL at 0x00A650F5) into +0x38, for a type of 12 and up.
-    #[test]
-    fn read_effect_row_0x00a650c0_reads_the_priority() {
-        assert_eq!(read_row(1200).0, 1201);
-    }
-
-    /// The row's Animation (hash 0x43C8D895, CALL at 0x00A6510B) into +0x34.
-    #[test]
-    fn read_effect_row_0x00a650c0_reads_the_animation() {
-        assert_eq!(read_row(1200).1, 1202);
-    }
-
-    /// The row's Flags (hash 0xD97C90C5, CALL at 0x00A65121) into +0x3C.
-    #[test]
-    fn read_effect_row_0x00a650c0_reads_the_flags() {
-        assert_eq!(read_row(1200).2, 1203);
-    }
-
     /// `CMP EAX, 0xC; JL` at 0x00A650DF: a type of 11 and below (signed: a negative one too) reads no row, though the table has
     /// one, and keeps the constructor's 0s; 12, the first above the natives, reads its own.
     #[test]
@@ -1309,13 +1291,6 @@ mod tests {
             read_row(NO_ANIMATION_ROW),
             (NO_ANIMATION_ROW + 1, 0, NO_ANIMATION_ROW + 3)
         );
-    }
-
-    /// The row is the effect's own type (+0x24, pushed at 0x00A650F2, 0x00A65108, 0x00A6511E): two types, two rows.
-    #[test]
-    fn read_effect_row_0x00a650c0_reads_the_effects_own_row() {
-        assert_eq!(read_row(1200), (1201, 1202, 1203));
-        assert_eq!(read_row(1500), (1501, 1502, 1503));
     }
 
     /// A world with two living creatures in its area.
@@ -1339,17 +1314,6 @@ mod tests {
         id
     }
 
-    /// `SEffectsHolder::AddEffect` (0x007A1A20) hands the holder (PUSH ECX at 0x007A1A2E) and its effect to the manager's
-    /// AddEffect (0x007A1920): a valid effect is listed on that holder, held, and on no other.
-    #[test]
-    fn add_effect_lists_a_valid_effect_on_its_own_holder() {
-        let (mut w, a, b) = two();
-        let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
-        let listed: Vec<(i32, bool)> = w.get(a).unwrap().effects.iter().map(|e| (e.id, e.invalid)).collect();
-        assert_eq!(listed, [(id, false)]);
-        assert!(w.get(b).unwrap().effects.is_empty());
-    }
-
     /// The manager applies before it lists (0x007A1920 calls ApplyEffect 0x007A0E30, then adds): an effect the apply refuses
     /// (type 0, 0x007A0E58) is listed all the same, marked invalid.
     #[test]
@@ -1358,32 +1322,6 @@ mod tests {
         add(&mut w, a, 0, DURATION_PERMANENT);
         let listed: Vec<(i32, bool)> = w.get(a).unwrap().effects.iter().map(|e| (e.kind, e.invalid)).collect();
         assert_eq!(listed, [(0, true)]);
-    }
-
-    /// A death-duration effect (6) added while a valid one is held is listed invalid, not applied (0x007A1920); the first
-    /// stays valid.
-    #[test]
-    fn add_effect_lists_a_second_death_duration_effect_invalid() {
-        let (mut w, a, _) = two();
-        add(&mut w, a, SCRIPTED, DURATION_DEATH);
-        add(&mut w, a, SCRIPTED, DURATION_DEATH);
-        let invalid: Vec<bool> = w.get(a).unwrap().effects.iter().map(|e| e.invalid).collect();
-        assert_eq!(invalid, [false, true]);
-    }
-
-    /// Its caller `ApplyDeathEffect` (0x007A1A40) reaches the manager's whole apply through it: the death effect (type 7,
-    /// duration type 6) is held valid and the creature is dying.
-    #[test]
-    fn add_effect_from_apply_death_effect_makes_the_creature_dying() {
-        let (mut w, a, _) = two();
-        Functions::new(&mut w).apply_death_effect(a);
-        let o = w.get(a).unwrap();
-        assert!(
-            o.effects
-                .iter()
-                .any(|e| e.kind == TYPE_DEATH && e.duration_type == DURATION_DEATH && !e.invalid)
-        );
-        assert!(w.dying.iter().any(|d| d.creature == a));
     }
 
     /// `RemoveEffectById` (0x007A1740) of `id` on `holder`: the log of the removal.
@@ -1401,33 +1339,6 @@ mod tests {
             .iter()
             .map(|e| (e.id, e.invalid))
             .collect()
-    }
-
-    /// `EffectsManager::ApplyEffect` (0x007A0E30) asks the holder's slot 27 (+0x6C: `CCObject::IsActive` 0x00699FA0 for an
-    /// object, the active byte +0x2C5 set and no deactivation pending +0x421) before a type's handler and, where it answers
-    /// no, runs nothing and answers 0: an engine-type effect applied to an inactive holder is listed, valid, and does nothing
-    /// until the holder's effects are applied again (`ApplyAllEffects` 0x007A17D0, as its activation's `ResumeEffects` does).
-    #[test]
-    fn apply_effect_0x007a0e30_an_engine_type_on_an_inactive_holder_does_nothing_until_its_effects_are_applied_again() {
-        const ALPHA: i32 = 10;
-        const HALF: f32 = 0.5;
-        let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
-        let (mut w, a, _) = two();
-        let fade = w.get(a).unwrap().fade_scale;
-        w.get_mut(a).unwrap().active = false;
-        let mut f = Functions::new(&mut w);
-        let mut e = f.new_effect(ALPHA, a);
-        e.duration_type = DURATION_PERMANENT;
-        e.engine.floats = vec![0.0, HALF];
-        let id = e.id;
-        f.hold_effect(a, e);
-        assert_eq!(listed(&w, a), [(id, false)], "listed and valid");
-        assert!(near(w.get(a).unwrap().fade_scale, fade), "its handler did not run");
-        // Made active again, its effects applied again: the handler runs.
-        w.get_mut(a).unwrap().active = true;
-        super::apply_all_effects(&mut Functions::new(&mut w), a, false);
-        assert!(near(w.get(a).unwrap().fade_scale, fade * HALF));
-        assert_eq!(listed(&w, a), [(id, false)]);
     }
 
     /// `IdIs` (0x006517B0) with `EndEffect` (0x007A0A90): a timed effect of the id is ended, listed invalid until the holder's
