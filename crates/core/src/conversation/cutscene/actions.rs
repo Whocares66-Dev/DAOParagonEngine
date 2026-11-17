@@ -1,7 +1,7 @@
 //! `EC::Cutscene::Actor`'s actions: the kinds, and each action's rules.
 
 use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-use crate::conversation::cutscene::cut_player::find_actor_by_id;
+use crate::conversation::cutscene::actor_list::find_actor_by_id;
 use crate::math::Quat;
 use crate::math::Vec3;
 
@@ -117,13 +117,17 @@ pub fn action_speak_line_voice(text: u32, bank: &str, no_vo_in_game: bool) -> bo
 }
 
 /// Whether `ActionSpeakLine::Update` (0x007CF840) starts its line's voice at one run, `local` seconds into the action and `dt`
-/// since the actor's last run: only when `local < 0.001` (the double at 0x00B23130), `local - dt <= 0` (against the float zero at
-/// 0x00ADE210) and the cut is not seeking (the player's +0x118, tested at 0x007CF877..0x007CF8B1). A line first run later, or run
-/// while seeking, never sounds: the rest of the update only goes on with what is already begun. Once begun it is not begun again
-/// (the action's +0x48, tested at 0x007CF8B7 and set at 0x007CF8C5).
-pub fn speak_line_starts(local: f32, dt: f32, seeking: bool) -> bool {
-    f64::from(local) < 0.001 && local - dt <= 0.0 && !seeking
+/// since the actor's last run: only when `local < 0.001` (the double at 0x00B23130) and `local - dt <= 0` (against the float zero
+/// at 0x00ADE210); the player's +0x118 byte, tested at 0x007CF877..0x007CF8B1, is written by its constructors alone, as 0. A
+/// line first run later never sounds: the rest of the update only goes on with what is already begun. Once begun it is not
+/// begun again (the action's +0x48, tested at 0x007CF8B7 and set at 0x007CF8C5).
+pub fn speak_line_starts(local: f32, dt: f32) -> bool {
+    local < FIRST_RUN_WINDOW && local - dt <= 0.0
 }
+
+/// The seconds into an action within which a run is its first (the double 0.001 at 0x00B23130), for a spoken line, a face
+/// and a movie.
+const FIRST_RUN_WINDOW: f32 = 0.001;
 
 /// `EC::Cutscene::Actor::ActionSpeakLine::Update` (0x007CF840): the subtitle a line's first run ([`speak_line_starts`]) hands
 /// the cutscene's GUI (`GameModeCutscene::SetSubtitle` 0x00691FF0, CALL at 0x007CFA94), the line's string reference; a line
@@ -142,11 +146,11 @@ pub fn action_speak_line_update(text: u32) -> Option<u32> {
 
 /// Whether `ActionAnimateFace::Update` (0x007CE9A0) begins its face at one run: the same first-run window as
 /// [`speak_line_starts`], tested by the same three branches (`local` against the double at 0x00B23130 at 0x007CE9B3, `local - dt`
-/// against zero at 0x007CE9C8, the player's seeking byte +0x118 at 0x007CE9DA). A run outside it takes the seek path, which acts
-/// only in the player's state 5 (0x007CEA56), the scrub the player never enters here: so a face first run late, or while
-/// seeking, never plays and is never moved.
-pub fn animate_face_starts(local: f32, dt: f32, seeking: bool) -> bool {
-    speak_line_starts(local, dt, seeking)
+/// against zero at 0x007CE9C8, the player's +0x118 at 0x007CE9DA, never set). A run outside it takes the seek path, which acts
+/// only in the player's state 5 (0x007CEA56), the scrub the player never enters: so a face first run late never plays and is
+/// never moved.
+pub fn animate_face_starts(local: f32, dt: f32) -> bool {
+    speak_line_starts(local, dt)
 }
 
 /// `ActionJumpToPlace::OnBind` (0x007CD3C0): once per action after its actor is bound, the jump is made at once (`Update(0, 0)`) when
@@ -242,8 +246,8 @@ pub fn action_play_movie(movie: &str) -> String {
     }
 }
 
-/// What `ActionPlayMovie::Update` (0x007CE740) does in a step: nothing while the player seeks (state 5); the first step at or
-/// before `dt` into the action (`tLocal < 0.001` and `tLocal - dt <= 0`) starts the movie and the OnMovie ducking sound; once
+/// What `ActionPlayMovie::Update` (0x007CE740) does in a step (its state 5 branch, which does nothing, is never entered): the
+/// first step at or before `dt` into the action ([`speak_line_starts`]' window) starts the movie and the OnMovie ducking sound; once
 /// started, a step at or past the action's length (`stop - start <= tLocal`) stops it and goes no further; every other step
 /// moves the movie on to `tLocal`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,12 +259,9 @@ pub enum MovieStep {
     Advance,
 }
 
-pub fn movie_step(seeking: bool, started: bool, t_local: f32, dt: f32, length: f32) -> MovieStep {
-    if seeking {
-        return MovieStep::Nothing;
-    }
+pub fn movie_step(started: bool, t_local: f32, dt: f32, length: f32) -> MovieStep {
     if !started {
-        return if t_local < 0.001 && t_local - dt <= 0.0 {
+        return if speak_line_starts(t_local, dt) {
             MovieStep::StartAndAdvance
         } else {
             MovieStep::Advance
@@ -500,9 +501,8 @@ pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -
 mod tests {
     use super::*;
     use crate::conversation::cutscene::actor::live;
-    use crate::conversation::cutscene::cut_player::keep_created_actions;
-    use crate::conversation::cutscene::cut_player::step_times;
-    use crate::conversation::cutscene::cut_player::update_cut_movie;
+    use crate::conversation::cutscene::actor_list::keep_created_actions;
+    use crate::conversation::cutscene::actor_list::step_times;
     use crate::conversation::cutscene::player;
     use crate::conversation::cutscene::step;
     use crate::conversation::cutscene::tests_support::near_turn;
@@ -585,9 +585,9 @@ mod tests {
     #[test]
     fn action_speak_line_0x007dc0d0_a_lines_file_stop_is_no_step_time() {
         let made = |kind: ActionKind| (1.0, action_speak_line(kind as u8, 2.0));
-        let line = step_times([made(ActionKind::SpeakLine)], [], &[], 1.5, 3.0);
+        let line = step_times([made(ActionKind::SpeakLine)], [], 1.5, 3.0);
         assert_eq!(line, [3.0]);
-        let movie = step_times([made(ActionKind::PlayMovie)], [], &[], 1.5, 3.0);
+        let movie = step_times([made(ActionKind::PlayMovie)], [], 1.5, 3.0);
         assert_eq!(movie, [2.0, 3.0]);
     }
 
@@ -1032,66 +1032,53 @@ mod tests {
         assert_eq!(list, [Some(ActionKind::Sound as u8)]);
     }
 
-    /// `ActionPlayMovie::Update` 0x007CE740: while the player seeks (state 5, `JZ` at 0x007CE776) a run neither starts, stops
-    /// nor moves the movie on, started or not.
-    #[test]
-    fn play_movie_update_does_nothing_while_seeking() {
-        assert_eq!(movie_step(true, false, 0.0, 0.1, 5.0), MovieStep::Nothing);
-        assert_eq!(movie_step(true, true, 5.0, 0.1, 5.0), MovieStep::Nothing);
-        assert_eq!(movie_step(true, true, 2.0, 0.1, 5.0), MovieStep::Nothing);
-    }
-
     /// `ActionPlayMovie::Update` 0x007CE740: not started, the movie starts only where `tLocal < 0.001` (0x007CE795) and
     /// `tLocal - dt <= 0` (0x007CE7AA); out of that window the run only moves it on (0x007CE841 -> 0x007CE80D).
     #[test]
     fn play_movie_update_starts_only_in_its_first_run_window() {
-        assert_eq!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
-        assert_eq!(movie_step(false, false, 0.0005, 0.1, 5.0), MovieStep::StartAndAdvance);
+        assert_eq!(movie_step(false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
+        assert_eq!(movie_step(false, 0.0005, 0.1, 5.0), MovieStep::StartAndAdvance);
         assert_eq!(
-            movie_step(false, false, 0.0005, 0.0005, 5.0),
+            movie_step(false, 0.0005, 0.0005, 5.0),
             MovieStep::StartAndAdvance,
             "tLocal - dt == 0"
         );
         assert_eq!(
-            movie_step(false, false, 0.001, 0.1, 5.0),
+            movie_step(false, 0.001, 0.1, 5.0),
             MovieStep::Advance,
             "tLocal at 0.001"
         );
         assert_eq!(
-            movie_step(false, false, 0.0005, 0.0001, 5.0),
+            movie_step(false, 0.0005, 0.0001, 5.0),
             MovieStep::Advance,
             "tLocal - dt > 0"
         );
-        assert_eq!(movie_step(false, false, 2.0, 0.1, 5.0), MovieStep::Advance);
+        assert_eq!(movie_step(false, 2.0, 0.1, 5.0), MovieStep::Advance);
     }
 
     /// `ActionPlayMovie::Update` 0x007CE740: the run that starts the movie falls through to the advance (0x007CE809 ->
     /// 0x007CE80D), so it is moved on to `tLocal` in the same run, never only started.
     #[test]
     fn play_movie_update_start_also_advances() {
-        assert_ne!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::Start);
-        assert_eq!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
+        assert_ne!(movie_step(false, 0.0, 0.1, 5.0), MovieStep::Start);
+        assert_eq!(movie_step(false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
     }
 
     /// `ActionPlayMovie::Update` 0x007CE740: started, a run with `stop - start <= tLocal` (FCOMPP, `JP` not taken at
     /// 0x007CE85E) calls the action's Stop and returns without moving the movie on; exactly at the length stops it too.
     #[test]
     fn play_movie_update_stops_at_or_past_its_length() {
-        assert_eq!(movie_step(false, true, 5.0, 0.1, 5.0), MovieStep::Stop);
-        assert_eq!(movie_step(false, true, 6.0, 0.1, 5.0), MovieStep::Stop);
+        assert_eq!(movie_step(true, 5.0, 0.1, 5.0), MovieStep::Stop);
+        assert_eq!(movie_step(true, 6.0, 0.1, 5.0), MovieStep::Stop);
     }
 
     /// `ActionPlayMovie::Update` 0x007CE740: started, a run before its length moves the movie on (slot 0x24 at 0x007CE82C)
     /// and does not stop it, the start window not looked at again.
     #[test]
     fn play_movie_update_advances_before_its_length() {
-        assert_eq!(movie_step(false, true, 2.0, 0.1, 5.0), MovieStep::Advance);
-        assert_eq!(movie_step(false, true, 4.999, 0.1, 5.0), MovieStep::Advance);
-        assert_eq!(
-            movie_step(false, true, 0.0, 0.1, 5.0),
-            MovieStep::Advance,
-            "not started again"
-        );
+        assert_eq!(movie_step(true, 2.0, 0.1, 5.0), MovieStep::Advance);
+        assert_eq!(movie_step(true, 4.999, 0.1, 5.0), MovieStep::Advance);
+        assert_eq!(movie_step(true, 0.0, 0.1, 5.0), MovieStep::Advance, "not started again");
     }
 
     /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: a name with an extension has a '.', so `find('.')` is at least 0 and
@@ -1128,11 +1115,10 @@ mod tests {
     }
 
     /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20 clears the started byte (+0x44, 0x007DD031): an action that was just
-    /// made starts on its first run inside the window (`ActionPlayMovie::Update` 0x007CE740), unless the cut is seeking.
+    /// made starts on its first run inside the window (`ActionPlayMovie::Update` 0x007CE740).
     #[test]
     fn action_play_movie_0x007dcf20_begins_not_started() {
-        assert_eq!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
-        assert_eq!(movie_step(true, false, 0.0, 0.1, 5.0), MovieStep::Nothing);
+        assert_eq!(movie_step(false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
     }
 
     /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20 writes nothing to +0x8: a movie action keeps the file's stop as
@@ -1144,17 +1130,6 @@ mod tests {
             action_speak_line(ActionKind::SpeakLine as u8, 5.0),
             ACTION_SPEAK_LINE_STOP
         );
-    }
-
-    /// `CutscenePlayer::Update` (0x007E3D30): the cut's own movie always takes ".bik" (`operator+` at 0x007E424D), even where its
-    /// name holds a '.', unlike a movie action's ([`action_play_movie`]).
-    #[test]
-    fn update_0x007e3d30_appends_bik_to_the_cut_movie_whatever_its_name() {
-        let mut ending = false;
-        let mut world = crate::world::World::default();
-        update_cut_movie("intro.bik", &mut ending, &mut world);
-        assert_eq!(world.interface.movies, vec![format!("intro.bik{MOVIE_EXTENSION}")]);
-        assert_eq!(action_play_movie("intro.bik"), "intro.bik");
     }
 }
 
@@ -1169,8 +1144,8 @@ mod cutscene_tests {
     use crate::conversation::cutscene::actions::make_active_camera;
     use crate::conversation::cutscene::actions::speak_line_starts;
     use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-    use crate::conversation::cutscene::cut_player::HENCHMAN_TARGET;
-    use crate::conversation::cutscene::cut_player::actor_dependencies;
+    use crate::conversation::cutscene::actor_list::HENCHMAN_TARGET;
+    use crate::conversation::cutscene::actor_list::actor_dependencies;
     use crate::conversation::cutscene::tests_support::Act;
     use crate::conversation::cutscene::tests_support::BYSTANDER;
     use crate::conversation::cutscene::tests_support::HENCHMAN;
@@ -1190,25 +1165,21 @@ mod cutscene_tests {
     }
 
     /// ActionSpeakLine::Update 0x007CF840 (0x007CF877..0x007CF8B1): the voice starts only at a run within 0.001 s of the action's
-    /// start that follows one at or before it, and not while the cut seeks.
+    /// start that follows one at or before it.
     #[test]
     fn action_speak_line_update_starts_the_voice_only_at_its_first_moment() {
-        assert!(speak_line_starts(0.0, 0.033, false), "the run at the action's start");
-        assert!(speak_line_starts(0.0005, 0.033, false), "within 0.001 s of it");
-        assert!(!speak_line_starts(0.001, 0.033, false), "0.001 s in is too late");
+        assert!(speak_line_starts(0.0, 0.033), "the run at the action's start");
+        assert!(speak_line_starts(0.0005, 0.033), "within 0.001 s of it");
+        assert!(!speak_line_starts(0.001, 0.033), "0.001 s in is too late");
+        assert!(!speak_line_starts(0.2, 0.033), "a line first run later never sounds");
         assert!(
-            !speak_line_starts(0.2, 0.033, false),
-            "a line first run later never sounds"
-        );
-        assert!(
-            !speak_line_starts(0.0005, 0.0001, false),
+            !speak_line_starts(0.0005, 0.0001),
             "the run before was already inside the action"
         );
-        assert!(!speak_line_starts(0.0, 0.033, true), "while seeking it does not sound");
     }
 
     /// ActionAnimateFace::Update 0x007CE9A0 (0x007CE9B3, 0x007CE9C8, 0x007CE9DA): the face begins only at its first run, within
-    /// 0.001 s of the action's start after a run at or before it, and not while the cut seeks; any later run takes the seek path,
+    /// 0.001 s of the action's start after a run at or before it; any later run takes the seek path,
     /// which never acts (the player's state 5, 0x007CEA56), so a face first run late never plays.
     #[test]
     fn action_animate_face_update_begins_the_face_only_at_its_first_run() {
@@ -1220,16 +1191,12 @@ mod cutscene_tests {
         const INSIDE: f32 = 0.0005;
         /// Fixture: a step shorter than `INSIDE`, so the run before was inside the action too.
         const SHORT: f32 = 0.0001;
-        assert!(animate_face_starts(0.0, FRAME, false), "the run at the action's start");
+        assert!(animate_face_starts(0.0, FRAME), "the run at the action's start");
+        assert!(!animate_face_starts(LATE, FRAME), "a face first run later never plays");
         assert!(
-            !animate_face_starts(LATE, FRAME, false),
-            "a face first run later never plays"
-        );
-        assert!(
-            !animate_face_starts(INSIDE, SHORT, false),
+            !animate_face_starts(INSIDE, SHORT),
             "the run before was already inside it"
         );
-        assert!(!animate_face_starts(0.0, FRAME, true), "not while seeking");
     }
 
     /// ActionAnimateFace::Update 0x007CE9A0: the window's edges. `local` is held as a float and compared as a double with
@@ -1240,18 +1207,18 @@ mod cutscene_tests {
         /// Fixture: a run inside the window.
         const INSIDE: f32 = 0.0009;
         assert!(
-            !animate_face_starts(0.001, 0.001, false),
+            !animate_face_starts(0.001, 0.001),
             "0.001 as a float is past the double 0.001"
         );
         assert!(
-            animate_face_starts(INSIDE, INSIDE, false),
+            animate_face_starts(INSIDE, INSIDE),
             "local - dt of zero is at the start"
         );
         assert!(
-            !animate_face_starts(INSIDE, INSIDE / 2.0, false),
+            !animate_face_starts(INSIDE, INSIDE / 2.0),
             "the run before already inside the action"
         );
-        assert!(animate_face_starts(0.0, 0.0, false), "a run of no time at the start");
+        assert!(animate_face_starts(0.0, 0.0), "a run of no time at the start");
     }
 
     /// Actor::Advance 0x007DA40F: with the step's flag clear (a seek) the actions whose slot 0x18 answers true (0x00B232E0, 0x00B23608,

@@ -21,41 +21,6 @@ pub fn covers(start: f32, stop: f32, t: f32) -> bool {
     start <= t && t < stop
 }
 
-/// The substep (1/30 s) the step-time gatherer adds in: the double at 0x00B231B8 holds the float 1/30, 0.033333335.
-const SUBSTEP: f64 = 0.033_333_335_f32 as f64;
-/// The substep grid's scale (the double 30.0 at 0x00AF7068) and the rounding half (0.5 at 0x00AE70F8) `Actor::CollectStepTimes`
-/// (0x007D8B00) starts it from: `ftol(prev * 30 + 0.5) / 30` (0x007D8D9A..0x007D8DBC).
-const SUBSTEP_RATE: f64 = 30.0;
-const SUBSTEP_ROUND: f64 = 0.5; // 0x00AE70F8
-
-/// `ActionHeadtracking::WantsSubsteps` (0x007CD310): false only where the player's byte +0x118 is set and +0x11E is clear
-/// (`CMP` at 0x007CD319, the +0x11E test's `CMP` at 0x007CD322, its `JNZ` at 0x007CD329); the other actions' base answer (0x005C5E80) is false. Both bytes are written by the
-/// player's constructors alone (0x007E2844, 0x007E285E; DAOLib dev/CUTSCENES.md), so a head tracking always wants them.
-pub fn wants_substeps(player_118: bool, player_11e: bool) -> bool {
-    !(player_118 && !player_11e)
-}
-
-/// The times `Actor::CollectStepTimes` (0x007D8B00, 0x007D8D9A..0x007D8E8A) adds for one action that wants substeps while the
-/// player is seeking (state 5): from `prev` rounded to the 1/30 s grid (stepped up while still below `prev`), each time below
-/// `time`, each added to the step's times where not there already (the caller's test). A cut's first step, whose window is its time
-/// alone ([`step_window_start`]), has none: no grid time on or after `prev` is below `time`. `prev` is always a number in play
-/// (`t - dt`); one that is not gives none here, where the exe's loop would not end.
-pub fn seek_substeps(prev: f32, time: f32) -> Vec<f32> {
-    let mut out = Vec::new();
-    if !prev.is_finite() {
-        return out;
-    }
-    let mut t = ((f64::from(prev) * SUBSTEP_RATE + SUBSTEP_ROUND).trunc() / SUBSTEP_RATE) as f32;
-    while t < prev {
-        t = (f64::from(t) + SUBSTEP) as f32;
-    }
-    while t < time {
-        out.push(t);
-        t = (f64::from(t) + SUBSTEP) as f32;
-    }
-    out
-}
-
 /// The follower pose's end `Actor::CollectStepTimes` (0x007D8B00, 0x007D8CED..0x007D8D0B) adds as a step time: its start (+0x4D8,
 /// [`PoseTimer::start`]) plus its length (+0x4D0, the transition clip's, [`PoseTimer::length`]), for an actor that has a pose
 /// (+0x450) and a length above 0.
@@ -156,7 +121,7 @@ pub fn get_height(record_height: Option<f32>) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::cutscene::cut_player::step_times;
+    use crate::conversation::cutscene::actor_list::step_times;
     use crate::conversation::cutscene::tests_support::PREV;
     use crate::conversation::cutscene::tests_support::TIME;
     use crate::conversation::cutscene::tests_support::near;
@@ -320,19 +285,6 @@ mod tests {
         assert!(!live(0.0, 1.0, f32::NAN));
     }
 
-    /// `Actor::CollectStepTimes` (0x007D8B00) and `ActionHeadtracking::WantsSubsteps` (0x007CD310): a seeking step's head
-    /// tracking adds the 1/30 s grid.
-    #[test]
-    fn collect_step_times_0x007d8b00_adds_the_seek_substeps_of_a_head_tracking() {
-        // 0x007D8B00's seek substeps: the 1/30 s grid from the rounded `prev` up to below `t`.
-        let sub = seek_substeps(0.1, 0.2);
-        assert_eq!(sub.len(), 3, "{sub:?}");
-        assert!((sub[0] - 0.1).abs() < 1e-6 && (sub[2] - 0.1667).abs() < 1e-3);
-        assert!(seek_substeps(f32::NEG_INFINITY, 1.0).is_empty());
-        assert!(wants_substeps(false, false) && wants_substeps(true, true));
-        assert!(!wants_substeps(true, false), "0x007CD329");
-    }
-
     /// 0x007D8CF4, 0x007D8D03, 0x007D8D23, 0x007D8D2F: no pose, a length of 0 or less or not a number, or an end outside
     /// [prev, time], adds no pose end.
     #[test]
@@ -341,43 +293,8 @@ mod tests {
         assert_eq!(follower_pose_end(true, 0.0, 1.0), None);
         assert_eq!(follower_pose_end(true, -0.5, 1.0), None);
         assert_eq!(follower_pose_end(true, f32::NAN, 1.0), None);
-        assert_eq!(
-            step_times([], follower_pose_end(true, 0.25, 0.25), &[], PREV, TIME),
-            [TIME]
-        );
-        assert_eq!(
-            step_times([], follower_pose_end(true, 2.0, 1.0), &[], PREV, TIME),
-            [TIME]
-        );
-    }
-
-    /// 0x007D8D9A..0x007D8DEA: the grid starts at `trunc(prev * 30 + 0.5) / 30`, the nearest 1/30 s, and steps up by 1/30
-    /// while still below prev; each next time is the last plus the float 1/30 (the double at 0x00B231B8).
-    #[test]
-    fn collect_step_times_0x007d8b00_starts_the_substeps_at_the_grid_on_or_after_prev() {
-        let third = |n: f32| ((f64::from(n)) / 30.0) as f32;
-        // 0.12 * 30 + 0.5 = 4.1: 4/30, already past prev.
-        assert_eq!(seek_substeps(0.12, 0.2)[0], third(4.0));
-        // 0.11 * 30 + 0.5 = 3.8: 3/30 is below prev, so it is stepped up once.
-        let first = seek_substeps(0.11, 0.2)[0];
-        assert!((first - third(4.0)).abs() < 1e-6, "{first}");
-        assert!(first >= 0.11);
-        // On the grid: prev itself.
-        assert_eq!(seek_substeps(third(3.0), 0.2)[0], third(3.0));
-        let sub = seek_substeps(0.1, 1.0);
-        for pair in sub.windows(2) {
-            assert_eq!(pair[1], (f64::from(pair[0]) + f64::from(0.033_333_335_f32)) as f32);
-        }
-    }
-
-    /// 0x007D8DF0..0x007D8E8A: the substeps run below time, never to it: entered only where the first is below time, and
-    /// stepped while the next stays below it.
-    #[test]
-    fn collect_step_times_0x007d8b00_stops_the_substeps_below_time() {
-        let sub = seek_substeps(0.1, 0.2);
-        assert!(sub.iter().all(|&t| t < 0.2), "{sub:?}");
-        assert!(seek_substeps(0.1, 0.1).is_empty(), "no time below time");
-        assert_eq!(seek_substeps(0.0, 0.01), [0.0]);
+        assert_eq!(step_times([], follower_pose_end(true, 0.25, 0.25), PREV, TIME), [TIME]);
+        assert_eq!(step_times([], follower_pose_end(true, 2.0, 1.0), PREV, TIME), [TIME]);
     }
 
     /// 0x007D8FC7..0x007D8FDF, 0x007D9008: of the accepted hits the highest gives the height (`best < h` keeps the larger).
@@ -422,35 +339,6 @@ mod tests {
             assert_eq!(trace_ground_height(&turned), Some(4.0), "{turned:?}");
         }
         assert_eq!(trace_ground_height(&[(2.0, false), (2.0, false)]), Some(2.0));
-    }
-
-    /// ActionHeadtracking::WantsSubsteps 0x007CD310: +0x118 clear takes JZ at 0x007CD320 to the 1, whatever +0x11E holds.
-    #[test]
-    fn wants_substeps_with_the_118_byte_clear() {
-        assert!(wants_substeps(false, false));
-        assert!(wants_substeps(false, true));
-    }
-
-    /// ActionHeadtracking::WantsSubsteps 0x007CD310: +0x118 and +0x11E both set take JNZ at 0x007CD329 to the 1.
-    #[test]
-    fn wants_substeps_with_both_bytes_set() {
-        assert!(wants_substeps(true, true));
-    }
-
-    /// ActionHeadtracking::WantsSubsteps 0x007CD310: +0x118 set and +0x11E clear fall to the 0 at 0x007CD32B.
-    #[test]
-    fn wants_no_substeps_with_118_set_and_11e_clear() {
-        assert!(!wants_substeps(true, false));
-    }
-
-    /// With the bytes as the player's constructor writes them (0 at 0x007E2844 and 0x007E285E), a head tracking wants
-    /// substeps, so a seeking step gets the 1/30 s grid (Actor::CollectStepTimes 0x007D8D8D) from the rounded start to below t.
-    #[test]
-    fn a_head_tracking_with_the_constructed_bytes_adds_the_seek_grid() {
-        assert!(wants_substeps(false, false));
-        let grid = seek_substeps(0.1, 0.2);
-        assert_eq!(grid.len(), 3, "{grid:?}");
-        assert!(grid.iter().all(|&s| (0.09..0.2).contains(&s)), "{grid:?}");
     }
 }
 

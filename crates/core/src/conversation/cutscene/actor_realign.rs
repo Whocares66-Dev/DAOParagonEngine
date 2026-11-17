@@ -104,11 +104,11 @@ impl Realign {
     /// its look-at reset to neutral and its eye offset cleared (`ResetToNeutral` CALL 0x006CAB90 at 0x007D8692, `ClearEyeOffsetRotation`
     /// CALL 0x006CA130 at 0x007D86A0) and the offset, the skip and the realign set (0x007D86A5, 0x007D86AB, 0x007D86B1). Then, for a
     /// head-tracking action (`HasHeadtrackingAction` 0x007D09C0, the call at 0x007D86B9): at a time under 1e-4 (0x007D86D0) the offset
-    /// and the realign are set (the stores at 0x007D86E3, 0x007D86E9), and with the player seeking (state 5, 0x007D86F6) the test is
-    /// skipped (0x007D86F8); a `RealignCont` action live at the time (`HasRealignContAt` 0x007D0A50, 0x007D8707) sets the offset
+    /// and the realign are set (the stores at 0x007D86E3, 0x007D86E9; with the player in state 5, which no caller enters, the
+    /// test would be skipped too, 0x007D86EF..0x007D86F8); a `RealignCont` action live at the time (`HasRealignContAt` 0x007D0A50, 0x007D8707) sets the offset
     /// (0x007D8710). Answers whether the look-at is reset and whether `RealignOrientation` follows (the call at 0x007D871F is made for
     /// any head-tracking actor with a look-at).
-    pub fn crossing(&mut self, time: f32, seeking: bool, actor: CrossingActor) -> Crossed {
+    pub fn crossing(&mut self, time: f32, actor: CrossingActor) -> Crossed {
         let CrossingActor {
             has_look_at,
             has_headtracking,
@@ -134,9 +134,6 @@ impl Realign {
         if f64::from(time) < SEEK_NEAR {
             self.offset = true;
             self.start = true;
-            if seeking {
-                self.skip_test = true;
-            }
         }
         if realign_cont_at {
             self.offset = true;
@@ -177,7 +174,6 @@ impl Realign {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::cutscene::cut_player::Clock;
 
     /// Fixture: a time past the cut's start, in seconds.
     const FIXTURE_LATER: f32 = 1.5;
@@ -364,7 +360,7 @@ mod tests {
             ..Default::default()
         };
         let mut r = Realign::default();
-        let crossed = r.crossing(0.0, false, posed(None, Some(POSE)));
+        let crossed = r.crossing(0.0, posed(None, Some(POSE)));
         assert!(crossed.reset_to_neutral && !crossed.realign);
         assert!(r.offset && r.skip_test && r.start);
         for (pose, previous, time) in [
@@ -373,14 +369,14 @@ mod tests {
             (None, Some(POSE), FIXTURE_LATER),
         ] {
             let mut r = Realign::default();
-            assert!(!r.crossing(time, false, posed(pose, previous)).reset_to_neutral);
+            assert!(!r.crossing(time, posed(pose, previous)).reset_to_neutral);
             assert_eq!(r, Realign::default());
         }
         let no_look_at = CrossingActor {
             has_look_at: false,
             ..posed(None, Some(POSE))
         };
-        assert!(!Realign::default().crossing(0.0, false, no_look_at).reset_to_neutral);
+        assert!(!Realign::default().crossing(0.0, no_look_at).reset_to_neutral);
     }
 
     /// `Actor::Reset` (0x007D8920): the look-at is reset to neutral only for an actor that has one and is no conversation participant.
@@ -400,22 +396,16 @@ mod tests {
             ..Default::default()
         };
         let mut r = Realign::default();
-        assert!(!r.crossing(0.0, false, actor(false, true, true)).realign, "no look-at");
-        assert!(
-            !r.crossing(0.0, false, actor(true, false, true)).realign,
-            "no head tracking"
-        );
+        assert!(!r.crossing(0.0, actor(false, true, true)).realign, "no look-at");
+        assert!(!r.crossing(0.0, actor(true, false, true)).realign, "no head tracking");
         assert_eq!(r, Realign::default());
-        assert!(r.crossing(0.0, false, actor(true, true, false)).realign);
+        assert!(r.crossing(0.0, actor(true, true, false)).realign);
         assert!(r.offset && r.start && !r.skip_test);
         r.advance();
         assert!(!r.offset && !r.start);
-        assert!(r.crossing(0.0, true, actor(true, true, false)).realign);
-        assert!(r.skip_test);
-        r.advance();
-        assert!(r.crossing(FIXTURE_LATER, false, actor(true, true, false)).realign);
+        assert!(r.crossing(FIXTURE_LATER, actor(true, true, false)).realign);
         assert!(!r.offset && !r.start, "past the start nothing is set");
-        assert!(r.crossing(FIXTURE_LATER, false, actor(true, true, true)).realign);
+        assert!(r.crossing(FIXTURE_LATER, actor(true, true, true)).realign);
         assert!(r.offset && !r.start, "RealignCont sets the offset alone");
         r.advance();
         r.update();
@@ -512,33 +502,14 @@ mod tests {
         assert!(!has_realign_cont_at(&[miss, off], 1.5));
         assert!(!has_realign_cont_at(&[], 1.5));
     }
-
-    /// `CutscenePlayer::Update` (0x007E3D30), state 3: a seek target at or below the seconds is no seek (0x007E4306 taken), and
-    /// the target is cleared all the same (0x007E437E), so a later update does not go back to it.
-    #[test]
-    fn update_0x007e3d30_a_target_behind_the_seconds_is_cleared_with_no_seek() {
-        let mut clock = Clock::new(10.0, 10.0);
-        clock.update(0.0);
-        clock.update(0.0);
-        clock.update(1.0);
-        // The marker at 1.5 is ahead when asked for, and behind once the frame's seconds are added.
-        assert!(clock.seek_to_next_skip_marker(&[1.5]));
-        let step = clock.update(1.0);
-        assert!(!step.reset && step.play_all);
-        assert!((clock.acc - 2.0).abs() < 1e-6, "the seconds are not the target");
-        // Cleared: the next update does not go back to it.
-        let later = clock.update(0.1);
-        assert!(!later.reset && later.play_all);
-        assert!((clock.acc - 2.1).abs() < 1e-6);
-    }
 }
 
 /// Contracts of the cutscene player, through core's public API (the exe's address in each name).
 #[cfg(test)]
 mod cutscene_tests {
-    use crate::conversation::cutscene::cut_player::actor_dependencies;
-    use crate::conversation::cutscene::cut_player::bind_order;
-    use crate::conversation::cutscene::cut_player::step_order;
+    use crate::conversation::cutscene::actor_list::actor_dependencies;
+    use crate::conversation::cutscene::actor_list::bind_order;
+    use crate::conversation::cutscene::actor_list::step_order;
 
     /// CutscenePlayer::Update 0x007E3D30: state 0 moves the `HENCHMAN ` actors to the end, in the order of their number
     /// (`MoveHenchmanActorsToEnd`, 0x007E3DD8), then the crust actors (`MoveCrustActorsToEnd`, 0x007E3DDF); state 1 binds in that

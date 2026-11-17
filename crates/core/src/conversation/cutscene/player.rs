@@ -62,7 +62,7 @@ impl Paired {
 /// objects ([`Henchmen::bound`], which only that resolution fills at 0x007E385D).
 ///
 /// Left: the bind record's put-back byte (+0x38, LoadCutscene's `PUSH 1` at 0x0066D4C1, stored at 0x007E328F), which the
-/// release works out itself ([`crate::conversation::cutscene::cut_player::bind_put_back`]); the object's fade reset and its +0x23D cleared (0x007E30E1,
+/// release works out itself ([`crate::conversation::cutscene::cutscene_player::CutscenePlayer::puts_back`]); the object's fade reset and its +0x23D cleared (0x007E30E1,
 /// 0x007E310B), the renderer's; and the player's henchman actor taken where the creature's tag is the cut's henchman tag
 /// (0x007E319B..0x007E31CF, [`bind_object_to_actor_takes_henchman`]), which the host's bind asks for every object it binds.
 pub fn bind_object_id_to_actor_by_tag(
@@ -74,7 +74,7 @@ pub fn bind_object_id_to_actor_by_tag(
 ) -> bool {
     // CALL 0x007D0510 at 0x007E3398, `JZ` at 0x007E339F
     let Some(actor) =
-        crate::conversation::cutscene::cut_player::find_actor_by_tag(names, tag).and_then(|i| paired.get_mut(i))
+        crate::conversation::cutscene::actor_list::find_actor_by_tag(names, tag).and_then(|i| paired.get_mut(i))
     else {
         return false;
     };
@@ -97,7 +97,7 @@ pub fn bind_object_id_to_actor_by_tag(
 /// at 0x007E3847). The henchman actor a creature's bind may take is [`bind_object_to_actor_takes_henchman`].
 ///
 /// Left, of the bind record (the 0x4C bytes at the actor's +0x4F4, pushed on the player's +0xEC at 0x007E32EF):
-/// - its put-back byte (+0x38, 0x007E328F), which the release works out itself ([`crate::conversation::cutscene::cut_player::bind_put_back`]);
+/// - its put-back byte (+0x38, 0x007E328F), which the release works out itself ([`crate::conversation::cutscene::cutscene_player::CutscenePlayer::puts_back`]);
 /// - the object's place and facing (+0x120, +0x130: 0x007E323E..0x007E3282), which the host's bind keeps from the object as
 ///   it binds it, and the actor's own place and turn (+0x100, +0x110: 0x007E3292..0x007E32DF), which nothing here reads;
 /// - a placeable's model's entry names (`AppendEntryNames` 0x0054B600 at 0x007E3218) and the actor's model made the
@@ -276,12 +276,14 @@ pub enum Started {
 /// wherever in the action that run falls, and no later run starts it again. It begins at its event's beginning: the late
 /// start `SetPlaybackPositionMs((time - start) * 1000)` (0x007D32B7) is only on the path of the player's state 5
 /// (`CMP [ECX + 0x94], 5` at 0x007D325C), which the player never enters ([`crate::conversation::cutscene::actions::action_play_movie_stop`]'s note on
-/// +0x99 bit 4). It is not stopped at the action's stop but lives with the action, to the cut's end. A step whose
-/// `play_all` is clear (`Step`'s `playAll`: a seek's, 0x007E4379, and the cut's first, 0x007E43F3) runs no update of it
-/// (`Actor::Advance` 0x007DA1E0 leaves out an action whose slot 0x18 answers true, [`crate::conversation::cutscene::actor::skips_when_seeking`]): a sound
-/// a seek's `ResetActions` stopped ([`crate::conversation::cutscene::actions::action_sound_stop`]) starts again at the first frame's step after the seek
-/// that finds it live, not in the seek's own. `play_all` is read for the sound alone here: the other kinds' starts keep
-/// their first-run windows as they were.
+/// +0x99 bit 4). It is not stopped at the action's stop but lives with the action, to the cut's end. A sound a jump's
+/// `ResetActions` stopped ([`crate::conversation::cutscene::actions::action_sound_stop`]) starts again at the first frame's
+/// step after the jump that finds it live, not in the jump's own.
+///
+/// A step whose `play_all` is clear (`Step`'s `playAll`: a jump to a skip marker's, 0x007E4379, and the cut's first,
+/// 0x007E43F3) starts none of the four: `Actor::Advance` (0x007DA1E0) leaves out every action whose slot 0x18 answers true
+/// ([`crate::conversation::cutscene::actor::skips_when_seeking`]: a face, a movie, a sound, a spoken line), so none is run
+/// in that step, and a line, a face or a movie whose start the jump passed over is past its first-run window at the next.
 ///
 /// Not ported, of `ActionSound::Update`:
 /// - the curves on the event's parameters (0x007D3169..0x007D31E8: `EvalCurve`, `(value + 100) / 100` clamped to the
@@ -306,14 +308,17 @@ pub fn starts(
     const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
     const SOUND: u8 = ActionKind::Sound as u8;
     // Each run's `dt` is the time since the run before it (the first has none before it).
-    let first_run = |x: &step::Action, rule: fn(f32, f32, bool) -> bool| {
+    let first_run = |x: &step::Action, rule: fn(f32, f32) -> bool| {
         let mut previous = before;
         times.iter().any(|&s| {
             let dt = s - std::mem::replace(&mut previous, s);
-            crate::conversation::cutscene::actor::live(x.start, x.stop, s) && rule(s - x.start, dt, false)
+            crate::conversation::cutscene::actor::live(x.start, x.stop, s) && rule(s - x.start, dt)
         })
     };
     let mut out = Vec::new();
+    if !play_all {
+        return out;
+    }
     for (a, actor) in actors.iter().enumerate() {
         for (n, x) in actor.actions.iter().enumerate() {
             if x.kind_type == ANIMATE_FACE
@@ -335,13 +340,7 @@ pub fn starts(
                         continue;
                     }
                     let begun = started.contains(&(a, n));
-                    match crate::conversation::cutscene::actions::movie_step(
-                        false,
-                        begun,
-                        s - x.start,
-                        dt,
-                        x.stop - x.start,
-                    ) {
+                    match crate::conversation::cutscene::actions::movie_step(begun, s - x.start, dt, x.stop - x.start) {
                         MovieStep::Start | MovieStep::StartAndAdvance => {
                             started.insert((a, n));
                             out.push(Started::Movie(a, n));
@@ -356,10 +355,8 @@ pub fn starts(
                 continue;
             }
             if x.kind_type == SOUND {
-                // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB). A step
-                // with `playAll` clear has no run of it (`Advance` 0x007DA40F: its slot 0x18 answers true).
-                if (play_all || !crate::conversation::cutscene::actor::skips_when_seeking(x.kind_type))
-                    && !started.contains(&(a, n))
+                // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB).
+                if !started.contains(&(a, n))
                     && times
                         .iter()
                         .any(|&s| crate::conversation::cutscene::actor::live(x.start, x.stop, s))
@@ -1405,6 +1402,25 @@ mod tests {
         );
     }
 
+    /// `Actor::Advance` (0x007DA40F): a step with `playAll` clear (the cut's first, a jump's) runs none of the four sounding
+    /// kinds, so a line, a face or a movie at the step's time starts nothing; at the next step its first run is past the
+    /// window and it never starts, as a jump passes it over.
+    #[test]
+    fn a_step_without_play_all_starts_no_line_face_or_movie() {
+        let actors = [actor(vec![
+            action(ActionKind::SpeakLine, 3.0, 4.0),
+            action(ActionKind::AnimateFace, 3.0, 1e10),
+            action(ActionKind::PlayMovie, 3.0, 4.0),
+        ])];
+        let mut started = HashSet::new();
+        assert!(starts(&actors, &[3.0], 3.0, 3.0, false, false, &mut started).is_empty());
+        assert!(started.is_empty());
+        assert!(
+            starts(&actors, &[3.033], 3.0, 3.033, false, true, &mut started).is_empty(),
+            "past the window"
+        );
+    }
+
     /// The update runs at each of the step's times while the action is live (0x007DA1E0 over `step_times`): a sound action
     /// that begins and ends within one frame's step starts, though the frame's last time is past its stop.
     #[test]
@@ -1627,12 +1643,12 @@ mod tests {
         for (before, t) in [(1.0, 1.0), (1.0, 2.0), (2.0, 50.0)] {
             assert!(starts(&actors, &[t], before, t, false, true, &mut started).is_empty());
         }
-        let mut clock = crate::conversation::cutscene::cut_player::Clock::new(30.0, 10.0);
-        let mut last = clock.t;
+        let mut clock = crate::conversation::cutscene::clock::Clock::new(30.0, 10.0);
+        let mut last = clock.time();
         for _ in 0..40 {
             clock.update(0.1);
-            assert!(clock.t >= last, "the clock never goes back");
-            last = clock.t;
+            assert!(clock.time() >= last, "the clock never goes back");
+            last = clock.time();
         }
     }
 

@@ -227,7 +227,7 @@ pub struct ActorState {
     ///
     /// Left: 0x007D0E68, the step made the rest of the time (`t` less the applied time) where the player's +0x118 is set and
     /// +0x11E clear: both bytes are written by the player's constructors alone, as 0 (0x007E2844, 0x007E285E;
-    /// [`crate::conversation::cutscene::actor::wants_substeps`]). 0x007D0DCF, the target's counter +0x164 raised and `GetModelPlacement`'s reset passed, with
+    /// state 5, never entered). 0x007D0DCF, the target's counter +0x164 raised and `GetModelPlacement`'s reset passed, with
     /// the player's +0x11E set: the same byte, never set.
     pub head_steps: Vec<f32>,
 }
@@ -281,8 +281,6 @@ pub struct Ctx<'a> {
     /// A line's cut: it has a conversation (+0x23C), and the offset it began with (+0x180).
     pub conversation: bool,
     pub incoming: Vec3,
-    /// The player is seeking (state 5; the step's `playAll` clear), which `UpdateBetweenCategories` tests at 0x007D86EF.
-    pub seeking: bool,
     /// The cut's frames a second (`CutscenePlayer` +4), whose reciprocal is the length of a head tracking's look steps
     /// (0x007D0DAA).
     pub fps: f32,
@@ -518,7 +516,6 @@ pub fn update_between_categories(
             .collect();
         let crossed = state.realign.crossing(
             t,
-            ctx.seeking,
             CrossingActor {
                 has_look_at: ctx.has_look_at[a],
                 has_headtracking: crate::conversation::cutscene::actor_realign::has_headtracking_action(&kinds),
@@ -1225,7 +1222,6 @@ mod tests {
             auto_lift: 0.25,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -1249,7 +1245,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -1528,7 +1523,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: Some(&grid),
             light_occlusion: true,
@@ -1583,7 +1577,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: Some(&grid),
             light_occlusion: true,
@@ -1885,7 +1878,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -1943,7 +1935,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps,
             grid: None,
             light_occlusion: false,
@@ -1981,7 +1972,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps,
             grid: None,
             light_occlusion: false,
@@ -2357,7 +2347,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -2536,7 +2525,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -2669,7 +2657,6 @@ mod tests {
             auto_lift: 0.25,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -2779,7 +2766,6 @@ mod tests {
             auto_lift: 0.0,
             conversation,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -2998,7 +2984,6 @@ mod tests {
                 auto_lift: 0.0,
                 conversation: false,
                 incoming: Vec3::ZERO,
-                seeking: false,
                 fps: 30.0,
                 grid: None,
                 light_occlusion: true,
@@ -3045,7 +3030,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid,
             light_occlusion: occlusion,
@@ -3123,7 +3107,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: Some(&grid),
             light_occlusion: true,
@@ -3168,7 +3151,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -3221,7 +3203,6 @@ mod tests {
                 auto_lift: 0.0,
                 conversation: false,
                 incoming: Vec3::ZERO,
-                seeking: false,
                 fps: 30.0,
                 grid: None,
                 light_occlusion: false,
@@ -3364,7 +3345,6 @@ mod tests {
             auto_lift: lift,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -3464,7 +3444,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid,
             light_occlusion: grid.is_some(),
@@ -3593,7 +3572,6 @@ mod tests {
             auto_lift: 0.25,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -3730,7 +3708,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -3818,7 +3795,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -3960,11 +3936,11 @@ mod tests {
     fn action_link_to_actor_update_0x007d3cf0_a_target_not_in_the_cut_links_nothing() {
         let ids = [7, TARGET];
         assert_eq!(
-            crate::conversation::cutscene::cut_player::find_actor_by_id(&ids, TARGET),
+            crate::conversation::cutscene::actor_list::find_actor_by_id(&ids, TARGET),
             Some(1)
         );
         assert_eq!(
-            crate::conversation::cutscene::cut_player::find_actor_by_id(&ids, 9),
+            crate::conversation::cutscene::actor_list::find_actor_by_id(&ids, 9),
             None
         );
     }
@@ -4367,7 +4343,6 @@ mod tests {
             auto_lift: 0.25,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -4475,7 +4450,6 @@ mod tests {
                 auto_lift: 0.0,
                 conversation: false,
                 incoming: Vec3::ZERO,
-                seeking: false,
                 fps: 30.0,
                 grid: None,
                 light_occlusion: false,
@@ -4556,7 +4530,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -4829,7 +4802,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -4843,17 +4815,16 @@ mod tests {
     }
 
     /// What a crossing's context holds besides its actors: the stage, each actor's bound pose and look-at, a line's cut
-    /// with its incoming offset, and the seek.
+    /// with its incoming offset.
     struct Between<'a> {
         stage: (Vec3, Quat),
         bound: &'a [Option<(Vec3, Quat)>],
         has_look_at: &'a [bool],
         conversation: bool,
         incoming: Vec3,
-        seeking: bool,
     }
 
-    /// An unturned stage, its `n` actors unbound with no look-at, outside a conversation, not seeking.
+    /// An unturned stage, its `n` actors unbound with no look-at, outside a conversation.
     fn between(n: usize) -> Between<'static> {
         static NONE: [Option<(Vec3, Quat)>; 4] = [None; 4];
         static BLIND: [bool; 4] = [false; 4];
@@ -4863,7 +4834,6 @@ mod tests {
             has_look_at: &BLIND[..n],
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
         }
     }
 
@@ -4886,7 +4856,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: scene.conversation,
             incoming: scene.incoming,
-            seeking: scene.seeking,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -5115,33 +5084,30 @@ mod tests {
         }
     }
 
-    /// 0x007D86C2..0x007D86F8: a head-tracking actor with a look-at sets the offset and realign flags at the start, and
-    /// the skip too only when the player seeks (state 5).
+    /// 0x007D86C2..0x007D86E9: a head-tracking actor with a look-at sets the offset and realign flags at the start; the skip
+    /// is set only in the player's state 5 (0x007D86EF), which no caller enters, so not on the cut's first step either.
     #[test]
-    fn update_between_categories_0x007d8610_head_tracking_sets_the_start_flags_and_the_seeks_skip() {
+    fn a_head_tracking_actor_sets_its_start_flags_and_no_skip() {
         let actors = [actor(7, vec![action(ActionKind::Headtracking, 30, 1.0, 5.0)])];
         let host = still();
-        for seeking in [false, true] {
-            let scene = Between {
-                has_look_at: &[true],
-                seeking,
-                ..between(1)
-            };
-            let mut state = ActorState::default();
-            let mut player = PlayerState::default();
-            cross_between(
-                &actors,
-                &host,
-                &scene,
-                (20, 21),
-                0.0,
-                &[None],
-                (&mut state, &mut player),
-            );
-            assert!(state.realign.offset && state.realign.start, "seeking {seeking}");
-            assert_eq!(state.realign.skip_test, seeking);
-            assert!(state.realign_due);
-        }
+        let scene = Between {
+            has_look_at: &[true],
+            ..between(1)
+        };
+        let mut state = ActorState::default();
+        let mut player = PlayerState::default();
+        cross_between(
+            &actors,
+            &host,
+            &scene,
+            (20, 21),
+            0.0,
+            &[None],
+            (&mut state, &mut player),
+        );
+        assert!(state.realign.offset && state.realign.start);
+        assert!(!state.realign.skip_test);
+        assert!(state.realign_due);
     }
 
     /// `HasRealignContAt` (0x007D8707, the store at 0x007D8710): a live RealignCont head tracking sets the offset at any
@@ -5488,7 +5454,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: !play_all,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
@@ -6349,7 +6314,6 @@ mod tests {
             auto_lift: 0.0,
             conversation: false,
             incoming: Vec3::ZERO,
-            seeking: false,
             fps: 30.0,
             grid: None,
             light_occlusion: false,
