@@ -804,7 +804,11 @@ mod tests {
         assert_eq!(other(&mut s, &|o| o.tag = "ARROWS".into()), None);
         assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().material = 3), None);
         assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().ability = 7), None);
-        assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().trade = 1), None);
+        assert_eq!(
+            other(&mut s, &|o| o.item.as_mut().unwrap().store_mark =
+                crate::game::store::StoreMark::Bought),
+            None
+        );
         assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().damaged = true), None);
         assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().indestructible = true), None);
         assert_eq!(

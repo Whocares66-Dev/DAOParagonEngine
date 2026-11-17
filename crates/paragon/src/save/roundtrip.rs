@@ -158,7 +158,8 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
             area,
             paragon_core::math::Vec3::from_array(s.position),
         );
-        savegame::saved_objects::apply_store(&mut Functions::new(world), id, s);
+        let template = paragon_data::templates::store_template(install, &s.template);
+        savegame::saved_objects::apply_store(&mut Functions::new(world), id, template.as_ref(), s);
     }
     for t in &saved.triggers {
         let id = world.add_as(

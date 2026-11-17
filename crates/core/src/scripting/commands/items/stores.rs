@@ -1,72 +1,79 @@
-//! The stores' script commands' handlers (a store's money, its highest buying price, its mark-up and mark-down), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The stores' script commands: a store's money, the most it pays for a sale, and its two percentages. Each finds its store
+//! by the object popped (the object's "as a store" cast, slot +0x50, which only a `Store` answers); for anything else a
+//! getter pushes its default and a setter does nothing. The prices they change are [`crate::game::store::Store`]'s.
 
+use crate::game::store::{get, get_mut};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
+/// What the getters push for an object that is no store: no money and no limit (-1, 0x0065A980 and 0x0065A9F0).
+const NO_STORE_COPPER: i32 = -1;
+/// What GetStoreMarkUp and GetStoreMarkDown push for an object that is no store: 100 (0x0065AB50).
+const NO_STORE_PERCENT: i32 = 100;
+
 impl Functions<'_> {
     /// GetStoreMoney (448) and SetStoreMoney (449): one handler in the exe (`ScriptCommand::STOREGETMONEY_STORESETMONEY`
     /// 0x0065A980, registered for both by `InitializeCommands`, 0x00677881 and 0x00677897). It pops the object and
-    /// pushes its store's money (+0x474), -1 where the object is no store (`GetObjectById`, then the cast slot 0x50).
-    /// So SetStoreMoney sets nothing: nMoney is never popped, and the script's stack is then two cells off what its
-    /// compiler expected, as in the exe (whose VM does not check the depth). No shipped script calls it.
+    /// pushes its store's money, -1 where the object is no store. So SetStoreMoney sets nothing: nMoney is never popped,
+    /// and the script's stack is then two cells off what its compiler expected, as in the exe (whose VM does not check the
+    /// depth). No shipped script calls it.
     pub(crate) fn get_store_money(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
-        let d = self.world.get(store).and_then(|o| o.store.as_ref());
-        m.push(Value::Int(d.map_or(-1, |d| d.gold)));
+        m.push(Value::Int(
+            get(self.world, store).map_or(NO_STORE_COPPER, |s| s.money()),
+        ));
         Ok(())
     }
 
-    /// GetStoreMaxBuyPrice (`ScriptCommand::STOREGETMAXBUYPRICE` 0x0065A9F0): the object popped; its store's highest
-    /// buying price (+0x478), -1 where the object is no store.
+    /// GetStoreMaxBuyPrice (`ScriptCommand::STOREGETMAXBUYPRICE` 0x0065A9F0): the most the store pays for a sale, -1 where
+    /// the object is no store.
     pub(crate) fn get_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
-        let d = self.world.get(store).and_then(|o| o.store.as_ref());
-        m.push(Value::Int(d.map_or(-1, |d| d.max_buy_price)));
+        m.push(Value::Int(
+            get(self.world, store).map_or(NO_STORE_COPPER, |s| s.max_buy_price()),
+        ));
         Ok(())
     }
 
     /// GetStoreMarkUp (452) and GetStoreMarkDown (313): one handler in the exe
     /// (`ScriptCommand::STOREGETMARKUP_STOREGETMARKDOWN` 0x0065AB50, registered for both, 0x006778D9 and 0x00677905).
-    /// It pops the object and pushes its store's highest buying price (+0x478), not its mark-up (+0x454) or mark-down
-    /// (+0x464); 100 where the object is no store. No shipped script calls either.
+    /// It pushes the most the store pays for a sale (+0x478), not either percentage; 100 where the object is no store. No
+    /// shipped script calls either.
     pub(crate) fn get_store_mark_up_or_down(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
-        let d = self.world.get(store).and_then(|o| o.store.as_ref());
-        m.push(Value::Int(d.map_or(100, |d| d.max_buy_price)));
+        m.push(Value::Int(
+            get(self.world, store).map_or(NO_STORE_PERCENT, |s| s.max_buy_price()),
+        ));
         Ok(())
     }
 
-    /// SetStoreMaxBuyPrice (`ScriptCommand::STORESETMAXBUYPRICE` 0x0065AA60): the object and the int popped; the
-    /// store's highest buying price (+0x478) set to the int as given, no clamp; nothing where the object is no store.
+    /// SetStoreMaxBuyPrice (`ScriptCommand::STORESETMAXBUYPRICE` 0x0065AA60): the object, then the copper, set as given.
     pub(crate) fn set_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
-        let v = m.pop_int()?;
-        if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
-            d.max_buy_price = v;
+        let copper = m.pop_int()?;
+        if let Some(s) = get_mut(self.world, store) {
+            s.set_max_buy_price(copper);
         }
         Ok(())
     }
 
-    /// SetStoreMarkUp (`ScriptCommand::STORESETMARKUP` 0x0065AAD0): the object and the int popped; the store's
-    /// mark-up attribute (+0x454) set to the int as given, no clamp (the prices it enters are store.rs's); nothing
-    /// where the object is no store.
+    /// SetStoreMarkUp (`ScriptCommand::STORESETMARKUP` 0x0065AAD0): the object, then the percentage, set as given.
     pub(crate) fn set_store_mark_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
-        let v = m.pop_int()?;
-        if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
-            d.markup = v;
+        let percent = m.pop_int()?;
+        if let Some(s) = get_mut(self.world, store) {
+            s.set_markup(percent);
         }
         Ok(())
     }
 
-    /// SetStoreMarkDown (`ScriptCommand::STORESETMARKDOWN` 0x0065ABC0): the object and the int popped; the store's
-    /// mark-down attribute (+0x464) set to the int as given, no clamp; nothing where the object is no store.
+    /// SetStoreMarkDown (`ScriptCommand::STORESETMARKDOWN` 0x0065ABC0): the object, then the percentage, set as given.
     pub(crate) fn set_store_mark_down(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
-        let v = m.pop_int()?;
-        if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
-            d.markdown = v;
+        let percent = m.pop_int()?;
+        if let Some(s) = get_mut(self.world, store) {
+            s.set_markdown(percent);
         }
         Ok(())
     }
@@ -75,7 +82,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
 
-    use crate::game::store::{charges, data, marks, pays};
+    use crate::game::store::{charges, get as data, marks, pays};
     use crate::scripting::commands::Functions;
     use crate::scripting::commands::items::store_tests_support::tests::{Scene, scene, stock_of};
     use crate::scripting::commands::names::{
@@ -100,7 +107,7 @@ mod tests {
     }
 
     fn store_with_gold(gold: i32) -> Scene {
-        scene(stock_of(&[], |d| d.gold = gold))
+        scene(stock_of(&[], |d| d.money = Some(gold)))
     }
 
     #[test]
@@ -166,8 +173,8 @@ mod tests {
     fn get_store_max_buy_price_pushes_the_limit_as_kept_not_the_money() {
         for limit in [300, 0, -1] {
             let mut s = scene(stock_of(&[], |d| {
-                d.gold = 500;
-                d.max_buy_price = limit;
+                d.money = Some(500);
+                d.max_buy_price = Some(limit);
             }));
             let store = s.store;
             let (result, stack) = run(&mut s.world, GET_STORE_MAX_BUY_PRICE, 1, &[Value::Object(store)]);
@@ -178,7 +185,7 @@ mod tests {
 
     #[test]
     fn get_store_max_buy_price_of_a_non_store_or_no_object_pushes_minus_one() {
-        let mut s = scene(stock_of(&[], |d| d.max_buy_price = 300));
+        let mut s = scene(stock_of(&[], |d| d.max_buy_price = Some(300)));
         let hero = s.hero;
         for o in [hero, OBJECT_INVALID, 987_654] {
             let (result, stack) = run(&mut s.world, GET_STORE_MAX_BUY_PRICE, 1, &[Value::Object(o)]);
@@ -189,7 +196,7 @@ mod tests {
 
     #[test]
     fn get_store_max_buy_price_with_no_object_to_pop_fails_and_pushes_nothing() {
-        let mut s = scene(stock_of(&[], |d| d.max_buy_price = 300));
+        let mut s = scene(stock_of(&[], |d| d.max_buy_price = Some(300)));
         for cells in [vec![], vec![Value::Int(7)], vec![Value::String("store".into())]] {
             let (result, stack) = run(&mut s.world, GET_STORE_MAX_BUY_PRICE, 1, &cells);
             assert!(result.is_err());
@@ -200,8 +207,8 @@ mod tests {
 
     fn priced_store() -> Scene {
         scene(stock_of(&[], |d| {
-            d.gold = 500;
-            d.max_buy_price = 300;
+            d.money = Some(500);
+            d.max_buy_price = Some(300);
         }))
     }
 
@@ -218,7 +225,10 @@ mod tests {
             );
             assert!(result.is_ok());
             let d = data(&s.world, store).unwrap();
-            assert_eq!((d.max_buy_price, d.gold, d.markup, d.markdown), (v, 500, 150, 25));
+            assert_eq!(
+                (d.max_buy_price(), d.money(), d.markup(), d.markdown()),
+                (v, 500, 150, 25)
+            );
         }
     }
 
@@ -235,7 +245,7 @@ mod tests {
             );
             assert!(result.is_ok());
             assert!(stack.is_empty(), "both arguments consumed");
-            assert_eq!(data(&s.world, s.store).unwrap().max_buy_price, 300);
+            assert_eq!(data(&s.world, s.store).unwrap().max_buy_price(), 300);
         }
     }
 
@@ -251,7 +261,7 @@ mod tests {
         ] {
             let (result, _) = run(&mut s.world, SET_STORE_MAX_BUY_PRICE, 2, &cells);
             assert!(result.is_err());
-            assert_eq!(data(&s.world, store).unwrap().max_buy_price, 300);
+            assert_eq!(data(&s.world, store).unwrap().max_buy_price(), 300);
         }
     }
 
@@ -282,7 +292,10 @@ mod tests {
             );
             assert!(result.is_ok());
             let d = data(&s.world, store).unwrap();
-            assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (v, 25, 500, 300));
+            assert_eq!(
+                (d.markup(), d.markdown(), d.money(), d.max_buy_price()),
+                (v, 25, 500, 300)
+            );
         }
     }
 
@@ -312,7 +325,7 @@ mod tests {
             let (result, stack) = run(&mut s.world, SET_STORE_MARK_UP, 2, &[Value::Int(9), Value::Object(o)]);
             assert!(result.is_ok());
             assert!(stack.is_empty(), "both arguments consumed");
-            assert_eq!(data(&s.world, s.store).unwrap().markup, 150);
+            assert_eq!(data(&s.world, s.store).unwrap().markup(), 150);
         }
     }
 
@@ -327,7 +340,7 @@ mod tests {
         ] {
             let (result, _) = run(&mut s.world, SET_STORE_MARK_UP, 2, &cells);
             assert!(result.is_err());
-            assert_eq!(data(&s.world, store).unwrap().markup, 150);
+            assert_eq!(data(&s.world, store).unwrap().markup(), 150);
         }
     }
 
@@ -357,7 +370,7 @@ mod tests {
             &[Value::Int(60), Value::Object(store)],
         );
         assert!(result.is_ok());
-        assert_eq!(data(&s.world, store).unwrap().markdown, 60);
+        assert_eq!(data(&s.world, store).unwrap().markdown(), 60);
         // The two the other way round: the object pop finds an int and the command fails.
         let (result, _) = run(
             &mut s.world,
@@ -366,7 +379,7 @@ mod tests {
             &[Value::Object(store), Value::Int(70)],
         );
         assert!(result.is_err());
-        assert_eq!(data(&s.world, store).unwrap().markdown, 60);
+        assert_eq!(data(&s.world, store).unwrap().markdown(), 60);
     }
 
     #[test]
@@ -381,7 +394,7 @@ mod tests {
                 &[Value::Int(v), Value::Object(store)],
             );
             assert!(result.is_ok());
-            assert_eq!(data(&s.world, store).unwrap().markdown, v);
+            assert_eq!(data(&s.world, store).unwrap().markdown(), v);
         }
     }
 
@@ -397,7 +410,10 @@ mod tests {
         );
         assert!(result.is_ok());
         let d = data(&s.world, store).unwrap();
-        assert_eq!((d.markdown, d.markup, d.gold, d.max_buy_price), (80, 150, 500, 300));
+        assert_eq!(
+            (d.markdown(), d.markup(), d.money(), d.max_buy_price()),
+            (80, 150, 500, 300)
+        );
     }
 
     #[test]
@@ -432,7 +448,7 @@ mod tests {
             let (result, stack) = run(&mut s.world, SET_STORE_MARK_DOWN, 2, &[Value::Int(9), Value::Object(o)]);
             assert!(result.is_ok(), "object {o}");
             assert!(stack.is_empty(), "both arguments consumed");
-            assert_eq!(data(&s.world, s.store).unwrap().markdown, 25);
+            assert_eq!(data(&s.world, s.store).unwrap().markdown(), 25);
         }
     }
 
@@ -462,7 +478,7 @@ mod tests {
         ] {
             let (result, _) = run(&mut s.world, SET_STORE_MARK_DOWN, 2, &cells);
             assert!(result.is_err());
-            assert_eq!(data(&s.world, store).unwrap().markdown, 25);
+            assert_eq!(data(&s.world, store).unwrap().markdown(), 25);
         }
     }
 
@@ -471,8 +487,8 @@ mod tests {
         for command in [GET_STORE_MARK_UP, GET_STORE_MARK_DOWN] {
             for limit in [300, -1] {
                 let mut s = scene(stock_of(&[], |d| {
-                    d.gold = 500;
-                    d.max_buy_price = limit;
+                    d.money = Some(500);
+                    d.max_buy_price = Some(limit);
                 }));
                 let store = s.store;
                 let (result, stack) = run(&mut s.world, command, 1, &[Value::Object(store)]);

@@ -83,13 +83,23 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                if let Some(d) = f.world.get_mut(store).and_then(|o| o.store.as_mut()) {
-                    d.markup = markup.unwrap_or(d.markup);
-                    d.markdown = markdown.unwrap_or(d.markdown);
+                if let Some(s) = paragon_core::game::store::get_mut(f.world, store) {
+                    if let Some(percent) = markup {
+                        s.set_markup(percent);
+                    }
+                    if let Some(percent) = markdown {
+                        s.set_markdown(percent);
+                    }
                 }
                 let buyer = paragon_core::game::party::selection::controlled(f.world);
-                let sold = sell.map(|i| format!("{:?}", paragon_core::game::store::sell(f, store, buyer, i, count)));
-                let bought = buy.map(|i| format!("{:?}", paragon_core::game::store::buy(f, store, buyer, i, count)));
+                let sold = sell.map(|i| {
+                    format!(
+                        "{:?}",
+                        paragon_core::game::store::trade::sell(f, store, buyer, i, count)
+                    )
+                });
+                let bought =
+                    buy.map(|i| format!("{:?}", paragon_core::game::store::trade::buy(f, store, buyer, i, count)));
                 (sold, bought)
             })
         })
@@ -105,10 +115,14 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
             Some(json!([i, item.resref, data.stack, data.props.infinite]))
         })
         .collect();
-    let d = o.store.clone().unwrap_or_default();
+    let d = o
+        .store
+        .as_ref()
+        .map(paragon_core::game::store::Store::fields)
+        .unwrap_or_default();
     Ok(json!({
         "store": store, "tag": o.tag, "template": o.resref,
-        "markup": d.markup, "markdown": d.markdown, "gold": d.gold, "maxBuyPrice": d.max_buy_price,
+        "markup": d.markup, "markdown": d.markdown, "gold": d.money, "maxBuyPrice": d.max_buy_price,
         "willNotBuy": d.will_not_buy, "willOnlyBuy": d.will_only_buy,
         "items": stock.len(), "stock": stock,
         "purse": script.money(script.hero()),

@@ -71,7 +71,7 @@ impl ItemRecords<'_> {
         bo.tag == ao.tag
             && b.material == a.material
             && b.ability == a.ability
-            && b.trade == a.trade
+            && b.store_mark == a.store_mark
             && b.damaged == a.damaged
             && b.indestructible == a.indestructible
             && b.irremovable == a.irremovable
@@ -289,7 +289,9 @@ mod tests {
             ("another tag", |w, _, b| w.get_mut(b).unwrap().tag = "ring".into()),
             ("the material", |w, _, b| data(w, b).material += 1),
             ("the ability", |w, _, b| data(w, b).ability += 1),
-            ("the store mark", |w, _, b| data(w, b).trade += 1),
+            ("the store mark", |w, _, b| {
+                data(w, b).store_mark = crate::game::store::StoreMark::Bought
+            }),
             ("damaged", |w, _, b| data(w, b).damaged = true),
             ("indestructible", |w, _, b| data(w, b).indestructible = true),
             ("irremovable", |w, _, b| data(w, b).irremovable = true),

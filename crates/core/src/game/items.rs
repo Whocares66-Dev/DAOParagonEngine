@@ -261,9 +261,8 @@ pub struct ItemData {
     /// (`CCParty` OnItemAdded 0x006313A0, DAOLib dev/ITEMS.md), cleared by the inventory screen
     /// (`GUIInventory::ClearNewlyAcquiredFlag` 0x00731B70). Not saved [I: no field of a save was found].
     pub newly_acquired: bool,
-    /// Its trade state (item +0x5C0, `StoreFlag`): 0 none, 1 bought from a store, 2 sold to one. Kept on the item, not
-    /// per store, and not saved (the item writer has no field for it).
-    pub trade: i32,
+    /// What a store visit has done to it (item +0x5C0, `StoreFlag`): kept on the item, not per store, and not saved.
+    pub store_mark: crate::game::store::StoreMark,
     /// Its Cost (+0x5A8, per unit): counted by `recalculate_cost` (0x00755430) from `base_cost`, the material, the
     /// properties and the runes, and kept as it is by a save's load.
     pub value: i32,
@@ -363,7 +362,7 @@ impl ItemData {
             no_template: false,
             heraldry: t.heraldry,
             newly_acquired: false,
-            trade: 0,
+            store_mark: crate::game::store::StoreMark::Unmarked,
             value: t.cost,
             base_cost: t.cost,
             sub_group: t.sub_group,

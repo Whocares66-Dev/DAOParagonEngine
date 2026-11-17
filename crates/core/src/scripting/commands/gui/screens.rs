@@ -259,14 +259,10 @@ impl Functions<'_> {
     }
 
     pub(crate) fn open_store(&mut self, m: &mut Machine) -> Result<(), String> {
-        // OpenStore (0x0065A8B0, DAOLib dev/script_commands/stores.md): a store object alone
-        // is sent OpenStoreMessage (handler `Store::HandleMessage_OpenStoreMessage` 0x007EB9D0: binds the object to the
-        // data tree's `Store` token, then SetFullScreenGUI `Store`), which opens the full-screen GUI `Store` (GUI mode, which
-        // pauses) over it; anything else nothing. The GUI, its prices and its buying and
-        // selling are the host's.
+        // OpenStore (0x0065A8B0): a store object alone is sent OpenStoreMessage, whose handler binds it to the data
+        // tree's `Store` and opens the full-screen GUI `Store` (GUI mode, which pauses); anything else nothing.
         let store = m.pop_object()?;
-        if self.world.get(store).is_some_and(|o| o.kind == ObjectType::Store) {
-            self.world.interface.store = Some(store);
+        if crate::game::store::visit::open(self.world, store) {
             self.log.push("gui: store".into());
         }
         Ok(())
@@ -866,7 +862,8 @@ mod tests {
             &[I(9)],
         );
         assert_eq!(w.interface.crafting, Some(9));
-        let skill = crate::game::crafting::handle_message_show_crafting_gui_message(&mut w.interface.crafting, None);
+        let skill =
+            crate::gui::panels::crafting::handle_message_show_crafting_gui_message(&mut w.interface.crafting, None);
         assert_eq!(skill, Some(9));
     }
 

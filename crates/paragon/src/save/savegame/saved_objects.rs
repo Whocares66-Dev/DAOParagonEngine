@@ -592,9 +592,14 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     f.world.truncate_queue(queued);
 }
 
-/// A store's saved state over its template's (the store's load, 0x007EC0B0, after the template's): the record handed to
-/// core's `store_load_from_struct`, which has the rule; the events the load raises are dropped (the global flags' 2).
-pub fn apply_store(f: &mut Functions<'_>, id: u32, s: &SavedStore) {
+/// A store the save kept, loaded over its template: the record handed to core's store load (`Store::LoadFromAreaStruct`
+/// 0x007EB7F0, the save's branch), which has the rule. False where the store has no template.
+pub fn apply_store(
+    f: &mut Functions<'_>,
+    id: u32,
+    template: Option<&paragon_core::game::store::StoreTemplate>,
+    s: &SavedStore,
+) -> bool {
     // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
     // restored below or listed with its reason.
     let SavedStore {
@@ -612,23 +617,22 @@ pub fn apply_store(f: &mut Functions<'_>, id: u32, s: &SavedStore) {
         position: _, // the store object is placed by its area
         max_items,
     } = s;
-    let queued = f.world.queue_len();
     let items: Vec<_> = items.iter().map(item_of).collect();
-    let saved = paragon_core::game::store::SavedStoreState {
+    let rows = |list: &[u32]| list.iter().map(|r| *r as i32).collect();
+    let saved = paragon_core::game::store::load::SavedStore {
         event_script,
-        markdown: *markdown,
-        markup: *markup,
-        gold: *gold,
-        max_buy_price: *max_buy_price,
-        will_not_buy,
-        will_only_buy,
+        fields: paragon_core::game::store::StoreFields {
+            markup: *markup,
+            markdown: *markdown,
+            money: *gold,
+            max_buy_price: *max_buy_price,
+            will_not_buy: rows(will_not_buy),
+            will_only_buy: rows(will_only_buy),
+        },
         max_items: *max_items,
         items: &items,
     };
-    // `Store::LoadFromStruct` (0x007EB7F0), the save's branch: the store made from its template with the global flags' 2 (no
-    // ADDED events), then its fields read (0x007EB7F0 → slot 0x88, 0x007EC0B0).
-    paragon_core::game::store::store_load_from_struct(f, id, &saved);
-    f.world.truncate_queue(queued);
+    paragon_core::game::store::load::load(f, id, template, paragon_core::game::store::load::Source::Save(&saved))
 }
 
 /// A saved creature or placeable restored onto an object just made for it.
@@ -661,7 +665,10 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
                 crate::ui::fog::set_map_note(o, w.map_note);
             }
         }
-        SavedObject::Store(s) => apply_store(f, id, s),
+        SavedObject::Store(s) => {
+            let template = f.data.and_then(|d| d.store_template(&s.template));
+            apply_store(f, id, template.as_ref(), s);
+        }
     }
 }
 

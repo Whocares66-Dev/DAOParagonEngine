@@ -167,7 +167,7 @@ pub fn item_view(
         unique: data.unique,
         damaged: data.damaged,
         plot: data.plot,
-        store_flag: data.trade,
+        store_flag: data.store_mark.flag(),
         newly_acquired: data.newly_acquired,
         stacking_group: data.props.stacking_group as i32,
         recipe: data.props.crafting_recipe,

@@ -3217,7 +3217,7 @@ mod item_tests {
             value: 0,
             base_cost: 0,
             sub_group: 0,
-            trade: 0,
+            store_mark: crate::game::store::StoreMark::Unmarked,
             ability: POULTICE,
             applied: Vec::new(),
             props: Default::default(),

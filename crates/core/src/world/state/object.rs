@@ -234,7 +234,7 @@ pub struct Object {
     /// A projectile's own values (effects.rs); none for any other object.
     pub projectile: Option<crate::game::effects::projectiles::Projectile>,
     /// A store's own values (store.rs); none for any other object.
-    pub store: Option<crate::game::store::StoreData>,
+    pub store: Option<crate::game::store::Store>,
     /// An area of effect's own values (aoe.rs); none for any other object.
     pub aoe: Option<crate::game::combat::aoe::AoeData>,
     /// A placeable's state machine ([`crate::world::objects::placeable`]); none for any other object.

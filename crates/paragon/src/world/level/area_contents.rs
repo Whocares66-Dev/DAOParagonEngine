@@ -786,10 +786,10 @@ fn make_area_contents(
         );
         made.sounds.push(id);
     }
-    // The stores (#148): objects the merchants' plots find by tag (`store_` and the merchant's), with their template's
-    // script, variables, mark-up and mark-down and stock; one a save restored (#154) is its template's with what the save
-    // kept laid over, its stock the save's. A store reads no ObjectID from a save: it gets a new id at each load (SAVES.md).
-    // One whose template does not load is not placed, its id spent (`add_store`, `CCArea::ReadStoreList` 0x0067AC00).
+    // The stores (#148): objects the merchants' plots find by tag (`store_` and the merchant's), each loaded by core's
+    // store load from its template and, for one a save kept (#154), the save. A store reads no ObjectID from a save: it
+    // gets a new id at each load (SAVES.md). One whose template does not load is not placed, its id spent (`add_store`,
+    // `CCArea::ReadStoreList` 0x0067AC00).
     for st in &area.stores {
         let Some(id) = paragon_core::world::area::add_store(
             &mut world.0,
@@ -812,17 +812,21 @@ fn make_area_contents(
         // `CCObject::ReadFields` 0x0069AAD0): EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the
         // reaction block, GroupId, AILevel and Conversation, each only where the instance has it.
         world.0.read_instance_reactions(id, &st.instance_reactions());
-        let template = paragon_data::templates::store_template(&install.0, &st.template);
         if let Some(saved) = &st.saved {
-            if let Some(o) = world.0.get_mut(id) {
-                o.store = Some(template.map(|t| t.data).unwrap_or_default());
-            }
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 crate::save::savegame::saved_objects::apply_saved(f, id, saved)
             });
-        } else if let Some(t) = template {
+        } else {
+            // DAOLib's area reader gives a store's instance only its placement and variables, so the area's own fields
+            // for the store (0x007EB7F0, flags 2) come empty.
+            let template = paragon_data::templates::store_template(&install.0, &st.template);
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                paragon_core::game::store::stock(f, id, &t)
+                paragon_core::game::store::load::load(
+                    f,
+                    id,
+                    template.as_ref(),
+                    paragon_core::game::store::load::Source::Area(&Default::default()),
+                )
             });
         }
     }

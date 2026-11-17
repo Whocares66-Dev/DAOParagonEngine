@@ -24,7 +24,10 @@ use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
 use paragon_core::game::crafting;
-use paragon_core::gui::panels::crafting::{BITM_BASE_TABLE, ItemDisplay, TemplateFields, read_display};
+use paragon_core::gui::panels::crafting::{
+    BITM_BASE_TABLE, ItemDisplay, TemplateFields, gui_crafting_on_show, handle_message_show_crafting_gui_message,
+    read_display,
+};
 use paragon_core::gui::tree::Screen;
 
 use paragon_core::gui::panels::crafting::CraftingView;
@@ -91,7 +94,7 @@ fn build(
     talks: &crate::conversation::dialogue::talks::Talks,
     skill: i32,
 ) -> CraftingView {
-    let recipes = crafting::gui_crafting_on_show(f, |resref| template(install, talks, resref)).unwrap_or_default();
+    let recipes = gui_crafting_on_show(f, |resref| template(install, talks, resref)).unwrap_or_default();
     CraftingView { skill, recipes }
 }
 
@@ -114,7 +117,7 @@ pub(crate) fn open(
         if world.0.interface.crafting.is_some()
             && let Some(view) = t.crafting.as_mut()
         {
-            crafting::handle_message_show_crafting_gui_message(&mut world.0.interface.crafting, Some(&mut view.skill));
+            handle_message_show_crafting_gui_message(&mut world.0.interface.crafting, Some(&mut view.skill));
             t.written.remove("GUICrafting.Skill");
         }
         return;
@@ -128,7 +131,7 @@ pub(crate) fn open(
     if world.0.interface.crafting.is_none() || t.game_mode.is_dialog_or_cutscene() || t.popup || t.any_screen() {
         return;
     }
-    let Some(skill) = crafting::handle_message_show_crafting_gui_message(&mut world.0.interface.crafting, None) else {
+    let Some(skill) = handle_message_show_crafting_gui_message(&mut world.0.interface.crafting, None) else {
         return;
     };
     let view = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {

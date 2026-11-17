@@ -422,7 +422,11 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
 /// their order (16154 +0x480, 16155 +0x490), and its stock with the repository's MaxItems (16156). Its variables are not
 /// saved (the struct has none), nor its items' trade state (item +0x5C0).
 pub(super) fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
-    let d = o.store.clone().unwrap_or_default();
+    let d = o
+        .store
+        .as_ref()
+        .map(paragon_core::game::store::Store::fields)
+        .unwrap_or_default();
     let rows = |l: &[i32]| l.iter().map(|r| *r as u32).collect();
     SavedStore {
         id,
@@ -430,10 +434,10 @@ pub(super) fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
         tag: o.tag.clone(),
         position: o.position.to_array(),
         event_script: o.script.clone(),
-        markup: Some(d.markup),
-        markdown: Some(d.markdown),
-        gold: Some(d.gold),
-        max_buy_price: Some(d.max_buy_price),
+        markup: d.markup,
+        markdown: d.markdown,
+        gold: d.money,
+        max_buy_price: d.max_buy_price,
         will_not_buy: rows(&d.will_not_buy),
         will_only_buy: rows(&d.will_only_buy),
         items: items_of(world, &o.inventory),

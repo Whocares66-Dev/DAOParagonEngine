@@ -245,10 +245,10 @@ fn trigger_script(file: &TriggerTemplate) -> TemplateScript {
 }
 
 /// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0), through core's typed
-/// view (`templates::utm::Store`): its MarkUp and MarkDown (100 where absent), the base items of its WillNotBuy and
+/// view (`templates::utm::Store`): its MarkUp and MarkDown where it has them, the base items of its WillNotBuy and
 /// WillOnlyBuy lists, and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite). StoreGold and
-/// MaxBuyPrice are in no store template (crates/daolib-sys/tests/templates.rs) and the schema has no field for them:
-/// -1, infinite and no limit, as when absent.
+/// MaxBuyPrice are in no store template (crates/daolib-sys/tests/templates.rs) and the schema has no field for them: none,
+/// which leaves the store's own (no limit to either).
 pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::game::store::StoreTemplate> {
     let file = install
         .read(&format!("{template}.utm"))
@@ -268,11 +268,11 @@ pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::g
         .collect();
     let rows = |list: Vec<i64>| list.into_iter().map(|v| v as i32).collect();
     Some(paragon_core::game::store::StoreTemplate {
-        data: paragon_core::game::store::StoreData {
-            markup: file.mark_up().map_or(100, |v| v as i32),
-            markdown: file.mark_down().map_or(100, |v| v as i32),
-            gold: -1,
-            max_buy_price: -1,
+        fields: paragon_core::game::store::StoreFields {
+            markup: file.mark_up().map(|v| v as i32),
+            markdown: file.mark_down().map(|v| v as i32),
+            money: None,
+            max_buy_price: None,
             will_not_buy: rows(file.will_not_buy()),
             will_only_buy: rows(file.will_only_buy()),
         },
