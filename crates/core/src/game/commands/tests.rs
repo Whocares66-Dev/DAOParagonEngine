@@ -3814,6 +3814,8 @@ fn the_players_order_clears_the_ais_wait() {
     let order = o.commands.front().unwrap();
     assert!(order.kind == USE_ABILITY && order.player_issued);
     assert_eq!(w.start_next(c, None).map(|c| c.ints[0]), Some(10000));
+    // The use under way in its conjure (sub-action 7, byte 1: `UseAbilityPending` 0x007A83F0), which a soft clear leaves.
+    w.get_mut(c).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(true);
     // Behind one of its own kind: the ability under way goes on, the second queued.
     assert!(queue_player_command(&mut gda(&mut w), c, ability(10001), false));
     let o = w.get(c).unwrap();

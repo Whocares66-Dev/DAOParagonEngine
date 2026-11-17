@@ -17,7 +17,7 @@ use crate::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, han
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::CommandHost;
 use crate::game::carry_out::tests::{Bare, nowhere};
-use crate::game::carry_out::{Outcome, StepCx, step_commands};
+use crate::game::carry_out::{StepCx, step_commands};
 use crate::game::combat::attack::tests_support::pending_turn_recorder;
 use crate::game::commands::queue::{TABLE_COMMANDS, queue_player_command};
 use crate::game::commands::{
@@ -601,10 +601,9 @@ impl Stage {
     /// One frame of the world's update, `ms` long. First the client pass's hand-out of the clip events raised in the
     /// frame before (`ClientAIMaster::Update` 0x0064A2D0), and that pass's movement of the creatures with movement clips
     /// ([`move_drawn`]). Then each object's update in the pass's order, a creature's
-    /// ending with its command step (`CCObject::StepCommands` 0x0073D320) on its body; an attack under way is then
-    /// carried out as the app's performer carries it out (the attack's state taken from the body,
-    /// `AttackState::carry_out`, the state put back). Last the fighters' playheads move by the frame, as the animation
-    /// task's do after the game's update, and raise the marks they cross.
+    /// ending with its command step (`CCObject::StepCommands` 0x0073D320) on its body, the creature's fighter the body an
+    /// attack's and a use's steps ask. Last the fighters' playheads move by the frame, as the animation task's do after the
+    /// game's update, and raise the marks they cross.
     pub(crate) fn frame(&mut self, ms: f32) {
         self.now += ms / 1000.0;
         let now = self.now;
@@ -627,7 +626,8 @@ impl Stage {
             }
             let update_ms = f.world.update_ms(id, ms);
             let data = f.data;
-            let outcome = {
+            body.carrier = fighters.remove(&id).unwrap_or_default();
+            {
                 let mut cx = StepCx {
                     f: &mut *f,
                     ctx: crate::ai::move_update::PathContext {
@@ -642,15 +642,9 @@ impl Stage {
                     frame_ms: ms,
                     update_ms,
                 };
-                step_commands(&mut cx, body)
-            };
-            if outcome == Outcome::Attack
-                && let Some(state) = body.carrying.attack.take()
-            {
-                let fighter = fighters.entry(id).or_default();
-                fighter.now = now;
-                body.carrying.attack = state.carry_out(f, fighter, id);
+                step_commands(&mut cx, body);
             }
+            fighters.insert(id, std::mem::take(&mut body.carrier));
         });
         self.move_playheads(ms / 1000.0);
     }

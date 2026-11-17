@@ -627,6 +627,7 @@ mod combat_tests {
         let mut ranged = |data: &Kit, c: u32| {
             start_with(&mut w, data, c, foe, &CommandData::default())
                 .unwrap()
+                .order
                 .ranged
         };
         assert_eq!(ranged(&Kit { range: 59.5 }, bow), Some(59.5));
@@ -645,12 +646,12 @@ mod combat_tests {
         let foe = armed(&mut w, area, 5, None);
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 0.0, 0.0));
         let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
-        assert!((state.spaces - 0.8).abs() < 1e-6, "{}", state.spaces);
+        assert!((state.order.spaces - 0.8).abs() < 1e-6, "{}", state.order.spaces);
         w.get_mut(me).unwrap().appearance = 6;
         w.get_mut(foe).unwrap().appearance = 6;
-        assert!((state.spaces - 0.8).abs() < 1e-6, "{}", state.spaces);
+        assert!((state.order.spaces - 0.8).abs() < 1e-6, "{}", state.order.spaces);
         let state = start_with(&mut w, &KIT, me, chest, &CommandData::default()).unwrap();
-        assert_eq!(state.spaces, 0.25);
+        assert_eq!(state.order.spaces, 0.25);
     }
 
     /// apr_base (2) of `PerSpace` alone: row 5 0.45, row 3 0, no other row a cell.

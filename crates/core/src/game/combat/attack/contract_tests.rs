@@ -269,6 +269,8 @@ fn p1_a_swing_fails_with_minus_one_without_a_result_or_with_a_deathblow_result()
 /// result runs no event and has that result in the main hand's record.
 #[test]
 fn p1_a_shot_goes_on_only_if_command_pending_leaves_the_command_result_at_one() {
+    /// Frames enough for a shooter in range to draw standing and turn before its shot.
+    const FRAMES_TO_THE_SHOT: usize = 40;
     /// A bow of [`KIT`] and its creature's appearance row.
     const BOW: i32 = 10;
     const HUMAN: i32 = 1;
@@ -294,11 +296,22 @@ fn p1_a_shot_goes_on_only_if_command_pending_leaves_the_command_result_at_one() 
     assert_eq!(s.ran(a, COMMAND_PENDING), 1);
     assert_eq!(result_heard(&mut s, a), FAILED);
     let (mut s, a) = shooter(0, Some(1));
-    s.frames(3);
+    // The approach, the standing draw (48, its clip's time) and the turn come first.
+    for _ in 0..FRAMES_TO_THE_SHOT {
+        if s.ran(a, COMMAND_PENDING) > 0 {
+            break;
+        }
+        s.frame(FRAME_MS);
+    }
     assert_eq!(s.ran(a, COMMAND_PENDING), 1);
     assert_eq!(s.current(a), ATTACK, "the shot goes on");
     let (mut s, a) = shooter(HIT, None);
-    s.frames(3);
+    for _ in 0..FRAMES_TO_THE_SHOT {
+        if hands(&s, a)[0].result == HIT {
+            break;
+        }
+        s.frame(FRAME_MS);
+    }
     assert_eq!(s.ran(a, COMMAND_PENDING), 0);
     assert_eq!(s.current(a), ATTACK);
     assert_eq!(hands(&s, a)[0].result, HIT, "the forced result is the main hand's");

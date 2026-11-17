@@ -758,8 +758,9 @@ mod tests {
         assert_eq!((back[0].kind, back[0].elapsed_ms, back[0].length_ms), (36, 1000, 3000));
     }
 
-    /// A command under way that the body has no sub-actions for (an attack, a move) is saved under way with its list's
-    /// own steps (`CCObject::SaveToStruct` 0x00697EE0 writes the action queue whole), the queue behind it.
+    /// A command under way that the body has no sub-actions for (an attack whose start, in its owner's step, has not
+    /// run, its list empty) is saved under way with its list's own steps (`CCObject::SaveToStruct` 0x00697EE0 writes the
+    /// action queue whole), the queue behind it.
     #[test]
     fn a_command_under_way_the_body_says_nothing_of_is_saved_with_its_list() {
         let mut world = World::default();
@@ -776,10 +777,7 @@ mod tests {
         world.start_next(hero, None);
         let (queue, current, subs) = world.saved_commands(hero, &|_, _| None);
         assert_eq!(current.map(|c| i32::from(c.kind)), Some(ATTACK));
-        assert_eq!(
-            subs.map(|l| l.iter().map(|s| s.kind).collect::<Vec<_>>()),
-            Some(vec![4])
-        );
+        assert_eq!(subs.map(|l| l.iter().map(|s| s.kind).collect::<Vec<_>>()), Some(vec![]));
         assert_eq!(queue.iter().map(|c| i32::from(c.kind)).collect::<Vec<_>>(), vec![WAIT]);
         // One a load put back and the host has not taken up is written back as it came.
         let mut fresh = World::default();

@@ -349,15 +349,24 @@ impl Data for Kit {
 
 pub(crate) const KIT: Kit = Kit { range: 45.0 };
 
-/// `attack_start` over `data` of `attacker`'s attack at `target`, the command `command`.
+/// `attack_start` over `data` of `attacker`'s attack at `target`, the command `command`: the approach step it adds first
+/// (`Commands::AttackStart` 0x00742FD0, [`crate::game::swing::carry_out::attack_steps`]).
 pub(crate) fn start_with(
     w: &mut World,
     data: &dyn Data,
     attacker: u32,
     target: u32,
     command: &CommandData,
-) -> Option<crate::game::swing::AttackState> {
+) -> Option<crate::game::swing::carry_out::AttackApproach> {
     let mut f = Functions::new(w);
     f.data = Some(data);
-    crate::game::swing::attack_start(&f, attacker, target, command, 0.0)
+    let order = crate::game::swing::attack_start(&f, attacker, target)?;
+    let timeout = crate::game::approach::approach_timeout(command);
+    match crate::game::swing::carry_out::attack_steps(order, timeout, 0.0)
+        .swap_remove(0)
+        .action
+    {
+        crate::game::carry_out::SubAction::AttackApproach(step) => Some(*step),
+        _ => None,
+    }
 }

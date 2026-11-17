@@ -354,8 +354,8 @@ mod combat_tests {
         assert!(start_with(&mut w, &KIT, me, chest, &CommandData::default()).is_some());
     }
 
-    /// `Commands::AttackStart` (0x00742FD0) answers 1 (0x0074326E) for a creature at an object: the attack is under way, the
-    /// command's own, none of its steps begun.
+    /// `Commands::AttackStart` (0x00742FD0) answers 1 (0x0074326E) for a creature at an object: the attack's approach is
+    /// added, at its target, not begun.
     #[test]
     fn attack_start_0x00742fd0_starts_the_attack_for_a_creature_at_an_object() {
         let (mut w, area) = world();
@@ -365,9 +365,9 @@ mod combat_tests {
             id: 7,
             ..CommandData::default()
         };
-        let state = start_with(&mut w, &KIT, me, foe, &command).expect("the attack starts");
-        assert_eq!((state.command, state.target), (7, foe));
-        assert!(!state.turning && state.prepared.is_none() && state.swing.is_none());
+        let step = start_with(&mut w, &KIT, me, foe, &command).expect("the attack starts");
+        assert_eq!(step.order.target, foe);
+        assert!(!step.approach.begun);
     }
 
     /// `Commands::AttackStart` (0x00742FD0) writes the target at the creature's combat data +4 (0x00743038), before any
@@ -401,7 +401,12 @@ mod combat_tests {
         let bow = armed(&mut w, area, 1, Some(10));
         let sword = armed(&mut w, area, 1, Some(13));
         let bare = armed(&mut w, area, 1, None);
-        let ranged = |w: &mut World, c: u32| start_with(w, &KIT, c, foe, &CommandData::default()).unwrap().ranged;
+        let ranged = |w: &mut World, c: u32| {
+            start_with(w, &KIT, c, foe, &CommandData::default())
+                .unwrap()
+                .order
+                .ranged
+        };
         assert_eq!(ranged(&mut w, bow), Some(45.0));
         assert_eq!(ranged(&mut w, sword), None);
         assert_eq!(ranged(&mut w, bare), None);
@@ -414,12 +419,12 @@ mod combat_tests {
         let (mut w, area) = world();
         let me = armed(&mut w, area, 1, Some(13));
         let foe = armed(&mut w, area, 5, None);
-        let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
-        assert_eq!(state.spaces, 0.35);
+        let step = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
+        assert_eq!(step.order.spaces, 0.35);
         w.get_mut(me).unwrap().appearance = 6;
-        assert_eq!(state.spaces, 0.35);
-        let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
-        assert_eq!(state.spaces, 0.25);
+        assert_eq!(step.order.spaces, 0.35);
+        let step = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
+        assert_eq!(step.order.spaces, 0.25);
     }
 
     /// `Commands::AttackStart` (0x00742FD0): either approach's float 5 is the command's float 5 (0x00743137, 0x007431DC), the
