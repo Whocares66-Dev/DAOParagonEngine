@@ -180,3 +180,73 @@ pub(crate) fn expire_effects(functions: &mut Functions<'_>) {
         super::death::advance_death(functions, creature);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::effects::{DURATION_INNATE, DURATION_PERMANENT, TYPE_DAMAGE};
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+
+    /// Each case: a creature holding one valid effect, of a duration type and, for a temporary one, with its end so many
+    /// seconds ahead of the world's clock (behind it, when negative); then whether the creature's update leaves the
+    /// effect listed, valid as it was.
+    #[test]
+    fn what_a_holders_update_leaves_of_an_effect() {
+        const NOW: f64 = 100.0;
+        // (the case, the duration type, the seconds to its end, it stays)
+        let cases = [
+            ("a permanent effect stays", DURATION_PERMANENT, None, true),
+            ("an innate effect stays", DURATION_INNATE, None, true),
+            (
+                "a temporary effect whose time is not up stays",
+                DURATION_TEMPORARY,
+                Some(10.0),
+                true,
+            ),
+            (
+                "a temporary effect just short of its end stays",
+                DURATION_TEMPORARY,
+                Some(0.5),
+                true,
+            ),
+            (
+                "a temporary effect that has reached its end is ended and gone in the same update",
+                DURATION_TEMPORARY,
+                Some(0.0),
+                false,
+            ),
+            (
+                "an update that comes after its end ends it all the same",
+                DURATION_TEMPORARY,
+                Some(-5.0),
+                false,
+            ),
+        ];
+        for (name, duration_type, to_end, stays) in cases {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.now = NOW;
+            let effect = EffectData {
+                id: 1,
+                kind: TYPE_DAMAGE,
+                duration_type,
+                creator: c,
+                ends: to_end.map(|seconds: f64| NOW + seconds),
+                ..EffectData::default()
+            };
+            w.get_mut(c).unwrap().effects = vec![effect].into();
+            age_effects(&mut Functions::new(&mut w), c);
+            let listed: Vec<(i32, bool)> = w
+                .get(c)
+                .unwrap()
+                .effects
+                .with_invalid()
+                .iter()
+                .map(|e| (e.id, e.invalid))
+                .collect();
+            let expected: &[(i32, bool)] = if stays { &[(1, false)] } else { &[] };
+            assert_eq!(listed, expected, "{name}");
+        }
+    }
+}

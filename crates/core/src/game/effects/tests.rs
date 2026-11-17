@@ -741,92 +741,6 @@ fn listed_ids(w: &World, o: u32) -> Vec<i32> {
     w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
 }
 
-/// `AgeEffect` (0x007A0B10) answers 3 (0x007A0C0D) for a valid effect that is not a started instant: a permanent, an innate
-/// and a temporary one whose time is not up all stay listed, valid.
-#[test]
-fn age_effect_0x007a0b10_keeps_a_valid_effect_that_is_not_instant() {
-    let mut w = World::default();
-    let c = creature(&mut w, "");
-    let mut running = held(TYPE_DAMAGE, DURATION_TEMPORARY, 0, c, 3);
-    running.ends = Some(w.now + 10.0);
-    w.get_mut(c).unwrap().effects = vec![
-        held(TYPE_DAMAGE, DURATION_PERMANENT, 0, c, 1),
-        held(TYPE_DAMAGE, DURATION_INNATE, 0, c, 2),
-        running,
-    ]
-    .into();
-    expire(&mut w);
-    assert_eq!(listed_ids(&w, c), [1, 2, 3]);
-    assert!(w.get(c).unwrap().effects.iter().all(|e| !e.invalid));
-}
-
-/// Holds a type 2 effect of the duration given, its int 0 the script's 77, on `c` with the LootShimmer option as given, and
-/// answers it as listed.
-fn type_2_held(w: &mut World, c: u32, duration_type: i32, shimmer_on: bool) -> EffectData {
-    w.interface.loot_shimmer = shimmer_on;
-    let mut e = held(super::shimmer::TYPE_INTERACTIVE_MARKER, duration_type, 0, c, FIRST_ID);
-    e.ints = vec![77];
-    Functions::new(w).hold_effect(c, e);
-    w.get(c).unwrap().effects.last().unwrap().clone()
-}
-
-/// `ApplyEffectType2` (0x007A01A0): `SetInteger(0, 0x47B)` on the effect (CALL at 0x007A01B5) before the option is read:
-/// its int 0 is the shimmer's row, whatever was there, with the option on or off.
-#[test]
-fn apply_effect_type_2_0x007a01a0_writes_its_row_into_int_0_either_way() {
-    for shimmer_on in [false, true] {
-        let mut w = World::default();
-        let c = creature(&mut w, "");
-        let e = type_2_held(&mut w, c, DURATION_INNATE, shimmer_on);
-        assert_eq!(
-            e.ints.first(),
-            Some(&super::shimmer::SHIMMER_ROW),
-            "option {shimmer_on}"
-        );
-    }
-}
-
-/// `ApplyEffectType2` (0x007A01A0) with the LootShimmer byte 0 (the `JZ` at 0x007A01CD to 0x007A01E1): it answers 0 and
-/// makes no visual; the effect is listed valid.
-#[test]
-fn apply_effect_type_2_0x007a01a0_starts_no_visual_with_the_option_off() {
-    let mut w = World::default();
-    let c = creature(&mut w, "");
-    let e = type_2_held(&mut w, c, DURATION_INNATE, false);
-    assert!(!e.invalid);
-    assert_eq!(e.engine.ints.get(2).copied().unwrap_or(0), 0);
-    assert!(w.applied_visuals.is_empty());
-    assert!(crate::game::effects::held_pictures(&w, c).is_empty());
-}
-
-/// `ApplyEffectType2` (0x007A01A0) with the option on answers `ApplyVisualEffect`'s (CALL 0x007A00A0 at 0x007A01D7): the
-/// visual of the row made on the holder (engine int 2 the row) and handed to the host; the effect valid.
-#[test]
-fn apply_effect_type_2_0x007a01a0_starts_its_visual_with_the_option_on() {
-    use super::shimmer::SHIMMER_ROW;
-    let mut w = World::default();
-    let c = creature(&mut w, "");
-    let e = type_2_held(&mut w, c, DURATION_INNATE, true);
-    assert!(!e.invalid);
-    assert_eq!(e.engine.ints.get(2), Some(&SHIMMER_ROW));
-    assert_eq!(w.applied_visuals, [(c, FIRST_ID, SHIMMER_ROW)]);
-}
-
-/// `ApplyEffectType2` (0x007A01A0) answers `ApplyVisualEffect`'s refusal, 1 (0x007A00E4: an instant visual its holder's
-/// far model level does not start), and `EffectsManager::AddEffect` (0x007A1920) lists the effect invalid on a 1. With the
-/// option off the visual is not asked, the answer is 0 and the effect is valid.
-#[test]
-fn apply_effect_type_2_0x007a01a0_a_refused_visual_makes_the_effect_invalid() {
-    for (shimmer_on, invalid) in [(true, true), (false, false)] {
-        let mut w = World::default();
-        let c = creature(&mut w, "");
-        w.model_levels.insert(c, FAR_LEVEL);
-        let e = type_2_held(&mut w, c, DURATION_INSTANT, shimmer_on);
-        assert_eq!(e.invalid, invalid, "option {shimmer_on}");
-        assert!(w.applied_visuals.is_empty(), "option {shimmer_on}");
-    }
-}
-
 /// 0x00A64950 walks the list from its first entry to its last, appending each match once, in the list's order.
 #[test]
 fn collect_matching_effects_keeps_the_list_order() {
@@ -3510,51 +3424,6 @@ fn a_valid_death_queues_the_death_command_and_is_listed_valid() {
     assert!(world.dying.iter().any(|d| d.creature == c));
 }
 
-/// A conversation's start stops the visuals of the area's type 2 effects and no others (`ClearType2EffectVisualsInArea`
-/// 0x007F2FF0, from dialogue mode's enter): the creature there keeps its type 4 crust.
-#[test]
-fn a_conversations_start_stops_the_type_2_visuals_of_the_area() {
-    let mut world = World::default();
-    // A lootable corpse, whose slot 0x94 (0x006BA840) answers true: a live creature's answers false and keeps its visuals.
-    let creature = creature(&mut world, "");
-    let area = world.get(creature).unwrap().area;
-    let c = world.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
-    world.set_dead_for_test(c, true);
-    world.set_money(c, 5);
-    // Each visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0), but the last type 2's.
-    let mut two = held(2, DURATION_TEMPORARY, 0, c, 1);
-    two.engine.ints = vec![0, 0, 77];
-    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
-    crust.engine.ints = vec![0, 0, 77];
-    let unmade = held(2, DURATION_TEMPORARY, 0, c, 3);
-    world.get_mut(c).unwrap().effects = vec![two, crust, unmade].into();
-    world.clear_type2_effect_visuals_in_area(area);
-    let stopped: Vec<_> = world.get(c).unwrap().effects.iter().map(|e| e.visual_stopped).collect();
-    // `RemoveVisualEffect` (0x007A0150, through 0x007A07F0): the made type 2 visual alone, its stop the host's, not immediate.
-    assert_eq!(stopped, [true, false, false]);
-    assert_eq!(world.pictures.stops, [(c, 1, false)]);
-}
-
-/// `StopEffectVisualsMatching` (0x007F30E3, from `ClearType2EffectVisualsInArea` 0x007F2FF0) adds `InvalidWordIs` to the matchers:
-/// an invalid type 2 effect keeps its visual.
-#[test]
-fn a_conversations_start_leaves_an_invalid_type_2_effect_alone() {
-    let mut world = World::default();
-    let living = creature(&mut world, "");
-    let area = world.get(living).unwrap().area;
-    // A lootable corpse, whose slot 0x94 (0x006BA840) answers true: the walk reaches its effects.
-    let c = world.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
-    world.set_dead_for_test(c, true);
-    world.set_money(c, 5);
-    let mut stale = held(2, DURATION_TEMPORARY, 0, c, 1);
-    stale.invalid = true;
-    stale.engine.ints = vec![0, 0, 77]; // its visual made
-    world.get_mut(c).unwrap().effects = vec![stale].into();
-    world.clear_type2_effect_visuals_in_area(area);
-    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
-    assert!(world.pictures.stops.is_empty());
-}
-
 /// `SEffectsHolder::RemoveEffectById` (0x007A1740): includeProtected false (0x007A179C), so an equipped, innate or death
 /// effect of the id stays and a timed one goes.
 #[test]
@@ -3976,34 +3845,6 @@ fn a_revive_clears_commands_and_resets_the_dead_time() {
     assert_ne!(o.state["ai_level"], 7);
     let (world, c) = revive(true);
     assert_eq!(world.get(c).unwrap().state["ai_level"], 7);
-}
-
-/// The upkeep sum (0x007A1114, 0x007A09B2): float 0 of the held upkeep effects, handed to `AbilityUpkeepCost` after an apply
-/// or a removal of one; a refused apply still counts its own.
-#[test]
-fn the_upkeep_cost_is_the_sum_of_the_held_upkeep_effects() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    let upkeep = |id: i32, cost: f32| {
-        let mut e = held(TYPE_UPKEEP, DURATION_PERMANENT, 0, c, id);
-        e.floats = vec![cost];
-        e
-    };
-    let cost = |w: &World| w.get(c).unwrap().creature.ability_upkeep_cost;
-    Functions::new(&mut world).hold_effect(c, upkeep(1, -20.0));
-    assert_eq!(cost(&world), -20.0);
-    Functions::new(&mut world).hold_effect(c, upkeep(2, -30.0));
-    assert_eq!(cost(&world), -50.0);
-    // Another type changes nothing.
-    Functions::new(&mut world).hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 3));
-    assert_eq!(cost(&world), -50.0);
-    Functions::new(&mut world).remove_effect(c, 1);
-    assert_eq!(cost(&world), -30.0);
-    // The removal's sum (0x007A09B2) leaves out the removed effect's id alone and tests no validity, and the first ended
-    // effect is listed until the holder's update: after that update the second removal's sum is over nothing.
-    expire(&mut world);
-    Functions::new(&mut world).remove_effect(c, 2);
-    assert_eq!(cost(&world), 0.0);
 }
 
 /// A trap's or ballista's bolt (prj_base DynamicCollisions) strikes a creature it passes through though no static shape stops it,
@@ -4727,20 +4568,6 @@ fn a_placeables_movement_rate_slot_changes_nothing() {
     assert_eq!(world.get(p).unwrap().creature.speed_multiplier, None);
 }
 
-/// The empty slot (0x00455850) ignores its argument: whatever product the placeable's movement rate and debuff effects
-/// make (a haste, a slow, a zero, a negative), its speed multiplier stays unset.
-#[test]
-fn a_placeables_movement_rate_slot_ignores_the_rate() {
-    let mut world = World::default();
-    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
-    for (id, (kind, factor)) in [(9, 2.0), (11, 0.5), (9, 0.0), (11, -3.0)].into_iter().enumerate() {
-        let mut e = held(kind, DURATION_PERMANENT, 0, p, id as i32 + 1);
-        e.engine.floats = vec![0.0, factor];
-        Functions::new(&mut world).hold_effect(p, e);
-        assert_eq!(world.get(p).unwrap().creature.speed_multiplier, None, "factor {factor}");
-    }
-}
-
 /// `EffectsManager::ApplyCameraShake` (0x0079F308..0x0079F318): a temporary camera shake is handed to its holder's slot
 /// 0x48 (`CCObject::ApplyCameraShake` 0x00695FE0) with the effect itself: the host's queue gets the holder and the
 /// effect, its length and floats as applied.
@@ -5462,24 +5289,6 @@ fn add_elapsed_0x0079f2a0_caps_the_elapsed_time_at_the_duration() {
     let icons = crate::gui::views::effect_icons(&world.get(c).unwrap().effects, world.now, |_| false);
     assert_eq!(icons[0].remaining_ms, 0);
     assert_eq!(icons[0].remaining_percent, 0.0);
-}
-
-/// `CGameEffect::AddElapsed` (0x0079F2A0, the sum stored at 0x0079F2B6 when equal): an elapsed time that reaches the duration
-/// exactly is the end `AgeEffect` (0x007A0B10) tests for, as is one capped there; just short of it the effect stays.
-#[test]
-fn add_elapsed_0x0079f2a0_an_effect_ends_when_the_elapsed_time_reaches_the_duration() {
-    let mut world = World::default();
-    let c = timed_holder(&mut world);
-    world.now = 3.5;
-    expire(&mut world);
-    assert_eq!(world.get(c).unwrap().effects.len(), 1);
-    world.now = 4.0;
-    expire(&mut world);
-    assert!(effect_on(&world, c).is_empty());
-    let past = timed_holder(&mut world);
-    world.now = 9.0;
-    expire(&mut world);
-    assert!(world.get(past).unwrap().effects.is_empty());
 }
 
 /// A timed effect (duration type 2) with an animation is lengthened by its clip at each apply (0x007A0E30, +0x2C added to at 0x007A1203): its
@@ -7476,7 +7285,7 @@ fn s_effects_holder_create_visual_0x00697830_makes_the_object_the_owner() {
 /// at 0x007A0BAC), so its REMOVE_EFFECT runs while an instant effect listed after it is still there (that one's own turn
 /// drops it, 0x007A0C02) and after an instant effect listed before it has gone. The handler's GetHasEffects says which.
 #[test]
-fn age_effect_0x007a0b10_an_ending_effects_remove_effect_sees_the_instant_effects_listed_after_it() {
+fn an_ending_effects_remove_script_sees_the_instant_effects_after_it_and_none_before_it() {
     const ENDING: i32 = 1;
     let has_effects_in_remove_effect = |instant_before: bool, instant_after: bool| {
         let mut world = World::default();

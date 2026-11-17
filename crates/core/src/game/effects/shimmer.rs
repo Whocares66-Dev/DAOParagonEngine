@@ -21,7 +21,7 @@
 //!    ([`hide`], asked object by object by the game modes' `clear_type2_effect_visuals_in_area`).
 //!
 //! In the exe these are `CCObject::SetObjectInteractive` 0x0069BA70, `AddInteractiveEffect` 0x0069B900 and
-//! `RemoveInnateType2Effects` 0x0069B830; the manager's handler for type 2, `ApplyEffectType2` 0x007A01A0; the type 2 step
+//! `RemoveInnateType2Effects` 0x0069B830; the manager's handler for type 2, `ApplyInteractiveMarker` 0x007A01A0; the type 2 step
 //! of `EffectsManager::AgeEffect` 0x007A0B10 (from 0x007A0BB1); and `SEffectsHolder::StopEffectVisualsMatching` 0x007A07F0
 //! as `GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0 calls it.
 
@@ -115,7 +115,7 @@ pub(super) enum MarkerApplied {
     Refused,
 }
 
-/// A marker's apply, the manager's handler for its type (`ApplyEffectType2` 0x007A01A0): the effect is given the
+/// A marker's apply, the manager's handler for its type (`ApplyInteractiveMarker` 0x007A01A0): the effect is given the
 /// shimmer's row whatever the option says (0x007A01B5, before the option is read), and its visual is made only with the
 /// LootShimmer option on (the option's byte tested at 0x007A01CD).
 pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectData) -> MarkerApplied {
@@ -200,4 +200,150 @@ fn valid_markers(world: &World, holder: u32) -> Vec<i32> {
             .map(|e| e.id)
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::effects::{
+        DURATION_INSTANT, DURATION_TEMPORARY, INSTANT_VISUAL_LAST_LEVEL, TYPE_VISUAL_EFFECT, held_pictures,
+    };
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+
+    /// A marker effect as a script or the engine would hand it to the apply: of a duration type, with some other row in
+    /// the integer the shimmer's row goes in.
+    fn marker(id: i32, holder: u32, duration_type: i32) -> EffectData {
+        EffectData {
+            id,
+            kind: TYPE_INTERACTIVE_MARKER,
+            duration_type,
+            creator: holder,
+            ints: vec![77],
+            ..EffectData::default()
+        }
+    }
+
+    /// Each case: a marker applied to a creature, with the LootShimmer option on or off and the creature drawn near or
+    /// at a level of detail too far for an instant effect's visual; then whether the marker stands and whether the host
+    /// was handed its visual. The marker carries the shimmer's row in every case.
+    #[test]
+    fn a_marker_applied_to_its_holder() {
+        // The holder's level of detail where one is given: too far for an instant effect's visual.
+        const FAR: Option<i32> = Some(INSTANT_VISUAL_LAST_LEVEL + 1);
+        const NEAR: Option<i32> = None;
+        // (the case, the option, the marker's duration type, the holder's level of detail, it stands, its visual is made)
+        let cases = [
+            (
+                "with the option off the marker stands and no visual is made",
+                false,
+                DURATION_INNATE,
+                NEAR,
+                true,
+                false,
+            ),
+            (
+                "with the option on its visual is made and handed to the host",
+                true,
+                DURATION_INNATE,
+                NEAR,
+                true,
+                true,
+            ),
+            (
+                "a marker whose visual is refused is listed invalid",
+                true,
+                DURATION_INSTANT,
+                FAR,
+                false,
+                false,
+            ),
+            (
+                "with the option off no visual is asked for, so none is refused",
+                false,
+                DURATION_INSTANT,
+                FAR,
+                true,
+                false,
+            ),
+        ];
+        for (name, option, duration_type, level, stands, visual_made) in cases {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.interface.loot_shimmer = option;
+            if let Some(level) = level {
+                w.model_levels.insert(c, level);
+            }
+            Functions::new(&mut w).hold_effect(c, marker(1, c, duration_type));
+            let listed = w.get(c).unwrap().effects.with_invalid()[0].clone();
+            assert_eq!(listed.ints.first(), Some(&SHIMMER_ROW), "{name}: the shimmer's row");
+            assert_eq!(!listed.invalid, stands, "{name}");
+            let handed: &[(u32, i32, i32)] = if visual_made { &[(c, 1, SHIMMER_ROW)] } else { &[] };
+            assert_eq!(w.applied_visuals, handed, "{name}");
+            // The visual's row is kept on the effect only where the visual was made.
+            let made_row = listed.engine.ints.get(2).copied().unwrap_or(0);
+            assert_eq!(made_row, if visual_made { SHIMMER_ROW } else { 0 }, "{name}");
+            if !visual_made {
+                assert!(held_pictures(&w, c).is_empty(), "{name}: nothing to draw");
+            }
+        }
+    }
+
+    /// Each case: a lootable corpse holding some effects whose visuals are made or not, and a conversation starting in
+    /// its area; then which effects had their visual stopped, and the stops the host was handed (none of them at once).
+    #[test]
+    fn a_conversations_start_hides_the_markers_of_its_area() {
+        /// An effect whose visual is made (its row kept in engine int 2) or not.
+        fn effect(id: i32, effect_type: i32, duration_type: i32, made: bool, valid: bool) -> EffectData {
+            let mut e = EffectData {
+                id,
+                kind: effect_type,
+                duration_type,
+                invalid: !valid,
+                ..EffectData::default()
+            };
+            if made {
+                e.engine.ints = vec![0, 0, 77];
+            }
+            e
+        }
+        let cases = [
+            (
+                "a marker's made visual is stopped; an unmade marker and a visual effect of the corpse are left",
+                vec![
+                    effect(1, TYPE_INTERACTIVE_MARKER, DURATION_TEMPORARY, true, true),
+                    effect(2, TYPE_VISUAL_EFFECT, DURATION_INNATE, true, true),
+                    effect(3, TYPE_INTERACTIVE_MARKER, DURATION_TEMPORARY, false, true),
+                ],
+                vec![true, false, false],
+                vec![1],
+            ),
+            (
+                "an ended marker still listed keeps its visual",
+                vec![effect(1, TYPE_INTERACTIVE_MARKER, DURATION_TEMPORARY, true, false)],
+                vec![false],
+                vec![],
+            ),
+        ];
+        for (name, effects, stopped, stops) in cases {
+            let (mut w, area) = world();
+            // A corpse with loot on it shows a marker; a live creature shows none and is passed over.
+            let corpse = creature(&mut w, area, 0, Vec3::ZERO);
+            w.set_dead_for_test(corpse, true);
+            w.set_money(corpse, 5);
+            w.get_mut(corpse).unwrap().effects = effects.into();
+            w.clear_type2_effect_visuals_in_area(area);
+            let now_stopped: Vec<bool> = w
+                .get(corpse)
+                .unwrap()
+                .effects
+                .with_invalid()
+                .iter()
+                .map(|e| e.visual_stopped)
+                .collect();
+            assert_eq!(now_stopped, stopped, "{name}");
+            let handed: Vec<(u32, i32, bool)> = stops.into_iter().map(|id| (corpse, id, false)).collect();
+            assert_eq!(w.pictures.stops, handed, "{name}");
+        }
+    }
 }
