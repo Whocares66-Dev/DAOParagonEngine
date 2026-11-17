@@ -448,7 +448,11 @@ TOOLS = {
         forward("paragon/command"),
         "Give a creature (tag) a command: kind move|jump with to [x, y]; turn with facing (degrees); play "
         "with animation (a row of the animation tables) and loops; wait with seconds; attack with target "
-        "(the tag of the creature to swing at once, as CommandAttack); ability with ability (an abi_base ID, "
+        "(the tag of the creature to swing at once, as CommandAttack) and optionally result (CommandAttack's forced "
+        "result, COMBAT_RESULT_*: 1 hit, 3 miss; the swing then plays that result's clip, the scripts roll nothing and "
+        "no impact follows; 4 queues no deathblow); deathblow with target (CommandDeathBlow in front and static, as "
+        "the combat scripts queue the killing move: the target dies when the command starts) and optionally death "
+        "(its type; 0 lets the engine choose); ability with ability (an abi_base ID, "
         "e.g. 200254 Arcane Bolt) and target (a tag) or to [x, y] (a ground target): a selected creature's is the "
         "player's order (the quickbar's, at the back of the queue), any other's a script's CommandUseAbility. "
         "clear: empty its queue first. A move of the creature the player controls is the player's order (run as the "
@@ -465,6 +469,9 @@ TOOLS = {
             "loops": "number",
             "seconds": "number",
             "target": "string",
+            "targetId": "number",
+            "result": "number",
+            "death": "number",
             "ability": "number",
             "clear": "boolean",
         },

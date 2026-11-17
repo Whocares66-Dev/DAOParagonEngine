@@ -10,10 +10,15 @@ use bevy::remote::{BrpError, BrpResult};
 use paragon_core::game::commands::{CommandData, Location};
 use serde_json::{Value, json};
 
+/// AddCommand's nOverrideAddBehavior where a script gives none (-1, 0x0066E165): commands.gda's row for the command's type
+/// decides what the new command clears.
+const TABLE_DECIDES: i32 = -1;
+
 /// Gives a creature a command, as a script's AddCommand: `move` or `jump` to `to` (game x, y),
 /// `turn` to `facing`, `play` an `animation` (`loops`), `wait` `seconds`, `attack` the creature
-/// tagged `target` (S5: one swing, as CommandAttack), `sheathe` or draw the weapons, `wait`, use `ability` (an abi_base ID) at the
-/// creature tagged `target`, or at the ground `to` (S5: CommandUseAbility); `targetId` names the
+/// tagged `target` (S5: one swing, as CommandAttack; `result` is its nForcedResult), `deathblow` the creature tagged `target`
+/// (CommandDeathBlow as the combat scripts queue it; `death` its type), `sheathe` or draw the weapons, `wait`, use `ability`
+/// (an abi_base ID) at the creature tagged `target`, or at the ground `to` (S5: CommandUseAbility); `targetId` names the
 /// target by its id where several share a tag; `clear` first if asked.
 pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
@@ -176,14 +181,20 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             floats: vec![num("seconds").unwrap_or(1.0) as f32],
             ..CommandData::default()
         },
-        // S5: CommandAttack(target, bForced 0).
+        // S5: CommandAttack(target, nForcedResult) as `ScriptCommand::COMMANDATTACK` (0x0066E710) makes it: the forced
+        // result is the command's int 2 there (`SetInteger(2, ..)` at 0x0066E7F3), the first int here, 0 without `result`.
+        // With a result the swing rolls nothing: it runs no COMMAND_PENDING, plays the row of that result for both hands
+        // and raises no impact (`Swing` 0x007A87C0 at 0x007A8935..0x007A8984), so a forced COMBAT_RESULT_DEATHBLOW (4)
+        // queues no deathblow; `deathblow` below is the kill.
         "attack" => CommandData {
             kind: paragon_core::game::commands::ATTACK,
-            ints: vec![0],
+            ints: vec![num("result").unwrap_or(0.0) as i32],
             objects: target.into_iter().collect(),
             ..CommandData::default()
         },
-        // A deathblow as the scripts queue it: the attack's result 4 set (SetAttackResult), then CommandDeathBlow(target, 0).
+        // A deathblow as the combat scripts queue it from an attack's COMMAND_PENDING: the attack's result 4 set
+        // (SetAttackResult), then CommandDeathBlow(target, `death`: 0 lets the engine choose) added in front and static
+        // (`ScriptCommand::COMMANDDEATHBLOW` 0x0066E860 sets the static word at 0x0066E973), queued below.
         "deathblow" => {
             let t = target.ok_or_else(|| bad("deathblow wants a target (a tag)"))?;
             if let Some(o) = script.get_mut(object) {
@@ -195,8 +206,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             }
             CommandData {
                 kind: paragon_core::game::commands::DEATHBLOW,
-                ints: vec![0],
+                ints: vec![num("death").unwrap_or(0.0) as i32],
                 objects: vec![t],
+                is_static: true,
                 ..CommandData::default()
             }
         }
@@ -232,7 +244,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         }
         other => {
             return Err(bad(format!(
-                "no command kind {other:?}: move, jump, turn, play, wait, sheathe, attack, ability"
+                "no command kind {other:?}: move, jump, turn, play, wait, sheathe, attack, deathblow, ability"
             )));
         }
     };
@@ -246,6 +258,19 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             world.resource_scope(|world, talks: Mut<Talks>| {
                 let mut script = world.resource_mut::<ScriptWorld>();
                 crate::scripting::queue_player_order(&mut script, &install, &mut cache, Some(&talks), object, c);
+            });
+        });
+    } else if c.kind == paragon_core::game::commands::DEATHBLOW {
+        // AddCommand(attacker, CommandDeathBlow(..), TRUE, TRUE) (0x0066E0E0 to `QueueCommand` 0x0073CD10): commands.gda's
+        // add behaviour for the type clears what the attacker was doing (the attack that found the kill), then the
+        // command goes in front.
+        let install = world.resource::<crate::world::level::Install>().0.clone();
+        world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+            world.resource_scope(|world, talks: Mut<Talks>| {
+                let mut script = world.resource_mut::<ScriptWorld>();
+                crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                    paragon_core::game::commands::queue::queue_new_command(f, object, c, TABLE_DECIDES, true)
+                });
             });
         });
     } else {
