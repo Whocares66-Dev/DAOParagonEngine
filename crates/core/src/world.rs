@@ -1267,8 +1267,6 @@ pub fn subtract_times(now: (i32, i32), then: (i32, i32)) -> Option<(i32, i32)> {
 
 /// What one turn of the drain took from the queue's front ([`World::next_due_event`]; `AIMaster::ProcessEvent` 0x0064A8C0
 /// hands each event to its target's handler, slot +0xC8).
-// The script event is the usual answer: boxing it to even the variants out would allocate once an event.
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum Due {
     /// An engine event its handler has taken already, with no script: a destroy (0xB, `CCObject::EventHandler`
@@ -1279,7 +1277,7 @@ pub enum Due {
     /// (`Functions::area_of_effect_destroy_event`).
     AreaOfEffectDestroy(u32),
     /// An event for the object's script, with the object it is delivered to.
-    Script(u32, Queued),
+    Script(u32, Box<Queued>),
 }
 
 /// An object's update timer (`ObjectTimer`, 12 bytes: the world-timer day and milliseconds of its last update, and the
@@ -4665,7 +4663,7 @@ impl World {
                 Due::AreaOfEffectDestroy(aoe) => {
                     crate::scripting::functions::Functions::new(self).area_of_effect_destroy_event(aoe);
                 }
-                Due::Script(to, queued) => return Some((to, queued)),
+                Due::Script(to, queued) => return Some((to, *queued)),
             }
         }
     }
@@ -4703,7 +4701,7 @@ impl World {
             }
             _ => {
                 self.load_step_pause(Some(queued.event.kind)); // AreaLoadSteps, CALL 0x006C9705
-                Due::Script(to, queued)
+                Due::Script(to, Box::new(queued))
             }
         })
     }
