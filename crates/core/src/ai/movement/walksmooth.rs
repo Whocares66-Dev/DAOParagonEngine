@@ -133,8 +133,8 @@ impl Smoother {
     }
 
     fn walks(&self, grid: &WalkGrid, a: Vec3, b: Vec3) -> bool {
-        // `Collapse` (0x00A4C2A0) passes the points with their heights, flags 0, 0.
-        grid.direct_flagged(a, b, self.mover, false, false)
+        // `Collapse` (0x00A4C2A0) passes the points with their heights, flags 0, 0, inside a search slice.
+        grid.direct_in_search(a, b, self.mover)
     }
 
     /// The append of a leg (0x00A4C630 and the calls round it in 0x00A4D1F0): the first leg starts with the exact

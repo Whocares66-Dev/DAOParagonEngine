@@ -229,6 +229,8 @@ impl WalkGrid {
                     points: s.driver.smoother.points.clone(),
                     done: true,
                 },
+                // The driver's own straight walk of the ends, the mover judged by its stamp radius.
+                Slice::Straight => straight(),
                 // The last fallback: a straight line the physics walk test passes.
                 Slice::NoPath => {
                     if self.walk_line(start, goal, m, scene) {
@@ -966,6 +968,9 @@ pub(crate) mod tests {
         fn location_ray_clear(&self, _: &crate::world::placement::SafeProbe, _: Vec3) -> bool {
             true
         }
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
+            true
+        }
     }
 
     /// A call whose search answers 5 (its start far off the grid, which is free but has no cell: 0x00A4E1B0's setup), the
@@ -1031,5 +1036,42 @@ pub(crate) mod tests {
         let mut ends: Vec<f32> = route.trace.iter().map(|(_, p)| from_goal(p)).collect();
         ends.dedup();
         assert!(ends.first() > ends.last());
+    }
+    /// `Pathfinder::Step` (0x00A4E1B0) walks the ends straight at a call with the search inactive (0x00A4E21A), the mover
+    /// judged wide by its stamp radius (`StepPath` 0x00A467A0 stores the follower's radius): a mover whose personal space is
+    /// over the cell and its stamp radius under it fails RequestPath's own straight walk between walls on both sides, and
+    /// the driver's answers the two ends on the same call.
+    #[test]
+    fn a_mover_wide_only_by_its_personal_space_walks_straight_by_the_drivers_own_test() {
+        let mut g = make(vec![0u8; 100], 10);
+        for c in 3..=6 {
+            g.set_kind(4, c, 8);
+            g.set_kind(6, c, 8);
+        }
+        let (from, to) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        let between = Mover {
+            size: 1.2 * g.cell,
+            ..Mover::default()
+        };
+        assert!(!g.direct(from, to, between), "RequestPath's own straight walk: wide");
+        let mut search = None;
+        let request = g.request(
+            &mut search,
+            from,
+            to,
+            between,
+            Some(0),
+            &|_| false,
+            None,
+            None,
+            &mut Randoms::default(),
+        );
+        match request.answer {
+            Answer::Path { points, done: true } => {
+                assert_eq!(points.len(), 2);
+                assert_eq!((points[0].xy(), points[1].xy()), (from, to));
+            }
+            other => panic!("the driver's straight walk answers the two ends: {other:?}"),
+        }
     }
 }

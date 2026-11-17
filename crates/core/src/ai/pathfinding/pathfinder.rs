@@ -27,6 +27,20 @@ const SUPER_MASK_OVER: usize = 5;
 /// `Pathfinder::Setup` compares the route's length with 25 (0x00A4DBD1), as `Pathfinder::Step` does (0x00A4E2BA).
 const SUPER_MIDPOINT_OVER: usize = 25;
 
+/// The direction code of the fine search's start word: 4, "no step" (`3 dx + dy + 4` of no step; the start's word made at
+/// 0x00A55680, `OR EAX, 0xFFFE8000` then `SHL EAX, 0xD` setting bit 28 of the code's bits 26 to 29).
+const NO_STEP: u8 = 4;
+
+/// The direction code of the (-1, -1) step, 0, which the push never charges a turn into or out of (0x00A5534D to
+/// 0x00A55369 test both codes against 0).
+const UNCHARGED_STEP: u8 = 0;
+
+/// Whether the fine search's push (0x00A552E0) charges the 1.0 of a change of direction for a step of code `step` out of a
+/// node reached by a step of code `parent`: the codes differ and neither is [`UNCHARGED_STEP`].
+fn turns(step: u8, parent: u8) -> bool {
+    step != parent && step != UNCHARGED_STEP && parent != UNCHARGED_STEP
+}
+
 /// The middle of a route is its index over 2 (the route goal-first, 0x00A4D8E0).
 const ROUTE_HALVES: usize = 2;
 
@@ -81,12 +95,29 @@ impl WalkGrid {
     /// difference, z too, 0x00A4BBDA-0x00A4BC08), while each sample moves half a cell along the line's unit on the ground
     /// (z cleared before `Vector3::Normalized`, 0x00A4BC76): a line that climbs takes more samples than its ground length
     /// holds, and they walk on past `to` by the difference.
+    ///
+    /// The mover is wide here when its personal space is over the cell: the size `CCObject::RequestPath` (0x0073EA80) leaves
+    /// in the pathfinder before its own straight walk, and the one every caller outside a search slice gives.
     pub fn direct_flagged(&self, from: Vec3, to: Vec3, m: Mover, flag_a: bool, ignore_counter: bool) -> bool {
+        self.straight_walk(from, to, m.class, m.size > self.cell, flag_a, ignore_counter)
+    }
+
+    /// The straight walk as a search slice asks it (flags 0 and 0): the driver's own of the ends (0x00A4E21A), the
+    /// smoothing's collapse and corner cut. `Pathfinding::World::StepPath` (0x00A467A0) stores the follower's radius, the
+    /// mover's stamp radius (0.6 of its personal space), as the pathfinder's size before the slice, so the mover is wide here
+    /// only when that radius is over the cell ([`Mover::is_wide`]): a creature of personal space between one cell and
+    /// 1 / 0.6 cells is wide to RequestPath's straight walk ([`Self::direct_flagged`]) and narrow to the slice's.
+    pub fn direct_in_search(&self, from: Vec3, to: Vec3, m: Mover) -> bool {
+        self.straight_walk(from, to, m.class, m.is_wide(self.cell), false, false)
+    }
+
+    /// `Pathfinding::Pathfinder::CanWalkStraight` (0x00A4BB80) for a mover of stamp class `class` and wideness `wide` (the
+    /// pathfinder's size against the cell, 0x00A4BC2D): see [`Self::direct_flagged`].
+    fn straight_walk(&self, from: Vec3, to: Vec3, class: u8, wide: bool, flag_a: bool, ignore_counter: bool) -> bool {
         const RING: [usize; 8] = [0, 1, 2, 5, 8, 7, 6, 3];
-        let wide = m.size > self.cell;
         let blocked = |r: i32, c: i32| {
             let kind = self.kind(r, c);
-            kind >= 8 || kind == 7 || (!flag_a && ((kind == 6 && m.class == 0) || (kind == 5 && m.class != 0)))
+            kind >= 8 || kind == 7 || (!flag_a && ((kind == 6 && class == 0) || (kind == 5 && class != 0)))
         };
         let length = (to - from).length();
         let step = if length > 0.0 { self.cell * 0.5 / length } else { 2.0 };
@@ -158,10 +189,12 @@ impl WalkGrid {
     ///
     /// The search is the engine's (lib-agent-2's pf3 section 3c):
     /// - a node is a dword: g and the heuristic each truncated to half a cell (bits 0 to 12 and 13 to 25), and the
-    ///   direction code of the step that reached it (bits 26 to 29, `3 dx + dy + 4`; 0 is the start's and the
-    ///   (-1, -1) step's), so f is `0.5 (g2 + h2)` (0x00A536A0);
-    /// - **a change of direction costs 1.0**: a step whose code differs from its parent's, both not 0, is charged one
-    ///   more (0x00A5534D to 0x00A55369), and the sum is truncated to half a cell as it is stored;
+    ///   direction code of the step that reached it (bits 26 to 29, `3 dx + dy + 4`: [`NO_STEP`] for the start, whose
+    ///   word the search makes with code 4 at 0x00A55680, and [`UNCHARGED_STEP`] for the (-1, -1) step), so f is
+    ///   `0.5 (g2 + h2)` (0x00A536A0);
+    /// - **a change of direction costs 1.0** ([`turns`]): a step whose code differs from its parent's, neither being
+    ///   [`UNCHARGED_STEP`], is charged one more (0x00A5534D to 0x00A55369), and the sum is truncated to half a cell as it
+    ///   is stored; so the first step out of the start pays the turn unless it is the (-1, -1) step;
     /// - the open list is the engine's heap ([`EngineHeap`], 0x00A53700, 0x00A54B80, 0x00A54CD0); a node popped is
     ///   closed and never reopened (the node states 0x00A54B30: the pop 0x00A55160 clears bit 30 of the word, and the
     ///   loop does nothing on a closed node), an open one is relaxed (0x00A55480, its index found by 0x00A55280 and
@@ -187,10 +220,11 @@ impl WalkGrid {
         let count = (self.columns * self.rows) as usize;
         // g in half cells (the low field), the step code, the parent: by cell.
         let mut g2 = vec![0u16; count];
-        let mut code = vec![0u8; count];
+        let mut code = vec![UNCHARGED_STEP; count];
         let mut came: Vec<u32> = vec![u32::MAX; count];
         let mut open = EngineHeap::with_keys(count);
         let at = |r: i32, c: i32| (r * self.columns + c) as usize;
+        code[at(start.0, start.1)] = NO_STEP;
         let estimate = |r: i32, c: i32| {
             let (dr, dc) = ((r - goal.0).abs() as f32, (c - goal.1).abs() as f32);
             dr.max(dc) + 0.5 * dr.min(dc)
@@ -237,7 +271,7 @@ impl WalkGrid {
                         };
                         low
                     } else {
-                        pushed_g2(cost, step != code[top.key] && step != 0 && code[top.key] != 0)
+                        pushed_g2(cost, turns(step, code[top.key]))
                     };
                     (g2[next], code[next], came[next]) = (low, step, top.key as u32);
                     let h = estimate(nr, nc);
@@ -542,6 +576,16 @@ impl WalkGrid {
                         first_leg,
                     });
                 }
+                // A cell search has no exact ends to walk straight between ([`Driver::new`] with none).
+                Slice::Straight => {
+                    return Some(Found {
+                        cells: vec![start, goal],
+                        complete: true,
+                        barred: None,
+                        calls: driver.calls,
+                        first_leg,
+                    });
+                }
                 Slice::Searching | Slice::Partial => {}
             }
         }
@@ -583,6 +627,9 @@ pub(super) enum Slice {
     Done { complete: bool },
     /// 5 or 8: no route, or an end with no region.
     NoPath,
+    /// 1 from the straight walk of the ends at a call with the search inactive (0x00A4E21A): the path is the two ends
+    /// alone (`Path::ClearWaypoints`, then the start and the goal added).
+    Straight,
     /// 6: a leg's path ends on a cell of kind 7, a shut door's (the cell).
     Barred((i32, i32)),
 }
@@ -644,11 +691,12 @@ impl Driver {
     /// - While the active byte is clear the setup runs ([`WalkGrid::super_setup`], [`WalkGrid::first_setup`], a call
     ///   each, 4), W.44 zeroed before it (0x00A4E287); both ends in one region of a block (or a grid with no coarse
     ///   level) is the fine search alone, whose leg runs in the same call (7).
-    /// - Not ported, as the game cannot reach them: the inactive search's straight walk of the ends (0x00A4E21A,
-    ///   `CanWalkStraight` with flags 0, 0, answering 1 with the two ends) is the walk RequestPath has failed on the
-    ///   same ends in the same call before the driver runs (`MovementPath::Direct` 0x00A626F0 with 0, 0 at 0x0073ED92,
-    ///   [`WalkGrid::request`]); and the second test of the active byte (0x00A4E27E) repeats the first, nothing between
-    ///   them writing the byte.
+    /// - While the active byte is clear the ends' straight walk comes first (0x00A4E21A, flags 0 and 0,
+    ///   [`WalkGrid::direct_in_search`]): passing, the path is cleared and made the two ends and the call answers 1
+    ///   ([`Slice::Straight`]). RequestPath has asked the same ends before the driver with the mover's personal space
+    ///   ([`WalkGrid::request`]); this one judges wideness by the stamp radius, so a mover wide to the first and narrow to
+    ///   the second walks straight from here. The second test of the active byte (0x00A4E27E) repeats the first, nothing
+    ///   between them writing the byte.
     /// - On the [`REPLAN_CALL`]th call a long route's rest is planned ([`WalkGrid::replan`]), answering 4, 8 or 5.
     /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so does a
     ///   call of a done path with no pass to make.
@@ -692,7 +740,12 @@ impl Driver {
             }
         }
         if !self.active {
-            // W.44 is zeroed before Setup (0x00A4E287); the straight walk before it is not ported (the fn's doc).
+            if let Some((start, goal)) = self.ends
+                && grid.direct_in_search(start.extend(0.0), goal.extend(0.0), m)
+            {
+                return Slice::Straight;
+            }
+            // W.44 is zeroed before Setup (0x00A4E287).
             self.smoother.forget_follower();
             if grid.index(self.start.0, self.start.1).is_none() || grid.index(self.goal.0, self.goal.1).is_none() {
                 return Slice::NoPath;
@@ -2943,5 +2996,27 @@ pub(crate) mod tests {
         for w in chain.windows(2) {
             assert!(adjacent(w[0], w[1]), "{chain:?}");
         }
+    }
+    /// The fine search's start word carries direction code 4, "no step" (0x00A55680), so every first step out of the start
+    /// pays the 1.0 of a turn but the (-1, -1) step, whose code 0 the push never charges (0x00A5534D to 0x00A55369).
+    #[test]
+    fn the_first_step_out_of_the_start_pays_a_turn_but_the_minus_one_minus_one_step() {
+        for (dr, dc) in [(0, 1), (0, -1), (1, 0), (-1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
+            let code = ((3 * dc + dr + 4) & 15) as u8;
+            assert_eq!(turns(code, NO_STEP), (dr, dc) != (-1, -1), "step ({dr}, {dc})");
+        }
+    }
+
+    /// With the start charged like any other node, of the two ways from (5, 5) to (3, 4) of a diagonal and a step, the one
+    /// that starts with the (-1, -1) step costs 2.5 and the one that starts north 3.5 with its first step's turn: the cell
+    /// path takes the first.
+    #[test]
+    fn a_first_step_is_charged_its_turn_in_the_cell_search() {
+        let g = make(vec![0u8; 100], 10);
+        let (path, reached) = g
+            .fine_search((5, 5), (3, 4), Mover::default(), true)
+            .expect("open ground");
+        assert!(reached);
+        assert_eq!(path, vec![(5, 5), (4, 4), (3, 4)]);
     }
 }
