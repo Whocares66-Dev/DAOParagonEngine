@@ -48,7 +48,7 @@ pub(super) struct StageView<'a> {
 
 impl StageView<'_> {
     /// Over the actors in the player's list order, core's port of `CutscenePlayer::FindActorJumpedToPlaceAt` (0x007D0360,
-    /// [`paragon_core::conversation::cutscene::cut_player::find_actor_jumped_to_place_at`]): the actor with a JumpToPlace (25) action of this tag begun by `time` that
+    /// [`paragon_core::conversation::cutscene::actor_list::find_actor_jumped_to_place_at`]): the actor with a JumpToPlace (25) action of this tag begun by `time` that
     /// stops the latest. This only gathers the stage's actors for it.
     fn jumped_to(&self, tag: &str, time: f32) -> Option<usize> {
         // `ApplyLookAtHeight` takes each place's actor so (the call at 0x007DE095).
@@ -64,7 +64,7 @@ impl StageView<'_> {
                     .collect()
             })
             .collect();
-        paragon_core::conversation::cutscene::cut_player::find_actor_jumped_to_place_at(&jumps, tag, time)
+        paragon_core::conversation::cutscene::actor_list::find_actor_jumped_to_place_at(&jumps, tag, time)
             .map(|k| self.order[k])
     }
 
@@ -212,13 +212,13 @@ pub(super) fn set_stage_by_tag(
 }
 
 /// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the henchman's actor is first
-/// bound), whole, as core's [`paragon_core::conversation::cutscene::cut_player::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
+/// bound), whole, as core's [`paragon_core::conversation::cutscene::actor_list::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
 /// cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the head-tracking actions aimed at
-/// [`paragon_core::conversation::cutscene::cut_player::HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
+/// [`paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
 pub(super) fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
     let id = i32::try_from(cut.actors[henchman].id).unwrap_or(-1);
     let mut lists: Vec<Vec<CutsceneAction>> = cut.actors.iter_mut().map(|a| std::mem::take(&mut a.actions)).collect();
-    paragon_core::conversation::cutscene::cut_player::apply_henchman_actions(
+    paragon_core::conversation::cutscene::actor_list::apply_henchman_actions(
         &mut lists,
         henchman,
         id,
@@ -237,7 +237,7 @@ mod tests {
     use crate::conversation::cutscene::tests_support::snap_to_walkmesh;
     use crate::conversation::cutscene::{ANIMATION, HEADTRACKING, JUMP_TO_CAMERA};
     use daolib_sys::CutsceneActor;
-    use paragon_core::conversation::cutscene::cut_player::HENCHMAN_TARGET;
+    use paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET;
 
     /// `CutscenePlayer::ApplyHenchmanActions` 0x007DF120 on a cut's actors: the henchman's later animations go (0x007DF193), the
     /// cut's own list is added (`Actor::AddAction`), and the head-tracking aimed at [`HENCHMAN_TARGET`] (0x007DF2B1) is dropped from

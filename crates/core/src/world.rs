@@ -109,11 +109,9 @@ pub struct World {
     next_command: u16,
     hero: u32,
     pub(crate) party: u32,
-    /// The cutscene a script loaded (LoadCutscene), for the host to play and end.
-    pub cutscene: Option<String>,
-    /// Its replacements: an actor's name and the object that plays it, in LoadCutscene's order
-    /// (`cutscene::player::bind_object_id_to_actor_by_tag`).
-    pub cutscene_replacements: Vec<(String, u32)>,
+    /// Game mode 5's own state: the cut handed in, its finished byte, its subtitle
+    /// ([`crate::conversation::cutscene::cutscene_mode::CutsceneMode`]).
+    pub cutscene_mode: crate::conversation::cutscene::cutscene_mode::CutsceneMode,
     /// A conversation request for the host to start: asked while the mode took it, or taken from the stack (the mode is
     /// still the one left until the host has accepted it, `Self::enter_conversation`, or refused it, `Self::refuse_conversation`).
     pub conversation: Option<crate::gui::ConversationRequest>,
@@ -283,8 +281,8 @@ pub struct World {
     /// around the end.
     pub conversation_ending: bool,
     /// The dialogue mode's box that walkers are kept out of, and the walkers it has held (`GameModeDialog` +0x2D0..+0x2E4 and
-    /// +0x2F0; [`crate::conversation::cutscene::keep_out::KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
-    pub keep_out: crate::conversation::cutscene::keep_out::KeepOut,
+    /// +0x2F0; [`crate::conversation::keep_out::KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
+    pub keep_out: crate::conversation::keep_out::KeepOut,
     /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait to run out
     /// ([`crate::ai::in_way::Blocked::release`], through [`World::take_released_walkers`]).
     pub(crate) released_walkers: Vec<u32>,
@@ -299,9 +297,6 @@ pub struct World {
     /// controller's next update takes the next request and the mode's leave deletes the conversation
     /// ([`World::mark_dialogue_finished`], [`World::update_game_mode`]). Cleared as the leave is made.
     pub(crate) dialog_finished: bool,
-    /// The cutscene mode finished (`GameModeCutscene` +0xCC, set by `MarkFinished` 0x00691F40, cleared by the mode's
-    /// enter 0x00692980): [`World::mark_cutscene_finished`].
-    pub(crate) cutscene_finished: bool,
     /// The full-screen GUI mode finished (`GameModeGUI`'s finished attribute, set by `SetFinished` 0x00717BA0, cleared
     /// by the mode's enter 0x007187D0): [`World::finish_gui_mode`].
     pub(crate) gui_finished: bool,
@@ -573,8 +568,7 @@ impl Default for World {
             effect_animation_replays: Vec::new(),
             located: Vec::new(),
             map_icons: HashMap::new(),
-            cutscene: None,
-            cutscene_replacements: Vec::new(),
+            cutscene_mode: Default::default(),
             conversation: None,
             cutscenes_asked: Vec::new(),
             conversation_taken: false,
@@ -619,7 +613,6 @@ impl Default for World {
             dialog_left: false,
             dialog_leaving: false,
             dialog_finished: false,
-            cutscene_finished: false,
             gui_finished: false,
             band_pass_due: false,
             area_entries_released: false,

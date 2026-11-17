@@ -2395,7 +2395,7 @@ fn a_cutscene_asked_switches_no_mode_until_loaded() {
     );
     world.tick(world.now); // the controller's update takes it (0x00641F9A)
     assert_eq!(world.game_mode_controller.mode(), GameMode::Cutscene);
-    assert_eq!(world.cutscene.as_deref(), Some("broken"));
+    assert_eq!(world.cutscene_mode.request().map(|r| r.name.as_str()), Some("broken"));
 }
 
 /// A conversation takes no request until it is over (GameModeDialog's slots 10 and 12 false, 11 its +0x2BC; the
@@ -2470,12 +2470,21 @@ fn a_request_made_in_a_conversation_waits_for_its_end() {
     world.load_cutscene("intro_cutscene".into(), vec![("ALISTAIR".into(), 7)]);
     world.switch_mode_at_once(GameMode::Pregame, false);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Dialog);
-    assert!(world.cutscene.is_none(), "the cut waits for the conversation's end");
+    assert!(
+        world.cutscene_mode.request().is_none(),
+        "the cut waits for the conversation's end"
+    );
     assert!(!world.world_held());
     world.leave_dialogue();
     assert_eq!(world.game_mode_controller.mode(), cut);
-    assert_eq!(world.cutscene.as_deref(), Some("intro_cutscene"));
-    assert_eq!(world.cutscene_replacements, [("ALISTAIR".to_owned(), 7)]);
+    assert_eq!(
+        world.cutscene_mode.request().map(|r| r.name.as_str()),
+        Some("intro_cutscene")
+    );
+    assert_eq!(
+        world.cutscene_mode.request().unwrap().pairs,
+        [("ALISTAIR".to_owned(), 7)]
+    );
     assert!(world.world_held());
     assert_eq!(told(&mut world), [(change, cut, vec![GameMode::Dialog])]);
     assert_eq!(world.game_mode_controller.requests().len(), 1);
@@ -2487,7 +2496,7 @@ fn a_request_made_in_a_conversation_waits_for_its_end() {
     world.load_cutscene("other".into(), Vec::new());
     world.tick(world.now); // the controller's update takes it (0x00641F9A)
     assert_eq!(world.game_mode_controller.mode(), cut);
-    assert_eq!(world.cutscene.as_deref(), Some("other"));
+    assert_eq!(world.cutscene_mode.request().map(|r| r.name.as_str()), Some("other"));
 }
 
 /// A queued cutscene request with no cut to play is refused by the mode (`GameModeCutscene::AcceptData` 0x00691D20) and the
@@ -2503,7 +2512,7 @@ fn a_cutscene_request_without_its_cut_is_not_taken() {
     world.switch_mode_at_once(GameMode::Dialog, true);
     world.leave_dialogue();
     assert_ne!(world.game_mode_controller.mode(), GameMode::Cutscene);
-    assert!(world.cutscene.is_none());
+    assert!(world.cutscene_mode.request().is_none());
 }
 
 #[test]
@@ -6748,15 +6757,18 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     world.switch_mode_at_once(GameMode::Explore, true);
     world.load_cutscene("first".into(), Vec::new());
     world.tick(world.now); // the controller's update takes it (0x00641F9A)
-    assert_eq!(world.cutscene.take().as_deref(), Some("first"));
+    assert_eq!(
+        world.cutscene_mode.take_request().map(|r| r.name),
+        Some("first".to_owned())
+    );
     told(&mut world);
     world.interface.auto_level_requests.clear();
     world.load_cutscene("second".into(), Vec::new());
     world.tick(world.now);
-    assert!(world.cutscene.is_none(), "the first plays on");
+    assert!(world.cutscene_mode.request().is_none(), "the first plays on");
     assert!(told(&mut world).is_empty());
     world.leave_cutscene();
-    assert_eq!(world.cutscene.as_deref(), Some("second"));
+    assert_eq!(world.cutscene_mode.request().map(|r| r.name.as_str()), Some("second"));
     assert_eq!(
         told(&mut world),
         [(change, GameMode::Cutscene, vec![GameMode::Cutscene])]
@@ -8012,8 +8024,8 @@ fn insert_request_0x00641220_keeps_the_request_whole() {
     w.load_cutscene("a_cut".into(), vec![("ALISTAIR".into(), 7)]);
     w.leave_dialogue();
     assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
-    assert_eq!(w.cutscene.as_deref(), Some("a_cut"));
-    assert_eq!(w.cutscene_replacements, [("ALISTAIR".to_owned(), 7)]);
+    assert_eq!(w.cutscene_mode.request().map(|r| r.name.as_str()), Some("a_cut"));
+    assert_eq!(w.cutscene_mode.request().unwrap().pairs, [("ALISTAIR".to_owned(), 7)]);
 }
 
 /// ShowPopup (`ScriptCommand::SHOWPOPUP` 0x00663810) called with the five cells given, the message's on top (pushed last):

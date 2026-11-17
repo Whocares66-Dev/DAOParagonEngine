@@ -1,7 +1,7 @@
 //! Fixtures the cutscene's tests share.
 
 use crate::conversation::cutscene::actions::ActionKind;
-use crate::conversation::cutscene::cut_player::apply_henchman_actions;
+use crate::conversation::cutscene::actor_list::apply_henchman_actions;
 use crate::math::Quat;
 use crate::math::Vec3;
 

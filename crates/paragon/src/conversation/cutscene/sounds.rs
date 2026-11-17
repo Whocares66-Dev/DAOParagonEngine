@@ -146,7 +146,7 @@ mod tests {
         let entity = Entity::PLACEHOLDER;
         let was = |time: f32| -> HashMap<AnimationNodeIndex, f32> { [(node, time)].into_iter().collect() };
         let hear = |cut: &Cutscene| {
-            let fires = paragon_core::conversation::cutscene::cut_player::load_fires_clip_events(cut.clip_events);
+            let fires = paragon_core::conversation::cutscene::actor_list::load_fires_clip_events(cut.clip_events);
             let mut heard = was(0.4);
             let raised = hear_clips(entity, true, fires, true, &sounds, &[(node, 1.0, 0.6)], &mut heard);
             (raised.len(), heard)

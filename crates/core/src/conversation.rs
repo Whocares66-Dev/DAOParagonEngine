@@ -32,6 +32,7 @@ pub mod dialog_participant;
 pub mod dialogue_mode;
 pub mod file;
 pub mod globals;
+pub mod keep_out;
 pub mod line_rules;
 pub mod participants;
 pub mod scene_objects;

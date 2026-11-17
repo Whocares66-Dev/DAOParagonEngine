@@ -1,6 +1,6 @@
 //! The cutscene's picture: the subtitle and letterbox, its camera, the render state, the frame effects, the fog.
 
-use crate::conversation::cutscene::{Cutscenes, Playing};
+use crate::conversation::cutscene::Cutscenes;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene as rules;
@@ -117,7 +117,10 @@ pub(super) fn show_subtitle(
             node.height = height;
         }
     }
-    let wanted = script.and_then(Playing::subtitle_shown).filter(|_| real.is_none());
+    // The cutscene mode's subtitle (`Cutscene.SubtitleText`), shown whatever the subtitles option says.
+    let wanted = script
+        .and_then(|_| world.0.cutscene_mode.subtitle().shown(1))
+        .filter(|_| real.is_none());
     if *shown == wanted {
         return;
     }
@@ -219,6 +222,7 @@ pub(super) fn drive_frame_effects(
 
 #[cfg(test)]
 mod tests {
+    use crate::conversation::cutscene::Playing;
     use crate::conversation::cutscene::tests_support::fog_cut;
     use daolib_sys::Cutscene;
 

@@ -37,7 +37,7 @@ pub(super) fn follow_dialogue(
         && let Some(old) = cutscenes.playing.take()
     {
         dialogue.set_camera_offset(old.offset);
-        release(&mut commands, old, &mut world, dialogue.participants_mut());
+        release(&mut commands, old, &mut world.0, dialogue.participants_mut(), None);
     }
     if key.is_none() {
         *started = None;
@@ -91,8 +91,7 @@ pub(super) fn follow_dialogue(
                     cut.actors.len(),
                     stage.0
                 );
-                let mut playing = Playing::new(name, cut, stage, key);
-                playing.at_speaker = line.stage_at_speaker;
+                let mut playing = Playing::of_line(name, cut, stage, key, line.stage_at_speaker);
                 playing.incoming = dialogue.camera_offset();
                 playing.offset = playing.incoming;
                 playing.no_voice = line.no_vo_in_game;
@@ -152,7 +151,7 @@ pub(super) fn follow_dialogue(
                         .chain(file.cameras.iter().map(|c| c.position))
                         .map(paragon_core::math::Vec3::from_array)
                         .collect();
-                    let (at, turn) = playing.stage;
+                    let (at, turn) = playing.stage();
                     let turn = paragon_core::math::Quat {
                         x: turn.x,
                         y: turn.y,
@@ -162,7 +161,7 @@ pub(super) fn follow_dialogue(
                     world
                         .0
                         .keep_out
-                        .from_stage(paragon_core::conversation::cutscene::cut_player::stage_bounds(
+                        .from_stage(paragon_core::conversation::cutscene::actor_list::stage_bounds(
                             &points,
                             at.core(),
                             turn,

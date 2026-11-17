@@ -2,12 +2,13 @@
 //! and its reading of 2026-10-18, "A cutscene as the engine plays it"; the .cut is core's
 //! cutscene::CutsceneOf through the shim).
 //!
-//! A script's cutscene (LoadCutscene, `World.cutscene`) plays in cutscene mode (5); a conversation
+//! A script's cutscene (LoadCutscene, `World::cutscene_mode`) plays in cutscene mode (5); a conversation
 //! line's cut plays in dialogue mode (4), for the line shown (dialogue.rs). Both are the same player:
 //!
-//! - The clock (0x007E3D30, core's `cutscene::Clock`): seconds accumulate from the third update on, and are shown as the
-//!   nearest of the cut's frames, t = round(acc FPS) / FPS (CutsceneFPS, 30 where the file has none).
-//!   At the last frame (FPS times the run time, truncated) the cut has ended; a line's cut, held at its end, runs on past it.
+//! - The player is core's (`cutscene_player::CutscenePlayer`): made, started, updated by the frame clock's seconds (the
+//!   mode's, `ModeClock`, which the game's pause and the world's hold do not stop: 0x00692C60), skipped, and at its end
+//!   where each bound object is left. Its clock (0x007E3D30, core's `clock::Clock`) shows the nearest of the cut's frames
+//!   from the third update on; at the last frame a script's cut is over, a line's holds and runs on past it.
 //! - The actors are bound in the player's list order after the henchmen and the crust actors were moved to its end, and stepped
 //!   in that list sorted by what each depends on (core's `cutscene::bind_order` and `step_order`).
 //! - An action is live within 1e-4 s of its interval, its local time t - start. Every action's start
@@ -46,9 +47,10 @@
 //!   shows from its start until the next line or the end, for there is no duration without the
 //!   voice. The clock never waits for a voice.
 //! - A script's cutscene ends at its last frame, or skipped (Space or Escape) to its next skip
-//!   marker (47) first and only then to its end (0x00691D60). Its creatures go back to where they
-//!   were bound and are released (ReleaseLookAt 0x007F2800), its end script (CutsceneEndScript) runs on no object with the
-//!   world still held and the mode still 5 (0x006925E9), and then the controller takes the next mode (`finish`).
+//!   marker (47) first and only then to its end (0x00691D60, core's `CutsceneMode::skip`). Its mode is then left in the
+//!   controller's switch (core's `World::finish_cutscene`): inside the leave each creature goes back to where it was bound
+//!   and is released (ReleaseObjectFromScene 0x007F2800), one after another, and its end script (CutsceneEndScript) runs on no
+//!   object with the world still held and the mode still 5 (0x006925E9; `finish`).
 //! - A line's cut holds its last frame until the conversation's next line; the replies wait for
 //!   the line's timer (RunTime - 0.3 s; dialogue.rs's `RepliesHeld`), and Space seeks to its next
 //!   skip marker, else offers them at once (0x0068DC10). Its end script never runs. As it is let
@@ -90,6 +92,7 @@ use daolib_sys::Cutscene;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::actions::ActionKind;
+use paragon_core::conversation::cutscene::cutscene_player::CutscenePlayer;
 use paragon_core::conversation::cutscene::step;
 
 mod actor_drives;
@@ -241,47 +244,34 @@ pub struct Cutscenes {
     pub skip: bool,
 }
 
-impl Cutscenes {
-    /// The string reference of the subtitle a script's cutscene shows now, with the subtitles option `level`
-    /// (`ClientOptions.GameOptions.SubtitlesLevel`): a line whose voice plays shows no text below 1, as
-    /// `ActionSpeakLine`'s update (0x007CFA94) asks the cutscene's GUI (0x00691FF0: with the voice playing, +0x49, and
-    /// the option's attribute under 1, an empty text; else the line).
-    /// Once its voice is over the line's text is cleared (0x006920B0, `Playing::subtitle_shown`).
-    #[cfg(feature = "gui")]
-    pub fn subtitle(&self, level: i32) -> Option<u32> {
-        self.playing
-            .as_ref()
-            .filter(|p| p.line.is_none())
-            .filter(|p| level >= 1 || p.voiced.is_none() || p.voiced != p.subtitle)
-            .and_then(Playing::subtitle_shown)
-    }
+/// A spoken line whose first run the step reached (`ActionSpeakLine::Update` 0x007CF840): its text, for the cutscene
+/// mode's subtitle, and, where it asks for a voice, its bank and its speaker.
+pub(crate) struct LineStart {
+    text: Option<u32>,
+    voice: Option<(String, u32, Option<u32>)>,
+    actor: usize,
 }
 
 /// A conversation's line a cut plays for: the conversation's file and the line's index.
 type LineKey = (String, u32);
 
+/// A cut as played: core's player, the file it plays, and what draws and sounds its actors.
 pub struct Playing {
     pub name: String,
+    /// The player: its state, clock, skip markers, stage and bind records (core's `CutscenePlayer`).
+    pub player: CutscenePlayer,
     cut: Cutscene,
-    /// The player's clock: the time shown on the cut's frames, and whether it has reached its last.
-    pub clock: paragon_core::conversation::cutscene::cut_player::Clock,
     /// The actors' indices in the order they are bound and the order they are stepped (core's `bind_order`, `step_order`).
     bind_order: Vec<usize>,
     step_order: Vec<usize>,
-    /// The stage: where the cut is set, and its heading.
-    stage: (Vec3, Quat),
     /// The cut's stage file (CutsceneStageResRef's .stg): the places and cameras its JumpToPlace
     /// and JumpToCamera actions name.
     stage_file: Option<daolib_sys::Stage>,
     /// The line it plays for; None for a script's cutscene.
     line: Option<LineKey>,
-    /// With StageAtCurrentLocation, the hero is put back as it is let go.
-    at_speaker: bool,
     /// A line cut's finish told to the conversation, once (`Dialogue::cut_finished`).
     continued: bool,
     actors: Vec<Acted>,
-    /// The skip markers' starts, in order.
-    markers: Vec<f32>,
     /// The creatures it held from their update that were not held already.
     froze: Vec<u32>,
     /// The actor bound to the creature tagged the cut's CutsceneHenchmanTag, which a stage camera's
@@ -299,8 +289,6 @@ pub struct Playing {
     render_loaded: bool,
     /// The AFBE actions live at t, their parameters sampled (0x007D4500): every one its own instance of its effect.
     frame_effects: Vec<paragon_core::rendering::frame_effects::lists::CutEffect>,
-    /// The line whose subtitle shows (a string reference).
-    subtitle: Option<u32>,
     /// The conversation's offset (+0x80) the cut began with (the player's +0x180, which `MakeLineCutscene` copies from it,
     /// 0x007F0B19), and as it stands: handed back to the conversation when the cut is let go. Zero for a script's cut.
     incoming: Vec3,
@@ -325,28 +313,15 @@ pub struct Playing {
     movie_stops: Vec<paragon_core::gui::sound::SoundRequest>,
     /// The engine's own sound events the actions played since the host looked (the movie's OnMovie ducking, 0x007CE7F3).
     engine_sounds: Vec<&'static str>,
-    /// Each line asked for: its bank, its text, its speaker and the actor that speaks it.
-    voice_requests: Vec<(String, u32, Option<u32>, usize)>,
+    /// The spoken lines started since the host took them.
+    line_starts: Vec<LineStart>,
     /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's own, read in 0x007DC0D0 at 0x007DC2A7,
     /// is `Action::no_vo_in_game`, honoured when the voice is asked for).
     no_voice: bool,
-    /// The player's +0x1B4 byte, as a script cutscene's skip with no marker left sets it (0x00691E32,
-    /// [`paragon_core::conversation::cutscene::cut_player::handle_message_skip_cutscene_message`]): as the cut is let go its sounds stop and its faces' fades are
-    /// cancelled ([`Playing::shows_continue`]).
-    stop_on_release: bool,
-    /// The player's skipped byte (+0x119), clear at its start (`CutscenePlayer::Start` 0x007CD0D0) and set by its `Skip`
-    /// where the time shown has reached the run time ([`paragon_core::conversation::cutscene::cut_player::skip`]): as the cut is let go a face still playing keeps its
-    /// voice where it is set (`~ActionAnimateFace` 0x007D98D0).
-    skipped: bool,
-    /// The player's state 7 (+0x94) as its own movie sets it (`CutscenePlayer::Update` 0x007E4243,
-    /// [`paragon_core::conversation::cutscene::cut_player::update_cut_movie`]): no update steps it again. The clock's end (+0x18) is not set by it.
-    ending: bool,
-    /// The line (a string reference) whose voice was found and started last.
+    /// The line (a string reference) whose voice was found and started last, and that voice seen sounding (its `Speaking`
+    /// entity, spawned the frame after the request): its end clears the line's subtitle.
     voiced: Option<u32>,
-    /// That voice seen sounding (its `Speaking` entity, spawned the frame after the request), and the line whose voice
-    /// has ended.
     voice_heard: bool,
-    voice_ended: Option<u32>,
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's index, whose sound
     /// emitter the instance is attached to.
     sound_requests: Vec<(String, usize)>,
@@ -367,9 +342,6 @@ struct Acted {
     figure: bool,
     /// Where its creature was when bound.
     bound_at: Option<Transform>,
-    /// Its creature's own place and facing when bound, as the world held them (the bind record's +4 and +0x10,
-    /// 0x007F2460): a line cut's release leaves a creature a script has moved since (0x007E10A0).
-    bound_place: Option<(paragon_core::math::Vec3, f32)>,
     /// What the step keeps of it (core's `cutscene::step`): its place and turn, the marks its actions leave.
     state: step::ActorState,
     /// Its model taken out of the scene by `Actor::SetVisible` (0x007D4220), whose creature's effects were taken off with it
@@ -628,11 +600,9 @@ mod tests {
             places: vec![],
             cameras: vec![camera],
         });
-        playing.clock.t = 0.5;
-        playing.pose_all();
+        playing.run_to(0.5);
         assert_eq!(playing.actors[0].position.glam(), Some(Vec3::new(5.0, 0.0, 0.0)));
-        playing.clock.t = 2.0;
-        playing.pose_all();
+        playing.run_to(2.0);
         assert_eq!(playing.actors[0].position.glam(), Some(Vec3::ZERO));
     }
 
@@ -663,12 +633,10 @@ mod tests {
             ..default()
         };
         let mut playing = Playing::new("t".into(), cut.clone(), (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.clock.t = SOUND_START + LATE;
-        playing.start_actions(true, SOUND_START + LATE);
+        playing.start_actions(true, SOUND_START + LATE, SOUND_START + LATE);
         assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)]);
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.clock.t = SOUND_START;
-        playing.start_actions(true, SOUND_START);
+        playing.start_actions(true, SOUND_START, SOUND_START);
         assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)]);
     }
 
@@ -694,8 +662,7 @@ mod tests {
             ..default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.clock.t = SOUND_START;
-        playing.start_actions(true, SOUND_START);
+        playing.start_actions(true, SOUND_START, SOUND_START);
         assert!(playing.sound_requests.is_empty());
     }
 
@@ -723,8 +690,7 @@ mod tests {
             ..default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.clock.t = SOUND_START;
-        playing.start_actions(true, SOUND_START);
+        playing.start_actions(true, SOUND_START, SOUND_START);
         assert_eq!(playing.sound_requests, [("fx/bell".to_string(), 1)]);
         // Until the actor is placed its emitter is at the origin (`SoundEmitter::SoundEmitter` 0x005B8AA0).
         assert_eq!(playing.emitter_position(1), Vec3::ZERO);
@@ -760,14 +726,12 @@ mod tests {
             ..default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.clock.t = MIDDLE;
-        playing.start_actions(true, BEFORE);
+        playing.start_actions(true, BEFORE, MIDDLE);
         assert_eq!(playing.movie_requests.len(), 1);
         assert_eq!(playing.movie_requests[0].name, "cin_test.bik");
         assert_eq!(playing.engine_sounds, [ON_MOVIE_DUCKING]);
         assert!(playing.movie_stops.is_empty());
-        playing.clock.t = AFTER;
-        playing.start_actions(true, MIDDLE);
+        playing.start_actions(true, MIDDLE, AFTER);
         assert_eq!(playing.movie_stops.len(), 1, "stopped at its length");
         assert_eq!(playing.movie_requests.len(), 1, "not started again");
     }
@@ -805,11 +769,9 @@ mod tests {
             }],
             cameras: vec![],
         });
-        playing.clock.t = 0.5;
-        playing.pose_all();
+        playing.run_to(0.5);
         assert_eq!(playing.actors[0].position.glam(), Some(Vec3::new(5.0, 0.0, 0.0)));
-        playing.clock.t = 2.0;
-        playing.pose_all();
+        playing.run_to(2.0);
         assert_eq!(playing.actors[0].position.glam(), Some(Vec3::ZERO));
     }
 
@@ -1109,13 +1071,13 @@ mod tests {
     #[test]
     fn action_headtracking_0x007d0d00_target_is_the_named_other_actor() {
         let (mut playing, a, b) = head_tracking_cut(8);
-        playing.clock.t = 1.0;
+        playing.stepped = 1.0;
         let tracks = playing.headtracks();
         assert_eq!(tracks.len(), 1);
         assert_eq!((tracks[0].0, tracks[0].2), (a, Some(b)));
         for none in [7, 99, -1] {
             let (mut playing, a, _) = head_tracking_cut(none);
-            playing.clock.t = 1.0;
+            playing.stepped = 1.0;
             let tracks = playing.headtracks();
             assert_eq!((tracks[0].0, tracks[0].2), (a, None), "{none}");
         }
@@ -1125,7 +1087,7 @@ mod tests {
     #[test]
     fn action_headtracking_0x007d0d00_sets_the_actions_speed() {
         let (mut playing, _, _) = head_tracking_cut(8);
-        playing.clock.t = 1.0;
+        playing.stepped = 1.0;
         let tracks = playing.headtracks();
         assert_eq!(tracks[0].1.speed, 2.0);
         assert_eq!(tracks[0].1.start, 0.5);
@@ -1748,7 +1710,7 @@ mod tests {
         assert!(playing.seek_marker(), "the marker at 5 s is ahead");
         let sought = (0..3).any(|_| playing.step(0.1));
         assert!(sought, "an update goes to the marker");
-        assert!(playing.clock.t >= 5.0);
+        assert!(playing.player.time() >= 5.0);
         assert_eq!(playing.fog.map(|f| f.intensity), Some(0.5));
     }
 
@@ -1835,22 +1797,13 @@ mod tests {
         assert!(!runs_on.shows_continue());
         // Finished: ended, and a PlayUntilVo cut also with no line speaking.
         assert!(!waits.finished(false));
-        waits.clock.ended = true;
+        for _ in 0..3 {
+            waits.step(5.0);
+            runs_on.step(5.0);
+        }
         assert!(waits.finished(false));
         assert!(!waits.finished(true));
-        runs_on.clock.ended = true;
         assert!(runs_on.finished(true));
-    }
-
-    /// `GameModeCutscene::Leave` (0x00692450) clears with the empty text, which clears whatever shows (the JZ at
-    /// 0x006920DF): with the mode left there is no cut, and no subtitle at any level.
-    #[cfg(feature = "gui")]
-    #[test]
-    fn clear_subtitle_with_no_text_leaves_nothing_shown() {
-        let none = Cutscenes::default();
-        for level in [0, 1, 2] {
-            assert_eq!(none.subtitle(level), None);
-        }
     }
 
     /// A cut of one actor with a spoken line for each start and text of `lines`, each a second long.
@@ -1877,42 +1830,18 @@ mod tests {
         Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None)
     }
 
-    /// `ActionSpeakLine::Update` (0x007CF840): `SetSubtitle` (CALL 0x007CFA94) writes the GUI's text at a line's first run,
-    /// so the same text cleared when an earlier line's voice ended (`ClearSubtitle`, CALL 0x007CFC50) shows again.
+    /// `ActionSpeakLine::Update` (0x007CF840): a line's first run hands its text on as the step reaches it, and a line whose
+    /// first run the steps passed over hands nothing; a line with no string reference hands the empty text.
     #[test]
-    fn action_speak_line_update_0x007cf840_a_line_set_anew_shows_after_the_same_text_was_cleared() {
-        let mut playing = cut_of_lines(&[(1.0, 7), (5.0, 7)]);
-        playing.clock.t = 1.0;
-        playing.start_actions(true, 0.9);
-        assert_eq!(playing.subtitle_shown(), Some(7));
-        // The first line's voice is over: its text is cleared.
-        playing.voice_ended = Some(7);
-        assert_eq!(playing.subtitle_shown(), None);
-        playing.clock.t = 5.0;
-        playing.start_actions(true, 4.9);
-        assert_eq!(
-            playing.subtitle_shown(),
-            Some(7),
-            "the second line's first run sets it again"
-        );
-    }
-
-    /// `ActionSpeakLine::Update` (0x007CF840): only the first run sets the subtitle (0x007CF8B7 past the window's tests); a
-    /// line whose start the steps passed over takes 0x007CFB50 and leaves the line before it shown, and a line with no
-    /// string reference hands the empty text.
-    #[test]
-    fn action_speak_line_update_0x007cf840_only_a_first_run_changes_the_subtitle() {
+    fn a_lines_first_run_hands_its_text_on() {
         let mut playing = cut_of_lines(&[(1.0, 7), (5.0, 8), (9.0, u32::MAX)]);
-        playing.clock.t = 1.0;
-        playing.start_actions(true, 0.9);
-        assert_eq!(playing.subtitle_shown(), Some(7));
-        // The second line is first met half a second in: its window is past.
-        playing.clock.t = 5.5;
-        playing.start_actions(true, 5.4);
-        assert_eq!(playing.subtitle_shown(), Some(7));
-        playing.clock.t = 9.0;
-        playing.start_actions(true, 8.9);
-        assert_eq!(playing.subtitle_shown(), None);
+        let texts = |p: &mut Playing| p.line_starts.drain(..).map(|l| l.text).collect::<Vec<_>>();
+        playing.start_actions(true, 0.9, 1.0);
+        assert_eq!(texts(&mut playing), [Some(7)]);
+        playing.start_actions(true, 5.4, 5.5);
+        assert!(texts(&mut playing).is_empty(), "the second line's window is past");
+        playing.start_actions(true, 8.9, 9.0);
+        assert_eq!(texts(&mut playing), [None]);
     }
 
     /// ActionDrawWeapon (0x007D1210): each live update asks for the hands' weapons drawn or sheathed, and the last stands.
@@ -2012,7 +1941,7 @@ mod tests {
         playing.auto_lift = Some(-0.15);
         playing.actors[1].position = Some(Vec3::Z).core();
         for _ in 0..2 {
-            playing.pose_all();
+            playing.run_to(0.0);
         }
         assert!((playing.actors[0].position.glam().unwrap().z - 1.85).abs() < 1e-5);
         assert!((playing.actors[1].position.glam().unwrap().z - 0.7).abs() < 1e-5);
@@ -2055,7 +1984,7 @@ mod tests {
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.auto_lift = Some(LIFT);
         playing.actors[0].bound_at = Some(Transform::from_translation(BOUND));
-        playing.pose_all();
+        playing.run_to(0.0);
         assert_eq!(playing.actors[0].position.glam(), Some(BOUND + Vec3::Z * LIFT));
         assert_eq!(
             playing.actors[1].position.glam(),
@@ -2090,13 +2019,12 @@ mod tests {
             ..Default::default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.start_actions(true, 0.0);
+        playing.start_actions(true, 0.0, 0.0);
         assert_eq!(playing.face_requests, [(0, 0)]);
         assert!(!playing.started.contains(&(0, 0)), "not begun by the asking");
-        playing.start_actions(true, 0.0);
+        playing.start_actions(true, 0.0, 0.0);
         assert_eq!(playing.face_requests, [(0, 0)], "asked again while the window holds");
-        playing.clock.t = LATE;
-        playing.start_actions(true, BEFORE_LATE);
+        playing.start_actions(true, BEFORE_LATE, LATE);
         assert!(
             playing.face_requests.is_empty(),
             "a run outside the window asks for nothing"
@@ -2113,11 +2041,11 @@ mod tests {
             ..Default::default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        assert!(!playing.skipped, "Start clears +0x119 (0x007CD0E1)");
+        assert!(!playing.player.played_through(), "Start clears +0x119 (0x007CD0E1)");
         assert!(!playing.skip_cutscene());
-        assert!(playing.clock.ended && !playing.skipped);
+        assert!(playing.player.is_over() && !playing.player.played_through());
         let stop = paragon_core::conversation::cutscene::actions::action_animate_face_destructor(
-            playing.skipped,
+            playing.player.played_through(),
             playing.shows_continue(),
         );
         assert!(stop.stop_voice && stop.cancel_fade);
@@ -2135,15 +2063,17 @@ mod tests {
         for _ in 0..10 {
             playing.step(0.5);
         }
-        assert!(playing.clock.ended);
-        assert_eq!(
-            playing.skipped,
-            paragon_core::conversation::cutscene::cut_player::skip(1.0, playing.clock.t).set_skipped
-        );
-        assert!(playing.skipped, "30 frames a second: the last frame is at the run time");
+        assert!(playing.player.is_over());
         assert!(
-            !paragon_core::conversation::cutscene::actions::action_animate_face_destructor(playing.skipped, false)
-                .stop_voice
+            playing.player.played_through(),
+            "30 frames a second: the last frame is at the run time"
+        );
+        assert!(
+            !paragon_core::conversation::cutscene::actions::action_animate_face_destructor(
+                playing.player.played_through(),
+                false
+            )
+            .stop_voice
         );
     }
 
@@ -2159,6 +2089,6 @@ mod tests {
         for _ in 0..10 {
             playing.step(0.5);
         }
-        assert!(playing.clock.ended && !playing.skipped);
+        assert!(playing.player.clock().has_ended() && !playing.player.played_through());
     }
 }

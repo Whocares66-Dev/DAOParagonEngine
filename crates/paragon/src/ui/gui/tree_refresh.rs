@@ -366,8 +366,13 @@ pub(super) fn refresh_tree(
         );
     }
     *last_container = tree.container.as_ref().map(|c| c.id);
+    // The cutscene mode's subtitle (`Cutscene.SubtitleText`, `GameModeCutscene::SetSubtitle` 0x00691FF0), while a script's
+    // cut plays.
     tree.subtitle = cutscenes
-        .subtitle(tree.subtitles)
+        .playing
+        .as_ref()
+        .filter(|p| !p.is_line_cut())
+        .and_then(|_| world.0.cutscene_mode.subtitle().shown(tree.subtitles))
         .and_then(|id| talks.string(id))
         .unwrap_or_default();
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws one.

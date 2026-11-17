@@ -12,6 +12,10 @@ pub trait FrameHost {
     /// on +0x200, then the delete): called once inside the leave, the mode still 4 and its leaving byte set, after the
     /// hostiles' reactivation and before the walkers' release, the next mode's enter and event 60.
     fn delete_conversation(&mut self, _world: &mut World) {}
+    /// The cutscene mode's leave tears its player down and runs its end script (`GameModeCutscene::Leave` 0x00692450):
+    /// called once inside the leave, the mode still 5 and the world held, after the subtitle is cleared and before the
+    /// clocks are let go, the second take, the next mode's enter and event 60.
+    fn end_cutscene(&mut self, _world: &mut World) {}
     /// The client pass (`ClientAIMaster::Update` 0x0064A2D0), in a mode that runs the world.
     fn client_pass(&mut self, _world: &mut World) {}
     /// The world's update (`AIMaster::UpdateObjects` 0x0064B010), after the client pass, in a mode that runs the world.
@@ -381,7 +385,7 @@ impl World {
     pub fn mark_cutscene_finished(&mut self) -> bool {
         let cutscene = self.game_mode_controller.current == GameMode::Cutscene;
         if cutscene {
-            self.cutscene_finished = true;
+            self.cutscene_mode.mark_finished();
             self.game_mode_controller.base_pending = true;
         }
         cutscene
@@ -430,7 +434,7 @@ impl World {
         match self.game_mode_controller.current {
             GameMode::Gui => self.gui_finished,
             GameMode::Dialog => self.dialog_finished,
-            GameMode::Cutscene => self.cutscene_finished,
+            GameMode::Cutscene => self.cutscene_mode.is_finished(),
             GameMode::Movie => !ui.movie.active,
             GameMode::CharGen => ui.chargen.finished,
             GameMode::PartyPicker => ui.picker_finished,
@@ -476,7 +480,11 @@ impl World {
         if self.dialog_finished && self.game_mode_controller.current == GameMode::Dialog {
             self.leave_dialogue_with(|w| host.delete_conversation(w));
         } else if self.game_mode_controller.request_waiting() && (!gated || self.takes_request_now()) {
-            self.take_mode_request();
+            self.take_mode_request_with(&mut |w: &mut World| {
+                if w.game_mode_controller.current == GameMode::Cutscene {
+                    host.end_cutscene(w);
+                }
+            });
         }
     }
 
@@ -596,8 +604,11 @@ impl World {
                 // A cutscene's data is its player (`GameModeCutsceneData::Create` 0x00692150 builds it, and a cut that fails
                 // to load asks for no mode: `Self::ask_cutscene`).
                 Some(crate::gui::ModeData::Cutscene { name, replacements }) => {
-                    self.cutscene = Some(name);
-                    self.cutscene_replacements = replacements;
+                    self.cutscene_mode
+                        .accept(crate::conversation::cutscene::cutscene_mode::CutsceneRequest {
+                            name,
+                            pairs: replacements,
+                        });
                 }
                 None => {}
             }
@@ -631,8 +642,11 @@ impl World {
                     return Some(SecondTake::Conversation);
                 }
                 Some(crate::gui::ModeData::Cutscene { name, replacements }) => {
-                    self.cutscene = Some(name);
-                    self.cutscene_replacements = replacements;
+                    self.cutscene_mode
+                        .accept(crate::conversation::cutscene::cutscene_mode::CutsceneRequest {
+                            name,
+                            pairs: replacements,
+                        });
                 }
                 None => {}
             }
@@ -699,6 +713,12 @@ impl World {
             self.released_walkers = self.keep_out.leave();
             self.dialog_leaving = false; // 0x006913BA
         }
+        // `GameModeCutscene::Leave` (0x00692450): the subtitle cleared, then the player torn down and its end script run
+        // (`leave`: the host's `FrameHost::end_cutscene`), the mode still 5 and the world held; the clocks are let go below.
+        if old == GameMode::Cutscene {
+            self.cutscene_mode.subtitle_mut().clear(None);
+            leave(self);
+        }
         // A request from the base slot with the stack not empty once the old mode has left is replaced by a second take
         // (0x00641DB7, 0x00641DC6, 0x00641DF0). The base slot's force word (+0x94) is zeroed only where the request that
         // stands came from the base slot: the second take rewrites the from-the-stack byte the switch tests (0x00641EB0), so
@@ -751,7 +771,7 @@ impl World {
         // `GameModeCutscene::Enter` (0x00692980) clears the mode's finished byte (+0xCC), and `GameModeGUI::Enter`
         // (0x007187D0) its finished attribute, first thing.
         if mode == GameMode::Cutscene {
-            self.cutscene_finished = false;
+            self.cutscene_mode.enter();
         }
         if mode == GameMode::Gui {
             self.gui_finished = false;
@@ -1605,7 +1625,7 @@ mod tests {
         assert_eq!(w.game_mode_controller.mode(), GameMode::Dialog);
         w.leave_dialogue();
         assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
-        assert_eq!(w.cutscene.as_deref(), Some("cut_a"));
+        assert_eq!(w.cutscene_mode.request().map(|r| r.name.as_str()), Some("cut_a"));
     }
 
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
@@ -1846,7 +1866,7 @@ mod tests {
         w.tick(w.now);
         assert!(!w.take_area_entries_released(), "the second waits under the first");
         w.leave_cutscene();
-        assert_eq!(w.cutscene.as_deref(), Some("second"));
+        assert_eq!(w.cutscene_mode.request().map(|r| r.name.as_str()), Some("second"));
         assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
         assert!(w.take_area_entries_released());
     }

@@ -644,7 +644,7 @@ fn present(
         .playing
         .as_ref()
         .filter(|_| active.request.origin == Origin::Cutscene)
-        .map(|p| p.clock.t);
+        .map(|p| p.player.time());
     if active.ahead.is_none()
         && let Ok(f) = active.frames.lock().unwrap().try_recv()
     {

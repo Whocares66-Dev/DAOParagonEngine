@@ -141,7 +141,7 @@ pub(super) fn drive_links(
             let (Some(entity), Some(link)) = (acted.entity, acted.link) else {
                 continue;
             };
-            let Some(target) = paragon_core::conversation::cutscene::cut_player::find_actor_by_id(&ids, link.target)
+            let Some(target) = paragon_core::conversation::cutscene::actor_list::find_actor_by_id(&ids, link.target)
                 .and_then(|i| playing.actors.get(i))
                 .and_then(|t| t.entity)
                 .filter(|t| *t != entity)

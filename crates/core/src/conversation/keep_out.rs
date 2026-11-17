@@ -87,7 +87,7 @@ impl KeepOut {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::cutscene::cut_player::stage_bounds;
+    use crate::conversation::cutscene::actor_list::stage_bounds;
     use crate::math::Quat;
 
     /// A line with no cut sets the box from the speaker and the camera partner, a metre wider in x and y; a line's cut sets it from

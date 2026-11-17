@@ -101,7 +101,7 @@ impl Blocked {
 
     /// `KeepWalkerOutOfConversation` (0x007A3B90) holds a walker: state 4 with the timer 0x7FFFFFFF.
     pub fn keep(&mut self) {
-        *self = Blocked::Waiting(crate::conversation::cutscene::keep_out::KEPT_TIMER);
+        *self = Blocked::Waiting(crate::conversation::keep_out::KEPT_TIMER);
     }
 
     /// `GameModeDialog::Leave` (0x006910D0) writes 0 into the timer of each walker it kept (`Movement()` +4), whatever the state

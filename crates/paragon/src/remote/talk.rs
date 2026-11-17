@@ -145,8 +145,10 @@ pub(super) fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// `held` is whether the line's cut holds the conversation's replies (`RepliesHeld`).
 pub(super) fn cutscene_status(cutscenes: &crate::conversation::cutscene::Cutscenes, held: bool) -> Value {
     match &cutscenes.playing {
-        Some(p) => json!({ "name": p.name, "seconds": p.clock.t, "runTime": p.run_time(), "line": p.is_line_cut(),
-            "ended": p.clock.ended, "holdingReplies": p.is_line_cut() && held }),
+        Some(p) => {
+            json!({ "name": p.name, "seconds": p.player.time(), "runTime": p.player.run_time(), "line": p.is_line_cut(),
+            "ended": p.player.clock().has_ended(), "holdingReplies": p.is_line_cut() && held })
+        }
         None => Value::Null,
     }
 }

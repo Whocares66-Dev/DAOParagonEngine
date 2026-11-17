@@ -9,6 +9,7 @@ use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use crate::vector::ToGlam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::conversation::cutscene::cutscene_player::PlayerUpdate;
 use paragon_core::conversation::cutscene::follower_ani_hack::release_rows;
 
 /// The skip (or the remote control's): a script's cutscene to its next skip marker, else to its end, on
@@ -64,13 +65,15 @@ pub(super) fn skip(
                 None | Some(SkipDialog::Ignored) => return,
                 Some(SkipDialog::Sought) => true,
                 Some(SkipDialog::Passed { cut_skipped, .. }) => {
-                    playing.stop_on_release |= cut_skipped;
+                    if cut_skipped {
+                        playing.player.mark_skipped_to_end();
+                    }
                     false
                 }
             }
         }
-        // A script cutscene's skip is `HandleMessage_SkipCutsceneMessage` (0x00691D60): with no marker left it also sets the
-        // player's +0x1B4 and skips it to its end.
+        // A script cutscene's skip is `HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`): with no
+        // marker left it also sets the player's +0x1B4 and skips it to its end, over at its next update.
         None => playing.skip_cutscene(),
     };
     if sought {
@@ -92,13 +95,14 @@ pub(super) fn skip(
 }
 
 /// The clock moved on, the actors placed and their clips weighted; a script's cutscene finished at
-/// its end. This is `GameModeCutscene::Update` (0x00692C60): the player's update, and when it answers false `MarkFinished`
-/// (0x00691F40); else the focus room of the camera rig's place for the scene (light.rs, the host's room tracking) and a tick of the
+/// its end. This is `GameModeCutscene::Update` (0x00692C60): the player's update by the frame clock's seconds (the mode's,
+/// [`crate::frame::ModeClock`]: neither the game's pause nor the world's hold nor its time scale touches them), and when it
+/// answers false `MarkFinished` (0x00691F40) and the mode's leave ([`finish`]); else the focus room of the camera rig's place for the scene (light.rs, the host's room tracking) and a tick of the
 /// area's sound objects (`AIUpdate`, slot 0x160, over the area's vector at +0x408: audio/ambience.rs, which runs in every
 /// mode but loading); the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `World::scene_bound`.
 pub(super) fn update(
     mut commands: Commands,
-    time: Res<Time>,
+    (time, clock): (Res<Time>, crate::frame::ModeClock),
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut world: ResMut<ScriptWorld>,
@@ -122,15 +126,36 @@ pub(super) fn update(
     };
     // A cut with a movie of its own plays the movie in its place with no step (state 2, 0x007E421A-0x007E427E); from its next
     // update on the player answers false (state 7, 0x007E458F), which finishes a script's cutscene (`MarkFinished` 0x00691F40)
-    // and which the dialogue mode ignores (0x0068DF79).
-    if let Some(plays) = paragon_core::conversation::cutscene::cut_player::update_cut_movie(
-        &playing.cut.movie,
-        &mut playing.ending,
-        &mut world.0,
-    ) {
-        if plays {
+    // and which the dialogue mode ignores (0x0068DF79). A skip to the end makes the next update answer false, with no step.
+    let was_ended = playing.player.clock().has_ended();
+    let update = playing.update(clock.delta_secs(), &mut world.0);
+    let over = match &update {
+        PlayerUpdate::Step { step, over } => {
+            if step.jumped {
+                // The clock jumped to a skip marker: every actor's `StopActions` ran and the speaking count (+0xE8) was
+                // cleared first (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with it:
+                // ActionSpeakLine::Stop 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie (ActionPlayMovie::Stop
+                // 0x007CE880, `Playing::stop_movies`).
+                hush.write(crate::audio::Hush(if playing.line.is_some() {
+                    crate::audio::VoiceSlot::Conversation
+                } else {
+                    crate::audio::VoiceSlot::Cutscene
+                }));
+                sounds.write(CutsceneSound::StopAll);
+                info!("cutscene {} skipped to {:.2} s", playing.name, playing.player.time());
+            }
+            *over
+        }
+        PlayerUpdate::Movie => {
             info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);
-        } else if playing.line.is_none()
+            return;
+        }
+        PlayerUpdate::Waiting => return,
+        PlayerUpdate::Over => true,
+    };
+    let sought = matches!(update, PlayerUpdate::Step { step, .. } if step.jumped);
+    if !matches!(update, PlayerUpdate::Step { .. }) {
+        if playing.line.is_none()
             && let Some(done) = cutscenes.playing.take()
         {
             finish(
@@ -145,19 +170,6 @@ pub(super) fn update(
         }
         return;
     }
-    let was_ended = playing.clock.ended;
-    let sought = playing.step(time.delta_secs());
-    if sought {
-        // The clock went forward to a skip marker: `ResetActions` runs on every actor and the voice state (+0xE8) is cleared
-        // (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with it: ActionSpeakLine::Stop 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie (ActionPlayMovie::Stop 0x007CE880, `Playing::stop_movies` in the step: the seek runs in state 3, not the state 5 its test at 0x007CE8B6 lets off).
-        hush.write(crate::audio::Hush(if playing.line.is_some() {
-            crate::audio::VoiceSlot::Conversation
-        } else {
-            crate::audio::VoiceSlot::Cutscene
-        }));
-        sounds.write(CutsceneSound::StopAll);
-        info!("cutscene {} skipped to {:.2} s", playing.name, playing.clock.t);
-    }
     // A movie action's Stop ran (0x007CE880: at its length, ActionPlayMovie::Update 0x007CE867, or by a seek's ResetActions):
     // the player is stopped (its slot +0x18, 0x007CE8CF) before what the step started after it is queued, and the OnMovie
     // ducking's stops go to the sounds.
@@ -169,7 +181,9 @@ pub(super) fn update(
     for request in playing.movie_requests.drain(..) {
         info!(
             "cutscene {}: movie {} at {:.2} s",
-            playing.name, request.name, playing.clock.t
+            playing.name,
+            request.name,
+            playing.player.time()
         );
         movies.push(request);
     }
@@ -177,80 +191,99 @@ pub(super) fn update(
         sounds.write(CutsceneSound::Engine { path });
     }
     for (path, actor) in playing.sound_requests.drain(..) {
-        info!("cutscene {}: sound {path} at {:.2} s", playing.name, playing.clock.t);
+        info!(
+            "cutscene {}: sound {path} at {:.2} s",
+            playing.name,
+            playing.player.time()
+        );
         sounds.write(CutsceneSound::Play { path, actor });
     }
     // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
     let female = paragon_core::conversation::voice::voice_female(&world.0);
-    let requests = std::mem::take(&mut playing.voice_requests);
-    for (bank, text, speaker, actor) in requests {
-        // At the line's start, where the player has an area, the line's event takes the reverb preset of the actor's place
-        // (`CCArea::GetReverbPresetAtPoint` CALL 0x007CF906, `SetReverbPresetName` CALL 0x007CF913).
-        let at = playing
-            .actors
-            .get(actor)
-            .and_then(|a| a.position.glam())
-            .unwrap_or(Vec3::ZERO);
-        let reverb = shown.0.as_ref().map_or_else(String::new, |area| {
-            crate::audio::ambience::reverb_preset_at(
-                &area.reverb_preset,
-                area.triggers
-                    .iter()
-                    .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
-                Vec2::new(at.x, at.y),
-            )
-            .to_owned()
-        });
-        // A line cut's voice: in the conversation's slot, started in the call of its action's first run (0x007CF9E9, or by the speaker's face), and ending the line's
-        // voice then (LineFinished once the voice has played out).
-        if let Some(key) = playing.line.clone() {
-            if playing.no_voice {
+    for start in std::mem::take(&mut playing.line_starts) {
+        let mut voiced = false;
+        if let Some((bank, text, speaker)) = start.voice {
+            // At the line's start, where the player has an area, the line's event takes the reverb preset of the actor's
+            // place (`CCArea::GetReverbPresetAtPoint` CALL 0x007CF906, `SetReverbPresetName` CALL 0x007CF913).
+            let at = playing
+                .actors
+                .get(start.actor)
+                .and_then(|a| a.position.glam())
+                .unwrap_or(Vec3::ZERO);
+            let reverb = shown.0.as_ref().map_or_else(String::new, |area| {
+                crate::audio::ambience::reverb_preset_at(
+                    &area.reverb_preset,
+                    area.triggers
+                        .iter()
+                        .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
+                    Vec2::new(at.x, at.y),
+                )
+                .to_owned()
+            });
+            // A line cut's voice: in the conversation's slot, started in the call of its action's first run (0x007CF9E9, or
+            // by the speaker's face), and ending the line's voice then (LineFinished once the voice has played out).
+            if let Some(key) = playing.line.clone() {
+                if playing.no_voice {
+                    continue;
+                }
+                let now = time.elapsed_secs();
+                let Some(clip) = voices.voice(&bank, text, female) else {
+                    dialogue.cut_is_silent(&key.0, key.1, now);
+                    continue;
+                };
+                info!(
+                    "line cut {}: voice {} ({:.2} s) at {:.2} s",
+                    playing.name,
+                    clip.name,
+                    clip.seconds,
+                    playing.player.time()
+                );
+                // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none at once.
+                dialogue.cut_voice_until(&key.0, key.1, f32::INFINITY);
+                speak.write(crate::audio::Speak {
+                    slot: crate::audio::VoiceSlot::Conversation,
+                    clip,
+                    speaker,
+                    reverb,
+                    keep_previous: None,
+                });
                 continue;
             }
-            let now = time.elapsed_secs();
-            let Some(clip) = voices.voice(&bank, text, female) else {
-                dialogue.cut_is_silent(&key.0, key.1, now);
-                continue;
-            };
-            info!(
-                "line cut {}: voice {} ({:.2} s) at {:.2} s",
-                playing.name, clip.name, clip.seconds, playing.clock.t
-            );
-            // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none at once.
-            dialogue.cut_voice_until(&key.0, key.1, f32::INFINITY);
-            speak.write(crate::audio::Speak {
-                slot: crate::audio::VoiceSlot::Conversation,
-                clip,
-                speaker,
-                reverb,
-                keep_previous: None,
-            });
-            continue;
+            if let Some(clip) = voices.voice(&bank, text, female) {
+                info!(
+                    "cutscene {}: voice {} at {:.2} s",
+                    playing.name,
+                    clip.name,
+                    playing.player.time()
+                );
+                playing.voiced = Some(text);
+                playing.voice_heard = false;
+                voiced = true;
+                speak.write(crate::audio::Speak {
+                    slot: crate::audio::VoiceSlot::Cutscene,
+                    clip,
+                    speaker,
+                    reverb,
+                    keep_previous: None,
+                });
+            }
         }
-        if let Some(clip) = voices.voice(&bank, text, female) {
-            info!(
-                "cutscene {}: voice {} at {:.2} s",
-                playing.name, clip.name, playing.clock.t
-            );
-            playing.voiced = Some(text);
-            playing.voice_heard = false;
-            speak.write(crate::audio::Speak {
-                slot: crate::audio::VoiceSlot::Cutscene,
-                clip,
-                speaker,
-                reverb,
-                keep_previous: None,
-            });
+        // A script's cut hands the line's text to the cutscene mode (`GameModeCutscene::SetSubtitle` 0x00691FF0, CALL
+        // 0x007CFA94), with whether its voice plays; a line's cut hands it to the conversation, which shows its own line.
+        if playing.line.is_none() {
+            world.0.cutscene_mode.subtitle_mut().set(start.text, voiced);
         }
     }
-    // `ActionSpeakLine`'s update (0x007CFA94): once the line's voice is over, the cutscene GUI's text is cleared where it
-    // is still that line (0x006920B0).
+    // `ActionSpeakLine`'s update (0x007CFA94): once the line's voice is over, the cutscene mode's text is cleared where it
+    // is still that line (`ClearSubtitle` 0x006920B0).
     let sounding = speaking.iter().any(|s| s.0 == crate::audio::VoiceSlot::Cutscene);
     if sounding {
         playing.voice_heard = true;
     } else if playing.voice_heard {
         playing.voice_heard = false;
-        playing.voice_ended = playing.voiced;
+        if playing.line.is_none() {
+            world.0.cutscene_mode.subtitle_mut().clear(playing.voiced);
+        }
     }
     // The face actions whose first run fell in this frame's runs (`ActionAnimateFace::Update` 0x007CE9A0, asked for by
     // `start_actions`), by actor: the latest of each. Each is marked begun (+0x60, 0x007CEA3E) only once its face plays below:
@@ -291,7 +324,7 @@ pub(super) fn update(
         }
     }
     let live: Vec<Vec<(usize, f32, f32)>> = (0..playing.actors.len()).map(|i| playing.weights(i)).collect();
-    let fires = paragon_core::conversation::cutscene::cut_player::load_fires_clip_events(playing.cut.clip_events);
+    let fires = paragon_core::conversation::cutscene::actor_list::load_fires_clip_events(playing.cut.clip_events);
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
             continue;
@@ -377,7 +410,7 @@ pub(super) fn update(
         // goes to the creature's participant record (+0xC, 0x007D6601), where the next line's actor takes it up.
         if playing.cut.actors[i].pose.is_some() {
             let step = paragon_core::conversation::cutscene::follower_ani_hack::follower_pose_step(
-                playing.clock.t,
+                playing.player.time(),
                 &acted.state.pose,
                 total,
             );
@@ -449,11 +482,11 @@ pub(super) fn update(
         }
     }
     playing.started.extend(faces_played);
-    if playing.clock.ended && !was_ended {
-        info!("cutscene {} at its end ({:.2} s)", playing.name, playing.clock.t);
+    if playing.player.clock().has_ended() && !was_ended {
+        info!("cutscene {} at its end ({:.2} s)", playing.name, playing.player.time());
     }
     // A script's cutscene ends at its last frame; a line's holds it.
-    if playing.clock.ended
+    if over
         && playing.line.is_none()
         && let Some(done) = cutscenes.playing.take()
     {
@@ -591,98 +624,11 @@ mod tests {
             length: POSE_LENGTH,
             sampling: Sampling::Normal,
         });
-        let before = step_times(&playing.cut, &playing.actors, false, f32::NEG_INFINITY, STEP_END);
+        let before = step_times(&playing.cut, &playing.actors, f32::NEG_INFINITY, STEP_END);
         assert_eq!(before, [ACTION_START, ACTION_STOP, STEP_END]);
         playing.run_to(ACTION_STOP);
-        let after = step_times(&playing.cut, &playing.actors, false, f32::NEG_INFINITY, STEP_END);
+        let after = step_times(&playing.cut, &playing.actors, f32::NEG_INFINITY, STEP_END);
         assert_eq!(after, [ACTION_START, ACTION_STOP, POSE_START + POSE_LENGTH, STEP_END]);
-    }
-
-    /// A script cutscene showing line 7, its voice playing (`hasVO`, the speak-line action's +0x49) or not, as
-    /// `ActionSpeakLine::Update` (0x007CF840) hands it to `GameModeCutscene::SetSubtitle` (0x00691FF0).
-    #[cfg(feature = "gui")]
-    fn showing_line(voiced: bool) -> Cutscenes {
-        let mut playing = Playing::new("t".into(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.subtitle = Some(7);
-        playing.voiced = voiced.then_some(7);
-        Cutscenes {
-            playing: Some(playing),
-            skip: false,
-        }
-    }
-
-    /// 0x0069202D not taken: a voiced line with the subtitles option below 1 gives the GUI the empty text (0xADEF14).
-    #[cfg(feature = "gui")]
-    #[test]
-    fn set_subtitle_hides_a_voiced_line_below_level_one() {
-        assert_eq!(showing_line(true).subtitle(0), None);
-    }
-
-    /// The JG at 0x0069202D: a voiced line with the option at 1 or above shows its text.
-    #[cfg(feature = "gui")]
-    #[test]
-    fn set_subtitle_shows_a_voiced_line_at_level_one_or_more() {
-        assert_eq!(showing_line(true).subtitle(1), Some(7));
-        assert_eq!(showing_line(true).subtitle(2), Some(7));
-    }
-
-    /// The JZ at 0x0069201B: a line with no voice shows its text whatever the option.
-    #[cfg(feature = "gui")]
-    #[test]
-    fn set_subtitle_shows_a_line_with_no_voice_at_any_level() {
-        for level in [-1, 0, 1, 2] {
-            assert_eq!(showing_line(false).subtitle(level), Some(7));
-        }
-    }
-
-    /// TEST EAX,EAX / JG at 0x0069202B: the option shows a voiced line only above 0; 0 and a negative value hide it.
-    #[cfg(feature = "gui")]
-    #[test]
-    fn set_subtitle_shows_a_voiced_line_only_above_zero() {
-        assert_eq!(showing_line(true).subtitle(-1), None);
-        assert_eq!(showing_line(true).subtitle(0), None);
-        assert_eq!(showing_line(true).subtitle(1), Some(7));
-    }
-
-    /// hasVO is the voice of the line shown: a voice started for an earlier line does not hide a later, unvoiced one.
-    #[cfg(feature = "gui")]
-    #[test]
-    fn set_subtitle_reads_the_voice_of_the_line_it_is_given() {
-        let mut cuts = showing_line(true);
-        cuts.playing.as_mut().unwrap().subtitle = Some(8);
-        assert_eq!(cuts.subtitle(0), Some(8));
-    }
-
-    /// 0x006920EF: once the line's voice is over (`ActionSpeakLine::Update` 0x007CF840), its text clears what still shows it.
-    #[cfg(feature = "gui")]
-    #[test]
-    fn clear_subtitle_clears_the_line_still_shown_once_its_voice_ends() {
-        let mut cuts = showing_line(false);
-        assert_eq!(cuts.subtitle(1), Some(7), "shown while its voice plays");
-        cuts.playing.as_mut().unwrap().voice_ended = Some(7);
-        assert_eq!(cuts.subtitle(1), None);
-        assert_eq!(cuts.subtitle(0), None);
-    }
-
-    /// The JZ at 0x006920F6: an earlier line's voice ending leaves the later line shown.
-    #[cfg(feature = "gui")]
-    #[test]
-    fn clear_subtitle_leaves_a_later_line_shown() {
-        let mut cuts = showing_line(false);
-        let playing = cuts.playing.as_mut().unwrap();
-        playing.subtitle = Some(8);
-        playing.voice_ended = Some(7);
-        assert_eq!(cuts.subtitle(1), Some(8));
-    }
-
-    /// `~ActionSpeakLine` (0x007D9760) clears its line's text as the cut is let go: once the cut is gone, nothing shows.
-    #[cfg(feature = "gui")]
-    #[test]
-    fn clear_subtitle_as_the_cut_is_let_go() {
-        let mut cuts = showing_line(false);
-        assert_eq!(cuts.subtitle(1), Some(7));
-        cuts.playing.take();
-        assert_eq!(cuts.subtitle(1), None);
     }
 
     /// A skip to a marker cuts short what plays (StopActions over every actor, 0x007E3D30): the voice (its face with it) and
@@ -746,7 +692,7 @@ mod tests {
             playing.step(SEEK_FRAME),
             "the second update goes to the marker and resets"
         );
-        assert!(playing.clock.t >= SEEK_MARKER && !playing.clock.ended);
+        assert!(playing.player.time() >= SEEK_MARKER && !playing.player.clock().has_ended());
         assert!(!playing.shows_continue(), "a seek leaves +0x1B4 clear");
         // No marker left: the cut ends, and no stop of its own: its sounds are stopped as it is let go (each ActionSound's
         // destructor, 0x007D91A0, by the player's +0x1B4, which the skip set at 0x00691E32).
@@ -754,7 +700,7 @@ mod tests {
         app.update();
         let cuts = app.world().resource::<Cutscenes>();
         let playing = cuts.playing.as_ref().unwrap();
-        assert!(playing.clock.ended);
+        assert!(playing.player.is_over());
         assert!(playing.shows_continue(), "+0x1B4 set: the release stops the sounds");
         assert_eq!(stops(&mut app).1, 0);
     }
@@ -794,7 +740,7 @@ mod tests {
         app.world_mut().write_message(crate::input::KeyMessage::SkipCutscene);
         app.update();
         let playing = app.world().resource::<Cutscenes>().playing.as_ref().unwrap();
-        assert!(playing.clock.ended);
+        assert!(playing.player.is_over());
         assert!(playing.shows_continue());
         let music: Vec<_> = app
             .world_mut()

@@ -13,17 +13,16 @@ use daolib_sys::Cutscene;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
+use paragon_core::conversation::cutscene::cutscene_player::loads;
 use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
 use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_hack;
+use paragon_core::game_modes::game_mode_controller::FrameHost;
 
 /// A cut resource read as `CutscenePlayer::CutscenePlayer` (0x007E26E0) reads it: `Resources::Find` of `<stem>.cut`
-/// (0x007E29CA), and only data core's [`paragon_core::conversation::cutscene::cut_player::cutscene_player`] does not fail is handed to the load; the rest is an error,
-/// the player's state 6.
+/// (0x007E29CA), and only a GFF V4.0 file (core's [`loads`]) is parsed; the rest is an error, the player's state 6.
 pub(super) fn read_cut(install: &daolib_sys::Index, stem: &str) -> daolib_sys::Result<Cutscene> {
     let bytes = install.read(&format!("{stem}.cut"));
-    if paragon_core::conversation::cutscene::cut_player::cutscene_player(bytes.as_deref().ok())
-        == paragon_core::conversation::cutscene::cut_player::STATE_FAILED
-    {
+    if !loads(bytes.as_deref().ok(), || false, true) {
         return Err(bytes
             .err()
             .unwrap_or_else(|| daolib_sys::Error("not a GFF V4.0 cut".into())));
@@ -31,31 +30,33 @@ pub(super) fn read_cut(install: &daolib_sys::Index, stem: &str) -> daolib_sys::R
     Cutscene::parse(&bytes?)
 }
 
-/// A script's LoadCutscene asks (World::ask_cutscene): the player is built before the mode is requested
+/// A script's LoadCutscene asks (`World::ask_cutscene`): the player is built before the mode is requested
 /// (`GameModeCutsceneData::Create` 0x00692150), so a cut that fails to load, or needs an area when none is current, asks for
-/// none and nothing happens (no event 60, #367 review 3.4); one that reads asks for mode 5 (`World::load_cutscene`), at once or
-/// on the stack behind the mode playing.
-fn take_asked(world: &mut ScriptWorld, install: &daolib_sys::Index, area_shown: bool) {
-    for (name, replacements) in std::mem::take(&mut world.0.cutscenes_asked) {
+/// none and nothing happens (no event 60, #367 review 3.4); one that loads asks for mode 5 (`World::load_cutscene`), taken by
+/// the controller's next update, or on the stack behind the mode playing.
+fn take_asked(world: &mut paragon_core::world::World, install: &daolib_sys::Index, area_shown: bool) {
+    for (name, pairs) in std::mem::take(&mut world.cutscenes_asked) {
         let stem = name.strip_suffix(".cut").unwrap_or(&name);
-        match read_cut(install, stem) {
-            Ok(c)
-                if paragon_core::conversation::cutscene::cut_player::load_state(c.area_required, area_shown)
-                    == paragon_core::conversation::cutscene::cut_player::STATE_FAILED =>
-            {
-                warn!("cutscene {stem}: no area current")
-            }
-            Ok(_) => world.0.load_cutscene(name, replacements),
-            Err(e) => warn!("cutscene {stem}: {e}"),
+        let bytes = install.read(&format!("{stem}.cut")).ok();
+        // `Load` reads the file's area-required byte (field 5019, 1 where unwritten); a file Paragon's reader cannot read
+        // loads nothing.
+        let parsed = bytes.as_deref().map(Cutscene::parse);
+        let area_required = || {
+            parsed
+                .as_ref()
+                .is_none_or(|c| c.as_ref().is_ok_and(|c| c.area_required))
+        };
+        if loads(bytes.as_deref(), area_required, area_shown) && parsed.as_ref().is_some_and(Result::is_ok) {
+            world.load_cutscene(name, pairs);
+        } else {
+            warn!("cutscene {stem}: not loaded");
         }
     }
 }
 
-/// A script's cutscene loaded (LoadCutscene): read and bound, or, where it does not read, ended at
-/// once as a skipped one is (its end script run). This is `GameModeCutsceneData::Create` (0x00692150): the player is built first
-/// and a cut that fails to load (its state 6) is torn down and gives no data, so no mode is asked for
-/// (`World::ask_cutscene`); `GameModeCutscene::AcceptData` (0x00691D20) takes the data's player as the mode's (+0x50) and refuses
-/// data with none (`World::take_mode_request`).
+/// The cut a script asked for, taken by the cutscene mode as it is entered (`GameModeCutscene::Enter` 0x00692980, core's
+/// `CutsceneMode::take_request`): read and bound, LoadCutscene's pairs first, and started. A cut that no longer reads
+/// ends at once, its mode left as a finished cut's is.
 pub(crate) fn load(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
@@ -74,32 +75,23 @@ pub(crate) fn load(
         &mut crate::world::level::Walker,
     )>,
 ) {
-    take_asked(&mut world, &install.0, shown.0.is_some());
-    let Some(name) = world.0.cutscene.take() else { return };
-    let replacements = std::mem::take(&mut world.0.cutscene_replacements);
-    let stem = name.strip_suffix(".cut").unwrap_or(&name).to_owned();
+    take_asked(&mut world.0, &install.0, shown.0.is_some());
+    let Some(request) = world.0.cutscene_mode.take_request() else {
+        return;
+    };
+    let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name).to_owned();
     // A line's cut still held by a conversation that has just ended is let go first. A script's cut is never playing here:
     // the take hands a cut over only once the one playing has finished (`World::mode_request_waits`).
     if let Some(old) = cutscenes.playing.take() {
-        release(&mut commands, old, &mut world, None);
+        release(&mut commands, old, &mut world.0, None, None);
     }
-    let cut = read_cut(&install.0, &stem);
-    let cut = match cut {
-        // Its area required and none current: the player fails to load and nothing happens.
-        Ok(c)
-            if paragon_core::conversation::cutscene::cut_player::load_state(c.area_required, shown.0.is_some())
-                == paragon_core::conversation::cutscene::cut_player::STATE_FAILED =>
-        {
-            warn!("cutscene {stem}: no area current");
-            world.0.mark_cutscene_finished();
-            world.0.switch_mode_now();
-            return;
-        }
+    let cut = match read_cut(&install.0, &stem) {
         Ok(c) => c,
         Err(e) => {
             warn!("cutscene {stem}: {e}");
-            world.0.mark_cutscene_finished();
-            world.0.switch_mode_now();
+            world
+                .0
+                .finish_cutscene(&mut paragon_core::game_modes::game_mode_controller::NoHost);
             return;
         }
     };
@@ -130,7 +122,7 @@ pub(crate) fn load(
     // 0x0066D4CC) once the player is built; a script's cut has no owner (-1, the constructors 0x007E26E0 and 0x007E2A70).
     let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
     let mut paired = vec![rules::player::Paired::default(); names.len()];
-    for (tag, object) in &replacements {
+    for (tag, object) in &request.pairs {
         rules::player::bind_object_id_to_actor_by_tag(&world.0, &names, tag, *object, &mut paired);
     }
     playing.paired = paired;
@@ -151,13 +143,8 @@ pub(crate) fn load(
     cutscenes.playing = Some(playing);
 }
 
-/// A cutscene's end, as `GameModeCutscene::Leave` (0x00692450) makes a script's: the player torn down (its creatures put
-/// back and each released, `Conversation::ReleaseLookAt` 0x007F2800: core's `release_look_at`, its clip for `settle`), then
-/// its end script run (`CVirtualMachine::RunScript(script, -1, 0, -1)` at 0x006925E9) on no object with the world still
-/// held and the mode still 5, then the world let go and the controller's take (`World::mark_cutscene_finished`). So the script sees
-/// GetGameMode 5 and a standing clock, and a cut or a conversation it asks for is on the stack by the take and is taken
-/// there, with no explore between (one event 60). A line's cut has no end script and is not released here (its
-/// participants are, dialogue.rs).
+/// A script's cut at its end (`GameModeCutscene::Update` 0x00692C60 answering false): the mode marked finished and left in
+/// the controller's switch (core's `World::finish_cutscene`), whose leave runs [`CutsceneEnd`].
 pub(super) fn finish(
     commands: &mut Commands,
     playing: Playing,
@@ -167,34 +154,56 @@ pub(super) fn finish(
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     area_shown: bool,
 ) {
-    let script = playing.line.is_none().then(|| playing.cut.end_script.clone());
-    let bound: Vec<(u32, Option<i32>)> = playing
-        .actors
-        .iter()
-        .filter(|_| playing.line.is_none())
-        .filter_map(|a| Some((a.object?, a.row_before)))
-        .collect();
-    release(commands, playing, world, None);
-    let Some(script) = script else { return };
-    for (object, row_before) in bound {
-        crate::scripting::with_functions(world, install, cache, talks, |f| f.release_look_at(object, row_before));
-    }
-    if !script.is_empty() {
-        // A LoadCutscene the script makes is resolved now, its cut read, so its request is on the stack for the take.
-        if let Err(e) = crate::scripting::run_now(
+    let mut end = CutsceneEnd {
+        commands,
+        playing: Some(playing),
+        install,
+        cache,
+        talks,
+        area_shown,
+    };
+    world.0.finish_cutscene(&mut end);
+}
+
+/// `GameModeCutscene::Leave` (0x00692450) from the player's teardown to its end script, as the controller's switch calls it
+/// ([`FrameHost::end_cutscene`]): the mode still 5 and the world held, each bound creature placed and released in turn
+/// (`ReleaseObjectFromScene` 0x007F2800, core's `release_look_at`, its clip for `settle`), then the end script run on no
+/// object (`CVirtualMachine::RunScript(script, -1, 0, -1)` at 0x006925E9). A LoadCutscene the script makes is read now,
+/// so its request is on the stack for the switch's second take, with no explore between (one event 60).
+struct CutsceneEnd<'a, 'w, 's> {
+    commands: &'a mut Commands<'w, 's>,
+    playing: Option<Playing>,
+    install: &'a daolib_sys::Index,
+    cache: &'a mut ScriptCache,
+    talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
+    area_shown: bool,
+}
+
+impl FrameHost for CutsceneEnd<'_, '_, '_> {
+    fn end_cutscene(&mut self, world: &mut paragon_core::world::World) {
+        let Some(playing) = self.playing.take() else {
+            return;
+        };
+        let script = playing.player.end_script().map(str::to_owned);
+        let (install, talks) = (self.install, self.talks);
+        let cache = &mut *self.cache;
+        let mut release_from_scene = |w: &mut paragon_core::world::World, object: u32, row_before: Option<i32>| {
+            crate::scripting::with_world_functions(w, install, cache, talks, |f| f.release_look_at(object, row_before));
+        };
+        release(self.commands, playing, world, None, Some(&mut release_from_scene));
+        let Some(script) = script else { return };
+        if let Err(e) = crate::scripting::run_now_in(
             world,
             install,
-            cache,
+            self.cache,
             talks,
             &script,
             paragon_core::scripting::value::OBJECT_INVALID,
         ) {
             warn!("cutscene end script {script}: {e}");
         }
-        take_asked(world, install, area_shown);
+        take_asked(world, install, self.area_shown);
     }
-    world.0.mark_cutscene_finished();
-    world.0.switch_mode_now();
 }
 
 /// A conversation line's cut let go at once, for an area transition (transition.rs): the conversation
@@ -204,7 +213,7 @@ pub fn let_go_line(mut commands: Commands, mut cutscenes: ResMut<Cutscenes>, mut
     if cutscenes.playing.as_ref().is_some_and(|p| p.line.is_some())
         && let Some(old) = cutscenes.playing.take()
     {
-        release(&mut commands, old, &mut world, None);
+        release(&mut commands, old, &mut world.0, None, None);
     }
 }
 

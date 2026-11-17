@@ -2,7 +2,7 @@
 
 use crate::conversation::cutscene::stage::{StageView, camera_tag};
 use crate::conversation::cutscene::{
-    ANIMATION, Acted, DEFAULT_FOV, FRAME_BUFFER_EFFECT, HEADTRACKING, Headtrack, LINK_TO_ACTOR, LineKey,
+    ANIMATION, Acted, DEFAULT_FOV, FRAME_BUFFER_EFFECT, HEADTRACKING, Headtrack, LINK_TO_ACTOR, LineKey, LineStart,
     ON_MOVIE_DUCKING, PLAY_MOVIE, Playing, SKIP_MARKER, SOUND, SPEAK_LINE,
 };
 use crate::vector::ToCore;
@@ -10,7 +10,8 @@ use crate::vector::ToGlam;
 use bevy::prelude::*;
 use daolib_sys::{Cutscene, CutsceneAction};
 use paragon_core::conversation::cutscene as rules;
-use paragon_core::conversation::cutscene::DEFAULT_FPS;
+use paragon_core::conversation::cutscene::cutscene_mode::{CutsceneMode, CutsceneSkip};
+use paragon_core::conversation::cutscene::cutscene_player::{CutHeader, CutscenePlayer, Holder, PlayerUpdate};
 use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
 use paragon_core::conversation::cutscene::player::Started;
 use paragon_core::conversation::cutscene::step;
@@ -83,28 +84,14 @@ pub(super) fn quat(q: [f32; 4]) -> Quat {
     }
 }
 
-/// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::conversation::cutscene::cut_player::step_times`):
+/// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::conversation::cutscene::actor_list::step_times`):
 /// every action's start and stop in [before, t], ascending, once each, and t where none is within 1e-4 below it. `before` is the
-/// time less the step's seconds (`paragon_core::conversation::cutscene::cut_player::step_window_start`): the cut's first step is by none, so its window is its time alone.
+/// time less the step's seconds (`paragon_core::conversation::cutscene::actor_list::step_window_start`): the cut's first step is by none, so its window is its time alone.
 /// Each follower pose's end is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0 at 0x007D8D0B, once per
 /// action the actor has, so only an actor with one): the transition's start as the bind left it plus the transition clip's
 /// length once the actor's update has taken it ([`paragon_core::conversation::cutscene::follower_ani_hack::PoseTimer`]), `acted` being the actors as played, in the cut's order.
-pub(super) fn step_times(cut: &Cutscene, acted: &[Acted], seeking: bool, before: f32, t: f32) -> Vec<f32> {
+pub(super) fn step_times(cut: &Cutscene, acted: &[Acted], before: f32, t: f32) -> Vec<f32> {
     let intervals = cut.actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
-    // In the seek's state (5) each action that wants substeps adds the 1/30 s grid (0x007D8D8D); only a head tracking does
-    // (`ActionHeadtracking::WantsSubsteps` 0x007CD310, the player's bytes +0x118 and +0x11E being its constructor's 0).
-    let wants = seeking
-        && paragon_core::conversation::cutscene::actor::wants_substeps(false, false)
-        && cut
-            .actors
-            .iter()
-            .flat_map(|a| &a.actions)
-            .any(|x| x.kind_type == HEADTRACKING);
-    let substeps = if wants {
-        paragon_core::conversation::cutscene::actor::seek_substeps(before, t)
-    } else {
-        Vec::new()
-    };
     let pose_ends = cut.actors.iter().zip(acted).filter_map(|(actor, acted)| {
         let end = paragon_core::conversation::cutscene::actor::follower_pose_end(
             actor.pose.is_some(),
@@ -113,7 +100,7 @@ pub(super) fn step_times(cut: &Cutscene, acted: &[Acted], seeking: bool, before:
         );
         end.filter(|_| !actor.actions.is_empty())
     });
-    paragon_core::conversation::cutscene::cut_player::step_times(intervals, pose_ends, &substeps, before, t)
+    paragon_core::conversation::cutscene::actor_list::step_times(intervals, pose_ends, before, t)
 }
 
 /// The cut as the step reads it (core's `cutscene::step`): each actor's origin, pose and actions with the fields their
@@ -310,19 +297,33 @@ impl Playing {
             })
     }
 
-    /// The line whose subtitle shows: the one spoken last, unless its voice is over (0x006920B0 clears the text then).
-    pub(super) fn subtitle_shown(&self) -> Option<u32> {
-        self.subtitle.filter(|s| self.voice_ended != Some(*s))
+    /// The stage every actor's place goes through, as the player holds it.
+    pub(super) fn stage(&self) -> (Vec3, Quat) {
+        let (at, turn) = self.player.stage();
+        (at.glam(), turn.glam())
     }
 
-    pub(super) fn new(name: String, mut cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
+    /// A cut loaded to play: its player made and started (`CutscenePlayer::CutscenePlayer` 0x007E26E0, `Load` 0x007E1910,
+    /// `Start` 0x007CD0D0: the host binds its actors in the same frame, before any update), its actors as the player lists
+    /// them. `stage_at_speaker` is a line's `ConversationStageAtCurrentLocation`.
+    pub(super) fn new(name: String, cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
+        Self::of_line(name, cut, stage, line, false)
+    }
+
+    pub(super) fn of_line(
+        name: String,
+        mut cut: Cutscene,
+        stage: (Vec3, Quat),
+        line: Option<LineKey>,
+        stage_at_speaker: bool,
+    ) -> Self {
         // `CutscenePlayer::AddActor` (0x007E0D20): an actor of id -1 is dropped at once.
         cut.actors
-            .retain(|a| paragon_core::conversation::cutscene::cut_player::actor_kept(a.id as i32));
+            .retain(|a| paragon_core::conversation::cutscene::actor_list::actor_kept(a.id as i32));
         // An actor's list holds only what `CreateAction` (0x007DDAA0) makes (core's `keep_created_actions`); the henchman list
         // is taken so as it is added (core's `apply_henchman_actions`).
         for actor in &mut cut.actors {
-            paragon_core::conversation::cutscene::cut_player::keep_created_actions(&mut actor.actions, |x| x.kind_type);
+            paragon_core::conversation::cutscene::actor_list::keep_created_actions(&mut actor.actions, |x| x.kind_type);
         }
         // Each action as `CreateAction` (0x007DDAA0) makes it: a spoken line's stop is its constructor's (0x007DC0D0).
         for x in cut
@@ -333,21 +334,28 @@ impl Playing {
         {
             x.stop = paragon_core::conversation::cutscene::actions::action_speak_line(x.kind_type, x.stop);
         }
-        // The load takes 30 for an FPS the file does not write and keeps a written 0 (0x007E1AEB, 0x007E1B1E; core's reader), which
-        // the clock takes as 30 (core's FrameTime). AreaRequired is 1 unwritten (0x007E19F6); ACHT's speed 1 (0x007DA85A).
-        let fps = if cut.fps == 0 {
-            DEFAULT_FPS as f32
-        } else {
-            cut.fps as f32
-        };
-        let mut markers: Vec<f32> = cut
+        // A skip marker's constructor puts its start among the player's (0x007DCC60).
+        let markers: Vec<f32> = cut
             .actors
             .iter()
             .flat_map(|a| a.actions.iter())
             .filter(|x| x.kind_type == SKIP_MARKER)
             .map(|x| x.start)
             .collect();
-        markers.sort_by(f32::total_cmp);
+        let holder = if line.is_some() {
+            Holder::Line { stage_at_speaker }
+        } else {
+            Holder::Script
+        };
+        let header = CutHeader {
+            fps: cut.fps,
+            run_time: cut.run_time,
+            end_script: cut.end_script.clone(),
+            animatic: cut.movie.clone(),
+            play_until_voice: cut.play_until_vo,
+        };
+        let mut player = CutscenePlayer::new(name.clone(), header, holder, (stage.0.core(), stage.1.core()), markers);
+        player.start();
         // The pose machinery as the constructor reads it (`EC::Cutscene::Actor::Actor` 0x007DFC60).
         let actors = cut
             .actors
@@ -369,7 +377,7 @@ impl Playing {
         // read into +0x508 at 0x007E03C3; not -1), moved to its end.
         let tags: Vec<String> = cut.actors.iter().map(|a| a.mapping_tag.clone()).collect();
         let crusts: Vec<bool> = cut.actors.iter().map(|a| a.crust_parent.is_some()).collect();
-        let bind_order = paragon_core::conversation::cutscene::cut_player::bind_order(&tags, &crusts);
+        let bind_order = paragon_core::conversation::cutscene::actor_list::bind_order(&tags, &crusts);
         let ids: Vec<i32> = cut.actors.iter().map(|a| a.id.cast_signed()).collect();
         let camera_targets: Vec<Option<i32>> = cut.actors.iter().map(|a| a.camera_target.map(|t| t as i32)).collect();
         let links: Vec<Vec<i32>> = cut
@@ -383,24 +391,21 @@ impl Playing {
                     .collect()
             })
             .collect();
-        let deps = paragon_core::conversation::cutscene::cut_player::actor_dependencies(&ids, &camera_targets, &links);
+        let deps = paragon_core::conversation::cutscene::actor_list::actor_dependencies(&ids, &camera_targets, &links);
         let master: Vec<bool> = cut.actors.iter().map(|a| a.master).collect();
-        let step_order = paragon_core::conversation::cutscene::cut_player::step_order(&bind_order, &deps, &master);
+        let step_order = paragon_core::conversation::cutscene::actor_list::step_order(&bind_order, &deps, &master);
         Self {
             fog_action: None,
             plain: None,
             name,
-            clock: paragon_core::conversation::cutscene::cut_player::Clock::new(fps, cut.run_time),
+            player,
             cut,
             bind_order,
             step_order,
-            stage,
             stage_file: None,
             line,
-            at_speaker: false,
             continued: false,
             actors,
-            markers,
             froze: Vec::new(),
             henchman: None,
             henchmen: Default::default(),
@@ -408,7 +413,6 @@ impl Playing {
             camera: None,
             render_loaded: false,
             frame_effects: Vec::new(),
-            subtitle: None,
             incoming: Vec3::ZERO,
             offset: Vec3::ZERO,
             stepped: f32::NEG_INFINITY,
@@ -418,14 +422,10 @@ impl Playing {
             movie_requests: Vec::new(),
             movie_stops: Vec::new(),
             engine_sounds: Vec::new(),
-            voice_requests: Vec::new(),
+            line_starts: Vec::new(),
             no_voice: false,
-            stop_on_release: false,
-            skipped: false,
-            ending: false,
             voiced: None,
             voice_heard: false,
-            voice_ended: None,
             sound_requests: Vec::new(),
             face_requests: Vec::new(),
             auto_lift: None,
@@ -441,7 +441,7 @@ impl Playing {
     /// +0x570 has it a second on, for the streaming Paragon doesn't do): the file's three curves and its origin, the stage's
     /// place where it hasn't three.
     pub fn lod_position(&self) -> Vec3 {
-        let t = self.clock.t;
+        let t = self.player.time();
         let curves: Vec<f32> = self.cut.lod_curves.iter().map(|c| c.value_at(t)).collect();
         let origin = paragon_core::math::Vec3::from_array(self.cut.lod_origin_position);
         // A file with no orientation reads as zeros: the identity.
@@ -450,8 +450,7 @@ impl Playing {
         } else {
             quat(self.cut.lod_origin_orientation)
         };
-        let stage = (self.stage.0.core(), self.stage.1.core());
-        rules::player::sample_lod_position(stage, (origin, turn.core()), &curves).glam()
+        rules::player::sample_lod_position(self.player.stage(), (origin, turn.core()), &curves).glam()
     }
 
     /// The movies, spoken lines, sounds and faces whose start the time shown has reached, once each (core's
@@ -465,9 +464,8 @@ impl Playing {
     /// that byte (0x00691E32), so its sounds stop as it is let go. Its curves on the event's parameters ((value + 100) / 100, clamped to the range,
     /// 0x007D31E8) are not ported: the mixer sets an event's parameters only as it starts. `play_all` is the step's
     /// (`Step`'s `playAll`): clear, a seek's step or the cut's first, no sound starts (core's `player::starts`).
-    pub(super) fn start_actions(&mut self, play_all: bool, before: f32) {
-        let t = self.clock.t;
-        let times = step_times(&self.cut, &self.actors, false, before, t);
+    pub(super) fn start_actions(&mut self, play_all: bool, before: f32, t: f32) {
+        let times = step_times(&self.cut, &self.actors, before, t);
         if self.plain.is_none() {
             self.plain = Some(plain_actors(&self.cut));
         }
@@ -504,29 +502,23 @@ impl Playing {
                 }
                 Started::Line(a, n) => {
                     let x = &self.cut.actors[a].actions[n];
-                    // The line's first run hands its text to the cutscene's GUI (SetSubtitle, CALL 0x007CFA94).
-                    self.subtitle = paragon_core::conversation::cutscene::actions::action_speak_line_update(x.text);
-                    // Set anew, the text stands whatever was cleared before it (0x006920B0 only empties the GUI's text).
-                    self.voice_ended = None;
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips the
                     // project load, the event and the face.
-                    if paragon_core::conversation::cutscene::actions::action_speak_line_voice(
+                    let voice = paragon_core::conversation::cutscene::actions::action_speak_line_voice(
                         x.text,
                         &x.vo_bank,
                         x.no_vo_in_game,
-                    ) {
-                        self.voice_requests
-                            .push((x.vo_bank.clone(), x.text, self.actors[a].object, a));
-                    }
+                    )
+                    .then(|| (x.vo_bank.clone(), x.text, self.actors[a].object));
+                    // The line's first run hands its text to the cutscene mode (SetSubtitle, CALL 0x007CFA94).
+                    self.line_starts.push(LineStart {
+                        text: paragon_core::conversation::cutscene::actions::action_speak_line_update(x.text),
+                        voice,
+                        actor: a,
+                    });
                 }
             }
         }
-    }
-
-    // Read by the remote control alone (remote.rs).
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    pub fn run_time(&self) -> f32 {
-        self.cut.run_time
     }
 
     pub fn is_line_cut(&self) -> bool {
@@ -542,7 +534,7 @@ impl Playing {
     /// ([`Headtrack`]: its start and speed, core's reading of 5621, DAOLib #245), and the
     /// entity of the actor it looks at (none for an id of none, of its own, or of an actor not drawn: neutral).
     pub fn headtracks(&self) -> Vec<(Entity, Headtrack, Option<Entity>)> {
-        let t = self.clock.t;
+        let t = self.stepped;
         self.cut
             .actors
             .iter()
@@ -646,61 +638,47 @@ impl Playing {
     }
 
     /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame and
-    /// ShowResponses clears for a cut that does not wait on its voice; a script cutscene's skip to its end sets it, 0x00691E32).
+    /// ShowResponses clears for a cut that does not wait on its voice; a skip to the end sets it, 0x00691E32).
     pub(super) fn shows_continue(&self) -> bool {
-        self.stop_on_release || rules::player::shows_continue(self.no_voice, self.cut.play_until_vo)
+        self.player.skipped_to_end() || rules::player::shows_continue(self.no_voice, self.cut.play_until_vo)
     }
 
-    /// `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60) given to the cut's player (core's
-    /// [`paragon_core::conversation::cutscene::cut_player::handle_message_skip_cutscene_message`]): seek to the next skip marker, or with none left set +0x1B4 and end.
+    /// `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`): true where the next
+    /// update jumps to a skip marker, false where the cut was skipped to its end.
     pub(super) fn skip_cutscene(&mut self) -> bool {
-        let sought = paragon_core::conversation::cutscene::cut_player::handle_message_skip_cutscene_message(
-            &mut self.clock,
-            &self.markers,
-            &mut self.stop_on_release,
-        );
-        if !sought {
-            self.skip(); // CALL 0x007CD0F0 at 0x00691E3F
-        }
-        sought
-    }
-
-    /// `CutscenePlayer::Skip` (0x007CD0F0), its skipped byte ([`paragon_core::conversation::cutscene::cut_player::skip`]): set where the time shown has reached the run
-    /// time, never cleared.
-    fn skip(&mut self) {
-        self.skipped |=
-            paragon_core::conversation::cutscene::cut_player::skip(self.cut.run_time, self.clock.t).set_skipped;
+        CutsceneMode::skip(&mut self.player) == CutsceneSkip::ToMarker
     }
 
     /// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C), with no
     /// line still speaking (+0xE8).
     pub(super) fn finished(&self, speaking: bool) -> bool {
-        rules::player::is_finished(self.clock.ended, self.cut.play_until_vo, speaking)
+        self.player.is_finished(speaking)
     }
 
-    /// The clock moved on by a frame's seconds (core's `Clock::update`: the first two updates by none; past the last frame
-    /// only once ended, as a line's cut held at its end does), and the state as of the time shown found. A seek the clock
-    /// ran (its target, [`Playing::seek_marker`]) answers true: every actor's `ResetActions` and the voice state (+0xE8) are
-    /// the caller's to do, and the step went through with `playAll` false (0x007E43F8, [`paragon_core::conversation::cutscene::actor::skips_when_seeking`]), the
-    /// actions it passed over never starting ([`Playing::start_actions`] from the time shown).
+    /// The player's update by a frame's seconds (`CutscenePlayer::Update` 0x007E3D30, core's `CutscenePlayer::update`) and,
+    /// where its clock moved, the step through the actors at the time shown: a jump to a skip marker first cuts short what
+    /// sounds (every actor's `StopActions`, 0x007E4354 and 0x007E4365), then the step with its `playAll`, then the sounding
+    /// actions its times started ([`Playing::start_actions`]).
+    pub(super) fn update(&mut self, dt: f32, world: &mut paragon_core::world::World) -> PlayerUpdate {
+        let update = self.player.update(dt, world);
+        if let PlayerUpdate::Step { step, .. } = &update {
+            let before = self.stepped;
+            if step.jumped {
+                self.stop_movies();
+                self.stop_sounds();
+            }
+            let t = self.player.time();
+            self.step_to(t, step.dt, step.play_all);
+            self.start_actions(step.play_all, before, t);
+        }
+        update
+    }
+
+    /// One update of a frame's seconds in a world of its own; true where it jumped to a skip marker (tests).
+    #[cfg(test)]
     pub(super) fn step(&mut self, dt: f32) -> bool {
-        let before = self.stepped;
-        let was_ended = self.clock.ended;
-        let go = self.clock.update(dt);
-        if go.reset {
-            // The seek's `ResetActions` (0x007D0B20, CALLs at 0x007E4354 and 0x007E4365) runs before its `Step`.
-            self.stop_movies();
-            self.stop_sounds();
-        }
-        // State 3's call of Step, 0x007E4406; a seek's is the same call with `playAll` false (state 5's, 0x007E44C6, is the
-        // scrub's: the player enters it only with the +0x99 bit 4 at 0x007E3D30, which none of its writers sets).
-        self.step_to(self.clock.t, go.dt, go.play_all);
-        // Ended, a cut not held at its end (+0x110, a line's) is skipped (0x007E440B-0x007E441C), which ends its play.
-        if self.clock.ended && !was_ended && self.line.is_none() {
-            self.skip();
-        }
-        self.start_actions(go.play_all, if go.reset { self.clock.t } else { before });
-        go.reset
+        let mut world = paragon_core::world::World::default();
+        matches!(self.update(dt, &mut world), PlayerUpdate::Step { step, .. } if step.jumped)
     }
 
     /// `ActionPlayMovie::Stop` (0x007CE880) on every movie action of the cut, started or not, as a seek's `ResetActions`
@@ -737,7 +715,7 @@ impl Playing {
     /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the clock's seek target becomes the next skip marker the seconds
     /// have not reached; the next update goes there (state 3, 0x007E4306); false where there is none.
     pub(super) fn seek_marker(&mut self) -> bool {
-        self.clock.seek_to_next_skip_marker(&self.markers)
+        self.player.seek_to_next_skip_marker()
     }
 
     /// The step (`0x007DD4C0`): every action's start and stop in [the time before, t] and t itself, each time in turn, each
@@ -758,19 +736,19 @@ impl Playing {
     ///   cut's is kept in the actor's state and not put over it.
     ///
     /// `play_all` is `Step`'s flag (0x007DD4C0's second argument, `playAll`): set for a frame's step, clear for a
-    /// seek's (`seek_marker`), which leaves out the actions that skip when seeking ([`paragon_core::conversation::cutscene::actor::skips_when_seeking`]).
-    /// `dt` is `Step`'s seconds (the clock's step): the window starts at `t - dt` (0x007DA0F0, [`paragon_core::conversation::cutscene::cut_player::step_window_start`]).
+    /// jump's (`seek_marker`) and the cut's first, which leave out the actions that skip when seeking ([`paragon_core::conversation::cutscene::actor::skips_when_seeking`]).
+    /// `dt` is `Step`'s seconds (the clock's step): the window starts at `t - dt` (0x007DA0F0, [`paragon_core::conversation::cutscene::actor_list::step_window_start`]).
     fn step_to(&mut self, t: f32, dt: f32, play_all: bool) {
         self.stepped = t;
-        let before = paragon_core::conversation::cutscene::cut_player::step_window_start(t, dt);
+        let before = paragon_core::conversation::cutscene::actor_list::step_window_start(t, dt);
         // The step's own time is among them (0x007DA0F0's final rule).
-        let times = step_times(&self.cut, &self.actors, !play_all, before, t);
+        let times = step_times(&self.cut, &self.actors, before, t);
         let mut player = step::PlayerState {
             camera_id: self.camera_id,
             fog: self.fog_action,
             offset: self.offset.core(),
         };
-        self.with_step_ctx(!play_all, |ctx, host, actors| {
+        self.with_step_ctx(|ctx, host, actors| {
             // `Step` keeps where each actor stands before its times (+0xD0, 0x007DD59D), for the room pass at its end.
             let before: Vec<paragon_core::math::Vec3> = (0..actors.len())
                 .map(|a| step::get_position(ctx, a, &actors[a].state))
@@ -803,13 +781,8 @@ impl Playing {
     }
 
     /// `f` over the cut as core's step reads it (`step::Ctx`, over the app's [`StepHost`]: the stage, its file, the ground,
-    /// the actors' heights and clips) and the actors' state, which it may change: the step's (`seeking` is its `playAll`
-    /// clear) and the bind's.
-    pub(super) fn with_step_ctx<R>(
-        &mut self,
-        seeking: bool,
-        f: impl FnOnce(&step::Ctx, &StepHost, &mut [Acted]) -> R,
-    ) -> R {
+    /// the actors' heights and clips) and the actors' state, which it may change: the step's and the bind's.
+    pub(super) fn with_step_ctx<R>(&mut self, f: impl FnOnce(&step::Ctx, &StepHost, &mut [Acted]) -> R) -> R {
         let heights: Vec<f32> = self
             .actors
             .iter()
@@ -838,10 +811,11 @@ impl Playing {
             .iter()
             .map(|a| a.bound_at.map(|b| (b.translation.core(), b.rotation.core())))
             .collect();
+        let stage = self.stage();
         let host = StepHost {
             name: &self.name,
             cut: &self.cut,
-            stage: self.stage,
+            stage,
             stage_file: self.stage_file.as_ref(),
             henchman: self.henchman,
             heights: &heights,
@@ -852,13 +826,12 @@ impl Playing {
         let grid = crate::movement::walk::current();
         let ctx = step::Ctx {
             actors: plain,
-            stage: (self.stage.0.core(), self.stage.1.core()),
+            stage: self.player.stage(),
             henchman: self.henchman,
             auto_lift: self.auto_lift.unwrap_or(0.0),
             conversation: self.line.is_some(),
             incoming: self.incoming.core(),
-            seeking,
-            fps: self.clock.fps,
+            fps: self.player.clock().fps(),
             grid: grid.as_deref(),
             light_occlusion: self.cut.light_occlusion,
             has_look_at: &has_look_at,
@@ -912,7 +885,7 @@ impl Playing {
             let acted = &self.actors[at];
             let eye = acted.position.glam()?;
             // Already turned toward its camera target by the crossing of category 50 (core's `step::cross_fifty`).
-            let turn = acted.orientation.glam().unwrap_or(self.stage.1);
+            let turn = acted.orientation.glam().unwrap_or(self.stage().1);
             Some((eye, turn, acted.fov.unwrap_or(DEFAULT_FOV)))
         });
     }
@@ -923,16 +896,9 @@ impl Playing {
         self.step_to(t, t - self.stepped, true);
     }
 
-    /// The state as of the time shown, stepped to it (tests).
-    #[cfg(test)]
-    pub(super) fn pose_all(&mut self) {
-        let t = self.clock.t;
-        self.step_to(t, t - self.stepped, true);
-    }
-
     /// An actor's animations live at t, each its action, weight and clip time.
     pub(super) fn weights(&self, actor: usize) -> Vec<(usize, f32, f32)> {
-        let t = self.clock.t;
+        let t = self.stepped;
         let mut out = Vec::new();
         for (i, x) in self.cut.actors[actor].actions.iter().enumerate() {
             if x.kind_type != ANIMATION {
@@ -1532,11 +1498,11 @@ mod tests {
         };
         let end = POSE_START + POSE_LENGTH;
         assert_eq!(
-            step_times(&cut, &acted(POSE_START), false, f32::NEG_INFINITY, STEP_END),
+            step_times(&cut, &acted(POSE_START), f32::NEG_INFINITY, STEP_END),
             [ACTION_START, ACTION_STOP, end, STEP_END]
         );
         assert_eq!(
-            step_times(&cut, &acted(NO_DELAY), false, f32::NEG_INFINITY, STEP_END),
+            step_times(&cut, &acted(NO_DELAY), f32::NEG_INFINITY, STEP_END),
             [ACTION_START, ACTION_STOP, POSE_LENGTH, STEP_END]
         );
     }
@@ -1565,7 +1531,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(step_times(&cut, &acted, false, f32::NEG_INFINITY, STEP_END), [STEP_END]);
+        assert_eq!(step_times(&cut, &acted, f32::NEG_INFINITY, STEP_END), [STEP_END]);
     }
 
     /// `Curve::SlopeAt` (0x007D2760) and OrientationFollowsCurve (0x007CFD60): the heading of a track's velocity, kept
@@ -1675,12 +1641,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            step_times(&cut, &[], false, f32::NEG_INFINITY, TRACK_STOPS_AFTER),
+            step_times(&cut, &[], f32::NEG_INFINITY, TRACK_STOPS_AFTER),
             [TRACK_STARTS, JUMP_STARTS, TRACK_STOPS, TRACK_STOPS_AFTER]
         );
         // A start on the step before is taken again (`prev <= start`, 0x007D8B5C).
         assert_eq!(
-            step_times(&cut, &[], false, JUMP_STARTS, JUMP_STOPS),
+            step_times(&cut, &[], JUMP_STARTS, JUMP_STOPS),
             [JUMP_STARTS, TRACK_STOPS, JUMP_STOPS]
         );
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
@@ -1737,32 +1703,10 @@ mod tests {
         assert!((q * Vec3::Y - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5);
     }
 
-    /// `Stub::ReturnFalse` (0x005C5E80), the base `WantsSubsteps` of every action but a head tracking: a seeking step over a
-    /// cut with no head tracking adds no 1/30 s grid (0x007D8D8D), where one with a head tracking (0x007CD310) does.
-    #[test]
-    fn return_false_0x005c5e80_an_action_but_a_head_tracking_wants_no_substeps() {
-        let cut = |kind_type| Cutscene {
-            actors: vec![CutsceneActor {
-                id: 1,
-                actions: vec![CutsceneAction {
-                    kind_type,
-                    start: 0.0,
-                    stop: 1.0,
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        let acted = [Acted::default()];
-        assert_eq!(step_times(&cut(ANIMATION), &acted, true, 0.1, 0.2), [0.2]);
-        assert!(step_times(&cut(HEADTRACKING), &acted, true, 0.1, 0.2).len() > 1);
-    }
-
     /// `Actor::CollectStepTimes` (0x007D8B00, `CMP [EAX + 0x94], 0x5` / `JNZ` at 0x007D8D57): the 1/30 s grid is added only
-    /// while the player is seeking; a frame's step over a head tracking adds none.
+    /// in the player's state 5, which no caller enters: a step over a head tracking adds none.
     #[test]
-    fn collect_step_times_0x007d8b00_adds_substeps_only_while_seeking() {
+    fn a_step_over_a_head_tracking_adds_no_substeps() {
         let cut = Cutscene {
             actors: vec![CutsceneActor {
                 id: 1,
@@ -1777,7 +1721,6 @@ mod tests {
             ..Default::default()
         };
         let acted = [Acted::default()];
-        assert_eq!(step_times(&cut, &acted, false, 0.1, 0.2), [0.2]);
-        assert!(step_times(&cut, &acted, true, 0.1, 0.2).len() > 1);
+        assert_eq!(step_times(&cut, &acted, 0.1, 0.2), [0.2]);
     }
 }

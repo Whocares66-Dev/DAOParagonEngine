@@ -341,9 +341,9 @@ impl AniHacks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::cutscene::cut_player::actor_dependencies;
-    use crate::conversation::cutscene::cut_player::actor_kept;
-    use crate::conversation::cutscene::cut_player::keep_created_actions;
+    use crate::conversation::cutscene::actor_list::actor_dependencies;
+    use crate::conversation::cutscene::actor_list::actor_kept;
+    use crate::conversation::cutscene::actor_list::keep_created_actions;
 
     /// Fixture: a row of table 289 with all three cells.
     fn hack_row(tag: &str, list: &str, idle: &str) -> AniHackRow {

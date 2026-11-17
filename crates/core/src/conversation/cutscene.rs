@@ -1,7 +1,20 @@
-//! A cutscene's rules, as `CutscenePlayer` and `EC::Cutscene::Actor` decide them (DAOLib dev/CUTSCENES.md): the 27 kinds of
-//! action the file can hold, when an action is live, the steps' times, a curve's slope, and how a cut's tags name the party.
-//! No engine in it; the app (crates/paragon/src/conversation/cutscene.rs) keeps the actors' models, the camera and the
-//! systems, and should call these in place of its own copies (the wiring is in the batch report).
+//! Cutscenes: a `.cut` file played against the world, a list of actors each with timed actions on one clock (DAOLib
+//! dev/CUTSCENES.md). A script's cutscene plays in game mode 5; a conversation line's staged cut plays inside the dialogue
+//! mode, which drives it. Both are one player.
+//!
+//! The mechanisms, in the order a cut goes through them:
+//! - [`cutscene_mode`]: game mode 5 (`GameModeCutscene`): the cut a script asked for handed in, the skip, the subtitle, the
+//!   finish and the leave that runs the end script.
+//! - [`cutscene_player`]: the player (`CutscenePlayer`): made or refused, started, updated on its [`clock`], skipped, and
+//!   at its end where each bound object is left.
+//! - [`actor_list`]: the actors as the player lists them: which are kept, bound and stepped in what order, the henchman's
+//!   actions, the times a step visits.
+//! - [`player`]: which object an actor's tag binds, what a step starts of the sounding actions, and the actors' small rules.
+//! - [`step`]: one step of the actors (`CutscenePlayer::Step` down to each action's `Update`), over [`actor`],
+//!   [`actions`], [`curve`], [`actor_gads`], [`actor_realign`], [`follower_ani_hack`] and [`shake`].
+//!
+//! No engine in it: the app (crates/paragon/src/conversation/cutscene.rs) holds the actors' models, clips, voices and the
+//! camera, and calls in.
 
 use crate::math::Quat;
 use crate::math::Vec2;
@@ -10,11 +23,15 @@ use crate::math::Vec3;
 pub mod actions;
 pub mod actor;
 pub mod actor_gads;
+pub mod actor_list;
 pub mod actor_realign;
+pub mod clock;
+#[cfg(test)]
+mod contract_tests;
 pub mod curve;
-pub mod cut_player;
+pub mod cutscene_mode;
+pub mod cutscene_player;
 pub mod follower_ani_hack;
-pub mod keep_out;
 pub mod player;
 pub mod shake;
 pub mod step;
@@ -77,7 +94,6 @@ mod tests {
 #[cfg(test)]
 mod euler_tests {
     use super::*;
-    use crate::conversation::cutscene::cut_player::Clock;
 
     /// `FromYawPitchRoll` (0x004EE200): the yaw about z, then the pitch about x, then the roll about y.
     #[test]
@@ -89,20 +105,5 @@ mod euler_tests {
         let v = Vec3::new(1.0, 2.0, 3.0);
         let got = euler(yaw, pitch, roll).rotate(v);
         assert!((got - by_axes.rotate(v)).length() < 1e-5, "{got:?}");
-    }
-
-    /// 0x007E1AEB: the rate read defaults to 30 frames a second, so a file without one runs a second in 30 frames: frame 29
-    /// is not the last, frame 30 is.
-    #[test]
-    fn load_0x007e1910_a_file_without_a_rate_runs_at_30_frames_a_second() {
-        assert_eq!(DEFAULT_FPS, 30);
-        let mut clock = Clock::new(DEFAULT_FPS as f32, 1.0);
-        clock.update(0.0);
-        clock.update(0.0);
-        clock.update(0.96);
-        assert!(!clock.ended, "frame 29 of 30");
-        clock.update(0.04);
-        assert!(clock.ended);
-        assert!((clock.t - 1.0).abs() < 1e-6);
     }
 }
