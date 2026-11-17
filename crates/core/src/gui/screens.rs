@@ -781,14 +781,6 @@ mod tests {
             assert_eq!(t.game_mode_pregame_enter("en-us", |_| false), "music/_menu");
         }
         assert_eq!(PREGAME_THEME, "music/_menu");
-        // `MusicController::SetTheme` (0x005BB510) takes the name: project `music`, group `_menu`.
-        assert_eq!(
-            crate::audio::music_controller::set_theme(None, PREGAME_THEME),
-            crate::audio::music_controller::SetTheme::Taken {
-                project: "music".into(),
-                group: "_menu".into(),
-            }
-        );
     }
 
     /// `GUIBookback::OnShow` (0x007169D0) on a back scene not yet shown (+0xBC clear) runs the base show

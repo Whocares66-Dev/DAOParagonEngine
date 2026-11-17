@@ -1,33 +1,27 @@
-//! `CCTriggerAudioMusicVolume`: the music-volume trigger.
+//! The music-state regions (`CCTriggerAudioMusicVolume`, trigger Type 5): the controlled creature entering one sets the
+//! music's `music_state` to the region's enter state after its delay, leaving it to its exit state.
+//!
+//! What happens, in order, each time the controlled creature moves ([`MusicRegions::cross`]): the regions it has left
+//! are left (their exit states asked, not while loading), then the regions it has entered are entered (their enter
+//! states asked), each in the area's order of its triggers, the last asked standing (the controller keeps one pending
+//! state). A change of the controlled creature leaves every region the old one held and enters every region the new one
+//! holds ([`MusicRegions::change_controlled`]). A script's `SetMusicVolumeStateByTag` changes a region's enter state and,
+//! with the controlled creature inside, asks it at once ([`MusicRegions::set_state_by_tag`]).
 
+use crate::audio::music_controller::MusicController;
 use crate::gui::GameMode;
+use crate::math::Vec2;
 
-// --- The music-volume trigger (CCTriggerAudioMusicVolume, Type 5) ----------------------------------------------------
-
-/// A music state to set after a delay: the two arguments of `SoundManager::SetMusicIntensity` (0x005B6E80), which
-/// [`set_music_intensity`] stores.
+/// A music state to set after a delay: the two arguments of `SoundManager::SetMusicIntensity` (0x005B6E80), which the
+/// music controller keeps ([`MusicController::set_intensity`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MusicStateOrder {
     pub state: i32,
     pub delay_s: f32,
 }
 
-/// `SoundManager::SetMusicIntensity` (0x005B6E80): the order handed to the manager's music controller (+0x120), whose
-/// `MusicController::SetIntensity` (0x005B6CD0) is two stores and a return: the delay at +0x88 (0x005B6CD6) and the state at +0x8C (0x005B6CE0). The order so
-/// replaces the one before it, delay and state both, with a theme or without one; the theme (the controller's +0x58)
-/// is tested by the controller's update (`MusicController::Update` 0x005BB630, at 0x005BB65E), which counts the delay
-/// down and sets the state.
-///
-/// Left: the manager without a controller (0x005B6E88) stores nothing, and no trigger reaches it, the controller being
-/// made by `SoundManager::Initialize` (stored at 0x005BD789) before any area's triggers exist. The byte handed back is
-/// 0 on both paths (0x005B6CD4, 0x005B6EA4) and neither caller reads it (0x007993B4, 0x00799AC4), so nothing is
-/// returned.
-pub fn set_music_intensity(pending: &mut Option<MusicStateOrder>, order: MusicStateOrder) {
-    *pending = Some(order);
-}
-
 /// The music-volume trigger (0x510 to 0x520): its states, its delays in seconds and the byte that the controlled
-/// creature is inside.
+/// creature is inside. The four values are what a save keeps of it (16113 to 16116, 0x00799FA0); the byte is not saved.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MusicVolumeTrigger {
     pub enter_state: i32,
@@ -84,6 +78,94 @@ impl MusicVolumeTrigger {
     pub fn set_state(&mut self, state: i32) -> Option<MusicStateOrder> {
         self.enter_state = state;
         if self.inside { self.enter(true) } else { None }
+    }
+}
+
+/// One music-state region of an area: its trigger's index among the area's, its tag, its outline on the ground and the
+/// trigger itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MusicRegion {
+    pub index: usize,
+    pub tag: String,
+    pub outline: Vec<Vec2>,
+    pub trigger: MusicVolumeTrigger,
+}
+
+/// An area's music-state regions and which of them the controlled creature stands in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MusicRegions {
+    regions: Vec<MusicRegion>,
+    /// The regions holding the controlled creature, by place in `regions`, in the area's order.
+    holding: Vec<usize>,
+}
+
+impl MusicRegions {
+    /// An area's regions as its load made them; the controlled creature is in none yet.
+    pub fn new(regions: Vec<MusicRegion>) -> Self {
+        Self {
+            regions,
+            holding: Vec::new(),
+        }
+    }
+
+    /// Whether the area has any.
+    pub fn is_empty(&self) -> bool {
+        self.regions.is_empty()
+    }
+
+    /// Each region's trigger by the trigger's index among the area's, for a save (`CCTriggerAudioMusicVolume`'s writer
+    /// 0x00799FA0: both states and both delays, in seconds).
+    pub fn saved(&self) -> Vec<(usize, MusicVolumeTrigger)> {
+        self.regions.iter().map(|r| (r.index, r.trigger)).collect()
+    }
+
+    /// The controlled creature at `at` (`CCCreature::UpdateTriggerSet` 0x006AE100 over the set `RefreshTriggerMembership`
+    /// 0x006B2F70 makes by `CCTrigger::ContainsPoint` 0x00799130): every region it held and holds no more is left, then
+    /// every region it holds and did not is entered, each order handed to the controller as it comes.
+    pub fn cross(&mut self, at: Vec2, mode: GameMode, music: &mut MusicController) {
+        let now = self.holding_at(at);
+        for &i in self.holding.iter().filter(|i| !now.contains(i)) {
+            if let Some(order) = self.regions[i].trigger.leave(true, mode) {
+                music.set_intensity(order);
+            }
+        }
+        for &i in now.iter().filter(|i| !self.holding.contains(i)) {
+            if let Some(order) = self.regions[i].trigger.enter(true) {
+                music.set_intensity(order);
+            }
+        }
+        self.holding = now;
+    }
+
+    /// A new controlled creature at `at` (`CCParty::SetSelection` 0x006368F0): every region the old one held is left
+    /// (0x00636A1B), then every region the new one holds is entered (0x00636B05), the ones they share too.
+    pub fn change_controlled(&mut self, at: Vec2, mode: GameMode, music: &mut MusicController) {
+        for i in std::mem::take(&mut self.holding) {
+            if let Some(order) = self.regions[i].trigger.leave(true, mode) {
+                music.set_intensity(order);
+            }
+        }
+        self.cross(at, mode, music);
+    }
+
+    /// `CCArea::SetMusicVolumeStateByTag` (0x0067C2E0): every region whose tag is exactly `tag` takes `state` as its enter
+    /// state, and one holding the controlled creature asks it at once ([`MusicVolumeTrigger::set_state`]).
+    pub fn set_state_by_tag(&mut self, tag: &str, state: i32, music: &mut MusicController) {
+        for region in self.regions.iter_mut().filter(|r| r.tag == tag) {
+            if let Some(order) = region.trigger.set_state(state) {
+                music.set_intensity(order);
+            }
+        }
+    }
+
+    /// The regions whose outline holds `at`, in the area's order.
+    fn holding_at(&self, at: Vec2) -> Vec<usize> {
+        (0..self.regions.len())
+            .filter(|&i| {
+                let outline = &self.regions[i].outline;
+                outline.len() >= 3 && crate::world::interact::contains_point(at, outline)
+            })
+            .collect()
     }
 }
 
@@ -197,66 +279,6 @@ mod tests {
         assert_eq!((t.exit_state, t.enter_delay_s, t.exit_delay_s), (1, 0.5, 0.25));
     }
 
-    // 0x005B6CD6 and 0x005B6CE0: the delay and the state asked are stored as they are (+0x88, +0x8C).
-    #[test]
-    fn a_music_intensity_asked_is_the_order_waiting() {
-        let mut pending = None;
-        set_music_intensity(&mut pending, MusicStateOrder { state: 4, delay_s: 2.5 });
-        assert_eq!(pending, Some(MusicStateOrder { state: 4, delay_s: 2.5 }));
-    }
-
-    // 0x005B6CD0 reads neither +0x88 nor +0x8C before writing them: the order waiting is replaced whole, whether the new
-    // delay is longer, shorter or the same and whether the state is the same.
-    #[test]
-    fn a_music_intensity_asked_replaces_the_order_waiting_whole() {
-        let mut pending = Some(MusicStateOrder { state: 4, delay_s: 0.5 });
-        set_music_intensity(&mut pending, MusicStateOrder { state: 1, delay_s: 3.0 });
-        assert_eq!(pending, Some(MusicStateOrder { state: 1, delay_s: 3.0 }));
-        set_music_intensity(
-            &mut pending,
-            MusicStateOrder {
-                state: 2,
-                delay_s: 0.25,
-            },
-        );
-        assert_eq!(
-            pending,
-            Some(MusicStateOrder {
-                state: 2,
-                delay_s: 0.25
-            })
-        );
-        set_music_intensity(&mut pending, MusicStateOrder { state: 2, delay_s: 3.0 });
-        assert_eq!(pending, Some(MusicStateOrder { state: 2, delay_s: 3.0 }));
-    }
-
-    // 0x005B6CD0 tests no delay: one of 0 is stored as 0 and still waits for the controller's update.
-    #[test]
-    fn a_music_intensity_with_no_delay_is_stored_and_not_applied() {
-        let mut pending = Some(MusicStateOrder { state: 4, delay_s: 2.0 });
-        set_music_intensity(&mut pending, MusicStateOrder { state: 0, delay_s: 0.0 });
-        assert_eq!(pending, Some(MusicStateOrder { state: 0, delay_s: 0.0 }));
-    }
-
-    // CCTriggerAudioMusicVolume's slots call SetMusicIntensity with their order (0x00799380, 0x00799A80): a leave
-    // straight after an enter leaves only the exit state waiting, after the exit delay alone.
-    #[test]
-    fn a_music_triggers_leave_after_its_enter_leaves_only_the_exit_order_waiting() {
-        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
-        let mut pending = None;
-        let enter = t.enter(true).unwrap();
-        set_music_intensity(&mut pending, enter);
-        let leave = t.leave(true, GameMode::Explore).unwrap();
-        set_music_intensity(&mut pending, leave);
-        assert_eq!(
-            pending,
-            Some(MusicStateOrder {
-                state: 1,
-                delay_s: 0.25
-            })
-        );
-    }
-
     /// `CCTriggerAudioMusicVolume::OnExit` (0x00799A80): a creature not controlled returns at once (JZ at 0x00799A88):
     /// no order, and the inside byte as it was, set or clear.
     #[test]
@@ -355,17 +377,5 @@ mod tests {
         t.enter(true);
         assert!(t.inside);
         assert_eq!(t.set_state(6), Some(MusicStateOrder { state: 6, delay_s: 0.5 }));
-    }
-
-    /// 0x00799380 through SetMusicIntensity (0x005B6E80, `SetIntensity` 0x005B6CD0's two stores): the enter's order replaces
-    /// the one waiting, state and delay both, so after a leave and an enter only the enter's waits.
-    #[test]
-    fn on_enter_0x00799380_replaces_the_order_waiting() {
-        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
-        let mut pending = None;
-        t.enter(true);
-        set_music_intensity(&mut pending, t.leave(true, GameMode::Explore).unwrap());
-        set_music_intensity(&mut pending, t.enter(true).unwrap());
-        assert_eq!(pending, Some(MusicStateOrder { state: 3, delay_s: 0.5 }));
     }
 }

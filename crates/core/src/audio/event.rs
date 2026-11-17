@@ -183,8 +183,8 @@ pub fn parse_music_order(name: &str, delay: f32) -> Option<MusicOrder> {
     if let Some(i) = field.find(',') {
         field = &field[i + 1..];
         return_to_main = crate::scripting::strings::wcstol(field) >= 1
-            && track != crate::audio::music_ducks::COMBAT_TRACK
-            && track != crate::audio::music_ducks::MAIN_TRACK;
+            && track != crate::audio::music_theme::COMBAT
+            && track != crate::audio::music_theme::MAIN;
     }
     let delay = field.find(',').map_or(delay, |i| {
         crate::scripting::strings::wcstod_f32(&field[i + 1..]) * crate::audio::ducking::MS_TO_SECONDS
@@ -327,8 +327,8 @@ mod tests {
         assert!(!back("#music:stinger,-1"));
         assert!(!back("#music:stinger,x"));
         assert!(!back("#music:stinger"));
-        assert!(!back(&format!("#music:{},1", crate::audio::music_ducks::COMBAT_TRACK)));
-        assert!(!back(&format!("#music:{},1", crate::audio::music_ducks::MAIN_TRACK)));
+        assert!(!back(&format!("#music:{},1", crate::audio::music_theme::COMBAT)));
+        assert!(!back(&format!("#music:{},1", crate::audio::music_theme::MAIN)));
         assert!(back("#music:Main,1"), "the compare is case-sensitive");
         assert!(back("#music:COMBAT,2"));
     }

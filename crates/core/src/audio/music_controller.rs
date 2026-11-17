@@ -1,213 +1,265 @@
-//! `MusicController`: `PlayTrack`, `SetTrack` and `SetTheme`.
+//! The music controller (`MusicController`, the sound manager's +0x120): which theme plays (the area's), which track of
+//! it (the game mode's, or one a sound asked for), and the `music_state` with its delay. The theme it drives makes the
+//! change sound right ([`crate::audio::music_theme::Theme`]).
+//!
+//! What happens, in order:
+//! - an area's load end names the theme ([`MusicController::set_theme`]): the same name changes nothing, an empty one
+//!   stops the music, another changes theme and has the next update ask for the mode's track again; leaving an area sets
+//!   the `music_state` to 0 at once ([`MusicController::set_intensity`]);
+//! - a sound's `#music:` order asks for a track at once or after its delay ([`MusicController::play_track`]);
+//! - once a frame ([`MusicController::update`], 0x005BB630): the pending `music_state` counts down (not while loading) and
+//!   is applied; in an unchanged mode the pending track counts down and is asked for; on a mode change the pending track
+//!   is cancelled and the mode's track asked for; then the theme's own update.
+//!
+//! Left out: the one-shot theme (+0x92 and +0x38, `Update`'s return at 0x005BB9B3), which no caller sets (every
+//! `SetTheme` passes false: 0x005BB9C8, 0x005BBA5D, 0x005BBB00's, 0x0064CC88, 0x0067C1F8); `RestartTheme` as a load ends
+//! (0x005BB6D1), which reloads only a theme whose project file changed ([`crate::audio::music_theme`]'s head); and the
+//! "music system disabled" option (+0x91, the client option at +0x3D0), which no option here sets. The volume a theme taken
+//! is given again (`SetVolume` 0x005B7130: the controller's own 1.0 times the options' music volume) is the host mixer's,
+//! which lays the options' volume on every music voice.
 
-// --- The music controller's track and theme (MusicController::PlayTrack 0x005B70C0, SetTrack 0x005BFDF0, SetTheme
-// 0x005BB510) -----------------------------------------------------------------------------------------------------------
+use crate::audio::event::MusicOrder;
+use crate::audio::music_theme::{COMBAT, DEATH, MAIN, MusicHost, THEME_CHANGE_FRAMES, Theme};
+use crate::audio::music_volume_trigger::MusicStateOrder;
+use crate::gui::GameMode;
 
-/// What `MusicController::PlayTrack` (0x005B70C0) does with a track asked for by name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlayTrack {
-    /// There is no theme (+0x58 null, 0x005B70C8): nothing is stored or played.
-    Refused,
-    /// A delay of 0 or less (0x005B70D9): `SetTrack` at once.
-    Now,
-    /// A delay above 0: the name, the delay and the hand-back byte are stored (+0x5C, +0x7C, +0x78) for the controller's update.
-    After,
+/// The character creation's track.
+const CHARGEN: &str = "chargen";
+/// The seconds of combat after the interface, a conversation or a cutscene before the combat track is asked for (the
+/// float 6.0 at 0x00AFED38).
+pub const COMBAT_AFTER_SCENE_S: f32 = 6.0;
+
+/// A track asked for after a delay (+0x5C, its hand-back +0x78, its delay +0x7C).
+#[derive(Clone, Debug, PartialEq)]
+struct PendingTrack {
+    name: String,
+    return_to_main: bool,
+    delay_s: f32,
 }
 
-pub fn play_track(theme: bool, delay: f32) -> PlayTrack {
-    if !theme {
-        PlayTrack::Refused
-    } else if delay <= 0.0 {
-        PlayTrack::Now
-    } else {
-        PlayTrack::After
+/// The music controller.
+#[derive(Clone, Debug, Default)]
+pub struct MusicController {
+    /// The theme's name as it was given (+0x1C, `music\Mage Origin`); none before the first.
+    theme_name: Option<String>,
+    /// The theme (the wrapper at +0x58, made by the first theme asked for).
+    theme: Option<Theme>,
+    /// The game mode last acted on (+0x54); `Invalid` (-1) after a theme change, so the next update asks again.
+    last_mode: GameMode,
+    pending_track: Option<PendingTrack>,
+    /// The `music_state` waiting for its delay (+0x8C, +0x88).
+    pending_state: Option<MusicStateOrder>,
+}
+
+impl MusicController {
+    /// The theme's name as it was given; none before the first.
+    pub fn theme_name(&self) -> Option<&str> {
+        self.theme_name.as_deref()
+    }
+
+    /// The theme, once one has been asked for.
+    pub fn theme(&self) -> Option<&Theme> {
+        self.theme.as_ref()
+    }
+
+    /// The track the music's ducking events follow (`UpdateDucks` 0x005BCCD0: `IsThemePlaying` 0x005B70A0, the theme
+    /// playing with its channels active, and its current track's name).
+    pub fn sounding_track(&self, host: &impl MusicHost) -> Option<&str> {
+        let theme = self.theme.as_ref()?;
+        theme.is_playing(host, true).then(|| theme.current_track())
+    }
+
+    /// `SetTheme` (0x005BB510): an empty name stops the theme (`StopTheme` 0x005B7080; nothing kept changes); the name kept changes nothing (a
+    /// theme asked for the first time is never the one kept); else the theme changes over [`THEME_CHANGE_FRAMES`] frames,
+    /// the name is kept where the theme takes it, and the next update asks for the mode's track again either way.
+    pub fn set_theme(&mut self, name: &str, host: &mut impl MusicHost) {
+        if name.is_empty() {
+            if let Some(theme) = &mut self.theme {
+                theme.stop(host);
+            }
+            return;
+        }
+        if self.theme.is_some() && self.theme_name.as_deref() == Some(name) {
+            return;
+        }
+        let theme = self.theme.get_or_insert_with(Theme::default);
+        if theme.set_theme(name, THEME_CHANGE_FRAMES, host) {
+            self.theme_name = Some(name.to_owned());
+        }
+        self.last_mode = GameMode::Invalid;
+    }
+
+    /// `PlayTrack` (0x005B70C0), a sound's `#music:` order as it starts: refused with no theme; a delay of 0 or less asks
+    /// the theme at once (`SetTrack` 0x005B7110, which forwards to the theme with a theme and does nothing without); a longer one waits in the controller, a mode change cancelling it.
+    pub fn play_track(&mut self, order: &MusicOrder) {
+        let Some(theme) = &mut self.theme else { return };
+        if order.delay <= 0.0 {
+            theme.set_track(&order.track, order.return_to_main, false);
+        } else {
+            self.pending_track = Some(PendingTrack {
+                name: order.track.clone(),
+                return_to_main: order.return_to_main,
+                delay_s: order.delay,
+            });
+        }
+    }
+
+    /// `ReturnToMainIfFlagged` (0x005B73F0), as a cut's skip finds no marker left: a track that hands back to `main` does
+    /// so now, forced (clearing its hand-back).
+    pub fn return_to_main_if_flagged(&mut self) {
+        if let Some(theme) = &mut self.theme
+            && theme.returns_to_main()
+        {
+            theme.set_track(MAIN, false, true);
+        }
+    }
+
+    /// `SetIntensity` (0x005B6CD0): the `music_state` and its delay, replacing any waiting, with a theme or without.
+    pub fn set_intensity(&mut self, order: MusicStateOrder) {
+        self.pending_state = Some(order);
+    }
+
+    /// `Update` (0x005BB630), once a frame with the sound manager's mode: nothing without a theme. The module's head gives
+    /// the order.
+    pub fn update(&mut self, mode: GameMode, dt: f32, host: &mut impl MusicHost) {
+        let Some(theme) = &mut self.theme else { return };
+        if mode != GameMode::Loading
+            && let Some(order) = &mut self.pending_state
+            && order.delay_s >= 0.0
+        {
+            order.delay_s -= dt;
+            if order.delay_s <= 0.0 {
+                theme.set_music_state(order.state as f32, host);
+                self.pending_state = None;
+            }
+        }
+        if mode == self.last_mode {
+            if let Some(pending) = &mut self.pending_track
+                && pending.delay_s >= 0.0
+            {
+                pending.delay_s -= dt;
+                if pending.delay_s <= 0.0
+                    && let Some(pending) = self.pending_track.take()
+                    && !pending.name.is_empty()
+                {
+                    theme.set_track(&pending.name, pending.return_to_main, false);
+                }
+            }
+        } else {
+            self.pending_track = None;
+            let from_scene = matches!(self.last_mode, GameMode::Gui | GameMode::Dialog | GameMode::Cutscene);
+            match mode_track(mode, self.last_mode) {
+                Some(COMBAT) if from_scene => {
+                    self.pending_track = Some(PendingTrack {
+                        name: COMBAT.to_owned(),
+                        return_to_main: false,
+                        delay_s: COMBAT_AFTER_SCENE_S,
+                    });
+                }
+                Some(track) => theme.set_track(track, false, false),
+                None => {}
+            }
+            self.last_mode = mode;
+        }
+        theme.update(dt, matches!(mode, GameMode::Dialog | GameMode::Cutscene), host);
     }
 }
 
-/// The guard of `SetTrack` (0x005BFDF0): nothing is asked for yet (+0xD8 empty), the track playing is the one named (+0xA0,
-/// compared as written) and its state is 8, playing (+0x128).
-pub fn set_track_is_repeat(asked_for: bool, current: Option<&str>, playing: bool, name: &str) -> bool {
-    !asked_for && current == Some(name) && playing
-}
-
-/// `SetTrack` clears the hand-back flag (+0x15C) when it is forced or the track is `death` (0x005BFE3F).
-pub fn set_track_clears_hand_back(force: bool, name: &str) -> bool {
-    force || name == "death"
-}
-
-/// What `MusicController::SetTheme` (0x005BB510) does with a theme's name.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SetTheme {
-    /// The name is empty (+0x14 is 0, 0x005BB552): `StopTheme(0)` (0x005BB60D) and false. Nothing kept changes: not the
-    /// name (+0x1C), not the mode the track was last applied for (+0x54).
-    Stop,
-    /// The name is the one kept (+0x1C, `std::operator==` 0x004C0DE0 at 0x005BB5A5: as written, the slashes and the case
-    /// too): nothing, and true.
-    Same,
-    /// The theme's content refuses the name (`CMusicThemeContent_FMOD::SetTheme` 0x005C0E20: no `/` in it once each `\`
-    /// is one, 0x005C0F0A): the name kept stays, and the mode's track is applied again (+0x54 = -1, 0x005BB5EE).
-    Refused,
-    /// The content takes it: the name is kept (+0x1C, 0x005BB5D2) and the mode's track is applied again (+0x54 = -1).
-    /// The project is what stands before the first `/` (0x005C0F2E) and the group what follows it (0x005C0F5D); the
-    /// content changes nothing of its own where both are those it has.
-    Taken { project: String, group: String },
-}
-
-/// `MusicController::SetTheme` (0x005BB510) on the name kept (+0x1C; none before the first theme, when the wrapper at
-/// +0x58 is made and the compare skipped, 0x005BB560) and the name asked for.
-///
-/// The guard's two bytes are `MusicController::Initialize`'s (0x005B6CB0): +0x90 is set by it, and it runs as the
-/// controller is made (0x005BD78F), so no caller meets it clear. +0x91 is the client option at +0x3D0 (0x004042EF), which
-/// refuses every theme; no option here is known to be it, so it is not a parameter.
-///
-/// The volume laid again on a theme taken (`SetVolume` 0x005B7130 with +0x80, 0x005BB5C9) is the mixer's, which keeps
-/// the music's gain itself. `oneShot` (+0x92, with the theme to come back to at +0x38) is false at every call (0x005BB9C8,
-/// 0x005BBA5D, 0x005BBB00's, 0x0064CC88, 0x0067C1F8), so `Update`'s return to the kept theme (0x005BB9B3) never runs and
-/// neither is kept here.
-pub fn set_theme(kept: Option<&str>, name: &str) -> SetTheme {
-    if name.is_empty() {
-        return SetTheme::Stop;
-    }
-    if kept == Some(name) {
-        return SetTheme::Same;
-    }
-    match name.replace('\\', "/").split_once('/') {
-        None => SetTheme::Refused,
-        Some((project, group)) => SetTheme::Taken {
-            project: project.to_owned(),
-            group: group.to_owned(),
-        },
+/// The track a mode asks for as it is entered (0x005BB6D1..0x005BB957): combat `combat`; explore and the start menu
+/// `main`; a conversation and a cutscene `main` unless one comes from the other; death `death`; character creation
+/// `chargen`; any other mode none.
+fn mode_track(mode: GameMode, from: GameMode) -> Option<&'static str> {
+    match mode {
+        GameMode::Combat => Some(COMBAT),
+        GameMode::Explore | GameMode::Pregame => Some(MAIN),
+        GameMode::Dialog if from != GameMode::Cutscene => Some(MAIN),
+        GameMode::Cutscene if from != GameMode::Dialog => Some(MAIN),
+        GameMode::Dead => Some(DEATH),
+        GameMode::CharGen => Some(CHARGEN),
+        _ => None,
     }
 }
 
 #[cfg(test)]
-mod music_tests {
+mod tests {
     use super::*;
+    use crate::audio::music_theme::ThemeState;
+    use crate::audio::tests_support::FakeMusicHost;
 
-    // MusicController::PlayTrack 0x005B70C8 → 0x005B7109: with no theme a track is refused, whatever its delay.
-    #[test]
-    fn without_a_theme_a_track_is_refused_whatever_its_delay() {
-        for delay in [-1.0, 0.0, 0.5, 5.0, f32::NAN] {
-            assert_eq!(play_track(false, delay), PlayTrack::Refused);
+    /// The theme `music/town` loaded, `main` playing in explore.
+    fn playing_main(host: &mut FakeMusicHost) -> MusicController {
+        let mut music = MusicController::default();
+        music.set_theme("music/town", host);
+        for _ in 0..40 {
+            host.tick(100);
+            music.update(GameMode::Explore, 0.1, host);
         }
+        assert_eq!(
+            music.theme().map(|t| (t.state(), t.current_track())),
+            Some((ThemeState::Playing, MAIN))
+        );
+        music
     }
 
-    // MusicController::PlayTrack 0x005B70D9 falls through to SetTrack (0x005B70E3): a delay of 0 or less plays at once.
+    // 0x005BB5BB then 0x005BB5EE: a name the theme refuses (no `/`) keeps the name kept, and the mode's track is asked
+    // again at the next update (+0x54 = -1); the first name asked for is never "the same" (0x005BB560).
     #[test]
-    fn a_track_with_no_delay_plays_at_once() {
-        assert_eq!(play_track(true, 0.0), PlayTrack::Now);
-        assert_eq!(play_track(true, -0.0), PlayTrack::Now);
-        assert_eq!(play_track(true, -1.0), PlayTrack::Now);
+    fn a_refused_theme_keeps_the_name_and_asks_the_modes_track_again() {
+        let mut host = FakeMusicHost::town();
+        let mut music = playing_main(&mut host);
+        music.set_theme("camp", &mut host);
+        assert_eq!(music.theme_name(), Some("music/town"));
+        assert_eq!(music.last_mode, GameMode::Invalid);
+        let mut first = MusicController::default();
+        first.set_theme("camp", &mut host);
+        assert_eq!(first.theme_name(), None);
+        assert!(first.theme().is_some(), "the wrapper is made by the first name asked");
     }
 
-    // MusicController::PlayTrack 0x005B70D9 → 0x005B70EE: a delay above 0, however small, is stored for later.
+    // PlayTrack 0x005B70D1..0x005B70D9: a NaN delay is unordered against 0, so it is stored; the update's countdown
+    // (0x005BB6A0) takes only a delay at or above 0, so it never fires.
     #[test]
-    fn a_track_with_a_delay_waits_for_it() {
-        assert_eq!(play_track(true, f32::MIN_POSITIVE), PlayTrack::After);
-        assert_eq!(play_track(true, 0.5), PlayTrack::After);
-        assert_eq!(play_track(true, 5.0), PlayTrack::After);
-    }
-
-    // MusicController::PlayTrack 0x005B70D1..0x005B70D9: FCOMP of 0 with a NaN is unordered, C0 set, so it is stored.
-    #[test]
-    fn a_track_with_a_nan_delay_is_stored_not_played() {
-        assert_eq!(play_track(true, f32::NAN), PlayTrack::After);
-    }
-
-    // SetTrack 0x005BFDF0: 0x005BFE0D nothing asked for (the pending name is empty), 0x005BFE1D the same track (compared as
-    // written), 0x005BFE26 state 8: it returns only with all three.
-    #[test]
-    fn a_repeat_of_the_playing_track_is_ignored_only_with_nothing_else_asked_for() {
-        assert!(set_track_is_repeat(false, Some("main"), true, "main"));
-        // Another track is asked for: the repeat replaces it.
-        assert!(!set_track_is_repeat(true, Some("main"), true, "main"));
-        // The state is not 8.
-        assert!(!set_track_is_repeat(false, Some("main"), false, "main"));
-        // A different track, none playing, a name differing in case.
-        assert!(!set_track_is_repeat(false, Some("main"), true, "combat"));
-        assert!(!set_track_is_repeat(false, None, true, "main"));
-        assert!(!set_track_is_repeat(false, Some("main"), true, "Main"));
-    }
-
-    // SetTrack 0x005BFE2D and 0x005BFE3D then 0x005BFE3F: the hand-back flag is cleared when forced or for `death`.
-    #[test]
-    fn the_hand_back_flag_is_cleared_by_force_and_by_death() {
-        assert!(set_track_clears_hand_back(true, "main"));
-        assert!(set_track_clears_hand_back(false, "death"));
-        assert!(!set_track_clears_hand_back(false, "main"));
-        assert!(!set_track_clears_hand_back(false, "Death"));
-    }
-
-    fn taken(project: &str, group: &str) -> SetTheme {
-        SetTheme::Taken {
-            project: project.to_owned(),
-            group: group.to_owned(),
+    fn a_track_with_a_nan_delay_waits_for_ever() {
+        let mut host = FakeMusicHost::town();
+        let mut music = playing_main(&mut host);
+        music.play_track(&MusicOrder {
+            track: COMBAT.to_owned(),
+            return_to_main: false,
+            delay: f32::NAN,
+        });
+        for _ in 0..100 {
+            music.update(GameMode::Explore, 0.1, &mut host);
         }
+        assert_eq!(music.theme().map(|t| t.current_track()), Some(MAIN));
     }
 
-    // MusicController::SetTheme 0x005BB552: a name of no length goes to StopTheme(0) at 0x005BB60D, whatever is kept,
-    // before the compare with the kept name.
+    // ReturnToMainIfFlagged 0x005B73F0 (from a cut's skip with no marker left): only the playing track's hand-back
+    // (+0x15C, `GetReturnToMainOnEnd` 0x005C3A50) asks for `main`, forced (clearing it); none, nothing; no theme, nothing.
     #[test]
-    fn an_empty_theme_name_is_the_stop() {
-        assert_eq!(set_theme(None, ""), SetTheme::Stop);
-        assert_eq!(set_theme(Some("music/town"), ""), SetTheme::Stop);
-        assert_eq!(set_theme(Some(""), ""), SetTheme::Stop);
-    }
-
-    // 0x005BB5A5: the name equal to the one kept (+0x1C) jumps to the end at 0x005BB5AC, the content never asked.
-    #[test]
-    fn the_theme_name_kept_asked_again_changes_nothing() {
-        assert_eq!(set_theme(Some("music/town"), "music/town"), SetTheme::Same);
-        assert_eq!(set_theme(Some("music\\town"), "music\\town"), SetTheme::Same);
-        // The compare comes before the content's refusal: a kept name with no slash is still the same.
-        assert_eq!(set_theme(Some("town"), "town"), SetTheme::Same);
-    }
-
-    // 0x005BB5A5 is std::operator== on the names as written: another slash or another case is another name, which goes
-    // on to the content (0x005BB5B4).
-    #[test]
-    fn a_theme_name_of_another_slash_or_case_is_not_the_one_kept() {
-        assert_eq!(set_theme(Some("music\\town"), "music/town"), taken("music", "town"));
-        assert_eq!(set_theme(Some("music/town"), "music\\town"), taken("music", "town"));
-        assert_eq!(set_theme(Some("music/town"), "Music/Town"), taken("Music", "Town"));
-    }
-
-    // CMusicThemeContent_FMOD::SetTheme 0x005C0F0A: no '/' in the name, each '\' read as one, and the content returns
-    // false (0x005C0F1D); the controller then skips the kept name's write (JZ at 0x005BB5BB).
-    #[test]
-    fn a_theme_name_with_no_slash_is_refused() {
-        assert_eq!(set_theme(None, "town"), SetTheme::Refused);
-        assert_eq!(set_theme(Some("music/town"), "town"), SetTheme::Refused);
-        assert_eq!(set_theme(Some("music/town"), "music town"), SetTheme::Refused);
-    }
-
-    // 0x005C0F2E and 0x005C0F5D: the project is what stands before the first '/', the group all that follows it, each
-    // '\' a '/' first (ReplaceAll at 0x005C0E9C).
-    #[test]
-    fn a_theme_taken_is_split_at_its_first_slash_into_project_and_group() {
-        assert_eq!(set_theme(Some("music/town"), "music/camp"), taken("music", "camp"));
-        assert_eq!(set_theme(Some("music/town"), "music\\camp"), taken("music", "camp"));
-        assert_eq!(set_theme(None, "a\\b/c\\d"), taken("a", "b/c/d"));
-        // The find's result 0 is not below 0 (JGE at 0x005C0F0A): an empty project is taken.
-        assert_eq!(set_theme(None, "/camp"), taken("", "camp"));
-        assert_eq!(set_theme(None, "music/"), taken("music", ""));
-    }
-
-    // 0x005BB560: with no wrapper yet the compare is skipped, so the first name asked for is never "the same".
-    #[test]
-    fn the_first_theme_asked_for_goes_to_the_content() {
-        assert_eq!(set_theme(None, "music/town"), taken("music", "town"));
-        assert_eq!(set_theme(None, "town"), SetTheme::Refused);
-    }
-
-    // The stop's path (0x005BB60B) and the refusal's (JZ at 0x005BB5BB) never write +0x1C: the caller's kept name is as
-    // it was, so the same theme asked for after either is still the one kept (0x005BB5A5).
-    #[test]
-    fn the_theme_kept_stands_through_a_stop_and_a_refusal() {
-        let kept = Some("music/town");
-        assert_eq!(set_theme(kept, ""), SetTheme::Stop);
-        assert_eq!(set_theme(kept, "music/town"), SetTheme::Same);
-        assert_eq!(set_theme(kept, "camp"), SetTheme::Refused);
-        assert_eq!(set_theme(kept, "music/town"), SetTheme::Same);
+    fn a_cuts_skip_returns_to_main_only_from_a_hand_back_track() {
+        let mut host = FakeMusicHost::town();
+        let mut music = playing_main(&mut host);
+        music.return_to_main_if_flagged();
+        assert_eq!(
+            music.theme().map(|t| t.pending_track()),
+            Some(""),
+            "main hands nothing back"
+        );
+        music.play_track(&MusicOrder {
+            track: "bhm_mage_end".to_owned(),
+            return_to_main: true,
+            delay: 0.0,
+        });
+        for _ in 0..40 {
+            host.tick(100);
+            music.update(GameMode::Explore, 0.1, &mut host);
+        }
+        assert_eq!(music.theme().map(|t| t.returns_to_main()), Some(true));
+        music.return_to_main_if_flagged();
+        let theme = music.theme().expect("a theme");
+        assert_eq!((theme.pending_track(), theme.returns_to_main()), (MAIN, false));
+        let mut none = MusicController::default();
+        none.return_to_main_if_flagged();
+        assert!(none.theme().is_none());
     }
 }

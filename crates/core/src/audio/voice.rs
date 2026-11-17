@@ -7,14 +7,6 @@ use crate::math::Vec3;
 /// The categories whose voices `sound_settings` row 1 limits (the manager's recount, 0x005BD880; lower case).
 pub const AMBIENT_VO: [&str; 3] = ["voambient", "voambient_ss", "crambient_ss"];
 
-/// How far past the old track's place a sync point must be for the new track to switch on it, ms
-/// (`CMusicThemeContent_FMOD::Update` 0x005C4B10, the `ADD EAX, 0x190` at 0x005C4D2E).
-pub const SYNC_LEAD_MS: u32 = 400;
-
-/// How far on from the old track's place a sync point is still taken, ms (0x005C4B10, the `CMP EAX, 0x3a98` at
-/// 0x005C4E0D).
-pub const SYNC_WINDOW_MS: u32 = 15_000;
-
 /// The mixer's design: the least distance a rolloff divides by, so a voice at the listener is at its full level.
 const NEAREST: f32 = 1e-3;
 
@@ -108,18 +100,6 @@ pub fn update_ambient_vo_count<'a, I: Ord>(playing: impl Iterator<Item = (&'a st
 /// and adds a voice of exactly those names that is playing at 0x005BDBC1).
 pub fn refuses_ambient_vo(path: &str, category: &str, full: bool) -> bool {
     path.contains("/VO/") && AMBIENT_VO.iter().any(|c| c.eq_ignore_ascii_case(category)) && full
-}
-
-/// The sync point a track that switches on another's timeline is set to (`CMusicThemeContent_FMOD::Update` 0x005C4B10,
-/// the walk at 0x005C4D2E): of the new track's points in order (ms, `CollectSyncPoints`), the first more than
-/// [`SYNC_LEAD_MS`] past the old track's `position_ms` (`GetChannelGroupPositionMs`) ends the walk, and is taken where it
-/// is less than [`SYNC_WINDOW_MS`] on from that position (both compares unsigned); else none, and the exe sets the new
-/// track no position (`SetChannelGroupPositionMs` is called only for a point).
-pub fn sync_point(position_ms: u32, points_ms: impl IntoIterator<Item = u32>) -> Option<u32> {
-    let first = points_ms
-        .into_iter()
-        .find(|&point| position_ms.wrapping_add(SYNC_LEAD_MS) < point)?;
-    (first.wrapping_sub(position_ms) < SYNC_WINDOW_MS).then_some(first)
 }
 
 /// `SoundEventInstance::SetPlaybackPositionMs` (0x005B6600) on a voice not yet sounding: `secs` into its own timeline
@@ -248,30 +228,6 @@ mod tests {
             2,
             "two instances of one category are two"
         );
-    }
-
-    /// 0x005C4B10: the first point more than 400 ms on ends the walk; it is taken within 15 s of the position.
-    #[test]
-    fn a_track_switches_on_the_first_sync_point_past_the_lead_within_the_window() {
-        assert_eq!(sync_point(10_000, [2_000, 12_000, 40_000]), Some(12_000));
-        assert_eq!(
-            sync_point(10_000, [10_400, 12_000]),
-            Some(12_000),
-            "400 ms on is not past the lead"
-        );
-        assert_eq!(sync_point(10_000, [10_401]), Some(10_401));
-        assert_eq!(
-            sync_point(13_000, [2_000, 12_000, 40_000]),
-            None,
-            "the first point past the lead is beyond the window, and the walk ends there"
-        );
-        assert_eq!(sync_point(13_000, [27_999]), Some(27_999));
-        assert_eq!(
-            sync_point(13_000, [28_000]),
-            None,
-            "15 s from the position, not from the lead"
-        );
-        assert_eq!(sync_point(13_000, []), None);
     }
 
     /// `SetPlaybackPositionMs` 0x005B6600: the silence first, then the wave.

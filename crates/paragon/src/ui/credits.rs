@@ -388,16 +388,13 @@ mod tests {
         assert!(theme(&c).is_none());
     }
 
-    /// Without +0x94 and with no theme (+0x58 null, JZ at 0x005BBA7D) nothing plays: the track the credits ask for is refused
-    /// by the music system's gate, and with a theme it plays at once.
+    /// Without +0x94 the credits ask the theme playing for their track at once (no delay); with no theme the music
+    /// controller refuses it (`PlayTrack` 0x005B70C8, core's `MusicController::play_track`).
     #[test]
-    fn a_credits_track_with_no_theme_playing_does_nothing() {
-        use paragon_core::audio::music_controller::PlayTrack;
-        use paragon_core::audio::music_controller::play_track;
+    fn a_credits_track_is_asked_for_at_once() {
         for chargen in [false, true] {
             let (_, _, delay) = track(&start_credits_music(false, chargen)).expect("a track");
-            assert_eq!(play_track(false, delay), PlayTrack::Refused);
-            assert_eq!(play_track(true, delay), PlayTrack::Now);
+            assert!(delay <= 0.0);
         }
     }
 
