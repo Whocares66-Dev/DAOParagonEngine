@@ -1212,13 +1212,13 @@ fn abilities_available_counted_removed_and_conditioned() {
     assert_eq!(group(&mut w2), [I(0)], "row 0: group 0");
     w2.get_mut(t).unwrap().appearance = 5;
     assert_eq!(group(&mut w2), [I(1)], "row 5: group 2");
-    // RemoveAbility: an item ability and one with no row are kept.
+    // RemoveAbility: an item ability is kept (103, with no row, was never given: AddAbility's JZ at 0x0071EB07).
     for a in [102, 103, 101] {
         call_abi(&mut w, REMOVE_ABILITY, &[O(c), I(a)]);
     }
     let mut left: Vec<i32> = w.get(c).unwrap().abilities.iter().copied().collect();
     left.sort_unstable();
-    assert_eq!(left, [100, 102, 103]);
+    assert_eq!(left, [100, 102]);
     // GetCreaturePropertyType: the store's class; 0 for a property it has not, or no creature.
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
