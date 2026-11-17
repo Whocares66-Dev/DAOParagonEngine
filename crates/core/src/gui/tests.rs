@@ -5547,11 +5547,11 @@ fn set_training_mode_0x00692e90_the_ending_forgets_the_picker_kept_pause() {
 fn set_training_mode_0x00692e90_saving_is_off_while_a_session_runs() {
     let mut world = training_world();
     world.interface.saving_flag = true;
-    assert!(crate::game_modes::screens::saving_enabled(&world));
+    assert!(crate::save::ask::saving_enabled(&world));
     set_training(&mut world, 3, None);
-    assert!(!crate::game_modes::screens::saving_enabled(&world));
+    assert!(!crate::save::ask::saving_enabled(&world));
     set_training(&mut world, 0, None);
-    assert!(crate::game_modes::screens::saving_enabled(&world));
+    assert!(crate::save::ask::saving_enabled(&world));
 }
 
 /// SETTRAININGMODE (0x006636F0): a top cell that is no int fails the command (-639, `JNZ` at 0x0066370A), and no session

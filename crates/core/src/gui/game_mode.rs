@@ -416,10 +416,10 @@ mod gui_host_tests {
 // The game mode controller's contracts: what a request does when it is made, and what a mode's enter or leave does.
 mod game_modes_tests {
     use crate::game::effects::EffectData;
-    use crate::game_modes::screens::saving_enabled;
     use crate::gui::GameMode;
     use crate::gui::mode_effects::leave_resets_camera;
     use crate::math::Vec3;
+    use crate::save::ask::saving_enabled;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 

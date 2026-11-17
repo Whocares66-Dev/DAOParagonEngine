@@ -123,14 +123,14 @@ pub(super) fn saving_scene(world: &mut World) {
     let mut saving = world.resource_mut::<crate::save::saving::Saving>();
     let mut t = tree.0.lock().unwrap();
     if std::mem::take(&mut t.saving_key_frame) {
-        saving.key_frame = true;
+        saving.screen.key_frame = true;
     }
     if std::mem::take(&mut t.saving_closed) {
-        saving.scene_up = false;
-        saving.outro = false;
+        saving.screen.up = false;
+        saving.screen.outro = false;
     }
-    t.saving_up = saving.scene_up;
-    t.saving_outro = saving.outro;
+    t.saving_up = saving.screen.up;
+    t.saving_outro = saving.screen.outro;
 }
 
 /// The book's show and hide on `GUIBookback`'s switches: going away, or going up on a back not shown, it starts with its contents

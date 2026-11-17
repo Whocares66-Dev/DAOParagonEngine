@@ -73,9 +73,9 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         // The manual save's message carries its slot; the autosave's is the proxy's (+0x7C), given here.
         let manual = kind == "manual";
         let kind_number = if manual {
-            paragon_core::game_modes::screens::SAVE_KIND_MANUAL
+            paragon_core::save::ask::SaveKind::Manual.number()
         } else {
-            paragon_core::game_modes::screens::SAVE_KIND_AUTO
+            paragon_core::save::ask::SaveKind::Auto.number()
         };
         let file_of = |slot: i32| {
             if manual {
@@ -88,10 +88,18 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         // As the game's handler does (0x006D1C60), a save its gate refuses is not taken (and said so here); `ignore_save_gate`
         // takes it anyway, for tests of a state the game never offers a save in.
         let taken = if param(&params, "ignore_save_gate").and_then(Value::as_bool) == Some(true) {
+            let kind = if manual {
+                paragon_core::save::ask::SaveKind::Manual
+            } else {
+                paragon_core::save::ask::SaveKind::Auto
+            };
             let what = crate::save::saving::SaveAsk {
-                kind: kind_number,
+                asked: paragon_core::save::ask::SaveAsked {
+                    kind,
+                    slot,
+                    description: kind.description(name),
+                },
                 file: file.clone(),
-                name,
             };
             crate::save::saving::ask_ignoring_gate(world, what)
         } else if manual {

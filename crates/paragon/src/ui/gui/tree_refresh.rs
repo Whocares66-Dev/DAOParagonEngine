@@ -149,7 +149,7 @@ pub(super) fn refresh_tree(
     }
     tree.area = area_names.1.clone();
     tree.game_mode = w.game_mode_controller.mode();
-    tree.saving_enabled = paragon_core::game_modes::screens::saving_enabled(w);
+    tree.saving_enabled = paragon_core::save::ask::saving_enabled(w);
     tree.completion = w.interface.completion;
     tree.loading_up = load_screen.up;
     tree.loading_text.clone_from(&load_screen.text);

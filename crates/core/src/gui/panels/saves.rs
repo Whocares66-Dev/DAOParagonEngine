@@ -1717,7 +1717,7 @@ mod tests {
     /// `SaveGame::SlotPrefix` (0x00642C70): a manual save's folders start `Slot_` (0x00B06824).
     #[test]
     fn slot_prefix_0x00642c70_manual_is_slot() {
-        assert_eq!(slot_prefix(crate::game_modes::screens::SAVE_KIND_MANUAL), "Slot_");
+        assert_eq!(slot_prefix(crate::save::ask::SaveKind::Manual.number()), "Slot_");
     }
 
     /// 0x00642C70: an autosave's folders start `AutoSave_`.
@@ -1729,7 +1729,7 @@ mod tests {
     /// 0x00642C70: a quicksave's folders start `QuickSave_`.
     #[test]
     fn slot_prefix_0x00642c70_quicksave() {
-        assert_eq!(slot_prefix(crate::game_modes::screens::SAVE_KIND_QUICK), "QuickSave_");
+        assert_eq!(slot_prefix(crate::save::ask::SaveKind::Quick.number()), "QuickSave_");
     }
 
     /// 0x00642C70: a post-campaign save's folders start `PostCampaign_`.

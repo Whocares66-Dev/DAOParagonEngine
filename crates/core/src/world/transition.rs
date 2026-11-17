@@ -3,10 +3,12 @@
 //! loads the area, reads the walk grid and the ground and moves the camera; what it finds of them comes in as values or as the
 //! `safe` closure of [`place_party`].
 
-use crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::area_objects::add_to_object_lists;
+
+/// A post-campaign save's kind as the loading state carries it ([`crate::save::ask::SaveKind::PostCampaign`]).
+const SAVE_KIND_POST_CAMPAIGN: i32 = crate::save::ask::SaveKind::PostCampaign as i32;
 
 /// A transition to the area the party is already in is dropped: the loading mode's state 7 (0x006C7236) finds the target's id
 /// equal to the controlled creature's area and sets no load. Nothing is saved, unloaded or loaded, the waypoint isn't read and the
@@ -1350,9 +1352,9 @@ mod tests {
         let (mut w, trigger) = hero_on_plate(Vec3::new(0.5, 0.0, 0.0));
         let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
         for kind in [
-            crate::game_modes::screens::SAVE_KIND_MANUAL,
+            crate::save::ask::SaveKind::Manual.number(),
             1,
-            crate::game_modes::screens::SAVE_KIND_QUICK,
+            crate::save::ask::SaveKind::Quick.number(),
         ] {
             assert_eq!(hero_place(&mut w, kind, Some(&cells)), None, "kind {kind}");
         }

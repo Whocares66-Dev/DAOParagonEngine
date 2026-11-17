@@ -598,17 +598,17 @@ pub fn message(
         "SaveLoad.LoadGame" | "LoadGameMessage" => {
             let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
             let mode = tree.0.lock().unwrap().saves.mode;
-            let ask = paragon_core::game_modes::screens::load_game_message(&world.0, mode, slot, kind);
+            let ask = paragon_core::save::ask::load_game_message(&world.0, mode, slot, kind);
             job.click |= ask.click;
             if ask.choose_hero {
                 choose_hero_and_refresh_saves(tree, world, install, talks);
             }
             match ask.ask {
-                paragon_core::game_modes::screens::LoadGameAsk::Nothing => return true,
-                paragon_core::game_modes::screens::LoadGameAsk::Resume => {
+                paragon_core::save::ask::LoadGameAsk::Nothing => return true,
+                paragon_core::save::ask::LoadGameAsk::Resume => {
                     return self::message("SaveLoad.ResumeGame", tree, world, install, talks, job);
                 }
-                paragon_core::game_modes::screens::LoadGameAsk::Slot(..) => {}
+                paragon_core::save::ask::LoadGameAsk::Slot { .. } => {}
             }
             let load = tree
                 .0
@@ -661,7 +661,7 @@ pub fn message(
         }
         "SaveLoad.DeleteHero" => warn!("save screen: the profile's characters are not deleted"),
         // The start menu's Resume and the death screen's Load last save (ResumeGame, 0x006D15E0; DAOLib SAVES.md:247): the
-        // rule is `paragon_core::game_modes::screens::handle_message_resume_game_message`, given here the party's hero, the install's
+        // rule is `paragon_core::save::ask::resume_game`, given here the party's hero, the install's
         // listing of the chosen hero's saves (`RefreshSaves` 0x006D1160), the last game played and the file test.
         "SaveLoad.ResumeGame" => {
             let mut t = tree.0.lock().unwrap();
@@ -669,7 +669,7 @@ pub fn message(
             // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): ChooseHero takes its folder name.
             let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
             let class_id = hero_class_id(t);
-            let load = paragon_core::game_modes::screens::handle_message_resume_game_message(
+            let load = paragon_core::save::ask::resume_game(
                 &world.0,
                 &mut t.saves,
                 playing.then(|| party_hero(world)),
@@ -774,7 +774,7 @@ pub fn run_jobs(world: &mut World) {
         && let Some(sounds) = world.get_resource::<crate::audio::gamesound::InterfaceSounds>()
     {
         // PlayGUISound(0x45, "Click"), 0x006D1E60.
-        sounds.push(0x45, "Click");
+        sounds.push(paragon_core::save::ask::LOAD_CLICK, "Click");
     }
     if let Some(s) = job.delete {
         for path in [crate::save::capture::save_file(&s), meta_path(&s), picture_path(&s)] {
@@ -789,7 +789,7 @@ pub fn run_jobs(world: &mut World) {
     if let Some((slot, open, text)) = job.save {
         // A save with no name of its own lists as its area (`list_name`).
         close_screens(world);
-        let manual = paragon_core::game_modes::screens::SAVE_KIND_MANUAL;
+        let manual = paragon_core::save::ask::SaveKind::Manual.number();
         crate::save::saving::ask(world, manual, slot, open, stem, text);
     }
     if let Some(name) = job.load {

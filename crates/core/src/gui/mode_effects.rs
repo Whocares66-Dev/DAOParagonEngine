@@ -224,7 +224,7 @@ pub fn accepts_load_request(
 ) -> bool {
     match request {
         LoadRequest::Save { save_kind } => {
-            let post_campaign = save_kind == crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN;
+            let post_campaign = save_kind == crate::save::ask::SaveKind::PostCampaign.number();
             if !controller.requests().is_empty() && !post_campaign {
                 return false;
             }
@@ -233,14 +233,6 @@ pub fn accepts_load_request(
         LoadRequest::Game | LoadRequest::Area => true,
         LoadRequest::Refused => false,
     }
-}
-
-/// `GameModeLoading::Worker` (0x006C6520), state 10: whether a save of the proxy's kind `save_kind` has its picture
-/// (`SaveLoadProxy::ScreenshotPath` 0x006CB7A0 and the graphics' slot 0x8C, 0x006C6B14 to 0x006C6BE8). The post-campaign save
-/// ([`crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN`]) has none (`CMP EDI, 0x3` / `JZ` at 0x006C6B0B): its slot folder, emptied in
-/// state 9 (`ECFileAccess::DeleteTree` 0x006C6A61), keeps no picture.
-pub fn game_mode_loading_worker_takes_picture(save_kind: i32) -> bool {
-    save_kind != crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN
 }
 
 /// The kind `UpdateAreaTransition` (0x006C7380) sets where `ReadArrivalPoint` (0x006C7080) set none (`PUSH 0x1` at 0x006C73AE,
@@ -622,23 +614,6 @@ impl ColorFade {
     }
 }
 
-/// The proxy's wait after the key frame, in seconds (0x006CB330).
-pub const KEY_FRAME_WAIT: f32 = 0.5;
-
-/// The proxy's count (+0x16C): zeroed by the key frame (0x006CB370), the frame's seconds added (0x006CB330); past
-/// [`KEY_FRAME_WAIT`] it goes to 0 and the save goes on.
-pub fn counted(count: &mut f32, key_frame: bool, dt: f32) -> bool {
-    if key_frame {
-        *count = 0.0;
-    }
-    *count += dt;
-    if *count > KEY_FRAME_WAIT {
-        *count = 0.0;
-        return true;
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -917,10 +892,10 @@ mod tests {
     fn accept_data_takes_a_save_in_explore_alone_with_an_empty_stack() {
         for mode in BASE_MODES {
             for save_kind in [
-                crate::game_modes::screens::SAVE_KIND_MANUAL,
+                crate::save::ask::SaveKind::Manual.number(),
                 SAVE_KIND_AUTO,
-                crate::game_modes::screens::SAVE_KIND_QUICK,
-                crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN,
+                crate::save::ask::SaveKind::Quick.number(),
+                crate::save::ask::SaveKind::PostCampaign.number(),
             ] {
                 assert_eq!(
                     accepts_load_request(save(save_kind), &controller(mode, false)),
@@ -936,9 +911,9 @@ mod tests {
     #[test]
     fn accept_data_refuses_a_save_while_requests_wait() {
         for save_kind in [
-            crate::game_modes::screens::SAVE_KIND_MANUAL,
+            crate::save::ask::SaveKind::Manual.number(),
             SAVE_KIND_AUTO,
-            crate::game_modes::screens::SAVE_KIND_QUICK,
+            crate::save::ask::SaveKind::Quick.number(),
         ] {
             assert!(
                 !accepts_load_request(save(save_kind), &controller(GameMode::Explore, true)),
@@ -955,7 +930,7 @@ mod tests {
     /// still meets the mode's (0x006C6DFE).
     #[test]
     fn accept_data_takes_the_post_campaign_save_over_waiting_requests_but_not_in_a_mode_without_saving() {
-        let post = save(crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN);
+        let post = save(crate::save::ask::SaveKind::PostCampaign.number());
         assert!(accepts_load_request(post, &controller(GameMode::Explore, true)));
         for mode in [GameMode::Dead, GameMode::Combat, GameMode::FlyCam, GameMode::Fixed] {
             assert!(!accepts_load_request(post, &controller(mode, true)), "{mode:?}");
@@ -967,7 +942,7 @@ mod tests {
     /// been asked for is refused.
     #[test]
     fn accept_data_judges_a_save_by_the_base_requests_mode_not_the_current() {
-        let manual = save(crate::game_modes::screens::SAVE_KIND_MANUAL);
+        let manual = save(crate::save::ask::SaveKind::Manual.number());
         let mut world = crate::world::World::default();
         world.enter_gui_mode(false);
         assert_eq!(world.game_mode_controller.mode(), GameMode::Gui);
@@ -995,7 +970,7 @@ mod tests {
         ] {
             let mut world = crate::world::World::default();
             world.switch_mode_at_once(GameMode::Explore, true);
-            let request = LoadRequest::for_kind(kind as i32, crate::game_modes::screens::SAVE_KIND_MANUAL);
+            let request = LoadRequest::for_kind(kind as i32, crate::save::ask::SaveKind::Manual.number());
             assert!(accepts_load_request(request, &world.game_mode_controller), "{kind:?}");
             world.begin_loading(kind as i32);
             assert_eq!(world.game_mode_controller.mode(), GameMode::Loading);
@@ -1641,109 +1616,6 @@ mod tests {
             PartyPicker,
         ] {
             assert_eq!(leave_resets_camera(mode), matches!(mode, Movie | Cutscene), "{mode:?}");
-        }
-    }
-
-    /// The save waits 0.5 s from the key frame, or from its start with none (0x006CB330, 0x006CB370).
-    #[test]
-    fn the_wait_counts_from_the_key_frame() {
-        let mut count = 0.0;
-        assert!(!counted(&mut count, false, 0.3));
-        // The key frame at 0.3 s: the count starts again.
-        assert!(!counted(&mut count, true, 0.1));
-        assert!(!counted(&mut count, false, 0.4));
-        assert!(counted(&mut count, false, 0.1));
-        assert_eq!(count, 0.0);
-        // No key frame: 0.5 s from the start, and exactly 0.5 s is not past it.
-        let mut count = 0.0;
-        assert!(!counted(&mut count, false, 0.25));
-        assert!(!counted(&mut count, false, 0.25));
-        assert!(counted(&mut count, false, 0.01));
-    }
-
-    /// `HandleMessage_SaveKeyFrameMessage` 0x006CB370: FLDZ / FSTP [ECX+0x16C], whatever the count held; the timer
-    /// (0x006CB330) then adds the frame's seconds to 0.
-    #[test]
-    fn handle_message_save_key_frame_message_0x006cb370_zeroes_the_count() {
-        let mut count = 0.375;
-        assert!(!counted(&mut count, true, 0.125));
-        assert_eq!(count, 0.125);
-        // A count already past the wait does not let the save go on in the key frame's frame.
-        let mut count = KEY_FRAME_WAIT;
-        assert!(!counted(&mut count, true, 0.25));
-        assert_eq!(count, 0.25);
-    }
-
-    /// After the key frame the save waits a whole [`KEY_FRAME_WAIT`] again, however long it had waited before.
-    #[test]
-    fn handle_message_save_key_frame_message_0x006cb370_the_wait_starts_again() {
-        let mut count = 0.0;
-        assert!(!counted(&mut count, false, 0.375));
-        assert!(!counted(&mut count, true, 0.25));
-        assert!(!counted(&mut count, false, 0.25));
-        assert_eq!(count, KEY_FRAME_WAIT);
-        assert!(counted(&mut count, false, 0.125));
-        assert_eq!(count, 0.0);
-    }
-
-    #[test]
-    fn key_frame_timer_0x006cb330_adds_the_frames_seconds_to_the_count() {
-        let mut count = 0.125;
-        assert!(!counted(&mut count, false, 0.25));
-        assert_eq!(count, 0.375);
-    }
-
-    #[test]
-    fn key_frame_timer_0x006cb330_past_the_wait_zeroes_the_count_and_answers_true() {
-        let mut count = 0.25;
-        assert!(counted(&mut count, false, 0.375));
-        assert_eq!(count, 0.0);
-        let mut count = KEY_FRAME_WAIT;
-        assert!(counted(&mut count, false, 0.001));
-        assert_eq!(count, 0.0);
-    }
-
-    #[test]
-    fn key_frame_timer_0x006cb330_exactly_the_wait_is_not_past_it() {
-        let mut count = 0.25;
-        assert!(!counted(&mut count, false, 0.25));
-        assert_eq!(count, KEY_FRAME_WAIT);
-    }
-
-    #[test]
-    fn key_frame_timer_0x006cb330_below_the_wait_the_frames_add_up() {
-        let mut count = 0.0;
-        for n in 1..=4 {
-            assert!(!counted(&mut count, false, 0.125), "frame {n}");
-            assert_eq!(count, 0.125 * n as f32);
-        }
-        assert!(counted(&mut count, false, 0.125));
-    }
-
-    #[test]
-    fn key_frame_timer_0x006cb330_the_overshoot_is_dropped() {
-        let mut count = 0.0;
-        assert!(counted(&mut count, false, 0.75));
-        assert_eq!(count, 0.0);
-        // The next wait is a whole 0.5 s again.
-        assert!(!counted(&mut count, false, 0.25));
-        assert!(!counted(&mut count, false, 0.25));
-        assert!(counted(&mut count, false, 0.125));
-    }
-
-    /// `GameModeLoading::Worker` 0x006C6B0B: state 10 takes the picture for every kind of save but the post-campaign one
-    /// (`CMP EDI, 0x3` / `JZ 0x006c6bed`, straight to state 11).
-    #[test]
-    fn game_mode_loading_worker_0x006c6b0b_a_post_campaign_save_takes_no_picture() {
-        assert!(!game_mode_loading_worker_takes_picture(
-            crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN
-        ));
-        for kind in [
-            crate::game_modes::screens::SAVE_KIND_MANUAL,
-            SAVE_KIND_AUTO,
-            crate::game_modes::screens::SAVE_KIND_QUICK,
-        ] {
-            assert!(game_mode_loading_worker_takes_picture(kind), "kind {kind}");
         }
     }
 }

@@ -245,6 +245,7 @@ impl Plugin for GuiPlugin {
             app.init_resource::<crate::save::saving::Saving>()
                 .world_mut()
                 .resource_mut::<crate::save::saving::Saving>()
+                .screen
                 .movie = true;
         }
         if let Some(render) = app.get_sub_app_mut(RenderApp) {

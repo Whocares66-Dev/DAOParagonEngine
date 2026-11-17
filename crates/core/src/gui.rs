@@ -268,7 +268,7 @@ pub struct Interface {
     /// `SetTrainingMode`'s mode, 0 for off.
     pub training_mode: i32,
     /// The save proxy's saving flag (`SaveLoadProxy` +0x58): what the last mode entered that says so set (`screens::mode_saving`,
-    /// `GameMode::Enter` 0x00694AE0). True at first, in the explore mode. [`crate::game_modes::screens::saving_enabled`] answers from it.
+    /// `GameMode::Enter` 0x00694AE0). True at first, in the explore mode. [`crate::save::ask::saving_enabled`] answers from it.
     pub saving_flag: bool,
     /// How many modes have been entered (`GameMode::Enter` 0x00694AE0, once for each enter the switch makes, the same mode
     /// forced again included). Each enter seeds the mode's idle cursor (its +0x74 idle time and +0x78, +0x7C pointer at

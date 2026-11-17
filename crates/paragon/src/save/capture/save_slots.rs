@@ -10,10 +10,10 @@ use paragon_core::gui::panels::saves::{autosave_name, post_campaign_name};
 use std::path::PathBuf;
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
-/// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, `screens::save_allowed`: the
+/// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, core's `save::ask::save_allowed`: the
 /// handler 0x006D1C60 gates the message, and the write runs later in the loading mode, whose flag is off).
 pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
-    capture_any(world, paragon_core::game_modes::screens::SAVE_KIND_MANUAL)
+    capture_any(world, paragon_core::save::ask::SaveKind::Manual.number())
 }
 
 /// The running game as a save of the proxy's kind `save_kind`, whatever the mode (the gate is `saving::ask`'s).
@@ -174,9 +174,9 @@ pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
         // SaveGameMessage slot -1, kind 3 (`case 3` of 0x006D1C60); the proxy's +0x9C as its listing leaves it, the one slot.
         crate::save::saving::ask(
             world,
-            paragon_core::game_modes::screens::SAVE_KIND_POST_CAMPAIGN,
+            paragon_core::save::ask::SaveKind::PostCampaign.number(),
             -1,
-            paragon_core::game_modes::screens::SINGLE_SAVE_SLOT,
+            paragon_core::save::ask::SINGLE_SAVE_SLOT,
             |_| post_campaign_name(&character),
             String::new(),
         );
@@ -235,7 +235,7 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
     if world.get_resource::<crate::save::saving::Saving>().is_some() {
         crate::save::saving::ask(
             world,
-            paragon_core::game_modes::screens::SAVE_KIND_AUTO,
+            paragon_core::save::ask::SaveKind::Auto.number(),
             -1,
             slot,
             |slot| autosave_name(&character, slot as u32),

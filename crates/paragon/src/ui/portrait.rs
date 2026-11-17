@@ -231,8 +231,8 @@ fn char_gen_save_info(
     for step in steps {
         match step {
             SaveInfoStep::ShowScene(_) => {
-                if let Some(saving) = saving.as_mut().filter(|s| s.movie) {
-                    saving.scene_up = true;
+                if let Some(saving) = saving.as_mut().filter(|s| s.screen.movie) {
+                    saving.screen.up = true;
                 }
             }
             SaveInfoStep::RefreshPaperdoll => chargen.character_portrait_due = true,
@@ -241,8 +241,8 @@ fn char_gen_save_info(
                 None => warn!("character file: the hero's name cannot name a file"),
             },
             SaveInfoStep::CloseScene(_) => {
-                if let Some(saving) = saving.as_mut().filter(|s| s.movie) {
-                    saving.outro = true;
+                if let Some(saving) = saving.as_mut().filter(|s| s.screen.movie) {
+                    saving.screen.outro = true;
                 }
             }
         }

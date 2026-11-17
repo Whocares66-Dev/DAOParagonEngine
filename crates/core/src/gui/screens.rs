@@ -489,7 +489,7 @@ impl Tree {
     pub const SAVE_NAME: &str = "SaveLoad.SaveName";
 
     /// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60) once its save is begun
-    /// ([`crate::game_modes::screens::handle_message_save_game_message`] gave the slot, `BeginSave` 0x005D7FC0 called at 0x006D1E0C):
+    /// ([`crate::save::ask::ask_for_save`] gave the slot, `BeginSave` 0x005D7FC0 called at 0x006D1E0C):
     /// the description (+0x10C, [`Tree::SAVE_NAME`]) set to the empty string (slot 0x54 at 0x006D1E1D), then
     /// `SetMode(0)` (0x006D1A50, the CALL at 0x006D1E23: the mode 0 and the saves cleared). A kind other than 0 also empties
     /// the description before the save (0x006D1DEC), which is why only a manual save is begun with one.

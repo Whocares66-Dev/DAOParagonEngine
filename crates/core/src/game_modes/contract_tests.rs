@@ -597,7 +597,7 @@ const GAME_LOAD: i32 = crate::gui::mode_effects::LoadKind::GameLoad as i32;
 #[test]
 fn a_save_is_judged_by_the_mode_of_the_base_request_not_the_current_mode() {
     use crate::gui::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
-    let save = LoadRequest::for_kind(LoadKind::Save as i32, crate::game_modes::screens::SAVE_KIND_MANUAL);
+    let save = LoadRequest::for_kind(LoadKind::Save as i32, crate::save::ask::SaveKind::Manual.number());
 
     let mut w = World::default();
     w.enter_gui_mode(false);
