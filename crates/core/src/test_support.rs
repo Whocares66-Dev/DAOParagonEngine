@@ -1,5 +1,6 @@
 //! What the crate's tests share: a world with an area the hero stands in (so its creatures are in an AI level list and
-//! updated), a script command run as a script runs it, and the events queued.
+//! updated), a script command run as a script runs it, the events queued, and the game's data as a test gives it: the
+//! constant [`Tables`] and the [`Fixture`] built at run time, one small fixture a concern of the trait.
 #![allow(dead_code)] // the helpers serve tests in many modules; not every test build uses each
 
 use crate::math::Vec3;
@@ -111,4 +112,405 @@ impl crate::world::game::Data for Tables {
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         cell(self.strings, table, column, row).map(str::to_owned)
     }
+}
+
+/// The data tables as a test builds them at run time: [`Tables`]' rows owned, and with them the rest of what the trait
+/// asks of a table: its row ids in index order (which give its row count), its cells by a column's hash, its column
+/// count. A cell is the first row given that fits, [`ANY`] and [`ANY_COLUMN`] fitting every table, row or column; a
+/// column is compared as written.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TableRows {
+    pub(crate) ints: Vec<(i32, String, i32, i32)>,
+    pub(crate) floats: Vec<(i32, String, i32, f32)>,
+    pub(crate) texts: Vec<(i32, String, i32, String)>,
+    /// A table's row ids, in index order.
+    pub(crate) ids: Vec<(i32, Vec<i32>)>,
+    /// `(table, column hash, row, value)`.
+    pub(crate) hashed_ints: Vec<(i32, i32, i32, i32)>,
+    pub(crate) hashed_floats: Vec<(i32, i32, i32, f32)>,
+    pub(crate) hashed_texts: Vec<(i32, i32, i32, String)>,
+    /// `(table, its column count)`.
+    pub(crate) columns: Vec<(i32, i32)>,
+}
+
+impl TableRows {
+    pub(crate) fn int(mut self, table: i32, column: &str, row: i32, value: i32) -> Self {
+        self.ints.push((table, column.to_owned(), row, value));
+        self
+    }
+    pub(crate) fn float(mut self, table: i32, column: &str, row: i32, value: f32) -> Self {
+        self.floats.push((table, column.to_owned(), row, value));
+        self
+    }
+    pub(crate) fn text(mut self, table: i32, column: &str, row: i32, value: &str) -> Self {
+        self.texts.push((table, column.to_owned(), row, value.to_owned()));
+        self
+    }
+    /// A table's row ids in index order: `m2da_rows` answers how many, `m2da_row_id` each.
+    pub(crate) fn ids(mut self, table: i32, ids: &[i32]) -> Self {
+        self.ids.push((table, ids.to_vec()));
+        self
+    }
+    pub(crate) fn int_hashed(mut self, table: i32, column_hash: i32, row: i32, value: i32) -> Self {
+        self.hashed_ints.push((table, column_hash, row, value));
+        self
+    }
+    pub(crate) fn float_hashed(mut self, table: i32, column_hash: i32, row: i32, value: f32) -> Self {
+        self.hashed_floats.push((table, column_hash, row, value));
+        self
+    }
+    pub(crate) fn text_hashed(mut self, table: i32, column_hash: i32, row: i32, value: &str) -> Self {
+        self.hashed_texts.push((table, column_hash, row, value.to_owned()));
+        self
+    }
+    pub(crate) fn columns(mut self, table: i32, count: i32) -> Self {
+        self.columns.push((table, count));
+        self
+    }
+    /// The rows of a constant [`Tables`] after those already given.
+    pub(crate) fn with(mut self, rows: &Tables) -> Self {
+        self.ints
+            .extend(rows.ints.iter().map(|&(t, c, r, v)| (t, c.to_owned(), r, v)));
+        self.floats
+            .extend(rows.floats.iter().map(|&(t, c, r, v)| (t, c.to_owned(), r, v)));
+        self.texts.extend(
+            rows.strings
+                .iter()
+                .map(|&(t, c, r, v)| (t, c.to_owned(), r, v.to_owned())),
+        );
+        self
+    }
+    fn row_ids(&self, table: i32) -> Option<&Vec<i32>> {
+        self.ids.iter().find(|(t, _)| *t == table).map(|(_, ids)| ids)
+    }
+}
+
+/// The value of the first of `rows` that fits the cell asked, the column a name.
+fn named<T: Clone>(rows: &[(i32, String, i32, T)], table: i32, column: &str, row: i32) -> Option<T> {
+    rows.iter()
+        .find(|(t, c, r, _)| (*t == ANY || *t == table) && (c == ANY_COLUMN || c == column) && (*r == ANY || *r == row))
+        .map(|found| found.3.clone())
+}
+
+/// The value of the first of `rows` that fits the cell asked, the column a hash.
+fn hashed<T: Clone>(rows: &[(i32, i32, i32, T)], table: i32, column_hash: i32, row: i32) -> Option<T> {
+    rows.iter()
+        .find(|(t, c, r, _)| (*t == ANY || *t == table) && *c == column_hash && (*r == ANY || *r == row))
+        .map(|found| found.3.clone())
+}
+
+impl crate::world::game::Data for TableRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        named(&self.ints, table, column, row)
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        named(&self.floats, table, column, row)
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        named(&self.texts, table, column, row)
+    }
+    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+        self.row_ids(table).map(|ids| ids.len() as i32)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+        self.row_ids(table)?.get(usize::try_from(index).ok()?).copied()
+    }
+    fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+        hashed(&self.hashed_ints, table, column_hash, row)
+    }
+    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+        hashed(&self.hashed_floats, table, column_hash, row)
+    }
+    fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+        hashed(&self.hashed_texts, table, column_hash, row)
+    }
+    fn m2da_columns(&self, table: i32) -> Option<i32> {
+        self.columns.iter().find(|(t, _)| *t == table).map(|found| found.1)
+    }
+}
+
+/// The talk table as a test gives it: a string by its id.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Strings(pub(crate) Vec<(i32, String)>);
+
+impl Strings {
+    pub(crate) fn string(mut self, id: i32, text: &str) -> Self {
+        self.0.push((id, text.to_owned()));
+        self
+    }
+    fn get(&self, id: i32) -> Option<String> {
+        self.0.iter().find(|(i, _)| *i == id).map(|found| found.1.clone())
+    }
+}
+
+/// The plots as a test gives them, found by GUID or by resref as [`crate::world::plots::find_plot`] finds them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Plots(pub(crate) std::collections::BTreeMap<String, Arc<crate::world::plots::PlotData>>);
+
+impl Plots {
+    pub(crate) fn plot(mut self, plot: crate::world::plots::PlotData) -> Self {
+        self.0.insert(plot.guid.clone(), Arc::new(plot));
+        self
+    }
+    fn get(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
+        crate::world::plots::find_plot(&self.0, plot).cloned()
+    }
+}
+
+/// The placeables' state controllers as a test gives them: a state's row `(appearance, state, row)`, the first that fits
+/// answering, [`ANY`] fitting every appearance or state; and a table's state count where the test gives one.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Placeables {
+    pub(crate) states: Vec<(i32, i32, [i32; 7])>,
+    /// `(appearance, how many states its controller has)`.
+    pub(crate) counts: Vec<(i32, i32)>,
+}
+
+impl Placeables {
+    pub(crate) fn state(mut self, appearance: i32, state: i32, row: [i32; 7]) -> Self {
+        self.states.push((appearance, state, row));
+        self
+    }
+    pub(crate) fn count(mut self, appearance: i32, count: i32) -> Self {
+        self.counts.push((appearance, count));
+        self
+    }
+    fn get(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        self.states
+            .iter()
+            .find(|(a, s, _)| (*a == ANY || *a == appearance) && (*s == ANY || *s == state))
+            .map(|found| found.2)
+    }
+    fn count_of(&self, appearance: i32) -> Option<i32> {
+        self.counts
+            .iter()
+            .find(|(a, _)| *a == ANY || *a == appearance)
+            .map(|found| found.1)
+    }
+}
+
+/// The area's collision and placement as a test gives them: one answer each, whatever is asked; an answer not given is
+/// the trait's own (a host with no collision).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Collision {
+    /// The ground's height everywhere.
+    pub(crate) ground: Option<f32>,
+    pub(crate) capsule_overlaps: Option<bool>,
+    pub(crate) controllers_overlap: Option<bool>,
+    pub(crate) line_of_sight: Option<bool>,
+    pub(crate) attack_line_of_sight: Option<bool>,
+    pub(crate) location_safe: Option<bool>,
+    pub(crate) walk_straight: Option<bool>,
+    /// What the snap's search finds.
+    pub(crate) snap: Option<Option<Vec3>>,
+    /// What GetSafeLocation finds.
+    pub(crate) safe: Option<Option<Vec3>>,
+}
+
+/// The animation clips' lengths as a test gives them: `(appearance, animation row, seconds)`, the first that fits
+/// answering, [`ANY`] fitting every appearance or row; the gender is not asked.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Clips(pub(crate) Vec<(i32, i32, f32)>);
+
+impl Clips {
+    pub(crate) fn length(mut self, appearance: i32, row: i32, seconds: f32) -> Self {
+        self.0.push((appearance, row, seconds));
+        self
+    }
+    fn get(&self, appearance: i32, row: i32) -> Option<f32> {
+        self.0
+            .iter()
+            .find(|(a, r, _)| (*a == ANY || *a == appearance) && (*r == ANY || *r == row))
+            .map(|found| found.2)
+    }
+}
+
+/// The game's data as a test gives it, one fixture a concern of [`Data`]: the tables, the talk table's strings, the plots,
+/// the placeables' states, the collision and placement answers, the clips' lengths. A test builds the concerns it needs and leaves the rest
+/// empty; every answer no concern gives is the trait's own.
+///
+/// [`Data`]: crate::world::game::Data
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fixture {
+    pub(crate) tables: TableRows,
+    pub(crate) strings: Strings,
+    pub(crate) plots: Plots,
+    pub(crate) placeables: Placeables,
+    pub(crate) collision: Collision,
+    pub(crate) clips: Clips,
+}
+
+impl Fixture {
+    pub(crate) fn tables(mut self, tables: TableRows) -> Self {
+        self.tables = tables;
+        self
+    }
+    pub(crate) fn strings(mut self, strings: Strings) -> Self {
+        self.strings = strings;
+        self
+    }
+    pub(crate) fn plots(mut self, plots: Plots) -> Self {
+        self.plots = plots;
+        self
+    }
+    pub(crate) fn placeables(mut self, placeables: Placeables) -> Self {
+        self.placeables = placeables;
+        self
+    }
+    pub(crate) fn collision(mut self, collision: Collision) -> Self {
+        self.collision = collision;
+        self
+    }
+    pub(crate) fn clips(mut self, clips: Clips) -> Self {
+        self.clips = clips;
+        self
+    }
+}
+
+/// The three table reads every [`Data`] must give, for a concern that has no tables.
+///
+/// [`Data`]: crate::world::game::Data
+macro_rules! no_tables {
+    () => {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    };
+}
+
+impl crate::world::game::Data for Strings {
+    no_tables!();
+    fn string(&self, id: i32) -> Option<String> {
+        self.get(id)
+    }
+}
+
+impl crate::world::game::Data for Plots {
+    no_tables!();
+    fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
+        self.get(plot)
+    }
+}
+
+impl crate::world::game::Data for Placeables {
+    no_tables!();
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        self.get(appearance, state)
+    }
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        self.count_of(appearance)
+            .or_else(|| self.get(appearance, 0).map(|_| i32::MAX))
+    }
+}
+
+/// [`Collision`]'s answers, for itself and for the [`Fixture`] that holds one (`$at` the path to it from `self`).
+macro_rules! collision_answers {
+    ($($at:ident)?) => {
+        fn ground_height(&self, _: Vec3) -> Option<f32> {
+            self$(.$at)?.ground
+        }
+        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+            self$(.$at)?.capsule_overlaps
+        }
+        fn controllers_overlap(
+            &self,
+            _: crate::world::placement::Placed,
+            _: crate::world::placement::Placed,
+        ) -> Option<bool> {
+            self$(.$at)?.controllers_overlap
+        }
+        fn line_of_sight(&self, _: Vec3, _: Vec3) -> Option<bool> {
+            self$(.$at)?.line_of_sight
+        }
+        fn attack_line_of_sight(&self, _: Vec3, _: Vec3, _: u32, _: Vec3, _: u32) -> Option<bool> {
+            self$(.$at)?.attack_line_of_sight
+        }
+        fn location_safe(&self, _: Vec3, _: &crate::world::placement::SafeProbe) -> Option<bool> {
+            self$(.$at)?.location_safe
+        }
+        fn walk_straight(&self, _: Vec3, _: Vec3, _: crate::ai::pathfinding::Mover) -> Option<bool> {
+            self$(.$at)?.walk_straight
+        }
+        fn snap_location(
+            &self,
+            _: Vec3,
+            _: f32,
+            _: Option<crate::math::Vec2>,
+            _: &crate::world::placement::SafeProbe,
+        ) -> Option<Option<Vec3>> {
+            self$(.$at)?.snap
+        }
+        fn safe_location(
+            &self,
+            _: Vec3,
+            _: f32,
+            _: &crate::world::placement::SafeProbe,
+        ) -> Option<Option<Vec3>> {
+            self$(.$at)?.safe
+        }
+    };
+}
+
+impl crate::world::game::Data for Clips {
+    no_tables!();
+    fn animation_length(&self, appearance: i32, _gender: i32, row: i32) -> Option<f32> {
+        self.get(appearance, row)
+    }
+}
+
+impl crate::world::game::Data for Collision {
+    no_tables!();
+    collision_answers!();
+}
+
+impl crate::world::game::Data for Fixture {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+        self.tables.m2da_int(table, column, row, file)
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+        self.tables.m2da_float(table, column, row, file)
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+        self.tables.m2da_string(table, column, row, file)
+    }
+    fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
+        self.tables.m2da_rows(table, file)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
+        self.tables.m2da_row_id(table, index, file)
+    }
+    fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+        self.tables.m2da_int_hashed(table, column_hash, row)
+    }
+    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+        self.tables.m2da_float_hashed(table, column_hash, row)
+    }
+    fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+        self.tables.m2da_string_hashed(table, column_hash, row)
+    }
+    fn m2da_columns(&self, table: i32) -> Option<i32> {
+        self.tables.m2da_columns(table)
+    }
+    fn string(&self, id: i32) -> Option<String> {
+        self.strings.get(id)
+    }
+    fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
+        self.plots.get(plot)
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        self.placeables.placeable_state(appearance, state)
+    }
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        self.placeables.placeable_state_count(appearance)
+    }
+    fn animation_length(&self, appearance: i32, _gender: i32, row: i32) -> Option<f32> {
+        self.clips.get(appearance, row)
+    }
+    collision_answers!(collision);
 }
