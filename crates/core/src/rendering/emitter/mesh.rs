@@ -108,7 +108,6 @@ mod tests {
         *velocity = apply_movement_spread(*velocity, first, second, delay, spread, dt, &mut Bits(draw));
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn mesh_particle_update_spin_and_movement_spread(
         velocity: &mut Vec3,
         spin: &mut f32,
@@ -126,7 +125,6 @@ mod tests {
         step_spin(spin, angle, spin_acceleration, dt);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn mesh_particle_update(
         position: &mut Vec3,
         velocity: &mut Vec3,

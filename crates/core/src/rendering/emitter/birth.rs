@@ -452,8 +452,6 @@ mod tests {
     #[allow(unused_imports)]
     use crate::rendering::emitter::blueprint::*;
     #[allow(unused_imports)]
-    use crate::rendering::emitter::particle::*;
-    #[allow(unused_imports)]
     use crate::rendering::emitter::sim::*;
     #[allow(unused_imports)]
     use crate::rendering::emitter::test_frames::*;

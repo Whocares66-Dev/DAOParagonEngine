@@ -569,8 +569,7 @@ mod tests {
     use crate::math::{Quat, Vec2, Vec3};
     #[allow(unused_imports)]
     use crate::rendering::emitter::blueprint::*;
-    #[allow(unused_imports)]
-    use crate::rendering::emitter::particle::*;
+    use crate::rendering::emitter::particle::{Particle, life_share};
     #[allow(unused_imports)]
     use crate::rendering::emitter::sim::*;
     #[allow(unused_imports)]

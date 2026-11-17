@@ -142,7 +142,6 @@ impl EmitterSim {
     /// A sprite or mesh emitter's living particles (0x005528E0; 0x00584340-0x005843D1): each aged; a dead one replaced
     /// by the last, which is then stepped in its place; the rest moved and their flipbooks advanced. Gives where any
     /// physics particle landed.
-    #[allow(clippy::too_many_arguments)]
     fn step_living(
         &mut self,
         emitter: &Emitter,
@@ -407,8 +406,6 @@ mod tests {
     #[allow(unused_imports)]
     use crate::rendering::emitter::blueprint::*;
     use crate::rendering::emitter::orientation::{Axes, Eye};
-    #[allow(unused_imports)]
-    use crate::rendering::emitter::particle::*;
     use crate::rendering::emitter::physics::SCENE_GRAVITY as PARTICLE_GRAVITY;
     #[allow(unused_imports)]
     use crate::rendering::emitter::sim::*;

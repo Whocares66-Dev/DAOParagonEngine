@@ -10,7 +10,7 @@ use super::particle::Particle;
 use super::sim::{EmitterSim, Frame, Lcg, NodeFrame, ParticleScene, Pose};
 use super::test_frames::from_translation;
 use crate::math::{Quat, Vec3};
-use crate::rendering::scene_object::trigger_emitter_burst;
+use crate::rendering::visual_effect::clip::trigger_emitter_burst;
 use crate::rendering::weapon_trail::WeaponTrail;
 
 /// A camera at the origin looking along -y, z up.

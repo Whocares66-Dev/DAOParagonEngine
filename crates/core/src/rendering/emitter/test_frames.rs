@@ -107,7 +107,6 @@ pub fn is_mesh_emitter(emitter: &Emitter) -> bool {
 }
 
 /// The frame of a seen, opaque, emitting Object whose node is `now`, carried with `carrier`.
-#[allow(clippy::too_many_arguments)]
 fn frame_of(
     dt: f32,
     now: NodeFrame,
@@ -136,7 +135,6 @@ fn frame_of(
 
 /// One step of `dt` from `previous` to `now` (the carrying frame from `previous_frame` to `frame`), as the emitter's
 /// update takes it once its gate and motion frames are passed. `scale` is the scale a physics particle's body takes.
-#[allow(clippy::too_many_arguments)]
 pub fn step_emitter(
     sim: &mut EmitterSim,
     emitter: &Emitter,
@@ -173,7 +171,6 @@ pub fn step_emitter(
 }
 
 /// [`step_emitter`] that steps only the first `updated` particles, as a mesh emitter's presimulation does.
-#[allow(clippy::too_many_arguments)]
 pub fn step_emitter_over(
     sim: &mut EmitterSim,
     emitter: &Emitter,
@@ -203,7 +200,6 @@ pub fn step_emitter_over(
 }
 
 /// The presimulation an emitter runs before its first step, of `time` seconds where it stands.
-#[allow(clippy::too_many_arguments)]
 pub fn presimulate_emitter(
     sim: &mut EmitterSim,
     emitter: &Emitter,
@@ -288,7 +284,6 @@ pub const MESH_PARTICLE_CARRY_STEP: f32 = 1e-6;
 pub const SPRITE_CARRY_STEP: f32 = 1e-6;
 
 /// One step of a particle's motion at `position` with `velocity` and `age` (the one particle rule, [`Particle::advance`]).
-#[allow(clippy::too_many_arguments)]
 pub fn sprite_particle_update(
     position: &mut Vec3,
     velocity: &mut Vec3,
