@@ -288,7 +288,7 @@ pub struct Playing {
     /// The cut's load has been given to the renderer's state (its shadow range and level frame effects; [`drive_render_state`]).
     render_loaded: bool,
     /// The AFBE actions live at t, their parameters sampled (0x007D4500): every one its own instance of its effect.
-    frame_effects: Vec<paragon_core::rendering::frame_effects::lists::CutEffect>,
+    frame_effects: Vec<paragon_core::rendering::frame_effects::cut_actions::CutEffect>,
     /// The conversation's offset (+0x80) the cut began with (the player's +0x180, which `MakeLineCutscene` copies from it,
     /// 0x007F0B19), and as it stands: handed back to the conversation when the cut is let go. Zero for a script's cut.
     incoming: Vec3,

@@ -846,7 +846,7 @@ impl Playing {
     /// What the actors' state shows at t: the frame effects live (each its own instance, 0x007D4500) and the camera.
     fn derive(&mut self, t: f32) {
         let camera_id = self.camera_id;
-        let mut frame_effects: Vec<paragon_core::rendering::frame_effects::lists::CutEffect> = Vec::new();
+        let mut frame_effects: Vec<paragon_core::rendering::frame_effects::cut_actions::CutEffect> = Vec::new();
         for (actor_at, actor) in self.cut.actors.iter().enumerate() {
             for (action_at, x) in actor.actions.iter().enumerate() {
                 // A frame buffer effect (AFBE) runs from its start to before its stop: the step updates each action
@@ -859,7 +859,7 @@ impl Playing {
                 if x.kind_type != FRAME_BUFFER_EFFECT || !rules::player::frame_effect_live(x.start, x.stop, t) {
                     continue;
                 }
-                frame_effects.push(paragon_core::rendering::frame_effects::lists::CutEffect {
+                frame_effects.push(paragon_core::rendering::frame_effects::cut_actions::CutEffect {
                     actor: actor_at,
                     action: action_at,
                     effect: x.effect.clone(),
@@ -868,7 +868,7 @@ impl Playing {
                     parameters: x
                         .parameters
                         .iter()
-                        .map(|p| paragon_core::rendering::frame_effects::lists::CutParameter {
+                        .map(|p| paragon_core::rendering::frame_effects::cut_actions::CutParameter {
                             name: p.name.clone(),
                             value: p.value,
                             curve: p.curve,

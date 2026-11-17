@@ -171,6 +171,8 @@ pub struct World {
     /// What the interface, the options and the game's meta functions keep (gui.rs): the
     /// game mode, the world map, map pins, level-up flags, achievements, ...
     pub interface: crate::gui::Interface,
+    /// The frame effects: every effect alive, each area's list and the current one, the game's own (rendering/frame_effects.rs).
+    pub frame_effects: crate::rendering::frame_effects::FrameEffects,
     /// The module's world map (`CCModule` +0x48C): its maps and pins, which are shown, and the journey (world/worldmap.rs).
     pub world_map: crate::world::worldmap::WorldMap,
     /// The game mode controller (`CClientExoApp`'s, made at 0x005DC030): the current mode, the base request and the
@@ -579,6 +581,7 @@ impl Default for World {
             hostile: HashMap::new(),
             declared_vars: HashMap::new(),
             interface: Default::default(),
+            frame_effects: Default::default(),
             world_map: Default::default(),
             game_mode_controller: Default::default(),
             input: Default::default(),

@@ -12,7 +12,7 @@
 //! SM2 techniques of those, HSLMatrix, HSLMatrixFade, CreateDownsampledCoC and ComposeOnScreenDoF: every detail draws the
 //! rows here (noted on #358).
 
-use crate::render::frame::{FrameEffects, FramePlan};
+use crate::render::frame::{ColourCurves, FramePlan};
 use crate::render::grade::{AreaGrade, matrix};
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
@@ -37,8 +37,9 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
-use paragon_core::rendering::frame_effects::lists::{PlannedStep, PlannedValue, Surface, Texture};
-use paragon_core::rendering::frame_effects::parse_size;
+use paragon_core::rendering::frame_effects::effect_file::parse_size;
+use paragon_core::rendering::frame_effects::effect_file::{Surface, Texture};
+use paragon_core::rendering::frame_effects::{PlannedStep, PlannedValue};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -371,8 +372,15 @@ impl Plugin for FrameDrawPlugin {
     }
 }
 
-fn extract_plan(mut plan: ResMut<FramePlan>, effects: Extract<Option<Res<FrameEffects>>>) {
-    *plan = effects.as_ref().map(|e| e.plan()).unwrap_or_default();
+fn extract_plan(
+    mut plan: ResMut<FramePlan>,
+    world: Extract<Option<Res<crate::scripting::ScriptWorld>>>,
+    curves: Extract<Option<Res<ColourCurves>>>,
+) {
+    *plan = match (world.as_ref(), curves.as_ref()) {
+        (Some(world), Some(curves)) => FramePlan::of(&world.0.frame_effects, curves),
+        _ => FramePlan::default(),
+    };
 }
 
 #[derive(Resource)]
@@ -557,7 +565,7 @@ fn prepare_frame(
     let main = view.main_texture().size();
     let format = view.main_texture_format();
     // INFERRED (#169): sized by the window now; the game bakes a `.width` at parse, and whether a resize parses again is unread.
-    let sized = |t: &paragon_core::rendering::frame_effects::lists::TargetSize| {
+    let sized = |t: &paragon_core::rendering::frame_effects::effect_file::TargetSize| {
         (
             parse_size(&t.width, main.width, main.height).max(1),
             parse_size(&t.height, main.width, main.height).max(1),

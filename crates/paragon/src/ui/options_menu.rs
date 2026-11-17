@@ -75,7 +75,6 @@ pub fn apply(
     mut gamma: ResMut<crate::render::display_gamma::GammaOption>,
     definitions: Res<crate::world::level::MaterialDefinitions>,
     mut shadows: ResMut<crate::render::shadow::Quality>,
-    frame_effects: Option<ResMut<crate::render::frame::FrameEffects>>,
     lights: Option<ResMut<crate::world::level::lights::LevelLights>>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
@@ -168,11 +167,7 @@ pub fn apply(
     // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23),
     // and their level, from a changed `GraphicsDetailLevel` (0x005E1B77, `SetGraphicsDetailLevel`'s store at 0x00458ED3;
     // render/frame.rs).
-    if let Some(mut effects) = frame_effects
-        && effects.bypass_change_detection().apply_changed_options(&saved)
-    {
-        effects.set_changed();
-    }
+    crate::render::frame::apply_changed_options(&mut world.bypass_change_detection().0.frame_effects, &saved);
     let detail = crate::render::shadow::detail_of(&saved);
     // The light lists' limits, set again by the level (`SetGraphicsDetailLevel` 0x00458EB0 calls the graphics' slot +0x14
     // at 0x00458FF4, `ApplyLightQuality` 0x00528450 -> `ApplySceneLightQuality` 0x005272F0 -> `ApplyQuality` 0x00462210).

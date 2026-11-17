@@ -343,10 +343,6 @@ pub struct Interface {
     pub story_events: Vec<StoryEvent>,
     /// The areas whose explored map `RevealCurrentMap` (0x00665030) filled; the host fills the bitmap (every byte 0xFF).
     pub revealed_maps: Vec<u32>,
-    /// The post-processing effects scripts drive (`FB_SetEffectResource` 0x00651880: effect, resource, value;
-    /// `FB_SetEffectEnabled` 0x006519B0: effect, on), in order, for the renderer to apply and take.
-    pub fb_effect_resources: Vec<(String, String, f32)>,
-    pub fb_effect_enabled: Vec<(String, bool)>,
     /// The client options the getters read (`ClientOptions` 0x00C32938; the host sets them from DragonAge.ini): AutoPauseCombat
     /// (+0xB8), ShowSpecialMoveFloaties (+0xF8) and the plot assist level (+0xA8, GAME_PLOT_ASSIST_*).
     pub auto_pause_combat: bool,
@@ -465,8 +461,6 @@ pub struct Interface {
     pub quest_banners: std::collections::VecDeque<QuestBanner>,
     /// The tutorials' control (+0x498 of the module): the pages waiting, `Tutorials.Enabled`, the pause (tutorials.rs).
     pub tutorials: crate::gui::tutorials::TutorialControl,
-    /// The screen's colour fade and the explore mode's fade-out of it (mode_effects.rs).
-    pub color_fade: mode_effects::ColorFade,
     /// The movie mode's data (`GameModeMovie`): its not-finished byte (+0x84, [`MovieMode::active`]) is set by `ForScript_PlayMovie`
     /// after it files the mode (0x006DC713), clear from the constructor (0x006DC602) and cleared by `Finish` (0x006DC0F9,
     /// [`MovieMode::finish`]); `IsFinished` (0x006DC3A0, slot 11) reads it clear as finished.
@@ -698,8 +692,6 @@ impl Default for Interface {
             gui_highlights: [None; GUI_HIGHLIGHTS],
             story_events: Vec::new(),
             revealed_maps: Vec::new(),
-            fb_effect_resources: Vec::new(),
-            fb_effect_enabled: Vec::new(),
             auto_pause_combat: false,
             target_required: false,
             show_special_move_floaties: false,
@@ -739,7 +731,6 @@ impl Default for Interface {
             quest_notices: Vec::new(),
             quest_banners: std::collections::VecDeque::new(),
             tutorials: Default::default(),
-            color_fade: Default::default(),
             movie: Default::default(),
             picker_finished: false,
             chargen: Default::default(),

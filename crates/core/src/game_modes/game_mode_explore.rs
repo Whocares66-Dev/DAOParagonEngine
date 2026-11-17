@@ -17,7 +17,7 @@ impl World {
     ///
     /// Left: the stores to +0x90 and +0x94 (0x0070E857), which only the mode's copy constructor (0x0070C5A0) reads; the
     /// colour fade's timer and flag (+0xC0, +0xC4, 0x0070E8DF), which stay 0 while the fade's value does and nothing raises
-    /// it ([`crate::gui::mode_effects::ColorFade`]); `UpdateRoom` (0x0070E8F8) and `SetFocusObject` (0x0070E916), since the host
+    /// it ([`crate::rendering::frame_effects::FrameEffects::explore_colour_fade`]); `UpdateRoom` (0x0070E8F8) and `SetFocusObject` (0x0070E916), since the host
     /// works the controlled creature's room out every frame; `ClearCursorLookTarget` (0x0070E93E), which finds nothing
     /// remembered, the leave of explore or combat having cleared it (0x00711560) and no other mode setting it; the tests
     /// for no module and no tutorial control (0x0070E872, 0x0070E885, 0x0070EA22), which explore and combat always have.

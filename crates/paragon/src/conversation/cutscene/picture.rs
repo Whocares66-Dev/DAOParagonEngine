@@ -167,19 +167,16 @@ pub(super) fn drive_camera(
 pub(super) fn drive_render_state(
     mut cutscenes: ResMut<Cutscenes>,
     mut reach: ResMut<crate::render::shadow::Reach>,
-    effects: Option<ResMut<crate::render::frame::FrameEffects>>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
     mut lights: Option<ResMut<crate::world::level::lights::LevelLights>>,
     mut kept: Local<Option<f32>>,
 ) {
-    let mut effects = effects;
     let new = cutscenes.playing.as_ref().is_some_and(|p| !p.render_loaded);
     if (cutscenes.playing.is_none() || new)
         && let Some(old) = kept.take()
     {
         reach.0.end_cut(old);
-        if let Some(effects) = effects.as_mut() {
-            effects.set_area_enabled(true);
-        }
+        world.0.frame_effects.set_level_effects(true);
         // The teardown sets the light-subset switch back on (0x007E1752) and changes the light layout (`CutscenePlayer::Teardown`,
         // CALL 0x00461F60 at 0x007E1759).
         if let Some(lights) = lights.as_mut() {
@@ -189,9 +186,7 @@ pub(super) fn drive_render_state(
     if let Some(playing) = cutscenes.playing.as_mut().filter(|p| !p.render_loaded) {
         playing.render_loaded = true;
         *kept = Some(reach.0.begin_cut(playing.cut.shadow_radius));
-        if let Some(effects) = effects.as_mut() {
-            effects.set_area_enabled(playing.cut.enable_level_fbes);
-        }
+        world.0.frame_effects.set_level_effects(playing.cut.enable_level_fbes);
         // The cut's start of play sets the light-subset switch to its CutsceneLightOcclusion (0x007E4294, the player's +0x28 from
         // field 5021, `CutscenePlayer::Load` 0x007E21DC) and changes the light layout (`CutscenePlayer::Update`, CALL 0x00461F60 at
         // 0x007E429C).
@@ -201,25 +196,20 @@ pub(super) fn drive_render_state(
     }
 }
 
-/// The frame effects a cut or a conversation runs: a cut's AFBE actions while it plays, a line cut included; the dialogue's
-/// own da_dof on a conversation's line with no cut (put back in the effect manager only for such a line, 0x0068E6EB); none
-/// otherwise. Each change is at once: nothing eases (lib-agent-2's reading).
+/// The frame effects a cut or a conversation runs (core's rules): a cut's actions while it plays, a line cut included
+/// (`update_cut_actions`); the dialogue's own da_dof listed on a conversation's line with no cut and out otherwise
+/// (`list_dialogue_dof`, `ShowLine` 0x0068E250).
 pub(super) fn drive_frame_effects(
     cutscenes: Res<Cutscenes>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     install: Res<crate::world::level::Install>,
-    mut dialogue_dof: Local<Option<Vec<(String, f32)>>>,
-    effects: Option<ResMut<crate::render::frame::FrameEffects>>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
 ) {
-    let Some(mut effects) = effects else { return };
+    let effects = &mut world.0.frame_effects;
     let playing = cutscenes.playing.as_ref();
-    effects.set_cut_effects(playing.map_or(&[], |p| p.frame_effects.as_slice()));
-    let line = (playing.is_none() && dialogue.is_playing()).then(|| {
-        dialogue_dof
-            .get_or_insert_with(|| crate::render::dof::of_dialogue(&install.0))
-            .as_slice()
-    });
-    effects.set_dialogue(line);
+    let mut files = crate::render::frame::InstallFiles(&install.0);
+    effects.update_cut_actions(playing.map_or(&[], |p| p.frame_effects.as_slice()), &mut files);
+    effects.list_dialogue_dof(playing.is_none() && dialogue.is_playing());
 }
 
 #[cfg(test)]
@@ -230,6 +220,26 @@ mod tests {
 
     use super::*;
 
+    /// A script world with an area's list current, empty.
+    fn area_current() -> paragon_core::world::World {
+        struct NoFiles;
+        impl paragon_core::rendering::frame_effects::effect_file::EffectFiles for NoFiles {
+            fn load_effect_file(
+                &mut self,
+                _: &str,
+                _: &mut paragon_core::rendering::frame_target::SharedTargets,
+            ) -> Option<std::sync::Arc<paragon_core::rendering::frame_effects::effect_file::Program>> {
+                None
+            }
+        }
+        let mut world = paragon_core::world::World::default();
+        world
+            .frame_effects
+            .load_area("area", std::iter::empty(), None, &mut NoFiles);
+        world.frame_effects.set_scene_active("area");
+        world
+    }
+
     /// `CutscenePlayer::Load` (0x007E219C: the range squared into the override; 0x007E2117: the level frame effects' byte stored) and
     /// the teardown (the override back, the byte a 1) as a cut starts and ends, each a light layout change (0x007E429C, 0x007E1759).
     #[test]
@@ -239,7 +249,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Cutscenes>()
             .init_resource::<crate::render::shadow::Reach>()
-            .init_resource::<crate::render::frame::FrameEffects>()
+            .insert_resource(crate::scripting::ScriptWorld(area_current()))
             .insert_resource(crate::world::level::lights::LevelLights::of_fills(Vec::new(), 3))
             .add_systems(Update, drive_render_state);
         let layout = |app: &App| {
@@ -270,8 +280,10 @@ mod tests {
         assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
         assert!(
             !app.world()
-                .resource::<crate::render::frame::FrameEffects>()
-                .area_enabled()
+                .resource::<crate::scripting::ScriptWorld>()
+                .0
+                .frame_effects
+                .level_effects_on()
         );
         app.world_mut().resource_mut::<Cutscenes>().playing = None;
         app.update();
@@ -284,8 +296,10 @@ mod tests {
         );
         assert!(
             app.world()
-                .resource::<crate::render::frame::FrameEffects>()
-                .area_enabled()
+                .resource::<crate::scripting::ScriptWorld>()
+                .0
+                .frame_effects
+                .level_effects_on()
         );
     }
 

@@ -1208,7 +1208,7 @@ impl BookBack {
     /// `GUI::GUIBookback::Close` (0x00717090): the base close takes scene 0x3B down (`GUIScene::Close` 0x00A55910) and
     /// ShowContents (+0xC0) goes to 0 (0x007170BB). Its third step, the blur behind the book off (`ScreenFade::SetBlurState`
     /// mode 2, 0x007170A5), is the frame effects' and follows the back's going down
-    /// ([`crate::rendering::frame_effects::lists::FrameEffects::book_blur`]).
+    /// ([`crate::rendering::frame_effects::FrameEffects::follow_book`]).
     pub fn close(&mut self) {
         self.back_up = false;
         self.show_contents = false;

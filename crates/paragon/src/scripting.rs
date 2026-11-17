@@ -1004,7 +1004,7 @@ pub(crate) fn run_scripts(
     }
     // The explore mode's update lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F).
     if world.0.game_mode_controller.mode().is_explore_or_combat() {
-        world.0.interface.color_fade.explore_update(time.delta_secs());
+        world.0.frame_effects.explore_colour_fade(time.delta_secs());
     }
     // CREATURE_SPAWN_DEAD for the creatures placed since the last frame (Functions::spawn_dead).
     for object in std::mem::take(&mut world.0.spawn_dead_pending) {

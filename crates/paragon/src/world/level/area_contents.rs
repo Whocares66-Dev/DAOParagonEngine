@@ -38,6 +38,10 @@ pub fn spawn_area(
     mut clips: crate::audio::creature_sound::NamedClips,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
+    (layout_effects, grade): (
+        Res<crate::render::frame::AreaFrameEffects>,
+        Res<crate::render::grade::AreaGradeSetting>,
+    ),
     (mut module_loaded, mut shown_area, warm, mut script_cache, mut fixtures, mut kept, tree, mut camera): (
         ResMut<ModuleLoaded>,
         ResMut<ShownArea>,
@@ -224,6 +228,15 @@ pub fn spawn_area(
     if world.0.begin_area_load_steps() {
         camera.write(crate::camera::CameraTarget::Entered);
     }
+    // The area's frame effects, made once at its first showing (`CCArea::ApplyAreaDataGrade` 0x0067AFD0): before the
+    // arrival selects them and its scripts can name them.
+    crate::render::frame::load_area(
+        &mut world.0.frame_effects,
+        &area.tag,
+        &layout_effects.0,
+        grade.0.as_ref(),
+        &install.0,
+    );
     // The party placed (`PlaceParty` 0x006C73C0): the controlled creature's ENTER queued (`CCArea::AddObject` 0x0068BF90),
     // after the SPAWNs, with what a save's load or a list swap does round it (core's `save::game_load`): a saved game's
     // events taken back first, its selection after.

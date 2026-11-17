@@ -2104,13 +2104,10 @@ mod tests {
         let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
         let mut previous = None;
         make_stage_current(true, Some(&stage), &mut previous, &mut frame);
-        assert_eq!(
-            crate::rendering::frame_effects::set_current_frame_effects_curve(frame.1),
-            None
-        );
+        assert_eq!(crate::rendering::frame_effects::areas::curve_in_force(frame.1), None);
         make_stage_current(false, Some(&stage), &mut previous, &mut frame);
         assert_eq!(
-            crate::rendering::frame_effects::set_current_frame_effects_curve(frame.1),
+            crate::rendering::frame_effects::areas::curve_in_force(frame.1),
             Some("cc_camp")
         );
     }

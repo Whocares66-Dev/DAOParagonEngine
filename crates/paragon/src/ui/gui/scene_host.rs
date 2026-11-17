@@ -14,19 +14,13 @@ use paragon_core::gui::tree::Screen;
 
 /// The world behind a full-screen screen blurred and desaturated (da_blurdesaturate, switched on by the scene's book-frame
 /// bit): in over 0.25 s, out over 1 s (lib-agent-2), off on the book back's close (`GUIBookback::Close` 0x00717090), the rule
-/// [`paragon_core::rendering::frame_effects::lists::FrameEffects::book_blur`].
-pub(super) fn book_blur(
-    tree: Res<SharedTree>,
-    mut was_up: Local<bool>,
-    mut was_back: Local<bool>,
-    effects: Option<ResMut<crate::render::frame::FrameEffects>>,
-) {
-    let Some(mut effects) = effects else { return };
+/// [`paragon_core::rendering::frame_effects::FrameEffects::follow_book`].
+pub(super) fn book_blur(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
     let (up, back_up) = {
         let t = tree.0.lock().unwrap();
         (t.book_up(), t.bookback.back_up)
     };
-    effects.book_blur(up, &mut was_up, back_up, &mut was_back);
+    world.0.frame_effects.follow_book(up, back_up);
 }
 
 pub(super) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {
