@@ -297,6 +297,12 @@ pub struct World {
     /// controller's next update takes the next request and the mode's leave deletes the conversation
     /// ([`World::mark_dialogue_finished`], [`World::update_game_mode`]). Cleared as the leave is made.
     pub(crate) dialog_finished: bool,
+    /// The cutscene mode finished (`GameModeCutscene` +0xCC, set by `MarkFinished` 0x00691F40, cleared by the mode's
+    /// enter 0x00692980): [`World::mark_cutscene_finished`].
+    pub(crate) cutscene_finished: bool,
+    /// The full-screen GUI mode finished (`GameModeGUI`'s finished attribute, set by `SetFinished` 0x00717BA0, cleared
+    /// by the mode's enter 0x007187D0): [`World::finish_gui_mode`].
+    pub(crate) gui_finished: bool,
     /// The LodManager's pass runs at the next update, not at the end of its third of a second: the exe sets its timer
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
@@ -627,6 +633,8 @@ impl Default for World {
             dialog_left: false,
             dialog_leaving: false,
             dialog_finished: false,
+            cutscene_finished: false,
+            gui_finished: false,
             band_pass_due: false,
             area_entries_released: false,
             stage_area: None,
@@ -859,7 +867,7 @@ mod tests {
             ..World::default()
         };
         let entries = w.interface.mode_entries;
-        w.switch_mode(GameMode::Loading, true);
+        w.switch_mode_at_once(GameMode::Loading, true);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
         assert!(w.band_pass_due, "the base enter asks the band pass");
         assert_eq!(w.interface.mode_entries, entries.wrapping_add(1));
@@ -867,7 +875,7 @@ mod tests {
         w.band_pass_due = false;
         w.interface.loading.interruptible = true;
         w.set_loading_lod();
-        w.switch_mode(GameMode::Loading, true);
+        w.switch_mode_at_once(GameMode::Loading, true);
         assert!(w.band_pass_due, "a forced re-entry enters again");
         assert_eq!(w.interface.mode_entries, entries.wrapping_add(2));
         assert!(!w.interface.loading.interruptible);
@@ -882,14 +890,14 @@ mod tests {
             band_pass_due: false,
             ..World::default()
         };
-        w.switch_mode(GameMode::Combat, true);
+        w.switch_mode_at_once(GameMode::Combat, true);
         assert!(w.band_pass_due);
         w.band_pass_due = false;
-        w.switch_mode(GameMode::Combat, true);
+        w.switch_mode_at_once(GameMode::Combat, true);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Combat);
         assert!(w.band_pass_due, "the same mode forced again is entered again");
         // A switch to no mode enters none (0x00641E50), so asks none.
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         w.set_game_mode(GameMode::Invalid, false);
         w.band_pass_due = false;
         w.leave_dialogue();
@@ -911,7 +919,7 @@ mod explore_enter_tests {
             band_pass_due: false,
             ..Default::default()
         };
-        w.switch_mode(GameMode::Combat, false);
+        w.switch_mode_at_once(GameMode::Combat, false);
         assert!(w.band_pass_due);
     }
 }

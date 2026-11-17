@@ -206,7 +206,11 @@ pub fn run(world: &mut World) {
             return;
         }
         // The mode entered (state 1): paused, the scene shown from the next frame, the picture of this one.
-        world.resource_mut::<ScriptWorld>().0.begin_loading(SAVING);
+        {
+            let w = &mut world.resource_mut::<ScriptWorld>().0;
+            w.ask_loading(SAVING);
+            w.switch_mode_now();
+        }
         world.resource_mut::<Time<Virtual>>().pause();
         // State 10 (0x006C6B0B): a post-campaign save has no picture, so none is asked for and the slot keeps none.
         let picture = Arc::new(Mutex::new(None));
@@ -243,7 +247,9 @@ pub fn run(world: &mut World) {
     {
         let w = &mut world.resource_mut::<ScriptWorld>().0;
         let base = w.game_mode_controller.base_request_mode();
-        w.switch_mode(base, true);
+        w.set_game_mode(base, true);
+        w.mark_loading_finished();
+        w.switch_mode_now();
     }
     let mut saving = world.resource_mut::<Saving>();
     saving.outro = true;

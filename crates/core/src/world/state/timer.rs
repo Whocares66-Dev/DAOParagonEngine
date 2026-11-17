@@ -685,14 +685,14 @@ mod clock_tests {
         w.tick(10.0);
         assert_eq!(w.now, 10.0);
         let timer = w.world_timer();
-        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode_at_once(GameMode::Cutscene, true);
         assert!(w.world_held());
         w.tick(10.5);
         w.tick(14.0);
         assert_eq!(w.now, 10.0, "the world's time stands");
         assert_eq!(w.world_timer(), timer, "and the day clock with it");
         assert_eq!(w.play_time(), 14.0, "the play time goes on");
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         assert!(!w.world_held(), "the leave lets go unconditionally");
         w.tick(15.0);
         assert_eq!(w.now, 11.0, "on from where it stood, less the 4 s held");
@@ -1926,8 +1926,8 @@ mod tests {
     #[test]
     fn leave_0x00692450_lets_the_world_go_after_the_end_script() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Explore, true);
-        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Cutscene, true);
         assert!(w.world_held());
         assert_eq!(
             w.game_mode_controller.mode(),
@@ -1944,9 +1944,9 @@ mod tests {
     #[test]
     fn enter_0x00692980_holds_the_world() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         assert!(!w.world_held());
-        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode_at_once(GameMode::Cutscene, true);
         assert!(w.world_held());
         assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
     }
@@ -1956,8 +1956,8 @@ mod tests {
     #[test]
     fn leave_0x00692450_lets_the_world_go_into_a_conversation_too() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Explore, true);
-        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Cutscene, true);
         crate::world::state::tests_support::ask_conversation(&mut w);
         assert!(w.world_held());
         w.leave_cutscene();

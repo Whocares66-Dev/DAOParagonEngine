@@ -658,7 +658,7 @@ mod clock_tests {
         w.tick(10.0);
         // Before the cut: one due at 11 s, one queued through AddEventDeltaTime for now.
         w.queue_to(7, event(1, 11.0));
-        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode_at_once(GameMode::Cutscene, true);
         w.queue_delayed(event(2, w.now));
         w.queue(event(3, w.now));
         let delay = w.now + 2.0;
@@ -672,7 +672,7 @@ mod clock_tests {
         w.queue(event(5, w.now));
         assert_eq!(due(&mut w), [5], "an immediate one is delivered in the cut");
         // The leave: the frame after it the delayed events due by the world's time come in their order.
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         w.tick(20.5);
         assert_eq!(w.now, 10.5);
         let mut after = due(&mut w);
@@ -701,7 +701,7 @@ mod clock_tests {
         let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "o", "o", OBJECT_INVALID, Vec3::ZERO);
         w.tick(10.0);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         w.frozen.insert(c);
         assert!(!w.world_held());
         w.queue_delayed(event(2, w.now + 1.0));
@@ -712,10 +712,10 @@ mod clock_tests {
         // A cut (after the conversation: one asked in it waits for its end): every creature stands; after it, the frozen
         // set alone again.
         w.frozen.clear();
-        w.switch_mode(GameMode::Explore, true);
-        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Cutscene, true);
         assert!(w.update_held(c) && w.update_held(other));
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         assert!(!w.update_held(c) && !w.update_held(other));
     }
 

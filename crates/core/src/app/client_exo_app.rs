@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn return_to_start_menu_0x005dd310_files_pregame_unforced() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         w.return_to_start_menu(true);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
         let request = w.game_mode_controller.requests().back().expect("a request filed");

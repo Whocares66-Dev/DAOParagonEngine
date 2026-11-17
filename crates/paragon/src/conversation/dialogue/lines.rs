@@ -272,7 +272,8 @@ pub(super) fn choose(
         // (GameModeDialog::EndConversation 0x0068F640, StartAmbient 0x006FF9E0).
         if let Some(playing) = dialogue.0.take() {
             erase(&mut run.world.0, &playing.participants.ids());
-            run.world.0.leave_dialogue();
+            run.world.0.mark_dialogue_finished();
+            run.world.0.switch_mode_now();
             if tags.is_empty() {
                 *tags = dialog_tags(&install.0);
             }

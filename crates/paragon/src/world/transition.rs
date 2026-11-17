@@ -157,7 +157,11 @@ fn change_area(world: &mut World) {
     // The engine builds the area in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground
     // (0x006B5F76); it ends with the area's last load event (savegame::end_loading). A kind-7 request (DoAreaTransition,
     // 0x00600B90; DAOLib dev/LOAD_EVENTS.md "A request's kind").
-    world.resource_mut::<ScriptWorld>().0.begin_loading(7);
+    {
+        let w = &mut world.resource_mut::<ScriptWorld>().0;
+        w.ask_loading(7);
+        w.switch_mode_now();
+    }
     // The kind's routine (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets
     // the light loading's kind or the list swap's.
     let failed = world.resource_mut::<ScriptWorld>().0.update_area_transition(&tag, |w| {

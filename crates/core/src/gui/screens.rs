@@ -2257,7 +2257,7 @@ mod tests {
     #[test]
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_finishes_character_creation() {
         let mut world = World::default();
-        world.switch_mode(GameMode::Explore, true);
+        world.switch_mode_at_once(GameMode::Explore, true);
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         assert_eq!(world.game_mode_controller.mode(), GameMode::CharGen);
@@ -2273,7 +2273,7 @@ mod tests {
     #[test]
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_without_the_folder_only_pops() {
         let mut world = World::default();
-        world.switch_mode(GameMode::Explore, true);
+        world.switch_mode_at_once(GameMode::Explore, true);
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         assert_eq!(world.game_mode_controller.mode(), GameMode::CharGen);
@@ -2289,7 +2289,7 @@ mod tests {
     #[test]
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_outside_creation_finishes_no_mode() {
         let mut world = World::default();
-        world.switch_mode(GameMode::Explore, true);
+        world.switch_mode_at_once(GameMode::Explore, true);
         world.tick(0.0);
         let mut t = stacked(Screen::Inventory, &[]);
         t.handle_message_hide_full_screen_gui_message(&mut world, true);

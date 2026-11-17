@@ -1577,7 +1577,7 @@ mod tests {
             .set_clock(move || c.fetch_add(100_000, std::sync::atomic::Ordering::Relaxed) + 100_000);
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 19, "the first runs whatever the clock");
-        world.switch_mode(crate::gui::GameMode::Loading, true);
+        world.switch_mode_at_once(crate::gui::GameMode::Loading, true);
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 0, "the loading mode drains them all");
     }
@@ -1644,7 +1644,7 @@ mod tests {
     #[test]
     fn update_state_0x0064ae30_drains_every_event_in_the_loading_mode() {
         let mut world = budgeted_world(20, vec![0, 1_000_000]);
-        world.switch_mode(crate::gui::GameMode::Loading, true);
+        world.switch_mode_at_once(crate::gui::GameMode::Loading, true);
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 0);
     }

@@ -523,13 +523,13 @@ pub struct Interface {
     /// `LodManager::Update`, so no object gets a LOD band. See [`crate::world::World::set_loading_lod`].
     pub loading_lod: bool,
     /// The loading mode's small answers (`IsFinished` 0x006C51E0, `IsInterruptible` 0x006C58C0), which the controller's take reads
-    /// ([`crate::world::World::mode_request_waits`]): the load is under way from [`crate::world::World::begin_loading`] until the host's forced
+    /// ([`crate::world::World::mode_request_waits`]): the load is under way from [`crate::world::World::ask_loading`] until the host's forced
     /// base request ends it.
     pub loading: crate::gui::mode_effects::LoadingFlags,
     /// The loading state's error code (the dword at +0 of the state `GameModeLoading` +0x130 points to): 0 for none, the
     /// failure's code once `GameModeLoading::FailLoad` (0x006C5A60) has stored it (0x006C5B3D,
     /// [`crate::world::World::fail_load`]); `GameModeLoadingState::Begin` (0x006C50B0) clears it with the state's other fields
-    /// ([`crate::world::World::begin_loading`]).
+    /// ([`crate::world::World::ask_loading`]).
     pub loading_error: i32,
     /// ShowStartMenu's flag on the music object (`[soundmgr+0x120]`+0x94, written at 0x0066A61D): "end-of-game credits",
     /// set to bShowCredits. The credits' start (0x005BBA20) then plays `music/_EndOfGameCredits`, and their end

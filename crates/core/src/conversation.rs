@@ -2296,8 +2296,8 @@ mod tests {
         send_ambient_continue(&mut crate::scripting::commands::Functions::new(&mut world), c);
         assert!(crate::frame::take_owed(&mut world).is_empty(), "not active: no update");
         world.get_mut(c).unwrap().active = true;
-        world.switch_mode(crate::gui::GameMode::Explore, true);
-        world.switch_mode(crate::gui::GameMode::Dialog, true);
+        world.switch_mode_at_once(crate::gui::GameMode::Explore, true);
+        world.switch_mode_at_once(crate::gui::GameMode::Dialog, true);
         world.frozen.insert(c);
         send_ambient_continue(&mut crate::scripting::commands::Functions::new(&mut world), c);
         assert!(
@@ -7390,8 +7390,8 @@ mod tests {
     fn arm_0x006ff190_does_not_refuse_while_the_dialogue_is_left() {
         let (mut w, area) = arm_world();
         let speaker = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
-        w.switch_mode(crate::gui::GameMode::Explore, true);
-        w.switch_mode(crate::gui::GameMode::Dialog, true);
+        w.switch_mode_at_once(crate::gui::GameMode::Explore, true);
+        w.switch_mode_at_once(crate::gui::GameMode::Dialog, true);
         w.frozen.insert(speaker);
         assert!(speaker_in_dialogue(&w, speaker));
         let mut during = None;
@@ -7869,12 +7869,12 @@ mod conversation_tests {
         w.plot_actions.set_plot_action_cooldown(1, 10.0, 7, 0, 0, "");
         let left = |w: &World| w.plot_actions.cooldowns[&1].remaining;
         for mode in [GameMode::Loading, GameMode::Gui, GameMode::PartyPicker] {
-            w.switch_mode(mode, true);
+            w.switch_mode_at_once(mode, true);
             Functions::new(&mut w).update_module(1.0);
             assert_eq!(left(&w), 10.0, "{mode:?} does not update the module");
         }
         for mode in [GameMode::Explore, GameMode::Dialog, GameMode::Cutscene] {
-            w.switch_mode(mode, true);
+            w.switch_mode_at_once(mode, true);
             let before = left(&w);
             Functions::new(&mut w).update_module(1.0);
             assert_eq!(left(&w), before - 1.0, "{mode:?} updates the module");
@@ -7886,8 +7886,8 @@ mod conversation_tests {
     #[test]
     fn game_mode_dialog_leave_answers_every_walker_ever_kept() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Explore, true);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         w.keep_out.around(Vec3::ZERO, Vec3::new(4.0, 2.0, 0.0));
         // A walker 3 m from the box's edge, walking in, is held and kept (KeepWalkerOutOfConversation 0x007A3B90); held again after its
         // state left 4 it is still one entry.
@@ -7910,7 +7910,7 @@ mod conversation_tests {
         w.leave_dialogue();
         assert_eq!(w.take_released_walkers(), [7]);
         // A later conversation keeps nobody, and its leave still answers the first one's walker.
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         w.keep_out.around(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
         w.leave_dialogue();
         assert_eq!(w.take_released_walkers(), [7]);
@@ -7982,7 +7982,7 @@ mod conversation_tests {
         );
         w.set_loading_lod();
         assert!(w.should_update_lod(false), "a load step has set it");
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         assert!(w.should_update_lod(false), "every other mode's slot is true");
         w.begin_loading(2);
         assert!(!w.should_update_lod(false), "the next enter clears it again");
@@ -8034,7 +8034,7 @@ mod conversation_tests {
         world.begin_loading(7);
         assert!(!world.interface.tutorials.enabled);
         // The load's kind 3 leaves them as they are (0x007114D1 taken to 0x00711510).
-        world.switch_mode(crate::gui::GameMode::Explore, true);
+        world.switch_mode_at_once(crate::gui::GameMode::Explore, true);
         assert!(world.interface.tutorials.enabled);
         world.begin_loading(3);
         assert!(world.interface.tutorials.enabled);

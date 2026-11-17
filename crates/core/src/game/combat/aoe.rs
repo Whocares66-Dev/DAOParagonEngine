@@ -3809,8 +3809,8 @@ mod tests {
         let (mut w, area) = scan_world();
         let c = creature_at(&mut w, area, 0.5);
         let aoe = sphere_at(&mut w, area, 0.0, 1.0);
-        w.switch_mode(GameMode::Explore, true);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         w.frozen.insert(c);
         let mut got = Vec::new();
         w.leave_dialogue_with(|w| {

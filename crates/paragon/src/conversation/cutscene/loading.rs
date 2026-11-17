@@ -91,13 +91,15 @@ pub(crate) fn load(
                 == paragon_core::conversation::cutscene::cut_player::STATE_FAILED =>
         {
             warn!("cutscene {stem}: no area current");
-            world.0.leave_cutscene();
+            world.0.mark_cutscene_finished();
+            world.0.switch_mode_now();
             return;
         }
         Ok(c) => c,
         Err(e) => {
             warn!("cutscene {stem}: {e}");
-            world.0.leave_cutscene();
+            world.0.mark_cutscene_finished();
+            world.0.switch_mode_now();
             return;
         }
     };
@@ -152,7 +154,7 @@ pub(crate) fn load(
 /// A cutscene's end, as `GameModeCutscene::Leave` (0x00692450) makes a script's: the player torn down (its creatures put
 /// back and each released, `Conversation::ReleaseLookAt` 0x007F2800: core's `release_look_at`, its clip for `settle`), then
 /// its end script run (`CVirtualMachine::RunScript(script, -1, 0, -1)` at 0x006925E9) on no object with the world still
-/// held and the mode still 5, then the world let go and the controller's take (`World::leave_cutscene`). So the script sees
+/// held and the mode still 5, then the world let go and the controller's take (`World::mark_cutscene_finished`). So the script sees
 /// GetGameMode 5 and a standing clock, and a cut or a conversation it asks for is on the stack by the take and is taken
 /// there, with no explore between (one event 60). A line's cut has no end script and is not released here (its
 /// participants are, dialogue.rs).
@@ -191,7 +193,8 @@ pub(super) fn finish(
         }
         take_asked(world, install, area_shown);
     }
-    world.0.leave_cutscene();
+    world.0.mark_cutscene_finished();
+    world.0.switch_mode_now();
 }
 
 /// A conversation line's cut let go at once, for an area transition (transition.rs): the conversation

@@ -51,7 +51,7 @@ mod saved_tests {
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         w.frozen.insert(a);
         assert!(w.is_participant(a));
         assert!(!w.is_participant(b));
@@ -77,8 +77,8 @@ mod saved_tests {
     fn is_participant_0x0068cc30_names_none_while_the_mode_is_left() {
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
-        w.switch_mode(GameMode::Explore, true);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         w.frozen.insert(a);
         w.scene_bound.insert(a);
         assert!(w.is_participant(a));
@@ -95,7 +95,7 @@ mod saved_tests {
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         w.scene_bound.insert(a);
         assert!(w.is_participant(a));
         assert!(!w.is_participant(b));
@@ -109,7 +109,7 @@ mod saved_tests {
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
-        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode_at_once(GameMode::Cutscene, true);
         assert!(!w.object_in_dialog_or_cutscene(a));
         w.scene_bound.insert(a);
         assert!(w.object_in_dialog_or_cutscene(a));
@@ -124,7 +124,7 @@ mod saved_tests {
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         w.frozen.insert(a);
         assert!(w.object_in_dialog_or_cutscene(a));
         assert!(!w.object_in_dialog_or_cutscene(b));
@@ -182,7 +182,7 @@ mod saved_tests {
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         let mut list = Participants::default();
         admit(&mut w, &mut list, a);
         admit(&mut w, &mut list, b);
@@ -200,7 +200,7 @@ mod saved_tests {
         use crate::conversation::participants::{Participants, admit, erase, let_go};
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         let mut list = Participants::default();
         admit(&mut w, &mut list, a);
         assert!(w.is_participant(a));

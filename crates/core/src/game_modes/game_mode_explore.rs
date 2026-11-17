@@ -45,10 +45,10 @@ mod explore_enter_tests {
     #[test]
     fn game_mode_explore_enter_0x0070e820_pauses_the_game_for_a_training_under_way() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Combat, false);
+        w.switch_mode_at_once(GameMode::Combat, false);
         assert!(!w.paused());
         w.interface.training_mode = SESSION;
-        w.switch_mode(GameMode::Explore, false);
+        w.switch_mode_at_once(GameMode::Explore, false);
         assert!(w.paused());
     }
 
@@ -57,7 +57,7 @@ mod explore_enter_tests {
     fn game_mode_explore_enter_0x0070e820_pauses_the_combat_entry_for_a_training_too() {
         let mut w = World::default();
         w.interface.training_mode = SESSION;
-        w.switch_mode(GameMode::Combat, false);
+        w.switch_mode_at_once(GameMode::Combat, false);
         assert!(w.paused());
     }
 
@@ -65,8 +65,8 @@ mod explore_enter_tests {
     #[test]
     fn game_mode_explore_enter_0x0070e820_leaves_the_game_running_without_a_training() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Combat, false);
-        w.switch_mode(GameMode::Explore, false);
+        w.switch_mode_at_once(GameMode::Combat, false);
+        w.switch_mode_at_once(GameMode::Explore, false);
         assert!(!w.paused());
     }
 
@@ -75,9 +75,9 @@ mod explore_enter_tests {
     #[test]
     fn game_mode_explore_enter_0x0070e820_training_pause_refuses_the_hosts_unpause() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Combat, false);
+        w.switch_mode_at_once(GameMode::Combat, false);
         w.interface.training_mode = SESSION;
-        w.switch_mode(GameMode::Explore, false);
+        w.switch_mode_at_once(GameMode::Explore, false);
         assert!(!w.set_paused(false));
         assert!(w.paused());
     }
@@ -87,10 +87,10 @@ mod explore_enter_tests {
     fn game_mode_explore_enter_0x0070e820_turns_the_tutorials_on() {
         let mut w = World::default();
         w.interface.tutorials.enabled = false;
-        w.switch_mode(GameMode::Combat, false);
+        w.switch_mode_at_once(GameMode::Combat, false);
         assert!(w.interface.tutorials.enabled);
         w.interface.tutorials.enabled = false;
-        w.switch_mode(GameMode::Explore, false);
+        w.switch_mode_at_once(GameMode::Explore, false);
         assert!(w.interface.tutorials.enabled);
     }
 
@@ -101,9 +101,9 @@ mod explore_enter_tests {
         let hero = w.hero();
         w.interface.can_level_up.insert(hero);
         w.interface.auto_level_up.insert(hero, 1);
-        w.switch_mode(GameMode::Combat, false);
+        w.switch_mode_at_once(GameMode::Combat, false);
         assert!(w.interface.auto_level_requests.is_empty());
-        w.switch_mode(GameMode::Explore, false);
+        w.switch_mode_at_once(GameMode::Explore, false);
         assert_eq!(w.interface.auto_level_requests, vec![hero]);
     }
 }

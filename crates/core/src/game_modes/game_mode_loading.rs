@@ -4,27 +4,29 @@ use crate::gui::GameMode;
 use crate::world::World;
 
 impl World {
-    /// A switch of the game mode, as the engine's mode controller makes it (0x00641D30, lib-agent-2's
-    /// reading): the new mode set, then `EVENT_TYPE_GAMEMODE_CHANGE` (60) to the module, creator
-    /// and object 0 the module, int 0 the new mode and int 1 the old; from every switch, a script's
-    /// `SetGameMode` (unforced) and the engine's own for conversations and cutscenes (forced). A
-    /// request for the mode already set and not forced is dropped: no switch, no event. The engine
-    /// delivers the event at once; here it is queued due now, run in the same frame's dispatch.
-    /// `module_core` sets each party member's combat state from it (`SetCombatStateParty`).
-    /// The loading mode (GM_LOADING, 9) entered for a request of `kind` (2 a saved game's load, 7 an area transition, 8 a
-    /// new game: `GameModeLoadingData`, DAOLib dev/LOAD_EVENTS.md "A request's kind"), which is also the state the mode
-    /// runs in; forced, as the host's loads enter it.
-    pub fn begin_loading(&mut self, kind: i32) {
-        // Every kind a host load begins with runs no fade (`LoadKind::begins_fade`), so nothing is due here; the kind's case
-        // begins the loading state.
+    /// A load asked for (`SetGameMode(9, force, data)` with a `GameModeLoadingData` of `kind`: 2 a saved game's load, 3 a
+    /// save, 7 an area transition, 8 a new game; DAOLib dev/LOAD_EVENTS.md "A request's kind"): the kind set as
+    /// `GameModeLoading::AcceptData` (0x006C6D90) sets it through slot +0x38, and the loading mode's request filed,
+    /// forced; the controller's update enters it. What was queued and the conversations and cuts asked go with it, as
+    /// the switch's `ClearRequests` (0x00641EAB) makes of the queue once the mode is entered.
+    pub fn ask_loading(&mut self, kind: i32) {
+        // Every kind a host load begins with runs no fade (`LoadKind::begins_fade`), so nothing is due here; the kind's
+        // case begins the loading state.
         self.set_load_kind(kind);
-        // The host's load is made at once, whatever the mode, and what waited on a cut goes with it; the engine's request for
-        // 9 would wait for a cut's end on the stack like any other (`Self::switch_mode`), which no host load here does.
         self.game_mode_controller.clear_requests();
         self.conversation = None;
         self.conversation_taken = false;
         self.cutscenes_asked.clear();
-        self.switch_game_mode(GameMode::Loading, true);
+        self.set_game_mode(GameMode::Loading, true);
+    }
+
+    /// The load is over: the loading state's active byte cleared, so the mode's `IsFinished` (0x006C51E0) answers true
+    /// and the controller's next update takes the queue first (a conversation or a cut asked during the load), else
+    /// the base request. Nothing in any other mode.
+    pub fn mark_loading_finished(&mut self) {
+        if self.game_mode_controller.mode() == GameMode::Loading {
+            self.interface.loading.active = false;
+        }
     }
 
     /// `GameModeLoading::SetLoadKind` (0x006C63F0): the kind kept (`GameModeLoadingData` +0, the store at 0x006C63F8), and of its

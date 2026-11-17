@@ -1399,8 +1399,8 @@ mod tests {
             GameMode::Dead,
             GameMode::Movie,
         ] {
-            w.switch_mode(GameMode::Explore, true);
-            w.switch_mode(mode, true);
+            w.switch_mode_at_once(GameMode::Explore, true);
+            w.switch_mode_at_once(mode, true);
             assert_eq!(w.game_mode_controller.mode(), mode);
             assert!(!save_allowed(&w, 0) && !save_allowed(&w, 2), "{mode:?}");
             assert!(save_allowed(&w, 1) && save_allowed(&w, 3), "{mode:?}");
@@ -1424,16 +1424,16 @@ mod tests {
     #[test]
     fn a_screen_keeps_the_saving_flag_of_the_mode_under_it_and_training_turns_it_off() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Gui, true);
+        w.switch_mode_at_once(GameMode::Gui, true);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
         assert!(saving_enabled(&w));
         w.leave_gui_mode();
-        w.switch_mode(GameMode::Combat, true);
-        w.switch_mode(GameMode::Gui, true);
+        w.switch_mode_at_once(GameMode::Combat, true);
+        w.switch_mode_at_once(GameMode::Gui, true);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
         assert!(!saving_enabled(&w));
         w.leave_gui_mode();
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         assert!(saving_enabled(&w));
         w.interface.training_mode = 3;
         assert!(!saving_enabled(&w) && !save_allowed(&w, 0) && save_allowed(&w, 1));
@@ -1485,7 +1485,7 @@ mod tests {
         let mut w = World::default();
         assert!(resume_game_allowed(&w, 0) && resume_game_allowed(&w, 2));
         assert!(!resume_game_allowed(&w, 1));
-        w.switch_mode(GameMode::Loading, true);
+        w.switch_mode_at_once(GameMode::Loading, true);
         w.interface.loading_kind = 3;
         assert!(!resume_game_allowed(&w, 2));
     }
@@ -1737,7 +1737,7 @@ mod tests {
         assert_eq!(m(&w, 2, -1, 0).ask, LoadGameAsk::Nothing);
         assert_eq!(m(&w, 2, 0, 9).ask, LoadGameAsk::Nothing);
         assert!(m(&w, 1, 3, 0).choose_hero && !m(&w, 2, 3, 0).choose_hero);
-        w.switch_mode(GameMode::Loading, true);
+        w.switch_mode_at_once(GameMode::Loading, true);
         w.interface.loading_kind = 2;
         let shut = m(&w, 2, 3, 0);
         assert!(!shut.click && shut.ask == LoadGameAsk::Nothing);
@@ -1793,8 +1793,8 @@ mod tests {
     fn handle_message_save_game_message_0x006d1c60_manual_save_clicks_before_its_tests() {
         let mut w = World::default();
         assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, -1, -1), None);
-        w.switch_mode(GameMode::Explore, true);
-        w.switch_mode(GameMode::Combat, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Combat, true);
         assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, 3, 1), None);
         assert_eq!(clicks(&w), [MANUAL_SAVE_CLICK, MANUAL_SAVE_CLICK]);
     }
@@ -1853,8 +1853,8 @@ mod tests {
     #[test]
     fn handle_message_save_game_message_0x006d1c60_manual_and_quick_need_saving_enabled() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Explore, true);
-        w.switch_mode(GameMode::Combat, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Combat, true);
         assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_MANUAL, 1, 1), None);
         assert_eq!(handle_message_save_game_message(&mut w, SAVE_KIND_QUICK, -1, 1), None);
         let mut w = World::default();
@@ -1875,8 +1875,8 @@ mod tests {
     #[test]
     fn handle_message_save_game_message_0x006d1c60_autosave_slot_1_to_4() {
         let mut w = World::default();
-        w.switch_mode(GameMode::Explore, true);
-        w.switch_mode(GameMode::Combat, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Combat, true);
         for slot in 1..=crate::gui::panels::saves::AUTOSAVE_SLOTS as i32 {
             assert_eq!(
                 handle_message_save_game_message(&mut w, SAVE_KIND_AUTO, -1, slot),
@@ -2225,7 +2225,7 @@ mod tests {
             }
         }
         let mut w = World::default();
-        w.switch_mode(GameMode::Loading, true);
+        w.switch_mode_at_once(GameMode::Loading, true);
         w.interface.loading_kind = 3;
         let r = load_game_message(&w, 0, 3, 0);
         assert!(!r.click && !r.choose_hero && r.ask == LoadGameAsk::Nothing);

@@ -456,7 +456,8 @@ mod tests {
             forced: false,
         };
         let mut script = world.resource_mut::<ScriptWorld>();
-        script.0.switch_mode(paragon_core::gui::GameMode::Cutscene, true);
+        script.0.load_cutscene("cut".to_owned(), Vec::new());
+        script.0.switch_mode_now();
         script.0.ask_conversation(paragon_core::gui::ConversationRequest {
             owner: 221,
             other: paragon_core::scripting::value::OBJECT_INVALID,

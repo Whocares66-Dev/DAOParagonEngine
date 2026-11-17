@@ -456,7 +456,7 @@ impl Playing {
             deleted: false,
         };
         if run.world.mark_dialogue_finished() {
-            run.world.update_game_mode(&mut ending);
+            run.world.switch_mode_now_with(&mut ending);
         }
         if !ending.deleted {
             ending.delete_conversation(run.world);
@@ -466,7 +466,7 @@ impl Playing {
     /// A conversation stopped without its end (an area transition, a load): its participants let go inside the controller's
     /// take, then the owner's ambient behaviour going on. The conversation's +0x2BC set (0x0068D810), the controller takes
     /// what was asked during it, the stack first (a mode asked from a reply), else its standing base mode, explore or combat,
-    /// never the stack mode the conversation was asked from (`World::leave_dialogue`). A cutscene a reply loaded
+    /// never the stack mode the conversation was asked from (`World::mark_dialogue_finished`). A cutscene a reply loaded
     /// (LoadCutscene) is such a stack request, its cut waiting with it (`World::load_cutscene`): the conversation ends into
     /// it. A line's own cut is not a mode request: it plays in mode 4 for its line.
     pub fn finish(&mut self, world: &mut World, scripts: &mut dyn Scripts) {
@@ -1675,7 +1675,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let player = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
-        world.switch_mode(GameMode::Explore, true);
+        world.switch_mode_at_once(GameMode::Explore, true);
         world.enter_conversation();
         assert_eq!(
             world.game_mode_controller.mode(),

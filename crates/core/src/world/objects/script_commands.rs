@@ -1932,10 +1932,10 @@ mod reactivate_hostiles_tests {
         let (mut w, area) = scene();
         let alive = grouped(&mut w, area, 1);
         let dying = grouped(&mut w, area, 1);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(!active(&w, alive) && !active(&w, dying));
         w.set_dead_for_test(dying, true);
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         assert!(active(&w, alive));
         assert!(active(&w, dying));
     }
@@ -1947,12 +1947,12 @@ mod reactivate_hostiles_tests {
         let (mut w, area) = scene();
         let gone = grouped(&mut w, area, 1);
         let kept = grouped(&mut w, area, 1);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(!active(&w, gone) && !active(&w, kept));
         crate::world::destroy::queue(&mut w, gone, 0.0);
         w.destroy_due();
         assert!(w.get(gone).is_none());
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         assert!(w.get(gone).is_none());
         assert!(active(&w, kept));
     }
@@ -1963,8 +1963,8 @@ mod reactivate_hostiles_tests {
     fn reactivate_hostiles_0x0068f7a0_empties_the_list() {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
-        w.switch_mode(GameMode::Dialog, true);
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         assert!(active(&w, c));
         w.set_active(c, false);
         w.reactivate_hostiles();
@@ -1982,10 +1982,10 @@ mod reactivate_hostiles_tests {
             grouped(&mut w, area, 1),
             grouped(&mut w, area, 1),
         ];
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(listed.iter().all(|&c| !active(&w, c)));
         w.effects_requests.clear();
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         let resumed: Vec<u32> = w
             .effects_requests
             .iter()
@@ -2002,10 +2002,10 @@ mod reactivate_hostiles_tests {
         let (mut w, area) = scene();
         let hostile = grouped(&mut w, area, 1);
         let friend = grouped(&mut w, area, 2);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(active(&w, friend), "a friend is not deactivated, so not listed");
         w.set_active(friend, false);
-        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode_at_once(GameMode::Explore, true);
         assert!(active(&w, hostile));
         assert!(!active(&w, friend));
     }
@@ -2051,7 +2051,7 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
         assert_ne!(w.get(c).unwrap().state.get(IS_HOSTILE).copied().unwrap_or(0), 0);
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(!active(&w, c));
         assert_eq!(w.dialog_deactivated, [c]);
     }
@@ -2236,7 +2236,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let (mut w, area) = world();
         let c = corpse(&mut w, area);
         w.get_mut(c).unwrap().effects = vec![shimmer(1)].into();
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         let effects = &w.get(c).unwrap().effects;
         assert_eq!(effects.len(), 1);
         assert!(effects[0].visual_stopped && !effects[0].invalid);
@@ -2251,7 +2251,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         w.set_dead_for_test(live, false);
         w.set_money(live, 5);
         w.get_mut(live).unwrap().effects = vec![shimmer(1)].into();
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         drain(&mut w);
         assert_eq!(stopped(&w, live), [false]);
         assert!(w.pictures.stops.is_empty());
@@ -2265,7 +2265,7 @@ mod clear_type2_effect_visuals_in_area_tests {
             let (mut w, area) = world();
             let p = chest(&mut w, area, action, 1);
             w.get_mut(p).unwrap().effects = vec![shimmer(1)].into();
-            w.switch_mode(GameMode::Dialog, true);
+            w.switch_mode_at_once(GameMode::Dialog, true);
             assert!(
                 w.effects_requests.contains(&(p, HolderEffects::StopType2Visuals)),
                 "action {action}"
@@ -2289,7 +2289,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for p in [empty, inert, door] {
             w.get_mut(p).unwrap().effects = vec![shimmer(1)].into();
         }
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         drain(&mut w);
         for p in [empty, inert, door] {
             assert_eq!(stopped(&w, p), [false]);
@@ -2304,7 +2304,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let (mut w, area) = world();
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         w.get_mut(item).unwrap().effects = vec![shimmer(1)].into();
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(!w.effects_requests.iter().any(|&(o, _)| o == item));
         drain(&mut w);
         assert_eq!(stopped(&w, item), [false]);
@@ -2321,7 +2321,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for o in [c, p] {
             w.get_mut(o).unwrap().effects = vec![effect(1, TYPE_VISUAL_EFFECT, true), shimmer(2)].into();
         }
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         drain(&mut w);
         assert_eq!(stopped(&w, c), [false, true]);
         assert_eq!(stopped(&w, p), [false, true]);
@@ -2339,7 +2339,7 @@ mod clear_type2_effect_visuals_in_area_tests {
             stale.invalid = true;
             w.get_mut(o).unwrap().effects = vec![stale, shimmer(2)].into();
         }
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         drain(&mut w);
         assert_eq!(stopped(&w, c), [false, true]);
         assert_eq!(stopped(&w, p), [false, true]);
@@ -2356,7 +2356,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for o in [c, p] {
             w.get_mut(o).unwrap().effects = vec![effect(1, 2, false)].into();
         }
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         drain(&mut w);
         assert_eq!(stopped(&w, c), [false]);
         assert_eq!(stopped(&w, p), [false]);
@@ -2375,7 +2375,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for o in [far_corpse, far_chest, near] {
             w.get_mut(o).unwrap().effects = vec![shimmer(1)].into();
         }
-        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(!w.effects_requests.iter().any(|&(o, _)| o == far_chest));
         drain(&mut w);
         assert_eq!(stopped(&w, far_corpse), [false]);
@@ -2394,10 +2394,10 @@ mod clear_type2_effect_visuals_in_area_tests {
             for o in [c, p] {
                 w.get_mut(o).unwrap().effects = vec![shimmer(1)].into();
             }
-            w.switch_mode(GameMode::Explore, true);
+            w.switch_mode_at_once(GameMode::Explore, true);
             assert_eq!(stopped(&w, c), [false], "explore's enter stops none");
             assert!(!w.effects_requests.contains(&(p, HolderEffects::StopType2Visuals)));
-            w.switch_mode(mode, true);
+            w.switch_mode_at_once(mode, true);
             assert_eq!(stopped(&w, c), [true], "{mode:?}");
             assert!(
                 w.effects_requests.contains(&(p, HolderEffects::StopType2Visuals)),

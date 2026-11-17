@@ -165,9 +165,9 @@ pub(super) fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>
     }
 }
 
-/// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::enter_gui_mode`, 0x007187D0,
+/// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::ask_gui_mode`, 0x007187D0,
 /// which pauses, recording whether the game was paused already) and its going leaves it for the standing base mode
-/// (`World::leave_gui_mode`, 0x007188C0: the tutorial box goes off, #200), unpausing unless the game was paused at the
+/// (`World::finish_gui_mode`, 0x007188C0: the tutorial box goes off, #200), unpausing unless the game was paused at the
 /// entry (0x007189A4). A mode that takes 3 away by itself (a conversation, a cutscene, a load) is that leave too: the
 /// screens popped ([`pop_full_screens`]) and the pause let go, but for a load whose loading screen is the world map
 /// (kinds 4, 5, 7), which keeps the map up and the pause its own.
@@ -227,7 +227,8 @@ pub(super) fn screen_pause(
     }
     if up {
         *entered = true;
-        world.0.enter_gui_mode(time.is_paused());
+        world.0.ask_gui_mode(time.is_paused());
+        world.0.switch_mode_now();
         // The enter's `SelectDefaultCharacter` (0x0060C890, at 0x007188A3): the follower asked for, once, else the controlled
         // creature.
         {
@@ -255,7 +256,9 @@ pub(super) fn screen_pause(
         // Aeducan's UT_Talk) has made the leave already (`World::switch_mode`), and that leave unpauses as this one would
         // (0x007189A4): without this the pause outlived the screen and froze the conversation.
         let unpause = if world.0.game_mode_controller.mode() == GameMode::Gui {
-            world.0.leave_gui_mode()
+            let unpause = world.0.finish_gui_mode();
+            world.0.switch_mode_now();
+            unpause
         } else {
             !world.0.interface.gui_was_paused
         };
@@ -451,7 +454,8 @@ mod tests {
         }
         if entered {
             world.interface.chargen.level_up = true;
-            world.switch_mode(GameMode::CharGen, true);
+            world.set_game_mode(GameMode::CharGen, true);
+            world.switch_mode_now();
         }
         let tree = SharedTree::default();
         // Past the start menu (0 lists the heroes) and not waiting on creation (3).
@@ -514,7 +518,8 @@ mod tests {
         let tree = SharedTree::default();
         tree.0.lock().unwrap().front_end = 1;
         let mut world = paragon_core::world::World::default();
-        world.switch_mode(GameMode::Explore, true);
+        world.set_game_mode(GameMode::Explore, true);
+        world.switch_mode_now();
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         let mut time = Time::<Virtual>::default();
@@ -537,7 +542,8 @@ mod tests {
         let tree = SharedTree::default();
         tree.0.lock().unwrap().front_end = 2;
         let mut world = paragon_core::world::World::default();
-        world.switch_mode(GameMode::Explore, true);
+        world.set_game_mode(GameMode::Explore, true);
+        world.switch_mode_now();
         world.interface.chargen.level_up = true;
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
@@ -561,7 +567,8 @@ mod tests {
         let tree = SharedTree::default();
         tree.0.lock().unwrap().front_end = 2;
         let mut world = paragon_core::world::World::default();
-        world.switch_mode(GameMode::Explore, true);
+        world.set_game_mode(GameMode::Explore, true);
+        world.switch_mode_now();
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         let mut time = Time::<Virtual>::default();
@@ -579,8 +586,10 @@ mod tests {
     #[test]
     fn the_escape_menus_show_hides_the_hud_and_turns_the_tutorials_off() {
         let mut world = paragon_core::world::World::default();
-        world.switch_mode(GameMode::Combat, false);
-        world.switch_mode(GameMode::Explore, false);
+        world.set_game_mode(GameMode::Combat, false);
+        world.switch_mode_now();
+        world.set_game_mode(GameMode::Explore, false);
+        world.switch_mode_now();
         assert!(world.interface.tutorials.enabled);
         let tree = SharedTree::default();
         let mut app = App::new();

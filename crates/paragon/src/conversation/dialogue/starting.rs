@@ -291,7 +291,8 @@ pub(super) fn start(
                 // The start line made it ambient (a forced conversation's): dialogue mode left without deleting it
                 // (EndConversation 0x0068F640), its participants no longer frozen, and handed to the ambient manager.
                 erase(&mut run.world.0, &playing.participants.ids());
-                run.world.0.leave_dialogue();
+                run.world.0.mark_dialogue_finished();
+                run.world.0.switch_mode_now();
                 BarkStart {
                     owner: s.owner,
                     other: playing.state.other,

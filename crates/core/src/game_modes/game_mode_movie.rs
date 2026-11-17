@@ -15,6 +15,9 @@ impl World {
             event: crate::audio::ducking::ON_MOVIE.into(),
         }); // CALL 0x005BA100 at 0x006DC0DC
         self.interface.movie.finish(); // MOV byte ptr [ESI + 0x84], 0x0 at 0x006DC0F9
+        if self.game_mode_controller.mode() == crate::gui::GameMode::Movie {
+            self.game_mode_controller.note_mode_finished();
+        }
         if std::mem::take(&mut self.interface.movie.return_to_start_menu) {
             self.return_to_start_menu(false); // CALL 0x005DD310 at 0x006DC111
         }
@@ -64,7 +67,7 @@ mod finish_movie_tests {
     #[test]
     fn finish_movie_0x006dc040_clears_the_not_finished_byte_and_the_update_takes_the_request() {
         let mut w = in_movie();
-        w.switch_mode(GameMode::Gui, false);
+        w.switch_mode_at_once(GameMode::Gui, false);
         w.tick(w.now);
         assert_eq!(
             w.game_mode_controller.mode(),

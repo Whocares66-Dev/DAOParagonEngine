@@ -80,18 +80,63 @@ fn a_no_saving_base_mode_turns_saving_off_when_asked() {
     }
 }
 
-/// Property 1 for a request the engine or the host makes (`SetGameMode` 0x006414A0 never switches; every switch is the
-/// update's, 0x00641F9A): the mode stands until the next update.
+/// Property 1 for what the host asks and reports (`SetGameMode` 0x006414A0 never switches; a mode's finished answer,
+/// its slot +0x2C, is read by the take; every switch is the update's, 0x00641F9A): a base mode asked for, a screen
+/// opened and closed, a load asked for and over, a cut's player done, a movie finished. In each the mode stands and the
+/// module hears nothing in the call; the next update enters the mode asked or the one the finished mode gives way to.
 #[test]
-#[ignore = "closed by the reshape: every request files and only the controller's update switches (World::switch_mode enters a mode in the caller's stack)"]
 fn a_mode_the_host_asks_for_is_entered_by_the_next_update() {
+    fn stands(w: &mut World, mode: GameMode, what: &str) {
+        assert_eq!(w.game_mode_controller.mode(), mode, "{what}: nothing in the call");
+        assert!(mode_changes(&due_events(w)).is_empty(), "{what}: no event in the call");
+    }
+    fn update_enters(w: &mut World, now: f64, mode: GameMode, what: &str) {
+        w.tick(now);
+        assert_eq!(w.game_mode_controller.mode(), mode, "{what}: the update's switch");
+        due_events(w);
+    }
+
     let mut w = World::default();
     due_events(&mut w);
-    w.switch_mode(GameMode::Combat, false);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Explore, "nothing in the call");
-    assert!(mode_changes(&due_events(&mut w)).is_empty());
-    w.tick(1.0);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Combat);
+    w.set_game_mode(GameMode::Combat, false);
+    stands(&mut w, GameMode::Explore, "a base mode asked for");
+    update_enters(&mut w, 1.0, GameMode::Combat, "a base mode asked for");
+
+    let mut w = World::default();
+    due_events(&mut w);
+    w.ask_gui_mode(false);
+    stands(&mut w, GameMode::Explore, "a screen opened");
+    update_enters(&mut w, 1.0, GameMode::Gui, "a screen opened");
+    assert!(w.finish_gui_mode(), "not paused at the enter: the leave unpauses");
+    stands(&mut w, GameMode::Gui, "the last screen closed");
+    update_enters(&mut w, 2.0, GameMode::Explore, "the last screen closed");
+
+    let mut w = World::default();
+    due_events(&mut w);
+    w.ask_loading(crate::gui::mode_effects::LoadKind::GameLoad as i32);
+    stands(&mut w, GameMode::Explore, "a load asked for");
+    update_enters(&mut w, 1.0, GameMode::Loading, "a load asked for");
+    w.set_game_mode(GameMode::Explore, true);
+    w.mark_loading_finished();
+    stands(&mut w, GameMode::Loading, "the load over");
+    update_enters(&mut w, 2.0, GameMode::Explore, "the load over");
+
+    let mut w = World::default();
+    due_events(&mut w);
+    w.load_cutscene("cut".to_owned(), Vec::new());
+    update_enters(&mut w, 1.0, GameMode::Cutscene, "a cut loaded");
+    assert!(w.mark_cutscene_finished());
+    stands(&mut w, GameMode::Cutscene, "the cut's player done");
+    update_enters(&mut w, 2.0, GameMode::Explore, "the cut's player done");
+
+    let mut w = World::default();
+    due_events(&mut w);
+    w.play_movie();
+    stands(&mut w, GameMode::Explore, "a movie asked for");
+    update_enters(&mut w, 1.0, GameMode::Movie, "a movie asked for");
+    w.finish_movie();
+    stands(&mut w, GameMode::Movie, "the movie finished");
+    update_enters(&mut w, 2.0, GameMode::Explore, "the movie finished");
 }
 
 /// Property 2 (0x00641D30): a switch records the mode left and sends the module event 60 with the mode entered and the
@@ -402,7 +447,7 @@ fn a_finished_conversation_is_deleted_by_the_dialogue_modes_leave_at_the_next_up
         w.module(),
         crate::math::Vec3::ZERO,
     );
-    w.switch_mode(GameMode::Dialog, true);
+    w.switch_mode_at_once(GameMode::Dialog, true);
     w.frozen.insert(speaker);
     due_events(&mut w);
     let mut host = Seen {
@@ -433,7 +478,7 @@ fn a_finished_conversation_is_deleted_by_the_dialogue_modes_leave_at_the_next_up
 #[test]
 fn a_mode_the_end_action_asks_for_follows_the_conversation_directly() {
     let mut w = World::default();
-    w.switch_mode(GameMode::Dialog, true);
+    w.switch_mode_at_once(GameMode::Dialog, true);
     due_events(&mut w);
     let mut host = Seen {
         asks: Some(GameMode::Movie),
@@ -469,7 +514,7 @@ fn only_the_dialogue_mode_is_marked_finished() {
 fn a_frame_switches_then_runs_the_client_pass_the_worlds_update_and_the_modes_update() {
     // A dialogue finished: left at the head of the frame, so the passes run this same frame under the mode entered.
     let mut w = World::default();
-    w.switch_mode(GameMode::Dialog, true);
+    w.switch_mode_at_once(GameMode::Dialog, true);
     w.mark_dialogue_finished();
     let mut host = Seen::default();
     w.game_mode_controller_update(&mut host, 0.016);
@@ -480,7 +525,7 @@ fn a_frame_switches_then_runs_the_client_pass_the_worlds_update_and_the_modes_up
 
     // A dialogue not finished runs the world too, then its own update.
     let mut w = World::default();
-    w.switch_mode(GameMode::Dialog, true);
+    w.switch_mode_at_once(GameMode::Dialog, true);
     let mut host = Seen::default();
     w.game_mode_controller_update(&mut host, 0.016);
     assert_eq!(host.calls, ["client pass", "update objects", "dialogue update"]);

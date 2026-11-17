@@ -80,7 +80,8 @@ pub fn spawn_area(
         paragon_core::game::party::membership::adopt_party(&mut world.0, area_object);
         // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
         // (savegame::end_loading).
-        world.0.begin_loading(2);
+        world.0.ask_loading(2);
+        world.0.switch_mode_now();
         // The save's load worker ends by setting the loading mode's LOD gate (`GameModeLoading::Worker` 0x006C65C6).
         world.0.set_loading_lod();
     }
