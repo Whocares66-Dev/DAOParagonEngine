@@ -79,7 +79,7 @@ pub fn frame_update_split_blend(
     world: Res<crate::scripting::ScriptWorld>,
     mut blend: ResMut<SplitBlend>,
 ) {
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     let orbit_zoom = (game.is_on() && mode.is_explore_or_combat()).then(|| game.rig.zoom());
     if let Some(value) = paragon_core::rendering::scene_camera::frame_update_split_blend(mode, orbit_zoom)
         && blend.0 != value
@@ -443,8 +443,8 @@ mod tests {
         app.world_mut()
             .resource_mut::<crate::scripting::ScriptWorld>()
             .0
-            .interface
-            .game_mode = mode;
+            .game_mode_controller
+            .set_mode_for_test(mode);
         let mut game = app.world_mut().resource_mut::<crate::camera::GameCamera>();
         game.set_on(on);
         game.rig.clear_behaviours();

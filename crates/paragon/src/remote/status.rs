@@ -24,7 +24,7 @@ fn status_of(world: &World, loading: bool) -> Value {
         .map(|a| a.tag.clone());
     let talking = world.resource::<Dialogue>().is_playing();
     // sf-creatures: the scripts' game mode (GM_*: 2 GM_DEAD once the party is dead).
-    let mode = world.resource::<ScriptWorld>().0.interface.game_mode as i32;
+    let mode = world.resource::<ScriptWorld>().0.game_mode_controller.mode() as i32;
     // A conversation's participants, whose update stops (World.frozen).
     let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
     frozen.sort_unstable();

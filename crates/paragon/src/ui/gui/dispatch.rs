@@ -151,7 +151,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         // (`screen_pause`). The top is told it is closing (its `FinishScene`, where a level-up sends its end) before it is
         // taken away.
         if message == "GUI.HideFullScreenGUI" {
-            tree.handle_message_hide_full_screen_gui_message(&mut world.0.interface, true);
+            tree.handle_message_hide_full_screen_gui_message(&mut world.0, true);
         } else if tree.any_screen() {
             tree.closing = true;
         }
@@ -254,7 +254,7 @@ pub(super) fn actions(
             // In the GUI mode the order has gone to the base mode (above); core's `handle_message_perform_ability_message_gui`
             // (0x00718110) asks that mode's `IsInTargetingMode` (slot 0x64 of the explore mode's vtable 0x00B16374,
             // 0x00B163D8 → 0x0070B4E0) and, where it aims, selects the screens' character and has the screens hidden.
-            if world.0.interface.game_mode == paragon_core::gui::GameMode::Gui {
+            if world.0.game_mode_controller.mode() == paragon_core::gui::GameMode::Gui {
                 let selected_char = tree.0.lock().unwrap().selected_char;
                 let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
                     &mut paragon_core::scripting::commands::Functions::new(&mut world.0),

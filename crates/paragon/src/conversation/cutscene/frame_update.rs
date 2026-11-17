@@ -126,7 +126,7 @@ pub(super) fn update(
     if let Some(plays) = paragon_core::conversation::cutscene::cut_player::update_cut_movie(
         &playing.cut.movie,
         &mut playing.ending,
-        &mut world.0.interface,
+        &mut world.0,
     ) {
         if plays {
             info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);

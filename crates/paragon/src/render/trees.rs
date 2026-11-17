@@ -1055,9 +1055,9 @@ fn apply_tree_camera(
         Projection::Perspective(p) => Some(p.fov),
         _ => None,
     };
-    let mode = world
-        .as_ref()
-        .map_or(paragon_core::gui::GameMode::Invalid, |w| w.0.interface.game_mode);
+    let mode = world.as_ref().map_or(paragon_core::gui::GameMode::Invalid, |w| {
+        w.0.game_mode_controller.mode()
+    });
     factor.set_camera_and_lod_factor(fov, mode);
 }
 

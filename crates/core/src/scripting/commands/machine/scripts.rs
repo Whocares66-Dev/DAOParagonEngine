@@ -36,9 +36,10 @@ impl Functions<'_> {
             String::new()
         };
         let caller = m.caller;
+        let mode = self.world.game_mode_controller.mode();
         self.world
             .interface
-            .request_target(caller, target_type, radius, event, receiver, text);
+            .request_target(mode, caller, target_type, radius, event, receiver, text);
         Ok(())
     }
 

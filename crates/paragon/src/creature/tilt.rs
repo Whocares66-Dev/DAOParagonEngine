@@ -162,7 +162,7 @@ fn tilt(
     let (Some(install), Some(ground), Some(world)) = (install, ground, world) else {
         return;
     };
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     let data = InstallData::new(&install.0, None);
     let mut state_of = |row: i32| {
         *states

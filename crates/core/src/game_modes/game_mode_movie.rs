@@ -37,9 +37,13 @@ mod finish_movie_tests {
     /// heard.
     fn in_movie() -> World {
         let mut w = World::default();
-        w.interface.play_movie();
+        w.play_movie();
         w.tick(1.0);
-        assert_eq!(w.interface.game_mode, GameMode::Movie, "fixture: the movie mode");
+        assert_eq!(
+            w.game_mode_controller.mode(),
+            GameMode::Movie,
+            "fixture: the movie mode"
+        );
         w.interface.sounds.clear();
         w
     }
@@ -62,11 +66,15 @@ mod finish_movie_tests {
         let mut w = in_movie();
         w.switch_mode(GameMode::Gui, false);
         w.tick(w.now);
-        assert_eq!(w.interface.game_mode, GameMode::Movie, "+0x84 set: the request waits");
+        assert_eq!(
+            w.game_mode_controller.mode(),
+            GameMode::Movie,
+            "+0x84 set: the request waits"
+        );
         w.finish_movie();
         assert!(!w.interface.movie.active);
         w.tick(w.now);
-        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
     }
 
     /// `GameModeMovie::Finish` (0x006DC040), queue empty, +0x98 set: the flag cleared (0x006DC102) and `ReturnToStartMenu(0)`
@@ -82,17 +90,17 @@ mod finish_movie_tests {
         assert!(!w.paused());
         assert_eq!(w.interface.pregame_scene, -1);
         assert_eq!(
-            w.interface.game_mode,
+            w.game_mode_controller.mode(),
             GameMode::Movie,
             "filed, not switched (0x005DD51F)"
         );
-        assert_eq!(w.interface.mode_requests.len(), 1);
-        assert_eq!(w.interface.mode_requests[0].mode, GameMode::Pregame);
-        assert!(!w.interface.mode_requests[0].force);
+        assert_eq!(w.game_mode_controller.requests().len(), 1);
+        assert_eq!(w.game_mode_controller.requests()[0].mode, GameMode::Pregame);
+        assert!(!w.game_mode_controller.requests()[0].force);
         w.finish_movie();
-        assert_eq!(w.interface.mode_requests.len(), 1, "+0x98 cleared: asked once");
+        assert_eq!(w.game_mode_controller.requests().len(), 1, "+0x98 cleared: asked once");
         w.tick(w.now);
-        assert_eq!(w.interface.game_mode, GameMode::Pregame);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame);
     }
 
     /// `GameModeMovie::Finish` (0x006DC040), queue empty, +0x98 clear (the JZ at 0x006DC100): no start menu, but the ducking
@@ -102,7 +110,7 @@ mod finish_movie_tests {
         let mut w = in_movie();
         w.set_paused(true);
         w.finish_movie();
-        assert!(w.interface.mode_requests.is_empty());
+        assert!(w.game_mode_controller.requests().is_empty());
         assert!(w.paused(), "ReturnToStartMenu's unpause not run");
         assert_eq!(w.interface.sounds, [stop_on_movie()]);
         assert!(!w.interface.movie.active);

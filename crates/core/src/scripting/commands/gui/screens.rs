@@ -30,7 +30,7 @@ impl Functions<'_> {
         // still answers the old mode, and requests made in one frame collapse to the last (0x006414A0).
         let mode = m.pop_int()?;
         match GameMode::try_from(mode) {
-            Ok(mode) => self.world.interface.set_game_mode(mode, false), // CALL 0x0065E511
+            Ok(mode) => self.world.set_game_mode(mode, false), // CALL 0x0065E511
             Err(mode) => self.log.push(format!("SetGameMode: no game mode {mode}, dropped")),
         }
         Ok(())
@@ -179,7 +179,7 @@ impl Functions<'_> {
         }
         // Filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0), the OnMovie ducking event played
         // (0x006DC6FD) and the not-finished byte set (0x006DC713): the controller takes the mode at its update.
-        self.world.interface.play_movie(); // CALL 0x0065ED44, ForScript_PlayMovie 0x006DC680
+        self.world.play_movie(); // CALL 0x0065ED44, ForScript_PlayMovie 0x006DC680
         self.log.push(format!("gui: movie {name}"));
         Ok(())
     }
@@ -237,7 +237,7 @@ impl Functions<'_> {
         let captured = m.pop_int()? == 1;
         self.world.interface.captured_on_death = captured;
         // Filed (SHOWDEATHSCREEN's `SetGameMode(2, 0)`, the CALL at 0x00660DB1).
-        self.world.interface.set_game_mode(GameMode::Dead, false); // CALL 0x00660DB1
+        self.world.set_game_mode(GameMode::Dead, false); // CALL 0x00660DB1
         self.log
             .push(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
         Ok(())
@@ -249,7 +249,7 @@ impl Functions<'_> {
         // handler (0x007183A0) only asks SetGameMode(12, 0, 0), with no test of the mode: taken at once from explore,
         // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end (`GameModeController::TakeRequest` 0x00640C60: a mode that is neither a base mode, finished nor interruptible takes no request, 0x00640CAE; a conversation's and a cutscene's modes override neither).
         // Filed here (CALL 0x007183B1); the controller's update takes it, and the host's party picker runs its enter.
-        self.world.interface.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
+        self.world.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
         self.log.push("gui: party picker".into());
         Ok(())
     }
@@ -538,12 +538,12 @@ mod tests {
         let mut w = crate::world::World::default();
         let (ran, _, log) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
-        assert_eq!(w.interface.mode_requests.len(), 1);
-        let request = w.interface.mode_requests.front().unwrap();
+        assert_eq!(w.game_mode_controller.requests().len(), 1);
+        let request = w.game_mode_controller.requests().front().unwrap();
         assert_eq!((request.mode, request.force), (GameMode::PartyPicker, false));
         assert!(request.data.is_none());
         assert!(
-            !w.interface.base_pending,
+            !w.game_mode_controller.base_request_pending(),
             "the picker is no base mode: the base slot is untouched"
         );
         assert_eq!(log, ["gui: party picker"]);
@@ -558,12 +558,16 @@ mod tests {
         for (status, mode) in [(0, GameMode::Explore), (1, GameMode::Explore), (2, GameMode::Combat)] {
             let mut w = crate::world::World::default();
             w.switch_mode(mode, true);
-            w.interface.mode_requests.clear();
+            w.game_mode_controller.clear_requests();
             w.interface.party_picker = status;
             let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
             assert!(ran, "the command does not fail");
             assert_eq!(
-                w.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+                w.game_mode_controller
+                    .requests()
+                    .iter()
+                    .map(|r| r.mode)
+                    .collect::<Vec<_>>(),
                 [GameMode::PartyPicker],
                 "status {status}, mode {mode:?}"
             );
@@ -768,9 +772,13 @@ mod tests {
         let mut w = crate::world::World::default();
         let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
-        assert_eq!(w.interface.game_mode, GameMode::Explore, "filed, not switched");
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore, "filed, not switched");
         w.tick(w.now);
-        assert_eq!(w.interface.game_mode, GameMode::PartyPicker, "the update takes it");
+        assert_eq!(
+            w.game_mode_controller.mode(),
+            GameMode::PartyPicker,
+            "the update takes it"
+        );
     }
 
     /// ShowCraftingGUI (0x00663AB0) sends its skill to `HandleMessage_ShowCraftingGUIMessage` (0x0060B300), which makes it
@@ -880,10 +888,10 @@ mod tests {
                 .0
                 .is_err()
         );
-        assert!(!w.interface.base_pending);
-        assert!(w.interface.mode_requests.is_empty());
+        assert!(!w.game_mode_controller.base_request_pending());
+        assert!(w.game_mode_controller.requests().is_empty());
         w.tick(1.0);
-        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
     }
 
     /// `SetGameMode(mode, 0, 0)` (CALL 0x006414A0 at 0x0065E511): filed unforced, with no data, and nothing switched in the
@@ -898,13 +906,17 @@ mod tests {
                 .0
                 .is_ok()
         );
-        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
         assert_eq!(
-            (w.interface.base_mode, w.interface.base_force, w.interface.base_pending),
+            (
+                w.game_mode_controller.base_request_mode(),
+                w.game_mode_controller.base_request_force(),
+                w.game_mode_controller.base_request_pending()
+            ),
             (GameMode::Combat, false, true)
         );
         w.tick(1.0);
-        assert_eq!(w.interface.game_mode, GameMode::Combat);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Combat);
 
         let mut w = crate::world::World::default();
         assert!(
@@ -912,8 +924,8 @@ mod tests {
                 .0
                 .is_ok()
         );
-        assert_eq!(w.interface.game_mode, GameMode::Explore);
-        let request = w.interface.mode_requests.front().expect("the request filed");
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
+        let request = w.game_mode_controller.requests().front().expect("the request filed");
         assert_eq!((request.mode, request.force), (GameMode::PartyPicker, false));
         assert!(request.data.is_none());
     }
@@ -969,15 +981,15 @@ mod tests {
         use crate::gui::GameMode;
         use crate::scripting::commands::names::PLAY_MOVIE;
         let mut w = crate::world::World::default();
-        let before = w.interface.game_mode;
+        let before = w.game_mode_controller.mode();
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("Intro.bik".into())]);
         assert!(result.is_ok());
         assert_eq!(w.interface.movies, ["Intro.bik"]);
-        assert_eq!(w.interface.game_mode, before);
-        assert!(w.interface.mode_request_waiting());
+        assert_eq!(w.game_mode_controller.mode(), before);
+        assert!(w.game_mode_controller.request_waiting());
         assert!(w.interface.movie.active);
         w.tick(1.0);
-        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
     }
 
     /// An empty name queues nothing (`JBE` at 0x006DC6B7) but still files mode 10 (0x006DC6D0).
@@ -989,9 +1001,9 @@ mod tests {
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("".into())]);
         assert!(result.is_ok());
         assert!(w.interface.movies.is_empty());
-        assert!(w.interface.mode_request_waiting());
+        assert!(w.game_mode_controller.request_waiting());
         w.tick(1.0);
-        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
     }
 
     /// `GameModeMovie::QueueMovie` (0x006DC660): each name is appended behind the ones before (push_back, 0x006DC674), exactly
@@ -1059,7 +1071,7 @@ mod tests {
         assert!(result.is_ok());
         assert!(w.interface.movie.active);
         w.tick(1.0);
-        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
         assert!(w.interface.movie.active, "still playing: only Finish clears it");
         w.interface.movie.finish();
         assert!(!w.interface.movie.active);
@@ -1078,18 +1090,18 @@ mod tests {
             event: "earlier".into(),
         };
         w.interface.sounds = vec![earlier.clone()];
-        let before = w.interface.game_mode;
-        w.interface.play_movie();
+        let before = w.game_mode_controller.mode();
+        w.play_movie();
         assert!(w.interface.movies.is_empty());
-        assert!(w.interface.mode_request_waiting());
-        assert_eq!(w.interface.game_mode, before, "filed, not switched");
+        assert!(w.game_mode_controller.request_waiting());
+        assert_eq!(w.game_mode_controller.mode(), before, "filed, not switched");
         assert_eq!(
             w.interface.sounds,
             [earlier, SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)]
         );
         assert!(w.interface.movie.active);
         w.tick(1.0);
-        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
     }
 
     /// `XOR EAX,EAX` at 0x0065ED68: 0, nothing pushed, the cell beneath the name untouched.

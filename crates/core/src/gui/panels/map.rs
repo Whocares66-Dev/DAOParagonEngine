@@ -702,7 +702,7 @@ pub fn travel(t: &mut Tree, world: &mut World, leg: &mut Leg, area: &mut u32, lo
 /// `leg` and `area` are the poll's own between frames (the leg without the movie, the party's area last seen); what the
 /// host's log is told goes to `log`.
 pub fn travel_with(t: &mut Tree, f: &mut Functions<'_>, leg: &mut Leg, area: &mut u32, log: &mut Vec<String>) {
-    let mode = f.world.interface.game_mode;
+    let mode = f.world.game_mode_controller.mode();
     if t.map_movie {
         // An area load under way: the loading mode, or its load events still to run (a cutscene its scripts start can take the
         // mode from it, and a transition can be made and loaded within a frame: the party's area has changed).
@@ -844,7 +844,7 @@ mod area_transition_tests {
             trails: Vec::new(),
         }]);
         w.interface.world_map.primary = w.interface.world_map.map_tagged("wm_a").unwrap();
-        w.interface.game_mode = GameMode::Gui;
+        w.game_mode_controller.set_mode_for_test(GameMode::Gui);
         let (camp, lot) = (w.by_tag("p_camp", 0).unwrap(), w.by_tag("p_lot", 0).unwrap());
         (w, camp, lot)
     }
@@ -895,7 +895,7 @@ mod area_transition_tests {
     fn area_transition_0x007180e0_travels_only_in_gui_mode() {
         for mode in [GameMode::Explore, GameMode::Combat, GameMode::Dead] {
             let (mut w, ..) = world();
-            w.interface.game_mode = mode;
+            w.game_mode_controller.set_mode_for_test(mode);
             let (mut t, mut log) = (Tree::default(), Vec::new());
             message("GameModeController.AreaTransition camp 1", &mut t, &mut w, &mut log);
             assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID, "{mode:?}");
@@ -1707,7 +1707,7 @@ mod tests {
             ..Default::default()
         };
         let mut w = World::default();
-        w.interface.game_mode = GameMode::Loading;
+        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
         (t, w)
     }
 
@@ -1725,7 +1725,7 @@ mod tests {
         poll_travel(&mut t, &mut w);
         assert!(!t.closing, "still loading: the scene stays");
         assert_eq!(t.map_leg, Leg::Loading);
-        w.interface.game_mode = GameMode::Explore;
+        w.enter_mode(GameMode::Explore);
         poll_travel(&mut t, &mut w);
         assert!(t.closing);
         assert_eq!(t.map_leg, Leg::None);
@@ -1736,11 +1736,11 @@ mod tests {
     #[test]
     fn game_mode_loading_leave_0x006c5a00_with_no_scene_kept_closes_nothing() {
         let (mut t, mut w) = loading_leg(Screen::WorldMap, Leg::None);
-        w.interface.game_mode = GameMode::Explore;
+        w.enter_mode(GameMode::Explore);
         poll_travel(&mut t, &mut w);
         assert!(!t.closing);
         let (mut t, mut w) = loading_leg(Screen::None, Leg::Loading);
-        w.interface.game_mode = GameMode::Explore;
+        w.enter_mode(GameMode::Explore);
         poll_travel(&mut t, &mut w);
         assert!(!t.closing);
         assert_eq!(t.map_leg, Leg::None, "the leg's load is over all the same");

@@ -173,7 +173,7 @@ pub(super) fn walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, up
     // personal spaces ahead (`CCCreature::PersonalSpace` 0x006A21A0, slot 0x9C) is inside it is held, state 4 with a timer of
     // 0x7FFFFFFF, and listed for the mode's leave.
     let w = host.parts().1;
-    if cx.f.world.interface.game_mode == crate::gui::GameMode::Dialog && w.path.get(w.next).is_some() {
+    if cx.f.world.game_mode_controller.mode() == crate::gui::GameMode::Dialog && w.path.get(w.next).is_some() {
         let appearance = cx.f.world.get(object).map_or(0, |o| o.appearance);
         let space = crate::game::combat::attack::reach::per_space_of(cx.ctx.data, appearance);
         let forward = host.forward();

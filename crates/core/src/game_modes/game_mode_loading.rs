@@ -20,7 +20,7 @@ impl World {
         self.set_load_kind(kind);
         // The host's load is made at once, whatever the mode, and what waited on a cut goes with it; the engine's request for
         // 9 would wait for a cut's end on the stack like any other (`Self::switch_mode`), which no host load here does.
-        self.interface.mode_requests.clear();
+        self.game_mode_controller.clear_requests();
         self.conversation = None;
         self.conversation_taken = false;
         self.cutscenes_asked.clear();
@@ -85,7 +85,7 @@ impl World {
     /// `GetLoadKind`, read at 0x006C5AA1 before the kind is cleared) and the code
     /// ([`crate::interface::mode_effects::fail_load`]); the code is stored as the state's error (0x006C5B3D); the kind is set
     /// to 0 through slot +0x38 (`SetLoadKind` at 0x006C5B49), which ends the load, so the controller's next update takes
-    /// what waits ([`crate::gui::Interface::takes_request_now`]); and GM_PREGAME (8) is filed unforced (`SetGameMode(8, 0, data)`
+    /// what waits ([`crate::gui::World::takes_request_now`]); and GM_PREGAME (8) is filed unforced (`SetGameMode(8, 0, data)`
     /// at 0x006C5BD5) with a `GameModePregameData` of scene -1 (0x006C5BC0) and the box, or none where no string applies
     /// (0x006C5BC3), which the pregame mode shows as it is entered ([`crate::gui::Interface::pregame_popup`]). Nothing switches in
     /// the call. Answers the failure, whose reason the exe only assigns to a local string it then destroys (0x006C5B22,
@@ -101,7 +101,7 @@ impl World {
         self.set_load_kind(0); // slot +0x38 with 0, the CALL at 0x006C5B49
         self.interface.pregame_scene = -1; // the data's +4, 0x006C5BC0
         self.interface.pregame_popup = failure.popup(); // the data's +8, 0x006C5BC3
-        self.interface.set_game_mode(GameMode::Pregame, false); // CALL 0x005D5E90 at 0x006C5BD5
+        self.set_game_mode(GameMode::Pregame, false); // CALL 0x005D5E90 at 0x006C5BD5
         failure
     }
 
@@ -169,7 +169,7 @@ impl World {
     /// Answers whether `BeginFade`'s camera work is due ([`Self::set_load_kind`]).
     pub fn begin_area_load_steps(&mut self) -> bool {
         use crate::gui::mode_effects::LoadKind;
-        self.interface.game_mode == GameMode::Loading && self.set_load_kind(LoadKind::AreaLoadSteps as i32)
+        self.game_mode_controller.mode() == GameMode::Loading && self.set_load_kind(LoadKind::AreaLoadSteps as i32)
     }
 
     /// The loading mode's LOD gate set (`GameModeLoading` +0x14B := 1): by the load's worker (0x006C65C6), by the light loading
@@ -182,8 +182,8 @@ impl World {
     /// Whether the current mode's frame tail runs `LodManager::Update` ([`GameMode::should_update_lod`]), the loading mode's
     /// gate being [`Interface::loading_lod`].
     pub fn should_update_lod(&self, movie_playing: bool) -> bool {
-        self.interface
-            .game_mode
+        self.game_mode_controller
+            .mode()
             .should_update_lod(movie_playing, self.interface.loading_lod)
     }
 }
@@ -205,7 +205,7 @@ mod tests {
     fn loading(kind: i32) -> World {
         let mut w = World::default();
         w.begin_loading(kind);
-        assert_eq!(w.interface.game_mode, GameMode::Loading);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
         assert_eq!(
             w.interface.loading.active,
             kind != crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32
@@ -257,7 +257,7 @@ mod tests {
         );
         assert_eq!(w.interface.loading_error, FAIL_NO_IFO);
         assert!(w.interface.loading.active);
-        assert_eq!(w.interface.game_mode, GameMode::Loading);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
         // An empty area changes nothing either: the error is tested first.
         assert!(w.update_area_transition("", |_| true).is_none());
         assert_eq!(w.interface.loading_error, FAIL_NO_IFO);
@@ -455,10 +455,10 @@ mod tests {
     fn fail_load_0x006c5a60_files_pregame_unforced_and_switches_nothing() {
         let mut w = loading(2);
         w.fail_load(FAIL_BAD_SAVE);
-        assert_eq!(w.interface.game_mode, GameMode::Loading, "filed, not switched");
-        assert_eq!(w.interface.mode_requests.len(), 1);
-        assert_eq!(w.interface.mode_requests[0].mode, GameMode::Pregame);
-        assert!(!w.interface.mode_requests[0].force);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Loading, "filed, not switched");
+        assert_eq!(w.game_mode_controller.requests().len(), 1);
+        assert_eq!(w.game_mode_controller.requests()[0].mode, GameMode::Pregame);
+        assert!(!w.game_mode_controller.requests()[0].force);
         assert!(w.interface.popups.is_empty(), "the box is the pregame mode's to show");
     }
 
@@ -504,8 +504,8 @@ mod tests {
         let mut w = loading(2);
         w.fail_load(FAIL_BAD_SAVE);
         w.tick(w.now);
-        assert_eq!(w.interface.game_mode, GameMode::Pregame);
-        assert_eq!(w.interface.previous_game_mode, GameMode::Loading);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame);
+        assert_eq!(w.game_mode_controller.previous_mode(), GameMode::Loading);
         let [popup] = w.interface.popups.as_slice() else {
             panic!("one box shown");
         };
@@ -517,7 +517,7 @@ mod tests {
         let mut w = loading(3);
         w.fail_load(FAIL_NO_IFO);
         w.tick(w.now);
-        assert_eq!(w.interface.game_mode, GameMode::Pregame);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame);
         assert!(w.interface.popups.is_empty());
     }
 
@@ -686,15 +686,19 @@ mod tests {
     #[test]
     fn fail_load_0x006c5a60_requests_wait_until_the_load_fails() {
         let mut w = loading(2);
-        w.interface.set_game_mode(GameMode::Movie, false);
+        w.set_game_mode(GameMode::Movie, false);
         w.tick(w.now);
         assert_eq!(
-            w.interface.game_mode,
+            w.game_mode_controller.mode(),
             GameMode::Loading,
             "the load under way takes none"
         );
         w.fail_load(FAIL_NO_IFO);
         w.tick(w.now);
-        assert_eq!(w.interface.game_mode, GameMode::Movie, "the older request first");
+        assert_eq!(
+            w.game_mode_controller.mode(),
+            GameMode::Movie,
+            "the older request first"
+        );
     }
 }

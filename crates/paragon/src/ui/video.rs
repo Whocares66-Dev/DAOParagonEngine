@@ -358,7 +358,7 @@ fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Mo
 /// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved (Paragon's own file:
 /// `ui::options::commit`), so the next run's movies can be skipped.
 fn end_first_run(world: Res<ScriptWorld>, mut movies: ResMut<Movies>, mut mode: Local<Option<GameMode>>) {
-    let now = world.0.interface.game_mode;
+    let now = world.0.game_mode_controller.mode();
     let entered = now == GameMode::Pregame && *mode != Some(now);
     *mode = Some(now);
     if !entered {
@@ -408,7 +408,7 @@ fn start_with(world: &mut World, names: Vec<String>) {
     // The list's end goes to the start menu, once (`GameModeMovie` +0x98, set by `PlayStartupMovies` 0x006DC730).
     script.0.interface.movie.return_to_start_menu = true;
     // Filed as ForScript_PlayMovie files it for PlayStartupMovies (the CALL at 0x006DC835 to 0x006DC680).
-    script.0.interface.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
+    script.0.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
 }
 
 /// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).
@@ -499,7 +499,7 @@ fn play(
     }
     // A script's movie plays only in its mode (`GameModeMovie::Update` 0x006DC200 pops the queue): one asked under a cut or a
     // conversation waits for the mode, which waits on the controller's stack.
-    let movie_mode = world.0.interface.game_mode == GameMode::Movie;
+    let movie_mode = world.0.game_mode_controller.mode() == GameMode::Movie;
     while movies.active.is_none() {
         if movies
             .queue
@@ -896,16 +896,20 @@ mod start_tests {
     fn no_list_goes_to_the_start_menu_unpaused() {
         let mut app = app();
         app.world_mut().resource_mut::<ScriptWorld>().0.set_paused(true);
-        let before = app.world().resource::<ScriptWorld>().0.interface.game_mode;
+        let before = app.world().resource::<ScriptWorld>().0.game_mode_controller.mode();
         start_with(app.world_mut(), Vec::new());
         {
             let world = &app.world().resource::<ScriptWorld>().0;
             assert!(!world.paused(), "unpaused before the request");
             assert_eq!(world.interface.pregame_scene, -1);
-            assert_eq!(world.interface.game_mode, before, "filed, not switched (0x005DD51F)");
-            assert_eq!(world.interface.mode_requests.len(), 1);
-            assert_eq!(world.interface.mode_requests[0].mode, GameMode::Pregame);
-            assert!(!world.interface.mode_requests[0].force);
+            assert_eq!(
+                world.game_mode_controller.mode(),
+                before,
+                "filed, not switched (0x005DD51F)"
+            );
+            assert_eq!(world.game_mode_controller.requests().len(), 1);
+            assert_eq!(world.game_mode_controller.requests()[0].mode, GameMode::Pregame);
+            assert!(!world.game_mode_controller.requests()[0].force);
             assert!(!world.interface.movie.active);
         }
         assert!(app.world().resource::<Movies>().queue.is_empty());
@@ -920,7 +924,7 @@ mod start_tests {
         // The controller's update takes it (0x00641F9A).
         app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.0);
         let world = &app.world().resource::<ScriptWorld>().0;
-        assert_eq!(world.interface.game_mode, GameMode::Pregame);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
         assert!(!world.paused());
     }
 
@@ -936,16 +940,20 @@ mod start_tests {
         {
             let world = &app.world().resource::<ScriptWorld>().0;
             assert!(
-                world.interface.mode_requests.iter().all(|r| r.mode == GameMode::Movie),
+                world
+                    .game_mode_controller
+                    .requests()
+                    .iter()
+                    .all(|r| r.mode == GameMode::Movie),
                 "PlayStartupMovies answering true skips ReturnToStartMenu (JNZ 0x005DD5E4)"
             );
-            assert_eq!(world.interface.mode_requests.len(), 1);
+            assert_eq!(world.game_mode_controller.requests().len(), 1);
             assert!(world.interface.movie.active, "+0x84 set (0x006DC713)");
         }
         // Filed (0x006DC6D0); the controller's update takes it (0x00641F9A).
         app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.0);
         assert_eq!(
-            app.world().resource::<ScriptWorld>().0.interface.game_mode,
+            app.world().resource::<ScriptWorld>().0.game_mode_controller.mode(),
             GameMode::Movie
         );
         let movies = app.world().resource::<Movies>();

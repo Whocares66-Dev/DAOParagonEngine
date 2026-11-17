@@ -105,7 +105,7 @@ pub(super) fn update_camera(
         game.controller.set_script_zoom(zoom);
     }
     let world = &world.0;
-    let explore = world.interface.game_mode.is_explore_or_combat();
+    let explore = world.game_mode_controller.mode().is_explore_or_combat();
     // The orbit: the look button held and latched (controls.rs); the window's cursor is hidden and held only for it
     // (`ReadInput` calls PlatformWin32's slot 13 in the look button's branch alone, 0x007EDFFB). The camera's mouse inputs
     // are allowed by the explore and combat modes' groups alone (CameraControlMode 14 and CameraPanMode 16).
@@ -315,7 +315,7 @@ pub(super) fn switch_mode(
     world.0.interface.rig_cleared = false;
     let game = &mut *game;
     game.rig.clear_behaviours();
-    if world.0.interface.game_mode.is_explore_or_combat() {
+    if world.0.game_mode_controller.mode().is_explore_or_combat() {
         let target = walkers.single().ok().map(|at| at.translation.core());
         game.controller
             .sync_zoom_to_scene(&mut game.rig, cutoff.rooms(), target);
@@ -362,7 +362,7 @@ mod tests {
     fn paused_app(start: Instant) -> App {
         let mut app = App::new();
         let mut world = crate::scripting::ScriptWorld::default();
-        world.0.interface.game_mode = GameMode::Explore;
+        world.0.game_mode_controller.set_mode_for_test(GameMode::Explore);
         let mut game = GameCamera::default();
         game.set_on(true);
         app.insert_resource(world)

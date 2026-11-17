@@ -669,7 +669,7 @@ pub fn arm_ambient_dialog(
 /// mode's slot 11, +0x2C, `IsFinished` 0x00561A60 reading its +0x2BC; Paragon leaves the mode as it finishes, so a mode
 /// still 4 is unfinished), and `GameModeDialog::IsParticipant` (0x0068CC30, [`World::is_participant`]) names the speaker.
 pub fn speaker_in_dialogue(world: &World, speaker: u32) -> bool {
-    world.interface.game_mode == crate::gui::GameMode::Dialog && world.is_participant(speaker)
+    world.game_mode_controller.mode() == crate::gui::GameMode::Dialog && world.is_participant(speaker)
 }
 
 /// Whether the controlled creature is within a bark's range of its speaker, in its area (Arm 0x006FF190 at 0x006FF3CD:
@@ -7351,7 +7351,7 @@ mod tests {
     fn arm_0x006ff190_refuses_a_participant_of_the_running_dialogue() {
         let (mut w, area) = arm_world();
         let speaker = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(1.0, 0.0, 0.0));
-        w.interface.game_mode = crate::gui::GameMode::Dialog;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Dialog);
         w.frozen.insert(speaker);
         let in_dialogue = speaker_in_dialogue(&w, speaker);
         assert!(in_dialogue);
@@ -7370,11 +7370,11 @@ mod tests {
         let listed = w.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
         let stranger = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
         w.frozen.insert(listed);
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.enter_mode(crate::gui::GameMode::Explore);
         assert!(!speaker_in_dialogue(&w, listed), "explore");
-        w.interface.game_mode = crate::gui::GameMode::Cutscene;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Cutscene);
         assert!(!speaker_in_dialogue(&w, listed), "a cutscene");
-        w.interface.game_mode = crate::gui::GameMode::Dialog;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Dialog);
         assert!(!speaker_in_dialogue(&w, stranger));
         assert!(speaker_in_dialogue(&w, listed));
         let older = [arm_bark(stranger, &[], 0.0)];
@@ -7975,7 +7975,7 @@ mod conversation_tests {
     fn game_mode_loading_should_update_lod_is_the_gate_a_load_step_sets() {
         let mut w = World::default();
         w.begin_loading(7);
-        assert_eq!(w.interface.game_mode, GameMode::Loading);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
         assert!(
             !w.should_update_lod(false),
             "the enter clears the gate: no LOD pass early in a load"

@@ -177,6 +177,9 @@ pub struct World {
     /// What the interface, the options and the game's meta functions keep (gui.rs): the
     /// game mode, the world map, map pins, level-up flags, achievements, ...
     pub interface: crate::gui::Interface,
+    /// The game mode controller (`CClientExoApp`'s, made at 0x005DC030): the current mode, the base request and the
+    /// queue of requests (game_modes/game_mode_controller.rs).
+    pub game_mode_controller: crate::game_modes::game_mode_controller::GameModeController,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
     pub melee: crate::game::combat::melee_ring::Rings,
     /// The area's script triggers and their outlines in x and y, as the host read them from its layout (the area's +0x1C0
@@ -589,6 +592,7 @@ impl Default for World {
             hostile: HashMap::new(),
             declared_vars: HashMap::new(),
             interface: Default::default(),
+            game_mode_controller: Default::default(),
             melee: Default::default(),
             triggers: Vec::new(),
             path_blockers: HashMap::new(),
@@ -856,7 +860,7 @@ mod tests {
         };
         let entries = w.interface.mode_entries;
         w.switch_mode(GameMode::Loading, true);
-        assert_eq!(w.interface.game_mode, GameMode::Loading);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
         assert!(w.band_pass_due, "the base enter asks the band pass");
         assert_eq!(w.interface.mode_entries, entries.wrapping_add(1));
 
@@ -882,14 +886,14 @@ mod tests {
         assert!(w.band_pass_due);
         w.band_pass_due = false;
         w.switch_mode(GameMode::Combat, true);
-        assert_eq!(w.interface.game_mode, GameMode::Combat);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Combat);
         assert!(w.band_pass_due, "the same mode forced again is entered again");
         // A switch to no mode enters none (0x00641E50), so asks none.
         w.switch_mode(GameMode::Dialog, true);
-        w.interface.set_game_mode(GameMode::Invalid, false);
+        w.set_game_mode(GameMode::Invalid, false);
         w.band_pass_due = false;
         w.leave_dialogue();
-        assert_eq!(w.interface.game_mode, GameMode::Invalid);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Invalid);
         assert!(!w.band_pass_due);
     }
 }

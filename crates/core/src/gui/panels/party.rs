@@ -555,7 +555,7 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
     // the explore mode's and GameModeGUI's handler 0x007183A0), the same message ShowPartyPickerGUI sends (0x006635E0), so the
     // same request. The handler tests no status.
     if matches!(name, "ShowPartyPicker" | "ShowPartyPickerMessage") {
-        world.interface.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
+        world.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
         return true;
     }
     let status = world.interface.party_picker;

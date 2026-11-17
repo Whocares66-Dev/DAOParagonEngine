@@ -125,7 +125,7 @@ pub fn creature_can_glow(
     creature == crate::game::party::selection::controlled(world)
         || crate::gui::explore_actions::is_hostile(world, creature)
         || crate::game::party::membership::in_party(world, creature)
-        || world.interface.game_mode != crate::gui::GameMode::Combat
+        || world.game_mode_controller.mode() != crate::gui::GameMode::Combat
         || o.state.get("combat_state").copied().unwrap_or(0) != 0
 }
 
@@ -358,7 +358,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.set_dead_for_test(c, false);
         w.get_mut(c).unwrap().shown_in_room = true;
-        w.interface.game_mode = crate::gui::GameMode::Combat;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Combat);
         (w, c)
     }
 
@@ -376,7 +376,7 @@ mod tests {
         o.state.insert(crate::game::combat::perception::IS_HOSTILE, 1);
         o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
         o.state.insert("combat_state", 1);
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
     }
 
     /// 0x006AD203-0x006AD20D: `CCObject::CanGlow` (0x00695640) false answers false at once, whatever else holds: not shown
@@ -420,7 +420,7 @@ mod tests {
     /// active and interactive (+0x42C), outside combat.
     fn hover_world() -> (World, u32, u32) {
         let (mut w, c) = glow_world();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         for id in [c, p] {
             let o = w.get_mut(id).unwrap();
@@ -663,7 +663,7 @@ mod tests {
             crate::gui::GameMode::Dialog,
             crate::gui::GameMode::Cutscene,
         ] {
-            w.interface.game_mode = mode;
+            w.game_mode_controller.set_mode_for_test(mode);
             assert!(creature_can_glow(&w, None, c), "{mode:?}");
         }
     }

@@ -128,7 +128,7 @@ pub(super) fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         let mut script = world.resource_mut::<ScriptWorld>();
         script.0.interface.movies.push(name.to_owned());
         // Filed as PlayMovie files it (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0).
-        script.0.interface.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
+        script.0.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
     }
     let mut movies = world.resource_mut::<crate::ui::video::Movies>();
     if param(&params, "skip").and_then(Value::as_bool) == Some(true) {

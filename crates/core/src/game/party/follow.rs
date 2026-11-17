@@ -805,7 +805,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     }
     // `ResetCatchUp` (0x00760C60), after the leader's tests and before the mode's (0x00760E2E).
     reset_catch_up(f.world);
-    if !f.world.interface.game_mode.is_explore_or_combat() || f.world.party_state.hold {
+    if !f.world.game_mode_controller.mode().is_explore_or_combat() || f.world.party_state.hold {
         return;
     }
     let mut followers = members_in_order(f.world);
@@ -1958,7 +1958,7 @@ mod tests {
         let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::new(3.0, 0.0, 0.0));
         w.party_state.catch_up.insert(f[0], 2.0);
         w.party_state.catch_up.insert(stranger, 2.0);
-        w.interface.game_mode = GameMode::Dialog;
+        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
         follow_update(&mut Functions::new(&mut w), None);
         assert!(!w.party_state.catch_up.contains_key(&f[0]));
         assert_eq!(w.party_state.catch_up.get(&stranger), Some(&2.0));
@@ -3145,7 +3145,7 @@ mod tests {
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
         let (mut w, f) = party(1, far);
-        w.interface.game_mode = GameMode::Dialog;
+        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
         // Fighting (combat state), or on a player's order, it is left alone while perceived.

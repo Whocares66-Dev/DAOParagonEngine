@@ -564,7 +564,7 @@ impl Functions<'_> {
             // SetStealthEnabled (0x006A2400) and SetGhost (0x006BBFC0) act on a change of the stored int alone, and their
             // hand items' effects follow (effects/hand_items.rs).
             // SetStealthEnabled also takes an unchanged value through while the game mode is 9, loading (0x006A244C).
-            let loading = command == SET_STEALTH_ENABLED && self.world.interface.game_mode == GameMode::Loading;
+            let loading = command == SET_STEALTH_ENABLED && self.world.game_mode_controller.mode() == GameMode::Loading;
             let changed = matches!(command, SET_STEALTH_ENABLED | SET_CREATURE_IS_GHOST)
                 && self.world.get(o).is_some_and(|x| {
                     x.kind == ObjectType::Creature

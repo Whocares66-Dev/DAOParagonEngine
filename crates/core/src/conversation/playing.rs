@@ -1677,7 +1677,11 @@ mod tests {
         let player = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
         world.switch_mode(GameMode::Explore, true);
         world.enter_conversation();
-        assert_eq!(world.interface.game_mode, GameMode::Dialog, "entered before the line");
+        assert_eq!(
+            world.game_mode_controller.mode(),
+            GameMode::Dialog,
+            "entered before the line"
+        );
         let mut playing = playing_of(owner, player);
         admit(&mut world, &mut playing.participants, owner);
         admit(&mut world, &mut playing.participants, player);
@@ -1695,7 +1699,7 @@ mod tests {
             "no line was shown, so the mode's conversation never began"
         );
         assert_ne!(
-            world.interface.game_mode,
+            world.game_mode_controller.mode(),
             GameMode::Dialog,
             "finished, so left at the take"
         );

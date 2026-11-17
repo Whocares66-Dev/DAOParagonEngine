@@ -247,7 +247,7 @@ fn list_in(world: &mut World, creature: u32, region: u32, listed: bool) {
 /// +0x5C is 4) for a creature `GameModeDialog::IsParticipant` (0x0068CC30, [`World::is_participant`]) names, the running
 /// conversation's ones (DAOLib dev/PARTY.md: the creature update skips the same ones). It is listed all the same.
 fn enter_withheld(world: &World, creature: u32) -> bool {
-    world.interface.game_mode == GameMode::Dialog && world.is_participant(creature)
+    world.game_mode_controller.mode() == GameMode::Dialog && world.is_participant(creature)
 }
 
 /// ENTER or EXIT to an area of effect's or a trigger's own script (`CCObject` slot 96, 0x00698850; their +0x17C, the
@@ -385,7 +385,7 @@ pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
 /// (+0xBA8, `FindOrAppend` 0x0076B540 at 0x007E65F3) where absent: it counts as inside with no ENTER sent, the join's scan
 /// finding it listed already.
 pub(crate) fn attach_to_object(world: &mut World, aoe: u32, owner: u32) {
-    let loading = world.interface.game_mode == GameMode::Loading;
+    let loading = world.game_mode_controller.mode() == GameMode::Loading;
     if loading
         && let Some(c) = world.get_mut(owner).filter(|c| c.kind == ObjectType::Creature)
         && !c.creature.regions.contains(&aoe)
@@ -1445,7 +1445,7 @@ mod tests {
     #[test]
     fn update_trigger_set_0x006ae100_withholds_an_aoes_enter_in_a_conversation() {
         let (mut w, c, trigger, aoe) = regions_world();
-        w.interface.game_mode = GameMode::Dialog;
+        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
         w.frozen.insert(c);
         enter_regions(&mut w, c, vec![trigger, aoe]);
         assert_eq!(crossings(&mut w), [(trigger, ENTER)]);
@@ -1456,13 +1456,13 @@ mod tests {
     #[test]
     fn update_trigger_set_0x006ae100_stores_nothing_when_nothing_was_raised() {
         let (mut w, c, _, aoe) = regions_world();
-        let mode = w.interface.game_mode;
-        w.interface.game_mode = GameMode::Dialog;
+        let mode = w.game_mode_controller.mode();
+        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
         w.frozen.insert(c);
         enter_regions(&mut w, c, vec![aoe]);
         assert!(crossings(&mut w).is_empty());
         assert!(regions(&w, c).is_empty());
-        w.interface.game_mode = mode;
+        w.game_mode_controller.set_mode_for_test(mode);
         w.frozen.remove(&c);
         enter_regions(&mut w, c, vec![aoe]);
         assert_eq!(crossings(&mut w), [(aoe, ENTER)]);
@@ -2346,7 +2346,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.set_dead_for_test(c, false);
-        w.interface.game_mode = GameMode::Loading;
+        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
         let mut e = aoe_effect(1);
         apply_handler(&mut w, c, &mut e);
         let aoe = e.objects[0];
@@ -3740,7 +3740,7 @@ mod tests {
         let (mut w, area) = scan_world();
         let c = creature_at(&mut w, area, 0.5);
         let aoe = sphere_at(&mut w, area, 0.0, 1.0);
-        w.interface.game_mode = GameMode::Dialog;
+        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
         w.frozen.insert(c);
         scan_area_of_effect(&mut w, aoe, None, None);
         assert!(listed(&w, c, aoe));
@@ -3757,7 +3757,7 @@ mod tests {
         let passed = creature_at(&mut w, area, 5.0);
         let there = creature_at(&mut w, area, 10.0);
         let aoe = sphere_at(&mut w, area, 10.0, 1.0);
-        w.interface.game_mode = GameMode::Dialog;
+        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
         w.frozen.extend([passed, there]);
         scan_area_of_effect(&mut w, aoe, Some(Vec3::new(10.0, 0.0, 0.0)), Some(Vec3::ZERO));
         assert!(!listed(&w, passed, aoe) && listed(&w, there, aoe));
@@ -4517,12 +4517,12 @@ mod tests {
             radius: 1.0,
             ..AoeData::default()
         });
-        let mode = w.interface.game_mode;
-        w.interface.game_mode = GameMode::Dialog;
+        let mode = w.game_mode_controller.mode();
+        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
         w.frozen.insert(c);
         assert!(step(&mut w).is_empty());
         assert!(!listed(&w, c, aoe) && listed(&w, c, trigger));
-        w.interface.game_mode = mode;
+        w.game_mode_controller.set_mode_for_test(mode);
         w.frozen.remove(&c);
         assert_eq!(step(&mut w), printed(ENTER, OBJECT_INVALID, c, 0, aoe, true));
         assert!(listed(&w, c, aoe));

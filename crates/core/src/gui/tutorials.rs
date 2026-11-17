@@ -563,7 +563,7 @@ mod tests {
         world.switch_mode(GameMode::Combat, false);
         world.switch_mode(GameMode::Explore, false);
         world.enter_gui_mode(false);
-        assert_eq!(world.interface.game_mode, GameMode::Gui);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Gui);
         assert!(world.interface.tutorials.enabled);
         world.gui_main_menu_on_show();
         assert!(!world.interface.tutorials.enabled);
@@ -595,12 +595,12 @@ mod tests {
         world
             .interface
             .tutorials
-            .add_tutorial(page(1, "a"), world.interface.game_mode);
+            .add_tutorial(page(1, "a"), world.game_mode_controller.mode());
         assert!(!world.interface.tutorials.enabled);
         assert!(!world.interface.tutorials.paused);
         assert_eq!(world.interface.tutorials.entries.len(), 1);
         world.leave_gui_mode();
-        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
         assert!(world.interface.tutorials.enabled);
     }
 
@@ -645,7 +645,7 @@ mod tests {
             assert_eq!(t.waiting, waiting);
             assert_eq!((t.show, t.unpause), (show, unpause));
         }
-        assert_eq!(world.interface.game_mode, GameMode::Combat);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Combat);
     }
 
     /// `GameModeCombat::Leave` (0x0076E630) runs explore's leave (the CALL 0x00711480 at 0x0076E69C) with the mode left for:
@@ -656,7 +656,7 @@ mod tests {
         world.switch_mode(GameMode::Combat, false);
         assert!(world.interface.tutorials.enabled);
         world.switch_mode(GameMode::Pregame, false);
-        assert_eq!(world.interface.game_mode, GameMode::Pregame);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
         assert!(!world.interface.tutorials.enabled);
     }
 
@@ -671,7 +671,7 @@ mod tests {
             world.enter_gui_mode(false);
             assert!(world.interface.tutorials.enabled, "the GUI mode's enter keeps the flag");
             world.switch_mode(next, force);
-            assert_eq!(world.interface.game_mode, next);
+            assert_eq!(world.game_mode_controller.mode(), next);
             assert!(!world.interface.tutorials.enabled, "{next:?}");
         }
         for base in [GameMode::Explore, GameMode::Combat] {
@@ -682,7 +682,7 @@ mod tests {
             world.gui_main_menu_on_show();
             assert!(!world.interface.tutorials.enabled);
             world.leave_gui_mode();
-            assert_eq!(world.interface.game_mode, base);
+            assert_eq!(world.game_mode_controller.mode(), base);
             assert!(world.interface.tutorials.enabled, "{base:?}");
         }
     }
@@ -697,7 +697,7 @@ mod tests {
         assert!(world.leave_gui_mode(), "entered unpaused: the leave unpauses");
         world.enter_gui_mode(true);
         assert!(!world.leave_gui_mode(), "entered paused: the pause stays");
-        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
     }
 
     /// `GameModeGUI::Leave` (0x007188C0) is the controller's call on any switch out of mode 3: a conversation taking the mode
@@ -713,7 +713,7 @@ mod tests {
         world.switch_mode(GameMode::Dialog, false);
         assert!(!world.interface.tutorials.enabled);
         assert!(!world.leave_gui_mode());
-        assert_eq!(world.interface.game_mode, GameMode::Dialog);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Dialog);
         assert!(!world.interface.tutorials.enabled);
     }
 

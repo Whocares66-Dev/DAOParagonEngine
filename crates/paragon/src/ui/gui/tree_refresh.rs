@@ -66,7 +66,7 @@ pub(super) fn quickbars_update(
     w.interface.selected_char = Some(selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(w)));
     use paragon_core::gui::GameMode;
     if !matches!(
-        w.interface.game_mode,
+        w.game_mode_controller.mode(),
         GameMode::Explore | GameMode::Combat | GameMode::Gui | GameMode::CharGen
     ) {
         return;
@@ -148,7 +148,7 @@ pub(super) fn refresh_tree(
         *area_names = (area.tag.to_ascii_lowercase(), name);
     }
     tree.area = area_names.1.clone();
-    tree.game_mode = w.interface.game_mode;
+    tree.game_mode = w.game_mode_controller.mode();
     tree.saving_enabled = paragon_core::game_modes::screens::saving_enabled(w);
     tree.completion = w.interface.completion;
     tree.loading_up = load_screen.up;

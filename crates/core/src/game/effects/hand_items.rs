@@ -125,7 +125,7 @@ pub(crate) fn reapply_hand_item_effects(f: &mut Functions<'_>, creature: u32) {
 /// location's count (`Equipment::GetItemCount`, `ItemLocation::GetItemCount`) is that of the active
 /// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::world::objects::scene::set_visible`]).
 pub(crate) fn build_model_effects(f: &mut Functions<'_>, creature: u32) {
-    if f.world.interface.game_mode == crate::gui::GameMode::Loading {
+    if f.world.game_mode_controller.mode() == crate::gui::GameMode::Loading {
         return;
     }
     apply_all_effects(f, creature, false);
@@ -463,10 +463,12 @@ mod tests {
         f.apply_ghost_vfx_to_item(item);
         f.remove_all_effects_keep(item);
         f.world.applied_visuals.clear();
-        f.world.interface.game_mode = crate::gui::GameMode::Loading;
+        f.world
+            .game_mode_controller
+            .set_mode_for_test(crate::gui::GameMode::Loading);
         build_model_effects(&mut f, creature);
         assert!(visual(f.world, item).visual_stopped);
-        f.world.interface.game_mode = crate::gui::GameMode::Explore;
+        f.world.enter_mode(crate::gui::GameMode::Explore);
         build_model_effects(&mut f, creature);
         assert!(!visual(f.world, item).visual_stopped);
         assert_eq!(f.world.applied_visuals.len(), 1);

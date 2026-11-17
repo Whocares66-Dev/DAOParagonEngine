@@ -52,7 +52,7 @@ pub(in crate::scripting) fn lod_bands(
     // `GameMode::Update` (0x00694640, 0x0069465D) runs `LodManager::Update` only when the mode's slot 0x44 says so; its
     // timer takes no time while it does not (it advances inside the update).
     let movie_playing = movies.as_ref().is_some_and(|m| m.playing());
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     let focus = game_camera.as_ref().and_then(|c| c.eye_and_focus()).map(|(_, f)| f);
     let (manager, chunk_origin) = &mut *timing;
     // The pass's point is the ChunkManager's +0x550 as the previous frame's module update left it (`ChunkOrigin`): this

@@ -174,7 +174,7 @@ fn run(
     mut last_mode: Local<GameMode>,
     mut last_sent: Local<bool>,
 ) {
-    let mode = script.0.interface.game_mode;
+    let mode = script.0.game_mode_controller.mode();
     // A save's loading mode (kind 3) shows the Saving scene, not this one (saving.rs).
     let loading = mode == GameMode::Loading && script.0.interface.loading_kind != 3;
     // Begun: the load mode is entered (a saved game, a transition), or the module's first area of a new game is made.

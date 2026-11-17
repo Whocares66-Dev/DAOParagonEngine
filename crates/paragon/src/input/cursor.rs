@@ -258,7 +258,7 @@ fn choose(
     // else watches: it is not a change of the world.
     let w = &mut world.bypass_change_detection().0;
     // What the mode gives `GUISystem::SetCursor` (None: nothing this frame).
-    let shape = update_cursor_shape(w.interface.game_mode);
+    let shape = update_cursor_shape(w.game_mode_controller.mode());
     let request: Option<Request> = if shape == ModeCursor::Pick {
         // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
         // The function's three buttons are numbered inputs, read through the groups' gate (`Input::IsDown` 0x00892340).

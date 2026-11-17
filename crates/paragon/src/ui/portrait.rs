@@ -218,7 +218,7 @@ fn char_gen_save_info(
         .unwrap_or_default();
     let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message(
         w,
-        w.interface.game_mode == paragon_core::gui::GameMode::CharGen,
+        w.game_mode_controller.mode() == paragon_core::gui::GameMode::CharGen,
         &mut folder.0,
         &players,
         || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),

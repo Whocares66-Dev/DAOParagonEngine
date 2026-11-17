@@ -100,7 +100,7 @@ pub(super) fn screen_message(
                 // The full-screen stack hidden by the hide's own handler (0x0060B2E0): the mode finished, every screen
                 // popped, the top told first (its `FinishScene`).
                 Some(_) if hides => {
-                    tree.handle_message_hide_full_screen_gui_message(&mut world.0.interface, true);
+                    tree.handle_message_hide_full_screen_gui_message(&mut world.0, true);
                 }
                 Some(screen) => {
                     tree.show_screen(screen);
@@ -775,7 +775,7 @@ pub(super) fn screen_keys(
         return;
     }
     let mut out = messages.0.lock().unwrap();
-    let playing = world.0.interface.game_mode.is_explore_or_combat()
+    let playing = world.0.game_mode_controller.mode().is_explore_or_combat()
         && !tree.popup
         && !tree.any_screen()
         && tree.container.is_none();

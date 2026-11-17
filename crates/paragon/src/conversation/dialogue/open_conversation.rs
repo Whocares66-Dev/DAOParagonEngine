@@ -467,7 +467,14 @@ mod tests {
         world.write_message(jowan());
         world.resource_mut::<OpenAt>().0 = Some(183);
         let_go_requests(&mut world);
-        assert!(world.resource::<ScriptWorld>().0.interface.mode_requests.is_empty());
+        assert!(
+            world
+                .resource::<ScriptWorld>()
+                .0
+                .game_mode_controller
+                .requests()
+                .is_empty()
+        );
         assert!(world.resource::<Messages<StartConversation>>().is_empty());
         assert_eq!(world.resource::<OpenAt>().0, None);
     }

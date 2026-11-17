@@ -89,6 +89,7 @@ impl super::Interface {
     /// combat modes (the command's own test, 0x00664933); the host begins the aim from it.
     pub fn request_target(
         &mut self,
+        mode: super::GameMode,
         caller: u32,
         target_type: i32,
         radius: f32,
@@ -96,7 +97,7 @@ impl super::Interface {
         receiver: u32,
         text: String,
     ) -> bool {
-        if !self.game_mode.is_explore_or_combat() {
+        if !mode.is_explore_or_combat() {
             return false;
         }
         self.target_request = Some(ScriptTarget {
@@ -864,6 +865,7 @@ mod tests {
     fn request_of(radius: f32) -> ScriptTarget {
         let mut interface = super::super::Interface::default();
         assert!(interface.request_target(
+            super::super::GameMode::Explore,
             1,
             crate::game::combat::ability::TARGET_GROUND,
             radius,
@@ -917,10 +919,11 @@ mod tests {
             (super::super::GameMode::Dialog, false),
             (super::super::GameMode::Gui, false),
         ] {
-            w.interface.game_mode = mode;
+            w.game_mode_controller.set_mode_for_test(mode);
             w.interface.target_request = None;
             assert_eq!(
-                w.interface.request_target(1, 4, 0.0, 1001, 2, String::new()),
+                w.interface
+                    .request_target(w.game_mode_controller.mode(), 1, 4, 0.0, 1001, 2, String::new()),
                 taken,
                 "{mode:?}"
             );

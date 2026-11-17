@@ -825,7 +825,7 @@ fn age_effect_0x007a0b10_stops_a_type_2_visual_with_the_option_off_or_in_a_conve
         let mut w = World::default();
         let c = creature(&mut w, "");
         w.interface.loot_shimmer = shimmer_on;
-        w.interface.game_mode = mode;
+        w.game_mode_controller.set_mode_for_test(mode);
         w.get_mut(c).unwrap().effects = vec![shimmer(c, 1)].into();
         expire(&mut w);
         let e = &w.get(c).unwrap().effects[0];
@@ -845,7 +845,7 @@ fn age_effect_0x007a0b10_makes_a_stopped_type_2_visual_again_and_only_type_2() {
     let mut w = World::default();
     let c = creature(&mut w, "");
     w.interface.loot_shimmer = true;
-    w.interface.game_mode = crate::gui::GameMode::Explore;
+    w.enter_mode(crate::gui::GameMode::Explore);
     let mut stopped = shimmer(c, 1);
     stopped.visual_stopped = true;
     let mut other = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 2);
@@ -873,7 +873,7 @@ fn age_effect_0x007a0b10_keeps_a_made_type_2_visual_among_its_holders_pictures()
     use super::apply::{TYPE_2, TYPE_2_ROW};
     let mut w = World::default();
     let c = creature(&mut w, "");
-    w.interface.game_mode = crate::gui::GameMode::Explore;
+    w.enter_mode(crate::gui::GameMode::Explore);
     // Applied with the option off: the row in its int 0, no visual made.
     let mut unmade = held(TYPE_2, DURATION_INNATE, 0, c, 1);
     unmade.ints = vec![TYPE_2_ROW];
@@ -887,7 +887,7 @@ fn age_effect_0x007a0b10_keeps_a_made_type_2_visual_among_its_holders_pictures()
     w.interface.loot_shimmer = true;
     expire(&mut w);
     assert_eq!(crate::game::effects::held_pictures(&w, c), [(1, i64::from(TYPE_2_ROW))]);
-    w.interface.game_mode = crate::gui::GameMode::Dialog;
+    w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Dialog);
     expire(&mut w);
     assert!(
         crate::game::effects::held_pictures(&w, c).is_empty(),

@@ -34,7 +34,7 @@ pub(crate) fn tell(
     talks: Res<Talks>,
     mut was: Local<bool>,
 ) {
-    let dead = world.0.interface.game_mode == GameMode::Dead && tree.0.lock().unwrap().front_end == 2;
+    let dead = world.0.game_mode_controller.mode() == GameMode::Dead && tree.0.lock().unwrap().front_end == 2;
     if dead && !*was {
         // SetDeathHint's row was resolved when it was called (core): the text of the StrRef kept.
         let hint = world

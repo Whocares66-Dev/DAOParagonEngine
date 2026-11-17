@@ -269,7 +269,7 @@ mod tests {
         };
         use std::sync::Arc;
         let mut w = World::default();
-        w.interface.game_mode = mode;
+        w.game_mode_controller.set_mode_for_test(mode);
         let ops = vec![
             Op::Const(Value::String(image.into())),
             Op::Const(Value::String(name.into())),

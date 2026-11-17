@@ -1864,7 +1864,7 @@ mod tests {
             GameMode::PartyPicker,
         ] {
             let mut w = World::default();
-            w.interface.game_mode = mode;
+            w.game_mode_controller.set_mode_for_test(mode);
             w.set_paused(true);
             w.interface.tutorials.paused = true;
             assert!(w.set_paused(false), "{mode:?}");
@@ -1929,10 +1929,14 @@ mod tests {
         w.switch_mode(GameMode::Explore, true);
         w.switch_mode(GameMode::Cutscene, true);
         assert!(w.world_held());
-        assert_eq!(w.interface.game_mode, GameMode::Cutscene, "the script runs in mode 5");
+        assert_eq!(
+            w.game_mode_controller.mode(),
+            GameMode::Cutscene,
+            "the script runs in mode 5"
+        );
         w.leave_cutscene();
         assert!(!w.world_held());
-        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
     }
 
     /// `GameModeCutscene::Enter` (0x00692980) holds the world (`SetWorldClocksStopped(1)` at 0x00692B17): explore holds
@@ -1944,7 +1948,7 @@ mod tests {
         assert!(!w.world_held());
         w.switch_mode(GameMode::Cutscene, true);
         assert!(w.world_held());
-        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
     }
 
     /// 0x006925F5 lets the world go unconditionally: a conversation the cut's end takes from the stack runs with the world
@@ -1958,7 +1962,7 @@ mod tests {
         assert!(w.world_held());
         w.leave_cutscene();
         w.enter_conversation(); // the host accepts the conversation the take handed it
-        assert_eq!(w.interface.game_mode, GameMode::Dialog);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Dialog);
         assert!(!w.world_held());
     }
 }

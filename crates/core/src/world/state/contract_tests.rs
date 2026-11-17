@@ -98,9 +98,9 @@ fn a_paused_frame_makes_the_delivery_at_once_and_keeps_what_was_queued() {
     let hero = w.hero();
     due(&mut w);
     w.set_paused(true);
-    w.interface.set_game_mode(GameMode::Dead, false);
+    w.set_game_mode(GameMode::Dead, false);
     w.tick(1.0);
-    assert_eq!(w.interface.game_mode, GameMode::Dead);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Dead);
     assert!(w.add_event_delta_time(hero, 0, 0, event(100, hero), None));
     dispatch_budgeted(&mut w, &mut NoScripts, None);
     let waiting: Vec<i32> = w.pending_events().iter().map(|(_, q)| q.event.kind).collect();
@@ -151,11 +151,11 @@ fn an_event_for_an_object_that_is_gone_runs_nothing() {
 fn the_switch_comes_before_the_worlds_gate_is_asked() {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-    w.interface.set_game_mode(GameMode::PartyPicker, false);
+    w.set_game_mode(GameMode::PartyPicker, false);
     assert!(!w.update_held(c), "asked for, not entered: the world still runs");
     w.tick(1.0);
     assert!(w.update_held(c), "entered at the head of this update");
-    w.interface.finish_party_picker();
+    w.finish_party_picker();
     w.tick(2.0);
     assert!(!w.update_held(c), "left at the head of this update");
 }
@@ -184,7 +184,7 @@ fn an_engine_event_queued_for_now_waits_in_a_frame_that_does_not_drain() {
     let mut w = World::default();
     let hero = w.hero();
     due(&mut w);
-    w.interface.game_mode = GameMode::Movie;
+    w.game_mode_controller.set_mode_for_test(GameMode::Movie);
     let at = w.now;
     w.queue(Queued {
         at,
@@ -216,7 +216,7 @@ fn a_restored_events_due_time_does_not_make_it_a_delivery_at_once() {
         }),
     }]);
     assert_eq!(kept, 1);
-    w.interface.game_mode = GameMode::Movie;
+    w.game_mode_controller.set_mode_for_test(GameMode::Movie);
     dispatch_budgeted(&mut w, &mut NoScripts, None);
     assert_eq!(w.queue_len(), 1);
 }
@@ -230,9 +230,9 @@ fn a_delivery_at_once_is_made_inside_the_call_that_raises_it() {
     for mode in [GameMode::Dead, GameMode::Movie, GameMode::PartyPicker] {
         let mut w = World::default();
         due(&mut w);
-        w.interface.set_game_mode(mode, false);
+        w.set_game_mode(mode, false);
         w.tick(1.0);
-        assert_eq!(w.interface.game_mode, mode);
+        assert_eq!(w.game_mode_controller.mode(), mode);
         assert_eq!(w.queue_len(), 0, "{mode:?}");
     }
 }
@@ -321,7 +321,7 @@ fn a_drain_out_of_time_delivers_one_event_a_frame_unless_loading_or_over_500_que
     assert_eq!(w.queue_len(), 1, "the next frame's first");
 
     let mut w = out_of_time(3);
-    w.interface.game_mode = GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     dispatch_budgeted(&mut w, &mut NoScripts, None);
     assert_eq!(w.queue_len(), 0, "the loading mode has no budget");
 

@@ -861,7 +861,7 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
 
     fn mode_shows(&self) -> bool {
         matches!(
-            self.0.world().interface.game_mode,
+            self.0.world().game_mode_controller.mode(),
             GameMode::Explore | GameMode::Combat | GameMode::PartyPicker
         )
     }
@@ -906,7 +906,7 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
             o,
             f.area(),
             f.members().contains(&owner),
-            w.interface.game_mode,
+            w.game_mode_controller.mode(),
             f.tactical(),
         );
         // The owner's place raised by its height (0x00696152; the fit to the running game's arrow says the same).
@@ -1022,7 +1022,7 @@ impl FloatyLayer {
         // controlled creature whose area is no object (0x0070D357), is not ported: the explore update (0x00712F90) runs only
         // with the area loaded and the controlled creature in it.
         let controlled_area = w.get(crate::game::party::selection::controlled(w)).map(|c| c.area);
-        let explore = w.interface.game_mode.is_explore_or_combat() && controlled_area.is_some();
+        let explore = w.game_mode_controller.mode().is_explore_or_combat() && controlled_area.is_some();
         let eye = f.eye();
         let plot_assist = options.plot_assist;
         if self.plot_area != f.area() {

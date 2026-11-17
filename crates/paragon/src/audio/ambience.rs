@@ -461,7 +461,7 @@ fn play_sounds(
         Option<Res<crate::world::area::KeptAreas>>,
     ),
 ) {
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     let _phase = daolib_sys::profile::phase("sys ambience::play_sounds");
     // The own list's objects follow their objects in the script world, once the area's load has made them.
     if let (Some(area), Some(kept)) = (shown_area.and_then(|s| s.0), kept)

@@ -1,6 +1,5 @@
 //! The script commands' handlers of the game's own state (the game mode, the difficulty, the timer, the trace log, ToString, GetArraySize), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -80,12 +79,7 @@ impl Functions<'_> {
     // last switch set it, GM_EXPLORE at first; in GM_FLYCAM (6) the mode it was switched
     // from, so a script never sees FlyCam unless FlyCam followed FlyCam.
     pub(super) fn get_game_mode(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &self.world.interface;
-        let mode = if ui.game_mode == GameMode::FlyCam {
-            ui.previous_game_mode
-        } else {
-            ui.game_mode
-        };
+        let mode = self.world.game_mode_controller.script_mode();
         m.push(Value::Int(mode as i32));
         Ok(())
     }

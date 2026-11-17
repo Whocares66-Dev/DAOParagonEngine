@@ -64,7 +64,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
     if dropped > 0 {
         debug!("gui: {dropped} popups refused: no text, or one is up or waiting");
     }
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     if world.0.interface.popups.is_empty() || t.popup || t.front_end != 2 || !shows_pending(mode) {
         return;
     }

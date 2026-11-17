@@ -301,7 +301,7 @@ pub(crate) fn stop_type_2_visuals(world: &mut World, holder: u32) {
 pub(super) fn age_type_2_visual(world: &mut World, holder: u32, id: i32) {
     let hidden = !world.interface.loot_shimmer
         || matches!(
-            world.interface.game_mode,
+            world.game_mode_controller.mode(),
             crate::gui::GameMode::Cutscene | crate::gui::GameMode::Dialog
         );
     let valid = |e: &EffectData| e.id == id && e.kind == TYPE_2 && !e.invalid;

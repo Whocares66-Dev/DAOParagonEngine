@@ -711,7 +711,7 @@ fn items_made_for_the_party_raise_the_items_received_alert_unless_suppressed_or_
     assert!(!crate::gui::interface_queues::take_items_alert(&mut w), "taken once");
     assert!(!make(&mut w, hero, 1));
     assert!(!make(&mut w, stranger, 0));
-    w.interface.game_mode = GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     assert!(!make(&mut w, hero, 0));
     assert_eq!(w.inventory_flags, 0, "the flags put back after the adds");
 }
@@ -11618,10 +11618,10 @@ fn build_model_0x006bdc70_changed_applies_the_effects_except_while_loading() {
     f.apply_ghost_vfx_to_item(sword);
     f.remove_all_effects_keep(sword);
     w.applied_visuals.clear();
-    w.interface.game_mode = GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     rebuild(&mut w, &data, c, true);
     assert!(w.applied_visuals.is_empty());
-    w.interface.game_mode = GameMode::Explore;
+    w.enter_mode(GameMode::Explore);
     rebuild(&mut w, &data, c, true);
     assert_eq!(w.applied_visuals.len(), 1);
     assert_eq!(w.applied_visuals[0].0, sword);
@@ -11801,7 +11801,7 @@ fn set_appearance_0x006c1400_while_loading_a_change_leaves_the_visuals_stopped()
     let (c, _) = built(&mut w, &data);
     shown_visual(&mut w, c, 77);
     w.pictures.stops.clear();
-    w.interface.game_mode = GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
     assert_eq!(w.pictures.stops, [(c, 1, false)]);
     let e = &w.get(c).unwrap().effects[0];

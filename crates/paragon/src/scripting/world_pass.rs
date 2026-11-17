@@ -303,7 +303,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         }
         let doors = c.doors();
         let ms = c.time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
-        let mode = c.world.0.interface.game_mode;
+        let mode = c.world.0.game_mode_controller.mode();
         let host = Host {
             ground: c.ground.as_deref(),
             placeables: c.placeables.as_deref().map(|p| &p.0),

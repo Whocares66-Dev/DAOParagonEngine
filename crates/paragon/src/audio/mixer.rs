@@ -823,7 +823,7 @@ fn track_mode(
     ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
 ) {
     let Some(world) = world else { return };
-    let (from, to) = (mixer.mode, world.0.interface.game_mode);
+    let (from, to) = (mixer.mode, world.0.game_mode_controller.mode());
     mixer.mode = to;
     let orders = [
         paragon_core::audio::categories::party_picker_categories(from, to),
@@ -908,7 +908,7 @@ fn place_listener(
     }
     let cam = cameras.iter().next();
     let cam_at = cam.map(|c| to_game(c.translation()));
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     let place = paragon_core::audio::listener::update_sound_listener(
         mode,
         cam_at.core(),
@@ -1858,8 +1858,8 @@ mod tests {
             app.world_mut()
                 .resource_mut::<crate::scripting::ScriptWorld>()
                 .0
-                .interface
-                .game_mode = mode;
+                .game_mode_controller
+                .set_mode_for_test(mode);
             app.update();
             assert_eq!(app.world().resource::<Mixer>().mode, mode);
         }

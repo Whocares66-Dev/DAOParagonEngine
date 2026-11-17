@@ -58,10 +58,11 @@ pub(super) fn hud_on_mode_change(
     let training = world.0.interface.training_mode;
     let mut t = tree.0.lock().unwrap();
     t.training = training != 0;
+    let mode = world.0.game_mode_controller.mode();
     let ui = &mut world.0.interface;
     t.report_screens(ui);
     if last_training.is_some_and(|last| last != training) {
-        ui.on_game_mode_changed();
+        ui.on_game_mode_changed(mode);
     }
     *last_training = Some(training);
     let menu = t.up(Screen::MainMenu);
@@ -185,7 +186,7 @@ pub(super) fn screen_pause(
         // stays under it, and its leave (0x0076E2D0) is what pops it.
         *over_death = paragon_core::game_modes::screens::pushed_over_death(
             *over_death,
-            world.0.interface.game_mode,
+            world.0.game_mode_controller.mode(),
             tree.any_screen(),
         );
         // The party picker is its own mode (12, gui_party.rs), not GameModeGUI, and the level-up screen is character
@@ -201,12 +202,13 @@ pub(super) fn screen_pause(
     tree.0.lock().unwrap().report_screens(&mut world.0.interface);
     if std::mem::replace(&mut *was_up, up) == up {
         let interface = &world.0.interface;
-        if up && *entered && interface.game_mode != GameMode::Gui {
+        if up && *entered && world.0.game_mode_controller.mode() != GameMode::Gui {
             *entered = false;
             // GameModeGUI::Leave (0x007188C0) unpauses what entering paused in every case; a world map's load (loading
             // kinds 4, 5, 7, kept through the area load steps' kind 6) only keeps its screens up for the load's own steps.
             let mut t = tree.0.lock().unwrap();
-            let map_loading = interface.game_mode == GameMode::Loading && interface.loading_world_map_asked;
+            let map_loading =
+                world.0.game_mode_controller.mode() == GameMode::Loading && interface.loading_world_map_asked;
             let map_loading = keeps_world_map_up(
                 map_loading,
                 t.screen == Screen::WorldMap,
@@ -238,7 +240,7 @@ pub(super) fn screen_pause(
                     o.effects.with_invalid(),
                     controlled,
                     paragon_core::game::party::membership::in_pool(&world.0, controlled),
-                    world.0.interface.game_mode == GameMode::Gui,
+                    world.0.game_mode_controller.mode() == GameMode::Gui,
                 )
             });
             t.select_default_character(redirect);
@@ -252,7 +254,7 @@ pub(super) fn screen_pause(
         // A mode that took 3 away in the frame the screen went (Take All's acquire starting a conversation, the Shield of
         // Aeducan's UT_Talk) has made the leave already (`World::switch_mode`), and that leave unpauses as this one would
         // (0x007189A4): without this the pause outlived the screen and froze the conversation.
-        let unpause = if world.0.interface.game_mode == GameMode::Gui {
+        let unpause = if world.0.game_mode_controller.mode() == GameMode::Gui {
             world.0.leave_gui_mode()
         } else {
             !world.0.interface.gui_was_paused
@@ -269,7 +271,7 @@ pub(super) fn screen_pause(
 /// (0x0070E959, [`Tree::select_default_character`]): a follower the screens' arrows
 /// left selected goes back to the controlled creature. Not in the GUI mode, so no summon's redirect (0x0060C8FF).
 pub(super) fn explore_select_default(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut mode: Local<GameMode>) {
-    let now = world.0.interface.game_mode;
+    let now = world.0.game_mode_controller.mode();
     let left = std::mem::replace(&mut *mode, now);
     if left != now && now.is_explore_or_combat() {
         tree.0.lock().unwrap().select_default_character(None);
@@ -371,14 +373,14 @@ pub(super) fn front_end(
 ///
 /// A creation the front end did not open (front_end not 1: the hero PARAGON_NEW_GAME makes, which has no creation screen) has
 /// no screen whose hide (`HideFullScreenGUIMessage` 0x0060B2E0) finishes the mode, so it is finished at its enter
-/// (`Interface::finish_chargen`), and the controller's next update leaves it.
+/// (`World::finish_chargen`), and the controller's next update leaves it.
 fn chargen_mode(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
     time: &mut Time<Virtual>,
     inside: &mut bool,
 ) {
-    let now = world.interface.game_mode == GameMode::CharGen;
+    let now = world.game_mode_controller.mode() == GameMode::CharGen;
     if *inside && !now && world.interface.chargen.leave(time.is_paused()) {
         time.unpause(); // CALL SetPaused 0x005D6740 at 0x00719741
     }
@@ -391,7 +393,7 @@ fn chargen_mode(
             world.interface.open_container = None;
         } else if t.front_end != 1 {
             drop(t);
-            world.interface.finish_chargen(true);
+            world.finish_chargen(true);
         }
     }
     *inside = now;
@@ -410,7 +412,7 @@ mod tests {
     fn game_mode_explore_enter_0x0070e820_selects_the_default_character() {
         let mut app = App::new();
         let mut world = paragon_core::world::World::default();
-        world.interface.game_mode = GameMode::Gui;
+        world.game_mode_controller.set_mode_for_test(GameMode::Gui);
         app.insert_resource(ScriptWorld(world))
             .init_resource::<SharedTree>()
             .add_systems(Update, explore_select_default);
@@ -419,11 +421,19 @@ mod tests {
         tree.0.lock().unwrap().set_selected_char(Some(2));
         app.update();
         assert_eq!(tree.0.lock().unwrap().selected_char, Some(2), "still in the GUI mode");
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = GameMode::Explore;
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .game_mode_controller
+            .set_mode_for_test(GameMode::Explore);
         app.update();
         assert_eq!(tree.0.lock().unwrap().selected_char, None);
         tree.0.lock().unwrap().set_selected_char(Some(2));
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = GameMode::Combat;
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .game_mode_controller
+            .set_mode_for_test(GameMode::Combat);
         app.update();
         assert_eq!(tree.0.lock().unwrap().selected_char, None);
     }
@@ -505,7 +515,7 @@ mod tests {
         tree.0.lock().unwrap().front_end = 1;
         let mut world = paragon_core::world::World::default();
         world.switch_mode(GameMode::Explore, true);
-        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         let mut time = Time::<Virtual>::default();
         let mut inside = false;
@@ -513,9 +523,9 @@ mod tests {
         assert!(time.is_paused());
         assert!(!world.interface.animation_pause.paused(), "creation's figure moves");
         assert!(!world.interface.chargen.finished, "the creation screen ends it");
-        assert!(world.interface.finish_chargen(true));
+        assert!(world.finish_chargen(true));
         world.tick(0.0);
-        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
         chargen_mode(&tree, &mut world, &mut time, &mut inside);
         assert!(!time.is_paused());
     }
@@ -529,7 +539,7 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         world.switch_mode(GameMode::Explore, true);
         world.interface.chargen.level_up = true;
-        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         let mut time = Time::<Virtual>::default();
         time.pause();
@@ -537,10 +547,10 @@ mod tests {
         chargen_mode(&tree, &mut world, &mut time, &mut inside);
         assert_eq!(tree.0.lock().unwrap().screen, Screen::LevelUp);
         assert!(world.interface.animation_pause.paused());
-        assert!(world.interface.finish_chargen(true));
+        assert!(world.finish_chargen(true));
         world.tick(0.0);
         chargen_mode(&tree, &mut world, &mut time, &mut inside);
-        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
         assert!(time.is_paused());
     }
 
@@ -552,14 +562,14 @@ mod tests {
         tree.0.lock().unwrap().front_end = 2;
         let mut world = paragon_core::world::World::default();
         world.switch_mode(GameMode::Explore, true);
-        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         let mut time = Time::<Virtual>::default();
         let mut inside = false;
         chargen_mode(&tree, &mut world, &mut time, &mut inside);
         assert!(world.interface.chargen.finished);
         world.tick(0.0);
-        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
         chargen_mode(&tree, &mut world, &mut time, &mut inside);
         assert!(!time.is_paused());
     }
@@ -619,7 +629,7 @@ mod tests {
             .add_systems(Update, screen_pause);
         app.update();
         assert_eq!(
-            app.world().resource::<ScriptWorld>().0.interface.game_mode,
+            app.world().resource::<ScriptWorld>().0.game_mode_controller.mode(),
             GameMode::Gui
         );
         (tree, app)
@@ -631,7 +641,7 @@ mod tests {
     }
 
     fn mode(app: &App) -> GameMode {
-        app.world().resource::<ScriptWorld>().0.interface.game_mode
+        app.world().resource::<ScriptWorld>().0.game_mode_controller.mode()
     }
 
     /// `GameModeGUI::Enter` (0x007187D0) pauses the game (`SetPaused(1, 0)` at 0x0071887E) after keeping that it was not

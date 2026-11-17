@@ -327,7 +327,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         "schema": "eluvian/snapshot 1",
         "source": "paragon",
         "area": script.get(area).map(|a| a.tag.clone()),
-        "mode": mode_name(script.interface.game_mode),
+        "mode": mode_name(script.game_mode_controller.mode()),
         "paused": paused,
         // The world timer a save writes and a load restores, in seconds: a day is DAY_MS.
         "gameTime": f64::from(day) * (paragon_core::world::state::timer::DAY_MS / 1000) as f64 + f64::from(ms) / 1000.0,

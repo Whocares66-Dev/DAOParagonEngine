@@ -666,7 +666,7 @@ pub(super) fn chargen_message(
         // full-screen screen is popped: creation's own, which is the front end here and not on the tree's stack, is told
         // below.
         "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
-            tree.handle_message_hide_full_screen_gui_message(&mut world.0.interface, true);
+            tree.handle_message_hide_full_screen_gui_message(&mut world.0, true);
             tree.invokes
                 .push(Invoke::new("chargen", "_root", "FinishSceneFromGame"));
         }

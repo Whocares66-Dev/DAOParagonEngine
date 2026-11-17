@@ -125,7 +125,7 @@ pub(super) fn fade_near(
     let mut written: Vec<(u32, f32)> = Vec::new();
     near.fade_nearby_objects(
         dt,
-        world.0.interface.game_mode,
+        world.0.game_mode_controller.mode(),
         |hits, radius, mask| {
             let (Some(eye), Ok(root)) = (eye, roots.single()) else {
                 return;

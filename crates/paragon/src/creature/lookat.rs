@@ -116,7 +116,7 @@ pub(crate) fn controlled_look(
     let dt = time.delta_secs().min(0.1);
     let lead = controlled.iter().next();
     let camera = camera.as_deref().filter(|c| c.is_on());
-    let active = world.0.interface.game_mode.is_explore_or_combat() && lead.is_some() && camera.is_some();
+    let active = world.0.game_mode_controller.mode().is_explore_or_combat() && lead.is_some() && camera.is_some();
     let mut writes: Vec<Slot2> = Vec::new();
     let mut cursor_cleared = false;
     let mut offset = (0.0, 0.0);

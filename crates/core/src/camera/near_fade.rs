@@ -214,7 +214,7 @@ mod tests {
     /// A world in explore (where a hide fades, `SetVisible` 0x0069A950) with one placeable shown and whole.
     fn fading_world() -> (World, u32) {
         let mut w = World::default();
-        w.interface.game_mode = GameMode::Explore;
+        w.game_mode_controller.set_mode_for_test(GameMode::Explore);
         let here = w.get(w.hero()).unwrap().area;
         let p = w.add(
             crate::world::state::object::ObjectType::Placeable,

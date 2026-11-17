@@ -600,10 +600,10 @@ fn set_position_puts_a_creature_on_the_ground() {
     set_position(&mut w, &finds, c, Vec3::new(5.0, 5.0, 7.04), false);
     assert_eq!(w.get(c).unwrap().position, Vec3::new(5.0, 5.0, 7.04));
     // Loading: kept as given.
-    w.interface.game_mode = GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     set_position(&mut w, &finds, c, Vec3::new(6.0, 6.0, 0.0), false);
     assert_eq!(w.get(c).unwrap().position, Vec3::new(6.0, 6.0, 0.0));
-    w.interface.game_mode = GameMode::Explore;
+    w.enter_mode(GameMode::Explore);
     // Safe: GetSafeLocation's point; none found, not moved.
     set_position(&mut w, &finds, c, Vec3::new(9.0, 9.0, 0.0), true);
     assert_eq!(w.get(c).unwrap().position, Vec3::new(1.0, 1.0, 7.0));
@@ -940,7 +940,7 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     w.movement_off.clear();
     w.moving.clear();
     // Loading: as given.
-    w.interface.game_mode = GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
     assert_eq!(w.get(c).unwrap().position, Vec3::new(5.0, 0.0, 0.0));
 }
@@ -1007,7 +1007,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
     assert_eq!(w.get(clear).unwrap().position, Vec3::new(15.0, 0.0, 7.0));
     let void = make(&mut w, 45.0);
     assert_eq!(w.get(void).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
-    w.interface.game_mode = GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     let loading = make(&mut w, 5.0);
     assert_eq!(w.get(loading).unwrap().position, Vec3::new(5.0, 0.0, 7.0));
 }
@@ -1575,7 +1575,7 @@ fn a_pool_is_opened_empty_and_filled_at_the_load() {
     let area = area_with(&mut w);
     let mut f = Functions::new(&mut w);
     assert!(!f.create_pool(area, "wolf", 3), "not outside the loading mode");
-    f.world.interface.game_mode = GameMode::Loading;
+    f.world.game_mode_controller.set_mode_for_test(GameMode::Loading);
     assert!(!f.create_pool(area, "wolf", 0));
     assert!(!f.create_pool(area, "wolf", 51));
     assert!(f.create_pool(area, "wolf.utc", 3));
@@ -1607,7 +1607,7 @@ fn a_pool_is_opened_empty_and_filled_at_the_load() {
 /// An area with a pool of `size` empty slots of `template`, opened in the loading mode as `CreatePool` (0x00687410) needs.
 fn area_with_pool(w: &mut World, template: &str, size: i32) -> u32 {
     let area = area_with(w);
-    w.interface.game_mode = GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     assert!(w.create_pool(area, template, size));
     area
 }
@@ -1828,7 +1828,7 @@ fn a_saves_pool_is_restored_with_its_availability() {
     }
     assert_eq!(w.pool(area, "Ghoul"), Some(&[a, b, c][..]), "appended once, in order");
     assert_eq!(w.first_available_pooled(area, "ghoul"), Some(b));
-    w.interface.game_mode = GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     let mut f = Functions::new(&mut w);
     assert!(!f.create_pool(area, "ghoul", 5), "the area's pool exists");
 }
@@ -5430,7 +5430,7 @@ fn the_visible_list_keeps_registration_order_and_drops_what_has_faded_out() {
 fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    w.interface.game_mode = GameMode::Explore;
+    w.enter_mode(GameMode::Explore);
     let id = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
     assert_eq!(crate::world::objects::scene::scene_alpha(&w, id), 0.0);
     assert!(w.band_pass_due, "the activation asks for the pass at once");
@@ -5449,7 +5449,7 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
 fn set_visible_0x0069a950_lists_a_made_object_at_its_first_show() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    w.interface.game_mode = GameMode::Explore;
+    w.enter_mode(GameMode::Explore);
     let made = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
     assert!(!w.visible_order().contains(&made), "made, not yet shown: not listed");
     let later = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -6606,7 +6606,7 @@ mod pooled_creature {
 fn create_pool_creatures_walks_the_pools_in_the_string_maps_order() {
     use crate::test_support::world;
     let (mut w, area) = world();
-    w.interface.game_mode = crate::gui::GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
     for name in ["charlie", "alpha", "bravo"] {
         assert!(w.create_pool(area, name, 1));
     }
@@ -6625,7 +6625,7 @@ fn create_pool_creatures_walks_the_pools_in_the_string_maps_order() {
 fn create_pool_creatures_walks_a_grown_string_map_by_bucket_then_key() {
     use crate::test_support::world;
     let (mut w, area) = world();
-    w.interface.game_mode = crate::gui::GameMode::Loading;
+    w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
     for name in ["delta", "alpha", "echo", "bravo", "charlie"] {
         assert!(w.create_pool(area, name, 1));
     }

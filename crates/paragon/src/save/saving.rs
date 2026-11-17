@@ -199,8 +199,8 @@ pub fn run(world: &mut World) {
             let w = &world.resource::<ScriptWorld>().0;
             accepts_load_request(
                 LoadRequest::for_kind(LoadKind::Save as i32, what.kind),
-                w.interface.game_mode,
-                !w.interface.mode_requests.is_empty(),
+                w.game_mode_controller.mode(),
+                !w.game_mode_controller.requests().is_empty(),
             )
         };
         if !accepted {
@@ -245,7 +245,7 @@ pub fn run(world: &mut World) {
     world.resource_mut::<Time<Virtual>>().unpause();
     {
         let w = &mut world.resource_mut::<ScriptWorld>().0;
-        let base = w.interface.base_mode;
+        let base = w.game_mode_controller.base_request_mode();
         w.switch_mode(base, true);
     }
     let mut saving = world.resource_mut::<Saving>();
@@ -365,7 +365,7 @@ mod tests {
     fn app_world() -> World {
         let mut world = World::new();
         let mut script = paragon_core::world::World::default();
-        script.interface.game_mode = GameMode::Explore;
+        script.game_mode_controller.set_mode_for_test(GameMode::Explore);
         world.insert_resource(ScriptWorld(script));
         world.insert_resource(crate::scripting::ScriptCache::default());
         world.insert_resource(Saving::default());
@@ -426,7 +426,7 @@ mod tests {
         let mut world = app_world();
         assert!(ask_ignoring_gate(&mut world, what(0)));
         let w = &world.resource::<ScriptWorld>().0;
-        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
         assert!(!world.resource::<Time<Virtual>>().is_paused());
         assert_eq!(world.resource::<Saving>().asked, Some(what(0)));
     }
@@ -439,7 +439,7 @@ mod tests {
         assert!(ask_ignoring_gate(&mut world, what(1)));
         run(&mut world);
         let w = &world.resource::<ScriptWorld>().0;
-        assert_eq!(w.interface.game_mode, GameMode::Loading);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
         assert_eq!(w.interface.loading_kind, SAVING);
         let saving = world.resource::<Saving>();
         assert!(saving.asked.is_none());

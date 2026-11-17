@@ -113,7 +113,7 @@ mod game_mode_explore {
         install: Option<Res<crate::world::level::Install>>,
     ) {
         // `UpdateSelectedTargetMarker` (0x00712700, called at 0x007130B5): the party's common attack target marked.
-        if world.0.interface.game_mode.is_explore_or_combat() {
+        if world.0.game_mode_controller.mode().is_explore_or_combat() {
             let data = install
                 .as_ref()
                 .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
@@ -122,7 +122,7 @@ mod game_mode_explore {
                 data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
             );
         }
-        if world.0.interface.game_mode.is_explore_or_combat()
+        if world.0.game_mode_controller.mode().is_explore_or_combat()
             && paragon_core::input::target_mode_down(|input| inputs.is_down(input))
             && world.0.set_paused(true)
         {

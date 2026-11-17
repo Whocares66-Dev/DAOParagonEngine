@@ -86,7 +86,7 @@ fn occlude(
         return;
     }
     let dt = time.delta_secs();
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     mixer.each_spatial(&volumes, |spec: &Spatial, state: &mut OcclusionState, gain: f32| {
         state.smooth_occlusion(dt);
         let at_start = state.take_start();

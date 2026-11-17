@@ -325,15 +325,15 @@ impl Tree {
 
     /// `DragonAgeGUISystem::HandleMessage_HideFullScreenGUIMessage` (0x0060B2E0): the mode is finished first
     /// (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3: character creation's by
-    /// [`Interface::finish_chargen`], `character_folder` its folder made; the GUI mode's is its leave once no screen is
+    /// [`World::finish_chargen`], `character_folder` its folder made; the GUI mode's is its leave once no screen is
     /// left), then every full-screen screen popped (the GUI's slot 0x40, [`Self::pop_all_full_screens`], 0x0060B2EF). The
     /// message is always handled (`MOV AL, 1` at 0x0060B2F1).
     pub fn handle_message_hide_full_screen_gui_message(
         &mut self,
-        interface: &mut Interface,
+        world: &mut crate::world::World,
         character_folder: bool,
     ) -> bool {
-        interface.finish_chargen(character_folder);
+        world.finish_chargen(character_folder);
         self.pop_all_full_screens();
         true
     }
@@ -1457,13 +1457,12 @@ mod tests {
     /// was closed, and the tree the movies read with them.
     fn switched(mode: GameMode, panel: bool, popup: bool, loading_kind: i32, training: bool) -> (Interface, Tree) {
         let mut ui = Interface {
-            game_mode: mode,
             full_screen_panel: panel,
             popup_up: popup,
             loading_kind,
             ..Interface::default()
         };
-        ui.on_game_mode_changed();
+        ui.on_game_mode_changed(mode);
         let tree = Tree {
             front_end: IN_GAME,
             game_mode: mode,
@@ -1595,13 +1594,13 @@ mod tests {
         let (mut ui, mut tree) = switched(GameMode::Explore, false, false, 0, false);
         assert!(tree.screen_open("notifications"));
         tree.training = true;
-        ui.on_game_mode_changed();
+        ui.on_game_mode_changed(GameMode::Explore);
         tree.hud = ui.hud;
         assert_eq!(ui.hud, Hud::Up);
         assert!(!tree.screen_open("notifications"));
         assert!(tree.screen_open("quickbar"));
         tree.training = false;
-        ui.on_game_mode_changed();
+        ui.on_game_mode_changed(GameMode::Explore);
         tree.hud = ui.hud;
         assert!(tree.screen_open("notifications"));
     }
@@ -1831,7 +1830,7 @@ mod tests {
         assert!(t.pushed.is_empty() && !t.closing);
         let mut world = World::default();
         world.enter_gui_mode(false);
-        assert_eq!(world.interface.game_mode, GameMode::Gui);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Gui);
     }
 
     /// 0x0060B260: the world map (scene 0x10, `CMP` at 0x0060B287) with its GUI status 0 (`JZ` at 0x0060B299) is refused,
@@ -2212,7 +2211,7 @@ mod tests {
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_pops_every_screen() {
         let mut world = World::default();
         let mut t = stacked(Screen::Inventory, &[Screen::Journal, Screen::MainMenu]);
-        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        t.handle_message_hide_full_screen_gui_message(&mut world, true);
         assert!(t.closing, "the top is told it is closing");
         assert_eq!(t.top(), Screen::MainMenu);
         assert_eq!(t.finishing, [Screen::Journal, Screen::Inventory]);
@@ -2225,7 +2224,7 @@ mod tests {
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_leaves_nothing_after_the_tops_pop() {
         let mut world = World::default();
         let mut t = stacked(Screen::Inventory, &[Screen::MainMenu]);
-        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        t.handle_message_hide_full_screen_gui_message(&mut world, true);
         t.pop_full_screen();
         assert!(!t.any_screen());
         assert_eq!(t.top(), Screen::None);
@@ -2236,7 +2235,7 @@ mod tests {
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_closes_a_lone_screen() {
         let mut world = World::default();
         let mut t = stacked(Screen::Journal, &[]);
-        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        t.handle_message_hide_full_screen_gui_message(&mut world, true);
         assert!(t.closing);
         assert_eq!(t.top(), Screen::Journal);
         assert!(t.finishing.is_empty());
@@ -2247,7 +2246,7 @@ mod tests {
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_with_no_screen_closes_nothing() {
         let mut world = World::default();
         let mut t = stacked(Screen::None, &[]);
-        assert!(t.handle_message_hide_full_screen_gui_message(&mut world.interface, true));
+        assert!(t.handle_message_hide_full_screen_gui_message(&mut world, true));
         assert!(!t.closing);
         assert!(t.finishing.is_empty());
         assert!(!t.any_screen());
@@ -2259,14 +2258,14 @@ mod tests {
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_finishes_character_creation() {
         let mut world = World::default();
         world.switch_mode(GameMode::Explore, true);
-        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
-        assert_eq!(world.interface.game_mode, GameMode::CharGen);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::CharGen);
         let mut t = stacked(Screen::LevelUp, &[]);
-        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        t.handle_message_hide_full_screen_gui_message(&mut world, true);
         assert!(!world.interface.chargen.is_interruptible());
         world.tick(0.0);
-        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
     }
 
     /// In character creation with the hero's folder not made (`SaveGame::CreateCharacterFolder` false, the JZ at
@@ -2275,15 +2274,15 @@ mod tests {
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_without_the_folder_only_pops() {
         let mut world = World::default();
         world.switch_mode(GameMode::Explore, true);
-        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
-        assert_eq!(world.interface.game_mode, GameMode::CharGen);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::CharGen);
         let mut t = stacked(Screen::LevelUp, &[]);
-        assert!(t.handle_message_hide_full_screen_gui_message(&mut world.interface, false));
+        assert!(t.handle_message_hide_full_screen_gui_message(&mut world, false));
         assert!(world.interface.chargen.is_interruptible(), "creation is not finished");
         assert!(t.closing, "the screen is closed all the same");
         world.tick(0.0);
-        assert_eq!(world.interface.game_mode, GameMode::CharGen);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::CharGen);
     }
 
     /// Outside character creation the hide finishes no creation: explore stays explore.
@@ -2293,11 +2292,11 @@ mod tests {
         world.switch_mode(GameMode::Explore, true);
         world.tick(0.0);
         let mut t = stacked(Screen::Inventory, &[]);
-        t.handle_message_hide_full_screen_gui_message(&mut world.interface, true);
+        t.handle_message_hide_full_screen_gui_message(&mut world, true);
         assert!(world.interface.chargen.is_interruptible(), "no creation is finished");
         assert!(t.closing, "the screen is closed");
         world.tick(0.0);
-        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
     }
 
     /// The message is always handled (`MOV AL, 1` at 0x0060B2F1), screens up or none, in any mode.
@@ -2306,8 +2305,8 @@ mod tests {
         let mut world = World::default();
         for (screen, pushed) in [(Screen::None, vec![]), (Screen::Inventory, vec![Screen::MainMenu])] {
             let mut t = stacked(screen, &pushed);
-            assert!(t.handle_message_hide_full_screen_gui_message(&mut world.interface, true));
-            assert!(t.handle_message_hide_full_screen_gui_message(&mut world.interface, false));
+            assert!(t.handle_message_hide_full_screen_gui_message(&mut world, true));
+            assert!(t.handle_message_hide_full_screen_gui_message(&mut world, false));
         }
     }
 }

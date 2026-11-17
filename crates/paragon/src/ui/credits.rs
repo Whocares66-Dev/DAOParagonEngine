@@ -79,7 +79,7 @@ pub(crate) fn pregame(
 ) {
     let mut t = tree.0.lock().unwrap();
     let i = &world.0.interface;
-    if t.front_end == 2 && i.game_mode == GameMode::Pregame && !t.to_start_menu {
+    if t.front_end == 2 && world.0.game_mode_controller.mode() == GameMode::Pregame && !t.to_start_menu {
         info!(
             "front end: ShowStartMenu (credits music {}, scene {})",
             i.end_credits_music, i.pregame_scene

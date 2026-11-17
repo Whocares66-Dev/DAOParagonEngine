@@ -2257,7 +2257,7 @@ mod tests {
         let mut world = crate::world::World::default();
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Explore as i32));
         world.switch_mode(GameMode::Combat, false);
-        assert_eq!(world.interface.game_mode, GameMode::Combat);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Combat);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Combat as i32));
     }
 
@@ -2267,7 +2267,7 @@ mod tests {
         let mut world = crate::world::World::default();
         world.switch_mode(GameMode::Combat, false);
         world.switch_mode(GameMode::FlyCam, false);
-        assert_eq!(world.interface.game_mode, GameMode::FlyCam);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::FlyCam);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Combat as i32));
     }
 
@@ -2277,7 +2277,7 @@ mod tests {
         let mut world = crate::world::World::default();
         world.switch_mode(GameMode::FlyCam, false);
         world.switch_mode(GameMode::FlyCam, true);
-        assert_eq!(world.interface.previous_game_mode, GameMode::FlyCam);
+        assert_eq!(world.game_mode_controller.previous_mode(), GameMode::FlyCam);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::FlyCam as i32));
     }
 
@@ -2285,7 +2285,7 @@ mod tests {
     #[test]
     fn get_game_mode_0x0065e490_answers_invalid_with_no_mode() {
         let mut world = crate::world::World::default();
-        world.interface.game_mode = GameMode::Invalid;
+        world.game_mode_controller.set_mode_for_test(GameMode::Invalid);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(-1));
     }
 

@@ -239,7 +239,7 @@ impl World {
     /// load, a movie, character creation, the party picker, the fixed camera): `GameModeController::Update` (0x00641F90) runs
     /// `ClientAIMaster::Update` and `World_Update` only when `GameMode::runs_world`.
     pub fn update_held(&self, id: u32) -> bool {
-        !self.interface.game_mode.runs_world() || self.held || self.paused || self.is_frozen(id)
+        !self.game_mode_controller.runs_world() || self.held || self.paused || self.is_frozen(id)
     }
 
     /// Whether a creature's update does not run this frame for either reason: [`World::update_held`], or the AIMaster's time

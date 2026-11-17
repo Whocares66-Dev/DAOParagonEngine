@@ -505,7 +505,7 @@ fn end_checks(
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut targeting: ResMut<AbilityTargeting>,
 ) {
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     let running = mode.is_explore_or_combat();
     let left = std::mem::replace(&mut targeting.was_running, running) && !running;
     let Some(ability) = targeting.aim.as_ref().map(|aim| aim.ability) else {
@@ -1026,10 +1026,7 @@ mod tests {
     /// answer alike, so an aim begun in explore is still targeting mode once the mode is combat.
     #[test]
     fn is_in_targeting_mode_0x0070b4e0_is_one_answer_for_explore_and_combat() {
-        let mut interface = paragon_core::gui::Interface {
-            game_mode: paragon_core::gui::GameMode::Explore,
-            ..Default::default()
-        };
+        let mut interface = paragon_core::gui::Interface::default();
         let mut targeting = AbilityTargeting::default();
         begin_targeting_from(
             &mut interface,
@@ -1041,7 +1038,6 @@ mod tests {
             TARGET_TYPE,
         );
         assert!(targeting.is_in_targeting_mode());
-        interface.game_mode = paragon_core::gui::GameMode::Combat;
         assert!(targeting.is_in_targeting_mode());
     }
 

@@ -319,7 +319,7 @@ impl Functions<'_> {
             // The ending clears every GUI highlight (0x0069307B, 0x0060EAE0), then works by the game mode (0x006930BE).
             ui.training_mode = 0; // 0x00693064
             ui.gui_highlights = [None; GUI_HIGHLIGHTS];
-            let game_mode = ui.game_mode; // GetGameMode, CALL 0x005D5E70 at 0x006930BE
+            let game_mode = self.world.game_mode_controller.mode(); // GetGameMode, CALL 0x005D5E70 at 0x006930BE
             match game_mode {
                 GameMode::Explore | GameMode::Combat => {
                     self.world.set_paused(false); // `SetPaused(0, 0)`, 0x00693140
@@ -331,7 +331,7 @@ impl Functions<'_> {
             }
             return Ok(());
         }
-        if ui.game_mode.is_explore_or_combat() {
+        if self.world.game_mode_controller.mode().is_explore_or_combat() {
             self.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
         }
         self.world.interface.training_mode = mode; // 0x00692FD0
@@ -809,11 +809,15 @@ mod tests {
     fn show_party_picker_message_0x007183a0_queues_behind_an_earlier_request() {
         use crate::gui::GameMode;
         let mut w = crate::world::World::default();
-        w.interface.set_game_mode(GameMode::Movie, false);
+        w.set_game_mode(GameMode::Movie, false);
         let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
         assert_eq!(
-            w.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+            w.game_mode_controller
+                .requests()
+                .iter()
+                .map(|r| r.mode)
+                .collect::<Vec<_>>(),
             [GameMode::Movie, GameMode::PartyPicker]
         );
     }

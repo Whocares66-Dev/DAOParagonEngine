@@ -125,12 +125,12 @@ pub(crate) fn drive_leader(
     {
         return;
     }
-    if world.0.interface.game_mode.is_explore_or_combat() {
+    if world.0.game_mode_controller.mode().is_explore_or_combat() {
         *steering_reset = true;
     }
     let free_look = inputs.is_down(NumberedInput::FreeLookMode);
     // The act button is the camera's CameraControlMode (input 14), which the explore and combat modes' groups allow alone.
-    let look = world.0.interface.game_mode.is_explore_or_combat() && mouse.pressed(buttons.act);
+    let look = world.0.game_mode_controller.mode().is_explore_or_combat() && mouse.pressed(buttons.act);
     let down = |input| inputs.is_down(input);
     // `ReadInput` (0x00763A00): the controlled creature's effects' flags (`GetEffectsFlags` 0x00A64740), none without a
     // script object; input 14 is the act button as `look` reads it.

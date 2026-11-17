@@ -1338,7 +1338,7 @@ impl Functions<'_> {
         // through the same slot (`ItemLocation::Add`'s tail 0x00762558, reached from both merges).
         if self.world.inventory_flags & (NO_EVENTS | NO_ALERT) == 0
             && self.world.pack_of(to) == party
-            && self.world.interface.game_mode != GameMode::Loading
+            && self.world.game_mode_controller.mode() != GameMode::Loading
         {
             self.world.interface.items_alert = true;
         }

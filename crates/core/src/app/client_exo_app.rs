@@ -60,7 +60,7 @@ impl World {
         self.interface.pregame_credits_module = module.filter(|_| credits); // `TEST EDI` at 0x005DD3FB
         self.interface.pregame_scene = if credits { 62 } else { -1 };
         // Filed, not switched (`SetGameMode(8, 0, data)`, the CALL at 0x005DD51F): the controller's update takes it.
-        self.interface.set_game_mode(GameMode::Pregame, false);
+        self.set_game_mode(GameMode::Pregame, false);
     }
 }
 
@@ -222,12 +222,12 @@ mod tests {
         let mut w = World::default();
         w.switch_mode(GameMode::Explore, true);
         w.return_to_start_menu(true);
-        assert_eq!(w.interface.game_mode, GameMode::Explore);
-        let request = w.interface.mode_requests.back().expect("a request filed");
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
+        let request = w.game_mode_controller.requests().back().expect("a request filed");
         assert_eq!(request.mode, GameMode::Pregame);
         assert!(!request.force);
         w.tick(w.now);
-        assert_eq!(w.interface.game_mode, GameMode::Pregame);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame);
     }
 
     /// `ReturnToStartMenu` (0x005DD310): the pregame data's scene is the credits' with bShowCredits and none without

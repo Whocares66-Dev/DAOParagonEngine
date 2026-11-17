@@ -149,7 +149,7 @@ impl Functions<'_> {
                 // which outside the loading mode calls SnapToGround(1) (0x006B1790): the overlap test skipped, the
                 // nearest safe place (GetSafeLocation within 10 m) always asked for, so a spot that is not safe (in
                 // the void, beyond a wall) moves the creature to one that is. Read 2026-11-04; Eluvian's spawns agree.
-                if k == ObjectType::Creature && self.world.interface.game_mode != GameMode::Loading {
+                if k == ObjectType::Creature && self.world.game_mode_controller.mode() != GameMode::Loading {
                     let landed = self.snap_placement_forced(id, position);
                     if let Some(o) = self.world.get_mut(id) {
                         o.position = landed;

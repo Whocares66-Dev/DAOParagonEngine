@@ -192,7 +192,7 @@ pub fn dispatch_budgeted(
     scripts: &mut dyn Scripts,
     data: Option<&dyn crate::world::game::Data>,
 ) -> Dispatched {
-    let mode = world.interface.game_mode;
+    let mode = world.game_mode_controller.mode();
     let stopped = world.interface.animation_pause.clocks_are_stopped();
     if !frame_drains(mode, stopped, world.world_held()) {
         return deliveries_at_once(world, scripts, data);
@@ -1462,7 +1462,9 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         crate::game::party::selection::set_selection(&mut world, hero, false);
-        world.interface.game_mode = crate::gui::GameMode::Loading;
+        world
+            .game_mode_controller
+            .set_mode_for_test(crate::gui::GameMode::Loading);
         assert!(world.create_pool(area, "arl101cr_undead.utc", 4));
         for kind in [38, 39] {
             let mut e = EventData::new(kind);
@@ -1913,10 +1915,10 @@ mod tests {
             let mut world = World::default();
             let hero = world.hero();
             world.queue_delayed(delayed(hero, 0.0));
-            world.interface.game_mode = mode;
+            world.game_mode_controller.set_mode_for_test(mode);
             dispatch_budgeted(&mut world, &mut table(), None);
             assert_eq!(world.queue_len(), 1, "{mode:?}: the event waits");
-            world.interface.game_mode = GameMode::Explore;
+            world.game_mode_controller.set_mode_for_test(GameMode::Explore);
             dispatch_budgeted(&mut world, &mut table(), None);
             assert_eq!(world.queue_len(), 0, "explore after {mode:?}: the frame delivers it");
         }
@@ -1928,7 +1930,7 @@ mod tests {
     #[test]
     fn game_mode_char_gen_update_0x007193c0_drains_every_due_event_each_frame() {
         let mut world = budgeted_world(20, vec![0, 1_000_000]);
-        world.interface.game_mode = crate::gui::GameMode::CharGen;
+        world.enter_mode(crate::gui::GameMode::CharGen);
         assert!(world.set_paused(true));
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 0);

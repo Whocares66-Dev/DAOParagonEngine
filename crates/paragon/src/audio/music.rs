@@ -285,7 +285,7 @@ fn regions(
         .map(|(i, _)| i)
         .collect();
     let mut before = music.inside.clone();
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     if switched {
         // The old creature's regions all leave (0x00636A1B), then the new one's all enter (0x00636B05), those they share
         // too: the states are set in that order, the last winning.
@@ -323,7 +323,7 @@ fn mode_track(world: Res<ScriptWorld>, mut music: ResMut<Music>) {
     if music.theme.is_none() {
         return;
     }
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     if mode == music.mode_seen {
         return;
     }
@@ -371,7 +371,7 @@ fn pending_track(time: Res<Time>, mut music: ResMut<Music>) {
 /// The delay counts down unless the mode is loading (MusicController::Update 0x005BB630: "unless the mode is 9"), so a
 /// value asked for during a load waits for its end.
 fn state_change(time: Res<Time>, world: Res<ScriptWorld>, mut music: ResMut<Music>) {
-    if world.0.interface.game_mode == GameMode::Loading {
+    if world.0.game_mode_controller.mode() == GameMode::Loading {
         return;
     }
     let Some(MusicStateOrder {

@@ -1187,7 +1187,7 @@ mod tests {
     /// A world in the loading mode (the worker's) whose hero stands in an area at (1, 2, 0) facing `facing`.
     fn hero_world(facing: Vec3) -> World {
         let (mut w, _) = crate::test_support::world();
-        w.interface.game_mode = crate::gui::GameMode::Loading;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
         let hero = w.hero();
         let h = w.get_mut(hero).unwrap();
         h.position = Vec3::new(1.0, 2.0, 0.0);

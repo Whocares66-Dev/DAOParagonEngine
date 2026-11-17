@@ -936,7 +936,7 @@ pub(crate) fn run_scripts(
     world.0.tick(time.elapsed_secs_f64());
     // Dialogue mode unpauses the game and pauses it again as it ends if it was paused (GameModeDialog::Enter 0x0068FE40,
     // Leave 0x006910D0).
-    match dialog_pause.step(world.0.interface.game_mode, clock.is_paused()) {
+    match dialog_pause.step(world.0.game_mode_controller.mode(), clock.is_paused()) {
         Some(true) => clock.pause(),
         Some(false) => clock.unpause(),
         None => {}
@@ -947,7 +947,7 @@ pub(crate) fn run_scripts(
         clock.pause();
     }
     // The explore mode's update lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F).
-    if world.0.interface.game_mode.is_explore_or_combat() {
+    if world.0.game_mode_controller.mode().is_explore_or_combat() {
         world.0.interface.color_fade.explore_update(time.delta_secs());
     }
     // CREATURE_SPAWN_DEAD for the creatures placed since the last frame (Functions::spawn_dead).

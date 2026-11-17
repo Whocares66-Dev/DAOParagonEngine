@@ -956,9 +956,9 @@ mod tests {
         let mut world = crate::world::World::default();
         world.switch_mode(GameMode::Explore, true);
         world.switch_mode(GameMode::Gui, true);
-        assert_eq!(world.interface.game_mode, GameMode::Gui);
-        assert_eq!(world.interface.base_mode, GameMode::Explore);
-        let current = world.interface.game_mode;
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Gui);
+        assert_eq!(world.game_mode_controller.base_request_mode(), GameMode::Explore);
+        let current = world.game_mode_controller.mode();
         assert!(!accepts_load_request(
             save(crate::game_modes::screens::SAVE_KIND_MANUAL),
             current,
@@ -966,7 +966,7 @@ mod tests {
         ));
         assert!(accepts_load_request(
             save(crate::game_modes::screens::SAVE_KIND_MANUAL),
-            world.interface.base_mode,
+            world.game_mode_controller.base_request_mode(),
             false
         ));
     }
@@ -987,11 +987,11 @@ mod tests {
             world.switch_mode(GameMode::Explore, true);
             let request = LoadRequest::for_kind(kind as i32, crate::game_modes::screens::SAVE_KIND_MANUAL);
             assert!(
-                accepts_load_request(request, world.interface.game_mode, false),
+                accepts_load_request(request, world.game_mode_controller.mode(), false),
                 "{kind:?}"
             );
             world.begin_loading(kind as i32);
-            assert_eq!(world.interface.game_mode, GameMode::Loading);
+            assert_eq!(world.game_mode_controller.mode(), GameMode::Loading);
             assert_eq!(world.interface.loading_kind, kind as i32, "{kind:?}");
         }
     }

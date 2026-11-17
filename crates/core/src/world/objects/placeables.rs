@@ -3953,7 +3953,7 @@ mod placeable_rule_tests {
     #[test]
     fn set_is_body_bag_0x0074bd70_the_change_is_immediate() {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.enter_mode(crate::gui::GameMode::Explore);
         let bag = bag(&mut w);
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         assert_eq!(crate::world::objects::scene::scene_alpha(&w, bag), 0.0);

@@ -518,7 +518,7 @@ impl Functions<'_> {
         }
         // OnPositionChanged's flag is 0 whatever `force` is (PUSH 0x0 at 0x00695577).
         let snaps = on_position_changed(self, object, was, p, false);
-        let p = if snaps && self.world.interface.game_mode != crate::gui::GameMode::Loading {
+        let p = if snaps && self.world.game_mode_controller.mode() != crate::gui::GameMode::Loading {
             self.snap_placement(object, p)
         } else {
             p
@@ -2028,7 +2028,7 @@ mod tests {
     #[test]
     fn cccreature_on_position_changed_0x006b5ef0_does_not_snap_while_loading() {
         let (mut w, _, c) = plate(OUTSIDE, false);
-        w.interface.game_mode = crate::gui::GameMode::Loading;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
         let to = Vec3::new(20.0, 0.0, 0.5);
         assert_eq!(moved(&mut w, c, to), to);
     }

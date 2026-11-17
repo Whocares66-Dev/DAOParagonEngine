@@ -71,7 +71,7 @@ pub fn game_mode(
     mut orbit: ResMut<Orbit>,
 ) {
     let w = &world.0;
-    let mode = w.interface.game_mode;
+    let mode = w.game_mode_controller.mode();
     if context.mode != Some(mode) {
         let previous = context.mode;
         // The fly camera's Enter (0x0076D4A0) and Leave (0x0076D560) set the scene camera's clip planes.
@@ -194,7 +194,7 @@ pub fn cursor(
     mut modes: ResMut<InputModes>,
 ) {
     let w = &world.0;
-    if !w.interface.game_mode.is_explore_or_combat() {
+    if !w.game_mode_controller.mode().is_explore_or_combat() {
         orbit.move_context = false;
         update_input_context(&mut modes.0, over.over);
         return;
@@ -235,7 +235,7 @@ mod tests {
     fn app(mode: GameMode) -> App {
         let mut app = App::new();
         let mut world = paragon_core::world::World::default();
-        world.interface.game_mode = mode;
+        world.game_mode_controller.set_mode_for_test(mode);
         app.insert_resource(ScriptWorld(world))
             .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
             .init_resource::<Time<Real>>() // the mode's clock (frame.rs `ModeClock`)
@@ -254,7 +254,11 @@ mod tests {
     }
 
     fn enter(app: &mut App, mode: GameMode) {
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = mode;
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .game_mode_controller
+            .set_mode_for_test(mode);
         app.update();
     }
 

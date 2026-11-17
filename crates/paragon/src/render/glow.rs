@@ -89,7 +89,7 @@ fn highlight_key(
     inputs: Res<crate::input::Inputs>,
     mut mode: Local<GameMode>,
 ) {
-    let now = world.0.interface.game_mode;
+    let now = world.0.game_mode_controller.mode();
     let left = std::mem::replace(&mut *mode, now);
     if left != now && left.is_explore_or_combat() {
         glow.leave_explore();
@@ -134,7 +134,7 @@ fn hover(
     } else {
         glow.hover
     };
-    let now = if w.interface.game_mode.is_explore_or_combat() {
+    let now = if w.game_mode_controller.mode().is_explore_or_combat() {
         let cursor = match *under {
             UnderCursor::Object(id) => Some(id),
             _ => None,
@@ -320,7 +320,7 @@ mod tests {
     /// The key's system alone, the world in `mode`, with `ObjectGlowEnabled` (input 0x2C) held or not.
     fn app(mode: GameMode, held: bool) -> App {
         let mut world = paragon_core::world::World::default();
-        world.interface.game_mode = mode;
+        world.game_mode_controller.set_mode_for_test(mode);
         let mut inputs = crate::input::Inputs::default();
         if held {
             inputs.hold(NumberedInput::ObjectGlowEnabled);
@@ -336,7 +336,11 @@ mod tests {
     }
 
     fn enter(app: &mut App, mode: GameMode) -> bool {
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = mode;
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .game_mode_controller
+            .set_mode_for_test(mode);
         app.update();
         app.world().resource::<ObjectGlow>().key
     }

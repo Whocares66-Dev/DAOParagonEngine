@@ -15,7 +15,7 @@ impl World {
     /// hide an object: in dialogue mode `GameModeDialog::IsParticipant` (0x0068CC30, [`Self::is_participant`]), in a cutscene
     /// `GameModeCutscene::HasActor` (`CutscenePlayer::IsObjectBound`, the objects in `scene_bound`), in any other mode false.
     pub fn object_in_dialog_or_cutscene(&self, o: u32) -> bool {
-        match self.interface.game_mode {
+        match self.game_mode_controller.mode() {
             GameMode::Dialog => self.is_participant(o),
             GameMode::Cutscene => self.scene_bound.contains(&o),
             _ => false,
@@ -140,7 +140,7 @@ mod saved_tests {
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
-        w.interface.game_mode = GameMode::Cutscene;
+        w.game_mode_controller.set_mode_for_test(GameMode::Cutscene);
         w.frozen.insert(a);
         w.scene_bound.insert(b);
         assert!(!w.object_in_dialog_or_cutscene(a));
@@ -166,10 +166,10 @@ mod saved_tests {
             GameMode::Loading,
             GameMode::Movie,
         ] {
-            w.interface.game_mode = mode;
+            w.game_mode_controller.set_mode_for_test(mode);
             assert!(!w.object_in_dialog_or_cutscene(a), "{mode:?}");
         }
-        w.interface.game_mode = GameMode::Dialog;
+        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
         assert!(w.object_in_dialog_or_cutscene(a));
     }
 

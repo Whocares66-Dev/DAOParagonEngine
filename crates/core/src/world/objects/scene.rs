@@ -155,7 +155,7 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     if world.object(o).is_none() {
         return;
     }
-    let fades = matches!(world.interface.game_mode, GameMode::Explore | GameMode::Combat);
+    let fades = matches!(world.game_mode_controller.mode(), GameMode::Explore | GameMode::Combat);
     let target = fade_target_of(world, o, shown);
     let Some(c) = world.get_mut(o) else { return };
     if c.scene.shown == shown {
@@ -702,7 +702,7 @@ mod tests {
     /// A creature of the hero's area, shown as it starts, in a mode whose changes fade.
     fn creature_in_explore() -> (World, u32) {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
         let here = w.get(w.hero()).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         (w, c)
@@ -809,7 +809,7 @@ mod tests {
         );
         w.effects_requests.clear();
         set_visible(&mut w, c, false, 0.0, 0.0);
-        w.interface.game_mode = crate::gui::GameMode::Cutscene;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Cutscene);
         w.scene_bound.insert(c);
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(
@@ -852,7 +852,7 @@ mod tests {
         // One bound to the conversation running is the pass's to leave as it was; not while its conversation is being
         // deleted (`Conversation::HasParticipant` answers false then).
         w.scene_bound.insert(c);
-        w.interface.game_mode = crate::gui::GameMode::Dialog;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Dialog);
         assert!(w.object_in_dialog_or_cutscene(c));
         w.conversation_ending = true;
         assert!(!w.object_in_dialog_or_cutscene(c));
@@ -910,7 +910,7 @@ mod tests {
     #[test]
     fn update_fade_0x00695a90_settles_on_a_frame_of_no_millisecond() {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.enter_mode(crate::gui::GameMode::Explore);
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
@@ -930,7 +930,7 @@ mod tests {
     /// A world in a fading mode with `n` placeables, each shown and on `ClientAIMaster`'s list, for the flush's tests.
     fn listed_placeables(n: usize) -> (World, Vec<u32>) {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let ids: Vec<u32> = (0..n)
@@ -1057,7 +1057,7 @@ mod tests {
     #[test]
     fn unregister_object_0x00649c30_outside_the_pass_removes_at_once() {
         let (mut w, ids) = listed_placeables(2);
-        w.interface.game_mode = crate::gui::GameMode::Gui;
+        w.enter_mode(crate::gui::GameMode::Gui);
         set_visible(&mut w, ids[0], false, 0.0, 0.0);
         assert!(!w.visible_order().contains(&ids[0]));
         assert!(!client_listed(&w, ids[0]));
@@ -1069,7 +1069,7 @@ mod tests {
     #[test]
     fn unregister_object_0x00649c30_keeps_the_rest_in_order() {
         let (mut w, ids) = listed_placeables(3);
-        w.interface.game_mode = crate::gui::GameMode::Gui;
+        w.enter_mode(crate::gui::GameMode::Gui);
         let before = w.visible_order().to_vec();
         set_visible(&mut w, ids[1], false, 0.0, 0.0);
         let expected: Vec<u32> = before.into_iter().filter(|&v| v != ids[1]).collect();
@@ -1082,7 +1082,7 @@ mod tests {
     #[test]
     fn unregister_object_0x00649c30_of_an_unlisted_id_changes_nothing() {
         let (mut w, ids) = listed_placeables(3);
-        w.interface.game_mode = crate::gui::GameMode::Gui;
+        w.enter_mode(crate::gui::GameMode::Gui);
         set_visible(&mut w, ids[0], false, 0.0, 0.0);
         let before = w.visible_order().to_vec();
         w.destroy(ids[0]);
@@ -1148,7 +1148,7 @@ mod tests {
     #[test]
     fn update_fade_0x00695a90_moves_by_the_frames_whole_milliseconds() {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.enter_mode(crate::gui::GameMode::Explore);
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
@@ -1163,7 +1163,7 @@ mod tests {
     /// A world in explore (where a hide fades, `SetVisible` 0x0069A950) with one placeable shown and whole.
     fn fading_world() -> (World, u32) {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
         let here = w.get(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         (w, p)
@@ -1515,7 +1515,7 @@ mod tests {
     #[test]
     fn a_creature_hidden_with_nobody_controlled_is_not_faded_out() {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.enter_mode(crate::gui::GameMode::Explore);
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
@@ -1615,7 +1615,7 @@ mod tests {
     #[test]
     fn client_update_0x0064a2d0_runs_no_client_update_while_paused() {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.enter_mode(crate::gui::GameMode::Explore);
         assert!(!w.client_update_held());
         w.set_paused(true);
         assert!(w.client_update_held(), "paused: the paused branch, no slot 0x160");
@@ -1629,7 +1629,7 @@ mod tests {
     #[test]
     fn client_update_0x0064a2d0_lists_every_shown_object_whatever_its_kind_until_it_has_faded_out() {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.enter_mode(crate::gui::GameMode::Explore);
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
@@ -1658,7 +1658,7 @@ mod tests {
     #[test]
     fn client_update_0x0064a2d0_visits_every_listed_object_though_one_leaves_the_list_in_the_loop() {
         let mut w = World::default();
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.enter_mode(crate::gui::GameMode::Explore);
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let a = w.add(ObjectType::Placeable, "a", "", here, Vec3::ZERO);

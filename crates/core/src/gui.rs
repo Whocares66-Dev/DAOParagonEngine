@@ -252,8 +252,6 @@ pub const TOURNAMENT_SLOTS: usize = 15;
 /// What the interface and the game's meta functions keep, in the world.
 #[derive(Clone, Debug)]
 pub struct Interface {
-    /// The current mode (`SetGameMode`'s), [`GameMode::Explore`] at first.
-    pub game_mode: GameMode,
     /// The creature `UpdateSelectedTargetMarker` (0x00712700) last marked as the party's common attack target, its static
     /// `s_markedTargetId` (0x00C06798); none for -1 ([`crate::gui::explore_target_marker::update_selected_target_marker`]).
     pub marked_target: Option<u32>,
@@ -261,8 +259,6 @@ pub struct Interface {
     /// [`crate::input::pick::update_highlighted_object`] (0x0070D6E0) moves to the cursor object; an object since gone stays
     /// named here until another is highlighted.
     pub highlighted_object: Option<u32>,
-    /// The mode the last switch left (the mode controller's +0x88), [`GameMode::Invalid`] before any.
-    pub previous_game_mode: GameMode,
     /// The camera rig's behaviours are to be cleared (`CameraRig::ClearBehaviours` 0x006C4410): due from the start
     /// (`GameModeController::Initialize` 0x00641870 clears the rig) and after every switch into a mode (the call at
     /// 0x00641E7E, before the new mode's enter). The host, which holds the rig, takes it and clears
@@ -484,15 +480,6 @@ pub struct Interface {
     pub tutorials: crate::gui::tutorials::TutorialControl,
     /// The screen's colour fade and the explore mode's fade-out of it (mode_effects.rs).
     pub color_fade: mode_effects::ColorFade,
-    /// The standing base mode: the last request for Explore, Combat, Dead, FlyCam or Fixed, which the controller's base slot
-    /// (+0x8C) keeps and does not clear when taken (DAOLib dev/TURN_BASED.md). `GameModeGUI`'s leave goes back to it.
-    pub base_mode: GameMode,
-    /// The base slot's force word (+0x94, `GameModeController::SetGameMode` 0x006414A0 files it with the request): a forced
-    /// request for the mode already current is still taken; zeroed once the slot's request is taken (0x00641EB7).
-    pub base_force: bool,
-    /// A request waits in the base slot (filed by [`Interface::set_game_mode`], not yet taken). The exe's slot is never
-    /// cleared and always equals the current base mode once taken; this marks the one the per-frame take has yet to act on.
-    pub base_pending: bool,
     /// The movie mode's data (`GameModeMovie`): its not-finished byte (+0x84, [`MovieMode::active`]) is set by `ForScript_PlayMovie`
     /// after it files the mode (0x006DC713), clear from the constructor (0x006DC602) and cleared by `Finish` (0x006DC0F9,
     /// [`MovieMode::finish`]); `IsFinished` (0x006DC3A0, slot 11) reads it clear as finished.
@@ -506,10 +493,6 @@ pub struct Interface {
     /// ([`Self::finish_chargen`]); `IsFinished` (0x00719250, slot 11) and `IsInterruptible` (0x00719260, slot 12) answer by it
     /// ([`mode_effects::CharGenMode::is_interruptible`]).
     pub chargen: crate::gui::mode_effects::CharGenMode,
-    /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
-    /// back, 0x00640AB0/0x00640D0F): a stack mode's request and its force, waiting while the current mode takes none (a
-    /// script's cutscene: `World::switch_mode`). Taken before the base slot when the mode is left.
-    pub mode_requests: std::collections::VecDeque<ModeRequest>,
     /// Whether the game was already paused when `GameModeGUI` was entered (the mode's +0x94, 0x00718870): its leave unpauses
     /// only if it was not (0x007189A4).
     pub gui_was_paused: bool,
@@ -588,9 +571,9 @@ impl Interface {
     /// (0x00641D30) calls the GUI system at the switch itself, after the new mode's enter, so the HUD is closed before the new
     /// mode's first event runs (a load's POSTLOADEXIT, which the loading mode runs and leaves within one frame);
     /// `SetTrainingMode` (0x00692E90) calls it after every change too (0x0069316A).
-    pub fn on_game_mode_changed(&mut self) {
-        self.hud = views::hud_on_mode(self.game_mode, self.full_screen_panel, self.popup_up, self.loading_kind);
-        self.hud_closed = views::hud_closed_on_mode(self.game_mode, self.hud);
+    pub fn on_game_mode_changed(&mut self, mode: GameMode) {
+        self.hud = views::hud_on_mode(mode, self.full_screen_panel, self.popup_up, self.loading_kind);
+        self.hud_closed = views::hud_closed_on_mode(mode, self.hud);
     }
 
     /// `GUIMainMenu::OnShow` (0x0072E130) → `HideHud` (0x00606D50): the Escape menu's show hides the HUD whatever the last
@@ -663,124 +646,6 @@ impl Interface {
         self.achievement_names.insert(name);
         self.achievements.insert(id)
     }
-
-    /// `GameModeController::SetGameMode` (0x006414A0) files a request and switches nothing: -1 goes to the base slot's store
-    /// and waits for nothing (0x0064165A, DAOLib dev/script_commands/game_modes.md), a base mode replaces what the base slot
-    /// held (its force with it) and turns saving off at once when the mode does (0x006416B6: combat, dead), any other mode goes
-    /// on the stack, first in first out. [`crate::world::World`]'s per-frame take (`GameModeController::Update` 0x00641F90 ->
-    /// `SwitchMode` 0x00641D30) takes it when [`GameMode::take_request`] lets it.
-    pub fn set_game_mode(&mut self, mode: GameMode, force: bool) {
-        if mode == GameMode::Invalid {
-            // The base slot's store takes the request whole, its force word too (`MOV [ESI + 0x94], ECX` at 0x00641672).
-            self.base_mode = mode;
-            self.base_force = force;
-            return;
-        }
-        if mode.is_base() {
-            self.base_mode = mode;
-            self.base_force = force;
-            self.base_pending = true;
-            if crate::game_modes::screens::mode_saving(mode) == Some(false) {
-                self.saving_flag = false;
-            }
-            return;
-        }
-        self.mode_requests.push_back(ModeRequest {
-            mode,
-            force,
-            data: None,
-        });
-    }
-
-    /// The party picker's closing step has ended (`GameModePartyPicker::Update` 0x0076C720 sets +0x98, so `IsFinished` 0x0076AAB0
-    /// answers true): the controller's update takes the stack first, then falls back to the standing base slot, as at a cut's end
-    /// (`TakeRequest` 0x00640C60; DAOLib dev/CUTSCENES.md "Who takes it"). A no-op in any other mode.
-    pub fn finish_party_picker(&mut self) {
-        if self.game_mode == GameMode::PartyPicker {
-            self.picker_finished = true;
-            self.base_pending = true;
-        }
-    }
-
-    /// `ForScript_PlayMovie`'s request (0x006DC680): mode 10 filed unforced (the CALL at 0x006DC6D0), the movie's ducking event
-    /// played (`ForScript_PlaySound("audio_categories/ducking/OnMovie", 0, 0, 0)`, the CALL at 0x006DC6FD), then the
-    /// not-finished byte set (0x006DC713). The name's queueing (`QueueMovie` 0x006DC660, before all of it) is the caller's.
-    /// Left: the no-movies byte (+0x99, the `JNZ` at 0x006DC6AD past all of it), which only the mode's constructor writes, from
-    /// ClientOptions+0x6C4 (0x006DC62D), an offset no other code of the exe names: no ini key is known to set it. The
-    /// path's wstring (0x004C2480, 0x004C0DB0) and `SoundManager::Get` (0x005B9020) are the exe's plumbing: the host's
-    /// mixer takes the request from `sounds`.
-    pub fn play_movie(&mut self) {
-        self.set_game_mode(GameMode::Movie, false); // CALL 0x006DC6D0
-        self.sounds.push(SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)); // CALL 0x005BC7F0 at 0x006DC6FD
-        self.movie.active = true; // MOV byte ptr [ESI + 0x84], 1 at 0x006DC713
-    }
-
-    /// `GUI::DragonAgeGUISystem::FinishFullScreenGUIForMode` (0x0060B200), character creation's branch, which the full screen's
-    /// hide (`HideFullScreenGUIMessage` 0x0060B2E0) and the last pop (`PopGUIScreenMessage` 0x0060F270) run: in mode 11 (the test at
-    /// 0x0060B214), with the save-game object and the hero's folder made (`SaveGame::CreateCharacterFolder` 0x00645FC0, the JZ at
-    /// 0x0060B235: `character_folder`), the mode is finished (`MOV byte ptr [ECX + 0x86], 1` at 0x00719290, the JMP at 0x0060B241),
-    /// so the controller's next update takes the stack first, else the standing base slot (`TakeRequest` 0x00640C60), as at the
-    /// party picker's end. The paperdoll's portrait made again before it (`GameModeCharGen::RefreshPaperdoll` 0x00719490) is the
-    /// host's. The GUI mode's branch (0x0060B246, `GameModeGUI::SetFinished` 0x00717BA0) is [`crate::world::World::leave_gui_mode`]'s.
-    /// A no-op in any other mode, or where the folder was not made. Answers whether the mode was finished.
-    pub fn finish_chargen(&mut self, character_folder: bool) -> bool {
-        if self.game_mode != GameMode::CharGen || !character_folder {
-            return false;
-        }
-        self.chargen.finish();
-        self.base_pending = true;
-        true
-    }
-
-    /// Whether a request waits for the controller's take: the stack's, or the base slot's.
-    pub fn mode_request_waiting(&self) -> bool {
-        self.base_pending || !self.mode_requests.is_empty()
-    }
-
-    /// The gate of the current mode's take (`GameModeController::TakeRequest` 0x00640C60): the request is taken or waits by
-    /// [`GameMode::take_request`] with what the core holds of the mode's slots 11 and 12. A cutscene, a conversation and a
-    /// conversation end at the host's word (`World::leave_cutscene`, `leave_dialogue`, which make the take); a movie is finished
-    /// when its +0x84 is clear ([`MovieMode::active`], `IsFinished` 0x006DC3A0); a
-    /// screen closes at `World::leave_gui_mode`, so none is finished here; a screen (`GameModeGUI::IsInterruptible`
-    /// 0x00718740, while open) and the start menu are interruptible; character creation is while its finished byte is clear
-    /// (`GameModeCharGen::IsInterruptible` 0x00719260, [`mode_effects::CharGenMode::is_interruptible`]) and finished once it is set
-    /// (`IsFinished` 0x00719250, [`Self::finish_chargen`]). The loading mode is finished once
-    /// its state's active byte is clear (`IsFinished` 0x006C51E0, [`mode_effects::LoadingFlags::is_finished`]): the host's
-    /// forced base request ends a load and makes the take itself (`World::switch_mode`), a failed load's cleared byte
-    /// (`World::fail_load`) leaves its pregame request to this gate; it is interruptible while its +0x148 is set
-    /// (`IsInterruptible` 0x006C58C0, [`mode_effects::LoadingFlags::is_interruptible`]). The party picker is finished
-    /// when its +0x98 is set ([`Self::picker_finished`], `IsFinished` 0x0076AAB0).
-    pub fn takes_request_now(&self) -> bool {
-        self.take_gate(!self.mode_requests.is_empty())
-    }
-
-    /// The take's gate with the stack empty (`GameModeController::TakeRequest` 0x00640C60, the gate at 0x00640C80 with
-    /// `VectorEmpty_Shift4` true at 0x00640CBA): whether the mode is taken from by its slots 10 and 11 alone (no mode, a base
-    /// mode, finished), so the base slot (+0x8C) may be taken (0x00640D17). An interruptible mode that is not finished takes
-    /// only from the stack: once that is empty the take answers false (0x00640CC1 to 0x00640D86) and the base slot waits.
-    pub fn takes_base_request_now(&self) -> bool {
-        self.take_gate(false)
-    }
-
-    /// [`GameMode::take_request`] for the current mode, with `stack_waiting` for the stack's state.
-    fn take_gate(&self, stack_waiting: bool) -> bool {
-        let interruptible = match self.game_mode {
-            GameMode::Gui | GameMode::Pregame => true,
-            // `GameModeCharGen::IsInterruptible`: `CMP byte [ECX+0x86], AL` / `SETZ AL` at 0x00719262.
-            GameMode::CharGen => self.chargen.is_interruptible(),
-            // `GameModeLoading::IsInterruptible`: `MOV AL, [ECX+0x148]` at 0x006C58C0.
-            GameMode::Loading => self.loading.is_interruptible(),
-            _ => false,
-        };
-        let finished = match self.game_mode {
-            GameMode::Movie => !self.movie.active,
-            GameMode::PartyPicker => self.picker_finished, // `IsFinished` 0x0076AAB0: MOV AL, [ECX + 0x98]
-            GameMode::CharGen => self.chargen.finished,    // `IsFinished` 0x00719250: MOV AL, [ECX + 0x86]
-            GameMode::Loading => self.loading.is_finished(), // `IsFinished` 0x006C51E0: the state's active byte clear
-            _ => false,
-        };
-        self.game_mode.take_request(finished, interruptible, stack_waiting)
-    }
 }
 
 /// Whether the game mode controller lets a save be made now (0x006CB740, DAOLib dev/script_commands/players.md "The slot
@@ -796,8 +661,7 @@ impl Interface {
 /// kind (its slot +0x34, called at 0x006CB77D) is 2 or 3 (`CMP AX` at 0x006CB782, 0x006CB788), open for any other.
 pub fn may_autosave(world: &crate::world::World) -> bool {
     let ui = &world.interface;
-    let has_loading_request =
-        world.area_transition.is_some() || ui.mode_requests.iter().any(|r| r.mode == GameMode::Loading); // CALL 0x00640360
+    let has_loading_request = world.area_transition.is_some() || world.game_mode_controller.has_loading_request(); // CALL 0x00640360
     if has_loading_request {
         return false;
     }
@@ -805,16 +669,14 @@ pub fn may_autosave(world: &crate::world::World) -> bool {
     // The kind, `GetLoadKind` 0x006C58D0 through slot +0x34; 2 and 3 refused (`CMP AX` at 0x006CB782, 0x006CB788).
     use crate::gui::mode_effects::LoadKind;
     let kind = LoadKind::from_i32(ui.loading_kind);
-    ui.game_mode != GameMode::Loading || !matches!(kind, Some(LoadKind::GameLoad | LoadKind::Save))
+    world.game_mode_controller.mode() != GameMode::Loading || !matches!(kind, Some(LoadKind::GameLoad | LoadKind::Save))
 }
 
 impl Default for Interface {
     fn default() -> Self {
         Self {
-            game_mode: GameMode::Explore,
             marked_target: None,
             highlighted_object: None,
-            previous_game_mode: GameMode::Invalid,
             rig_cleared: true,
             movies: Vec::new(),
             training_mode: 0,
@@ -895,13 +757,9 @@ impl Default for Interface {
             quest_banners: std::collections::VecDeque::new(),
             tutorials: Default::default(),
             color_fade: Default::default(),
-            base_mode: GameMode::Explore,
-            base_force: false,
-            base_pending: false,
             movie: Default::default(),
             picker_finished: false,
             chargen: Default::default(),
-            mode_requests: Default::default(),
             gui_was_paused: false,
             picker_was_paused: false,
             autosave_asked: false,

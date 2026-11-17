@@ -111,7 +111,7 @@ pub fn refresh(
     }
     // The exe's callers of the alert functions: `AddMoney` 0x00629690, `AddTacticsSlotAlert` 0x00629870 and
     // `AddUberAbilityAlert` 0x006291C0 (the portrait is the creature's string, +0x4C0).
-    let mode = w.interface.game_mode;
+    let mode = w.game_mode_controller.mode();
     for r in requests {
         match r {
             paragon_core::gui::AlertRequest::Money(amount) => tree.alerts.add_money(mode, amount),
@@ -177,7 +177,7 @@ pub fn refresh(
 /// place (`Alerts::hide_uber`); `Journal::IsInCompletedPlots` (0x006EBBF0) asked of the world's journal.
 pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::world::World) {
     let journal = &world.journal;
-    alerts.hide_uber_alert(world.interface.game_mode, |resref| {
+    alerts.hide_uber_alert(world.game_mode_controller.mode(), |resref| {
         journal.completed.iter().any(|e| e.resref == resref)
     });
 }

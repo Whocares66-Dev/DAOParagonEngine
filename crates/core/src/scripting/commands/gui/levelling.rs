@@ -150,9 +150,9 @@ impl Functions<'_> {
         self.log.push(format!("gui: character creation, mode {mode}"));
         // The mode's level-up byte (+0x84) is whether this is a level-up (`SETZ CL` at 0x0066B374, stored at 0x0066B377), for any
         // mode, then character creation's mode asked for, unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D): it
-        // goes on the controller's stack and is taken where the mode allows (`Interface::takes_request_now`).
+        // goes on the controller's stack and is taken where the mode allows (`World::takes_request_now`).
         self.world.interface.chargen.level_up = mode == 1;
-        self.world.interface.set_game_mode(GameMode::CharGen, false);
+        self.world.set_game_mode(GameMode::CharGen, false);
         Ok(())
     }
 

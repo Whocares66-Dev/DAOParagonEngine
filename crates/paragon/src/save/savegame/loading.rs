@@ -251,7 +251,7 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
 pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
     let w = &mut world.0;
     // (A save's loading mode, kind 3, is left by the save itself: saving.rs.)
-    if w.interface.game_mode == GameMode::Loading
+    if w.game_mode_controller.mode() == GameMode::Loading
         && w.interface.loading_kind != 3
         && !(38..=43).any(|kind| w.has_queued(kind))
     {

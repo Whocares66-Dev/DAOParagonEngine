@@ -343,7 +343,7 @@ impl Functions<'_> {
         }
         if self.world.interface.tutorials.show {
             let text = data.flag(flag).map_or(u32::MAX, |f| f.journal);
-            let mode = self.world.interface.game_mode;
+            let mode = self.world.game_mode_controller.mode();
             self.world.interface.tutorials.add_tutorial(
                 crate::gui::tutorials::Tutorial {
                     title: data.name,
@@ -452,7 +452,7 @@ impl Functions<'_> {
                     resref: resref.clone(),
                     name: name.clone(),
                     completed: false,
-                    mode: self.world.interface.game_mode,
+                    mode: self.world.game_mode_controller.mode(),
                 });
             }
         }
@@ -466,7 +466,7 @@ impl Functions<'_> {
                 resref: resref.clone(),
                 name,
                 completed: top,
-                mode: self.world.interface.game_mode,
+                mode: self.world.game_mode_controller.mode(),
             });
         }
         self.complete_plot(&resref, true);
@@ -1649,9 +1649,9 @@ mod tests {
         #[test]
         fn a_notice_keeps_the_mode_it_was_raised_in() {
             let mut w = World::default();
-            w.interface.game_mode = crate::gui::GameMode::Loading;
+            w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
             set(&mut w, "top2", 0);
-            w.interface.game_mode = crate::gui::GameMode::Explore;
+            w.enter_mode(crate::gui::GameMode::Explore);
             assert_eq!(w.interface.quest_notices.len(), 1);
             assert_eq!(w.interface.quest_notices[0].mode, crate::gui::GameMode::Loading);
         }

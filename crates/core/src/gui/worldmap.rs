@@ -612,7 +612,7 @@ impl World {
     /// [`World::world_map_travel`]'s own part: the checks and the travel's state, and the BEGIN_TRAVEL event it is to
     /// deliver, none where nothing is sent.
     fn begin_travel_event(&mut self, source_area: &str, index: usize) -> Option<EventData> {
-        if self.interface.game_mode != GameMode::Gui {
+        if self.game_mode_controller.mode() != GameMode::Gui {
             return None;
         }
         let wm = &self.interface.world_map;
@@ -1508,7 +1508,7 @@ mod tests {
             w.by_tag("wm_wow", 0).unwrap(),
             w.by_tag("wml_wow_lothering", 0).unwrap(),
         );
-        w.interface.game_mode = GameMode::Gui;
+        w.game_mode_controller.set_mode_for_test(GameMode::Gui);
         w.interface.world_map.primary = map;
         let index = w.interface.world_map.maps[&map]
             .pins
@@ -1571,7 +1571,7 @@ mod tests {
     #[test]
     fn raise_begin_travel_event_0x007006f0_delivers_at_once() {
         let (mut w, map, _, lothering) = world();
-        w.interface.game_mode = GameMode::Gui;
+        w.enter_mode(GameMode::Gui);
         w.interface.world_map.primary = map;
         let index = w.interface.world_map.maps[&map]
             .pins
@@ -1601,7 +1601,7 @@ mod tests {
     #[test]
     fn a_click_names_the_source_by_area_string_and_the_destination_by_index() {
         let (mut w, map, camp, lothering) = world();
-        w.interface.game_mode = GameMode::Gui;
+        w.enter_mode(GameMode::Gui);
         w.interface.world_map.primary = map;
         // The player's pin is not the source: the string names it (here the pin of the other area).
         w.interface.world_map.maps.get_mut(&map).unwrap().player = lothering;
@@ -1640,15 +1640,15 @@ mod tests {
             .position(|p| *p == lothering)
             .unwrap();
         // Explore (no screen up): GameModeGUI alone has a handler; nothing begins, nothing is set.
-        w.interface.game_mode = GameMode::Explore;
+        w.enter_mode(GameMode::Explore);
         assert!(!w.world_map_travel("camp", index));
         assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
         assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID);
         // A load (9): the same.
-        w.interface.game_mode = GameMode::Loading;
+        w.game_mode_controller.set_mode_for_test(GameMode::Loading);
         assert!(!w.world_map_travel("camp", index));
         assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
-        w.interface.game_mode = GameMode::Gui;
+        w.enter_mode(GameMode::Gui);
         assert!(w.world_map_travel("camp", index));
         assert!(w.take_due_events_for_test().iter().any(|e| e.kind == BEGIN_TRAVEL));
     }
@@ -1664,7 +1664,7 @@ mod tests {
             .iter()
             .position(|p| *p == lothering)
             .unwrap();
-        w.interface.game_mode = GameMode::Gui;
+        w.enter_mode(GameMode::Gui);
         assert!(w.world_map_travel("camp", index));
         assert_eq!(w.interface.world_map.travel.destination, lothering);
         assert_eq!(w.interface.world_map.last_pin_clicked, index as u32);
@@ -1690,7 +1690,7 @@ mod tests {
             GameMode::Dialog,
             GameMode::Cutscene,
         ] {
-            w.interface.game_mode = mode;
+            w.game_mode_controller.set_mode_for_test(mode);
             assert!(!w.world_map_travel("camp", index), "{mode:?}");
             assert!(
                 w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL),
@@ -1712,7 +1712,7 @@ mod tests {
             .iter()
             .position(|p| *p == lothering)
             .unwrap();
-        w.interface.game_mode = GameMode::Gui;
+        w.enter_mode(GameMode::Gui);
         w.take_due_events_for_test();
         assert!(w.world_map_travel("camp", index));
         assert_eq!(w.interface.world_map.travel.destination, lothering);
@@ -1747,7 +1747,7 @@ mod tests {
                 .iter()
                 .position(|p| *p == lothering)
                 .unwrap();
-            w.interface.game_mode = mode;
+            w.game_mode_controller.set_mode_for_test(mode);
             w.take_due_events_for_test();
             assert!(!w.world_map_travel("camp", index), "{mode:?}");
             assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID, "{mode:?}");
@@ -4526,7 +4526,7 @@ mod tests {
             ],
         )]);
         let wm = w.by_tag("wm_wow", 0).unwrap();
-        w.interface.game_mode = crate::gui::GameMode::Gui;
+        w.enter_mode(crate::gui::GameMode::Gui);
         w.interface.world_map.primary = wm;
         assert!(w.world_map_travel("camp", 1));
         let sent = crate::test_support::events(&mut w);
@@ -5061,7 +5061,7 @@ mod tests {
         let mut w = World::default();
         let primary = maps[0].tag.clone();
         w.add_world_maps(maps);
-        w.interface.game_mode = GameMode::Gui;
+        w.game_mode_controller.set_mode_for_test(GameMode::Gui);
         w.interface.world_map.primary = w.by_tag(&primary, 0).unwrap();
         w.take_due_events_for_test();
         w

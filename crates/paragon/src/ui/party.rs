@@ -48,13 +48,13 @@ pub(crate) fn open(
     mut time: ResMut<Time<Virtual>>,
     mut last: Local<GameMode>,
 ) {
-    let mode = world.0.interface.game_mode;
+    let mode = world.0.game_mode_controller.mode();
     let entered = mode == GameMode::PartyPicker && *last != mode;
     *last = mode;
     if !entered {
         return;
     }
-    if world.0.interface.previous_game_mode == GameMode::Gui {
+    if world.0.game_mode_controller.previous_mode() == GameMode::Gui {
         tree.0.lock().unwrap().pop_full_screens();
         if !world.0.interface.gui_was_paused {
             time.unpause();
@@ -79,7 +79,7 @@ pub(crate) fn open_step(
     time: Res<Time<Real>>,
 ) {
     let mut t = tree.0.lock().unwrap();
-    if world.0.interface.game_mode != GameMode::PartyPicker || !t.picker_phase.opening {
+    if world.0.game_mode_controller.mode() != GameMode::PartyPicker || !t.picker_phase.opening {
         return;
     }
     let ready = t.fade_complete;
@@ -369,7 +369,7 @@ pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, 
 /// back to it), whatever mode the picker was asked from.
 fn close(world: &mut ScriptWorld) {
     let w = &mut world.0;
-    w.interface.finish_party_picker();
+    w.finish_party_picker();
     info!(
         "party picker: closed, the party {:?}",
         paragon_core::game::party::membership::members(w)
@@ -425,7 +425,11 @@ mod scene_tests {
         *app.world_mut().resource_mut::<crate::scripting::ScriptWorld>() = script;
         app.update();
         let world = &app.world().resource::<crate::scripting::ScriptWorld>().0;
-        assert_eq!(world.interface.game_mode, GameMode::Explore, "filed, not switched");
+        assert_eq!(
+            world.game_mode_controller.mode(),
+            GameMode::Explore,
+            "filed, not switched"
+        );
         assert!(!opened(&app), "no enter before the take");
         app.world_mut()
             .resource_mut::<crate::scripting::ScriptWorld>()
@@ -433,7 +437,7 @@ mod scene_tests {
             .tick(1.0);
         app.update();
         let world = &app.world().resource::<crate::scripting::ScriptWorld>().0;
-        assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::PartyPicker);
         assert!(opened(&app), "the enter ran after the take");
     }
 }

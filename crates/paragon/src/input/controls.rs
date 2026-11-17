@@ -276,7 +276,7 @@ pub fn update_cursor(
     // `UpdateHighlightedObject` (0x0070D6E0), called on the pick at 0x00713071 by the explore mode's update (combat's
     // inherits it): the highlight moves to the cursor object. The bytes are read by the floaties' pass each frame, not on a
     // change, so the world is not marked changed at every pick.
-    if world.0.interface.game_mode.is_explore_or_combat() {
+    if world.0.game_mode_controller.mode().is_explore_or_combat() {
         let cursor = match found {
             UnderCursor::Object(id) => Some(id),
             _ => None,
@@ -334,7 +334,7 @@ pub(crate) fn act_button(
     }
     // The camera's buttons (CameraControlMode 14, CameraPanMode 16, LookAndRunForward 6) are allowed by the explore and
     // combat modes' groups alone (input/tables.rs): in a conversation or over a screen they latch nothing.
-    let camera_mode = world.0.interface.game_mode.is_explore_or_combat();
+    let camera_mode = world.0.game_mode_controller.mode().is_explore_or_combat();
     let look = camera_mode && mouse.pressed(buttons.act);
     let pan = camera_mode && mouse.pressed(MouseButton::Middle);
     let both = camera_mode && mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
@@ -1065,7 +1065,7 @@ pub(crate) fn drag_box(
     drag.ended = false;
     // The drag is the explore mode's update (0x00712450, from 0x00712F90), and its leave hides the box (0x0071160B: the box's
     // visible byte +0x78 cleared): in another mode no press begins one.
-    if !world.0.interface.game_mode.is_explore_or_combat() {
+    if !world.0.game_mode_controller.mode().is_explore_or_combat() {
         if drag.select.has_start() {
             *drag = DragBox::default();
             if let Ok((_, mut shown)) = outline.single_mut() {

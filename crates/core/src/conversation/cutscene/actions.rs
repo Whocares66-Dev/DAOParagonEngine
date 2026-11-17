@@ -1151,9 +1151,9 @@ mod tests {
     #[test]
     fn update_0x007e3d30_appends_bik_to_the_cut_movie_whatever_its_name() {
         let mut ending = false;
-        let mut interface = crate::gui::Interface::default();
-        update_cut_movie("intro.bik", &mut ending, &mut interface);
-        assert_eq!(interface.movies, vec![format!("intro.bik{MOVIE_EXTENSION}")]);
+        let mut world = crate::world::World::default();
+        update_cut_movie("intro.bik", &mut ending, &mut world);
+        assert_eq!(world.interface.movies, vec![format!("intro.bik{MOVIE_EXTENSION}")]);
         assert_eq!(action_play_movie("intro.bik"), "intro.bik");
     }
 }

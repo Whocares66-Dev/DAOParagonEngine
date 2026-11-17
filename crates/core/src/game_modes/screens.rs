@@ -638,7 +638,7 @@ pub fn raise_module_presave(f: &mut crate::scripting::commands::Functions<'_>) -
 /// without one (`JZ` at 0x0076E442). True where it was queued. Only the death mode answers the message (the handler is
 /// `GameModeDead`'s), and it answers handled either way (`MOV AL, 0x1` at 0x0076E4A8).
 pub fn death_resurrect(world: &mut World) -> bool {
-    if world.interface.game_mode != GameMode::Dead {
+    if world.game_mode_controller.mode() != GameMode::Dead {
         return false;
     }
     let controlled = crate::game::party::selection::controlled(world);
@@ -734,12 +734,10 @@ mod tests {
         let mut ui = Interface {
             death_hint: Some(7),
             captured_on_death: true,
-            game_mode: GameMode::Dead,
             ..Interface::default()
         };
         gui_death_close(&mut ui);
         assert!(ui.captured_on_death);
-        assert_eq!(ui.game_mode, GameMode::Dead);
         assert_eq!(ui.death_hint, None);
     }
 
@@ -1403,7 +1401,7 @@ mod tests {
         ] {
             w.switch_mode(GameMode::Explore, true);
             w.switch_mode(mode, true);
-            assert_eq!(w.interface.game_mode, mode);
+            assert_eq!(w.game_mode_controller.mode(), mode);
             assert!(!save_allowed(&w, 0) && !save_allowed(&w, 2), "{mode:?}");
             assert!(save_allowed(&w, 1) && save_allowed(&w, 3), "{mode:?}");
             // The click comes first, past the controller's gate alone: a manual save refused here is still heard.
@@ -1427,12 +1425,12 @@ mod tests {
     fn a_screen_keeps_the_saving_flag_of_the_mode_under_it_and_training_turns_it_off() {
         let mut w = World::default();
         w.switch_mode(GameMode::Gui, true);
-        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
         assert!(saving_enabled(&w));
         w.leave_gui_mode();
         w.switch_mode(GameMode::Combat, true);
         w.switch_mode(GameMode::Gui, true);
-        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
         assert!(!saving_enabled(&w));
         w.leave_gui_mode();
         w.switch_mode(GameMode::Explore, true);
@@ -1942,7 +1940,7 @@ mod tests {
     /// A dead scene: the death mode, the hero controlled.
     fn dead() -> (World, u32, [u32; 5]) {
         let (mut w, hero, others) = scene();
-        w.interface.game_mode = GameMode::Dead;
+        w.game_mode_controller.set_mode_for_test(GameMode::Dead);
         w.party_state.selection = vec![hero];
         (w, hero, others)
     }
@@ -2022,7 +2020,7 @@ mod tests {
             GameMode::Loading,
         ] {
             let (mut w, _, _) = dead();
-            w.interface.game_mode = mode;
+            w.game_mode_controller.set_mode_for_test(mode);
             assert!(!death_resurrect(&mut w), "{mode:?}");
             assert!(w.pending_events().is_empty(), "{mode:?}");
         }
@@ -2040,7 +2038,7 @@ mod tests {
         assert_eq!(e.objects, [hero]);
         assert!(e.ints.is_empty() && e.floats.is_empty() && e.strings.is_empty());
         assert!(e.locations.is_empty() && e.resources.is_empty());
-        assert_eq!(w.interface.game_mode, GameMode::Dead);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Dead);
         assert!(w.interface.captured_on_death);
     }
 
@@ -2496,7 +2494,6 @@ mod tests {
     fn game_mode_dead_leave_0x0076e2d0_empties_the_kept_hint() {
         let mut ui = Interface {
             death_hint: Some(20503),
-            game_mode: GameMode::Dead,
             ..Interface::default()
         };
         let mut t = Tree::default();
@@ -2563,14 +2560,12 @@ mod tests {
         for captured in [false, true] {
             let mut ui = Interface {
                 captured_on_death: captured,
-                game_mode: GameMode::Loading,
                 death_hint: Some(3),
                 ..Interface::default()
             };
             let mut t = Tree::default();
             game_mode_dead_leave(&mut ui, &mut t);
             assert_eq!(ui.captured_on_death, captured);
-            assert_eq!(ui.game_mode, GameMode::Loading);
         }
     }
 
@@ -2612,13 +2607,10 @@ mod tests {
         assert!(!pushed_over_death(false, GameMode::Gui, true));
 
         // The pushed screen stays up, the mode dead, until the leave: then it is closed as the top.
-        let mut ui = Interface {
-            game_mode: GameMode::Dead,
-            ..Interface::default()
-        };
+        let mut ui = Interface::default();
         let mut t = Tree::default();
         t.handle_message_push_gui_screen_message(Screen::SaveLoad);
-        assert!(pushed_over_death(false, ui.game_mode, t.any_screen()));
+        assert!(pushed_over_death(false, GameMode::Dead, t.any_screen()));
         assert!(!t.closing);
         assert_eq!(t.top(), Screen::SaveLoad);
         game_mode_dead_leave(&mut ui, &mut t);

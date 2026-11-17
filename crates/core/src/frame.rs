@@ -197,7 +197,7 @@ pub fn update_out_of_turn(world: &mut World, id: u32) {
     {
         return;
     }
-    let dialogue = world.interface.game_mode == GameMode::Dialog;
+    let dialogue = world.game_mode_controller.mode() == GameMode::Dialog;
     if dialogue && world.is_participant(id) {
         return;
     }
@@ -402,7 +402,7 @@ pub fn update_creatures(
     step: &mut dyn FnMut(&mut Functions<'_>, u32),
 ) -> Dispatched {
     let mut done = Dispatched::default();
-    let perceives = f.world.interface.game_mode != crate::gui::GameMode::Dialog;
+    let perceives = f.world.game_mode_controller.mode() != crate::gui::GameMode::Dialog;
     let Some(frame) = begin(f.world, frame_ms, loading, perceives, host) else {
         return done;
     };
@@ -474,7 +474,7 @@ mod tests {
         w.switch_mode(crate::gui::GameMode::Explore, true);
         w.switch_mode(crate::gui::GameMode::Cutscene, true);
         // The hold byte alone: the mode put back to one that runs the world, the cut's hold kept.
-        w.interface.game_mode = crate::gui::GameMode::Explore;
+        w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
         assert!(w.world_held(), "fixture: held");
         w.area_cursor = CURSOR_OFF_START;
         let mut stepped = Vec::new();

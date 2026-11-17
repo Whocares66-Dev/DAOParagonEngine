@@ -385,7 +385,7 @@ pub fn stage_bounds(
 ///
 /// Left: the test of EclipseGame +0x259 (0x007E422C), which keeps the cut playing while set: only the `capturemovie`
 /// command-line switch sets it (0x00404CEA, cleared by the constructor at 0x0040DF0C).
-pub fn update_cut_movie(movie: &str, ending: &mut bool, interface: &mut crate::gui::Interface) -> Option<bool> {
+pub fn update_cut_movie(movie: &str, ending: &mut bool, world: &mut crate::world::World) -> Option<bool> {
     if *ending {
         return Some(false);
     }
@@ -393,8 +393,8 @@ pub fn update_cut_movie(movie: &str, ending: &mut bool, interface: &mut crate::g
         return None;
     }
     *ending = true; // MOV dword ptr [ESI + 0x94], 7 at 0x007E4243
-    interface.movies.push(format!("{movie}{MOVIE_EXTENSION}")); // QueueMovie 0x006DC660, CALL at 0x006DC6BA
-    interface.play_movie(); // CALL 0x006DC680 at 0x007E426D
+    world.interface.movies.push(format!("{movie}{MOVIE_EXTENSION}")); // QueueMovie 0x006DC660, CALL at 0x006DC6BA
+    world.play_movie(); // CALL 0x006DC680 at 0x007E426D
     Some(true)
 }
 
@@ -1297,17 +1297,22 @@ mod tests {
     #[test]
     fn update_0x007e3d30_a_cut_with_its_own_movie_asks_for_it_and_answers_true() {
         let mut ending = false;
-        let mut interface = crate::gui::Interface::default();
-        let before = interface.game_mode;
-        assert_eq!(update_cut_movie("intro", &mut ending, &mut interface), Some(true));
+        let mut world = crate::world::World::default();
+        let before = world.game_mode_controller.mode();
+        assert_eq!(update_cut_movie("intro", &mut ending, &mut world), Some(true));
         assert!(ending, "state 7");
-        assert_eq!(interface.movies, vec![format!("intro{MOVIE_EXTENSION}")]);
-        assert!(interface.movie.active);
-        assert!(interface.mode_request_waiting());
-        assert_eq!(interface.game_mode, before, "filed, not switched");
-        assert!(interface.sounds.contains(&crate::gui::sound::SoundRequest::Engine(
-            crate::audio::ducking::ON_MOVIE
-        )));
+        assert_eq!(world.interface.movies, vec![format!("intro{MOVIE_EXTENSION}")]);
+        assert!(world.interface.movie.active);
+        assert!(world.game_mode_controller.request_waiting());
+        assert_eq!(world.game_mode_controller.mode(), before, "filed, not switched");
+        assert!(
+            world
+                .interface
+                .sounds
+                .contains(&crate::gui::sound::SoundRequest::Engine(
+                    crate::audio::ducking::ON_MOVIE
+                ))
+        );
     }
 
     /// `CutscenePlayer::Update` (0x007E3D30): once its own movie was asked for, the player's later updates (state 7,
@@ -1315,12 +1320,12 @@ mod tests {
     #[test]
     fn update_0x007e3d30_asks_for_the_cut_movie_once() {
         let mut ending = false;
-        let mut interface = crate::gui::Interface::default();
-        update_cut_movie("intro", &mut ending, &mut interface);
-        let asked = (interface.movies.clone(), interface.sounds.len());
-        update_cut_movie("intro", &mut ending, &mut interface);
-        update_cut_movie("intro", &mut ending, &mut interface);
-        assert_eq!((interface.movies.clone(), interface.sounds.len()), asked);
+        let mut world = crate::world::World::default();
+        update_cut_movie("intro", &mut ending, &mut world);
+        let asked = (world.interface.movies.clone(), world.interface.sounds.len());
+        update_cut_movie("intro", &mut ending, &mut world);
+        update_cut_movie("intro", &mut ending, &mut world);
+        assert_eq!((world.interface.movies.clone(), world.interface.sounds.len()), asked);
         assert!(ending);
     }
 
@@ -1331,9 +1336,9 @@ mod tests {
     fn update_0x007e3d30_the_cut_movie_does_not_end_the_clock() {
         let clock = Clock::new(30.0, 10.0);
         let mut ending = false;
-        let mut interface = crate::gui::Interface::default();
-        update_cut_movie("intro", &mut ending, &mut interface);
-        update_cut_movie("intro", &mut ending, &mut interface);
+        let mut world = crate::world::World::default();
+        update_cut_movie("intro", &mut ending, &mut world);
+        update_cut_movie("intro", &mut ending, &mut world);
         assert_eq!(clock, Clock::new(30.0, 10.0), "no step, no end");
         assert!(!crate::conversation::cutscene::player::is_finished(
             clock.ended,
@@ -1347,13 +1352,13 @@ mod tests {
     #[test]
     fn update_0x007e3d30_a_cut_with_no_movie_plays_on() {
         let mut ending = false;
-        let mut interface = crate::gui::Interface::default();
+        let mut world = crate::world::World::default();
         for _ in 0..3 {
-            assert_eq!(update_cut_movie("", &mut ending, &mut interface), None);
+            assert_eq!(update_cut_movie("", &mut ending, &mut world), None);
         }
         assert!(!ending);
-        assert!(interface.movies.is_empty() && interface.sounds.is_empty());
-        assert!(!interface.movie.active && !interface.mode_request_waiting());
+        assert!(world.interface.movies.is_empty() && world.interface.sounds.is_empty());
+        assert!(!world.interface.movie.active && !world.game_mode_controller.request_waiting());
     }
 
     /// `CutscenePlayer::Update` (0x007E3D30): in state 7 the update makes no step and answers false (0x007E458F-0x007E45A7),
@@ -1361,12 +1366,12 @@ mod tests {
     #[test]
     fn update_0x007e3d30_answers_false_in_the_ending_state() {
         let mut ending = false;
-        let mut interface = crate::gui::Interface::default();
-        assert_eq!(update_cut_movie("intro", &mut ending, &mut interface), Some(true));
-        assert_eq!(update_cut_movie("intro", &mut ending, &mut interface), Some(false));
-        assert_eq!(update_cut_movie("intro", &mut ending, &mut interface), Some(false));
+        let mut world = crate::world::World::default();
+        assert_eq!(update_cut_movie("intro", &mut ending, &mut world), Some(true));
+        assert_eq!(update_cut_movie("intro", &mut ending, &mut world), Some(false));
+        assert_eq!(update_cut_movie("intro", &mut ending, &mut world), Some(false));
         // The state alone decides it, whatever the name.
-        assert_eq!(update_cut_movie("", &mut true, &mut interface), Some(false));
+        assert_eq!(update_cut_movie("", &mut true, &mut world), Some(false));
     }
 
     /// `CutscenePlayer::Update` (0x007E3D30), state 3: the first update (warm-up 0) steps by none with `playAll` false and adds

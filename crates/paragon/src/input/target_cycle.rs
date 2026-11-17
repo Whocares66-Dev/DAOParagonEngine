@@ -52,7 +52,7 @@ pub fn track_pending_target(
     mut mode: Local<paragon_core::gui::GameMode>,
 ) {
     let w = &world.0;
-    let now = w.interface.game_mode;
+    let now = w.game_mode_controller.mode();
     let left = std::mem::replace(&mut *mode, now);
     if left != now && now.is_explore_or_combat() {
         // `GameModeExplore::Enter` 0x0070E820: `MOV [ESI+0xBC], -1`.
@@ -329,18 +329,30 @@ mod tests {
         app.insert_resource(ScriptWorld(paragon_core::world::World::default()))
             .insert_resource(PendingTarget(Some(5)))
             .add_systems(Update, track_pending_target);
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::gui::GameMode::Dialog;
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .game_mode_controller
+            .set_mode_for_test(paragon_core::gui::GameMode::Dialog);
         app.update();
         assert_eq!(
             app.world().resource::<PendingTarget>().0,
             Some(5),
             "not in explore: kept"
         );
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::gui::GameMode::Explore;
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .game_mode_controller
+            .set_mode_for_test(paragon_core::gui::GameMode::Explore);
         app.update();
         assert_eq!(app.world().resource::<PendingTarget>().0, None);
         app.world_mut().resource_mut::<PendingTarget>().0 = Some(5);
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::gui::GameMode::Combat;
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .game_mode_controller
+            .set_mode_for_test(paragon_core::gui::GameMode::Combat);
         app.update();
         assert_eq!(app.world().resource::<PendingTarget>().0, None);
     }
@@ -352,7 +364,9 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         let hero = world.hero();
         world.party_state.selection = vec![hero];
-        world.interface.game_mode = paragon_core::gui::GameMode::Explore;
+        world
+            .game_mode_controller
+            .set_mode_for_test(paragon_core::gui::GameMode::Explore);
         let mut app = App::new();
         app.insert_resource(ScriptWorld(world))
             .init_resource::<PendingTarget>()

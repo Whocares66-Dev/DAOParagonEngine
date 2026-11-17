@@ -402,7 +402,7 @@ pub(super) fn bark_on(
     // `CAmbientDialogManager::Update` (0x006FF570): while the game is not running every timer is zeroed once, and nothing runs.
     // Not running is paused, or a mode whose slot 0x54 is false (`GameMode::ambient_barks`: explore and combat alone; the
     // dialogue mode's is 0x005C5E80, false, at its vtable 0x00B0E3DC + 0x54), so barks halt while a conversation runs.
-    let running = !world.0.paused() && world.0.interface.game_mode.ambient_barks();
+    let running = !world.0.paused() && world.0.game_mode_controller.mode().ambient_barks();
     let mut timers: Vec<f32> = barks.iter().map(|(_, b, _)| b.entry.timer).collect();
     let runs = manager.update(running, &mut timers);
     for ((_, mut bark, _), timer) in barks.iter_mut().zip(timers) {
@@ -617,7 +617,7 @@ pub(super) fn restore_barks(
     }
     if queue.is_empty()
         || world.0.paused()
-        || !world.0.interface.game_mode.ambient_barks()
+        || !world.0.game_mode_controller.mode().ambient_barks()
         || queue.iter().any(|b| world.0.get(b.owner).is_none())
     {
         return;

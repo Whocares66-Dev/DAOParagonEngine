@@ -28,7 +28,7 @@ impl World {
     /// `ClientAIMaster::Update` runs only where `GameModeController::Update` (0x00641F90) runs the world (the mode's slot +0x48),
     /// and while paused only its paused branch (`UpdateObjectsPaused` 0x0064A100, no slot 0x160).
     pub fn client_secs(&self, id: u32, frame_secs: f32) -> Option<f32> {
-        if !self.interface.game_mode.runs_world() || self.held || self.paused {
+        if !self.game_mode_controller.runs_world() || self.held || self.paused {
             return None;
         }
         let listed = self.objects.get(&id).is_some_and(|o| o.scene.listed());
@@ -40,7 +40,7 @@ impl World {
     /// conversation's `frozen` participant is NOT held here: the AIMaster's `CCCreature::Update` skips it, the client update
     /// (`ClientAIMaster::Update` 0x0064A2D0's loop over the listed objects) does not.
     pub fn client_update_held(&self) -> bool {
-        !self.interface.game_mode.runs_world() || self.held || self.paused
+        !self.game_mode_controller.runs_world() || self.held || self.paused
     }
 
     /// The seconds `ClientAIMaster::Update` (0x0064A2D0) updates the projectile manager with this frame (app +0x104, slot
@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn client_update_0x0064a2d0_updates_the_projectile_manager_only_with_game_time_above_0() {
         let world = World::default();
-        assert!(world.interface.game_mode.runs_world());
+        assert!(world.game_mode_controller.runs_world());
         assert_eq!(world.projectile_update_secs(0.05), Some(0.05));
         assert_eq!(world.projectile_update_secs(f32::MIN_POSITIVE), Some(f32::MIN_POSITIVE));
         assert_eq!(world.projectile_update_secs(0.0), None);
@@ -93,8 +93,10 @@ mod tests {
         assert_eq!(world.projectile_update_secs(0.05), None, "held");
         world.set_held(false);
         assert_eq!(world.projectile_update_secs(0.05), Some(0.05));
-        world.interface.game_mode = crate::gui::GameMode::Cutscene;
-        assert!(!world.interface.game_mode.runs_world());
+        world
+            .game_mode_controller
+            .set_mode_for_test(crate::gui::GameMode::Cutscene);
+        assert!(!world.game_mode_controller.runs_world());
         assert_eq!(
             world.projectile_update_secs(0.05),
             None,

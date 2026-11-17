@@ -32,7 +32,7 @@ pub(crate) fn effect_sounds(
     if mixer.off {
         return;
     }
-    let loading = world.0.interface.game_mode == GameMode::Loading;
+    let loading = world.0.game_mode_controller.mode() == GameMode::Loading;
     for (entity, effect) in &effects {
         let (seen, voice) = sounds.seen.entry(entity).or_insert((usize::MAX, Vec::new()));
         // The effect's position, or with x and y both 0 its model's animated one (0x007EA2C9-0x007EA2E6): the root's is both.

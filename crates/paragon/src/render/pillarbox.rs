@@ -66,7 +66,10 @@ fn follow_modes(
     mut pillarbox: ResMut<Pillarbox>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let in_mode = matches!(world.0.interface.game_mode, GameMode::Dialog | GameMode::Cutscene);
+    let in_mode = matches!(
+        world.0.game_mode_controller.mode(),
+        GameMode::Dialog | GameMode::Cutscene
+    );
     pillarbox.step(in_mode, (window.physical_width(), window.physical_height()));
     let wanted = pillarbox
         .camera
