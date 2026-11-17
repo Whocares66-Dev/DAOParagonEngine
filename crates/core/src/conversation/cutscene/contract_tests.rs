@@ -431,13 +431,11 @@ impl FrameHost for Ending {
 fn the_end_script_runs_in_the_leave_with_the_mode_still_5_and_the_world_held() {
     let mut w = in_cutscene();
     let mut host = Ending::default();
-    w.finish_cutscene(&mut host);
-    assert_eq!(host.seen.first(), Some(&(GameMode::Cutscene, true)), "inside the leave");
-    assert_eq!(
-        host.seen.len(),
-        2,
-        "and the host's own call after it, which finds nothing to end"
-    );
+    assert!(w.mark_cutscene_finished());
+    assert!(host.seen.is_empty(), "marked, not left: the leave is the next update's");
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
+    w.update_game_mode(&mut host);
+    assert_eq!(host.seen, [(GameMode::Cutscene, true)], "inside the leave, once");
     assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
     assert!(!w.world_held());
     assert_eq!(cut(Holder::Script, 1.0, Vec::new()).end_script(), Some("cut_end"));

@@ -30,6 +30,7 @@ use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
+use crate::world::state::tests_support::Conversations;
 use std::sync::Arc;
 
 #[test]
@@ -1804,9 +1805,9 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
     assert_eq!(world.game_mode_controller.mode(), GameMode::Cutscene);
     assert!(world.world_held(), "the hold stands");
     assert!(told(&mut world).is_empty());
-    // The cut's end (the host's).
-    world.switch_mode_at_once(GameMode::Explore, true);
-    world.enter_conversation(); // the host accepts the conversation the take handed it
+    // The cut's end: the next update offers the conversation to the dialogue mode, which accepts it.
+    assert!(world.mark_cutscene_finished());
+    world.update_game_mode(&mut Conversations::default());
     assert_eq!(world.game_mode_controller.mode(), GameMode::Dialog);
     assert!(!world.world_held());
     assert_eq!(told(&mut world), [(change, GameMode::Dialog, vec![GameMode::Cutscene])]);
@@ -2079,11 +2080,14 @@ fn accept_data_0x0068fda0_refused_switches_no_mode() {
         file: "gone".into(),
         ..Default::default()
     });
-    assert_eq!(world.conversation.take().unwrap().file, "gone");
-    world.refuse_conversation();
+    let mut host = Conversations {
+        refuse: vec!["gone"],
+        ..Default::default()
+    };
+    world.update_game_mode(&mut host);
+    assert_eq!(host.offered, ["gone"]);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
     assert!(told(&mut world).is_empty());
-    assert!(world.conversation.is_none());
     assert!(world.game_mode_controller.requests().is_empty());
 }
 
@@ -2098,8 +2102,14 @@ fn accept_data_0x0068fda0_accepted_enters_dialogue_mode() {
         file: "talk".into(),
         ..Default::default()
     });
-    assert_eq!(world.conversation.take().unwrap().file, "talk");
-    world.enter_conversation();
+    assert_eq!(
+        world.game_mode_controller.mode(),
+        GameMode::Explore,
+        "asked, not yet taken"
+    );
+    let mut host = Conversations::default();
+    world.update_game_mode(&mut host);
+    assert_eq!(host.offered, ["talk"]);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Dialog);
     assert_eq!(
         told(&mut world),
@@ -2111,10 +2121,11 @@ fn accept_data_0x0068fda0_accepted_enters_dialogue_mode() {
     );
 }
 
-/// A forced request (`+0x20D`, the data's byte +4) is accepted though `Start` refused it (0x0068FDE3 `jnz` to the true
-/// return): taken off the stack behind a cut, it enters dialogue mode with the take's switch.
+/// A conversation asked during a cut waits on the queue (the cut takes no request until it is finished, `IsFinished`
+/// 0x006922D0) and is offered to the dialogue mode's acceptance at the cut's end, before the base request: accepted, it
+/// follows the cut directly.
 #[test]
-fn accept_data_0x0068fda0_accepts_a_forced_request_off_the_stack() {
+fn accept_data_0x0068fda0_takes_a_request_off_the_queue_at_a_cuts_end() {
     let mut world = World::default();
     world.switch_mode_at_once(GameMode::Explore, true);
     world.switch_mode_at_once(GameMode::Cutscene, true);
@@ -2124,16 +2135,12 @@ fn accept_data_0x0068fda0_accepts_a_forced_request_off_the_stack() {
         forced: true,
         ..Default::default()
     });
-    assert!(world.conversation.is_none(), "it waits for the cut");
-    world.switch_mode_at_once(GameMode::Explore, true);
-    let taken = world.conversation.take().unwrap();
-    assert!(taken.forced);
-    assert_eq!(
-        world.game_mode_controller.mode(),
-        GameMode::Cutscene,
-        "no switch until it is accepted"
-    );
-    world.enter_conversation();
+    let mut host = Conversations::default();
+    world.update_game_mode(&mut host);
+    assert!(host.offered.is_empty(), "it waits for the cut");
+    assert!(world.mark_cutscene_finished());
+    world.update_game_mode(&mut host);
+    assert_eq!(host.offered, ["slides"]);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Dialog);
     assert_eq!(
         told(&mut world),
@@ -2145,10 +2152,10 @@ fn accept_data_0x0068fda0_accepts_a_forced_request_off_the_stack() {
     );
 }
 
-/// A refusal of a conversation taken off the stack (an ambient opening, or none, 0x0068FE33 false): the take goes on to the
-/// next request on the stack, here a second conversation, still with no switch, which the host then accepts.
+/// A refusal of a conversation taken off the queue (an ambient opening, or none, 0x0068FE33 false): the take drops it and
+/// goes on to the next request on the queue, here a second conversation, accepted in the same take.
 #[test]
-fn accept_data_0x0068fda0_refused_off_the_stack_takes_the_next() {
+fn accept_data_0x0068fda0_refused_off_the_queue_takes_the_next() {
     let mut world = World::default();
     let ask = |file: &str| crate::gui::ConversationRequest {
         file: file.into(),
@@ -2159,14 +2166,22 @@ fn accept_data_0x0068fda0_refused_off_the_stack_takes_the_next() {
     told(&mut world);
     world.ask_conversation(ask("bark"));
     world.ask_conversation(ask("talk"));
-    world.switch_mode_at_once(GameMode::Explore, true);
-    assert_eq!(world.conversation.take().unwrap().file, "bark");
-    world.refuse_conversation();
-    assert_eq!(world.conversation.take().unwrap().file, "talk");
-    assert_eq!(world.game_mode_controller.mode(), GameMode::Cutscene);
-    assert!(told(&mut world).is_empty());
-    world.enter_conversation();
+    assert!(world.mark_cutscene_finished());
+    let mut host = Conversations {
+        refuse: vec!["bark"],
+        ..Default::default()
+    };
+    world.update_game_mode(&mut host);
+    assert_eq!(host.offered, ["bark", "talk"]);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Dialog);
+    assert_eq!(
+        told(&mut world),
+        [(
+            crate::game_modes::game_mode_controller::GAMEMODE_CHANGE,
+            GameMode::Dialog,
+            vec![GameMode::Cutscene]
+        )]
+    );
 }
 
 /// `GameModeDialog::EndConversation` (0x0068F640): the mode's own conversation gone ambient marks the mode finished
@@ -2191,11 +2206,11 @@ fn end_conversation_0x0068f640_finished_mode_is_left_for_the_next_request() {
     assert_eq!(told(&mut world), [(change, GameMode::Explore, vec![GameMode::Dialog])]);
 }
 
-/// Conversations and cuts share the controller's one stack (#367 review 1.5): first in, first out across them, a
-/// conversation asked during a cut taken at the cut's end with no explore between (event 60: 4, 5), one that
-/// `Conversation::Start` refuses (0x0068FDA0) dropped with no switch and the take going on to the next.
+/// Conversations and cuts share the controller's one queue (#367 review 1.5): first in, first out across them, a
+/// conversation asked during a cut taken at the cut's end with no explore between, one that `Conversation::Start`
+/// refuses (0x0068FDA0) dropped with no switch and the take going on to the next.
 #[test]
-fn conversations_and_modes_share_one_stack() {
+fn conversations_and_modes_share_one_queue() {
     use crate::gui::ConversationRequest;
     let mut world = World::default();
     let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
@@ -2209,42 +2224,42 @@ fn conversations_and_modes_share_one_stack() {
     world.ask_conversation(ask("first"));
     world.switch_mode_at_once(GameMode::Pregame, false);
     world.ask_conversation(ask("second"));
-    world.switch_mode_at_once(GameMode::Explore, true);
-    // The oldest request first: a conversation, the mode still the cut's until the host has accepted it.
-    assert_eq!(world.conversation.take().unwrap().file, "first");
-    assert_eq!(world.game_mode_controller.mode(), GameMode::Cutscene);
-    assert!(told(&mut world).is_empty());
-    world.refuse_conversation();
-    // Refused: no switch for it, the take goes on to the mode asked next.
+    assert!(world.mark_cutscene_finished());
+    let mut host = Conversations {
+        refuse: vec!["first"],
+        ..Default::default()
+    };
+    world.update_game_mode(&mut host);
+    // The oldest request first: a conversation, refused, so the take goes on to the mode asked next.
+    assert_eq!(host.offered, ["first"]);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
     assert_eq!(
         told(&mut world),
         [(change, GameMode::Pregame, vec![GameMode::Cutscene])]
     );
-    assert!(world.conversation.is_none());
     // The second waited behind, and the pregame mode's enter dropped it (`ClearRequests`, 0x00641EA7).
     assert!(world.game_mode_controller.requests().is_empty());
-    world.drop_conversations();
-    assert!(world.game_mode_controller.requests().is_empty());
-    // One conversation waits for the one playing, and accepted enters mode 4 directly.
+    // One conversation waits for the one playing, and accepted enters mode 4 again once that one is finished.
     world.switch_mode_at_once(GameMode::Explore, true);
     world.switch_mode_at_once(GameMode::Dialog, true);
     told(&mut world);
     world.ask_conversation(ask("third"));
-    assert!(world.conversation.is_none(), "a conversation waits for the one playing");
-    world.leave_dialogue();
-    assert_eq!(world.conversation.take().unwrap().file, "third");
-    world.enter_conversation();
+    let mut host = Conversations::default();
+    world.update_game_mode(&mut host);
+    assert!(host.offered.is_empty(), "a conversation waits for the one playing");
+    assert!(world.mark_dialogue_finished());
+    world.update_game_mode(&mut host);
+    assert_eq!(host.offered, ["third"]);
     assert_eq!(told(&mut world), [(change, GameMode::Dialog, vec![GameMode::Dialog])]);
-    // Asked in explore, it is the host's at once.
+    // Asked in explore, the next update takes it.
     world.switch_mode_at_once(GameMode::Explore, true);
     world.ask_conversation(ask("fourth"));
-    assert_eq!(world.conversation.take().unwrap().file, "fourth");
-    world.enter_conversation();
+    world.update_game_mode(&mut host);
+    assert_eq!(host.offered, ["third", "fourth"]);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Dialog);
 }
 
-/// LoadCutscene (0x0066D230) pops its cut's name as a resource (StackPopResource at 0x0066D2A3), as shipped scripts push
+// LoadCutscene (0x0066D230) pops its cut's name as a resource (StackPopResource at 0x0066D2A3), as shipped scripts push
 /// it: bhm000ar_generic_area's `bhmcs_intro.cut`, the Harrowing's intro, which stalled every new mage game when the name
 /// was popped as a string.
 #[test]
@@ -4276,7 +4291,14 @@ fn game_mode_dialog_data_create_0x0068cee0_files_a_slideshow_forced() {
     let (outcome, _) = begin_slideshow(&mut world, Value::Resource(Arc::from("epi_slides")));
     assert!(outcome.is_ok());
     assert_eq!(world.interface.slideshow.as_deref(), Some("epi_slides"));
-    assert!(world.conversation.is_none());
+    world.ask_slideshow();
+    let filed: Vec<bool> = world
+        .game_mode_controller
+        .requests()
+        .iter()
+        .map(|r| matches!(&r.data, Some(crate::gui::ModeData::Conversation(c)) if c.forced))
+        .collect();
+    assert_eq!(filed, [true], "one request, forced");
 }
 
 /// BeginSlideshow (0x0065DC30): the conversation is cut at its first dot, and one that does not open (`GameModeDialogData::Create`

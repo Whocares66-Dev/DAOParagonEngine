@@ -104,10 +104,10 @@ fn a_mode_the_host_asks_for_is_entered_by_the_next_update() {
 
     let mut w = World::default();
     due_events(&mut w);
-    w.ask_gui_mode(false);
+    w.ask_gui_mode();
     stands(&mut w, GameMode::Explore, "a screen opened");
     update_enters(&mut w, 1.0, GameMode::Gui, "a screen opened");
-    assert!(w.finish_gui_mode(), "not paused at the enter: the leave unpauses");
+    assert!(w.finish_gui_mode(), "the mode is the GUI's");
     stands(&mut w, GameMode::Gui, "the last screen closed");
     update_enters(&mut w, 2.0, GameMode::Explore, "the last screen closed");
 
@@ -550,12 +550,11 @@ fn a_frame_switches_then_runs_the_client_pass_the_worlds_update_and_the_modes_up
 /// `SetPaused(0)`; `GameModeDialog::Leave` 0x006910D0 calls `SetPaused(1)` where the kept flag is set): a conversation
 /// entered while the game is paused runs unpaused, and the pause comes back when it is left.
 #[test]
-#[ignore = "closed by the reshape: the dialogue mode's enter and leave own the pause in core; today the host steps screens::DialogPause each frame and the switch in core leaves the pause as it was"]
 fn a_conversation_entered_while_paused_runs_unpaused_and_the_pause_comes_back() {
     let mut w = World::default();
     assert!(w.set_paused(true));
     crate::world::state::tests_support::ask_conversation(&mut w);
-    w.enter_conversation();
+    w.update_game_mode(&mut Seen::default());
     assert_eq!(w.game_mode_controller.mode(), GameMode::Dialog);
     assert!(!w.paused(), "the conversation runs unpaused");
     w.mark_dialogue_finished();
@@ -569,7 +568,6 @@ fn a_conversation_entered_while_paused_runs_unpaused_and_the_pause_comes_back() 
 /// entered): the game is paused while character creation lasts, and on leaving it is unpaused only if it was not paused
 /// before.
 #[test]
-#[ignore = "closed by the reshape: character creation's enter and leave own the pause in core; today the host calls CharGenMode::enter and leave from its own system and pauses its own clock, and the switch in core leaves the pause as it was"]
 fn character_creation_pauses_the_game_and_unpauses_on_leaving_only_if_it_was_not_paused() {
     for paused_before in [false, true] {
         let mut w = World::default();
@@ -634,7 +632,7 @@ fn entering_a_conversation_a_cutscene_or_a_load_turns_saving_off() {
     let mut w = World::default();
     w.interface.saving_flag = true;
     crate::world::state::tests_support::ask_conversation(&mut w);
-    w.enter_conversation();
+    w.tick(1.0);
     assert_eq!(w.game_mode_controller.mode(), GameMode::Dialog);
     assert!(!w.interface.saving_flag, "a conversation");
 
@@ -859,4 +857,95 @@ fn entering_explore_auto_levels_the_party_and_entering_combat_does_not() {
     w.tick(2.0);
     assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
     assert_eq!(w.interface.auto_level_requests, [hero]);
+}
+
+/// A host whose dialogue mode accepts conversations, and that records what the switch asked of it: the mode current at
+/// each call, by name; a cut its end script loads.
+#[derive(Default)]
+struct Modes {
+    calls: Vec<(&'static str, GameMode)>,
+    end_loads: Option<&'static str>,
+}
+
+impl FrameHost for Modes {
+    fn accept_conversation(&mut self, w: &mut World, _: crate::gui::ConversationRequest) -> bool {
+        self.calls.push(("accept", w.game_mode_controller.mode()));
+        true
+    }
+    fn enter_dialogue(&mut self, w: &mut World) {
+        self.calls.push(("start line", w.game_mode_controller.mode()));
+    }
+    fn delete_conversation(&mut self, w: &mut World) {
+        self.calls.push(("delete conversation", w.game_mode_controller.mode()));
+    }
+    fn end_cutscene(&mut self, w: &mut World) {
+        self.calls.push(("end cutscene", w.game_mode_controller.mode()));
+        if let Some(cut) = self.end_loads.take() {
+            w.load_cutscene(cut.to_owned(), Vec::new());
+        }
+    }
+}
+
+/// Properties 1 and 2 for a conversation (`TakeRequest` 0x00640C60 asking `GameModeDialog::AcceptData` 0x0068FDA0 at
+/// 0x00640DC6; `GameModeDialog::Enter` 0x0068FE40 playing the start line at 0x0068FE81; `SwitchMode` 0x00641D30): a
+/// conversation asked for changes nothing in the call; the next update offers it to the dialogue mode with the old mode
+/// still current, then enters mode 4, whose enter plays the start line before the module hears event 60.
+#[test]
+fn a_conversation_is_accepted_inside_the_take_and_its_start_line_played_by_the_enter() {
+    let mut w = World::default();
+    due_events(&mut w);
+    crate::world::state::tests_support::ask_conversation(&mut w);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Explore, "asked, not taken");
+    let mut host = Modes::default();
+    w.update_game_mode(&mut host);
+    assert_eq!(
+        host.calls,
+        [("accept", GameMode::Explore), ("start line", GameMode::Dialog)]
+    );
+    assert_eq!(
+        mode_changes(&due_events(&mut w)),
+        [(GameMode::Dialog as i32, GameMode::Explore as i32)]
+    );
+}
+
+/// Property 3 for a cut's end (`GameModeCutscene::MarkFinished` 0x00691F40, `GameModeCutscene::Leave` 0x00692450,
+/// `SwitchMode` 0x00641D30's second take at 0x00641DE9): a cut that ends only marks its mode; the next update leaves it,
+/// the leave runs the end script with the mode still 5, and a cut the end script loads is entered in that same switch,
+/// with no explore between: one event 60, (5, 5).
+#[test]
+fn a_cut_its_end_script_loads_follows_the_cut_directly() {
+    let mut w = World::default();
+    w.load_cutscene("first".to_owned(), Vec::new());
+    w.tick(1.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
+    due_events(&mut w);
+    let mut host = Modes {
+        end_loads: Some("second"),
+        ..Modes::default()
+    };
+    assert!(w.mark_cutscene_finished());
+    assert!(host.calls.is_empty(), "marked, not left");
+    w.update_game_mode(&mut host);
+    assert_eq!(host.calls, [("end cutscene", GameMode::Cutscene)]);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
+    assert!(w.world_held(), "the second cut holds the world");
+    assert_eq!(
+        mode_changes(&due_events(&mut w)),
+        [(GameMode::Cutscene as i32, GameMode::Cutscene as i32)]
+    );
+}
+
+/// Property 7's head (`CClientExoApp::FrameUpdate` 0x005D7560: `EC::WorldTimer::Advance` 0x00A35A10 before
+/// `GameModeController::Update` 0x00641F90): the frame's clock is advanced before the switch, so a cut entered in a
+/// frame holds the world from that frame's time on.
+#[test]
+fn the_frames_clock_advances_before_the_switch() {
+    let mut w = World::default();
+    w.tick(1.0);
+    w.load_cutscene("cut".to_owned(), Vec::new());
+    w.tick(2.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
+    assert_eq!(w.now, 2.0, "the frame that entered the cut advanced first");
+    w.tick(3.0);
+    assert_eq!(w.now, 2.0, "held from then");
 }

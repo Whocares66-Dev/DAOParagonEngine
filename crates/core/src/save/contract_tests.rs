@@ -108,6 +108,12 @@ fn a_save_is_written_once_in_the_loading_mode_and_hands_the_game_back() {
         "nothing hands the game back before the write"
     );
     worker.finish(&mut w);
+    assert_eq!(
+        w.game_mode_controller.mode(),
+        GameMode::Loading,
+        "finished; the next update leaves it"
+    );
+    w.tick(1.0);
     assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
     assert!(!w.save_marks.writing());
 }

@@ -5833,7 +5833,7 @@ fn begin_conversation_0x006976b0_opens_the_name_given() {
         [Value::Int(1)]
     );
     assert_eq!(asked_conversation(&world), [(initiator, talker, "other".to_string())]);
-    world.conversation = None;
+    world.drop_conversations();
     assert_eq!(
         begin_conversation(&mut world, &["own"], initiator, talker, "other"),
         [Value::Int(0)],
@@ -7548,8 +7548,12 @@ fn get_placeable_treasure_category_0x0065f280_anything_not_a_placeable_answers_0
 /// request the controller's take hands over, none where none was filed.
 fn asked_conversation(world: &World) -> Vec<(u32, u32, String)> {
     world
-        .conversation
+        .game_mode_controller
+        .requests()
         .iter()
-        .map(|r| (r.other, r.owner, r.file.clone()))
+        .filter_map(|r| match &r.data {
+            Some(crate::gui::ModeData::Conversation(c)) => Some((c.other, c.owner, c.file.clone())),
+            _ => None,
+        })
         .collect()
 }

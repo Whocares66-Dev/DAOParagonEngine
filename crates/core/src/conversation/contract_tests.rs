@@ -1,13 +1,14 @@
 //! The conversation area's contract, asked at its boundary: the eleven properties of the area's page (the conversation as
 //! the exe has it, GOG 1.05), in the page's order. A test files a request as BeginConversation does
-//! (`World::ask_conversation`), takes it as the game mode controller's take does ([`DialogueMode::take_requests`]), voices
+//! (`World::ask_conversation`), takes it as the game mode controller's update does (`World::update_game_mode` with
+//! [`DialogueHost`]: `AcceptData` inside the take, the start line in the enter, the deletion in the leave), voices
 //! a line as the host does ([`DialogueMode::line_voiced`]), sends the two messages ([`DialogueMode::select`],
 //! [`DialogueMode::skip`]), runs the mode's and the bark manager's updates, and reads what a script, a player or a save
 //! observes: the scripts run and their globals, the plot flags set, the journal, the game mode, who stands still, the events
 //! told, the barks the host is asked to play, the save's list. None reads a mechanism's insides.
 
 use super::ambient::{AmbientDialogs, BarkEvent, BarkSave};
-use super::dialogue_mode::{DialogueMode, Reply};
+use super::dialogue_mode::{DialogueHost, DialogueMode, Reply};
 use super::file::{Check, ConversationFile, FileLine};
 use super::walk::{Conversation, Talk};
 use super::{Files, Scripts, scene_objects::ReleaseShown};
@@ -208,9 +209,17 @@ impl Stage {
         rule(&mut self.mode, &mut self.barks, &mut talk)
     }
 
-    /// The controller's take of the requests waiting.
+    /// The controller's update at a frame's head (`GameModeController::Update` 0x00641F90): a request waiting taken, its
+    /// conversation offered to the dialogue mode and the mode entered; a finished mode left, its conversation deleted.
     fn take(&mut self) {
-        self.with(|mode, barks, talk| mode.take_requests(talk, barks, &mut None));
+        let mut host = DialogueHost {
+            mode: &mut self.mode,
+            barks: &mut self.barks,
+            scripts: &mut self.book,
+            files: &self.library,
+            open_at: None,
+        };
+        self.world.update_game_mode(&mut host);
     }
 
     /// The host voices the line shown: a voice of `seconds` where there is one, which begins at once; the line's length its
@@ -233,11 +242,13 @@ impl Stage {
         }
     }
 
-    /// One frame of the dialogue mode, `dt` seconds on.
+    /// One frame of the dialogue mode, `dt` seconds on, then the next frame's head: the controller's update, which leaves
+    /// the mode where this frame finished it.
     fn update(&mut self, dt: f32) {
         self.now += dt;
         let now = self.now;
         self.with(|mode, barks, talk| mode.update(talk, barks, dt, now, Default::default(), false));
+        self.take();
     }
 
     fn select(&mut self, index: usize) -> bool {
