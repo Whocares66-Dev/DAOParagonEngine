@@ -865,7 +865,7 @@ mod tests {
     fn dying(shown: bool) -> (World, u32) {
         let (mut w, c) = spawned(0);
         Functions::new(&mut w).apply_death_effect(c);
-        w.start_next(c);
+        w.start_next(c, None);
         assert!(crate::game::effects::animation::executing_effect(&w, c));
         if !shown {
             w.get_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
@@ -929,7 +929,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        w.start_next(c);
+        w.start_next(c, None);
         w.get_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
         assert!(crate::game::effects::animation::executing_effect(&w, c));
         assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));

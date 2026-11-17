@@ -807,7 +807,7 @@ mod tests {
             ..CommandData::default()
         };
         world.add_command(attacker, command);
-        world.start_next(attacker);
+        world.start_next(attacker, None);
         let command = world.get(attacker).unwrap().current.clone().unwrap();
         let f = Functions::new(world);
         let state = super::super::attack_start(&f, attacker, target, &command, 0.0).expect("an attack begins");
@@ -987,7 +987,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        world.start_next(attacker);
+        world.start_next(attacker, None);
         let mut host = host();
         let mut f = Functions::new(&mut world);
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());

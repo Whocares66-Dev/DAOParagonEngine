@@ -162,7 +162,7 @@ fn main() {
         for (name, target, kind, result) in &done.ran {
             println!("{:.1} s: {name} on event {kind} of {target}: {result:?}", world.now);
         }
-        if let Some(c) = world.start_next(creature).cloned() {
+        if let Some(c) = world.start_next(creature, None).cloned() {
             println!("command: {} {:?} {:?}", c.kind, c.ints, c.floats);
             world.complete(creature, 1);
         }

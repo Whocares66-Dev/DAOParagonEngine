@@ -426,11 +426,6 @@ pub struct World {
     /// The objects a command ended on since the host last looked (the shared end, 0x00746900, which resumes the look-at:
     /// `CCCreature::ResumeLookAt` 0x006A0040, DAOLib dev/ANIMATION.md); the look-at's side drains it.
     pub commands_ended: Vec<u32>,
-    /// The creatures whose walk the end of a command dropped since the host last looked (`CCCreature::DropWalk` 0x006A2A20): a
-    /// move (`Commands::MoveToLocationEnd` 0x00746D60, `MoveToPointsEnd` 0x00746DC0, `MoveToObjectEnd` 0x00746DD0, which the drive
-    /// shares) that did not end in success, and every turn's end (`Commands::TurnEnd` 0x00746E10: the desired facing zeroed,
-    /// state 0). The host drops the walk with no stop clip, as the exe's state 0 does, where other ends ask the shared end's stop.
-    pub walk_drops: Vec<u32>,
     /// The creatures whose movement path was cleared since the host last looked (`MovementPath::Clear` 0x00A62F30, which
     /// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the host drops the walker's path
     /// and its search, as the exe's zeroed record is, the controller's state left to the path's end.
@@ -669,7 +664,6 @@ impl Default for World {
             module_name: String::new(),
             inventory_flags: 0,
             commands_ended: Vec::new(),
-            walk_drops: Vec::new(),
             path_clears: Vec::new(),
             hard_stops: Vec::new(),
             movement_path_setups: Vec::new(),

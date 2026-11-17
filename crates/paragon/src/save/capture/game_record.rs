@@ -838,7 +838,7 @@ mod tests {
             ..CommandData::default()
         };
         world.add_command(hero, walking);
-        world.start_next(hero);
+        world.start_next(hero, None);
         let tactics = crate::save::savecommand::tactics_of(&world, hero).expect("the hero has tactics");
         let tactics = daolib_sys::save::SavedTactics {
             enabled: false,

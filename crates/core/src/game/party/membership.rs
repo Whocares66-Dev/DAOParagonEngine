@@ -3084,7 +3084,7 @@ mod party_tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(c);
+        w.start_next(c, None);
         let spot = crate::game::commands::Location {
             area,
             position: Vec3::new(5.0, 0.0, 0.0),

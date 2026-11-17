@@ -2989,7 +2989,7 @@ mod tests {
             Some((MOVE_TO_LOCATION, Vec3::new(1.5, -1.0, 0.0), true))
         );
         // Under way, it is retargeted in place as the leader moves on: the same command.
-        w.start_next(f[0]);
+        w.start_next(f[0], None);
         let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
         w.get_mut(hero).unwrap().position = Vec3::new(0.0, 10.0, 0.0);
         follow(&mut w, 0.6);
@@ -3033,7 +3033,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(f[0]);
+        w.start_next(f[0], None);
         follow(&mut w, 0.6);
         let o = w.get(f[0]).unwrap();
         assert!(o.current.is_none(), "the animation cleared");
@@ -3053,7 +3053,7 @@ mod tests {
                 },
             );
         }
-        w.start_next(hero);
+        w.start_next(hero, None);
         set_selection(&mut w, hero, false);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 30.0, 0.0), true, None);
         let o = w.get(hero).unwrap();
@@ -3087,7 +3087,7 @@ mod tests {
             ..CommandData::default()
         };
         w.add_command(f[0], wait);
-        w.start_next(f[0]);
+        w.start_next(f[0], None);
         follow(&mut w, 0.6);
         let o = w.get(f[0]).unwrap();
         assert!(o.current.is_none());
@@ -3169,7 +3169,7 @@ mod tests {
         let (mut w, f) = party(1, far);
         order.set_flag(FLAG_PLAYER, false);
         w.add_command(f[0], order);
-        w.start_next(f[0]);
+        w.start_next(f[0], None);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]).unwrap().1, Vec3::new(-1.5, -1.0, 0.0));
         // Out of perception and fighting: not jumped either.
@@ -3357,7 +3357,7 @@ mod tests {
     fn follow_update_0x00760dc0_retargets_a_move_under_way_in_place() {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         w.add_command(f[0], script_move());
-        w.start_next(f[0]);
+        w.start_next(f[0], None);
         let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
         follow_update(&mut commands(&mut w), None);
         let o = w.get(f[0]).unwrap();
@@ -3377,7 +3377,7 @@ mod tests {
         walk.ints = vec![0, 0, 300];
         walk.floats = vec![0.5];
         w.add_command(f[0], walk);
-        w.start_next(f[0]);
+        w.start_next(f[0], None);
         follow_update(&mut commands(&mut w), None);
         let c = w.get(f[0]).unwrap().current.clone().unwrap();
         assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
@@ -3389,7 +3389,7 @@ mod tests {
     fn with_a_finished_move() -> (World, u32, u64) {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         w.add_command(f[0], script_move());
-        w.start_next(f[0]);
+        w.start_next(f[0], None);
         w.complete(f[0], crate::game::commands::SUCCESSFUL);
         assert!(w.finished(f[0]));
         let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
@@ -3522,7 +3522,7 @@ mod tests {
             ..CommandData::default()
         };
         w.add_command(f[0], wait(false));
-        w.start_next(f[0]);
+        w.start_next(f[0], None);
         w.add_command(f[0], wait(false));
         w.add_command(f[0], wait(true));
         follow_update(&mut commands(&mut w), None);
@@ -4079,7 +4079,7 @@ mod tests {
         };
         c.set_flag(crate::ai::in_way::FLAG_FOLLOW, true);
         w.add_command(o, c);
-        w.start_next(o);
+        w.start_next(o, None);
         while w.next_given().is_some() {}
         w.get(o).unwrap().current.as_ref().unwrap().id
     }
@@ -4216,7 +4216,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::ZERO);
         w.add_command(f[0], wait.clone());
         w.add_command(f[0], wait);
-        w.start_next(f[0]);
+        w.start_next(f[0], None);
         let spot = east(&w, f[0]);
         click(&mut w, f[0], spot, false, 0);
         let o = w.get(f[0]).unwrap();

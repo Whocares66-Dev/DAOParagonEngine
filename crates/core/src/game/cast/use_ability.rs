@@ -1259,7 +1259,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        world.start_next(caster);
+        world.start_next(caster, None);
         let command = world.get(caster).unwrap().current.as_ref().unwrap().id;
         let state = Casting {
             command,
@@ -1540,7 +1540,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        world.start_next(caster);
+        world.start_next(caster, None);
         let mut host = Recorded::default();
         let mut f = Functions::new(&mut world);
         assert!(state.carry_out(&mut f, &mut host, caster).0.is_none());

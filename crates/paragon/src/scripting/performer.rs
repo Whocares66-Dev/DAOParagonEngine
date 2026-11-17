@@ -285,12 +285,10 @@ mod run_tests {
     #[test]
     fn the_same_appearance_row_asks_no_stop() {
         let mut performer = figure_of_row(1);
-        performer.carrying.moving = true;
         assert!(
             !performer.refigure(figure_of_row(1), |_, _| None),
             "the same row walks on"
         );
-        assert!(performer.carrying.moving);
         assert_eq!(performer.appearance_row, 1);
     }
 

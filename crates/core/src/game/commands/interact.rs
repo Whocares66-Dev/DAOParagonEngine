@@ -361,77 +361,65 @@ pub enum Turn {
     Partner,
 }
 
-/// Where an interact command is: walking to its spot, turning, or playing its animation (sub-action 53).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Stage {
-    Walking,
-    Turning,
-    Playing,
-}
-
-/// The start (0x00743690) as the reposition chooses it: the stage the command begins in, the turn that follows the walk, and the
-/// walk's goal (sub-actions 14 and 15, within 0.1 m); `partner` is the partner's position, which an approach goes to.
-pub fn plan_start(choice: Reposition, partner: Vec3) -> (Stage, Option<Turn>, Option<Vec3>) {
+/// The start (0x00743690) as the reposition chooses it: the walk's goal (sub-actions 14 and 15, within 0.1 m) and the turn
+/// that follows it; none where the creature does not walk. `partner` is the partner's position, which an approach goes to.
+pub fn plan_start(choice: Reposition, partner: Vec3) -> Option<(Vec3, Turn)> {
     match choice {
-        Reposition::Nothing => (Stage::Playing, None, None),
-        Reposition::Spot { spot, facing } => (
-            Stage::Walking,
-            Some(Turn::Facing(Vec3::new(facing.x, facing.y, 0.0))),
-            Some(spot),
-        ),
-        Reposition::Approach => (Stage::Walking, Some(Turn::Partner), Some(partner)),
+        Reposition::Nothing => None,
+        Reposition::Spot { spot, facing } => Some((spot, Turn::Facing(Vec3::new(facing.x, facing.y, 0.0)))),
+        Reposition::Approach => Some((partner, Turn::Partner)),
     }
 }
 
-/// The way the walk's end turns the creature to (`here` its place): none for no turn; for the partner, the unit way to its
-/// turn goal (`partner`, [`crate::game::combat::attack::turn_toward::turn_goal`]) as `TurnToObject` (0x007A69E0) hands it to `TurnToward`
-/// ([`crate::game::combat::attack::turn_toward::turn_to_object_way`]), or the outer none where the object is gone (sub-action 39: the object gone, -1).
-pub fn turn_way(turn: Option<Turn>, partner: Option<Vec3>, here: Vec3) -> Option<Option<Vec3>> {
-    match turn {
-        None => Some(None),
-        Some(Turn::Facing(way)) => Some(Some(way)),
-        Some(Turn::Partner) => {
-            partner.map(|p| Some(crate::game::combat::attack::turn_toward::turn_to_object_way(p, here)))
-        }
-    }
-}
-
-/// An interact command under way on a creature: its command, its partner, where its walk goes, its stage, the turn that follows
-/// the walk, the phases of its sync animation and when the phase playing is over.
+/// An interaction's sync animation under way on a creature (sub-action 53's data): its partner (object 0), whether its
+/// first run has taken the controller out of the way, the phases' sequence and when the phase playing is over.
+#[derive(Clone, Debug)]
 pub struct Interacting {
-    pub command: u64,
     pub partner: u32,
-    /// The walk's goal, kept for the debug line saying where the walk ended against it.
-    pub spot: Option<Vec3>,
-    pub stage: Stage,
-    pub turn: Option<Turn>,
+    /// Its first run made: the controller off and the creature placed by hand ([`controller_off`]).
+    pub playing: bool,
     pub sequence: Interaction,
     /// When the phase playing is over.
     pub ends: f32,
 }
 
-/// What the end of an interaction's walk does next ([`Interacting::after_walk`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum AfterWalk {
-    /// Sub-action 39: the partner gone, -1.
-    Failed,
-    /// The standing turn to this way (sub-action 42 or 39), the animation after it.
-    Turn(Vec3),
-    /// Sub-action 53 begins: the controller off ([`controller_off`]).
-    Play,
-    /// The animation is under way already.
-    Nothing,
+impl Interacting {
+    /// The sync animation with `partner`, its first run not yet made.
+    pub fn new(partner: u32) -> Self {
+        Self {
+            partner,
+            playing: false,
+            sequence: Interaction::default(),
+            ends: 0.0,
+        }
+    }
+
+    /// The data a save writes: object 0 the partner. Its phases begin again at a load.
+    pub(crate) fn write(&self, record: &mut crate::game::commands::Subaction) {
+        record.objects = vec![self.partner];
+    }
+
+    /// The sync animation a save's record holds, from its first phase.
+    pub(crate) fn read(record: &crate::game::commands::Subaction) -> Self {
+        Self::new(
+            record
+                .objects
+                .first()
+                .copied()
+                .unwrap_or(crate::scripting::value::OBJECT_INVALID),
+        )
+    }
 }
 
-/// The start (`Commands::InteractStart` 0x00743690): the command's state and the goal of the walk it queues (sub-actions 14 and
-/// 15, within 0.1 m), or the status it ends with at once (a start that finds no partner data completes with success; a partner
-/// gone is the approach's or the animation's -7).
+/// The start (`Commands::InteractStart` 0x00743690): the partner and the walk it queues with the turn after it
+/// ([`plan_start`]), or the status it ends with at once (a start that finds no partner data completes with success; a
+/// partner gone is the animation's -7).
 pub fn begin(
     world: &crate::world::World,
     data: Option<&dyn Data>,
     object: u32,
     command: &CommandData,
-) -> Result<(Interacting, Option<Vec3>), i32> {
+) -> Result<(u32, Option<(Vec3, Turn)>), i32> {
     let Some(&partner) = command.objects.first() else {
         return Err(crate::game::commands::SUCCESSFUL);
     };
@@ -445,17 +433,7 @@ pub fn begin(
         .map(|r| (r, p.position, p.orientation));
     let per_space = crate::game::combat::attack::reach::per_space_of(data, me.appearance);
     let choice = reposition(command.flag(FLAG_SKIP), row, me.position, per_space);
-    let (stage, turn, goal) = plan_start(choice, p.position);
-    let st = Interacting {
-        command: command.id,
-        partner,
-        spot: goal,
-        stage,
-        turn,
-        sequence: Interaction::default(),
-        ends: 0.0,
-    };
-    Ok((st, goal))
+    Ok((partner, plan_start(choice, p.position)))
 }
 
 /// Sub-action 53's first run (0x007A6EA0) takes the creature's controller out of the way: the interaction count 0
@@ -485,41 +463,6 @@ pub fn interact_end(world: &mut crate::world::World, object: u32) {
     }
     crate::ai::movement::set_controller_interaction_count(world, object, 1);
     world.end_manual_placement(object);
-}
-
-impl Interacting {
-    /// Whether sub-action 53 has begun (the controller off, manual placement set).
-    pub fn playing(&self) -> bool {
-        self.stage == Stage::Playing
-    }
-
-    /// The walk is done (or none was needed), the creature at `here`: the turn, then the animation. The turn to the partner is
-    /// `TurnToObject`'s (0x007A69E0): `partner_goal` its position for a ranged owner, else its strike point
-    /// ([`crate::game::combat::attack::turn_toward::turn_goal`]); none where the partner is gone or the owner dead (-1).
-    pub fn after_walk(&mut self, partner_goal: Option<Vec3>, here: Vec3) -> AfterWalk {
-        match self.stage {
-            Stage::Walking => {
-                let Some(way) = turn_way(self.turn, partner_goal, here) else {
-                    return AfterWalk::Failed;
-                };
-                match way {
-                    Some(a) => {
-                        self.stage = Stage::Turning;
-                        AfterWalk::Turn(a)
-                    }
-                    None => {
-                        self.stage = Stage::Playing;
-                        AfterWalk::Play
-                    }
-                }
-            }
-            Stage::Turning => {
-                self.stage = Stage::Playing;
-                AfterWalk::Play
-            }
-            Stage::Playing => AfterWalk::Nothing,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -685,36 +628,14 @@ mod tests {
     }
 
     /// Sub-action 39 (`TurnToObject` 0x007A69E0): the unit way (`Vector3::Normalized` at 0x007A6AB5) to the partner's goal
-    /// from where the walk ended; +x for a goal on the creature; none where the partner is gone (-1, 0x007A6A44); no turn
-    /// where none was planned.
+    /// from where the walk ended; +x for a goal on the creature.
     #[test]
     fn turn_to_object_0x007a69e0_the_turn_to_the_partner_is_the_unit_way_to_it() {
+        use crate::game::combat::attack::turn_toward::turn_to_object_way;
         let here = Vec3::new(1.0, 1.0, 2.0);
-        let way = turn_way(Some(Turn::Partner), Some(Vec3::new(4.0, 5.0, 2.0)), here);
-        assert!(near3(way.unwrap().unwrap(), Vec3::new(0.6, 0.8, 0.0)), "{way:?}");
-        assert_eq!(
-            turn_way(Some(Turn::Partner), Some(here), here),
-            Some(Some(Vec3::new(1.0, 0.0, 0.0)))
-        );
-        assert_eq!(turn_way(Some(Turn::Partner), None, here), None);
-        assert_eq!(turn_way(None, None, here), Some(None));
-        // The walk's end goes on to that turn, or fails with the partner gone.
-        let walked = || Interacting {
-            command: 1,
-            partner: 2,
-            spot: None,
-            stage: Stage::Walking,
-            turn: Some(Turn::Partner),
-            sequence: Interaction::default(),
-            ends: 0.0,
-        };
-        let mut st = walked();
-        assert_eq!(
-            st.after_walk(Some(Vec3::new(1.0, 3.0, 2.0)), here),
-            AfterWalk::Turn(Vec3::new(0.0, 1.0, 0.0))
-        );
-        assert_eq!(st.stage, Stage::Turning);
-        assert_eq!(walked().after_walk(None, here), AfterWalk::Failed);
+        let way = turn_to_object_way(Vec3::new(4.0, 5.0, 2.0), here);
+        assert!(near3(way, Vec3::new(0.6, 0.8, 0.0)), "{way:?}");
+        assert_eq!(turn_to_object_way(here, here), Vec3::new(1.0, 0.0, 0.0));
     }
 
     #[test]
@@ -727,9 +648,9 @@ mod tests {
         };
         assert!(near3(spot, Vec3::new(0.0, 0.6, 0.8)));
         assert!(near3(facing, Vec3::new(0.0, -0.6, 0.8)));
-        let (stage, turn, goal) = plan_start(choice, Vec3::ZERO);
-        assert_eq!((stage, goal), (Stage::Walking, Some(spot)));
-        let Some(Turn::Facing(way)) = turn else {
+        let walk = plan_start(choice, Vec3::ZERO);
+        assert_eq!(walk.map(|(goal, _)| goal), Some(spot));
+        let Some((_, Turn::Facing(way))) = walk else {
             panic!("the walk ends with a turn to the facing");
         };
         // Facing -y on the ground, a half turn from the model's +y.
@@ -1241,12 +1162,7 @@ mod tests {
 
     /// A world with the creature at `me` (appearance 9) and its partner of `kind` at the origin facing +y, and the interact
     /// command for interaction `id`, its skip flag `skip`.
-    fn start(
-        kind: crate::world::state::object::ObjectType,
-        me: Vec3,
-        id: i32,
-        skip: bool,
-    ) -> (Interacting, Option<Vec3>) {
+    fn start(kind: crate::world::state::object::ObjectType, me: Vec3, id: i32, skip: bool) -> Option<(Vec3, Turn)> {
         let mut w = crate::world::World::default();
         let creature = w.add(
             crate::world::state::object::ObjectType::Creature,
@@ -1266,28 +1182,29 @@ mod tests {
             ..CommandData::default()
         };
         c.flags[FLAG_SKIP] = skip;
-        begin(&w, Some(&START_ROWS), creature, &c).expect("the partner is there")
+        begin(&w, Some(&START_ROWS), creature, &c)
+            .expect("the partner is there")
+            .1
     }
 
     /// Flag 1 set: no sub-action 14 or 15, the command begins with sub-action 53 (0x007436E8 jumps to 0x00743915), however
     /// far the creature is from a placeable's usable spot.
     #[test]
     fn the_skip_flag_begins_the_animation_at_once() {
-        let (st, goal) = start(
+        let walk = start(
             crate::world::state::object::ObjectType::Placeable,
             Vec3::new(30.0, -40.0, 0.0),
             1,
             true,
         );
-        assert_eq!((st.stage, st.turn, goal), (Stage::Playing, None, None));
-        assert!(st.playing());
+        assert_eq!(walk, None);
     }
 
     /// A placeable with a usable row, the creature beyond its PersonalSpace of the spot: sub-action 14 to the spot within
     /// 0.1 m (the float at 0x00AE7BD8), then 42 to the facing, on the ground.
     #[test]
     fn a_placeable_with_a_row_is_walked_to_its_spot_then_faced() {
-        let (st, goal) = start(
+        let walk = start(
             crate::world::state::object::ObjectType::Placeable,
             Vec3::new(5.0, 5.0, 0.0),
             1,
@@ -1295,8 +1212,7 @@ mod tests {
         );
         let (spot, facing) = compute_sync_placement(&row(2.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
         assert!(near3(spot, Vec3::new(0.0, 2.0, 0.0)));
-        assert_eq!((st.stage, goal, st.spot), (Stage::Walking, Some(spot), Some(spot)));
-        assert_eq!(st.turn, Some(Turn::Facing(Vec3::new(facing.x, facing.y, 0.0))));
+        assert_eq!(walk, Some((spot, Turn::Facing(Vec3::new(facing.x, facing.y, 0.0)))));
         assert_eq!(REPOSITION_RANGE, 0.1);
     }
 
@@ -1304,37 +1220,33 @@ mod tests {
     /// 0.6 away it walks (FCOMP at 0x00743788, JP: PersonalSpace >= Distance2D skips).
     #[test]
     fn a_creature_within_its_personal_space_of_the_spot_is_not_moved() {
-        let (st, goal) = start(
+        let walk = start(
             crate::world::state::object::ObjectType::Placeable,
             Vec3::new(0.0, 2.5, 30.0),
             1,
             false,
         );
-        assert_eq!((st.stage, st.turn, goal), (Stage::Playing, None, None));
-        let (st, goal) = start(
+        assert_eq!(walk, None);
+        let walk = start(
             crate::world::state::object::ObjectType::Placeable,
             Vec3::new(0.0, 2.6, 0.0),
             1,
             false,
         );
-        assert_eq!(st.stage, Stage::Walking);
-        assert!(goal.is_some());
+        assert!(walk.is_some());
     }
 
     /// A creature partner is no placeable (GetPlaceableById 0x005D5B40 gives none): sub-action 15 to it, then 39 to it,
     /// though its row of table 123 places.
     #[test]
     fn a_creature_partner_is_approached_then_turned_to() {
-        let (st, goal) = start(
+        let walk = start(
             crate::world::state::object::ObjectType::Creature,
             Vec3::new(5.0, 5.0, 0.0),
             1,
             false,
         );
-        assert_eq!(
-            (st.stage, st.turn, goal),
-            (Stage::Walking, Some(Turn::Partner), Some(Vec3::ZERO))
-        );
+        assert_eq!(walk, Some((Vec3::ZERO, Turn::Partner)));
     }
 
     /// A placeable whose row does not place (Percentage 0, or no row): ComputeSyncPlacement answers false (0x00743756) and
@@ -1342,16 +1254,13 @@ mod tests {
     #[test]
     fn a_placeable_without_a_placing_row_is_approached() {
         for id in [0, 7] {
-            let (st, goal) = start(
+            let walk = start(
                 crate::world::state::object::ObjectType::Placeable,
                 Vec3::new(5.0, 5.0, 0.0),
                 id,
                 false,
             );
-            assert_eq!(
-                (st.stage, st.turn, goal),
-                (Stage::Walking, Some(Turn::Partner), Some(Vec3::ZERO))
-            );
+            assert_eq!(walk, Some((Vec3::ZERO, Turn::Partner)));
         }
     }
 

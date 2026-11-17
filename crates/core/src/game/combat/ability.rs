@@ -1380,7 +1380,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        world.start_next(caster);
+        world.start_next(caster, None);
         let scripts = Table(HashMap::from([
             ("mage_core".to_owned(), recorder("mage_core", answer(result))),
             (ABILITY_CORE.to_owned(), recorder(ABILITY_CORE, Vec::new())),

@@ -198,7 +198,7 @@ pub(crate) fn drive_leader(
                     // is begun at once when the creature has nothing under way, as the commands' step would.
                     paragon_core::ai::drive::steer_drive(&mut world.0, object.0, walker.facing(), steer);
                     if world.0.get(object.0).is_some_and(|o| o.current.is_none()) {
-                        world.0.start_next(object.0);
+                        world.0.start_next(object.0, None);
                     }
                 }
                 // No script object (a level shown alone): the controller is given the drive directly.

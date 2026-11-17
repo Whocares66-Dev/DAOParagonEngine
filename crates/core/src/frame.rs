@@ -594,7 +594,7 @@ mod tests {
                 kind: crate::game::commands::WAIT,
                 ..Default::default()
             });
-        w.start_next(p);
+        w.start_next(p, None);
         w.complete(p, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         let mut f = Functions::new(&mut w);
@@ -743,7 +743,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(w.start_next(p).is_some());
+        assert!(w.start_next(p, None).is_some());
         w.complete(p, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         let mut f = Functions::new(&mut w);
@@ -849,7 +849,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        w.start_next(i);
+        w.start_next(i, None);
         w.complete(i, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         i
@@ -968,7 +968,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        w.start_next(t);
+        w.start_next(t, None);
         w.complete(t, crate::game::commands::SUCCESSFUL);
         w.get_mut(t).unwrap().active = active;
         w.step += 1;
@@ -1128,7 +1128,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            assert!(w.start_next(id).is_some());
+            assert!(w.start_next(id, None).is_some());
             w.complete(id, crate::game::commands::SUCCESSFUL);
             id
         };

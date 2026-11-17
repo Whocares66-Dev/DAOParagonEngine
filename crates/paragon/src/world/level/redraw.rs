@@ -172,10 +172,10 @@ pub(super) fn keep_through_redress(
     // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop` 0x00A63AF0); a cut's
     // clothes or other weapons keep the row, and the walk goes on.
     if shape_changed {
-        if let Ok((mut performer, mut walker)) =
+        if let Ok((_, mut walker)) =
             e.get_components_mut::<(&mut crate::scripting::performer::Performer, &mut Walker)>()
         {
-            crate::scripting::performer::stops::stop_controller_hard(&mut performer, &mut walker);
+            crate::scripting::performer::stops::stop_controller_hard(&mut walker);
         }
         e.remove::<crate::creature::root_motion::RootMotion>();
     }

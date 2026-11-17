@@ -48,8 +48,7 @@ pub(super) fn entry_acts(
                 });
             }
             EntryStep::StopControlled | EntryStep::HardStop | EntryStep::Face(_) => {
-                let Some((entity, _, mut performer, mut walker)) = creatures.iter_mut().find(|c| c.1.0 == act.object)
-                else {
+                let Some((entity, _, _, mut walker)) = creatures.iter_mut().find(|c| c.1.0 == act.object) else {
                     continue;
                 };
                 match act.step {
@@ -57,14 +56,9 @@ pub(super) fn entry_acts(
                     // `MovementController::SetState(0)` alone (0x006913E0, step 5): the controller idle with its target and speed
                     // zeroed, and the animation controller told, which plays its own stop; no clip is cut (`Walker::drop_walk`).
                     EntryStep::StopControlled => {
-                        crate::scripting::performer::stops::state_zero(&mut performer, &mut walker);
+                        crate::scripting::performer::stops::state_zero(&mut walker);
                     }
-                    _ => crate::scripting::performer::stops::hard_stop(
-                        &mut commands,
-                        entity,
-                        &mut performer,
-                        &mut walker,
-                    ),
+                    _ => crate::scripting::performer::stops::hard_stop(&mut commands, entity, &mut walker),
                 }
             }
             // The world's: done where the conversation starts.

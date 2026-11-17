@@ -1,28 +1,43 @@
 //! What a command under way is made of: the list of its sub-actions on its owner.
 //!
-//! For the game a command (wait, draw your weapons, walk there) is not one long action but a short list of steps. When the
-//! owner's step starts a command, its kind's start puts the command's steps on the owner's list ([`started`], the exe's
-//! start handlers through `CCObject::AddSubAction` 0x0073D4D0). Each later step of the owner runs the list from its front
-//! with the step's milliseconds (the runner, [`crate::game::carry_out::step_commands`]): the front's handler answers going
-//! on, done or a failure; a done one leaves the list and the next runs with the time left; the command is over when the
-//! list is empty, and the owner's next step ends it with success. A clear empties the list ([`SubActionList::release`]),
-//! and a soft clear asks the front's byte whether it gives way ([`SubActionList::front_gives_way`]).
+//! For the game a command (wait, walk there, use that door, talk to her) is not one long action but a short list of
+//! steps. When the owner's step starts a command, its kind's start puts the command's steps on the owner's list
+//! ([`started`], the exe's start handlers through `CCObject::AddSubAction` 0x0073D4D0). Each later step of the owner runs
+//! the list from its front with the step's milliseconds (the runner, [`crate::game::carry_out::step_commands`]): the
+//! front's handler answers going on, done or a failure; a done one leaves the list and the next runs with the time left;
+//! the command is over when the list is empty, and the owner's next step ends it with success. A clear empties the list
+//! ([`SubActionList::release`]), and a soft clear asks the front's byte whether it gives way
+//! ([`SubActionList::front_gives_way`]). A save writes the list as it stands ([`SubActionList::saved`]) and a load
+//! reads it back ([`loaded`]); no start runs again.
 //!
 //! In order: the list ([`SubActionList`], the exe's `CurrentActionQueue` 0x00745AE0 less its command, which is
 //! `Object::current`), one listed step ([`Entry`]: the exe's `SubAction` record 0x00742120), the kinds and what each keeps
 //! ([`SubAction`]), a handler's answer ([`Answer`]), the runner ([`run_current_command`] over its owner's side,
 //! [`Runs`]), the start table ([`started`]) and a load's list ([`loaded`]).
 //!
-//! Departure, for this part of the reshape: the kinds carried out here are the wait and the draw or sheathe; every other
-//! command's steps are one [`SubAction::Carried`] entry, carried out by the body's state (`Carrying`) as before the list.
+//! Departure, for this part of the reshape: the wait, the draw, the walks and their turns, the use, the talk and the
+//! interaction are steps of their own here; every other command (an animation, an attack, an ability, a jump, a flight,
+//! a weapon switch, an effect's pose, a deathblow) is one [`SubAction::Carried`] entry, carried out by the body's state
+//! (`Carrying`) as before the list.
 
-use crate::game::commands::{CommandData, SHEATHING, SUBACTION_WAIT, Subaction, WAIT};
+use crate::game::carry_out::step::approach_ranged::{ApproachRanged, move_to_object_start};
+use crate::game::carry_out::step::interact::{Interacting, interact_start};
+use crate::game::carry_out::step::move_to_location::{MoveToLocation, move_to_location_start};
+use crate::game::carry_out::step::move_to_points::{PointsWalk, move_to_points_start};
+use crate::game::carry_out::step::talk::start_conversation_start;
+use crate::game::carry_out::step::turn::{Turning, turn_start};
+use crate::game::carry_out::step::use_object::{ApproachMelee, use_object_start};
+use crate::game::commands::{
+    CommandData, SHEATHING, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT,
+    SUBACTION_WAIT, Subaction, WAIT,
+};
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// One step of a command under way, by its kind (the exe's sub-action type, the index of its handler in
-/// `CSSubActionHandler`'s table, 0x007AB8D0), with what its handler keeps between its runs.
-#[derive(Clone, Debug, PartialEq)]
+/// `CSSubActionHandler`'s table, 0x007AB8D0), with what its handler keeps between its runs (the exe's sub-action data).
+#[derive(Clone, Debug)]
 pub enum SubAction {
     /// Sub-action 36, `CSSubActionHandler::Wait` 0x007A20C0: holds the list for `ms` milliseconds of the owner's steps,
     /// counted from the step after its first run (its first run gives the entry its length). A save sees it as type 36,
@@ -31,6 +46,23 @@ pub enum SubAction {
     /// Sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0, on its command's data: the body draws or sheathes
     /// (`CommandHost::sheathing`) at its first run (`begun` then set) and the step is done when the body's clip time is out.
     DrawOrSheathe { begun: bool },
+    /// Sub-action 14, `CSSubActionHandler::MoveToLocation` 0x007A99B0: a walk to a place.
+    MoveToLocation(MoveToLocation),
+    /// Sub-action 15, `CSSubActionHandler::ApproachRanged` 0x007AA200: a walk to within a range of an object, following it.
+    ApproachRanged(ApproachRanged),
+    /// Sub-action 4, `CSSubActionHandler::ApproachMelee` 0x007AA560: a walk to a placeable's use spot.
+    ApproachMelee(ApproachMelee),
+    /// Sub-action 52, `CSSubActionHandler::MoveToMultiLocations` 0x007A9BD0: a walk through several places.
+    MoveToMultiLocations(Box<PointsWalk>),
+    /// Sub-actions 42, 40 and 39, `CSSubActionHandler::TurnToward` 0x007A51F0 behind each: a turn where the owner stands.
+    Turn(Turning),
+    /// Sub-action 21, `CSSubActionHandler::UseObject` 0x007A78F0: the use of `target` (its object 0).
+    UseObject { target: u32 },
+    /// Sub-action 12, `CSSubActionHandler::Talk` 0x007A3700: the dialogue event given to `target` (its object 0) a step
+    /// after its first run (`waited`, its flag 0).
+    Talk { target: u32, waited: bool },
+    /// Sub-action 53, `CSSubActionHandler::InteractWithObject` 0x007A6EA0: an interaction's sync animation.
+    InteractWithObject(Interacting),
     /// Every step of a command whose kinds are not yet in this list: the body's state (`Carrying`) carries them out, as it
     /// did before the list, and the command's carrier ends the entry ([`World::complete`]). `first` is the exe's type of
     /// the first sub-action the command's start adds (the sheet of `CSCommandHandler::Initialize` 0x00747480), which a
@@ -40,6 +72,12 @@ pub enum SubAction {
 
 /// Sub-action 48's type, the draw or sheathe (`PUSH 0x30` at 0x00742A9E).
 pub const SUBACTION_DRAW_OR_SHEATHE: u32 = 48;
+/// Sub-action 21's type, the use itself (`PUSH 0x15` at 0x00745A6C).
+pub const SUBACTION_USE_OBJECT: u32 = 21;
+/// Sub-action 12's type, the talk (`PUSH 0xC` at 0x007455F9).
+pub const SUBACTION_TALK: u32 = 12;
+/// Sub-action 53's type, the interaction's sync animation (`PUSH 0x35` at 0x007438F9).
+pub const SUBACTION_INTERACT: u32 = 53;
 
 impl SubAction {
     /// The exe's type of this step, as a save writes it (`SubAction::Write` 0x00743C70, the record's +0).
@@ -47,14 +85,74 @@ impl SubAction {
         match self {
             Self::Wait { .. } => SUBACTION_WAIT,
             Self::DrawOrSheathe { .. } => SUBACTION_DRAW_OR_SHEATHE,
+            Self::MoveToLocation(_) => SUBACTION_APPROACH_POINT,
+            Self::ApproachRanged(_) => SUBACTION_APPROACH_OBJECT,
+            Self::ApproachMelee(_) => SUBACTION_APPROACH_MELEE,
+            Self::MoveToMultiLocations(_) => crate::game::commands::SUBACTION_MOVE_POINTS,
+            Self::Turn(turning) => turning.number(),
+            Self::UseObject { .. } => SUBACTION_USE_OBJECT,
+            Self::Talk { .. } => SUBACTION_TALK,
+            Self::InteractWithObject(_) => SUBACTION_INTERACT,
             Self::Carried { first } => *first,
         }
+    }
+
+    /// The step's data as a save writes it (`SubAction::Write` 0x00743C70 then `CDataArrays::WriteToSave`): each kind's own
+    /// fields at the indices its handler reads them from; a carried command's entry has none (the body's state says more
+    /// where it can: `World::saved_commands`' `live`).
+    fn write(&self, command: &CommandData, record: &mut Subaction) {
+        match self {
+            Self::Wait { ms } => record.ints = vec![*ms],
+            Self::DrawOrSheathe { begun } => record.flags = vec![*begun],
+            Self::MoveToLocation(step) => step.write(record),
+            Self::ApproachRanged(step) => step.write(record),
+            Self::ApproachMelee(step) => step.write(record),
+            Self::MoveToMultiLocations(walk) => *record = walk.saved(command),
+            Self::Turn(turning) => turning.write(record),
+            Self::UseObject { target } => record.objects = vec![*target],
+            Self::Talk { target, waited } => {
+                record.objects = vec![*target];
+                record.flags = vec![*waited];
+            }
+            Self::InteractWithObject(st) => st.write(record),
+            Self::Carried { .. } => {}
+        }
+    }
+
+    /// A step read back from a save's record of `kind` for `command` (`CurrentActionQueue::Read` 0x00747100 appends it
+    /// as saved, no start run); none for a type this list has no handler of, which the command's carrier then takes.
+    fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
+        let object = record
+            .objects
+            .first()
+            .copied()
+            .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+        let flag = record.flags.first().copied().unwrap_or(false);
+        Some(match record.kind {
+            SUBACTION_WAIT => Self::Wait {
+                ms: record.ints.first().copied().unwrap_or(0),
+            },
+            SUBACTION_DRAW_OR_SHEATHE => Self::DrawOrSheathe { begun: flag },
+            SUBACTION_APPROACH_POINT => Self::MoveToLocation(MoveToLocation::read(record)),
+            SUBACTION_APPROACH_OBJECT => Self::ApproachRanged(ApproachRanged::read(record)),
+            SUBACTION_APPROACH_MELEE => Self::ApproachMelee(ApproachMelee::read(record)),
+            crate::game::commands::SUBACTION_MOVE_POINTS => {
+                Self::MoveToMultiLocations(Box::new(PointsWalk::read(command, record)?))
+            }
+            SUBACTION_USE_OBJECT => Self::UseObject { target: object },
+            SUBACTION_TALK => Self::Talk {
+                target: object,
+                waited: flag,
+            },
+            SUBACTION_INTERACT => Self::InteractWithObject(Interacting::read(record)),
+            kind => Self::Turn(Turning::read(kind, record)?),
+        })
     }
 }
 
 /// One step on the list: its kind, its byte that keeps it from a soft clear, and its time (the exe's record
 /// `SubAction`, 0x20 bytes: +4 the byte, +0xC the time spent, +0x14 the length; a length of 0 is untimed).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Entry {
     pub action: SubAction,
     /// The record's +4: set, a soft clear leaves the command while this step is the list's front
@@ -77,6 +175,11 @@ impl Entry {
         }
     }
 
+    /// A step as a start adds most: byte 0, so a soft clear ends its command while it is the front.
+    pub fn giving_way(action: SubAction) -> Self {
+        Self::new(action, false)
+    }
+
     /// What is left of a timed step, milliseconds (`SubAction::RemainingMs` 0x007A1AE0: 0 for a length not above 0).
     pub fn remaining_ms(&self) -> i32 {
         if self.length_ms > 0 {
@@ -96,6 +199,31 @@ impl Entry {
             return used + taken;
         }
         used
+    }
+
+    /// The step as a save writes it (`SubAction::Write` 0x00743C70: the type, the +4 byte, the time spent, the length,
+    /// the data).
+    fn saved(&self, command: &CommandData) -> Subaction {
+        let mut record = Subaction::default();
+        self.action.write(command, &mut record);
+        Subaction {
+            kind: self.action.number(),
+            flag: self.uninterruptible,
+            elapsed_ms: self.spent_ms,
+            last_ms: self.spent_ms,
+            length_ms: self.length_ms,
+            ..record
+        }
+    }
+
+    /// The step a save's record holds (`CurrentActionQueue::Read` 0x00747100), its byte and time as saved.
+    fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
+        Some(Entry {
+            action: SubAction::read(command, record)?,
+            uninterruptible: record.flag,
+            spent_ms: record.elapsed_ms,
+            length_ms: record.length_ms,
+        })
     }
 }
 
@@ -168,7 +296,7 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
 /// `CCObject+0x2DC`: +0xC the list, +8 the step whose handler runs now, +4 "the list was released under it"). The
 /// runner takes the front out while its handler runs; the list then remembers its byte and whether a clear released the
 /// list meanwhile.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct SubActionList {
     entries: Vec<Entry>,
     /// The byte of the step whose handler runs now (+8 set), none between runs.
@@ -244,6 +372,12 @@ impl SubActionList {
         )])
     }
 
+    /// The steps waiting, to be changed by a test that sets a step's state itself.
+    #[cfg(test)]
+    pub(crate) fn entries_mut(&mut self) -> &mut [Entry] {
+        &mut self.entries
+    }
+
     /// The front step's byte as a carrier names it while its own steps change under one entry (the attack's carrier,
     /// `crate::game::swing::AttackState::carry_out`).
     pub fn set_front_uninterruptible(&mut self, uninterruptible: bool) {
@@ -257,53 +391,47 @@ impl SubActionList {
         self.entries.insert(0, entry);
     }
 
-    /// The list as a save writes it (`SubAction::Write` 0x00743C70: the type, the +4 byte, the time spent, the length,
-    /// the data): a wait's data its int 0, a draw's its flag 0, a carried command's entry its first step's type and byte
-    /// with no data (the body's state says more where it can: `World::saved_commands`' `live`).
-    pub fn saved(&self) -> Vec<Subaction> {
-        self.entries
-            .iter()
-            .map(|e| {
-                let (ints, flags) = match e.action {
-                    SubAction::Wait { ms } => (vec![ms], Vec::new()),
-                    SubAction::DrawOrSheathe { begun } => (Vec::new(), vec![begun]),
-                    SubAction::Carried { .. } => (Vec::new(), Vec::new()),
-                };
-                Subaction {
-                    kind: e.action.number(),
-                    flag: e.uninterruptible,
-                    elapsed_ms: e.spent_ms,
-                    last_ms: e.spent_ms,
-                    length_ms: e.length_ms,
-                    ints,
-                    flags,
-                    ..Subaction::default()
-                }
-            })
-            .collect()
+    /// The list as a save writes it for its command (`SubAction::Write` 0x00743C70 for each, in order).
+    pub fn saved(&self, command: &CommandData) -> Vec<Subaction> {
+        self.entries.iter().map(|e| e.saved(command)).collect()
     }
 }
 
 /// The steps a command's start puts on its owner's list (the start handlers of `CSCommandHandler::Initialize` 0x00747480,
-/// each through `AddSubAction` 0x0073D4D0), none where the start adds nothing for this owner ([`adds_nothing`]):
+/// each through `AddSubAction` 0x0073D4D0), none where the start adds nothing for this owner ([`adds_nothing`]). `data`
+/// is the game's tables, which a talk's and an interaction's starts read (the owner's personal space, the sync table).
 /// - a Wait, its one wait (`Commands::WaitStart` 0x00742950: 36 on a copy of the data, byte 0, untimed, its int 0 the
 ///   milliseconds);
 /// - a Sheathing by a creature, the wait of its int 1 and then the draw or sheathe (`Commands::SheathingStart` 0x007429F0:
 ///   36 with byte 0, then 48 with byte 1);
+/// - a move to a location, its delay's wait, the walk and the turn to its facing (0x00745630, [`move_to_location_start`]);
+/// - a turn, the turn to its facing (`Commands::TurnStart` 0x00742200, [`turn_start`]);
+/// - a move to an object, the walk to it or to a placeable's use spot (0x00746F00, [`move_to_object_start`]);
+/// - a use of an object, the walk to its use spot and the use (0x00745920, [`use_object_start`]);
+/// - a move through places, its walk through them (0x007457C0, [`move_to_points_start`]);
+/// - a conversation, the walk up to the listener, the turn and the talk (0x007452A0, [`start_conversation_start`]);
+/// - an interaction, the walk, the turn and the sync animation (0x00743690, [`interact_start`]);
 /// - any other command, its [`SubAction::Carried`] entry, whose byte is the one the command's first step has as the body's
 ///   state carries it out ([`carried_uninterruptible`]).
-pub fn started(world: &World, object: u32, command: &CommandData) -> Vec<Entry> {
+pub fn started(world: &World, data: Option<&dyn Data>, object: u32, command: &CommandData) -> Vec<Entry> {
+    use crate::game::commands::{
+        INTERACT, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, START_CONVERSATION, TURN, USE_OBJECT,
+    };
     if adds_nothing(world, object, command) {
         return Vec::new();
     }
     match command.kind {
-        WAIT => vec![Entry::new(
-            SubAction::Wait {
-                ms: command.get_integer(0),
-            },
-            false,
-        )],
+        WAIT => vec![Entry::giving_way(SubAction::Wait {
+            ms: command.get_integer(0),
+        })],
         SHEATHING => sheathing_steps(command),
+        MOVE_TO_LOCATION => move_to_location_start(world, object, command),
+        TURN => turn_start(command),
+        MOVE_TO_OBJECT => move_to_object_start(world, object, command),
+        USE_OBJECT => use_object_start(world, object, command),
+        MOVE_TO_POINTS => move_to_points_start(world, object, command),
+        START_CONVERSATION => start_conversation_start(world, data, object, command),
+        INTERACT => interact_start(world, data, object, command),
         kind => vec![Entry::new(
             SubAction::Carried {
                 first: first_sub_action(kind),
@@ -315,9 +443,9 @@ pub fn started(world: &World, object: u32, command: &CommandData) -> Vec<Entry> 
 
 /// A command under way put back by a load, with the sub-actions its save holds (`CurrentActionQueue::Read` 0x00747100
 /// appends each as saved and runs no start): its list, and what the body's state is to resume from (`Object::resumed`).
-/// - a Wait's and a Sheathing's steps come back as they were saved, each wait with its milliseconds (its int 0), time
-///   spent and length, the draw with whether it had begun (its flag 0), each with its byte; a list with none of their
-///   steps begins the command's steps again;
+/// - a command whose kinds are the list's own comes back with its steps as saved, each with its byte, time and data (the
+///   walks' flag 0 a save writes cleared, so each walk is set up again from where its creature stands: `SubAction::Write`
+///   0x00743C70 at 0x00743C9F); a list with none of its steps left begins the command's steps again;
 /// - any other command is one [`SubAction::Carried`] entry of the saved list's first type, and the body's state resumes
 ///   it from the saved list (`crate::game::carry_out::resume_of`).
 ///
@@ -326,45 +454,45 @@ pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> (Vec<Entry>, Opti
     let Some(front) = saved.first() else {
         return (Vec::new(), None);
     };
-    match command.kind {
-        WAIT | SHEATHING => {
-            let steps: Vec<Entry> = saved
-                .iter()
-                .filter_map(|s| {
-                    let action = match s.kind {
-                        SUBACTION_WAIT => SubAction::Wait {
-                            ms: s.ints.first().copied().unwrap_or(0),
-                        },
-                        SUBACTION_DRAW_OR_SHEATHE => SubAction::DrawOrSheathe {
-                            begun: s.flags.first().copied().unwrap_or(false),
-                        },
-                        _ => return None,
-                    };
-                    Some(Entry {
-                        action,
-                        uninterruptible: s.flag,
-                        spent_ms: s.elapsed_ms,
-                        length_ms: s.length_ms,
-                    })
-                })
-                .collect();
-            if !steps.is_empty() {
-                return (steps, None);
-            }
-            if command.kind == SHEATHING {
-                return (sheathing_steps(command), None);
-            }
-            let ms = command.get_integer(0);
-            (vec![Entry::new(SubAction::Wait { ms }, false)], None)
-        }
-        _ => {
-            let carried = Entry::new(
-                SubAction::Carried { first: front.kind },
-                carried_uninterruptible(command),
-            );
-            (vec![carried], Some(saved))
-        }
+    if !has_own_steps(command.kind) {
+        let carried = Entry::new(
+            SubAction::Carried { first: front.kind },
+            carried_uninterruptible(command),
+        );
+        return (vec![carried], Some(saved));
     }
+    let steps: Vec<Entry> = saved.iter().filter_map(|record| Entry::read(command, record)).collect();
+    if !steps.is_empty() {
+        return (steps, None);
+    }
+    // No step of its own read: the command's steps begin again. Only the wait and the sheathing are begun so with no
+    // world to ask; any other kind is ended by its owner's first step, as an empty list is.
+    match command.kind {
+        SHEATHING => (sheathing_steps(command), None),
+        WAIT => {
+            let ms = command.get_integer(0);
+            (vec![Entry::giving_way(SubAction::Wait { ms })], None)
+        }
+        _ => (Vec::new(), None),
+    }
+}
+
+/// Whether a command's kind puts steps of the list's own on it ([`started`]), so that its save is the list's.
+fn has_own_steps(kind: i32) -> bool {
+    use crate::game::commands::{
+        INTERACT, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, START_CONVERSATION, TURN, USE_OBJECT,
+    };
+    matches!(
+        kind,
+        WAIT | SHEATHING
+            | MOVE_TO_LOCATION
+            | TURN
+            | MOVE_TO_OBJECT
+            | USE_OBJECT
+            | MOVE_TO_POINTS
+            | START_CONVERSATION
+            | INTERACT
+    )
 }
 
 /// A Sheathing's two steps as its start adds them (`Commands::SheathingStart` 0x007429F0): the wait of the command's int 1
@@ -372,12 +500,9 @@ pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> (Vec<Entry>, Opti
 /// 0x00742A99).
 fn sheathing_steps(command: &CommandData) -> Vec<Entry> {
     vec![
-        Entry::new(
-            SubAction::Wait {
-                ms: command.ints.get(1).copied().unwrap_or(0),
-            },
-            false,
-        ),
+        Entry::giving_way(SubAction::Wait {
+            ms: command.ints.get(1).copied().unwrap_or(0),
+        }),
         Entry::new(SubAction::DrawOrSheathe { begun: false }, true),
     ]
 }
@@ -407,10 +532,9 @@ pub fn adds_nothing(world: &World, object: u32, command: &CommandData) -> bool {
 
 /// The byte of a carried command's first step as its start adds it, so that a soft clear reads it at the list's front
 /// (`ClearCurrentCommand` 0x0073C730 at 0x0073C77F). Every start adds its steps with byte 0 (`AddSubAction(.., 0, ..)`:
-/// the moves 0x00745630, 0x00746F00, 0x007457C0, the attack 0x00742FD0, the turn 0x00742200, the use 0x00745920, the talk
-/// 0x007452A0, the interact 0x00743690, the fly 0x00742C30, the jumps 0x00742770 and 0x007426D0, the ExecuteEffect
-/// 0x00742B70, the ability's approach 0x00743F50), but for these: the weapon switch (22 and 48 with byte 1, 0x00743570),
-/// a PlayAnimation whose flag 7 is clear (37 with `GetFlag(7) == 0`, `SETZ` at 0x0074497B; the idle twitch sets flag 7,
+/// the attack 0x00742FD0, the fly 0x00742C30, the jumps 0x00742770 and 0x007426D0, the ExecuteEffect 0x00742B70, the
+/// ability's approach 0x00743F50), but for these: the weapon switch (22 and 48 with byte 1, 0x00743570), a PlayAnimation
+/// whose flag 7 is clear (37 with `GetFlag(7) == 0`, `SETZ` at 0x0074497B; the idle twitch sets flag 7,
 /// `UpdateIdleTwitch` 0x006AB6E0). Kept as they were before the list, as departures: a deathblow (its cast's byte is
 /// `AddPlayAnimationSubAction`'s, which this part leaves) and a use of an ability (its conjure and cast, 7 and 8 with
 /// byte 1 at 0x007A83F0, are phases of the use's carrier, which this part does not have name its front's byte), both
@@ -427,38 +551,28 @@ pub fn carried_uninterruptible(command: &CommandData) -> bool {
     }
 }
 
-/// The exe's type of the first step a command's start adds (the sheet's table of starts, `CSCommandHandler::Initialize`
-/// 0x00747480): what a save of a carried command writes as its list's front. A kind with no start that adds a step
-/// answers the wait's type, which a load reads as nothing to resume.
+/// The exe's type of the first step a carried command's start adds (the sheet's table of starts,
+/// `CSCommandHandler::Initialize` 0x00747480): what a save of a carried command writes as its list's front. A kind with
+/// no start that adds a step answers the wait's type, which a load reads as nothing to resume.
 fn first_sub_action(kind: i32) -> u32 {
     use crate::game::commands::{
-        ATTACK, DEATHBLOW, DRIVE, EXECUTE_EFFECT, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION,
-        MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, START_CONVERSATION, SUBACTION_ANIMATION,
-        SUBACTION_APPROACH_MELEE, SUBACTION_MOVE_POINTS, SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT,
+        ATTACK, DEATHBLOW, DRIVE, EXECUTE_EFFECT, FLY, JUMP_TO_LOCATION, JUMP_TO_OBJECT, PLAY_ANIMATION,
+        SUBACTION_ANIMATION, SWITCH_WEAPON_SETS, USE_ABILITY,
     };
     match kind {
         // The approach to the ring (4) or to range (15); 4 is the melee one, which a load begins again either way.
-        ATTACK | USE_ABILITY | MOVE_TO_OBJECT | USE_OBJECT => SUBACTION_APPROACH_MELEE,
-        // The wait of a group move's delay (36), then the walk (14) and the turn (42): 0x00745630.
-        MOVE_TO_LOCATION => SUBACTION_WAIT,
-        MOVE_TO_POINTS => SUBACTION_MOVE_POINTS,
-        // The walk to the listener (15): 0x007452A0.
-        START_CONVERSATION => SUBACTION_APPROACH_RANGED,
+        ATTACK | USE_ABILITY => SUBACTION_APPROACH_MELEE,
         JUMP_TO_OBJECT => SUBACTION_JUMP_TO_OBJECT,
         JUMP_TO_LOCATION => SUBACTION_JUMP_TO_LOCATION,
         PLAY_ANIMATION | DEATHBLOW => SUBACTION_ANIMATION,
-        EXECUTE_EFFECT => SUBACTION_EXECUTE_EFFECT,
+        EXECUTE_EFFECT => crate::game::commands::SUBACTION_EXECUTE_EFFECT,
         DRIVE => SUBACTION_DRIVE,
-        INTERACT => SUBACTION_APPROACH_RANGED,
         SWITCH_WEAPON_SETS => SUBACTION_SWITCH_WEAPON_SET,
-        TURN => SUBACTION_TURN_TO_POINT_FACING,
         FLY => SUBACTION_FLY,
         _ => SUBACTION_WAIT,
     }
 }
 
-/// The walk to within range of an object (15, `ApproachRanged` 0x007AA200).
-const SUBACTION_APPROACH_RANGED: u32 = 15;
 /// The keys' drive (16, `CSSubActionHandler::Drive` 0x007A8C20).
 const SUBACTION_DRIVE: u32 = 16;
 /// The weapon set switched (22, added by `SwitchWeaponSetsStart` 0x00743570).
@@ -466,12 +580,8 @@ const SUBACTION_SWITCH_WEAPON_SET: u32 = 22;
 /// The jumps (32 to an object, 33 to a location: `JumpToObjectStart` 0x007426D0, `JumpToLocationStart` 0x00742770).
 const SUBACTION_JUMP_TO_OBJECT: u32 = 32;
 const SUBACTION_JUMP_TO_LOCATION: u32 = SUBACTION_JUMP_TO_OBJECT + 1;
-/// The turn to a facing (42, `TurnStart` 0x00742200; a move to a location's last step too).
-const SUBACTION_TURN_TO_POINT_FACING: u32 = 42;
 /// The flight (47, `FlyStart` 0x00742C30).
 const SUBACTION_FLY: u32 = 47;
-/// The effect's pose (51, `ExecuteEffectStart` 0x00742B70).
-const SUBACTION_EXECUTE_EFFECT: u32 = 51;
 
 #[cfg(test)]
 mod tests {
@@ -717,21 +827,31 @@ mod tests {
     }
 
     /// The starts' steps (`CSSubActionHandler::Initialize` 0x00747480's starts), named cases: a Wait's one wait, a
-    /// Sheathing's wait then its draw (byte 1), an attack's first step giving way, a weapon switch's not, and an equip
-    /// adding nothing.
+    /// Sheathing's wait then its draw (byte 1), a move to a location's delay, walk and turn (0x00745630), a turn's turn
+    /// (0x00742200), a creature's use's walk and use (0x00745920), a move to a creature's walk to it (0x00746F00), a talk
+    /// to a listener not there its talk alone (0x007452A0), an attack's first step giving way, a weapon switch's not, and
+    /// an equip adding nothing. Every walk and turn gives way to a soft clear.
     #[test]
     fn a_start_puts_its_commands_steps_on_the_list() {
-        use crate::game::commands::{ATTACK, EQUIP_ITEM, SWITCH_WEAPON_SETS};
+        use crate::game::commands::{
+            ATTACK, EQUIP_ITEM, MOVE_TO_LOCATION, MOVE_TO_OBJECT, START_CONVERSATION, SWITCH_WEAPON_SETS, TURN,
+            USE_OBJECT,
+        };
         let mut world = World::default();
         let hero = world.hero();
         world.get_mut(hero).expect("the hero").kind = ObjectType::Creature;
+        let other = world.add(ObjectType::Creature, "o", "o", world.module(), crate::math::Vec3::X);
         let of = |kind, ints: Vec<i32>| CommandData {
             kind,
             ints,
             ..CommandData::default()
         };
+        let toward = |kind, target: u32| CommandData {
+            objects: vec![target],
+            ..of(kind, vec![])
+        };
         let steps = |c: &CommandData| -> Vec<(u32, bool)> {
-            started(&world, hero, c)
+            started(&world, None, hero, c)
                 .iter()
                 .map(|e| (e.action.number(), e.uninterruptible))
                 .collect()
@@ -743,6 +863,19 @@ mod tests {
                 of(SHEATHING, vec![1, 500]),
                 vec![(36, false), (48, true)],
             ),
+            (
+                "a move to a location",
+                of(MOVE_TO_LOCATION, vec![]),
+                vec![(36, false), (14, false), (42, false)],
+            ),
+            ("a turn", of(TURN, vec![]), vec![(42, false)]),
+            ("a use", toward(USE_OBJECT, other), vec![(4, false), (21, false)]),
+            ("a move to a creature", toward(MOVE_TO_OBJECT, other), vec![(15, false)]),
+            (
+                "a talk to a listener not there",
+                toward(START_CONVERSATION, crate::scripting::value::OBJECT_INVALID),
+                vec![(12, false)],
+            ),
             ("an attack", of(ATTACK, vec![]), vec![(4, false)]),
             ("a weapon switch", of(SWITCH_WEAPON_SETS, vec![]), vec![(22, true)]),
             ("an equip", of(EQUIP_ITEM, vec![]), vec![]),
@@ -750,5 +883,49 @@ mod tests {
         for (name, command, expected) in cases {
             assert_eq!(steps(&command), expected, "{name}");
         }
+    }
+
+    /// `SubAction::Write` (0x00743C70) then `CurrentActionQueue::Read` (0x00747100): a move to a location saved in its
+    /// delay's wait comes back as the same three steps, the wait with its time spent and length, the walk not begun and
+    /// with the mode its start asked, the turn to the place's facing; nothing for the body's state to resume.
+    #[test]
+    fn a_saved_list_of_its_own_steps_is_read_back_as_those_steps() {
+        use crate::game::commands::{Location, MOVE_TO_LOCATION};
+        let way = crate::math::Vec3::Y;
+        let command = CommandData {
+            kind: MOVE_TO_LOCATION,
+            location: Some(Location {
+                orientation: Some(way),
+                ..Location::default()
+            }),
+            ..CommandData::default()
+        };
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).expect("the hero").kind = ObjectType::Creature;
+        let mut list = SubActionList::of(started(&world, None, hero, &command));
+        list.entries_mut()[0] = Entry {
+            spent_ms: 120,
+            length_ms: 300,
+            ..wait(300, 300)
+        };
+        let (back, resumed) = loaded(&command, list.saved(&command));
+        assert!(resumed.is_none(), "nothing for the body's state");
+        let [first, walk, turn] = &back[..] else {
+            panic!("three steps: {back:?}");
+        };
+        assert_eq!((first.action.number(), first.spent_ms, first.length_ms), (36, 120, 300));
+        let SubAction::MoveToLocation(walk) = &walk.action else {
+            panic!("the walk second");
+        };
+        assert!(!walk.walk.begun && walk.place.is_none());
+        assert_eq!(walk.mode, crate::ai::drive::creature_movement_mode(&world, hero));
+        assert!(matches!(
+            turn.action,
+            SubAction::Turn(crate::game::carry_out::Turning {
+                toward: crate::game::carry_out::Toward::Facing(v),
+                begun: false,
+            }) if v == way
+        ));
     }
 }

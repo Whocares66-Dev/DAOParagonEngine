@@ -791,7 +791,7 @@ mod tests {
         let (mut world, mut scripts, c) = scene(modes);
         script_of(&mut scripts, Vec::new());
         world.add_command(c, waiting());
-        world.start_next(c);
+        world.start_next(c, None);
         (world, scripts, c)
     }
 
@@ -1039,7 +1039,7 @@ mod tests {
         assert!(world.get(c).unwrap().creature.blend_tree_changes.is_empty());
         world.get_mut(c).unwrap().creature.modal.push(BEAR);
         world.add_command(c, use_ability(PLAIN, c));
-        world.start_next(c);
+        world.start_next(c, None);
         order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
         assert_eq!(asked_trees(&mut world, c), [tree(2)]);
         assert_eq!(world.get(c).unwrap().creature.blend_tree_changes, direct);
@@ -1119,7 +1119,7 @@ mod tests {
         let (mut world, mut scripts, c) = scene(&[BEAR]);
         script_of(&mut scripts, Vec::new());
         world.add_command(c, waiting());
-        world.start_next(c);
+        world.start_next(c, None);
         order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
         let o = world.get(c).unwrap();
         assert_eq!(o.creature.blend_tree_changes, bear_off());

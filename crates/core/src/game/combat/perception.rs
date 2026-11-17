@@ -1411,7 +1411,7 @@ mod tests {
                 kind: crate::game::commands::WAIT,
                 ..Default::default()
             });
-        w.start_next(a);
+        w.start_next(a, None);
         w.complete(a, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         let ops = vec![

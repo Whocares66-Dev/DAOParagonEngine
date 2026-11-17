@@ -456,10 +456,7 @@ pub(in crate::scripting) fn effect_poses(
                 let p = &mut *performer;
                 p.carrying.attack = None;
                 p.carrying.until = None;
-                p.carrying.moving = false;
                 p.carrying.animation = None;
-                p.carrying.start_at = None;
-                p.carrying.searching = None;
                 walker.stop_movement(true);
                 walker.stop_pending = false;
                 walker.speed = 0.0;

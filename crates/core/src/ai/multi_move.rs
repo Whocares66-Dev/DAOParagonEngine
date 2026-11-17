@@ -54,7 +54,7 @@ pub const PASS_RADIUS: f32 = 1.5;
 /// The controller's two path slots (`MovementController` +0x14, +0x18, +0x1C; its constructor 0x00A632D0 makes the primary), `P`
 /// the host's path (a route and the next waypoint to walk to: `Walker::path` and `Walker::next`). The creature walks the
 /// current one.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PathSlots<P> {
     primary: P,
     alternate: Option<P>,
@@ -400,7 +400,7 @@ const WALK_PART: u32 = 2;
 
 /// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search between RequestPath's
 /// calls, and the in-the-way state the path object carries.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SlotPath {
     pub path: Vec<Vec3>,
     pub next: usize,
@@ -655,7 +655,7 @@ pub fn first_goals(
 }
 
 /// A walk through several places under way: its command, the sub-action's data and the controller's path slots.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Points {
     pub command: u64,
     pub walk: MultiMove,
@@ -874,10 +874,13 @@ mod tests {
         assert_eq!(saved.vectors[PLACES_FIRST_VECTOR..], walk.places[..]);
         let flags = crate::game::carry_out::saved_subaction_flags(saved.kind, &saved.flags);
         assert_eq!(flags[0], 0, "set up again on a load");
-        assert_eq!(
-            crate::game::carry_out::resume_of(&command, &[saved]),
-            crate::game::carry_out::Resume::Waypoint { index: 1, mode: 1 }
-        );
+        // Read back, the walk goes on from the place it was walking to, with the start's mode.
+        let (list, _) = crate::game::carry_out::sub_actions::loaded(&command, vec![saved]);
+        let Some(crate::game::carry_out::SubAction::MoveToMultiLocations(back)) = list.first().map(|e| &e.action)
+        else {
+            panic!("the walk through places comes back as its step");
+        };
+        assert_eq!((back.points.walk.current, back.points.mode), (1, 1));
     }
 
     /// One call of the move update as [`Script`] saw it.

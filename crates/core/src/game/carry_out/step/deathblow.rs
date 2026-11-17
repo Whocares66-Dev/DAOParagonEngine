@@ -131,9 +131,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
 /// `MovementController::SetState(0)` at the start's head (0x00745EC4), for every attacker that is a combat humanoid:
 /// the walk dropped, the controller idle with its speed zeroed, no stop clip asked.
 fn stop_dead<N>(host: &mut dyn CommandHost<N>) {
-    let (carrying, controller) = host.parts();
-    carrying.moving = false;
-    controller.drop_walk();
+    host.parts().1.drop_walk();
 }
 
 /// The attacker turned to its victim where it stands, before its cast plays.

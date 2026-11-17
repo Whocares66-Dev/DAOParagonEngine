@@ -233,7 +233,7 @@ pub(in crate::scripting) fn bound_to_cut(
         // `StopAllSounds` (0x0069E590): the emitter at +0x870 (the call at 0x0069E599), the one at +0x8D0 (the tail jump, 0x0069E5A5).
         stops.write(crate::audio::creature_sound::StopAllSounds(entity));
         performer.stance_wanted = false;
-        hard_stop(&mut commands, entity, &mut performer, &mut walker);
+        hard_stop(&mut commands, entity, &mut walker);
     }
 }
 

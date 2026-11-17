@@ -375,7 +375,7 @@ mod tests {
     }
 
     fn started(world: &mut World, object: u32) {
-        let _ = world.start_next(object);
+        let _ = world.start_next(object, None);
     }
 
     #[test]
@@ -407,7 +407,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         steer_drive(&mut world, p, 0.0, steer(10.0, true));
-        assert!(world.start_next(p).is_none());
+        assert!(world.start_next(p, None).is_none());
         assert!(world.finished(p));
         let c = world.get(p).unwrap().current.as_ref().unwrap();
         assert_eq!(c.kind, DRIVE);
@@ -430,7 +430,10 @@ mod tests {
         };
         steer_drive(&mut world, a, 30.0, given);
         let queued = world.get(a).unwrap().commands[0].clone();
-        let begun = world.start_next(a).cloned().expect("a creature's drive is under way");
+        let begun = world
+            .start_next(a, None)
+            .cloned()
+            .expect("a creature's drive is under way");
         assert!(!world.finished(a));
         assert_eq!(begun.id, queued.id);
         assert_eq!(begun.kind, DRIVE);
@@ -455,7 +458,7 @@ mod tests {
             }
             assert_eq!(movement_mode(combat, drawn), mode);
             steer_drive(&mut world, a, 0.0, steer(0.0, false));
-            let begun = world.start_next(a).cloned().unwrap();
+            let begun = world.start_next(a, None).cloned().unwrap();
             assert_eq!(begun.ints.len(), MOVEMENT_MODE + 1);
             assert_eq!(begun.ints[MOVEMENT_MODE], mode, "combat {combat}, drawn {drawn}");
             assert!(begun.ints[..MOVEMENT_MODE].iter().all(|&i| i == 0));

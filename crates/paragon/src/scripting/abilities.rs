@@ -1073,7 +1073,7 @@ pub(super) fn use_abilities(
                     .and_then(|o| o.commands.front())
                     .map(|c| c.kind);
                 if front == Some(USE_ABILITY) {
-                    abilities.world.0.start_next(object);
+                    abilities.world.0.start_next(object, None);
                 }
                 // A use whose sub-actions are done waits for its step's end and is not begun again (`under_way`).
                 let Some(command) = abilities
@@ -1229,7 +1229,7 @@ mod cast_end_tests {
                 ..CommandData::default()
             },
         );
-        world.start_next(caster);
+        world.start_next(caster, None);
         let command = world.get(caster).unwrap().current.as_ref().unwrap().id;
         let state = Casting(UseAbility {
             command,
@@ -1571,11 +1571,10 @@ mod approach_timer_tests {
     use super::*;
     use bevy::animation::graph::AnimationNodeIndex;
     use paragon_core::game::approach::Approach;
-    use paragon_core::game::carry_out::{Searching, Then};
 
     /// A move to an object's countdown (+0xCEC) runs by the creature's update in its statue block (`TickApproachTimer`
-    /// 0x006A2D10), its search's while the path is searched and the walk's after, and `ApproachTimedOut` (0x007A2210) reads it
-    /// out only once the update's milliseconds have used its float 5 up, not by the clock.
+    /// 0x006A2D10), whether its walk searches or walks, and `ApproachTimedOut` (0x007A2210) reads it out only once the
+    /// update's milliseconds have used its float 5 up, not by the clock.
     #[test]
     fn a_move_to_an_objects_countdown_runs_by_the_creatures_update() {
         /// Fixture: the command's float 5, one second.
@@ -1589,24 +1588,13 @@ mod approach_timer_tests {
             .insert_resource(ScriptWorld(paragon_core::world::World::default()))
             .add_systems(Update, tick_approach);
         let timer = Some(Approach::new(0.0, Some(TIMEOUT_S)));
-        let mut searching = Performer::new(AnimationNodeIndex::new(0), Default::default());
-        searching.carrying.searching = Some(Searching {
-            command: 1,
-            goal: paragon_core::math::Vec3::ZERO,
-            range: (0.0, 0.0),
-            calls: 0,
-            then: Then::Object { timer },
-        });
         let mut walking = Performer::new(AnimationNodeIndex::new(0), Default::default());
         walking.carrying.approach_timer = timer;
-        /// Fixture: the searching creature's id.
-        const SEARCHING: u32 = 1;
         /// Fixture: the walking creature's id.
         const WALKING: u32 = 2;
         /// Fixture: the id of a creature whose turn it is not.
         const OFF_TURN: u32 = 3;
-        let a = app.world_mut().spawn((ScriptObject(SEARCHING), searching)).id();
-        let b = app.world_mut().spawn((ScriptObject(WALKING), walking)).id();
+        let walker = app.world_mut().spawn((ScriptObject(WALKING), walking)).id();
         let off_turn = app
             .world_mut()
             .spawn((
@@ -1620,26 +1608,17 @@ mod approach_timer_tests {
             .carrying
             .approach_timer = timer;
         app.insert_resource(super::super::world_pass::PassCreature {
-            entities: vec![a, b],
+            entities: vec![walker],
             ..Default::default()
         });
         let timer_of = |app: &mut App, e: Entity| {
-            let mut p = app.world_mut().get_mut::<Performer>(e).unwrap();
-            let p = &mut p.carrying;
-            let searched = p.searching.as_mut().and_then(|s| match &mut s.then {
-                Then::Object { timer } => *timer,
-                _ => None,
-            });
-            searched.or(p.approach_timer).unwrap()
+            let p = app.world_mut().get_mut::<Performer>(e).unwrap();
+            p.carrying.approach_timer.unwrap()
         };
         app.update();
-        for e in [a, b] {
-            assert!(!timer_of(&mut app, e).timed_out());
-        }
+        assert!(!timer_of(&mut app, walker).timed_out());
         app.update();
-        for e in [a, b] {
-            assert!(timer_of(&mut app, e).timed_out());
-        }
+        assert!(timer_of(&mut app, walker).timed_out());
         // Not this creature's turn: its countdown waits.
         assert_eq!(
             timer_of(&mut app, off_turn).countdown_ms,

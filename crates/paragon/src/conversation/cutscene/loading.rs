@@ -120,9 +120,9 @@ pub(crate) fn load(
     // through it. HardStop stops the controller alone: its move command stays current (the world held through the cut,
     // its sub-action next runs at the creature's first update after it).
     let hero = paragon_core::game::party::selection::controlled(&world.0);
-    for (entity, object, mut performer, mut walker) in &mut controlled {
+    for (entity, object, _, mut walker) in &mut controlled {
         if object.0 == hero {
-            crate::scripting::performer::stops::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+            crate::scripting::performer::stops::hard_stop(&mut commands, entity, &mut walker);
         }
     }
     let mut playing = Playing::new(stem.clone(), cut, (Vec3::ZERO, Quat::IDENTITY), None);

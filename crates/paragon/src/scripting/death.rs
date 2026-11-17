@@ -150,11 +150,11 @@ pub(super) fn death_hooks(
         return;
     }
     let notices = std::mem::take(&mut world.0.death_notices);
-    for (entity, object, mut performer, mut walker) in &mut creatures {
+    for (entity, object, _, mut walker) in &mut creatures {
         if !notices.contains(&object.0) {
             continue;
         }
-        super::performer::stops::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+        super::performer::stops::hard_stop(&mut commands, entity, &mut walker);
         for (of, mut look) in &mut figures {
             if of.0 == entity {
                 look.neutral();
@@ -240,7 +240,7 @@ pub(super) fn die(
                 // A death in a start clip must not become a stop clip over the corpse: the creature's death notice hard-stops
                 // its movement controller (`SEffectsHolder_OnDeath` 0x006B3620 calls `MovementController::HardStop` 0x00A63AF0,
                 // state 0 at once).
-                super::performer::stops::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+                super::performer::stops::hard_stop(&mut commands, entity, &mut walker);
                 // Sub-action 51's first tick (`paragon_core::game::effects::death::death_step`): the death's row through SkipToStateLoop from the
                 // creature's current row, and how it plays; a creature dead with no death effect (its health set to 0
                 // alone) plays Die.

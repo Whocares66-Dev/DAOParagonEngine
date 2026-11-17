@@ -427,7 +427,6 @@ mod figure_tests {
                     paragon_core::animation::clip_set::Sampling::Override,
                 );
                 performer.walk = Some((AnimationNodeIndex::new(3), 1.0));
-                performer.carrying.moving = true;
             }
             hands(&mut app, id, false);
             app.update();

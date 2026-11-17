@@ -47,9 +47,9 @@ pub(super) fn hard_stops(
         return;
     }
     let asked = std::mem::take(&mut world.0.hard_stops);
-    for (entity, object, mut performer, mut walker) in &mut creatures {
+    for (entity, object, _, mut walker) in &mut creatures {
         if asked.contains(&object.0) {
-            super::performer::stops::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+            super::performer::stops::hard_stop(&mut commands, entity, &mut walker);
         }
     }
 }

@@ -266,7 +266,7 @@ impl World {
         } else {
             live(object, current)
                 .or_else(|| o.resumed.clone())
-                .unwrap_or_else(|| o.sub_actions.saved())
+                .unwrap_or_else(|| o.sub_actions.saved(current))
         };
         (queue, Some(current.to_saved()), Some(subs))
     }
@@ -736,7 +736,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        world.start_next(hero);
+        world.start_next(hero, None);
         // A second into its three, as the runner leaves it.
         world.get_mut(hero).unwrap().sub_actions =
             crate::game::carry_out::SubActionList::of(vec![crate::game::carry_out::Entry {
@@ -755,7 +755,8 @@ mod tests {
         let mut fresh = World::default();
         let hero = fresh.hero();
         fresh.load_commands(hero, current.as_ref(), &[], Some(saved));
-        let back = fresh.get(hero).unwrap().sub_actions.saved();
+        let o = fresh.get(hero).unwrap();
+        let back = o.sub_actions.saved(o.current.as_ref().expect("under way"));
         assert_eq!((back[0].kind, back[0].elapsed_ms, back[0].length_ms), (36, 1000, 3000));
     }
 
@@ -774,7 +775,7 @@ mod tests {
                 },
             );
         }
-        world.start_next(hero);
+        world.start_next(hero, None);
         let (queue, current, subs) = world.saved_commands(hero, &|_, _| None);
         assert_eq!(current.map(|c| i32::from(c.kind)), Some(ATTACK));
         assert_eq!(
@@ -785,7 +786,7 @@ mod tests {
         // One a load put back and the host has not taken up is written back as it came.
         let mut fresh = World::default();
         let hero = fresh.hero();
-        let command = saved_turn();
+        let command = saved_carried();
         let sub = Subaction {
             kind: 42,
             length_ms: 500,
@@ -793,7 +794,10 @@ mod tests {
         };
         fresh.load_commands(hero, Some(&command), &[], Some(vec![sub]));
         let (_, current, subs) = fresh.saved_commands(hero, &|_, _| None);
-        assert_eq!(current.map(|c| c.kind), Some(TURN as u8));
+        assert_eq!(
+            current.map(|c| c.kind),
+            Some(crate::game::commands::PLAY_ANIMATION as u8)
+        );
         assert_eq!(subs.map(|l| l[0].length_ms), Some(500));
     }
 
@@ -837,10 +841,11 @@ mod tests {
     }
 
     /// Fixture: a wait as a save holds it, its milliseconds int 0.
-    /// A turn saved under way: a command the body's state carries, whose saved records the load keeps for it as read.
-    fn saved_turn() -> SavedCommand {
+    /// An animation saved under way: a command the body's state carries, whose saved records the load keeps for it as
+    /// read.
+    fn saved_carried() -> SavedCommand {
         SavedCommand {
-            kind: TURN as u8,
+            kind: crate::game::commands::PLAY_ANIMATION as u8,
             ..SavedCommand::default()
         }
     }
@@ -906,7 +911,7 @@ mod tests {
                 ..Subaction::default()
             })
             .collect();
-        world.load_commands(hero, Some(&saved_turn()), &[], Some(subs));
+        world.load_commands(hero, Some(&saved_carried()), &[], Some(subs));
         let resumed = world.get(hero).unwrap().resumed.clone().expect("the list");
         assert_eq!(resumed.iter().map(|s| s.kind).collect::<Vec<_>>(), [36, 37, 42]);
     }
@@ -930,7 +935,7 @@ mod tests {
             floats: vec![0.25],
             ..Subaction::default()
         };
-        world.load_commands(hero, Some(&saved_turn()), &[], Some(vec![sub.clone()]));
+        world.load_commands(hero, Some(&saved_carried()), &[], Some(vec![sub.clone()]));
         assert_eq!(world.get(hero).unwrap().resumed, Some(vec![sub]));
     }
 
@@ -938,7 +943,7 @@ mod tests {
     fn read_back(sub: Subaction) -> Subaction {
         let mut world = World::default();
         let hero = world.hero();
-        world.load_commands(hero, Some(&saved_turn()), &[], Some(vec![sub]));
+        world.load_commands(hero, Some(&saved_carried()), &[], Some(vec![sub]));
         let mut resumed = world.get(hero).unwrap().resumed.clone().expect("the list");
         assert_eq!(resumed.len(), 1);
         resumed.remove(0)

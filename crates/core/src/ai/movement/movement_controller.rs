@@ -383,7 +383,7 @@ impl<N> MovementController<N> {
     /// stop, which the next frame lets go likewise. It places no stamp (no `PlaceObstacle` call; `SetState` does no stamp
     /// work). Its callers
     /// read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the move commands' end handlers (0x00746D7D,
-    /// 0x00746DED: a move that did not end in success; `World::walk_drops` says which). The turn's end (0x00746E10) is no
+    /// 0x00746DED: a move that did not end in success; `CommandEnd::drop_walk` says which). The turn's end (0x00746E10) is no
     /// caller: it sets the state 0 itself ([`Self::turn_end`]) and leaves the path; a carrier letting a cleared turn go
     /// takes this in place of a stop all the same, since that state 0 asks no stop clip either.
     pub fn drop_walk(&mut self) {

@@ -170,7 +170,7 @@ mod tests {
         assert!(done.ran.iter().all(|r| r.3.is_ok()), "{:?}", done.ran);
         assert_eq!(done.log, ["2", "0"]);
         // The host takes the first command: the animation, with its arguments as given.
-        let first = world.start_next(creature).unwrap().clone();
+        let first = world.start_next(creature, None).unwrap().clone();
         assert_eq!((first.kind, first.ints.as_slice()), (14, &[640, 1, 0, 1][..]));
         world.complete(creature, 1);
         // Its end at the next step's head runs COMMAND_COMPLETE (36) at once: the script ran again and queued two more.
@@ -179,7 +179,7 @@ mod tests {
         let done = world.take_delivered_now();
         assert_eq!(done.ran[0].2, 36);
         assert_eq!(done.log, ["3", "14"]);
-        let next = world.start_next(creature).unwrap();
+        let next = world.start_next(creature, None).unwrap();
         assert_eq!((next.kind, next.floats.as_slice()), (13, &[2.5][..]));
     }
 

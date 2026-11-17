@@ -14,17 +14,12 @@ use crate::world::state::object::ObjectType;
 /// commands.gda's number among the m2da tables.
 pub(crate) const TABLE_COMMANDS: i32 = 94;
 
-/// Whether a command's end drops the creature's walk (`CCCreature::DropWalk` 0x006A2A20, the path cleared and state 0): the move
-/// ends (`Commands::MoveToLocationEnd` 0x00746D60, `MoveToPointsEnd` 0x00746DC0, `MoveToObjectEnd` 0x00746DD0, also the
-/// drive's) when the status is not success (the command's +0x50, 1). `TurnEnd` (0x00746E10) counts always: it calls no
-/// `DropWalk`, but its own `SetState(0)` (0x00746E52, `MovementController::turn_end` through `World::command_ends`) leaves no
-/// stop clip to ask, so the carrier letting a cleared turn go drops the walk and does not stop it.
-fn drops_walk(kind: i32, status: i32) -> bool {
-    kind == TURN || move_end_drops_walk(kind, status)
-}
-
-/// Whether a move's own end handler calls `CCCreature::DropWalk` (0x006A2A20) before `EndShared`: a move to a location,
-/// through places or to an object, or a drive, that did not succeed ([`drops_walk`] less the turn).
+/// Whether a move's own end handler calls `CCCreature::DropWalk` (0x006A2A20, the path cleared and state 0) before
+/// `EndShared`: a move to a location, through places or to an object, or a drive (`Commands::MoveToLocationEnd`
+/// 0x00746D60, `MoveToPointsEnd` 0x00746DC0, `MoveToObjectEnd` 0x00746DD0), that did not succeed (the command's +0x50, 1).
+/// A turn's end (`TurnEnd` 0x00746E10) calls none but sets the state 0 itself ([`crate::game::end_shared::CommandEnd::turn_end`]).
+/// The one place a command's end drops a walk: the host's end of the command reads it
+/// ([`crate::game::end_shared::CommandEnd::drop_walk`]).
 fn move_end_drops_walk(kind: i32, status: i32) -> bool {
     matches!(kind, MOVE_TO_LOCATION | MOVE_TO_POINTS | MOVE_TO_OBJECT | DRIVE) && status != SUCCESSFUL
 }
@@ -133,9 +128,10 @@ impl World {
     /// `StartNextCommand` 0x0073C7D0, after its head has ended the finished one).
     /// The command made current is `CSCommandHandler::Start`'s (0x00742DA0): it files the command as the object's first, tells the
     /// object its type, and runs the type's start handler, which puts the command's steps on the object's list
-    /// ([`crate::game::carry_out::sub_actions::started`]). A command whose start adds no step for the object is current
-    /// with an empty list, so it ends with COMMAND_SUCCESSFUL at the next step, and None is answered.
-    pub fn start_next(&mut self, object: u32) -> Option<&CommandData> {
+    /// ([`crate::game::carry_out::sub_actions::started`], `data` the game's tables a talk's and an interaction's start
+    /// read). A command whose start adds no step for the object is current with an empty list, so it ends with
+    /// COMMAND_SUCCESSFUL at the next step, and None is answered.
+    pub fn start_next(&mut self, object: u32, data: Option<&dyn crate::world::game::Data>) -> Option<&CommandData> {
         if self.finished(object) {
             return None;
         }
@@ -150,7 +146,7 @@ impl World {
             {
                 crate::animation::sync_align::on_command_started(self, object, next.kind);
             }
-            let steps = crate::game::carry_out::sub_actions::started(self, object, &next);
+            let steps = crate::game::carry_out::sub_actions::started(self, data, object, &next);
             if steps.is_empty() {
                 let o = self.get_mut(object)?;
                 o.sub_actions = crate::game::carry_out::SubActionList::default();
@@ -414,6 +410,15 @@ impl World {
         } else {
             -4
         }
+    }
+
+    /// Whether a command's end has left the creature's walk dropped, for its host to apply: a move's that did not
+    /// succeed (`CommandEnd::drop_walk`) or a turn's, whose own state 0 asks no stop clip either (`CommandEnd::turn_end`).
+    #[cfg(test)]
+    pub(crate) fn walk_dropped(&self, object: u32) -> bool {
+        self.command_ends
+            .iter()
+            .any(|e| e.object == object && (e.drop_walk || e.turn_end))
     }
 
     /// Ends the command under way for want of a path: [`World::no_path_status`].
@@ -685,13 +690,6 @@ impl World {
         // EndShared (0x00746900) calls CCCreature::ResumeLookAt (0x006A0040) itself, at 0x00746A88, for a creature, after ReleaseLookAtAndProjectiles (the creature's virtual 0x006A53D0, `ClearByte_0x250`, which clears the byte +0x24C and does that resume, is another way to it).
         self.commands_ended.push(object);
         self.twitch_resets.push(object);
-        if drops_walk(done.kind, status)
-            && self
-                .get(object)
-                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        {
-            self.walk_drops.push(object);
-        }
         // `EndShared` sends COMMAND_COMPLETE only for a command whose +8 is set (0x007469EA).
         if done.silent {
             return;
@@ -975,7 +973,7 @@ mod commands_tests {
                     ..CommandData::default()
                 },
             );
-            w.start_next(c);
+            w.start_next(c, None);
             crate::ai::movement::disable_controller_collision(&mut w, c);
             if status == CLEARED {
                 w.clear_all_commands(c);
@@ -1002,7 +1000,7 @@ mod commands_tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(c);
+        w.start_next(c, None);
         assert!(!w.finished(c));
         assert_eq!(w.under_way(c).map(|q| q.kind), Some(EXECUTE_EFFECT));
         assert!(crate::game::effects::animation::executing_effect(&w, c));
@@ -1027,7 +1025,7 @@ mod commands_tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(p);
+        w.start_next(p, None);
         assert_eq!(w.get(p).unwrap().current.as_ref().map(|q| q.kind), Some(EXECUTE_EFFECT));
         assert!(w.finished(p));
         assert!(w.under_way(p).is_none());
@@ -1045,7 +1043,7 @@ mod commands_tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(c);
+        w.start_next(c, None);
         (w, c)
     }
 
@@ -1199,7 +1197,7 @@ mod commands_tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(c);
+        w.start_next(c, None);
         for is_static in [true, false] {
             w.add_command(
                 c,
@@ -1922,7 +1920,7 @@ mod commands_tests {
         };
         w.add_command(attacker, attack());
         assert_eq!(waiting_commands(&w, attacker), 1);
-        w.start_next(attacker);
+        w.start_next(attacker, None);
         assert!(w.get(attacker).unwrap().current.is_some());
         assert_eq!(waiting_commands(&w, attacker), 0);
         assert!(evade_allowed(None, waiting_commands(&w, attacker), false));
@@ -1945,7 +1943,7 @@ mod commands_tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(c);
+        w.start_next(c, None);
         events(&mut w);
         w.complete(c, START_REFUSED_END);
         assert!(w.finished(c));
@@ -1998,7 +1996,7 @@ mod commands_tests {
                     ..CommandData::default()
                 },
             );
-            w.start_next(c);
+            w.start_next(c, None);
             w.complete(c, status);
             events(w);
         };
@@ -2145,7 +2143,7 @@ mod commands_tests {
     fn start_next_command_0x0073c7d0_starts_nothing_with_nothing_waiting() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        assert!(w.start_next(c).is_none());
+        assert!(w.start_next(c, None).is_none());
         let o = w.get(c).unwrap();
         assert!(o.current.is_none());
         assert!(o.commands.is_empty());
@@ -2160,7 +2158,7 @@ mod commands_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(c, wait(1.0));
         w.add_command(c, wait(2.0));
-        let started = w.start_next(c).cloned().expect("the head starts");
+        let started = w.start_next(c, None).cloned().expect("the head starts");
         assert_eq!(started.kind, WAIT);
         assert_eq!(started.floats, vec![1.0]);
         let current = w.get(c).unwrap().current.as_ref().expect("under way");
@@ -2176,12 +2174,12 @@ mod commands_tests {
         for seconds in [1.0, 2.0, 3.0] {
             w.add_command(c, wait(seconds));
         }
-        w.start_next(c);
+        w.start_next(c, None);
         assert_eq!(waiting(&w, c), [2.0, 3.0]);
         w.complete(c, SUCCESSFUL);
         w.advance_step();
         events(&mut w);
-        assert_eq!(w.start_next(c).map(|q| q.floats.clone()), Some(vec![2.0]));
+        assert_eq!(w.start_next(c, None).map(|q| q.floats.clone()), Some(vec![2.0]));
         assert_eq!(waiting(&w, c), [3.0]);
     }
 
@@ -2286,7 +2284,7 @@ mod filter_move_result_tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(c);
+        w.start_next(c, None);
         w.party_state.hold = hold;
         (w, c)
     }
@@ -2363,7 +2361,7 @@ mod move_blocked_by_hold_position_tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(c);
+        w.start_next(c, None);
         w.party_state.hold = true;
         (w, c)
     }
@@ -2517,7 +2515,7 @@ mod respects_hold_position_tests {
                 ..CommandData::default()
             },
         );
-        w.start_next(c);
+        w.start_next(c, None);
         w.party_state.hold = true;
         (w, c)
     }
@@ -2601,7 +2599,7 @@ mod send_command_complete_tests {
     /// `object` running `command`, which then ends at once with `status` (a failure, 0x0073D436).
     fn ended(w: &mut World, object: u32, command: CommandData, status: i32) -> EventData {
         w.add_command(object, command);
-        assert!(w.start_next(object).is_some());
+        assert!(w.start_next(object, None).is_some());
         let _ = completes(w);
         w.complete(object, status);
         complete_event(w)
@@ -2686,7 +2684,7 @@ mod send_command_complete_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().script = "s".into();
         w.add_command(c, command(WAIT, vec![], vec![]));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         w.complete(c, SUCCESSFUL);
         w.step += 1;
         let _ = completes(&mut w);
@@ -2708,7 +2706,7 @@ mod send_command_complete_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(c, command(WAIT, vec![], vec![]));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         let _ = completes(&mut w);
         w.now = 4.0;
         w.clear_all_commands(c);
@@ -2726,7 +2724,7 @@ mod send_command_complete_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(c, command(WAIT, vec![], vec![]));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         let _ = completes(&mut w);
         w.set_held(true);
         w.clear_all_commands(c);
@@ -2735,7 +2733,7 @@ mod send_command_complete_tests {
         assert_eq!(int(&complete_event(&mut w), 1), CLEARED);
 
         w.add_command(c, command(WAIT, vec![], vec![]));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         let _ = completes(&mut w);
         w.set_held(true);
         w.complete(c, FAILURE);
@@ -2882,7 +2880,7 @@ mod end_shared_tests {
     /// `object` running `command`, which then ends at once with `status`.
     fn end(w: &mut World, object: u32, command: CommandData, status: i32) {
         w.add_command(object, command);
-        assert!(w.start_next(object).is_some());
+        assert!(w.start_next(object, None).is_some());
         w.complete(object, status);
     }
 
@@ -2909,7 +2907,7 @@ mod end_shared_tests {
             );
         }
         w.add_command(c, wait(true));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         w.clear_all_commands(c);
         assert!(w.get(c).unwrap().previous.as_ref().is_some_and(|q| q.silent));
     }
@@ -2950,7 +2948,7 @@ mod end_shared_tests {
         end(&mut w, c, wait(true), FAILURE);
         assert!(completes(&mut w).is_empty());
         w.add_command(c, wait(true));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         w.clear_all_commands(c);
         assert!(completes(&mut w).is_empty());
         assert!(!CommandData::default().silent, "the constructor sets +8");
@@ -2983,7 +2981,7 @@ mod end_shared_tests {
         let queued = w.get(c).unwrap().commands.back().cloned().unwrap();
         assert_eq!((queued.kind, queued.silent), (SHEATHING, true));
         let _ = completes(&mut w);
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         w.clear_all_commands(c);
         assert!(completes(&mut w).is_empty());
     }
@@ -2995,7 +2993,7 @@ mod end_shared_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(c, wait(true));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         w.get_mut(c).unwrap().creature.cast.ability = 9;
         w.complete(c, FAILURE);
         assert_eq!(w.get(c).unwrap().creature.cast, crate::game::combat::CastRecord::RESET);
@@ -3010,7 +3008,7 @@ mod end_shared_tests {
         w.get_mut(c).unwrap().script = "s".into();
         end(&mut w, c, wait(false), FAILURE);
         w.add_command(c, wait(true));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         w.complete(c, SUCCESSFUL);
         w.step += 1;
         crate::test_support::install_scripts(&mut w, Table, None);
@@ -3030,7 +3028,7 @@ mod end_shared_tests {
         w.command_ends.clear();
         end(&mut w, p, wait(false), FAILURE);
         w.add_command(p, wait(false));
-        let _ = w.start_next(p);
+        let _ = w.start_next(p, None);
         assert!(w.command_ends.iter().all(|e| e.object != p));
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         end(&mut w, c, wait(true), FAILURE);
@@ -3091,7 +3089,7 @@ mod end_shared_tests {
         record.duration = Some(1.5);
         record.aim_loop = Some(0.5);
         w.add_command(c, wait(false));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         w.clear_all_commands(c);
         let record = &w.get(c).unwrap().creature.attack;
         for hand in record.hands {
@@ -3110,7 +3108,7 @@ mod end_shared_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(c, wait(false));
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         w.get_mut(c).unwrap().creature.cast.ability = 9;
         w.clear_all_commands(c);
         assert_eq!(w.get(c).unwrap().creature.cast, crate::game::combat::CastRecord::RESET);
@@ -3590,7 +3588,7 @@ mod command_handler_initialize_tests {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             w.command_ended(c, &of(kind), status, false);
-            w.walk_drops.contains(&c)
+            w.walk_dropped(c)
         };
         for kind in [MOVE_TO_LOCATION, MOVE_TO_POINTS, MOVE_TO_OBJECT, DRIVE] {
             assert!(!drops(kind, SUCCESSFUL), "type {kind}");
@@ -3611,7 +3609,7 @@ mod command_handler_initialize_tests {
                 let c = creature(&mut w, area, 0, Vec3::ZERO);
                 set_controller_interaction_count(&mut w, c, 0);
                 w.command_ended(c, &of(kind), status, false);
-                assert!(!w.walk_drops.contains(&c), "type {kind}, status {status}");
+                assert!(!w.walk_dropped(c), "type {kind}, status {status}");
                 assert!(w.failed_uses.is_empty(), "type {kind}, status {status}");
                 assert_eq!(count_after(kind, status), Some(0), "type {kind}, status {status}");
                 assert_eq!(

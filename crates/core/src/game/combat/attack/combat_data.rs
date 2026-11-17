@@ -384,11 +384,11 @@ mod combat_tests {
             ..CommandData::default()
         };
         w.add_command(me, attack(foe));
-        w.start_next(me);
+        w.start_next(me, None);
         assert_eq!(w.get(me).unwrap().creature.attack_target, Some(foe));
         let other = armed(&mut w, area, 1, Some(13));
         w.add_command(other, attack(9999));
-        w.start_next(other);
+        w.start_next(other, None);
         assert_eq!(w.get(other).unwrap().creature.attack_target, None);
     }
 

@@ -734,8 +734,8 @@ pub fn spawn_character(
             });
             // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
             // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.
-            if shape_changed && let Some(mut performer) = performer {
-                crate::scripting::performer::stops::hard_stop(&mut commands, walker, &mut performer, &mut kept);
+            if shape_changed && performer.is_some() {
+                crate::scripting::performer::stops::hard_stop(&mut commands, walker, &mut kept);
             }
         }
         _ => {

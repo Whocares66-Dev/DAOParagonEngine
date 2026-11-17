@@ -1,4 +1,21 @@
-//! `CSSubActionHandler::ApproachRanged`: the walk to a creature and the move to an object that is no placeable.
+//! A walk to within a range of an object (sub-action 15, `CSSubActionHandler::ApproachRanged` 0x007AA200).
+//!
+//! For the game: a creature told to go up to someone (a move to an object, a conversation's walk to its listener, an
+//! interaction's walk to its partner) walks until it is within the walk's range of them, and follows them while they
+//! move. A move away from an object (MoveAwayFromObject) is this walk too, to a point away from it.
+//!
+//! What this holds: [`ApproachRanged`], the walk's data (its target, its range, the target's place when its goal was
+//! last chosen, whether a dead target will do) and its move update's [`Walk`].
+//!
+//! What happens, in order, in the walk's runs ([`run`]): the first run tests the target, clamps the range, arms the
+//! approach's countdown and either asks the search (the creature not yet in range), walks straight to a point away
+//! from the target, or is done; each later run tests the target again (gone: -7), takes a new goal where the target has
+//! moved (its countdown tested first: -10), then runs the move update
+//! ([`crate::game::carry_out::step::move_to_location::move_update`]).
+//!
+//! In the exe: `ApproachRanged` 0x007AA200 with `ApproachTargetValid` 0x007A59C0, `ApproachGoalMoved` 0x007A50F0,
+//! `ApproachTimedOut` 0x007A2210 and, for a move away, `ChooseAwayGoal` 0x007A5450; `Commands::MoveToObjectStart`
+//! 0x00746F00, which adds it (or sub-action 4 for a placeable).
 
 use crate::ai::in_way::Blocked;
 use crate::ai::move_update::mover_of;
@@ -6,171 +23,204 @@ use crate::game::approach;
 use crate::game::approach::Approach;
 use crate::game::approach::Band;
 use crate::game::approach::TIMEOUT;
-use crate::game::carry_out::carrying::Follow;
-use crate::game::carry_out::search::Searching;
-use crate::game::carry_out::search::Then;
-use crate::game::carry_out::search::step_search;
 use crate::game::carry_out::step::CommandHost;
-use crate::game::carry_out::step::Outcome;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::current_id;
-use crate::game::carry_out::step::move_to_location::fail_walk;
+use crate::game::carry_out::step::move_to_location::{arrived, fail_walk, move_update};
+use crate::game::carry_out::step::use_object::ApproachMelee;
+use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
+use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, step_search};
+use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::commands::CommandData;
-use crate::game::commands::SUCCESSFUL;
+use crate::game::commands::Subaction;
 use crate::game::performing::run_flag;
 use crate::game::performing::runs;
+use crate::math::Vec2;
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// A move to an object's or a talk's flag 13: a dead target is valid (`ApproachTargetValid` 0x007A59C0).
 pub(super) const FLAG_ALLOW_DEAD: usize = 13;
 
-/// A walk to a creature (ApproachRanged 0x007AA200, every run after the first, a search under way or a path walked): the
-/// target tested valid, else -7 (ApproachTargetValid 0x007A59C0); the goal chosen again where the target has moved from where
-/// the walk was sent (ApproachGoalMoved 0x007A50F0: within 4 m any move, beyond a move past 1.55 m; SetApproachGoal
-/// 0x007A6CA0, vectors 1 and 3 the target's place), its search the move update's flag 3, a new one from call 1 even while one
-/// is under way (0x007A9240); then the timeout, -10 (ApproachTimedOut 0x007A2210). Before the move update's own tests, as
-/// there. A follow is none for a move away (its flag 5 skips the re-goal, 0x007AA4D0). Some where the step ends here.
-pub(super) fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option<Outcome> {
-    let object = cx.object;
-    let c = host.parts().0;
-    let follow = c.follow?;
-    if !(c.moving || c.searching.is_some()) || current_id(cx.f.world, object) != Some(follow.command) {
-        return None;
-    }
-    let world = &*cx.f.world;
-    let target = world.get(follow.target).map(|t| t.position);
-    let gone = target.is_none()
-        || approach::target_gone(
-            world.is_dead(follow.target),
-            follow.allow_dead,
-            world.get(follow.target).map(|t| t.area) != world.get(object).map(|o| o.area),
-            follow.target == object,
-            0.0,
-        );
-    if gone {
-        let c = host.parts().0;
-        c.approach_timer = None;
-        c.moving = false;
-        c.goal = None;
-        c.band = None;
-        c.talking = None;
-        c.follow = None;
-        c.searching = None;
-        fail_walk(
-            cx,
-            host,
-            crate::game::combat::attack::TARGET_DESTROYED,
-            "loses its target",
-        );
-        return Some(Outcome::Done);
-    }
-    // A walk waiting for a creature in its way searches nothing (the move update answers at its head in state 4,
-    // 0x007A9190); its re-goal is taken when the wait is out.
-    let stop_left = host.stop_left(cx.f.world, object);
-    let here = host.here();
-    let c = host.parts().0;
-    let waiting = matches!(c.blocked, Blocked::Waiting(_));
-    let there =
-        target.filter(|there| !waiting && approach::goal_moved(Some(follow.seen), here.xy(), there.xy(), stop_left))?;
-    // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update (ApproachTimedOut
-    // 0x007A2210).
-    let searched = c.searching.as_mut().and_then(|s| s.then.timer_mut());
-    if searched.or(c.approach_timer.as_mut()).is_some_and(|a| a.timed_out()) {
-        c.approach_timer = None;
-        c.moving = false;
-        c.goal = None;
-        c.searching = None;
-        fail_walk(cx, host, TIMEOUT, "times out");
-        return Some(Outcome::Done);
-    }
-    c.follow = Some(Follow {
-        seen: there.xy(),
-        ..follow
-    });
-    // A walk under way re-goals in place; a first search not yet answered starts again with what it was for (the first run's
-    // own work, the auto modes and the goal chooser, run again on its call 1).
-    let (range, then) = match c.searching.take() {
-        Some(search) if !c.moving && search.command == follow.command => (search.range, search.then),
-        _ => (follow.range, Then::Regoal),
-    };
-    c.searching = Some(Searching {
-        command: follow.command,
-        goal: there,
-        range,
-        calls: 0,
-        then,
-    });
-    None
+/// The indices of the walk's away distance and timeout among its floats (MoveAwayFromObject's float 4; the command's
+/// float 5, `approach::approach_timeout`).
+const AWAY_FLOAT: usize = 4;
+const TIMEOUT_FLOAT: usize = 5;
+
+/// Sub-action 15's data: its target (object 0), its range (floats 0 and 1), its away distance (float 4), its timeout
+/// (float 5), whether a dead target will do (flag 13), the target's place when its goal was last chosen (vector 3).
+#[derive(Clone, Debug)]
+pub struct ApproachRanged {
+    pub target: u32,
+    /// Floats 0 and 1, the most and the least, as given; clamped by the first run (`ClampRangeFloats` 0x007A2270).
+    pub range: (f32, f32),
+    /// Float 4: above 0, a walk away from the target to a point so far from it.
+    pub away: f32,
+    /// Float 5, seconds: the approach's countdown, where above 0.
+    pub timeout: Option<f32>,
+    /// Flag 13: a dead target is valid.
+    pub allow_dead: bool,
+    /// Vector 3, the target's place when the goal was last chosen; none for a walk away, which follows nothing.
+    pub seen: Option<Vec2>,
+    pub walk: Walk,
 }
 
-/// A move to an object that is no placeable (0x00746F00, commands.md; a placeable's is the use spot's walk): within float 0's
-/// range of it (ApproachRanged, sub-action 15), or, where float 4 is set (MoveAwayFromObject), to the point
-/// [`crate::game::approach::away_goal::flee_goal`] finds (0x007A5450, read: a straight walk to a point float 4 from the target, else no path).
-pub(super) fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
-    let (object, now) = (cx.object, cx.now);
-    let Some(target) = command.objects.first().and_then(|o| cx.f.world.get(*o)) else {
-        return;
+impl ApproachRanged {
+    /// A walk to `target` within `range`, its first run not yet made.
+    pub fn new(target: u32, range: (f32, f32), allow_dead: bool) -> Self {
+        Self {
+            target,
+            range,
+            away: 0.0,
+            timeout: None,
+            allow_dead,
+            seen: None,
+            walk: Walk::default(),
+        }
+    }
+
+    /// The data a save writes: object 0, floats 0, 1, 4 and 5, flag 13; flag 0 written cleared (`SubAction::Write`
+    /// 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
+    pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
+        record.objects = vec![self.target];
+        record.floats = vec![0.0; TIMEOUT_FLOAT + 1];
+        record.floats[0] = self.range.0;
+        record.floats[1] = self.range.1;
+        record.floats[AWAY_FLOAT] = self.away;
+        record.floats[TIMEOUT_FLOAT] = self.timeout.unwrap_or(0.0);
+        record.flags = vec![false; FLAG_ALLOW_DEAD + 1];
+        record.flags[FLAG_ALLOW_DEAD] = self.allow_dead;
+    }
+
+    /// The walk a save's record holds, to be set up again from where its creature stands.
+    pub(in crate::game::carry_out) fn read(record: &Subaction) -> Self {
+        let float = |i: usize| record.floats.get(i).copied().unwrap_or(0.0);
+        Self {
+            away: float(AWAY_FLOAT),
+            timeout: Some(float(TIMEOUT_FLOAT)).filter(|t| *t > 0.0),
+            ..Self::new(
+                record
+                    .objects
+                    .first()
+                    .copied()
+                    .unwrap_or(crate::scripting::value::OBJECT_INVALID),
+                (float(0), float(1)),
+                record.flags.get(FLAG_ALLOW_DEAD).copied().unwrap_or(false),
+            )
+        }
+    }
+}
+
+/// `Commands::MoveToObjectStart` (0x00746F00): for a target whose placeable cast (slot 0x24) is not null, the walk to its
+/// use spot (sub-action 4, [`ApproachMelee`], on a copy of the command's data, so its float 5 times it); else the walk to
+/// within floats 0 and 1 of it (sub-action 15), its away distance float 4, its countdown float 5, flag 13 a dead target's
+/// leave. Either with int 2 the weapon-state mode (`GetMovementMode` 0x00745250, CALL at 0x0074705C).
+pub(in crate::game::carry_out) fn move_to_object_start(
+    world: &World,
+    object: u32,
+    command: &CommandData,
+) -> Vec<Entry> {
+    let target = command
+        .objects
+        .first()
+        .copied()
+        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+    let placeable = world.get(target).is_some_and(|t| t.kind == ObjectType::Placeable);
+    if placeable {
+        let mode = crate::ai::drive::creature_movement_mode(world, object);
+        let walk = ApproachMelee::new(target, approach::approach_timeout(command), mode);
+        return vec![Entry::giving_way(SubAction::ApproachMelee(walk))];
+    }
+    let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
+    let walk = ApproachRanged {
+        away: float(AWAY_FLOAT),
+        timeout: approach::approach_timeout(command),
+        ..ApproachRanged::new(target, (float(0), float(1)), command.flag(FLAG_ALLOW_DEAD))
     };
-    let (target_id, there, target_area) = (target.id, target.position.xy(), target.area);
+    vec![Entry::giving_way(SubAction::ApproachRanged(walk))]
+}
+
+/// One run of sub-action 15: its first run ([`first_run`]), or the target followed ([`follow`]) then the move update.
+pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Answer {
+    if !step.walk.begun {
+        return first_run(cx, host, step);
+    }
+    if let Some(answer) = follow(cx, host, step) {
+        return answer;
+    }
+    let walked = move_update(cx, host, &mut step.walk, Walking::ToGoal);
+    answer(cx, host, &mut step.walk, walked)
+}
+
+/// What sub-action 15 answers for its walk's run: arrived, it is done; with no path, the command fails with -9 and the
+/// creature's PathBlocker or -4, a move under way stopping where it is.
+fn answer<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, walked: Walked) -> Answer {
+    match walked {
+        Walked::GoingOn => Answer::GoingOn,
+        Walked::Arrived => Answer::Done,
+        Walked::Failed(status) => Answer::Failed(status),
+        Walked::NoPath => {
+            walk.let_go(host);
+            Answer::Failed(cx.f.world.no_path_status(cx.object))
+        }
+    }
+}
+
+/// `ApproachTargetValid` (0x007A59C0, the -7 exit of 0x007AA28B): a target gone, dead unless flag 13 allows it, in
+/// another area, or the creature itself with no away distance.
+fn target_gone(world: &World, object: u32, step: &ApproachRanged) -> bool {
+    world.get(step.target).is_none_or(|t| {
+        approach::target_gone(
+            world.is_dead(step.target),
+            step.allow_dead,
+            Some(t.area) != world.get(object).map(|o| o.area),
+            step.target == object,
+            step.away,
+        )
+    })
+}
+
+/// Sub-action 15's first run (flag 0 clear, 0x007AA200): the target tested ([`target_gone`], -7); floats 0 and 1 clamped
+/// (`ClampRangeFloats` 0x007A2270); the countdown armed where float 5 is above 0 (0x007AA312). A creature not yet in range
+/// asks its search for a goal float 1 from the target ([`crate::ai::move_update::plain_goal`], the move update from this
+/// run, [`step_search`]); one in range is done; a walk away (float 4 set) walks straight to the point
+/// [`crate::game::approach::away_goal::choose_away_goal`] finds (0x007A5450: a point float 4 from the target, else no
+/// path).
+///
+/// Not kept: int 2's `SetWeaponState` (0x007AA4AB), a part of this handler no walk to an object models.
+fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Answer {
+    let (object, now) = (cx.object, cx.now);
+    step.walk.begun = true;
+    if target_gone(cx.f.world, object, step) {
+        return Answer::Failed(TARGET_DESTROYED);
+    }
+    let Some(there) = cx.f.world.get(step.target).map(|t| t.position.xy()) else {
+        return Answer::Failed(TARGET_DESTROYED);
+    };
     let here = host.here();
-    // ApproachRanged (0x007AA200) clamps floats 0 and 1 first (ClampRangeFloats 0x007A2270), tests the band (WithinBand
-    // 0x007A3090) and walks to a goal float 1 from the target ([`crate::ai::move_update::plain_goal`]).
-    let (range, least) = approach::clamp_range(
-        command.floats.first().copied().unwrap_or(0.0),
-        command.floats.get(1).copied().unwrap_or(0.0),
-    );
-    let away = command.floats.get(4).copied().unwrap_or(0.0);
-    // ApproachTargetValid (0x007A59C0, the -7 exit of 0x007AA28B): a dead target, unless flag 13 allows it, or the creature
-    // itself with no away distance, is a target gone. Tested here at the start, and on every later run of the approach by
-    // [`follow`], as the engine does.
-    let world = &*cx.f.world;
-    if approach::target_gone(
-        world.is_dead(target_id),
-        command.flag(FLAG_ALLOW_DEAD),
-        Some(target_area) != world.get(object).map(|o| o.area),
-        command.objects[0] == object,
-        away,
-    ) {
-        cx.f.world
-            .complete(object, crate::game::combat::attack::TARGET_DESTROYED);
-        return;
-    }
+    let (range, least) = approach::clamp_range(step.range.0, step.range.1);
+    step.range = (range, least);
+    host.parts().0.approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
-    let flee = approach::asks_away_goal(away).then(|| crate::game::combat::attack::reach::per_space(cx.f, object));
-    // The approach (sub-action 15: 0x00746F00) runs the move update 0x007A9130 from its first run (0x007AA200): a search, as a
-    // move's ([`step_search`]), unless the creature is in range already or flees (0x007A5450's straight walk: the goal's
-    // RequestPath answers 1 at once). The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA312).
-    let timer = approach::approach_timeout(command).map(|t| Approach::new(now, Some(t)));
+    let flee = approach::asks_away_goal(step.away).then(|| crate::game::combat::attack::reach::per_space(cx.f, object));
     if crate::game::carry_out::approach_searches(flee.is_some(), here.xy(), there, range, least) {
-        let c = host.parts().0;
-        c.follow = flee.is_none().then_some(Follow {
-            command: command.id,
-            target: command.objects[0],
-            seen: there,
-            range: (range, least),
-            allow_dead: command.flag(FLAG_ALLOW_DEAD),
-        });
-        c.searching = Some(Searching {
-            command: command.id,
-            goal: there.extend(0.0),
-            range: (range, least),
-            calls: 0,
-            then: Then::Object { timer },
-        });
-        step_search(cx, host);
-        return;
+        step.seen = Some(there);
+        step.walk.searching = Some(Searching::new(Search::First, there.extend(0.0), (range, least)));
+        let walked = step_search(cx, host, &mut step.walk, Walking::ToGoal);
+        return answer(cx, host, &mut step.walk, walked);
     }
+    let Some(space) = flee else {
+        return arrived(cx, host, &mut step.walk);
+    };
+    let away = step.away;
     let mover = mover_of(cx.ctx.data, cx.f.world, object);
     let world = &mut *cx.f.world;
-    let path = cx.grid.as_deref_mut().and_then(|g| {
-        let Some(space) = flee else {
-            return Some(vec![here]);
-        };
+    let goal = cx.grid.as_deref_mut().and_then(|g| {
         // The mover as the pathfinder sees it, its class too: a ghost (the wisps) minds no creature's stamp (kind 6).
         // 0x007A5450 lifts the mover's own stamp (LiftObstacle 0x00A627D0 at 0x007A553C) before any candidate and puts it
         // back on both exits (PlaceObstacle 0x006A3BC0 at 0x007A596D, 0x007A59A3), in place; the target's is not lifted
         // (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight walk
         // (Direct 0x00A626F0) fails at its first sample.
-        let goal = g.with_lifted(object, |grid| {
+        g.with_lifted(object, |grid| {
             crate::game::approach::away_goal::choose_away_goal(
                 here.xy(),
                 there,
@@ -186,26 +236,74 @@ pub(super) fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Co
                 // GroundHeight (0x00685430 at 0x007A595D), before the stamp is put back.
                 &|p| grid.ground(p),
             )
-        })?;
-        Some(vec![here, goal])
+        })
     });
-    match path {
-        Some(path) if path.len() >= 2 => {
-            // The path is the whole walk here, its start the creature's place and its goal the away goal (`SetStart`
-            // 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath` 0x0073EA80).
-            let (start, goal) = (path[0], path[path.len() - 1]);
-            let fighting = approach::fighting(cx.f.world, object);
-            let (c, w) = host.parts();
-            w.running = runs(run_flag(command), fighting, start, goal, &path);
-            // Away from the target: the away goal is vector 1, float 2 = float 0 - float 1 (0x007A99E5's twin, 0x007AA2B5).
-            c.band = path.last().map(|g| Band::ranged(g.xy(), range, least));
-            w.path = path;
-            w.next = 1;
-            c.moving = true;
-            c.approach_timer = timer;
-            host.begin_move();
-        }
-        Some(_) => cx.f.world.complete(object, SUCCESSFUL),
-        None => cx.f.world.complete_no_path(object),
+    let Some(goal) = goal else {
+        return Answer::Failed(cx.f.world.no_path_status(object));
+    };
+    // The path is the whole walk here, its start the creature's place and its goal the away goal (`SetStart` 0x00A62990,
+    // `SetGoal` 0x00A629C0 in `RequestPath` 0x0073EA80).
+    let path = vec![here, goal];
+    let flag =
+        cx.f.world
+            .get(object)
+            .and_then(|o| o.current.as_ref())
+            .is_some_and(run_flag);
+    let fighting = approach::fighting(cx.f.world, object);
+    let w = host.parts().1;
+    w.running = runs(flag, fighting, here, goal, &path);
+    w.path = path;
+    w.next = 1;
+    // Away from the target: the away goal is vector 1, float 2 = float 0 - float 1 (0x007A99E5's twin, 0x007AA2B5).
+    step.walk.band = Some(Band::ranged(goal.xy(), range, least));
+    step.walk.goal = Some(goal);
+    step.walk.moving = true;
+    step.walk.stall.restart();
+    host.begin_move();
+    Answer::GoingOn
+}
+
+/// A later run's following of its target (ApproachRanged 0x007AA200, every run after the first, a search under way or a
+/// path walked): the target tested valid, else -7 (ApproachTargetValid 0x007A59C0); the goal chosen again where the target
+/// has moved from where the walk was sent (ApproachGoalMoved 0x007A50F0: within 4 m any move, beyond a move past 1.55 m;
+/// SetApproachGoal 0x007A6CA0, vectors 1 and 3 the target's place), its search the move update's flag 3, a new one from
+/// call 1 even while one is under way (0x007A9240); then the timeout, -10 (ApproachTimedOut 0x007A2210). Before the move
+/// update's own tests, as there. A walk away follows nothing (its flag 5 skips the re-goal, 0x007AA4D0). Some where the
+/// run ends here.
+fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Option<Answer> {
+    let object = cx.object;
+    let seen = step.seen?;
+    if !(step.walk.moving || step.walk.searching.is_some()) {
+        return None;
     }
+    if target_gone(cx.f.world, object, step) {
+        fail_walk(cx, host, "loses its target");
+        return Some(Answer::Failed(TARGET_DESTROYED));
+    }
+    // A walk waiting for a creature in its way searches nothing (the move update answers at its head in state 4,
+    // 0x007A9190); its re-goal is taken when the wait is out.
+    let stop_left = host.stop_left(cx.f.world, object);
+    let here = host.here();
+    if matches!(host.parts().0.blocked, Blocked::Waiting(_)) {
+        return None;
+    }
+    let there = cx.f.world.get(step.target).map(|t| t.position)?;
+    if !approach::goal_moved(Some(seen), here.xy(), there.xy(), stop_left) {
+        return None;
+    }
+    // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update (ApproachTimedOut
+    // 0x007A2210).
+    if host.parts().0.approach_timed_out() {
+        fail_walk(cx, host, "times out");
+        return Some(Answer::Failed(TIMEOUT));
+    }
+    step.seen = Some(there.xy());
+    // A walk under way re-goals in place; a first search not yet answered starts again with what it was for (the first
+    // run's own work, the auto modes and the goal chooser, run again on its call 1).
+    let kind = match step.walk.searching.as_ref() {
+        Some(search) if !step.walk.moving => search.kind,
+        _ => Search::Regoal,
+    };
+    step.walk.searching = Some(Searching::new(kind, there, step.range));
+    None
 }

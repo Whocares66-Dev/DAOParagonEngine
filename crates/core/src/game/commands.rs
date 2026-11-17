@@ -179,8 +179,9 @@ pub const SUBACTION_ANIMATION: u32 = 37;
 /// The swing (1), the conjure (7) and the move through points (52).
 pub const SUBACTION_SWING: u32 = 1;
 pub const SUBACTION_CONJURE: u32 = 7;
-/// An ability's approach: to the target's melee ring (4, `Range` 0), to within range of an object (15) or of a point (14)
-/// (0x00743F50, DAOLib dev/ABILITIES.md), and the turn after it, toward an object (39) or a point (40).
+/// The walks and the turns after them: to a melee ring or a use spot (4, `ApproachMelee` 0x007AA560), to within range of
+/// an object (15, `ApproachRanged` 0x007AA200) or of a point (14, `MoveToLocation` 0x007A99B0); toward an object (39) or a
+/// point (40). An ability's approach is made of them too (0x00743F50, DAOLib dev/ABILITIES.md).
 pub const SUBACTION_APPROACH_MELEE: u32 = 4;
 pub const SUBACTION_APPROACH_OBJECT: u32 = 15;
 pub const SUBACTION_APPROACH_POINT: u32 = 14;

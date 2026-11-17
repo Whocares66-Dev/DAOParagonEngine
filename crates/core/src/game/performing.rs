@@ -1701,7 +1701,7 @@ mod tests {
         );
         assert_eq!(evades(&mut w, attacker, target, None, || ODD), None);
         // The command under way is not in the count.
-        w.start_next(attacker);
+        w.start_next(attacker, None);
         assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
     }
 

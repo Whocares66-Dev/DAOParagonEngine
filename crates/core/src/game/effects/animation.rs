@@ -378,7 +378,7 @@ pub fn begin_execute_effect(world: &mut World, object: u32) -> bool {
         .and_then(|o| o.commands.front())
         .is_some_and(|c| c.kind == EXECUTE_EFFECT);
     if next {
-        world.start_next(object);
+        world.start_next(object, None);
     }
     next
 }
@@ -1089,7 +1089,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        world.start_next(c);
+        world.start_next(c, None);
         let subs = executing_effect_subactions(&world, c).expect("a 32 under way");
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].kind, crate::game::commands::SUBACTION_EXECUTE_EFFECT);
@@ -1198,7 +1198,7 @@ mod tests {
             world.get(c).unwrap().current.is_none(),
             "a Wait first is not the 32's to begin"
         );
-        world.start_next(c);
+        world.start_next(c, None);
         end_execute_effect(&mut world, c);
         assert_eq!(
             world.get(c).unwrap().current.as_ref().map(|p| p.kind),

@@ -731,12 +731,12 @@ mod tests {
         };
         // A target that is not there is not kept.
         world.add_command(hurlock, attack(OBJECT_INVALID));
-        world.start_next(hurlock);
+        world.start_next(hurlock, None);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
         world.complete(hurlock, 1);
         world.advance_step();
         world.add_command(hurlock, attack(archer));
-        world.start_next(hurlock);
+        world.start_next(hurlock, None);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
         // The attack's end leaves it.
         world.complete(hurlock, 1);
@@ -902,7 +902,7 @@ mod tests {
         // Without the flag: nothing happens at its end.
         let walker = world.add(ObjectType::Creature, "walker", "", area, Vec3::ZERO);
         world.add_command(walker, plain.clone());
-        world.start_next(walker);
+        world.start_next(walker, None);
         assert!(active(&mut world, walker));
         world.complete(walker, SUCCESSFUL);
         world.advance_step();
@@ -912,7 +912,7 @@ mod tests {
             let c = world.add(ObjectType::Creature, "gossip", "", area, Vec3::ZERO);
             world.add_command(c, leaving.clone());
             world.add_command(c, plain.clone());
-            world.start_next(c);
+            world.start_next(c, None);
             // Inactive to the scripts while it walks, though still in the world.
             assert!(!active(&mut world, c), "{end}");
             assert!(world.get(c).unwrap().active);
@@ -944,14 +944,14 @@ mod tests {
         let member = world.add(ObjectType::Creature, "gen00fl_alistair", "", area, Vec3::ZERO);
         world.get_mut(member).unwrap().state.insert("follower_state", 1);
         world.add_command(member, leaving.clone());
-        world.start_next(member);
+        world.start_next(member, None);
         assert!(!active(&mut world, member));
         world.complete(member, SUCCESSFUL);
         world.advance_step();
         assert!(active(&mut world, member));
         let chest = world.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
         world.add_command(chest, leaving);
-        assert!(world.start_next(chest).is_none());
+        assert!(world.start_next(chest, None).is_none());
         world.advance_step();
         let o = world.get(chest).unwrap();
         assert!(o.active && !o.deactivating);
@@ -1003,7 +1003,7 @@ mod tests {
         let scripts = Table([("wait_more".to_owned(), Arc::new(wait_more))].into_iter().collect());
         crate::test_support::install_scripts(&mut world, scripts, None);
         world.add_command(gossip, leaving.clone());
-        world.start_next(gossip);
+        world.start_next(gossip, None);
         world.complete(gossip, SUCCESSFUL);
         world.step += 1;
         crate::scripting::events::end_finished_commands(&mut world);
@@ -1013,7 +1013,7 @@ mod tests {
         world.get_mut(gossip).unwrap().active = true;
         let plain = move_to(&mut world, false);
         world.add_command(gossip, plain);
-        world.start_next(gossip);
+        world.start_next(gossip, None);
         world.complete(gossip, SUCCESSFUL);
         world.step += 1;
         crate::scripting::events::end_finished_commands(&mut world);
