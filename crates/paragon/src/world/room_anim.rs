@@ -83,7 +83,7 @@ fn start_room_animations(
     added: Query<(Entity, &RoomAnimation), Added<RoomAnimation>>,
 ) {
     for (entity, animation) in &added {
-        let Ok(clip) = crate::creature::anim::read_clip(&install.0, &animation.clip) else {
+        let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &animation.clip) else {
             continue;
         };
         let made = crate::creature::anim::bevy_clip(&clip, &animation.rest);

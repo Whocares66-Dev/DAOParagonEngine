@@ -1,6 +1,6 @@
 [package]
 name = "paragon-data"
-description = "What DAOLib reads, for the game's core: the examples that read the install's scripts, and the tests over them"
+description = "Where the game's core meets DAOLib: the install's files read into core's plain values, with no Bevy"
 edition.workspace = true
 license.workspace = true
 version.workspace = true

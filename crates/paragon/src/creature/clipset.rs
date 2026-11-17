@@ -100,24 +100,10 @@ pub struct ClipSet {
     done_raised: bool,
 }
 
-/// The animation table a clip set's plays read (`ClipSet::with_table`): the install's ([`InstallTable`]).
+/// The animation table a clip set's plays read (`ClipSet::with_table`): the install's
+/// (`paragon_data::install_data::InstallTable`).
 #[derive(Clone)]
 pub struct AnimTable(pub std::sync::Arc<dyn paragon_core::world::game::Data + Send + Sync>);
-
-/// The install's tables, owned, for a clip set to keep.
-pub struct InstallTable(pub std::sync::Arc<daolib_sys::Index>);
-
-impl paragon_core::world::game::Data for InstallTable {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-        crate::scripting::install_data::InstallData::new(&self.0, None).m2da_int(table, column, row, file)
-    }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
-        crate::scripting::install_data::InstallData::new(&self.0, None).m2da_float(table, column, row, file)
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
-        crate::scripting::install_data::InstallData::new(&self.0, None).m2da_string(table, column, row, file)
-    }
-}
 
 impl std::fmt::Debug for AnimTable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -130,7 +116,8 @@ impl ClipSet {
         Self::default()
     }
 
-    /// A clip set whose plays read `table` (the install's, [`InstallTable`]) for the next animation (+0x140).
+    /// A clip set whose plays read `table` (the install's, `paragon_data::install_data::InstallTable`) for the next
+    /// animation (+0x140).
     pub fn with_table(table: std::sync::Arc<dyn paragon_core::world::game::Data + Send + Sync>) -> Self {
         Self {
             table: Some(AnimTable(table)),
@@ -150,7 +137,9 @@ impl ClipSet {
 
     /// [`with_table`](Self::with_table) over the install's tables.
     pub fn of_install(install: &std::sync::Arc<daolib_sys::Index>) -> Self {
-        Self::with_table(std::sync::Arc::new(InstallTable(install.clone())))
+        Self::with_table(std::sync::Arc::new(paragon_data::install_data::InstallTable(
+            install.clone(),
+        )))
     }
 
     /// Sets a node's weight tween to 0 over `blend` from the weight it has (`SetWeightById(node, 0, blend)`, 0x00A5F9C0), the

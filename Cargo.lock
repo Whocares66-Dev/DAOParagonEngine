@@ -5199,6 +5199,7 @@ dependencies = [
  "daolib-sys",
  "paragon-convert",
  "paragon-core",
+ "paragon-data",
  "paragon-gui",
  "rodio",
  "serde",

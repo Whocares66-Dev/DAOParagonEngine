@@ -216,7 +216,7 @@ pub fn world_from_save(
                 paragon_core::scripting::value::OBJECT_INVALID,
                 paragon_core::math::Vec3::from_array(m.position),
             );
-            let template = crate::world::area::template_script(install, &format!("{}.utc", m.template));
+            let template = paragon_data::templates::template_script(install, &format!("{}.utc", m.template));
             // The template load's sound set (0x006C06F0), the save's laid over it by `apply_creature`.
             if let Some(template) = &template {
                 paragon_core::world::creature::set_sound_set::load_sound_set(f.world, id, &template.sound_set);

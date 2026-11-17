@@ -157,7 +157,7 @@ pub(crate) fn door_of(
     paragon_core::world::rooms::door_of(o, |appearance, state| {
         *kinds
             .entry((appearance, state))
-            .or_insert_with(|| crate::scripting::install_data::placeable_blocks(install, appearance, state))
+            .or_insert_with(|| paragon_data::install_data::placeable_blocks(install, appearance, state))
     })
 }
 

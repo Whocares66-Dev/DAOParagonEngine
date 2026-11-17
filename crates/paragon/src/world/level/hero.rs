@@ -193,7 +193,7 @@ pub fn spawn_character(
         }
     });
     let walk_file = std::env::var("PARAGON_WALK").unwrap_or_else(|_| "mov.walkf.ani".into());
-    let walk = crate::creature::anim::read_clip(&install.0, &walk_file);
+    let walk = paragon_data::animation_clips::read_clip(&install.0, &walk_file);
     let (lamps, fills_from) = level_lights
         .as_ref()
         .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
@@ -289,7 +289,7 @@ pub fn spawn_character(
     let pause_file = built.appearance.and_then(|a| install.0.anim_clip(a, built.gender, 1));
     let pause = pause_file
         .as_ref()
-        .and_then(|f| crate::creature::anim::read_clip(&install.0, f).ok());
+        .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok());
     let mut graph = AnimationGraph::new();
     let layers = crate::creature::anim::Layers::new(&mut graph);
     // The clips that are not the normal tree's by their own flags (creature::anim::Layers).
@@ -375,7 +375,7 @@ pub fn spawn_character(
                 let other = paragon_core::game::performing::own_clip(id, file_in(set, id), pause_file.as_deref());
                 if other != file
                     && let Some(off) = &other
-                    && let Ok(clip) = crate::creature::anim::read_clip(&install.0, off)
+                    && let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, off)
                 {
                     let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
                     crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
@@ -401,7 +401,7 @@ pub fn spawn_character(
             }
             let clip = file
                 .as_ref()
-                .and_then(|f| crate::creature::anim::read_clip(&install.0, f).ok());
+                .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok());
             if let Some(clip) = clip {
                 let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
                 if let Some(f) = &file {
@@ -429,7 +429,7 @@ pub fn spawn_character(
         let Some(file) = tree_in(base, row) else {
             continue;
         };
-        if let Ok(clip) = crate::creature::anim::read_clip(&install.0, &file) {
+        if let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) {
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
@@ -456,7 +456,7 @@ pub fn spawn_character(
         let Some(file) = tree_in(base, row) else {
             continue;
         };
-        if let Ok(clip) = crate::creature::anim::read_clip(&install.0, &file) {
+        if let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) {
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
@@ -483,7 +483,7 @@ pub fn spawn_character(
         let transition = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row);
         let clip = transition
             .as_ref()
-            .and_then(|f| crate::creature::anim::read_clip(&install.0, f).ok());
+            .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok());
         if let Some(clip) = clip {
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             if let Some(f) = &transition {
@@ -512,7 +512,7 @@ pub fn spawn_character(
             .then(|| tree_in(fighting, id))
             .flatten()
             .or_else(|| install.0.anim_clip_combat(appearance, built.gender, id))?;
-        let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
+        let clip = paragon_data::animation_clips::read_clip(&install.0, &file).ok()?;
         let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
         crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
         Some(layered(
@@ -529,7 +529,7 @@ pub fn spawn_character(
     let run_file = built.appearance.and_then(|a| install.0.anim_clip(a, built.gender, 70));
     if let Some(clip) = run_file
         .as_ref()
-        .and_then(|f| crate::creature::anim::read_clip(&install.0, f).ok())
+        .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok())
     {
         let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
         if let Some(f) = &run_file {
@@ -548,7 +548,7 @@ pub fn spawn_character(
         let file = built
             .appearance
             .and_then(|a| install.0.anim_clip(a, built.gender, row))?;
-        let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
+        let clip = paragon_data::animation_clips::read_clip(&install.0, &file).ok()?;
         let bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
         Some(layered(
             &mut graph,
@@ -585,7 +585,7 @@ pub fn spawn_character(
         };
         let leaf = |name: &str| -> Option<AnimationNodeIndex> {
             let file = install.0.tree_node_clip(tree.as_deref()?, name)?;
-            let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
+            let clip = paragon_data::animation_clips::read_clip(&install.0, &file).ok()?;
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             Some(layered(

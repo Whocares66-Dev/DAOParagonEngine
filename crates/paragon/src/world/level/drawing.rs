@@ -179,7 +179,7 @@ impl Drawing<'_, '_, '_, '_> {
         // and override layers' (creature::anim::Layers).
         let mut sampled: HashMap<AssetId<AnimationClip>, Sampling> = HashMap::default();
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
-            let clip = crate::creature::anim::read_clip(install, &name).ok()?;
+            let clip = paragon_data::animation_clips::read_clip(install, &name).ok()?;
             let sampling = Sampling::of(clip.additive, clip.is_override);
             self.idles
                 .entry((

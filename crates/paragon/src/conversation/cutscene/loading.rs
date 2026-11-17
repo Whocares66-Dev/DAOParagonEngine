@@ -334,7 +334,7 @@ pub(super) fn prepare(
         let mut layers: Option<Layers> = None;
         let mut node_of = |file: String, graph: &mut AnimationGraph| {
             *made.entry(file.clone()).or_insert_with(|| {
-                let clip = crate::creature::anim::read_clip(&install.0, &file);
+                let clip = paragon_data::animation_clips::read_clip(&install.0, &file);
                 match clip {
                     Ok(clip) => {
                         // Named, so a stop lets go the sounds it kept by its name (`ReleaseClipAttachments` 0x00A603C0).

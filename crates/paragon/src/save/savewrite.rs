@@ -436,7 +436,7 @@ fn current_module(world: &World) -> Option<(String, String)> {
     #[cfg(feature = "gui")]
     let table = world
         .get_resource::<crate::world::level::Install>()
-        .and_then(|i| crate::scripting::install_data::module_override_tags(&i.0));
+        .and_then(|i| paragon_data::install_data::module_override_tags(&i.0));
     #[cfg(not(feature = "gui"))]
     let table: Option<Vec<(String, String)>> = None;
     let tag = paragon_core::gui::panels::saves::module_override_tag(&module, table.as_deref());

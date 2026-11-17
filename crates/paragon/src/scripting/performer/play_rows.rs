@@ -206,7 +206,7 @@ pub(in crate::scripting) fn play_rows(
             install
                 .0
                 .anim_clip(tree.appearance, tree.gender, 1)
-                .and_then(|f| crate::creature::anim::read_clip(&install.0, &f).ok())
+                .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, &f).ok())
                 .map_or(0.0, |c| c.length)
         };
         let pause_node = performer.pause;

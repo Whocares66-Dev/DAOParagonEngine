@@ -457,7 +457,7 @@ fn make_area_contents(
         }
         let template = {
             let _phase = daolib_sys::profile::phase("template_script utp");
-            crate::world::area::template_script(&install.0, &format!("{}.utp", placed.template))
+            paragon_data::templates::template_script(&install.0, &format!("{}.utp", placed.template))
         };
         if let (Some(o), Some(t)) = (world.0.get_mut(object), template) {
             // sf-creatures: its conversation (the template's Conversation, the object's +0x3D8, `CCObject::ReadFields`
@@ -475,7 +475,7 @@ fn make_area_contents(
             o.appearance = t.appearance.unwrap_or(0);
             // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
             // slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
-            if let Some(base) = crate::movement::ground::base_type(&install.0, o.appearance) {
+            if let Some(base) = paragon_data::placeable_types::base_type(&install.0, o.appearance) {
                 o.state.insert("base_type", base);
             }
             placed.set_vars(&mut o.locals);
@@ -560,7 +560,7 @@ fn make_area_contents(
     // object does not hold is kept by its id (`Fixtures`).
     for t in &area.triggers {
         let template = (t.kind < 0)
-            .then(|| crate::world::area::template_script(&install.0, &format!("{}.utt", t.placed.template)))
+            .then(|| paragon_data::templates::template_script(&install.0, &format!("{}.utt", t.placed.template)))
             .flatten();
         let id = paragon_core::world::area::add_trigger(
             &mut world.0,
@@ -633,7 +633,7 @@ fn make_area_contents(
         // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
         let template = {
             let _phase = daolib_sys::profile::phase("template_script utc");
-            crate::world::area::template_script(&install.0, &format!("{}.utc", placed.template))
+            paragon_data::templates::template_script(&install.0, &format!("{}.utc", placed.template))
         };
         // The template load's sound set (0x006C06F0): its default and its set, a save's laid over them below.
         if let Some(t) = &template {
@@ -648,8 +648,7 @@ fn make_area_contents(
             o.active = placed.active;
             o.appearance = appearance.unwrap_or(0);
             if let Some(a) = appearance {
-                o.state
-                    .extend(crate::scripting::install_data::body_states(&install.0, a));
+                o.state.extend(paragon_data::install_data::body_states(&install.0, a));
             }
             if let Some(t) = template {
                 // sf-creatures (#18): kept with the object, as CreateObject keeps a made one's, so that it is drawn
@@ -799,7 +798,7 @@ fn make_area_contents(
             &st.template,
             st.at.core(),
             st.active,
-            crate::world::area::template_script(&install.0, &format!("{}.utm", st.template)).map(|tt| {
+            paragon_data::templates::template_script(&install.0, &format!("{}.utm", st.template)).map(|tt| {
                 paragon_core::world::area::TemplateLocals {
                     script: tt.script,
                     locals: tt.locals,
@@ -813,7 +812,7 @@ fn make_area_contents(
         // `CCObject::ReadFields` 0x0069AAD0): EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the
         // reaction block, GroupId, AILevel and Conversation, each only where the instance has it.
         world.0.read_instance_reactions(id, &st.instance_reactions());
-        let template = crate::world::area::store_template(&install.0, &st.template);
+        let template = paragon_data::templates::store_template(&install.0, &st.template);
         if let Some(saved) = &st.saved {
             if let Some(o) = world.0.get_mut(id) {
                 o.store = Some(template.map(|t| t.data).unwrap_or_default());

@@ -62,7 +62,7 @@ pub struct ScriptWorld(pub World);
 /// appearance it is drawn as itself, with its trees and the pause its commands are carried out from (#276: with none, it was
 /// drawn as a bare model with no performer, and its commands never began).
 pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero: u32, template: &str) -> bool {
-    let Some(t) = crate::world::area::template_script(install, &format!("{template}.utc")) else {
+    let Some(t) = paragon_data::templates::template_script(install, &format!("{template}.utc")) else {
         return false;
     };
     let Some(h) = world.get_mut(hero) else {

@@ -786,7 +786,7 @@ fn own_node_seconds(
         None => trees
             .ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), row))
             .map(|file| {
-                crate::creature::anim::read_clip(install, &file)
+                paragon_data::animation_clips::read_clip(install, &file)
                     .ok()
                     .map_or(0.0, |clip| clip.length)
             }),

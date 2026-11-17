@@ -21,7 +21,7 @@ native/             daolib_shim: Paragon's C ABI over DAOLib's core (daolib_shim
                     only: the overlay port vcpkg-ports/ffmpeg, credited in THIRD-PARTY-NOTICES.md)
 crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs CMake; tests/ over the real install;
                     examples/ rooms and model: a level's rooms and a model's chunks printed, for looking at data
-crates/paragon/     the game, one folder per subsystem under src/ (#350), each folder's .rs saying what it holds:
+crates/paragon/     the game, what needs Bevy (the install's files are read by paragon-data), one folder per subsystem under src/ (#350), each folder's .rs saying what it holds:
                     render/ (one path: the game's shaders ported family by family, material.rs with material/, a file a family, and render/shaders/;
                     trees.rs, baked by tools/spt_bake; vfx.rs), world/
                     (level.rs with level/, a file a stage of the load; area.rs, rooms, doors, transitions), movement/ (walkgrid.rs, the level's grid read for core's walk grid,
@@ -35,8 +35,8 @@ crates/core/       paragon-core: the game's logic with no dependencies, built an
                     subsystem under src/, named as the ledger names them (#350: scripting, world, game, ai, animation, audio,
                     camera, conversation, input, gui, game_modes, rendering, physics, video, app; frame, math, random,
                     msvc_sort at the root), every item named by its path: lib.rs re-exports nothing
-crates/data/       paragon-data: what DAOLib reads, for the core (depends on core and daolib-sys); the script examples (disasm,
-                    calls, census, coverage, event: `cargo run -p paragon-data --example disasm`) and tests/ldf.rs
+crates/data/       paragon-data: where core meets DAOLib, the install's files read into core's plain values with no Bevy (depends on core and daolib-sys): install_data.rs (core's data trait over the install), the talk tables, the templates, a placeable's type, the clips; the script examples (disasm,
+                    calls, census, coverage, event: `cargo run -p paragon-data --example disasm`) and tests/ over the real install
 crates/paragon-gui/ the game's interface: its .gfx movies made plain SWF (external images cut from the install's atlases),
                     played by Ruffle on Bevy's wgpu device behind the `ruffle` feature, an injected AS2 bridge for the
                     engine's SetVariable/GetVariable/Invoke and fscommand (#19)

@@ -207,7 +207,7 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
 /// list (`RefreshHeroes(1)`), which leaves out the heroes whose newest save's modules hold it
 /// ([`paragon_core::gui::panels::saves::import_leaves_out`]).
 fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) -> Vec<HeroEntry> {
-    let overrides = for_import.and_then(|_| crate::scripting::install_data::module_overrides(install));
+    let overrides = for_import.and_then(|_| paragon_data::install_data::module_overrides(install));
     let mut names: Vec<String> = Vec::new();
     let own_root = daolib_sys::save::own_characters_dir();
     for characters in daolib_sys::save::characters_dir().into_iter().chain([own_root]) {

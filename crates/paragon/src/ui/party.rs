@@ -134,7 +134,7 @@ pub(crate) fn open_step(
 /// seats it; here the row is skipped. partypicker.gda's third column is its Tag, a string in every row, and no shipped
 /// module names another table (dev/ledger_notes.csv, 0x00767830).
 fn picker_order(install: &daolib_sys::Index, table: &str) -> Vec<String> {
-    let Some(worksheet) = crate::scripting::install_data::worksheet_named(install, table) else {
+    let Some(worksheet) = paragon_data::install_data::worksheet_named(install, table) else {
         return Vec::new();
     };
     let Some(column) = install

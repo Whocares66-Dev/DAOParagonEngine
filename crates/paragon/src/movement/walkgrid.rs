@@ -1,6 +1,6 @@
 //! The level's walk grid for the host. The grid's rules are core's (`paragon_core::ai::pathfinding`: the cells, the
-//! searches, the smoothing, the stamps); here is what they need of the host: the level's `.arl` and a placeable's `.pwk` as
-//! daolib-sys reads them, made the plain data the rules take ([`read`], [`patches`]: once, where the file is read), the
+//! searches, the smoothing, the stamps); here is what they need of the host: the level's `.arl` as daolib-sys reads it, made the
+//! plain data the rules take ([`read`]: once, where the file is read; a placeable's `.pwk` is paragon-data's), the
 //! physics scene's answers ([`SceneOf`]) and the clock the searches' stopwatches read.
 
 use crate::movement::ground::Ground;
@@ -9,7 +9,6 @@ use paragon_core::ai::pathfinding::grid::Grid;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::ai::pathfinding::map_abstraction::Entrance;
 use paragon_core::ai::pathfinding::map_abstraction::GridLevel;
-use paragon_core::ai::pathfinding::placeable_patch::WalkPatch;
 use paragon_core::ai::pathfinding::placement::Scene;
 use paragon_core::ai::pathfinding::stopwatch::Clock;
 use paragon_core::math::{Vec2, Vec3};
@@ -69,21 +68,6 @@ pub fn read(arl: &[u8]) -> daolib_sys::Result<WalkGrid> {
         levels,
     })
     .with_clock(clock()))
-}
-
-/// A placeable's walk-grid patches (a `.pwk`, DAOLib's `navigation::PatchesOf`), one a state, in the engine's order.
-pub fn patches(pwk: &[u8]) -> daolib_sys::Result<Vec<WalkPatch>> {
-    Ok(daolib_sys::walk_patches(pwk)?
-        .into_iter()
-        .map(|p| WalkPatch {
-            columns: p.columns,
-            rows: p.rows,
-            cell: p.cell,
-            base: Vec2::from_array(p.base),
-            padding: p.padding,
-            cells: p.cells,
-        })
-        .collect())
 }
 
 /// The physics scene the grid's searches ask ([`Scene`]): the level's collision where it has one. With none, a point's

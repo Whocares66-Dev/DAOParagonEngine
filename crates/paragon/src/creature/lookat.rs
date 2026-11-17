@@ -270,7 +270,7 @@ pub fn make(
         for (i, row) in rows.into_iter().enumerate() {
             let clip = install
                 .anim_clip(appearance, gender, row)
-                .and_then(|file| crate::creature::anim::read_clip(install, &file).ok());
+                .and_then(|file| paragon_data::animation_clips::read_clip(install, &file).ok());
             let Some(clip) = clip else {
                 if i == 0 {
                     return None;

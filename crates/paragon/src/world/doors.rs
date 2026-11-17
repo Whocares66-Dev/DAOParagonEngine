@@ -78,31 +78,6 @@ struct Shown {
     transition: Option<AnimationNodeIndex>,
 }
 
-/// A placeable's type's state controller table and blend tree, by its appearance.
-pub(crate) fn controller_of(install: &daolib_sys::Index, appearance: i32) -> Option<(String, String)> {
-    let text = |column: &str| {
-        install
-            .table_cell("placeable_types.gda", appearance, column)
-            .ok()?
-            .text()
-            .map(str::to_ascii_lowercase)
-            .filter(|t| !t.is_empty())
-    };
-    Some((text("StateController")?, text("BlendTree")?))
-}
-
-/// The animation of cell [from][to] of a state controller table, core's
-/// [`paragon_core::world::doors::get_transition_animation`] (0x00A3BA80) over the table's rows: its state columns are named by
-/// its rows' labels, in row order.
-pub(crate) fn animation_of(install: &daolib_sys::Index, controller: &str, from: i32, to: i32) -> Option<i32> {
-    let table = format!("{controller}.gda");
-    let count = i32::try_from(install.table_rows(&table).ok()?.len()).ok()?;
-    paragon_core::world::doors::get_transition_animation(count, from, to, |from, to| {
-        let column = install.table_cell(&table, to, "Label").ok()?.text()?.to_owned();
-        Some(install.table_cell(&table, from, &column).ok()?.number()? as i32)
-    })
-}
-
 /// A placeable's clip for an animation, as Bevy's against its nodes' rest; with `sounds`, its PlaceableSound events (a
 /// transition's: the state's idle loops, and a door's `open` idle names ClosedToOpened at 0 s as its `closetoopen` does, so
 /// only the change sounds; inferred).
@@ -119,7 +94,7 @@ fn clip_of(
         format!("{tree}.anb")
     };
     let file = install.anim_clip_in_tree(&tree, animation)?;
-    let clip = crate::creature::anim::read_clip(install, &file).ok()?;
+    let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
     let mut made = crate::creature::anim::bevy_clip(&clip, rest);
     if sounds {
         crate::audio::creature_sound::add_placeable_events(install, &file, &mut made);
@@ -170,7 +145,7 @@ fn placeable_looks(
         }
         let Some((controller, tree)) = kinds
             .entry(o.appearance)
-            .or_insert_with(|| controller_of(&install.0, o.appearance))
+            .or_insert_with(|| paragon_data::placeable_types::controller_of(&install.0, o.appearance))
             .clone()
         else {
             continue;
@@ -185,14 +160,20 @@ fn placeable_looks(
                 .and_then(|a| clip_of(&install.0, &tree, a, &rest.0, sounds))
                 .map(|clip| graph.add_clip(clips.add(clip), 1.0, graph.root))
         };
-        let idle = add(animation_of(&install.0, &controller, state, state), false);
+        let idle = add(
+            paragon_data::placeable_types::animation_of(&install.0, &controller, state, state),
+            false,
+        );
         let changed = seen && before.is_some_and(|b| b != state);
         // A change seen (not the first look, which shows the state's idle at once): the transition
         // from the state it left.
         let first = !seen || before.is_none();
-        let transition = before
-            .filter(|b| *b != state)
-            .and_then(|b| add(animation_of(&install.0, &controller, b, state), true));
+        let transition = before.filter(|b| *b != state).and_then(|b| {
+            add(
+                paragon_data::placeable_types::animation_of(&install.0, &controller, b, state),
+                true,
+            )
+        });
         let mut player = AnimationPlayer::default();
         match (transition, idle) {
             (Some(t), _) if !first => _ = player.play(t),
@@ -227,23 +208,6 @@ fn placeable_looks(
     }
 }
 
-/// A placeable's patches by its appearance (placeable_types' row), read once.
-pub(crate) fn patches_of(
-    install: &daolib_sys::Index,
-    appearance: i32,
-) -> Option<Arc<Vec<paragon_core::ai::pathfinding::placeable_patch::WalkPatch>>> {
-    let model = install
-        .table_cell("placeable_types.gda", appearance, "ModelName")
-        .ok()?
-        .text()?
-        .to_ascii_lowercase();
-    if model.is_empty() {
-        return None;
-    }
-    let bytes = install.read(&format!("{model}_{appearance}.pwk")).ok()?;
-    crate::movement::walkgrid::patches(&bytes).ok().map(Arc::new)
-}
-
 /// Whether the engine ever puts a placeable of this appearance on the walk grid: `CCPlaceable::ApplyWalkPatch`
 /// (0x0074DBA0) does nothing when bit 0 (Items) of +0x6D8 is set and +0x638 (BaseType) is not 1, a door. +0x6D8 is -1
 /// (bit 0 set) from creation; `CCPlaceable::AddToScene` (0x0074F7A0), while it is still -1, with the row's
@@ -276,12 +240,12 @@ fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
     paragon_core::world::doors::stamps(door, if door { None } else { groups_mask() })
 }
 
-/// A placeable's patches as the grid gets them: [`patches_of`] where the appearance [`stamps`], none where it never does.
+/// A placeable's patches as the grid gets them: [`paragon_data::placeable_types::patches_of`] where the appearance [`stamps`], none where it never does.
 fn grid_patches_of(
     install: &daolib_sys::Index,
     appearance: i32,
 ) -> Option<Arc<Vec<paragon_core::ai::pathfinding::placeable_patch::WalkPatch>>> {
-    patches_of(install, appearance).filter(|_| stamps(install, appearance))
+    paragon_data::placeable_types::patches_of(install, appearance).filter(|_| stamps(install, appearance))
 }
 
 /// A placeable the area's load put in, whose `CCPlaceable::RestoreState` (0x007500D0) the walk grid has still to get: the
@@ -332,7 +296,7 @@ fn trap_counts(
     let mut patch_of = |appearance: i32, state: i32| {
         files
             .entry(appearance)
-            .or_insert_with(|| patches_of(&install.0, appearance)) // 0x0074E602: no stamps test
+            .or_insert_with(|| paragon_data::placeable_types::patches_of(&install.0, appearance)) // 0x0074E602: no stamps test
             .as_ref()
             .and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()))
     };
@@ -514,7 +478,8 @@ pub fn use_spot(
             ray.mask,
         )
     };
-    let patch = patches_of(install, target.appearance).and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
+    let patch = paragon_data::placeable_types::patches_of(install, target.appearance)
+        .and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
     let scene = crate::movement::walkgrid::SceneOf(ground);
     grid.melee_ring_spot(
         patch.as_ref(),
@@ -557,7 +522,7 @@ pub(crate) fn update_door_collision(
             .copied()
             .unwrap_or(0);
         let blocks =
-            o.active && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
+            o.active && paragon_data::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
         let open = door_open(door, blocks, on);
         if let Some(o) = world.0.get_mut(object.0) {
             writes.door(o, open);
@@ -1290,8 +1255,7 @@ mod tests {
                     .and_then(|m| crate::movement::ground::model_shapes(&install, &m.to_ascii_lowercase()))
             {
                 let half = z * 0.5;
-                let on =
-                    crate::scripting::install_data::placeable_blocks(&install, appearance, p.state).unwrap_or(true);
+                let on = paragon_data::install_data::placeable_blocks(&install, appearance, p.state).unwrap_or(true);
                 ground.add_placeable(
                     id,
                     &phy,
@@ -1413,7 +1377,10 @@ mod tests {
             assert!(grid_patches_of(&install, appearance).is_some(), "{appearance}");
         }
         for appearance in [183, 139] {
-            assert!(patches_of(&install, appearance).is_some(), "{appearance} has a .pwk");
+            assert!(
+                paragon_data::placeable_types::patches_of(&install, appearance).is_some(),
+                "{appearance} has a .pwk"
+            );
             assert!(grid_patches_of(&install, appearance).is_none(), "{appearance}");
         }
     }
@@ -1680,7 +1647,7 @@ mod haven_walk_tests {
                 .copied()
                 .unwrap_or(0);
             let on = !crate::movement::ground::is_door(install, o.appearance)
-                || crate::scripting::install_data::placeable_blocks(install, o.appearance, state) == Some(true);
+                || paragon_data::install_data::placeable_blocks(install, o.appearance, state) == Some(true);
             let half = o.facing().to_radians() * 0.5;
             ground.add_placeable(
                 id,

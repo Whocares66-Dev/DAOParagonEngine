@@ -1124,7 +1124,7 @@ pub(crate) fn placeable_shapes(
         let shapes = paragon_core::world::objects::placeables::placeable_shapes(
             o,
             is_door,
-            crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true),
+            paragon_data::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true),
             || {
                 install
                     .0
@@ -1267,24 +1267,18 @@ pub(crate) fn model_shapes(install: &Index, model: &str) -> Option<(Vec<u8>, Vec
     Some((phy, install.read(&format!("{model}.mmh")).unwrap_or_default()))
 }
 
-/// A placeable's `placeable_types.BaseType`, the byte the exe keeps at +0x638.
-pub(crate) fn base_type(install: &Index, appearance: i32) -> Option<i32> {
-    install
-        .table_number("placeable_types.gda", appearance, "BaseType")
-        .ok()
-        .map(|b| i32::from(b as u8)) // the byte +0x638 keeps (`GetPlaceableBaseType` 0x0065EFC0)
-}
-
 /// `CCPlaceable::BlocksSight` (0x0067A670) of a placeable of `appearance`: its `placeable_types.BaseType` (the byte +0x638)
 /// a door's or 8 ([`paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight`]).
 pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
-    paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight(base_type(install, appearance))
+    paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight(paragon_data::placeable_types::base_type(
+        install, appearance,
+    ))
 }
 
 /// A door to the exe: +0x638 (BaseType) is 1, the test 0x0074E850 and 0x0074DBA0 make. A placeable with a door's
 /// state controller and another base type (Ostagar's tower gates, StateCnt_Door with BaseType 5) is not one.
 pub fn is_door(install: &Index, appearance: i32) -> bool {
-    base_type(install, appearance) == Some(1)
+    paragon_data::placeable_types::base_type(install, appearance) == Some(1)
 }
 
 /// Puts a placeable's shapes in the scene as `shapes` says; `model` is its `.phy` and `.mmh`, whose physics object's

@@ -1,2 +1,26 @@
-//! What DAOLib reads, made into the core's plain structs (issue #392). It holds the examples that read the install's
-//! scripts through DAOLib, and the tests over them, until the readers move here from the app.
+//! Where the game's core meets DAOLib: the install's files read into core's plain values, with no Bevy (issue #392).
+//!
+//! paragon-core holds the game's rules and reads no file; DAOLib, through daolib-sys, reads the game's formats and holds
+//! no rule. Each module here reads something of the player's install and gives it as the plain value a rule of core
+//! takes, so the app, a tool and a test all get the same reading. Nothing here needs a running game: there is no Bevy
+//! type, no level being played and no log (a read that fails comes back to its caller). The app (crates/paragon) keeps
+//! the readers that make Bevy's values and the answers only a running game has.
+//!
+//! - [`install_data`]: core's data trait answered from the install, which the script functions and the rules ask: the
+//!   data tables as `GetM2DA*` reads them, the talk tables' strings, the templates and the items they carry.
+//! - [`talk_tables`]: the text of a string id, in the order of the hero's gender.
+//! - [`templates`]: a creature's, placeable's, item's, store's and trigger's template as the script world takes it.
+//! - [`placeable_types`]: a placeable's type: its state controller, its transition animations, its walk-grid patches.
+//! - [`animation_clips`]: a clip read once and shared.
+//!
+//! `examples/` are the tools that read the install's scripts (the disassembler, the census, the command names, the
+//! coverage, an event's run); `tests/` check core against the real install and are skipped where there is none.
+
+pub mod animation_clips;
+pub mod install_data;
+pub mod placeable_types;
+pub mod talk_tables;
+pub mod templates;
+
+#[cfg(test)]
+mod test_support;

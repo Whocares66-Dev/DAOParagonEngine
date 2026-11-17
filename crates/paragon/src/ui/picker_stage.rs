@@ -150,7 +150,7 @@ fn entry_row(
     tag: Option<&str>,
 ) -> Option<paragon_core::gui::panels::party::EntryRow> {
     paragon_core::gui::panels::party::read_entry_rows(table, tag, |name| {
-        let worksheet = crate::scripting::install_data::worksheet_named(install, name)?;
+        let worksheet = paragon_data::install_data::worksheet_named(install, name)?;
         let ids = install.worksheet_rows(worksheet).unwrap_or_default();
         let tags: Vec<Option<String>> = ids
             .iter()
@@ -179,7 +179,7 @@ pub(crate) fn build_entries(
     table: &str,
 ) -> Option<paragon_core::gui::panels::party::BuiltEntries> {
     paragon_core::gui::panels::party::build_entries(world, table, |name| {
-        let worksheet = crate::scripting::install_data::worksheet_named(install, name)?;
+        let worksheet = paragon_data::install_data::worksheet_named(install, name)?;
         let ids = install.worksheet_rows(worksheet).unwrap_or_default();
         let tags = ids
             .iter()
@@ -584,7 +584,7 @@ fn animate(
         let mut events8: Vec<Vec<f32>> = Vec::new();
         let mut add = |animation: i32, file: Option<String>| {
             let Some(file) = file else { return };
-            let Ok(clip) = crate::creature::anim::read_clip(&install.0, &file) else {
+            let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) else {
                 return;
             };
             let repeat = install

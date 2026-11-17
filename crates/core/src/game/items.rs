@@ -186,7 +186,7 @@ pub struct ItemTemplate {
     /// Its OnHitEffectID and OnHitPower, the two ints the template load reads after CraftingRecipeID (0x00757638 with
     /// the default 200000, 0x00757652 with the default 0) and adds as one more property after the list's
     /// (`ItemData::of`): the id, then the power. Their labels are the strings at 0x00B1C840 and 0x00B1C834, data the
-    /// load's code does not hold, so the install's reader (`item_template`, crates/paragon/src/scripting/install_data.rs)
+    /// load's code does not hold, so the install's reader (`item_template`, crates/data/src/install_data.rs)
     /// gives every template the reads' defaults, for which the load adds nothing.
     pub on_hit: (i32, i32),
     /// Its CraftingRecipeID: a recipe's row of crafting_recipes (the template load 0x007572D0 reads it at 0x0075760F

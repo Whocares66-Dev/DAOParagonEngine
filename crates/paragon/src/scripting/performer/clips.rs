@@ -202,7 +202,7 @@ pub(crate) fn load_row(
         performer.clips.insert_loaded(row, made);
         return Some(made);
     }
-    let clip = crate::creature::anim::read_clip(install, &file).ok()?;
+    let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
     let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
     crate::audio::creature_sound::add_events(install, &file, &mut made);
