@@ -3984,7 +3984,7 @@ mod tests {
             vec![MOVE_TO_LOCATION, crate::game::commands::WAIT]
         );
         assert!(q[0].is_static && q[0].player_issued);
-        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_due())
+        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
             .map(|q| (q.event.target, q.event.kind))
             .collect();
         assert!(raised.contains(&(f[0], crate::game::commands::PLAYER_COMMAND_ADDED)));
@@ -4000,7 +4000,7 @@ mod tests {
         );
         assert!(!q[1].is_static && !q[1].player_issued);
         assert!(
-            !std::iter::from_fn(|| w.next_due()).any(|q| q.event.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
+            !std::iter::from_fn(|| w.next_given()).any(|q| q.event.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
         );
     }
 
@@ -4079,7 +4079,7 @@ mod tests {
         c.set_flag(crate::ai::in_way::FLAG_FOLLOW, true);
         w.add_command(o, c);
         w.start_next(o);
-        while w.next_due().is_some() {}
+        while w.next_given().is_some() {}
         w.get(o).unwrap().current.as_ref().unwrap().id
     }
 
@@ -4103,7 +4103,7 @@ mod tests {
         assert_eq!(current(&w, f[0]).id, id);
         assert_eq!(current(&w, f[0]).kind, MOVE_TO_LOCATION);
         assert!(queued(&w, f[0]).is_empty());
-        assert!(w.next_due().is_none());
+        assert!(w.next_given().is_none());
     }
 
     /// 0x006AE00C, 0x006AE048: the retargeted move's goal is the new point.
@@ -4232,7 +4232,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::ZERO);
         let spot = east(&w, f[0]);
         click(&mut w, f[0], spot, true, 0);
-        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_due())
+        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
             .map(|q| (q.event.target, q.event.kind))
             .collect();
         assert!(raised.contains(&(f[0], crate::game::commands::PLAYER_COMMAND_ADDED)));
@@ -4241,7 +4241,7 @@ mod tests {
         let spot = east(&w, f[0]);
         click(&mut w, f[0], spot, true, 0);
         assert!(
-            !std::iter::from_fn(|| w.next_due()).any(|q| q.event.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
+            !std::iter::from_fn(|| w.next_given()).any(|q| q.event.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
         );
     }
 

@@ -479,13 +479,13 @@ pub const AREALOAD_SPECIAL: i32 = 0x28;
 /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0), the area load's step 3: the area's AREALOAD_SPECIAL, 40, or
 /// AREALOADSAVE_SPECIAL, 41, after a saved game's load (`SETNZ` on the saved flag and `ADD ECX, 0x28` at 0x0067F246), handed to
 /// the area's handler (`CCArea::EventHandler` 0x0067F180, CALL at 0x0067F275), which runs the area's script with no switched-off
-/// test (the area's part of `deliver_event`). Its creator is the player's controlled creature (`GetControlledCreature`
+/// test (the area's part of `events::deliver`). Its creator is the player's controlled creature (`GetControlledCreature`
 /// 0x0069D2E0, its id stored at +0x24 by 0x0067F25F), left OBJECT_INVALID (the event's constructor's -1) where no object answers
 /// the controlled id (the `JZ` at 0x0067F255): not the hero where another member is controlled. Only the type (+0x20) and
 /// the creator are written: the event's target field (+0x28) stays the constructor's -1 (0x0069BB06), the area being the
 /// object the event is handed to, not a field of it.
 ///
-/// Left: the exe hands the event to the area's script at once; here it is queued due now, after what the load queued
+/// Left: the exe hands the event to the area's script at once; here it is a queued event due now, after what the load queued
 /// before it (the area's ENTER, step 2's POSTTRANSITION), which the queue delivers first. When it runs against those is
 /// the load steps' sequencing (`GameModeLoading::AreaLoadSteps` 0x006C8EF0), not this function's. Its null-player test
 /// (0x0067F1EC) is never taken: that one caller passes the client's player, which the load always has.

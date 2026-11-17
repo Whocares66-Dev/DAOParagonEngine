@@ -1134,17 +1134,17 @@ mod tests {
     #[test]
     fn add_event_delta_time_0x0064ace0_queues_a_perception_event_that_waits_while_the_world_is_held() {
         let (mut w, _, me, other) = setup(1, Vec3::ZERO);
-        while w.next_due().is_some() {}
+        while w.next_given().is_some() {}
         w.set_held(true);
         send(&mut w, 25, me, other, vec![1]);
-        assert!(w.next_due_to().is_none(), "held: the event waits");
+        assert!(w.next_given_to().is_none(), "held: the event waits");
         w.set_held(false);
         assert_eq!(events(&mut w), [(me, 25, other, vec![1])]);
     }
 
     /// The events due, each as (to, kind, object 0, ints); each one's target field the other.
     fn events(w: &mut World) -> Vec<(u32, i32, u32, Vec<i32>)> {
-        std::iter::from_fn(|| w.next_due_to())
+        std::iter::from_fn(|| w.next_given_to())
             .inspect(|(_, q)| assert_eq!(q.event.target, q.event.objects[0]))
             .map(|(to, q)| (to, q.event.kind, q.event.objects[0], q.event.ints))
             .collect()
@@ -1423,8 +1423,9 @@ mod tests {
             },
             Op::Retn,
         ];
-        let mut handler = Handler(Arc::new(Script::assemble("a_handler", ops)));
-        frame(&mut w, Some(&mut handler));
+        let handler = Handler(Arc::new(Script::assemble("a_handler", ops)));
+        let installed = crate::test_support::install_scripts(&mut w, handler, None);
+        frame(&mut w, Some(&mut installed.scripts()));
         assert_eq!(group(&w, a), 2, "the handler ran");
         let seen = events(&mut w);
         assert!(seen.contains(&(b, APPEAR, a, vec![1, 0, 1, 0])), "{seen:?}");

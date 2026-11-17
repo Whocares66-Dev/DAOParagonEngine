@@ -1079,7 +1079,7 @@ mod tests {
         assert_eq!(moved.floats.first(), Some(&0.0));
         assert_eq!(moved.ints[crate::game::party::follow::MOVE_DELAY], 0);
         assert_eq!(moved.to_saved().data.vectors.len(), 1);
-        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| world.next_due())
+        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| world.next_given())
             .map(|q| (q.event.target, q.event.kind))
             .collect();
         assert!(raised.contains(&(one, crate::game::commands::PLAYER_COMMAND_ADDED)));

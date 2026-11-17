@@ -684,7 +684,13 @@ mod tests {
         let shown = release_effects(&mut world, &mut Bare, &list.release_all(false));
         assert_eq!(shown.len(), 1);
         assert!(!shown[0].1.pause, "handed to its ambient behaviour");
-        assert!(world.has_queued(crate::conversation::AMBIENT_CONTINUE));
+        assert!(
+            world
+                .take_raised_now()
+                .iter()
+                .any(|(_, e)| e.kind == crate::conversation::AMBIENT_CONTINUE),
+            "AMBIENT_CONTINUE is delivered inside the release"
+        );
         assert_eq!(world.release_shown.len(), 1);
         assert!(world.spawn_dead_pending.is_empty());
         assert!(

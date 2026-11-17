@@ -1895,7 +1895,7 @@ mod tests {
             .insert(crate::game::effects::death::SPAWN_DEAD.into(), -1);
         assert_eq!(f.release_look_at(npc, None).unwrap().replay, Some(1));
         let mut told = Vec::new();
-        while let Some((to, q)) = world.next_due_to() {
+        while let Some((to, q)) = world.next_given_to() {
             told.push((to, q.event.kind));
         }
         assert_eq!(told, [(npc, AMBIENT_CONTINUE), (npc, AMBIENT_CONTINUE)]);
@@ -2216,14 +2216,14 @@ mod tests {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         send_ambient_continue(&mut crate::scripting::commands::Functions::new(&mut world), c);
-        let (to, q) = world.next_due_to().expect("the event, due now with no script runner");
+        let (to, q) = world.next_given_to().expect("the event, delivered at once");
         assert_eq!(AMBIENT_CONTINUE, 0x402);
         assert_eq!(
             (to, q.event.kind, q.event.creator, q.event.target),
             (c, AMBIENT_CONTINUE, c, c)
         );
         assert_eq!(q.event.objects, [c]);
-        assert!(world.next_due_to().is_none(), "one event");
+        assert!(world.next_given_to().is_none(), "one event");
     }
 
     /// `AIMaster::DeliverNow` (0x0064AD80, CALL at 0x007F27A4) runs the event before it returns: with a script runner the
@@ -6892,14 +6892,17 @@ mod tests {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let before = world.queue_len();
-        // With no script runner the event is left due now for the dispatcher (`run_event_script`).
+        world.take_raised_now();
+        // A delivery at once (`AIMaster::DeliverNow`, the CALL in 0x007F26F0): made in the call, nothing queued.
         send_ambient_continue(&mut crate::scripting::commands::Functions::new(&mut world), c);
-        assert_eq!(world.queue_len(), before + 1);
+        assert_eq!(world.queue_len(), before);
+        assert_eq!(world.take_raised_now().len(), 1);
         send_ambient_continue(
             &mut crate::scripting::commands::Functions::new(&mut world),
             crate::scripting::value::OBJECT_INVALID,
         );
-        assert_eq!(world.queue_len(), before + 1);
+        assert_eq!(world.queue_len(), before);
+        assert!(world.take_raised_now().is_empty(), "no creature, no event");
     }
 
     /// A bark survives a save with its owner, speaker, conversation and line, and is restored in the exe's order; the manager

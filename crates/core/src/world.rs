@@ -83,10 +83,9 @@ pub struct World {
     /// The scripts' random streams (`Random`, `RandomFloat`; random.rs): process-wide in the exe, so the host hands them
     /// from each world to the next, seeded once at launch ([`Randoms::from_entropy`]).
     pub random: Randoms,
-    /// The events waiting: the order queued, the object each is delivered to, the event, whether the exe queued it
-    /// (against a delivery at once kept here for want of a script runner: `World::push_queued`), and its caller (`CAIEvent` +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0:
+    /// The events waiting: the order queued, the object each is delivered to, the event, and its caller (`CAIEvent` +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0:
     /// the object that queued it, which is not always the event's creator, and which a save writes as field 0x40F9).
-    queue: Vec<(u32, Queued, bool, u32)>,
+    queue: Vec<(u32, Queued, u32)>,
     /// The world held: a script's cutscene (game mode 5) is playing. Its enter (0x00692980) calls 0x005D5540(1) at
     /// 0x00692B17, which pauses the world timer (app+0xD4) and sets app+0x100, then unpauses the animation manager and
     /// the renderer again (0x00692B29, 0x00692B5B); its leave (0x00692450) calls 0x005D5540(0) at 0x006925F5,
@@ -417,11 +416,6 @@ pub struct World {
     /// "Items received" alert, 0x10 no capacity test, 0x400 events at once (DAOLib dev/ITEMS.md). Paragon reads 0x4
     /// alone from here (`Functions::add_item`); 0 outside an add.
     pub(crate) inventory_flags: u32,
-    /// Creatures deactivated at the end of a move that arrived or failed (`commands.rs`), with the
-    /// commands they held then: the commands their COMPLETE handler queues are dropped after it
-    /// runs (events::dispatch), as the exe's deactivation, which follows the handler, clears them.
-    /// The value: the command's type and status, as its COMPLETE carries them.
-    pub(crate) deactivated_at_end: HashMap<u32, (i32, i32)>,
     /// The objects a command ended on since the host last looked (the shared end, 0x00746900, which resumes the look-at:
     /// `CCCreature::ResumeLookAt` 0x006A0040, DAOLib dev/ANIMATION.md); the look-at's side drains it.
     pub commands_ended: Vec<u32>,
@@ -448,9 +442,6 @@ pub struct World {
     /// visual off the creature (`RemoveMatchingEffects` by the ability and its `ConjureVFX`, 0x00746C29), which the world
     /// cannot name without the ability's row; a use that ends in success keeps it to the end of its own time.
     pub failed_uses: Vec<(u32, i32)>,
-    /// The ends whose COMMAND_COMPLETE the exe runs at once, inside the end, before the creature's records are reset
-    /// (`World::end_command`): each waits here for the event's delivery (`World::finish_end`).
-    pub(crate) held_ends: Vec<(u32, crate::game::commands::CommandData)>,
     /// The same ends, for the idle countdown's restart (`EndShared` 0x00746900 -> `ResetTwitchCountdown` 0x006A59D0); the
     /// idle twitch drains it.
     pub twitch_resets: Vec<u32>,
@@ -497,12 +488,15 @@ pub struct World {
     pub statues: Vec<(u32, bool)>,
     /// The animation requests queued on objects (`CCObject` +0x168 and +0x178), by object.
     pub animation_requests: std::collections::HashMap<u32, crate::animation::play::Requests>,
-    /// Use-ability commands queued on a creature (the creature, the ability) whose modal check is still to run:
-    /// `CCObject::QueueCommand` (0x0073CD10) ends a type-25 command's queueing with the stats' modal check
-    /// 0x0071DEE0(0, ability, 0) (0x0073CEF3), which switches off the creature's modal abilities of the same
-    /// `Condition_Group` (modal.rs). It runs scripts, so it is run where scripts are at hand: at once after a script's
-    /// `AddCommand`, else at the next `events::dispatch`.
-    pub(crate) queued_abilities: Vec<(u32, i32)>,
+    /// The script machine the world's own calls run events with ([`crate::scripting::delivery::ScriptHost`]); none in a
+    /// world that has no scripts.
+    pub(crate) script_host: Option<crate::scripting::delivery::InstalledScriptHost>,
+    /// What the deliveries at once made through `script_host` ran and printed, until the host takes it
+    /// ([`World::take_delivered_now`]).
+    pub(crate) delivered_now: crate::scripting::events::Dispatched,
+    /// Every delivery at once as it was raised (the object, the event with its own script), for a test to read.
+    #[cfg(test)]
+    pub(crate) raised_now: Vec<(u32, Queued)>,
     /// Visual effects applied instant (`ApplyEffectVisualEffect` with EFFECT_DURATION_TYPE_INSTANT,
     /// an impact): never kept on their target, so handed here for the host to play once: the
     /// target and the effect. The host takes them.
@@ -669,14 +663,12 @@ impl Default for World {
             area_cursor: 0,
             module_name: String::new(),
             inventory_flags: 0,
-            deactivated_at_end: HashMap::new(),
             commands_ended: Vec::new(),
             walk_drops: Vec::new(),
             path_clears: Vec::new(),
             hard_stops: Vec::new(),
             movement_path_setups: Vec::new(),
             failed_uses: Vec::new(),
-            held_ends: Vec::new(),
             twitch_resets: Vec::new(),
             look_at_asked: Vec::new(),
             look_at_switches: Vec::new(),
@@ -688,7 +680,10 @@ impl Default for World {
             sync_effects_removed: Vec::new(),
             statues: Vec::new(),
             animation_requests: std::collections::HashMap::new(),
-            queued_abilities: Vec::new(),
+            script_host: None,
+            delivered_now: crate::scripting::events::Dispatched::default(),
+            #[cfg(test)]
+            raised_now: Vec::new(),
             instant_visuals: Vec::new(),
             vfx_places: Vec::new(),
             sound_set_loads: Vec::new(),

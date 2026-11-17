@@ -724,8 +724,7 @@ impl World {
     }
 
     /// `WorldMap::RaisePreTransitionEvent` 0x00700830: `EVENT_TYPE_WORLDMAP_PRETRANSITION` (92, 0x0070088F) to the module,
-    /// delivered at once (`AIMaster::DeliverNow` 0x0064AD80 at 0x007008AE: [`Functions::raise_pre_transition_event`]; here,
-    /// with no script runner, left on the queue due now). Only the
+    /// delivered at once (`AIMaster::DeliverNow` 0x0064AD80 at 0x007008AE: [`Functions::raise_pre_transition_event`]). Only the
     /// target is stored (+0x28, the module's id, 0x00700896): the creator stays the constructor's invalid object
     /// (0x0069BAC0), which the module's script reads as GetEventCreator. No arguments.
     pub fn raise_pre_transition_event(&mut self) {
@@ -795,8 +794,9 @@ impl World {
     /// with the world map the loading screen (the caller says so), `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) goes to the module with
     /// no arguments, at once: `WorldMap::RaisePostTransitionEvent` 0x007008D0 hands it to the module's handler itself (the CALL at
     /// 0x00700973), with no queue. So it is raised on an encounter's area load too, and on the destination's. The host calls it
-    /// before the area's AREALOAD_SPECIAL (step 3); with no script runner in the load's steps it is left on the queue due now, a
-    /// delivery at once and not a queued event (`World::queue`), which the loading mode's frame delivers.
+    /// before the area's AREALOAD_SPECIAL (step 3). Left: here it is a queued event due now, behind what the load
+    /// queued before it, which the loading mode's drain delivers; when it runs against the load's other events is the load
+    /// steps' sequencing (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, each step with its own drain), not this function's.
     pub fn world_map_area_load(&mut self) {
         if !self.interface.world_map.travelling {
             return;
@@ -850,7 +850,7 @@ impl Functions<'_> {
     /// [`World::world_map_travel`] with the caller's script runner: BEGIN_TRAVEL (91) is delivered at once, the module's
     /// script run inside the call (`AIMaster::DeliverNow` 0x0064AD80, the CALL at 0x00700812 in
     /// `WorldMap::RaiseBeginTravelEvent` 0x007006F0), so the travel it starts is under way before the message's handler
-    /// returns, with the world map up and the game paused under it. With no runner the event is left on the queue, due now.
+    /// returns, with the world map up and the game paused under it.
     pub fn world_map_travel(&mut self, source_area: &str, index: usize) -> bool {
         let Some(event) = self.world.begin_travel_event(source_area, index) else {
             return false;
@@ -882,7 +882,7 @@ impl Functions<'_> {
 
     /// [`World::world_map_closed`] with the caller's script runner: WORLD_MAP_CLOSED (75) is delivered at once, the
     /// module's script run inside the call (`AIMaster::DeliverNow` 0x0064AD80, the CALL at 0x007006C6 in
-    /// `WorldMap::HandleMessage_WorldMapClosedMessage` 0x00700610). With no runner it is left on the queue, due now.
+    /// `WorldMap::HandleMessage_WorldMapClosedMessage` 0x00700610).
     pub fn world_map_closed(&mut self, kind: i32) {
         let event = self.world.world_map_closed_event(kind);
         let module = self.world.module();
@@ -1245,7 +1245,7 @@ mod tests {
         w.take_due_events_for_test();
         w.set_held(true);
         w.raise_pre_transition_event();
-        let (to, q) = w.next_due_to().expect("delivered while held");
+        let (to, q) = w.next_given_to().expect("delivered while held");
         assert_eq!((to, q.event.kind), (w.module(), PRE_TRANSITION));
         assert_eq!(q.at, w.now);
     }
@@ -1347,7 +1347,7 @@ mod tests {
         w.take_due_events_for_test();
         w.set_held(true);
         assert!(w.world_map_travel("camp", index));
-        let (to, q) = w.next_due_to().expect("delivered while held");
+        let (to, q) = w.next_given_to().expect("delivered while held");
         assert_eq!((to, q.event.kind), (w.module(), BEGIN_TRAVEL));
         assert_eq!(q.at, w.now);
     }
@@ -2557,10 +2557,10 @@ mod tests {
             event: later,
             script: None,
         });
-        let first = w.next_due_to().expect("due now");
+        let first = w.next_given_to().expect("due now");
         assert_eq!((first.0, first.1.event.kind), (module, POST_TRANSITION));
         assert_eq!(first.1.at, 7.0);
-        assert_eq!(w.next_due_to().map(|(_, q)| q.event.kind), Some(40));
+        assert_eq!(w.next_given_to().map(|(_, q)| q.event.kind), Some(40));
     }
 
     /// The caller's gate (`IsTravelInProgress` 0x006FFB20, `JZ` at 0x006C8FDD): with no travel in progress nothing is raised.
@@ -2597,10 +2597,14 @@ mod tests {
         w.set_world_map_load_screen(true);
         assert!(w.world_map_holds(39));
         assert!(!w.world_map_load_waits(), "PRELOADEXIT still to run");
-        assert_eq!(w.next_due().map(|q| q.event.kind), Some(38), "PRELOADEXIT is not held");
+        assert_eq!(
+            w.next_given().map(|q| q.event.kind),
+            Some(38),
+            "PRELOADEXIT is not held"
+        );
         assert!(w.world_map_load_waits(), "step 7");
         w.interface.world_map.step_pause = None;
-        assert!(w.next_due().is_none(), "POSTLOADEXIT waits");
+        assert!(w.next_given().is_none(), "POSTLOADEXIT waits");
         assert!(w.has_queued(39));
         assert_eq!(
             w.interface.world_map.step_pause,
@@ -2609,7 +2613,7 @@ mod tests {
         );
         // The screen goes (the load's screen no longer the map): the load goes on whatever the last answer was.
         w.set_world_map_load_screen(false);
-        assert_eq!(w.next_due().map(|q| q.event.kind), Some(39));
+        assert_eq!(w.next_given().map(|q| q.event.kind), Some(39));
         assert!(w.interface.world_map.animating);
         assert_eq!(
             w.interface.world_map.step_pause,
@@ -2915,7 +2919,7 @@ mod tests {
         w.take_due_events_for_test();
         w.set_held(true);
         w.world_map_closed(1);
-        let (to, q) = w.next_due_to().expect("delivered while held");
+        let (to, q) = w.next_given_to().expect("delivered while held");
         assert_eq!((to, q.event.kind), (w.module(), WORLD_MAP_CLOSED));
         assert_eq!(q.at, w.now);
     }

@@ -152,11 +152,13 @@ mod tests {
                 Op::Retn,
             ],
         );
-        let mut scripts = Table(
+        let scripts = Table(
             [("creature_core".to_owned(), Arc::new(creature_core))]
                 .into_iter()
                 .collect(),
         );
+        let installed = crate::test_support::install_scripts(&mut world, scripts, None);
+        let mut scripts = installed.scripts();
         let mut spawn = EventData::new(3);
         spawn.target = creature;
         world.queue(Queued {
@@ -173,7 +175,8 @@ mod tests {
         world.complete(creature, 1);
         // Its end at the next step's head runs COMMAND_COMPLETE (36) at once: the script ran again and queued two more.
         world.step += 1;
-        let done = crate::scripting::events::end_finished_commands(&mut world, Some(&mut scripts), None);
+        crate::scripting::events::end_finished_commands(&mut world);
+        let done = world.take_delivered_now();
         assert_eq!(done.ran[0].2, 36);
         assert_eq!(done.log, ["3", "14"]);
         let next = world.start_next(creature).unwrap();

@@ -322,7 +322,8 @@ fn statue_block_with(
 /// host's command step follows.
 pub fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
     crate::game::creature_update::heartbeat(f.world, id, frame.frame_ms);
-    crate::scripting::events::end_finished_command(f.world, f.scripts.as_deref_mut(), f.data, id, done);
+    crate::scripting::events::end_finished_command(f.world, id);
+    done.absorb(f.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
 }
 
 /// The update of an object of level 0 that is no creature, at its turn: a placeable's (`CCPlaceable::Update` 0x0074DA40: its
@@ -363,7 +364,8 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
         // A trigger's update has no effects holder call (`CCTrigger::Update` 0x00798DB0: `ObjectTimer`, `StepCommands`).
         _ => {}
     }
-    crate::scripting::events::end_finished_command(f.world, f.scripts.as_deref_mut(), f.data, id, done);
+    crate::scripting::events::end_finished_command(f.world, id);
+    done.absorb(f.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
 }
 
 /// What `CSAreaList::UpdateStep` (0x006FA700) does of the area step, called by `CCModule::UpdateAreaList` at the end of

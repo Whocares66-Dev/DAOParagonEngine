@@ -179,7 +179,6 @@ fn a_save_writes_the_queue_in_its_order() {
 /// `AIMaster::UpdateObjects` 0x0064B010, which a mode that does not run the world never calls, 0x00641FA8): an event
 /// the engine queues with no delay, a creature's SPAWN among them, waits in a frame that does not drain.
 #[test]
-#[ignore = "closed by the reshape: with one owner of run-this-event-now, an engine event queued for now is the exe's queued entry and no frame that does not drain makes it"]
 fn an_engine_event_queued_for_now_waits_in_a_frame_that_does_not_drain() {
     let mut w = World::default();
     let hero = w.hero();
@@ -198,7 +197,6 @@ fn an_engine_event_queued_for_now_waits_in_a_frame_that_does_not_drain() {
 /// The bridge's second limit (`AIMaster::Load` 0x0064AAD0 appends each saved event to the list; every saved event is
 /// one the exe queued): a restored event already due waits in a frame that does not drain.
 #[test]
-#[ignore = "closed by the reshape: a restored event is the exe's queued entry whatever its time"]
 fn a_restored_events_due_time_does_not_make_it_a_delivery_at_once() {
     let mut w = World::default();
     let hero = w.hero();
@@ -225,7 +223,6 @@ fn a_restored_events_due_time_does_not_make_it_a_delivery_at_once() {
 /// switch's event 60 at 0x00641F72): a delivery at once has been made when the call that raised it returns, in every
 /// mode, so none is left on the queue for a later frame.
 #[test]
-#[ignore = "closed by the reshape: the switch's event 60 runs inside the switch through the one owner of run-this-event-now"]
 fn a_delivery_at_once_is_made_inside_the_call_that_raises_it() {
     for mode in [GameMode::Dead, GameMode::Movie, GameMode::PartyPicker] {
         let mut w = World::default();
@@ -271,19 +268,47 @@ fn a_load_keeps_the_saved_events_by_their_id_in_the_files_order() {
     assert_eq!((kinds[0], kinds[2]), (100, 101), "the file's order");
 }
 
-/// The bridge's fourth limit (`CCObject::QueueCommand` 0x0073CD10: `CheckModalAbilities` is called inside the queueing,
-/// the CALL at 0x0073CEF3, with no test of the pause or of the stopped clocks): a use-ability command a host path queued
-/// with no scripts at hand has its modal check owed, and the exe has made it by the time the call returns, in a pause as
-/// in any frame. Ours makes it at the head of the next dispatch, so a paused frame's dispatch must make it.
+/// `CCObject::QueueCommand` (0x0073CD10) makes its modal check inside the queueing (`CheckModalAbilities`, the CALL at
+/// 0x0073CEF3, for a creature given a command of type 0x19) with no test of the pause or of the stopped clocks: a
+/// use-ability command queued while the game is paused has asked off the mode of its condition group
+/// (`SwitchModalAbilityOff` 0x006B9970 runs COMMAND_PENDING on the creature's script) when the call returns.
 #[test]
-#[ignore = "closed by the reshape: the modal check a queued use-ability command owes is made inside the queueing by the one owner of run-this-now; today a frame that does not drain leaves it owed"]
 fn a_queued_abilitys_modal_check_is_made_in_a_paused_frame() {
+    /// Fixture: the ability ordered and the mode in force, two rows of abi_base.
+    const ORDERED: i32 = 1;
+    const MODE: i32 = 2;
+    /// Fixture: both rows in one condition group.
+    static ABILITIES: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(crate::TABLE_ABILITIES, "Condition_Group", crate::test_support::ANY, 7)],
+        ..crate::test_support::Tables::NONE
+    };
+    /// The scripts asked for by name, none of them there.
+    struct Asked(Vec<String>);
+    impl Scripts for Asked {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.push(name.to_owned());
+            None
+        }
+    }
     let mut w = World::default();
     let hero = w.hero();
+    let asked = crate::test_support::install_scripts(&mut w, Asked(Vec::new()), Some(&ABILITIES));
+    let o = w.get_mut(hero).unwrap();
+    o.script = "hero_core".into();
+    o.creature.modal.push(MODE);
     w.set_paused(true);
-    w.queued_abilities.push((hero, 1));
-    dispatch_budgeted(&mut w, &mut NoScripts, None);
-    assert!(w.queued_abilities.is_empty(), "the check owed is made in the pause");
+    asked.inner().0.clear();
+    let order = crate::game::commands::CommandData {
+        kind: crate::game::commands::USE_ABILITY,
+        ints: vec![ORDERED],
+        ..Default::default()
+    };
+    assert!(w.add_command(hero, order));
+    assert_eq!(
+        asked.inner().0,
+        ["hero_core"],
+        "the creature's script is run for the mode's switch-off inside the queueing, in the pause"
+    );
 }
 
 /// More than this many events queued and the drain has no budget (`UpdateState::s_unboundedQueueLength`, compared at

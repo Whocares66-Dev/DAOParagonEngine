@@ -38,10 +38,6 @@ impl Functions<'_> {
         let added = self.world.object(object).is_some()
             && c.kind != 0
             && crate::game::commands::queue::queue_command(self, object, c, behaviour, front);
-        if added {
-            // QueueCommand's modal check runs at once, inside the add (0x0073CEF3).
-            self.run_queued_ability_checks();
-        }
         m.push(Value::Int(added.into()));
         Ok(())
     }

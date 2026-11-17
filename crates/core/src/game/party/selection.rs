@@ -662,9 +662,9 @@ mod tests {
         assert!(crate::scripting::events::queue_exit_of_removed(&mut w, a, area));
     }
 
-    /// The ON_SELECT events waiting (with no script runner `RunEventScript` leaves them queued, due now).
+    /// The ON_SELECT events given (`RunEventScript` delivers each at once).
     fn on_selects(w: &World) -> Vec<crate::scripting::events::EventData> {
-        w.pending_events()
+        w.given_events()
             .into_iter()
             .filter(|(_, q)| q.event.kind == ON_SELECT)
             .map(|(_, q)| q.event.clone())
@@ -681,6 +681,7 @@ mod tests {
         /// Fixture: an id no object has.
         const GONE: u32 = 0x7FFF_0000;
         w.truncate_queue(0);
+        w.take_raised_now();
         for o in [a, b, GONE] {
             for add in [false, true] {
                 select(&mut Functions::new(&mut w), o, add);
@@ -719,6 +720,7 @@ mod tests {
     fn select_0x00639e50_on_select_names_the_creature_creator_and_target_with_no_data() {
         let (mut w, _, a, _) = hero_a_b();
         w.truncate_queue(0);
+        w.take_raised_now();
         select(&mut Functions::new(&mut w), a, false);
         let events = on_selects(&w);
         assert_eq!(events.len(), 1);
@@ -740,6 +742,7 @@ mod tests {
             true
         ));
         w.truncate_queue(0);
+        w.take_raised_now();
         assert!(handle_message_select_party_member_under_cursor_message(
             &mut Functions::new(&mut w),
             a,
@@ -758,6 +761,7 @@ mod tests {
     fn select_party_member_under_cursor_0x0070c0b0_byte_1_appends_then_takes_out() {
         let (mut w, hero, a, _) = hero_a_b();
         w.truncate_queue(0);
+        w.take_raised_now();
         assert!(handle_message_select_party_member_under_cursor_message(
             &mut Functions::new(&mut w),
             a,
@@ -782,6 +786,7 @@ mod tests {
         let (mut w, hero, a, _) = hero_a_b();
         w.get_mut(a).unwrap().state.insert("controllable", 0);
         w.truncate_queue(0);
+        w.take_raised_now();
         for add in [false, true] {
             assert!(handle_message_select_party_member_under_cursor_message(
                 &mut Functions::new(&mut w),
@@ -800,6 +805,7 @@ mod tests {
         let (mut w, hero, _, _) = hero_a_b();
         assert_eq!(w.party_state.selection, [hero]);
         w.truncate_queue(0);
+        w.take_raised_now();
         select(&mut Functions::new(&mut w), hero, false);
         assert_eq!(selection(&w), [hero]);
         assert!(on_selects(&w).is_empty());
@@ -811,6 +817,7 @@ mod tests {
     fn select_0x00639e50_shift_appends_control_kept() {
         let (mut w, hero, a, b) = hero_a_b();
         w.truncate_queue(0);
+        w.take_raised_now();
         select(&mut Functions::new(&mut w), b, true);
         select(&mut Functions::new(&mut w), a, true);
         assert_eq!(selection(&w), [hero, b, a]);
@@ -824,6 +831,7 @@ mod tests {
     fn select_0x00639e50_shift_on_the_only_one_selected_does_nothing() {
         let (mut w, hero, _, _) = hero_a_b();
         w.truncate_queue(0);
+        w.take_raised_now();
         select(&mut Functions::new(&mut w), hero, true);
         assert_eq!(selection(&w), [hero]);
         assert_eq!(controlled(&w), hero);
@@ -856,6 +864,7 @@ mod tests {
         let (mut w, hero, a, _) = hero_a_b();
         w.set_dead_for_test(a, true);
         w.truncate_queue(0);
+        w.take_raised_now();
         let mut cam = crate::camera::CameraController::default();
         assert!(!select(&mut Functions::new(&mut w), a, false));
         cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
@@ -871,6 +880,7 @@ mod tests {
     fn center_on_object_under_cursor_0x0070c100_the_selection_already_made_is_handled_and_snaps() {
         let (mut w, hero, _, _) = hero_a_b();
         w.truncate_queue(0);
+        w.take_raised_now();
         let mut cam = crate::camera::CameraController::default();
         assert!(select(&mut Functions::new(&mut w), hero, false));
         cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
@@ -906,6 +916,7 @@ mod tests {
         /// Fixture: an id no object has.
         const GONE: u32 = 0x7FFF_0000;
         w.truncate_queue(0);
+        w.take_raised_now();
         for o in [a, GONE] {
             let mut cam = crate::camera::CameraController::default();
             assert!(!select(&mut Functions::new(&mut w), o, false));
@@ -922,6 +933,7 @@ mod tests {
     fn center_on_object_0x0070c140_the_selection_already_made_is_handled_and_snaps() {
         let (mut w, hero, _, _) = hero_a_b();
         w.truncate_queue(0);
+        w.take_raised_now();
         let mut cam = crate::camera::CameraController::default();
         assert!(select(&mut Functions::new(&mut w), hero, false));
         cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
@@ -955,6 +967,7 @@ mod tests {
             true
         ));
         w.truncate_queue(0);
+        w.take_raised_now();
         select(&mut Functions::new(&mut w), a, false);
         assert_eq!(selection(&w), [a]);
         let events = on_selects(&w);
@@ -992,6 +1005,7 @@ mod tests {
             true
         ));
         w.truncate_queue(0);
+        w.take_raised_now();
         select_slot(&mut w, 2, false);
         assert_eq!(selection(&w), [b]);
         assert_eq!(controlled(&w), b);
@@ -1005,6 +1019,7 @@ mod tests {
     fn select_party_member_index_message_0x00639fb0_add_appends_the_slots_member() {
         let (mut w, hero, a, _) = hero_a_b();
         w.truncate_queue(0);
+        w.take_raised_now();
         select_slot(&mut w, 1, true);
         assert_eq!(selection(&w), [hero, a]);
         assert_eq!(controlled(&w), hero);
@@ -1046,6 +1061,7 @@ mod tests {
     fn select_party_member_index_message_0x00639fb0_a_slot_past_the_bar_selects_no_one() {
         let (mut w, hero, a, _) = hero_a_b();
         w.truncate_queue(0);
+        w.take_raised_now();
         for add in [false, true] {
             select_slot(&mut w, 3, add);
             assert_eq!(selection(&w), [hero]);
@@ -1279,7 +1295,7 @@ mod tests {
         assert_eq!(w.get(a).unwrap().state.get("ai_level"), Some(&4));
         assert_eq!(w.get(hero).unwrap().state.get("ai_level"), Some(&3));
         assert_eq!(w.get(hero).unwrap().commands.len(), 1);
-        let (to, q) = w.next_due_to().unwrap();
+        let (to, q) = w.next_given_to().unwrap();
         assert_eq!(
             (to, q.event.kind, q.event.creator, q.event.target),
             (a, ON_SELECT, a, a)
@@ -1291,7 +1307,7 @@ mod tests {
         // SetPrimaryControlled: no ON_SELECT.
         call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(b)]);
         assert_eq!(controlled(&w), b);
-        assert!(w.next_due_to().is_none());
+        assert!(w.next_given_to().is_none());
         // Shift adds without moving control; IsControlled answers for every one selected.
         select(&mut crate::scripting::commands::Functions::new(&mut w), hero, true);
         assert_eq!(selection(&w), [b, hero]);
@@ -1975,11 +1991,11 @@ mod party_tests {
         crate::test_support::set_health(&mut w, hero, 0.0);
         let module = w.module();
         crate::game::party::player::raise_entry_events(&mut w, hero);
-        assert!(w.next_due_to().is_some(), "with the module: ENTER");
-        while w.next_due_to().is_some() {}
+        assert!(w.next_given_to().is_some(), "with the module: ENTER");
+        while w.next_given_to().is_some() {}
         w.destroy(module);
         crate::game::party::player::raise_entry_events(&mut w, hero);
-        assert!(w.next_due_to().is_none(), "no module, no DEATH");
+        assert!(w.next_given_to().is_none(), "no module, no DEATH");
     }
 
     /// `CCCreature::IsControlled` (0x006A7D30), the term `CanGlow` ORs in: the creature's id equals the one controlled creature's

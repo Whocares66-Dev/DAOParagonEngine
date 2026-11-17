@@ -2625,12 +2625,13 @@ mod tests {
             true
         ));
         w.truncate_queue(0);
+        w.take_raised_now();
         (w, caster, friend)
     }
 
-    /// The ON_SELECT events waiting (with no script runner `RunEventScript` leaves them queued).
+    /// The ON_SELECT events given (`RunEventScript` delivers each at once).
     fn on_selects(w: &World) -> Vec<(u32, u32)> {
-        w.pending_events()
+        w.given_events()
             .into_iter()
             .filter(|(_, q)| q.event.kind == crate::game::party::selection::ON_SELECT)
             .map(|(_, q)| (q.event.creator, q.event.target))
@@ -2698,6 +2699,7 @@ mod tests {
             true
         ));
         w.truncate_queue(0);
+        w.take_raised_now();
         assert!(gui_order(&mut w, true, Some(caster)));
         assert_eq!(crate::game::party::selection::selection(&w), [caster]);
         assert!(on_selects(&w).is_empty());

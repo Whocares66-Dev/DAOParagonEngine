@@ -171,15 +171,17 @@ pub fn item_restriction_answer(f: &mut Functions<'_>, creature: u32, item: u32, 
         .data
         .and_then(|d| d.m2da_string(ITEM_PROPERTIES, "ConditionScript", property, ""))
         .unwrap_or_default();
-    // With no script runner nothing can run (the core's tests ask with none); `deliver` would report it.
+    let mut e = EventData::new(EVENT_RESTRICTION);
+    e.creator = creature;
+    e.objects = vec![item, creature];
+    e.ints = vec![property];
     if f.scripts.is_some() {
-        let mut e = EventData::new(EVENT_RESTRICTION);
-        e.creator = creature;
-        e.objects = vec![item, creature];
-        e.ints = vec![property];
         if let Err(error) = f.deliver(creature, e, &script) {
             f.log.push(format!("an item's restriction: {error}"));
         }
+    } else if !script.is_empty() {
+        // No script machine in this call's hands: the world's own runs the row's script, inside this call.
+        f.world.deliver_now(creature, e, Some(script));
     }
     f.world
         .get(creature)

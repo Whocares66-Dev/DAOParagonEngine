@@ -353,31 +353,18 @@ impl Functions<'_> {
         }
     }
 
-    /// QueueCommand's modal check for the use-ability commands queued since it last ran (World::queued_abilities).
-    pub(crate) fn run_queued_ability_checks(&mut self) {
-        while !self.world.queued_abilities.is_empty() {
-            let (creature, ability) = self.world.queued_abilities.remove(0);
+    /// `CCObject::QueueCommand`'s modal check (0x0073CD10: `CCCreatureStats::CheckModalAbilities(0, ability, 0)`, the
+    /// CALL at 0x0073CEF3, for a creature given a command of type 0x19), made inside the queueing, once the command is
+    /// on the list; the function asks neither the pause nor the stopped clocks. With no tables and no scripts in this
+    /// call's hands, the world's installed machine makes it ([`crate::world::World::with_script_host`]).
+    pub(crate) fn queued_ability_check(&mut self, creature: u32, ability: i32) {
+        if self.scripts.is_some() || self.data.is_some() {
             self.check_modal_abilities(creature, false, ability, false);
+        } else {
+            self.world
+                .with_script_host(|f| f.check_modal_abilities(creature, false, ability, false));
         }
     }
-}
-
-/// QueueCommand's modal check for the use-ability commands queued by a path with no scripts at hand (`add_command`: the
-/// saves' and the performers' own), run with the scripts at hand: `events::dispatch` runs it first. The exe runs it inside
-/// the queueing, at once ([`queue_player_command_now`] does for the host's orders).
-pub(crate) fn run_queued_ability_checks(
-    world: &mut crate::world::World,
-    scripts: &mut dyn crate::scripting::events::Scripts,
-    data: Option<&dyn crate::world::game::Data>,
-) -> Vec<String> {
-    if world.queued_abilities.is_empty() {
-        return Vec::new();
-    }
-    let mut f = Functions::new(world);
-    f.scripts = Some(scripts);
-    f.data = data;
-    f.run_queued_ability_checks();
-    f.log
 }
 
 /// The host's player order queued as `queue_player_command` does, with QueueCommand's modal check run at once inside the
@@ -394,7 +381,6 @@ pub fn queue_player_command_now(
     f.scripts = Some(scripts);
     f.data = data;
     let queued = crate::game::commands::queue::queue_player_command(&mut f, object, command, false);
-    f.run_queued_ability_checks();
     (queued, f.log)
 }
 
@@ -659,15 +645,14 @@ mod tests {
     #[test]
     fn a_queued_use_switches_off_the_modes_of_its_condition_group() {
         // QueueCommand's check 0x0071DEE0(0, ability, 0): the bear's group (17007) is the spider's, so the spider goes
-        // off; the mode of no group stays. The host's order has it at the next dispatch.
-        let (mut world, mut scripts, c) = scene(&[SPIDER, OTHER]);
+        // off; the mode of no group stays. The check is made inside the queueing (the CALL at 0x0073CEF3), by the
+        // world's own script machine where the add is handed none.
+        let (mut world, scripts, c) = scene(&[SPIDER, OTHER]);
+        crate::test_support::install_scripts(&mut world, scripts, Some(&Rows));
         world.add_command(c, use_ability(BEAR, c));
-        crate::scripting::events::dispatch(&mut world, &mut scripts, Some(&Rows));
         assert_eq!(modes(&world, c), [OTHER]);
-        assert!(world.queued_abilities.is_empty());
         // An ability of no group switches nothing off.
         world.add_command(c, use_ability(PLAIN, c));
-        crate::scripting::events::dispatch(&mut world, &mut scripts, Some(&Rows));
         assert_eq!(modes(&world, c), [OTHER]);
     }
 
@@ -1019,7 +1004,6 @@ mod tests {
         let (queued, log) = queue_player_command_now(&mut world, &mut scripts, Some(&Rows), c, use_ability(BEAR, c));
         assert!(queued && log.is_empty(), "{log:?}");
         assert_eq!(modes(&world, c), [OTHER]);
-        assert!(world.queued_abilities.is_empty());
     }
 
     #[test]

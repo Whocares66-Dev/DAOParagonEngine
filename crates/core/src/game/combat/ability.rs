@@ -1028,8 +1028,7 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, record: Option<&C
 /// `EventHandler` called with event 10 inside the sub-action (`CALL` at 0x007A77B6), so it comes before anything already
 /// queued; then, the record's item still there (`GetItemById` 0x007A77DC, 0x007A77E5), the caster's place on its stack is
 /// let go (0x007A77F1). Any other is queued with no delay (`AIMaster::AddEventDeltaTime`, 0x007A781A) and its item let go at
-/// the use's end. A world driven with no script runner (the core's tests) has the at-once impact delivered by the
-/// dispatcher, due now, as [`Functions::run_event_script`] does.
+/// the use's end. The at-once impact is [`Functions::run_event_script`]'s.
 pub fn cast_impact(f: &mut Functions<'_>, caster: u32) {
     let record = f.world.get(caster).map_or(CastRecord::RESET, |o| o.creature.cast);
     let item_ability = f
@@ -2740,7 +2739,7 @@ mod tests {
         // Its sub-actions done, it ends at the next step (StepCommands' head, 0x0073D320).
         assert!(world.next_due_to().is_none());
         world.advance_step();
-        let (_, q) = world.next_due_to().unwrap();
+        let (_, q) = world.next_given_to().unwrap();
         assert_eq!(q.event.kind, COMMAND_COMPLETE);
         assert_eq!(q.event.ints, [USE_ABILITY, 1, ARCANE_BOLT]);
     }

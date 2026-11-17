@@ -81,6 +81,14 @@ pub struct Dispatched {
     pub log: Vec<String>,
 }
 
+impl Dispatched {
+    /// `later`'s runs and lines put behind this one's.
+    pub fn absorb(&mut self, mut later: Dispatched) {
+        self.ran.append(&mut later.ran);
+        self.log.append(&mut later.log);
+    }
+}
+
 /// Runs a script for `target` with `event` as its current event, through `functions` (whose
 /// world it changes); nested runs (`HandleEvent`) come back through here.
 pub fn run_event(
@@ -184,9 +192,9 @@ const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 /// own world update) or with more than 500 queued, nor in a world whose frame the host does not run (a test).
 ///
 /// The drain is made only where the exe's frame makes it ([`frame_drains`]): every queued event waits while the world
-/// clocks are stopped or the mode does not run the world. A delivery at once (`AIMaster::DeliverNow` 0x0064AD80) is
-/// not part of the drain in the exe and asks neither: one left on the queue by a caller with no script runner is
-/// made in such a frame all the same ([`deliveries_at_once`]).
+/// clocks are stopped or the mode does not run the world, and such a frame delivers nothing from the queue. A delivery
+/// at once (`AIMaster::DeliverNow` 0x0064AD80) is not part of the drain and never on the queue ([`World::deliver_now`]);
+/// what the deliveries at once since the last call ran and printed is handed back with this call's own.
 pub fn dispatch_budgeted(
     world: &mut World,
     scripts: &mut dyn Scripts,
@@ -195,7 +203,7 @@ pub fn dispatch_budgeted(
     let mode = world.game_mode_controller.mode();
     let stopped = world.interface.animation_pause.clocks_are_stopped();
     if !frame_drains(mode, stopped, world.world_held()) {
-        return deliveries_at_once(world, scripts, data);
+        return world.take_delivered_now();
     }
     // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call and character creation's are unbudgeted); 0x0064AE4A
     // `CMP EAX, [0x00C0137C]; JBE` (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 + 1000`.
@@ -209,28 +217,11 @@ pub fn dispatch_budgeted(
             BUDGET_BASE_US + BUDGET_US_PER_STEP * (n / EVENTS_PER_BUDGET_STEP) as i64,
         )
     });
-    dispatch_within(world, scripts, data, budget)
-}
-
-/// The deliveries at once a frame that does not drain still makes: `AIMaster::DeliverNow` (0x0064AD80) runs its event
-/// through `ProcessEvent` (0x0064A8C0) inside the call that raised it (the tutorial control's `SendEvent` 0x00693290,
-/// `QueueCommand`'s PLAYER_COMMAND_ADDED at 0x0073CDD1), paused or not. Here such an event is on the queue where its
-/// caller had no script runner ([`World::take_delivery_at_once`]), and this runs each one, and what it raises at
-/// once in turn; an event queued through `AddEventDeltaTime` stays for a frame that drains. A bridge until the
-/// frame's spine gives the delivery at once its one owner (#350).
-fn deliveries_at_once(
-    world: &mut World,
-    scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
-) -> Dispatched {
-    let mut done = Dispatched::default();
-    // Bounded as the drain is, so a script that signals itself at once each time cannot hold the frame.
-    for _ in 0..MOST_EVENTS_A_DISPATCH {
-        let Some((target, queued)) = world.take_delivery_at_once() else {
-            break;
-        };
-        deliver(world, scripts, data, &mut done, target, queued);
-    }
+    let mut done = world.take_delivered_now();
+    let drained = dispatch_within(world, scripts, data, budget);
+    done.absorb(drained);
+    let made_meanwhile = world.take_delivered_now();
+    done.absorb(made_meanwhile);
     done
 }
 
@@ -262,10 +253,6 @@ fn dispatch_within(
     budget: Option<(i64, i64)>,
 ) -> Dispatched {
     let mut done = Dispatched::default();
-    // QueueCommand's modal check for the use-ability commands the host queued (modal.rs).
-    done.log.extend(crate::game::combat::modal::run_queued_ability_checks(
-        world, scripts, data,
-    ));
     // Bounded, so a script that signals itself each time cannot hold the frame.
     for taken in 0..MOST_EVENTS_A_DISPATCH {
         // 0x0064AEA0-0x0064AEA9: no test for the first event (BL) or an unbounded drain; 0x0064AEAB `CALL Clock::Microseconds`,
@@ -329,52 +316,29 @@ fn dispatch_within(
     done
 }
 
-/// The heads of the objects' steps (`CCObject::StepCommands` 0x0073D320, the last call of `CCCreature::Update` at
-/// 0x006BE958; World_Update 0x0064B010 runs them after AIMaster::Update's drain, 0x0064AF00): each current command whose
+/// The head of an object's step (`CCObject::StepCommands` 0x0073D320, the last call of `CCCreature::Update` at
+/// 0x006BE958; `AIMaster::UpdateObjects` 0x0064B010 runs the steps after the drain, 0x0064AF00): a current command whose
 /// sub-actions a past step finished (`World::complete` with success) and that nothing has cleared since is ended with
-/// `ClearCurrentCommand(1, 1, 1, 0)` (0x0073D377): COMMAND_SUCCESSFUL, and, immediate, its COMMAND_COMPLETE run at once on
-/// the object's script inside the end (0x00743DD0: `RunEventScript` 0x00698960 where the end's +0x4C is 1), so what the
-/// handler queues is started by the same step (StartNextCommand 0x0073C7D0 follows the end, 0x0073D38B; here the host's
-/// runner, later in the frame). Objects of no step (inactive, a held update) keep theirs (`World::take_finished`).
-/// One object's head, at its turn in the world pass (World_Update's levels 4 to 0): the objects after it in the pass see
-/// what its COMMAND_COMPLETE did. With no `scripts` (a host without them, a test) the COMMAND_COMPLETE is left on the queue
-/// for the next dispatch.
-pub fn end_finished_command(
-    world: &mut World,
-    scripts: Option<&mut (dyn Scripts + '_)>,
-    data: Option<&dyn crate::world::game::Data>,
-    id: u32,
-    done: &mut Dispatched,
-) {
+/// `ClearCurrentCommand(1, 1, 1, 0)` (0x0073D377): COMMAND_SUCCESSFUL, and, immediate, its COMMAND_COMPLETE run on the
+/// object's script inside the end (0x00743DD0: `RunEventScript` 0x00698960 where the end's +0x4C is 1;
+/// [`World::deliver_now`]), so what the handler queues is started by the same step (`StartNextCommand` 0x0073C7D0
+/// follows the end, 0x0073D38B; here the host's runner, later in the frame). An object of no step (inactive, a held
+/// update) keeps its command (`World::take_finished`). One object's head, at its turn in the world pass (the levels 4
+/// to 0): the objects after it in the pass see what its COMMAND_COMPLETE did.
+pub fn end_finished_command(world: &mut World, id: u32) {
     let Some(command) = world.take_finished(id) else {
         return;
     };
     world.command_ended(id, &command, crate::game::commands::SUCCESSFUL, true);
-    // A silent command sent none (`EndShared` 0x007469EE): an earlier end's still waiting is not this one's.
-    if !command.silent
-        && let Some(scripts) = scripts
-        && let Some(complete) = world.take_last_queued(id, crate::game::commands::COMMAND_COMPLETE)
-    {
-        deliver(world, scripts, data, done, id, complete);
-    } else {
-        // No handler to wait for (a host without scripts, a test).
-        world.finish_ends(id);
-    }
 }
 
 /// [`end_finished_command`] for every object in the pass's order so far, then the rest by id: what a test runs in place of
 /// the whole loop ([`crate::world_update`]).
 #[cfg(test)]
-pub(crate) fn end_finished_commands(
-    world: &mut World,
-    mut scripts: Option<&mut dyn Scripts>,
-    data: Option<&dyn crate::world::game::Data>,
-) -> Dispatched {
-    let mut done = Dispatched::default();
+pub(crate) fn end_finished_commands(world: &mut World) {
     for id in world.update_order() {
-        end_finished_command(world, scripts.as_deref_mut(), data, id, &mut done);
+        end_finished_command(world, id);
     }
-    done
 }
 
 /// script.ldf's `EVENT_TYPE_EXIT`: the type `CCArea::RemoveObject` writes at +0x20 of its event (0x0068B14C).
@@ -543,28 +507,9 @@ pub(crate) fn run_event_now(
     );
 }
 
-/// One event delivered to `target` for `dispatch`: through its gate to its script, then to its listeners.
-fn deliver(
-    world: &mut World,
-    scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
-    done: &mut Dispatched,
-    target: u32,
-    queued: Queued,
-) {
-    // A command's end that waits for its event: the creature's records are reset after the handler has run (or the event
-    // was dropped), as the exe's end does once SendCommandComplete returns.
-    let ended = (queued.event.kind == crate::game::commands::COMMAND_COMPLETE)
-        .then(|| queued.event.ints.first().copied())
-        .flatten();
-    deliver_event(world, scripts, data, done, target, queued);
-    if let Some(kind) = ended {
-        world.finish_end(target, kind);
-    }
-}
-
-/// [`deliver`] without the end's tail.
-fn deliver_event(
+/// `AIMaster::ProcessEvent` (0x0064A8C0) for a script event: one event delivered to `target`, through its gate to its
+/// script, then to its listeners. The drain's delivery and a delivery at once ([`World::deliver_now`]) alike.
+pub(crate) fn deliver(
     world: &mut World,
     scripts: &mut dyn Scripts,
     data: Option<&dyn crate::world::game::Data>,
@@ -591,21 +536,6 @@ fn deliver_event(
         functions.data = data;
         functions.sync_passives(target);
     }
-    // The COMMAND_COMPLETE of a move whose end deactivated its mover (World::command_ended): the
-    // commands its handler gives the mover are dropped after it, as the exe's deactivation,
-    // which follows the handler there, clears them; those it held before are kept.
-    let kept = (kind == crate::game::commands::COMMAND_COMPLETE
-        && world
-            .deactivated_at_end
-            .get(&target)
-            .is_some_and(|&(k, s)| queued.event.ints.get(..2) == Some(&[k, s][..])))
-    .then(|| {
-        world.deactivated_at_end.remove(&target);
-        world
-            .get(target)
-            .map(|o| o.commands.iter().map(|c| c.id).collect::<Vec<u64>>())
-            .unwrap_or_default()
-    });
     // An area's handler (`CCArea::EventHandler` 0x0067F180) runs the area's own script straight away (`RunAreaEventScript`
     // 0x0067D6D0 passes the area's +0x38C to `CCArea::RunEventScript` 0x0067BFB0), and the module's (`CCModule::EventHandler`
     // 0x005FF850) the module's own (`CCModule::RunEventScripts` 0x005FEB00 passes its +0x1F8 to `RunEventScript`
@@ -633,11 +563,6 @@ fn deliver_event(
         event.target = target;
     }
     run_logged(world, scripts, data, done, &name, target, event);
-    if let Some(kept) = kept
-        && let Some(o) = world.get_mut(target)
-    {
-        o.commands.retain(|c| kept.contains(&c.id));
-    }
     if !own_script_alone {
         tell_listeners(world, scripts, data, done, target, kind); // CALL 0x006986B8 in 0x006985F0
     }
@@ -650,7 +575,7 @@ fn deliver_event(
 /// asked, engineevents.gda names no script for it, the event's target is left as queued and no listener is told. With no
 /// string 0, or an empty one, RunScript runs nothing (its name's length test, 0x00A31EA8).
 ///
-/// The handler's other cases are elsewhere: the script event 10 (0x00698AFD) is the rest of [`deliver_event`], the destroy
+/// The handler's other cases are elsewhere: the script event 10 (0x00698AFD) is the rest of [`deliver`], the destroy
 /// 0xB (0x00698B41) `world::destroy::deliver`. Left, each a case nothing here queues an event for (of
 /// `AIMaster::AddEventDeltaTime` 0x0064ACE0's callers, the exe's own pass 10, 0xB and 0x1D alone, but the two below):
 /// - 1 and 0x1C (0x00698A54, 0x00698A84), a stored script situation run (`RunScriptSituation` 0x00A320B0): queued by
@@ -709,7 +634,7 @@ fn tell_listeners(
                     event: heard,
                     script: None,
                 };
-                deliver_event(world, scripts, data, done, listener, queued);
+                deliver(world, scripts, data, done, listener, queued);
             }
         }
     }
@@ -1994,23 +1919,28 @@ mod tests {
 
     /// A delivery at once does not ask whether the clocks are stopped (`AIMaster::DeliverNow` 0x0064AD80; the tutorial
     /// control's `SendEvent` 0x00693290, which runs `genev_tutorial` through `CCObject::DeliverEventScript` 0x006985F0;
-    /// `QueueCommand`'s PLAYER_COMMAND_ADDED, `RunEventScript` 0x00698960 at 0x0073CDD1): made with the game paused it is
-    /// handled before the pause ends. A host path with no script runner leaves such an event on the queue due now
-    /// (`World::queue`), so the paused frame is to deliver it, and only it: an event queued through `AddEventDeltaTime`
-    /// beside it waits for the game to run.
+    /// `QueueCommand`'s PLAYER_COMMAND_ADDED, `RunEventScript` 0x00698960 at 0x0073CDD1): made with the game paused, its
+    /// handler has run when the call returns. An event queued through `AddEventDeltaTime` beside it waits for the game
+    /// to run.
     #[test]
-    fn deliver_now_0x0064ad80_is_made_in_a_paused_frame() {
+    fn a_delivery_now_is_made_in_a_paused_game() {
         let mut world = World::default();
         let hero = world.hero();
+        world.get_mut(hero).unwrap().script = "rec".into();
+        crate::test_support::install_scripts(&mut world, table(), None);
         assert!(world.set_paused(true));
-        world.queue(delayed(hero, 0.0));
+        world.take_delivered_now();
+        world.deliver_now(hero, delayed(hero, 0.0).event, None);
+        let made = world.take_delivered_now();
+        assert_eq!(
+            made.ran.iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(),
+            [("rec", hero)],
+            "the handler has run inside the call, in the pause"
+        );
+        assert_eq!(world.queue_len(), 0, "and nothing of it is on the queue");
         world.queue_delayed(delayed(hero, 0.0));
         dispatch_budgeted(&mut world, &mut table(), None);
-        assert_eq!(
-            world.queue_len(),
-            1,
-            "the delivery at once is made, the queued event waits"
-        );
+        assert_eq!(world.queue_len(), 1, "the queued event waits");
         assert!(world.set_paused(false));
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 0);
@@ -2045,12 +1975,14 @@ mod tests {
         );
     }
 
-    /// The area load's steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0): AREALOAD_SPECIAL is handed to the area's handler
-    /// at once (`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0, the CALL of `CCArea::EventHandler` at 0x0067F275), where
-    /// PRELOADEXIT and POSTLOADEXIT are `AddEventDeltaTime(0, 0, ...)` (the CALLs at 0x006C9110 and 0x006C9320), queued
-    /// events: with the world held a delivery made then runs the first and leaves the two.
+    /// The area load's steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0): PRELOADEXIT and POSTLOADEXIT are
+    /// `AddEventDeltaTime(0, 0, ...)` (the CALLs at 0x006C9110 and 0x006C9320), queued events. AREALOAD_SPECIAL the exe
+    /// hands to the area's handler at once (`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0, the CALL of
+    /// `CCArea::EventHandler` at 0x0067F275); here it is a queued event ahead of the two, behind what the load queued
+    /// before it (`raise_area_load_special_event` says why), so the three reach the area's script in the exe's order
+    /// once the world runs, and none while it is held.
     #[test]
-    fn area_load_steps_0x006c8ef0_queues_its_exit_events_and_hands_the_special_at_once() {
+    fn an_area_load_gives_the_special_then_its_two_exit_events() {
         use crate::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, area_load_steps};
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
@@ -2058,11 +1990,11 @@ mod tests {
         world.set_held(true);
         area_load_steps(&mut world, area, false);
         let kinds = |done: &Dispatched| done.ran.iter().map(|r| r.2).collect::<Vec<_>>();
-        assert_eq!(kinds(&dispatch(&mut world, &mut table(), None)), [AREALOAD_SPECIAL]);
+        assert!(kinds(&dispatch(&mut world, &mut table(), None)).is_empty());
         world.set_held(false);
         assert_eq!(
             kinds(&dispatch(&mut world, &mut table(), None)),
-            [AREALOAD_PRELOADEXIT, AREALOAD_POSTLOADEXIT]
+            [AREALOAD_SPECIAL, AREALOAD_PRELOADEXIT, AREALOAD_POSTLOADEXIT]
         );
     }
 
@@ -2534,7 +2466,7 @@ mod events_tests {
     /// listener record, 0x006986E3 one there), each through a new event (0x0069873E), an object's as its own event (0x00698778).
     /// The event is the caller's own value, so the null-pointer tests (0x00698621, 0x00698640, 0x00698818) have no case in Rust.
     #[test]
-    fn deliver_event_script_0x006985f0_asks_the_listener_gate_before_each_listener() {
+    fn deliver_script_0x006985f0_asks_the_listener_gate_before_each_listener() {
         let (mut w, area) = world();
         let source = creature(&mut w, area, 0, Vec3::ZERO);
         let first = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
@@ -2578,7 +2510,7 @@ mod events_tests {
     /// listener's event names it as the target (its own delivery, 0x0069867B). The event leaves the object's own script
     /// whatever the listeners do (0x00698818).
     #[test]
-    fn deliver_event_script_0x006985f0_tells_an_area_through_its_own_script() {
+    fn deliver_script_0x006985f0_tells_an_area_through_its_own_script() {
         let (mut w, area) = world();
         let source = creature(&mut w, area, 0, Vec3::ZERO);
         let watcher = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));

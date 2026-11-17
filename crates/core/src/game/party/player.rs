@@ -456,16 +456,16 @@ mod tests {
         w.set_held(true);
         raise_entry_events(&mut w, hero);
         assert!(w.pending_events().iter().all(|(_, q)| q.at == at), "due now");
-        let (_, first) = w.next_due_to().unwrap();
-        assert_eq!(first.event.kind, 1, "the event queued earlier, not held");
         assert!(
-            w.next_due_to().is_none(),
-            "ENTER and DEATH wait while the world is held"
+            w.next_given_to().is_none(),
+            "every queued event waits while the world is held"
         );
         w.set_held(false);
-        let (to, q) = w.next_due_to().unwrap();
+        let (_, first) = w.next_given_to().unwrap();
+        assert_eq!(first.event.kind, 1, "the event queued earlier comes first");
+        let (to, q) = w.next_given_to().unwrap();
         assert_eq!((to, q.event.kind), (module, ENTER));
-        let (to, q) = w.next_due_to().unwrap();
+        let (to, q) = w.next_given_to().unwrap();
         assert_eq!((to, q.event.kind), (hero, DEATH));
     }
 

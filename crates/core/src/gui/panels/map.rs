@@ -621,7 +621,8 @@ pub fn update_shared_map_creatures(
 const FIRST_AREA_LOAD_EVENT: i32 = 38;
 const LAST_AREA_LOAD_EVENT: i32 = 43;
 
-/// [`message_with`] for a host with no script runner (a test): the events to the module are left on the queue, due now.
+/// [`message_with`] for a caller with no scripts in hand: the events to the module are delivered at once by the world's
+/// own script machine ([`World::deliver_now`]).
 pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<String>) -> bool {
     message_with(message, t, &mut Functions::new(world), log)
 }
@@ -680,7 +681,8 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
     true
 }
 
-/// [`travel_with`] for a host with no script runner (a test): the leg's events to the module are left on the queue, due now.
+/// [`travel_with`] for a caller with no scripts in hand: the leg's events to the module are delivered at once by the
+/// world's own script machine ([`World::deliver_now`]).
 pub fn travel(t: &mut Tree, world: &mut World, leg: &mut Leg, area: &mut u32, log: &mut Vec<String>) {
     travel_with(t, &mut Functions::new(world), leg, area, log);
 }
@@ -2030,7 +2032,7 @@ mod travel_tests {
             .iter()
             .any(|c| c.movie == "worldmap" && c.object == "WorldMap" && c.method == "AreaLoadedNotify");
         // The load's step 7 then: POSTLOADEXIT, the one event queued, is held while the poll answers not done.
-        let held = world.next_due().is_none();
+        let held = world.next_given().is_none();
         (held, notified)
     }
 

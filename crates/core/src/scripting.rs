@@ -3,6 +3,7 @@
 
 pub mod commands;
 pub mod decode;
+pub mod delivery;
 pub mod events;
 pub(crate) mod list_scripts;
 pub mod machine;

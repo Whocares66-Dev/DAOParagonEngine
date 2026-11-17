@@ -39,7 +39,7 @@ fn creature(w: &mut World) -> u32 {
 
 /// The COMMAND_COMPLETE events queued, each as its type and status.
 fn completions(w: &mut World) -> Vec<(i32, i32)> {
-    std::iter::from_fn(|| w.next_due())
+    std::iter::from_fn(|| w.next_given())
         .filter(|q| q.event.kind == COMMAND_COMPLETE)
         .map(|q| (q.event.ints[0], q.event.ints[1]))
         .collect()
@@ -108,7 +108,7 @@ fn a_finished_command_ends_at_the_next_step() {
     assert_eq!(w.get(c).unwrap().commands.len(), 1);
     assert!(completions(&mut w).is_empty());
     // The same step's head ends nothing.
-    crate::scripting::events::end_finished_commands(&mut w, None, None);
+    crate::scripting::events::end_finished_commands(&mut w);
     assert!(w.finished(c));
     w.advance_step();
     assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
@@ -129,7 +129,7 @@ fn a_command_with_no_sub_actions_answers_success_and_ends_at_the_next_step() {
     assert!(w.finished(c));
     assert!(completions(&mut w).is_empty(), "nothing ends in the step that answered");
     w.advance_step();
-    crate::scripting::events::end_finished_commands(&mut w, None, None);
+    crate::scripting::events::end_finished_commands(&mut w);
     assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
 }
 
@@ -160,7 +160,7 @@ fn a_finished_command_cleared_before_its_end_ends_cleared() {
     w.clear_all_commands(c);
     assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
     w.advance_step();
-    crate::scripting::events::end_finished_commands(&mut w, None, None);
+    crate::scripting::events::end_finished_commands(&mut w);
     assert!(completions(&mut w).is_empty(), "it ends once");
 }
 
@@ -184,7 +184,7 @@ fn a_commands_end_resets_the_cast_and_attack_records() {
         } else {
             w.complete(c, SUCCESSFUL);
             w.advance_step();
-            crate::scripting::events::end_finished_commands(&mut w, None, None);
+            crate::scripting::events::end_finished_commands(&mut w);
         }
         let o = w.get(c).unwrap();
         assert_eq!(o.creature.cast, crate::game::combat::CastRecord::RESET);
@@ -196,10 +196,11 @@ fn a_commands_end_resets_the_cast_and_attack_records() {
     }
 }
 
-/// A failure's COMMAND_COMPLETE runs at once in the exe, before the records are reset (0x0073D436, then 0x00746A0C on): the
-/// handler still sees them, and they are gone before the next command writes its own.
+/// A failure's COMMAND_COMPLETE runs at once, inside the end, and the creature's records are reset after it (0x0073D436;
+/// `EndShared` 0x00746900: `SendCommandComplete` at 0x00746A07, the reset from 0x00746A0C on): when the end returns the
+/// event has been delivered and the records are gone.
 #[test]
-fn a_failure_end_resets_after_its_event_is_delivered() {
+fn a_failure_end_delivers_its_event_then_resets() {
     let mut w = World::default();
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
@@ -207,10 +208,16 @@ fn a_failure_end_resets_after_its_event_is_delivered() {
     add(&mut w, c, &wait);
     assert!(w.start_next(c).is_some());
     w.get_mut(c).unwrap().creature.cast.ability = 9;
+    w.take_raised_now();
     w.complete(c, -3);
-    assert_eq!(w.get(c).unwrap().creature.cast.ability, 9);
-    assert!(w.start_next(c).is_some());
+    assert!(
+        w.take_raised_now()
+            .iter()
+            .any(|(to, e)| *to == c && e.kind == COMMAND_COMPLETE),
+        "delivered inside the end"
+    );
     assert_eq!(w.get(c).unwrap().creature.cast, crate::game::combat::CastRecord::RESET);
+    assert!(w.start_next(c).is_some());
 }
 
 /// COMMAND_COMPLETE names the owner as object 0 and the command's own object 0 as object 1, -1 for a command without
@@ -240,7 +247,7 @@ fn command_complete_names_the_owner_and_the_target() {
         w.complete(c, SUCCESSFUL);
         w.advance_step();
         objects.extend(
-            std::iter::from_fn(|| w.next_due())
+            std::iter::from_fn(|| w.next_given())
                 .filter(|q| q.event.kind == COMMAND_COMPLETE)
                 .map(|q| (q.event.ints[0], q.event.objects.clone())),
         );
@@ -369,7 +376,7 @@ fn equip_and_unequip_start_with_nothing_to_do() {
         assert!(w.get(c).unwrap().equipped.is_empty());
         assert_eq!(w.get(item).unwrap().area, w.module());
         // Nothing ends it in the step it started.
-        crate::scripting::events::end_finished_commands(&mut w, None, None);
+        crate::scripting::events::end_finished_commands(&mut w);
         assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(kind));
         assert!(completions(&mut w).is_empty());
         w.advance_step();
@@ -3166,7 +3173,7 @@ fn set_event_script_0x00658aa0_is_what_a_queued_event_runs() {
         &[F(0.0), O(c), ev, Value::String("".into())],
     );
     set_event_script(&mut w, c, c, "no_such_script.ncs");
-    let queued = w.next_due().expect("the event is queued");
+    let queued = w.next_given().expect("the event is queued");
     let own = queued.script.as_deref();
     assert_eq!(
         crate::scripting::events::event_script(&w, None, c, queued.event.kind, own),
@@ -3794,7 +3801,7 @@ fn the_players_order_clears_the_ais_wait() {
         ..CommandData::default()
     };
     let due = |w: &mut World| {
-        std::iter::from_fn(|| w.next_due())
+        std::iter::from_fn(|| w.next_given())
             .map(|q| (q.event.kind, q.event.ints))
             .collect::<Vec<_>>()
     };
@@ -4542,7 +4549,6 @@ fn move_to_location_end_0x00746d60_reads_the_mark_before_the_shared_end() {
     let c = creature(&mut w);
     end_move(&mut w, c, MOVE_TO_LOCATION, -4);
     w.get_mut(c).unwrap().deactivating = true;
-    w.finish_ends(c);
     let o = w.get(c).unwrap();
     assert!(o.active && o.deactivating);
 }
@@ -6963,7 +6969,7 @@ fn setlocation_0x0065b3b0_sets_the_position_unforced_running_the_position_handle
         (w, area, trigger, c)
     };
     let kinds = |w: &mut World, trigger: u32| -> Vec<i32> {
-        std::iter::from_fn(|| w.next_due_to())
+        std::iter::from_fn(|| w.next_given_to())
             .filter(|(to, _)| *to == trigger)
             .map(|(_, q)| q.event.kind)
             .collect()
@@ -7478,7 +7484,7 @@ fn creature_set_location_0x006b6bc0_spawns_on_the_first_entry_to_another_area() 
         w.get(c).unwrap().state.get(crate::world::area_objects::SPAWNED),
         Some(&1)
     );
-    let spawn = std::iter::from_fn(|| w.next_due())
+    let spawn = std::iter::from_fn(|| w.next_given())
         .find(|q| q.event.kind == SPAWN)
         .unwrap();
     assert_eq!((spawn.event.creator, spawn.event.target), (c, c));
@@ -8093,7 +8099,7 @@ fn add_command_0x0066e0e0_queues_the_command_as_held_through_queue_command() {
     add_command_with(&mut w, c, &held, 0, 0, Some(super::queue::ADD_APPEND), false);
     let o = w.get(c).unwrap();
     assert_eq!(o.commands.iter().map(|q| q.id).collect::<Vec<_>>(), [id]);
-    let raised: Vec<(i32, Vec<i32>)> = std::iter::from_fn(|| w.next_due())
+    let raised: Vec<(i32, Vec<i32>)> = std::iter::from_fn(|| w.next_given())
         .map(|q| (q.event.kind, q.event.ints))
         .collect();
     assert_eq!(raised, [(PLAYER_COMMAND_ADDED, vec![WAIT])]);

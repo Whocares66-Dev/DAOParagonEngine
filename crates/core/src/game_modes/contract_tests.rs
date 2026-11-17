@@ -15,7 +15,7 @@ use super::game_mode_controller::{FrameHost, GAMEMODE_CHANGE};
 /// The events due, each as its kind and ints, taken off the queue.
 fn due_events(w: &mut World) -> Vec<(i32, Vec<i32>)> {
     let mut due = Vec::new();
-    while let Some((_, q)) = w.next_due_to() {
+    while let Some((_, q)) = w.next_given_to() {
         due.push((q.event.kind, q.event.ints));
     }
     due

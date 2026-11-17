@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use crate::scripting::events::{EventData, Queued, Scripts, run_event};
+use crate::scripting::events::{EventData, Scripts, run_event};
 use crate::scripting::machine::{Host, Machine};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::World;
@@ -178,6 +178,11 @@ impl<'a> Functions<'a> {
     /// `CCModule::EventHandler` (0x005FF850), which run the receiver's own script whatever engineevents.gda or the event
     /// names, with no gate, no target set and no listeners ([`Self::hand_on`]).
     fn run_on_object_with(&mut self, object: u32, e: EventData, own: Option<&str>) -> Result<(), String> {
+        // No machine in this call's hands: the world's own makes the delivery, inside this call ([`World::deliver_now`]).
+        if self.scripts.is_none() {
+            self.world.deliver_now(object, e, own.map(str::to_owned));
+            return Ok(());
+        }
         if let Some(receiver) = self.world.get(object)
             && matches!(receiver.kind, ObjectType::Area | ObjectType::Module)
         {
@@ -190,31 +195,20 @@ impl<'a> Functions<'a> {
 
     /// `CCObject::RunEventScript` (0x00698960) as the orders call it: `Orders::OrderReceived` (0x007F6370), `Orders::UseObject`'s
     /// PLACEABLE_ONCLICK (0x007F6550) and `QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10) run their event at once on the
-    /// object's script ([`Self::run_on_object`]), a failure logged. A world driven with no script runner (the core's tests) has
-    /// the event delivered by the dispatcher, due now.
+    /// object's script ([`Self::run_on_object`]), a failure logged.
     pub fn run_event_script(&mut self, object: u32, e: EventData) {
         self.run_event_script_with(object, e, None);
     }
 
     /// [`Self::run_event_script`] for an event that carries its own script (`own`, the event's +0x2C; none or empty for
-    /// none), as `AIMaster::DeliverNow` (0x0064AD80) hands it on: the script run in place of the object's own.
+    /// none), as `AIMaster::DeliverNow` (0x0064AD80) hands it on: the script run in place of the object's own. The
+    /// delivery is made inside this call: by this call's machine as a nested run where it has one (a script command's
+    /// handler), else by the world's installed one ([`World::deliver_now`]).
     pub fn run_event_script_with(&mut self, object: u32, e: EventData, own: Option<&str>) {
         let own = own.filter(|s| !s.is_empty());
         // An object with no event handler (the party, a world map, a pin: `AIMaster::ProcessEvent` 0x0064A8C0 finds no
         // `CCObject` behind it nor an area or module type, 0x0064A95C..0x0064A9BF) has the event freed, nothing run.
         if self.world.get(object).is_some_and(|o| !o.kind.has_script_state()) {
-            return;
-        }
-        if self.scripts.is_none() {
-            let at = self.world.now;
-            self.world.queue_to(
-                object,
-                Queued {
-                    at,
-                    event: e,
-                    script: own.map(str::to_owned),
-                },
-            );
             return;
         }
         let kind = e.kind;
@@ -965,7 +959,7 @@ mod tests {
             o.previous.as_ref().map(|p| p.kind),
             Some(crate::game::commands::MOVE_TO_LOCATION)
         );
-        let completions: Vec<Vec<i32>> = std::iter::from_fn(|| world.next_due())
+        let completions: Vec<Vec<i32>> = std::iter::from_fn(|| world.next_given())
             .filter(|q| q.event.kind == crate::game::commands::COMMAND_COMPLETE && q.event.target == chest)
             .map(|q| q.event.ints)
             .collect();
@@ -1006,12 +1000,13 @@ mod tests {
                 Op::Retn,
             ],
         );
-        let mut scripts = Table([("wait_more".to_owned(), Arc::new(wait_more))].into_iter().collect());
+        let scripts = Table([("wait_more".to_owned(), Arc::new(wait_more))].into_iter().collect());
+        crate::test_support::install_scripts(&mut world, scripts, None);
         world.add_command(gossip, leaving.clone());
         world.start_next(gossip);
         world.complete(gossip, SUCCESSFUL);
         world.step += 1;
-        crate::scripting::events::end_finished_commands(&mut world, Some(&mut scripts), None);
+        crate::scripting::events::end_finished_commands(&mut world);
         assert!(world.idle(gossip));
         // Once only: its next COMPLETE's handler keeps what it queues (made active again, as only an active object steps:
         // StepCommands' head tests its byte +0x2C5).
@@ -1021,7 +1016,7 @@ mod tests {
         world.start_next(gossip);
         world.complete(gossip, SUCCESSFUL);
         world.step += 1;
-        crate::scripting::events::end_finished_commands(&mut world, Some(&mut scripts), None);
+        crate::scripting::events::end_finished_commands(&mut world);
         assert_eq!(world.get(gossip).unwrap().commands.len(), 1);
     }
 
@@ -1227,7 +1222,7 @@ mod tests {
         let mut e = EventData::new(kind);
         e.target = target;
         let at = world.now;
-        world.queue(Queued {
+        world.queue(crate::scripting::events::Queued {
             at,
             event: e,
             script: None,

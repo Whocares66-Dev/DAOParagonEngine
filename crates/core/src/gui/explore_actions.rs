@@ -480,8 +480,6 @@ pub fn use_ability(
         ..CommandData::default()
     };
     crate::game::commands::queue::queue_player_command(f, creature, order, false);
-    // QueueCommand's modal check, which the exe runs inside the queueing (0x0073CEF3).
-    f.run_queued_ability_checks();
     AbilityOrder::Queued
 }
 
@@ -1365,7 +1363,6 @@ mod tests {
             trees_off(&w, hero).is_empty(),
             "the mode of the same group switched off by the queued command"
         );
-        assert!(w.queued_abilities.is_empty(), "the check ran inside the order");
     }
 }
 

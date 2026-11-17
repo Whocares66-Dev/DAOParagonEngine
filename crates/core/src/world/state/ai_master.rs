@@ -268,7 +268,7 @@ impl World {
     pub fn write_event_queue(&self) -> Vec<WrittenEvent<'_>> {
         self.queue
             .iter()
-            .map(|(to, q, _, caller)| {
+            .map(|(to, q, caller)| {
                 let id = q.event.plain.unwrap_or(SCRIPT_EVENT);
                 let (day, time) = self.timer_after(q.at - self.now);
                 WrittenEvent {
@@ -284,19 +284,50 @@ impl World {
             .collect()
     }
 
-    /// The events waiting, taken, for a test.
+    /// The events given since the last take, for a test: [`Self::take_due_for_test`] without the objects.
     #[cfg(test)]
     pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::scripting::events::EventData> {
-        self.queue.drain(..).map(|(_, q, ..)| q.event).collect()
+        self.take_due_for_test().into_iter().map(|(_, event)| event).collect()
     }
 
-    /// The events waiting, taken with the object each is to be delivered to, for a test.
+    /// The events given since the last take, each with the object it goes to, for a test that reads what the engine
+    /// raised: the deliveries at once in the order raised ([`World::deliver_now`]: each has run, or found no script),
+    /// then every event waiting, in the queue's order.
     #[cfg(test)]
     pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::scripting::events::EventData)> {
-        self.queue.drain(..).map(|(to, q, ..)| (to, q.event)).collect()
+        let mut given = self.take_raised_now();
+        given.extend(self.queue.drain(..).map(|(to, q, ..)| (to, q.event)));
+        given
     }
 
-    /// Queues an event for its time, delivered to its target.
+    /// The next event given to an object, for a test that reads what the engine raised: first the deliveries at once
+    /// made since the last call, in the order raised ([`World::deliver_now`]), then the queue's due events as
+    /// [`Self::next_due_to`] takes them.
+    #[cfg(test)]
+    pub(crate) fn next_given_to(&mut self) -> Option<(u32, Queued)> {
+        if !self.raised_now.is_empty() {
+            return Some(self.raised_now.remove(0));
+        }
+        self.next_due_to()
+    }
+
+    /// What [`Self::take_due_for_test`] would take, left where it is: the deliveries at once since the last take, then
+    /// the events waiting, each with the object it goes to.
+    #[cfg(test)]
+    pub(crate) fn given_events(&self) -> Vec<(u32, &Queued)> {
+        let mut given: Vec<(u32, &Queued)> = self.raised_now.iter().map(|(to, q)| (*to, q)).collect();
+        given.extend(self.pending_events());
+        given
+    }
+
+    /// [`Self::next_given_to`] without the object.
+    #[cfg(test)]
+    pub(crate) fn next_given(&mut self) -> Option<Queued> {
+        self.next_given_to().map(|(_, q)| q)
+    }
+
+    /// Queues an event for its time, delivered to its target: a queued event, due now or later, that only the drain
+    /// delivers ([`Self::queue_to`]).
     pub fn queue(&mut self, queued: Queued) {
         let to = queued.event.target;
         self.queue_to(to, queued);
@@ -304,16 +335,14 @@ impl World {
 
     /// Queues an event for its time, delivered to `to` whatever its target field holds, as the
     /// engine's `AIMaster::AddEventDeltaTime` takes the object to run it apart from the event
-    /// (PERCEPTION_APPEAR and ATTACK_IMPACT name another object as their target). One due now stands for the engine's
-    /// delivery at once (`AIMaster::DeliverNow`, 0x0064AD80), which a held world still makes; one due later is a delayed
-    /// one, which waits while the world is held.
+    /// (PERCEPTION_APPEAR and ATTACK_IMPACT name another object as their target). Due now or later, it is a queued event
+    /// that only the drain delivers; a delivery at once is [`World::deliver_now`]'s.
     ///
     /// The entry's caller is the event's creator here and in the other entry points that name none; a script's
     /// `SignalEvent` and `DelayEvent` give their own ([`Self::add_event_delta_time_by`]).
     pub fn queue_to(&mut self, to: u32, queued: Queued) {
-        let exe_queued = queued.at > self.now;
         let caller = queued.event.creator;
-        self.push_queued(to, queued, exe_queued, caller);
+        self.push_queued(to, queued, caller);
     }
 
     /// Queues an event through `AIMaster::AddEventDeltaTime` (0x0064ACE0) even when it is due now: `DelayEvent`, and
@@ -323,11 +352,11 @@ impl World {
     pub fn queue_delayed(&mut self, queued: Queued) {
         let to = queued.event.target;
         let caller = queued.event.creator;
-        self.push_queued(to, queued, true, caller);
+        self.push_queued(to, queued, caller);
     }
 
-    /// The last event queued to `to`, taken back off the queue where it is of `kind`: an end's COMMAND_COMPLETE that is
-    /// to run at once rather than wait for the next drain (`events::end_finished_command`).
+    /// The last event queued to `to`, taken back off the queue where it is of `kind`, for a test.
+    #[cfg(test)]
     pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
         let i = self.queue.iter().rposition(|(t, ..)| *t == to)?;
         (self.queue[i].1.event.plain.is_none() && self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)
@@ -337,7 +366,7 @@ impl World {
     /// creature (`AIMaster::AddEventDeltaTime(0, 0, creature, aoe, 10, event)` at 0x00698850; aoe.rs).
     pub(crate) fn queue_delayed_to(&mut self, to: u32, queued: Queued) {
         let caller = queued.event.creator;
-        self.push_queued(to, queued, true, caller);
+        self.push_queued(to, queued, caller);
     }
 
     /// `AIMaster::AddEventDeltaTime` (0x0064ACE0) with its delay as the exe takes it, whole days and milliseconds apart:
@@ -382,9 +411,9 @@ impl World {
         let at = self.now + (i64::from(days) * DAY_MS + i64::from(ms)) as f64 / 1000.0;
         let queued = Queued { at, event, script };
         if ms == 0 {
-            self.insert_now(to, queued, true, caller);
+            self.insert_now(to, queued, caller);
         } else {
-            self.insert_later(to, queued, true, caller);
+            self.insert_later(to, queued, caller);
         }
         true
     }
@@ -392,21 +421,14 @@ impl World {
     /// Puts an event in the queue by the engine's rule. The queue is the AI master's one list, ordered by time (the
     /// front is delivered first). An event due now (`at` is the world's time) goes through `AddEventNow`, any other
     /// through `AddEventLater`: the choice `AIMaster::AddEventDeltaTime` (0x0064ACE0) makes, a delay of exactly 0
-    /// to Now (0x0064AD56) and the rest, a past time included, to Later. `exe_queued` has no bearing on the order: it says
-    /// whose entry this is. True: the exe queued it (`AddEventDeltaTime`), and only the drain (`AIMaster::UpdateState`
-    /// 0x0064AE30) delivers it, so it waits while the world is held or the frame does not drain. False: the exe makes
-    /// this delivery at once (`AIMaster::DeliverNow` 0x0064AD80 makes the event and calls `ProcessEvent` 0x0064A8C0
-    /// with no test of the pause or the mode), and the entry sits on this queue only because its caller had no script
-    /// runner; a held world and a frame that does not drain still deliver it ([`Self::take_delivery_at_once`]). The
-    /// false entries are a bridge: they go when the frame's spine gives "run this event now" its one owner (#350). Paths that queue an
-    /// event due now without AddEventDeltaTime (an engine event raised in a handler, a SPAWN) are taken as
-    /// `AddEventNow` (DAOLib dev/PARTY.md names it for the engine's event 104): the same queue and order either way, as
-    /// `AddEventDeltaTime` sends a delay of 0 to `AddEventNow` (0x0064ACE0 -> 0x0064A630).
-    fn push_queued(&mut self, to: u32, queued: Queued, exe_queued: bool, caller: u32) {
+    /// to Now (0x0064AD56) and the rest, a past time included, to Later. Every entry is one the exe queued: only the
+    /// drain (`AIMaster::UpdateState` 0x0064AE30) delivers it, in a frame that runs the world. A delivery at once is
+    /// never here ([`World::deliver_now`]).
+    fn push_queued(&mut self, to: u32, queued: Queued, caller: u32) {
         if queued.at == self.now {
-            self.insert_now(to, queued, exe_queued, caller);
+            self.insert_now(to, queued, caller);
         } else {
-            self.insert_later(to, queued, exe_queued, caller);
+            self.insert_later(to, queued, caller);
         }
     }
 
@@ -416,25 +438,25 @@ impl World {
     /// then the time of day, here the one count of seconds.
     /// The scan is the exe's walk itself, not a search of a sorted queue: one read back from a save keeps the file's order
     /// ([`World::queue_restored`]).
-    fn insert_later(&mut self, to: u32, queued: Queued, exe_queued: bool, caller: u32) {
+    fn insert_later(&mut self, to: u32, queued: Queued, caller: u32) {
         let at = self
             .queue
             .iter()
             .rposition(|(_, q, ..)| q.at.total_cmp(&queued.at).is_lt())
             .map_or(0, |earlier| earlier + 1);
-        self.queue.insert(at, (to, queued, exe_queued, caller));
+        self.queue.insert(at, (to, queued, caller));
     }
 
     /// `AddEventNow` (0x0064A630; the client master's 0x00649E40): the new event goes after every queued event of its
     /// time (the scan runs from the front and stops at the first strictly later, `CompareTimes` answering +1), so
     /// events due together come out oldest first, behind any `AddEventLater` event of that time.
-    fn insert_now(&mut self, to: u32, queued: Queued, exe_queued: bool, caller: u32) {
+    fn insert_now(&mut self, to: u32, queued: Queued, caller: u32) {
         let at = self
             .queue
             .iter()
             .position(|(_, q, ..)| q.at.total_cmp(&queued.at).is_gt())
             .unwrap_or(self.queue.len());
-        self.queue.insert(at, (to, queued, exe_queued, caller));
+        self.queue.insert(at, (to, queued, caller));
     }
 
     /// An event read back from a save, appended in file order (`AIMaster::Load` 0x0064AAD0 reads the list 0x40F6 element by
@@ -449,8 +471,7 @@ impl World {
     /// [`Self::queue_restored`] with the record's caller (field 0x40F9, which `CAIEvent::ReadBaseFromSave` 0x0079BF60 reads
     /// into the node's +0xC for every id).
     fn push_restored(&mut self, caller: u32, to: u32, queued: Queued) {
-        let exe_queued = queued.at > self.now;
-        self.queue.push((to, queued, exe_queued, caller)); // AIEventList::PushBack, CALL 0x0064ABD9
+        self.queue.push((to, queued, caller)); // AIEventList::PushBack, CALL 0x0064ABD9
     }
 
     /// `AIMaster::Load` (0x0064AAD0): a save's AI event list (field 0x40F6) read back element by element in file order,
@@ -596,29 +617,19 @@ impl World {
         })
     }
 
-    /// The next delivery at once still on the queue, for a frame that does not drain (the game paused, a mode that
-    /// does not run the world): `AIMaster::DeliverNow` (0x0064AD80) calls `ProcessEvent` (0x0064A8C0) where it is
-    /// called, whatever the pause and the mode, so an entry that stands for one (`exe_queued` false, see
-    /// [`Self::push_queued`]) is handed on in such a frame too, in the queue's order. The exe's queued events are not
-    /// looked at, nor the engine's own events (a destroy, event 0x18), nor a kind the world map's load step holds; the
-    /// drain's own work (the projectiles, the stacked uses) is not done.
-    pub(crate) fn take_delivery_at_once(&mut self) -> Option<(u32, Queued)> {
-        let at = self.queue.iter().position(|(_, q, exe_queued, _)| {
-            !*exe_queued && q.event.plain.is_none() && q.at <= self.now && !self.world_map_holds(q.event.kind)
-        })?;
-        let (to, queued, ..) = self.queue.remove(at);
-        Some((to, queued))
-    }
-
     /// `ClientAIMaster::IsFrontEventDue` (0x006499D0), the server's `AIMaster::EventPending` (0x0064A850) alike: the front
     /// event, where it is due by now (`CompareTimes` 0x00A35BE0 answering 0 or less, `SETLE` at 0x00649A0D), and none with
     /// the queue empty (0x006499D4). Only the front is looked at: a due event behind one not yet due waits for it, as in a
     /// queue a save left out of order ([`World::queue_restored`]). The front is the first event this drain hands on: while
-    /// the world is held the delayed events wait; and the world map's load step holds its kinds.
+    /// the world is held every event waits; and the world map's load step holds its kinds.
     fn is_front_event_due(&self) -> Option<usize> {
-        let front = self.queue.iter().position(|(_, q, exe_queued, _)| {
-            !(self.held && *exe_queued) && !self.world_map_holds(q.event.kind) // load step 7, 0x006C91F2
-        })?;
+        if self.held {
+            return None; // AIMaster::UpdateObjects returns at the stopped byte, 0x0064B01C
+        }
+        let front = self
+            .queue
+            .iter()
+            .position(|(_, q, _)| !self.world_map_holds(q.event.kind))?; // load step 7, 0x006C91F2
         (self.queue[front].1.at <= self.now).then_some(front)
     }
 }
@@ -648,40 +659,36 @@ mod clock_tests {
         assert!(!w.update_held(7));
     }
 
-    /// In a held world the delayed events (DelayEvent, SignalEvent without bProcessImmediate: AddEventDeltaTime) wait,
-    /// even one due now, since only AIMaster::Update (0x0064AF00) delivers them; one delivered at once (DeliverNow,
-    /// 0x0064AD80: GAMEMODE_CHANGE, an immediate SignalEvent) is. A delay queued in the cut is timed from the frozen
-    /// time, so after the leave it falls due by its whole delay.
+    /// In a held world every queued event waits, one due now too: only `AIMaster::UpdateState` (0x0064AE30) delivers
+    /// them, and the frame's pass returns at the stopped byte (0x0064B01C). A delivery at once (`AIMaster::DeliverNow`
+    /// 0x0064AD80: the switch's GAMEMODE_CHANGE, an immediate SignalEvent) is made in the call and is never on the
+    /// queue. A delay queued in the cut is timed from the frozen time, so after the leave it falls due by its whole
+    /// delay.
     #[test]
-    fn a_cutscene_holds_the_delayed_events_and_delivers_the_immediate() {
+    fn a_cutscene_holds_every_queued_event_and_a_delivery_at_once_is_not_queued() {
         let mut w = World::default();
         w.tick(10.0);
         // Before the cut: one due at 11 s, one queued through AddEventDeltaTime for now.
         w.queue_to(7, event(1, 11.0));
         w.switch_mode_at_once(GameMode::Cutscene, true);
         w.queue_delayed(event(2, w.now));
-        w.queue(event(3, w.now));
         let delay = w.now + 2.0;
         w.queue_delayed(event(4, delay));
         w.tick(20.0);
+        assert!(due(&mut w).is_empty(), "nothing queued is delivered in the cut");
+        let waiting = w.queue_len();
+        let now = w.now;
+        w.deliver_now(7, event(5, now).event, None);
         assert_eq!(
-            due(&mut w),
-            [60, 3],
-            "GAMEMODE_CHANGE and the immediate one, nothing exe_queued"
+            w.queue_len(),
+            waiting,
+            "a delivery at once in the cut leaves nothing on the queue"
         );
-        w.queue(event(5, w.now));
-        assert_eq!(due(&mut w), [5], "an immediate one is delivered in the cut");
-        // The leave: the frame after it the delayed events due by the world's time come in their order.
+        // The leave: the frame after it the queued events due by the world's time come in their order.
         w.switch_mode_at_once(GameMode::Explore, true);
         w.tick(20.5);
         assert_eq!(w.now, 10.5);
-        let mut after = due(&mut w);
-        after.sort_unstable();
-        assert_eq!(
-            after,
-            [2, 60],
-            "the one due at the frozen time, and the leave's GAMEMODE_CHANGE"
-        );
+        assert_eq!(due(&mut w), [2], "the one due at the frozen time");
         w.tick(21.0);
         assert_eq!(due(&mut w), [1], "the one due at 11 s");
         w.tick(21.9);
@@ -707,7 +714,11 @@ mod clock_tests {
         w.queue_delayed(event(2, w.now + 1.0));
         w.tick(11.0);
         assert_eq!(w.now, 11.0);
-        assert_eq!(due(&mut w), [60, 2]);
+        assert_eq!(
+            due(&mut w),
+            [2],
+            "the switch's GAMEMODE_CHANGE was delivered inside the switch"
+        );
         assert!(w.update_held(c) && !w.update_held(other), "only the participants stand");
         // A cut (after the conversation: one asked in it waits for its end): every creature stands; after it, the frozen
         // set alone again.

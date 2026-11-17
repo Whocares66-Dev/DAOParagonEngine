@@ -1279,15 +1279,15 @@ mod tests {
         w.set_held(true);
         assert!(create_hero_from_chargen(&mut w, saved(), false, |_, _| true, |_| {}));
         assert!(w.pending_events().iter().all(|(_, q)| q.at == at), "due now");
-        let (_, first) = w.next_due_to().unwrap();
-        assert_eq!(first.event.kind, 1, "the event queued earlier, not held");
         assert!(
-            w.next_due_to().is_none(),
-            "ENTER and IMPORT_HERO wait while the world is held"
+            w.next_given_to().is_none(),
+            "every queued event waits while the world is held"
         );
         w.set_held(false);
-        assert_eq!(w.next_due_to().unwrap().1.event.kind, ENTER_EVENT);
-        assert_eq!(w.next_due_to().unwrap().1.event.kind, IMPORT_HERO);
+        let (_, first) = w.next_given_to().unwrap();
+        assert_eq!(first.event.kind, 1, "the event queued earlier comes first");
+        assert_eq!(w.next_given_to().unwrap().1.event.kind, ENTER_EVENT);
+        assert_eq!(w.next_given_to().unwrap().1.event.kind, IMPORT_HERO);
     }
 
     /// `ResetForCharGen` (0x0069E120): the new hero's ENTER is queued to the module, from the hero (`LoadFromSavegame` ->

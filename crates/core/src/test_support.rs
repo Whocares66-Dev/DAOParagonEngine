@@ -79,7 +79,7 @@ pub(crate) fn objects_cell() -> Value {
 
 /// The events due, in the order queued: (to whom, kind, object 0, ints).
 pub(crate) fn events(w: &mut World) -> Vec<(u32, i32, u32, Vec<i32>)> {
-    std::iter::from_fn(|| w.next_due_to())
+    std::iter::from_fn(|| w.next_given_to())
         .map(|(to, q)| {
             let object = q.event.objects.first().copied().unwrap_or(u32::MAX);
             (to, q.event.kind, object, q.event.ints)
@@ -534,4 +534,59 @@ impl crate::world::game::Data for Fixture {
         self.clips.get(appearance, row)
     }
     collision_answers!(collision);
+}
+
+/// A test's scripts, and its tables where it has any, as the world's installed script machine
+/// ([`crate::scripting::delivery::ScriptHost`]): what the deliveries at once made inside the world's own calls run.
+pub(crate) struct Installed<S> {
+    scripts: std::sync::Mutex<S>,
+    data: Option<&'static (dyn crate::world::game::Data + Sync)>,
+}
+
+/// [`Installed`]'s scripts for one caller: each load locks them for that load alone, so a run nested in a run asks freely.
+pub(crate) struct EachLoad<'a, S>(&'a std::sync::Mutex<S>);
+
+impl<S: crate::scripting::events::Scripts> crate::scripting::events::Scripts for EachLoad<'_, S> {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.lock().expect("no test panics while loading").load(name)
+    }
+}
+
+impl<S: crate::scripting::events::Scripts> Installed<S> {
+    /// The same scripts for a drain (`events::dispatch`) the test runs itself.
+    pub(crate) fn scripts(&self) -> EachLoad<'_, S> {
+        EachLoad(&self.scripts)
+    }
+
+    /// The scripts themselves, for a test that reads what they recorded.
+    pub(crate) fn inner(&self) -> std::sync::MutexGuard<'_, S> {
+        self.scripts.lock().expect("no test panics while loading")
+    }
+}
+
+impl<S: crate::scripting::events::Scripts + Send> crate::scripting::delivery::ScriptHost for Installed<S> {
+    fn with(
+        &self,
+        run: &mut dyn FnMut(&mut dyn crate::scripting::events::Scripts, Option<&dyn crate::world::game::Data>),
+    ) {
+        let data: Option<&dyn crate::world::game::Data> = match self.data {
+            Some(data) => Some(data),
+            None => None,
+        };
+        run(&mut EachLoad(&self.scripts), data);
+    }
+}
+
+/// Installs `scripts` and `data` as `w`'s script machine and hands the installed scripts back.
+pub(crate) fn install_scripts<S: crate::scripting::events::Scripts + Send + 'static>(
+    w: &mut World,
+    scripts: S,
+    data: Option<&'static (dyn crate::world::game::Data + Sync)>,
+) -> Arc<Installed<S>> {
+    let installed = Arc::new(Installed {
+        scripts: std::sync::Mutex::new(scripts),
+        data,
+    });
+    w.set_script_host(installed.clone());
+    installed
 }

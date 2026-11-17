@@ -1492,7 +1492,11 @@ mod tests {
         assert!(!s.contains_key(INTERACTION_COUNT));
         assert_eq!(s.get(MANUAL_PLACEMENT), Some(&1));
         assert!(w.placement_snaps.is_empty());
-        assert!(w.has_queued(crate::game::commands::COMMAND_COMPLETE));
+        assert!(
+            w.take_raised_now()
+                .iter()
+                .any(|(_, e)| e.kind == crate::game::commands::COMMAND_COMPLETE)
+        );
     }
 
     /// 0x0074731F: the shared end (`EndShared` 0x00746900) runs after the handler's own work for a creature too, whatever the

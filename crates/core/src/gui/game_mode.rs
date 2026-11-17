@@ -608,11 +608,11 @@ mod game_modes_tests {
         // An unforced request for the current mode is dropped, a forced one is taken (0x00640D3E, 0x00640D45).
         world.set_game_mode(GameMode::Combat, false);
         world.tick(2.0);
-        assert!(world.next_due_to().is_some(), "the first switch's event");
-        assert!(world.next_due_to().is_none());
+        assert!(world.next_given_to().is_some(), "the first switch's event");
+        assert!(world.next_given_to().is_none());
         world.set_game_mode(GameMode::Combat, true);
         world.tick(3.0);
-        assert!(world.next_due_to().is_some());
+        assert!(world.next_given_to().is_some());
     }
 
     /// `take_request_waits_under_a_mode_that_takes_none`: 0x00640CAE and 0x00640CC1, a request made under a cutscene waits across
@@ -952,7 +952,7 @@ mod game_modes_tests {
         world.tick(world.now);
         assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
         let mut told = Vec::new();
-        while let Some((_, q)) = world.next_due_to() {
+        while let Some((_, q)) = world.next_given_to() {
             told.push(q.event.ints);
         }
         assert_eq!(

@@ -1778,7 +1778,7 @@ mod tests {
         world.complete(c, crate::game::commands::CLEARED);
         start_execute_effect(&mut world, c, &ROWS, None);
         assert!(executing_effect(&world, c));
-        while world.next_due_to().is_some() {}
+        while world.next_given_to().is_some() {}
         world.get_mut(c).unwrap().effects.clear();
         world.get_mut(c).unwrap().effects.push(effect(2, 1041, 250));
         assert!(shows_an_effect(&world, c), "a feign death holds the 32");
@@ -1787,12 +1787,12 @@ mod tests {
         end_execute_effect(&mut world, c);
         // Sub-action 51 done: the 32 is current, finished, until the next step's head ends it.
         assert!(world.finished(c) && !executing_effect(&world, c));
-        assert!(world.next_due_to().is_none());
+        assert!(world.next_given_to().is_none());
         world.advance_step();
         let o = world.get(c).unwrap();
         assert!(o.current.is_none());
         assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(EXECUTE_EFFECT));
-        let (_, q) = world.next_due_to().unwrap();
+        let (_, q) = world.next_given_to().unwrap();
         assert_eq!(q.event.kind, crate::game::commands::COMMAND_COMPLETE);
         assert_eq!(q.event.ints[..2], [EXECUTE_EFFECT, crate::game::commands::SUCCESSFUL]);
         // Only a 32 under way is ended.

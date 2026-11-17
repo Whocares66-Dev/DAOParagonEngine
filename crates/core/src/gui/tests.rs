@@ -1634,13 +1634,13 @@ fn a_game_mode_change_is_told_to_the_module() {
     };
     set(&mut world, &[1, 1, 0]);
     world.tick(1.0);
-    assert!(world.next_due_to().is_none());
+    assert!(world.next_given_to().is_none());
     assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
     // Combat asked in one run is told at the next update: the new mode and the old.
     set(&mut world, &[1]);
-    assert!(world.next_due_to().is_none());
+    assert!(world.next_given_to().is_none());
     world.tick(2.0);
-    let (to, q) = world.next_due_to().expect("event 60");
+    let (to, q) = world.next_given_to().expect("event 60");
     assert_eq!(
         (to, q.event.kind, q.event.ints),
         (
@@ -1670,7 +1670,7 @@ fn set_game_mode_drops_a_number_with_no_mode() {
     );
     assert_eq!(log, ["SetGameMode: no game mode 13, dropped"]);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
-    assert!(world.next_due_to().is_none());
+    assert!(world.next_given_to().is_none());
 }
 
 /// SetGameMode(-1) switches nothing and files -1 in the base slot over a waiting base request (0x0064165A).
@@ -1680,13 +1680,13 @@ fn set_game_mode_invalid_only_fills_the_base_slot() {
     world.switch_mode_at_once(GameMode::Invalid, false);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
     assert_eq!(world.game_mode_controller.base_request_mode(), GameMode::Invalid);
-    assert!(world.next_due_to().is_none());
+    assert!(world.next_given_to().is_none());
 }
 
 fn told(world: &mut World) -> Vec<(i32, GameMode, Vec<GameMode>)> {
     let module = world.module();
     let mut told = Vec::new();
-    while let Some((to, q)) = world.next_due_to() {
+    while let Some((to, q)) = world.next_given_to() {
         assert_eq!(to, module);
         told.push((q.event.kind, q.event.ints[0], q.event.ints[1]));
     }

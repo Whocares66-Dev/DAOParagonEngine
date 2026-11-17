@@ -3792,10 +3792,11 @@ fn destroy_made_ammo_0x006a5cd0_leaves_real_ammunition() {
     f.data = Some(&data);
     assert!(f.equip(c, arrows, SLOT_RANGEDAMMO, 0));
     f.log.clear();
+    f.world.take_raised_now();
     f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 0));
     assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), Some(arrows));
     assert!(f.world.get(arrows).is_some());
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 0);
 }
 
 /// `DestroyMadeAmmo` (0x006A5CD0): with the set's RANGEDAMMO slot (slot 2, 0x006A5D1B) empty, `GetItemAt` answers 0 and the
@@ -3809,10 +3810,11 @@ fn destroy_made_ammo_0x006a5cd0_does_nothing_for_an_empty_slot() {
     f.data = Some(&data);
     assert!(f.equip(c, sword, SLOT_MAIN, 0));
     f.log.clear();
+    f.world.take_raised_now();
     f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 0));
     assert_eq!(in_slot(f.world, c, SLOT_MAIN, 0), Some(sword));
     assert!(f.world.get(sword).is_some());
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 0);
 }
 
 /// `DestroyMadeAmmo` (0x006A5CD0) reads the set it is given (0x006A5D14), active or not: the other set's made ammunition
@@ -3846,8 +3848,9 @@ fn destroy_made_ammo_0x006a5cd0_raises_no_unequip_event_for_made_ammunition() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.log.clear();
+    f.world.take_raised_now();
     f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 0));
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 0);
     assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
     assert!(f.world.get(ammo).is_none());
 }
@@ -3862,6 +3865,7 @@ fn equip_in_set(w: &mut World, data: &Tables, c: u32, item: u32, set: i32) -> bo
 /// equipment's remove callback (`Equipment::OnItemRemoved` 0x00797E20); the log of the removal.
 fn removed_from_main(w: &mut World, data: &Tables, c: u32, set: i32, flags: u32) -> Vec<String> {
     let item = in_slot(w, c, SLOT_MAIN, set).unwrap();
+    w.take_raised_now();
     let mut f = Functions::new(w);
     f.data = Some(data);
     f.with_flags(flags, |f| f.take_item(item));
@@ -3877,8 +3881,8 @@ fn equipment_on_item_removed_0x00797e20_unequips_an_item_of_the_active_set() {
     let sword = made(&mut w, LONGSWORD);
     assert!(equip_in_set(&mut w, &data, c, sword, 0));
     assert_eq!(active_set(&w, c), 0);
-    let log = removed_from_main(&mut w, &data, c, 0, 0);
-    assert_eq!(sent(&log, EVENT_UNEQUIP, c), 1);
+    removed_from_main(&mut w, &data, c, 0, 0);
+    assert_eq!(sent(&w, EVENT_UNEQUIP, c), 1);
     assert_eq!(in_slot(&w, c, SLOT_MAIN, 0), None);
 }
 
@@ -3890,8 +3894,8 @@ fn equipment_on_item_removed_0x00797e20_raises_no_unequip_for_a_stowed_set() {
     let sword = made(&mut w, LONGSWORD);
     assert!(equip_in_set(&mut w, &data, c, sword, 1));
     assert_eq!(active_set(&w, c), 0);
-    let log = removed_from_main(&mut w, &data, c, 1, 0);
-    assert_eq!(sent(&log, EVENT_UNEQUIP, c), 0);
+    removed_from_main(&mut w, &data, c, 1, 0);
+    assert_eq!(sent(&w, EVENT_UNEQUIP, c), 0);
     assert_eq!(in_slot(&w, c, SLOT_MAIN, 1), None);
 }
 
@@ -4034,8 +4038,8 @@ fn equipment_on_item_removed_0x00797e20_takes_a_set_past_the_count_as_the_active
     let bow = made(&mut w, DESTROY_BOW);
     assert!(equip_in_set(&mut w, &data, c, bow, -1));
     let ammo = in_slot(&w, c, SLOT_RANGEDAMMO, 0).unwrap();
-    let log = removed_from_main(&mut w, &data, c, 0, 0);
-    assert_eq!(sent(&log, EVENT_UNEQUIP, c), 1);
+    removed_from_main(&mut w, &data, c, 0, 0);
+    assert_eq!(sent(&w, EVENT_UNEQUIP, c), 1);
     assert!(w.get(ammo).is_none());
     assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, 0), None);
 }
@@ -4052,6 +4056,7 @@ fn equipment_on_item_removed_0x00797e20_runs_for_a_launcher_displaced_by_an_equi
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.log.clear();
+    f.world.take_raised_now();
     assert!(f.equip(c, sword, SLOT_MAIN, 0));
     assert_eq!(in_slot(f.world, c, SLOT_MAIN, 0), Some(sword));
     assert!(f.world.get(c).unwrap().inventory.contains(&bow));
@@ -4088,7 +4093,7 @@ fn equipment_on_item_removed_0x00797e20_a_split_off_part_unequips_nothing_and_st
     f.data = Some(&data);
     assert_eq!(f.remove_item(bow, 1), 1);
     let log = f.log.clone();
-    assert_eq!(sent(&log, EVENT_UNEQUIP, c), 0, "{log:?}");
+    assert_eq!(sent(&w, EVENT_UNEQUIP, c), 0, "{log:?}");
     assert_eq!(in_slot(&w, c, SLOT_MAIN, 0), Some(bow));
     assert_eq!(w.get(bow).unwrap().item.as_ref().unwrap().stack, 2);
     assert!(w.get(ammo).is_none());
@@ -6484,9 +6489,11 @@ fn made(w: &mut World, base: i32) -> u32 {
     id
 }
 
-fn sent(log: &[String], kind: i32, c: u32) -> usize {
-    log.iter()
-        .filter(|l| l.starts_with(&format!("event {kind} of {c}:")))
+/// How many events of `kind` have been delivered at once to `c` since the deliveries were last taken.
+fn sent(w: &World, kind: i32, c: u32) -> usize {
+    w.raised_now
+        .iter()
+        .filter(|(to, q)| *to == c && q.event.kind == kind)
         .count()
 }
 
@@ -6546,17 +6553,17 @@ fn an_equip_into_another_set_has_no_stats_and_no_event_and_minus_one_is_the_acti
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     assert!(f.equip(c, sword, SLOT_MAIN, 1));
-    assert_eq!(sent(&f.log, 11, c), 0);
+    assert_eq!(sent(f.world, 11, c), 0);
     assert!(f.world.get(c).unwrap().equipped.is_empty());
     assert_eq!(f.world.get(c).unwrap().weapon_sets.get(&(1, SLOT_MAIN)), Some(&sword));
     assert!(f.item(sword).unwrap().applied.is_empty());
     // Taken out again: no UNEQUIP either.
     f.take_item(sword);
-    assert_eq!(sent(&f.log, 12, c), 0);
+    assert_eq!(sent(f.world, 12, c), 0);
     // -1: the active set, EQUIP at once.
     assert!(f.equip(c, other, SLOT_MAIN, -1));
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&other));
-    assert_eq!(sent(&f.log, 11, c), 1);
+    assert_eq!(sent(f.world, 11, c), 1);
 }
 
 /// `Equipment::AddAt` (0x00797AA0): a set number not below the set count is replaced by the active set (0x00797AB9..0x00797AC3),
@@ -6571,15 +6578,16 @@ fn add_at_0x00797aa0_a_set_not_below_the_count_is_the_active_set() {
     assert!(f.equip(c, first, SLOT_MAIN, 7));
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&first));
     assert!(f.world.get(c).unwrap().weapon_sets.is_empty());
-    assert_eq!(sent(&f.log, 11, c), 1);
+    assert_eq!(sent(f.world, 11, c), 1);
     // With set 1 active, 2 (the count) is set 1's live slots too.
     f.take_item(first);
     f.switch_weapon_set(c, 1);
     f.log.clear();
+    f.world.take_raised_now();
     assert!(f.equip(c, second, SLOT_MAIN, 2));
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&second));
     assert!(f.world.get(c).unwrap().weapon_sets.is_empty());
-    assert_eq!(sent(&f.log, 11, c), 1);
+    assert_eq!(sent(f.world, 11, c), 1);
 }
 
 /// `Equipment::AddAt` (0x00797AA0): the active set's own number sends the add to the live slots (+0x24, 0x00797AE4 not
@@ -6595,7 +6603,7 @@ fn add_at_0x00797aa0_the_active_sets_number_goes_to_the_live_slots() {
     assert!(f.equip(c, sword, SLOT_MAIN, 1));
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
     assert!(f.world.get(c).unwrap().weapon_sets.is_empty());
-    assert_eq!(sent(&f.log, 11, c), 1);
+    assert_eq!(sent(f.world, 11, c), 1);
 }
 
 /// `Equipment::AddAt` (0x00797AA0): a set below the count that is not the active one sends the add to that set's own
@@ -6612,7 +6620,7 @@ fn add_at_0x00797aa0_another_set_keeps_the_item_in_its_own_storage() {
     let o = f.world.get(c).unwrap();
     assert!(o.equipped.is_empty());
     assert_eq!(o.weapon_sets.get(&(0, SLOT_MAIN)), Some(&sword));
-    assert_eq!(sent(&f.log, 11, c), 0);
+    assert_eq!(sent(f.world, 11, c), 0);
     assert!(f.item(sword).unwrap().applied.is_empty());
 }
 
@@ -6647,14 +6655,15 @@ fn add_at_0x00797aa0_a_stowed_set_has_no_slot_for_armour_so_the_item_ends_in_no_
     f.data = Some(&data);
     assert!(f.equip(c, worn, 6, -1));
     f.log.clear();
+    f.world.take_raised_now();
     assert!(f.equip(c, new, 6, 1));
     let o = f.world.get(c).unwrap();
     assert_eq!(o.equipped.get(&6), Some(&worn), "nothing is put out of the live slot");
     assert!(o.equipped.values().all(|&i| i != new));
     assert!(o.weapon_sets.is_empty());
     assert!(!f.world.backpack(c).contains(&new) && !f.world.backpack(c).contains(&worn));
-    assert_eq!(sent(&f.log, 11, c), 0);
-    assert_eq!(sent(&f.log, 12, c), 0);
+    assert_eq!(sent(f.world, 11, c), 0);
+    assert_eq!(sent(f.world, 12, c), 0);
     assert!(f.item(new).unwrap().applied.is_empty());
 }
 
@@ -6670,11 +6679,12 @@ fn add_at_0x00797aa0_worn_armour_asked_into_a_stowed_set_leaves_its_slot() {
     f.data = Some(&data);
     assert!(f.equip(c, boots, 6, -1));
     f.log.clear();
+    f.world.take_raised_now();
     assert!(f.equip(c, boots, 6, 1));
     let o = f.world.get(c).unwrap();
     assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
-    assert_eq!(sent(&f.log, 12, c), 1);
-    assert_eq!(sent(&f.log, 11, c), 0);
+    assert_eq!(sent(f.world, 12, c), 1);
+    assert_eq!(sent(f.world, 11, c), 0);
 }
 
 #[test]
@@ -6693,16 +6703,17 @@ fn a_stow_raises_removed_and_added_and_unequips_the_active_sets_items_only() {
     assert!(f.equip(c, waiting, SLOT_OFFHAND, 1));
     f.put_in(c, carried);
     f.log.clear();
+    f.world.take_raised_now();
     let before = f.log.len();
     assert_eq!(before, 0);
     let stow = |f: &mut Functions<'_>, item| f.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
     stow(&mut f, active);
-    assert_eq!(sent(&f.log, 12, c), 1);
+    assert_eq!(sent(f.world, 12, c), 1);
     stow(&mut f, waiting);
     stow(&mut f, carried);
-    assert_eq!(sent(&f.log, 12, c), 1);
+    assert_eq!(sent(f.world, 12, c), 1);
     let mut kinds = Vec::new();
-    while let Some((to, q)) = f.world.next_due_to() {
+    while let Some((to, q)) = f.world.next_given_to() {
         kinds.push((q.event.kind, to));
     }
     // The follower, outside the party, is told nothing of what leaves it (`CCCreature::OnItemRemoved` 0x006A2FA0).
@@ -6729,8 +6740,9 @@ fn a_weapon_set_switch_unequips_each_old_item() {
     assert!(f.equip(c, sword, SLOT_MAIN, -1));
     assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
     f.log.clear();
+    f.world.take_raised_now();
     f.switch_weapon_set(c, 1);
-    assert_eq!(sent(&f.log, 12, c), 2);
+    assert_eq!(sent(f.world, 12, c), 2);
     assert!(f.world.get(c).unwrap().equipped.is_empty());
     assert_eq!(f.world.get(c).unwrap().weapon_sets.get(&(0, SLOT_MAIN)), Some(&sword));
 }
@@ -6748,14 +6760,16 @@ fn a_weapon_set_switch_equips_each_new_item_before_the_set_turns() {
     assert!(f.equip(c, sword, SLOT_MAIN, 1));
     assert!(f.equip(c, shield, SLOT_OFFHAND, 1));
     f.log.clear();
+    f.world.take_raised_now();
     f.switch_weapon_set(c, 1);
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 2);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 2);
     assert_eq!(active_set(f.world, c), 1);
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
     f.log.clear();
+    f.world.take_raised_now();
     f.switch_weapon_set(c, 0);
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 2);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 2);
 }
 
 /// `Equipment::OnItemAdded` (0x00797D10): an item added to the active set gets the creature's on-equip (`OnItemEquipped`
@@ -6768,8 +6782,9 @@ fn equipment_on_item_added_0x00797d10_the_active_set_runs_the_on_equip() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.log.clear();
+    f.world.take_raised_now();
     assert!(f.equip(c, sword, SLOT_MAIN, active_set(f.world, c)));
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 1);
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
 }
 
@@ -6784,8 +6799,9 @@ fn equipment_on_item_added_0x00797d10_a_stowed_set_runs_no_on_equip() {
     f.data = Some(&data);
     assert_eq!(active_set(f.world, c), 0);
     f.log.clear();
+    f.world.take_raised_now();
     assert!(f.equip(c, sword, SLOT_MAIN, 1));
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 0);
     let o = f.world.get(c).unwrap();
     assert_eq!(o.equipped.get(&SLOT_MAIN), None);
     assert_eq!(o.weapon_sets.get(&(1, SLOT_MAIN)), Some(&sword));
@@ -6801,8 +6817,9 @@ fn equipment_on_item_added_0x00797d10_a_set_past_the_count_is_the_active_one() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.log.clear();
+    f.world.take_raised_now();
     assert!(f.equip(c, sword, SLOT_MAIN, 7));
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 1);
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
 }
 
@@ -6987,8 +7004,8 @@ const KITE_SHIELD: i32 = 6;
 const LIGHT_BOOTS: i32 = 1;
 
 /// Where in the log the first `kind` sent to `c` stands.
-fn sent_at(log: &[String], kind: i32, c: u32) -> Option<usize> {
-    log.iter().position(|l| l.starts_with(&format!("event {kind} of {c}:")))
+fn sent_at(w: &World, kind: i32, c: u32) -> Option<usize> {
+    w.raised_now.iter().position(|(to, q)| *to == c && q.event.kind == kind)
 }
 
 /// `OnItemEquipped` (0x006C16E0, 0x006C1724-0x006C1757): a two-handed item has what the active set's off hand holds unequipped
@@ -7002,12 +7019,13 @@ fn on_item_equipped_0x006c16e0_a_two_hander_unequips_the_active_off_hand_before_
     f.data = Some(&data);
     assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
     f.log.clear();
+    f.world.take_raised_now();
     assert!(f.equip(c, great, SLOT_MAIN, -1));
     assert_eq!(held(f.world, c, SLOT_MAIN), Some(great));
     assert_eq!(held(f.world, c, SLOT_OFFHAND), None);
     assert!(f.world.backpack(c).contains(&shield));
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
-    let (off, on) = (sent_at(&f.log, EVENT_UNEQUIP, c), sent_at(&f.log, EVENT_EQUIP, c));
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 1);
+    let (off, on) = (sent_at(f.world, EVENT_UNEQUIP, c), sent_at(f.world, EVENT_EQUIP, c));
     assert!(off.unwrap() < on.unwrap(), "the off hand's UNEQUIP comes first");
 }
 
@@ -7052,13 +7070,14 @@ fn on_item_equipped_0x006c16e0_a_stowed_sets_two_hander_unequips_nothing() {
     assert!(f.equip(c, worn, SLOT_OFFHAND, -1));
     assert!(f.equip(c, stowed, SLOT_OFFHAND, 1));
     f.log.clear();
+    f.world.take_raised_now();
     assert!(f.equip(c, great, SLOT_MAIN, 1));
     let o = f.world.get(c).unwrap();
     assert_eq!(o.weapon_sets.get(&(1, SLOT_MAIN)), Some(&great));
     assert_eq!(o.weapon_sets.get(&(1, SLOT_OFFHAND)), Some(&stowed));
     assert_eq!(held(f.world, c, SLOT_OFFHAND), Some(worn));
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 0);
 }
 
 /// 0x006C17B0: the item's wearer is the creature; 0x006C17C7-0x006C17ED: outside a load its stats go on (the kite shield's
@@ -7439,9 +7458,10 @@ fn switch_to_set_0x007977d0_a_set_past_the_count_changes_nothing() {
     assert!(f.equip(c, first, SLOT_MAIN, 0));
     assert!(f.equip(c, second, SLOT_MAIN, 1));
     f.log.clear();
+    f.world.take_raised_now();
     f.switch_weapon_set(c, SETS);
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 0);
     assert_eq!(active_set(f.world, c), 0);
     let o = f.world.get(c).unwrap();
     assert_eq!(o.equipped.get(&SLOT_MAIN), Some(&first));
@@ -7460,9 +7480,10 @@ fn switch_to_set_0x007977d0_the_active_set_changes_nothing() {
     assert!(f.equip(c, sword, SLOT_MAIN, -1));
     assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
     f.log.clear();
+    f.world.take_raised_now();
     f.switch_weapon_set(c, 0);
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 0);
     let o = f.world.get(c).unwrap();
     assert_eq!(o.equipped.get(&SLOT_MAIN), Some(&sword));
     assert_eq!(o.equipped.get(&SLOT_OFFHAND), Some(&shield));
@@ -7540,6 +7561,7 @@ fn switch_to_set_0x007977d0_an_equip_handler_reads_the_old_set_as_active() {
     assert!(f.equip(c, shield, SLOT_OFFHAND, 1));
     f.scripts = Some(&mut scripts);
     f.log.clear();
+    f.world.take_raised_now();
     // Set 0 is empty, so no UNEQUIP runs; each of the two EQUIPs prints the set it reads as active.
     f.switch_weapon_set(c, 1);
     assert!(f.log.iter().filter(|l| *l == "0").count() >= 2, "{:?}", f.log);
@@ -7560,14 +7582,14 @@ fn switch_to_set_0x007977d0_raises_no_inventory_event() {
         assert!(f.equip(c, old, SLOT_MAIN, 0));
         assert!(f.equip(c, new, SLOT_MAIN, 1));
     }
-    while w.next_due_to().is_some() {}
+    while w.next_given_to().is_some() {}
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.switch_weapon_set(c, 1);
-    assert_eq!(sent(&f.log, EVENT_INVENTORY_ADDED, c), 0);
-    assert_eq!(sent(&f.log, EVENT_INVENTORY_REMOVED, c), 0);
+    assert_eq!(sent(f.world, EVENT_INVENTORY_ADDED, c), 0);
+    assert_eq!(sent(f.world, EVENT_INVENTORY_REMOVED, c), 0);
     let mut kinds = Vec::new();
-    while let Some((_, q)) = f.world.next_due_to() {
+    while let Some((_, q)) = f.world.next_given_to() {
         kinds.push(q.event.kind);
     }
     assert!(
@@ -7626,9 +7648,10 @@ fn switch_to_set_0x007977d0_a_new_two_hander_leaves_the_old_shield_stored() {
     assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
     assert!(f.equip(c, great, SLOT_MAIN, 1));
     f.log.clear();
+    f.world.take_raised_now();
     f.switch_weapon_set(c, 1);
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 1);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 1);
     let o = f.world.get(c).unwrap();
     assert_eq!(o.equipped.get(&SLOT_MAIN), Some(&great));
     assert_eq!(o.weapon_sets.get(&(0, SLOT_OFFHAND)), Some(&shield));
@@ -7780,7 +7803,7 @@ fn a_load_raises_equip_for_the_worn_items_of_the_active_set_only() {
             set: 1,
         },
     );
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 0);
     restore_item(
         &mut f,
         c,
@@ -7790,7 +7813,7 @@ fn a_load_raises_equip_for_the_worn_items_of_the_active_set_only() {
             set: 0,
         },
     );
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 1);
 }
 
 #[test]
@@ -8351,10 +8374,11 @@ fn closing_the_inventory_leaves_a_lone_shield_in_the_off_hand() {
     f.data = Some(&data);
     assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
     f.log.clear();
+    f.world.take_raised_now();
     move_lone_off_hands(&mut f);
     assert_eq!(held(f.world, c, SLOT_OFFHAND), Some(shield));
     assert_eq!(held(f.world, c, SLOT_MAIN), None);
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 0);
 }
 
 /// A main hand that holds anything (0x00731863) leaves both hands as they are.
@@ -8368,11 +8392,12 @@ fn closing_the_inventory_leaves_both_hands_where_the_main_hand_is_held() {
     assert!(f.equip(c, main, SLOT_MAIN, -1));
     assert!(f.equip(c, off, SLOT_OFFHAND, -1));
     f.log.clear();
+    f.world.take_raised_now();
     move_lone_off_hands(&mut f);
     assert_eq!(held(f.world, c, SLOT_MAIN), Some(main));
     assert_eq!(held(f.world, c, SLOT_OFFHAND), Some(off));
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 0);
 }
 
 /// The equip is the plain `CCCreature::Equip` (flags 0x52 at 0x006BC83B, not the wrappers' bypass 0x100): a weapon the
@@ -8404,17 +8429,12 @@ fn closing_the_inventory_sends_the_moved_weapons_unequip_and_equip() {
     f.data = Some(&data);
     assert!(f.equip(c, sword, SLOT_OFFHAND, -1));
     f.log.clear();
+    f.world.take_raised_now();
     move_lone_off_hands(&mut f);
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
-    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
-    let unequip = f
-        .log
-        .iter()
-        .position(|l| l.starts_with(&format!("event {EVENT_UNEQUIP} of {c}:")));
-    let equip = f
-        .log
-        .iter()
-        .position(|l| l.starts_with(&format!("event {EVENT_EQUIP} of {c}:")));
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 1);
+    assert_eq!(sent(f.world, EVENT_EQUIP, c), 1);
+    let unequip = sent_at(f.world, EVENT_UNEQUIP, c);
+    let equip = sent_at(f.world, EVENT_EQUIP, c);
     assert!(unequip < equip);
 }
 
@@ -9299,11 +9319,12 @@ fn an_unequip_message_for_no_item_does_nothing() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.log.clear();
+    f.world.take_raised_now();
     assert_eq!(unequip_item_gui(&mut f, c, 0x7FFF_0000), GuiItemMove::default());
     // The creature itself is an object, but not an item.
     assert_eq!(unequip_item_gui(&mut f, c, c), GuiItemMove::default());
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_OFFHAND), Some(&shield));
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 0);
 }
 
 /// The click (0x006BC10A-0x006BC130) plays before the unequip (0x006BC153), whatever comes of it: a refused unequip
@@ -9375,10 +9396,11 @@ fn an_unequip_message_puts_the_item_in_the_backpack_with_its_unequip_event() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.log.clear();
+    f.world.take_raised_now();
     assert!(unequip_item_gui(&mut f, c, shield).done);
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_OFFHAND), None);
     assert!(f.world.backpack(c).contains(&shield));
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
+    assert_eq!(sent(f.world, EVENT_UNEQUIP, c), 1);
 }
 
 /// An unequip that is not done (the move's first byte 0, 0x006BC158) flashes `Inventory.FlashFullOverlay`
@@ -11460,7 +11482,7 @@ fn load_equip_item_list_adds_a_refused_item_as_backpack_add_item_does() {
         "the items alert"
     );
     let mut added = 0;
-    while let Some((_, q)) = w.next_due_to() {
+    while let Some((_, q)) = w.next_given_to() {
         if q.event.kind == EVENT_INVENTORY_ADDED && q.event.objects == [pack[0]] {
             added += 1;
         }

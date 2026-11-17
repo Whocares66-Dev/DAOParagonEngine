@@ -10,8 +10,7 @@ pub const GIFT_ITEM: i32 = 82;
 /// the follower's `rules_core` reckons the approval and the module's handler moves the item (approval_h's
 /// Approval_HandleGift, sp_module_item_acq). The exe delivers it at once (`AIMaster::DeliverNow`, the CALL at 0x007182A6), so
 /// its handler has run when the message returns, then drains the events due (`AIMaster::Update(0)`, the CALL at 0x007182B8:
-/// the unbudgeted drain, [`crate::vm::events::dispatch`]), which the frame's own drain would otherwise do later. Without a
-/// script runner (a test's world) the event waits, due now, for the dispatcher ([`Functions::run_event_script`]).
+/// the unbudgeted drain, [`crate::vm::events::dispatch`]), which the frame's own drain would otherwise do later.
 pub fn gift_item(f: &mut Functions<'_>, follower: u32, item: u32) {
     let mut event = crate::scripting::events::EventData::new(GIFT_ITEM);
     event.creator = f.world.hero();
@@ -31,8 +30,8 @@ mod tests {
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0 (0x00718210); with no
-    /// script runner it waits due now.
+    /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0 (0x00718210), delivered
+    /// at once.
     #[test]
     fn a_gift_is_an_event_to_the_follower() {
         let mut w = World::default();

@@ -2,7 +2,6 @@
 
 use crate::gui::GameMode;
 use crate::scripting::events::EventData;
-use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
@@ -831,12 +830,8 @@ impl World {
         event.creator = self.module;
         event.objects = vec![self.module];
         event.ints = vec![mode as i32, old as i32];
-        let at = self.now;
-        self.queue(Queued {
-            at,
-            event,
-            script: None,
-        });
+        let module = self.module;
+        self.deliver_now(module, event, None); // AIMaster::DeliverNow, CALL at 0x00641F72
     }
 }
 
@@ -1001,13 +996,13 @@ mod tests {
 
     /// Every event waiting dropped, so a test sees only what comes after.
     fn drain_events(w: &mut World) {
-        while w.next_due_to().is_some() {}
+        while w.next_given_to().is_some() {}
     }
 
     /// The events due, each as its kind and ints.
     fn due_events(w: &mut World) -> Vec<(i32, Vec<i32>)> {
         let mut due = Vec::new();
-        while let Some((_, q)) = w.next_due_to() {
+        while let Some((_, q)) = w.next_given_to() {
             due.push((q.event.kind, q.event.ints));
         }
         due
@@ -1039,7 +1034,7 @@ mod tests {
         assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
         assert_eq!(w.game_mode_controller.previous_mode(), GameMode::Explore);
         let module = w.module();
-        let (to, q) = w.next_due_to().expect("event 60");
+        let (to, q) = w.next_given_to().expect("event 60");
         assert_eq!(to, module);
         assert_eq!(q.event.kind, GAMEMODE_CHANGE);
         assert_eq!((q.event.target, q.event.creator), (module, module));
@@ -1501,7 +1496,7 @@ mod tests {
         w.set_game_mode(GameMode::Explore, false);
         w.tick(1.0);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
-        assert!(w.next_due_to().is_none(), "no switch, no event 60");
+        assert!(w.next_given_to().is_none(), "no switch, no event 60");
     }
 
     /// `TakeRequest` (0x00640C60): a forced request (+8 set) is taken even for the current mode (0x00640D3E), so the mode is
@@ -1513,7 +1508,7 @@ mod tests {
         w.set_game_mode(GameMode::Explore, true);
         w.tick(1.0);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
-        assert!(w.next_due_to().is_some(), "the switch's event 60");
+        assert!(w.next_given_to().is_some(), "the switch's event 60");
     }
 
     /// `TakeRequest` (0x00640C60) asks the gate again after a drop (the loop to 0x00640C80): under a screen (interruptible,

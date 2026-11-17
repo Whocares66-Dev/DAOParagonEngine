@@ -1,0 +1,159 @@
+//! How an event reaches an object. There are two ways, and the game chooses one where the event is raised.
+//!
+//! **Delivered now.** The object's script runs inside the call that raised the event: when the call returns, the
+//! handler has finished, whatever it queued is on the queue, and the caller goes on. It happens in every game mode,
+//! paused or not. The game's own events are of this kind where a later step depends on the handler: a mode change told
+//! to the module, a player's command told to the creature, a command's end at the head of a step, the tutorials, a
+//! script's SignalEvent with its immediate flag. [`World::deliver_now`] is the one function that does it.
+//!
+//! **Queued.** The event is put on the world's one list with its due time and nothing runs
+//! ([`World::add_event_delta_time`], in `world/state/ai_master.rs`).
+//!
+//! **The drain.** Once a frame, and only in a frame that runs the world, the events that are due are taken off the
+//! list in order and delivered ([`crate::scripting::events::dispatch_budgeted`]). A paused game, a cutscene and a mode
+//! that does not run the world deliver nothing from the list.
+//!
+//! Both ways end in the same delivery ([`crate::scripting::events::deliver`]): the object's switched-off event types
+//! are asked, its script is chosen and run, and its listeners are told.
+//!
+//! A delivery now needs the script machine wherever the event is raised. A script command's handler already runs in
+//! one and nests the new run in it. Any other caller uses the machine the host installed in the world
+//! ([`ScriptHost`]), which this file holds.
+//!
+//! In the exe: `AIMaster::DeliverNow` 0x0064AD80 (it makes the event and calls `AIMaster::ProcessEvent` 0x0064A8C0,
+//! asking neither the pause nor the mode), and `CCObject::RunEventScript` 0x00698960 and
+//! `CCObject::DeliverEventScript` 0x006985F0, which engine code calls on an object it already holds; the machine is the
+//! one `CVirtualMachine` (`g_pVirtualMachine` 0x00C1D080). Queued: `AIMaster::AddEventDeltaTime` 0x0064ACE0. The drain:
+//! `AIMaster::UpdateState` 0x0064AE30.
+
+use std::sync::Arc;
+
+use crate::scripting::commands::Functions;
+use crate::scripting::events::{Dispatched, EventData, Queued, Scripts, deliver};
+use crate::scripting::machine::Script;
+use crate::world::World;
+use crate::world::game::Data;
+
+/// The script machine as the world reaches it from any call: where the scripts and the data tables come from. The host
+/// installs one for the run ([`World::set_script_host`]).
+pub trait ScriptHost: Send + Sync {
+    /// Calls `run` once with the scripts and the data tables. A script run inside `run` may raise another event now,
+    /// which asks again, so nothing is held locked across the call.
+    fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, Option<&dyn Data>));
+}
+
+/// The installed [`ScriptHost`], as the world holds it.
+#[derive(Clone)]
+pub struct InstalledScriptHost(pub Arc<dyn ScriptHost>);
+
+impl std::fmt::Debug for InstalledScriptHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InstalledScriptHost")
+    }
+}
+
+/// No script by any name: what a world with no machine installed delivers over.
+struct NoScripts;
+
+impl Scripts for NoScripts {
+    fn load(&mut self, _name: &str) -> Option<Arc<Script>> {
+        None
+    }
+}
+
+impl World {
+    /// Delivers `event` to the object `to` now: its handler has run to the end when this returns. `script` is the
+    /// event's own script, run in place of the object's where it names one.
+    ///
+    /// In order: the object's script runs, nested in the running script where there is one (the nesting counts against
+    /// the machine's ten levels, [`crate::scripting::machine`]); what that script queued is on the queue for the drain;
+    /// what it ran and printed is kept for the host's log ([`Self::take_delivered_now`]); the caller goes on. Nothing
+    /// is put on the queue for the event itself, and neither the pause nor the game mode is asked. In a world with no
+    /// machine installed there is no script to run: the delivery's engine side is still done and nothing is queued.
+    ///
+    /// `AIMaster::DeliverNow` (0x0064AD80), and `CCObject::RunEventScript` (0x00698960) where the engine calls it on
+    /// an object directly (a player's command added, 0x0073CDD1; a command's immediate end, 0x00743EFA).
+    pub fn deliver_now(&mut self, to: u32, event: EventData, script: Option<String>) {
+        let at = self.now;
+        let delivery = Queued { at, event, script };
+        #[cfg(test)]
+        self.raised_now.push((to, delivery.clone()));
+        let ran = self.with_script_machine(|world, scripts, data| {
+            let mut ran = Dispatched::default();
+            match scripts {
+                Some(scripts) => deliver(world, scripts, data, &mut ran, to, delivery),
+                None => deliver(world, &mut NoScripts, None, &mut ran, to, delivery),
+            }
+            ran
+        });
+        if self.script_host.is_some() {
+            self.delivered_now.absorb(ran);
+        }
+    }
+
+    /// Runs a rule that needs scripts or tables, now, for a caller that was handed neither: `run` is called with the
+    /// script functions over this world and the installed machine's scripts and tables (over none in a world with no
+    /// machine). What the scripts printed is kept for the host's log.
+    pub fn with_script_host<T>(&mut self, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
+        self.with_script_machine(|world, scripts, data| {
+            let (answer, mut printed) = {
+                let mut functions = Functions::new(&mut *world);
+                functions.scripts = scripts.map(|scripts| scripts as &mut dyn Scripts);
+                functions.data = data;
+                let answer = run(&mut functions);
+                (answer, std::mem::take(&mut functions.log))
+            };
+            world.delivered_now.log.append(&mut printed);
+            answer
+        })
+    }
+
+    /// Calls `run` once with this world and the installed machine's scripts and tables; with none of either where no
+    /// machine is installed.
+    fn with_script_machine<T>(
+        &mut self,
+        run: impl for<'a> FnOnce(&'a mut World, Option<&'a mut (dyn Scripts + 'a)>, Option<&'a (dyn Data + 'a)>) -> T,
+    ) -> T {
+        let Some(host) = self.script_host.clone() else {
+            return run(self, None, None);
+        };
+        let mut run = Some(run);
+        let mut answer = None;
+        host.0.with(&mut |scripts, data| {
+            if let Some(run) = run.take() {
+                answer = Some(run(self, Some(scripts), data));
+            }
+        });
+        match (answer, run) {
+            (Some(answer), _) => answer,
+            // A host that did not call back: as a world with no machine.
+            (None, Some(run)) => run(self, None, None),
+            (None, None) => unreachable!("the run was taken, so it answered"),
+        }
+    }
+
+    /// Installs the script machine the world's own calls deliver events with.
+    pub fn set_script_host(&mut self, host: Arc<dyn ScriptHost>) {
+        self.script_host = Some(InstalledScriptHost(host));
+    }
+
+    /// Whether a script machine is installed.
+    pub fn has_script_host(&self) -> bool {
+        self.script_host.is_some()
+    }
+
+    /// What the deliveries made now through the installed machine ran and printed since the last call, for the
+    /// host's log.
+    pub fn take_delivered_now(&mut self) -> Dispatched {
+        std::mem::take(&mut self.delivered_now)
+    }
+
+    /// The deliveries made now since the last call (the object, the event), for a test.
+    #[cfg(test)]
+    pub(crate) fn take_raised_now(&mut self) -> Vec<(u32, EventData)> {
+        std::mem::take(&mut self.raised_now)
+            .into_iter()
+            .map(|(to, q)| (to, q.event))
+            .collect()
+    }
+}

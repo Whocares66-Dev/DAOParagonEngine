@@ -3409,6 +3409,7 @@ pub(crate) mod tests {
 
     /// One command step of `c` at time 0, answering what its scripts' deliveries logged.
     fn step_logged(w: &mut World, c: u32) -> Vec<String> {
+        w.take_raised_now();
         let mut f = Functions::new(w);
         let mut cx = StepCx {
             f: &mut f,
@@ -3425,7 +3426,14 @@ pub(crate) mod tests {
             update_ms: 50.0,
         };
         step_commands(&mut cx, &mut Bare::default());
-        f.log
+        let mut log = f.log;
+        // The events delivered at once in the step, a line each.
+        log.extend(
+            w.take_raised_now()
+                .into_iter()
+                .map(|(to, e)| format!("event {} of {to}:", e.kind)),
+        );
+        log
     }
 
     fn active(w: &World, c: u32) -> i32 {

@@ -1704,9 +1704,9 @@ mod tests {
         assert_eq!(handle_message_use_plot_action_message(&w, 1).unwrap().1.ints, [2]);
     }
 
-    /// The events waiting (a world with no script runner has `DeliverNow`'s event queued, due now).
+    /// The events given (`DeliverNow`'s are delivered at once).
     fn queued(w: &crate::world::World) -> Vec<crate::scripting::events::Queued> {
-        w.pending_events().into_iter().map(|(_, q)| q.clone()).collect()
+        w.given_events().into_iter().map(|(_, q)| q.clone()).collect()
     }
 
     /// Scripts by name, each ending in a return.
@@ -1851,7 +1851,7 @@ mod tests {
         w.plot_actions
             .set_plot_action_cooldown(1, 1.0, 1001, caller, target, "");
         Functions::new(&mut w).update_army_cooldowns(1.0);
-        let pending = w.pending_events();
+        let pending = w.given_events();
         assert_eq!(pending.len(), 1);
         let (to, q) = &pending[0];
         assert_eq!(*to, target);

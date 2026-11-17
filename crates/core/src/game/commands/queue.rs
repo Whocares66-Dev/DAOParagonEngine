@@ -188,8 +188,6 @@ impl World {
     /// The command made current is `CSCommandHandler::Start`'s (0x00742DA0): it files the command as the object's first, tells the
     /// object its type, and runs the type's start handler.
     pub fn start_next(&mut self, object: u32) -> Option<&CommandData> {
-        // An end whose event was not delivered yet lets go its records before the next command writes its own.
-        self.finish_ends(object);
         if self.finished(object) {
             return None;
         }
@@ -237,13 +235,12 @@ impl World {
         self.get(object)?.current.as_ref()
     }
 
-    /// The next step with no scripts to run (a test, a host without them): `World::step` moved on and the finished
-    /// commands ended (`events::end_finished_command`), their COMMAND_COMPLETEs left queued.
+    /// The next step outside the frame's pass (a test, a host with no pass of its own): `World::step` moved on and the
+    /// finished commands ended (`events::end_finished_command`), each COMMAND_COMPLETE run inside its end.
     pub fn advance_step(&mut self) {
         self.step += 1;
-        let mut done = crate::scripting::events::Dispatched::default();
         for id in self.update_order() {
-            crate::scripting::events::end_finished_command(self, None, None, id, &mut done);
+            crate::scripting::events::end_finished_command(self, id);
         }
     }
 
@@ -284,15 +281,11 @@ impl World {
         o.current.take()
     }
 
-    /// A host's own add of a player's command with no script runner at hand ([`World::add_command`]): PLAYER_COMMAND_ADDED
-    /// ([`player_command_event`]) delivered by the dispatcher, due now.
+    /// `CCObject::QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10: `RunEventScript` 0x00698960 at 0x0073CDD1) for an
+    /// add made with no script machine in hand ([`World::add_command`]): [`player_command_event`] run on the object's
+    /// script inside this call ([`World::deliver_now`]).
     pub(crate) fn player_command_added(&mut self, object: u32, kind: i32) {
-        let at = self.now;
-        self.queue(crate::scripting::events::Queued {
-            at,
-            event: player_command_event(object, kind),
-            script: None,
-        });
+        self.deliver_now(object, player_command_event(object, kind), None);
     }
 
     /// Gives an object a command at the back of its queue, as `AddCommand` does; false for no
@@ -306,19 +299,17 @@ impl World {
         if command.player_issued && self.get(object).is_some() {
             self.player_command_added(object, command.kind);
         }
-        match self.get_mut(object) {
-            Some(o) => {
-                let ability = (command.kind == USE_ABILITY
-                    && o.kind == crate::world::state::object::ObjectType::Creature)
-                    .then(|| command.ints.first().copied().unwrap_or(0));
-                o.commands.push_back(command);
-                if let Some(ability) = ability {
-                    self.queued_abilities.push((object, ability));
-                }
-                true
-            }
-            None => false,
+        let Some(o) = self.get_mut(object) else {
+            return false;
+        };
+        let ability = (command.kind == USE_ABILITY && o.kind == crate::world::state::object::ObjectType::Creature)
+            .then(|| command.ints.first().copied().unwrap_or(0));
+        o.commands.push_back(command);
+        if let Some(ability) = ability {
+            // CCCreatureStats::CheckModalAbilities(0, ability, 0), CALL 0x0073CEF3: inside the queueing, paused or not.
+            self.with_script_host(|f| f.check_modal_abilities(object, false, ability, false));
         }
+        true
     }
 
     /// A saved game's load puts an object's saved commands back (the common object read, 0x00698ED0, only on a saved
@@ -549,15 +540,10 @@ impl World {
     /// A stale mark, from an animated SetObjectActive(FALSE), would deactivate at such an end too;
     /// that animated path is not modelled here, so only a move with the flag sets one.
     ///
-    /// The order against COMMAND_COMPLETE, which Paragon always queues: on arrival or failure
-    /// (`immediate`) the exe runs the event at once, inside the end and before the deactivation,
-    /// and the deactivation's clear then drops whatever the handler queued. Here the deactivation
-    /// comes first and the handler runs later in the dispatch, so it sees the creature inactive
-    /// (where the exe's sees it active with the mark, which `GetObjectActive` answers FALSE all the
-    /// same) and the commands it queues are dropped after it runs (`deactivated_at_end`,
-    /// events::dispatch); commands other scripts give it in between are kept, as they would come
-    /// after the exe's deactivation. On a clear the exe queues the event and deactivates first, as
-    /// here; whether it delivers that event to the creature now inactive is not read (here it is).
+    /// The order against COMMAND_COMPLETE (`MoveToLocationEnd` 0x00746D60: the mark read, `EndShared`, then slot
+    /// 0x140(0)): on arrival or failure (`immediate`) the event runs at once, inside the end and before the
+    /// deactivation, so its handler sees the creature active with the mark, and the deactivation's clear then drops
+    /// whatever the handler queued. On a clear the event is queued and the deactivation comes first.
     /// `CSCommandHandler::End` (0x00742190) keeps the result and the extra and runs the type's end handler.
     pub(crate) fn command_ended(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
         // The deactivation pending (+0x421) is carried out by the end of a move (MoveToLocationEnd) or of a
@@ -566,15 +552,9 @@ impl World {
         let pending = matches!(done.kind, MOVE_TO_LOCATION | MOVE_TO_POINTS | PLAY_ANIMATION)
             && self.get(object).is_some_and(|o| o.deactivating);
         self.command_completed(object, done, status, immediate);
-        // An immediate end (the step's head, a failure: 0x0073D377, 0x0073D436) has its COMMAND_COMPLETE run at once inside
-        // `SendCommandComplete` (0x00743DD0, +0x4C = 1), before the creature's records are reset (0x00746A0C onward): the
-        // reset waits for the event's delivery ([`World::finish_end`]). A clear's event is queued, run after the reset. A
-        // silent command sends none (0x007469EE), so its reset follows at once.
-        if immediate && !done.silent {
-            self.held_ends.push((object, done.clone()));
-        } else {
-            self.end_shared_creature(object, done);
-        }
+        // `EndShared` (0x00746900): `SendCommandComplete` (0x00746A07; an immediate end's event run inside it, a clear's
+        // queued, a silent command's not sent, 0x007469EE), then the creature's records reset (0x00746A0C onward).
+        self.end_shared_creature(object, done);
         if !pending {
             return;
         }
@@ -589,28 +569,6 @@ impl World {
         // ClearAllCommands(1, 1) (0x0073C930): nothing is under way now; what waits not static is dropped, silently
         // (0x0073C985), a static one kept.
         o.commands.retain(|c| c.is_static);
-        // The handler whose commands the deactivation drops is the end's own COMMAND_COMPLETE's: a silent end sent none
-        // (0x007469EE), so no later event of the same type and status is taken for it.
-        if immediate && !done.silent {
-            self.deactivated_at_end.insert(object, (done.kind, status));
-        }
-    }
-
-    /// The end of `object`'s command of `kind` has had its COMMAND_COMPLETE delivered (the first held, as they ended): the
-    /// shared end's creature part follows ([`World::end_shared_creature`]).
-    pub(crate) fn finish_end(&mut self, object: u32, kind: i32) {
-        if let Some(at) = self.held_ends.iter().position(|(o, c)| *o == object && c.kind == kind) {
-            let (_, done) = self.held_ends.remove(at);
-            self.end_shared_creature(object, &done);
-        }
-    }
-
-    /// Every end of `object` still held, finished ([`World::finish_end`]).
-    pub(crate) fn finish_ends(&mut self, object: u32) {
-        while let Some(at) = self.held_ends.iter().position(|(o, _)| *o == object) {
-            let (_, done) = self.held_ends.remove(at);
-            self.end_shared_creature(object, &done);
-        }
     }
 
     /// What the shared end does to a creature once COMMAND_COMPLETE is sent (`Commands::EndShared` 0x00746900,
@@ -678,10 +636,6 @@ impl World {
     /// (`events::end_finished_command`). Any other end (a clear's) goes through
     /// `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x00743F2C): due now, and waiting while the world is held
     /// ([`World::queue_delayed`]).
-    ///
-    /// Left: a failure's end (`World::complete` with a status other than success, 0x0073D436) has no scripts where it
-    /// is called, the host's sub-actions, so its event is run by the next dispatch and not inside the end; the creature's
-    /// reset waits for it all the same ([`World::finish_end`]).
     pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
         // The end handlers of the commands' table (0x00747480), run by every end, a clear's too (`Commands::End` from
         // ClearCurrentCommand 0x0073C730): UseAbility's (0x00746BA0, store 0x00746D32) clears a party member's target out
@@ -813,7 +767,7 @@ impl World {
             script: None,
         };
         if immediate {
-            self.queue(queued); // run at once: RunEventScript, CALL 0x00698960 at 0x00743EFA
+            self.deliver_now(object, queued.event, None); // run at once: RunEventScript, CALL 0x00698960 at 0x00743EFA
         } else {
             self.queue_delayed(queued); // CALL 0x0064ACE0 at 0x00743F2C
         }
@@ -995,23 +949,20 @@ pub(crate) fn queue_command(
         f.player_command_added(object, command.kind);
     }
     f.apply_add_behaviour(object, &command, behaviour);
-    let world = &mut *f.world;
-    match world.get_mut(object) {
-        Some(o) => {
-            let ability = (command.kind == USE_ABILITY && o.kind == crate::world::state::object::ObjectType::Creature)
-                .then(|| command.ints.first().copied().unwrap_or(0));
-            if front {
-                o.commands.push_front(command);
-            } else {
-                o.commands.push_back(command);
-            }
-            if let Some(ability) = ability {
-                world.queued_abilities.push((object, ability));
-            }
-            true
-        }
-        None => false,
+    let Some(o) = f.world.get_mut(object) else {
+        return false;
+    };
+    let ability = (command.kind == USE_ABILITY && o.kind == crate::world::state::object::ObjectType::Creature)
+        .then(|| command.ints.first().copied().unwrap_or(0));
+    if front {
+        o.commands.push_front(command);
+    } else {
+        o.commands.push_back(command);
     }
+    if let Some(ability) = ability {
+        f.queued_ability_check(object, ability); // CALL 0x0073CEF3
+    }
+    true
 }
 
 /// The command-clearing contracts (`CCObject::ClearCurrentCommand` 0x0073C730, through its callers): which command under
@@ -1362,7 +1313,6 @@ mod commands_tests {
         w.command_ends.clear();
         w.get_mut(c).unwrap().creature.lunging = true;
         assert!(w.clear_current_command(c, true, false));
-        assert!(w.held_ends.is_empty());
         assert!(!w.get(c).unwrap().creature.lunging);
         assert!(w.command_ends.iter().any(|e| e.object == c));
         assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
@@ -2646,7 +2596,7 @@ mod respects_hold_position_tests {
 mod send_command_complete_tests {
     use crate::game::commands::{CLEARED, COMMAND_COMPLETE, PATH_ACTION_REQUIRED, SUCCESSFUL, USE_ABILITY, WAIT};
     use crate::math::Vec3;
-    use crate::scripting::events::{Dispatched, EventData, Scripts, end_finished_command};
+    use crate::scripting::events::{EventData, Scripts, end_finished_command};
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{creature, world};
@@ -2669,7 +2619,7 @@ mod send_command_complete_tests {
 
     /// The COMMAND_COMPLETEs waiting on the queue, in order.
     fn completes(w: &mut World) -> Vec<Queued> {
-        std::iter::from_fn(|| w.next_due())
+        std::iter::from_fn(|| w.next_given())
             .filter(|q| q.event.kind == COMMAND_COMPLETE)
             .collect()
     }
@@ -2783,11 +2733,15 @@ mod send_command_complete_tests {
         w.complete(c, SUCCESSFUL);
         w.step += 1;
         let _ = completes(&mut w);
-        let mut done = Dispatched::default();
-        end_finished_command(&mut w, Some(&mut Table), None, c, &mut done);
+        crate::test_support::install_scripts(&mut w, Table, None);
+        end_finished_command(&mut w, c);
+        let done = w.take_delivered_now();
         let ran: Vec<_> = done.ran.iter().map(|r| (r.0.as_str(), r.1, r.2, r.3.is_ok())).collect();
         assert_eq!(ran, [("s", c, COMMAND_COMPLETE, true)]);
-        assert!(completes(&mut w).is_empty());
+        assert!(
+            !w.has_queued(COMMAND_COMPLETE),
+            "run inside the end, not left on the queue"
+        );
     }
 
     /// 0x00743F01-0x00743F2C (`AddEventDeltaTime(0, 0, id, id, 10, ev)`): an end that is not immediate, a clear's, queues
@@ -2932,7 +2886,7 @@ mod clear_target_if_gone_tests {
 mod end_shared_tests {
     use crate::game::commands::{COMMAND_COMPLETE, PLAY_ANIMATION, SHEATHING, SUCCESSFUL, WAIT};
     use crate::math::Vec3;
-    use crate::scripting::events::{Dispatched, Scripts, end_finished_command};
+    use crate::scripting::events::{Scripts, end_finished_command};
     use crate::scripting::machine::{Op, Script};
     use crate::test_support::{creature, world};
     use crate::world::World;
@@ -2962,7 +2916,7 @@ mod end_shared_tests {
 
     /// The COMMAND_COMPLETEs waiting on the queue, each as its type and status.
     fn completes(w: &mut World) -> Vec<(i32, i32)> {
-        std::iter::from_fn(|| w.next_due())
+        std::iter::from_fn(|| w.next_given())
             .filter(|q: &Queued| q.event.kind == COMMAND_COMPLETE)
             .map(|q| (q.event.ints[0], q.event.ints[1]))
             .collect()
@@ -3102,8 +3056,9 @@ mod end_shared_tests {
         assert!(w.start_next(c).is_some());
         w.complete(c, SUCCESSFUL);
         w.step += 1;
-        let mut done = Dispatched::default();
-        end_finished_command(&mut w, Some(&mut Table), None, c, &mut done);
+        crate::test_support::install_scripts(&mut w, Table, None);
+        end_finished_command(&mut w, c);
+        let done = w.take_delivered_now();
         assert!(done.ran.is_empty());
         assert!(w.get(c).unwrap().previous.as_ref().is_some_and(|q| q.silent));
         assert_eq!(completes(&mut w), [(WAIT, FAILURE)]);
@@ -3117,7 +3072,6 @@ mod end_shared_tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.command_ends.clear();
         end(&mut w, p, wait(false), FAILURE);
-        // The next start lets the held end finish (its event not delivered, `World::finish_ends`).
         w.add_command(p, wait(false));
         let _ = w.start_next(p);
         assert!(w.command_ends.iter().all(|e| e.object != p));
@@ -3205,9 +3159,8 @@ mod end_shared_tests {
         assert_eq!(w.get(c).unwrap().creature.cast, crate::game::combat::CastRecord::RESET);
     }
 
-    /// 0x007469EE under `PlayAnimationEnd` (0x00746E80), which deactivates a marked object after the shared end: a silent
-    /// PlayAnimation's end runs no COMMAND_COMPLETE handler, so nothing is kept for a later event to be taken as its own; a
-    /// sending one's is kept until its event is delivered.
+    /// `PlayAnimationEnd` (0x00746E80) deactivates a marked object after the shared end, whether or not the command
+    /// sent its COMMAND_COMPLETE (0x007469EE: a silent one sends none).
     #[test]
     fn end_shared_0x00746900_a_silent_ends_deactivation_waits_for_no_event() {
         for silent in [true, false] {
@@ -3222,7 +3175,6 @@ mod end_shared_tests {
             end(&mut w, c, twitch, FAILURE);
             let o = w.get(c).unwrap();
             assert!(!o.active && !o.deactivating, "silent {silent}");
-            assert_eq!(w.deactivated_at_end.contains_key(&c), !silent, "silent {silent}");
         }
     }
 }
@@ -3555,7 +3507,7 @@ mod command_handler_initialize_tests {
 
     /// The COMMAND_COMPLETEs waiting, each as its type and status.
     fn completes(w: &mut World) -> Vec<(i32, i32)> {
-        std::iter::from_fn(|| w.next_due())
+        std::iter::from_fn(|| w.next_given())
             .filter(|q| q.event.kind == COMMAND_COMPLETE)
             .map(|q| (q.event.ints[0], q.event.ints[1]))
             .collect()

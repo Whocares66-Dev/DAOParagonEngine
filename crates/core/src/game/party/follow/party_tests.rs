@@ -375,7 +375,7 @@ fn queue_move_to_location_0x0069ef30_is_the_players_from_a_click_not_from_the_fo
     let move_of = |w: &crate::world::World, o: u32| w.get(o).unwrap().commands.front().cloned().unwrap();
     assert!(move_of(&w, clicked).player_issued && move_of(&w, clicked).flag(FLAG_PLAYER));
     assert!(!move_of(&w, follower).player_issued && !move_of(&w, follower).flag(FLAG_PLAYER));
-    let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_due())
+    let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
         .map(|q| (q.event.target, q.event.kind))
         .collect();
     assert!(raised.contains(&(clicked, crate::game::commands::PLAYER_COMMAND_ADDED)));

@@ -234,7 +234,6 @@ impl World {
         self.path_blockers.retain(|k, v| !gone.contains(k) && !gone.contains(v));
         self.additive_animations.retain(|(o, ..)| !gone.contains(o));
         self.effect_poses.retain(|(o, ..)| !gone.contains(o));
-        self.deactivated_at_end.retain(|o, _| !gone.contains(o));
         self.party_state.motion.retain(|o, _| !gone.contains(o));
         // A non-party follower stays with its area (RemovePartyFromArea 0x006C8720 takes only the pool): unloaded with it, it
         // leaves the list, and the area's load lists it again.
