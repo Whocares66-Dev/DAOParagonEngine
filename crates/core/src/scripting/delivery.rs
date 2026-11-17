@@ -108,6 +108,26 @@ impl World {
         })
     }
 
+    /// Calls `run` with the installed machine's rules tables, none where no machine is installed or it does not answer:
+    /// for a reader that holds the world only to read it (a save's writer).
+    pub fn with_tables<T>(&self, run: impl for<'a> FnOnce(Option<&'a (dyn Data + 'a)>) -> T) -> T {
+        let Some(host) = self.script_host.clone() else {
+            return run(None);
+        };
+        let mut run = Some(run);
+        let mut answer = None;
+        host.0.with(&mut |_, data| {
+            if let Some(run) = run.take() {
+                answer = Some(run(data));
+            }
+        });
+        match (answer, run) {
+            (Some(answer), _) => answer,
+            (None, Some(run)) => run(None),
+            (None, None) => unreachable!("the run was taken, so it answered"),
+        }
+    }
+
     /// Calls `run` once with this world and the installed machine's scripts and tables; with none of either where no
     /// machine is installed.
     fn with_script_machine<T>(

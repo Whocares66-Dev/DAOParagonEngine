@@ -12,6 +12,7 @@ use crate::scripting::machine::{Error, Machine, Script};
 use crate::world::World;
 
 /// script.ldf's `EVENT_TYPE_SPAWN`.
+#[cfg(test)]
 pub(crate) const SPAWN: i32 = 3;
 
 /// An event's contents.
@@ -451,13 +452,6 @@ pub(crate) fn deliver(
     if queued.event.plain == Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT) {
         event_handler_runs_named_script(world, scripts, data, done, target, queued.event);
         return;
-    }
-    // A spawning creature's template abilities give their passives first, as the engine's
-    // template load does before the spawn (properties.rs, `sync_passives`).
-    if kind == SPAWN {
-        let mut functions = Functions::new(world);
-        functions.data = data;
-        functions.sync_passives(target);
     }
     // An area's handler (`CCArea::EventHandler` 0x0067F180) runs the area's own script straight away (`RunAreaEventScript`
     // 0x0067D6D0 passes the area's +0x38C to `CCArea::RunEventScript` 0x0067BFB0), and the module's (`CCModule::EventHandler`

@@ -387,14 +387,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through 0x0071DA90(id, 1, 1), quiet: the caller's call
     // at 0x0071DC47 still queues the mode's blend tree, its value 0; DAOLib dev/ABILITIES.md): the upkeep effects restored
     // with the creature do not run their apply script again, so without it a follower's mode is switched on a second time.
-    paragon_core::game::combat::abilities::load_from_struct(
-        f,
-        id,
-        &c.talents,
-        &c.spells,
-        &c.skills,
-        &c.modal_abilities,
-    );
+    paragon_core::game::abilities::lists::load_from_struct(f, id, &c.talents, &c.spells, &c.skills, &c.modal_abilities);
     paragon_core::world::creature::immortal::restore_immortal(f.world, id, c.immortal.into());
     // SavegamePlayerSoundSet (16951) through SetSoundSet without the default (the save load 0x006BE980, 0x006BF06C to
     // 0x006BF0A9), where the record has one. SavegameDefaultSoundSet (16952, +0x988) is not carried by the save's
@@ -428,9 +421,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         &elements(&c.heroic_party_stats),
     ); // CALL 0x0071EDE2
     // The saved modifiers hold the unconditional passives and not the conditional ones; the equipment's on-equips
-    // below put those on for the hands (`restore_passives`, #303).
+    // below put those on for the hands (#303).
     if c.has_stats {
-        paragon_core::world::properties::restore_passives(f, id);
+        paragon_core::game::abilities::passives::properties_loaded(f.world, id);
         // The level-up flag (+0xB84) from the points the stats brought, as the restore's UpdateCanLevelUp does (0x006BE980).
         paragon_core::world::properties::update_can_level_up(f.world, id);
     }
@@ -1704,9 +1697,9 @@ mod tests {
         let usable = {
             let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
             f.data = Some(&ItemAbility);
-            paragon_core::gui::quickbar::quickslot_usable(&mut f, hero, 7, None)
+            paragon_core::gui::quickbar::quickslot_usable(&mut f, hero, 7)
         };
-        assert_eq!(usable, Err(Some(paragon_core::game::combat::ability::REASON_NO_ITEM)));
+        assert_eq!(usable, Err(Some(paragon_core::game::abilities::gate::REASON_NO_ITEM)));
         // Written back with its copies (the writer 0x0062B1E0), the slot number always.
         let written = crate::save::capture::object_records::quickslots_of(&world, hero);
         let gone = written.iter().find(|q| (q.bar, q.number) == (0, Some(6))).unwrap();
@@ -1762,7 +1755,7 @@ mod tests {
         );
         println!(
             "attack {attack} defense {defense}, condition {:?}",
-            world.get(hero).unwrap().creature.passive_condition
+            world.get(hero).unwrap().abilities.weapon_style()
         );
         if let Ok(expect) = std::env::var("PARAGON_LOAD_TEST_EXPECT") {
             let v: Vec<f32> = expect.split(',').filter_map(|t| t.parse().ok()).collect();

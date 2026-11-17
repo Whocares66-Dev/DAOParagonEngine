@@ -218,15 +218,14 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         .iter()
         .partition(|id| world.get(**id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
-    let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
-    abilities.sort_unstable();
+    let [talents, spells, skills] = paragon_core::game::abilities::lists::saved_lists(&o.abilities);
     // In the order switched on, as the exe keeps and saves them.
     let modal: Vec<i32> = o.creature.modal.clone();
     // The bar shown, the lock and the auto level-up, the writer 0x0062B1E0's, with party data only.
     let quickbar = paragon_core::gui::quickbar::save_quickbars_state(world, id);
     // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them (its passives taken off for its weapon
     // condition and put on for none), then the three lists `CreatureProperties::WriteToSave` 0x00797000 fills from them.
-    let written = paragon_core::world::properties::save_to_struct(world, o);
+    let written = world.with_tables(|data| paragon_core::game::abilities::passives::saved_properties(world, data, o));
     let properties = paragon_core::world::properties::write_to_save(world, &written, hero);
     Some(SavedCreature {
         plot_giver: state("plot_giver").unwrap_or(0) != 0,
@@ -276,9 +275,9 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         pool_name: o.creature.pool.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
         pool_available: o.creature.pool.as_ref().map(|p| p.available),
         has_stats: !o.properties.is_empty(),
-        spells: Vec::new(),
-        talents: abilities,
-        skills: Vec::new(),
+        spells,
+        talents,
+        skills,
         modal_abilities: modal,
         stats: stats_of(world, &written, properties.own),
         heroic_stats: properties

@@ -114,11 +114,12 @@ impl Functions<'_> {
                     self.world.make_unshown(id);
                 }
                 let o = self.world.get_mut(id).expect("just added");
+                let mut template_abilities = Vec::new();
                 if let Some(t) = read {
                     o.script = t.script;
                     o.locals = t.locals;
                     o.state.extend(t.state);
-                    o.abilities.extend(t.abilities);
+                    template_abilities = t.abilities;
                     o.appearance = t.appearance;
 
                     if let Some(range) = t.perception_range {
@@ -129,6 +130,14 @@ impl Functions<'_> {
                 if !script.is_empty() {
                     o.script = script.to_string();
                 }
+                // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`): each ability given
+                // with its passive, before the items.
+                crate::game::abilities::lists::give_template_abilities(
+                    self,
+                    id,
+                    &template_abilities,
+                    crate::game::abilities::giving::Acquisition::Live,
+                );
                 // The template's GroupId goes through `SetGroupId` (`CCCreature::ReadFields` 0x006C0833), which caches the
                 // creature's IsHostile (`OnGroupChanged` 0x006B8250).
                 if k == ObjectType::Creature {

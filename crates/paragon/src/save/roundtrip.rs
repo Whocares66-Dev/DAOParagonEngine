@@ -239,7 +239,6 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     .expect("capture");
     // Laid over a file as a write over a base is (savewrite.rs: the areas held, the engine's quirks).
     crate::save::savewrite::with_areas(&mut again);
-    crate::save::capture::save_slots::split_save_abilities(&mut again, &install);
     crate::save::savewrite::quirks(&mut again, &|_| false);
     let original = std::fs::read(daolib_sys::save::find_save(name)?).expect("read");
     Some((again, original))

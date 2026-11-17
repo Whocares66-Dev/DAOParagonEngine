@@ -199,11 +199,6 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         Some(t) => object_of(world, t)?,
         None => paragon_core::game::party::selection::controlled(&world.resource::<ScriptWorld>().0),
     };
-    let conjuring = world
-        .resource::<ScriptWorld>()
-        .0
-        .get(o)
-        .and_then(|c| c.sub_actions.conjuring());
     let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, talks: Mut<Talks>| {
         let mut cache = std::mem::take(&mut *world.resource_mut::<crate::scripting::ScriptCache>());
@@ -211,14 +206,17 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         if let Some(set) = param(&params, "set") {
             let int = |k: &str| set.get(k).and_then(Value::as_i64).map(|v| v as i32);
             let tag = set.get("tag").and_then(Value::as_str).unwrap_or("");
-            // `learn`: the creature is given the ability first, as AddAbility's insert does (a test's spell, #340; no
-            // passive is synced, so not for a passive ability).
-            if set.get("learn").and_then(Value::as_bool) == Some(true)
-                && let (Some(ability), Some(c)) = (int("ability"), script.0.get_mut(o))
-            {
-                c.abilities.add_ability(ability);
-            }
+            // `learn`: the creature is given the ability first, through AddAbility (a test's spell, #340).
+            let learn = int("ability").filter(|_| set.get("learn").and_then(Value::as_bool) == Some(true));
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                if let Some(ability) = learn {
+                    f.add_ability(
+                        o,
+                        ability,
+                        None,
+                        paragon_core::game::abilities::giving::Acquisition::Live,
+                    );
+                }
                 paragon_core::gui::quickbar::set_quickslot(
                     f,
                     o,
@@ -241,7 +239,7 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
                 shown
                     .into_iter()
-                    .map(|n| (n, paragon_core::gui::quickbar::quickslot_usable(f, o, n, conjuring)))
+                    .map(|n| (n, paragon_core::gui::quickbar::quickslot_usable(f, o, n)))
                     .collect()
             });
         *world.resource_mut::<crate::scripting::ScriptCache>() = cache;

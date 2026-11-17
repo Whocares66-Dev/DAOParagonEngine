@@ -642,6 +642,7 @@ fn make_area_contents(
         if let Some(t) = &template {
             paragon_core::world::creature::set_sound_set::load_sound_set(&mut world.0, object, &t.sound_set);
         }
+        let mut template_abilities = Vec::new();
         if let Some(o) = world.0.get_mut(object) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
             // save's laid over it below.
@@ -662,7 +663,7 @@ fn make_area_contents(
                 o.script = t.script;
                 o.locals = t.locals;
                 o.state.extend(t.state);
-                o.abilities.extend(t.abilities);
+                template_abilities = t.abilities;
                 // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
                 // script crate's default where it has none).
                 if let Some(range) = t
@@ -694,6 +695,17 @@ fn make_area_contents(
                     .insert(paragon_core::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
             }
         }
+        // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`), before its items: each
+        // ability given with its passive, or, for a creature a save restores, quietly (`CCCreature::Load` 0x006ABDC0 holds
+        // the loading word across the template's lists and the save's).
+        let how = if placed.saved.is_some() {
+            paragon_core::game::abilities::giving::Acquisition::FromSave
+        } else {
+            paragon_core::game::abilities::giving::Acquisition::Live
+        };
+        crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
+            paragon_core::game::abilities::lists::give_template_abilities(f, object, &template_abilities, how)
+        });
         // The rest of CCObject's part of the reader (0x0069AAD0, called by the creature's ReadFields at 0x006C0745) over the
         // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction
         // block, GroupId, AILevel and Conversation, each only where the instance has it.

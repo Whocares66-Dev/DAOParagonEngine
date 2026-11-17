@@ -26,9 +26,19 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let int = |name: &str| param(&params, name).and_then(Value::as_i64).map(|v| v as i32);
     // `ability`: gives the creature that ability (an abi_base ID), for a test of the screens that list them.
     if let Some(ability) = int("ability") {
-        if let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(object) {
-            o.abilities.add_ability(ability);
-        }
+        let install = world.resource::<crate::world::level::Install>().0.clone();
+        world.resource_scope(|world, mut script: Mut<ScriptWorld>| {
+            world.resource_scope(|_, mut cache: Mut<crate::scripting::ScriptCache>| {
+                crate::scripting::with_functions(&mut script, &install, &mut cache, None, |f| {
+                    f.add_ability(
+                        object,
+                        ability,
+                        None,
+                        paragon_core::game::abilities::giving::Acquisition::Live,
+                    )
+                })
+            })
+        });
         return Ok(json!({ "object": object, "ability": ability }));
     }
     let (Some(property), Some(kind)) = (int("property"), int("kind")) else {

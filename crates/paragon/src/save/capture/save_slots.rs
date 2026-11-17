@@ -5,7 +5,7 @@ use crate::save::capture::game_record::capture_of_kind;
 use crate::save::capture::{save_file, saves_dir, write};
 use crate::save::savegame;
 use bevy::prelude::*;
-use daolib_sys::save::{Save, SavedCreature};
+use daolib_sys::save::Save;
 use paragon_core::gui::panels::saves::{autosave_name, post_campaign_name};
 use std::path::PathBuf;
 
@@ -60,9 +60,6 @@ pub fn capture_any(
     }
     // The ambient dialogue manager's barks (list 16530), which live with the dialogue's entities.
     save.campaign.ambient_dialogs = crate::conversation::dialogue::barks::saved_barks(world);
-    if let Some(install) = world.get_resource::<crate::world::level::Install>() {
-        split_save_abilities(&mut save, &install.0);
-    }
     Ok((save, base))
 }
 
@@ -100,38 +97,6 @@ fn worker_hero_place(world: &mut bevy::ecs::world::World, save_kind: i32) -> Opt
             })
         })
     })
-}
-
-/// [`split_abilities`] over every creature of a save, by the install's abi_base.
-pub fn split_save_abilities(save: &mut Save, install: &daolib_sys::Index) {
-    let areas = save.areas.iter_mut().flat_map(|a| a.creatures.iter_mut());
-    let creatures = areas
-        .chain(save.party.pool.iter_mut())
-        .chain(std::iter::once(&mut save.hero));
-    split_abilities(creatures, &|a| {
-        install
-            .worksheet_cell(1, a, "AbilityType")
-            .ok()
-            .and_then(|c| c.number())
-            .map(|n| n as i32)
-    });
-}
-
-/// Each creature's abilities into the three lists a save keeps, by abi_base's AbilityType: talents 16306, spells 16305 and
-/// skills 16307 (the writer's lists, `CCCreatureStats::WriteToSave` 0x0071EDC0's mirror, SAVE_WRITER.md), each in the order
-/// given (`AddAbility` 0x0071EAC0 appends to its type's vector). An item's ability (type 4) is not saved: the item gives
-/// it again; one with no row is in none (`AddAbility` returns before the add).
-fn split_abilities<'a>(creatures: impl Iterator<Item = &'a mut SavedCreature>, type_of: &dyn Fn(i32) -> Option<i32>) {
-    use paragon_core::game::combat::abilities::{
-        Abilities, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY,
-    };
-    for c in creatures {
-        let mut all = Abilities::default();
-        all.extend(std::mem::take(&mut c.talents));
-        c.talents = all.of_type(TALENT_ABILITY, type_of);
-        c.spells = all.of_type(SPELL_ABILITY, type_of);
-        c.skills = all.of_type(SKILL_ABILITY, type_of);
-    }
 }
 
 /// The running game saved under `name` (a file of Paragon's saves folder); its path.
@@ -342,29 +307,6 @@ mod tests {
         assert!(blocked.is_err());
     }
 
-    /// The abilities in the order given become the talent, spell and skill lists, each in its order; an item's ability and
-    /// one with no row are in none.
-    #[test]
-    fn abilities_split_into_the_three_lists() {
-        let kind = |a: i32| match a {
-            100 | 200 | 300 => Some(1),
-            1000 | 2000 => Some(2),
-            600 => Some(3),
-            700 => Some(4),
-            _ => None,
-        };
-        let mut c = SavedCreature {
-            talents: vec![300, 1000, 100, 700, 600, 2000, 200, 9],
-            ..Default::default()
-        };
-        split_abilities(std::iter::once(&mut c), &kind);
-        assert_eq!(c.talents, [300, 100, 200]);
-        assert_eq!(c.spells, [1000, 2000]);
-        assert_eq!(c.skills, [600]);
-    }
-
-    /// A character's autosaves fill slots 1 to 4, then the oldest is taken (players.md "The slot and the gates"); another
-    /// character's are its own.
     #[test]
     fn autosaves_fill_four_slots_then_take_the_oldest() {
         let dir = std::env::temp_dir().join(format!("paragon-autosave-test-{}", std::process::id()));

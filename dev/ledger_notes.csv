@@ -9129,10 +9129,8 @@ gog,decision,note
 0x0071ab10,left,"CCCreatureStats::RegisterCreatureAbilitiesAttributes: left: no shipped movie binds Stats.Spells, Talents, Skills or ItemAbilities (DAOLib dev/gui_data_paths.csv), and the three chains are answered by the tree (core's interface/tree.rs)."
 0x0071b070,replaced,SetClass: property 27 base; has-mana derived from it where asked
 0x0071b3c0,left,"CCCreatureStats::ApplyItemStats: left: materialrules row 0 (the multiplier read for material 0) has Armor 1 and every stat column 0 or 1, which count as 1, and no itemstatdefines row has a negative CreatureProp; a zero modifier changes no property."
-0x0071b600,left,"CCCreatureStats::ApplyPassive: left (#2): the only callers that remove (ReapplyPassivesForCondition 0x0071B970, RemoveAbility) pass the condition the passive was applied with (+0x1B8), so recomputing equals removing what was stored; #1 (the loop ends at the first missing Prop) is ported."
 0x0071c0c0,not-needed,Frees the cooldown entries; Rust drops them.
 0x0071c190,replaced,"ECBase::ECList<?>::GetNext_0xC: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x0071c250,replaced,"Find by ability and tag, case-insensitive: the creature's cooldowns map keyed by ability and lowercased tag (combat/functions.rs)."
 0x0071c660,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownManager::CooldownManager)
 0x0071c6c0,not-needed,C++ destructor: Rust drops the value. (CooldownManager::~CooldownManager)
 0x0071c7e0,replaced,"Remove: the cooldown entry stays readable while it cools, as the kept end time does (world/creature.rs RemoveAbility)."
@@ -9142,17 +9140,14 @@ gog,decision,note
 0x0071d2b0,not-needed,PublishQuickslotReasons: quickbar UI
 0x0071d570,replaced,"ECBase::ECDynArray<unsigned int>::`default constructor closure': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0071d630,replaced,"SetCooldown: ported in combat/functions.rs SetCooldown (acts only on an ability the creature has, a time under 0 stored as 0); the remaining time is an end time on the world's clock."
-0x0071d6d0,replaced,FindOrCreate from AddAbility makes the entry SetCooldown needs: the creature's abilities list is that entry's existence (combat/functions.rs SetCooldown).
 0x0071d7b0,not-needed,CCCreatureStats destructor: memory management
 0x0071d8f0,not-needed,CCCreatureStats adjustor thunk: memory management
 0x0071d900,not-needed,CCCreatureStats adjustor thunk: memory management
 0x0071d910,not-needed,CCCreatureStats adjustor thunk: memory management
-0x0071dce0,replaced,SetCooldown: script command 194 stores the end time (the exe also needs an existing entry; not ported)
 0x0071ddc0,not-needed,CCCreatureStats scalar deleting destructor: memory management
 0x0071dde0,not-needed,CCCreatureStats::SaveSchema_Fields: DAOLib reads the save
 0x0071de50,not-needed,CCCreatureStats::SaveSchema: DAOLib reads the save
 0x0071e1d0,not-needed,RefreshQueuedAbilities: feeds the quickbar ready flags
-0x0071eac0,left,"On the item paths (party/item_abilities.rs add_ability) the type gate (GetAbilityType != 0, 0x0071EB07) is not asked and the ability is taken as type 4: every shipped .uti AbilityID is -1, 200000 or an abi_base AbilityType 4 row (ghilana, 1275 templates). The add's ApplyPassive (0x0071EC8C) and animation tree count (0x0071EBD8 on) are taken by the creature's next sync_passives: no type-4 row has a Passive_ID, and their GUIType 14 has no BlendTree."
 0x0071f160,left,"CharGen_ClearAbilityList's full RemoveAbility per type: chargen's list holds the picks alone, whose removal Paragon does by the list"
 0x0071f520,replaced,"CCCreatureStats::LoadFromTemplate: sets the stats' defaults, class, starting package, ability lists and perception class and range from a creature template; the template is read through DAOLib's typed view into ObjectTemplate (area.rs: abilities, perception_class) and the spawn applies it."
 0x0071f6c0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
