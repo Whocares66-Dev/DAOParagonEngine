@@ -22,6 +22,7 @@
 //! names are (anim.rs `target_of`).
 
 use crate::conversation::cutscene::Acting;
+use crate::creature::clipset::ClipSet;
 use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
 use crate::movement::transition::{MvmtLock, SetOffset, SetTransition};
@@ -141,6 +142,7 @@ pub(crate) struct Bodies<'w, 's> {
     names: Query<'w, 's, &'static Name>,
     visibility: Query<'w, 's, &'static mut Visibility>,
     performers: Query<'w, 's, &'static mut Performer>,
+    sets: Query<'w, 's, &'static mut ClipSet>,
     transitions: MessageWriter<'w, SetTransition>,
     locks: MessageWriter<'w, MvmtLock>,
     offsets: MessageWriter<'w, SetOffset>,
@@ -257,6 +259,26 @@ impl ClipEventBody for EventBody<'_, '_, '_> {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// The clip is found by its file among the creature's clips; the set ends its main clip there if that is the one
+    /// (`ClipSet::end_at_blend_start`, core's `clip_end::blend_start` of a normal clip: its Done).
+    fn blend_start(&mut self, object: u32, clip: &str) {
+        let Some(&entity) = self.entities.get(&object) else {
+            return;
+        };
+        let Ok(performer) = self.of.performers.get(entity) else {
+            return;
+        };
+        let Some(&(node, _)) = performer.clips.file_clip(clip) else {
+            return;
+        };
+        if paragon_core::animation::clip_end::blend_start(performer.kinds.of(node))
+            == paragon_core::animation::clip_end::BlendStart::Done
+            && let Ok(mut set) = self.of.sets.get_mut(entity)
+        {
+            set.end_at_blend_start(node);
         }
     }
 

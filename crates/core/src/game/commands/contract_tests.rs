@@ -226,7 +226,9 @@ pub(crate) struct Heard {
     pub(crate) evades: Vec<(u32, u32)>,
     /// The events the movement's animation was told.
     pub(crate) movement: Vec<ClipEvent>,
-    /// What was asked, in order: "node", "head", "evade", "movement".
+    /// The BlendStarts handed to the body: the object and the clip's file.
+    pub(crate) blend_starts: Vec<(u32, String)>,
+    /// What was asked, in order: "node", "head", "evade", "movement", "blend start".
     pub(crate) order: Vec<&'static str>,
     pub(crate) lines: Vec<String>,
 }
@@ -249,6 +251,10 @@ impl ClipEventBody for Heard {
     fn movement_animation_hears(&mut self, event: &ClipEvent) {
         self.order.push("movement");
         self.movement.push(event.clone());
+    }
+    fn blend_start(&mut self, object: u32, clip: &str) {
+        self.order.push("blend start");
+        self.blend_starts.push((object, clip.to_owned()));
     }
     fn say(&mut self, line: String) {
         self.lines.push(line);

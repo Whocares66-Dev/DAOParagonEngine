@@ -18,8 +18,8 @@
 //! 3. A creature's event goes through the creature's readers in a fixed order (`creature_hears`): first the reader
 //!    of its kind (`creature_reader`: the blow, the evade, the blood, the tie to a partner, the controller, a node
 //!    hidden or shown); then the movement's animation, which takes its own kinds from any clip; last, where no
-//!    creature's reader took it, the reader every object has (`object_reader`: the game's speed, a visual effect
-//!    played once). Any other object's event goes to that last reader alone.
+//!    creature's reader took it, the reader every object has (`object_reader`: a clip's BlendStart, the game's speed,
+//!    a visual effect played once). Any other object's event goes to that last reader alone.
 //! 4. What nobody took by the end of the pass is dropped: the owner was not shown, so it never hears it.
 //!
 //! In the exe: the list is `Animation::AnimationManager`'s (`AddEvent` 0x0080EFF0 from the animation task's sweep of
@@ -69,10 +69,12 @@ pub enum ClipEventKind {
     /// (`game/swing.rs` `plan_shot`), with the projectile's flight.
     ProjectileLoad,
     ProjectileLaunch,
-    /// 11 and 13: a one-shot clip begins to blend out, and is done. The animation task makes these, no clip's file
-    /// holds them; the body's player reports them to `game/performing.rs` (`on_anim_event_blend_start`,
-    /// `on_anim_event_animation_done`) as its clips end, and raises none here.
+    /// 11: a clip begins to blend out, a mark of its `.evt` (the draw and sheathe overlays carry one, and the
+    /// movement's start and stop clips). The reader every object has hands it to the body
+    /// ([`ClipEventBody::blend_start`]), whose clip it is, under [`crate::animation::clip_end`]'s rules.
     BlendStart,
+    /// 13: a one-shot clip is done. The animation task makes it at the clip's end, no clip's file holds it; the body
+    /// applies [`crate::animation::clip_end::clip_done`] as its clip ends, and raises none here.
     AnimationDone,
     /// 16: an emitter is detonated (`OnAnimEventDetonateEmitter` 0x006958A0). Not handed out here: it only draws.
     DetonateEmitter,
@@ -249,6 +251,10 @@ pub trait ClipEventBody {
     /// An event for the creature's movement animation, which picks its own kinds out of every event
     /// (`MovementAnimController::OnAnimEvent` 0x00A6BFA0); only a creature drawn is told.
     fn movement_animation_hears(&mut self, event: &ClipEvent);
+    /// A clip of the object reached its BlendStart mark (`CCObject::OnAnimEventBlendStart` 0x00696BD0): the body, which
+    /// alone knows the clip by its file (its row, how its tree plays it, whether it is the one playing), applies
+    /// [`crate::animation::clip_end::blend_start`].
+    fn blend_start(&mut self, object: u32, clip: &str);
     /// A line for the script trace.
     fn say(&mut self, line: String);
 }
@@ -276,7 +282,7 @@ pub fn hand_out_to(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, object: 
         if is_creature {
             creature_hears(f, body, &event);
         } else {
-            object_reader(f, &event);
+            object_reader(f, body, &event);
         }
     }
 }
@@ -291,7 +297,7 @@ fn creature_hears(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &C
         body.movement_animation_hears(event);
     }
     if !taken {
-        object_reader(f, event);
+        object_reader(f, body, event);
     }
 }
 
@@ -335,9 +341,10 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
 }
 
 /// The reader every object has (`CCObject::OnAnimationEvent` 0x00694EE0); whether it took the event.
-fn object_reader(f: &mut Functions<'_>, event: &ClipEvent) -> bool {
+fn object_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) -> bool {
     let (object, text) = (event.owner, event.text.as_str());
     match event.kind {
+        ClipEventKind::BlendStart => body.blend_start(object, &event.clip),
         // `CCObject::OnAnimEventGameSpeed` 0x00696D20.
         ClipEventKind::GameSpeed => f.world.interface.time_scale.animation_event(text, object),
         // `CCObject::OnAnimEventVFXInstant` 0x00696DE0.
