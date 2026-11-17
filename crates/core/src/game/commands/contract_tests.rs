@@ -37,13 +37,39 @@ use Value::{Float as F, Int as I, Object as O};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The scripts of a test, by name.
-#[derive(Default)]
-pub(crate) struct Book(pub(crate) HashMap<String, Arc<Script>>);
+/// The scripts of a test, by name: one book, read by the stage's own calls and by the machine installed in its world.
+#[derive(Default, Clone)]
+pub(crate) struct Book(Arc<std::sync::Mutex<HashMap<String, Arc<Script>>>>);
+
+impl Book {
+    fn put(&self, name: String, script: Arc<Script>) {
+        self.0
+            .lock()
+            .expect("no test panics with the book open")
+            .insert(name, script);
+    }
+}
 
 impl Scripts for Book {
     fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
+        self.0
+            .lock()
+            .expect("no test panics with the book open")
+            .get(name)
+            .cloned()
+    }
+}
+
+/// The stage's book and tables as its world's script machine: what an event the world delivers now runs with (a
+/// command's end, a player's command added), where the call that raised it was handed no scripts.
+struct StageMachine {
+    book: Book,
+    data: Option<&'static (dyn Data + Sync)>,
+}
+
+impl crate::scripting::delivery::ScriptHost for StageMachine {
+    fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, Option<&dyn Data>)) {
+        run(&mut self.book.clone(), self.data.map(|d| d as &dyn Data));
     }
 }
 
@@ -191,9 +217,10 @@ pub(crate) struct Stage {
     pub(crate) bodies: HashMap<u32, Bare>,
     /// Each attacker's body for its attack's carrier.
     pub(crate) fighters: HashMap<u32, Recorded>,
-    /// None: an event the engine runs at once is left on the queue, where a test reads it.
+    /// None: no object has a script, and an event the engine delivers now runs none; a test reads it from the
+    /// deliveries made ([`Stage::queued`]).
     pub(crate) scripts: Option<Book>,
-    pub(crate) data: Option<&'static dyn Data>,
+    pub(crate) data: Option<&'static (dyn Data + Sync)>,
 }
 
 impl Stage {
@@ -223,17 +250,27 @@ impl Stage {
     pub(crate) fn listen(&mut self, o: u32, tail: Vec<Op>) {
         let name = format!("{RECORDER}{o}");
         self.w.get_mut(o).unwrap().script = name.clone();
-        self.scripts
-            .get_or_insert_with(Book::default)
-            .0
-            .insert(name, recorder(tail));
+        self.scripts.get_or_insert_with(Book::default).put(name, recorder(tail));
+    }
+
+    /// Installs the stage's scripts and tables, as they stand, as its world's script machine: before every call
+    /// into the world, since a test gives them after the stage is made.
+    fn install_machine(&mut self) {
+        if self.scripts.is_some() || self.data.is_some() {
+            let machine = StageMachine {
+                book: self.scripts.clone().unwrap_or_default(),
+                data: self.data,
+            };
+            self.w.set_script_host(Arc::new(machine));
+        }
     }
 
     /// The script functions over the world with the test's scripts and data.
     pub(crate) fn functions(&mut self) -> Functions<'_> {
+        self.install_machine();
         let mut f = Functions::new(&mut self.w);
         f.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
-        f.data = self.data;
+        f.data = self.data.map(|d| d as &dyn Data);
         f
     }
 
@@ -261,10 +298,11 @@ impl Stage {
         let now = self.now;
         // The world's count of steps, which the host's frame moves on (a finished command ends at a later step's head).
         self.w.step += 1;
+        self.install_machine();
         let (bodies, fighters) = (&mut self.bodies, &mut self.fighters);
         let mut f = Functions::new(&mut self.w);
         f.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
-        f.data = self.data;
+        f.data = self.data.map(|d| d as &dyn Data);
         crate::frame::update_creatures(&mut f, ms, false, &crate::frame::OpenHost, &mut |f, id| {
             let Some(body) = bodies.get_mut(&id) else { return };
             let update_ms = f.world.update_ms(id, ms);
@@ -304,14 +342,16 @@ impl Stage {
 
     /// The frame's drain of the queued events (`AIMaster::Update` 0x0064AF00) over the test's scripts.
     pub(crate) fn drain(&mut self) {
-        let data = self.data;
+        self.install_machine();
+        let data = self.data.map(|d| d as &dyn Data);
         let scripts = self.scripts.get_or_insert_with(Book::default);
         crate::scripting::events::dispatch(&mut self.w, scripts, data);
     }
 
-    /// The events due, taken off the queue in the order queued: to whom, and the event.
+    /// The events given since the last call: those the engine delivered now, in the order raised, then those due,
+    /// taken off the queue in the order queued: to whom, and the event.
     pub(crate) fn queued(&mut self) -> Vec<(u32, EventData)> {
-        std::iter::from_fn(|| self.w.next_due_to())
+        std::iter::from_fn(|| self.w.next_given_to())
             .map(|(to, q)| (to, q.event))
             .collect()
     }
@@ -1013,7 +1053,6 @@ fn p6_a_command_queued_by_the_successs_command_complete_starts_in_that_step() {
 /// immediate word 1, so `Commands::SendCommandComplete` 0x00743DD0 runs the event at once, 0x00743EFA): a failure's
 /// COMMAND_COMPLETE runs on the owner's script inside the step that failed.
 #[test]
-#[ignore = "closed by the reshape: a step's failure queues its COMMAND_COMPLETE for the next drain (queue.rs command_completed), where the exe runs it inside the end"]
 fn p6_a_failures_command_complete_runs_inside_the_step_that_failed() {
     let (mut s, c, target) = duel();
     s.listen(c, Vec::new());

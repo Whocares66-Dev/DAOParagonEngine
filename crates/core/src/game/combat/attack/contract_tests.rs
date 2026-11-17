@@ -453,7 +453,6 @@ fn p5_a_commands_end_resets_both_hands_records_so_a_later_impact_raises_nothing(
 /// records in the call, after the event): when the step in which an attack fails returns, its target gone, both records
 /// are reset, the results a script set meanwhile with them.
 #[test]
-#[ignore = "closed by the reshape: a step's failure holds the creature's reset until its queued COMMAND_COMPLETE is delivered (queue.rs held_ends, finish_end), where the exe runs the event and resets inside the end"]
 fn p5_a_failures_end_resets_the_records_inside_the_step() {
     let (mut s, a, t) = fight(FAR);
     attack(&mut s, a, t, HIT);
