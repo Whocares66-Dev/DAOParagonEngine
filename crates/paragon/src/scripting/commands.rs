@@ -5,7 +5,6 @@
 
 use super::attack::{Attacking, Body};
 use super::install_data::InstallData;
-use super::interact;
 use super::performer::{BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_animation, weapons::sheathing};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_world_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
@@ -395,9 +394,9 @@ pub(crate) fn carry_out_frame(
 /// The current command of the creature whose turn it is in the world pass ([`super::world_pass::PassCreature`]) carried
 /// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::game::carry_out::step_commands`, the last call
 /// of `CCCreature::Update`), after the step's head has ended a finished success (`paragon_core::scripting::events::end_finished_command`, in the
-/// turn). The step's rule is core's; this gives it the creature's components ([`CommandBody`]) and runs the carriers it hands
-/// back: an attack's (`Attacking::carry_out`) and an interaction's animation (`interact::tick`). Then the root motions the
-/// attacks and interactions asked for are put on their creatures.
+/// turn). The step's rule is core's; this gives it the creature's components ([`CommandBody`]) and runs the carrier it hands
+/// back, an attack's (`Attacking::carry_out`). Then the root motions the attacks asked for are put on their creatures, and
+/// the clips the interactions asked for on their partners.
 pub(crate) fn carry_out(
     mut commands: Commands,
     time: Res<Time>,
@@ -499,6 +498,7 @@ pub(crate) fn carry_out(
                 clip_assets: &mut clip_assets,
                 figure: graph.zip(rest),
                 blow_target,
+                motions: &mut motions,
             };
             with_world_functions(&mut world.0, &install.0, &mut cache, talks.as_deref(), |f| {
                 let mut cx = StepCx {
@@ -539,19 +539,6 @@ pub(crate) fn carry_out(
                 motions: &mut motions,
             }
             .carry_out(object, &mut body),
-            // An interact command's sync animation stepped (sub-action 53); its end handler (0x007472E0) is the command's end's,
-            // in core (`paragon_core::game::commands::interact::interact_end`).
-            Outcome::Interact => {
-                interact::tick(
-                    &mut world,
-                    &install.0,
-                    object,
-                    &mut body,
-                    now,
-                    &mut trace_lines,
-                    &mut motions,
-                );
-            }
         }
     }
     // The root motions the attacks asked for: a swing's lunge, a side turn attack's placement.
@@ -559,6 +546,7 @@ pub(crate) fn carry_out(
         let object = ask.object();
         if let super::attack::MotionAsk::PartnerClip {
             row,
+            blend,
             looping,
             placement,
             ..
@@ -568,16 +556,8 @@ pub(crate) fn carry_out(
                 creatures.iter_mut().find(|(_, o, ..)| o.0 == object)
                 && let Some((node, length)) = performer.clips.get(&row).copied()
             {
-                // `PlayClipTimed` 0x007A4D50 blends at 3.0 from a share of 0.01 (0x007A4D83), else -1.0; the code -2.0 is a fifth of
-                // the clip's milliseconds (`PlayClipWithPlacement` 0x007A6C10, `Animation::BlendLength` 0x00694FE0).
-                use paragon_core::game::performing::{BLEND_CODE_FIFTH, blend_length};
-                let fifth_ms = blend_length((length * 1000.0) as i32, BLEND_CODE_FIFTH); // 0x007A44C2
-                let blend = match placement {
-                    Some(p) if paragon_core::game::sync::placed_clip_fades(&p) => super::performer::TRANSITION_BLEND, // 0x007A4D83
-                    Some(_) => std::time::Duration::ZERO,
-                    None => std::time::Duration::from_millis(fifth_ms.max(0) as u64),
-                };
-                let played = transitions.play(&mut player, row, node, blend);
+                let fade = std::time::Duration::from_secs_f32(blend.seconds(length));
+                let played = transitions.play(&mut player, row, node, fade);
                 if looping {
                     played.repeat();
                 }
@@ -670,6 +650,9 @@ struct CommandBody<'a, 'w, 's, 'c> {
     figure: Option<(&'a AnimationGraphHandle, &'a crate::world::level::ClipRest)>,
     /// The target of the deathblow at its queue's head, as its figure shows it.
     blow_target: Option<TargetFigure>,
+    /// What the step asks of another creature's body, done once the turn's own components are let go: an interaction's
+    /// clip on its partner.
+    motions: &'a mut Vec<super::attack::MotionAsk>,
 }
 
 /// A deathblow's target as its figure shows it when the attacker's turn begins: its apr_base row and the animation it plays.
@@ -715,6 +698,14 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
 
     fn clip_seconds(&self, row: i32) -> Option<f32> {
         super::performer::stepping::own_clip_seconds(self.install, &*self.performer, row)
+    }
+
+    fn played_clip_seconds(&self, row: i32) -> Option<f32> {
+        self.performer.clips.get(&row).map(|&(_, seconds)| seconds)
+    }
+
+    fn playing_row(&self) -> i32 {
+        self.transitions.row()
     }
 
     fn stop_left(&self, world: &paragon_core::world::World, object: u32) -> f32 {
@@ -835,6 +826,23 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
                 Some(placement),
             );
         }
+    }
+
+    fn play_on_partner(
+        &mut self,
+        partner: u32,
+        row: i32,
+        blend: paragon_core::game::commands::animation::Blend,
+        looping: bool,
+        placement: Option<paragon_core::game::sync::Placement>,
+    ) {
+        self.motions.push(super::attack::MotionAsk::PartnerClip {
+            object: partner,
+            row,
+            blend,
+            looping,
+            placement,
+        });
     }
 
     fn fetch_clips(&mut self, row: i32) {

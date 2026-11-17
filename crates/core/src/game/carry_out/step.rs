@@ -3,9 +3,9 @@
 //! and which runs the sub-action under way or, with none, begins the next command (`StartNextCommand`, each command's
 //! `Commands::*Start`). The sub-actions run here are the walks and their move update (`CSSubActionHandler::MoveUpdate`
 //! 0x007A9130), the turns (`TurnToward` 0x007A51F0), the talk (12), the use (21), the jump (32, 33), the flight (47), the walk
-//! through places (52), the wait (36) and the animation's steps (37, [`play_animation`]), a deathblow's cast among them
-//! ([`deathblow`]); an attack's and an interaction's animation are the host's carriers ([`Outcome`]), as are the clips each
-//! plays.
+//! through places (52), the wait (36), the animation's steps (37, [`play_animation`]), a deathblow's cast among them
+//! ([`deathblow`]), and an interaction's sync animation (53, [`interact`]); an attack is the host's carrier ([`Outcome`]),
+//! as are the clips each plays.
 //!
 //! What the command asks of the creature's body (its clips, its root motion, its drawn place) and of the level (the use
 //! spot's and the jump's searches, the rays) it asks of its [`CommandHost`]; the app answers with Bevy's players and the
@@ -100,8 +100,6 @@ pub enum Outcome {
     Done,
     /// An attack under way or begun this step ([`Carrying::attack`]): its carrier runs (`crate::game::swing::AttackState::carry_out`).
     Attack,
-    /// An interaction's sync animation under way (sub-action 53, 0x007A6EA0): its step plays the phases' clips.
-    Interact,
 }
 
 /// What a command's step asks of the creature's body and the level about it: the app's answer with Bevy's players, the
@@ -126,6 +124,11 @@ pub trait CommandHost<N> {
     /// The seconds of the clip of the creature's own node for the row (the entry `ModelAnimationTree::GetClipLength`
     /// 0x00813E60 reads over its trees, a Replacement's clip not counted); none where its trees have no such node.
     fn clip_seconds(&self, row: i32) -> Option<f32>;
+    /// The seconds of the clip the creature plays for the row, its own node's or the one it was given in its place; none
+    /// where it has no clip for the row.
+    fn played_clip_seconds(&self, row: i32) -> Option<f32>;
+    /// The row the creature shows (`CCObject::GetPlayingAnimation` 0x006956B0): that of its last play, 0 before the first.
+    fn playing_row(&self) -> i32;
     /// What is left of the stop clip's travel (`MovementController::StopClipTravelLeft` 0x00A636B0).
     fn stop_left(&self, world: &World, object: u32) -> f32;
     /// The placeable's use spot (`CCPlaceable::GetUseSpot` 0x0074F240) for a user at `user` of that personal space and eye
@@ -169,6 +172,10 @@ pub trait CommandHost<N> {
     /// The row's clip, playing, given its placement (`ApplyAnimationPlacement` 0x007A3370): its root motion eased to the
     /// placement's target over `seconds`, the step's length.
     fn clip_placed(&mut self, row: i32, seconds: f32, placement: Placement);
+    /// The row's clip played on another creature, the partner of this one's interaction, at `blend`, looping or once, and
+    /// placed where a placement is given (`PlayClipWithPlacement` 0x007A6C10 on the partner, 0x007A7261); nothing where the
+    /// partner has no clip for the row.
+    fn play_on_partner(&mut self, partner: u32, row: i32, blend: Blend, looping: bool, placement: Option<Placement>);
     /// The clips of `row` and of what its TransitionTo leads on to made ready, where the creature's clips were not
     /// fetched with them: a deathblow's cast, known only when the blow starts.
     fn fetch_clips(&mut self, row: i32);

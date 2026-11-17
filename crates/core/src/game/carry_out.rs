@@ -2759,6 +2759,16 @@ pub(crate) mod tests {
         pub(crate) placed: Vec<(i32, f32, crate::game::sync::Placement)>,
         /// What a deathblow's start reads of its figure and its target's.
         pub(crate) figures: super::DeathblowFigures,
+        /// The row it shows: 0 by default.
+        pub(crate) showing: i32,
+        /// The clips it was asked to play on a partner: the partner, the row, the blend, whether looping, the placement.
+        pub(crate) partner_played: Vec<(
+            u32,
+            i32,
+            crate::game::commands::animation::Blend,
+            bool,
+            Option<crate::game::sync::Placement>,
+        )>,
     }
 
     impl CommandHost<()> for Bare {
@@ -2789,6 +2799,12 @@ pub(crate) mod tests {
         }
         fn clip_seconds(&self, row: i32) -> Option<f32> {
             self.clips.get(&row).copied()
+        }
+        fn played_clip_seconds(&self, row: i32) -> Option<f32> {
+            self.clips.get(&row).copied()
+        }
+        fn playing_row(&self) -> i32 {
+            self.showing
         }
         fn stop_left(&self, _: &World, _: u32) -> f32 {
             0.0
@@ -2839,6 +2855,16 @@ pub(crate) mod tests {
         }
         fn clip_placed(&mut self, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
             self.placed.push((row, seconds, placement));
+        }
+        fn play_on_partner(
+            &mut self,
+            partner: u32,
+            row: i32,
+            blend: crate::game::commands::animation::Blend,
+            looping: bool,
+            placement: Option<crate::game::sync::Placement>,
+        ) {
+            self.partner_played.push((partner, row, blend, looping, placement));
         }
         fn fetch_clips(&mut self, _: i32) {}
         fn deathblow_figures(&self, _: u32) -> super::DeathblowFigures {

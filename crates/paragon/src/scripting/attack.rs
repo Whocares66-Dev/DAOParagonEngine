@@ -87,10 +87,11 @@ pub(super) enum MotionAsk {
         placement: paragon_core::game::sync::Placement,
     },
     /// The partner's opposite-side clip an interaction's step plays on it (`InteractWithObject` 0x007A6EA0 through
-    /// `PlayClipWithPlacement` 0x007A6C10, placed only for a non-initiator in phase 0).
+    /// `PlayClipWithPlacement` 0x007A6C10, placed only for a non-initiator in phase 0), at the blend core chose.
     PartnerClip {
         object: u32,
         row: i32,
+        blend: paragon_core::game::commands::animation::Blend,
         looping: bool,
         placement: Option<paragon_core::game::sync::Placement>,
     },
